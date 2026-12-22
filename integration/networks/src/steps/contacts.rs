@@ -1,8 +1,9 @@
 //! Which of A's contacts are on the network (`matchContacts`,
 //! `scenarios/match-contacts.feature`). B's number is the test
-//! configuration's `phones.b`; the other numbers are made up.
+//! configuration's `phones.b`, else the one B's own account shows; the other
+//! numbers are made up.
 
-use anyhow::{anyhow, ensure, Result};
+use anyhow::{anyhow, ensure, Context as _, Result};
 use crm_chat_core::{Contact, ContactMatch};
 
 use super::Args;
@@ -12,14 +13,29 @@ fn digits(phone: &str) -> String {
     phone.chars().filter(char::is_ascii_digit).collect()
 }
 
-pub async fn a_has_contacts(w: &mut World, a: Args) -> Result<()> {
-    let b_phone = w
-        .run
-        .config
-        .phones
-        .get("b")
-        .cloned()
+/// B's phone number. Never in an error: it is a real one.
+pub async fn b_phone(w: &World) -> Result<String> {
+    if let Some(phone) = w.run.config.phones.get("b") {
+        return Ok(phone.clone());
+    }
+    let user = super::people::known_b(w).await?.user;
+    let other = &w.b_other;
+    let people = other
+        .network
+        .people()
         .ok_or_else(|| anyhow!("phones.b (B's number) is not configured"))?;
+    let own = people
+        .person(&other.id, &user)
+        .await
+        .context("B's own account does not show who it is")?;
+    own.phones
+        .into_iter()
+        .next()
+        .ok_or_else(|| anyhow!("B's account shows no number, and phones.b is not configured"))
+}
+
+pub async fn a_has_contacts(w: &mut World, a: Args) -> Result<()> {
+    let b_phone = b_phone(w).await?;
     w.contacts = vec![
         Contact {
             name: a.text(0).to_owned(),
@@ -65,12 +81,12 @@ fn finds<'a>(w: &'a World, name: &str) -> Result<Vec<&'a ContactMatch>> {
 
 pub async fn found_as_b(w: &mut World, a: Args) -> Result<()> {
     let found = finds(w, a.text(0))?;
-    let b = w.b_name().to_owned();
+    let b = super::people::known_b(w).await?.user;
     ensure!(
-        found.iter().any(|m| m.person.name == b),
-        "{:?} is found as {:?}, not as B ({b:?})",
+        found.iter().any(|m| m.person.user == b),
+        "{:?} is found as {} people, B not among them",
         a.text(0),
-        found.iter().map(|m| &m.person.name).collect::<Vec<_>>()
+        found.len()
     );
     Ok(())
 }

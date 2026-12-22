@@ -11,11 +11,15 @@ use std::collections::BTreeSet;
 use anyhow::{anyhow, ensure, Context as _, Result};
 use crm_chat_core::PhotoPage;
 
-use super::a::{upload, COVER};
+use super::a::upload;
 use super::Args;
 use crate::eventually;
 use crate::sentence::{ChatRef, Kind};
 use crate::world::World;
+
+/// A made-up square picture, large enough for a profile photo (WhatsApp
+/// answers 406 to one of 320 pixels).
+pub const PROFILE: &[u8] = include_bytes!("../../samples/profile.jpg");
 
 /// The photo A added: whose (A's own, or a group's) and A's id for it, and
 /// the ids B saw before.
@@ -65,7 +69,7 @@ async fn adds(w: &mut World, chat: Option<ChatRef>) -> Result<()> {
         &w.aid,
         Kind::Photo,
         "photo.jpg".into(),
-        COVER,
+        PROFILE,
         String::new(),
         0,
     )

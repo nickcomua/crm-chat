@@ -32,6 +32,18 @@ pub async fn has_chat_with_b(w: &mut World, _: Args) -> Result<()> {
         w.come_online(false).await?;
     }
     let id = w.a_chat(&ChatRef::Direct).await?;
+    let listed = eventually!(Duration::from_secs(10), {
+        ensure!(
+            w.previews().await?.iter().any(|row| row.id == id),
+            "no chat"
+        );
+        Ok(())
+    });
+    if listed.is_err() {
+        // A run before may have ended with the chat deleted: B begins it
+        // again.
+        super::b::send(w, &ChatRef::Direct, "hello again").await?;
+    }
     let row = eventually!(w.run.connect, {
         w.previews()
             .await?

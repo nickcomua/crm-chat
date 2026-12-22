@@ -16,6 +16,8 @@ use anyhow::Result;
 use crm_chat_network::Network;
 use futures::future::BoxFuture;
 
+use crate::hands::OpenHands;
+
 /// Builds a network on an account's data directory.
 pub type Open = fn(PathBuf) -> BoxFuture<'static, Result<Arc<dyn Network>>>;
 
@@ -29,6 +31,10 @@ pub struct Entry {
     /// WhatsApp: B is a linked device, and the account's phone stays online
     /// and receives (and marks delivered) for it.
     pub peer_offline: bool,
+    /// A chat can be deleted for B too (`deleteForBoth`).
+    pub delete_for_both: bool,
+    /// B's account with what the trait has no call for ([`crate::hands`]).
+    pub hands: Option<OpenHands>,
 }
 
 /// Every network the runner can run.
@@ -44,6 +50,8 @@ pub fn registry() -> Vec<Entry> {
             },
             self_test: true,
             peer_offline: true,
+            delete_for_both: true,
+            hands: None,
         },
         Entry {
             name: "instagram",
@@ -55,6 +63,8 @@ pub fn registry() -> Vec<Entry> {
             },
             self_test: false,
             peer_offline: true,
+            delete_for_both: false,
+            hands: None,
         },
         Entry {
             // `a/`, `b/`: one account each, as `crates/messenger/examples/cli.rs`
@@ -71,6 +81,8 @@ pub fn registry() -> Vec<Entry> {
             },
             self_test: false,
             peer_offline: true,
+            delete_for_both: false,
+            hands: None,
         },
         Entry {
             // A test account's directory is one linked device (`session.db`
@@ -84,6 +96,8 @@ pub fn registry() -> Vec<Entry> {
             },
             self_test: false,
             peer_offline: false,
+            delete_for_both: false,
+            hands: Some(crate::hands::whatsapp),
         },
         // `tiktok/test-a`, `tiktok/test-b`: single accounts as the crate's
         // CLI saves them (`session.json` in the directory).
@@ -97,12 +111,16 @@ pub fn registry() -> Vec<Entry> {
             },
             self_test: false,
             peer_offline: true,
+            delete_for_both: false,
+            hands: None,
         },
         Entry {
             name: "discord",
             open: |dir| Box::pin(async move { Ok(discord(&dir)) }),
             self_test: false,
             peer_offline: true,
+            delete_for_both: false,
+            hands: None,
         },
         Entry {
             // `a/`, `b/`, …: one TDLib database each (`td.binlog` in it).
@@ -111,6 +129,8 @@ pub fn registry() -> Vec<Entry> {
             open: |dir| Box::pin(async move { telegram(&dir) }),
             self_test: false,
             peer_offline: true,
+            delete_for_both: true,
+            hands: Some(crate::hands::telegram),
         },
     ]
 }

@@ -33,12 +33,27 @@ fn b_name(w: &World) -> Result<String> {
     Ok(name)
 }
 
-/// B as A's account knows them: found, asking, or looked for now.
+/// B as A's account has them from their chat.
+pub async fn known_b(w: &World) -> Result<Person> {
+    let direct = w.a_chat(&ChatRef::Direct).await?;
+    people(w.a.as_ref())?
+        .person_of_chat(&w.aid, &direct)
+        .await?
+        .ok_or_else(|| anyhow!("A's network does not say who the chat with B is with"))
+}
+
+/// B as A's account knows them: from their chat, or, a stranger, found,
+/// asking, or looked for now.
 async fn b_person(w: &mut World) -> Result<Person> {
-    let name = b_name(w)?;
     if let Some(known) = &w.b_person {
         return Ok(known.clone());
     }
+    if !w.stranger {
+        let known = known_b(w).await?;
+        w.b_person = Some(known.clone());
+        return Ok(known);
+    }
+    let name = b_name(w)?;
     let net = people(w.a.as_ref())?;
     let asking = net.people_asking(&w.aid).await?;
     let found = match asking.into_iter().find(|p| p.name == name) {
@@ -70,12 +85,32 @@ pub async fn looks_for_b(w: &mut World, _: Args) -> Result<()> {
     Ok(())
 }
 
+/// Looks for B by their phone number, as someone who has it would.
+pub async fn looks_for_number(w: &mut World, _: Args) -> Result<()> {
+    let phone = super::contacts::b_phone(w).await?;
+    let found = people(w.a.as_ref())?.find_people(&w.aid, &phone).await?;
+    w.people_found = Some(found);
+    Ok(())
+}
+
 pub async fn b_found(w: &mut World, _: Args) -> Result<()> {
-    let name = b_name(w)?;
+    let known = match w.stranger {
+        true => None,
+        false => Some(known_b(w).await?.user),
+    };
     let found = w
         .people_found
         .as_ref()
         .ok_or_else(|| anyhow!("A looked for nobody"))?;
+    if let Some(user) = known {
+        ensure!(
+            found.iter().any(|p| p.user == user),
+            "B is not among the {} people found",
+            found.len()
+        );
+        return Ok(());
+    }
+    let name = b_name(w)?;
     ensure!(
         found.iter().any(|p| p.name == name),
         "{name:?} is not among the {} people found: {:?}",

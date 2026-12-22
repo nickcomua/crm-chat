@@ -127,6 +127,10 @@ pub struct Run {
     /// The groups the run made for aliases no configuration names
     /// ([`crate::groups`]); shared by the network's runs.
     pub groups: Arc<crate::groups::Groups>,
+    /// What B's account can do beyond the trait, and what the runs put up on
+    /// it ([`crate::hands`]).
+    pub hands: Option<Arc<dyn crate::hands::Hands>>,
+    pub up: Arc<tokio::sync::Mutex<crate::hands::Up>>,
     /// A's first push address of the run, given again in each scenario:
     /// a network may limit how often an address is registered (Telegram's
     /// `registerDevice`), and one the session has needs no registering.
@@ -906,7 +910,7 @@ impl World {
             }
         }
         let bytes = match kind {
-            Kind::Photo | Kind::ViewOnce => TINY_PNG.to_vec(),
+            Kind::Photo | Kind::ViewOnce => crate::steps::a::COVER.to_vec(),
             _ => generated(64 * 1024, name.len() as u8),
         };
         (name, bytes)

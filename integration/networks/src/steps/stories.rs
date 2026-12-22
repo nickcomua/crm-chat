@@ -2,20 +2,27 @@
 //! `scenarios/profile-photos.feature`) through the `stories`,
 //! `profilePhotos` and `posts` capabilities.
 //!
-//! B cannot post a story or a post through the trait: on a real network
-//! "B has a story" and "B has posts" check that B has some, and say to put
-//! one up on B's account by hand when not. Stories are watched unseen: the
-//! trait has no way for B to list who saw its stories, so "B is not told"
-//! checks what B can see here, that nothing from A reached B. The mock's
-//! UI half checks the story's viewers themselves.
+//! B cannot post a story or a post through the trait: "B has a story" and
+//! "B has posts" have B's own test hands put one up ([`crate::hands`]), once
+//! for the run, and otherwise say to do it by hand. Stories are watched
+//! unseen: "B is not told" asks B's account who was told to have seen the
+//! story, and checks that nothing from A reached B's chat.
+
+use std::time::Duration;
 
 use anyhow::{anyhow, ensure, Context as _, Result};
-use crm_chat_core::{ChatKind, Message, Post};
+use crm_chat_core::{ChatKind, Message, Post, Story};
 
 use super::Args;
-use crate::sentence::ChatRef;
+use crate::sentence::{ChatRef, Kind};
 use crate::world::World;
 use crate::{check, eventually};
+
+/// How long a story B just put up may take to reach A.
+const ON_ITS_WAY: Duration = Duration::from_secs(60);
+
+/// How long after A looked B's network may take to tell B.
+const TOLD: Duration = Duration::from_secs(15);
 
 /// What the steps found.
 #[derive(Debug, Default)]
@@ -49,7 +56,31 @@ async fn b_user(w: &World) -> Result<String> {
         .ok_or_else(|| anyhow!("A's network does not say who {} is", w.b_name()))
 }
 
+/// Puts B's story up, unless this run did already. It is on B's profile too,
+/// so it is B's post as well: an account without Premium may have very few
+/// stories up at once.
+async fn put_up(w: &World) -> Result<()> {
+    let Some(hands) = &w.run.hands else {
+        return Ok(());
+    };
+    let mut up = w.run.up.lock().await;
+    if up.story.is_none() {
+        up.story = Some(
+            hands
+                .post_story(&w.b_other.id)
+                .await
+                .context("B's account did not post")?,
+        );
+    }
+    Ok(())
+}
+
 pub async fn b_has_story(w: &mut World, a: Args) -> Result<()> {
+    put_up(w).await?;
+    let a = Args {
+        within: Some(a.bound().max(ON_ITS_WAY)),
+        ..a
+    };
     among_authors(w, a)
         .await
         .context("B has no story A sees: put one up on B's account by hand (a photo, for a day)")
@@ -76,14 +107,30 @@ pub async fn among_authors(w: &mut World, a: Args) -> Result<()> {
     })
 }
 
-/// Loads B's stories and each one's file, as the viewer does.
-pub async fn watches(w: &mut World, _: Args) -> Result<()> {
+/// B's stories as A sees them; the one this run put up is among them.
+async fn b_stories(w: &World, user: &str) -> Result<Vec<Story>> {
     let stories =
         w.a.story_feed()
             .ok_or_else(|| anyhow!("the network has no stories"))?;
+    let mine = w.run.up.lock().await.story.clone();
+    eventually!(ON_ITS_WAY, {
+        let list = stories.stories(&w.aid, user).await?;
+        ensure!(!list.is_empty(), "B has no stories now");
+        if let Some(mine) = &mine {
+            ensure!(
+                list.iter().any(|story| story.message.id == *mine),
+                "the story B put up is not among the {} A sees",
+                list.len()
+            );
+        }
+        Ok(list)
+    })
+}
+
+/// Loads B's stories and each one's file, as the viewer does.
+pub async fn watches(w: &mut World, _: Args) -> Result<()> {
     let user = b_user(w).await?;
-    let list = stories.stories(&w.aid, &user).await?;
-    ensure!(!list.is_empty(), "B has no stories now");
+    let list = b_stories(w, &user).await?;
     for story in &list {
         if let Some(media) = &story.message.media {
             w.a.file(&w.aid, media.file_id).await?;
@@ -92,10 +139,17 @@ pub async fn watches(w: &mut World, _: Args) -> Result<()> {
     Ok(())
 }
 
-/// Nothing of A's reached B: no message in their chat since the scenario
-/// began. (The trait has no list of a story's viewers.)
+/// B's account was told of nobody who saw the story this run put up, and
+/// nothing of A's reached B: no message in their chat since the scenario
+/// began.
 pub async fn b_not_told(w: &mut World, a: Args) -> Result<()> {
     let started = w.started;
+    let story = w.run.up.lock().await.story.clone();
+    if let (Some(hands), Some(story)) = (&w.run.hands, story) {
+        tokio::time::sleep(TOLD).await;
+        let seen = hands.seen_by(&w.b_other.id, &story).await?;
+        ensure!(seen == 0, "B was told that {seen} saw its story");
+    }
     check!(true, a.bound(), {
         let messages = w.b_messages(&ChatRef::Direct).await?;
         let told = messages
@@ -114,9 +168,11 @@ pub async fn replies(w: &mut World, a: Args) -> Result<()> {
         w.a.story_feed()
             .ok_or_else(|| anyhow!("the network has no stories"))?;
     let user = b_user(w).await?;
-    let list = stories.stories(&w.aid, &user).await?;
+    let list = b_stories(w, &user).await?;
+    let mine = w.run.up.lock().await.story.clone();
     let story = list
         .iter()
+        .filter(|story| mine.as_ref().is_none_or(|mine| story.message.id == *mine))
         .find(|story| story.can_reply)
         .ok_or_else(|| anyhow!("B has no story A may answer"))?;
     stories
@@ -125,6 +181,47 @@ pub async fn replies(w: &mut World, a: Args) -> Result<()> {
     w.sent_in.insert(crate::text::plain(&text), ChatRef::Direct);
     w.sent_in.insert(text, ChatRef::Direct);
     Ok(())
+}
+
+/// B has a profile photo: one it has, else a made-up one it gets for the
+/// rest of the run.
+pub async fn b_has_photo(w: &mut World, _: Args) -> Result<()> {
+    let photos =
+        w.a.photos_of()
+            .ok_or_else(|| anyhow!("the network has no profile photos"))?;
+    let user = b_user(w).await?;
+    let now = photos.profile_photos(&w.aid, &user, None).await?.photos;
+    let mut up = w.run.up.lock().await;
+    if !now.is_empty() || up.photo.is_some() {
+        return Ok(());
+    }
+    let other = &w.b_other;
+    let own = other.network.own_photos().ok_or_else(|| {
+        anyhow!("B has no profile photo, and its network sets none: give it one by hand")
+    })?;
+    let file = super::a::upload(
+        other.network.as_ref(),
+        &other.id,
+        Kind::Photo,
+        "photo.jpg".into(),
+        super::own_photos::PROFILE,
+        String::new(),
+        0,
+    )
+    .await?;
+    let page = own.add_own_photo(&other.id, file).await?;
+    up.photo = Some(
+        page.photos
+            .first()
+            .map(|photo| photo.id.clone())
+            .ok_or_else(|| anyhow!("B added a photo and has none"))?,
+    );
+    drop(up);
+    eventually!(ON_ITS_WAY, {
+        let now = photos.profile_photos(&w.aid, &user, None).await?.photos;
+        ensure!(!now.is_empty(), "A does not see the photo B added");
+        Ok(())
+    })
 }
 
 pub async fn opens_photos(w: &mut World, a: Args) -> Result<()> {
@@ -179,12 +276,17 @@ async fn b_posts(w: &World) -> Result<Vec<Post>> {
 }
 
 pub async fn b_has_posts(w: &mut World, _: Args) -> Result<()> {
-    let posts = b_posts(w).await?;
-    ensure!(
-        !posts.is_empty(),
-        "B has no posts A sees: put one up on B's account by hand"
-    );
-    Ok(())
+    if b_posts(w).await?.is_empty() {
+        put_up(w).await?;
+    }
+    eventually!(ON_ITS_WAY, {
+        let posts = b_posts(w).await?;
+        ensure!(
+            !posts.is_empty(),
+            "B has no posts A sees: put one up on B's account by hand"
+        );
+        Ok(())
+    })
 }
 
 pub async fn opens_posts(w: &mut World, _: Args) -> Result<()> {
@@ -218,20 +320,34 @@ pub async fn sees_posts(w: &mut World, _: Args) -> Result<()> {
     Ok(())
 }
 
+async fn post_link(w: &World) -> Result<String> {
+    b_posts(w)
+        .await?
+        .into_iter()
+        .map(|post| post.link)
+        .find(|link| !link.is_empty())
+        .ok_or_else(|| anyhow!("B's posts have no link"))
+}
+
 /// The newest post's link, sent as a text: what the page's "Send to chat"
 /// does.
 pub async fn sends_post(w: &mut World, a: Args) -> Result<()> {
     let chat = a.chat(0)?;
-    let posts = b_posts(w).await?;
-    let link = posts
-        .iter()
-        .map(|post| post.link.clone())
-        .find(|link| !link.is_empty())
-        .ok_or_else(|| anyhow!("B's posts have no link"))?;
+    let mut link = post_link(w).await;
+    if link.is_err() {
+        // Telegram links to a post by its author's public name, which a
+        // test account may not have: it gets one, once and for good.
+        if let Some(profiles) = w.b_other.network.profiles() {
+            let name = format!("crmchat_b_{}", crate::text::Nonce::run());
+            profiles.set_username(&w.b_other.id, &name).await?;
+            link = eventually!(ON_ITS_WAY, { post_link(w).await });
+        }
+    }
+    let link = link?;
     let id = w.a_chat(&chat).await?;
     w.a.send_message(&w.aid, &id, &link, None, &Default::default())
         .await?;
-    w.seen.posts = Some(posts);
+    w.seen.posts = Some(b_posts(w).await?);
     Ok(())
 }
 

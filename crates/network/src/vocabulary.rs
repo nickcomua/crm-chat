@@ -83,14 +83,18 @@
 //! | `loginWindow` | `LoginKind::Window` in [`Network::login_kinds`] | |
 //! | `loginKeys` | `LoginKind::Keys` in [`Network::login_kinds`] | |
 //!
-//! Four names are not the network's but the test run's ([`TEST_ONLY`]):
+//! Seven names are not the network's but the test run's ([`TEST_ONLY`]):
 //! `secondSession` (the run has a second session of A, "A elsewhere"),
 //! `thirdAccount` (the run has a third account, for strangers),
 //! `peerOffline` (B going offline takes all of B offline: no other device
 //! of B's stays online to receive for it, as a WhatsApp account's phone
-//! does) and `customEmojiText` (the run is configured with a text B can
+//! does), `customEmojiText` (the run is configured with a text B can
 //! send that carries a custom emoji, the alias `:test-custom-emoji:`; on
-//! Telegram only a Premium account can send one). The network-half
+//! Telegram only a Premium account can send one), `deleteForBoth` (the
+//! network can delete a chat for B too, which only a chat's row says:
+//! `can_delete_for_all`), `spareLogin` (the run may lose a session of A: it
+//! can make a spare one, or `allow_logout`) and `loginPhone` (the run knows a
+//! number to log in by). The network-half
 //! configuration adds them (`peer::NetworkRun`), never
 //! [`Capabilities::of`].
 //!
@@ -186,13 +190,23 @@ pub const PEER_OFFLINE: &str = "peerOffline";
 /// Test-only: the run is configured with a text B can send that carries a
 /// custom emoji (`:test-custom-emoji:`); on Telegram B needs Premium.
 pub const CUSTOM_EMOJI_TEXT: &str = "customEmojiText";
+/// Test-only: the network can delete the chat with B for B too.
+pub const DELETE_FOR_BOTH: &str = "deleteForBoth";
+/// Test-only: the run may lose a session of A (a spare one it can make, or
+/// its own when the configuration allows that).
+pub const SPARE_LOGIN: &str = "spareLogin";
+/// Test-only: the run is configured with a phone number to log in by.
+pub const LOGIN_PHONE: &str = "loginPhone";
 
 /// The names a test run adds, never a network.
-pub const TEST_ONLY: [&str; 4] = [
+pub const TEST_ONLY: [&str; 7] = [
     SECOND_SESSION,
     THIRD_ACCOUNT,
     PEER_OFFLINE,
     CUSTOM_EMOJI_TEXT,
+    DELETE_FOR_BOTH,
+    SPARE_LOGIN,
+    LOGIN_PHONE,
 ];
 
 /// Every name, in the table's order.

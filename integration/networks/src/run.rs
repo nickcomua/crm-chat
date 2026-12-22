@@ -8,7 +8,7 @@ use std::sync::{Arc, Mutex};
 
 use anyhow::{anyhow, Context as _, Result};
 use crm_chat_network::peer::NetworkRun;
-use crm_chat_network::{Capabilities, DialogKind, Network};
+use crm_chat_network::{vocabulary, Capabilities, DialogKind, Network};
 use cucumber::gherkin;
 use cucumber::writer::Stats as _;
 use regex::Regex;
@@ -72,6 +72,11 @@ pub async fn main() -> Result<bool> {
                 println!("  the made group {title:?} was not taken down: {error}");
                 left_up.push(format!("{}: {title:?}", entry.name));
             }
+            // So does what they put up on B's account.
+            for (what, error) in crate::hands::take_down(run).await {
+                println!("  {what} was not taken down: {error}");
+                left_up.push(format!("{}: {what}", entry.name));
+            }
             // The accounts are left closed, their sessions written out.
             close(run).await;
         }
@@ -112,11 +117,27 @@ async fn close(run: &Run) {
     }
 }
 
-/// One cucumber run over the scenario files of `dir` (not its
-/// subdirectories).
+/// Runs what must come after everything else: scenarios that take away what
+/// others need (Delete chat takes the chat's history).
+const LAST: &str = "last";
+
+/// The scenario files of `dir` (not its subdirectories), in two cucumber
+/// runs: those tagged `@last` after all the others.
 pub async fn run_one(run: Arc<Run>, dir: &Path, only: Option<&str>) -> Outcome {
     let name = format!("{} ({})", run.network, name_of(run.kind));
     println!("\n== {name}: {}", describe(&run.capabilities));
+    let mut outcome = pass(run.clone(), dir, only, false).await;
+    let last = pass(run, dir, only, true).await;
+    outcome.name = name;
+    outcome.passed += last.passed;
+    outcome.failed += last.failed;
+    outcome.skipped.extend(last.skipped);
+    outcome.errors += last.errors;
+    outcome
+}
+
+/// One cucumber run: the scenarios tagged `@last`, or the others.
+async fn pass(run: Arc<Run>, dir: &Path, only: Option<&str>, last: bool) -> Outcome {
     let capabilities = run.capabilities.clone();
     let skipped: Arc<Mutex<Vec<Skipped>>> = Arc::default();
     set_current(Some(run));
@@ -126,6 +147,16 @@ pub async fn run_one(run: Arc<Run>, dir: &Path, only: Option<&str>) -> Outcome {
     let noted = skipped.clone();
     let writer = cucumber::Cucumber::<World, _, _, _, _, _>::new()
         .max_concurrent_scenarios(Some(1))
+        // A person does not go through scenarios without a break
+        // (`CRM_CHAT_PAUSE`, seconds between them).
+        .before(|_, _, _, _| {
+            Box::pin(async {
+                let pause = std::env::var("CRM_CHAT_PAUSE").ok();
+                if let Some(seconds) = pause.and_then(|pause| pause.parse().ok()) {
+                    tokio::time::sleep(std::time::Duration::from_secs(seconds)).await;
+                }
+            })
+        })
         .with_cli(cucumber::cli::Opts::<_, _, _, cucumber::cli::Empty>::default())
         .given(any.clone(), steps::dispatch)
         .when(any.clone(), steps::dispatch)
@@ -150,11 +181,15 @@ pub async fn run_one(run: Arc<Run>, dir: &Path, only: Option<&str>) -> Outcome {
                         return false;
                     }
                 }
-                let tags = feature
+                let tags: Vec<&String> = feature
                     .tags
                     .iter()
                     .chain(rule.iter().flat_map(|r| r.tags.iter()))
-                    .chain(scenario.tags.iter());
+                    .chain(scenario.tags.iter())
+                    .collect();
+                if tags.iter().any(|tag| tag.trim_start_matches('@') == LAST) != last {
+                    return false;
+                }
                 let missing: Vec<String> = needs(tags)
                     .into_iter()
                     .filter(|need| !capabilities.has(need))
@@ -175,7 +210,7 @@ pub async fn run_one(run: Arc<Run>, dir: &Path, only: Option<&str>) -> Outcome {
     let stats = writer.scenarios_stats();
     let skipped = std::mem::take(&mut *skipped.lock().unwrap_or_else(|e| e.into_inner()));
     Outcome {
-        name,
+        name: String::new(),
         passed: stats.passed,
         failed: stats.failed + stats.skipped,
         skipped,
@@ -198,7 +233,22 @@ pub async fn prepare(entry: &Entry, root: &Path) -> Result<Vec<Arc<Run>>> {
     let config = Config::load(&dir)?;
     let open = |name: &str| (entry.open)(dir.join(name));
     let a = open(&config.accounts.a).await?;
-    let b = open(&config.accounts.b).await?;
+    // B's account, with the hands its network has for it: those need A's
+    // address, as B's chat with A has it.
+    let (b, hands) = match entry.hands {
+        Some(open) => {
+            let kind = config.kinds(a.dialog_kinds())?;
+            let direct = kind
+                .first()
+                .and_then(|kind| config.direct(*kind))
+                .ok_or_else(|| anyhow!("no chat between A and B is configured"))?;
+            let address = crate::hands::address(&direct.b).to_owned();
+            let (network, hands) = open(dir.join(&config.accounts.b), address)?;
+            (network, Some(hands))
+        }
+        None => (open(&config.accounts.b).await?, None),
+    };
+    let up: Arc<tokio::sync::Mutex<crate::hands::Up>> = Arc::default();
     let elsewhere = match &config.accounts.elsewhere {
         Some(name) => Some(open(name).await?),
         None => None,
@@ -248,6 +298,20 @@ pub async fn prepare(entry: &Entry, root: &Path) -> Result<Vec<Arc<Run>>> {
     };
     let groups: Arc<crate::groups::Groups> = Arc::default();
     let mut runs = Vec::new();
+    let mut also = Vec::new();
+    if entry.delete_for_both {
+        also.push(vocabulary::DELETE_FOR_BOTH);
+    }
+    // As `steps::login::disposable` decides.
+    let approves = elsewhere
+        .as_ref()
+        .is_some_and(|other| other.approve_login().is_some());
+    if config.allow_logout || approves {
+        also.push(vocabulary::SPARE_LOGIN);
+    }
+    if config.login.phone.is_some() {
+        also.push(vocabulary::LOGIN_PHONE);
+    }
     for kind in config.kinds(a.dialog_kinds())? {
         let direct = config.direct(kind).cloned().expect("checked by kinds");
         let capabilities = NetworkRun {
@@ -259,6 +323,7 @@ pub async fn prepare(entry: &Entry, root: &Path) -> Result<Vec<Arc<Run>>> {
             // B can send a custom emoji only when the configuration gives
             // a text with one (on Telegram, written by a Premium B).
             custom_emoji_text: config.aliases.contains_key(":test-custom-emoji:"),
+            also: also.clone(),
         }
         .capabilities(a.as_ref());
         runs.push(Arc::new(Run {
@@ -294,6 +359,8 @@ pub async fn prepare(entry: &Entry, root: &Path) -> Result<Vec<Arc<Run>>> {
             connect: crate::world::CONNECT,
             scenarios: AtomicUsize::new(0),
             groups: groups.clone(),
+            hands: hands.clone(),
+            up: up.clone(),
             push: std::sync::Mutex::new(None),
             config: config.clone(),
         }));
@@ -336,6 +403,7 @@ async fn self_test(entry: &Entry, root: &Path, nonce: String) -> Result<Vec<Arc<
                 peer_offline: false,
                 // The mock reads `:test-custom-emoji:` as a custom emoji.
                 custom_emoji_text: true,
+                also: vocabulary::TEST_ONLY[4..].to_vec(),
             }
             .capabilities(a.as_ref());
             Arc::new(Run {
@@ -361,6 +429,8 @@ async fn self_test(entry: &Entry, root: &Path, nonce: String) -> Result<Vec<Arc<
                 nonce: nonce.clone(),
                 scenarios: AtomicUsize::new(0),
                 groups: Arc::default(),
+                hands: None,
+                up: Arc::default(),
                 push: std::sync::Mutex::new(None),
             })
         })
