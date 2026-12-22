@@ -69,6 +69,7 @@ import { deletedPanel } from './deletedView'
 import * as Details from './details'
 import { diag } from './diag'
 import * as Duplicates from './duplicates'
+import { filesIn } from './filesIn'
 import * as Forward from './forward'
 import * as Join from './join'
 import { InviteDialog, Membership, Requests, noRequests } from './joinLink'
@@ -7084,6 +7085,19 @@ export const subscriptions = ({ model }: { readonly model: Model }) => {
     ...searchSubscriptions(model),
     ...SenderSearch.memberSearchSubscriptions(model),
     ...noticeSubscription(model),
+    // Files pasted or dropped into the open chat (filesIn.ts); a dialog over
+    // it takes none.
+    ...(Option.isSome(model.maybeOpenChatId) &&
+    Option.isNone(model.sendPreview) &&
+    !model.settingsOpen
+      ? [
+          Subscription.make('files-in', 'open', () =>
+            Stream.map(filesIn(document), files =>
+              Message.ChoseAttachment({ files }),
+            ),
+          ),
+        ]
+      : []),
     ...Places.placesSubscriptions(model),
     ...onlineSubscriptions(model),
     // "typing…" sent and shown (typing.ts); never sent in ghost mode.

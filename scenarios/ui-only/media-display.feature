@@ -43,6 +43,14 @@ Feature: How media shows in the thread
     When A presses Send in the preview
     Then A's sent photo shows with the text "from the trip"
 
+  @shell:desktop @shell:web @needs:photos
+  Scenario: A pasted picture waits like a picked one
+    When A types "from the clipboard" with no field focused
+    And A pastes a picture into the page
+    Then the preview shows 1 photo to send
+    When A presses Send in the preview
+    Then A's sent photo shows with the text "from the clipboard"
+
   Scenario: Cancel in the preview sends nothing and keeps the caption
     When A picks 2 photos and types the caption "not yet"
     And A presses Cancel in the preview
