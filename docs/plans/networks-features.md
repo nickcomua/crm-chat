@@ -3,8 +3,11 @@
 One row per network and capability: "yes", "no: reason", "later: reason" or
 "not planned: reason" (the owner decided against it).
 The capability names are the shell's vocabulary
-(`crates/network/src/vocabulary.rs`). A "yes" marked *unverified* was built
-from the network's web client and tested only against this repository's
+(`crates/network/src/vocabulary.rs`). "Live" or "checked live" means that a
+run on the real network passed; "failing" and "mock only" mean what they say.
+A plain "yes" is built and passes on the mock or against made-up answers, and
+no live result is written down for it here. A "yes" marked *unverified* was
+built from the network's web client and tested only against this repository's
 stand-ins (no live run was allowed or possible); it needs one live check
 before it is trusted.
 
@@ -153,14 +156,16 @@ people are made up (A, B, C, "Dana Example", "Eli Example").
 ## Bios on every network (`ownBio`, 2026-12-22)
 
 "Shown" is in the person's profile, or the group's; "own" is Settings →
-Accounts → Bio (`ownBio`, `web/src/ownBio.ts`). Nothing here was tried live
-yet: the shapes are checked against made-up answers, and *unverified* marks a
+Accounts → Bio (`ownBio`, `web/src/ownBio.ts`). Telegram's and
+WhatsApp's passed live on 2026-12-22 (one's own, the other side's, a group's
+description); on every other network the shapes are only checked against
+made-up answers, and *unverified* marks a
 call whose shape itself comes from no client's own code here.
 
 | Network | A person's | A group's or channel's | Own, and its length |
 |---|---|---|---|
-| Telegram | yes (`getUserFullInfo`) | yes (the full info's description) | yes: `setBio`, one line, `bio_length_max` characters (70, 140 with Premium) |
-| WhatsApp | yes: the text status (emoji and words), else the older "about", kept a minute | yes: the group's description | yes: the text status, one line of 139 characters (the length is from memory, *unverified*). Removing it takes the text status away; an older "about" set before may then show again. The app sets the text status because phones no longer read the older one's update |
+| Telegram | yes (`getUserFullInfo`) | yes (the full info's description) | yes: `setBio`, one line, `bio_length_max` characters (70, 140 with Premium). TDLib sends no text its stored copy already has, so a change first brings that copy up to date, and is read again after |
+| WhatsApp | yes: the text status (emoji and words, `WAWebMexFetchTextStatusListJobQuery`), else the older "about", kept a minute | yes: the group's description | yes: the text status, one line of 139 characters (the length is from memory, *unverified*: the app refuses a longer one itself). Removing it takes the text status away; an older "about" set before may then show again. The app sets the text status because phones no longer read the older one's update |
 | Discord | yes: the profile popout's "About me", kept a minute | no: a group DM has none; a server's description is not shown yet | yes: `PATCH /users/@me/profile`, 190 characters, any lines |
 | Signal | yes: the profile's emoji and "about", which presage asks for at most once a day, so a change can take a day to show | yes: the group's description | yes: one line of 140 characters (from memory, *unverified*); the name, picture and emoji stay |
 | Instagram | yes, *unverified*: the profile page's own query (`PolarisProfilePageContentQuery`), kept five minutes; the hover card has no bio | no: Instagram's groups have none | no: the call that changes it is in no part of the web client seen here, and a guessed one on an account is not worth its risk |
@@ -192,14 +197,47 @@ mock) is for the shared scenario; the page does not offer it.
   `addressBook*.ts`.
 
 
-## Telegram and WhatsApp, in the wide form
+## Telegram and WhatsApp
 
-Same meaning of yes / no / later.
+What the shared scenarios did between the test accounts A and B on the real
+networks (`integration/networks`), the newest result of each on 2026-12-22.
+"Live" means every scenario that needs the capability and could run passed;
+"part live" names what could not run. "Mock only" means that
+no real account was tried.
 
-| Network | deleteChat | groupAdmin | requests | people | matchContacts | profilePhotos | ownPhotos | stories | posts | archive | mute | pinChats | markUnread | typing | presence | edit | delete | forward | polls | profile | contacts | albums |
-|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
-| Telegram | yes | yes | no: Telegram has no message requests | yes [T1] | yes [T2] | yes | yes [T5] | yes [T3] | yes [T4] | yes | yes | yes | yes | yes | yes | yes | yes | yes | yes | yes | yes | yes |
-| WhatsApp | yes [W1] | yes | no: WhatsApp shows a stranger's chat in the list | yes [W2] | yes [W3] | yes [W4] | yes [W6] | yes [W5] | no: WhatsApp has no posts on a profile | yes | yes | yes | yes | yes | yes | yes | yes | yes | yes | yes [W7] | yes | later: WhatsApp's album message (`albumMessage`) is not sent yet; photos go one by one |
+| Capability | Telegram | WhatsApp |
+|---|---|---|
+| typing, recordingStatus, presence | live | live |
+| edit, delete, kept (deleted and edited messages) | live | live |
+| forward | live | live |
+| polls | live, with quizzes and closing | live; quizzes and closing: no |
+| locations, contacts | live, with live locations | live; live locations: no |
+| photos, files, voice, mediaCaptions, largeFiles | live | live, every file byte for byte |
+| roundVideo, albums, secretMedia, listened | live | no. An album (`albumMessage`) is later: photos go one by one |
+| archive, mute, pinChats, markUnread | live | live |
+| pinMessages, search, scheduled, silent, translate, formatting, draftSync, mentions | live | no |
+| stickers, stickerPacks | live; a custom emoji: mock only (it needs a Premium account) | stickers: mock only, no scenario runs for it without packs; packs: no |
+| groups, groupAdmin | live | live |
+| join, comments, forums, savedTopics, autoDelete, approveLogin | live | no |
+| savedMessages | live | live |
+| profile (shared media, files, voice messages, links) | live | live, from this device's own copy of the messages [W7] |
+| deleteChat | live, for A alone and for both | live, for A alone; for both: no [W1] |
+| people [T1] [W2] | part live: finding, blocking and who someone is. Asking, accepting and writing to a stranger need a third account: mock only | the same |
+| matchContacts [T2] [W3] | live | live |
+| profilePhotos, ownPhotos [T5] [W4] [W6] | live, a group's too | live, a group's too |
+| ownBio, and a group's description | live | live |
+| stories [T3] [W5] | live: listed, seen without the author being told, answered | live, the same |
+| posts [T4] | live: listed, and one sent to a chat | no: WhatsApp has no posts on a profile |
+| firstMessage (the whole history) | live | no |
+| ghost | live | no |
+| readReceipts | live | live. Sent, delivered, read apart (`deliveryReceipts`): mock only, B's phone would have to be offline |
+| requests | no: Telegram has no message requests | no: a stranger's chat is in the list |
+| secondSession (another device of A) | live | live |
+| logging out, and a session ended elsewhere | live, on a spare login | mock only: it would end a saved session |
+| loginQr | live | live as far as showing a code and a fresh one after it; linking by it: mock only |
+| loginCode, loginPassword | mock only: no test number (`loginPhone`) | no |
+| push, pushContent | live, but one scenario is **failing**: an address given while offline is not registered while Telegram limits registrations (`FLOOD_WAIT`) | **failing**: no Web Push arrives ([android-native-push.md](android-native-push.md)) |
+| nativePush | on a phone only, outside the scenarios | no |
 
 ## Telegram (`crates/telegram/src/people.rs`)
 
@@ -266,9 +304,11 @@ Same meaning of yes / no / later.
 - [W7] `profile`: who the chat is from WhatsApp (the number, the bio, a
   group's description and size), its shared media, files, voice messages and
   links from this device's copy of the messages
-  (`crates/whatsapp/src/bio.rs`). *Not run live yet.*
+  (`crates/whatsapp/src/bio.rs`).
 
-## Checked live (2026-12-21)
+## Checked live by hand (2026-12-21)
+
+Before the scenarios for these existed; the table above has the newer results.
 
 `integration/networks/examples/people_live.rs`, between the spare test
 accounts A and B only, each check once:
@@ -321,3 +361,22 @@ accounts A and B only, each check once:
 | Instagram | stories | yes, seen unseen: the tray and someone's stories, without the viewer's seen calls (`PolarisAPIReelSeenMutation`, `PolarisAPIForceStorySeenMutation`), and the CDN tells nobody. Replying and reacting: yes, a DM to the author (`IGDirectStoryShareReplyMutation`, words or an emoji), checked offline only so far: the spare b has no story |
 | Instagram | posts | yes: a profile's posts, 12 at a time, an album as one message per photo or video |
 | Instagram | matchContacts | no: Instagram's web client does not match contacts |
+
+### Instagram, live on 2026-12-22
+
+A few scenarios each once, between the spare accounts, with long pauses; no
+security check came.
+
+- Passed: receiving and sending a video, a voice message and a music file,
+  receiving a GIF, B's profile photos, messages that came during a restart,
+  and a push to a new address.
+- Instagram makes files of its own: photos and videos are encoded anew, a
+  voice message is packed anew with the same sound, and a GIF (an MP4) is a
+  video. Other files keep their bytes.
+- Not settled: sending a GIF (the comparison took an earlier video; fixed in
+  the scenarios, not run again), a chat read right after a restart (fixed, not
+  run again), a photo opened after a restart (compared byte for byte then; not
+  run again since), and a message sent while the network was lost (the
+  harness cannot cut Instagram's sending).
+- Not checked: posts (B has none) and a bio (B's reads empty, and Instagram's
+  cannot be set here).
