@@ -41,10 +41,41 @@ export const emojiImage = (emoji: string): string | undefined => {
 // pictographs a text may send without the selector ("❤"). The `v` flag's
 // set notation is newer than this project's TypeScript target, hence the
 // constructor.
+//
+// It is only ever tried where an emoji may start (STARTS, sticky): it holds
+// every emoji there is as a string of its own, and WebKitGTK tries them all
+// at each character. Searching a line of Cyrillic with it took 15 ms there,
+// for every text on the page each time the page was drawn.
 const EMOJI = new RegExp(
   String.raw`\p{RGI_Emoji}|\p{Extended_Pictographic}\uFE0F?`,
-  'gv',
+  'vy',
 )
+
+// What every emoji starts with: a pictograph, half a flag, a skin tone
+// alone, or a keycap's digit.
+const STARTS =
+  /\p{Extended_Pictographic}|\p{Regional_Indicator}|\p{Emoji_Modifier}|[#*0-9]\uFE0F?\u20E3/gu
+
+/** Every emoji in a text, and where. */
+const emojiIn = (
+  text: string,
+): ReadonlyArray<{ readonly emoji: string; readonly index: number }> => {
+  const found: Array<{ readonly emoji: string; readonly index: number }> = []
+  STARTS.lastIndex = 0
+  for (
+    let start = STARTS.exec(text);
+    start !== null;
+    start = STARTS.exec(text)
+  ) {
+    EMOJI.lastIndex = start.index
+    const emoji = EMOJI.exec(text)?.[0]
+    if (emoji !== undefined) {
+      found.push({ emoji, index: start.index })
+      STARTS.lastIndex = start.index + emoji.length
+    }
+  }
+  return found
+}
 
 // Characters Unicode counts as pictographs that read as text without the
 // selector: ©, ®, ™.
@@ -55,24 +86,48 @@ export type Piece =
   | { readonly kind: 'text'; readonly text: string }
   | { readonly kind: 'emoji'; readonly emoji: string; readonly src: string }
 
+// The texts with emoji split so far: the same ones are drawn over and over,
+// and telling which emoji it is stays slow. Forgotten all at once when full.
+const split = new Map<string, ReadonlyArray<Piece>>()
+const SPLIT_MOST = 2_000
+
 /** Splits text into plain runs and the emoji Apple's set draws. */
-export const pieces = (text: string): Array<Piece> => {
+export const pieces = (text: string): ReadonlyArray<Piece> => {
+  const known = split.get(text)
+  if (known !== undefined) {
+    return known
+  }
+  const emoji = emojiIn(text)
+  if (emoji.length === 0) {
+    return text === '' ? [] : [{ kind: 'text', text }]
+  }
+  const out = splitAt(text, emoji)
+  if (split.size >= SPLIT_MOST) {
+    split.clear()
+  }
+  split.set(text, out)
+  return out
+}
+
+const splitAt = (
+  text: string,
+  found: ReturnType<typeof emojiIn>,
+): ReadonlyArray<Piece> => {
   const out: Array<Piece> = []
   let plain = ''
   let at = 0
-  for (const match of text.matchAll(EMOJI)) {
-    const emoji = match[0]
+  for (const { emoji, index } of found) {
     const src = TEXT_LIKE.has(emoji) ? undefined : emojiImage(emoji)
     if (src === undefined) {
       continue
     }
-    plain += text.slice(at, match.index)
+    plain += text.slice(at, index)
     if (plain !== '') {
       out.push({ kind: 'text', text: plain })
       plain = ''
     }
     out.push({ kind: 'emoji', emoji, src })
-    at = match.index + emoji.length
+    at = index + emoji.length
   }
   plain += text.slice(at)
   if (plain !== '') {
