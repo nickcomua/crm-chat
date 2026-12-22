@@ -517,6 +517,7 @@ fn media_kind(kind: MediaKind) -> core::MediaKind {
         MediaKind::Voice => core::MediaKind::Voice,
         MediaKind::Animation => core::MediaKind::Animation,
         MediaKind::Sticker => core::MediaKind::Sticker,
+        MediaKind::Audio => core::MediaKind::Audio,
         MediaKind::Document => core::MediaKind::Document,
     }
 }
@@ -529,6 +530,7 @@ fn media_label(kind: MediaKind) -> &'static str {
         MediaKind::Voice => "Voice message",
         MediaKind::Animation => "GIF",
         MediaKind::Sticker => "Sticker",
+        MediaKind::Audio => "Audio",
         MediaKind::Document => "File",
     }
 }

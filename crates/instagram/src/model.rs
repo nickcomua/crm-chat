@@ -83,6 +83,8 @@ pub enum MediaKind {
     Video,
     Voice,
     Animation,
+    /// A sound file, such as a song; Instagram sends it as a file.
+    Audio,
     Sticker,
     Document,
 }

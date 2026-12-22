@@ -319,6 +319,23 @@ impl Network for Accounts {
         ]
     }
 
+    /// A GIF from the phone is an MP4, which Instagram shows as a video.
+    fn arrives_as(&self, kind: MediaKind) -> MediaKind {
+        match kind {
+            MediaKind::Animation => MediaKind::Video,
+            kind => kind,
+        }
+    }
+
+    /// Instagram encodes pictures and videos anew, and packs a voice message
+    /// into an Ogg file of its own, with the same sound (seen 2026-12-22).
+    fn keeps_bytes(&self, kind: MediaKind) -> bool {
+        !matches!(
+            kind,
+            MediaKind::Photo | MediaKind::Video | MediaKind::Animation | MediaKind::Voice
+        )
+    }
+
     /// Instagram's web client sends a GIF as a file, not as a picture.
     fn sticker_picture(&self) -> crm_chat_core::StickerSpec {
         crm_chat_core::StickerSpec::STILL_PICTURE
