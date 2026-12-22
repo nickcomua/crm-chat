@@ -6,15 +6,14 @@
 //! scenario's last step. When a step before it fails, the run puts it back
 //! at its end ([`crate::hands::take_down`]).
 
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use anyhow::{anyhow, bail, ensure, Context as _, Result};
 use crm_chat_network::{Network, OwnBio};
 
 use super::Args;
-use crate::eventually;
 use crate::sentence::{ChatRef, Side};
-use crate::world::World;
+use crate::world::{World, POLL};
 
 /// How long the other side may show an older bio.
 const OTHER_SIDE: Duration = Duration::from_secs(90);
@@ -70,6 +69,40 @@ async fn b_sees_of_a(w: &World) -> Result<String> {
         .bio)
 }
 
+/// Whose bio is read, and from which side.
+enum Seen<'a> {
+    AByB,
+    ByA(&'a ChatRef),
+}
+
+/// Waits until a bio reads as `wanted`. Only a different text is waited out:
+/// what the network refuses is not asked again.
+async fn comes_to(w: &World, seen: Seen<'_>, wanted: &str, bound: Duration) -> Result<()> {
+    let deadline = Instant::now() + bound;
+    loop {
+        let now = match &seen {
+            Seen::AByB => b_sees_of_a(w).await,
+            Seen::ByA(chat) => profile_says(w, chat).await,
+        };
+        let now = match now {
+            Ok(now) => now,
+            Err(error) => return Err(no_more(w, error).await),
+        };
+        if now == wanted {
+            return Ok(());
+        }
+        ensure!(Instant::now() < deadline, "it still reads {now:?}");
+        tokio::time::sleep(POLL).await;
+    }
+}
+
+/// After a refusal the run changes no bio any more.
+async fn no_more(w: &World, error: anyhow::Error) -> anyhow::Error {
+    let mut up = w.run.up.lock().await;
+    up.bios_unread.get_or_insert_with(|| format!("{error:#}"));
+    error
+}
+
 /// A bio as it was before the run changed it. Refuses when it cannot be
 /// read for certain, since what is not known cannot be put back: the
 /// account and the other side must read the same, and no bio this run wrote
@@ -82,11 +115,13 @@ async fn known_before(w: &World, side: Side) -> Result<String> {
         Side::A => (w.a.as_ref(), &w.aid),
         Side::B => (w.b_other.network.as_ref(), &w.b_other.id),
     };
-    let own = own(network)?
-        .own_bio_now(id)
-        .await
-        .context("the bio cannot be read, so it is not changed")?
-        .text;
+    let own = match own(network)?.own_bio_now(id).await {
+        Ok(bio) => bio.text,
+        Err(error) => {
+            return Err(no_more(w, error.into()).await)
+                .context("the bio cannot be read, so it is not changed")
+        }
+    };
     let first = {
         let up = w.run.up.lock().await;
         match side {
@@ -95,18 +130,15 @@ async fn known_before(w: &World, side: Side) -> Result<String> {
         }
     };
     if first {
+        let seen = match side {
+            Side::A => Seen::AByB,
+            Side::B => Seen::ByA(&ChatRef::Direct),
+        };
         // The other side may keep an older copy for a while.
-        eventually!(OTHER_SIDE, {
-            let seen = match side {
-                Side::A => b_sees_of_a(w).await?,
-                Side::B => profile_says(w, &ChatRef::Direct).await?,
-            };
-            ensure!(
-            seen == own,
-            "{side:?}'s bio is not changed: it reads {own:?} there and {seen:?} from the other side"
-            );
-            Ok(())
+        comes_to(w, seen, &own, OTHER_SIDE).await.with_context(|| {
+            format!("{side:?}'s bio is not changed: it reads {own:?} there, and not so from the other side")
         })?;
+        println!("  {side:?}'s bio before the run: {own:?}");
     }
     Ok(own)
 }
@@ -119,7 +151,10 @@ async fn write(w: &World, side: Side, text: &str) -> Result<()> {
         Side::B => (w.b_other.network.as_ref(), &w.b_other.id),
     };
     let bio = own(network)?;
-    let answer = bio.set_own_bio(id, text).await?.text;
+    let answer = match bio.set_own_bio(id, text).await {
+        Ok(answer) => answer.text,
+        Err(error) => return Err(no_more(w, error.into()).await),
+    };
     ensure!(
         answer == text,
         "set {text:?}, and the network answered {answer:?}"
@@ -221,28 +256,21 @@ pub async fn b_puts_back(w: &mut World, _: Args) -> Result<()> {
 }
 
 pub async fn b_sees(w: &mut World, a: Args) -> Result<()> {
-    eventually!(a.bound(), {
-        let now = b_sees_of_a(w).await?;
-        ensure!(now == a.text(0), "B sees A's bio as {now:?}");
-        Ok(())
-    })
+    comes_to(w, Seen::AByB, a.text(0), a.bound())
+        .await
+        .context("A's bio, as B sees it")
 }
 
 pub async fn b_sees_none(w: &mut World, a: Args) -> Result<()> {
-    eventually!(a.bound(), {
-        let now = b_sees_of_a(w).await?;
-        ensure!(now.is_empty(), "B still sees A's bio {now:?}");
-        Ok(())
-    })
+    comes_to(w, Seen::AByB, "", a.bound())
+        .await
+        .context("A's bio, as B sees it")
 }
 
 pub async fn profile_has(w: &mut World, a: Args) -> Result<()> {
-    let chat = a.chat(0)?;
-    eventually!(a.bound(), {
-        let now = profile_says(w, &chat).await?;
-        ensure!(now == a.text(1), "the profile says {now:?}");
-        Ok(())
-    })
+    comes_to(w, Seen::ByA(&a.chat(0)?), a.text(1), a.bound())
+        .await
+        .context("the chat's profile")
 }
 
 async fn describe(w: &World, chat: &ChatRef, text: &str) -> Result<()> {

@@ -46,8 +46,8 @@ pub struct Up {
     /// The bios A and B had before the run first changed them.
     pub a_bio: Option<String>,
     pub b_bio: Option<String>,
-    /// Why no bio may be changed any more: one that was written read back as
-    /// something else, so what is there cannot be known.
+    /// Why no bio may be changed any more: the network refused, or one that
+    /// was written read back as something else.
     pub bios_unread: Option<String>,
     /// A group whose description a scenario changed and has not put back:
     /// its id at A, and what it said.
@@ -207,8 +207,25 @@ pub async fn take_down(run: &Run) -> Vec<(String, String)> {
     stayed
 }
 
+/// Whether a refusal is one after which an account is left alone: a captcha, a
+/// check of the person, a limit, or the end of the login.
+fn wants_the_person(why: &str) -> bool {
+    let why = why.to_lowercase();
+    [
+        "captcha",
+        "confirm",
+        "429",
+        "rate limit",
+        "authentication",
+        "logged out",
+    ]
+    .iter()
+    .any(|sign| why.contains(sign))
+}
+
 /// Puts back the bios and the description a failed scenario left changed.
 async fn put_back_bios(run: &Run, up: &mut Up, stayed: &mut Vec<(String, String)>) {
+    let person = up.bios_unread.clone().filter(|why| wants_the_person(why));
     let sides = [
         ("A's bio", &run.a, &run.a_id, up.a_bio.take()),
         ("B's bio", &run.b.network, &run.b.id, up.b_bio.take()),
@@ -217,6 +234,10 @@ async fn put_back_bios(run: &Run, up: &mut Up, stayed: &mut Vec<(String, String)
         let (Some(before), Some(bio)) = (before, network.bio()) else {
             continue;
         };
+        if let Some(why) = &person {
+            stayed.push((format!("{what}, which was {before:?},"), why.clone()));
+            continue;
+        }
         let _ = network.restore().await;
         crate::world::ready(network.as_ref(), id, run.connect).await;
         let put = match bio.own_bio_now(id).await {
@@ -248,5 +269,20 @@ mod tests {
     fn a_chat_names_its_other_side() {
         assert_eq!(super::address("b:123"), "123");
         assert_eq!(super::address("b:1@s.whatsapp.net"), "1@s.whatsapp.net");
+    }
+
+    #[test]
+    fn after_a_check_or_a_limit_the_account_is_left_alone() {
+        for why in [
+            "Discord asks for a captcha for this. Do it in Discord itself.",
+            "Discord wants you to confirm something on its own site first",
+            "Discord API error (HTTP 429, code None): rate limited",
+            "Discord rejected authentication: 401",
+        ] {
+            assert!(super::wants_the_person(why), "{why}");
+        }
+        assert!(!super::wants_the_person(
+            "B's bio was set to \"a\" and reads \"b\""
+        ));
     }
 }

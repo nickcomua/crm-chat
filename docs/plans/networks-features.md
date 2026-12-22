@@ -158,7 +158,8 @@ people are made up (A, B, C, "Dana Example", "Eli Example").
 "Shown" is in the person's profile, or the group's; "own" is Settings →
 Accounts → Bio (`ownBio`, `web/src/ownBio.ts`). Telegram's and
 WhatsApp's passed live on 2026-12-22 (one's own, the other side's, a group's
-description); on every other network the shapes are only checked against
+description), and Discord's too (one's own and the other side's, 4 of 4
+scenarios, one run); on every other network the shapes are only checked against
 made-up answers, and *unverified* marks a
 call whose shape itself comes from no client's own code here.
 
@@ -166,7 +167,7 @@ call whose shape itself comes from no client's own code here.
 |---|---|---|---|
 | Telegram | yes (`getUserFullInfo`) | yes (the full info's description) | yes: `setBio`, one line, `bio_length_max` characters (70, 140 with Premium). TDLib sends no text its stored copy already has, so a change first brings that copy up to date, and is read again after |
 | WhatsApp | yes: the text status (emoji and words, `WAWebMexFetchTextStatusListJobQuery`), else the older "about", kept a minute | yes: the group's description | yes: the text status, one line of 139 characters (the length is from memory, *unverified*: the app refuses a longer one itself). Removing it takes the text status away; an older "about" set before may then show again. The app sets the text status because phones no longer read the older one's update |
-| Discord | yes: the profile popout's "About me", kept a minute | no: a group DM has none; a server's description is not shown yet | yes: `PATCH /users/@me/profile`, 190 characters, any lines |
+| Discord | live (2026-12-22): the profile popout's "About me", kept a minute | no: a group DM has none; a server's description is not shown yet | live (2026-12-22): `PATCH /users/@me/profile`, any lines (one line tried live), 190 characters as the web client's form has it (the app refuses a longer one itself; Discord was not sent one) |
 | Signal | yes: the profile's emoji and "about", which presage asks for at most once a day, so a change can take a day to show | yes: the group's description | yes: one line of 140 characters (from memory, *unverified*); the name, picture and emoji stay |
 | Instagram | yes, *unverified*: the profile page's own query (`PolarisProfilePageContentQuery`), kept five minutes; the hover card has no bio | no: Instagram's groups have none | no: the call that changes it is in no part of the web client seen here, and a guessed one on an account is not worth its risk |
 | Slack | yes: the "title" (what someone does), its marks as words | yes: a channel's purpose and topic | yes: `users.profile.set` with `title`, one line; Slack documents no length. Needs the scope `users.profile:write`, which `web/src/slackManifest.json` now asks for: a login made before says `missing_scope` until the Slack app is updated and logged in again |

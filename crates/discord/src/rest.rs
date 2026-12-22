@@ -1139,6 +1139,7 @@ impl RestClient {
                     .or(retry_after_header)
                     .unwrap_or(1.5)
                     .clamp(0.25, 30.0);
+                eprintln!("discord: rate limited on {route_key}, for {wait_secs} s");
                 if attempt < 2 {
                     tokio::time::sleep(Duration::from_secs_f64(wait_secs)).await;
                     continue;
