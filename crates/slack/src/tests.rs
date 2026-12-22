@@ -652,7 +652,7 @@ async fn people_are_found_and_written_to_and_groups_made_and_left() {
 #[tokio::test]
 async fn titles_and_channel_descriptions_are_shown_and_ones_own_title_changes() {
     let fake = with_ann().await;
-    fake.member(member("ME", "Me Example"));
+    fake.member(member("ME", "Name of ME"));
     let mut garden = channel("C9", "garden");
     garden["purpose"] = json!({ "value": "Seeds &amp; <https://garden.example|soil>" });
     garden["topic"] = json!({ "value": "Tomatoes" });
