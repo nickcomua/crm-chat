@@ -147,7 +147,8 @@ impl<P: Protocol> Network for Accounts<P> {
             .find_message(local(id, chat_id)?, message_id)?
             .ok_or_else(|| Error::new("The message is not there any more"))?;
         let features = self.protocol.features();
-        let sent = message.sending.is_none();
+        // An expired one is with nobody else any more.
+        let sent = message.sending.is_none() && !message.expired;
         let own_only = features.delete == Some(DeleteScope::Own);
         Ok(MessageActions {
             can_edit: features.edit && sent && message.outgoing,

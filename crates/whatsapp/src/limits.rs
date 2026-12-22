@@ -396,6 +396,9 @@ pub(crate) async fn watch(inner: Weak<Inner>) {
             if let Err(error) = inner.look_at_limits(view::now()) {
                 log::warn!("whatsapp: {error}");
             }
+            if let Err(error) = inner.expire(view::now()) {
+                log::warn!("whatsapp: {error}");
+            }
         }
         tokio::time::sleep(LOOK).await;
     }

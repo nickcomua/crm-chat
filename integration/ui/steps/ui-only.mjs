@@ -431,6 +431,32 @@ export const uiOnly = [
     await w.page.press('Escape')
     if (!(a.text(0) === 'Off' ? /Off/ : /1 day/).test(text)) throw new Error(`the chat menu reads ${text}`)
   }],
+  [/^(\d+) hours pass on the network$/u, async (w, a) => w.world('clock', { advance: a.n(0) * 3600 })],
+  [
+    // Found in the thread itself: the network has it no more.
+    /^the photo stays with its picture, marked expired$/u,
+    async w =>
+      eventually(
+        DEFAULT,
+        async () => {
+          const { messages } = await w.thread()
+          return messages.some(m => m.expired && !m.mine && m.media.includes('photo')) || { seen: messages.slice(-5) }
+        },
+        'the photo shows, marked expired',
+      ),
+  ],
+  [
+    /^("[^"]*") stays, marked expired$/u,
+    async (w, a) => {
+      const msg = parseMsg(a.text(0))
+      const marked = async () => {
+        const { expired } = await bubbleOf(w, msg)
+        return expired || { seen: 'no expired mark' }
+      }
+      await eventually(DEFAULT, marked, `${showMsg(msg)} is marked expired`)
+      await stays(3_000, marked, `${showMsg(msg)} stays, marked expired`)
+    },
+  ],
   [/^the Auto-delete menu marks 1 day, and only it$/u, async w => {
     await w.chatMenu()
     await w.entry('Auto-delete').click()

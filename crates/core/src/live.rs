@@ -55,6 +55,10 @@ pub enum LiveEvent {
         /// they stay, marked deleted.
         #[serde(skip_serializing_if = "Vec::is_empty")]
         kept: Vec<String>,
+        /// Of the kept, the ones whose disappearing timer ran out: marked
+        /// expired, nobody deleted them.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        expired: Vec<String>,
     },
     /// A message was edited (its text or caption may follow as `Edited`).
     WasEdited { chat_id: String, message_id: String },

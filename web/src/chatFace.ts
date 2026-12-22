@@ -199,6 +199,8 @@ export const ChatLine = Schema.Struct({
   earlier: Schema.optional(Schema.Array(Schema.String)),
   // Deleted in Telegram; this client's copy of what it received.
   deleted: Schema.optional(Schema.Boolean),
+  // Its chat's timer took it, nobody deleted it: a kept copy too.
+  expired: Schema.optional(Schema.Boolean),
   // Pinned in its chat.
   pinned: Schema.optional(Schema.Boolean),
   // The forum topic or comment thread it is in, as that thread's chat id
@@ -595,6 +597,8 @@ export const LiveEvent = UiSchema.TaggedEnum({
     chatId: Schema.String,
     messageIds: Schema.Array(Schema.String),
     kept: Schema.optional(Schema.Array(Schema.String)),
+    // Of the kept ones, those a disappearing timer took.
+    expired: Schema.optional(Schema.Array(Schema.String)),
   },
   WasEdited: { chatId: Schema.String, messageId: Schema.String },
   Reactions: {

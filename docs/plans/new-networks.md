@@ -128,7 +128,10 @@ is not used. Link previews, the one thing that would use it, are not made.
 
 **View-once photos and videos** show like any others, with a mark, and can be
 opened again, saved and forwarded: what was sent to the person is theirs.
-Messages in a chat with a timer do go once the time is up, as on the phone.
+Messages in a chat with a timer stay once the time is up, with their files,
+marked "expired" (`timer.rs`); a file that comes with a timer is fetched
+without waiting for a tap. Clearing one: Delete in its menu, on this device
+only.
 
 **A changed safety number** is trusted, with a note, as Signal's own apps do
 for a contact nobody has verified.

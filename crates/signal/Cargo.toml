@@ -48,4 +48,5 @@ tokio = { version = "1", features = ["macros", "rt", "sync", "time"], optional =
 tracing = { version = "0.1", optional = true }
 
 [dev-dependencies]
+crm-chat-account-kit = { path = "../account-kit", features = ["testing"] }
 crm-chat-network = { path = "../network", features = ["testing"] }

@@ -156,6 +156,8 @@ const readThread = () => {
       edited: m.querySelector('.tg-edited-mark') !== null,
       // Deleted, or view-once media Telegram destroyed, kept here.
       deleted: m.classList.contains('tg-deleted') || m.querySelector('.tg-deleted-mark, .tg-destroyed') !== null,
+      // Kept after its disappearing timer ran out.
+      expired: m.querySelector('.tg-expired-mark') !== null,
       delivery: m.querySelector('.tg-delivery')?.getAttribute('aria-label') ?? undefined,
       failed: m.querySelector('.tg-failed') !== null,
       reactions: [...m.querySelectorAll('.tg-reaction')].map(r => ({

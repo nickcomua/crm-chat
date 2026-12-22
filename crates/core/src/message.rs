@@ -55,6 +55,13 @@ pub struct Message {
     /// Telegram deleted it; this client kept what it had received.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub deleted: bool,
+    /// Its disappearing (auto-delete) timer ran out: it is gone from the
+    /// network, and kept here. Such a message is `deleted` too.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub expired: bool,
+    /// When its timer ends (Unix seconds), where the client goes by it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub expires: Option<i32>,
     /// Pinned in its chat.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub pinned: bool,

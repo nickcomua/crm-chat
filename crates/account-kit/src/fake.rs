@@ -47,6 +47,8 @@ enum Wire {
     Message(Box<Message>, Option<Vec<u8>>),
     Edited(String, String),
     Deleted(Vec<String>),
+    /// The messages' timers ran out.
+    Expired(Vec<String>),
     Reacted(String, Option<String>),
     Read(i64),
     Delivered(i64),
@@ -115,6 +117,15 @@ impl Server {
     /// The person ends this login from their phone.
     pub fn log_out(&self, who: &str) {
         self.tell(who, Wire::LogOut);
+    }
+
+    /// The timer of a message in the chat of `who` with `with` ran out.
+    pub fn expire(&self, who: &str, with: &str, id: &str) {
+        self.publish(
+            with,
+            &format!("{who}<{with}"),
+            Wire::Expired(vec![id.to_owned()]),
+        );
     }
 
     /// The network wants the person first, until `on` is false.
@@ -323,6 +334,7 @@ impl FakeClient {
             }
             Wire::Edited(id, text) => hub.edited(&chat, &id, &text, Vec::new()),
             Wire::Deleted(ids) => hub.deleted(&chat, &ids),
+            Wire::Expired(ids) => hub.expired(&chat, &ids),
             Wire::Reacted(id, emoji) => hub.reaction(&chat, &id, who, emoji.as_deref()),
             Wire::Read(at) => hub.chat(&chat, |row| row.read_out = row.read_out.max(at)),
             Wire::Delivered(at) => hub.chat(&chat, |row| row.delivered = row.delivered.max(at)),

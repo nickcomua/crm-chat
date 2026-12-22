@@ -376,6 +376,8 @@ fn social_message(
         reactions: Vec::new(),
         earlier: Vec::new(),
         deleted: false,
+        expired: false,
+        expires: None,
         pinned: false,
         thread: None,
         comments: None,

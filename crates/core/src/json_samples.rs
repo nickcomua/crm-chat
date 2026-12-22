@@ -105,6 +105,8 @@ fn sample_message() -> crate::Message {
         ],
         earlier: vec!["Hi".to_owned()],
         deleted: true,
+        expired: true,
+        expires: Some(1_700_000_600),
         pinned: true,
         thread: Some("t5".to_owned()),
         comments: Some(4),
@@ -349,6 +351,7 @@ pub(crate) fn samples() -> Vec<(&'static str, String)> {
                     chat_id: "1".to_owned(),
                     message_ids: vec!["2".to_owned(), "3".to_owned()],
                     kept: vec!["3".to_owned()],
+                    expired: vec!["3".to_owned()],
                 },
                 crate::LiveEvent::WasEdited {
                     chat_id: "1".to_owned(),

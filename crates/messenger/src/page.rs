@@ -752,6 +752,7 @@ impl Live {
                 chat_id: namespaced(id, &chat_id),
                 // This client keeps what it received, marked deleted.
                 kept: vec![message_id.clone()],
+                expired: Vec::new(),
                 message_ids: vec![message_id],
             }],
             Event::Reaction {

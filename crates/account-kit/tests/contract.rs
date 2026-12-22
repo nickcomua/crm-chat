@@ -700,3 +700,32 @@ async fn a_profile_has_what_was_shared() {
         .iter()
         .any(|c| c.kind == SharedKind::Links && c.count == 2));
 }
+
+#[tokio::test]
+async fn a_message_whose_timer_ran_out_stays_marked_expired() {
+    let pair = pair().await;
+    pair.b.send(&DIRECT, "soon gone").await.expect("sent");
+    pair.b.send(&DIRECT, "stays").await.expect("sent");
+    let id = pair.until(|all| all.len() == 2).await[0].id.clone();
+    let _ = pair.a.updates("a", true).await.expect("updates");
+    pair.server.expire("a", "b", &id);
+    let all = pair.until(|all| all[0].expired).await;
+    assert_eq!(all[0].text, "soon gone");
+    assert!(all[0].deleted && !all[1].expired && !all[1].deleted);
+    let told = pair.a.updates("a", false).await.expect("updates");
+    assert!(
+        told.iter().any(|event| matches!(
+            event,
+            LiveEvent::Deleted { message_ids, kept, expired, .. }
+                if *message_ids == [id.clone()] && kept == message_ids && expired == message_ids
+        )),
+        "{told:?}"
+    );
+    // Nobody else has it any more: it is only for this device to delete.
+    let deletes = pair.a.deletes().expect("deletes");
+    deletes
+        .delete_messages("a", "a:b", &[id], true)
+        .await
+        .expect("deleted here");
+    assert_eq!(pair.until(|all| all.len() == 1).await[0].text, "stays");
+}

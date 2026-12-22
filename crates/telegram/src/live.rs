@@ -264,10 +264,16 @@ pub fn record(shared: &Shared, client_id: i32, update: Update) {
                 );
             }
             dirty = Some(chat_id);
+            let message = message_from_td(update.message);
+            shared
+                .history
+                .lock()
+                .expect("history")
+                .remember(client_id, chat_id, &message);
             Some(LiveEvent::Sent {
                 chat_id: chat(chat_id),
                 old_id: update.old_message_id.to_string(),
-                message: message_from_td(update.message),
+                message,
             })
         }
         Update::ActiveLiveLocationMessages(update) => {
@@ -359,18 +365,24 @@ pub fn record(shared: &Shared, client_id: i32, update: Update) {
                 update.chat_id,
                 &update.message_ids,
             );
-            let kept_ids = changes
-                .iter()
-                .filter_map(|change| match change {
-                    Change::Deleted { message, .. } => Some(message.id.clone()),
-                    Change::Edited { .. } => None,
-                })
-                .collect();
+            let taken = |all: bool| {
+                changes
+                    .iter()
+                    .filter_map(|change| match change {
+                        Change::Deleted { message, .. } if all || message.expired => {
+                            Some(message.id.clone())
+                        }
+                        _ => None,
+                    })
+                    .collect::<Vec<_>>()
+            };
+            let (kept_ids, expired) = (taken(true), taken(false));
             kept.extend(changes);
             Some(LiveEvent::Deleted {
                 chat_id: chat(update.chat_id),
                 message_ids: update.message_ids.iter().map(i64::to_string).collect(),
                 kept: kept_ids,
+                expired,
             })
         }
         Update::DeleteMessages(update) => {
@@ -388,6 +400,7 @@ pub fn record(shared: &Shared, client_id: i32, update: Update) {
                 chat_id: chat(update.chat_id),
                 message_ids: scheduled,
                 kept: Vec::new(),
+                expired: Vec::new(),
             })
         }
         Update::ChatPosition(update) => {
@@ -557,6 +570,7 @@ async fn settle_uploads(
                                 chat_id: chat_id.clone(),
                                 message_ids: vec![old_id.clone(), message.id.clone()],
                                 kept: Vec::new(),
+                                expired: Vec::new(),
                             });
                             continue;
                         }
@@ -569,6 +583,7 @@ async fn settle_uploads(
                                 chat_id: chat_id.clone(),
                                 message_ids: vec![old_id.clone(), message.id.clone()],
                                 kept: Vec::new(),
+                                expired: Vec::new(),
                             });
                             settled.push(LiveEvent::Message {
                                 chat_id: chat_id.clone(),
@@ -760,6 +775,7 @@ mod tests {
             chat_id: "acct:7".into(),
             message_ids: vec!["5".into()],
             kept: Vec::new(),
+            expired: Vec::new(),
         };
         assert_eq!(
             serde_json::to_value(&event).unwrap(),
@@ -814,6 +830,7 @@ mod tests {
                 chat_id: "a:1".into(),
                 message_ids: vec![index.to_string()],
                 kept: Vec::new(),
+                expired: Vec::new(),
             });
         }
         assert_eq!(queue.events.len(), QUEUE_LIMIT);

@@ -235,6 +235,9 @@ pub struct Message {
     pub earlier: Vec<String>,
     /// Deleted for everyone; this client kept what it had received.
     pub deleted: bool,
+    /// Nobody deleted it: its disappearing timer ran out (`timers.rs`).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub expired: bool,
     pub forwarded: bool,
     /// An outgoing message's ticks.
     pub receipt: Receipt,
@@ -342,6 +345,12 @@ pub enum Update {
         chat_id: String,
         message_ids: Vec<String>,
         kept: bool,
+    },
+    /// Messages whose disappearing timer ran out: kept, marked deleted and
+    /// expired.
+    Expired {
+        chat_id: String,
+        message_ids: Vec<String>,
     },
     /// A person (their dialog) came online or went offline; `last_seen`
     /// (Unix seconds) when they share it.

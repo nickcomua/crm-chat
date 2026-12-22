@@ -2182,6 +2182,9 @@ fn message_from_td(message: types::Message) -> Message {
         }),
         _ => None,
     };
+    // The chat's auto-delete timer, counted from when the message was sent.
+    let expires = (message.auto_delete_in > 0.0)
+        .then(|| places::now().saturating_add(message.auto_delete_in.ceil() as i32));
     let forward = message.forward_info.as_ref().map(origin::forward_of);
     let reactions = message
         .interaction_info
@@ -2204,6 +2207,8 @@ fn message_from_td(message: types::Message) -> Message {
         reactions,
         earlier: Vec::new(),
         deleted: false,
+        expired: false,
+        expires,
         pinned: message.is_pinned,
         thread: threads::thread_name(message.topic_id.as_ref()),
         comments,

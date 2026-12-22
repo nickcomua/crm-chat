@@ -408,6 +408,61 @@ async fn edits_and_deletes_keep_their_copies_until_forgotten() {
     assert!(messages.iter().all(|m| m.text != "B deletes this"));
 }
 
+/// The owner's rule for every network: a chat's timer takes nothing from this
+/// client. What B sent and what A sent both stay, marked expired.
+#[tokio::test]
+async fn a_message_whose_timer_ran_out_stays_marked_expired() {
+    let network = online("expired").await;
+    network
+        .auto_delete()
+        .expect("auto-delete")
+        .set_auto_delete(A, DIRECT, 86_400)
+        .await
+        .expect("set");
+    let b = network.peer_b();
+    b.send(&Conversation::Direct, "gone in a day")
+        .await
+        .expect("sent");
+    network
+        .send_message(A, DIRECT, "mine too", None, &SendOptions::default())
+        .await
+        .expect("sent");
+    settled(&network, DIRECT).await;
+    let _ = network.updates(A, true).await;
+    network
+        .write(|state| {
+            state.world.clock_offset += 86_400 + 60;
+            state.tick();
+            Ok(())
+        })
+        .expect("a day on");
+    let messages = network.messages(A, DIRECT, None).await.expect("history");
+    for text in ["gone in a day", "mine too"] {
+        let kept = messages.iter().find(|m| m.text == text).expect("stays");
+        assert!(kept.deleted && kept.expired, "{text}");
+    }
+    let events = network.updates(A, false).await.expect("events");
+    let expired: Vec<&String> = events
+        .iter()
+        .filter_map(|event| match event {
+            LiveEvent::Deleted { kept, expired, .. } => {
+                assert_eq!(kept, expired);
+                Some(expired)
+            }
+            _ => None,
+        })
+        .flatten()
+        .collect();
+    assert_eq!(expired.len(), 2);
+    // B's own app has neither.
+    assert!(b
+        .received(&Conversation::Direct)
+        .await
+        .expect("seen")
+        .iter()
+        .all(|m| m.text != "mine too"));
+}
+
 #[tokio::test]
 async fn ghost_mode_reads_here_only() {
     let network = online("ghost").await;

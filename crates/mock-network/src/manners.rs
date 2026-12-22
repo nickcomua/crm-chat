@@ -205,10 +205,12 @@ pub fn dressed(pose: Network, event: LiveEvent) -> LiveEvent {
             chat_id,
             message_ids,
             kept,
+            expired,
         } => LiveEvent::Deleted {
             chat_id,
             message_ids: message_ids.into_iter().map(shown).collect(),
             kept: kept.into_iter().map(shown).collect(),
+            expired: expired.into_iter().map(shown).collect(),
         },
         LiveEvent::WasEdited {
             chat_id,

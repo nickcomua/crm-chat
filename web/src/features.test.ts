@@ -958,6 +958,73 @@ test('live edits keep the earlier text and deletes keep a copy', () => {
   }).pipe(Effect.scoped, Effect.runSync)
 })
 
+test('a message whose timer ran out stays, marked expired, mine too', () => {
+  Effect.gen(function* () {
+    const s = yield* Story.make(App, {})
+    s.given(openAnn).send(
+      Message.ReceivedLive({
+        accountId: 'a',
+        events: [
+          LiveEvent.Deleted({
+            chatId: 'a:1',
+            messageIds: ['1048576', '2097152'],
+            kept: ['1048576', '2097152'],
+            expired: ['1048576'],
+          }),
+        ],
+      }),
+    )
+    const lines = s.model.faces.find(item => item.id === 'a:1')?.lines ?? []
+    expect(lines.map(line => [line.id, line.deleted, line.expired])).toEqual([
+      ['1048576', true, true],
+      ['2097152', true, undefined],
+    ])
+  }).pipe(Effect.scoped, Effect.runSync)
+})
+
+test('an expired message says so quietly, and can be deleted here', () => {
+  Effect.gen(function* () {
+    const s = yield* HtmlScene.make(App, {})
+    s.given(
+      UiStruct.evolve(openAnn, {
+        faces: faces =>
+          faces.map(item => ({
+            ...item,
+            lines: item.lines.map(line =>
+              line.id === '1048576'
+                ? { ...line, deleted: true, expired: true }
+                : line,
+            ),
+          })),
+        messageMenu: Option.some({
+          chatId: 'a:1',
+          messageId: '1048576',
+          x: 10,
+          y: 10,
+          actions: Option.some({
+            canEdit: false,
+            canDeleteForAll: false,
+            canDeleteForSelf: true,
+            canReply: false,
+            canTranslate: false,
+            canPin: false,
+            reactions: [],
+          }),
+        }),
+      }),
+    )
+      .expectMount(SwipeGestures({ back: true, reply: true }))
+      .expectMount(EmojiField({ text: '' }))
+      .expectMount(RecordButton({}))
+      .expect(HtmlLocator.role('region', { name: 'Open chat' }))
+      .toHaveText(/expired/)
+      .expect(HtmlLocator.role('menuitem', { name: 'Delete' }))
+      .toExist()
+      .expect(HtmlLocator.role('menuitem', { name: 'Reply' }))
+      .toBeAbsent()
+  }).pipe(Effect.scoped, Effect.runSync)
+})
+
 test('photos picked together go as one album, with the reply', () => {
   Effect.gen(function* () {
     const s = yield* Story.make(App, {})

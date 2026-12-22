@@ -916,6 +916,7 @@ impl Live {
                     chat_id: viewer.chat_id(chat),
                     message_ids: vec![page_id(*id)],
                     kept: Vec::new(),
+                    expired: Vec::new(),
                 }];
                 events.extend(state.rows(viewer, &[chat.to_owned()].into()));
                 events

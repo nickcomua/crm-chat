@@ -12,6 +12,7 @@
 //! - `convert`: Signal's messages to and from the kit's.
 //! - `store`: what presage keeps (keys, sessions, contacts, groups), in
 //!   `signal.db` in the account's directory.
+//! - `timer`: disappearing messages, which stay here marked expired.
 
 #[cfg(feature = "agpl-signal")]
 mod client;
@@ -21,6 +22,8 @@ mod convert;
 mod people;
 #[cfg(feature = "agpl-signal")]
 mod store;
+#[cfg(feature = "agpl-signal")]
+mod timer;
 
 #[cfg(feature = "agpl-signal")]
 pub use client::{accounts, Signal};

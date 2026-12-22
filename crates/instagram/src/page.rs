@@ -1354,6 +1354,7 @@ impl Live {
                 message_ids: self.part_ids(&message_id),
                 // This client keeps no messages of its own.
                 kept: Vec::new(),
+                expired: Vec::new(),
             }],
             model::LiveEvent::Reactions {
                 chat_id,
@@ -2275,6 +2276,7 @@ impl Accounts {
             chat_id: chat_id.to_owned(),
             message_ids,
             kept: Vec::new(),
+            expired: Vec::new(),
         }]);
         Ok(())
     }
