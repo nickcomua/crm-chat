@@ -160,6 +160,7 @@ struct Link<'a> {
 
 impl download::Fresh for Link<'_> {
     async fn fresh(&self) -> Result<LinkMedia> {
+        self.client.youtube.forget_visitor();
         self.client.resolve(self.url).await
     }
 }

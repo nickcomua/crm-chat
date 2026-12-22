@@ -241,12 +241,14 @@ pub(crate) trait Fresh: Sync {
     fn fresh(&self) -> impl std::future::Future<Output = Result<LinkMedia>> + Send;
 }
 
-/// How often a link is asked for a new address.
-const FRESH: u32 = 3;
+/// How often a link is asked for a new address. Of YouTube's new visitors
+/// about one in three was refused (2026-12-22), each apart from the last.
+const FRESH: u32 = 5;
 
 /// Downloads `media`'s item `index` as [`download`] does. An address the
-/// site refuses is replaced by a new one from the link: YouTube now and then
-/// gives out one it then answers with 403. `media` is then the new answer.
+/// site refuses is replaced by a new one from the link: YouTube gives some
+/// visitors addresses of which it serves the first megabyte only, and answers
+/// 403 for the rest (`youtube`). `media` is then the new answer.
 pub(crate) async fn download_from(
     http: &Http,
     link: &impl Fresh,
