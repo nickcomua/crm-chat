@@ -636,6 +636,11 @@ export const uiOnly = [
     await w.page.locator('.tg-open-chat .tg-message').filter({ hasText: a.text(1) }).last().getByRole('button', { name, exact: true }).click()
   }],
   [/^A opens the chat with B again$/u, async w => w.open(B_ROW)],
+  [/^A chooses the folder "([^"]*)"$/u, async (w, a) => {
+    await w.page.getByRole('tab', { name: a.text(0), exact: true }).first().click()
+    await w.page.locator(`[role=tab][aria-label="${a.text(0)}"][aria-selected=true]`).waitFor({ timeout: DEFAULT })
+  }],
+  [/^the chat with B is still open beside the list$/u, async w => stays(2_000, async () => (await w.openTitle()) === w.titleOf(B_ROW), 'the chat stays open')],
   [/^the message field has the focus$/u, async w => eventually(DEFAULT, () => fieldFocused(w), 'the field has the focus')],
   [/^the phone's keyboard is open$/u, skipOn(['web', 'desktop'], 'only a phone has a keyboard on screen')],
   [/^the message field is empty$/u, async w => eventually(DEFAULT, async () => (await fieldText(w))?.trim() === '', 'the field is empty')],

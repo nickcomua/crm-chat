@@ -33,6 +33,12 @@ Feature: Moving around
     When A swipes right on the chat
     Then the chat list shows
 
+  @shell:desktop @shell:web
+  Scenario: A folder changes the list and leaves the open chat open
+    Given A has the chat with B open
+    When A chooses the folder "Groups"
+    Then the chat with B is still open beside the list
+
   Scenario: A found message opens highlighted
     Given A has the chat with B open
     And B sends "find and jump"

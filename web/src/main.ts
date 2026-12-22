@@ -3659,12 +3659,8 @@ export const update = AppDef.update({
     }
     return $.evolve({ theme })
   },
-  ClickedFolder: ($, { folder }) =>
-    storeDraft($).evolve({
-      folder,
-      draft: '',
-      maybeOpenChatId: Option.none(),
-    }),
+  // The open chat stays open: a folder only changes the list beside it.
+  ClickedFolder: ($, { folder }) => $.evolve({ folder }),
   UpdatedAnswer: ($, { value }) => $.evolve({ answer: value }),
   UpdatedQuery: ($, { value }) =>
     $.evolve({
@@ -5608,14 +5604,8 @@ export const update = AppDef.update({
       messageId,
     ),
   SwipedBack: $ => Topics.back($, threadSteps),
-  ClickedArchive: $ =>
-    storeDraft($).evolve({
-      archiveOpen: open => !open,
-      draft: '',
-      maybeOpenChatId: Option.none(),
-      ...leftChat,
-      ...closedMenus,
-    }),
+  // As a folder does: the open chat stays.
+  ClickedArchive: $ => $.evolve({ archiveOpen: open => !open, ...closedMenus }),
   OpenedChatMenu: ($, { chatId, x, y }) =>
     $.evolve({ ...closedMenus, chatMenu: Option.some({ chatId, x, y }) }),
   ClosedChatMenu: $ => $.evolve({ chatMenu: Option.none() }),
