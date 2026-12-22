@@ -139,7 +139,9 @@ pub fn png(width: u32, height: u32, seed: u8) -> Vec<u8> {
 /// A PNG of one colour.
 pub fn solid_png(width: u32, height: u32, rgb: [u8; 3]) -> Vec<u8> {
     // Each row: filter byte 0 (none), then the colour `width` times.
-    let row: Vec<u8> = std::iter::once(0).chain(rgb.repeat(width as usize)).collect();
+    let row: Vec<u8> = std::iter::once(0)
+        .chain(rgb.repeat(width as usize))
+        .collect();
     let raw = row.repeat(height as usize);
     let mut out = vec![0x89, b'P', b'N', b'G', 0x0d, 0x0a, 0x1a, 0x0a];
     let mut header = Vec::new();
@@ -164,7 +166,7 @@ pub fn tgs() -> Vec<u8> {
 }
 
 /// `data` as a gzip file of stored (uncompressed) deflate blocks.
-fn gzip_stored(data: &[u8]) -> Vec<u8> {
+pub(crate) fn gzip_stored(data: &[u8]) -> Vec<u8> {
     let zlib = zlib_stored(data);
     // The deflate blocks without zlib's 2-byte header and 4-byte checksum.
     let deflate = &zlib[2..zlib.len() - 4];

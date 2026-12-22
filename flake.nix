@@ -1076,6 +1076,18 @@
           mkdir -p "$CRM_CHAT_UI_WORK"
           exec ${pkgs.nodejs}/bin/node ${uiRunner}/integration/ui/run.mjs ${uiRunner}
         '';
+        # `nix run .#perf-ui`: how fast the desktop app is with a heavy
+        # account (integration/ui/perf.mjs, which names its settings).
+        # CRM_CHAT_DESKTOP_APP and CRM_CHAT_MOCK_HOST may name another build,
+        # to compare.
+        perfUi = pkgs.writeShellScript "crm-chat-perf-ui" ''
+          set -euo pipefail
+          app=''${CRM_CHAT_DESKTOP_APP:-} host=''${CRM_CHAT_MOCK_HOST:-}
+          ${uiEnv}
+          export CRM_CHAT_DESKTOP_APP=''${app:-$CRM_CHAT_DESKTOP_APP}
+          export CRM_CHAT_MOCK_HOST=''${host:-$CRM_CHAT_MOCK_HOST}
+          exec ${pkgs.nodejs}/bin/node ${uiRunner}/integration/ui/perf.mjs
+        '';
         loginTestAccount = pkgs.writeShellScript "crm-chat-login-test-account" ''
           set -euo pipefail
           export PATH=${
@@ -1553,6 +1565,10 @@
             integration-test-ui = {
               type = "app";
               program = "${integrationTestUi}";
+            };
+            perf-ui = {
+              type = "app";
+              program = "${perfUi}";
             };
             login-test-account = {
               type = "app";

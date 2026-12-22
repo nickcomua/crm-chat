@@ -310,6 +310,14 @@ async fn world(network: &MockNetwork, op: &str, body: Value) -> Result<Value> {
             })?;
             json!({})
         }
+        "seed_heavy" => {
+            network.write(|state| state.seed_heavy(&whole(&body)?))?;
+            json!({})
+        }
+        "traffic" => {
+            network.write(|state| state.traffic(&whole(&body)?))?;
+            json!({})
+        }
         "clock" => {
             let set: Option<i64> = arg_or(&body, "set", None)?;
             let advance: Option<i64> = arg_or(&body, "advance", None)?;

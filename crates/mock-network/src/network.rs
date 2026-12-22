@@ -209,7 +209,10 @@ impl MockNetwork {
         let mut state = self.lock();
         state.tick();
         let answer = change(&mut state);
-        state.save();
+        // A heavy world is written when asked only (`crate::heavy`).
+        if !state.world.heavy {
+            state.save();
+        }
         drop(state);
         self.after_change();
         answer
@@ -879,7 +882,7 @@ impl Network for MockNetwork {
                 if state.tick() {
                     state.save();
                 }
-                state.session(id)?;
+                let folders = crate::heavy::folders(state.session(id)?);
                 let connect = Self::connect_time(&state);
                 let connection = state.connection(id, connect)?;
                 let limit = Duration::from_millis(state.world.settings.poll_ms);
@@ -902,6 +905,9 @@ impl Network for MockNetwork {
                 if first || rt.last_conn != Some(connection) {
                     out.push(LiveEvent::Connection { state: connection });
                     rt.last_conn = Some(connection);
+                    if first && !folders.is_empty() {
+                        out.push(LiveEvent::Folders { folders });
+                    }
                     first = false;
                 }
                 if !rt.cut() {
