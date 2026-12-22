@@ -62,8 +62,8 @@ Feature: The media viewer
     Given B sends <video>
     When A opens B's last video
     Then the clip plays in the viewer, its picture moving on
-    When A seeks the viewer's clip on to 18 seconds
-    Then the clip plays on from 18 seconds, its picture moving on
+    When A seeks the viewer's clip on to 35 seconds
+    Then the clip plays on from 35 seconds, its picture moving on
     When A seeks the viewer's clip back to 2 seconds
     Then the clip plays on from 2 seconds, its picture moving on
 

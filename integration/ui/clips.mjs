@@ -16,7 +16,7 @@ import { promisify } from 'node:util'
 
 const run = promisify(execFile)
 
-export const CLIP_SECONDS = 30
+export const CLIP_SECONDS = 60
 
 /** How each clip is made: what the scenarios call it, and ffmpeg's part of it. */
 const SHAPES = {

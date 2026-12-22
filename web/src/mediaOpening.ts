@@ -1,16 +1,35 @@
 import { onWebKitGtk } from './webKitGtk'
 
 /*
- * Opening and closing media files in the Linux app. WebKitGTK 2.54.1 has two
- * faults there. A big file of the page's own (a `blob:` address) now and
- * then does not open: it fails, or never loads, about once in ten times for
- * 48 MB, and opens when tried again. And closing a file while its first data
- * comes in freezes the whole page: the page waits for the player's thread,
- * and that thread for the page.
+ * Opening, playing and closing media files in the Linux app. WebKitGTK
+ * 2.54.1 has three faults there.
+ *
+ * - A file of the page's own (a `blob:` address) past 2 MiB now and then
+ *   does not open: the player reads it through a 2 MiB ring, whose start is
+ *   written over while the player still counts on it. It fails, or never
+ *   loads, and opens when tried again. What the network sends is served to
+ *   the page instead (`servedMediaUrl` in telegram.ts); a file being sent is
+ *   not.
+ * - A served file can stop for good while it plays: the player pauses to
+ *   buffer, has its data back before that pause is done, and never plays on
+ *   (`MediaPlayerPrivateGStreamer::updateStates`). A seek sets it going.
+ * - Closing a file while its first data comes in freezes the whole page: the
+ *   page waits for the player's thread, and that thread for the page.
  */
 
-/** How long a file may take to open before it is opened again. */
-export const STUCK_AFTER_MS = 3_000
+/** How long a file may take to open before it is opened again. That closes
+ *  it, which must not hit one that is only slow: on a busy machine a chat's
+ *  GIFs take seconds. */
+export const STUCK_AFTER_MS = 10_000
+/** How long a file that plays may stand still before it is nudged; twice as
+ *  long each time that did not help, as a big video on a slow machine
+ *  starts over from each seek. */
+export const NUDGE_AFTER_MS = 1_500
+/** What counts as moving on after a nudge, in seconds. */
+const MOVED_BY = 0.5
+/** How far a nudge moves it, in seconds: a seek to where it is does nothing. */
+const NUDGE_SECONDS = 0.05
+const LOOK_EVERY_MS = 500
 /** How often a file is opened before giving up. */
 const OPENINGS = 3
 
@@ -93,6 +112,50 @@ const onceOpen = (media: HTMLMediaElement, then: () => void) => {
   }
 }
 
+const moving = new WeakSet<HTMLMediaElement>()
+
+/** Nudges a served file each time it stands still while it plays, until it
+ *  is paused or ends. */
+export const keepMoving = (
+  media: HTMLMediaElement,
+  webKitGtk = onWebKitGtk(),
+): void => {
+  if (!webKitGtk || !media.src.startsWith('http') || moving.has(media)) {
+    return
+  }
+  moving.add(media)
+  let at = media.currentTime
+  let since = performance.now()
+  let wait = NUDGE_AFTER_MS
+  let nudgedTo: number | undefined
+  const timer = setInterval(() => {
+    if (media.paused || media.ended) {
+      clearInterval(timer)
+      moving.delete(media)
+      return
+    }
+    const now = performance.now()
+    if (
+      media.currentTime !== at ||
+      media.seeking ||
+      media.readyState === 0 ||
+      leaving.has(media)
+    ) {
+      at = media.currentTime
+      since = now
+      if (nudgedTo !== undefined && Math.abs(at - nudgedTo) >= MOVED_BY) {
+        nudgedTo = undefined
+        wait = NUDGE_AFTER_MS
+      }
+    } else if (now - since >= wait) {
+      since = now
+      wait *= 2
+      nudgedTo = at + NUDGE_SECONDS
+      media.currentTime = nudgedTo
+    }
+  }, LOOK_EVERY_MS)
+}
+
 /**
  * Changes to a media element that plays one file after another: in the Linux
  * app one asked for while a file is still opening waits until it is open, as
@@ -161,7 +224,8 @@ export const letGo = (
   })
 }
 
-/** Opens again what does not open in the page (`opened`). */
+/** Opens again what does not open in the page (`opened`), and nudges what
+ *  stands still (`keepMoving`). */
 export const watchOpenings = (
   root: Document,
   webKitGtk = onWebKitGtk(),
@@ -171,6 +235,15 @@ export const watchOpenings = (
   }
   const watched = new WeakSet<HTMLMediaElement>()
   // Media events do not bubble.
+  root.addEventListener(
+    'play',
+    ({ target }) => {
+      if (target instanceof HTMLMediaElement) {
+        keepMoving(target, webKitGtk)
+      }
+    },
+    true,
+  )
   root.addEventListener(
     'loadstart',
     ({ target }) => {
