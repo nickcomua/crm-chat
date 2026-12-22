@@ -8,6 +8,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use crm_chat_core as core;
+use crm_chat_network::pace::Pace;
 
 use super::{lock, Accounts, Clock, OVERVIEW};
 use crate::fake::{Instagram, Instead};
@@ -382,6 +383,58 @@ async fn a_check_stops_every_request_until_it_is_done() {
         server.counts(),
         asked(&[("page", 1), ("socket", 1), (THREAD, 1)])
     );
+    accounts.close().await;
+    std::fs::remove_dir_all(root).unwrap();
+}
+
+/// The person is done while the app is looking, and Instagram's answer is
+/// from before: it loads the page once more, instead of leaving them paused
+/// until the next look. Once, however often they say so and however long
+/// Instagram goes on asking.
+#[tokio::test(flavor = "multi_thread")]
+async fn who_is_done_during_a_look_is_not_left_waiting() {
+    let (root, server) = (root(), Instagram::with_chats(10).await);
+    logged_in(&root);
+    server.answer_page(Some(Instead::Redirect("/challenge/x/")));
+    // A clock that stands: no look comes by itself.
+    let accounts = Accounts {
+        clock: Arc::new(|| 1_797_000_000),
+        ..accounts(&root, &server)
+    };
+    accounts.restore().await.unwrap();
+    let live = accounts.live("acc").await.unwrap();
+    let looks_in = async |seconds: u64| {
+        until(&format!("a look in {seconds} s"), async || {
+            live.pacer.look(Pace::look_in) == Some(Duration::from_secs(seconds))
+        })
+        .await;
+    };
+    let one = asked(&[("page", 1)]);
+    looks_in(300).await;
+    assert_eq!(server.counts(), one);
+
+    // Still not done.
+    server.slow.send_replace(true);
+    accounts.try_again("acc").await.unwrap();
+    until("a look", async || server.counts() == one).await;
+    for _ in 0..3 {
+        accounts.try_again("acc").await.unwrap();
+    }
+    server.slow.send_replace(false);
+    looks_in(1_200).await;
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    assert_eq!(server.counts(), one);
+
+    // Done by then.
+    server.slow.send_replace(true);
+    accounts.try_again("acc").await.unwrap();
+    until("a look", async || server.counts() == one).await;
+    server.answer_page(None);
+    accounts.try_again("acc").await.unwrap();
+    server.slow.send_replace(false);
+    ready(&accounts).await;
+    assert_eq!(server.counts().get("page"), Some(&1));
+    drop(live);
     accounts.close().await;
     std::fs::remove_dir_all(root).unwrap();
 }

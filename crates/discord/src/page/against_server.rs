@@ -7,7 +7,7 @@ use std::sync::atomic::AtomicI64;
 use futures_util::{SinkExt, StreamExt};
 use serde_json::{json, Value};
 use tokio::net::{TcpListener, TcpStream};
-use tokio::sync::broadcast;
+use tokio::sync::{broadcast, watch};
 use tokio_tungstenite::tungstenite::Message as WsMessage;
 
 use super::tests::{block_on, saved_account, until, SOON};
@@ -22,6 +22,8 @@ struct Gateway {
     asked: Arc<Mutex<Vec<&'static str>>>,
     /// A dispatch for the open connection, or none to hang up.
     say: broadcast::Sender<Option<Value>>,
+    /// While true, a `READY` stays on its way.
+    slow: watch::Sender<bool>,
     port: u16,
 }
 
@@ -32,6 +34,7 @@ impl Gateway {
             required: Arc::default(),
             asked: Arc::default(),
             say: broadcast::channel(16).0,
+            slow: watch::Sender::new(false),
             port: listener.local_addr().expect("an address").port(),
         };
         let serving = gateway.clone();
@@ -65,11 +68,13 @@ impl Gateway {
                     };
                     let answer = match frame["op"].as_u64() {
                         Some(2) => {
+                            // Read first: who hears the question may change it.
+                            let required = *self.required.lock().unwrap();
                             self.asked.lock().unwrap().push("identify");
                             json!({ "op": 0, "s": 1, "t": "READY", "d": {
                                 "v": 9, "session_id": "s1",
                                 "resume_gateway_url": format!("ws://127.0.0.1:{}", self.port),
-                                "required_action": *self.required.lock().unwrap(),
+                                "required_action": required,
                                 "user": { "id": "1", "username": "tester", "discriminator": "0",
                                     "global_name": null, "avatar": null },
                             } })
@@ -80,6 +85,7 @@ impl Gateway {
                         }
                         _ => continue,
                     };
+                    let _ = self.slow.subscribe().wait_for(|slow| !slow).await;
                     let _ = ws.send(text(answer)).await;
                 }
             }
@@ -130,6 +136,21 @@ async fn hears(gateway: &Gateway, what: &[&str]) {
         tokio::time::sleep(SOON).await;
     }
     assert_eq!(gateway.asked(), what);
+}
+
+/// Waits until the account has taken in the answer to its last look: it is
+/// due again in `seconds`.
+async fn looks_in(rt: &AccountRuntime, seconds: u64) {
+    let due = Some(Duration::from_secs(seconds));
+    let mut left = None;
+    for _ in 0..1_000 {
+        left = rt.pacer.look(|pace, now| pace.look_in(now));
+        if left == due {
+            return;
+        }
+        tokio::time::sleep(SOON).await;
+    }
+    panic!("looks in {left:?}, not {due:?}");
 }
 
 const A_MOMENT: Duration = Duration::from_millis(300);
@@ -189,10 +210,9 @@ fn a_paused_account_connects_again_only_to_look() {
         assert_eq!(gateway.asked(), Vec::<&str>::new());
         now.fetch_add(301, Ordering::SeqCst);
         rt.retry_now.notify_one();
-        hears(&gateway, &["identify"]).await;
+        looks_in(&rt, 600).await;
         tokio::time::sleep(A_MOMENT).await;
-        let left = rt.pacer.look(|pace, now| pace.look_in(now));
-        assert_eq!(left, Some(Duration::from_secs(600)));
+        assert_eq!(gateway.asked(), ["identify"]);
         accounts.close().await;
 
         // The next start of the app waits as well.
@@ -203,11 +223,56 @@ fn a_paused_account_connects_again_only_to_look() {
         assert_eq!(gateway.asked(), Vec::<&str>::new());
         // "I've done it", too early: asked once. Then it is.
         accounts.try_again("dc-1").await.expect("looks");
-        hears(&gateway, &["identify"]).await;
-        until(&rt, Connection::ActionRequired).await;
+        looks_in(&rt, 1_200).await;
         tokio::time::sleep(A_MOMENT).await;
+        assert_eq!(gateway.asked(), ["identify"]);
         gateway.require(None);
         accounts.try_again("dc-1").await.expect("looks");
+        until(&rt, Connection::Ready).await;
+        assert_eq!(gateway.asked(), ["identify"]);
+        assert!(!rt.paused());
+        accounts.close().await;
+        let _ = tokio::fs::remove_dir_all(&root).await;
+    });
+}
+
+/// The person is done while the app is looking, and Discord's answer is from
+/// before: it looks once more, instead of leaving them paused until the next
+/// look. Once, however often they say so.
+#[test]
+fn who_is_done_during_a_look_is_not_left_waiting() {
+    block_on(async {
+        let root = saved_account("meanwhile").await;
+        let (gateway, now) = (Gateway::new().await, Arc::new(AtomicI64::new(1_000)));
+        gateway.require(Some(PHONE));
+        let accounts = gateway.accounts(&root, &now);
+        let rt = open(&accounts).await;
+        looks_in(&rt, 300).await;
+        hears(&gateway, &["identify"]).await;
+
+        // On the open connection, and still not done.
+        gateway.slow.send_replace(true);
+        accounts.try_again("dc-1").await.expect("looks");
+        hears(&gateway, &["identify"]).await;
+        for _ in 0..3 {
+            accounts.try_again("dc-1").await.expect("looks");
+        }
+        gateway.slow.send_replace(false);
+        looks_in(&rt, 1_200).await;
+        tokio::time::sleep(A_MOMENT).await;
+        assert_eq!(gateway.asked(), ["identify"]);
+        accounts.close().await;
+
+        // As the app starts, and done by then.
+        let accounts = gateway.accounts(&root, &now);
+        let rt = open(&accounts).await;
+        until(&rt, Connection::ActionRequired).await;
+        gateway.slow.send_replace(true);
+        accounts.try_again("dc-1").await.expect("looks");
+        hears(&gateway, &["identify"]).await;
+        gateway.require(None);
+        accounts.try_again("dc-1").await.expect("looks");
+        gateway.slow.send_replace(false);
         until(&rt, Connection::Ready).await;
         assert_eq!(gateway.asked(), ["identify"]);
         assert!(!rt.paused());

@@ -11,7 +11,7 @@ use futures_util::{SinkExt, StreamExt};
 use serde_json::{json, Value};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::{TcpListener, TcpStream};
-use tokio::sync::broadcast;
+use tokio::sync::{broadcast, watch};
 use tokio_tungstenite::tungstenite::Message as WsMessage;
 use tokio_tungstenite::WebSocketStream;
 use url::Url;
@@ -172,6 +172,8 @@ struct World {
 pub struct Instagram {
     world: Arc<Mutex<World>>,
     wake: broadcast::Sender<Option<(i64, Value)>>,
+    /// While true, every answer over HTTP stays on its way.
+    pub slow: watch::Sender<bool>,
     port: u16,
 }
 
@@ -265,6 +267,7 @@ impl Instagram {
                 follows: std::collections::BTreeSet::new(),
             })),
             wake: broadcast::channel(256).0,
+            slow: watch::Sender::new(false),
             port,
         };
         let serving = server.clone();
@@ -481,6 +484,7 @@ impl Instagram {
             "HTTP/1.1 {status} X\r\ncontent-length: {}\r\n{extra}connection: close\r\n\r\n{body}",
             body.len()
         );
+        let _ = self.slow.subscribe().wait_for(|slow| !slow).await;
         let _ = stream.write_all(answer.as_bytes()).await;
         let _ = stream.shutdown().await;
     }

@@ -9,7 +9,7 @@ use std::sync::{Arc, Mutex};
 use crm_chat_core::{Activity, MediaKind, Network, Person, Story, StoryAuthor};
 use crm_chat_network::{Error, LoginKind, LoginMethod, LoginPage, Result, WindowLogin};
 use serde_json::json;
-use tokio::sync::mpsc;
+use tokio::sync::{mpsc, watch};
 
 use crate::model::{Media, Message, Reaction, Reply};
 use crate::protocol::{
@@ -79,6 +79,9 @@ struct World {
     asks: bool,
     /// How often a client connected.
     runs: usize,
+    /// The connections up to this one are answered, once it is set; the
+    /// later ones wait.
+    answered: Option<watch::Sender<usize>>,
 }
 
 /// The network both sides are on.
@@ -138,6 +141,14 @@ impl Server {
 
     pub fn runs(&self) -> usize {
         self.world().runs
+    }
+
+    /// From now on a client that connects hears nothing until its
+    /// connection, the `run`th, is answered.
+    pub fn answer_up_to(&self, run: usize) {
+        let mut world = self.world();
+        let answered = world.answered.get_or_insert_with(|| watch::Sender::new(0));
+        answered.send_replace(run);
     }
 
     fn tell(&self, who: &str, wire: Wire) {
@@ -352,14 +363,19 @@ impl Client for FakeClient {
     async fn run(&self) -> End {
         let hub = &self.hub;
         let (sender, mut receiver) = mpsc::unbounded_channel();
-        {
+        let (run, asks, answered) = {
             let mut world = self.server.world();
             world.runs += 1;
-            if world.asks {
-                return End::ActionRequired {
-                    page: ACTION_PAGE.to_owned(),
-                };
-            }
+            let answered = world.answered.as_ref().map(watch::Sender::subscribe);
+            (world.runs, world.asks, answered)
+        };
+        if let Some(mut answered) = answered {
+            let _ = answered.wait_for(|up_to| *up_to >= run).await;
+        }
+        if asks {
+            return End::ActionRequired {
+                page: ACTION_PAGE.to_owned(),
+            };
         }
         self.server
             .world()

@@ -13,7 +13,7 @@ use futures_util::{SinkExt, StreamExt};
 use serde_json::{json, Value};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::{TcpListener, TcpStream};
-use tokio::sync::{broadcast, mpsc};
+use tokio::sync::{broadcast, mpsc, watch};
 use tokio_tungstenite::tungstenite::Message as WsMessage;
 
 use super::{lock, Accounts, Opener, Source, Start};
@@ -47,6 +47,8 @@ struct Messenger {
     world: Arc<Mutex<World>>,
     /// The number of the message that came, or none to hang up.
     wake: broadcast::Sender<Option<usize>>,
+    /// While true, the answer for the page stays on its way.
+    slow: watch::Sender<bool>,
     port: u16,
 }
 
@@ -91,6 +93,7 @@ impl Messenger {
                 asked: Vec::new(),
             })),
             wake: broadcast::channel(64).0,
+            slow: watch::Sender::new(false),
             port,
         };
         let serving = server.clone();
@@ -222,6 +225,7 @@ impl Messenger {
             "HTTP/1.1 {status} X\r\ncontent-length: {}\r\n{extra}connection: close\r\n\r\n{body}",
             body.len()
         );
+        let _ = self.slow.subscribe().wait_for(|slow| !slow).await;
         let _ = stream.write_all(answer.as_bytes()).await;
         let _ = stream.shutdown().await;
     }
@@ -550,7 +554,80 @@ async fn a_checkpoint_stops_every_request_until_it_is_done() {
     server.world().redirect = None;
     accounts.try_again("a").await.expect("looks");
     until(&accounts, core::Connection::Ready).await;
-    assert_eq!(server.asked()[..4], FIRST);
+    // One page and one socket; the two databases go side by side.
+    let asked = server.asked();
+    assert_eq!(asked[..2], FIRST[..2]);
+    assert!(asked[2..]
+        .iter()
+        .all(|what| what != "page" && what != "socket"));
+    accounts.close().await;
+    std::fs::remove_dir_all(root).expect("cleans up");
+}
+
+/// The person is done while the app is looking, and Facebook's answer is
+/// from before: it loads the page once more, instead of leaving them paused
+/// until the next look. Once, however often they say so and however long
+/// Facebook goes on asking.
+#[tokio::test(flavor = "multi_thread")]
+async fn who_is_done_during_a_look_is_not_left_waiting() {
+    let (root, server) = (logged_in(), Messenger::new().await);
+    server.world().redirect = Some("/checkpoint/1/?next=x");
+    let accounts = Accounts {
+        clock: Arc::new(|| 1_797_000_000),
+        ..server.accounts(&root)
+    };
+    accounts.restore().await.expect("restores");
+    let live = accounts.live("a").await.expect("open");
+    let looks_in = async |seconds: u64| {
+        let mut left = None;
+        for _ in 0..1_000 {
+            left = live.pacer.look(pace::Pace::look_in);
+            if left == Some(Duration::from_secs(seconds)) {
+                return;
+            }
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+        panic!("looks in {left:?}, not {seconds} s");
+    };
+    let loads_the_page = async || {
+        for _ in 0..1_000 {
+            if !server.world().asked.is_empty() {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+        assert_eq!(server.asked(), ["page"]);
+    };
+    looks_in(300).await;
+    loads_the_page().await;
+
+    // Still not done.
+    server.slow.send_replace(true);
+    accounts.try_again("a").await.expect("looks");
+    loads_the_page().await;
+    for _ in 0..3 {
+        accounts.try_again("a").await.expect("looks");
+    }
+    server.slow.send_replace(false);
+    looks_in(1_200).await;
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    assert_eq!(server.asked(), ["page"]);
+
+    // Done by then.
+    server.slow.send_replace(true);
+    accounts.try_again("a").await.expect("looks");
+    loads_the_page().await;
+    server.world().redirect = None;
+    accounts.try_again("a").await.expect("looks");
+    server.slow.send_replace(false);
+    until(&accounts, core::Connection::Ready).await;
+    // One page and one socket; the two databases go side by side.
+    let asked = server.asked();
+    assert_eq!(asked[..2], FIRST[..2]);
+    assert!(asked[2..]
+        .iter()
+        .all(|what| what != "page" && what != "socket"));
+    drop(live);
     accounts.close().await;
     std::fs::remove_dir_all(root).expect("cleans up");
 }

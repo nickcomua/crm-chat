@@ -147,7 +147,7 @@ A **full reload** loads the network's web page for its tokens and does the first
 
 - **Nothing goes out for the account:** no sync, poll, send or push registration.
 - **The app shows it** above the chat list, with the network's own page to open and "I've done it". We never answer a challenge.
-- **It looks again** after 5 minutes, doubling up to 20 hours, or at once when the person says it is done. A check that comes back within a day goes on from the last pause.
+- **It looks again** after 5 minutes, doubling up to 20 hours, or at once when the person says it is done. Said while a look is under way, that brings one more after it, however often they press: the answer coming may be from before they did it. X and LinkedIn begin the look again instead, as their client may be waiting out a limit. A check that comes back within a day goes on from the last pause.
 - **What counts as one:**
   - Instagram: a redirect to such a page, or `checkpoint_required`, `challenge_required`, `consent_required`, `feedback_required` in an answer.
   - Messenger: a redirect to such a page, or an answer that names one (`checkpoint_url`, `redirect`).

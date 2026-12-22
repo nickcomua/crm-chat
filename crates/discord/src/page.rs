@@ -1379,6 +1379,7 @@ async fn rest_while_asked(rt: &std::sync::Weak<AccountRuntime>) {
             rt.set_connection(Connection::ActionRequired);
         }
         if left.is_zero() {
+            rt.pacer.change(|pace, _| pace.look_begins());
             return;
         }
         let retry_now = Arc::clone(&rt.retry_now);

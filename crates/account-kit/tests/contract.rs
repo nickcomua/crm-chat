@@ -578,6 +578,53 @@ async fn an_account_holds_still_while_the_network_wants_the_person() {
     again.close().await;
 }
 
+/// The person says it is done in the moment the answer to a look comes, and
+/// that answer is from before: the app looks once more, and only once.
+#[tokio::test]
+async fn who_is_done_as_a_look_ends_is_not_left_waiting() {
+    let pair = pair().await;
+    pair.server.ask_person("a", true);
+    let is = |wanted: Connection| {
+        let network = pair.a.clone();
+        async move {
+            for _ in 0..500 {
+                if network.connection("a").await.ok() == Some(wanted) {
+                    return;
+                }
+                tokio::time::sleep(Duration::from_millis(5)).await;
+            }
+            panic!("not {wanted:?}");
+        }
+    };
+    is(Connection::ActionRequired).await;
+    let mut run = pair.server.runs();
+    pair.server.answer_up_to(run);
+    pair.a.try_again("a").await.unwrap();
+    // Which of the two the account hears first is a matter of luck.
+    for round in 0..40 {
+        run += 1;
+        for _ in 0..200 {
+            if pair.server.runs() >= run {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+        assert_eq!(pair.server.runs(), run, "looks, round {round}");
+        pair.server.answer_up_to(run);
+        for _ in 0..3 {
+            pair.a.try_again("a").await.unwrap();
+        }
+    }
+    // The last one is answered, and nobody asks again.
+    run += 1;
+    pair.server.answer_up_to(run);
+    is(Connection::ActionRequired).await;
+    tokio::time::sleep(Duration::from_millis(100)).await;
+    is(Connection::ActionRequired).await;
+    assert_eq!(pair.server.runs(), run);
+    pair.a.close().await;
+}
+
 /// The live rows of a chat, until one is as `wanted`.
 async fn row_until(pair: &Pair, chat: &str, wanted: impl Fn(&ChatPreview) -> bool) {
     for _ in 0..200 {
