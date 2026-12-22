@@ -201,9 +201,9 @@ mock) is for the shared scenario; the page does not offer it.
 ## Telegram and WhatsApp
 
 What the shared scenarios did between the test accounts A and B on the real
-networks (`integration/networks`), from one full run of each on 2026-12-22 at
-6113c21c ([the results](#the-full-runs-of-2026-12-22)), except where a row names
-an earlier one.
+networks (`integration/networks`), from one full run of each on 2026-12-22,
+Telegram at da564f39 and WhatsApp at 6113c21c
+([the results](#the-full-runs-of-2026-12-22)).
 "Live" means every scenario that needs the capability and could run passed;
 "part live" names what could not run. "Mock only" means that
 no real account was tried.
@@ -229,8 +229,8 @@ no real account was tried.
 | matchContacts [T2] [W3] | live | live |
 | profilePhotos, ownPhotos [T5] [W4] [W6] | live, a group's too | live, a group's too |
 | ownBio, and a group's description | live | live |
-| stories [T3] [W5] | live: listed, seen without the author being told, answered (on an earlier build the same day; B may post no story until about 28 December) | live, the same |
-| posts [T4] | live: listed, and one sent to a chat (the earlier build too) | no: WhatsApp has no posts on a profile |
+| stories [T3] [W5] | live: listed, seen without the author being told, answered (with A and B swapped: B may post no story until about 28 December) | live, the same |
+| posts [T4] | live: listed, and one sent to a chat (swapped too) | no: WhatsApp has no posts on a profile |
 | firstMessage (the whole history) | live | no |
 | ghost | live | no |
 | readReceipts | live | live. Sent, delivered, read apart (`deliveryReceipts`): mock only, B's phone would have to be offline |
@@ -239,43 +239,48 @@ no real account was tried.
 | logging out, and a session ended elsewhere | live, on a spare login | mock only: it would end a saved session |
 | loginQr | live | live as far as showing a code and a fresh one after it; linking by it: mock only |
 | loginCode, loginPassword | mock only: no test number (`loginPhone`) | no |
-| push, pushContent | live; while Telegram limits registrations (`FLOOD_WAIT`, about seven minutes in the full run) no push address is registered | **failing**: no Web Push arrives ([android-native-push.md](android-native-push.md)) |
+| push, pushContent | live; while Telegram limits registrations (`FLOOD_WAIT`, about 20 minutes in the full run) no push address is registered | **failing**: no Web Push arrives ([android-native-push.md](android-native-push.md)) |
 | nativePush | on a phone only, outside the scenarios | no |
 
 ### The full runs of 2026-12-22
 
-Commit 6113c21c, test accounts A and B. Each account's bio, name and photos
-were saved first and were the same afterwards. No security check or logout.
+Test accounts A and B. Each account's bio, name and photos were saved first and
+were the same afterwards. No security check or logout.
 
-| | Passed | Failed | Skipped |
-|---|---|---|---|
-| Telegram | 211 | 9 | 16 |
-| WhatsApp | 153 | 7 | 76 |
+| | Commit | Passed | Failed | Skipped |
+|---|---|---|---|---|
+| Telegram | da564f39 | 213 | 8 | 16 |
+| WhatsApp | 6113c21c | 153 | 7 | 76 |
 
-Telegram, failed:
+WhatsApp was not run again: its crate did not change between the two commits,
+and the shared code only gained the word `deleteForAll`.
+
+Telegram, failed; each passed when run again on the same commit:
 
 - Five story and post scenarios ("A sees B's posts", "A sends B's post to a
   chat", "B's story is among A's stories", "B's story is seen without B being
   told", "A replies to B's story"): Telegram lets B post no more stories this
-  week. They passed with A and B swapped on an earlier build that day.
+  week. All five passed with A and B swapped.
 - "The push address outlasts a restart" and "An address given while offline is
   registered once A is online": Telegram limited the registrations
-  (`FLOOD_WAIT` of about seven minutes). Both passed after the wait.
-- "Messages sent while A was offline arrive, counted unread" (4 unread, not 3):
-  a fault in the app. Telegram counts a scheduled message that went out while
-  the app was closed as unread for its own sender, and reading the chat up to
-  the newest incoming message left it so. Fixed since
-  (`crates/telegram/src/schedule.rs`, `went_out`), with a scenario of its own.
-- "A scheduled message waits, then goes when sent now": the message was at
-  Telegram, but missing from A's list for 15 seconds right after a restart. It
-  passed when run again; the cause is not known.
+  (`FLOOD_WAIT` of about 20 minutes). Both passed after the wait.
+- "An unmuted chat notifies again": no notification within 15 seconds, where it
+  usually takes one or two. The cause is not known; it may be that A went
+  offline before Telegram had the unmuting.
 
-The run then ended in a crash, after its last result: TDLib crashes when the
-program quits while it runs, which could happen to the desktop app too. Fixed
-since (`crates/telegram/src/quit.rs`): quitting closes the clients first.
+An earlier full run the same day, at 6113c21c (211 passed, 9 failed), found two
+faults in the app, both fixed before da564f39:
 
-With both fixes, 32 of 32 unread, restart, catch-up and scheduling scenarios and
-the new one passed live the same day, and the program ended cleanly.
+- A scheduled message that went out while the app was closed left its chat at
+  1 unread, because Telegram counts it as unread for its own sender
+  (`crates/telegram/src/schedule.rs`, `went_out`).
+- TDLib could crash when the program quit while it was busy. Quitting now
+  closes the clients first (`crates/telegram/src/quit.rs`), and the full run
+  ended cleanly.
+
+In that run "A scheduled message waits, then goes when sent now" also failed
+once: the message was missing from A's list for 15 seconds right after a
+restart, but not lost. It has passed in every run since; the cause is not known.
 
 Telegram, skipped, for want of: a test number (`loginPhone`, 2), a login window
 (1), a push only a phone can read (1), a third account (10), a phone that is
