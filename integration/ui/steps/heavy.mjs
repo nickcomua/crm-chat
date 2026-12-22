@@ -59,8 +59,9 @@ export const heavySteps = [
           found?.click()
           return found !== undefined
         }, a.text(0))
+      // It is one of the newest: at the list's top.
       await scroll(w, '.chat-row', -100_000, 2)
-      for (let n = 0; n < 60 && !(await row()); n += 1) await scroll(w, '.chat-row', 400, 2)
+      await eventually(DEFAULT, row, 'the chat is in the list')
       await eventually(DEFAULT, async () => (await count(w, '.tg-open-chat .tg-message[data-message-id]')) > 0, 'its messages show')
     },
   ],

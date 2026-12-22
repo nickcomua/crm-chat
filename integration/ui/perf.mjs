@@ -201,6 +201,7 @@ class Perf {
       // Down the whole list; again with more time to draw, if it was missed.
       for (const wait of [2, 6]) {
         if (find() === undefined) list.scrollTop = 0
+        for (let drawn = 0; drawn < 10 && find() === undefined; drawn += 1) await frame()
         for (let n = 0; n < 250 && find() === undefined; n += 1) {
           for (let drawn = 0; drawn < wait; drawn += 1) await frame()
           if (find() === undefined) list.scrollTop += 500
@@ -253,17 +254,27 @@ class Perf {
 const LIST = '.chat-row'
 const THREAD = '.tg-open-chat .tg-message'
 
-/** Scrolls what holds `inside` by `by` px before each of `count` frames. */
-const scroll = (perf, inside, by, count) =>
-  perf.evaluate(
-    async ([selector, step, times]) => {
-      const area = globalThis.crmPerf.scroller(selector)
-      return globalThis.crmPerf.frames(times, () => {
-        area.scrollTop += step
-      })
-    },
-    [inside, by, count],
-  )
+/**
+ * Scrolls what holds `inside` by `by` px before each of `count` frames. A
+ * few at a time: one call into the page may take five minutes at most.
+ */
+const scroll = async (perf, inside, by, count) => {
+  const lengths = []
+  for (let left = count; left > 0; left -= 60) {
+    lengths.push(
+      ...(await perf.evaluate(
+        async ([selector, step, times]) => {
+          const area = globalThis.crmPerf.scroller(selector)
+          return globalThis.crmPerf.frames(times, () => {
+            area.scrollTop += step
+          })
+        },
+        [inside, by, Math.min(60, left)],
+      )),
+    )
+  }
+  return lengths
+}
 
 /** What is measured, in order. Each answers its numbers. */
 const PHASES = {
@@ -344,18 +355,12 @@ const PHASES = {
     return { ...frames(answer), webCpu: web, waited }
   },
   open: async perf => {
-    const out = {}
-    for (const [name, title] of [['long', 'Long 1'], ['media', 'Media 1'], ['mediaAgain', 'Media 1']]) {
-      if (name === 'mediaAgain') await perf.openChat('Long 1')
-      await perf.calm(600, 15_000)
-      await perf.counts()
-      out[`${name}Ms`] = round(await perf.openChat(title))
-      await perf.calm(600, 15_000)
-      const counted = await perf.counts()
-      out[`${name}Calls`] = sum(counted.calls)
-      out[`${name}KB`] = Math.round(sum(counted.bytes) / 1024)
-    }
-    return out
+    await perf.calm(600, 15_000)
+    await perf.counts()
+    const ms = round(await perf.openChat('Long 1'))
+    await perf.calm(600, 15_000)
+    const counted = await perf.counts()
+    return { ms, calls: sum(counted.calls), KB: Math.round(sum(counted.bytes) / 1024) }
   },
   threadScroll: async perf => {
     await perf.openChat('Long 1')
@@ -364,19 +369,6 @@ const PHASES = {
     const messages = await perf.evaluate(() => document.querySelectorAll('.tg-message').length)
     const { nodes } = await perf.counts()
     return { ...frames(answer), webCpu: web, waited, messages, nodes }
-  },
-  mediaScroll: async perf => {
-    await perf.openChat('Media 2')
-    await perf.calm(600, 15_000)
-    const { answer, web, waited } = await perf.busy(() => scroll(perf, THREAD, -160, 240))
-    return { ...frames(answer), webCpu: web, waited }
-  },
-  // A media channel is open, its GIFs and stickers playing, and nothing else.
-  mediaIdle: async perf => {
-    await perf.openChat('Media 3')
-    await delay(4000)
-    const { web, waited, webShare, appShare } = await perf.busy(() => delay(10_000))
-    return { webShare, appShare, waited }
   },
   typing: async perf => {
     await perf.openChat('Long 2')
@@ -397,7 +389,7 @@ const PHASES = {
   },
   // From chat to chat, and what stays behind.
   switching: async perf => {
-    const chats = (await perf.titles()).filter(title => title !== '' && title !== 'Test forum').slice(0, 12)
+    const chats = (await perf.titles()).filter(title => title !== '' && title !== 'Test forum' && !title.startsWith('Media ')).slice(0, 12)
     const memoryNow = async () => ({ web: await memory(perf.pids.web), app: await memory(perf.pids.app) })
     for (const title of chats) await perf.openChat(title)
     await perf.calm(600, 15_000)
@@ -411,6 +403,35 @@ const PHASES = {
     const after = await memoryNow()
     const counted = await perf.counts()
     return { ...spread(times), webCpu: web, waited, calls: sum(counted.calls), urls: counted.urls - counted.revoked, webMB: after.web, webGrowthMB: after.web - before.web, appGrowthMB: after.app - before.app, nodes: counted.nodes }
+  },
+  // The media channels come last: a page playing videos can stop dead in
+  // WebKitGTK's GStreamer, and nothing after that would be measured.
+  mediaOpen: async perf => {
+    const out = {}
+    for (const [name, title] of [['first', 'Media 1'], ['again', 'Media 1']]) {
+      if (name === 'again') await perf.openChat('Long 1')
+      await perf.calm(600, 15_000)
+      await perf.counts()
+      out[`${name}Ms`] = round(await perf.openChat(title))
+      await perf.calm(600, 15_000)
+      const counted = await perf.counts()
+      out[`${name}Calls`] = sum(counted.calls)
+      out[`${name}KB`] = Math.round(sum(counted.bytes) / 1024)
+    }
+    return out
+  },
+  mediaScroll: async perf => {
+    await perf.openChat('Media 2')
+    await perf.calm(600, 15_000)
+    const { answer, web, waited } = await perf.busy(() => scroll(perf, THREAD, -160, 240))
+    return { ...frames(answer), webCpu: web, waited }
+  },
+  // A media channel is open, its GIFs and stickers playing, and nothing else.
+  mediaIdle: async perf => {
+    await perf.openChat('Media 3')
+    await delay(4000)
+    const { web, waited, webShare, appShare } = await perf.busy(() => delay(10_000))
+    return { webShare, appShare, waited }
   },
 }
 
