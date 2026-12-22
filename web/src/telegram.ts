@@ -34,7 +34,7 @@ import { diag, since } from './diag'
 import type { Chat } from './generated/core'
 import { type LinkAnswer, LinkSite } from './linkMedia'
 import type { LoginMethod } from './login'
-import { letGo, opened } from './mediaOpening'
+import { NO_SIZE, STILL_SIDE, type Still, factsOf } from './mediaFacts'
 import { MessageDetails } from './messageInfo'
 import { Network, ReportedFeatures } from './networks'
 import { Contact, Location } from './places'
@@ -43,13 +43,15 @@ import { Schedule, type SendOptions, sendOptionsArg } from './sendOptions'
 import { musicType, readTags, smallCover } from './songTags'
 import { wasmInvoke } from './telegramWasm'
 import {
+  PIECE_BYTES,
+  type SendPiece,
   dropPart,
   inOrder,
   readBase64,
   streamFile,
   withinAfter,
 } from './upload'
-import { setSilent } from './webKitGtk'
+import { onWebKitGtk } from './webKitGtk'
 
 const isRecord = (value: unknown): value is Record<string, unknown> =>
   typeof value === 'object' && value !== null
@@ -109,6 +111,29 @@ const accountInvoke =
   (id: string): Invoke =>
   (name, args) =>
     invoke(commandFor(id, name), args)
+
+/**
+ * A piece of a picked file for an account's client as its bytes
+ * (desktop/src/dispatch.rs, `piece`), in the Linux app; none elsewhere.
+ */
+const rawPiece = (id: string): SendPiece | undefined => {
+  const internals: unknown = Reflect.get(globalThis, '__TAURI_INTERNALS__')
+  const call: unknown = isRecord(internals)
+    ? Reflect.get(internals, 'invoke')
+    : undefined
+  return typeof call !== 'function' || !onWebKitGtk()
+    ? undefined
+    : (bytes, offset, part) =>
+        Promise.resolve(
+          call(commandFor(id, 'upload_part'), bytes, {
+            headers: {
+              'piece-account': id,
+              'piece-offset': String(offset),
+              ...(part === undefined ? {} : { 'piece-part': part }),
+            },
+          }),
+        )
+}
 
 /**
  * The networks this shell has a client for. The browser has Telegram only;
@@ -1043,98 +1068,21 @@ export const setStickerPackInstalled = async (
   await accountCall(id, 'set_sticker_pack_installed', { setId, installed })
 }
 
-/** Width, height and duration the browser can read from a chosen file. */
-const measure = async (
-  file: File,
-): Promise<{ width: number; height: number; duration: number }> => {
-  const none = { width: 0, height: 0, duration: 0 }
-  const url = URL.createObjectURL(file)
-  try {
-    if (file.type.startsWith('image/')) {
-      const image = new Image()
-      image.src = url
-      await image.decode()
-      return { ...none, width: image.naturalWidth, height: image.naturalHeight }
-    }
-    if (file.type.startsWith('video/') || file.type.startsWith('audio/')) {
-      const element = document.createElement(
-        file.type.startsWith('video/') ? 'video' : 'audio',
-      )
-      element.preload = 'metadata'
-      element.src = url
-      await opened(element, 'loadedmetadata')
-      const video = element instanceof HTMLVideoElement ? element : undefined
-      const measured = {
-        width: video?.videoWidth ?? 0,
-        height: video?.videoHeight ?? 0,
-        duration: Number.isFinite(element.duration)
-          ? Math.round(element.duration)
-          : 0,
-      }
-      letGo(element)
-      return measured
-    }
-    return none
-  } catch {
-    return none
-  } finally {
-    URL.revokeObjectURL(url)
-  }
-}
-
-// Thumbnails Telegram clients send with a video: JPEG, at most 320 px.
-const THUMBNAIL_SIDE = 320
-
-/**
- * A still frame of a video as a JPEG thumbnail, which Telegram clients send
- * along: without one the video shows as an empty box. undefined when the
- * browser cannot decode the video.
- */
 /** A still the page already made (a round video's), as an upload's. */
 const stillOf = async (still: Blob, side: number) => {
-  const shown = Math.min(side, THUMBNAIL_SIDE)
+  const shown = Math.min(side, STILL_SIDE)
   return { data: await readBase64(still), width: shown, height: shown }
 }
 
-const videoThumbnail = async (
-  file: File,
-): Promise<{ data: string; width: number; height: number } | undefined> => {
-  const url = URL.createObjectURL(file)
-  try {
-    const video = document.createElement('video')
-    setSilent(video, true)
-    video.preload = 'auto'
-    video.playsInline = true
-    video.src = url
-    await opened(video, 'loadeddata')
-    // A moment in, past a possibly black first frame.
-    await new Promise<void>(resolve => {
-      video.onseeked = () => resolve()
-      video.currentTime = Math.min(0.5, (video.duration || 0) / 2)
-    })
-    const scale = Math.min(
-      1,
-      THUMBNAIL_SIDE / Math.max(video.videoWidth, video.videoHeight, 1),
-    )
-    const width = Math.max(1, Math.round(video.videoWidth * scale))
-    const height = Math.max(1, Math.round(video.videoHeight * scale))
-    const canvas = document.createElement('canvas')
-    canvas.width = width
-    canvas.height = height
-    canvas.getContext('2d')?.drawImage(video, 0, 0, width, height)
-    letGo(video)
-    const blob = await new Promise<Blob | null>(resolve =>
-      canvas.toBlob(resolve, 'image/jpeg', 0.82),
-    )
-    return blob === null
-      ? undefined
-      : { data: await readBase64(blob), width, height }
-  } catch {
-    return undefined
-  } finally {
-    URL.revokeObjectURL(url)
-  }
-}
+/** A video's still as an upload carries it. */
+const uploadStill = async (still: Still | undefined) =>
+  still === undefined
+    ? undefined
+    : {
+        data: await readBase64(still.blob),
+        width: still.width,
+        height: still.height,
+      }
 
 /**
  * How a picked file is sent, by its type, as Telegram does: images as
@@ -1202,7 +1150,7 @@ const voiceWaveform = async (file: File): Promise<string> => {
 const songOf = async (file: File) => {
   const { title, artist, cover, tagged } = await readTags(file, file.name)
   const small =
-    cover === undefined ? undefined : await smallCover(cover, THUMBNAIL_SIDE)
+    cover === undefined ? undefined : await smallCover(cover, STILL_SIDE)
   return {
     // Without tags the file's own name shows, as Telegram's apps show it.
     ...(tagged ? { title, performer: artist } : {}),
@@ -1250,7 +1198,7 @@ const upload = async (
     kind === 'audio' && picked.type !== musicType(picked)
       ? new File([picked], picked.name, { type: musicType(picked) })
       : picked
-  const none = { width: 0, height: 0, duration: 0 }
+  const facts = factsOf(picked)
   const start = performance.now()
   // How long each step took, for the timing log.
   const steps: Array<string> = []
@@ -1260,7 +1208,13 @@ const upload = async (
       return result
     })
   diag(`send ${kind}: preparing ${file.size} bytes`)
-  const streamed = streamFile(accountInvoke(id), id, file)
+  const streamed = streamFile(
+    accountInvoke(id),
+    id,
+    file,
+    PIECE_BYTES,
+    rawPiece(id),
+  )
   // The message waits for the bytes anyway, and handing over a big file
   // keeps the page busy: what is read from it has its seconds after that.
   const within = <A>(ms: number, work: Promise<A>, fallback: A) =>
@@ -1268,7 +1222,7 @@ const upload = async (
   const [part, size, waveform, thumbnail, song] = await Promise.all([
     step('stream', streamed),
     known.duration === undefined
-      ? step('measure', within(3_000, measure(file), none))
+      ? step('measure', within(3_000, facts.size, NO_SIZE))
       : Promise.resolve({
           width: known.side ?? 0,
           height: known.side ?? 0,
@@ -1283,7 +1237,10 @@ const upload = async (
       ? stillOf(known.still, known.side)
       : (kind === 'video' || kind === 'videoNote' || kind === 'animation') &&
           file.type.startsWith('video/')
-        ? step('still', within(STILL_WAIT_MS, videoThumbnail(file), undefined))
+        ? step(
+            'still',
+            within(STILL_WAIT_MS, facts.still.then(uploadStill), undefined),
+          )
         : Promise.resolve(undefined),
     kind === 'audio'
       ? step('tags', within(5_000, songOf(file), {}))

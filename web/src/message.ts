@@ -28,6 +28,7 @@ import { linkMediaMessages } from './linkMedia'
 import { LoginMethod } from './login'
 import { messageInfoMessages } from './messageInfo'
 import { Network, ReportedFeatures } from './networks'
+import { outgoingKey } from './outgoingSchema'
 import { ownBioMessages } from './ownBioSchema'
 import { ownPhotoMessages } from './ownPhotosSchema'
 import { peopleMessages } from './people'
@@ -63,7 +64,8 @@ export const AudioTrack = Schema.Struct({
 })
 export type AudioTrack = typeof AudioTrack.Type
 
-// A File is not plain data: it travels in a message, never in the Model.
+// A File is not plain data: it travels in a message, and is in the Model only
+// while it waits to be sent (sendPreview.ts, outgoing.ts).
 const Files = Schema.Array(Schema.instanceOf(File))
 
 export const Message = UiSchema.TaggedEnum({
@@ -335,12 +337,26 @@ export const Message = UiSchema.TaggedEnum({
     id: Schema.String,
     line: ChatLine,
     localUrl: Schema.optional(Schema.String),
+    sending: outgoingKey,
+  },
+  // What a file on its way looks like (outgoing.ts).
+  SawOutgoing: {
+    id: Schema.String,
+    size: Schema.optional(
+      Schema.Struct({
+        width: Schema.Number,
+        height: Schema.Number,
+        duration: Schema.Number,
+      }),
+    ),
+    still: Schema.optional(Schema.String),
   },
   FailedSend: {
     id: Schema.String,
     text: Schema.String,
     error: Schema.String,
     replyTo: Schema.optional(Schema.String),
+    sending: outgoingKey,
   },
   // The thread scrolled: its first row shown, and whether its end is in view.
   ScrolledThread: {
@@ -597,11 +613,11 @@ export const Message = UiSchema.TaggedEnum({
     pinned: Schema.Boolean,
     error: Schema.String,
   },
-  // An album went out: its messages, and what was picked for each.
+  // An album went out: its messages.
   SentAlbum: {
     id: Schema.String,
     lines: Schema.Array(ChatLine),
-    localUrls: Schema.Array(Schema.String),
+    sending: outgoingKey,
   },
 })
 export type Message = typeof Message.Type

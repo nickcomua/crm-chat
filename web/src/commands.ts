@@ -19,6 +19,8 @@ import {
 } from './chatFace'
 import { desktopNotified } from './laterClient'
 import { Message } from './message'
+import { forget, keepSend } from './outgoingKept'
+import { albumArgs, outgoingKey } from './outgoingSchema'
 import {
   PushUnavailable,
   closeChatNotifications,
@@ -823,38 +825,46 @@ export const SendSticker = Command.make(
 
 /**
  * Photos and videos picked together, sent as one album, as Telegram groups
- * them. What was picked shows at once while it uploads.
+ * them (outgoing.ts shows them meanwhile).
  */
 export const SendAlbum = Command.make(
   'SendAlbum',
   {
-    args: {
-      accountId: Schema.String,
-      chatId: Schema.String,
-      files: Schema.Array(Schema.instanceOf(File)),
-      caption: Schema.String,
-      replyTo: Schema.optional(Schema.String),
-      batch: Schema.optional(Schema.String),
-    },
+    args: { ...albumArgs, sending: outgoingKey },
   },
-  ({ accountId, chatId, files, caption, replyTo, batch }) =>
-    Effect.tryPromise(() =>
-      sendAlbum(accountId, chatId, files, caption, replyTo, batch),
-    ).pipe(
+  ({ accountId, chatId, files, caption, replyTo, batch, sending }) =>
+    Effect.tryPromise(async () => {
+      if (sending !== undefined) {
+        keepSend(
+          sending,
+          { accountId, chatId, caption },
+          files.map(file => ({ file, kind: kindForFile(file) })),
+        )
+      }
+      const messages = await sendAlbum(
+        accountId,
+        chatId,
+        files,
+        caption,
+        replyTo,
+        batch,
+      )
+      forget(sending === undefined ? [] : [sending])
+      return messages
+    }).pipe(
       Effect.match({
         onSuccess: messages =>
           Message.SentAlbum({
             id: chatId,
             lines: messages.map(lineFrom),
-            localUrls: files.map(file =>
-              isVisual(kindForFile(file)) ? URL.createObjectURL(file) : '',
-            ),
+            sending,
           }),
         onFailure: error =>
           Message.FailedSend({
             id: chatId,
             text: caption,
             error: desktopFailure(error.cause),
+            sending,
           }),
       }),
     ),

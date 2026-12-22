@@ -20,6 +20,7 @@ import {
   backMessage,
   initialModel,
 } from './main'
+import { LookAtOutgoing } from './outgoing'
 import { RecordButton } from './recordButton'
 import { batchesOf } from './sendPreview'
 import { DropPictures, OpenSendPreview, sendHeading } from './sendPreviewView'
@@ -154,6 +155,8 @@ test('picked files wait for Send, with the composer text as their caption', () =
     const failed = Message.FailedSend({ id: 'a:1', text: '', error: 'test' })
     s.resolve(DropPictures, Message.CompletedQuietly())
       .resolve(SendAlbum, failed)
+      .resolve(LookAtOutgoing, Message.SawOutgoing({ id: '' }))
+      .resolve(LookAtOutgoing, Message.SawOutgoing({ id: '' }))
       .resolve(SendMedia, failed)
   }).pipe(Effect.scoped, Effect.runSync)
 })
@@ -182,6 +185,8 @@ test('a network without albums gets the photos one by one, as one batch', () => 
     s.resolve(DropPictures, Message.CompletedQuietly())
       .resolve(SendMedia, failed)
       .resolve(SendMedia, failed)
+      .resolve(LookAtOutgoing, Message.SawOutgoing({ id: '' }))
+      .resolve(LookAtOutgoing, Message.SawOutgoing({ id: '' }))
   }).pipe(Effect.scoped, Effect.runSync)
 })
 

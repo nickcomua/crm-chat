@@ -40,6 +40,7 @@ import { type Model, customEmojiShown, isServerId, loadedFile } from './main'
 import { albumCell, mediaBubble, mediaLayout } from './mediaView'
 import { Message } from './message'
 import { canInChat, networkOfChat, selectedNetwork } from './networks'
+import { isOutgoing, withOutgoing } from './outgoing'
 import { locationView } from './placesView'
 import type { Poll } from './poll'
 import { pollView } from './pollView'
@@ -810,7 +811,8 @@ const failedRow = (
           ? 'Not sent'
           : `Not sent: ${reason}.`,
       ),
-      line.failed?.retry === true && canInChat(model, chatId, 'resend')
+      line.failed?.retry === true &&
+        (isOutgoing(messageId) || canInChat(model, chatId, 'resend'))
         ? h.button
             .class(failedActionClass)
             .attrs({ type: 'button', 'aria-label': 'Retry sending' })
@@ -1031,7 +1033,8 @@ export const threadView = (
   face: ChatFace,
   h: Html.H<Message>,
 ) => {
-  if (face.lines.length === 0) {
+  const lines = withOutgoing(model, chat.id, face)
+  if (lines.length === 0) {
     const encrypted = encryptedChat(model, chat.id)
     if (encrypted === 'Group') {
       return h.div
@@ -1079,7 +1082,7 @@ export const threadView = (
         restoreOffer(model, chat.id, face, h),
       )
   }
-  const rows = rowsOf(face.lines)
+  const rows = rowsOf(lines)
   const jump = Option.getOrUndefined(
     Option.filter(model.jump, current => current.chatId === chat.id),
   )

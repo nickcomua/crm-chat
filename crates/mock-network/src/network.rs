@@ -1088,6 +1088,22 @@ impl Network for MockNetwork {
 
     async fn send_media(&self, id: &str, chat_id: &str, upload: Upload) -> Result<Message> {
         let (key, thread) = self.chat(id, chat_id)?;
+        if crate::manners::Sends::of(self.inner.pose).uploads_first() {
+            let (content, file_id, big) = self.write(|state| {
+                let content = Self::upload_content(state, &upload)?;
+                let file_id = content.media.as_ref().map_or(0, |m| m.file_id);
+                Ok((content, file_id, Self::big(state, file_id)))
+            })?;
+            if let Some(total) = big {
+                self.transfer(id, file_id, total, true).await;
+            }
+            return self
+                .send(|state| {
+                    let message_id = state.post(Who::device(id), &key, thread, content)?;
+                    Self::message_in(state, id, &key, message_id)
+                })
+                .await;
+        }
         let (message, big) = self
             .send(|state| {
                 let mut content = Self::upload_content(state, &upload)?;

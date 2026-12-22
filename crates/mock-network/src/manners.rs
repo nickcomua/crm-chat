@@ -51,6 +51,12 @@ impl Sends {
         matches!(self, Self::Later | Self::LaterSameId | Self::ToldThenLater)
     }
 
+    /// A big file goes up whole before there is a message at all: until then
+    /// only `Progress` says so, and the app closing loses it (WhatsApp).
+    pub fn uploads_first(self) -> bool {
+        matches!(self, Self::LaterSameId)
+    }
+
     /// Whether a message the network refused can be sent again.
     pub fn resends(self) -> bool {
         matches!(self, Self::Later | Self::Told)

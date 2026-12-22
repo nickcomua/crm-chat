@@ -286,6 +286,7 @@ const lastSent = w =>
       uploading: ring === null ? undefined : Number(ring.getAttribute('aria-valuenow')),
       shows: imgShows || videoShows,
       still: imgShows && !img.classList.contains('tg-blur'),
+      failed: bubble.querySelector('.tg-failed') !== null,
       text: bubble.innerText.slice(0, 80),
     }
   })
@@ -1007,6 +1008,27 @@ export const uiOnly = [
       const last = await lastSent(w)
       return last !== undefined && !last.sending && last.still ? true : { seen: last }
     }, 'a still once sent')],
+  // Small enough to be with the network at once.
+  [/^A sends a small photo through the paper clip$/u, async w => sendKind(w, parseKind('photo'), { kind: 'direct' })],
+  [/^A's last photo is marked not sent$/u, async w =>
+    eventually(DEFAULT, async () => {
+      const last = await lastSent(w)
+      return last?.failed && !last.sending && last.shows ? true : { seen: last }
+    }, 'the photo stays, marked not sent')],
+  [/^A chooses (Retry|Delete) under A's last photo$/u, async (w, a) => {
+    const name = a.text(0) === 'Retry' ? 'Retry sending' : 'Delete unsent message'
+    await w.page.locator('.tg-open-chat .tg-message.justify-end').last().getByRole('button', { name, exact: true }).click()
+  }],
+  [/^A has no photo in the chat with B$/u, async w =>
+    stays(2_000, async () => {
+      const last = await lastSent(w)
+      return last === undefined || !(last.shows || last.failed) ? true : { seen: last }
+    }, 'no photo of A in the chat')],
+  [/^B has exactly one photo from A$/u, async w => {
+    const photos = async () => (await w.view({ kind: 'direct' }, 'b')).marks.filter(m => m.from === 'a' && m.kind === 'photo').length
+    await eventually(DEFAULT, async () => (await photos()) > 0, 'B has the photo')
+    await stays(2_000, async () => { const count = await photos(); return count === 1 ? true : { seen: count } }, 'B has it once')
+  }],
   [/^A's last GIF shows$/u, async w =>
     eventually(60_000, async () => {
       const last = await lastSent(w)

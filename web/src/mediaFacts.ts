@@ -1,0 +1,217 @@
+/*
+ * What the page reads from a picked file: a picture's or a video's size, a
+ * video's or a song's length, and a video's still frame. Read once a file:
+ * the message on its way (outgoing.ts) and the upload (telegram.ts) both
+ * want it, and a video opened twice at once is slow to open at all.
+ */
+import { letGo, opened } from './mediaOpening'
+import { onWebKitGtk, setSilent } from './webKitGtk'
+
+export type Size = {
+  readonly width: number
+  readonly height: number
+  /** In whole seconds; 0 for a picture. */
+  readonly duration: number
+}
+
+/** A still frame of a video, as a JPEG. */
+export type Still = {
+  readonly blob: Blob
+  readonly width: number
+  readonly height: number
+}
+
+export type Facts = {
+  /** All 0 when the browser cannot read the file. */
+  readonly size: Promise<Size>
+  /** None for anything but a video the browser can play. */
+  readonly still: Promise<Still | undefined>
+}
+
+export const NO_SIZE: Size = { width: 0, height: 0, duration: 0 }
+
+/** Stills Telegram's clients send with a video: at most 320 px. */
+export const STILL_SIDE = 320
+
+const lengthOf = (media: HTMLMediaElement): number =>
+  Number.isFinite(media.duration) ? Math.round(media.duration) : 0
+
+const pictureSize = async (file: File): Promise<Size> => {
+  const url = URL.createObjectURL(file)
+  try {
+    const image = new Image()
+    image.src = url
+    await image.decode()
+    return {
+      width: image.naturalWidth,
+      height: image.naturalHeight,
+      duration: 0,
+    }
+  } catch {
+    return NO_SIZE
+  } finally {
+    URL.revokeObjectURL(url)
+  }
+}
+
+const songSize = async (file: File): Promise<Size> => {
+  const url = URL.createObjectURL(file)
+  try {
+    const audio = document.createElement('audio')
+    audio.preload = 'metadata'
+    audio.src = url
+    await opened(audio, 'loadedmetadata')
+    const size = { ...NO_SIZE, duration: lengthOf(audio) }
+    letGo(audio)
+    return size
+  } catch {
+    return NO_SIZE
+  } finally {
+    URL.revokeObjectURL(url)
+  }
+}
+
+/** Without a still a sent video shows as an empty box at the other side. */
+const drawStill = async (
+  video: HTMLVideoElement,
+): Promise<Still | undefined> => {
+  // A moment in, past a possibly black first frame.
+  await new Promise<void>(resolve => {
+    video.onseeked = () => resolve()
+    video.currentTime = Math.min(0.5, (video.duration || 0) / 2)
+  })
+  const scale = Math.min(
+    1,
+    STILL_SIDE / Math.max(video.videoWidth, video.videoHeight, 1),
+  )
+  const width = Math.max(1, Math.round(video.videoWidth * scale))
+  const height = Math.max(1, Math.round(video.videoHeight * scale))
+  const canvas = document.createElement('canvas')
+  canvas.width = width
+  canvas.height = height
+  canvas.getContext('2d')?.drawImage(video, 0, 0, width, height)
+  letGo(video)
+  const blob = await new Promise<Blob | null>(resolve =>
+    canvas.toBlob(resolve, 'image/jpeg', 0.82),
+  )
+  return blob === null ? undefined : { blob, width, height }
+}
+
+// In the Linux app a file now and then does not open (mediaOpening.ts): one in
+// three of 70 MB. A second try beside the first opens it, where trying the
+// same one again has to wait long enough not to close one that is only slow.
+const TRY_BESIDE_MS = 3_000
+const TRIES = 3
+
+/** The first of up to `TRIES` tries to succeed, each begun when those before
+ *  it have taken `TRY_BESIDE_MS`; one alone unless `beside`. */
+export const firstOf = <A>(
+  attempt: () => Promise<A>,
+  beside: boolean,
+): Promise<A> =>
+  new Promise((resolve, reject) => {
+    let begun = 0
+    let failed = 0
+    let done = false
+    let timer: ReturnType<typeof setTimeout> | undefined
+    const begin = () => {
+      begun += 1
+      attempt().then(
+        result => {
+          done = true
+          clearTimeout(timer)
+          resolve(result)
+        },
+        error => {
+          failed += 1
+          if (!done && failed === begun) {
+            clearTimeout(timer)
+            reject(error)
+          }
+        },
+      )
+      if (beside && begun < TRIES) {
+        timer = setTimeout(begin, TRY_BESIDE_MS)
+      }
+    }
+    begin()
+  })
+
+const videoFacts = (file: File): Facts => {
+  const url = URL.createObjectURL(file)
+  let known: (size: Size) => void = () => undefined
+  // Its size is known before its first frame is there.
+  const sized = new Promise<Size>(resolve => {
+    known = resolve
+  })
+  const videos: Array<HTMLVideoElement> = []
+  const open = firstOf(async () => {
+    const video = document.createElement('video')
+    videos.push(video)
+    setSilent(video, true)
+    video.preload = 'auto'
+    video.playsInline = true
+    const sizeNow = () =>
+      known({
+        width: video.videoWidth,
+        height: video.videoHeight,
+        duration: lengthOf(video),
+      })
+    video.addEventListener('loadedmetadata', sizeNow, { once: true })
+    video.src = url
+    await opened(video, 'loadeddata')
+    sizeNow()
+    return video
+  }, onWebKitGtk())
+  return {
+    size: Promise.race([sized, open.then(() => sized)]).catch(() => NO_SIZE),
+    still: open
+      .then(video => {
+        for (const other of videos) {
+          if (other !== video) {
+            letGo(other)
+          }
+        }
+        return drawStill(video)
+      })
+      .catch(() => undefined)
+      .finally(() => URL.revokeObjectURL(url)),
+  }
+}
+
+const read = (file: File): Facts => {
+  if (file.type.startsWith('video/')) {
+    return videoFacts(file)
+  }
+  const still = Promise.resolve(undefined)
+  return file.type.startsWith('image/')
+    ? { size: pictureSize(file), still }
+    : file.type.startsWith('audio/')
+      ? { size: songSize(file), still }
+      : { size: Promise.resolve(NO_SIZE), still }
+}
+
+const facts = new WeakMap<File, Facts>()
+
+export const factsOf = (file: File): Facts => {
+  const known = facts.get(file)
+  if (known !== undefined) {
+    return known
+  }
+  const made = read(file)
+  facts.set(file, made)
+  return made
+}
+
+const urls = new WeakMap<Blob, string>()
+
+/** A blob's address in the page, the same each time it is asked for. */
+export const urlOf = (blob: Blob): string => {
+  const known = urls.get(blob)
+  if (known !== undefined) {
+    return known
+  }
+  const url = URL.createObjectURL(blob)
+  urls.set(blob, url)
+  return url
+}

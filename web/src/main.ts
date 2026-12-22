@@ -28,7 +28,6 @@ import {
   Folder,
   type LiveEvent,
   type Media,
-  MediaKind,
   Presence,
   ProfileInfo,
   ProfileState,
@@ -92,6 +91,7 @@ import { makeLivePolls } from './livePolls'
 import { Login, LoginKeys, LoginMethod } from './login'
 import { loginCancels, loginScreen } from './loginView'
 import { isLottie } from './lottie'
+import { urlOf } from './mediaFacts'
 import { mediaViewer, viewerItems } from './mediaView'
 import { AudioTrack, Message, Secret } from './message'
 import {
@@ -116,6 +116,13 @@ import {
   networkOfChat,
 } from './networks'
 import { NowPlaying } from './nowPlaying'
+import * as Outgoing from './outgoing'
+import { forget, keepSend } from './outgoingKept'
+import {
+  Outgoing as OutgoingSend,
+  mediaArgs,
+  outgoingKey,
+} from './outgoingSchema'
 import * as Overlays from './overlays'
 import * as OwnBio from './ownBio'
 import { OwnBioPanel } from './ownBioSchema'
@@ -389,6 +396,8 @@ export const Model = Schema.Struct({
   people: PeopleState,
   // Temporary ids of sent messages that already got their server id.
   replacedIds: Schema.Array(Schema.String),
+  // Files on their way out, and those that failed (outgoing.ts).
+  outgoing: Schema.Array(OutgoingSend),
   // How often each account's login was renewed since the page loaded.
   renewals: Schema.Record(Schema.String, Schema.Number),
   // Each account's connection to Telegram.
@@ -1078,22 +1087,7 @@ export const SaveDraft = Command.make(
 export const SendMedia = Command.make(
   'SendMedia',
   {
-    args: {
-      accountId: Schema.String,
-      chatId: Schema.String,
-      kind: MediaKind,
-      file: Schema.instanceOf(File),
-      caption: Schema.String,
-      replyTo: Schema.optional(Schema.String),
-      // A recording's length and waveform, known without reading the file;
-      // a round video's side and still.
-      duration: Schema.optional(Schema.Number),
-      waveform: Schema.optional(Schema.Array(Schema.Number)),
-      side: Schema.optional(Schema.Number),
-      still: Schema.optional(Schema.instanceOf(Blob)),
-      // Files picked together go out in their order (upload.ts).
-      batch: Schema.optional(Schema.String),
-    },
+    args: { ...mediaArgs, sending: outgoingKey },
   },
   ({
     accountId,
@@ -1107,25 +1101,32 @@ export const SendMedia = Command.make(
     side,
     still,
     batch,
+    sending,
   }) =>
-    Effect.tryPromise(() =>
-      sendMedia(accountId, chatId, kind, file, caption, replyTo, {
-        duration,
-        waveform,
-        side,
-        still,
-        batch,
-      }),
-    ).pipe(
+    Effect.tryPromise(async () => {
+      if (sending !== undefined) {
+        keepSend(sending, { accountId, chatId, caption }, [{ file, kind }])
+      }
+      const message = await sendMedia(
+        accountId,
+        chatId,
+        kind,
+        file,
+        caption,
+        replyTo,
+        { duration, waveform, side, still, batch },
+      )
+      forget(sending === undefined ? [] : [sending])
+      return message
+    }).pipe(
       Effect.map(message =>
         Message.SentMessage({
           id: chatId,
           line: lineFrom(message),
-          // What the user picked shows at once, as in Telegram, instead of an
-          // empty box until the upload ends.
-          ...(Commands.isVisual(kind)
-            ? { localUrl: URL.createObjectURL(file) }
-            : {}),
+          // What the user picked goes on showing, as in Telegram, instead of
+          // an empty box until the upload ends.
+          ...(Commands.isVisual(kind) ? { localUrl: urlOf(file) } : {}),
+          sending,
         }),
       ),
       Effect.catch(error =>
@@ -1134,6 +1135,7 @@ export const SendMedia = Command.make(
             id: chatId,
             text: caption,
             error: desktopFailure(error.cause),
+            sending,
           }),
         ),
       ),
@@ -1659,7 +1661,8 @@ const loadFiles = (
   }
   const fresh = new Map<string, WantedFile>()
   for (const file of wanted) {
-    if (file === undefined) {
+    // One still on its way out is with no client yet (outgoing.ts).
+    if (file === undefined || Outgoing.isPicked(file.fileId)) {
       continue
     }
     const key = fileKey(accountId, file.fileId)
@@ -1962,6 +1965,23 @@ const retryReads = (
           unsent.filter(read => read.accountId !== accountId),
       }).run(...reads.map(read => MarkRead.make({ ...read, retry: true })))
 }
+/** News of this account's message may be of one on its way (outgoing.ts). */
+const ownCameIn = (
+  $: Component.Step<Model, Message, never>,
+  accountId: string,
+  event: LiveEvent,
+): Component.Step<Model, Message, never> =>
+  event._tag === 'NewLine'
+    ? Outgoing.cameIn(
+        Outgoing.turnedUp($, event.chatId, [event.line]),
+        accountId,
+        event.chatId,
+        event.line,
+      )
+    : event._tag === 'Sent' || event._tag === 'SendFailed'
+      ? Outgoing.cameIn($, accountId, event.chatId, event.line, event.oldId)
+      : $
+
 /** The message the composer answers in a chat, if any. */
 const replyFor = (model: Model, chatId: string): string | undefined =>
   Option.getOrUndefined(
@@ -1997,8 +2017,8 @@ const sendFiles = (
       return kind === 'photo' || kind === 'video'
     },
   })
-  return $.evolve({ draft: '', error: '', reply: Option.none() }).run(
-    ...parts.map((part, index) => {
+  const sent = parts.reduce<Component.Step<Model, Message, never>>(
+    (step, part, index) => {
       const first = {
         accountId,
         chatId,
@@ -2008,10 +2028,12 @@ const sendFiles = (
       }
       const [file] = part.files
       return part.album || file === undefined
-        ? Commands.SendAlbum.make({ ...first, files: part.files })
-        : SendMedia.make({ ...first, kind: kindForFile(file), file })
-    }),
+        ? Outgoing.sendFiles(step, { ...first, files: part.files })
+        : Outgoing.sendFile(step, { ...first, kind: kindForFile(file), file })
+    },
+    $.evolve({ draft: '', error: '', reply: Option.none() }),
   )
+  return toSent(sent, chatId)
 }
 
 /** Shows picked files with a caption before they go (sendPreviewView.ts). */
@@ -2877,7 +2899,11 @@ const applyLive = (
     }
     case 'Progress': {
       const key = fileKey(accountId, event.fileId)
-      return $.evolve({
+      const own =
+        event.upload && !event.complete
+          ? Outgoing.progressed($, accountId, event.fileId)
+          : $
+      return own.evolve({
         transfers: transfers => {
           if (event.complete) {
             if (!(key in transfers)) {
@@ -3046,7 +3072,7 @@ export const isServerId = (id: string, network: Network): boolean =>
   linkOwner(id) === undefined &&
   (network === 'telegram' && isNumberId(id)
     ? Number(id) % 1_048_576 === 0
-    : !/^(?:local|outbox)-/.test(id))
+    : !/^(?:local|outbox|sending)-/.test(id))
 
 /** The loaded messages of a chat with these ids, in its order. */
 const linesIn = (
@@ -3078,6 +3104,7 @@ export const lineIn = (
   chatId: string,
   messageId: string,
 ): ChatLine | undefined =>
+  Outgoing.outgoingLine(model, chatId, messageId) ??
   model.faces
     .find(face => face.id === chatId)
     ?.lines.find(line => line.id === messageId)
@@ -3632,14 +3659,18 @@ const sentLine = (
   line: ChatLine,
   localUrl: string | undefined,
 ): Component.Step<Model, Message, never> => {
-  const next = addSentLine($, id, line, localUrl)
+  return toSent(addSentLine($, id, line, localUrl), id)
+}
+
+/** Sent from further up: the thread goes to it, as in Telegram's apps. */
+const toSent = (
+  $: Component.Step<Model, Message, never>,
+  id: string,
+): Component.Step<Model, Message, never> => {
   const left =
-    !next.model.threadAtEnd ||
-    next.model.faces.find(face => face.id === id)?.newer !== undefined
-  // Sent from further up: the thread goes to it, as in Telegram's apps.
-  return left && Option.contains(next.model.maybeOpenChatId, id)
-    ? toNewest(next)
-    : next
+    !$.model.threadAtEnd ||
+    $.model.faces.find(face => face.id === id)?.newer !== undefined
+  return left && Option.contains($.model.maybeOpenChatId, id) ? toNewest($) : $
 }
 
 const addSentLine = (
@@ -4231,8 +4262,8 @@ export const update = AppDef.update({
       return next
     }
     const replyTo = replyFor(model, model.maybeOpenChatId.value)
-    return next.evolve({ reply: Option.none() }).run(
-      SendMedia.make({
+    return toSent(
+      Outgoing.sendFile(next.evolve({ reply: Option.none() }), {
         accountId: model.selectedAccountId,
         chatId: model.maybeOpenChatId.value,
         kind: 'videoNote',
@@ -4243,6 +4274,7 @@ export const update = AppDef.update({
         ...(still === undefined ? {} : { still }),
         ...(replyTo === undefined ? {} : { replyTo }),
       }),
+      model.maybeOpenChatId.value,
     )
   },
   ClickedSendRecording: $ =>
@@ -4275,8 +4307,8 @@ export const update = AppDef.update({
       return next
     }
     const replyTo = replyFor(model, model.maybeOpenChatId.value)
-    return next.evolve({ reply: Option.none() }).run(
-      SendMedia.make({
+    return toSent(
+      Outgoing.sendFile(next.evolve({ reply: Option.none() }), {
         accountId: model.selectedAccountId,
         chatId: model.maybeOpenChatId.value,
         kind: 'voice',
@@ -4286,6 +4318,7 @@ export const update = AppDef.update({
         ...(waveform === undefined ? {} : { waveform }),
         ...(replyTo === undefined ? {} : { replyTo }),
       }),
+      model.maybeOpenChatId.value,
     )
   },
   RecordingFailed: ($, { error }) =>
@@ -4298,10 +4331,23 @@ export const update = AppDef.update({
   CompletedSaveDraft: $ => $,
   // The sent message joins the thread's end and becomes the chat's preview.
   // A scheduled one goes to the chat's scheduled messages instead.
-  SentMessage: ($, { id, line, localUrl }) =>
-    line.scheduled === undefined
-      ? sentLine($, id, line, localUrl)
-      : Scheduling.sentScheduled($, id, line),
+  // It takes the place of the page's own, which showed at once: the thread
+  // went to that one already.
+  SentMessage: ($, { id, line, localUrl, sending }) => {
+    const { step, lines, own } = Outgoing.answered(
+      $,
+      sending,
+      [line],
+      tookNewId,
+    )
+    const shown = lines[0] ?? line
+    return line.scheduled !== undefined
+      ? Scheduling.sentScheduled(step, id, line)
+      : own
+        ? addSentLine(step, id, shown, localUrl)
+        : sentLine(step, id, shown, localUrl)
+  },
+  ...Outgoing.outgoingHandlers(),
   // Scheduled messages and polls first (schedule.ts, pollView.ts); a
   // scheduled message never reaches the thread.
   // A forum topic or a post's comments open here take their events too;
@@ -4321,7 +4367,7 @@ export const update = AppDef.update({
           )
           return Scheduling.onlyScheduled(event)
             ? known
-            : applyLive(known, accountId, event)
+            : applyLive(ownCameIn(known, accountId, event), accountId, event)
         }, $),
         accountId,
         events,
@@ -4364,6 +4410,10 @@ export const update = AppDef.update({
   // download is tried again.
   ClickedMedia: ($, { fileId, mime }) => {
     const { model } = $
+    // A file still on its way: there is nothing to fetch.
+    if (Outgoing.isPicked(fileId)) {
+      return $
+    }
     // In the desktop and Android apps a document goes straight to
     // Downloads, as in Telegram Desktop: TDLib fetches it to disk and the
     // app copies it there. Its bytes never pass through the page, which a
@@ -4390,7 +4440,8 @@ export const update = AppDef.update({
   ClickedRetrySend: ($, { chatId, messageId }) =>
     $.model.selectedAccountId === ''
       ? $
-      : $.evolve({
+      : (Outgoing.sendAgain($, messageId) ??
+        $.evolve({
           faces: faces =>
             mapLines(faces, chatId, lines =>
               lines.map(line => {
@@ -4407,7 +4458,7 @@ export const update = AppDef.update({
             chatId,
             messageId,
           }),
-        ),
+        )),
   FailedRetrySend: ($, { chatId, messageId, error }) =>
     $.evolve({
       error,
@@ -4426,7 +4477,8 @@ export const update = AppDef.update({
   ClickedDeleteFailed: ($, { chatId, messageId }) =>
     $.model.selectedAccountId === ''
       ? $
-      : $.evolve({
+      : (Outgoing.remove($, messageId) ??
+        $.evolve({
           faces: faces =>
             mapLines(faces, chatId, lines =>
               lines.filter(line => line.id !== messageId),
@@ -4437,7 +4489,7 @@ export const update = AppDef.update({
             chatId,
             messageId,
           }),
-        ),
+        )),
   ClickedOpenSecret: ($, { chatId, messageId }) => {
     const { model } = $
     // Opening tells Telegram (its timer starts, the sender sees it opened);
@@ -4855,7 +4907,12 @@ export const update = AppDef.update({
   // Put the text back so it is not lost, unless something new was typed.
   // What was written is never lost: it goes back in the field, above what
   // was typed since, or in the draft of its chat when that is closed.
-  FailedSend: ($, { id, text, error, replyTo }) => {
+  // A file's stay with it, in the message that failed.
+  FailedSend: ($, { id, text, error, replyTo, sending }) => {
+    const own = Outgoing.failed($, sending, error)
+    if (own !== undefined) {
+      return own
+    }
     const { model } = $
     const failed = $.evolve({ error })
     if (text === '') {
@@ -5007,7 +5064,10 @@ export const update = AppDef.update({
   },
   LoggedOut: ($, { accountId }) =>
     loggedOut(
-      Later.forgetAccount($.evolve({ loggingOut: Option.none() }), accountId),
+      Outgoing.forgetAccount(
+        Later.forgetAccount($.evolve({ loggingOut: Option.none() }), accountId),
+        accountId,
+      ),
       accountId,
     ),
   FailedLogOut: ($, { error }) =>
@@ -5217,7 +5277,15 @@ export const update = AppDef.update({
     ) {
       return $
     }
-    const next = $.evolve({
+    // One of its messages may be of a file on its way here (outgoing.ts).
+    const claimed = lines
+      .filter(line => line.sending === true)
+      .reduce<Component.Step<Model, Message, never>>(
+        (step, line) =>
+          Outgoing.cameIn(step, $.model.selectedAccountId, id, line),
+        $,
+      )
+    const next = Outgoing.turnedUp(claimed, id, lines).evolve({
       pinnedBar: bar =>
         older === true
           ? bar
@@ -5850,12 +5918,16 @@ export const update = AppDef.update({
     openChat: openChatStep,
     sentLine: (step, chatId, line) => sentLine(step, chatId, line, undefined),
   }),
-  SentAlbum: ($, { id, lines, localUrls }) =>
-    lines.reduce<Component.Step<Model, Message, never>>(
-      (step, line, index) =>
-        sentLine(step, id, line, localUrls[index] || undefined),
-      $,
-    ),
+  SentAlbum: ($, { id, lines, sending }) => {
+    const answered = Outgoing.answered($, sending, lines, tookNewId)
+    return answered.lines.reduce<Component.Step<Model, Message, never>>(
+      (step, line) =>
+        answered.own
+          ? addSentLine(step, id, line, undefined)
+          : sentLine(step, id, line, undefined),
+      answered.step,
+    )
+  },
   SavedToDevice: ($, { where }) =>
     $.evolve({
       notice:
@@ -6669,6 +6741,7 @@ export const initialModel: Model = {
   requests: noRequests,
   people: noPeople,
   replacedIds: [],
+  outgoing: [],
   connection: {},
   trouble: {},
   actionPages: {},
@@ -7493,6 +7566,7 @@ export const App = AppDef.make({
         settings: () => storedSettings(),
         recentEmoji: () => storedRecentEmoji(),
         stories: () => initialStories(storedSeen()),
+        outgoing: () => Outgoing.restored(),
         starting: () => true,
         status: () => 'Busy' as const,
         inApp: () => inApp(),

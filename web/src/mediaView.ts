@@ -32,6 +32,7 @@ import { PlayLottie, isLottie } from './lottie'
 import { type Model, customEmojiShown } from './main'
 import { Message } from './message'
 import { accountOfChat } from './networks'
+import { isPicked, withOutgoing } from './outgoing'
 import { trackOf } from './player'
 import { emojiText, richText } from './richText'
 import { PlayRoundVideo, type RoundEvent } from './roundVideo'
@@ -198,7 +199,10 @@ const transfer = (
   if (moving === undefined) {
     return h.span
       .class(box)
-      .attrs({ role: 'status', 'aria-label': 'Loading' })
+      .attrs({
+        role: 'status',
+        'aria-label': isPicked(fileId) ? 'Preparing' : 'Loading',
+      })
       .children(
         h.svg
           .attrs({
@@ -1046,8 +1050,9 @@ export const file = (
         )
         .attrs({
           type: 'button',
-          'aria-label':
-            full === undefined
+          'aria-label': isPicked(media.fileId)
+            ? media.name || 'File'
+            : full === undefined
               ? `Download ${media.name}`
               : `Save ${media.name}`,
         })
@@ -1067,7 +1072,7 @@ export const file = (
               loading(model, media.fileId) ||
               transferOf(model, media.fileId) !== undefined
               ? transfer(model, media.fileId, 'button', h)
-              : full === undefined
+              : full === undefined && !isPicked(media.fileId)
                 ? '↓'
                 : extension.toUpperCase() || 'FILE'
             : h.img
@@ -1085,7 +1090,7 @@ export const file = (
             .children(
               sending
                 ? (transferLabel(model, media.fileId) ??
-                    `${sizeLabel(media.size)} · Sending…`)
+                    `${sizeLabel(media.size)} · ${isPicked(media.fileId) ? 'Preparing…' : 'Sending…'}`)
                 : failed(model, media.fileId)
                   ? 'Download failed · tap to retry'
                   : full === undefined
@@ -1243,7 +1248,9 @@ export const viewerItems = (
             onNone: () => [],
             onSome: shown => (shown.chatId === chatId ? shown.items : []),
           })
-        : withLinkItems(faceFor(model.faces, chatId).lines)
+        : withLinkItems(
+            withOutgoing(model, chatId, faceFor(model.faces, chatId)),
+          )
       ).filter(
         line =>
           line.id !== undefined &&
@@ -1340,7 +1347,12 @@ export const mediaViewer = (model: Model, h: Html.H<Message>) => {
             ? h.video
                 .key(`viewer:${messageId}`)
                 .class(`${VIEWER_MEDIA} object-contain`)
-                .attrs({ src: full, autoplay: '', ...looping(), playsinline: '' })
+                .attrs({
+                  src: full,
+                  autoplay: '',
+                  ...looping(),
+                  playsinline: '',
+                })
                 .prop('muted', silent().muted)
                 .prop('volume', silent().volume)
             : // The viewer's own player: its timeline moves the picture

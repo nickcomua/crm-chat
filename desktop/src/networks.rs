@@ -198,7 +198,18 @@ pub(crate) fn handler(telegram: Handler) -> impl Fn(Invoke<Wry>) -> bool + Send 
             crate::dispatch::invoke(Arc::clone(network), command, invoke);
             return true;
         }
-        if let Some(command) = telegram_on_trait(command) {
+        // Telegram's own command for it takes JSON alone.
+        let raw = command == "telegram_upload_part"
+            && !matches!(
+                invoke.message.payload(),
+                tauri::ipc::InvokeBody::Json(serde_json::Value::Object(_))
+            );
+        let on_trait = if raw {
+            Some(crate::dispatch::UPLOAD_PART)
+        } else {
+            telegram_on_trait(command)
+        };
+        if let Some(command) = on_trait {
             match crate::client(&app) {
                 Ok(client) => crate::dispatch::invoke(
                     Arc::new(crm_chat_telegram::Telegram::new(client, 0, "")),
