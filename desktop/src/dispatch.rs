@@ -37,6 +37,8 @@ pub(crate) type Make = fn(&Path) -> Arc<dyn Network>;
 /// The networks on the trait. A network moved onto the trait adds one line,
 /// the same instance its push handling and old commands use, e.g.
 /// `|data| crate::messenger::accounts_at(data.join("messenger")),`.
+///
+/// A test build has the mock alone: no real network's client is even made.
 fn registrations() -> Vec<Make> {
     #[allow(unused_mut)]
     let mut made: Vec<Make> = vec![
@@ -48,7 +50,10 @@ fn registrations() -> Vec<Make> {
     ];
     made.extend(crate::kit_networks::registrations());
     #[cfg(feature = "mock-network")]
-    made.extend(crate::mock::registration());
+    {
+        made.clear();
+        made.extend(crate::mock::registration());
+    }
     made
 }
 
@@ -200,6 +205,12 @@ pub(crate) fn allow(app: &tauri::AppHandle) -> tauri::Result<()> {
         // Every contract command of the network (`build.rs`).
         capability = capability.permission(format!("{name}-contract"));
         any = true;
+    }
+    // A test build's page may ask for any network: the shell itself says
+    // that it reaches none (`mock::answer`).
+    #[cfg(feature = "mock-network")]
+    for name in crate::contract::NETWORKS {
+        capability = capability.permission(format!("{name}-contract"));
     }
     #[cfg(feature = "mock-network")]
     for command in crate::mock::TEST_COMMANDS {
@@ -1317,6 +1328,22 @@ mod tests {
     /// client. `CRM_CHAT_WRITE_POSES=1` writes the rows anew. Signal's
     /// client is only in a build with `agpl-signal`: elsewhere its row is
     /// not looked at.
+    /// No variable set: the mock as Telegram, and no second one.
+    #[cfg(feature = "mock-network")]
+    #[test]
+    fn a_test_build_registers_the_mock_alone() {
+        let root = std::env::temp_dir().join(format!("crm-chat-alone-{}", std::process::id()));
+        let _runtime = tauri::async_runtime::handle().inner().enter();
+        let networks: Vec<_> = super::registrations()
+            .into_iter()
+            .map(|make| make(&root).network())
+            .collect();
+        let _ = std::fs::remove_dir_all(&root);
+        assert_eq!(networks, [crm_chat_core::Network::Telegram]);
+    }
+
+    // A test build registers no real network to compare with.
+    #[cfg(not(feature = "mock-network"))]
     #[test]
     fn the_mock_poses_as_the_networks_are() {
         use crm_chat_mock_network::poses::{table, Pose};
@@ -1326,10 +1353,6 @@ mod tests {
         for make in super::registrations() {
             let network = make(&root);
             let name = network.network().as_str();
-            // A build with the mock registers it too.
-            if name == "telegram" {
-                continue;
-            }
             real.insert(
                 name.to_owned(),
                 Pose {

@@ -1562,6 +1562,9 @@ class DesktopShell extends Driver {
       method,
       headers: { 'content-type': 'application/json' },
       body: body === undefined ? undefined : JSON.stringify(body),
+    }).catch(error => {
+      // The driver closed, or gave no answer for 300 s (Node's limit).
+      throw new Error(`webdriver ${method} ${path.replace(/[0-9a-f-]{20,}/g, ':id')}: ${error.message} (${error.cause?.code ?? error.cause?.message ?? 'no cause given'})`)
     })
     const reply = await response.json().catch(() => ({}))
     if (!response.ok) {
@@ -2164,8 +2167,11 @@ export const holdAndLock = async (page, button) => {
  * An app with no account opens on the networks' list: picks Telegram there.
  * Nothing where the list does not show (the website logs in to Telegram only).
  */
-export const chooseTelegram = async page => {
-  const row = page.locator('section[aria-label="Add account"] button[aria-label="Telegram"]')
+export const chooseTelegram = page => chooseNetwork(page, 'Telegram')
+
+/** Picks a network, by the name the page gives it, in that list. */
+export const chooseNetwork = async (page, name) => {
+  const row = page.locator(`section[aria-label="Add account"] button[aria-label="${name}"]`)
   // A short click: the list may go meanwhile, and the caller looks again.
   if ((await row.count()) > 0) await row.first().click({ timeout: 3_000 }).catch(() => undefined)
 }

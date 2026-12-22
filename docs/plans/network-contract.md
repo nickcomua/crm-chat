@@ -805,12 +805,11 @@ Three ways were weighed:
    builds `MockNetwork::posing_as(root, network)` with `CRM_CHAT_MOCK_AS`
    (a network's lowercase name; Telegram by default, whose page path has
    every feature, and whose page arguments the dispatcher already
-   accepts). The mock is registered after every real network, and the
-   dispatcher now keeps one network per name, the later
-   (`Registry::new`, `dispatch.rs`, with a test): the mock stands in for
-   the network it poses as, so it cannot collide with that network once it
-   is on the trait too. It exists only in a build with the
-   `mock-network` feature (`.#desktop-mock`), never in a release.
+   accepts). It exists only in a build with the `mock-network` feature
+   (`.#desktop-mock`), never in a release. That build has no real network:
+   the mock alone is registered (`dispatch.rs`), and every other network's
+   commands are refused (`mock::answer`), Telegram's client and the login
+   windows too, so nothing pressed in it reaches a real one.
 
 **A second mock.** `CRM_CHAT_MOCK_ALSO` (a network's name) adds a second mock
 beside the first, for what goes from one network to another. Its account is
@@ -826,7 +825,8 @@ client, and writes the file anew with `CRM_CHAT_WRITE_POSES=1`. What a message
 allows (editing, deleting for everyone or only here) follows the network too
 (`poses.rs`). As Telegram the mock has everything, also what only another
 network has. Run the scenarios as another network with `CRM_CHAT_MOCK_AS=<network>`:
-those needing what it lacks are skipped, and no scenario starts a login there.
+those needing what it lacks are skipped, and a login is the posed network's, at
+the mock.
 
 Posing as Telegram made two facts of Telegram's page the mock's:
 

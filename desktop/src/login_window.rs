@@ -226,6 +226,8 @@ mod shell {
             cookies: Vec<WindowCookie>,
             kept: Option<Kept>,
         ) -> Result<(), String> {
+            #[cfg(feature = "mock-network")]
+            crate::mock::no_real_network::<()>()?;
             if let Some(Self(window)) = Self::get(app, login, id)? {
                 let _ = window.set_focus();
                 return Ok(());

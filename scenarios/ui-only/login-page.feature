@@ -25,7 +25,7 @@ Feature: The login page and staying logged in
     And the chat with B is in the chat list
 
   @needs:loginQr
-  Scenario: Telegram's login leads back to the networks, and so does logging out
+  Scenario: A login leads back to the networks, and so does logging out
     Given A is logged out
     When A begins logging in by QR code
     Then A is shown a QR code within 60 seconds

@@ -12,9 +12,9 @@ import { readFile, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { setTimeout as delay } from 'node:timers/promises'
 
-import { attachFiles, chooseTelegram, giveCamera, holdAndLock } from '../../driver.mjs'
+import { attachFiles, chooseNetwork, chooseTelegram, giveCamera, holdAndLock } from '../../driver.mjs'
 import { mockChat, parseChat, parseKind, parseMsg, showChat, showMsg } from '../sentence.mjs'
-import { DEFAULT, QUIET, Skip, eventually, short, stays } from '../world.mjs'
+import { DEFAULT, NETWORK_NAMES, QUIET, Skip, eventually, short, stays } from '../world.mjs'
 import { B_PHONE, contactsShared } from './contacts.mjs'
 import { places } from './places.mjs'
 
@@ -914,13 +914,14 @@ export const shared = [
     'A begins logging in by QR code',
     async w => {
       await w.ensureShell()
-      // Telegram, chosen from the networks, starts a QR login by itself; else
-      // its button does.
+      // The network the mock poses as: any other's login would be the real
+      // network's. Chosen from the networks, it starts a QR login by itself;
+      // else Telegram's button does.
       await eventually(
         30_000,
         async () => {
-          if ((await w.page.locator('img[alt="Telegram login QR code"]').count()) > 0) return true
-          await chooseTelegram(w.page)
+          if ((await loginCode(w).count()) > 0) return true
+          await chooseNetwork(w.page, NETWORK_NAMES[w.pose])
           const button = w.page.getByRole('button', { name: 'Log in by QR code', exact: true })
           // A short click: the page may start the QR login itself meanwhile,
           // and the button goes; the loop then sees the code.
@@ -2182,9 +2183,12 @@ const autoDeleteLine = async (w, chat, bound, seconds) => {
   )
 }
 
+/** The QR code on the login page of the network the mock poses as. */
+const loginCode = w => w.page.locator(`img[alt="${NETWORK_NAMES[w.pose]} login QR code"]`)
+
 /** The QR code the login page shows (a new one when `different`). */
 const shownQr = async (w, bound, different) => {
-  const image = w.page.locator('img[alt="Telegram login QR code"]')
+  const image = loginCode(w)
   await eventually(
     bound,
     async () => {

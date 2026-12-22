@@ -186,16 +186,25 @@ pub(crate) fn handler(telegram: Handler) -> impl Fn(Invoke<Wry>) -> bool + Send 
         }
         let app = invoke.message.webview().app_handle().clone();
         // A window-login network's login stays with its own module
-        // (`Registry::route_from_page`).
+        // (`Registry::route_from_page`), but in a test build: the module
+        // would open the real network's.
+        #[cfg(not(feature = "mock-network"))]
         let own_module = |network: Network| clients.iter().any(|(known, _)| *known == network);
-        // The mock answers for the network it poses as, its login too: the
-        // module would open the real network's.
         #[cfg(feature = "mock-network")]
-        let own_module = |network: Network| own_module(network) && !crate::mock::stands_in(network);
+        let own_module = |_: Network| false;
         if let Some((network, command)) = crate::dispatch::registry(&app)
             .and_then(|registry| registry.route_from_page(command, own_module))
         {
             crate::dispatch::invoke(Arc::clone(network), command, invoke);
+            return true;
+        }
+        // Everything below asks a real network's client.
+        #[cfg(feature = "mock-network")]
+        if network_of(command).is_some() {
+            match crate::mock::answer(command) {
+                Ok(answer) => invoke.resolver.resolve(answer),
+                Err(why) => invoke.resolver.reject(why),
+            }
             return true;
         }
         // Telegram's own command for it takes JSON alone.
@@ -238,6 +247,9 @@ pub(crate) async fn networks(app: tauri::AppHandle) -> Vec<Network> {
         .into_iter()
         .flat_map(crate::dispatch::Registry::all)
         .map(|network| network.network());
+    // A test build registers the mock alone, and lists what the app has.
+    #[cfg(feature = "mock-network")]
+    let registered = registered.chain(Network::ALL);
     listed(registered)
 }
 
