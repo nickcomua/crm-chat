@@ -1501,8 +1501,13 @@ export const sendDraft = (
     text,
     Math.floor(Date.now() / 1000),
   )
-  // sendMessage clears the Telegram draft (clear_draft), so only this tab's
-  // copy needs clearing.
+  // Sending clears the network's draft, so only this tab's copy needs
+  // clearing. Scheduling may not: that draft goes now, not at the next pause,
+  // which an app that closes does not reach.
+  const drafted =
+    !model.fixturePreview &&
+    options?.schedule !== undefined &&
+    (model.faces.find(face => face.id === chatId)?.draft ?? '') !== ''
   return $.evolve({
     draft: '',
     draftTaken: taken => taken + 1,
@@ -1527,6 +1532,15 @@ export const sendDraft = (
       ...(options === undefined ? {} : { options }),
       ...(before === 0 ? {} : { before }),
     }),
+    ...(drafted
+      ? [
+          SaveDraft.make({
+            accountId: model.selectedAccountId,
+            chatId,
+            text: '',
+          }),
+        ]
+      : []),
   )
 }
 
