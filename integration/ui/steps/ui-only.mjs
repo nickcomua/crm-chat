@@ -1331,7 +1331,12 @@ export const uiOnly = [
     await voice.getByRole('button', { name: 'Play voice message' }).click()
     await eventually(DEFAULT, async () => (await voice.getAttribute('data-playing')) === 'true', "A's last voice message plays")
   }],
-  [/^the voice message shows its waveform$/u, async w => w.page.locator('.tg-open-chat .tg-wave-bar').first().waitFor({ timeout: DEFAULT })],
+  [/^the voice message shows its waveform$/u, async w =>
+    // Its own, not the even line of a message that came without one.
+    eventually(DEFAULT, async () => {
+      const heights = await w.page.locator('.tg-open-chat .tg-message').last().locator('.tg-wave-bar').evaluateAll(bars => bars.map(bar => bar.getBoundingClientRect().height))
+      return new Set(heights).size > 1 ? true : { seen: heights.slice(0, 5) }
+    }, 'the voice message shows its waveform')],
   [/^A plays the (first|second) voice message( to its end)?$/u, async (w, a) => voiceButton(w, a.text(0)).click()],
   [/^the (first|second) voice message (plays|is paused)$/u, async (w, a) => {
     const voice = w.page.locator('.tg-open-chat .tg-listen-voice').nth(a.text(0) === 'first' ? 0 : 1)

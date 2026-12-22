@@ -443,6 +443,10 @@ impl MockNetwork {
         media.width = upload.width;
         media.height = upload.height;
         media.duration = upload.duration;
+        media.waveform = base64::engine::general_purpose::STANDARD
+            .decode(&upload.waveform)
+            .map(|packed| crm_chat_core::waveform_samples(&packed))
+            .unwrap_or_default();
         // The still a client sends with a video, kept as Telegram keeps it.
         if let Some(thumb) = &upload.thumbnail {
             let bytes = base64::engine::general_purpose::STANDARD

@@ -124,6 +124,20 @@ pub struct Upload {
     pub options: crate::SendOptions,
 }
 
+/// A voice note's loudness out of its packed form (an [`Upload`]'s
+/// `waveform`, base64 taken off): samples of 0–31, five bits each, the lowest
+/// bit first.
+pub fn waveform_samples(packed: &[u8]) -> Vec<u8> {
+    let bit = |at: usize| {
+        packed
+            .get(at / 8)
+            .is_some_and(|byte| byte >> (at % 8) & 1 == 1)
+    };
+    (0..packed.len() * 8 / 5)
+        .map(|sample| (0..5).fold(0, |value, at| value | u8::from(bit(sample * 5 + at)) << at))
+        .collect()
+}
+
 /// A thumbnail the page made for an upload.
 #[derive(Debug, Clone, Deserialize)]
 pub struct UploadThumbnail {

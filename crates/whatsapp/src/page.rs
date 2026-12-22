@@ -123,6 +123,33 @@ pub(crate) fn base64_decode(text: &str) -> Option<Vec<u8>> {
     base64::engine::general_purpose::STANDARD.decode(text).ok()
 }
 
+/// `sample` of 0–`from` as one of 0–`to`.
+fn scaled(sample: u8, from: u8, to: u8) -> u8 {
+    let [sample, from, to] = [sample.min(from), from, to].map(u32::from);
+    u8::try_from((sample * to + from / 2) / from).unwrap_or(u8::MAX)
+}
+
+/// How many samples WhatsApp's apps send with a voice message.
+const VOICE_SAMPLES: usize = 64;
+
+/// The page's waveform (`Upload::waveform`) as WhatsApp's apps send one: 64
+/// samples of 0–100, each the loudest of its slice. None when the page sent
+/// none.
+fn voice_samples(packed: &str) -> Vec<u8> {
+    let samples = core::waveform_samples(&base64_decode(packed).unwrap_or_default());
+    if samples.is_empty() {
+        return Vec::new();
+    }
+    (0..VOICE_SAMPLES)
+        .map(|at| {
+            let from = at * samples.len() / VOICE_SAMPLES;
+            let to = ((at + 1) * samples.len() / VOICE_SAMPLES).max(from + 1);
+            let loudest = samples[from..to].iter().copied().max().unwrap_or(0);
+            scaled(loudest, 31, 100)
+        })
+        .collect()
+}
+
 fn clamp(value: i64) -> i32 {
     i32::try_from(value.clamp(i64::from(i32::MIN), i64::from(i32::MAX))).unwrap_or_default()
 }
@@ -297,7 +324,12 @@ impl Live {
                     spoiler: false,
                     destruct: None,
                     kept: false,
-                    waveform: Vec::new(),
+                    // WhatsApp's 0–100 as the page's 0–31.
+                    waveform: media
+                        .waveform
+                        .iter()
+                        .map(|&sample| scaled(sample, 100, 31))
+                        .collect(),
                     destroyed: false,
                     set_id: None,
                     listened: false,
@@ -1597,7 +1629,10 @@ impl Accounts {
                     other => other,
                 },
                 core::MediaKind::Sticker => live.whatsapp.send_sticker(chat, &path, reply).await,
-                core::MediaKind::Voice => live.whatsapp.send_voice(chat, &path, reply).await,
+                core::MediaKind::Voice => {
+                    let samples = voice_samples(&upload.waveform);
+                    live.whatsapp.send_voice(chat, &path, samples, reply).await
+                }
                 core::MediaKind::Video | core::MediaKind::Animation => match live
                     .whatsapp
                     .send_video(
@@ -1712,6 +1747,39 @@ mod tests {
     };
 
     const SAM: &str = "15552223333@s.whatsapp.net";
+
+    #[tokio::test]
+    async fn a_voice_message_keeps_its_loudness_both_ways() {
+        let root = root();
+        let live = linked(&root);
+        let mut message = live
+            .whatsapp
+            .history(SAM, None, 1)
+            .expect("reads")
+            .remove(0);
+        message.media = Some(model::Media {
+            kind: MediaKind::Voice,
+            mime: "audio/ogg; codecs=opus".into(),
+            size: 0,
+            width: 0,
+            height: 0,
+            duration: 3,
+            name: String::new(),
+            thumbnail: None,
+            waveform: vec![0, 50, 100],
+            view_once: false,
+        });
+        let shown = live.message(&message).expect("shown");
+        assert_eq!(shown.media.expect("media").waveform, [0, 16, 31]);
+        std::fs::remove_dir_all(root).ok();
+
+        // The page's samples 0, 31 and 0, five bits each: a third of the
+        // message each.
+        let sent = voice_samples(&base64_encode(&[0b1110_0000, 0b0000_0011]));
+        assert_eq!(sent.len(), 64);
+        assert_eq!((sent[0], sent[40]), (0, 100));
+        assert_eq!(voice_samples(""), Vec::<u8>::new());
+    }
 
     fn root() -> PathBuf {
         let name = format!(

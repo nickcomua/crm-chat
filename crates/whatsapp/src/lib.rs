@@ -551,11 +551,13 @@ impl WhatsApp {
             .await
     }
 
-    /// Sends a voice message: an Ogg Opus file, as the phone records them.
+    /// Sends a voice message: an Ogg Opus file, as the phone records them,
+    /// with its loudness (64 samples, 0–100; empty for none).
     pub async fn send_voice(
         &self,
         chat_id: &str,
         path: &Path,
+        waveform: Vec<u8>,
         reply_to: Option<&str>,
     ) -> Result<Message, Error> {
         let data = tokio::fs::read(path)
@@ -568,6 +570,9 @@ impl WhatsApp {
             .with_mimetype("audio/ogg; codecs=opus")
             .with_ptt(true)
             .with_duration_seconds(seconds);
+        if !waveform.is_empty() {
+            options = options.with_waveform(waveform);
+        }
         if let Some(context) = self.quote(chat_id, reply_to)? {
             options = options.with_context_info(Box::new(context));
         }

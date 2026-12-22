@@ -583,7 +583,7 @@ impl Pair {
                     .send_photo(&chat, &path, "crm-chat live test: a photo", None)
                     .await
             }
-            MediaKind::Voice => sender.whatsapp.send_voice(&chat, &path, None).await,
+            MediaKind::Voice => sender.whatsapp.send_voice(&chat, &path, Vec::new(), None).await,
             _ => sender.whatsapp.send_file(&chat, &path, "", None).await,
         }
         .map_err(|e| e.to_string())?;
