@@ -765,3 +765,17 @@ pub trait Requests: MaybeSendSync {
         Err(Error::unsupported("answerRequest"))
     }
 }
+
+/// Messages that go through the phone's carrier, SMS and MMS, which may
+/// charge for them (`carrierTexts`). Off until the person allows it, for
+/// each account: until then the network's client sends none by any path,
+/// and a chat that needs them is
+/// [`Closed::CarrierOff`](crm_chat_core::Closed::CarrierOff).
+#[cfg_attr(not(target_os = "emscripten"), async_trait)]
+#[cfg_attr(target_os = "emscripten", async_trait(?Send))]
+pub trait CarrierTexts: MaybeSendSync {
+    /// Whether the person allowed them.
+    async fn carrier_texts(&self, id: &str) -> Result<bool>;
+
+    async fn set_carrier_texts(&self, id: &str, on: bool) -> Result<()>;
+}

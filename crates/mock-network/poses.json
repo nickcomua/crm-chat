@@ -65,6 +65,7 @@
     ],
     "capabilities": [
       "archive",
+      "carrierTexts",
       "delete",
       "deleteChat",
       "deliveryReceipts",

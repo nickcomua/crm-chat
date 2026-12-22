@@ -13,7 +13,7 @@ use crm_chat_account_kit::{
     async_trait, Accounts, Client, DeleteScope, End, Features, Hub, Identity, LoginDesk, OutFile,
     Outgoing, Protocol, Sent,
 };
-use crm_chat_core::{Activity, MediaKind, Person, PersonAction, PhotoPage, Sending};
+use crm_chat_core::{Activity, Carriage, Closed, MediaKind, Person, PersonAction, PhotoPage, Sending};
 use crm_chat_network::{Error, LoginKind, LoginPage, Result, WindowLogin};
 use crm_chat_web_session::Browser;
 use futures::StreamExt;
@@ -53,6 +53,12 @@ const NO_ANSWER: &str =
 const ELSEWHERE: &str =
     "Google Messages is open in another browser. Chats go on here once you send something";
 
+/// The person's word on SMS and MMS, kept with the account: "1" once allowed.
+const CARRIER_TEXTS: &str = "carrier-texts";
+const CARRIER_OFF: &str = "This would go as SMS or MMS, which your carrier may charge for. Allow SMS and MMS for this account first";
+const NO_REPLIES: &str = "This sender takes no answers";
+const NOT_ASKED: &str = "Your phone does not answer, so nothing was sent: while SMS and MMS are not allowed, the app first asks it whether the chat goes by RCS";
+
 static FEATURES: Features = Features {
     login: &[LoginKind::Window],
     sendable: &[
@@ -82,6 +88,8 @@ static FEATURES: Features = Features {
     people: true,
     // The pictures the phone's contacts have.
     photos: true,
+    // SMS and MMS, which the phone's carrier may charge for.
+    carrier_texts: true,
     ..Features::NONE
 };
 
@@ -118,13 +126,23 @@ fn number_of(chat: &Chat) -> Option<String> {
     (!number.is_empty()).then(|| number.to_owned())
 }
 
+/// A chat something may be sent in now. Only [`Phone::way_out`] makes one, and
+/// nothing is sent without one.
+struct WayOut {
+    chat: Chat,
+    /// The person has not allowed SMS and MMS: by RCS or not at all.
+    only_rcs: bool,
+}
+
 fn message_of(
-    chat: &Chat,
+    way: &WayOut,
     id: &str,
     parts: Vec<wire::Part>,
     reply: Option<String>,
 ) -> wire::SendMessage {
+    let chat = &way.chat;
     wire::SendMessage {
+        force_rcs: way.only_rcs,
         conversation: chat.id.clone(),
         payload: Some(wire::Payload {
             temporary: id.to_owned(),
@@ -214,6 +232,7 @@ impl Protocol for GoogleMessages {
     async fn open(&self, dir: &Path, hub: Hub) -> Result<Arc<dyn Client>> {
         let session = Session::load(dir)?;
         let relay = google::relay(&self.hosts, dir)?;
+        close_chats(&hub)?;
         Ok(Arc::new(Phone {
             google: Arc::clone(relay.google()),
             hosts: self.hosts.clone(),
@@ -285,6 +304,23 @@ pub(crate) struct Phone {
     pub(crate) book: tokio::sync::Mutex<Option<Book>>,
     /// Pictures of people that came and are not written to a file yet.
     pub(crate) held_faces: Mutex<HashMap<String, Vec<u8>>>,
+}
+
+/// Whether the person allowed SMS and MMS.
+fn carrier_allowed(hub: &Hub) -> bool {
+    hub.kept(CARRIER_TEXTS).as_deref() == Some("1")
+}
+
+/// Closes the chats that need the carrier, or opens them.
+fn close_chats(hub: &Hub) -> Result<()> {
+    let carrier = carrier_allowed(hub);
+    let rows = hub.chats()?;
+    hub.batch(|batch| {
+        for row in &rows {
+            batch.chat(&row.id, |row| convert::close(row, carrier))?;
+        }
+        Ok(())
+    })
 }
 
 /// How a connection ends whose login the relay was asked about.
@@ -618,6 +654,7 @@ impl Phone {
         if conversation.id.is_empty() {
             return Ok(false);
         }
+        let carrier = carrier_allowed(&self.hub);
         self.hub.batch(|batch| {
             for person in &conversation.people {
                 let Some(id) = person.id.as_ref().filter(|_| !person.is_me) else {
@@ -630,7 +667,9 @@ impl Phone {
                     batch.person(&id.number, &name)?;
                 }
             }
-            batch.chat(&conversation.id, |chat| convert::chat(chat, &conversation))
+            batch.chat(&conversation.id, |chat| {
+                convert::chat(chat, &conversation, carrier);
+            })
         })?;
         let latest = &conversation.latest;
         let held = latest.is_empty() || self.hub.find_message(&conversation.id, latest)?.is_some();
@@ -929,10 +968,7 @@ impl Client for Phone {
 
     async fn send(&self, message: Outgoing) -> Result<Sent> {
         self.awake().await?;
-        let chat = self
-            .hub
-            .find_chat(&message.chat)?
-            .ok_or_else(|| Error::new("Not a chat of this account"))?;
+        let mut way = self.way_out(&message.chat).await?;
         let words = |text: String| wire::Part {
             words: Some(wire::Words { text }),
             ..Default::default()
@@ -940,10 +976,12 @@ impl Client for Phone {
         let (mut parts, mut after) = (Vec::new(), None);
         if let Some(file) = message.file {
             parts.push(self.upload(file).await?);
+            // That took a while: the chat may go another way by now.
+            way = self.way_out(&message.chat).await?;
         }
         if !message.text.is_empty() {
             // RCS has no words under a file: they are a message of their own.
-            if !parts.is_empty() && chat.extra["rcs"] == true {
+            if !parts.is_empty() && way.chat.carriage == Some(Carriage::Rcs) {
                 after = Some(message.text);
             } else {
                 parts.push(words(message.text));
@@ -953,11 +991,11 @@ impl Client for Phone {
         // SMS has no replies: it goes as a plain message there.
         let reply = message
             .reply
-            .filter(|to| to.extra.get("kind").and_then(Value::as_i64) == Some(4))
+            .filter(|to| convert::way_of(to) == Some(Carriage::Rcs))
             .map(|to| convert::whole(&to.id).to_owned());
         let at = now();
         lock(&self.sent).insert(id.clone(), None);
-        let answer = self.hand_over(&chat, &id, parts, reply).await;
+        let answer = self.hand_over(&way, &id, parts, reply).await;
         let own = lock(&self.sent).remove(&id).flatten();
         // The phone's own copy says more than its answer.
         let taken = match (&own, answer) {
@@ -965,7 +1003,7 @@ impl Client for Phone {
             (None, answer) => answer?,
         };
         if let Some(text) = after {
-            self.words_after(&chat, text, at + 1, taken).await?;
+            self.words_after(&way.chat.id, text, at + 1, taken).await?;
         }
         Ok(Sent {
             pending: own.is_none(),
@@ -988,8 +1026,12 @@ impl Client for Phone {
 
     async fn react(&self, message: &Message, emoji: &str, add: bool) -> Result<()> {
         self.awake().await?;
+        // By SMS a reaction is a text of its own.
+        let way = self.way_out(&message.chat).await?;
+        if way.only_rcs && convert::way_of(message) != Some(Carriage::Rcs) {
+            return Err(Error::new(CARRIER_OFF));
+        }
         let other = message.reactions.iter().any(|r| r.mine && r.emoji != emoji);
-        let chat = self.hub.find_chat(&message.chat)?;
         let request = wire::React {
             message: convert::whole(&message.id).to_owned(),
             emoji: Some(convert::emoji(emoji)),
@@ -998,7 +1040,7 @@ impl Client for Phone {
                 (true, false) => 1,
                 (true, true) => 3,
             },
-            sim: chat.as_ref().and_then(convert::sim_of),
+            sim: convert::sim_of(&way.chat),
         };
         let answer: wire::Success1 = self.ask(Action::React, &request).await?;
         if answer.success {
@@ -1035,7 +1077,10 @@ impl Client for Phone {
         }
         let row = self.hub.find_chat(chat)?;
         // SMS has no typing.
-        if !row.as_ref().is_some_and(|row| row.extra["rcs"] == true) {
+        if !row
+            .as_ref()
+            .is_some_and(|row| row.carriage == Some(Carriage::Rcs))
+        {
             return Ok(());
         }
         self.tell(
@@ -1164,6 +1209,15 @@ impl Client for Phone {
         }
     }
 
+    async fn carrier_texts(&self) -> Result<bool> {
+        Ok(carrier_allowed(&self.hub))
+    }
+
+    async fn set_carrier_texts(&self, on: bool) -> Result<()> {
+        self.hub.keep(CARRIER_TEXTS, if on { "1" } else { "" })?;
+        close_chats(&self.hub)
+    }
+
     async fn history(&self, chat: &str, before: Option<&Message>) -> Result<bool> {
         let since = match before {
             Some(_) => None,
@@ -1241,16 +1295,58 @@ impl Client for Phone {
 }
 
 impl Phone {
+    /// Whether something may be sent in a chat now, and how. While the person
+    /// has not allowed SMS and MMS, the phone is asked which way the chat goes
+    /// at this moment: what is kept here may be old, and one that does not
+    /// answer is left nothing, for it could go as SMS once it is back.
+    async fn way_out(&self, chat: &str) -> Result<WayOut> {
+        let kept = || {
+            let row = self.hub.find_chat(chat)?;
+            row.ok_or_else(|| Error::new("Not a chat of this account"))
+        };
+        let mut row = kept()?;
+        let only_rcs = !carrier_allowed(&self.hub);
+        if only_rcs {
+            let request = wire::GetConversation {
+                conversation: chat.to_owned(),
+            };
+            let answer: Result<wire::GotConversation> =
+                self.ask(Action::GetConversation, &request).await;
+            let mut conversation = match answer {
+                Ok(answer) => answer.conversation.unwrap_or_default(),
+                Err(error) if error.text() == NO_ANSWER => return Err(Error::new(NOT_ASKED)),
+                Err(error) => return Err(error),
+            };
+            convert::complete_conversation(&mut conversation);
+            if conversation.id != chat {
+                return Err(Error::new("Your phone does not have this chat any more"));
+            }
+            let way = convert::way(&conversation);
+            self.keep_chat(conversation)?;
+            row = kept()?;
+            if way != Carriage::Rcs && row.closed != Some(Closed::NoReplies) {
+                return Err(Error::new(CARRIER_OFF));
+            }
+        }
+        if row.closed == Some(Closed::NoReplies) {
+            return Err(Error::new(NO_REPLIES));
+        }
+        Ok(WayOut {
+            chat: row,
+            only_rcs,
+        })
+    }
+
     /// Hands the phone a message. Answers whether the phone took it; if not,
     /// the relay has it, and hands it over once the phone is back.
     async fn hand_over(
         &self,
-        chat: &Chat,
+        way: &WayOut,
         id: &str,
         parts: Vec<wire::Part>,
         reply: Option<String>,
     ) -> Result<bool> {
-        let request = message_of(chat, id, parts, reply);
+        let request = message_of(way, id, parts, reply);
         let answer: Result<wire::SendAnswer> = self.ask(Action::SendMessage, &request).await;
         match answer {
             Ok(answer) if answer.status == 1 => Ok(true),
@@ -1265,12 +1361,12 @@ impl Phone {
 
     /// Sends the words that belong to a file sent just now. The file is on
     /// its way: what goes wrong with them is said at their own row.
-    async fn words_after(&self, chat: &Chat, text: String, at: i64, awake: bool) -> Result<()> {
+    async fn words_after(&self, chat: &str, text: String, at: i64, awake: bool) -> Result<()> {
         let id = new_id();
         self.hub.message(
             Message {
                 id: id.clone(),
-                chat: chat.id.clone(),
+                chat: chat.to_owned(),
                 at,
                 outgoing: true,
                 sender: convert::ME.to_owned(),
@@ -1284,16 +1380,21 @@ impl Phone {
             words: Some(wire::Words { text }),
             ..Default::default()
         }];
-        let sent = if awake {
-            self.hand_over(chat, &id, parts, None).await.map(drop)
-        } else {
+        let sent = async {
             // It did not answer for the file: no second wait.
-            let request = message_of(chat, &id, parts, None);
+            if !awake && !carrier_allowed(&self.hub) {
+                return Err(Error::new(NOT_ASKED));
+            }
+            let way = self.way_out(chat).await?;
+            if awake {
+                return self.hand_over(&way, &id, parts, None).await.map(drop);
+            }
+            let request = message_of(&way, &id, parts, None);
             self.tell(Action::SendMessage, &request).await
         };
-        match sent {
+        match sent.await {
             Ok(()) => Ok(()),
-            Err(error) => self.hub.failed(&chat.id, &id, error.text(), true),
+            Err(error) => self.hub.failed(chat, &id, error.text(), true),
         }
     }
 

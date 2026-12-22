@@ -5,7 +5,7 @@ use base64::Engine;
 use crm_chat_account_kit::files::{extension_of, kind_of, mime_of};
 use crm_chat_account_kit::model::{Chat, Media, Message, Reaction, Reply};
 use crm_chat_account_kit::Hub;
-use crm_chat_core::{MediaKind, Sending};
+use crm_chat_core::{Carriage, Closed, MediaKind, Sending};
 use crm_chat_network::Result;
 use serde_json::{json, Value};
 
@@ -44,8 +44,66 @@ pub fn state(status: i32) -> State {
     }
 }
 
-/// Puts a conversation in its chat.
-pub fn chat(hub_chat: &mut Chat, conversation: &wire::Conversation) {
+/// The way what is written in a conversation goes. RCS only where the phone
+/// says so in both places: anything else may cost money.
+pub fn way(conversation: &wire::Conversation) -> Carriage {
+    if conversation.kind == 2 && conversation.send_mode == 0 {
+        Carriage::Rcs
+    } else if conversation.group {
+        Carriage::Mms
+    } else {
+        Carriage::Sms
+    }
+}
+
+/// Whether the sender takes no answers: the phone has no field to write in
+/// there, or takes the sender for a name or for nobody it knows. A new group
+/// is read-only for a moment too, which says nothing.
+fn takes_no_answers(conversation: &wire::Conversation) -> bool {
+    let unanswerable = |person: &wire::Person| {
+        let id = person.id.as_ref();
+        id.is_some_and(|id| matches!(id.kind, 4 | 13 | 14))
+    };
+    !conversation.group
+        && conversation.folder != 6
+        && (conversation.read_only || others(conversation).into_iter().any(unanswerable))
+}
+
+/// Closes a chat that goes through the carrier while the person has not
+/// allowed that (`carrier`), and opens it once they have.
+pub fn close(chat: &mut Chat, carrier: bool) {
+    if chat.carriage.is_none() {
+        // Kept by a version that did not tell.
+        chat.carriage = chat.extra["rcs"].as_bool().map(|rcs| match rcs {
+            true => Carriage::Rcs,
+            false if chat.group => Carriage::Mms,
+            false => Carriage::Sms,
+        });
+    }
+    if chat.closed != Some(Closed::NoReplies) {
+        let paid = chat.carriage.is_some_and(Carriage::by_carrier);
+        chat.closed = (paid && !carrier).then_some(Closed::CarrierOff);
+    }
+}
+
+/// The way a message went.
+fn went(kind: i64) -> Option<Carriage> {
+    match kind {
+        1 => Some(Carriage::Sms),
+        2 | 3 => Some(Carriage::Mms),
+        4 => Some(Carriage::Rcs),
+        _ => None,
+    }
+}
+
+/// The same of a message kept here.
+pub fn way_of(message: &Message) -> Option<Carriage> {
+    let kind = || went(message.extra.get("kind")?.as_i64()?);
+    message.carriage.or_else(kind)
+}
+
+/// Puts a conversation in its chat; `carrier` as with [`close`].
+pub fn chat(hub_chat: &mut Chat, conversation: &wire::Conversation, carrier: bool) {
     let folder = conversation.folder;
     let mine: Vec<&str> = conversation
         .people
@@ -106,6 +164,9 @@ pub fn chat(hub_chat: &mut Chat, conversation: &wire::Conversation) {
         hub_chat.extra["with"] = other.clone();
     }
     hub_chat.extra["blocked"] = json!(folder == 6);
+    hub_chat.carriage = Some(way(conversation));
+    hub_chat.closed = takes_no_answers(conversation).then_some(Closed::NoReplies);
+    close(hub_chat, carrier);
 }
 
 /// Whom a conversation is with. The phone lists some of them twice, once as
@@ -326,6 +387,7 @@ pub fn message(hub: &Hub, chat: Option<&Chat>, text: &wire::Text) -> Result<Vec<
             }),
             _ => None,
         },
+        carriage: went(text.kind),
         extra: json!({ "kind": text.kind }),
         ..Message::default()
     }];
@@ -345,6 +407,7 @@ pub fn message(hub: &Hub, chat: Option<&Chat>, text: &wire::Text) -> Result<Vec<
                 outgoing,
                 sender: first.sender.clone(),
                 sending: first.sending.clone(),
+                carriage: first.carriage,
                 extra: first.extra.clone(),
                 ..Message::default()
             });
@@ -447,6 +510,7 @@ mod tests {
     fn a_conversation_fills_its_chat() {
         let me = wire::Person {
             id: Some(wire::PersonId {
+                kind: 1,
                 number: "+15550100".into(),
                 id: "1".into(),
             }),
@@ -456,6 +520,7 @@ mod tests {
         };
         let ann = wire::Person {
             id: Some(wire::PersonId {
+                kind: 1,
                 number: "+15550101".into(),
                 id: "2".into(),
             }),
@@ -473,7 +538,7 @@ mod tests {
             ..Default::default()
         };
         let mut row = Chat::new("7");
-        chat(&mut row, &conversation);
+        chat(&mut row, &conversation, false);
         assert_eq!((row.title.as_str(), row.date, row.unread), ("Ann", 5000, 1));
         assert!(row.archived && !row.left && !row.group);
         assert_eq!(sender_in(&row), "1");
@@ -485,9 +550,74 @@ mod tests {
             folder: 5,
             ..conversation
         };
-        chat(&mut row, &read);
+        chat(&mut row, &read, false);
         assert_eq!((row.unread, row.read_in), (0, 5000));
         assert!(row.left && !row.archived);
+    }
+
+    #[test]
+    fn a_chat_goes_by_rcs_only_where_the_phone_says_so_twice() {
+        let of = |kind: i32, send_mode: i32, group: bool| wire::Conversation {
+            kind,
+            send_mode,
+            group,
+            ..Default::default()
+        };
+        assert_eq!(way(&of(2, 0, false)), Carriage::Rcs);
+        assert_eq!(way(&of(2, 1, false)), Carriage::Sms);
+        assert_eq!(way(&of(2, 2, true)), Carriage::Mms);
+        assert_eq!(way(&of(1, 0, false)), Carriage::Sms);
+        assert_eq!(way(&of(0, 0, false)), Carriage::Sms);
+        assert_eq!(way(&of(9, 0, true)), Carriage::Mms);
+    }
+
+    #[test]
+    fn a_chat_is_closed_where_nothing_can_or_may_be_written() {
+        let closed = |conversation: &wire::Conversation, carrier: bool| {
+            let mut row = Chat::new("7");
+            chat(&mut row, conversation, carrier);
+            row.closed
+        };
+        let from = |kind: i32| wire::Conversation {
+            kind: 1,
+            people: vec![wire::Person {
+                id: Some(wire::PersonId {
+                    kind,
+                    ..Default::default()
+                }),
+                ..Default::default()
+            }],
+            ..Default::default()
+        };
+        assert_eq!(closed(&from(1), false), Some(Closed::CarrierOff));
+        assert_eq!(closed(&from(1), true), None);
+        // A short number may take answers.
+        assert_eq!(closed(&from(5), true), None);
+        for kind in [4, 13, 14] {
+            assert_eq!(closed(&from(kind), true), Some(Closed::NoReplies));
+        }
+        let read_only = wire::Conversation {
+            read_only: true,
+            ..from(1)
+        };
+        assert_eq!(closed(&read_only, true), Some(Closed::NoReplies));
+        // A new group, for a moment.
+        let group = wire::Conversation {
+            group: true,
+            kind: 2,
+            ..read_only
+        };
+        assert_eq!(closed(&group, false), None);
+    }
+
+    #[test]
+    fn a_chat_kept_before_the_app_told_the_ways_apart_is_closed_too() {
+        let mut row = Chat::new("7");
+        row.extra = json!({ "rcs": false });
+        close(&mut row, false);
+        assert_eq!(row.closed, Some(Closed::CarrierOff));
+        close(&mut row, true);
+        assert_eq!((row.carriage, row.closed), (Some(Carriage::Sms), None));
     }
 
     #[test]

@@ -8,6 +8,7 @@ import { addressBookMessages } from './addressBookState'
 import { attachMessages } from './attach'
 import { backupMessages } from './backupSchema'
 import { cameraMessages } from './camera'
+import { carriageMessages } from './carriageSchema'
 import {
   ChatLine,
   CustomEmoji,
@@ -121,6 +122,8 @@ export const Message = UiSchema.TaggedEnum({
   ...ownPhotoMessages,
   // The account's own bio (ownBioSchema.ts).
   ...ownBioMessages,
+  // What goes through the phone's carrier (carriageSchema.ts).
+  ...carriageMessages,
   // A long bio in a chat's profile: all of it, or its first lines.
   ToggledProfileBio: {},
   UpdatedPhone: { value: Secret },

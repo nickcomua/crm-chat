@@ -701,6 +701,8 @@ fn preview(account: &str, chat: &Chat, unread: i32, photo: Option<i32>) -> core:
         thread: None,
         scheduled: false,
         mentions: 0,
+        carriage: None,
+        closed: None,
     }
 }
 

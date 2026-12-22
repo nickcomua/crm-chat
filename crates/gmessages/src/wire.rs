@@ -216,6 +216,7 @@ pub enum Action {
     /// Pictures of people in conversations, by the person's id there.
     Faces = 37,
     React = 38,
+    GetConversation = 43,
     PairFirst = 44,
     PairLast = 45,
     Unpair = 46,
@@ -297,6 +298,18 @@ pub struct Conversations {
     pub conversations: Vec<Conversation>,
     #[prost(message, optional, tag = "5")]
     pub cursor: Option<Cursor>,
+}
+
+#[derive(Clone, PartialEq, Message)]
+pub struct GetConversation {
+    #[prost(string, tag = "1")]
+    pub conversation: String,
+}
+
+#[derive(Clone, PartialEq, Message)]
+pub struct GotConversation {
+    #[prost(message, optional, tag = "1")]
+    pub conversation: Option<Conversation>,
 }
 
 #[derive(Clone, PartialEq, Message)]
@@ -540,13 +553,17 @@ pub struct SendMessage {
     pub sim: Option<Sim>,
     #[prost(string, tag = "5")]
     pub temporary: String,
+    /// By RCS or not at all. Seen to make the phone fail a message it has no
+    /// RCS for; Google says nowhere what it does.
+    #[prost(bool, tag = "6")]
+    pub force_rcs: bool,
     #[prost(message, optional, tag = "8")]
     pub reply: Option<ReplyTo>,
 }
 
 #[derive(Clone, PartialEq, Message)]
 pub struct SendAnswer {
-    /// 1 taken, 4 Messages is not the phone's texting app.
+    /// 1 taken, 2 not and never, 3 not now, 4 Messages is not the phone's texting app.
     #[prost(int32, tag = "3")]
     pub status: i32,
 }
@@ -586,8 +603,13 @@ pub struct SimCard {
     pub data: Option<SimData>,
 }
 
+/// A number and what the phone takes it for.
 #[derive(Clone, PartialEq, Message)]
 pub struct PersonId {
+    /// 1 a number, 2 an address, 3 a bot, 4 an unknown sender, 5 and 6 a
+    /// short number, 13 and 14 a name in place of a number.
+    #[prost(int32, tag = "1")]
+    pub kind: i32,
     #[prost(string, tag = "2")]
     pub number: String,
     #[prost(string, tag = "3")]
@@ -642,11 +664,15 @@ pub struct Conversation {
     /// 1 inbox, 2 and 4 archived, 3 and 8 deleted, 5 spam, 6 blocked.
     #[prost(int32, tag = "12")]
     pub folder: i32,
-    /// A group this account left, or for a moment a new one.
+    /// A group this account left, or for a moment a new one; one person's:
+    /// a sender that takes no answers.
     #[prost(bool, tag = "13")]
     pub read_only: bool,
     #[prost(string, tag = "17")]
     pub latest: String,
+    /// 0 as the kind says, 1 and 2 by SMS and MMS all the same.
+    #[prost(int32, tag = "18")]
+    pub send_mode: i32,
     #[prost(message, repeated, tag = "20")]
     pub people: Vec<Person>,
     /// 1 SMS and MMS, 2 RCS.

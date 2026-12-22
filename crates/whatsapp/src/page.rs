@@ -227,6 +227,8 @@ pub(crate) fn preview(account: &str, chat: &model::Chat) -> core::ChatPreview {
         thread: None,
         scheduled: false,
         mentions: 0,
+        carriage: None,
+        closed: None,
     }
 }
 

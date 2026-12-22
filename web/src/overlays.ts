@@ -13,6 +13,7 @@ import { accountName, accountsPage } from './accountManager'
 import { SettingsTab } from './accountManagerSchema'
 import { connectionLine } from './accountTrouble'
 import { contactsSettings } from './addressBookView'
+import { closedChat } from './carriage'
 import {
   type BackfillStatus,
   type ChatLine,
@@ -79,6 +80,7 @@ import {
 } from './senderSearch'
 import { SIDE_SCROLL } from './sideScroll'
 import { stickerPanel } from './stickerShelf'
+import { switchRow } from './switchRow'
 import type { StickerItem } from './telegram'
 import { looping, silent } from './webKitGtk'
 
@@ -145,8 +147,10 @@ export const messageMenu = (model: Model, h: Html.H<Message>) => {
   const chat = model.accounts
     .find(account => account.id === model.selectedAccountId)
     ?.chats.find(known => known.id === chatId)
-  const reactions = loaded?.reactions ?? QUICK_REACTIONS
-  const canReply = loaded?.canReply ?? chat?.kind !== 'Channel'
+  // Nothing can be written there, and a reaction may go as a text of its own.
+  const closed = closedChat(model, chatId) !== undefined
+  const reactions = closed ? [] : (loaded?.reactions ?? QUICK_REACTIONS)
+  const canReply = !closed && (loaded?.canReply ?? chat?.kind !== 'Channel')
   const canEdit =
     loaded?.canEdit ??
     (line.mine && (line.media === undefined || line.media.kind !== 'sticker'))
@@ -975,45 +979,6 @@ export const packDialog = (model: Model, h: Html.H<Message>) => {
   )
 }
 
-export const switchRow = (
-  icon: View.Input<Message>,
-  label: string,
-  detail: string,
-  on: boolean,
-  message: Message,
-  h: Html.H<Message>,
-) =>
-  h.button
-    .class(
-      'flex w-full cursor-pointer items-center gap-4 rounded-xl border-0 bg-transparent px-3 py-2.5 text-left text-tg-text hover:bg-tg-hover',
-    )
-    .attrs({
-      type: 'button',
-      role: 'switch',
-      'aria-checked': on ? 'true' : 'false',
-      'aria-label': label,
-    })
-    .on('click', message)
-    .children(
-      h.span.class('flex shrink-0 text-tg-muted').children(icon),
-      h.span
-        .class('min-w-0 flex-1')
-        .children(
-          h.span.class('block text-[15px] font-medium').children(label),
-          h.span.class('block text-[13px] text-tg-muted').children(detail),
-        ),
-      h.span
-        .class(
-          `relative h-[1.25rem] w-[2.2rem] shrink-0 rounded-full transition-colors ${on ? 'bg-tg-primary' : 'bg-tg-badge-muted'}`,
-        )
-        .attr('aria-hidden', 'true')
-        .children(
-          h.span.class(
-            `absolute top-[2px] size-4 rounded-full bg-white shadow transition-[left] ${on ? 'left-[1.05rem]' : 'left-[2px]'}`,
-          ),
-        ),
-    )
-
 const settingsTabs = (model: Model, h: Html.H<Message>) =>
   h.div
     .class('mb-2 flex shrink-0 gap-1 border-b border-tg-border')
@@ -1037,6 +1002,7 @@ const settingsTabs = (model: Model, h: Html.H<Message>) =>
     )
 
 /** Settings: the page's own, kept on this device, and the accounts. */
+
 export const settingsDialog = (model: Model, h: Html.H<Message>) =>
   !model.settingsOpen
     ? null

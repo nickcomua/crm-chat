@@ -4,6 +4,7 @@ import { UiSchema } from 'effect/ui'
 import QRCode from 'qrcode'
 
 import { type ActivityKind, ChatActivity } from './activity'
+import { Carriage, Closed } from './carriageSchema'
 import {
   BackfillStatus,
   BigEmoji,
@@ -340,6 +341,7 @@ export const TdMessage = Schema.Struct({
   scheduled: Schema.optional(Schedule),
   linkPreview: Schema.optional(LinkPreview),
   linkMedia: Schema.optional(LinkMedia),
+  carriage: Schema.optional(Carriage),
 })
 export type TdMessage = typeof TdMessage.Type
 
@@ -396,6 +398,7 @@ export const lineFrom = (message: TdMessage): ChatLine => ({
     ? {}
     : { linkPreview: message.linkPreview }),
   ...(message.linkMedia === undefined ? {} : { linkMedia: message.linkMedia }),
+  ...(message.carriage === undefined ? {} : { carriage: message.carriage }),
 })
 
 /**
@@ -2011,6 +2014,9 @@ export const loadAccount = async (id: string): Promise<Account> =>
 
 const decodeActivity = Schema.decodeUnknownOption(ChatActivity)
 
+const isCarriage = Schema.is(Carriage)
+const isClosed = Schema.is(Closed)
+
 export const decodeFace = (value: unknown): Array<StoredFace> => {
   if (
     !isRecord(value) ||
@@ -2028,6 +2034,8 @@ export const decodeFace = (value: unknown): Array<StoredFace> => {
   const title = value['title']
   const kind = value['kind']
   const order = value['order']
+  const carriage = value['carriage']
+  const closed = value['closed']
   return [
     {
       id: value['id'],
@@ -2073,6 +2081,8 @@ export const decodeFace = (value: unknown): Array<StoredFace> => {
       ...(typeof value['thread'] === 'string'
         ? { thread: value['thread'] }
         : {}),
+      ...(isCarriage(carriage) ? { carriage } : {}),
+      ...(isClosed(closed) ? { closed } : {}),
       ...(typeof value['readOutbox'] === 'string'
         ? { readOutbox: value['readOutbox'] }
         : {}),

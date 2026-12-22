@@ -6,7 +6,7 @@ use crm_chat_core::{
     MediaKind, Message, MessageActions, PushAddress, SendOptions, Sender, Upload,
 };
 use crm_chat_network::{
-    async_trait, Archive, DeleteChats, Deletes, Edits, Error, GroupAdmin, Jump, LoginInput,
+    async_trait, Archive, CarrierTexts, DeleteChats, Deletes, Edits, Error, GroupAdmin, Jump, LoginInput,
     LoginKind, LoginMethod, LoginPage, MarkUnread, MatchContacts, Mute, Network, OwnBio, OwnPhotos,
     People, PinChats, Posts, ProfilePhotos, Profiles, Requests, Resend, Result, Search, Stories,
     Typing, WindowLogin,
@@ -292,6 +292,10 @@ impl<P: Protocol> Network for Accounts<P> {
 
     fn bio(&self) -> Option<&dyn OwnBio> {
         self.protocol.features().own_bio.map(|_| self as _)
+    }
+
+    fn carrier_text(&self) -> Option<&dyn CarrierTexts> {
+        self.protocol.features().carrier_texts.then_some(self as _)
     }
 
     fn story_feed(&self) -> Option<&dyn Stories> {

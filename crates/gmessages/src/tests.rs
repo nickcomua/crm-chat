@@ -94,7 +94,7 @@ impl Setup {
     }
 
     /// Paired, with the chats fetched.
-    async fn paired(fake: Fake) -> Self {
+    pub async fn paired(fake: Fake) -> Self {
         let setup = Self::new(fake).await;
         setup.log_in("a").await;
         setup.ready().await;
@@ -106,6 +106,13 @@ impl Setup {
             (self.network.connection("a").await.ok()? == Connection::Ready).then_some(())
         })
         .await;
+    }
+
+    /// SMS and MMS are allowed.
+    pub async fn carrier(self) -> Self {
+        let texts = self.network.carrier_text().expect("carrierTexts");
+        texts.set_carrier_texts("a", true).await.expect("allowed");
+        self
     }
 
     async fn messages(&self, chat: &str) -> Vec<Message> {
@@ -523,7 +530,7 @@ async fn writing_here_takes_over_from_another_browser() {
 async fn a_message_waits_for_a_sleeping_phone() {
     let fake = Fake::start().await;
     fake.have(with_ann("7"));
-    let setup = Setup::paired(fake).await;
+    let setup = Setup::paired(fake).await.carrier().await;
     setup.fake.sleep(true);
     let sent = setup.say("7", "when you wake", None).await;
     assert_eq!(sent.sending, Some(crm_chat_core::Sending::Pending));
@@ -585,7 +592,7 @@ async fn words_under_a_file_go_with_it_by_mms() {
         kind: 1,
         ..with_ann("7")
     });
-    let setup = Setup::paired(fake).await;
+    let setup = Setup::paired(fake).await.carrier().await;
     let upload = document(&setup, "see").await;
     setup.network.send_media("a", "a:7", upload).await.unwrap();
     let asked: Vec<wire::SendMessage> = setup.fake.asked(Action::SendMessage);
@@ -598,7 +605,7 @@ async fn words_under_a_file_go_with_it_by_mms() {
 async fn a_file_and_its_words_both_wait_for_a_sleeping_phone() {
     let fake = Fake::start().await;
     fake.have(with_ann("7"));
-    let setup = Setup::paired(fake).await;
+    let setup = Setup::paired(fake).await.carrier().await;
     let upload = document(&setup, "see").await;
     setup.fake.sleep(true);
     setup.network.send_media("a", "a:7", upload).await.unwrap();
@@ -856,7 +863,7 @@ async fn contacts_pictures_are_shown_with_their_chats_and_large() {
 }
 
 /// A paper to send, with words under it.
-async fn document(setup: &Setup, caption: &str) -> Upload {
+pub(crate) async fn document(setup: &Setup, caption: &str) -> Upload {
     let part = setup
         .network
         .upload_part("a", None, 0, &BASE64.encode(b"%PDF a paper"))

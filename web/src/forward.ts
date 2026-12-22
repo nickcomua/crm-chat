@@ -19,6 +19,7 @@ import {
   forwardAcross,
   forwardStage,
 } from './across'
+import { closedChat } from './carriage'
 import { ChatLine, fileKey } from './chatFace'
 import type { Chat } from './generated/core'
 import { checkIcon, closeIcon, networkIcon } from './icons'
@@ -60,9 +61,7 @@ export const ForwardAcross = Command.make(
         onSuccess: ({ sent, failed }) =>
           Message.FinishedForward({
             job,
-            sent: sent
-              .map(lineFrom)
-              .filter(showable),
+            sent: sent.map(lineFrom).filter(showable),
             failed,
           }),
         onFailure: error =>
@@ -198,10 +197,7 @@ const settle = ($: Step): Step => {
 
 /** The handlers for the messages of forwarding (spread into `update`). */
 export const forwardHandlers = (steps: ForwardSteps) => ({
-  UpdatedForwardQuery: (
-    $: Step,
-    { value }: Of<'UpdatedForwardQuery'>,
-  ): Step =>
+  UpdatedForwardQuery: ($: Step, { value }: Of<'UpdatedForwardQuery'>): Step =>
     $.evolve({
       forward: forward =>
         Option.map(forward, current => ({ ...current, query: value })),
@@ -266,10 +262,7 @@ export const forwardHandlers = (steps: ForwardSteps) => ({
       failed: run.lines.map(line => ({ message: line.id ?? '', error })),
     })),
   // Again, only what did not go.
-  ClickedRetryForward: (
-    $: Step,
-    { job }: Of<'ClickedRetryForward'>,
-  ): Step => {
+  ClickedRetryForward: ($: Step, { job }: Of<'ClickedRetryForward'>): Step => {
     const run = $.model.forwards.find(known => known.job === job)
     if (run === undefined || run.state !== 'Failed') {
       return $
@@ -285,9 +278,7 @@ export const forwardHandlers = (steps: ForwardSteps) => ({
     return runWith($, job, () => again).run(...start(again))
   },
   DismissedForward: ($: Step, { job }: Of<'DismissedForward'>): Step =>
-    settle(
-      $.evolve({ forwards: runs => runs.filter(run => run.job !== job) }),
-    ),
+    settle($.evolve({ forwards: runs => runs.filter(run => run.job !== job) })),
 })
 
 /** Rows drawn at most: a search finds the rest. */
@@ -310,6 +301,7 @@ export const forwardPicker = (model: Model, h: Html.H<Message>) => {
     .filter(
       ({ account, chat }) =>
         chat.kind !== 'Channel' &&
+        closedChat(model, chat.id) !== 'NoReplies' &&
         (needle === '' ||
           chat.title.toLowerCase().includes(needle) ||
           networkName[account.network].toLowerCase() === needle),
@@ -398,25 +390,27 @@ export const forwardPicker = (model: Model, h: Html.H<Message>) => {
                         )
                         .children(
                           avatar(model, chat, 'size-10 text-sm', h),
-                          h.span.class('flex min-w-0 flex-col').children(
-                            h.span
-                              .class('truncate text-[15px] font-medium')
-                              .children(...emojiText(chat.title, h)),
-                            badges
-                              ? h.span
-                                  .class(
-                                    'flex items-center gap-1 truncate text-[13px] text-tg-muted',
-                                  )
-                                  .children(
-                                    networkIcon(
-                                      h,
-                                      account.network,
-                                      'size-3.5 shrink-0',
-                                    ),
-                                    where(account),
-                                  )
-                              : null,
-                          ),
+                          h.span
+                            .class('flex min-w-0 flex-col')
+                            .children(
+                              h.span
+                                .class('truncate text-[15px] font-medium')
+                                .children(...emojiText(chat.title, h)),
+                              badges
+                                ? h.span
+                                    .class(
+                                      'flex items-center gap-1 truncate text-[13px] text-tg-muted',
+                                    )
+                                    .children(
+                                      networkIcon(
+                                        h,
+                                        account.network,
+                                        'size-3.5 shrink-0',
+                                      ),
+                                      where(account),
+                                    )
+                                : null,
+                            ),
                         ),
                       h.button
                         .class(

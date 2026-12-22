@@ -143,6 +143,8 @@ mod tests {
             date: 100,
             unread,
             mentions: 0,
+            carriage: None,
+            closed: None,
             receipt: Receipt::None,
             draft: String::new(),
             photo: None,

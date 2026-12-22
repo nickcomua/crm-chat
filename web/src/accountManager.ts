@@ -13,6 +13,7 @@ import type { Component } from 'effect/ui'
 import type { Html } from 'effect/ui/html'
 
 import type { AccountChooser } from './accountManagerSchema'
+import { carrierSwitch } from './carriage'
 import {
   type Connection,
   connectionEnded,
@@ -254,6 +255,7 @@ const accountRow = (model: Model, account: Account, h: Html.H<Message>) => {
             .on('click', Message.ClickedAccountLogin({ accountId: account.id }))
             .children('Log in again')
         : null,
+      removes ? null : carrierSwitch(model, account, h),
       twice ? null : cloneOffer(model, account, h),
     )
 }

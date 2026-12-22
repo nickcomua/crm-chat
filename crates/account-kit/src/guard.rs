@@ -153,6 +153,15 @@ impl Client for Guard {
         self.client()?.delete_chat_photo(chat, photo).await
     }
 
+    // The person's own setting, kept here: no network is asked.
+    async fn carrier_texts(&self) -> Result<bool> {
+        self.client.carrier_texts().await
+    }
+
+    async fn set_carrier_texts(&self, on: bool) -> Result<()> {
+        self.client.set_carrier_texts(on).await
+    }
+
     async fn own_bio(&self) -> Result<String> {
         self.client()?.own_bio().await
     }

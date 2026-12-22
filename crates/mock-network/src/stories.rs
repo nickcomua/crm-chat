@@ -389,6 +389,7 @@ fn social_message(
         scheduled: None,
         link_preview: None,
         link_media: None,
+        carriage: None,
     }
 }
 

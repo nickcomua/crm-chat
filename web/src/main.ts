@@ -59,6 +59,8 @@ import * as Backup from './backup'
 import { BackupDialog, BackupState } from './backupSchema'
 import { CameraState } from './camera'
 import * as Camera from './cameraView'
+import * as Carriage from './carriage'
+import { CarrierStates } from './carriageSchema'
 import * as Clone from './cloneLogin'
 import { CloneDialog } from './cloneLoginSchema'
 import * as Commands from './commands'
@@ -357,6 +359,8 @@ export const Model = Schema.Struct({
   stories: StoriesState,
   // The photos panel: the account's own photos or a group's (ownPhotos.ts).
   ownPhotos: Schema.Option(OwnPhotosPanel),
+  // Whether each account may send SMS and MMS (carriage.ts).
+  carrierTexts: CarrierStates,
   // The panel with the account's own bio (ownBio.ts).
   ownBio: Schema.Option(OwnBioPanel),
   // Who or what each chat is, as last heard: its profile opens with it, and
@@ -2043,6 +2047,10 @@ const previewFiles = (
       sendTo: Option.none(),
     }),
   })
+  // Nothing can be written there: the bar in the composer's place says why.
+  if (Carriage.closedChat(model, model.maybeOpenChatId.value) !== undefined) {
+    return next
+  }
   // The chat's network may take photos and no other file, or neither.
   const taken = files.filter(file => canHere(model, featureOfFile(file)))
   const said =
@@ -3373,8 +3381,10 @@ const openSettings = (
   $: Component.Step<Model, Message, never>,
   settingsTab: SettingsTab,
 ): Component.Step<Model, Message, never> =>
-  Clone.askCloneWanted(
-    $.evolve({ ...closedMenus, settingsOpen: true, settingsTab }),
+  Carriage.askCarrierTexts(
+    Clone.askCloneWanted(
+      $.evolve({ ...closedMenus, settingsOpen: true, settingsTab }),
+    ),
   )
 
 /** Opens an account's Saved Messages, asking for the chat if not listed. */
@@ -3799,6 +3809,8 @@ export const update = AppDef.update({
   ...OwnPhotos.ownPhotoUpdates({ loadFiles }),
   // The account's own bio (ownBio.ts).
   ...OwnBio.ownBioUpdates,
+  // What goes through the phone's carrier (carriage.ts).
+  ...Carriage.carriageUpdates,
   // The composer's attach menu (attachMenu.ts).
   ...Attach.attachUpdates,
   // The camera, and the files about to be sent (cameraView.ts,
@@ -6722,6 +6734,7 @@ export const initialModel: Model = {
   viewer: Option.none(),
   stories: initialStories(),
   ownPhotos: Option.none(),
+  carrierTexts: {},
   ownBio: Option.none(),
   chatInfos: {},
   profile: Option.none(),

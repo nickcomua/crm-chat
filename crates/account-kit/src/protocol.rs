@@ -72,6 +72,8 @@ pub struct Features {
     pub own_bio: Option<BioRule>,
     pub stories: bool,
     pub posts: bool,
+    /// Some messages go through the carrier, once the person allows it.
+    pub carrier_texts: bool,
 }
 
 impl Features {
@@ -99,6 +101,7 @@ impl Features {
         own_bio: None,
         stories: false,
         posts: false,
+        carrier_texts: false,
     };
 }
 
@@ -466,6 +469,17 @@ pub trait Client: Send + Sync {
     async fn posts(&self, user: &str, from: Option<&str>) -> Result<PostPage> {
         let _ = (user, from);
         Err(Error::unsupported(v::POSTS))
+    }
+
+    /// Whether messages may go through the carrier
+    /// ([`Features::carrier_texts`]).
+    async fn carrier_texts(&self) -> Result<bool> {
+        Err(Error::unsupported(v::CARRIER_TEXTS))
+    }
+
+    async fn set_carrier_texts(&self, on: bool) -> Result<()> {
+        let _ = on;
+        Err(Error::unsupported(v::CARRIER_TEXTS))
     }
 
     /// Fetches messages older than `before` (the newest when `None`) into

@@ -1,0 +1,140 @@
+import * as Effect from 'effect/Effect'
+import * as Option from 'effect/Option'
+import { UiStruct } from 'effect/ui'
+import { HtmlLocator, HtmlScene } from 'effect/ui/html/testing'
+import { Story } from 'effect/ui/testing'
+import { expect, test } from 'vitest'
+
+import {
+  LoadCarrierTexts,
+  SetCarrierTexts,
+  composerHint,
+  turnOf,
+} from './carriage'
+import type { StoredFace } from './chatFace'
+import { SwipeGestures } from './gestures'
+// main.ts first: the page's modules import each other.
+import { App, Message, type Model, initialModel } from './main'
+import { decodeFace, lineFrom } from './telegram'
+
+const face = (over: Partial<StoredFace> & { id: string }): StoredFace => ({
+  time: '',
+  preview: 'Hi',
+  unread: 0,
+  receipt: 'none',
+  lines: [],
+  history: 'Loaded',
+  ...over,
+})
+
+const seeded: Model = UiStruct.evolve(initialModel, {
+  login: { _tag: 'Closed' },
+  accounts: [
+    {
+      id: 'g',
+      title: 'Phone',
+      network: 'googlemessages',
+      chats: [
+        { id: 'g:rcs', title: 'Rita', kind: 'Dialog' },
+        { id: 'g:sms', title: 'Sam', kind: 'Dialog' },
+        { id: 'g:shop', title: 'SHOP', kind: 'Dialog' },
+      ],
+    },
+  ],
+  faces: [
+    face({ id: 'g:rcs', carriage: 'Rcs' }),
+    face({ id: 'g:sms', carriage: 'Sms', closed: 'CarrierOff' }),
+    face({ id: 'g:shop', carriage: 'Sms', closed: 'NoReplies' }),
+  ],
+  selectedAccountId: 'g',
+  connection: { g: 'Ready' },
+})
+
+const closedOf = (model: Model) =>
+  model.faces.map(({ id, closed }) => [id, closed])
+
+test('allowing SMS opens the chats that waited for it, and no other', () => {
+  Effect.gen(function* () {
+    const s = yield* Story.make(App, {})
+    s.given(seeded).send(Message.ClickedAccounts())
+    s.resolve(
+      LoadCarrierTexts,
+      Message.LoadedCarrierTexts({ accountId: 'g', on: false }),
+    )
+    expect(s.model.carrierTexts['g']?.on).toBe(false)
+    s.send(Message.ClickedCarrierTexts({ accountId: 'g', on: true }))
+    // Nothing is open before the client has kept it.
+    expect(closedOf(s.model)[1]).toEqual(['g:sms', 'CarrierOff'])
+    s.resolve(
+      SetCarrierTexts,
+      Message.FailedCarrierTexts({ accountId: 'g', error: 'Not now' }),
+    )
+    expect(s.model.carrierTexts['g']).toEqual({
+      on: false,
+      busy: false,
+      note: 'Not now',
+    })
+    s.send(Message.ClickedCarrierTexts({ accountId: 'g', on: true }))
+    s.resolve(
+      SetCarrierTexts,
+      Message.ChangedCarrierTexts({ accountId: 'g', on: true }),
+    )
+    expect(closedOf(s.model)).toEqual([
+      ['g:rcs', undefined],
+      ['g:sms', undefined],
+      ['g:shop', 'NoReplies'],
+    ])
+    s.send(Message.ClickedCarrierTexts({ accountId: 'g', on: false }))
+    s.resolve(
+      SetCarrierTexts,
+      Message.ChangedCarrierTexts({ accountId: 'g', on: false }),
+    )
+    expect(closedOf(s.model)).toEqual([
+      ['g:rcs', undefined],
+      ['g:sms', 'CarrierOff'],
+      ['g:shop', 'NoReplies'],
+    ])
+  }).pipe(Effect.scoped, Effect.runSync)
+})
+
+const field = HtmlLocator.role('textbox', { name: 'Message' })
+const allow = HtmlLocator.role('button', { name: 'Allow SMS and MMS' })
+
+const opened = (id: string): Model =>
+  UiStruct.evolve(seeded, { maybeOpenChatId: Option.some(id) })
+
+test('a closed chat says why in the composer’s place', () => {
+  Effect.gen(function* () {
+    const s = yield* HtmlScene.make(App, {})
+    s.given(opened('g:sms'))
+      .expectMount(SwipeGestures({ back: true, reply: false }))
+      .expect(field)
+      .toBeAbsent()
+      .expect(HtmlLocator.role('note'))
+      .toHaveText(/Your carrier may charge/)
+      .expect(allow)
+      .toExist()
+  }).pipe(Effect.scoped, Effect.runSync)
+})
+
+test('the ways are decoded and named', () => {
+  const [row] = decodeFace({
+    id: 'g:1',
+    text: '',
+    date: 0,
+    unread: 0,
+    carriage: 'Mms',
+    closed: 'CarrierOff',
+  })
+  expect(row).toMatchObject({ carriage: 'Mms', closed: 'CarrierOff' })
+  const line = (carriage: 'Rcs' | 'Sms' | 'Mms') =>
+    lineFrom({ id: '1', text: 'x', outgoing: true, date: 1, carriage })
+  expect(turnOf(line('Sms'), 'Rcs')).toBe('Sent as text message (SMS/MMS)')
+  expect(turnOf(line('Rcs'), 'Mms')).toBe('Sent by RCS')
+  // A picture among texts is no change of way.
+  expect(turnOf(line('Mms'), 'Sms')).toBe('')
+  expect(turnOf(line('Sms'), undefined)).toBe('')
+  expect(composerHint(undefined)).toBe('Message')
+  expect(composerHint('Rcs')).toBe('RCS message')
+  expect(composerHint('Mms')).toBe('Text message')
+})

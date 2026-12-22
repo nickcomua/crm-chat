@@ -39,6 +39,8 @@ mod session;
 #[cfg(test)]
 mod tests;
 #[cfg(test)]
+mod tests_carrier;
+#[cfg(test)]
 mod tests_google;
 mod ukey2;
 mod wire;
