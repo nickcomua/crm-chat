@@ -433,7 +433,7 @@ const reactionsRow = (
   const messageId = line.id
   return h.div
     .class(
-      'tg-reactions mt-1 flex flex-wrap gap-1 group-[.tg-bubble-visual]/bubble:px-[0.5rem] group-[.tg-bubble-visual]/bubble:pb-[0.375rem] group-[.tg-bare]/bubble:mt-1',
+      'tg-reactions mt-1 flex flex-wrap gap-1 group-[.tg-bubble-visual]/bubble:w-0 group-[.tg-bubble-visual]/bubble:min-w-full group-[.tg-bubble-visual]/bubble:px-[0.5rem] group-[.tg-bubble-visual]/bubble:pb-[0.375rem] group-[.tg-bare]/bubble:mt-1',
     )
     .attrs({ role: 'group', 'aria-label': 'Reactions' })
     .children(
@@ -742,7 +742,7 @@ const albumBubble = (
           .children(timeOf(model, chat.id, last, h))
       : h.div
           .class(
-            'px-[0.625rem] py-[0.375rem] whitespace-pre-wrap [overflow-wrap:anywhere]',
+            'w-0 min-w-full px-[0.625rem] py-[0.375rem] whitespace-pre-wrap [overflow-wrap:anywhere]',
           )
           .children(
             ...richText(

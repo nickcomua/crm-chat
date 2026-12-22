@@ -782,6 +782,28 @@ export const uiOnly = [
       return seen === wanted ? true : { seen }
     }, `the preview shows ${wanted} photos`)
   }],
+  // The system's clipboard cannot hold a picture for a driven browser: the
+  // page gets the event a real paste sends.
+  [/^A pastes a picture into the page$/u, async w => w.page.evaluate(async () => {
+    const canvas = document.createElement('canvas')
+    canvas.width = 640
+    canvas.height = 480
+    canvas.getContext('2d').fillRect(0, 0, 640, 480)
+    const blob = await new Promise(done => canvas.toBlob(done, 'image/png'))
+    const data = new DataTransfer()
+    data.items.add(new File([blob], 'image.png', { type: 'image/png' }))
+    document.body.dispatchEvent(new ClipboardEvent('paste', { clipboardData: data, bubbles: true, cancelable: true }))
+  })],
+  [/^B's last photo fills its bubble from side to side$/u, async w => eventually(DEFAULT, async () => {
+    const bubble = await bubbleWhere(w, m => m.id != null && !m.mine && m.media.includes('photo'))
+    if (bubble === undefined) return false
+    const sides = await w.page.evaluate(id => {
+      const frame = document.querySelector(`.tg-message[data-message-id="${id}"] .tg-bubble`)
+      const media = frame?.querySelector('.tg-media-wrap, .tg-media-clickable')
+      return [frame, media].map(node => Math.round(node?.getBoundingClientRect().width ?? 0))
+    }, bubble.id)
+    return sides[1] > 0 && Math.abs(sides[0] - sides[1]) <= 1 ? true : { seen: { bubble: sides[0], photo: sides[1] } }
+  }, 'the photo is as wide as its bubble')],
   [/^A removes the first photo from the preview$/u, async w => w.page.locator('.tg-send-preview').getByRole('button', { name: /^Remove first/ }).click()],
   [/^A presses (Send|Cancel) in the preview$/u, async (w, a) => w.page.locator('.tg-send-preview').getByRole('button', { name: a.text(0), exact: true }).click()],
   [/^A's sent photo shows with the text "([^"]*)"$/u, async (w, a) => eventually(DEFAULT, async () => {

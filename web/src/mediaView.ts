@@ -1091,9 +1091,11 @@ export const mediaLayout = (line: ChatLine): BubbleLayout => {
   }
 }
 
-// Under a player or file; under media filling a bubble, padded as text is.
+// Under a player or file; under media filling a bubble, padded as text is
+// and never wider than the media: the bubble is the photo's width, as in
+// Telegram, and a long caption wraps under it.
 const CAPTION =
-  'px-[4px] pt-[6px] whitespace-pre-wrap [overflow-wrap:anywhere] group-[.tg-bubble-visual]/bubble:py-[0.375rem] group-[.tg-bubble-visual]/bubble:pr-[0.5rem] group-[.tg-bubble-visual]/bubble:pl-[0.625rem]'
+  'group-[.tg-bubble-visual]/bubble:w-0 group-[.tg-bubble-visual]/bubble:min-w-[max(100%,12rem)] px-[4px] pt-[6px] whitespace-pre-wrap [overflow-wrap:anywhere] group-[.tg-bubble-visual]/bubble:py-[0.375rem] group-[.tg-bubble-visual]/bubble:pr-[0.5rem] group-[.tg-bubble-visual]/bubble:pl-[0.625rem]'
 
 /**
  * A media message's bubble content. `time` is the bubble's time; over media

@@ -10,6 +10,10 @@ Feature: How media shows in the thread
     Then B's last photo has loaded
     And its bubble has no padding
 
+  Scenario: A long caption wraps under its photo
+    When B sends a photo with the caption "A caption much longer than the photo above it is wide, which goes on under it for some lines"
+    Then B's last photo fills its bubble from side to side
+
   Scenario: A round video message has a clean round edge
     When B sends a round video message
     Then no pixel at the circle's edge differs by more than 60 from the video's colour
