@@ -249,6 +249,7 @@ const discordLogin: LoginView = (model, h) => {
 /** Google Messages, before the emoji: what to set on the phone, and Google's page. */
 const googleMessagesWindow = (
   login: Login & { readonly _tag: 'Network' },
+  failed: boolean,
   h: Html.H<Message>,
 ) =>
   h.div.class('flex w-full flex-col items-center gap-4').children(
@@ -256,9 +257,11 @@ const googleMessagesWindow = (
       .class(noteClass)
       .attr('role', 'status')
       .children(
-        login.id === undefined
-          ? 'Opening Google’s login page…'
-          : 'Log in to Google in the window that opened.',
+        failed
+          ? 'The login did not finish.'
+          : login.id === undefined
+            ? 'Opening Google’s login page…'
+            : 'Log in to Google in the window that opened.',
       ),
     h.ol
       .class(
@@ -299,6 +302,11 @@ const googleMessagesEmoji = (emoji: string, h: Html.H<Message>) => {
               .children(
                 'Keep it on and connected, and open Google Messages on it.',
               ),
+            h.p
+              .class(noteClass)
+              .children(
+                'If it is this same phone, wait here for the emoji first.',
+              ),
           ]
         : [
             image === undefined
@@ -308,6 +316,11 @@ const googleMessagesEmoji = (emoji: string, h: Html.H<Message>) => {
               .class('text-center text-[17px] leading-6 text-tg-text')
               .children(
                 'Open Google Messages on your phone and tap this emoji.',
+              ),
+            h.p
+              .class(noteClass)
+              .children(
+                'If it is this same phone, remember the emoji, switch to Google Messages, tap it there, and come back here. You have five minutes.',
               ),
           ]),
     )
@@ -325,7 +338,7 @@ const googleMessagesLogin: LoginView = (model, h) => {
   const failed = model.error !== ''
   return h.div.class('flex w-full flex-col items-center gap-4').children(
     login.emoji === undefined
-      ? googleMessagesWindow(login, h)
+      ? googleMessagesWindow(login, failed, h)
       : failed
         ? null
         : googleMessagesEmoji(login.emoji, h),

@@ -552,12 +552,21 @@ impl Relay {
     }
 }
 
+/// Whether `text` is an e-mail address. Anything looser would take a word
+/// with an `@` for a second account, and refuse the login.
+fn is_address(text: &str) -> bool {
+    !text.contains([' ', '/', ':', ','])
+        && text.split_once('@').is_some_and(|(name, host)| {
+            !name.is_empty() && !host.contains('@') && host.trim_matches('.').contains('.')
+        })
+}
+
 /// The addresses of the accounts in the web client's configuration: of the
 /// one in use, and of all the browser has.
 fn addresses(config: &Value) -> Vec<String> {
     fn collect(value: &Value, found: &mut Vec<String>) {
         match value {
-            Value::String(text) if text.contains('@') && !text.contains([' ', '/']) => {
+            Value::String(text) if is_address(text) => {
                 let address = text.to_lowercase();
                 if !found.contains(&address) {
                     found.push(address);
@@ -583,25 +592,50 @@ fn registration_id(value: &Value) -> String {
 
 fn signed_in(answer: &Value) -> SignedIn {
     let device = pblite::at(answer, &[3, 1, 1]);
-    let registrations = pblite::at(answer, &[3, 3]).as_array();
+    let list = |at| {
+        pblite::at(answer, &[3, at])
+            .as_array()
+            .into_iter()
+            .flatten()
+    };
+    let mut registrations: Vec<Registration> = list(3)
+        .map(|one| Registration {
+            id: registration_id(pblite::at(one, &[1])),
+            kind: pblite::read_int(pblite::at(one, &[3])),
+            seen: pblite::read_int(pblite::at(one, &[7])),
+            pairing: wire::PairingState::decode(&pblite::read_bytes(pblite::at(one, &[8]))[..])
+                .unwrap_or_default(),
+        })
+        .filter(|one| !one.id.is_empty())
+        .collect();
+    // The devices again, by the number each has for pairing (1: a phone to
+    // pair with). A phone's may be here alone, or its time be missing above.
+    for one in list(2) {
+        let id = registration_id(pblite::at(one, &[1]));
+        let number = u64::try_from(pblite::read_int(pblite::at(one, &[7]))).unwrap_or(0);
+        if let Some(known) = registrations.iter_mut().find(|known| known.id == id) {
+            if known.pairing.since == 0 {
+                known.pairing.since = number;
+            }
+        } else if !id.is_empty() && pblite::read_int(pblite::at(one, &[4])) == 1 {
+            registrations.push(Registration {
+                id,
+                kind: 1,
+                seen: 0,
+                pairing: wire::PairingState {
+                    on: true,
+                    since: number.max(1),
+                },
+            });
+        }
+    }
     SignedIn {
         browser: crate::session::Device {
             user: pblite::read_int(pblite::at(device, &[1])),
             source: pblite::read_text(pblite::at(device, &[2])),
             network: pblite::read_text(pblite::at(device, &[3])),
         },
-        registrations: registrations
-            .into_iter()
-            .flatten()
-            .map(|one| Registration {
-                id: registration_id(pblite::at(one, &[1])),
-                kind: pblite::read_int(pblite::at(one, &[3])),
-                seen: pblite::read_int(pblite::at(one, &[7])),
-                pairing: wire::PairingState::decode(&pblite::read_bytes(pblite::at(one, &[8]))[..])
-                    .unwrap_or_default(),
-            })
-            .filter(|one| !one.id.is_empty())
-            .collect(),
+        registrations,
         token: pblite::read_bytes(pblite::at(answer, &[4, 1])),
         token_life: pblite::read_int(pblite::at(answer, &[4, 2])),
     }
@@ -720,6 +754,16 @@ mod tests {
         ]);
         assert_eq!(addresses(&config).len(), 2);
         assert!(addresses(&json!(["v"])).is_empty());
+        // What only has an @ in it is not another account.
+        let config = json!([
+            "v",
+            null,
+            null,
+            null,
+            [null, "a@example.org", "0"],
+            [["a@example.org", "@ann", "x@2", "https://a@example.org"]]
+        ]);
+        assert_eq!(addresses(&config), ["a@example.org"]);
     }
 
     #[test]

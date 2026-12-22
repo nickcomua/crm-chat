@@ -751,14 +751,24 @@ describe('Add account', () => {
       waiting
         .given(at({ emoji: '' }))
         .expect(HtmlLocator.role('status'))
-        .toHaveText(/Waiting for your phone/)
+        .toHaveText(/Waiting for your phone.*wait here for the emoji first/)
+      // The window closed, or Google refused: said, and tried again.
+      const closed = yield* HtmlScene.make(App, {})
+      closed
+        .given(UiStruct.evolve(at({}), { error: () => 'Closed' }))
+        .expect(region)
+        .toHaveText(/The login did not finish/)
+        .expect(again)
+        .toExist()
       const shown = yield* HtmlScene.make(App, {})
       shown
         .given(at({ emoji: '🦊' }))
         .expect(HtmlLocator.role('img', { name: '🦊' }))
         .toExist()
         .expect(HtmlLocator.role('status'))
-        .toHaveText('Open Google Messages on your phone and tap this emoji.')
+        .toHaveText(
+          /^Open Google Messages on your phone and tap this emoji\..*this same phone, remember the emoji/,
+        )
       // A wrong emoji: said, no longer shown, and tried again.
       const wrong = yield* HtmlScene.make(App, {})
       wrong

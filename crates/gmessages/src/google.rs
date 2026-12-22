@@ -38,8 +38,10 @@ pub const LOGIN_PAGE: &str =
     "https://accounts.google.com/AccountChooser?continue=https%3A%2F%2Fmessages.google.com%2Fweb%2Fconfig";
 /// The sites whose cookies the window hands over.
 pub const COOKIE_SITES: [&str; 2] = ["messages.google.com", "accounts.google.com"];
-/// The cookies of a login that is through.
-const COOKIES_WANTED: [&str; 6] = ["SID", "HSID", "SSID", "OSID", "APISID", "SAPISID"];
+/// The cookies of a Google login.
+const COOKIES_WANTED: [&str; 5] = ["SID", "HSID", "SSID", "APISID", "SAPISID"];
+/// Messages for web's own, given on the last step of the login.
+const COOKIE_OF_SITE: &str = "OSID";
 
 /// The kinds of registration that are phones.
 const PHONES: [i64; 2] = [1, 4];
@@ -59,7 +61,11 @@ const WRONG: &str =
 const CANCELLED: &str = "The pairing was cancelled on the phone";
 const NOT_ME: &str = "On the phone, the pairing was turned down as somebody else's";
 const REPLACED: &str = "Another pairing was begun meanwhile. Log in again";
-const NO_STATEMENT: &str = "Your phone pairs only with Google's own web page (code 32), and this app does not pretend to be it. Google Messages cannot be used here with this phone now";
+const NO_STATEMENT: &str = "Your phone pairs only with Google's own web page, and this app does not pretend to be it. Google Messages cannot be used here with this phone now";
+const NO_KEYS: &str = "Your phone and this app could not agree on their keys. Close Google Messages on the phone, open it again, and log in again";
+const NO_QUESTION: &str = "Your phone could not show its question. Update Google Messages and Google Play services on it in the Play Store, then log in again";
+const NOT_WAITING: &str =
+    "Your phone does not wait for the emoji any more. Open Google Messages on it and log in again";
 const STRANGE: &str = "Your phone wants to pair in a way this app does not know yet";
 
 pub fn login_page() -> LoginPage {
@@ -76,17 +82,20 @@ fn cookies(login: WindowLogin, site: &Url) -> Cookies {
     Cookies::new(login, &hosts)
 }
 
-/// Whether the person is through Google's login: the window is at Messages
-/// for web, with all it needs.
+/// Whether the person is through Google's login: it gave its cookies, and
+/// the window came to Messages for web. That shows by the cookie the site
+/// gives on arrival, whatever page is on screen: the one it goes on to is
+/// data rather than a page, which a browser may save instead of showing. A
+/// login that comes to that page without the cookie is through as well.
 pub fn is_logged_in(login: &WindowLogin, hosts: &Hosts) -> bool {
-    let (Ok(at), Ok(site)) = (Url::parse(&login.url), Url::parse(&hosts.site)) else {
+    let Ok(site) = Url::parse(&hosts.site) else {
         return false;
     };
-    if at.host_str() != site.host_str() {
-        return false;
-    }
     let cookies = cookies(login.clone(), &site);
+    let there = Url::parse(&login.url)
+        .is_ok_and(|at| at.host_str() == site.host_str() && at.path().starts_with("/web"));
     COOKIES_WANTED.iter().all(|name| cookies.has(&site, name))
+        && (there || cookies.has(&site, COOKIE_OF_SITE))
 }
 
 /// The client of a saved login.
@@ -107,15 +116,23 @@ pub async fn log_out(hosts: &Hosts, browser: &Browser) -> Result<()> {
     Ok(())
 }
 
+fn is_phone(one: &Registration) -> bool {
+    PHONES.contains(&one.kind)
+}
+
+/// The phones where device pairing is on.
+fn ready(all: &[Registration]) -> impl Iterator<Item = &Registration> {
+    all.iter()
+        .filter(|one| is_phone(one) && one.pairing.on && one.pairing.since > 0)
+}
+
 /// The phone to pair with, as Google's page chooses: the one where device
-/// pairing was turned on last.
+/// pairing was turned on last, and of two alike the one heard of last.
 fn choose(all: &[Registration]) -> Result<&Registration> {
-    let phones = || all.iter().filter(|one| PHONES.contains(&one.kind));
-    phones()
-        .filter(|phone| phone.pairing.on && phone.pairing.since > 0)
-        .max_by_key(|phone| phone.pairing.since)
+    ready(all)
+        .max_by_key(|phone| (phone.pairing.since, phone.seen))
         .ok_or_else(|| {
-            Error::new(if phones().next().is_some() {
+            Error::new(if all.iter().any(is_phone) {
                 PAIRING_OFF
             } else {
                 NO_PHONE
@@ -124,7 +141,7 @@ fn choose(all: &[Registration]) -> Result<&Registration> {
 }
 
 /// Why no phone answered: the likeliest reason there is a sign of.
-fn silent(phone: &Registration) -> Error {
+fn silent(phone: &Registration, phones: usize) -> Error {
     let away = now() * 1000 - phone.seen;
     if phone.seen > 0 && away > LONG_AWAY {
         return Error::new(format!(
@@ -132,20 +149,29 @@ fn silent(phone: &Registration) -> Error {
             away / DAY
         ));
     }
+    if phones > 1 {
+        return Error::new(format!(
+            "Your phone did not answer. Google Messages is on {phones} phones with this Google account, and the one where Device pairing was turned on last is asked. On the phone you want, open Google Messages, tap your picture, then Device pairing, turn it off and on again, and log in again"
+        ));
+    }
     Error::new(SILENT)
 }
 
 /// Why the phone did not pair, in words.
 fn refusal(why: i32) -> Error {
+    let coded = |words: &str| Error::new(format!("{words} (code {why})"));
     Error::new(match why {
         2 | 3 | 6 | 17 | 18 => NOT_PICKED,
         4 => NO_PHONE,
         5 => WRONG,
+        1 | 8 | 13 | 16 | 24 => return coded(NO_KEYS),
+        9 | 11 | 12 => return coded(NO_QUESTION),
+        14 | 15 => return coded(NOT_WAITING),
         7 | 26 => CANCELLED,
         10 | 23 => REPLACED,
         25 | 28 => STRANGE,
         27 => NOT_ME,
-        32 | 33 | 35 => NO_STATEMENT,
+        32 | 33 | 35 => return coded(NO_STATEMENT),
         other => return Error::new(format!("Your phone did not pair (code {other}). Try again")),
     })
 }
@@ -174,13 +200,16 @@ impl Attempt {
     }
 
     /// Sends a message of the handshake and waits for the phone's answer to
-    /// it; `None` when it does not come in time.
+    /// it; `None` when it does not come in time. `grace` is waited after
+    /// that: where Google Messages is on this same phone, the system may hold
+    /// this app still while the person is there, and the answer is read once
+    /// they are back, the time long up.
     async fn ask(
         &self,
         action: Action,
         handshake: &[u8],
         answers: &mut mpsc::UnboundedReceiver<wire::Response>,
-        wait: Duration,
+        (wait, grace): (Duration, Duration),
     ) -> Result<Option<wire::PairAnswer>> {
         let first = action == Action::PairFirst;
         let ask = wire::PairAsk {
@@ -202,10 +231,13 @@ impl Attempt {
             }
             Err(Error::new(SILENT))
         };
-        match tokio::time::timeout(wait, asked).await {
-            Ok(answer) => answer.map(Some),
-            Err(_) => Ok(None),
+        tokio::pin!(asked);
+        for wait in [wait, grace] {
+            if let Ok(answer) = tokio::time::timeout(wait, &mut asked).await {
+                return answer.map(Some);
+            }
         }
+        Ok(None)
     }
 }
 
@@ -329,7 +361,7 @@ pub async fn pair(
     let open = Notify::new();
     let (keys, done, attempt) = tokio::select! {
         error = listen(&relay, &session, heard, &open) => return Err(error),
-        paired = shake_hands(&relay, &session, phone, pace, &desk, answers, &open) => paired?,
+        paired = shake_hands(&relay, &session, (phone, ready(&known).count()), pace, &desk, answers, &open) => paired?,
     };
     session.keys = keys;
     let phone = if done.phone.is_empty() {
@@ -354,7 +386,7 @@ pub async fn pair(
 async fn shake_hands(
     relay: &Relay,
     session: &Session,
-    phone: &Registration,
+    (phone, phones): (&Registration, usize),
     pace: Pace,
     desk: &LoginDesk,
     mut answers: mpsc::UnboundedReceiver<wire::Response>,
@@ -376,10 +408,10 @@ async fn shake_hands(
             Action::PairFirst,
             handshake.first(),
             &mut answers,
-            pace.phone,
+            (pace.phone, pace.settle),
         )
         .await?
-        .ok_or_else(|| silent(phone))?;
+        .ok_or_else(|| silent(phone, phones))?;
     if first.failed != 0 || first.why != 0 {
         attempt.open.store(false, Ordering::Relaxed);
         return Err(refusal(first.why));
@@ -391,7 +423,12 @@ async fn shake_hands(
     // The phone shows its choice once it has the last message.
     desk.emoji(&picture);
     let last = attempt
-        .ask(Action::PairLast, handshake.last(), &mut answers, pace.pick)
+        .ask(
+            Action::PairLast,
+            handshake.last(),
+            &mut answers,
+            (pace.pick, pace.settle * 5),
+        )
         .await?
         .ok_or_else(|| Error::new(NOT_PICKED))?;
     attempt.open.store(false, Ordering::Relaxed);
@@ -431,13 +468,52 @@ mod tests {
         assert_eq!(choose(&all[..1]).unwrap_err().text(), NO_PHONE);
     }
 
+    /// As a window gives them: a domain's cookie without its dot.
+    #[test]
+    fn the_windows_cookies_reach_the_relay() {
+        let cookie = |name: &str, domain: &str| crm_chat_network::WindowCookie {
+            name: name.to_owned(),
+            value: "x".to_owned(),
+            domain: domain.to_owned(),
+            path: "/".to_owned(),
+            expires: None,
+            secure: true,
+            http_only: true,
+        };
+        let mut login = WindowLogin {
+            url: "https://gds.google.com/web/chip".to_owned(),
+            cookies: COOKIES_WANTED
+                .map(|name| cookie(name, "google.com"))
+                .to_vec(),
+            identity: crm_chat_network::BrowserIdentity {
+                user_agent: String::new(),
+                client_hints: Vec::new(),
+                accept_language: String::new(),
+                time_zone: String::new(),
+            },
+            stored: std::collections::BTreeMap::new(),
+            late: false,
+        };
+        let hosts = Hosts::default();
+        assert!(!is_logged_in(&login, &hosts));
+        login
+            .cookies
+            .push(cookie(COOKIE_OF_SITE, "messages.google.com"));
+        assert!(is_logged_in(&login, &hosts));
+        let kept = cookies(login, &hosts.site.parse().unwrap());
+        let relay = hosts.messaging.parse().unwrap();
+        assert!(COOKIES_WANTED.iter().all(|name| kept.has(&relay, name)));
+        assert!(!kept.has(&relay, COOKIE_OF_SITE));
+    }
+
     #[test]
     fn a_phone_long_away_is_said_to_be() {
         let mut away = phone("a", 1, true, 1);
-        assert_eq!(silent(&away).text(), SILENT);
+        assert_eq!(silent(&away, 1).text(), SILENT);
         away.seen = now() * 1000 - 9 * DAY;
-        assert!(silent(&away).text().contains("9 days"));
+        assert!(silent(&away, 1).text().contains("9 days"));
         away.seen = now() * 1000;
-        assert_eq!(silent(&away).text(), SILENT);
+        assert_eq!(silent(&away, 1).text(), SILENT);
+        assert!(silent(&away, 2).text().contains("on 2 phones"));
     }
 }
