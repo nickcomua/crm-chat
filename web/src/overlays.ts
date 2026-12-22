@@ -351,7 +351,7 @@ export const messageMenu = (model: Model, h: Html.H<Message>) => {
           h,
         ),
         // A group member's messages, in the in-chat search (senderSearch.ts).
-        sender === undefined
+        sender === undefined || !canInChat(model, chatId, 'search')
           ? null
           : item(
               searchIcon(h),
@@ -1408,11 +1408,13 @@ export const chatSearchBar = (model: Model, chat: Chat, h: Html.H<Message>) => {
       ? ''
       : search.status === 'Loading'
         ? 'Searching…'
-        : results.length === 0 && search.status === 'Done'
-          ? 'No results'
-          : results.length === 0
-            ? ''
-            : `${search.index + 1} of ${results.length}`
+        : search.status === 'Failed'
+          ? 'Could not search'
+          : results.length === 0 && search.status === 'Done'
+            ? 'No results'
+            : results.length === 0
+              ? ''
+              : `${search.index + 1} of ${results.length}`
   // Keyed: the "from:" chip and the member picker come and go before and
   // after the field, which must keep its focus.
   return h.div

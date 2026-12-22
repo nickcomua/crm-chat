@@ -193,7 +193,7 @@ export const detailsDialog = (model: Model, h: Html.H<Message>) => {
                 .children(
                   line.expired === true
                     ? 'The timer of this message ran out; this is the copy kept here.'
-                    : 'Telegram deleted this message; this is the copy kept here.',
+                    : 'This message was deleted; this is the copy kept here.',
                 )
             : null,
         h.div.class('mt-3 flex flex-wrap justify-end gap-1').children(

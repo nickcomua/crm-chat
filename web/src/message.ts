@@ -470,6 +470,8 @@ export const Message = UiSchema.TaggedEnum({
     messages: Schema.Array(
       Schema.Struct({ chatId: Schema.String, line: ChatLine }),
     ),
+    // The account could not be asked, or not for all of it.
+    failed: Schema.optional(Schema.Boolean),
   },
   ClickedFoundChat: { face: StoredFace },
   ClickedFoundMessage: { chatId: Schema.String, messageId: Schema.String },
@@ -484,6 +486,8 @@ export const Message = UiSchema.TaggedEnum({
     lines: Schema.Array(ChatLine),
     // The member the search was for ("from:").
     sender: Schema.optional(Schema.String),
+    // The network could not be asked.
+    failed: Schema.optional(Schema.Boolean),
   },
   SteppedChatResult: { step: Schema.Number },
   // Stickers: the panel's packs, a pack opened, sending one.

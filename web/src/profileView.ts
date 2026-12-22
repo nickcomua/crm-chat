@@ -68,8 +68,9 @@ const EMPTY: Readonly<Record<SharedTab, string>> = {
   posts: 'No posts yet',
 }
 
-/** The tabs a chat's profile has: Chats in Saved Messages, then the
- *  shared media tabs Telegram counts something in (and the one open). */
+/** The tabs a chat's profile has: Chats in Saved Messages, then the shared
+ *  media tabs the network counts something in (and the one open), where it
+ *  lists them at all. */
 export const profileTabs = (
   model: Model,
   chat: Chat,
@@ -77,9 +78,10 @@ export const profileTabs = (
   const profile = Option.getOrUndefined(model.profile)
   const shared = SHARED_TABS.filter(
     tab =>
-      tab === profile?.tab ||
-      profile?.counts[tab] === undefined ||
-      (profile.counts[tab] ?? 0) > 0,
+      canInChat(model, chat.id, 'profile') &&
+      (tab === profile?.tab ||
+        profile?.counts[tab] === undefined ||
+        (profile.counts[tab] ?? 0) > 0),
   )
   // A person's posts, where the network shows them (stories.ts).
   const posts: ReadonlyArray<SharedTab> =
@@ -89,7 +91,9 @@ export const profileTabs = (
   return chat.kind !== 'Saved'
     ? [...shared, ...posts]
     : profile?.topic === undefined
-      ? ['chats', ...shared]
+      ? canInChat(model, chat.id, 'savedTopics')
+        ? ['chats', ...shared]
+        : shared
       : ['messages', ...shared]
 }
 
@@ -569,46 +573,53 @@ export const profilePanel = (model: Model, h: Html.H<Message>) => {
                   .children(closeIcon(h)),
               ),
         // The tabs stay at the top while their list scrolls.
-        h.div
-          .key('tabs')
-          .class(
-            `sticky top-0 z-1 flex gap-1 overflow-x-auto border-y border-tg-border bg-tg-card px-2 ${SIDE_SCROLL}`,
-          )
-          .attrs({ role: 'tablist', 'aria-label': 'Shared media' })
-          .children(
-            ...tabs.map(tab => {
-              const count = profile.counts[tab]
-              return h.button
-                .key(tab)
+        ...(tabs.length === 0
+          ? []
+          : [
+              h.div
+                .key('tabs')
                 .class(
-                  `shrink-0 cursor-pointer border-0 border-b-2 bg-transparent px-2.5 py-2.5 text-[14px] font-medium ${
-                    tab === profile.tab
-                      ? 'border-tg-primary text-tg-primary'
-                      : 'border-transparent text-tg-muted'
-                  }`,
+                  `sticky top-0 z-1 flex gap-1 overflow-x-auto border-y border-tg-border bg-tg-card px-2 ${SIDE_SCROLL}`,
                 )
-                .attrs({
-                  type: 'button',
-                  role: 'tab',
-                  'aria-selected': tab === profile.tab ? 'true' : 'false',
-                  'aria-label': TAB_LABELS[tab],
-                })
-                .on('click', Message.ClickedProfileTab({ tab }))
+                .attrs({ role: 'tablist', 'aria-label': 'Shared media' })
                 .children(
-                  TAB_LABELS[tab],
-                  count === undefined || tab === 'chats'
-                    ? null
-                    : h.span
-                        .class('ml-1 text-[12px] opacity-70')
-                        .children(String(count)),
-                )
-            }),
-          ),
-        h.div
-          .key('panel')
-          .class('tg-profile-tab pb-4')
-          .attrs({ role: 'tabpanel', 'aria-label': TAB_LABELS[profile.tab] })
-          .children(tabContent(model, h)),
+                  ...tabs.map(tab => {
+                    const count = profile.counts[tab]
+                    return h.button
+                      .key(tab)
+                      .class(
+                        `shrink-0 cursor-pointer border-0 border-b-2 bg-transparent px-2.5 py-2.5 text-[14px] font-medium ${
+                          tab === profile.tab
+                            ? 'border-tg-primary text-tg-primary'
+                            : 'border-transparent text-tg-muted'
+                        }`,
+                      )
+                      .attrs({
+                        type: 'button',
+                        role: 'tab',
+                        'aria-selected': tab === profile.tab ? 'true' : 'false',
+                        'aria-label': TAB_LABELS[tab],
+                      })
+                      .on('click', Message.ClickedProfileTab({ tab }))
+                      .children(
+                        TAB_LABELS[tab],
+                        count === undefined || tab === 'chats'
+                          ? null
+                          : h.span
+                              .class('ml-1 text-[12px] opacity-70')
+                              .children(String(count)),
+                      )
+                  }),
+                ),
+              h.div
+                .key('panel')
+                .class('tg-profile-tab pb-4')
+                .attrs({
+                  role: 'tabpanel',
+                  'aria-label': TAB_LABELS[profile.tab],
+                })
+                .children(tabContent(model, h)),
+            ]),
       ),
     )
 }

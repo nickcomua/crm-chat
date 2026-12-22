@@ -832,6 +832,7 @@ mod tests {
                 "photos",
                 "files",
                 "voice",
+                "kept",
                 "deleteChat",
                 "groupAdmin",
                 "people",

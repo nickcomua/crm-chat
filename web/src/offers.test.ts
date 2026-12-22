@@ -1,0 +1,156 @@
+/**
+ * What a network's client lacks is not offered in a chat there: a control
+ * that can only fail, or find nothing, is worse than none.
+ */
+import * as Effect from 'effect/Effect'
+import * as Option from 'effect/Option'
+import { UiStruct } from 'effect/ui'
+import { HtmlLocator, HtmlScene } from 'effect/ui/html/testing'
+import { Story } from 'effect/ui/testing'
+import { expect, test } from 'vitest'
+
+import { SearchInChat, SearchTelegram } from './commands'
+import { EmojiField } from './emojiField'
+import { SwipeGestures } from './gestures'
+import { App, Message, type Model, initialModel } from './main'
+import type { Network } from './networks'
+import { profileTabs } from './profileView'
+import { RecordButton } from './recordButton'
+
+const bob = { id: 'user:9', name: 'Bob' }
+const team = { id: 'a:2', title: 'Team', kind: 'Group' } as const
+const saved = { id: 'a:3', title: 'Saved Messages', kind: 'Saved' } as const
+
+/** The group Team of an account on `network`, open. */
+const openOn = (network: Network, extra: Partial<Model> = {}): Model =>
+  UiStruct.evolve(initialModel, {
+    login: { _tag: 'Closed' },
+    accounts: [{ id: 'a', title: 'Me', network, chats: [team, saved] }],
+    selectedAccountId: 'a',
+    connection: { a: 'Ready' },
+    maybeOpenChatId: Option.some('a:2'),
+    faces: [
+      {
+        id: 'a:2',
+        order: '20',
+        time: '12:00',
+        preview: 'Question?',
+        unread: 0,
+        receipt: 'none',
+        history: 'Loaded',
+        lines: [
+          {
+            id: '1048576',
+            text: 'Question?',
+            mine: false,
+            time: '12:00',
+            date: 1_700_000_000,
+            sender: bob,
+          },
+        ],
+      },
+    ],
+    ...extra,
+  })
+
+const shown = (model: Model) =>
+  Effect.gen(function* () {
+    const scene = yield* HtmlScene.make(App, {})
+    return scene
+      .given(model)
+      .expectMount(SwipeGestures({ back: true, reply: true }))
+      .expectMount(EmojiField({ text: '' }))
+      .expectMount(RecordButton({}))
+  })
+
+test("a chat's Search and Deleted messages are where the client has them", () => {
+  Effect.gen(function* () {
+    const menu = HtmlLocator.role('button', { name: 'Chat menu' })
+    const search = HtmlLocator.role('button', { name: 'Search' })
+    const kept = HtmlLocator.role('button', { name: 'Deleted messages' })
+    const slack = yield* shown(openOn('slack'))
+    slack.expect(search).toExist().click(menu).expect(kept).toBeAbsent()
+    const whatsapp = yield* shown(openOn('whatsapp'))
+    whatsapp.expect(search).toBeAbsent().click(menu).expect(kept).toExist()
+  }).pipe(Effect.scoped, Effect.runSync)
+})
+
+test('"Messages from" a member is a search, and there only with one', () => {
+  Effect.gen(function* () {
+    const menu: Partial<Model> = {
+      messageMenu: Option.some({
+        chatId: 'a:2',
+        messageId: '1048576',
+        x: 10,
+        y: 10,
+        actions: Option.none(),
+      }),
+    }
+    const from = HtmlLocator.role('menuitem', { name: 'Messages from Bob' })
+    const slack = yield* shown(openOn('slack', menu))
+    slack.expect(from).toExist()
+    const whatsapp = yield* shown(openOn('whatsapp', menu))
+    whatsapp.expect(from).toBeAbsent()
+  }).pipe(Effect.scoped, Effect.runSync)
+})
+
+test('a profile lists media, files and links only where the client does', () => {
+  expect(profileTabs(openOn('slack'), team)).toContain('files')
+  expect(profileTabs(openOn('whatsapp'), team)).toEqual([])
+  expect(profileTabs(openOn('whatsapp'), saved)).toEqual([])
+  expect(profileTabs(openOn('telegram'), saved)[0]).toBe('chats')
+  Effect.gen(function* () {
+    const s = yield* Story.make(App, {})
+    s.given(openOn('discord')).send(Message.ClickedChatInfo({ chatId: 'a:2' }))
+    // Nothing is asked for that could only fail.
+    expect(s.pending).toEqual([])
+    expect(Option.getOrUndefined(s.model.profile)?.status).toBe('Loaded')
+  }).pipe(Effect.scoped, Effect.runSync)
+})
+
+test('the search says what it did not look through', () => {
+  Effect.gen(function* () {
+    const s = yield* Story.make(App, {})
+    s.given(openOn('whatsapp'))
+      .send(Message.UpdatedQuery({ value: 'invoice' }))
+      .send(Message.SearchPaused({ query: 'invoice' }))
+    expect(s.pending).toEqual([])
+    expect(s.model.search.status).toBe('Done')
+    const scene = yield* shown(s.model)
+    scene
+      .expect(HtmlLocator.role('region', { name: 'Search results' }))
+      .toHaveText(/Messages on WhatsApp cannot be searched here yet\./)
+  }).pipe(Effect.scoped, Effect.runSync)
+})
+
+test('a search that failed says so, not that nothing was found', () => {
+  Effect.gen(function* () {
+    const s = yield* Story.make(App, {})
+    s.given(openOn('telegram'))
+      .send(Message.UpdatedQuery({ value: 'invoice' }))
+      .send(Message.SearchPaused({ query: 'invoice' }))
+      .resolve(
+        SearchTelegram,
+        Message.FoundChats({
+          accountId: 'a',
+          query: 'invoice',
+          chats: [],
+          messages: [],
+          failed: true,
+        }),
+      )
+    expect(s.model.search.failed).toEqual(['a'])
+    s.send(Message.UpdatedChatQuery({ value: 'invoice' }))
+      .send(Message.ChatSearchPaused({ chatId: 'a:2', query: 'invoice' }))
+      .resolve(
+        SearchInChat,
+        Message.FoundInChat({
+          chatId: 'a:2',
+          query: 'invoice',
+          lines: [],
+          failed: true,
+        }),
+      )
+    expect(s.model.chatSearch.status).toBe('Failed')
+  }).pipe(Effect.scoped, Effect.runSync)
+})

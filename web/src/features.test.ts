@@ -999,17 +999,17 @@ test('the end of the list and a search ask Instagram for its older chats', () =>
       { accountId: 'ig', all: true },
     ])
     s.resolve(MoreChats, quiet)
-    for (const accountId of ['a', 'ig']) {
-      s.resolve(
-        SearchTelegram,
-        Message.FoundChats({
-          accountId,
-          query: 'bob',
-          chats: [],
-          messages: [],
-        }),
-      )
-    }
+    // Instagram's client does not search: only Telegram is asked.
+    s.resolve(
+      SearchTelegram,
+      Message.FoundChats({
+        accountId: 'a',
+        query: 'bob',
+        chats: [],
+        messages: [],
+      }),
+    )
+    expect(s.pending).toEqual([])
   }).pipe(Effect.scoped, Effect.runSync)
 })
 

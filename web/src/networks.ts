@@ -133,6 +133,14 @@ export const FEATURES = [
   'firstMessage',
   // Ghost mode here: no read receipts, typing or online status.
   'ghost',
+  // Deleted messages: what others deleted, kept on this device.
+  'kept',
+  // Searching the messages: a chat's, and every chat's from the list's search.
+  'search',
+  // What a chat's profile lists of it: media, files, links, music, voice.
+  'profile',
+  // Saved Messages by the chat they came from.
+  'savedTopics',
   // Message requests: a stranger's chats apart from the list.
   'requests',
   // Delete chat (and Leave group, with groupAdmin).
@@ -198,6 +206,7 @@ const ownFeatures: Readonly<Record<Network, ReadonlyArray<Feature>>> = {
     'archive',
     'pinChats',
     'markUnread',
+    'kept',
     'deleteChat',
     'groupAdmin',
     'people',
@@ -257,7 +266,7 @@ const ownFeatures: Readonly<Record<Network, ReadonlyArray<Feature>>> = {
     'profilePhotos',
   ],
   // Signal: voice messages. Muting, pinning and archiving stay on the phone.
-  signal: ['photos', 'files', 'voice', 'resend'],
+  signal: ['photos', 'files', 'voice', 'search', 'profile', 'resend'],
   // Google Messages: SMS, MMS and RCS through the phone.
   googlemessages: [
     'photos',
@@ -266,6 +275,8 @@ const ownFeatures: Readonly<Record<Network, ReadonlyArray<Feature>>> = {
     'mute',
     'archive',
     'markUnread',
+    'search',
+    'profile',
     'deleteChat',
     'groupAdmin',
     'people',
@@ -273,15 +284,15 @@ const ownFeatures: Readonly<Record<Network, ReadonlyArray<Feature>>> = {
     'resend',
   ],
   // Google Chat: text, files, reactions, edits and deletes.
-  googlechat: ['photos', 'files', 'resend'],
+  googlechat: ['photos', 'files', 'search', 'profile', 'resend'],
   // Slack: files and voice messages; muting is this device's own.
-  slack: ['photos', 'files', 'voice', 'mute', 'resend'],
+  slack: ['photos', 'files', 'voice', 'mute', 'search', 'profile', 'resend'],
   // LinkedIn: text, files, reactions, edits, deletes, typing. It takes voice
   // messages in one format only, which the page does not record.
-  linkedin: ['photos', 'files', 'mute', 'resend'],
+  linkedin: ['photos', 'files', 'mute', 'search', 'profile', 'resend'],
   // X: text, photos, videos, reactions. Its encrypted chats (X Chat) are
   // listed, and to be read in X.
-  x: ['photos', 'resend'],
+  x: ['photos', 'search', 'profile', 'resend'],
   // TikTok: text, replies and reactions. The client cannot send photos,
   // videos, files or voice messages yet: the shell says so
   // (crates/tiktok/src/page.rs). Groups, who the people in the chats are,

@@ -542,22 +542,34 @@ export const SearchTelegram = Command.make(
   { args: { accountId: Schema.String, query: Schema.String } },
   ({ accountId, query }) =>
     Effect.tryPromise(async () => {
-      const [chats, messages] = await Promise.all([
-        searchChats(accountId, query).catch(() => []),
-        searchMessages(accountId, query).catch(() => []),
+      // What one of the two finds shows without the other.
+      const [chats, messages] = await Promise.allSettled([
+        searchChats(accountId, query),
+        searchMessages(accountId, query),
       ])
-      return { chats, messages }
+      return {
+        chats: chats.status === 'fulfilled' ? chats.value : [],
+        messages: messages.status === 'fulfilled' ? messages.value : [],
+        failed: chats.status === 'rejected' || messages.status === 'rejected',
+      }
     }).pipe(
       Effect.match({
-        onSuccess: ({ chats, messages }) =>
+        onSuccess: ({ chats, messages, failed }) =>
           Message.FoundChats({
             accountId,
             query,
             chats,
             messages: messages.filter(found => showable(found.line)),
+            ...(failed ? { failed } : {}),
           }),
         onFailure: () =>
-          Message.FoundChats({ accountId, query, chats: [], messages: [] }),
+          Message.FoundChats({
+            accountId,
+            query,
+            chats: [],
+            messages: [],
+            failed: true,
+          }),
       }),
     ),
 )
@@ -590,6 +602,7 @@ export const SearchInChat = Command.make(
             chatId,
             query,
             lines: [],
+            failed: true,
             ...(sender === undefined ? {} : { sender }),
           }),
       }),

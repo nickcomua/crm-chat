@@ -25,7 +25,7 @@
 //! | `mute` | [`Mute`](crate::Mute) | yes |
 //! | `markUnread` | [`MarkUnread`](crate::MarkUnread) | yes |
 //! | `autoDelete` | [`AutoDelete`](crate::AutoDelete) | yes |
-//! | `search` | [`Search`](crate::Search) | |
+//! | `search` | [`Search`](crate::Search) | yes |
 //! | `jump` | [`Jump`](crate::Jump) | |
 //! | `polls` | [`Polls`](crate::Polls) | yes |
 //! | `quizzes` | [`Polls::quizzes`](crate::Polls::quizzes) | |
@@ -41,15 +41,15 @@
 //! | `comments` | [`Comments`](crate::Comments) | |
 //! | `join` | [`Joining`](crate::Joining) | |
 //! | `groupAdmin` | [`GroupAdmin`](crate::GroupAdmin) | yes |
-//! | `profile` | [`Profiles`](crate::Profiles) | |
+//! | `profile` | [`Profiles`](crate::Profiles) | yes |
 //! | `savedMessages` | [`SavedMessages`](crate::SavedMessages) | yes |
-//! | `savedTopics` | [`SavedTopics`](crate::SavedTopics) | |
+//! | `savedTopics` | [`SavedTopics`](crate::SavedTopics) | yes |
 //! | `linkMedia` | [`LinkDownloads`](crate::LinkDownloads) | |
 //! | `backup` | [`Backup`](crate::Backup) | |
 //! | `firstMessage` | [`Backfill`](crate::Backfill) | yes |
 //! | `translate` | [`Translate`](crate::Translate) | |
 //! | `details` | [`Details`](crate::Details) | |
-//! | `kept` | [`DeletedMessages`](crate::DeletedMessages) | |
+//! | `kept` | [`DeletedMessages`](crate::DeletedMessages) | yes |
 //! | `secretMedia` | [`SecretMedia`](crate::SecretMedia) | |
 //! | `listened` | [`Listened`](crate::Listened) | |
 //! | `approveLogin` | [`ApproveLogin`](crate::ApproveLogin) | |
@@ -278,7 +278,7 @@ pub const ALL: [&str; 73] = [
 
 /// The page's `FEATURES` (`web/src/networks.ts`), in its order: the names
 /// the page's feature list is made of.
-pub const PAGE_FEATURES: [&str; 30] = [
+pub const PAGE_FEATURES: [&str; 34] = [
     POLLS,
     ALBUMS,
     LOCATIONS,
@@ -299,6 +299,10 @@ pub const PAGE_FEATURES: [&str; 30] = [
     AUTO_DELETE,
     FIRST_MESSAGE,
     GHOST,
+    KEPT,
+    SEARCH,
+    PROFILE,
+    SAVED_TOPICS,
     REQUESTS,
     DELETE_CHAT,
     GROUP_ADMIN,

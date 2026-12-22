@@ -106,6 +106,7 @@ import {
   accountIdOf,
   accountOfChat,
   canHere,
+  can,
   canInChat,
   featureOfFile,
   folderTab,
@@ -400,8 +401,9 @@ export const Model = Schema.Struct({
   search: Schema.Struct({
     query: Schema.String,
     status: Schema.Literals(['Idle', 'Loading', 'Done']),
-    // The accounts that have not answered yet.
+    // The accounts that have not answered yet, and those that could not.
     waiting: Schema.Array(Schema.String),
+    failed: Schema.Array(Schema.String),
     chats: Schema.Array(
       Schema.Struct({ face: StoredFace, global: Schema.Boolean }),
     ),
@@ -416,7 +418,7 @@ export const Model = Schema.Struct({
     // What is typed, and what the results are for.
     query: Schema.String,
     searched: Schema.String,
-    status: Schema.Literals(['Idle', 'Loading', 'Done']),
+    status: Schema.Literals(['Idle', 'Loading', 'Done', 'Failed']),
     results: Schema.Array(ChatLine),
     index: Schema.Number,
     // "from:" one member, and the member picker (senderSearch.ts).
@@ -2269,7 +2271,9 @@ const countShared = (
   $: Component.Step<Model, Message, never>,
   profile: ProfileState,
 ): Component.Step<Model, Message, never> =>
-  $.model.fixturePreview || $.model.selectedAccountId === ''
+  $.model.fixturePreview ||
+  $.model.selectedAccountId === '' ||
+  !canInChat($.model, profile.chatId, 'profile')
     ? $
     : $.run(
         Commands.LoadSharedCounts.make({
@@ -2279,9 +2283,23 @@ const countShared = (
         }),
       )
 
+/** The tab a chat's profile opens on; none where the network lists nothing. */
+const firstProfileTab = (
+  model: Model,
+  chatId: string,
+  saved: boolean,
+): SharedTab | undefined =>
+  saved && canInChat(model, chatId, 'savedTopics')
+    ? 'chats'
+    : canInChat(model, chatId, 'profile')
+      ? 'media'
+      : !saved && canInChat(model, chatId, 'posts')
+        ? 'posts'
+        : undefined
+
 /**
  * Opens a chat's profile on its first tab (Chats in Saved Messages, Media
- * elsewhere), asking Telegram who the chat is and what its tabs hold.
+ * elsewhere), asking the network who the chat is and what its tabs hold.
  */
 const openProfile = (
   $: Component.Step<Model, Message, never>,
@@ -2292,17 +2310,23 @@ const openProfile = (
     model.accounts
       .flatMap(account => account.chats)
       .find(chat => chat.id === chatId)?.kind === 'Saved'
-  const tab: SharedTab = saved ? 'chats' : 'media'
+  const tab = firstProfileTab(model, chatId, saved)
   const profile: ProfileState = {
     chatId,
-    tab,
+    tab: tab ?? 'media',
     counts: {},
     topics: [],
     items: [],
-    status: 'Loading',
+    status: tab === undefined ? 'Loaded' : 'Loading',
   }
-  const shown = countShared(loadProfileTab($, profile), profile)
-  return saved || model.fixturePreview || model.selectedAccountId === ''
+  const shown =
+    tab === undefined
+      ? $.evolve({ profile: Option.some(profile) })
+      : countShared(loadProfileTab($, profile), profile)
+  return saved ||
+    model.fixturePreview ||
+    model.selectedAccountId === '' ||
+    !canInChat(model, chatId, 'profile')
     ? shown
     : shown.run(
         Commands.LoadChatProfile.make({
@@ -3750,6 +3774,7 @@ export const update = AppDef.update({
               query: '',
               status: 'Idle' as const,
               waiting: [],
+              failed: [],
               chats: [],
               messages: [],
             },
@@ -5764,13 +5789,18 @@ export const update = AppDef.update({
     ) {
       return $
     }
-    const waiting = Duplicates.shownAccounts(model).map(account => account.id)
+    // The list itself is searched by name on every network; the rest only
+    // where the network's client searches (`searchNote` in shellView.ts).
+    const waiting = Duplicates.shownAccounts(model)
+      .filter(account => can(account.network, 'search', model.reportedFeatures))
+      .map(account => account.id)
     return moreChatsStep($, true)
       .evolve({
         search: {
           query: trimmed,
-          status: 'Loading' as const,
+          status: waiting.length === 0 ? 'Done' : 'Loading',
           waiting,
+          failed: [],
           chats: [],
           messages: [],
         },
@@ -5781,7 +5811,7 @@ export const update = AppDef.update({
         ),
       )
   },
-  FoundChats: ($, { accountId, query, chats, messages }) => {
+  FoundChats: ($, { accountId, query, chats, messages, failed }) => {
     const { search } = $.model
     if (
       query !== $.model.query.trim() ||
@@ -5800,6 +5830,7 @@ export const update = AppDef.update({
         query,
         status: waiting.length === 0 ? ('Done' as const) : ('Loading' as const),
         waiting,
+        failed: failed === true ? [...search.failed, accountId] : search.failed,
         chats: [
           ...search.chats,
           ...chats.filter(
@@ -5937,7 +5968,7 @@ export const update = AppDef.update({
       }),
     )
   },
-  FoundInChat: ($, { chatId, query, lines, sender }) => {
+  FoundInChat: ($, { chatId, query, lines, sender, failed }) => {
     const { model } = $
     if (
       query !== model.chatSearch.query.trim() ||
@@ -5950,7 +5981,7 @@ export const update = AppDef.update({
       chatSearch: search => ({
         ...search,
         chatId,
-        status: 'Done' as const,
+        status: failed === true ? ('Failed' as const) : ('Done' as const),
         results: lines,
         index: 0,
       }),
@@ -6482,7 +6513,14 @@ export const initialModel: Model = {
   folders: {},
   pinnedBar: {},
   archiveOpen: false,
-  search: { query: '', status: 'Idle', waiting: [], chats: [], messages: [] },
+  search: {
+    query: '',
+    status: 'Idle',
+    waiting: [],
+    failed: [],
+    chats: [],
+    messages: [],
+  },
   chatSearch: {
     chatId: '',
     query: '',
