@@ -44,8 +44,9 @@ Feature: The media viewer
     Then the page is not zoomed
     And the chat has the same width and the composer is in place
 
+  # Long enough that it has not ended before Pause is tapped.
   Scenario: A video plays in the viewer, pauses, plays on and seeks while held
-    Given B sends a video
+    Given B sends a long video with sound
     When A opens B's last video
     Then the viewer video plays, with Play or Pause and a Seek bar
     When A taps Pause
