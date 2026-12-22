@@ -2136,6 +2136,16 @@ export const holdAndLock = async (page, button) => {
 }
 
 /**
+ * An app with no account opens on the networks' list: picks Telegram there.
+ * Nothing where the list does not show (the website logs in to Telegram only).
+ */
+export const chooseTelegram = async page => {
+  const row = page.locator('section[aria-label="Add account"] button[aria-label="Telegram"]')
+  // A short click: the list may go meanwhile, and the caller looks again.
+  if ((await row.count()) > 0) await row.first().click({ timeout: 3_000 }).catch(() => undefined)
+}
+
+/**
  * Sends files through the composer's attach menu: the paper clip, then the
  * menu's File, whose input takes them, and Send in the preview they show in
  * (`send: false` leaves it open).

@@ -50,6 +50,8 @@ import {
   emptyShelfState,
 } from './across'
 import { ActivityState, noActivity, received } from './activity'
+import { AddressBookState, initialAddressBook } from './addressBookState'
+import * as AddressBook from './addressBookView'
 import { AttachMenuState } from './attach'
 import * as Attach from './attachMenu'
 import { PlayAudio } from './audioPlayer'
@@ -85,7 +87,7 @@ import {
 import * as LinkMedia from './linkMediaUpdates'
 import { makeLivePolls } from './livePolls'
 import { Login, LoginKeys, LoginMethod } from './login'
-import { loginScreen } from './loginView'
+import { loginCancels, loginScreen } from './loginView'
 import { isLottie } from './lottie'
 import { mediaViewer, viewerItems } from './mediaView'
 import { AudioTrack, Message, Secret } from './message'
@@ -95,7 +97,7 @@ import {
   chatSearchKey,
   senderSearchFields,
 } from './messageInfo'
-import { canLogIn } from './networkLogin'
+import { canLogIn, choosesNetwork } from './networkLogin'
 import {
   Network,
   ReportedFeatures,
@@ -113,8 +115,6 @@ import * as Overlays from './overlays'
 import * as OwnPhotos from './ownPhotos'
 import { OwnPhotosPanel } from './ownPhotosSchema'
 import { hasPaste, isPasting } from './pasteLogin'
-import { AddressBookState, initialAddressBook } from './addressBookState'
-import * as AddressBook from './addressBookView'
 import * as People from './people'
 import { PeopleState, noPeople } from './people'
 import * as PeopleView from './peopleView'
@@ -915,7 +915,12 @@ export const Restore = Command.make('Restore', {}, () =>
   }).pipe(
     Effect.map(restored => Message.CompletedRestore(restored)),
     Effect.catch(() =>
-      Effect.succeed(Message.CompletedRestore({ accounts: [] })),
+      // What the shell can log in to is still said: the login needs it.
+      Effect.promise(shellNetworks).pipe(
+        Effect.map(networks =>
+          Message.CompletedRestore({ accounts: [], networks }),
+        ),
+      ),
     ),
   ),
 )
@@ -2841,6 +2846,10 @@ const startLogin = (
 }
 const isNumberId = (id: string): boolean => /^\d+$/.test(id)
 
+/** The account a login under way began, Telegram's or another network's. */
+const loginId = (login: Login): string | undefined =>
+  'id' in login ? login.id : undefined
+
 /** The account a network's login view began, once it has one. */
 const networkLoginId = (login: Login): string | undefined =>
   login._tag === 'Network' ? login.id : undefined
@@ -3148,6 +3157,24 @@ const chooseNetwork = (
   return startLogin(next, true)
 }
 
+/**
+ * The login with no account left, or none yet: the networks' list, or
+ * Telegram's QR code where only Telegram logs in (the browser).
+ */
+const firstLogin = (
+  $: Component.Step<Model, Message, never>,
+): Component.Step<Model, Message, never> => {
+  const next = $.evolve({
+    authEntry: 'Qr',
+    passkeyNote: false,
+    status: 'Ready',
+    error: '',
+  })
+  return choosesNetwork($.model)
+    ? next.evolve({ login: Login.Choosing() })
+    : startLogin(next.evolve({ login: Login.Editing() }), true)
+}
+
 /** The settings, on one of their tabs. */
 const openSettings = (
   $: Component.Step<Model, Message, never>,
@@ -3282,7 +3309,7 @@ const removeChat = (
 
 /**
  * An account Telegram logged out: it leaves the page, which shows another
- * signed-in account, or the login card (with a QR code) when none is left.
+ * signed-in account, or the first login when none is left.
  */
 const loggedOut = (
   $: Component.Step<Model, Message, never>,
@@ -3314,7 +3341,7 @@ const loggedOut = (
     accountChooser: Option.none(),
     settingsOpen: open => open && remaining.length > 0,
   })
-  if (model.selectedAccountId !== accountId) {
+  if (model.selectedAccountId !== accountId && remaining.length > 0) {
     return next
   }
   const away = next.evolve({
@@ -3331,16 +3358,7 @@ const loggedOut = (
   })
   const other = remaining[0]
   return other === undefined
-    ? startLogin(
-        away.evolve({
-          selectedAccountId: '',
-          login: Login.Editing(),
-          authEntry: 'Qr',
-          passkeyNote: false,
-          error: '',
-        }),
-        true,
-      )
+    ? firstLogin(away.evolve({ selectedAccountId: '' }))
     : away.evolve({ selectedAccountId: other.id })
 }
 
@@ -3666,7 +3684,7 @@ export const update = AppDef.update({
       }),
     )
   },
-  // Add account (and Back from a network's login): which network.
+  // Add account (and Back from a login, Telegram's too): which network.
   ClickedAddAccount: $ => {
     const { model } = $
     if (model.status === 'Busy') {
@@ -3674,12 +3692,14 @@ export const update = AppDef.update({
     }
     const next = $.evolve({
       login: Login.Choosing(),
+      answer: Redacted.make(''),
+      countryOpen: false,
       error: '',
       settingsOpen: false,
       ...closedMenus,
     })
-    // A network's login given up: the account it began goes.
-    const begun = networkLoginId(model.login)
+    // A login given up: the account it began goes.
+    const begun = loginId(model.login)
     return begun === undefined || model.fixturePreview
       ? next
       : next.run(Disconnect.make({ id: begun }))
@@ -3743,26 +3763,20 @@ export const update = AppDef.update({
       return $
     }
     const next = $.evolve({
-      login: Array.isReadonlyArrayEmpty(model.accounts)
-        ? Login.Editing()
-        : Login.Closed(),
+      // With no account, back to the first screen.
+      login: Array.isReadonlyArrayNonEmpty(model.accounts)
+        ? Login.Closed()
+        : choosesNetwork(model)
+          ? Login.Choosing()
+          : Login.Editing(),
       answer: Redacted.make(''),
       error: '',
       ...closedMenus,
     })
-    if (
-      !model.fixturePreview &&
-      (model.login._tag === 'Code' ||
-        model.login._tag === 'Password' ||
-        model.login._tag === 'Qr')
-    ) {
-      return next.run(Disconnect.make({ id: model.login.id }))
-    }
-    const begun = networkLoginId(model.login)
-    if (!model.fixturePreview && begun !== undefined) {
-      return next.run(Disconnect.make({ id: begun }))
-    }
-    return next
+    const begun = loginId(model.login)
+    return begun === undefined || model.fixturePreview
+      ? next
+      : next.run(Disconnect.make({ id: begun }))
   },
   NotifiedChat: $ => $.run(Commands.TakeNotifiedChat.make()),
   ClickedRefresh: $ => {
@@ -4778,9 +4792,7 @@ export const update = AppDef.update({
       model.authEntry === 'Qr' &&
       !model.fixturePreview
     ) {
-      return known
-        .evolve({ starting: false, status: 'Busy', error: '' })
-        .run(BeginLogin.make({ phone: phoneForLogin(model), qr: true }))
+      return firstLogin(known.evolve({ starting: false }))
     }
     return known.evolve({ starting: false, status: 'Ready' })
   },
@@ -4899,18 +4911,18 @@ export const update = AppDef.update({
   SucceededRefresh: ($, { account, faces }) =>
     loadFiles(
       People.startAsking(
-      Stories.startStories(
-        Join.startRequests(
-          $.evolve({
-            accounts: Array.map(current =>
-              current.id === account.id ? account : current,
-            ),
-            status: 'Ready',
-            faces: current =>
-              faces === undefined ? current : mergeFaces(current, faces),
-          }),
+        Stories.startStories(
+          Join.startRequests(
+            $.evolve({
+              accounts: Array.map(current =>
+                current.id === account.id ? account : current,
+              ),
+              status: 'Ready',
+              faces: current =>
+                faces === undefined ? current : mergeFaces(current, faces),
+            }),
+          ),
         ),
-      ),
       ),
       account.id,
       avatarFiles(faces ?? []),
@@ -6468,13 +6480,20 @@ export const backMessage = (model: Model): Option.Option<Message> => {
     if (model.countryOpen) {
       return Option.some(Message.ClickedCountry())
     }
-    if (model.login._tag === 'Network' && model.status !== 'Busy') {
+    if (model.status === 'Busy') {
+      return Option.none()
+    }
+    // From a login to the networks' list, where there is one.
+    if (
+      model.login._tag === 'Network' ||
+      (choosesNetwork(model) &&
+        model.login._tag !== 'Choosing' &&
+        model.login._tag !== 'Closed')
+    ) {
       return Option.some(Message.ClickedAddAccount())
     }
-    // Back is the login card's Cancel, while the card shows it.
-    return model.status !== 'Busy' &&
-      (model.login._tag !== 'Editing' ||
-        Array.isReadonlyArrayNonEmpty(model.accounts))
+    // Then Back is the login card's Cancel, while the card shows it.
+    return loginCancels(model)
       ? Option.some(Message.ClickedCancel())
       : Option.none()
   }

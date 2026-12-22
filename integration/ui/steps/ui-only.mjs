@@ -456,7 +456,7 @@ export const uiOnly = [
   [/^A starts the app twice$/u, async w => (await w.ensureShell(), await w.restart())],
   [/^the app has never been started$/u, async w => { if (w.started) throw new Error('the app was started') }],
   [/^the chat list shows$/u, async (w, a) => w.chatList(a.bound())],
-  [/^no login page is shown$/u, async w => stays(DEFAULT, async () => (await w.page.locator('img[alt="Telegram login QR code"]').count()) === 0, 'no login page')],
+  [/^no login page is shown$/u, async w => stays(DEFAULT, async () => (await w.page.locator('img[alt="Telegram login QR code"], section[aria-label="Add account"]').count()) === 0, 'no login page')],
   [/^A opens A's own notes$/u, async w => w.open({ kind: 'notes' })],
   [/^A opens the channel "([^"]*)"$/u, async (w, a) => w.open({ kind: 'channel', name: a.text(0) })],
   [/^A opens the forum "([^"]*)"$/u, async (w, a) => w.clickRow({ kind: 'group', name: a.text(0) })],

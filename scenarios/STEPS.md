@@ -199,8 +199,8 @@ Given, where it waits for that state.
 
 | Step | Network half | UI half |
 |---|---|---|
-| `A begins logging in by QR code` | `begin_login(id, Qr)` | the login page, QR |
-| `A begins logging in with its phone number` | `begin_login(id, Phone(number))` | the login page, phone, the number |
+| `A begins logging in by QR code` | `begin_login(id, Qr)` | the login page, Telegram in the networks' list, QR |
+| `A begins logging in with its phone number` | `begin_login(id, Phone(number))` | the login page, Telegram in the networks' list, phone, the number |
 | `A begins logging in through the network's web page` | `begin_login(id, Web)` | the network's Log in |
 | `A is shown a QR code within {s} seconds` | the answer is `AuthStep::Qr(link)` | a QR that decodes to a login link |
 | `A is shown a different QR code within {s} seconds` | a later `AuthStep::Qr` with another link | the QR changes |
@@ -213,7 +213,7 @@ Given, where it waits for that state.
 | `A is asked to open the network's login page` | `AuthStep::Window` (`login_page()`) | the shell's login window opens |
 | `the login page hands back A's session` | `finish_window(id, WindowLogin)` with the test account's saved cookies | the mock's login window finishes |
 | `A is logged in` | `AuthStep::Done`; `accounts()` lists A | the chat list shows |
-| `A is logged out` (check) | `accounts()` does not list A | the login page shows |
+| `A is logged out` (check) | `accounts()` does not list A | the login page shows (in the apps, the networks' list) |
 | `A elsewhere ends A's session here` | A elsewhere terminates the session (Telegram `terminateSession`, Meta's device list) | the mock ends it |
 
 ## A elsewhere: actions

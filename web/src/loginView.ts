@@ -14,7 +14,12 @@ import { countryFlag } from './flag'
 import { Login } from './login'
 import type { Model } from './main'
 import { Message } from './message'
-import { networkChooser, networkLogin } from './networkLogin'
+import {
+  choosesNetwork,
+  networkChooser,
+  networkLogin,
+  otherNetworks,
+} from './networkLogin'
 import { networkName } from './networks'
 
 const titleClass = 'text-center text-[1.6rem] font-semibold tracking-[-0.02em]'
@@ -303,6 +308,14 @@ const cardLabel = (model: Model): string =>
       ? `${networkName[model.login.network]} login`
       : 'Telegram login'
 
+/**
+ * Whether the card has Cancel: not where there is nothing to go back to, nor
+ * where that is the networks' list, which "Other networks" opens.
+ */
+export const loginCancels = (model: Model): boolean =>
+  Array.isReadonlyArrayNonEmpty(model.accounts) ||
+  (model.login._tag !== 'Editing' && !choosesNetwork(model))
+
 export const loginScreen = (model: Model, h: Html.H<Message>) => {
   const disabled = model.status === 'Busy'
   const telegram =
@@ -361,8 +374,8 @@ export const loginScreen = (model: Model, h: Html.H<Message>) => {
                   passkeyNote(model, h),
                 ),
           }),
-          model.login._tag !== 'Editing' ||
-            Array.isReadonlyArrayNonEmpty(model.accounts)
+          telegram && choosesNetwork(model) ? otherNetworks(model, h) : null,
+          loginCancels(model)
             ? action('Cancel', Message.ClickedCancel(), disabled, linkClass, h)
             : null,
           disabled && telegram

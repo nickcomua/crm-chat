@@ -91,7 +91,7 @@ import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { setTimeout as delay } from 'node:timers/promises'
-import { attachFiles, holdAndLock, shellFromEnv } from './driver.mjs'
+import { attachFiles, chooseTelegram, holdAndLock, shellFromEnv } from './driver.mjs'
 
 const shots = process.env.CRM_CHAT_SHOTS ?? join(tmpdir(), 'crm-chat-features')
 const helper = process.env.CRM_CHAT_QR_APPROVER ?? ''
@@ -250,6 +250,7 @@ try {
     if (Date.now() > shownBy) {
       throw fail('neither the QR nor the chat list showed within 60s')
     }
+    await chooseTelegram(page)
     await delay(200)
   }
   if (await qr.isVisible()) {
