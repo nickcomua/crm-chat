@@ -195,10 +195,45 @@ pub trait AutoDelete: MaybeSendSync {
     async fn set_auto_delete(&self, id: &str, chat_id: &str, seconds: i32) -> Result<()>;
 }
 
+/// Whether `text` holds `wanted`, whatever the case of either: for search
+/// in what this device keeps. SQLite's `LIKE` knows only the case of Latin
+/// letters.
+pub fn holds(text: &str, wanted: &str) -> bool {
+    text.to_lowercase().contains(&wanted.trim().to_lowercase())
+}
+
+/// The chats among `rows` whose name holds `query`, the newest first: for
+/// [`Search::search_chats`] where this device has every chat.
+pub fn chats_named(mut rows: Vec<ChatPreview>, query: &str) -> Vec<FoundChat> {
+    if query.trim().is_empty() {
+        return Vec::new();
+    }
+    rows.retain(|row| holds(&row.title, query));
+    rows.sort_by_key(|row| std::cmp::Reverse(row.date));
+    rows.truncate(100);
+    rows.into_iter()
+        .map(|row| FoundChat { row, global: false })
+        .collect()
+}
+
 /// Searching chats and messages (`search`).
 #[cfg_attr(not(target_os = "emscripten"), async_trait)]
 #[cfg_attr(target_os = "emscripten", async_trait(?Send))]
 pub trait Search: MaybeSendSync {
+    /// The network itself is asked (`wholeSearch`), so every message of the
+    /// account can be found. A client that looks only through the messages
+    /// this device has says no, and the page tells the person.
+    fn whole(&self) -> bool {
+        true
+    }
+
+    /// The network is to be asked seldom (`searchOnEnter`): once as the
+    /// person presses Enter, never while they type; and a forum's messages
+    /// only from inside it, not with every chat's.
+    fn on_enter(&self) -> bool {
+        false
+    }
+
     async fn search_chats(&self, id: &str, query: &str) -> Result<Vec<FoundChat>>;
 
     async fn search_messages(&self, id: &str, query: &str) -> Result<Vec<FoundMessage>>;

@@ -40,6 +40,43 @@ const PROFILE_TABS = [
 ]
 
 export const offersSteps = [
+  [/^A searches the chat list for the word "([^"]*)"$/u, async (w, a) => {
+    await w.back()
+    await w.page.getByRole('searchbox', { name: 'Search chats' }).fill(a.text(0))
+  }],
+  [
+    /^the search says how far it looked, in the list and in the chat with B$/u,
+    async w => {
+      const can = await w.world('capabilities', {})
+      // Before Enter, then after it where the network waits for it.
+      const results = w.page.getByRole('region', { name: 'Search results' })
+      const says = async (pattern, there, what) =>
+        eventually(DEFAULT, async () => {
+          const text = (await results.textContent()) ?? ''
+          return pattern.test(text) === there || { seen: text }
+        }, `the list's search ${there ? 'says' : 'does not say'} ${what}`)
+      await eventually(DEFAULT, async () => (await results.count()) > 0, 'the results show')
+      await says(/Press Enter to search/, can.includes('searchOnEnter'), 'to press Enter')
+      await says(/only the messages on this device are searched/, !can.includes('wholeSearch'), 'that it looked on this device only')
+      await w.page.press('Enter')
+      await says(/Press Enter to search/, false, 'to press Enter, after it')
+
+      await w.open(B_ROW)
+      await w.page.getByRole('button', { name: 'Search', exact: true }).click()
+      const field = w.page.getByRole('searchbox', { name: 'Search messages' })
+      await field.fill('nowhere to be found')
+      const count = w.page.locator('.tg-chat-search').getByRole('status')
+      const reads = async wanted => eventually(DEFAULT, async () => {
+        const text = ((await count.textContent()) ?? '').trim()
+        return text === wanted || { seen: text }
+      }, `the chat's search reads ${wanted}`)
+      if (can.includes('searchOnEnter')) {
+        await reads('Press Enter')
+        await field.press('Enter')
+      }
+      await reads(can.includes('wholeSearch') ? 'No results' : 'No results on this device')
+    },
+  ],
   [
     /^the page offers what the network can, and nothing it cannot$/u,
     async w => {

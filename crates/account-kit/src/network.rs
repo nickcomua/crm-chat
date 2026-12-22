@@ -407,6 +407,10 @@ impl<P: Protocol> Jump for Accounts<P> {
 /// Search in what this device holds; none of these networks is asked.
 #[async_trait]
 impl<P: Protocol> Search for Accounts<P> {
+    fn whole(&self) -> bool {
+        false
+    }
+
     async fn search_chats(&self, id: &str, query: &str) -> Result<Vec<FoundChat>> {
         let query = query.trim().to_lowercase();
         if query.is_empty() {

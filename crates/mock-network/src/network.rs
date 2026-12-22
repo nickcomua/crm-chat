@@ -1836,6 +1836,14 @@ impl AutoDelete for MockNetwork {
 
 #[async_trait]
 impl Search for MockNetwork {
+    fn whole(&self) -> bool {
+        self.has(v::WHOLE_SEARCH)
+    }
+
+    fn on_enter(&self) -> bool {
+        self.has(v::SEARCH_ON_ENTER)
+    }
+
     async fn search_chats(&self, id: &str, query: &str) -> Result<Vec<FoundChat>> {
         let query = query.to_lowercase();
         self.read(|state| {

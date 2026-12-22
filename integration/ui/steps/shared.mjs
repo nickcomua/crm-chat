@@ -706,6 +706,8 @@ export const shared = [
     async (w, a) => {
       await w.back()
       await w.page.getByRole('searchbox', { name: 'Search chats' }).fill(a.text(0))
+      // Some networks are asked on Enter only.
+      await w.page.press('Enter')
     },
   ],
   [

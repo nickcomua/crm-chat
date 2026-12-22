@@ -296,6 +296,24 @@ impl Accounts {
         live.messages(local(id, chat_id)?, before).await
     }
 
+    /// The messages this device has that hold `query`, newest first; in one
+    /// chat, from one person, when given. TikTok is not asked.
+    pub async fn search_messages(
+        &self,
+        id: &str,
+        chat_id: Option<&str>,
+        query: &str,
+        sender: Option<&str>,
+    ) -> Result<Vec<core::FoundMessage>, String> {
+        let chat = chat_id.map(|chat_id| local(id, chat_id)).transpose()?;
+        Ok(self.live(id).await?.search(chat, query, sender))
+    }
+
+    /// Those who wrote in a chat and have `query` in their name.
+    pub async fn search_members(&self, id: &str, chat_id: &str, query: &str) -> Result<Vec<core::Sender>, String> {
+        Ok(self.live(id).await?.writers(local(id, chat_id)?, query))
+    }
+
     /// The account's live events: waits up to 25 s for one, then returns
     /// everything queued. The page's first poll gets the connection state at
     /// once.

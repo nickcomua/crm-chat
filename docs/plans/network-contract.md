@@ -322,7 +322,7 @@ Accessor, then trait, then name. The names in **bold** are the page's
 | `mute` | `Mute` | **`mute`** |
 | `mark_unread` | `MarkUnread` | **`markUnread`** |
 | `auto_delete` | `AutoDelete` | **`autoDelete`** |
-| `search` | `Search` | `search` |
+| `search` | `Search` (`whole` and `on_enter` say how it is asked: the names `wholeSearch`, `searchOnEnter`) | **`search`** |
 | `jump` | `Jump` (`messages_around`, `messages_after`) | `jump` |
 | `polls` | `Polls` (`quizzes` and `closes` say what they can: the names `quizzes`, `closePolls`) | **`polls`** |
 | `locations` | `Locations` (a point or a named place; without it the page's goes out as text with a map link) | **`locations`** |

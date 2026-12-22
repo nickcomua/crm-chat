@@ -93,6 +93,12 @@ Feature: Moving around
     And A opens the search's first result
     Then "find and jump" shows highlighted
 
+  @needs:search
+  Scenario: The search says how far it looked
+    Given A has a chat with B
+    When A searches the chat list for the word "nowhere to be found"
+    Then the search says how far it looked, in the list and in the chat with B
+
   Scenario: A quote opens the message it answers, however far up it is
     Given B sends "the first word"
     And B sends 70 numbered messages "between"

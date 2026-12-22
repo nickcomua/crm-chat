@@ -137,6 +137,12 @@ export const FEATURES = [
   'kept',
   // Searching the messages: a chat's, and every chat's from the list's search.
   'search',
+  // That search asks the network itself. Without it only the messages this
+  // device has are searched, and the page says so.
+  'wholeSearch',
+  // The network is asked only as the person presses Enter, not as they type;
+  // a forum's messages only from inside it.
+  'searchOnEnter',
   // What a chat's profile lists of it: media, files, links, music, voice.
   'profile',
   // Saved Messages by the chat they came from.
@@ -191,10 +197,13 @@ export type ReportedFeatures = typeof ReportedFeatures.Type
  * lands.
  */
 const ownFeatures: Readonly<Record<Network, ReadonlyArray<Feature>>> = {
-  // Telegram has no message requests and no carrier. Its people, stories and posts (the
+  // Telegram has no message requests and no carrier, and is searched as one types. Its people, stories and posts (the
   // stories kept on a profile) go through its trait (crates/telegram/src/people.rs).
   telegram: every.filter(
-    feature => feature !== 'requests' && feature !== 'carrierTexts',
+    feature =>
+      feature !== 'requests' &&
+      feature !== 'carrierTexts' &&
+      feature !== 'searchOnEnter',
   ),
   // WhatsApp: voice messages (Opus in Ogg, as the page records them),
   // "Message yourself" as Saved Messages, muting, pinning, archiving and
@@ -215,6 +224,7 @@ const ownFeatures: Readonly<Record<Network, ReadonlyArray<Feature>>> = {
     'pinChats',
     'markUnread',
     'kept',
+    'search',
     'profile',
     'deleteChat',
     'groupAdmin',
@@ -236,6 +246,7 @@ const ownFeatures: Readonly<Record<Network, ReadonlyArray<Feature>>> = {
     'mute',
     'markUnread',
     'voice',
+    'search',
     'requests',
     'deleteChat',
     'groupAdmin',
@@ -255,6 +266,7 @@ const ownFeatures: Readonly<Record<Network, ReadonlyArray<Feature>>> = {
     'mute',
     'markUnread',
     'voice',
+    'search',
     'requests',
     'deleteChat',
     'people',
@@ -273,6 +285,9 @@ const ownFeatures: Readonly<Record<Network, ReadonlyArray<Feature>>> = {
     'mute',
     'markUnread',
     'voice',
+    'search',
+    'wholeSearch',
+    'searchOnEnter',
     'deleteChat',
     'groupAdmin',
     'people',
@@ -342,7 +357,14 @@ const ownFeatures: Readonly<Record<Network, ReadonlyArray<Feature>>> = {
   // videos, files or voice messages yet: the shell says so
   // (crates/tiktok/src/page.rs). Groups, who the people in the chats are,
   // and their pictures. Next: those, then mute, pinChats, stickers.
-  tiktok: ['groupAdmin', 'people', 'profilePhotos', 'groupMembers', 'resend'],
+  tiktok: [
+    'search',
+    'groupAdmin',
+    'people',
+    'profilePhotos',
+    'groupMembers',
+    'resend',
+  ],
 }
 
 /**

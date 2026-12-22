@@ -67,6 +67,7 @@ import type { Model } from './main'
 import { avatar } from './mediaView'
 import { Message } from './message'
 import {
+  type Feature,
   type Network,
   accountOfChat,
   can,
@@ -74,6 +75,7 @@ import {
   canInChat,
   folderTab,
   networkName,
+  networkOfChat,
   networkTab,
   networksOf,
   showsBadges,
@@ -918,12 +920,26 @@ const chatRowContent = (model: Model, chat: Chat, h: Html.H<Message>) => {
 
 /**
  * What the list's search left out: the networks whose clients do not search
- * their messages, and the accounts that could not be asked. Without it a
- * word that is in a chat there reads as in none.
+ * their messages, those asked only on Enter, those of which only this
+ * device's messages are searched, and the accounts that could not be asked.
+ * Without it a word that is in a chat there reads as in none.
  */
 const searchNote = (model: Model): string => {
+  const has = (feature: Feature) => (network: Network) =>
+    can(network, feature, model.reportedFeatures)
   const unsearched = networksOf(model.accounts).filter(
-    network => !can(network, 'search', model.reportedFeatures),
+    network => !has('search')(network),
+  )
+  const searched = networksOf(model.accounts).filter(has('search'))
+  const partly = searched.filter(network => !has('wholeSearch')(network))
+  const onEnter = searched.filter(has('searchOnEnter'))
+  const entered =
+    model.search.entered === true && model.search.query === model.query.trim()
+  // Its forums are searched from inside only.
+  const outside = onEnter.filter(network =>
+    model.faces.some(
+      face => face.forum === true && networkOfChat(model, face.id) === network,
+    ),
   )
   const failed = networksOf(
     model.accounts.filter(account => model.search.failed.includes(account.id)),
@@ -933,7 +949,16 @@ const searchNote = (model: Model): string => {
       networks.map(network => networkName[network]),
     )
   return [
+    onEnter.length === 0 || entered
+      ? ''
+      : `Press Enter to search ${names(onEnter)}.`,
     failed.length === 0 ? '' : `Could not search ${names(failed)}.`,
+    partly.length === 0
+      ? ''
+      : `On ${names(partly)}, only the messages on this device are searched.`,
+    outside.length === 0 || !entered
+      ? ''
+      : `To search a server on ${names(outside)}, open it.`,
     unsearched.length === 0
       ? ''
       : `Messages on ${names(unsearched)} cannot be searched here yet.`,
@@ -1254,8 +1279,14 @@ export const chatShell = (model: Model, h: Html.H<Message>) => {
                       'aria-label': 'Search chats',
                     })
                     .value(model.query)
-                    .on('input', ({ value }) =>
-                      Message.UpdatedQuery({ value }),
+                    .on('input', ({ value }) => Message.UpdatedQuery({ value }))
+                    .on('keydown', ({ key }) =>
+                      key === 'Enter'
+                        ? Message.SearchPaused({
+                            query: model.query,
+                            entered: true,
+                          })
+                        : undefined,
                     ),
                 ),
             ),

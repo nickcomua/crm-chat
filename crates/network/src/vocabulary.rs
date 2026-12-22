@@ -27,6 +27,8 @@
 //! | `markUnread` | [`MarkUnread`](crate::MarkUnread) | yes |
 //! | `autoDelete` | [`AutoDelete`](crate::AutoDelete) | yes |
 //! | `search` | [`Search`](crate::Search) | yes |
+//! | `wholeSearch` | [`Search::whole`](crate::Search::whole) | yes |
+//! | `searchOnEnter` | [`Search::on_enter`](crate::Search::on_enter) | yes |
 //! | `jump` | [`Jump`](crate::Jump) | |
 //! | `polls` | [`Polls`](crate::Polls) | yes |
 //! | `quizzes` | [`Polls::quizzes`](crate::Polls::quizzes) | |
@@ -132,6 +134,8 @@ pub const MUTE: &str = "mute";
 pub const MARK_UNREAD: &str = "markUnread";
 pub const AUTO_DELETE: &str = "autoDelete";
 pub const SEARCH: &str = "search";
+pub const WHOLE_SEARCH: &str = "wholeSearch";
+pub const SEARCH_ON_ENTER: &str = "searchOnEnter";
 pub const JUMP: &str = "jump";
 pub const POLLS: &str = "polls";
 pub const QUIZZES: &str = "quizzes";
@@ -232,7 +236,7 @@ pub const TEST_ONLY: [&str; 9] = [
 ];
 
 /// Every name, in the table's order.
-pub const ALL: [&str; 77] = [
+pub const ALL: [&str; 79] = [
     EDIT,
     DELETE,
     DELETE_FOR_ALL,
@@ -249,6 +253,8 @@ pub const ALL: [&str; 77] = [
     MARK_UNREAD,
     AUTO_DELETE,
     SEARCH,
+    WHOLE_SEARCH,
+    SEARCH_ON_ENTER,
     JUMP,
     POLLS,
     QUIZZES,
@@ -314,7 +320,7 @@ pub const ALL: [&str; 77] = [
 
 /// The page's `FEATURES` (`web/src/networks.ts`), in its order: the names
 /// the page's feature list is made of.
-pub const PAGE_FEATURES: [&str; 37] = [
+pub const PAGE_FEATURES: [&str; 39] = [
     POLLS,
     ALBUMS,
     LOCATIONS,
@@ -337,6 +343,8 @@ pub const PAGE_FEATURES: [&str; 37] = [
     GHOST,
     KEPT,
     SEARCH,
+    WHOLE_SEARCH,
+    SEARCH_ON_ENTER,
     PROFILE,
     SAVED_TOPICS,
     REQUESTS,
@@ -363,7 +371,7 @@ impl Capabilities {
     pub fn of<N: Network + ?Sized>(network: &N) -> Self {
         let sendable = network.sendable();
         let logins = network.login_kinds();
-        let pairs: [(&'static str, bool); 77] = [
+        let pairs: [(&'static str, bool); 79] = [
             (EDIT, network.edits().is_some()),
             (DELETE, network.deletes().is_some()),
             (
@@ -383,6 +391,14 @@ impl Capabilities {
             (MARK_UNREAD, network.mark_unread().is_some()),
             (AUTO_DELETE, network.auto_delete().is_some()),
             (SEARCH, network.search().is_some()),
+            (
+                WHOLE_SEARCH,
+                network.search().is_some_and(|search| search.whole()),
+            ),
+            (
+                SEARCH_ON_ENTER,
+                network.search().is_some_and(|search| search.on_enter()),
+            ),
             (JUMP, network.jump().is_some()),
             (POLLS, network.polls().is_some()),
             (QUIZZES, network.polls().is_some_and(|p| p.quizzes())),

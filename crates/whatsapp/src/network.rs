@@ -30,16 +30,16 @@ use std::time::Duration;
 
 use crm_chat_core::{
     Account, Activity, AuthStep, BioText, Chat, ChatPreview, ChatProfile, Connection, Contact,
-    ContactMatch, Forward, ForwardTarget, LiveEvent, MediaKind, MemberPage, Message,
-    MessageActions, NewLocation, NewPoll, NoticeGroup, Person, PersonAction, PhotoPage, Presence,
-    PushAddress, SendOptions, SharedCount, SharedKind, SharedPage, StickerItem, StickerPack,
-    StickerSpec, Story, StoryAuthor, Upload,
+    ContactMatch, Forward, ForwardTarget, FoundChat, FoundMessage, LiveEvent, MediaKind,
+    MemberPage, Message, MessageActions, NewLocation, NewPoll, NoticeGroup, Person, PersonAction,
+    PhotoPage, Presence, PushAddress, SendOptions, Sender, SharedCount, SharedKind, SharedPage,
+    StickerItem, StickerPack, StickerSpec, Story, StoryAuthor, Upload,
 };
 use crm_chat_network::{
     Archive, Contacts, DeleteChats, DeletedMessages, Deletes, Edits, Error, Forwards, GroupAdmin,
-    GroupMembers, Locations, LoginInput, LoginKind, LoginMethod, MarkUnread, Markup, MatchContacts,
-    Mute, Network, OnlineStatus, OwnBio, OwnPhotos, People, PinChats, Polls, ProfilePhotos,
-    Profiles, Result, SavedMessages, Stickers, Stories, Typing,
+    GroupMembers, Jump, Locations, LoginInput, LoginKind, LoginMethod, MarkUnread, Markup,
+    MatchContacts, Mute, Network, OnlineStatus, OwnBio, OwnPhotos, People, PinChats, Polls,
+    ProfilePhotos, Profiles, Result, SavedMessages, Search, Stickers, Stories, Typing,
 };
 
 use crate::page::{Accounts, MAX_UPLOAD_BYTES};
@@ -270,6 +270,14 @@ impl Network for Accounts {
         Ok(self.lose_network(id).await?)
     }
 
+    fn search(&self) -> Option<&dyn Search> {
+        Some(self)
+    }
+
+    fn jump(&self) -> Option<&dyn Jump> {
+        Some(self)
+    }
+
     fn group_admin(&self) -> Option<&dyn GroupAdmin> {
         Some(self)
     }
@@ -371,6 +379,64 @@ impl Network for Accounts {
 
     fn story_feed(&self) -> Option<&dyn Stories> {
         Some(self)
+    }
+}
+
+/// In the messages this device has: WhatsApp's servers have none
+/// (`search.rs`).
+#[cfg_attr(not(target_os = "emscripten"), crm_chat_network::async_trait)]
+#[cfg_attr(target_os = "emscripten", crm_chat_network::async_trait(?Send))]
+impl Search for Accounts {
+    fn whole(&self) -> bool {
+        false
+    }
+
+    async fn search_chats(&self, id: &str, query: &str) -> Result<Vec<FoundChat>> {
+        Ok(Accounts::search_chats(self, id, query).await?)
+    }
+
+    async fn search_messages(&self, id: &str, query: &str) -> Result<Vec<FoundMessage>> {
+        Ok(Accounts::search_messages(self, id, query).await?)
+    }
+
+    async fn search_chat_messages(
+        &self,
+        id: &str,
+        chat_id: &str,
+        query: &str,
+    ) -> Result<Vec<Message>> {
+        Ok(Accounts::search_chat_from(self, id, chat_id, query, None).await?)
+    }
+
+    async fn search_chat_from(
+        &self,
+        id: &str,
+        chat_id: &str,
+        query: &str,
+        sender: Option<&str>,
+    ) -> Result<Vec<Message>> {
+        Ok(Accounts::search_chat_from(self, id, chat_id, query, sender).await?)
+    }
+
+    async fn chat_members(&self, id: &str, chat_id: &str, query: &str) -> Result<Vec<Sender>> {
+        Ok(Accounts::search_members(self, id, chat_id, query).await?)
+    }
+}
+
+#[cfg_attr(not(target_os = "emscripten"), crm_chat_network::async_trait)]
+#[cfg_attr(target_os = "emscripten", crm_chat_network::async_trait(?Send))]
+impl Jump for Accounts {
+    async fn messages_around(
+        &self,
+        id: &str,
+        chat_id: &str,
+        message: &str,
+    ) -> Result<Vec<Message>> {
+        Ok(Accounts::messages_around(self, id, chat_id, message).await?)
+    }
+
+    async fn messages_after(&self, id: &str, chat_id: &str, after: &str) -> Result<Vec<Message>> {
+        Ok(Accounts::messages_after(self, id, chat_id, after).await?)
     }
 }
 
@@ -907,6 +973,7 @@ mod tests {
                 "files",
                 "voice",
                 "kept",
+                "search",
                 "profile",
                 "deleteChat",
                 "groupAdmin",
@@ -934,6 +1001,7 @@ mod tests {
             "recordingStatus",
             "presence",
             "profile",
+            "jump",
         ] {
             assert!(capabilities.has(name), "{name}");
         }
@@ -944,6 +1012,7 @@ mod tests {
             "silent",
             "draftSync",
             "stickerPacks",
+            "wholeSearch",
         ] {
             assert!(!capabilities.has(name), "{name}");
         }

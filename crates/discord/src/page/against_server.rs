@@ -28,6 +28,8 @@ struct Gateway {
     /// The texts posted to chat `5`, and how many more answers get lost.
     posted: Arc<Mutex<Vec<String>>>,
     lose_answers: Arc<AtomicI64>,
+    /// The searches asked for: their request lines and bodies.
+    searched: Arc<Mutex<Vec<String>>>,
     port: u16,
 }
 
@@ -41,6 +43,7 @@ impl Gateway {
             slow: watch::Sender::new(false),
             posted: Arc::default(),
             lose_answers: Arc::default(),
+            searched: Arc::default(),
             port: listener.local_addr().expect("an address").port(),
         };
         let serving = gateway.clone();
@@ -92,6 +95,23 @@ impl Gateway {
                 return;
             }
             ("200 OK", message(0, &text))
+        } else if head.starts_with("GET /api/v9/channels/5/messages/search?")
+            || head.starts_with("POST /api/v9/users/@me/messages/search/tabs ")
+        {
+            // Not ready the first time, as for a chat not searched lately.
+            let line = head.lines().next().unwrap_or_default().to_owned();
+            let first = self.searched.lock().unwrap().is_empty();
+            self.searched.lock().unwrap().push(format!("{line} {body}"));
+            if first {
+                let wait = json!({ "message": "Index not yet available. Try again later",
+                    "code": 110_000, "documents_indexed": 0, "retry_after": 0.1 });
+                ("202 Accepted", wait)
+            } else {
+                let page = json!({ "total_results": 1,
+                    "messages": [[message(0, &"a needle".to_owned())]] });
+                let tabs = json!({ "tabs": { "messages": page } });
+                ("200 OK", if head.starts_with("POST") { tabs } else { page })
+            }
         } else if head.starts_with("GET /api/v9/channels/5/messages") {
             let posted = self.posted.lock().unwrap();
             let page: Vec<Value> = posted
@@ -429,6 +449,36 @@ fn a_text_whose_answer_was_lost_is_not_sent_twice() {
         assert_eq!(shown.sending, Some(crm_chat_core::Sending::Pending));
         assert_eq!(sent(&accounts, 1).await, [shown.id]);
         assert_eq!(*gateway.posted.lock().unwrap(), ["once"]);
+        accounts.close().await;
+        let _ = tokio::fs::remove_dir_all(&root).await;
+    });
+}
+
+/// Discord is asked for the messages, and waited for while it gets a chat
+/// ready.
+#[test]
+fn a_message_is_found_by_discords_own_search() {
+    block_on(async {
+        let root = saved_account("search").await;
+        let (gateway, now) = (Gateway::new().await, Arc::new(AtomicI64::new(1_000)));
+        let accounts = gateway.accounts(&root, &now);
+        let rt = open(&accounts).await;
+        until(&rt, Connection::Ready).await;
+        let in_chat = accounts
+            .search_chat_from("dc-1", "dc-1:5", "a needle", Some("me"))
+            .await
+            .expect("searches");
+        assert_eq!(in_chat.len(), 1);
+        assert_eq!(in_chat[0].text, "a needle");
+        let everywhere = accounts.search_messages("dc-1", "needle").await;
+        assert_eq!(everywhere.expect("searches")[0].chat_id, "dc-1:5");
+        let nothing = accounts.search_messages("dc-1", " ").await;
+        assert_eq!(nothing, Ok(Vec::new()));
+        let asked = gateway.searched.lock().unwrap().clone();
+        assert_eq!(asked.len(), 3);
+        assert_eq!(asked[0], asked[1]);
+        assert!(asked[0].contains("&content=a%20needle&author_id=1 "));
+        assert!(asked[2].contains(r#""content":"needle""#));
         accounts.close().await;
         let _ = tokio::fs::remove_dir_all(&root).await;
     });

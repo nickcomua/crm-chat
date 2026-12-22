@@ -27,9 +27,10 @@ use base64::engine::general_purpose::STANDARD;
 use base64::Engine as _;
 use crm_chat_core::{
     Account, Activity, AuthStep, BioRule, BioText, Chat, ChatActivity, ChatKind, ChatPreview,
-    Connection, ForumTopic, Forward, ForwardOrigin, GroupMember, LiveEvent, Media, MediaKind,
-    MemberPage, MemberRole, Message, MessageActions, Network, NewPoll, Person, PersonAction,
-    PhotoPage, Poll, Reaction, Receipt, Relation, Reply, Sender, TopicInfo, TopicPage, Upload,
+    Connection, ForumTopic, Forward, ForwardOrigin, FoundMessage, GroupMember, LiveEvent, Media,
+    MediaKind, MemberPage, MemberRole, Message, MessageActions, Network, NewPoll, Person,
+    PersonAction, PhotoPage, Poll, Reaction, Receipt, Relation, Reply, Sender, TopicInfo,
+    TopicPage, Upload,
 };
 use crm_chat_network::outbox::{Attempt, Outbox};
 use crm_chat_network::pace::{self, wall_clock, Clock, Pacer};
@@ -2785,6 +2786,133 @@ impl Accounts {
             );
         }
         Ok(messages)
+    }
+
+    /// Discord's messages (newest first) as the page shows them, oldest
+    /// first.
+    fn shown(
+        rt: &AccountRuntime,
+        target: &ResolvedTarget,
+        messages: &[dmodel::Message],
+    ) -> Vec<Message> {
+        let mut inner = rt.inner.lock().expect("discord account lock");
+        let mut shown: Vec<Message> = messages
+            .iter()
+            .map(|message| convert_message(message, target.thread_tag.clone(), &mut inner))
+            .collect();
+        shown.sort_by_key(|message| snowflake::parse_id(&message.id).unwrap_or(0));
+        shown
+    }
+
+    pub async fn messages_around(
+        &self,
+        id: &str,
+        chat_id: &str,
+        message: &str,
+    ) -> Result<Vec<Message>, String> {
+        let rt = self.active(id).await?;
+        let client = rt.connected().await?;
+        let target = rt.resolve_target(chat_id)?;
+        let found = client.around(&target.discord_target, message).await;
+        let shown = Self::shown(&rt, &target, &found.map_err(|err| err.to_string())?);
+        if shown.iter().any(|known| known.id == message) {
+            Ok(shown)
+        } else {
+            Err("This message is not in the chat any more.".to_owned())
+        }
+    }
+
+    pub async fn messages_after(
+        &self,
+        id: &str,
+        chat_id: &str,
+        after: &str,
+    ) -> Result<Vec<Message>, String> {
+        let rt = self.active(id).await?;
+        let client = rt.connected().await?;
+        let target = rt.resolve_target(chat_id)?;
+        let found = client.after(&target.discord_target, after).await;
+        Ok(Self::shown(
+            &rt,
+            &target,
+            &found.map_err(|err| err.to_string())?,
+        ))
+    }
+
+    /// The messages of every DM and group DM holding `query`. Discord
+    /// searches the servers one by one only, from inside each.
+    pub async fn search_messages(
+        &self,
+        id: &str,
+        query: &str,
+    ) -> Result<Vec<FoundMessage>, String> {
+        if query.trim().is_empty() {
+            return Ok(Vec::new());
+        }
+        let rt = self.active(id).await?;
+        let client = rt.connected().await?;
+        let found = client.search_everywhere(query).await;
+        let found = found.map_err(|err| err.to_string())?;
+        let mut inner = rt.inner.lock().expect("discord account lock");
+        Ok(found
+            .iter()
+            .map(|message| FoundMessage {
+                chat_id: format!("{id}:{}", message.chat_id),
+                message: convert_message(message, None, &mut inner),
+            })
+            .collect())
+    }
+
+    /// A chat's messages holding `query`, newest first; from `sender` when
+    /// given.
+    pub async fn search_chat_from(
+        &self,
+        id: &str,
+        chat_id: &str,
+        query: &str,
+        sender: Option<&str>,
+    ) -> Result<Vec<Message>, String> {
+        if query.trim().is_empty() && sender.is_none() {
+            return Ok(Vec::new());
+        }
+        let rt = self.active(id).await?;
+        let client = rt.connected().await?;
+        let target = rt.resolve_target(chat_id)?;
+        let me = client.current_user_id().await;
+        let sender = sender.map(|sender| match sender {
+            "me" => me.as_str(),
+            sender => sender.strip_prefix("user:").unwrap_or(sender),
+        });
+        let chats = rt.chats().await.map_err(|err| err.to_string())?;
+        let server = target.forum_topic.is_none()
+            && chats
+                .iter()
+                .any(|chat| chat.id == target.raw_chat_id && chat.kind == dmodel::ChatKind::Forum);
+        let found = client
+            .search(&target.discord_target, server, query, sender)
+            .await
+            .map_err(|err| err.to_string())?;
+        let mut shown = Self::shown(&rt, &target, &found);
+        shown.reverse();
+        Ok(shown)
+    }
+
+    /// The members of a group DM whose name holds `query`.
+    pub async fn search_members(
+        &self,
+        id: &str,
+        chat_id: &str,
+        query: &str,
+    ) -> Result<Vec<Sender>, String> {
+        let members = self.group_members(id, chat_id).await?.members;
+        Ok(members
+            .into_iter()
+            .map(|member| Sender {
+                id: format!("user:{}", member.person.user),
+                name: member.person.name,
+            })
+            .filter(|member| crm_chat_network::holds(&member.name, query))
+            .collect())
     }
 
     /// What happened since the last call (`first`: since the page opened):

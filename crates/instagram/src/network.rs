@@ -31,15 +31,16 @@
 use std::path::PathBuf;
 
 use crm_chat_core::{
-    Account, AuthStep, Chat, ChatPreview, Connection, LinkMedia, LiveEvent, MediaKind, MemberPage,
-    Message, MessageActions, NoticeGroup, Person, PersonAction, PhotoPage, PostPage, PushAddress,
-    SendOptions, Story, StoryAuthor, Upload,
+    Account, AuthStep, Chat, ChatPreview, Connection, FoundChat, FoundMessage, LinkMedia,
+    LiveEvent, MediaKind, MemberPage, Message, MessageActions, NoticeGroup, Person, PersonAction,
+    PhotoPage, PostPage, PushAddress, SendOptions, Sender, Story, StoryAuthor, Upload,
 };
 use crm_chat_network::paste::{self, Wanted};
 use crm_chat_network::{
-    notices, DeleteChats, Deletes, Edits, Error, GroupAdmin, GroupMembers, LinkDownloads, LinkSlot,
-    LoginInput, LoginKind, LoginMethod, LoginPage, MarkUnread, Mute, Network, People, PinChats,
-    Posts, ProfilePhotos, Requests, Result, Stories, WindowLogin,
+    chats_named, notices, DeleteChats, Deletes, Edits, Error, GroupAdmin, GroupMembers,
+    LinkDownloads, LinkSlot, LoginInput, LoginKind, LoginMethod, LoginPage, MarkUnread, Mute,
+    Network, People, PinChats, Posts, ProfilePhotos, Requests, Result, Search, Stories,
+    WindowLogin,
 };
 
 use crate::page::{valid_id, Accounts, LinkTarget};
@@ -389,6 +390,10 @@ impl Network for Accounts {
         Ok(Accounts::lose_network(self, id, lost).await?)
     }
 
+    fn search(&self) -> Option<&dyn Search> {
+        Some(self)
+    }
+
     fn group_admin(&self) -> Option<&dyn GroupAdmin> {
         Some(self)
     }
@@ -519,6 +524,48 @@ impl LinkSlot for LinkTarget {
 impl DeleteChats for Accounts {
     async fn delete_chat(&self, id: &str, chat_id: &str, revoke: bool) -> Result<()> {
         Ok(Accounts::delete_chat(self, id, chat_id, revoke).await?)
+    }
+}
+
+/// In the messages this device was given: a client of this kind has no
+/// search of Instagram's to ask that it is known to answer.
+#[cfg_attr(not(target_os = "emscripten"), crm_chat_network::async_trait)]
+#[cfg_attr(target_os = "emscripten", crm_chat_network::async_trait(?Send))]
+impl Search for Accounts {
+    fn whole(&self) -> bool {
+        false
+    }
+
+    async fn search_chats(&self, id: &str, query: &str) -> Result<Vec<FoundChat>> {
+        Ok(chats_named(Accounts::chat_previews(self, id).await?, query))
+    }
+
+    async fn search_messages(&self, id: &str, query: &str) -> Result<Vec<FoundMessage>> {
+        self.search_texts(id, None, query, None).await
+    }
+
+    async fn search_chat_messages(
+        &self,
+        id: &str,
+        chat_id: &str,
+        query: &str,
+    ) -> Result<Vec<Message>> {
+        self.search_chat_from(id, chat_id, query, None).await
+    }
+
+    async fn search_chat_from(
+        &self,
+        id: &str,
+        chat_id: &str,
+        query: &str,
+        sender: Option<&str>,
+    ) -> Result<Vec<Message>> {
+        let found = self.search_texts(id, Some(chat_id), query, sender).await?;
+        Ok(found.into_iter().map(|found| found.message).collect())
+    }
+
+    async fn chat_members(&self, id: &str, chat_id: &str, query: &str) -> Result<Vec<Sender>> {
+        self.writers(id, chat_id, query).await
     }
 }
 
@@ -769,6 +816,7 @@ mod tests {
                 "photos",
                 "files",
                 "voice",
+                "search",
                 "requests",
                 "deleteChat",
                 "groupAdmin",
@@ -791,7 +839,7 @@ mod tests {
         ] {
             assert!(capabilities.has(name), "{name}");
         }
-        for name in ["typing", "ghost", "silent", "readPush"] {
+        for name in ["typing", "ghost", "silent", "readPush", "wholeSearch"] {
             assert!(!capabilities.has(name), "{name}");
         }
         let page = network.login_page().expect("a login window");

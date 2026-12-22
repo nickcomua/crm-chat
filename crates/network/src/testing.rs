@@ -707,6 +707,10 @@ impl AutoDelete for Everything {
 
 #[async_trait]
 impl Search for Everything {
+    fn on_enter(&self) -> bool {
+        true
+    }
+
     async fn search_chats(&self, _: &str, _: &str) -> Result<Vec<FoundChat>> {
         Err(no())
     }

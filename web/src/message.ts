@@ -491,7 +491,11 @@ export const Message = UiSchema.TaggedEnum({
   ClickedMuteChat: { chatId: Schema.String, muted: Schema.Boolean },
   ClickedMarkRead: { chatId: Schema.String, read: Schema.Boolean },
   // Telegram's search: chats and messages, and within the open chat.
-  SearchPaused: { query: Schema.String },
+  // `entered`: Enter was pressed, so the networks that wait for it are asked.
+  SearchPaused: {
+    query: Schema.String,
+    entered: Schema.optional(Schema.Boolean),
+  },
   FoundChats: {
     accountId: Schema.String,
     query: Schema.String,
@@ -510,7 +514,11 @@ export const Message = UiSchema.TaggedEnum({
   ClickedForwardedFrom: { forward: ForwardInfo },
   FoundForwardTarget: { accountId: Schema.String, target: ForwardTarget },
   UpdatedChatQuery: { value: Schema.String },
-  ChatSearchPaused: { chatId: Schema.String, query: Schema.String },
+  ChatSearchPaused: {
+    chatId: Schema.String,
+    query: Schema.String,
+    entered: Schema.optional(Schema.Boolean),
+  },
   FoundInChat: {
     chatId: Schema.String,
     query: Schema.String,

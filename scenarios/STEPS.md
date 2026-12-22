@@ -544,6 +544,8 @@ From the vocabulary:
 | `markUnread` | mark a chat unread by hand | `MarkUnread` |
 | `autoDelete` | a chat timer that deletes new messages | `AutoDelete` |
 | `search` | search messages in a chat, across chats, by sender | `Search` |
+| `wholeSearch` | the search asks the network itself, not this device's messages alone | `Search::whole` |
+| `searchOnEnter` | the network is searched on Enter only, not while typing | `Search::on_enter` |
 | `polls` | polls: send, vote, retract | `Polls` |
 | `quizzes` | quizzes: send, answer | `Polls::quizzes` |
 | `closePolls` | the author closes a poll before its time | `Polls::closes` |

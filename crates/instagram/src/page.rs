@@ -42,6 +42,7 @@ use serde::{Deserialize, Serialize};
 use tokio::sync::Notify;
 use tokio::time::Instant;
 
+use crm_chat_network::kept_texts::KeptTexts;
 use crm_chat_network::outbox::{Attempt, Outbox};
 use crm_chat_network::pace::{self, Clock, Pacer};
 
@@ -404,6 +405,8 @@ struct Live {
     cut: Arc<Notify>,
     /// Texts written while Instagram cannot be reached.
     outbox: Arc<Outbox>,
+    /// The texts of the messages Instagram gave this device, for search.
+    texts: KeptTexts,
     /// The client whose network the network half took away.
     #[cfg(any(test, feature = "testing"))]
     lost: Mutex<Option<Arc<Client>>>,
@@ -765,6 +768,7 @@ impl Live {
         haste: u32,
         clock: Clock,
     ) -> Self {
+        let texts = KeptTexts::of(&dir);
         Self {
             id: id.to_owned(),
             pacer: Pacer::open(&dir, clock),
@@ -796,6 +800,7 @@ impl Live {
             restart: Arc::new(Notify::new()),
             cut: Arc::new(Notify::new()),
             outbox: Arc::default(),
+            texts,
             #[cfg(any(test, feature = "testing"))]
             lost: Mutex::default(),
         }
@@ -832,6 +837,10 @@ impl Live {
     }
 
     fn push(&self, events: impl IntoIterator<Item = core::LiveEvent>) {
+        let events: Vec<core::LiveEvent> = events.into_iter().collect();
+        if let Err(error) = self.texts.apply(&events) {
+            tracing::warn!("instagram: {error}");
+        }
         let mut queue = lock(&self.events);
         let before = queue.len();
         queue.extend(events);
@@ -1879,10 +1888,38 @@ impl Accounts {
         for message in page.messages.iter().rev() {
             out.extend(live.page_messages(message)?);
         }
+        if let Err(error) = live.texts.keep_page(chat_id, &out) {
+            tracing::warn!("instagram: {error}");
+        }
         if before.is_none() {
             out.extend(live.outbox.of(chat_id));
         }
         Ok(out)
+    }
+
+    /// The kept texts holding `query`, newest first; in one chat, from one
+    /// person, when given.
+    pub(crate) async fn search_texts(
+        &self,
+        id: &str,
+        chat_id: Option<&str>,
+        query: &str,
+        sender: Option<&str>,
+    ) -> crm_chat_network::Result<Vec<core::FoundMessage>> {
+        let live = self.live(id).await?;
+        let me = live.me();
+        let sender = sender.map(|sender| if sender == "me" { me.as_str() } else { sender });
+        live.texts.search(query, chat_id, sender)
+    }
+
+    /// Those who wrote in a chat and have `query` in their name.
+    pub(crate) async fn writers(
+        &self,
+        id: &str,
+        chat_id: &str,
+        query: &str,
+    ) -> crm_chat_network::Result<Vec<core::Sender>> {
+        self.live(id).await?.texts.senders(chat_id, query)
     }
 
     /// Account `id`'s user id and chat list as last kept, without
@@ -1947,15 +1984,19 @@ impl Accounts {
         let live = self.live(id).await?;
         let chat = local(id, chat_id)?;
         let otid = offline_threading_id();
+        let client = live.client();
         let state = *lock(&live.connection);
+        // A connection that just went is gone a moment before the state says
+        // so: a text waits then too.
         let waits = live.outbox.waits(chat_id)
             || matches!(
                 state,
                 core::Connection::Connecting | core::Connection::WaitingForNetwork
-            );
+            )
+            || client.is_err()
+                && matches!(state, core::Connection::Ready | core::Connection::Updating);
         if !waits {
-            let sent = live
-                .client()?
+            let sent = client?
                 .send_text_as(&otid, chat, text, reply_to.map(base_id))
                 .await;
             match sent {
@@ -2020,6 +2061,7 @@ impl Accounts {
             return Err(format!("{chat_id} is not a group"));
         }
         live.client()?.leave_group(thread).await.map_err(shown)?;
+        live.texts.forget_chat(chat_id)?;
         {
             let mut overview = lock(&live.overview);
             overview.chats.retain(|chat| chat.id != thread);
@@ -2221,6 +2263,7 @@ impl Accounts {
             return Err("Instagram deletes a chat for you alone, not for the others".into());
         }
         live.client()?.hide_thread(thread).await.map_err(shown)?;
+        live.texts.forget_chat(chat_id)?;
         {
             let mut overview = lock(&live.overview);
             overview.chats.retain(|chat| chat.id != thread);

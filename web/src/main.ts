@@ -434,6 +434,8 @@ export const Model = Schema.Struct({
     // The accounts that have not answered yet, and those that could not.
     waiting: Schema.Array(Schema.String),
     failed: Schema.Array(Schema.String),
+    // Enter was pressed for it: the networks that wait for that are asked.
+    entered: Schema.optional(Schema.Boolean),
     chats: Schema.Array(
       Schema.Struct({ face: StoredFace, global: Schema.Boolean }),
     ),
@@ -1545,6 +1547,7 @@ const backInField = (
   },
 ): Component.Step<Model, Message, never> => {
   const { model } = $
+  // A draft that is the text itself was kept before it was sent.
   const above = (draft: string) =>
     draft.trim() === ''
       ? text
@@ -6145,8 +6148,9 @@ export const update = AppDef.update({
         })),
   ScrolledChatListEnd: $ =>
     $.model.fixturePreview ? $ : moreChatsStep($, false),
-  // The list's query paused: ask Telegram for chats and messages.
-  SearchPaused: ($, { query }) => {
+  // The list's query paused, or Enter was pressed: ask the networks for
+  // chats and messages.
+  SearchPaused: ($, { query, entered }) => {
     const { model } = $
     const trimmed = query.trim()
     if (
@@ -6159,8 +6163,31 @@ export const update = AppDef.update({
     }
     // The list itself is searched by name on every network; the rest only
     // where the network's client searches (`searchNote` in shellView.ts).
-    const waiting = Duplicates.shownAccounts(model)
-      .filter(account => can(account.network, 'search', model.reportedFeatures))
+    const searched = Duplicates.shownAccounts(model).filter(account =>
+      can(account.network, 'search', model.reportedFeatures),
+    )
+    const onEnter = (account: Account) =>
+      can(account.network, 'searchOnEnter', model.reportedFeatures)
+    // Enter after the pause: only those that waited for it are left to ask.
+    if (entered === true && model.search.query === trimmed) {
+      const late = searched.filter(onEnter).map(account => account.id)
+      return model.search.entered === true || late.length === 0
+        ? $
+        : $.evolve({
+            search: search => ({
+              ...search,
+              entered: true,
+              status: 'Loading' as const,
+              waiting: [...search.waiting, ...late],
+            }),
+          }).run(
+            ...late.map(accountId =>
+              Commands.SearchTelegram.make({ accountId, query: trimmed }),
+            ),
+          )
+    }
+    const waiting = searched
+      .filter(account => entered === true || !onEnter(account))
       .map(account => account.id)
     return moreChatsStep($, true)
       .evolve({
@@ -6169,6 +6196,7 @@ export const update = AppDef.update({
           status: waiting.length === 0 ? 'Done' : 'Loading',
           waiting,
           failed: [],
+          entered: entered === true,
           chats: [],
           messages: [],
         },
@@ -6195,7 +6223,7 @@ export const update = AppDef.update({
     )
     const next = $.evolve({
       search: {
-        query,
+        ...search,
         status: waiting.length === 0 ? ('Done' as const) : ('Loading' as const),
         waiting,
         failed: failed === true ? [...search.failed, accountId] : search.failed,
@@ -6306,7 +6334,7 @@ export const update = AppDef.update({
           : {}),
       }),
     }),
-  ChatSearchPaused: ($, { chatId, query }) => {
+  ChatSearchPaused: ($, { chatId, query, entered }) => {
     const { model } = $
     const trimmed = query.trim()
     const { sender } = model.chatSearch
@@ -6316,7 +6344,12 @@ export const update = AppDef.update({
       trimmed !== model.chatSearch.query.trim() ||
       !Option.contains(model.maybeOpenChatId, chatId) ||
       model.fixturePreview ||
-      model.selectedAccountId === ''
+      model.selectedAccountId === '' ||
+      // This network is asked once Enter is pressed. "from:" without words
+      // was chosen, not typed.
+      (entered !== true &&
+        trimmed !== '' &&
+        canInChat(model, chatId, 'searchOnEnter'))
     ) {
       return $
     }

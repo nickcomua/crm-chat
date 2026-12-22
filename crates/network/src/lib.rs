@@ -65,6 +65,8 @@ use crm_chat_core::{
 pub mod browser;
 pub mod capabilities;
 pub mod error;
+#[cfg(feature = "kept-texts")]
+pub mod kept_texts;
 pub mod login;
 pub mod markup;
 pub mod notices;

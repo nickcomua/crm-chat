@@ -180,6 +180,9 @@ fn reactions(me: i64, message: &Message) -> Vec<core::Reaction> {
         .collect()
 }
 
+/// The most messages one search finds.
+const FOUND: usize = 100;
+
 /// Whose account this is, and how it names files for the page.
 pub struct Viewer<'a> {
     pub account: &'a str,
@@ -479,6 +482,49 @@ impl State {
             deleted: message.status == RECALLED,
             ..core::Message::default()
         }
+    }
+
+    /// The messages this device has that hold `query`, newest first: in one
+    /// chat, or from one person, when given.
+    pub fn search(
+        &self,
+        viewer: &Viewer,
+        chat: Option<&str>,
+        query: &str,
+        sender: Option<i64>,
+    ) -> Vec<core::FoundMessage> {
+        if query.trim().is_empty() && sender.is_none() {
+            return Vec::new();
+        }
+        let mut found: Vec<&Message> = self
+            .chats
+            .iter()
+            .filter(|(id, _)| chat.is_none_or(|chat| chat == id.as_str()))
+            .flat_map(|(_, chat)| chat.messages.values())
+            .filter(|message| message.status != RECALLED)
+            .filter(|message| sender.is_none_or(|sender| sender == message.sender))
+            .filter(|message| crm_chat_network::holds(message.text.as_deref().unwrap_or_default(), query))
+            .collect();
+        found.sort_by_key(|message| std::cmp::Reverse(message.created));
+        found.truncate(FOUND);
+        found
+            .into_iter()
+            .map(|message| core::FoundMessage {
+                chat_id: viewer.chat_id(&message.conversation_id),
+                message: self.message(viewer, message),
+            })
+            .collect()
+    }
+
+    /// Those who wrote in a chat and have `query` in their name.
+    pub fn writers(&self, me: i64, chat: &str, query: &str) -> Vec<core::Sender> {
+        let messages = self.chats.get(chat).into_iter().flat_map(|chat| chat.messages.values());
+        let writers: BTreeSet<i64> = messages.map(|message| message.sender).collect();
+        writers
+            .into_iter()
+            .map(|id| core::Sender { id: format!("user:{id}"), name: self.sender(me, id) })
+            .filter(|writer| crm_chat_network::holds(&writer.name, query))
+            .collect()
     }
 
     pub fn unsent_message(&self, viewer: &Viewer, unsent: &Unsent) -> core::Message {

@@ -9,8 +9,8 @@
       "albums",
       "closePolls",
       "delete",
-      "deleteForAll",
       "deleteChat",
+      "deleteForAll",
       "edit",
       "files",
       "forums",
@@ -18,6 +18,7 @@
       "groupAdmin",
       "groupMembers",
       "groups",
+      "jump",
       "loginKeys",
       "loginQr",
       "loginWindow",
@@ -29,9 +30,12 @@
       "pinMessages",
       "polls",
       "profilePhotos",
+      "search",
+      "searchOnEnter",
       "stickers",
       "typing",
-      "voice"
+      "voice",
+      "wholeSearch"
     ]
   },
   "googlechat": {
@@ -96,8 +100,8 @@
     ],
     "capabilities": [
       "delete",
-      "deleteForAll",
       "deleteChat",
+      "deleteForAll",
       "edit",
       "files",
       "groupAdmin",
@@ -118,6 +122,7 @@
       "pushContent",
       "readReceipts",
       "requests",
+      "search",
       "stories",
       "voice"
     ]
@@ -160,8 +165,8 @@
       "archive",
       "backup",
       "delete",
-      "deleteForAll",
       "deleteChat",
+      "deleteForAll",
       "edit",
       "files",
       "groupMembers",
@@ -177,6 +182,7 @@
       "push",
       "readReceipts",
       "requests",
+      "search",
       "typing",
       "voice"
     ]
@@ -250,7 +256,8 @@
       "people",
       "profilePhotos",
       "readReceipts",
-      "resend"
+      "resend",
+      "search"
     ]
   },
   "whatsapp": {
@@ -261,8 +268,8 @@
       "archive",
       "contacts",
       "delete",
-      "deleteForAll",
       "deleteChat",
+      "deleteForAll",
       "deliveryReceipts",
       "edit",
       "files",
@@ -270,6 +277,7 @@
       "groupAdmin",
       "groupMembers",
       "groups",
+      "jump",
       "kept",
       "largeFiles",
       "locations",
@@ -290,6 +298,7 @@
       "readReceipts",
       "recordingStatus",
       "savedMessages",
+      "search",
       "stickers",
       "stories",
       "typing",
