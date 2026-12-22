@@ -37,6 +37,9 @@ export const HIDE_AFTER_MS = 2500
 export const FAILED_AFTER_MS = 500
 // A video that should play and has not moved for this long is said not to.
 export const STUCK_AFTER_MS = 10_000
+// Less than this, in seconds, is not moving: the page nudges a video that
+// stands still (`keepMoving`).
+const MOVES_BY = 0.5
 const WATCH_EVERY_MS = 1000
 // The speed button's steps, as in Telegram.
 export const RATES: ReadonlyArray<number> = [1, 1.5, 2]
@@ -425,7 +428,7 @@ export const attachViewerVideo = (
       video.paused ||
       video.ended ||
       dragging ||
-      video.currentTime !== movedTo
+      Math.abs(video.currentTime - movedTo) >= MOVES_BY
     ) {
       movedAt = now
       movedTo = video.currentTime
@@ -512,7 +515,12 @@ export const attachViewerVideo = (
     })
   }
   const toggle = () => {
-    if (video.paused || video.ended) {
+    if (resumeOnSeeked) {
+      // Paused for a seek, but it shows as playing: it stays paused.
+      resumeOnSeeked = false
+      idle = true
+      render()
+    } else if (video.paused || video.ended) {
       play()
     } else {
       video.pause()
@@ -649,6 +657,13 @@ export const attachViewerVideo = (
         toggle()
       }
     } else if (event.key === 'ArrowLeft' || event.key === 'ArrowRight') {
+      // Paused for the seek, as a drag is: WebKitGTK takes seconds to seek
+      // a video that plays, and a moment one that is paused.
+      if (playing() && !dragging) {
+        quietPause = true
+        resumeOnSeeked = true
+        video.pause()
+      }
       seekTo(
         skipTo(
           shownTime(),

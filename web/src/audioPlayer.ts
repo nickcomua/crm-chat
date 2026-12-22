@@ -4,7 +4,7 @@ import * as Schema from 'effect/Schema'
 import * as Stream from 'effect/Stream'
 import { Mount } from 'effect/ui'
 
-import { changesOf, letGo } from './mediaOpening'
+import { changesOf, keepMoving, letGo } from './mediaOpening'
 
 /** What the player reports: position, length, and whether it plays. */
 export type AudioState = {
@@ -65,6 +65,8 @@ export const PlayAudio = Mount.makeStream(
         ]) {
           audio.addEventListener(event, report)
         }
+        // It is not in the page, where `watchOpenings` would see it.
+        audio.addEventListener('play', () => keepMoving(audio))
         let nonce = first.seekNonce
         const apply = (args: typeof first) => {
           if (args.src !== '' && audio.getAttribute('src') !== args.src) {
