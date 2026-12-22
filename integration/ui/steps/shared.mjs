@@ -2498,7 +2498,8 @@ const asking = async (w, bound, is) => {
       const button = w.page.getByRole('button', { name: /Message requests/ })
       if ((await button.count()) > 0) await button.first().click()
       const card = personCard(w, w.page.getByRole('region', { name: 'Friend requests', exact: true }))
-      const there = (await card.count()) > 0 && /Asks to be friends/.test((await card.first().textContent()) ?? '')
+      // Looked at in one go: the card goes once A has answered.
+      const there = (await card.evaluateAll(all => all.map(one => one.textContent))).some(text => /Asks to be friends/.test(text))
       return there === is ? true : { seen: (await w.pageText()).slice(0, 300) }
     },
     `B is ${is ? '' : 'not '}among the people asking A`,

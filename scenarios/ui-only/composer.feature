@@ -48,7 +48,7 @@ Feature: The composer
   Scenario: Leaving a chat in the middle of an edit keeps the chat's own draft
     Given A sends "sent already" to the chat with B
     When A chooses Edit on "sent already"
-    And A opens A's own notes
+    And A opens the group "Test group"
     Then the chat with B has no draft
     When A opens the chat with B again
     Then the message field is empty

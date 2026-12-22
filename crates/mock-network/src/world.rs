@@ -1698,8 +1698,10 @@ impl State {
         if chat.kind == ChatKind::Channel && chat.owner != user && !comment {
             return Err(bad("You cannot write in this channel"));
         }
+        // A big file too: its client answers for the whole send, upload and all.
         let at_once = self.rt.refuses_at_once || sends.is_some_and(Sends::refuses_at_once);
-        if later && at_once && !self.rt.refusals.is_empty() {
+        let sending = !cut && content.schedule.is_none() && sends.is_some();
+        if sending && at_once && !self.rt.refusals.is_empty() {
             let reason = self.rt.refusals.pop_front().unwrap_or_default();
             return Err(bad(reason));
         }

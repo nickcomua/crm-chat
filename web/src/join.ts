@@ -649,6 +649,13 @@ export const requestsList = (model: Model, h: Html.H<Message>) =>
         }),
       ),
       askingList(model, h),
+      model.requests.faces.length === 0 && model.people.asking.length === 0
+        ? h.p
+            .key('none')
+            .class('m-0 px-3 py-6 text-center text-[14px] text-tg-muted')
+            .attr('role', 'status')
+            .children('No message requests')
+        : null,
     )
 
 const dialogBackdrop =

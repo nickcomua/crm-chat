@@ -11,10 +11,16 @@ Feature: Contacts on this device, and finding them on a network
     Given A has a chat with B
     And A is online
 
-  Scenario: Imported contacts are listed, and no network is asked until its switch is on
+  Scenario: Imported contacts are listed until they are forgotten
     When A imports the contacts "Ann Example" with the number "+1 555 0177" and "B's card" with the number "+1 555 0102"
     Then the Contacts panel lists "Ann Example" and "B's card"
-    And the switch to find contacts on the network is off
+    When A forgets the imported contacts
+    Then the Contacts panel lists no contacts
+
+  @needs:matchContacts
+  Scenario: No network is asked for the contacts until its switch is on
+    Given A imports the contacts "Ann Example" with the number "+1 555 0177" and "B's card" with the number "+1 555 0102"
+    Then the switch to find contacts on the network is off
     And the contact "B's card" is not found on the network
     When A lets the network look for its contacts
     Then the contact "B's card" is found on the network as B
@@ -23,6 +29,7 @@ Feature: Contacts on this device, and finding them on a network
     When A forgets the imported contacts
     Then the Contacts panel lists no contacts
 
+  @needs:matchContacts
   Scenario: A contact found on the network opens the chat with B
     Given A has the contacts "B's card" with B's number and "Nobody" with the number "+1 555 0199"
     And A lets the network look for its contacts

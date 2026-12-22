@@ -52,6 +52,8 @@ class Backend {
     this.next = 0
     this.queue = []
     this.waiting = new Map()
+    // Each account's network, as the page's commands for it name it.
+    this.networks = new Map()
   }
 
   /** The app shows a file of its own that runs nothing. */
@@ -124,6 +126,7 @@ class Backend {
   async serve(page) {
     await page.expose('__crmInvoke', text => {
       const { id, command, args } = JSON.parse(text)
+      if (typeof args.id === 'string' && command.includes('_')) this.networks.set(args.id, command.slice(0, command.indexOf('_')))
       const answer = (ok, value) =>
         page.send('Runtime.evaluate', { expression: `globalThis.__crmAnswer?.(${JSON.stringify(id)}, ${ok}, ${JSON.stringify(value ?? null)})` }).catch(() => undefined)
       this.invoke(command, args).then(
@@ -138,7 +141,9 @@ class Backend {
   /** A file the page plays by address: its `<account>/<file>/<type>`. */
   async file({ url, headers }) {
     const [account, file, ...type] = decodeURIComponent(url.slice(FILES.length)).split('/')
-    const path = await this.invoke('telegram_file_path', { id: account, fileId: Number(file) })
+    // The app finds the account's network itself (lib.rs `file_on_disk`); a
+    // command names it, and any other network's turns the account away.
+    const path = await this.invoke(`${this.networks.get(account) ?? 'telegram'}_file_path`, { id: account, fileId: Number(file) })
     const handle = await open(path)
     try {
       const { size } = await handle.stat()

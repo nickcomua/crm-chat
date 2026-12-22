@@ -452,6 +452,15 @@ const canDeleteChat = (model: Model, chat: Chat): boolean =>
   canInChat(model, chat.id, 'deleteChat') ||
   (chat.kind === 'Group' && canInChat(model, chat.id, 'groupAdmin'))
 
+/** Whether the open chat's menu has anything in it: some networks have none
+ *  of what it lists. */
+const hasChatMenu = (model: Model, chat: Chat): boolean =>
+  (['autoDelete', 'mute', 'firstMessage', 'kept', 'ghost'] as const).some(
+    feature => canHere(model, feature),
+  ) ||
+  canCreatePoll(model, chat) ||
+  canDeleteChat(model, chat)
+
 /** What the open chat's menu calls Delete chat for each kind, as Telegram. */
 const deleteChatLabel = (kind: Chat['kind']): string =>
   kind === 'Group'
@@ -1544,11 +1553,13 @@ export const chatShell = (model: Model, h: Html.H<Message>) => {
                                     )
                                   : null,
                               ),
-                            h.button
-                              .class(`${iconButtonClass} relative`)
-                              .attr('aria-label', 'Chat menu')
-                              .on('click', Message.ClickedHeaderMenu())
-                              .children(moreIcon(h)),
+                            hasChatMenu(model, chat)
+                              ? h.button
+                                  .class(`${iconButtonClass} relative`)
+                                  .attr('aria-label', 'Chat menu')
+                                  .on('click', Message.ClickedHeaderMenu())
+                                  .children(moreIcon(h))
+                              : null,
                             model.headerMenuOpen
                               ? h.div
                                   .class(

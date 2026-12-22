@@ -45,9 +45,9 @@ Feature: Moving around
     When A opens the chat with B with the Enter key
     Then the chat with B is open
 
-  @shell:desktop @shell:web
+  @shell:desktop @shell:web @needs:delete
   Scenario: A dialog takes the keyboard and gives it back
-    Given B sends "not this one"
+    Given A sends "not this one" to the chat with B
     And A has the chat with B open
     When A chooses Delete on "not this one"
     Then the Delete dialog has the focus
@@ -55,12 +55,12 @@ Feature: Moving around
     When A presses Escape
     Then the dialog is closed
 
-  @shell:desktop @shell:web
+  @shell:desktop @shell:web @needs:mute
   Scenario: The keyboard goes through a menu, which gives it back
     Given A has the chat with B open
     When A opens the chat's menu with Enter
     And A presses the down arrow twice
-    Then the menu's second entry has the focus
+    Then the menu's second entry has the focus, or its only one
     When A presses Escape
     Then the chat's menu button has the focus
 
@@ -80,6 +80,7 @@ Feature: Moving around
     When A clicks the quote of "about that"
     Then "the first word" shows highlighted in the chat with B
 
+  @needs:profile
   Scenario Outline: Show in chat from the <place> closes it and jumps to the message
     Given B sends <what>
     And A opens the profile of the chat with B
@@ -129,6 +130,7 @@ Feature: Moving around
     When A chooses Go to first message
     Then the first message shows at once, without a popup
 
+  @needs:profile
   Scenario: A chat's name opens its profile, whose Media tab opens the viewer
     Given B sends a photo
     And A has the chat with B open

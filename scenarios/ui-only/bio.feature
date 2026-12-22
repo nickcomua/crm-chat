@@ -21,6 +21,7 @@ Feature: Bios on the page
     When A presses "Show less" in the profile
     Then the bio is folded and no wider than the profile
 
+  @needs:ownBio
   Scenario: The network refuses a new bio
     Given the network refuses A's next bio
     When A writes the bio "Tea and maps" and saves it
@@ -31,6 +32,7 @@ Feature: Bios on the page
     Then B sees the bio "Tea and maps" of A
     And A's old bio is put back
 
+  @needs:ownBio
   Scenario: A bio that does not fit cannot be saved
     When A writes a bio of 71 characters
     Then the bio panel reads "71 / 70" and does not save

@@ -382,6 +382,19 @@ test('an invite link shows what it leads to; Join opens the chat in the list', (
   }).pipe(Effect.scoped, Effect.runSync)
 })
 
+test('the requests say so once none is left', () => {
+  Effect.gen(function* () {
+    const s = yield* HtmlScene.make(App, {})
+    s.given(
+      UiStruct.evolve(signedIn, {
+        requests: requests => ({ ...requests, open: true }),
+      }),
+    )
+      .expect(HtmlLocator.role('region', { name: 'Message requests' }))
+      .toHaveText(/No message requests/)
+  }).pipe(Effect.scoped, Effect.runSync)
+})
+
 test('Back closes the invite dialog; a request to join is not asked twice', () => {
   Effect.gen(function* () {
     const s = yield* Story.make(App, {})
