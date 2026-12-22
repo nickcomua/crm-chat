@@ -134,10 +134,10 @@ export const PlayRoundVideo = Mount.makeStream(
           if (element === undefined || args.src === '') {
             return
           }
-          if (args.seekNonce !== nonce) {
+          const sought = args.seekNonce !== nonce
+          if (sought) {
             nonce = args.seekNonce
             element.currentTime = args.seekAt
-            report()
           }
           if (element.playbackRate !== args.rate) {
             element.playbackRate = args.rate
@@ -146,6 +146,11 @@ export const PlayRoundVideo = Mount.makeStream(
             element.play().catch(() => report())
           } else if (!args.playing && !element.paused) {
             element.pause()
+          }
+          // Only now is it known whether it plays on from there; said before,
+          // it read as a pause.
+          if (sought) {
+            report()
           }
         }
         const fractionAt = (event: PointerEvent) => {

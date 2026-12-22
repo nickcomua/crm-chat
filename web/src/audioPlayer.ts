@@ -67,15 +67,20 @@ export const PlayAudio = Mount.makeStream(
         }
         // It is not in the page, where `watchOpenings` would see it.
         audio.addEventListener('play', () => keepMoving(audio))
-        let nonce = first.seekNonce
+        let nonce = 0
         const apply = (args: typeof first) => {
+          // The file is still to come: nothing to seek in or to play, and
+          // saying so would read as a pause.
+          if (args.src === '' && audio.getAttribute('src') === null) {
+            return
+          }
           if (args.src !== '' && audio.getAttribute('src') !== args.src) {
             audio.src = args.src
           }
-          if (args.seekNonce !== nonce) {
+          const sought = args.seekNonce !== nonce
+          if (sought) {
             nonce = args.seekNonce
             audio.currentTime = args.seekAt
-            report()
           }
           if (audio.playbackRate !== args.rate) {
             audio.playbackRate = args.rate
@@ -84,6 +89,10 @@ export const PlayAudio = Mount.makeStream(
             audio.play().catch(() => report())
           } else if (!args.playing && !audio.paused) {
             audio.pause()
+          }
+          // Only now is it known whether it plays on from there.
+          if (sought) {
+            report()
           }
         }
         apply(first)

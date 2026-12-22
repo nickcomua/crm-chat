@@ -2182,14 +2182,17 @@ export const chooseNetwork = async (page, name) => {
 /**
  * Sends files through the composer's attach menu: the paper clip, then the
  * menu's File, whose input takes them, and Send in the preview they show in
- * (`send: false` leaves it open).
+ * (`send: false` leaves it open). A network that takes photos and videos but
+ * no other files (X) has only Photo or video there.
  */
 export const attachFiles = async (page, files, { send = true } = {}) => {
-  const input = page.locator('.tg-attach-menu input[data-attach="file"]')
-  if ((await input.count()) === 0) {
+  const input = key => page.locator(`.tg-attach-menu input[data-attach="${key}"]`)
+  if ((await page.locator('.tg-attach-menu').count()) === 0) {
     await page.locator('.tg-attach').click()
+    await page.locator('.tg-attach-menu').waitFor()
   }
-  await input.setInputFiles(files)
+  const key = (await input('file').count()) > 0 ? 'file' : 'photo'
+  await input(key).setInputFiles(files)
   // They show with a caption first (web/src/sendPreviewView.ts).
   if (send) {
     await page.locator('.tg-send-preview').getByRole('button', { name: 'Send', exact: true }).click()

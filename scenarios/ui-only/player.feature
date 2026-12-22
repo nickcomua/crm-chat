@@ -17,6 +17,12 @@ Feature: The player
     When A taps the middle of the waveform
     Then it plays from about half way within 10 seconds
 
+  # It started from the beginning when nothing played before.
+  Scenario: A voice message not played yet starts where its waveform is tapped
+    When A taps the middle of the waveform
+    Then it plays from about half way within 10 seconds
+    And it never plays from its start
+
   Scenario: The bar speeds it up, pauses it, and stops when closed
     Given A plays the first voice message
     When A taps the bar's speed

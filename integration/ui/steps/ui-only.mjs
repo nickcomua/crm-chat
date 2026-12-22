@@ -1584,7 +1584,22 @@ export const uiOnly = [
   [/^A closes the player bar$/u, async w => w.page.getByRole('button', { name: 'Close player' }).click()],
   [/^A taps the middle of the waveform$/u, async w => {
     const bars = w.page.locator('.tg-open-chat .tg-listen-voice').first().getByRole('slider', { name: 'Voice message position' }).locator('span')
+    // Every position it shows from here on, for "it never plays from its start".
+    await w.page.evaluate(() => {
+      const voice = document.querySelector('.tg-open-chat .tg-listen-voice')
+      window.__playedAt = []
+      new MutationObserver(() => window.__playedAt.push(Number(voice.dataset.time))).observe(voice, { attributes: true, attributeFilter: ['data-time'] })
+    })
     await bars.nth(Math.floor((await bars.count()) / 2)).click()
+  }],
+  [/^it never plays from its start$/u, async w => {
+    // Past the middle it has moved on from where it began.
+    await eventually(DEFAULT, async () => {
+      const at = await w.page.evaluate(() => window.__playedAt)
+      return at.length >= 3 ? true : { seen: at }
+    }, 'it moves on')
+    const at = await w.page.evaluate(() => window.__playedAt)
+    if (Math.min(...at) < 1) throw new Error(`it played from its start; its positions were ${at.join(', ')}`)
   }],
   [/^the waveform fills as it plays$/u, async w => eventually(DEFAULT, async () => (await w.page.locator('.tg-open-chat .tg-listen-voice').first().locator('.tg-wave-played').count()) > 0, 'the waveform fills')],
   [/^A's device has a camera$/u, async w => withCamera(w)],
