@@ -688,6 +688,11 @@ other.
   tells the page of the file's tracks (`handleStreamCollectionMessage`) and
   waits, holding a pad the closing needs. `letGo` (`mediaOpening.ts`) waits
   for the first data, or the seek, for up to 30 s.
+  Giving an element another `src` closes its old file the same way, where
+  `letGo` never sees it. So a view that shows a video is keyed by its
+  address: another file is another element. A file keeps the address it has
+  while the page knows it (`hasAddress` in `outgoing.ts`), so a video just
+  sent plays on when the network answers with its own copy.
 
 Two other WebKit switches brought the crash within minutes when they were
 tried with compositing and the GL sink, so the app does not set them:

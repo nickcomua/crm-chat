@@ -3671,7 +3671,12 @@ const addSentLine = (
     return $
   }
   const local =
-    line.media === undefined || localUrl === undefined
+    line.media === undefined ||
+    localUrl === undefined ||
+    !Outgoing.takesPicked(
+      $.model.files[fileKey($.model.selectedAccountId, line.media.fileId)],
+      line.media,
+    )
       ? {}
       : { [fileKey($.model.selectedAccountId, line.media.fileId)]: localUrl }
   const next = $.evolve({
@@ -4364,7 +4369,11 @@ export const update = AppDef.update({
   ShownAvatar: ($, { accountId, fileId }) =>
     loadFiles($, accountId, [{ fileId, mime: 'image/jpeg' }]),
   LoadedFile: ($, { key, url }) => {
-    const next = $.evolve({ files: files => ({ ...files, [key]: url }) })
+    // One sent from here may show the picked file already: it stays.
+    const next = $.evolve({
+      files: files =>
+        Outgoing.hasAddress(files[key]) ? files : { ...files, [key]: url },
+    })
     // A Save that waited for the download.
     const waiting = $.model.pendingSave.filter(
       save => fileKey($.model.selectedAccountId, save.fileId) === key,
