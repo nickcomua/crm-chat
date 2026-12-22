@@ -1396,7 +1396,7 @@ export const uiOnly = [
   [/^the voice message shows its waveform$/u, async w =>
     // Its own, not the even line of a message that came without one.
     eventually(DEFAULT, async () => {
-      const heights = await w.page.locator('.tg-open-chat .tg-message').last().locator('.tg-wave-bar').evaluateAll(bars => bars.map(bar => bar.getBoundingClientRect().height))
+      const heights = await w.page.locator('.tg-open-chat .tg-listen-voice').last().locator('.tg-wave-bar').evaluateAll(bars => bars.map(bar => bar.getBoundingClientRect().height))
       return new Set(heights).size > 1 ? true : { seen: heights.slice(0, 5) }
     }, 'the voice message shows its waveform')],
   [/^A plays the (first|second) voice message( to its end)?$/u, async (w, a) => voiceButton(w, a.text(0)).click()],
