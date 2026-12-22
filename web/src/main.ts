@@ -1546,7 +1546,11 @@ const backInField = (
 ): Component.Step<Model, Message, never> => {
   const { model } = $
   const above = (draft: string) =>
-    draft.trim() === '' ? text : `${text}\n${draft}`
+    draft.trim() === ''
+      ? text
+      : draft === text || draft.startsWith(`${text}\n`)
+        ? draft
+        : `${text}\n${draft}`
   const inField =
     Option.contains(model.maybeOpenChatId, id) && Option.isNone(model.editing)
   if (inField) {

@@ -182,6 +182,31 @@ test('texts that did not go are back in their fields, and said', () => {
   }).pipe(Effect.scoped, Effect.runSync)
 })
 
+test('a text that is also the draft kept for its chat comes back once', () => {
+  Effect.gen(function* () {
+    const s = yield* Story.make(App, {})
+    const text = (chatId: string) => ({
+      chatId,
+      text: 'later',
+      scheduled: true,
+      sure: true,
+    })
+    s.given({
+      ...model,
+      draft: 'later',
+      faces: model.faces.map(face =>
+        face.id === 'a:2' ? { ...face, draft: 'later\nand more' } : face,
+      ),
+    }).send(Message.FoundUnsent({ unsent: [text('a:1'), text('a:2')] }))
+    expect(s.model.draft).toBe('later')
+    expect(s.model.faces[1]?.draft).toBe('later\nand more')
+    for (const { command } of s.pending) {
+      expect(command.name).toBe('SaveDraft')
+      s.resolve(SaveDraft, Message.CompletedSaveDraft())
+    }
+  }).pipe(Effect.scoped, Effect.runSync)
+})
+
 test('the page does not claim more than it could see', () => {
   const item = { chatId: 'a:1', text: 'x', scheduled: true, sure: true }
   expect(unsentNotice([item], () => 'Ann')).toMatch(
