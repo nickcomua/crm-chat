@@ -679,6 +679,11 @@ export const uiOnly = [
     }, 'the phone number field shows')
   }],
   [/^A presses Enter with no number$/u, async w => (await firstField(w, 'Phone number'), w.page.press('Enter'))],
+  [/^A goes back to change its number$/u, async w => w.page.getByRole('button', { name: 'Change number', exact: true }).click()],
+  [/^A's number is still there to correct$/u, async w => {
+    const field = w.page.getByLabel('Phone number', { exact: true })
+    await eventually(10_000, async () => (await field.count()) > 0 && (await field.inputValue()) === '5550100', 'the number is in its field')
+  }],
   [/^A types its number, code and password, each with Enter$/u, async w => {
     await firstField(w, 'Phone number')
     await keyed(w, '5550100')

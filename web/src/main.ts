@@ -3884,16 +3884,24 @@ export const update = AppDef.update({
     if (model.status === 'Busy') {
       return $
     }
+    // From the QR code, or back from the code or the password to put the
+    // number right: the login under way is given up, and the number stays in
+    // its field.
+    const { login } = model
+    const begun =
+      login._tag === 'Qr' || login._tag === 'Code' || login._tag === 'Password'
+        ? login.id
+        : undefined
     const next = $.evolve({
       authEntry: 'Phone',
       passkeyNote: false,
       error: '',
-      login: model.login._tag === 'Qr' ? Login.Editing() : model.login,
+      answer: Redacted.make(''),
+      login: begun === undefined ? login : Login.Editing(),
     })
-    if (!model.fixturePreview && model.login._tag === 'Qr') {
-      return next.run(Disconnect.make({ id: model.login.id }))
-    }
-    return next
+    return begun === undefined || model.fixturePreview
+      ? next
+      : next.run(Disconnect.make({ id: begun }))
   },
   ClickedPasskey: $ => $.evolve({ passkeyNote: true }),
   ClickedTheme: $ => {
