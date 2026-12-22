@@ -2897,13 +2897,22 @@ const applyLive = (
         },
       })
     }
+    // Only the open chat shows it, and a chat asks for it when it opens. An
+    // account hears of thousands of people coming and going: the rest change
+    // nothing, except that what a closed chat knew is old now.
     case 'Status':
-      return $.evolve({
-        presence: presence => ({
-          ...presence,
-          [event.chatId]: event.presence,
-        }),
-      })
+      return Option.contains($.model.maybeOpenChatId, event.chatId)
+        ? $.evolve({
+            presence: presence => ({
+              ...presence,
+              [event.chatId]: event.presence,
+            }),
+          })
+        : $.model.presence[event.chatId] === undefined
+          ? $
+          : $.evolve({
+              presence: ({ [event.chatId]: _old, ...others }) => others,
+            })
     // "typing…" and the like, until cancelled or unrenewed (typing.ts).
     case 'Activity':
       return $.evolve({ activity: state => received(state, event) })

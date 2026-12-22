@@ -27,11 +27,15 @@
     const name = decodeURIComponent(command)
     perf.calls[name] = (perf.calls[name] ?? 0) + 1
     return answer.then(reply => {
-      const size = Number(reply.headers.get('content-length'))
-      if (size > 0) perf.bytes[name] = (perf.bytes[name] ?? 0) + size
-      else {
-        perf.unsized = (perf.unsized ?? 0) + 1
+      // The shell says no length: the text is counted as it is read.
+      const text = reply.text.bind(reply)
+      const read = async () => {
+        const body = await text()
+        perf.bytes[name] = (perf.bytes[name] ?? 0) + body.length
+        return body
       }
+      reply.text = read
+      reply.json = async () => JSON.parse(await read())
       return reply
     })
   }
@@ -69,6 +73,13 @@
   }
   perf.watch()
 
+  /** The element that scrolls what holds `selector`. */
+  perf.scroller = selector => {
+    let area = document.querySelector(selector)
+    while (area !== null && !(area.scrollHeight > area.clientHeight + 1 && /auto|scroll/.test(getComputedStyle(area).overflowY))) area = area.parentElement
+    if (area === null) throw new Error(`nothing scrolls around ${selector}`)
+    return area
+  }
   /** The next moment the page has drawn what it knows now. */
   perf.frame = () => new Promise(done => requestAnimationFrame(() => setTimeout(done, 0)))
   /** Frames' lengths in ms while `step(n)` runs before each, `count` times. */

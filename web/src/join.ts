@@ -17,6 +17,7 @@
  *   one to the list.
  */
 import * as Effect from 'effect/Effect'
+import * as Equal from 'effect/Equal'
 import * as Option from 'effect/Option'
 import * as Schema from 'effect/Schema'
 import { Command, type Component } from 'effect/ui'
@@ -278,6 +279,12 @@ const ofOthers = (
 ): ReadonlyArray<StoredFace> =>
   faces.filter(face => !face.id.startsWith(`${accountId}:`))
 
+const ofAccount = (
+  faces: ReadonlyArray<StoredFace>,
+  accountId: string,
+): ReadonlyArray<StoredFace> =>
+  faces.filter(face => face.id.startsWith(`${accountId}:`))
+
 /** The message requests without an account's: it is gone. */
 export const withoutRequests = (
   requests: Requests,
@@ -351,8 +358,11 @@ export const joinHandlers = (steps: JoinSteps) => ({
         requests: requests => withoutRequests(requests, accountId),
       })
     }
+    // Asked every few seconds, and nearly always answered the same: then
+    // nothing changes, and nothing is drawn again.
     const known =
-      faces === undefined
+      faces === undefined ||
+      Equal.equals(faces, ofAccount($.model.requests.faces, accountId))
         ? $
         : $.evolve({
             requests: requests => {
@@ -512,7 +522,7 @@ export const joinable = (model: Model, chatId: string): boolean => {
 const rowClass =
   'mx-auto flex w-full max-w-[calc(var(--tg-column)+2rem)] shrink-0 gap-2 px-3 pt-1 pb-3 md:px-4 md:pb-4'
 const cardClass =
-  'min-h-[3.375rem] rounded-xl bg-tg-panel text-tg-text shadow-[0_1px_3px_rgba(0,0,0,0.18)]'
+  'min-h-[3.375rem] rounded-xl bg-tg-panel text-tg-text shadow-tg-edge'
 
 const joinLabel = (kind: string, request: boolean): string =>
   request

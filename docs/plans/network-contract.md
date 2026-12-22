@@ -739,6 +739,12 @@ the shell, driven through its page as a user would.
 `nix flake check` runs it as `integration-ui` (and the coverage check
 alone as `integration-ui-coverage`).
 
+How fast the desktop app is with a heavy account (three accounts, 1200
+chats, chats of thousands of messages, media channels, a stream of news):
+`nix run .#perf-ui` (`integration/ui/perf.mjs`, which names its settings)
+measures it by hand; `scenarios/ui-only/heavy-account.feature` holds the
+counts, which do not depend on the machine, to limits in every run.
+
 ### The runner
 
 - **Gherkin.** `gherkin.mjs` is a small parser of its own (no Gherkin

@@ -17,6 +17,7 @@
  * Every call here is one tap of the person's.
  */
 import * as Effect from 'effect/Effect'
+import * as Equal from 'effect/Equal'
 import * as Option from 'effect/Option'
 import * as Schema from 'effect/Schema'
 import { Command, type Component } from 'effect/ui'
@@ -711,8 +712,16 @@ export const peopleHandlers = (steps: PeopleSteps) => ({
         asking: state.asking.filter(entry => entry.accountId !== accountId),
       }))
     }
+    // Asked every few seconds, and nearly always answered the same: then
+    // nothing changes, and nothing is drawn again.
     const known =
-      people === undefined
+      people === undefined ||
+      Equal.equals(
+        people,
+        $.model.people.asking.flatMap(entry =>
+          entry.accountId === accountId ? [entry.person] : [],
+        ),
+      )
         ? $
         : evolvePeople($, state => ({
             ...state,
