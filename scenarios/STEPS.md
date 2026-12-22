@@ -145,6 +145,8 @@ Given, where it waits for that state.
 | `A forgets the deleted messages of {chat}` | `DeletedMessages` clear | the chat menu's Deleted messages, Clear, confirm |
 | `A reacts {emoji} to {msg}` | `react(A, chat, msg, emoji, add: true)` | the message's menu, React {emoji} |
 | `A's double tap reaction is {emoji}` | `QuickReaction::set_quick_reaction` | Settings, that emoji under Double tap reaction |
+| `A starts naming B in {chat}` | nothing: no draft is told | "@" and B's handle typed in the field |
+| `A writes {text} to {chat}, with {text} made bold` | sent with the network's marks around it (`markup::write`) | typed, the word chosen, Bold in the bar over the field, Send |
 | `A double taps {msg}` | `quick_reaction`, then `react` with it | a double click beside the bubble |
 | `A takes back the reaction {emoji} on {msg}` | `react(A, chat, msg, emoji, add: false)` | tap A's reaction on the message |
 | `A forwards {msg} to {chat}` | `Forwards` | the message's Forward, pick {chat} |
@@ -320,6 +322,7 @@ and A's typing and online status.
 | `{msg} is gone from {chat}` | not in `messages(A, chat)` | no bubble |
 | `{msg} stays in {chat}, marked deleted` | in history with `deleted` (secret media: `media.destroyed`) | the bubble, marked deleted |
 | `{msg} shows the reaction {emoji} from A` / `from B` | `reactions` has it, chosen by that side | the reaction under the bubble (A's highlighted) |
+| `A is offered B's name in {chat}` | `NamePeople::mentionable` for the start of B's name has B | B is in the list over the field; Enter puts the name in |
 | `B is among those who reacted to {msg}, with {emoji}` | `WhoReacted::who_reacted` lists B with it | the message's menu, Reactions: B's row |
 | `{msg} shows no reactions` | `reactions` empty | none shown |
 | `{msg} shows it was forwarded from B` | `forward` names B; where the network does not say whose it was (WhatsApp, Discord), only that it was forwarded | the "Forwarded from" line |

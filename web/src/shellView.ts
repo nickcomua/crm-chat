@@ -28,6 +28,7 @@ import {
 import { deletedMenuItem } from './deletedView'
 import { shownAccounts } from './duplicates'
 import { EmojiField } from './emojiField'
+import { formattingBar } from './formatting'
 import type { Chat } from './generated/core'
 import { type SwipeEvent, SwipeGestures } from './gestures'
 import {
@@ -105,6 +106,7 @@ import { emojiText } from './richText'
 import { scheduledIcon } from './schedule'
 import { SIDE_SCROLL } from './sideScroll'
 import { storyRow } from './storiesView'
+import { offered, suggestionList, written } from './suggest'
 import { threadView } from './threadView'
 import {
   baseChatId,
@@ -1806,6 +1808,14 @@ export const chatShell = (model: Model, h: Html.H<Message>) => {
                       closed ||
                       joinable(model, chat.id)
                       ? null
+                      : slot(
+                          'suggestions',
+                          suggestionList(model, h) ?? formattingBar(model, h),
+                        ),
+                    chat.kind === 'Channel' ||
+                      closed ||
+                      joinable(model, chat.id)
+                      ? null
                       : slot('composer-bar', composerBar(model, chat, h)),
                     // A group or channel the account is not in: Join takes
                     // the composer's place (join.ts).
@@ -1875,17 +1885,19 @@ export const chatShell = (model: Model, h: Html.H<Message>) => {
                                                 : {
                                                     focus: model.composerFocus,
                                                   }),
-                                            }).pipe(
-                                              Mount.map(event =>
-                                                event.kind === 'send'
-                                                  ? Message.SubmittedDraft({
-                                                      value: event.text,
-                                                    })
-                                                  : Message.UpdatedDraft({
-                                                      value: event.text,
-                                                    }),
+                                              ...(offered(model) === undefined
+                                                ? {}
+                                                : { suggesting: true }),
+                                              ...Option.match(
+                                                model.chooseInField,
+                                                {
+                                                  onNone: () => ({}),
+                                                  onSome: choose => ({
+                                                    choose,
+                                                  }),
+                                                },
                                               ),
-                                            ),
+                                            }).pipe(Mount.map(written)),
                                           ),
                                         iconButton(
                                           'Emoji',

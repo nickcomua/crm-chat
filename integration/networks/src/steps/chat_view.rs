@@ -2,8 +2,8 @@
 //! capabilities of `crm_chat_network::chat_view`.
 
 use anyhow::{anyhow, ensure, Result};
-use crm_chat_core::UnseenKind;
-use crm_chat_network::{QuickReaction, Unseen};
+use crm_chat_core::{Entity, EntityKind, SendOptions, UnseenKind};
+use crm_chat_network::{markup, QuickReaction, Unseen};
 
 use super::Args;
 use crate::sentence::{MsgRef, Named};
@@ -98,4 +98,48 @@ pub async fn double_taps(w: &mut World, a: Args) -> Result<()> {
 fn quick(w: &World) -> Result<&dyn QuickReaction> {
     w.a.quick_react()
         .ok_or_else(|| anyhow!("the network keeps no quick reaction"))
+}
+
+/// Nothing is sent while a name is typed: what is offered is asked next.
+pub async fn starts_naming(w: &mut World, a: Args) -> Result<()> {
+    w.a_chat(&a.chat(0)?).await?;
+    Ok(())
+}
+
+pub async fn offers_name(w: &mut World, a: Args) -> Result<()> {
+    let chat = w.a_chat(&a.chat(0)?).await?;
+    let b = w.b_name().to_owned();
+    let query: String = b.chars().take(2).collect();
+    eventually!(a.bound(), {
+        let people =
+            w.a.name_people()
+                .ok_or_else(|| anyhow!("the network suggests nobody"))?
+                .mentionable(&w.aid, &chat, &query)
+                .await?;
+        ensure!(
+            people
+                .iter()
+                .any(|one| one.name == b && !one.insert.is_empty()),
+            "B is not among the {} offered",
+            people.len()
+        );
+        Ok(())
+    })
+}
+
+/// What the page's Bold does: the network's marks around the word.
+pub async fn sends_bold(w: &mut World, a: Args) -> Result<()> {
+    let (text, chat, word) = (a.text(0).to_owned(), a.chat(1)?, a.text(2));
+    let at = text
+        .find(word)
+        .ok_or_else(|| anyhow!("{word:?} is not in the text"))?;
+    let units = |part: &str| i32::try_from(part.encode_utf16().count()).unwrap_or(i32::MAX);
+    let bold = Entity {
+        offset: units(&text[..at]),
+        length: units(word),
+        kind: EntityKind::Bold,
+    };
+    let marked = markup::write(&text, &[bold], w.a.markup());
+    super::a::send_text(w, &chat, &marked, None, &SendOptions::default()).await?;
+    Ok(())
 }

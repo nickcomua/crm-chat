@@ -596,6 +596,11 @@ fn table() -> Vec<Binding> {
         ),
         bind!("A's double tap reaction is {emoji}", chat_view::set_quick),
         bind!("A double taps {msg}", chat_view::double_taps),
+        bind!("A starts naming B in {chat}", chat_view::starts_naming),
+        bind!(
+            "A writes {text} to {chat}, with {text} made bold",
+            chat_view::sends_bold
+        ),
         // B: actions (Peer).
         bind!("B sends {text}", b::sends, false),
         bind!("B sends {text} in {chat}", b::sends, true),
@@ -777,6 +782,7 @@ fn table() -> Vec<Binding> {
             chat_view::none_unseen,
             UnseenKind::Reaction
         ),
+        bind!("A is offered B's name in {chat}", chat_view::offers_name),
         bind!(
             "B is among those who reacted to {msg}, with {emoji}",
             chat_view::among_reactors

@@ -772,7 +772,7 @@ const playingSticker = (
     )
 
 /** A sticker's picture: its loaded file, or a soft placeholder. */
-const stickerImage = (
+export const stickerImage = (
   model: Model,
   sticker: StickerItem,
   h: Html.H<Message>,

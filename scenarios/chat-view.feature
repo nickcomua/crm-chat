@@ -37,3 +37,14 @@ Feature: What waits for A in a chat
     When B sends "tap me twice"
     And A double taps "tap me twice"
     Then B sees the reaction "👍" from A on "tap me twice"
+
+  @needs:mentions @needs:suggestMentions
+  Scenario: Naming someone while typing
+    When A starts naming B in the group "Test group"
+    Then A is offered B's name in the group "Test group"
+
+  @needs:formatting
+  Scenario: A chosen part of a message is made bold
+    Given A has a chat with B
+    When A writes "make this strong" to the chat with B, with "strong" made bold
+    Then B sees "strong" as bold in "make this strong"

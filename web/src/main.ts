@@ -72,6 +72,8 @@ import * as Details from './details'
 import { diag } from './diag'
 import * as Duplicates from './duplicates'
 import { filesIn } from './filesIn'
+import * as Formatting from './formatting'
+import { LinkField } from './formattingSchema'
 import * as Forward from './forward'
 import { moonIcon, sunIcon } from './icons'
 import * as Join from './join'
@@ -106,6 +108,7 @@ import { canLogIn, choosesNetwork } from './networkLogin'
 import {
   Network,
   ReportedFeatures,
+  markupOf,
   accountIdOf,
   accountOfChat,
   canHere,
@@ -157,6 +160,8 @@ import * as Shelf from './stickerShelf'
 import * as Stories from './stories'
 import * as StoriesView from './storiesView'
 import { StoriesState, initialStories, storedSeen } from './storySchema'
+import * as Suggest from './suggest'
+import { Caret, Suggestions } from './suggestSchema'
 import {
   Account,
   MessageActions,
@@ -548,6 +553,17 @@ export const Model = Schema.Struct({
   // The open chat's mentions and reactions not seen yet (unseen.ts).
   unseen: Schema.Option(UnseenState),
   endNonce: Schema.Number,
+  // The message field's caret, or what is chosen in it (none: at the end),
+  // what the page asks it to choose, and what is suggested for the word
+  // there (suggest.ts) or was closed, by where that word starts.
+  caret: Schema.Option(Caret),
+  chooseInField: Schema.Option(
+    Schema.Struct({ ...Caret.fields, nonce: Schema.Number }),
+  ),
+  suggestions: Schema.Option(Suggestions),
+  suggestionsClosed: Schema.Option(Schema.Number),
+  // The address asked for a link in it (formatting.ts).
+  linkField: Schema.Option(LinkField),
   // Where the open thread scrolls to: a message, highlighted.
   jump: Schema.Option(
     Schema.Struct({
@@ -781,6 +797,10 @@ const leftChat = {
   threadAtEnd: true,
   unseen: Option.none(),
   reactors: Option.none(),
+  caret: Option.none(),
+  suggestions: Option.none(),
+  suggestionsClosed: Option.none(),
+  linkField: Option.none(),
   profile: Option.none(),
   // A round video plays in its thread: it stops when the chat is left.
   roundVideo: Option.none(),
@@ -1697,6 +1717,39 @@ const loadFiles = (
     ),
   )
 }
+/** The pictures of stickers in a list. */
+export const loadStickers = (
+  $: Component.Step<Model, Message, never>,
+  stickers: ReadonlyArray<StickerItem>,
+): Component.Step<Model, Message, never> =>
+  loadFiles($, $.model.selectedAccountId, stickers.map(stickerFile))
+
+/**
+ * Puts text in place of a part of what is being written, and the caret
+ * after it, or chooses a part of the new text (`chosen`, from its start).
+ */
+export const replaceInDraft = (
+  $: Component.Step<Model, Message, never>,
+  from: number,
+  to: number,
+  text: string,
+  chosen: Caret = { start: text.length, end: text.length },
+): Component.Step<Model, Message, never> => {
+  const at = { start: from + chosen.start, end: from + chosen.end }
+  return $.evolve({
+    draft: draft => `${draft.slice(0, from)}${text}${draft.slice(to)}`,
+    caret: Option.some(at),
+    chooseInField: before =>
+      Option.some({
+        ...at,
+        nonce: Option.match(before, {
+          onNone: () => 1,
+          onSome: ({ nonce }) => nonce + 1,
+        }),
+      }),
+  })
+}
+
 /** The photos of people in a list. */
 export const loadPeople = (
   $: Component.Step<Model, Message, never>,
@@ -3195,6 +3248,35 @@ export const toggleReaction = (
     : [...without, { emoji, count: 1, chosen: true }]
 }
 
+/** Sends a sticker to the open chat, in answer to what is being answered. */
+export const sendSticker = (
+  $: Component.Step<Model, Message, never>,
+  sticker: StickerItem,
+): Component.Step<Model, Message, never> => {
+  const { model } = $
+  if (
+    Option.isNone(model.maybeOpenChatId) ||
+    model.fixturePreview ||
+    model.selectedAccountId === ''
+  ) {
+    return $
+  }
+  const chatId = model.maybeOpenChatId.value
+  const replyTo = replyFor(model, chatId)
+  return $.evolve({
+    composerTool: 'Closed',
+    pack: Option.none(),
+    reply: Option.none(),
+  }).run(
+    Commands.SendSticker.make({
+      accountId: model.selectedAccountId,
+      chatId,
+      sticker,
+      ...(replyTo === undefined ? {} : { replyTo }),
+    }),
+  )
+}
+
 /** Adds this account's reaction or takes it back: one at a time, as
  * Telegram's free accounts. */
 export const reactWith = (
@@ -3755,7 +3837,11 @@ const startEdit = (
         editing: Option.some({ chatId, messageId }),
         composerFocus: asked => asked + 1,
         // Its formatting as markdown, so the edit keeps it.
-        draft: markdownOf(line.text, line.entities),
+        draft: markdownOf(
+          line.text,
+          line.entities,
+          markupOf(networkOfChat($.model, chatId), $.model.reportedFeatures),
+        ),
       })
 }
 
@@ -3935,6 +4021,8 @@ export const update = AppDef.update({
   ...Shortcuts.shortcutUpdates,
   ...Unseen.unseenUpdates,
   ...Reactions.reactionUpdates,
+  ...Suggest.suggestUpdates,
+  ...Formatting.formattingUpdates,
   PressedChat: ($, { id }) =>
     openChatStep(
       $.evolve({ listScroll: ({ nonce }) => ({ id, nonce: nonce + 1 }) }),
@@ -4064,7 +4152,10 @@ export const update = AppDef.update({
           }
         : {}),
     }),
-  UpdatedDraft: ($, { value }) => $.evolve({ draft: value }),
+  UpdatedDraft: ($, { value, caret }) =>
+    Suggest.suggest(
+      $.evolve({ draft: value, caret: Option.fromUndefinedOr(caret) }),
+    ),
   ClickedPhoneLogin: $ => startLogin($, false),
   ClickedQrLogin: $ =>
     startLogin(
@@ -6387,30 +6478,7 @@ export const update = AppDef.update({
       $.evolve({ stickers: stickers => ({ ...stickers, tab }) }),
       tab,
     ),
-  ClickedSticker: ($, { sticker }) => {
-    const { model } = $
-    if (
-      Option.isNone(model.maybeOpenChatId) ||
-      model.fixturePreview ||
-      model.selectedAccountId === ''
-    ) {
-      return $
-    }
-    const chatId = model.maybeOpenChatId.value
-    const replyTo = replyFor(model, chatId)
-    return $.evolve({
-      composerTool: 'Closed',
-      pack: Option.none(),
-      reply: Option.none(),
-    }).run(
-      Commands.SendSticker.make({
-        accountId: model.selectedAccountId,
-        chatId,
-        sticker,
-        ...(replyTo === undefined ? {} : { replyTo }),
-      }),
-    )
-  },
+  ClickedSticker: ($, { sticker }) => sendSticker($, sticker),
   // A sticker in a chat opens its pack, as in Telegram.
   // Telegram's links open in the app (join.ts), any other outside.
   ClickedLink: ($, { url }) => Join.clickedLink($, url),
@@ -6901,6 +6969,11 @@ export const initialModel: Model = {
   unseen: Option.none(),
   reactors: Option.none(),
   quickReactions: {},
+  caret: Option.none(),
+  chooseInField: Option.none(),
+  suggestions: Option.none(),
+  suggestionsClosed: Option.none(),
+  linkField: Option.none(),
   endNonce: 0,
   jump: Option.none(),
   seeking: Option.none(),
@@ -7130,6 +7203,9 @@ export const backMessage = (model: Model): Option.Option<Message> => {
   const attachBack = Attach.attachBack(model)
   if (Option.isSome(attachBack)) {
     return attachBack
+  }
+  if (Option.isSome(model.linkField)) {
+    return Option.some(Message.ClosedLinkField())
   }
   if (model.composerTool !== 'Closed') {
     return Option.some(Message.ClickedEmoji())

@@ -22,6 +22,7 @@ import {
   StoredFace,
 } from './chatFace'
 import { cloneMessages } from './cloneLoginSchema'
+import { formattingMessages } from './formattingSchema'
 import { joinMessages } from './joinLink'
 import { Snooze, laterMessages } from './laterState'
 import { libraryMessages } from './library'
@@ -40,6 +41,7 @@ import { scheduleMessages } from './scheduled'
 import { sendPreviewMessages } from './sendPreview'
 import { shortcutMessages } from './shortcuts'
 import { storyMessages } from './storySchema'
+import { Caret, suggestMessages } from './suggestSchema'
 import {
   Account,
   AuthResult,
@@ -133,6 +135,10 @@ export const Message = UiSchema.TaggedEnum({
   ...unseenMessages,
   // Reactions in full, and the double tap's (reactions.ts).
   ...reactionMessages,
+  // Suggestions while a message is written (suggest.ts).
+  ...suggestMessages,
+  // Formatting what is chosen in it (formatting.ts).
+  ...formattingMessages,
   // A chat chosen with the keyboard: the list shows its row.
   PressedChat: { id: Schema.String },
   // A long bio in a chat's profile: all of it, or its first lines.
@@ -148,7 +154,7 @@ export const Message = UiSchema.TaggedEnum({
   ClickedFolder: { folder: Schema.String },
   UpdatedAnswer: { value: Secret },
   UpdatedQuery: { value: Schema.String },
-  UpdatedDraft: { value: Schema.String },
+  UpdatedDraft: { value: Schema.String, caret: Schema.optional(Caret) },
   // Enter in the composer, with its text as it is then.
   SubmittedDraft: { value: Schema.String },
   ClickedPhoneLogin: {},

@@ -478,7 +478,7 @@ pub async fn sends(w: &mut World, a: Args, how: Send) -> Result<()> {
     Ok(())
 }
 
-async fn send_text(
+pub(super) async fn send_text(
     w: &mut World,
     chat_ref: &ChatRef,
     text: &str,

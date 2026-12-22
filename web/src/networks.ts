@@ -191,6 +191,16 @@ export type Feature = typeof Feature.Type
 
 const every: ReadonlyArray<Feature> = FEATURES
 
+/** The marks a network's texts are formatted with, as `Markup` in
+ *  crates/network. */
+export const Markup = Schema.Literals([
+  'plain',
+  'telegram',
+  'whatsapp',
+  'discord',
+])
+export type Markup = typeof Markup.Type
+
 /**
  * A network's row as the desktop or Android shell reads it off the network's
  * Rust trait (`network_capabilities`, desktop/src/dispatch.rs): only networks
@@ -199,6 +209,7 @@ const every: ReadonlyArray<Feature> = FEATURES
 export const ReportedFeatures = Schema.Struct({
   network: Network,
   features: Schema.Array(Feature),
+  markup: Schema.optional(Markup),
 })
 export type ReportedFeatures = typeof ReportedFeatures.Type
 
@@ -365,6 +376,21 @@ const featuresOf = (
 ): ReadonlyArray<Feature> =>
   reported.find(row => row.network === network)?.features ??
   ownFeatures[network]
+
+const ownMarkup: Partial<Record<Network, Markup>> = {
+  telegram: 'telegram',
+  whatsapp: 'whatsapp',
+  discord: 'discord',
+}
+
+/** The marks a network's texts are formatted with. */
+export const markupOf = (
+  network: Network,
+  reported: ReadonlyArray<ReportedFeatures> = [],
+): Markup =>
+  reported.find(row => row.network === network)?.markup ??
+  ownMarkup[network] ??
+  'plain'
 
 /** Whether a network has one of the page's actions. */
 export const can = (

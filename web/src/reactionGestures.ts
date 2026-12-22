@@ -18,8 +18,7 @@ const choseWord = (x: number, y: number): boolean => {
     chosen.rangeCount > 0 &&
     chosen.toString().trim() !== '' &&
     [...chosen.getRangeAt(0).getClientRects()].some(
-      box =>
-        x >= box.left && x <= box.right && y >= box.top && y <= box.bottom,
+      box => x >= box.left && x <= box.right && y >= box.top && y <= box.bottom,
     )
   )
 }

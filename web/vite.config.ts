@@ -90,6 +90,30 @@ type EmojiData = {
   readonly category: string
   readonly sort_order: number
   readonly has_img_apple: boolean
+  readonly name: string | null
+  readonly short_names: ReadonlyArray<string>
+}
+
+const charactersOf = (unified: string): string =>
+  String.fromCodePoint(...unified.split('-').map(point => parseInt(point, 16)))
+
+/** What each emoji is called, for `:word`: the emoji, then its names. */
+const emojiWords = (root: string): Array<string> => {
+  const all: ReadonlyArray<EmojiData> = JSON.parse(
+    readFileSync(join(root, EMOJI_DATA), 'utf8'),
+  )
+  return all
+    .filter(emoji => emoji.has_img_apple)
+    .sort((a, b) => a.sort_order - b.sort_order)
+    .map(({ unified, name, short_names }) =>
+      [
+        charactersOf(unified),
+        ...short_names,
+        ...(name ?? '').toLowerCase().split(/[^a-z0-9]+/),
+      ]
+        .filter(word => word !== '')
+        .join(' '),
+    )
 }
 
 /** Each panel section's emoji, in Unicode's order, space separated. */
@@ -108,11 +132,7 @@ const emojiCategories = (root: string): Array<readonly [string, string]> => {
           categories.indexOf(a.category) - categories.indexOf(b.category) ||
           a.sort_order - b.sort_order,
       )
-      .map(emoji =>
-        String.fromCodePoint(
-          ...emoji.unified.split('-').map(point => parseInt(point, 16)),
-        ),
-      )
+      .map(emoji => charactersOf(emoji.unified))
       .join(' '),
   ])
 }
@@ -134,7 +154,7 @@ export const appleEmoji = (): Plugin => {
     resolveId: id => (id === EMOJI_MODULE ? `\0${EMOJI_MODULE}` : undefined),
     load: id =>
       id === `\0${EMOJI_MODULE}`
-        ? `export default ${JSON.stringify(emojiNames(root).join(' '))}\nexport const categories = ${JSON.stringify(emojiCategories(root))}`
+        ? `export default ${JSON.stringify(emojiNames(root).join(' '))}\nexport const categories = ${JSON.stringify(emojiCategories(root))}\nexport const words = ${JSON.stringify(emojiWords(root))}`
         : undefined,
     configureServer(server) {
       server.middlewares.use((request, response, next) => {

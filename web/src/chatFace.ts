@@ -101,7 +101,7 @@ export const Reaction = Schema.Struct({
  * A run of a message's text that Telegram marks (crates/telegram's
  * `Entity`): offsets and lengths in UTF-16 code units, as strings index.
  * `type`: bold, italic, underline, strike, spoiler, code, pre, quote, url,
- * textUrl (with `url`), mention, mentionName, email, phone, customEmoji
+ * textUrl (with `url`), mention, mentionName (with `userId`), email, phone, customEmoji
  * (with `id`).
  */
 export const Entity = Schema.Struct({
@@ -110,6 +110,7 @@ export const Entity = Schema.Struct({
   type: Schema.String,
   url: Schema.optional(Schema.String),
   id: Schema.optional(Schema.String),
+  userId: Schema.optional(Schema.String),
 })
 export type Entity = typeof Entity.Type
 

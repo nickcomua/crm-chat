@@ -37,7 +37,8 @@ type Shortcut = {
   readonly title: string
   readonly keys: ReadonlyArray<string>
   // Where it works: the chats, or the photo viewer and stories.
-  readonly where?: 'viewer'
+  // or while a part of the message being written is chosen.
+  readonly where?: 'viewer' | 'text'
   // The desktop app's only.
   readonly desktop?: true
   // Goes on while the key is held.
@@ -116,6 +117,17 @@ const messages = {
   recordVoice: { title: 'Record a voice message', keys: [] },
 } satisfies Record<string, Shortcut>
 
+const formatting = {
+  bold: { title: 'Bold', keys: ['ctrl+b'], where: 'text' },
+  italic: { title: 'Italic', keys: ['ctrl+i'], where: 'text' },
+  underline: { title: 'Underline', keys: ['ctrl+u'], where: 'text' },
+  strike: { title: 'Strikethrough', keys: ['ctrl+shift+x'], where: 'text' },
+  code: { title: 'Monospace', keys: ['ctrl+shift+m'], where: 'text' },
+  spoiler: { title: 'Spoiler', keys: ['ctrl+shift+p'], where: 'text' },
+  quote: { title: 'Quote', keys: ['ctrl+shift+.'], where: 'text' },
+  link: { title: 'Link', keys: ['ctrl+k'], where: 'text' },
+} satisfies Record<string, Shortcut>
+
 const player = {
   playPause: { title: 'Play or pause', keys: [] },
   nextTrack: { title: 'Next track', keys: [] },
@@ -153,6 +165,7 @@ const GROUPS = {
   Folders: folders,
   'The open chat': chat,
   Messages: messages,
+  'Chosen text in the message field': formatting,
   Player: player,
   Viewer: viewer,
   App: app,
@@ -163,6 +176,7 @@ const EVERY = {
   ...folders,
   ...chat,
   ...messages,
+  ...formatting,
   ...player,
   ...viewer,
   ...app,
@@ -316,6 +330,9 @@ export const shortcutsFor = (
     : SHORTCUTS.filter(
         ({ id }) =>
           !isOff(settings, id) && keysNow(settings, id).includes(keys),
+      ).sort(
+        // For chosen text first: elsewhere the same keys do something else.
+        (a, b) => Number(b.where === 'text') - Number(a.where === 'text'),
       )
 }
 
@@ -333,10 +350,12 @@ export const clashesOf = (
           other.id !== id &&
           (other.desktop !== true || desktop) &&
           // The viewer covers the chats, so both may have a key; Esc and
-          // the app's work over it too.
+          // the app's work over it too. What is for chosen text goes before
+          // the others only while some is.
           (other.where === own.where ||
-            other.group === 'App' ||
-            own.group === 'App') &&
+            (other.where !== 'text' &&
+              own.where !== 'text' &&
+              (other.group === 'App' || own.group === 'App'))) &&
           !isOff(settings, other.id),
       ).flatMap(other =>
         keysNow(settings, other.id)

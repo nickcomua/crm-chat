@@ -72,7 +72,45 @@ const doubleTaps = async (w, a) => {
   await w.page.dblclickAt(at.x + at.width + 16, at.y + at.height / 2)
 }
 
+const offered = w => w.page.locator('[role=listbox][aria-label="People to mention"] [role=option]')
+
+const startsNaming = async (w, a) => {
+  await w.open(a.chat(0))
+  await w.type(`@${w.b}`)
+}
+
+const isOffered = async (w, _a) => {
+  await eventually(
+    DEFAULT,
+    async () => (await w.page.evaluate(() => [...document.querySelectorAll('[aria-label="People to mention"] [role=option]')].map(row => row.getAttribute('aria-label')))).includes(w.b.toUpperCase()),
+    'B is offered',
+  )
+  // Taken with Enter, it is in the text, and the message is not sent.
+  await w.page.press('Enter')
+  await eventually(DEFAULT, async () => (await offered(w).count()) === 0 && (await w.field().textContent()).trim() !== `@${w.b}`.slice(0, 1), 'the name is in the field')
+  await w.type('')
+}
+
+/** Chooses the last word with the keyboard, and presses Bold in the bar. */
+const madeBold = async (w, a) => {
+  const [text, word] = [a.text(0), a.text(2)]
+  if (!text.endsWith(word)) throw new Error('only the last word can be chosen here')
+  await w.open(a.chat(1))
+  await w.type(text)
+  await w.field().click()
+  await w.page.press('End')
+  for (const _ of word) await w.page.press('Shift+ArrowLeft')
+  const bold = w.page.getByRole('button', { name: 'Bold', exact: true })
+  await bold.waitFor({ timeout: DEFAULT })
+  await bold.click()
+  await eventually(DEFAULT, async () => (await w.field().textContent()) !== text, 'the marks are in the field')
+  await w.page.getByRole('button', { name: 'Send', exact: true }).click()
+}
+
 export const chatViewSteps = [
+  ['A starts naming B in {chat}', startsNaming],
+  ["A is offered B's name in {chat}", isOffered],
+  ['A writes {text} to {chat}, with {text} made bold', madeBold],
   ['B is among those who reacted to {msg}, with {emoji}', amongReactors],
   ["A's double tap reaction is {emoji}", quickReaction],
   ['A double taps {msg}', doubleTaps],
