@@ -3,8 +3,11 @@
 //!
 //! WhatsApp has two abouts. The older one is a line of text (usync
 //! `status`, set with the `status` IQ), which every client still shows. The
-//! newer "text status" has an emoji and a time it runs out (usync
-//! `text_status`, set with `WAWebMexUpdateTextStatusJobMutation`).
+//! newer "text status" has an emoji and a time it runs out (read with
+//! `WAWebMexFetchTextStatusListJobQuery`, set with
+//! `WAWebMexUpdateTextStatusJobMutation`). usync knows it too, but
+//! whatsapp-rust 0.8 cannot read that answer for a status that never runs
+//! out: its time is -1 there.
 //! whatsapp-rust 0.8 (MIT) notes that phones ignore a change of the older
 //! one and show the newer, so the newer is what is set here, and read first;
 //! the older is read where there is no newer one.
@@ -21,11 +24,10 @@ use std::time::Duration;
 use crm_chat_core::{BioRule, BioText, SharedCount, SharedKind, SharedPage};
 use crm_chat_network::Recent;
 use whatsapp_rust::prelude::Jid;
-use whatsapp_rust::usync::{
-    UsyncContext, UsyncMode, UsyncOutcome, UsyncProtocol, UsyncProtocolKind, UsyncProtocolResult,
-    UsyncQuery, UsyncUser,
+use whatsapp_rust::serde_json::{json, Value};
+use whatsapp_rust::{
+    GroupDescription, MexDoc, MexOperation, PreviousDescription, TextStatusExpiry,
 };
-use whatsapp_rust::{GroupDescription, PreviousDescription, TextStatusExpiry};
 
 use crate::ids;
 use crate::page::{local, Accounts};
@@ -41,6 +43,12 @@ const FRESH: Duration = Duration::from_secs(60);
 const SHARED: usize = 40;
 /// Messages read from this device's store at a time to fill a tab.
 const READ: usize = 200;
+
+/// WhatsApp Web's question for people's text statuses.
+const TEXT_STATUSES: MexDoc = MexDoc {
+    name: "WAWebMexFetchTextStatusListJobQuery",
+    id: "24072923595647473",
+};
 
 /// The answers kept of one account.
 #[derive(Debug)]
@@ -80,27 +88,44 @@ fn shown(emoji: &str, text: &str, about: &str) -> String {
     }
 }
 
+/// The emoji and text of the first text status in an answer, both "" for
+/// none or one that ran out by `now` (Unix seconds).
+fn text_status_in(answer: &Value, now: i64) -> (String, String) {
+    let status = &answer["xwa2_text_status_list"][0];
+    let number = |value: &Value| {
+        let text = value.as_str().and_then(|text| text.parse().ok());
+        value.as_i64().or(text)
+    };
+    let lasts = number(&status["ephemeral_duration_sec"]).filter(|seconds| *seconds > 0);
+    if let (Some(set), Some(lasts)) = (number(&status["last_update_time"]), lasts) {
+        if set.saturating_add(lasts) <= now {
+            return Default::default();
+        }
+    }
+    let emoji = &status["emoji"];
+    let emoji = emoji.as_str().or_else(|| emoji["content"].as_str());
+    let text = status["text"].as_str();
+    (
+        emoji.unwrap_or_default().to_owned(),
+        text.unwrap_or_default().to_owned(),
+    )
+}
+
 impl WhatsApp {
     /// Someone's text status, its emoji first; both "" when they have none.
     async fn text_status(&self, jid: &Jid) -> Result<(String, String), Error> {
-        let query = UsyncQuery::new(
-            UsyncMode::Query,
-            UsyncContext::Interactive,
-            vec![UsyncProtocol::TextStatus],
-            vec![UsyncUser::from_jid(ids::bare(jid))],
-        )
-        .map_err(wa_error)?;
+        let asked = json!({ "input": [{ "jid": ids::bare(jid).to_string() }] });
+        let question = MexOperation::<Value>::from_raw_parts(TEXT_STATUSES, &["input"]);
         let client = self.ready_client().await?;
-        let answer = client.query_usync(query).await.map_err(wa_error)?;
-        let found = answer
-            .users
-            .iter()
-            .find_map(|user| user.protocol(UsyncProtocolKind::TextStatus));
-        let Some(UsyncProtocolResult::TextStatus(UsyncOutcome::Value(status))) = found else {
-            return Ok(Default::default());
-        };
-        let text = |part: &Option<_>| part.as_ref().map(ToString::to_string).unwrap_or_default();
-        Ok((text(&status.emoji), text(&status.text)))
+        let answer = client
+            .mex()
+            .execute(question.raw_request(asked))
+            .await
+            .map_err(wa_error)?;
+        let now = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_or(0, |since| since.as_secs() as i64);
+        Ok(text_status_in(&answer.data.unwrap_or_default(), now))
     }
 
     /// Someone's about as WhatsApp shows it, this account's own too; an
@@ -328,6 +353,28 @@ mod tests {
         assert_eq!(shown("🌊", "At the lake", "Available"), "🌊 At the lake");
         assert_eq!(shown("🌊", "", ""), "🌊");
         assert_eq!(shown("", "", ""), "");
+    }
+
+    /// The answer as WhatsApp gave it on 2026-12-22, the number changed.
+    #[test]
+    fn a_text_status_is_read_from_its_answer() {
+        let answer = |seconds: i64, emoji: Value| {
+            json!({ "xwa2_text_status_list": [{
+                "emoji": emoji,
+                "ephemeral_duration_sec": seconds,
+                "jid": "10000000000@s.whatsapp.net",
+                "last_update_time": "1000",
+                "text": "At the lake",
+            }] })
+        };
+        let lake = |emoji: &str| (emoji.to_owned(), "At the lake".to_owned());
+        assert_eq!(text_status_in(&answer(-1, Value::Null), 5000), lake(""));
+        let wave = json!({ "content": "🌊" });
+        assert_eq!(text_status_in(&answer(-1, wave), 5000), lake("🌊"));
+        assert_eq!(text_status_in(&answer(60, Value::Null), 1059), lake(""));
+        let none = (String::new(), String::new());
+        assert_eq!(text_status_in(&answer(60, Value::Null), 1060), none);
+        assert_eq!(text_status_in(&Value::Null, 0), none);
     }
 
     #[test]

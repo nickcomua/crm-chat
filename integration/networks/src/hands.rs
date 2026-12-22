@@ -43,6 +43,12 @@ pub struct Up {
     pub story: Option<String>,
     /// B's own id of the profile photo it was given.
     pub photo: Option<String>,
+    /// The bios A and B had before the run first changed them.
+    pub a_bio: Option<String>,
+    pub b_bio: Option<String>,
+    /// A group whose description a scenario changed and has not put back:
+    /// its id at A, and what it said.
+    pub described: Option<(String, String)>,
 }
 
 /// The part of a private chat's id that names the other side
@@ -174,6 +180,7 @@ pub async fn take_down(run: &Run) -> Vec<(String, String)> {
         up.story = None;
     }
     let mut stayed = Vec::new();
+    put_back_bios(run, &mut up, &mut stayed).await;
     if up.photo.is_none() && up.story.is_none() {
         return stayed;
     }
@@ -195,6 +202,41 @@ pub async fn take_down(run: &Run) -> Vec<(String, String)> {
         }
     }
     stayed
+}
+
+/// Puts back the bios and the description a failed scenario left changed.
+async fn put_back_bios(run: &Run, up: &mut Up, stayed: &mut Vec<(String, String)>) {
+    let sides = [
+        ("A's bio", &run.a, &run.a_id, up.a_bio.take()),
+        ("B's bio", &run.b.network, &run.b.id, up.b_bio.take()),
+    ];
+    for (what, network, id, before) in sides {
+        let (Some(before), Some(bio)) = (before, network.bio()) else {
+            continue;
+        };
+        let _ = network.restore().await;
+        crate::world::ready(network.as_ref(), id, run.connect).await;
+        let put = match bio.own_bio(id).await {
+            Ok(now) if now.text == before => continue,
+            Ok(_) => bio.set_own_bio(id, &before).await.map(|_| ()),
+            Err(error) => Err(error),
+        };
+        println!("  putting back {what}");
+        if let Err(error) = put {
+            stayed.push((what.to_owned(), error.to_string()));
+        }
+    }
+    let Some((chat, before)) = up.described.take() else {
+        return;
+    };
+    let _ = run.a.restore().await;
+    crate::world::ready(run.a.as_ref(), &run.a_id, run.connect).await;
+    if let Some(profiles) = run.a.profiles() {
+        println!("  putting back a group's description");
+        if let Err(error) = profiles.set_description(&run.a_id, &chat, &before).await {
+            stayed.push(("a group's description".to_owned(), error.to_string()));
+        }
+    }
 }
 
 #[cfg(test)]

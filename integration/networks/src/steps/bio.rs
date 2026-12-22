@@ -3,8 +3,8 @@
 //! in A's `people` or `profile`, and a group's through `profile`.
 //!
 //! What was there first is noted before the first change and put back by the
-//! scenario's last step. When a step before it fails, the test account
-//! keeps the test's text.
+//! scenario's last step. When a step before it fails, the run puts it back
+//! at its end ([`crate::hands::take_down`]).
 
 use anyhow::{anyhow, ensure, Context as _, Result};
 use crm_chat_network::{Network, OwnBio};
@@ -69,6 +69,9 @@ async fn b_sees_of_a(w: &World) -> Result<String> {
 async fn change(w: &mut World, text: &str) -> Result<()> {
     if w.seen.bios.a_before.is_none() {
         let before = own(w.a.as_ref())?.own_bio(&w.aid).await?.text;
+        let mut up = w.run.up.lock().await;
+        up.a_bio.get_or_insert_with(|| before.clone());
+        drop(up);
         w.seen.bios.a_before = Some(before);
     }
     let now = own(w.a.as_ref())?.set_own_bio(&w.aid, text).await?;
@@ -138,6 +141,9 @@ pub async fn b_has(w: &mut World, a: Args) -> Result<()> {
     let network = w.b_other.network.clone();
     let bio = own(network.as_ref())?;
     let before = bio.own_bio(&id).await?.text;
+    let mut up = w.run.up.lock().await;
+    up.b_bio.get_or_insert_with(|| before.clone());
+    drop(up);
     bio.set_own_bio(&id, a.text(0)).await?;
     w.seen.bios.b_before.get_or_insert(before);
     Ok(())
@@ -194,6 +200,8 @@ async fn describe(w: &World, chat: &ChatRef, text: &str) -> Result<()> {
 pub async fn described(w: &mut World, a: Args) -> Result<()> {
     let chat = a.chat(0)?;
     let before = profile_says(w, &chat).await?;
+    let id = w.a_chat(&chat).await?;
+    w.run.up.lock().await.described = Some((id, before.clone()));
     describe(w, &chat, a.text(1)).await?;
     w.seen.bios.group_before.get_or_insert(before);
     Ok(())
@@ -207,5 +215,7 @@ pub async fn description_put_back(w: &mut World, a: Args) -> Result<()> {
         .group_before
         .take()
         .context("the group's description was not changed")?;
-    describe(w, &chat, &before).await
+    describe(w, &chat, &before).await?;
+    w.run.up.lock().await.described = None;
+    Ok(())
 }
