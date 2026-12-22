@@ -486,10 +486,14 @@ mod tests {
     }
 
     #[test]
-    fn a_bare_network_has_only_its_login() {
+    fn a_bare_network_has_its_login_and_sends_files() {
         let capabilities = Capabilities::of(&Bare::default());
-        assert_eq!(capabilities.names().collect::<Vec<_>>(), ["loginQr"]);
-        assert!(capabilities.page_features().is_empty());
+        assert_eq!(
+            capabilities.names().collect::<Vec<_>>(),
+            ["files", "loginQr", "photos"]
+        );
+        // The trait's own: a network that takes neither says so.
+        assert_eq!(capabilities.page_features(), ["photos", "files"]);
     }
 
     #[test]

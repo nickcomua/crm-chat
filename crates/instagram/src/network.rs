@@ -717,6 +717,8 @@ mod tests {
                 "pinChats",
                 "mute",
                 "markUnread",
+                "photos",
+                "files",
                 "voice",
                 "requests",
                 "deleteChat",

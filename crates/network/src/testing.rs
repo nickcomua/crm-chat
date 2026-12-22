@@ -300,6 +300,7 @@ const EVERYTHING_SENDS: &[MediaKind] = &[
     MediaKind::Video,
     MediaKind::Voice,
     MediaKind::VideoNote,
+    MediaKind::Document,
 ];
 
 #[async_trait]

@@ -837,6 +837,8 @@ mod tests {
                 "mute",
                 "markUnread",
                 "savedMessages",
+                "photos",
+                "files",
                 "voice",
                 "deleteChat",
                 "groupAdmin",

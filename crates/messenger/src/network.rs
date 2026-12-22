@@ -610,6 +610,8 @@ mod tests {
                 "archive",
                 "mute",
                 "markUnread",
+                "photos",
+                "files",
                 "voice",
                 "requests",
                 "deleteChat",

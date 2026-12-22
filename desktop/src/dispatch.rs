@@ -1484,8 +1484,10 @@ mod tests {
     fn features_come_from_the_trait() {
         let bare = features_of(&Bare::default());
         assert_eq!(bare.network, "whatsapp");
-        assert!(bare.features.is_empty());
-        assert_eq!(bare.capabilities, ["loginQr"]);
+        // The trait's own: photos and files are taken unless a network says
+        // otherwise.
+        assert_eq!(bare.features, ["photos", "files"]);
+        assert_eq!(bare.capabilities, ["files", "loginQr", "photos"]);
         let everything = features_of(&Everything::default());
         assert_eq!(
             everything.features,
