@@ -10,17 +10,22 @@ import { onWebKitGtk } from './webKitGtk'
  *   loads, and opens when tried again. What the network sends is served to
  *   the page instead (`servedMediaUrl` in telegram.ts); a file being sent is
  *   not.
- * - A served file can stop for good while it plays: the player pauses to
- *   buffer, has its data back before that pause is done, and never plays on
+ * - A file can stop for good while it plays: the player pauses to buffer,
+ *   has its data back before that pause is done, and never plays on
  *   (`MediaPlayerPrivateGStreamer::updateStates`). A seek sets it going.
- * - Closing a file while its first data comes in freezes the whole page: the
- *   page waits for the player's thread, and that thread for the page.
+ * - Closing a file while its first data comes in, at the start or after a
+ *   seek, freezes the whole page: the page waits for the player's thread,
+ *   which holds a pad while it tells the page of the file's tracks
+ *   (`handleStreamCollectionMessage`) and waits for the page.
  */
 
 /** How long a file may take to open before it is opened again. That closes
  *  it, which must not hit one that is only slow: on a busy machine a chat's
  *  GIFs take seconds. */
 export const STUCK_AFTER_MS = 10_000
+/** How long a file that is done with may take to settle before it is closed
+ *  anyway: closing it too soon freezes the page. */
+export const SETTLED_AFTER_MS = 30_000
 /** How long a file that plays may stand still before it is nudged; twice as
  *  long each time that did not help, as a big video on a slow machine
  *  starts over from each seek. */
@@ -39,6 +44,10 @@ const LOADING = 2
 /** Whether nothing of the file has come in yet. */
 const isOpening = (media: HTMLMediaElement) =>
   media.readyState === 0 && media.networkState === LOADING
+
+/** Whether the file's first data is still to come: it is opening, or seeking. */
+const isUnsettled = (media: HTMLMediaElement) =>
+  media.seeking || (media.readyState < 2 && media.networkState === LOADING)
 
 // What is being let go of, once its file is open.
 const leaving = new WeakSet<HTMLMediaElement>()
@@ -96,31 +105,41 @@ export const opened = (
     }
   })
 
-/** Runs `then` once a file that is opening is open, or stuck. */
-const onceOpen = (media: HTMLMediaElement, then: () => void) => {
-  const events = ['loadedmetadata', 'error']
+/** Runs `then` once a file that is opening or seeking has settled, or after
+ *  `limit` anyway. */
+const onceSettled = (
+  media: HTMLMediaElement,
+  limit: number,
+  then: () => void,
+) => {
+  const events = ['loadeddata', 'seeked', 'error']
   const finish = () => {
     clearTimeout(timer)
     for (const event of events) {
-      media.removeEventListener(event, finish)
+      media.removeEventListener(event, look)
     }
     then()
   }
-  const timer = setTimeout(finish, STUCK_AFTER_MS)
+  const look = (event: Event) => {
+    if (event.type === 'error' || !isUnsettled(media)) {
+      finish()
+    }
+  }
+  const timer = setTimeout(finish, limit)
   for (const event of events) {
-    media.addEventListener(event, finish)
+    media.addEventListener(event, look)
   }
 }
 
 const moving = new WeakSet<HTMLMediaElement>()
 
-/** Nudges a served file each time it stands still while it plays, until it
+/** Nudges a file each time it stands still while it plays, until it
  *  is paused or ends. */
 export const keepMoving = (
   media: HTMLMediaElement,
   webKitGtk = onWebKitGtk(),
 ): void => {
-  if (!webKitGtk || !media.src.startsWith('http') || moving.has(media)) {
+  if (!webKitGtk || moving.has(media)) {
     return
   }
   moving.add(media)
@@ -158,9 +177,9 @@ export const keepMoving = (
 
 /**
  * Changes to a media element that plays one file after another: in the Linux
- * app one asked for while a file is still opening waits until it is open, as
- * taking the file away before that is closing it. Only the last one asked
- * for is made, and there is no sound until then.
+ * app one asked for while a file is still opening or seeking waits until it
+ * has settled, as taking the file away before that is closing it. Only the
+ * last one asked for is made, and there is no sound until then.
  */
 export const changesOf = (
   media: HTMLMediaElement,
@@ -175,14 +194,14 @@ export const changesOf = (
         next = change
         return
       }
-      if (!webKitGtk || !isOpening(media)) {
+      if (!webKitGtk || !isUnsettled(media)) {
         change()
         return
       }
       const { volume } = media
       media.volume = 0
       next = change
-      onceOpen(media, () => {
+      onceSettled(media, STUCK_AFTER_MS, () => {
         const last = next
         next = undefined
         media.volume = volume
@@ -208,17 +227,17 @@ export const letGo = (
     media.removeAttribute('src')
     media.load()
   }
-  if (!webKitGtk || !isOpening(media)) {
+  if (!webKitGtk || !isUnsettled(media)) {
     close()
     return
   }
   if (leaving.has(media)) {
     return
   }
-  // Once it is open, or stuck; not a sound until then.
+  // Once it has settled; not a sound until then.
   leaving.add(media)
   media.volume = 0
-  onceOpen(media, () => {
+  onceSettled(media, SETTLED_AFTER_MS, () => {
     leaving.delete(media)
     close()
   })

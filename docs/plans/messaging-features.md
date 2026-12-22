@@ -555,10 +555,18 @@ A round video message records in a circle over the thread
   `mediaOpening.ts`). Switched at once, up to 110 ms after a start, the page
   froze or its process crashed (PulseAudio's
   `pa_threaded_mainloop_lock` assertion) in most runs of 200 switches.
-- **Big files in the Linux app.** WebKitGTK now and then does not open a big
-  `blob:` video (6 of 48 tries at 48 MB, none of 40 small ones), and does
-  when tried again, so `mediaOpening.ts` tries up to three times: for the
-  preview, the bubble and the still sent along.
+- **Big files in the Linux app.** WebKitGTK now and then does not open a
+  `blob:` video past 2 MiB: its player reads it through a 2 MiB ring, whose
+  start is written over while the player still counts on it. Files from the
+  network do not come that way (see "Saving files"); one being sent does, so
+  `mediaOpening.ts` tries up to three times: for the preview, the bubble and
+  the still sent along. A file that only opens slowly is given 10 s first:
+  opening it again closes it, and that can freeze the page.
+- **A video that stops while it plays in the Linux app.** WebKit pauses its
+  player to buffer whenever the queue is not full, and drops the order to
+  play on when the data is back before that pause is done. `keepMoving`
+  (`mediaOpening.ts`) nudges what stands still by a seek of 0.05 s, after
+  1.5 s and then twice as long each time.
 - **The Linux app's microphone and camera.** WebKitGTK refuses both unless
   the app answers its request, so the shell allows them to its own page
   (`devices` in `desktop/src/lib.rs`). Under WebDriver they are always
@@ -604,9 +612,12 @@ and the page says where; the document's button shows TDLib's progress
 meanwhile. The page used to get a file's bytes over IPC, which stops at
 64 MB; media bigger than that now plays from a `tdfile:` URL that serves
 TDLib's copy in ranges of at most 1 MiB. WebKitGTK plays nothing from an
-app's own scheme (WebKit bug 146351), so the Linux app serves the same files
-to its page over HTTP on 127.0.0.1, at an address with a random secret made
-at each start (`desktop/src/media_server.rs`). The responses are never a page:
+app's own scheme (WebKit bug 146351), so the Linux app serves files to its
+page over HTTP on 127.0.0.1, at an address with a random secret made at each
+start (`desktop/src/media_server.rs`): every video and sound over 1 MiB, of
+every network, as its player fails with bigger `blob:` files. The wrapper sets
+`WEBKIT_GST_USE_PLAYBIN3=1`: the older player WebKit uses for HTTP stopped
+for good in 12 of 20 openings, playbin3 in none of 20. The responses are never a page:
 `nosniff`, a `sandbox` CSP, and SVG served as bytes.
 
 Not done yet: such a video plays only once TDLib has downloaded it whole
@@ -653,31 +664,40 @@ thread, the viewer closed) is stopped at once and lets go of its file
 (`web/src/videoTeardown.ts`), rather than when the garbage collector gets
 to it.
 
-In the desktop app, a long session that scrolled fast through a history
-full of GIFs took WebKitGTK's web process down in two ways:
+WebKitGTK 2.54.1 with GStreamer 1.28.7 can take the desktop app's page down
+in a chat full of GIFs, in four ways. The stacks were read from stuck web
+processes; each is a thread of the player and the page waiting for each
+other.
 
-- **A crash** in its video compositing
-  (`CoordinatedPlatformLayerBufferVideo::createBufferIfNeeded`).
-- **A deadlock**, with the teardown above in place. The main thread waited
-  forever in decodebin3's pad activation, from `managePlayerSuspend`:
-  WebKit suspending a video that left the view.
+- **A crash** pushing a frame that is a GL texture
+  (`CoordinatedPlatformLayerBufferVideo::createBufferIfNeeded`). The wrapper
+  sets `WEBKIT_GST_DISABLE_GL_SINK=1`, so frames come in plain memory.
+- **A freeze without compositing.** With `WEBKIT_DISABLE_COMPOSITING_MODE=1`
+  (what the wrapper set before) the player's thread waits in
+  `triggerRepaint` until the page has painted the frame. The page waits for
+  that thread when it pauses or seeks the video. A machine without GL
+  composites nothing and can still freeze so.
+- **A freeze from `loop`.** WebKit loops such a video with a seek that does
+  not flush, from the start of its play on. The demuxer then waits for its
+  own thread, which waits for room in a full queue. `looping` and
+  `watchLoops` (`webKitGtk.ts`) play the video again from `ended` instead,
+  with a stop of about 0.2 s between (measured on a busy machine).
+- **A freeze closing a video** while it opens or seeks: the player's thread
+  tells the page of the file's tracks (`handleStreamCollectionMessage`) and
+  waits, holding a pad the closing needs. `letGo` (`mediaOpening.ts`) waits
+  for the first data, or the seek, for up to 30 s.
 
-Both are WebKitGTK 2.54.1 and GStreamer bugs. `integration/features.mjs`'s
-`firstmessage` step showed them: it pages forward through such a history
-after the other steps. The step passes when run alone.
-
-The desktop wrapper sets `WEBKIT_DISABLE_COMPOSITING_MODE=1` (as a
-default the user can override). Without accelerated compositing, video is
-painted the plain way and the compositing crash stopped. It had come at the
-first chat full of videos: a full run of every step went through without
-it. The deadlock while paging fast through such a history remains; it is
-WebKit's, in GStreamer.
-
-Two other WebKit switches made it worse, so the app does not set them: the
-compositing crash came within minutes.
+Two other WebKit switches brought the crash within minutes when they were
+tried with compositing and the GL sink, so the app does not set them:
 
 - `WEBKIT_GST_ALLOW_PLAYBACK_OF_INVISIBLE_VIDEOS=1` (no suspending).
 - `WEBKIT_GST_USE_PLAYBIN3=0` (the older playbin).
+
+The UI half of the scenarios runs with Mesa's software GL
+(`CRM_CHAT_MESA`, `integration/driver.mjs`), as WebKit composites nothing in
+a plain Xvfb. "A chat full of GIFs scrolls while more arrive, and the page
+never freezes" is the check; it needs luck to freeze, so one pass proves
+little.
 
 A round video message toggles on the `click` that ends a tap, not on the
 pointer events (`tapTracker` in `web/src/roundVideo.ts`). Toggled on

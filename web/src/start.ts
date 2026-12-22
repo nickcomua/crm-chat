@@ -8,6 +8,7 @@ import { watchFocus } from './pageFocus'
 import { listenForNotifiedChats } from './push'
 import { sideScrollOnWheel } from './sideScroll'
 import { watchRemovedVideos } from './videoTeardown'
+import { watchLoops } from './webKitGtk'
 
 /**
  * Starts the page. `around` is what a test build puts around the app
@@ -18,6 +19,7 @@ export const start = (around: Layer.Layer<never> = Layer.empty): void => {
   watchRemovedVideos(document.body)
   watchOpenings(document)
   watchFocus(document)
+  watchLoops(document)
   // Before the page starts: a clicked notification's chat may be in the
   // address the site opened with (push.ts).
   listenForNotifiedChats(NOTIFIED_CHAT_EVENT)

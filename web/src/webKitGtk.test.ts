@@ -1,13 +1,15 @@
 import { readFileSync, readdirSync } from 'node:fs'
 import { join } from 'node:path'
-import { expect, test } from 'vitest'
+import { expect, test, vi } from 'vitest'
 
 import {
   isSilent,
   isWebKitGtk,
+  looping,
   setSilent,
   silent,
   stopTracks,
+  watchLoops,
 } from './webKitGtk'
 
 test('the desktop app (WebKitGTK) is told apart from Chromium and Android', () => {
@@ -40,6 +42,38 @@ test('what plays without sound is turned down in WebKitGTK, which freezes muted 
     setSilent(media, false, webKitGtk)
     expect(isSilent(media)).toBe(false)
   }
+})
+
+test('a looping video is played again by the page in WebKitGTK, which freezes one that loops itself', () => {
+  expect(looping(false)).toEqual({ loop: '' })
+  expect(looping(true)).not.toHaveProperty('loop')
+  watchLoops(document, true)
+  const videos = [looping(true), {}].map(attributes => {
+    const video = document.createElement('video')
+    for (const [name, value] of Object.entries(attributes)) {
+      video.setAttribute(name, value)
+    }
+    document.body.append(video)
+    const play = vi.spyOn(video, 'play').mockResolvedValue(undefined)
+    video.dispatchEvent(new Event('ended'))
+    video.remove()
+    return play
+  })
+  // The GIF, and not a video that plays once.
+  expect(videos.map(play => play.mock.calls.length)).toEqual([1, 0])
+})
+
+test('no video loops by itself: `looping` says how it does', () => {
+  const folder = import.meta.dirname
+  const itself = readdirSync(folder, { recursive: true, encoding: 'utf8' })
+    .filter(name => name.endsWith('.ts') && !name.endsWith('.test.ts'))
+    .filter(name => name !== 'webKitGtk.ts')
+    .filter(name =>
+      /\bloop: ''|\.loop = true|\.prop\('loop'/.test(
+        readFileSync(join(folder, name), 'utf8'),
+      ),
+    )
+  expect(itself).toEqual([])
 })
 
 test('a preview lets go of its camera before the camera stops in WebKitGTK, which freezes otherwise', () => {

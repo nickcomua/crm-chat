@@ -590,9 +590,15 @@
             # plugins the web process crashes as soon as a chat shows a
             # player (no appsink or autoaudiosink); libav decodes H.264/AAC.
             # WebKitGTK 2.54's accelerated compositing crashed its web
-            # process pushing video frames (CoordinatedPlatformLayerBufferVideo)
-            # once a chat had many videos and GIFs; without it, video is
-            # painted the plain way. A default the user can override.
+            # process pushing video frames that are GL textures
+            # (CoordinatedPlatformLayerBufferVideo) once a chat had many
+            # videos and GIFs. So frames come in plain memory (no GL sink).
+            # Not by turning compositing off (WEBKIT_DISABLE_COMPOSITING_MODE):
+            # the player's thread then waits for the page to paint each frame,
+            # and the page for that thread when it pauses or seeks a video,
+            # which froze the whole app in a chat full of GIFs
+            # (docs/plans/messaging-features.md, "Videos that leave the
+            # page"). A default the user can override.
             # WebKit plays a file over HTTP with GStreamer's old playbin
             # unless told otherwise. That one stopped for good soon after
             # it started, in more than half the tries: a pause to buffer
@@ -604,7 +610,7 @@
             # bare system, the build sandbox) every file is untyped and the
             # page sends a photo, a video or a GIF as a plain file.
             makeWrapper $out/bin/.crm-chat-desktop-unwrapped $out/bin/crm-chat-desktop \
-              --set-default WEBKIT_DISABLE_COMPOSITING_MODE 1 \
+              --set-default WEBKIT_GST_DISABLE_GL_SINK 1 \
               --set-default WEBKIT_GST_USE_PLAYBIN3 1 \
               --set CRM_CHAT_BUILD ${pkgs.lib.escapeShellArg stamp} \
               --prefix XDG_DATA_DIRS : "${pkgs.shared-mime-info}/share:${pkgs.gsettings-desktop-schemas}/share/gsettings-schemas/${pkgs.gsettings-desktop-schemas.name}:${pkgs.gtk3}/share/gsettings-schemas/${pkgs.gtk3.name}" \
@@ -1065,6 +1071,7 @@
           export CRM_CHAT_XVFB=${pkgs.xvfb}/bin/Xvfb
           export CRM_CHAT_PULSEAUDIO=${pkgs.pulseaudio}/bin/pulseaudio
           export CRM_CHAT_FFMPEG=${pkgs.lib.getExe' pkgs.ffmpeg-headless "ffmpeg"}
+          export CRM_CHAT_MESA=${pkgs.mesa}
         '';
         # `nix run .#integration-test-ui`: CRM_CHAT_SHELL picks the shell
         # (desktop by default; android with a device on adb, opt-in; web and

@@ -38,7 +38,7 @@ import { PlayRoundVideo, type RoundEvent } from './roundVideo'
 import { withLinks } from './textLinks'
 import { ViewerVideo, type ViewerVideoEvent } from './viewerVideo'
 import { ZoomPhoto } from './viewerZoom'
-import { silent } from './webKitGtk'
+import { looping, silent } from './webKitGtk'
 
 /** A downloaded file's object URL; undefined while loading or missing. */
 const loaded = (
@@ -409,7 +409,7 @@ const stillImage = (
 const loopVideo = (src: string, fit: Fit, h: Html.H<Message>) =>
   h.video
     .class(FILL[fit])
-    .attrs({ src, autoplay: '', loop: '', playsinline: '' })
+    .attrs({ src, autoplay: '', ...looping(), playsinline: '' })
     // The property, not the attribute, is what lets autoplay start.
     .prop('muted', silent().muted)
     .prop('volume', silent().volume)
@@ -1333,7 +1333,7 @@ export const mediaViewer = (model: Model, h: Html.H<Message>) => {
             ? h.video
                 .key(`viewer:${messageId}`)
                 .class(`${VIEWER_MEDIA} object-contain`)
-                .attrs({ src: full, autoplay: '', loop: '', playsinline: '' })
+                .attrs({ src: full, autoplay: '', ...looping(), playsinline: '' })
                 .prop('muted', silent().muted)
                 .prop('volume', silent().volume)
             : // The viewer's own player: its timeline moves the picture

@@ -76,6 +76,13 @@ Feature: How media shows in the thread
     When A sends a GIF through the paper clip
     Then A's last GIF shows
 
+  # WebKitGTK can freeze the whole page here (web/src/webKitGtk.ts, looping).
+  @shell:desktop
+  Scenario: A chat full of GIFs scrolls while more arrive, and the page never freezes
+    Given B has sent 24 short GIFs
+    When A scrolls up and down the chat for 90 seconds while B sends more GIFs, and the page answers all along
+    Then B's last GIF plays, and starts again each time it ends
+
   @needs:secretMedia
   Scenario: A view-once photo shows like any photo, unblurred, with Open
     When B sends a view-once photo
