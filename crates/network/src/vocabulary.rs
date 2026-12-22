@@ -53,7 +53,7 @@
 //! | `kept` | [`DeletedMessages`](crate::DeletedMessages) | yes |
 //! | `secretMedia` | [`SecretMedia`](crate::SecretMedia) | |
 //! | `listened` | [`Listened`](crate::Listened) | |
-//! | `approveLogin` | [`ApproveLogin`](crate::ApproveLogin) | |
+//! | `approveLogin` | [`ApproveLogin`](crate::ApproveLogin) | yes |
 //! | `cloneLogin` | [`CloneLogin`](crate::CloneLogin) | |
 //! | `people` | [`People`](crate::People) | yes |
 //! | `matchContacts` | [`MatchContacts`](crate::MatchContacts) | yes |
@@ -65,6 +65,17 @@
 //! | `moderation` | [`Moderation`](crate::Moderation) | yes |
 //! | `stories` | [`Stories`](crate::Stories) | yes |
 //! | `posts` | [`Posts`](crate::Posts) | yes |
+//! | `devices` | [`Devices`](crate::Devices) | yes |
+//! | `ownDetails` | [`OwnProfile`](crate::OwnProfile) | yes |
+//! | `privacy` | [`Privacy`](crate::Privacy) | yes |
+//! | `blockedList` | [`BlockedList`](crate::BlockedList) | yes |
+//! | `storage` | [`Storage`](crate::Storage) | yes |
+//! | `secretChats` | [`SecretChats`](crate::SecretChats) | yes |
+//! | `chatKeys` | [`ChatKeys`](crate::ChatKeys) | yes |
+//! | `proxy` | [`Proxies`](crate::Proxies) | yes |
+//! | `accountPassword` | [`AccountPassword`](crate::AccountPassword) | yes |
+//! | `passkeys` | [`Passkeys`](crate::Passkeys) | yes |
+//! | `chatThemes` | [`ChatThemes`](crate::ChatThemes) | yes |
 //! | `silent` | [`Network::sends_silently`] | yes |
 //! | `ghost` | [`Network::ghost`] | yes |
 //! | `photos` | `MediaKind::Photo` in [`Network::sendable`] | yes |
@@ -171,6 +182,17 @@ pub const WRITE_RULES: &str = "writeRules";
 pub const MODERATION: &str = "moderation";
 pub const STORIES: &str = "stories";
 pub const POSTS: &str = "posts";
+pub const DEVICES: &str = "devices";
+pub const OWN_DETAILS: &str = "ownDetails";
+pub const PRIVACY: &str = "privacy";
+pub const BLOCKED_LIST: &str = "blockedList";
+pub const STORAGE: &str = "storage";
+pub const SECRET_CHATS: &str = "secretChats";
+pub const CHAT_KEYS: &str = "chatKeys";
+pub const PROXY: &str = "proxy";
+pub const ACCOUNT_PASSWORD: &str = "accountPassword";
+pub const PASSKEYS: &str = "passkeys";
+pub const CHAT_THEMES: &str = "chatThemes";
 pub const SILENT: &str = "silent";
 pub const GHOST: &str = "ghost";
 pub const PHOTOS: &str = "photos";
@@ -234,7 +256,7 @@ pub const TEST_ONLY: [&str; 9] = [
 ];
 
 /// Every name, in the table's order.
-pub const ALL: [&str; 78] = [
+pub const ALL: [&str; 89] = [
     EDIT,
     DELETE,
     DELETE_FOR_ALL,
@@ -289,6 +311,17 @@ pub const ALL: [&str; 78] = [
     MODERATION,
     STORIES,
     POSTS,
+    DEVICES,
+    OWN_DETAILS,
+    PRIVACY,
+    BLOCKED_LIST,
+    STORAGE,
+    SECRET_CHATS,
+    CHAT_KEYS,
+    PROXY,
+    ACCOUNT_PASSWORD,
+    PASSKEYS,
+    CHAT_THEMES,
     SILENT,
     GHOST,
     PHOTOS,
@@ -317,7 +350,7 @@ pub const ALL: [&str; 78] = [
 
 /// The page's `FEATURES` (`web/src/networks.ts`), in its order: the names
 /// the page's feature list is made of.
-pub const PAGE_FEATURES: [&str; 38] = [
+pub const PAGE_FEATURES: [&str; 50] = [
     POLLS,
     ALBUMS,
     LOCATIONS,
@@ -356,6 +389,18 @@ pub const PAGE_FEATURES: [&str; 38] = [
     STORIES,
     POSTS,
     RESEND,
+    APPROVE_LOGIN,
+    DEVICES,
+    OWN_DETAILS,
+    PRIVACY,
+    BLOCKED_LIST,
+    STORAGE,
+    SECRET_CHATS,
+    CHAT_KEYS,
+    PROXY,
+    ACCOUNT_PASSWORD,
+    PASSKEYS,
+    CHAT_THEMES,
 ];
 
 /// The capabilities a network has, by name.
@@ -367,7 +412,7 @@ impl Capabilities {
     pub fn of<N: Network + ?Sized>(network: &N) -> Self {
         let sendable = network.sendable();
         let logins = network.login_kinds();
-        let pairs: [(&'static str, bool); 78] = [
+        let pairs: [(&'static str, bool); 89] = [
             (EDIT, network.edits().is_some()),
             (DELETE, network.deletes().is_some()),
             (
@@ -430,6 +475,17 @@ impl Capabilities {
             (MODERATION, network.moderation().is_some()),
             (STORIES, network.story_feed().is_some()),
             (POSTS, network.posts_of().is_some()),
+            (DEVICES, network.device_list().is_some()),
+            (OWN_DETAILS, network.own_profile().is_some()),
+            (PRIVACY, network.privacy_rules().is_some()),
+            (BLOCKED_LIST, network.blocked_list().is_some()),
+            (STORAGE, network.storage_use().is_some()),
+            (SECRET_CHATS, network.secret_chats().is_some()),
+            (CHAT_KEYS, network.chat_keys().is_some()),
+            (PROXY, network.through_proxies().is_some()),
+            (ACCOUNT_PASSWORD, network.account_password().is_some()),
+            (PASSKEYS, network.passkey_list().is_some()),
+            (CHAT_THEMES, network.chat_looks().is_some()),
             (SILENT, network.sends_silently()),
             (GHOST, network.ghost()),
             (PHOTOS, sendable.contains(&MediaKind::Photo)),

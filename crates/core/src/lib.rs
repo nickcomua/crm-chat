@@ -29,6 +29,7 @@ mod push;
 mod rich;
 mod schedule;
 mod search;
+mod settings;
 mod stickers;
 mod threads;
 mod typing;
@@ -58,6 +59,12 @@ pub use push::{FcmToken, Notice, NoticeGroup, PushAddress, WebPushAddress};
 pub use rich::{BigEmoji, CustomEmoji, Entity, EntityKind};
 pub use schedule::{Schedule, SendOptions};
 pub use search::{FoundChat, FoundMessage};
+pub use settings::{
+    Audience, Birthday, BlockedPage, ChatKey, ChatTheme, DetailChange, DetailKey, Device,
+    DeviceList, EmailCode, KeyState, NameColour, Named, OwnDetails, Passkey, PasswordChange,
+    PasswordState, PrivacyKey, PrivacyRule, PrivacySetting, Proxy, ProxyKind, ProxyList,
+    StorageChat, StorageClear, StorageKind, StoragePart, StorageUse, ThemeColours,
+};
 pub use stickers::{StickerFit, StickerFormat, StickerItem, StickerPack, StickerSpec};
 pub use threads::{CommentThread, ForumTopic, TopicInfo, TopicPage, TopicState};
 pub use typing::{Activity, ChatActivity};
