@@ -119,6 +119,15 @@ if (['messenger', 'instagram', 'discord'].includes(pose)) {
 } else {
   has.add('failedSends')
 }
+// A phone shows the chat list or a chat, and its login does not bring up the
+// keyboard by itself (web/src/pageFocus.ts).
+if (['web-phone', 'chrome-android', 'android'].includes(shell)) {
+  missing.set('wideScreen', 'a phone shows the chat list or a chat, not both')
+  missing.set('keyboard', 'a phone has no keyboard of its own')
+} else {
+  has.add('wideScreen')
+  has.add('keyboard')
+}
 for (const name of missing.keys()) has.delete(name)
 
 // 3. The scenarios, with why each is skipped, if it is.

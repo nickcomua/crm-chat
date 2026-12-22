@@ -35,6 +35,9 @@ export const albumArgs = {
 /** The page's own message a send is for, which its answer names. */
 export const outgoingKey = Schema.optional(Schema.String)
 
+/** Set when nothing else of this account was on its way to the chat. */
+export const outgoingAlone = Schema.optional(Schema.Boolean)
+
 /** One send on its way, or failed. */
 export const Outgoing = Schema.Struct({
   key: Schema.String,
@@ -44,7 +47,8 @@ export const Outgoing = Schema.Struct({
     Schema.TaggedStruct('Media', { args: Schema.Struct(mediaArgs) }),
     Schema.TaggedStruct('Album', { args: Schema.Struct(albumArgs) }),
     // The app closed meanwhile (outgoingKept.ts): its files are gone.
-    Schema.TaggedStruct('Gone', {}),
+    // `alone`: nothing else was on its way there; `at`: when this page started.
+    Schema.TaggedStruct('Gone', { alone: Schema.Boolean, at: Schema.Number }),
   ]),
   // The messages it shows as, an album's one a file.
   lines: Schema.Array(ChatLine),

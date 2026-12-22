@@ -268,8 +268,8 @@ const highlighted = async (w, test) => {
 
 /** `[regex, handler(world, args)]` */
 /**
- * A's newest bubble in the open chat: whether it is still sending, its
- * Uploading ring's percent, and whether its media shows a loaded picture.
+ * A's newest bubble in the open chat: whether it is still sending, being
+ * prepared, its Uploading ring's percent, and whether its media shows a loaded picture.
  */
 const lastSent = w =>
   w.page.evaluate(() => {
@@ -284,6 +284,7 @@ const lastSent = w =>
     return {
       sending: bubble.querySelector('[role=status][aria-label=Sending]') !== null,
       uploading: ring === null ? undefined : Number(ring.getAttribute('aria-valuenow')),
+      preparing: bubble.querySelector('[role=status][aria-label=Preparing]') !== null,
       shows: imgShows || videoShows,
       still: imgShows && !img.classList.contains('tg-blur'),
       failed: bubble.querySelector('.tg-failed') !== null,
@@ -345,7 +346,7 @@ export const uiOnly = [
   // An account its network paused until the person does something.
   [/^the network wants A to confirm something on its own site$/u, async w => w.world('require_action', { text: PAUSED })],
   [/^A has confirmed it on the network's site$/u, async w => w.world('action_done', {})],
-  [/^A says in the chat list that it is done$/u, async w => paused(w).getByRole('button', { name: 'I’ve done it' }).click()],
+  [/^A says in the chat list that it is done$/u, async w => (await w.back(), paused(w).getByRole('button', { name: 'I’ve done it' }).click())],
   [
     /^the chat list says the account is paused, with the network's page to open$/u,
     async w => {
@@ -998,11 +999,19 @@ export const uiOnly = [
       const last = await lastSent(w)
       return last?.sending && last.shows ? true : { seen: last }
     }, 'the bubble shows the file while it uploads')],
-  [/^A's last (photo|video) shows upload progress$/u, async w =>
-    eventually(DEFAULT, async () => {
+  // Says at once that it is being prepared; how long that takes is this
+  // test bridge's (shared.mjs, 'A sees upload progress').
+  [/^A's last (photo|video) shows upload progress$/u, async w => {
+    const uploads = last => last?.uploading !== undefined && last.uploading < 100
+    await eventually(DEFAULT, async () => {
       const last = await lastSent(w)
-      return last?.uploading !== undefined && last.uploading < 100 ? true : { seen: last }
-    }, 'an Uploading ring on the bubble')],
+      return last?.preparing || uploads(last) ? true : { seen: last }
+    }, 'the message, being prepared or uploaded')
+    await eventually(60_000, async () => {
+      const last = await lastSent(w)
+      return uploads(last) ? true : { seen: last }
+    }, 'an Uploading ring on the bubble')
+  }],
   [/^A's last (photo|video) shows a still once sent$/u, async w =>
     eventually(60_000, async () => {
       const last = await lastSent(w)

@@ -602,7 +602,9 @@ Also in the vocabulary, for behaviour and for the test environment:
 
 The UI-only suite also uses `@shell:web`, `@shell:desktop` and
 `@shell:android`: the scenario runs only on those shells. The website on a
-phone (`web-phone`, `chrome-android`) counts as `web`.
+phone (`web-phone`, `chrome-android`) counts as `web`. What a phone has
+not is a need: `@needs:wideScreen` (the chat list beside an open chat) and
+`@needs:keyboard` (a field has the focus without a tap).
 
 ## UI-only steps
 

@@ -187,6 +187,14 @@ const fileOf = ({ send }: Outgoing, index: number): File | undefined =>
       ? send.args.files[index]
       : undefined
 
+/** Whether nothing else is on its way to its chat, here or in the network's
+ *  client. */
+const isAlone = (model: Model, { key, chatId }: Outgoing): boolean =>
+  !model.outgoing.some(item => item.chatId === chatId && item.key !== key) &&
+  model.faces
+    .find(face => face.id === chatId)
+    ?.lines.some(line => line.sending === true) !== true
+
 /** Runs a send, and reads what its messages show. */
 const go = ($: Step, sending: Outgoing): Step => {
   const looks = sending.lines.flatMap((line, index) => {
@@ -201,10 +209,14 @@ const go = ($: Step, sending: Outgoing): Step => {
       : []
   })
   const { key, send } = sending
+  const own = {
+    sending: key,
+    ...(isAlone($.model, sending) ? { alone: true } : {}),
+  }
   return send._tag === 'Album'
-    ? $.run(SendAlbum.make({ ...send.args, sending: key }), ...looks)
+    ? $.run(SendAlbum.make({ ...send.args, ...own }), ...looks)
     : send._tag === 'Media'
-      ? $.run(SendMedia.make({ ...send.args, sending: key }), ...looks)
+      ? $.run(SendMedia.make({ ...send.args, ...own }), ...looks)
       : $
 }
 
@@ -565,38 +577,32 @@ export const remove = ($: Step, messageId: string): Step | undefined => {
     : drop($, sending.key).run(ForgetOutgoing.make({ keys: [sending.key] }))
 }
 
-/** What an account had on its way goes with it. */
-export const forgetAccount = ($: Step, accountId: string): Step => {
-  const keys = $.model.outgoing
-    .filter(item => item.accountId === accountId)
-    .map(item => item.key)
-  return keys.length === 0
-    ? $
-    : $.evolve({
-        outgoing: outgoing =>
-          outgoing.filter(item => item.accountId !== accountId),
-      }).run(ForgetOutgoing.make({ keys }))
-}
+/** What an account had on its way goes with it (what this device kept of it
+ *  goes as it is logged out: commands.ts `LogOut`). */
+export const forgetAccount = ($: Step, accountId: string): Step =>
+  $.evolve({
+    outgoing: outgoing => outgoing.filter(item => item.accountId !== accountId),
+  })
 
 /** What was on its way when the app last closed, as the page starts. */
 export const restored = (): Array<Outgoing> =>
-  Kept.readKept().map(({ key, accountId, chatId, caption, date, files }) => ({
-    key,
-    accountId,
-    chatId,
-    send: { _tag: 'Gone' as const },
-    lines: files.map(({ kind, name, mime, size }, index) => {
+  Kept.readKept().map(item => ({
+    key: item.key,
+    accountId: item.accountId,
+    chatId: item.chatId,
+    send: { _tag: 'Gone' as const, alone: item.alone === true, at: Kept.now() },
+    lines: item.files.map(({ kind, name, mime, size }, index) => {
       const { sending: _sending, ...line } = lineOf(
         undefined,
-        chatId,
-        `${key}-${index}`,
+        item.chatId,
+        `${item.key}-${index}`,
         {
           file: { name, type: mime, size },
           kind,
-          caption: index === 0 ? caption : '',
+          caption: index === 0 ? item.caption : '',
         },
-        files.length > 1 ? key : undefined,
-        date,
+        item.files.length > 1 ? item.key : undefined,
+        item.date,
       )
       return {
         ...line,
@@ -606,42 +612,92 @@ export const restored = (): Array<Outgoing> =>
     arrived: {},
   }))
 
-// The same file may come back smaller (a photo) or renamed, and its answer
-// may have taken this long.
-const SAME_SEND_SECONDS = 15 * 60
+// How long after it was picked a message without its size may still be it:
+// a network that makes photos and videos anew has only their time to go by.
+const REMADE_SECONDS = 2 * 60
+
+// Networks write a name their own way ("my_file.pdf").
+const plainName = (name: string): string =>
+  name.toLowerCase().replaceAll(/[^\p{L}\p{N}]/gu, '')
+
+/**
+ * Whether a message of the network is the file the app closed on. Its size
+ * says so. Without it, only for a photo or video (made anew by the network),
+ * and only when it was sent at that time, before this page started, and no
+ * other file was on its way there. Unsure is no: a "Not sent" too many is
+ * seen and removed, one too few hides that nobody got the file.
+ */
+const isSentAs = (
+  own: ChatLine,
+  { alone, at }: { readonly alone: boolean; readonly at: number },
+  line: ChatLine,
+): boolean => {
+  if (own.media === undefined || line.media === undefined) {
+    return false
+  }
+  const since = own.date ?? Number.POSITIVE_INFINITY
+  const date = line.date ?? 0
+  if (
+    !line.mine ||
+    line.text !== own.text ||
+    line.media.kind !== own.media.kind ||
+    date < since ||
+    (line.media.name !== '' &&
+      plainName(line.media.name) !== plainName(own.media.name))
+  ) {
+    return false
+  }
+  return (
+    line.media.size === own.media.size ||
+    (isVisual(own.media.kind) &&
+      alone &&
+      date <= Math.min(since + REMADE_SECONDS, at))
+  )
+}
 
 /**
  * Messages of a chat: one marked as closed with the app may be among them,
- * sent after all. It is not shown twice.
+ * sent after all. It is not shown twice. One message stands for one file:
+ * with fewer messages than files they could be, which one went is unknown,
+ * and all stay marked.
  */
 export const turnedUp = (
   $: Step,
   chatId: string,
   lines: ReadonlyArray<ChatLine>,
 ): Step => {
-  const gone = $.model.outgoing.filter(
-    item => item.send._tag === 'Gone' && item.chatId === chatId,
+  const gone = $.model.outgoing.flatMap(item =>
+    item.send._tag === 'Gone' && item.chatId === chatId
+      ? [{ key: item.key, lines: item.lines, send: item.send }]
+      : [],
   )
   if (gone.length === 0) {
     return $
   }
+  // An album's may have come one by one, or lie on two pages.
+  const ids = new Set(lines.map(line => line.id))
+  const face = $.model.faces.find(known => known.id === chatId)
+  const known = [
+    ...(face?.lines ?? []).filter(line => !ids.has(line.id)),
+    ...lines,
+  ]
+  const files = gone.flatMap(({ key, lines: own, send }) =>
+    own.map(line => ({
+      key,
+      found: new Set(known.filter(other => isSentAs(line, send, other))),
+    })),
+  )
+  const went = files.map(
+    ({ found }) =>
+      found.size > 0 &&
+      files.filter(other => [...other.found].some(line => found.has(line)))
+        .length <= found.size,
+  )
   const keys = gone
-    .filter(item => {
-      const [own] = item.lines
-      const since = own?.date ?? 0
-      return lines.some(
-        line =>
-          line.mine &&
-          line.text === own?.text &&
-          line.media !== undefined &&
-          own.media !== undefined &&
-          looksLike(own.media, line.media) &&
-          (line.date ?? 0) >= since - 5 &&
-          (line.media.size === own.media.size ||
-            (line.date ?? 0) <= since + SAME_SEND_SECONDS),
-      )
-    })
     .map(item => item.key)
+    .filter(key =>
+      files.every((file, index) => file.key !== key || went[index]),
+    )
   return keys.length === 0
     ? $
     : $.evolve({

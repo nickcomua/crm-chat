@@ -4,7 +4,7 @@
  * (WhatsApp's) has nothing to show for it either: without a word the person
  * would take it for sent. So this device keeps that a file was on its way,
  * its name and words and not its bytes, until the network has it or the
- * person removes it.
+ * person removes it. It goes with its account (commands.ts `LogOut`).
  */
 import * as Option from 'effect/Option'
 import * as Schema from 'effect/Schema'
@@ -30,6 +30,9 @@ export const Kept = Schema.Struct({
       size: Schema.Number,
     }),
   ),
+  /** Nothing else was on its way to the chat: a message there with neither
+   *  its name nor its size is not another file's. */
+  alone: Schema.optional(Schema.Boolean),
 })
 export type Kept = typeof Kept.Type
 
@@ -59,13 +62,33 @@ const write = (kept: ReadonlyArray<Kept>) => {
 
 export const now = (): number => Math.floor(Date.now() / 1000)
 
-const keep = (item: Kept): void =>
-  write([...readKept().filter(known => known.key !== item.key), item])
+const keep = ({ alone, ...item }: Kept): void => {
+  const others = readKept().filter(known => known.key !== item.key)
+  const beside = others.some(known => known.chatId === item.chatId)
+  write([
+    ...others.map(({ alone: before, ...known }) =>
+      before === true && known.chatId !== item.chatId
+        ? { ...known, alone: true }
+        : known,
+    ),
+    alone === true && !beside ? { ...item, alone: true } : item,
+  ])
+}
 
 /** Keeps on this device that a send is on its way, for the next start. */
 export const keepSend = (
   key: string,
-  { accountId, chatId, caption }: Omit<Kept, 'key' | 'date' | 'files'>,
+  {
+    accountId,
+    chatId,
+    caption,
+    alone,
+  }: {
+    readonly accountId: string
+    readonly chatId: string
+    readonly caption: string
+    readonly alone?: boolean | undefined
+  },
   files: ReadonlyArray<{ readonly file: File; readonly kind: MediaKind }>,
 ): void =>
   keep({
@@ -80,12 +103,21 @@ export const keepSend = (
       mime: file.type,
       size: file.size,
     })),
+    alone: alone === true,
   })
 
-/** The network has it, or the person removed it. */
-export const forget = (keys: ReadonlyArray<string>): void => {
+const without = (gone: (item: Kept) => boolean): void => {
   const kept = readKept()
-  if (kept.some(item => keys.includes(item.key))) {
-    write(kept.filter(item => !keys.includes(item.key)))
+  if (kept.some(gone)) {
+    write(kept.filter(item => !gone(item)))
   }
 }
+
+/** The network has it, or the person removed it. */
+export const forget = (keys: ReadonlyArray<string>): void =>
+  without(item => keys.includes(item.key))
+
+/** Nothing of an account that was logged out stays, not even what another
+ *  window of the app kept. */
+export const forgetAccount = (accountId: string): void =>
+  without(item => item.accountId === accountId)

@@ -38,7 +38,7 @@ Feature: The login page and staying logged in
     When A logs out
     Then the page lists the networks to log in to, Telegram and "WhatsApp" among them
 
-  @shell:desktop @shell:web @needs:loginCode @needs:loginPassword
+  @shell:desktop @shell:web @needs:loginCode @needs:loginPassword @needs:keyboard
   Scenario: A logs in from the keyboard alone
     Given A is logged out
     And A's account has a password
