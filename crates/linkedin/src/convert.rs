@@ -140,12 +140,11 @@ fn marks(text: &Value) -> Vec<Entity> {
             EntityKind::TextUrl {
                 url: text_of(&link["hyperlink"], "url").to_owned(),
             }
-        } else if let Some(who) = has("entity") {
+        } else {
+            let who = has("entity")?;
             EntityKind::MentionName {
                 user_id: text_of(&who["entity"], "urn").to_owned(),
             }
-        } else {
-            return None;
         };
         let (offset, own) = (number(&attribute["start"]), number(&attribute["length"]));
         (own > 0 && offset.saturating_add(own) <= length).then_some(Entity {
