@@ -169,6 +169,7 @@
           ./third_party/tdlib-rs/tdlib-rs/tl
           # Non-Rust files the crates compile in (include_str!/include_bytes!).
           ./crates/webpush/tests/vectors.json
+          ./crates/gmessages/src/check.js
           ./crates/mock-network/samples
           ./crates/slack/src/emoji.tsv
           ./crates/chrome-net/tests/fixtures
