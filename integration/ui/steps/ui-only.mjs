@@ -558,6 +558,7 @@ export const uiOnly = [
   [/^no login page is shown$/u, async w => stays(DEFAULT, async () => (await w.page.locator('img[alt="Telegram login QR code"], section[aria-label="Add account"]').count()) === 0, 'no login page')],
   [/^A opens A's own notes$/u, async w => w.open({ kind: 'notes' })],
   [/^A opens the channel "([^"]*)"$/u, async (w, a) => w.open({ kind: 'channel', name: a.text(0) })],
+  [/^A opens the group "([^"]*)"$/u, async (w, a) => w.open({ kind: 'group', name: a.text(0) })],
   [/^A opens the forum "([^"]*)"$/u, async (w, a) => w.clickRow({ kind: 'group', name: a.text(0) })],
   [/^A opens the topic "([^"]*)"$/u, async (w, a) => w.page.getByText(a.text(0), { exact: true }).first().click()],
   [/^the topic list shows$/u, async w => w.page.locator('.tg-topic-list').waitFor({ timeout: DEFAULT })],
@@ -712,7 +713,7 @@ export const uiOnly = [
       await w.choose('Delete')
     } else {
       await w.choose('Select')
-      await w.page.getByRole('button', { name: 'Delete', exact: true }).click()
+      await w.page.getByRole('button', { name: 'Delete selected', exact: true }).click()
     }
     const dialog = w.page.getByRole('dialog', { name: /^Delete/ })
     const offered = dialog.getByRole('button', { name: 'Delete', exact: true })
@@ -801,10 +802,11 @@ export const uiOnly = [
     await w.page.locator('[role=menu]').first().waitFor({ timeout: DEFAULT })
   }],
   [/^A presses the down arrow twice$/u, async w => (await w.page.press('ArrowDown'), w.page.press('ArrowDown'))],
-  [/^the menu's second entry has the focus$/u, async w =>
+  // A menu of one entry goes round to it: some networks' has only Mute.
+  [/^the menu's second entry has the focus, or its only one$/u, async w =>
     eventually(DEFAULT, () => w.page.evaluate(() => {
       const entries = [...(document.querySelector('[role=menu]')?.querySelectorAll('button') ?? [])]
-      return entries[1] === document.activeElement || { focus: document.activeElement?.textContent?.slice(0, 40) }
+      return (entries.length > 0 && entries[1 % entries.length] === document.activeElement) || { focus: document.activeElement?.textContent?.slice(0, 40) }
     }), "the menu's second entry has the focus")],
   [/^the chat's menu button has the focus$/u, async w =>
     eventually(DEFAULT, () => w.page.evaluate(() => document.activeElement?.getAttribute('aria-label') === 'Chat menu'), 'the menu button has the focus')],
