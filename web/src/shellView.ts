@@ -1926,7 +1926,7 @@ export const loadingShell = (h: Html.H<Message>) =>
                 .class(
                   `${emptyPillClass} animate-skeleton-pulse motion-reduce:animate-none`,
                 )
-                .children('Connecting to Telegram…'),
+                .children('Connecting…'),
             ),
         ),
     )
