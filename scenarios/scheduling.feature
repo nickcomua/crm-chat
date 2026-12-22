@@ -23,6 +23,7 @@ Feature: Scheduled messages and sending options
     Given B sends "before it"
     And A sees "before it" from B in the chat with B
     And A schedules "went out" in the chat with B for 1 minutes from now
+    And the chat with B has 1 scheduled message
     When A goes offline
     Then B receives "went out" within 120 seconds
     When A comes online
