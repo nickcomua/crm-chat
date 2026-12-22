@@ -1323,11 +1323,6 @@ mod tests {
         assert!(registry.get("whatsapp").is_some());
     }
 
-    /// The mock offers what the network it poses as does, and no more
-    /// (`crates/mock-network/poses.json`): held here against each real
-    /// client. `CRM_CHAT_WRITE_POSES=1` writes the rows anew. Signal's
-    /// client is only in a build with `agpl-signal`: elsewhere its row is
-    /// not looked at.
     /// No variable set: the mock as Telegram, and no second one.
     #[cfg(feature = "mock-network")]
     #[test]
@@ -1342,7 +1337,12 @@ mod tests {
         assert_eq!(networks, [crm_chat_core::Network::Telegram]);
     }
 
-    // A test build registers no real network to compare with.
+    /// The mock offers what the network it poses as does, and no more
+    /// (`crates/mock-network/poses.json`): held here against each real
+    /// client. `CRM_CHAT_WRITE_POSES=1` writes the rows anew. Signal's
+    /// client is only in a build with `agpl-signal`: elsewhere its row is
+    /// not looked at. A test build registers no real network to compare
+    /// with.
     #[cfg(not(feature = "mock-network"))]
     #[test]
     fn the_mock_poses_as_the_networks_are() {
