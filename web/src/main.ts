@@ -198,8 +198,8 @@ import { topicModel } from './topicSchema'
 import * as Topics from './topics'
 import { activityHandlers, activitySubscriptions } from './typing'
 import { UnreadMark, markOf, markPage } from './unreadMark'
-import { canRecordVideoNotes } from './videoRecorder'
 import * as Unsent from './unsentTexts'
+import { canRecordVideoNotes } from './videoRecorder'
 
 export { Message }
 
@@ -407,12 +407,12 @@ export const Model = Schema.Struct({
   messageRows: Schema.Array(MessageRow),
   // Files on their way out, and those that failed (outgoing.ts).
   outgoing: Schema.Array(OutgoingSend),
-  // How often each account's login was renewed since the page loaded.
-  renewals: Schema.Record(Schema.String, Schema.Number),
-  // Each account's connection to Telegram.
   /** Accounts that had a text on its way when the app closed, not looked for
    *  yet (unsentTexts.ts). */
   unsentOf: Schema.Array(Schema.String),
+  // How often each account's login was renewed since the page loaded.
+  renewals: Schema.Record(Schema.String, Schema.Number),
+  // Each account's connection to Telegram.
   connection: Schema.Record(Schema.String, Connection),
   // Why each account's chats could not be loaded, '' once they were
   // (accountTrouble.ts).
@@ -1050,11 +1050,11 @@ export const SendMessage = Command.make(
       replyTo: Schema.optional(Schema.String),
       // Without sound, or scheduled (schedule.ts).
       options: Schema.optional(SendOptions),
+      // How many just like it the chat has (unsentTexts.ts).
+      before: Schema.optional(Schema.Number),
     },
   },
   ({ accountId, chatId, text, fixture, replyTo, options, before }) =>
-      // How many just like it the chat has (unsentTexts.ts).
-      before: Schema.optional(Schema.Number),
     Effect.tryPromise(async (): Promise<ChatLine> => {
       if (!fixture) {
         const key = Unsent.keepText({
@@ -1483,14 +1483,14 @@ export const sendDraft = (
         )
   }
   const replyTo = replyFor(model, chatId)
-  // sendMessage clears the Telegram draft (clear_draft), so only this tab's
-  // copy needs clearing.
-  return $.evolve({
   const before = Unsent.alike(
     model.faces.find(face => face.id === chatId)?.lines ?? [],
     text,
     Math.floor(Date.now() / 1000),
   )
+  // sendMessage clears the Telegram draft (clear_draft), so only this tab's
+  // copy needs clearing.
+  return $.evolve({
     draft: '',
     draftTaken: taken => taken + 1,
     composerTool: 'Closed',
@@ -1512,14 +1512,11 @@ export const sendDraft = (
       fixture: model.fixturePreview,
       ...(replyTo === undefined ? {} : { replyTo }),
       ...(options === undefined ? {} : { options }),
+      ...(before === 0 ? {} : { before }),
     }),
   )
 }
-      ...(before === 0 ? {} : { before }),
 
-/**
- * Keeps the open chat's composer text as that chat's draft: in the model, and
- * with Telegram when it changed. Call before the composer is cleared or moves
 /**
  * A text that did not go is back in its chat's message field, above what was
  * written since: in the field when that chat is open, else as its draft.
@@ -1563,6 +1560,9 @@ const backInField = (
     : kept.run(SaveDraft.make({ accountId: owner.id, chatId: id, text: draft }))
 }
 
+/**
+ * Keeps the open chat's composer text as that chat's draft: in the model, and
+ * with Telegram when it changed. Call before the composer is cleared or moves
  * to another chat.
  */
 const storeDraft = (
@@ -2389,6 +2389,9 @@ const loadProfileTab = (
     return next
   }
   const accountId = model.selectedAccountId
+  if (profile.tab === 'members') {
+    return People.loadMembers(next, profile.chatId)
+  }
   if (profile.tab === 'posts') {
     return Stories.loadPosts(next, profile.chatId)
   }
@@ -2425,30 +2428,36 @@ const countShared = (
 const firstProfileTab = (
   model: Model,
   chatId: string,
-  saved: boolean,
-): SharedTab | undefined =>
-  saved && canInChat(model, chatId, 'savedTopics')
-    ? 'chats'
-    : canInChat(model, chatId, 'profile')
-      ? 'media'
-      : !saved && canInChat(model, chatId, 'posts')
-        ? 'posts'
-        : undefined
+  kind: 'Dialog' | 'Group' | 'Channel' | 'Saved' | undefined,
+): SharedTab | undefined => {
+  const saved = kind === 'Saved'
+  if (saved && canInChat(model, chatId, 'savedTopics')) {
+    return 'chats'
+  }
+  if (kind === 'Group' && canInChat(model, chatId, 'groupMembers')) {
+    return 'members'
+  }
+  return canInChat(model, chatId, 'profile')
+    ? 'media'
+    : !saved && canInChat(model, chatId, 'posts')
+      ? 'posts'
+      : undefined
+}
 
 /**
- * Opens a chat's profile on its first tab (Chats in Saved Messages, Media
- * elsewhere), asking the network who the chat is and what its tabs hold.
+ * Opens a chat's profile on its first tab (Chats in Saved Messages, Members
+ * in a group, Media elsewhere), asking the network who the chat is and what its tabs hold.
  */
 const openProfile = (
   $: Component.Step<Model, Message, never>,
   chatId: string,
 ): Component.Step<Model, Message, never> => {
   const { model } = $
-  const saved =
-    model.accounts
-      .flatMap(account => account.chats)
-      .find(chat => chat.id === chatId)?.kind === 'Saved'
-  const tab = firstProfileTab(model, chatId, saved)
+  const kind = model.accounts
+    .flatMap(account => account.chats)
+    .find(chat => chat.id === chatId)?.kind
+  const saved = kind === 'Saved'
+  const tab = firstProfileTab(model, chatId, kind)
   const known = model.chatInfos[chatId]
   const profile: ProfileState = {
     chatId,
@@ -2624,7 +2633,10 @@ const tookNewId = (
     $.model.messageMenu,
     open => open.chatId === chatId && open.messageId === oldId,
   )
+  // One the thread shows already, as news of the chat, has its row.
+  const shown = lineIn($.model, chatId, id) !== undefined
   const moved = next.evolve({
+    messageRows: rows => (shown ? rows : movedRow(rows, oldId, id)),
     audio: player,
     roundVideo: player,
     reply: named,
@@ -2633,10 +2645,7 @@ const tookNewId = (
     viewer: named,
     selection: selection =>
       Option.map(selection, chosen =>
-  // One the thread shows already, as news of the chat, has its row.
-  const shown = lineIn($.model, chatId, id) !== undefined
         chosen.chatId === chatId
-    messageRows: rows => (shown ? rows : movedRow(rows, oldId, id)),
           ? {
               ...chosen,
               ids: chosen.ids.map(item => (item === oldId ? id : item)),
@@ -3887,7 +3896,7 @@ export const update = AppDef.update({
   ...activityHandlers,
   ...Join.joinHandlers({ openChat: openForwardTarget, loadFiles }),
   // People on the networks (people.ts).
-  ...People.peopleHandlers({ openChat: openForwardTarget }),
+  ...People.peopleHandlers({ openChat: openForwardTarget, loadFiles }),
   // Profile photos, stories and posts (stories.ts).
   ...Stories.storyUpdates({
     viewGallery: (step, chatId, messageId) =>
@@ -5024,24 +5033,9 @@ export const update = AppDef.update({
     if (own !== undefined) {
       return own
     }
-    const { model } = $
     const failed = $.evolve({ error })
     return text === '' ? failed : backInField(failed, { id, text, replyTo })
   },
-  ClickedAutoDelete: $ => $.evolve({ autoDeleteOpen: open => !open }),
-  // Shown at once and set in Telegram; the chat's next preview confirms it.
-  ClickedAutoDeleteChoice: ($, { seconds }) => {
-    const { model } = $
-    const closed = $.evolve({ autoDeleteOpen: false, headerMenuOpen: false })
-    if (Option.isNone(model.maybeOpenChatId)) {
-      return closed
-    }
-    const chatId = model.maybeOpenChatId.value
-    const before = model.faces.find(face => face.id === chatId)?.autoDelete ?? 0
-    if (before === seconds) {
-      return closed
-    }
-    const next = closed.evolve({ faces: withAutoDelete(chatId, seconds) })
   FoundUnsent: ($, { unsent }) =>
     unsent
       .reduceRight<Component.Step<Model, Message, never>>(
@@ -5059,6 +5053,20 @@ export const update = AppDef.update({
                 .find(chat => chat.id === chatId)?.title ?? 'a chat',
           ) || current,
       }),
+  ClickedAutoDelete: $ => $.evolve({ autoDeleteOpen: open => !open }),
+  // Shown at once and set in Telegram; the chat's next preview confirms it.
+  ClickedAutoDeleteChoice: ($, { seconds }) => {
+    const { model } = $
+    const closed = $.evolve({ autoDeleteOpen: false, headerMenuOpen: false })
+    if (Option.isNone(model.maybeOpenChatId)) {
+      return closed
+    }
+    const chatId = model.maybeOpenChatId.value
+    const before = model.faces.find(face => face.id === chatId)?.autoDelete ?? 0
+    if (before === seconds) {
+      return closed
+    }
+    const next = closed.evolve({ faces: withAutoDelete(chatId, seconds) })
     return model.fixturePreview || model.selectedAccountId === ''
       ? next
       : next.run(
@@ -5216,6 +5224,7 @@ export const update = AppDef.update({
           // A restored account's message requests are asked for too.
           .pipe(Join.startRequests)
           .pipe(People.startAsking)
+          .pipe(Unsent.findUnsent)
           // And each account's people with stories.
           .pipe(Stories.startStories)
       )
@@ -5230,7 +5239,6 @@ export const update = AppDef.update({
     }
     return known.evolve({ starting: false, status: 'Ready' })
   },
-          .pipe(Unsent.findUnsent)
   SucceededAuthenticate: ($, { result, sourceId }) => {
     const { model } = $
     if (
@@ -6858,7 +6866,9 @@ export const initialModel: Model = {
   requests: noRequests,
   people: noPeople,
   replacedIds: [],
+  messageRows: [],
   outgoing: [],
+  unsentOf: [],
   connection: {},
   trouble: {},
   actionPages: {},
@@ -6866,7 +6876,6 @@ export const initialModel: Model = {
   pinnedBar: {},
   archiveOpen: false,
   search: {
-  messageRows: [],
     query: '',
     status: 'Idle',
     waiting: [],
@@ -6875,7 +6884,6 @@ export const initialModel: Model = {
     messages: [],
   },
   chatSearch: {
-  unsentOf: [],
     chatId: '',
     query: '',
     searched: '',
@@ -7691,6 +7699,7 @@ export const App = AppDef.make({
         recentEmoji: () => storedRecentEmoji(),
         stories: () => initialStories(storedSeen()),
         outgoing: () => Outgoing.restored(),
+        unsentOf: () => Unsent.accountsWithTexts(),
         starting: () => true,
         status: () => 'Busy' as const,
         inApp: () => inApp(),
@@ -7706,7 +7715,6 @@ export const App = AppDef.make({
         ...(next.model.androidApp
           ? [
               Commands.SetPushMode.make({
-        unsentOf: () => Unsent.accountsWithTexts(),
                 native: next.model.settings.nativePush === true,
               }),
             ]

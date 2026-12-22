@@ -42,6 +42,7 @@
 //! | `comments` | [`Comments`](crate::Comments) | |
 //! | `join` | [`Joining`](crate::Joining) | |
 //! | `groupAdmin` | [`GroupAdmin`](crate::GroupAdmin) | yes |
+//! | `groupMembers` | [`GroupMembers`](crate::GroupMembers) | yes |
 //! | `profile` | [`Profiles`](crate::Profiles) | yes |
 //! | `savedMessages` | [`SavedMessages`](crate::SavedMessages) | yes |
 //! | `savedTopics` | [`SavedTopics`](crate::SavedTopics) | yes |
@@ -163,6 +164,7 @@ pub const MATCH_CONTACTS: &str = "matchContacts";
 pub const PROFILE_PHOTOS: &str = "profilePhotos";
 pub const OWN_PHOTOS: &str = "ownPhotos";
 pub const OWN_BIO: &str = "ownBio";
+pub const GROUP_MEMBERS: &str = "groupMembers";
 pub const CARRIER_TEXTS: &str = "carrierTexts";
 pub const STORIES: &str = "stories";
 pub const POSTS: &str = "posts";
@@ -225,7 +227,7 @@ pub const TEST_ONLY: [&str; 8] = [
 ];
 
 /// Every name, in the table's order.
-pub const ALL: [&str; 76] = [
+pub const ALL: [&str; 77] = [
     EDIT,
     DELETE,
     DELETE_FOR_ALL,
@@ -275,6 +277,7 @@ pub const ALL: [&str; 76] = [
     PROFILE_PHOTOS,
     OWN_PHOTOS,
     OWN_BIO,
+    GROUP_MEMBERS,
     CARRIER_TEXTS,
     STORIES,
     POSTS,
@@ -306,7 +309,7 @@ pub const ALL: [&str; 76] = [
 
 /// The page's `FEATURES` (`web/src/networks.ts`), in its order: the names
 /// the page's feature list is made of.
-pub const PAGE_FEATURES: [&str; 36] = [
+pub const PAGE_FEATURES: [&str; 37] = [
     POLLS,
     ALBUMS,
     LOCATIONS,
@@ -339,6 +342,7 @@ pub const PAGE_FEATURES: [&str; 36] = [
     PROFILE_PHOTOS,
     OWN_PHOTOS,
     OWN_BIO,
+    GROUP_MEMBERS,
     CARRIER_TEXTS,
     STORIES,
     POSTS,
@@ -354,7 +358,7 @@ impl Capabilities {
     pub fn of<N: Network + ?Sized>(network: &N) -> Self {
         let sendable = network.sendable();
         let logins = network.login_kinds();
-        let pairs: [(&'static str, bool); 76] = [
+        let pairs: [(&'static str, bool); 77] = [
             (EDIT, network.edits().is_some()),
             (DELETE, network.deletes().is_some()),
             (
@@ -412,6 +416,7 @@ impl Capabilities {
             (PROFILE_PHOTOS, network.photos_of().is_some()),
             (OWN_PHOTOS, network.own_photos().is_some()),
             (OWN_BIO, network.bio().is_some()),
+            (GROUP_MEMBERS, network.member_lists().is_some()),
             (CARRIER_TEXTS, network.carrier_text().is_some()),
             (STORIES, network.story_feed().is_some()),
             (POSTS, network.posts_of().is_some()),

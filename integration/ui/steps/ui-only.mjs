@@ -636,7 +636,20 @@ export const uiOnly = [
   }],
   [/^the profile is closed$/u, async w => eventually(DEFAULT, async () => (await w.page.getByRole('complementary', { name: 'Profile' }).count()) === 0, 'the profile is closed')],
   [/^B has sent a GIF with no still$/u, async w => w.peer('b', 'send_media', { chat: 'direct', ...(await gifMedia()) })],
-  [/^A opens the profile of the chat with B$/u, async w => (await w.open(B_ROW), w.page.getByRole('button', { name: 'Chat info' }).click())],
+  ['A opens the profile of {chat}', async (w, a) => (await w.open(a.chat(0)), w.page.getByRole('button', { name: 'Chat info' }).click())],
+  [/^its members are listed, A as "You" and B$/u, async w => {
+    const members = w.page.getByRole('complementary', { name: 'Profile' }).getByRole('tabpanel', { name: 'Members' }).locator('.tg-member')
+    await eventually(DEFAULT, async () => {
+      const seen = (await members.allTextContents()).map(text => text.trim())
+      const others = seen.filter(text => !text.includes('You'))
+      return (seen.length > 1 && others.length === seen.length - 1 && others.some(text => text.includes(w.titleOf(B_ROW)))) || { seen }
+    }, 'the members are listed')
+    const box = await members.first().boundingBox()
+    const pane = await w.page.getByRole('complementary', { name: 'Profile' }).boundingBox()
+    if (box.x < pane.x || box.x + box.width > pane.x + pane.width + 1) throw new Error('a member is wider than the profile')
+  }],
+  [/^A chooses B among the members$/u, async w =>
+    w.page.getByRole('list', { name: 'Members' }).getByRole('button').filter({ hasText: w.titleOf(B_ROW) }).first().click()],
   [/^A opens the profile of A's own notes and chooses the chat with B$/u, async w => {
     await w.open({ kind: 'notes' })
     await w.page.getByRole('button', { name: 'Chat info' }).click()
@@ -824,6 +837,11 @@ export const uiOnly = [
   }],
   // Refused sends.
   [/^the network refuses A's next message$/u, async w => w.world('refuse_send', { error: 'The network said no' })],
+  [/^A's next message takes ([\d.]+) seconds to reach the network$/u, async (w, a) => w.world('slow_send', { seconds: Number(a.text(0)) })],
+  [/^the page says a message to B is back in the message field$/u, async w => eventually(20_000, async () => {
+    const said = (await w.pageText()).replaceAll(/\s+/gu, ' ')
+    return /The app closed before your message to .+ was (sent|scheduled)\. It is back in the message field\./u.test(said) ? true : { seen: said.slice(0, 300) }
+  }, 'the page says the message is back')],
   [/^the network refuses A's next message at once$/u, async w => w.world('refuse_send', { error: 'The network said no', atOnce: true })],
   [/^the network refuses A's next (edit|deletion|pin|reaction|bio)$/u, async (w, a) =>
     w.world('refuse', { what: { edit: 'edit', deletion: 'delete', pin: 'pin', reaction: 'react', bio: 'bio' }[a.text(0)], error: 'The network said no' })],
@@ -837,11 +855,6 @@ export const uiOnly = [
     const name = a.text(0) === 'Retry' ? 'Retry sending' : 'Delete unsent message'
     await w.page.locator('.tg-open-chat .tg-message').filter({ hasText: a.text(1) }).last().getByRole('button', { name, exact: true }).click()
   }],
-  [/^A's next message takes ([\d.]+) seconds to reach the network$/u, async (w, a) => w.world('slow_send', { seconds: Number(a.text(0)) })],
-  [/^the page says a message to B is back in the message field$/u, async w => eventually(20_000, async () => {
-    const said = (await w.pageText()).replaceAll(/\s+/gu, ' ')
-    return /The app closed before your message to .+ was (sent|scheduled)\. It is back in the message field\./u.test(said) ? true : { seen: said.slice(0, 300) }
-  }, 'the page says the message is back')],
   [/^A opens the chat with B again$/u, async w => w.open(B_ROW)],
   [/^A types "([^"]*)" with no field focused$/u, async (w, a) => (await blurred(w), keyed(w, a.text(0)))],
   [/^A types "([^"]*)" on the keyboard$/u, async (w, a) => keyed(w, a.text(0))],
@@ -1590,6 +1603,18 @@ export const uiOnly = [
     // It plays by itself, silent, or from a tap.
     if ((await round.getAttribute('data-playing')) !== 'true') await round.click()
     await eventually(DEFAULT, async () => Number(await round.getAttribute('data-time')) > 0.3, 'the sent round video plays')
+    // Known again, should its row be made anew ("its circle is the one…").
+    await w.page.evaluate(() => {
+      globalThis.__played = [...document.querySelectorAll('.tg-open-chat .tg-message .tg-media-round')].at(-1)
+      globalThis.__playedVideo = globalThis.__played.querySelector('video')
+    })
+  }],
+  [/^its circle is the one that played$/u, async w => {
+    const seen = await w.page.evaluate(() => {
+      const last = [...document.querySelectorAll('.tg-open-chat .tg-message .tg-media-round')].at(-1)
+      return { circle: last === globalThis.__played, video: last?.querySelector('video') === globalThis.__playedVideo }
+    })
+    if (!seen.circle || !seen.video) throw new Error(`the circle was made anew: ${JSON.stringify(seen)}`)
   }],
   [/^A's last voice message plays$/u, async w => {
     // Played from its bubble, it plays.
@@ -1603,18 +1628,6 @@ export const uiOnly = [
     eventually(DEFAULT, async () => {
       const heights = await w.page.locator('.tg-open-chat .tg-listen-voice').last().locator('.tg-wave-bar').evaluateAll(bars => bars.map(bar => bar.getBoundingClientRect().height))
       return new Set(heights).size > 1 ? true : { seen: heights.slice(0, 5) }
-    // Known again, should its row be made anew ("its circle is the one…").
-    await w.page.evaluate(() => {
-      globalThis.__played = [...document.querySelectorAll('.tg-open-chat .tg-message .tg-media-round')].at(-1)
-      globalThis.__playedVideo = globalThis.__played.querySelector('video')
-    })
-  }],
-  [/^its circle is the one that played$/u, async w => {
-    const seen = await w.page.evaluate(() => {
-      const last = [...document.querySelectorAll('.tg-open-chat .tg-message .tg-media-round')].at(-1)
-      return { circle: last === globalThis.__played, video: last?.querySelector('video') === globalThis.__playedVideo }
-    })
-    if (!seen.circle || !seen.video) throw new Error(`the circle was made anew: ${JSON.stringify(seen)}`)
     }, 'the voice message shows its waveform')],
   [/^A plays the (first|second) voice message( to its end)?$/u, async (w, a) => voiceButton(w, a.text(0)).click()],
   [/^the (first|second) voice message (plays|is paused)$/u, async (w, a) => {

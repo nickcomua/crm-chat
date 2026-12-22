@@ -1349,6 +1349,10 @@ impl Network for MockNetwork {
     fn own_photos(&self) -> Option<&dyn crm_chat_network::OwnPhotos> {
         self.has(v::OWN_PHOTOS).then_some(self as _)
     }
+    /// `people.rs`.
+    fn member_lists(&self) -> Option<&dyn crm_chat_network::GroupMembers> {
+        self.has(v::GROUP_MEMBERS).then_some(self as _)
+    }
     /// `bio.rs`.
     fn bio(&self) -> Option<&dyn crm_chat_network::OwnBio> {
         self.has(v::OWN_BIO).then_some(self as _)

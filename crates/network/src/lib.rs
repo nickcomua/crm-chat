@@ -728,6 +728,12 @@ pub trait Network: MaybeSendSync {
         None
     }
 
+    /// [`GroupMembers`] (`groupMembers`); named apart from its
+    /// `group_members` method.
+    fn member_lists(&self) -> Option<&dyn GroupMembers> {
+        None
+    }
+
     /// [`OwnBio`] (`ownBio`); named apart from its `own_bio` method.
     fn bio(&self) -> Option<&dyn OwnBio> {
         None

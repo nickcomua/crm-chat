@@ -26,13 +26,13 @@
 
 use crm_chat_core::{
     Account, Activity, AuthStep, BioText, Chat, ChatPreview, Connection, ForumTopic, LiveEvent,
-    MediaKind, Message, MessageActions, NewPoll, Person, PersonAction, PhotoPage, PushAddress,
-    SendOptions, TopicInfo, TopicPage, Upload,
+    MediaKind, MemberPage, Message, MessageActions, NewPoll, Person, PersonAction, PhotoPage,
+    PushAddress, SendOptions, TopicInfo, TopicPage, Upload,
 };
 use crm_chat_network::{
-    Albums, DeleteChats, Deletes, Edits, Error, Forums, GroupAdmin, LoginInput, LoginKind,
-    LoginMethod, LoginPage, MarkUnread, MessagePins, Mute, Network, OwnBio, People, Polls,
-    ProfilePhotos, Result, Typing, WindowLogin,
+    Albums, DeleteChats, Deletes, Edits, Error, Forums, GroupAdmin, GroupMembers, LoginInput,
+    LoginKind, LoginMethod, LoginPage, MarkUnread, MessagePins, Mute, Network, OwnBio, People,
+    Polls, ProfilePhotos, Result, Typing, WindowLogin,
 };
 
 use crate::page::{valid_id, Accounts};
@@ -298,6 +298,10 @@ impl Network for Accounts {
         Some(self)
     }
 
+    fn member_lists(&self) -> Option<&dyn GroupMembers> {
+        Some(self)
+    }
+
     fn photos_of(&self) -> Option<&dyn ProfilePhotos> {
         Some(self)
     }
@@ -380,6 +384,21 @@ impl OwnBio for Accounts {
 
     async fn set_own_bio(&self, id: &str, text: &str) -> Result<BioText> {
         Ok(Accounts::set_own_bio(self, id, text).await?)
+    }
+}
+
+/// A group DM's people. A server's members are not given to a client
+/// that is no bot.
+#[cfg_attr(not(target_os = "emscripten"), crm_chat_network::async_trait)]
+#[cfg_attr(target_os = "emscripten", crm_chat_network::async_trait(?Send))]
+impl GroupMembers for Accounts {
+    async fn group_members(
+        &self,
+        id: &str,
+        chat_id: &str,
+        _from: Option<&str>,
+    ) -> Result<MemberPage> {
+        Ok(Accounts::group_members(self, id, chat_id).await?)
     }
 }
 
@@ -603,7 +622,8 @@ mod tests {
                 "groupAdmin",
                 "people",
                 "profilePhotos",
-                "ownBio"
+                "ownBio",
+                "groupMembers"
             ]
         );
         for name in [

@@ -14,10 +14,10 @@ use crm_chat_core::{
     Account, Activity, AuthStep, BackupCheck, BackupMethod, BackupState, BioText, Chat, ChatKind,
     ChatPreview, ChatProfile, CommentThread, Connection, Contact, ContactMatch, CustomEmoji,
     ForumTopic, Forward, ForwardTarget, FoundChat, FoundMessage, Joined, LinkTarget, LiveEvent,
-    LivePoint, LiveShare, MediaKind, Membership, Message, MessageDetails, NewLocation, NewPoll,
-    Person, PersonAction, PhotoPage, PostPage, Presence, PushAddress, Receipt, Reply, SavedTopic,
-    Schedule, SendOptions, Sender, SharedCount, SharedKind, SharedPage, StickerItem, StickerPack,
-    Story, StoryAuthor, TopicInfo, TopicPage, Translation, Upload,
+    LivePoint, LiveShare, MediaKind, MemberPage, Membership, Message, MessageDetails, NewLocation,
+    NewPoll, Person, PersonAction, PhotoPage, PostPage, Presence, PushAddress, Receipt, Reply,
+    SavedTopic, Schedule, SendOptions, Sender, SharedCount, SharedKind, SharedPage, StickerItem,
+    StickerPack, Story, StoryAuthor, TopicInfo, TopicPage, Translation, Upload,
 };
 
 use crate::capabilities::*;
@@ -369,6 +369,9 @@ impl Network for Everything {
         Some(self)
     }
     fn bio(&self) -> Option<&dyn OwnBio> {
+        Some(self)
+    }
+    fn member_lists(&self) -> Option<&dyn GroupMembers> {
         Some(self)
     }
     fn story_feed(&self) -> Option<&dyn Stories> {
@@ -1106,6 +1109,13 @@ impl CarrierTexts for Everything {
         Err(no())
     }
     async fn set_carrier_texts(&self, _: &str, _: bool) -> Result<()> {
+        Err(no())
+    }
+}
+
+#[async_trait]
+impl GroupMembers for Everything {
+    async fn group_members(&self, _: &str, _: &str, _: Option<&str>) -> Result<MemberPage> {
         Err(no())
     }
 }

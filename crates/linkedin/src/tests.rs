@@ -240,6 +240,14 @@ async fn the_chats_come_and_the_login_is_kept() {
     let rows = setup.network.chat_previews("a").await.unwrap();
     assert!(rows.iter().all(|row| row.id != "a:2-junk"));
 
+    let lists = setup.network.member_lists().expect("groupMembers");
+    let page = lists.group_members("a", "a:2-group", None).await.unwrap();
+    let names: Vec<_> = page.members.iter().map(|one| &one.person.name).collect();
+    assert_eq!(names, ["Name of ann", "Name of bob", "Name of me"]);
+    let ann = &page.members[0].person;
+    assert_eq!(ann.chat_id.as_deref(), Some("a:2-ann"));
+    assert_eq!(page.members[2].person.relation, crm_chat_core::Relation::Me);
+
     // The next start needs no login, and catches up from the last time.
     setup.network.close().await;
     for at in 20..60 {

@@ -14,6 +14,7 @@ import { EmojiField } from './emojiField'
 import { SwipeGestures } from './gestures'
 import { App, Message, type Model, initialModel } from './main'
 import type { Network } from './networks'
+import { LoadGroupMembers } from './people'
 import { profileTabs } from './profileView'
 import { RecordButton } from './recordButton'
 
@@ -96,16 +97,21 @@ test('"Messages from" a member is a search, and there only with one', () => {
 
 test('a profile lists media, files and links only where the client does', () => {
   expect(profileTabs(openOn('slack'), team)).toContain('files')
-  expect(profileTabs(openOn('discord'), team)).toEqual([])
+  expect(profileTabs(openOn('discord'), team)).toEqual(['members'])
   // Saved Messages by source chat is Telegram's; WhatsApp's has the rest.
   expect(profileTabs(openOn('whatsapp'), saved)).not.toContain('chats')
   expect(profileTabs(openOn('telegram'), saved)[0]).toBe('chats')
   Effect.gen(function* () {
     const s = yield* Story.make(App, {})
     s.given(openOn('discord')).send(Message.ClickedChatInfo({ chatId: 'a:2' }))
-    // Nothing is asked for that could only fail.
-    expect(s.pending).toEqual([])
-    expect(Option.getOrUndefined(s.model.profile)?.status).toBe('Loaded')
+    // Nothing is asked for that could only fail: only who is in it.
+    expect(s.pending.map(item => item.command.name)).toEqual([
+      'LoadGroupMembers',
+    ])
+    s.resolve(
+      LoadGroupMembers,
+      Message.FailedGroupMembers({ chatId: 'a:2', error: '' }),
+    )
   }).pipe(Effect.scoped, Effect.runSync)
 })
 

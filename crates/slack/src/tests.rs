@@ -8,7 +8,8 @@ use base64::engine::general_purpose::STANDARD as BASE64;
 use base64::Engine;
 use crm_chat_account_kit::Accounts;
 use crm_chat_core::{
-    AuthStep, ChatPreview, Connection, LiveEvent, MediaKind, Message, SendOptions, Upload,
+    AuthStep, ChatPreview, Connection, GroupMember, LiveEvent, MediaKind, MemberPage, Message,
+    Relation, SendOptions, Upload,
 };
 use crm_chat_network::{Error, Keys, LoginMethod, Network};
 use serde_json::{json, Value};
@@ -698,6 +699,36 @@ async fn titles_and_channel_descriptions_are_shown_and_ones_own_title_changes() 
     let error = bio.set_own_bio("a", "Other").await.unwrap_err();
     assert!(error.to_string().contains("lacks a permission"), "{error}");
     assert_eq!(bio.own_bio("a").await.unwrap().text, "Head gardener");
+}
+
+#[tokio::test]
+async fn a_channel_lists_who_is_in_it_page_by_page() {
+    let fake = with_ann().await;
+    let mut garden = channel("C9", "garden");
+    garden["people"] = json!(["ann", "ME", "stranger"]);
+    fake.have(garden);
+    let setup = Setup::online(fake).await;
+    setup.row("C9", |row| row.title == "#garden").await;
+    let lists = setup.network.member_lists().expect("groupMembers");
+    let first = lists.group_members("a", "a:C9", None).await.unwrap();
+    let named = |page: &MemberPage| -> Vec<(String, Relation)> {
+        let one = |member: &GroupMember| (member.person.name.clone(), member.person.relation);
+        page.members.iter().map(one).collect()
+    };
+    let expected = [
+        ("Name of ann", Relation::None),
+        ("Name of ME", Relation::Me),
+    ];
+    assert_eq!(
+        named(&first),
+        expected.map(|(name, is)| (name.to_owned(), is))
+    );
+    assert_eq!(first.members[0].person.chat_id.as_deref(), Some("a:D1"));
+    let next = first.next.expect("more");
+    let last = lists.group_members("a", "a:C9", Some(&next)).await.unwrap();
+    // Slack would not say who this is.
+    assert_eq!(named(&last), [("Someone".to_owned(), Relation::None)]);
+    assert_eq!(last.next, None);
 }
 
 #[tokio::test]

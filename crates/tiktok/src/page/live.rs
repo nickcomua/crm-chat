@@ -359,6 +359,10 @@ impl Live {
         self.with(|state, viewer| state.peer_of(viewer.me, chat).and_then(|user| state.person(viewer, user)))
     }
 
+    pub fn members(&self, chat: &str) -> Option<core::MemberPage> {
+        self.with(|state, viewer| state.members(viewer, chat))
+    }
+
     /// The row of the private chat with `user`, when there is one.
     pub fn person_chat(&self, user: i64) -> Option<core::ChatPreview> {
         self.with(|state, viewer| {

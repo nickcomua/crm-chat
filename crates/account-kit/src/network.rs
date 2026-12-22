@@ -6,7 +6,7 @@ use crm_chat_core::{
     MediaKind, Message, MessageActions, PushAddress, SendOptions, Sender, Upload,
 };
 use crm_chat_network::{
-    async_trait, Archive, CarrierTexts, DeleteChats, Deletes, Edits, Error, GroupAdmin, Jump, LoginInput,
+    async_trait, Archive, CarrierTexts, DeleteChats, Deletes, Edits, Error, GroupAdmin, GroupMembers, Jump, LoginInput,
     LoginKind, LoginMethod, LoginPage, MarkUnread, MatchContacts, Mute, Network, OwnBio, OwnPhotos,
     People, PinChats, Posts, ProfilePhotos, Profiles, Requests, Resend, Result, Search, Stories,
     Typing, WindowLogin,
@@ -288,6 +288,10 @@ impl<P: Protocol> Network for Accounts<P> {
 
     fn own_photos(&self) -> Option<&dyn OwnPhotos> {
         self.protocol.features().own_photos.then_some(self as _)
+    }
+
+    fn member_lists(&self) -> Option<&dyn GroupMembers> {
+        self.protocol.features().group_members.then_some(self as _)
     }
 
     fn bio(&self) -> Option<&dyn OwnBio> {

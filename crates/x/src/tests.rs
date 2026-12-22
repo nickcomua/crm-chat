@@ -9,8 +9,8 @@ use base64::engine::general_purpose::STANDARD as BASE64;
 use base64::Engine;
 use crm_chat_account_kit::Accounts;
 use crm_chat_core::{
-    Activity, AuthStep, ChatPreview, Connection, LiveEvent, MediaKind, Message, PersonAction,
-    Receipt, Relation, SendOptions, Upload,
+    Activity, AuthStep, ChatPreview, Connection, GroupMember, LiveEvent, MediaKind, Message,
+    PersonAction, Receipt, Relation, SendOptions, Upload,
 };
 use crm_chat_network::{BrowserIdentity, Keys, LoginMethod, Network, WindowCookie, WindowLogin};
 use serde_json::{json, Value};
@@ -246,6 +246,13 @@ async fn the_chats_come_and_the_login_is_kept() {
     setup.row("1-8", |row| row.title == "Bob").await;
     let rows = setup.network.chat_previews("a").await.unwrap();
     assert!(rows.iter().all(|row| row.id != "a:1-9"));
+    let lists = setup.network.member_lists().expect("groupMembers");
+    let page = lists.group_members("a", "a:900", None).await.unwrap();
+    let who = |one: &GroupMember| (one.person.name.clone(), one.person.relation);
+    let who: Vec<_> = page.members.iter().map(who).collect();
+    assert_eq!(who.len(), 3);
+    assert!(who.contains(&("Ann".to_owned(), Relation::None)), "{who:?}");
+    assert!(who.iter().any(|(_, relation)| *relation == Relation::Me));
 
     // The next start needs no login, and goes on from the last time.
     setup.network.close().await;

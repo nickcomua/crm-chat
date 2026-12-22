@@ -30,16 +30,16 @@ use std::time::Duration;
 
 use crm_chat_core::{
     Account, Activity, AuthStep, BioText, Chat, ChatPreview, ChatProfile, Connection, Contact,
-    ContactMatch, Forward, ForwardTarget, LiveEvent, MediaKind, Message, MessageActions,
-    NewLocation, NewPoll, NoticeGroup, Person, PersonAction, PhotoPage, Presence, PushAddress,
-    SendOptions, SharedCount, SharedKind, SharedPage, StickerItem, StickerPack, StickerSpec, Story,
-    StoryAuthor, Upload,
+    ContactMatch, Forward, ForwardTarget, LiveEvent, MediaKind, MemberPage, Message,
+    MessageActions, NewLocation, NewPoll, NoticeGroup, Person, PersonAction, PhotoPage, Presence,
+    PushAddress, SendOptions, SharedCount, SharedKind, SharedPage, StickerItem, StickerPack,
+    StickerSpec, Story, StoryAuthor, Upload,
 };
 use crm_chat_network::{
     Archive, Contacts, DeleteChats, DeletedMessages, Deletes, Edits, Error, Forwards, GroupAdmin,
-    Locations, LoginInput, LoginKind, LoginMethod, MarkUnread, Markup, MatchContacts, Mute,
-    Network, OnlineStatus, OwnBio, OwnPhotos, People, PinChats, Polls, ProfilePhotos, Profiles,
-    Result, SavedMessages, Stickers, Stories, Typing,
+    GroupMembers, Locations, LoginInput, LoginKind, LoginMethod, MarkUnread, Markup, MatchContacts,
+    Mute, Network, OnlineStatus, OwnBio, OwnPhotos, People, PinChats, Polls, ProfilePhotos,
+    Profiles, Result, SavedMessages, Stickers, Stories, Typing,
 };
 
 use crate::page::{Accounts, MAX_UPLOAD_BYTES};
@@ -350,6 +350,10 @@ impl Network for Accounts {
         Some(self)
     }
 
+    fn member_lists(&self) -> Option<&dyn GroupMembers> {
+        Some(self)
+    }
+
     fn photos_of(&self) -> Option<&dyn ProfilePhotos> {
         Some(self)
     }
@@ -490,6 +494,20 @@ impl OwnPhotos for Accounts {
     }
     async fn delete_chat_photo(&self, id: &str, chat_id: &str, photo: &str) -> Result<PhotoPage> {
         Ok(Accounts::delete_chat_photo(self, id, chat_id, photo).await?)
+    }
+}
+
+/// As WhatsApp answers for a group this account is in.
+#[cfg_attr(not(target_os = "emscripten"), crm_chat_network::async_trait)]
+#[cfg_attr(target_os = "emscripten", crm_chat_network::async_trait(?Send))]
+impl GroupMembers for Accounts {
+    async fn group_members(
+        &self,
+        id: &str,
+        chat_id: &str,
+        _from: Option<&str>,
+    ) -> Result<MemberPage> {
+        Ok(Accounts::group_members(self, id, chat_id).await?)
     }
 }
 
@@ -897,6 +915,7 @@ mod tests {
                 "profilePhotos",
                 "ownPhotos",
                 "ownBio",
+                "groupMembers",
                 "stories"
             ]
         );

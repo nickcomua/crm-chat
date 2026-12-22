@@ -11,7 +11,7 @@ use crm_chat_account_kit::{
     async_trait, crowd, files, Accounts, Client, DeleteScope, End, Features, Hub, Identity,
     OutFile, Outgoing, Protocol, Sent,
 };
-use crm_chat_core::{Activity, MediaKind, Person, PhotoPage, Relation};
+use crm_chat_core::{Activity, MediaKind, MemberPage, Person, PhotoPage, Relation};
 use crm_chat_network::paste::Wanted;
 use crm_chat_network::{Error, LoginKind, LoginPage, Result, WindowLogin};
 use crm_chat_web_session::{now, Session};
@@ -87,6 +87,7 @@ static FEATURES: Features = Features {
     people: true,
     // The picture someone has now: LinkedIn shows no earlier ones.
     photos: true,
+    group_members: true,
     ..Features::NONE
 };
 
@@ -394,6 +395,7 @@ impl Online {
         }
         self.hub.chat(&chat, |row| {
             convert::chat(row, conversation, &others);
+            row.extra["people"] = people.iter().map(convert::person).collect();
             if !row.group {
                 row.photo = photo.or(row.photo);
                 if let [(with, _)] = &others[..] {
@@ -1020,6 +1022,34 @@ impl Client for Online {
             .member(user)
             .ok_or_else(|| Error::new("LinkedIn has not shown this person here yet"))?;
         self.someone(user, &member)
+    }
+
+    /// As LinkedIn last listed the conversation. A group listed before the
+    /// app kept who is in it is asked for again, with all the others.
+    async fn group_members(&self, chat: &str, _from: Option<&str>) -> Result<MemberPage> {
+        let people = || -> Result<Vec<String>> {
+            let row = self.hub.find_chat(chat)?;
+            let people = row.map(|mut row| row.extra["people"].take());
+            Ok(people
+                .and_then(|people| serde_json::from_value(people).ok())
+                .unwrap_or_default())
+        };
+        let mut found = people()?;
+        if found.is_empty() {
+            self.hub.keep(TOKEN, "")?;
+            self.sync().await?;
+            found = people()?;
+        }
+        if found.is_empty() {
+            return Err(Error::new("LinkedIn did not say who is in this group"));
+        }
+        let mut members = self.hub.members(&found)?;
+        for member in &mut members {
+            if let Some(known) = self.member(&member.person.user) {
+                member.person = self.someone(&member.person.user, &known)?;
+            }
+        }
+        Ok(MemberPage::whole(members))
     }
 
     async fn user_of_chat(&self, chat: &str) -> Result<Option<String>> {

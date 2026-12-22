@@ -7,7 +7,10 @@ use std::sync::{Arc, Mutex, MutexGuard, OnceLock};
 use std::time::Duration;
 
 use crm_chat_core as core;
-use crm_chat_core::{Activity, ChatActivity, Connection, LiveEvent, ReadMark, Receipt, Sending};
+use crm_chat_core::{
+    Activity, ChatActivity, Connection, GroupMember, LiveEvent, Person, ReadMark, Receipt,
+    Relation, Sending,
+};
 use crm_chat_network::pace::Pacer;
 use crm_chat_network::{Error, Result};
 use tokio::sync::Notify;
@@ -202,6 +205,41 @@ impl Hub {
 
     pub fn chats(&self) -> Result<Vec<Chat>> {
         self.state().store.chats()
+    }
+
+    /// People of a group as this device knows them: their names and
+    /// pictures, and the private chat with each (one that says who it is
+    /// with in `extra["with"]`). A client with more to say of them puts it
+    /// over this.
+    pub fn members(&self, users: &[String]) -> Result<Vec<GroupMember>> {
+        let mut direct = std::collections::HashMap::new();
+        for row in self.chats()? {
+            if let Some(with) = row.extra["with"].as_str() {
+                if !row.group && !row.left {
+                    direct.insert(with.to_owned(), row.id.clone());
+                }
+            }
+        }
+        let mut members = Vec::new();
+        for user in users {
+            let person = Person {
+                user: user.clone(),
+                name: self.name_of(user).unwrap_or_else(|| "Someone".to_owned()),
+                photo: self.find_file(&format!("person/{user}"))?,
+                relation: if user == self.me() {
+                    Relation::Me
+                } else {
+                    Relation::None
+                },
+                chat_id: direct.get(user).cloned(),
+                ..Person::default()
+            };
+            members.push(GroupMember {
+                person,
+                ..GroupMember::default()
+            });
+        }
+        Ok(members)
     }
 
     /// The name of a person, for messages and typing.

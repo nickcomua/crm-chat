@@ -34,8 +34,8 @@ use std::sync::{Arc, Mutex};
 use crm_chat_core::{
     Account, Activity, AuthStep, BioText, Chat, ChatPreview, ChatProfile, CommentThread,
     Connection, Contact, ContactMatch, CustomEmoji, ForumTopic, Forward, ForwardTarget, FoundChat,
-    FoundMessage, Joined, LinkTarget, LiveEvent, LivePoint, LiveShare, MediaKind, Membership,
-    Message, MessageActions, MessageDetails, NewLocation, NewPoll, NoticeGroup, Person,
+    FoundMessage, Joined, LinkTarget, LiveEvent, LivePoint, LiveShare, MediaKind, MemberPage,
+    Membership, Message, MessageActions, MessageDetails, NewLocation, NewPoll, NoticeGroup, Person,
     PersonAction, PhotoPage, PostPage, Presence, PushAddress, SavedTopic, Schedule, SendOptions,
     Sender, SharedCount, SharedKind, SharedPage, StickerItem, StickerPack, Story, StoryAuthor,
     TopicInfo, TopicPage, Translation, Upload,
@@ -43,9 +43,9 @@ use crm_chat_core::{
 use crm_chat_network::{
     Albums, ApproveLogin, Archive, AutoDelete, Backfill, CloneLogin, Comments, Contacts,
     CustomEmojis, DeleteChats, DeletedMessages, Deletes, Details, Edits, Error, Forums, Forwards,
-    GroupAdmin, Joining, Jump, Listened, LiveLocations, Locations, LoginInput, LoginKind,
-    LoginMethod, MarkUnread, MatchContacts, MessagePins, Mute, Network, OnlineStatus, OwnBio,
-    OwnPhotos, People, PinChats, Polls, Posts, ProfilePhotos, Profiles, Resend, Result,
+    GroupAdmin, GroupMembers, Joining, Jump, Listened, LiveLocations, Locations, LoginInput,
+    LoginKind, LoginMethod, MarkUnread, MatchContacts, MessagePins, Mute, Network, OnlineStatus,
+    OwnBio, OwnPhotos, People, PinChats, Polls, Posts, ProfilePhotos, Profiles, Resend, Result,
     SavedMessages, SavedTopics, Scheduling, Search, SecretMedia, Stickers, Stories, Translate,
     Typing,
 };
@@ -624,6 +624,9 @@ impl Network for Telegram {
     fn bio(&self) -> Option<&dyn OwnBio> {
         Some(self)
     }
+    fn member_lists(&self) -> Option<&dyn GroupMembers> {
+        Some(self)
+    }
     fn story_feed(&self) -> Option<&dyn Stories> {
         Some(self)
     }
@@ -777,6 +780,10 @@ capability!(OwnPhotos {
     fn delete_own_photo(&self, id: &str, photo: &str) -> PhotoPage;
     fn add_chat_photo(&self, id: &str, chat_id: &str, photo: Upload) -> PhotoPage;
     fn delete_chat_photo(&self, id: &str, chat_id: &str, photo: &str) -> PhotoPage;
+});
+
+capability!(GroupMembers {
+    fn group_members(&self, id: &str, chat_id: &str, from: Option<&str>) -> MemberPage;
 });
 
 capability!(OwnBio {

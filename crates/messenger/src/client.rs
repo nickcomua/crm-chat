@@ -510,6 +510,11 @@ impl Client {
         })
     }
 
+    /// Who is in a chat, as the mailbox lists them.
+    pub fn members(&self, chat: &ChatId) -> Vec<crate::mailbox::Member> {
+        self.mailbox.members(chat)
+    }
+
     /// What to show of the account before the next connect.
     fn overview(&self) -> Overview {
         Overview {

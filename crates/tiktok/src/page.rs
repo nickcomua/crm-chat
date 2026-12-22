@@ -451,6 +451,12 @@ impl Accounts {
         Ok(live.person_of_chat(local(id, chat_id)?))
     }
 
+    /// Who is in a group.
+    pub async fn group_members(&self, id: &str, chat_id: &str) -> Result<core::MemberPage, String> {
+        let live = self.live(id).await?;
+        live.members(local(id, chat_id)?).ok_or_else(|| "This is not a group".into())
+    }
+
     /// The chat with someone this account has written with; a new one is
     /// started in TikTok itself.
     pub async fn person_chat(&self, id: &str, user: &str) -> Result<core::ChatPreview, String> {

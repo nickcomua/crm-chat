@@ -157,6 +157,8 @@ export const FEATURES = [
   'ownPhotos',
   // Seeing and changing this account's own bio.
   'ownBio',
+  // Who is in a group, for its profile.
+  'groupMembers',
   // Messages through the phone's carrier (SMS, MMS), allowed by the person.
   'carrierTexts',
   // Stories, always seen unseen.
@@ -221,6 +223,7 @@ const ownFeatures: Readonly<Record<Network, ReadonlyArray<Feature>>> = {
     'profilePhotos',
     'ownPhotos',
     'ownBio',
+    'groupMembers',
     'stories',
   ],
   // Instagram: voice messages, pinning, muting, marking chats unread, message
@@ -238,6 +241,7 @@ const ownFeatures: Readonly<Record<Network, ReadonlyArray<Feature>>> = {
     'groupAdmin',
     'people',
     'profilePhotos',
+    'groupMembers',
     'stories',
     'posts',
   ],
@@ -255,6 +259,7 @@ const ownFeatures: Readonly<Record<Network, ReadonlyArray<Feature>>> = {
     'deleteChat',
     'people',
     'profilePhotos',
+    'groupMembers',
   ],
   // Discord: voice messages (the page's Opus in Ogg, sent as Discord's
   // voice message), its servers' stickers, muting, closing a DM, marking
@@ -273,10 +278,20 @@ const ownFeatures: Readonly<Record<Network, ReadonlyArray<Feature>>> = {
     'people',
     'profilePhotos',
     'ownBio',
+    'groupMembers',
   ],
   // Signal: voice messages, and this account's own bio (its "about").
   // Muting, pinning and archiving stay on the phone.
-  signal: ['photos', 'files', 'voice', 'search', 'profile', 'ownBio', 'resend'],
+  signal: [
+    'photos',
+    'files',
+    'voice',
+    'search',
+    'profile',
+    'ownBio',
+    'groupMembers',
+    'resend',
+  ],
   // Google Messages: SMS, MMS and RCS through the phone.
   googlemessages: [
     'photos',
@@ -306,19 +321,28 @@ const ownFeatures: Readonly<Record<Network, ReadonlyArray<Feature>>> = {
     'search',
     'profile',
     'ownBio',
+    'groupMembers',
     'resend',
   ],
   // LinkedIn: text, files, reactions, edits, deletes, typing. It takes voice
   // messages in one format only, which the page does not record.
-  linkedin: ['photos', 'files', 'mute', 'search', 'profile', 'resend'],
+  linkedin: [
+    'photos',
+    'files',
+    'mute',
+    'search',
+    'profile',
+    'groupMembers',
+    'resend',
+  ],
   // X: text, photos, videos, reactions. Its encrypted chats (X Chat) are
   // listed, and to be read in X.
-  x: ['photos', 'search', 'profile', 'ownBio', 'resend'],
+  x: ['photos', 'search', 'profile', 'ownBio', 'groupMembers', 'resend'],
   // TikTok: text, replies and reactions. The client cannot send photos,
   // videos, files or voice messages yet: the shell says so
   // (crates/tiktok/src/page.rs). Groups, who the people in the chats are,
   // and their pictures. Next: those, then mute, pinChats, stickers.
-  tiktok: ['groupAdmin', 'people', 'profilePhotos', 'resend'],
+  tiktok: ['groupAdmin', 'people', 'profilePhotos', 'groupMembers', 'resend'],
 }
 
 /**

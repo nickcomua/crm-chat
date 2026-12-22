@@ -303,6 +303,23 @@ impl State {
         })
     }
 
+    /// Who is in a group, this account last; those TikTok has not named are
+    /// numbers, as in the chat.
+    pub fn members(&self, viewer: &Viewer, chat: &str) -> Option<core::MemberPage> {
+        let info = &self.chats.get(chat).filter(|chat| chat.info.kind == GROUP)?.info;
+        let others = info.participants.iter().copied().filter(|user| *user != viewer.me);
+        let member = |user: i64| core::GroupMember {
+            person: self.person(viewer, user).unwrap_or_else(|| core::Person {
+                user: user.to_string(),
+                name: self.name_or_number(user),
+                relation: if user == viewer.me { core::Relation::Me } else { core::Relation::None },
+                ..core::Person::default()
+            }),
+            ..core::GroupMember::default()
+        };
+        Some(core::MemberPage::whole(others.chain([viewer.me]).map(member).collect()))
+    }
+
     /// Someone's picture, as large as TikTok gave it, as a message of theirs
     /// with one photo.
     pub fn profile_photo(&self, viewer: &Viewer, user: i64) -> Option<core::Message> {

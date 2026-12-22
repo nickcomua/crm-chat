@@ -151,6 +151,14 @@ Feature: Moving around
     When A chooses Go to first message
     Then the first message shows at once, without a popup
 
+  @needs:groupMembers
+  Scenario: A group's profile lists who is in it, and a member opens their chat
+    Given A and B are in the group "Test group"
+    When A opens the profile of the group "Test group"
+    Then its members are listed, A as "You" and B
+    When A chooses B among the members
+    Then the chat with B is open
+
   @needs:profile
   Scenario: A chat's name opens its profile, whose Media tab opens the viewer
     Given B sends a photo

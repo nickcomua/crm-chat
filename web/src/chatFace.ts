@@ -226,6 +226,8 @@ export type ChatLine = typeof ChatLine.Type
 
 /** A tab of a chat's profile: Saved Messages' chats, or shared media. */
 export const SharedTab = Schema.Literals([
+  // Who is in a group (people.ts).
+  'members',
   'chats',
   'messages',
   'media',

@@ -21,14 +21,14 @@
 
 use crm_chat_core::{
     Account, Activity, AuthStep, BackupCheck, BackupMethod, BackupState, ChatPreview, Connection,
-    LiveEvent, MediaKind, Message, MessageActions, NoticeGroup, Person, PersonAction, PhotoPage,
-    PushAddress, SendOptions, Upload,
+    LiveEvent, MediaKind, MemberPage, Message, MessageActions, NoticeGroup, Person, PersonAction,
+    PhotoPage, PushAddress, SendOptions, Upload,
 };
 use crm_chat_network::paste::{self, Wanted};
 use crm_chat_network::{
-    Archive, Backup, DeleteChats, Deletes, DialogKind, Edits, Error, LoginInput, LoginKind,
-    LoginMethod, LoginPage, MarkUnread, Mute, Network, People, ProfilePhotos, Requests, Result,
-    Typing, WindowLogin,
+    Archive, Backup, DeleteChats, Deletes, DialogKind, Edits, Error, GroupMembers, LoginInput,
+    LoginKind, LoginMethod, LoginPage, MarkUnread, Mute, Network, People, ProfilePhotos, Requests,
+    Result, Typing, WindowLogin,
 };
 
 use crate::page::{valid_id, Accounts};
@@ -386,6 +386,10 @@ impl Network for Accounts {
         Some(self)
     }
 
+    fn member_lists(&self) -> Option<&dyn GroupMembers> {
+        Some(self)
+    }
+
     fn photos_of(&self) -> Option<&dyn ProfilePhotos> {
         Some(self)
     }
@@ -540,6 +544,20 @@ impl People for Accounts {
     }
 }
 
+/// As the mailbox lists a group.
+#[cfg_attr(not(target_os = "emscripten"), crm_chat_network::async_trait)]
+#[cfg_attr(target_os = "emscripten", crm_chat_network::async_trait(?Send))]
+impl GroupMembers for Accounts {
+    async fn group_members(
+        &self,
+        id: &str,
+        chat_id: &str,
+        _from: Option<&str>,
+    ) -> Result<MemberPage> {
+        Ok(Accounts::group_members(self, id, chat_id).await?)
+    }
+}
+
 /// Only the current photo: the header names no others.
 #[cfg_attr(not(target_os = "emscripten"), crm_chat_network::async_trait)]
 #[cfg_attr(target_os = "emscripten", crm_chat_network::async_trait(?Send))]
@@ -625,7 +643,8 @@ mod tests {
                 "requests",
                 "deleteChat",
                 "people",
-                "profilePhotos"
+                "profilePhotos",
+                "groupMembers"
             ]
         );
         for name in [

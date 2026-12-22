@@ -840,6 +840,16 @@ async fn handle_dispatch(
                 });
             }
         }
+        "CHANNEL_RECIPIENT_ADD" | "CHANNEL_RECIPIENT_REMOVE" => {
+            let user = data.get("user").cloned().unwrap_or_default();
+            if let (Some(channel), Ok(user)) = (
+                data.get("channel_id").and_then(|id| id.as_str()),
+                serde_json::from_value::<twilight_model::user::User>(user),
+            ) {
+                let here = event_name == "CHANNEL_RECIPIENT_ADD";
+                state.write().await.recipient(channel, &user, here);
+            }
+        }
         // Left, removed from, or ended: the DM or group DM goes.
         "CHANNEL_DELETE" => {
             if let Ok(ch) = serde_json::from_value::<WirePrivateChannel>(data) {

@@ -669,7 +669,7 @@ export const LoadSharedMedia = Command.make(
     Effect.tryPromise(() =>
       // Saved Messages' Chats tab is its topics, not a search; Messages
       // lists what was saved from one of them.
-      tab === 'chats' || tab === 'posts'
+      tab === 'chats' || tab === 'posts' || tab === 'members'
         ? Promise.resolve({ lines: [], next: undefined })
         : tab === 'messages'
           ? savedTopicMessages(accountId, topic ?? '', from)

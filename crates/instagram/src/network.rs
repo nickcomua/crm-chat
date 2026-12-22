@@ -31,15 +31,15 @@
 use std::path::PathBuf;
 
 use crm_chat_core::{
-    Account, AuthStep, Chat, ChatPreview, Connection, LinkMedia, LiveEvent, MediaKind, Message,
-    MessageActions, NoticeGroup, Person, PersonAction, PhotoPage, PostPage, PushAddress,
+    Account, AuthStep, Chat, ChatPreview, Connection, LinkMedia, LiveEvent, MediaKind, MemberPage,
+    Message, MessageActions, NoticeGroup, Person, PersonAction, PhotoPage, PostPage, PushAddress,
     SendOptions, Story, StoryAuthor, Upload,
 };
 use crm_chat_network::paste::{self, Wanted};
 use crm_chat_network::{
-    notices, DeleteChats, Deletes, Edits, Error, GroupAdmin, LinkDownloads, LinkSlot, LoginInput,
-    LoginKind, LoginMethod, LoginPage, MarkUnread, Mute, Network, People, PinChats, Posts,
-    ProfilePhotos, Requests, Result, Stories, WindowLogin,
+    notices, DeleteChats, Deletes, Edits, Error, GroupAdmin, GroupMembers, LinkDownloads, LinkSlot,
+    LoginInput, LoginKind, LoginMethod, LoginPage, MarkUnread, Mute, Network, People, PinChats,
+    Posts, ProfilePhotos, Requests, Result, Stories, WindowLogin,
 };
 
 use crate::page::{valid_id, Accounts, LinkTarget};
@@ -424,6 +424,10 @@ impl Network for Accounts {
         Some(self)
     }
 
+    fn member_lists(&self) -> Option<&dyn GroupMembers> {
+        Some(self)
+    }
+
     fn photos_of(&self) -> Option<&dyn ProfilePhotos> {
         Some(self)
     }
@@ -627,6 +631,20 @@ impl People for Accounts {
     }
 }
 
+/// As the inbox lists a group.
+#[cfg_attr(not(target_os = "emscripten"), crm_chat_network::async_trait)]
+#[cfg_attr(target_os = "emscripten", crm_chat_network::async_trait(?Send))]
+impl GroupMembers for Accounts {
+    async fn group_members(
+        &self,
+        id: &str,
+        chat_id: &str,
+        _from: Option<&str>,
+    ) -> Result<MemberPage> {
+        Ok(Accounts::group_members(self, id, chat_id).await?)
+    }
+}
+
 /// Only the current photo: Instagram keeps no others.
 #[cfg_attr(not(target_os = "emscripten"), crm_chat_network::async_trait)]
 #[cfg_attr(target_os = "emscripten", crm_chat_network::async_trait(?Send))]
@@ -751,6 +769,7 @@ mod tests {
                 "groupAdmin",
                 "people",
                 "profilePhotos",
+                "groupMembers",
                 "stories",
                 "posts"
             ]

@@ -28,13 +28,13 @@
 //! [`sendable`]: Network::sendable
 
 use crm_chat_core::{
-    Account, AuthStep, Chat, ChatPreview, Connection, LiveEvent, MediaKind, Message, MessageActions, Person,
+    Account, AuthStep, Chat, ChatPreview, Connection, LiveEvent, MediaKind, MemberPage, Message, MessageActions, Person,
     PersonAction, PhotoPage,
     PushAddress, SendOptions, Upload,
 };
 use crm_chat_network::paste::{self, Wanted};
 use crm_chat_network::{
-    Deletes, Error, GroupAdmin, LoginInput, LoginKind, LoginMethod, LoginPage, Network, People,
+    Deletes, Error, GroupAdmin, GroupMembers, LoginInput, LoginKind, LoginMethod, LoginPage, Network, People,
     ProfilePhotos, Resend,
     Result,
     WindowLogin,
@@ -356,6 +356,10 @@ impl Network for Accounts {
         Some(self)
     }
 
+    fn member_lists(&self) -> Option<&dyn GroupMembers> {
+        Some(self)
+    }
+
     fn photos_of(&self) -> Option<&dyn ProfilePhotos> {
         Some(self)
     }
@@ -456,6 +460,21 @@ impl People for Accounts {
     }
 }
 
+/// As the inbox lists a group: the first page of its people, which is all
+/// the page itself shows.
+#[cfg_attr(not(target_os = "emscripten"), crm_chat_network::async_trait)]
+#[cfg_attr(target_os = "emscripten", crm_chat_network::async_trait(?Send))]
+impl GroupMembers for Accounts {
+    async fn group_members(
+        &self,
+        id: &str,
+        chat_id: &str,
+        _from: Option<&str>,
+    ) -> Result<MemberPage> {
+        Ok(Accounts::group_members(self, id, chat_id).await?)
+    }
+}
+
 /// Someone's picture, the largest the IM's profile answer has. TikTok keeps
 /// no older ones, and groups have none.
 #[cfg_attr(not(target_os = "emscripten"), crm_chat_network::async_trait)]
@@ -531,7 +550,7 @@ mod tests {
         assert!(network.sendable().is_empty());
         let capabilities = network.capabilities();
         // The page's row for TikTok (`web/src/networks.ts`).
-        assert_eq!(capabilities.page_features(), ["groupAdmin", "people", "profilePhotos", "resend"]);
+        assert_eq!(capabilities.page_features(), ["groupAdmin", "people", "profilePhotos", "groupMembers", "resend"]);
         for name in ["delete", "resend", "loginWindow", "readReceipts", "groups"] {
             assert!(capabilities.has(name), "{name}");
         }

@@ -5,8 +5,8 @@
 use std::sync::Arc;
 
 use crm_chat_core::{
-    Activity, ChatProfile, Contact, ContactMatch, Person, PersonAction, PhotoPage, PostPage, Story,
-    StoryAuthor,
+    Activity, ChatProfile, Contact, ContactMatch, MemberPage, Person, PersonAction, PhotoPage,
+    PostPage, Story, StoryAuthor,
 };
 use crm_chat_network::pace::{paused_text, Pacer};
 use crm_chat_network::{Error, Result};
@@ -87,6 +87,10 @@ impl Client for Guard {
 
     async fn create_group(&self, title: &str, members: &[String]) -> Result<String> {
         self.client()?.create_group(title, members).await
+    }
+
+    async fn group_members(&self, chat: &str, from: Option<&str>) -> Result<MemberPage> {
+        self.client()?.group_members(chat, from).await
     }
 
     async fn leave_group(&self, chat: &str) -> Result<()> {

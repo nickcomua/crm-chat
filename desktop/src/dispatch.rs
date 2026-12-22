@@ -1182,6 +1182,11 @@ pub(crate) async fn call(network: &dyn Network, command: &str, a: &Args) -> Resu
                 .set_carrier_texts(&a.id()?, a.req("on")?)
                 .await?,
         ),
+        "group_members" => json(
+            has(n.member_lists(), v::GROUP_MEMBERS)?
+                .group_members(&a.id()?, &a.chat()?, a.opt::<String>("from")?.as_deref())
+                .await?,
+        ),
         "own_bio" => json(has(n.bio(), v::OWN_BIO)?.own_bio(&a.id()?).await?),
         "own_bio_now" => json(has(n.bio(), v::OWN_BIO)?.own_bio_now(&a.id()?).await?),
         "set_own_bio" => json(

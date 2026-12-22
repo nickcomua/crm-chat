@@ -27,9 +27,9 @@ use base64::engine::general_purpose::STANDARD;
 use base64::Engine as _;
 use crm_chat_core::{
     Account, Activity, AuthStep, BioRule, BioText, Chat, ChatActivity, ChatKind, ChatPreview,
-    Connection, ForumTopic, Forward, ForwardOrigin, LiveEvent, Media, MediaKind, Message,
-    MessageActions, Network, NewPoll, Person, PersonAction, PhotoPage, Poll, Reaction, Receipt,
-    Relation, Reply, Sender, TopicInfo, TopicPage, Upload,
+    Connection, ForumTopic, Forward, ForwardOrigin, GroupMember, LiveEvent, Media, MediaKind,
+    MemberPage, MemberRole, Message, MessageActions, Network, NewPoll, Person, PersonAction,
+    PhotoPage, Poll, Reaction, Receipt, Relation, Reply, Sender, TopicInfo, TopicPage, Upload,
 };
 use crm_chat_network::pace::{self, wall_clock, Clock, Pacer};
 use crm_chat_network::renewal;
@@ -3178,6 +3178,37 @@ impl Accounts {
         }
     }
 
+    /// Who is in a group DM, its owner first.
+    pub async fn group_members(&self, id: &str, chat_id: &str) -> Result<MemberPage, String> {
+        let rt = self.active(id).await?;
+        let channel = strip_account_prefix(id, chat_id)?;
+        let client = rt.client()?.clone();
+        let chats = client.chats().await.map_err(|err| err.to_string())?;
+        let group = chats
+            .into_iter()
+            .find(|chat| chat.id == channel && chat.kind == dmodel::ChatKind::Group)
+            .ok_or("Discord lists the members of group DMs only")?;
+        let me = client.current_user_id().await;
+        let mut members = Vec::new();
+        for user in group.recipient_ids.iter().chain([&me]) {
+            let known = client.known_user(user).await.unwrap_or(dmodel::Sender {
+                id: user.clone(),
+                name: "Someone on Discord".to_owned(),
+                username: String::new(),
+                avatar_url: None,
+            });
+            members.push(GroupMember {
+                person: self.person_of(&rt, id, &known, String::new()).await?,
+                role: if group.owner_id.as_ref() == Some(user) {
+                    MemberRole::Owner
+                } else {
+                    MemberRole::Member
+                },
+            });
+        }
+        Ok(MemberPage::whole(members))
+    }
+
     /// Friend requests, blocks and the rest, each as Discord's own button
     /// sends it, and only on the person's tap.
     pub async fn relate(
@@ -3839,6 +3870,7 @@ mod tests {
             muted: false,
             icon_url: None,
             recipient_ids: vec!["20".into()],
+            owner_id: None,
             topics: Vec::new(),
         }
     }
@@ -3908,6 +3940,7 @@ mod tests {
             muted: false,
             icon_url: Some("https://cdn.discordapp.com/avatars/20/abc.png?size=128".into()),
             recipient_ids: vec!["20".into()],
+            owner_id: None,
             topics: Vec::new(),
         };
         let p_dialog = convert_preview("dc-1", &dialog, &mut inner);
@@ -3930,6 +3963,7 @@ mod tests {
             muted: true,
             icon_url: None,
             recipient_ids: Vec::new(),
+            owner_id: None,
             topics: vec![dmodel::Topic {
                 id: "201".into(),
                 forum_id: "200".into(),
