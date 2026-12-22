@@ -603,6 +603,37 @@ export const uiOnly = [
     await w.messageMenu(bubble.id)
     await w.choose('Details')
   }],
+  [/^A opens the menu of "([^"]*)"$/u, async (w, a) => w.messageMenu((await sentWith(w, a.text(0))).id)],
+  [/^the message menu offers reactions$/u, async w => eventually(DEFAULT, async () => (await w.page.getByRole('menu', { name: 'Message menu' }).getByRole('button', { name: /^React / }).count()) > 0, 'the menu has reactions')],
+  [/^the message menu has "([^"]*)" and no "([^"]*)"$/u, async (w, a) => {
+    const menu = w.page.getByRole('menu', { name: 'Message menu' })
+    if ((await menu.getByRole('menuitem', { name: a.text(0), exact: true }).count()) === 0) throw new Error(`the menu has no ${a.text(0)}`)
+    if ((await menu.getByRole('menuitem', { name: a.text(1), exact: true }).count()) > 0) throw new Error(`the menu has ${a.text(1)}`)
+    await w.page.press('Escape')
+  }],
+  // Through the selection's Delete where the message's own menu has none.
+  [/^A deletes "([^"]*)" as its Delete dialog offers$/u, async (w, a) => {
+    const { id } = await sentWith(w, a.text(0))
+    await w.messageMenu(id)
+    const menu = w.page.getByRole('menu', { name: 'Message menu' })
+    if ((await menu.getByRole('menuitem', { name: 'Delete', exact: true }).count()) > 0) {
+      await w.choose('Delete')
+    } else {
+      await w.choose('Select')
+      await w.page.getByRole('button', { name: 'Delete', exact: true }).click()
+    }
+    const dialog = w.page.getByRole('dialog', { name: /^Delete/ })
+    const offered = dialog.getByRole('button', { name: 'Delete', exact: true })
+    const refused = dialog.getByRole('button', { name: 'Close', exact: true })
+    await eventually(DEFAULT, async () => (await refused.count()) > 0 || ((await offered.count()) > 0 && (await offered.isEnabled())), 'the dialog says what the network allows')
+    w.toldOnlyOwn = (await refused.count()) > 0 && /only your own messages/.test(await dialog.textContent())
+    await (w.toldOnlyOwn ? refused : offered).click()
+  }],
+  [/^"([^"]*)" is gone, or A was told that only its own messages can be deleted$/u, async (w, a) => {
+    if (w.toldOnlyOwn) return
+    await eventually(DEFAULT, async () => (await w.bubble(a.text(0))) === undefined, 'the message is gone')
+    await stays(2_000, async () => (await w.bubble(a.text(0))) === undefined && (await w.page.getByRole('alert').count()) === 0, 'the message stays gone, and nothing was refused')
+  }],
   [/^the Details show the time to the second$/u, async w => eventually(DEFAULT, async () => /\d{1,2}:\d{2}:\d{2}/.test(await w.pageText()), 'the time to the second')],
   [/^the Details show the message, sender and chat ids$/u, async w => eventually(DEFAULT, async () => { const t = await w.pageText(); return /Message ID/i.test(t) && /Chat ID/i.test(t) }, 'the ids')],
   [/^the Details show the photo's size, type and dimensions$/u, async w => eventually(DEFAULT, async () => { const t = await w.pageText(); return /image\/(png|jpeg)/.test(t) && /\d+ ?[×x] ?\d+/.test(t) }, "the photo's size, type and dimensions")],

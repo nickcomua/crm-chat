@@ -61,6 +61,7 @@ import { Message } from './message'
 import {
   accountOfChat,
   canInChat,
+  networkName,
   networkOfChat,
   selectedNetwork,
   takesStickers,
@@ -385,11 +386,15 @@ export const deleteDialog = (model: Model, h: Html.H<Message>) => {
   if (Option.isNone(model.deleting)) {
     return null
   }
-  const { chatId, messageIds, forAll, canForAll } = model.deleting.value
+  const { chatId, messageIds, forAll, canForAll, canForSelf, asking } =
+    model.deleting.value
   const chat = model.accounts
     .find(account => account.id === model.selectedAccountId)
     ?.chats.find(known => known.id === chatId)
   const many = messageIds.length > 1
+  const network = networkName[networkOfChat(model, chatId)]
+  // Not every network deletes for oneself alone, nor what others wrote.
+  const refused = !canForAll && !canForSelf
   return h.div.class(dialogBackdrop).children(
     h.div
       .class(dialogClass)
@@ -407,11 +412,18 @@ export const deleteDialog = (model: Model, h: Html.H<Message>) => {
         h.p
           .class('m-0 mb-3 text-[15px]')
           .children(
-            many
-              ? 'Are you sure you want to delete these messages?'
-              : 'Are you sure you want to delete this message?',
+            refused
+              ? `${network} deletes only your own messages.`
+              : many
+                ? 'Are you sure you want to delete these messages?'
+                : 'Are you sure you want to delete this message?',
           ),
-        canForAll
+        canForAll && !canForSelf
+          ? h.p
+              .class('m-0 mb-3 text-[14px] text-tg-muted')
+              .children(`On ${network} it goes for everyone.`)
+          : null,
+        canForAll && canForSelf
           ? h.label
               .class('mb-2 flex cursor-pointer items-center gap-3 text-[15px]')
               .children(
@@ -425,20 +437,21 @@ export const deleteDialog = (model: Model, h: Html.H<Message>) => {
                   : 'Delete for everyone',
               )
           : null,
-        h.div
-          .class('flex justify-end gap-1')
-          .children(
-            h.button
-              .class(primaryButton)
-              .attrs({ type: 'button' })
-              .on('click', Message.ClosedDeleteDialog())
-              .children('Cancel'),
-            h.button
-              .class(`${primaryButton} text-tg-danger`)
-              .attrs({ type: 'button' })
-              .on('click', Message.ConfirmedDelete())
-              .children('Delete'),
-          ),
+        h.div.class('flex justify-end gap-1').children(
+          h.button
+            .class(primaryButton)
+            .attrs({ type: 'button' })
+            .on('click', Message.ClosedDeleteDialog())
+            .children(refused ? 'Close' : 'Cancel'),
+          refused
+            ? null
+            : h.button
+                .class(`${primaryButton} text-tg-danger`)
+                .attrs({ type: 'button' })
+                .disabled(asking)
+                .on('click', Message.ConfirmedDelete())
+                .children('Delete'),
+        ),
       ),
   )
 }

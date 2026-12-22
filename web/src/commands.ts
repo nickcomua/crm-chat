@@ -243,6 +243,34 @@ export const LoadMessageActions = Command.make(
     ),
 )
 
+/** What may be done to every one of the messages chosen to delete. */
+export const LoadDeletable = Command.make(
+  'LoadDeletable',
+  {
+    args: {
+      accountId: Schema.String,
+      chatId: Schema.String,
+      messageIds: Schema.Array(Schema.String),
+    },
+  },
+  ({ accountId, chatId, messageIds }) =>
+    Effect.forEach(
+      messageIds,
+      messageId =>
+        Effect.tryPromise(() => messageActions(accountId, chatId, messageId)),
+      { concurrency: 8 },
+    ).pipe(
+      Effect.map(all => ({
+        canForAll: all.every(actions => actions.canDeleteForAll),
+        canForSelf: all.every(actions => actions.canDeleteForSelf),
+      })),
+      Effect.option,
+      Effect.map(allowed =>
+        Message.LoadedDeletable({ chatId, messageIds, allowed }),
+      ),
+    ),
+)
+
 export const EditMessage = Command.make(
   'EditMessage',
   {

@@ -386,6 +386,17 @@ export const Message = UiSchema.TaggedEnum({
     messageId: Schema.String,
     actions: MessageActions,
   },
+  LoadedDeletable: {
+    chatId: Schema.String,
+    messageIds: Schema.Array(Schema.String),
+    // None when the network did not say.
+    allowed: Schema.Option(
+      Schema.Struct({
+        canForAll: Schema.Boolean,
+        canForSelf: Schema.Boolean,
+      }),
+    ),
+  },
   ClosedMessageMenu: {},
   ClickedReply: { chatId: Schema.String, messageId: Schema.String },
   SwipedReply: { messageId: Schema.String },

@@ -22,6 +22,7 @@ import {
   LoadAround,
   LoadChatProfile,
   LoadCustomEmoji,
+  LoadDeletable,
   LoadMessageActions,
   LoadNewer,
   LoadPinned,
@@ -389,6 +390,17 @@ test('editing puts the text in the composer and saves it with Send', () => {
   }).pipe(Effect.scoped, Effect.runSync)
 })
 
+/** The network's answer on deleting these messages of Ann's chat. */
+const deletable = (
+  messageIds: ReadonlyArray<string>,
+  allowed: { canForAll: boolean; canForSelf: boolean },
+) =>
+  Message.LoadedDeletable({
+    chatId: 'a:1',
+    messageIds,
+    allowed: Option.some(allowed),
+  })
+
 test('deleting asks first, then deletes for everyone or only here', () => {
   Effect.gen(function* () {
     const s = yield* Story.make(App, {})
@@ -396,6 +408,10 @@ test('deleting asks first, then deletes for everyone or only here', () => {
       Message.ClickedDelete({ chatId: 'a:1', messageIds: ['2097152'] }),
     )
     expect(Option.getOrUndefined(s.model.deleting)?.forAll).toBe(true)
+    s.resolve(
+      LoadDeletable,
+      deletable(['2097152'], { canForAll: true, canForSelf: true }),
+    )
     s.send(Message.ToggledDeleteForAll()).send(Message.ConfirmedDelete())
     expect(pendingArgs(s, 'DeleteChosen')).toMatchObject([
       { accountId: 'a', chatId: 'a:1', messageIds: ['2097152'], revoke: false },
@@ -403,6 +419,36 @@ test('deleting asks first, then deletes for everyone or only here', () => {
     expect(s.model.faces.find(item => item.id === 'a:1')?.lines).toHaveLength(1)
     s.resolve(DeleteChosen, quiet)
   }).pipe(Effect.scoped, Effect.runSync)
+})
+
+test('the delete dialog offers what the network allows for these messages', () => {
+  const answered = (allowed: { canForAll: boolean; canForSelf: boolean }) =>
+    Effect.gen(function* () {
+      const s = yield* Story.make(App, {})
+      s.given(openAnn).send(
+        Message.ClickedDelete({ chatId: 'a:1', messageIds: ['2097152'] }),
+      )
+      expect(Option.getOrUndefined(s.model.deleting)?.asking).toBe(true)
+      s.resolve(LoadDeletable, deletable(['2097152'], allowed))
+      return Option.getOrUndefined(s.model.deleting)
+    }).pipe(Effect.scoped, Effect.runSync)
+  // Messenger: its own messages, for everyone and no other way.
+  expect(answered({ canForAll: true, canForSelf: false })).toMatchObject({
+    asking: false,
+    forAll: true,
+    canForSelf: false,
+  })
+  // WhatsApp: another's message, only here.
+  expect(answered({ canForAll: false, canForSelf: true })).toMatchObject({
+    forAll: false,
+    canForAll: false,
+  })
+  // Messenger: another's message, not at all.
+  expect(answered({ canForAll: false, canForSelf: false })).toMatchObject({
+    forAll: false,
+    canForAll: false,
+    canForSelf: false,
+  })
 })
 
 test('a refused edit or deletion is taken back', () => {
@@ -434,7 +480,15 @@ test('a refused edit or deletion is taken back', () => {
         chatId: 'a:1',
         messageIds: before.map(item => item.id ?? ''),
       }),
-    ).send(Message.ConfirmedDelete())
+    )
+    s.resolve(
+      LoadDeletable,
+      deletable(
+        before.map(item => item.id ?? ''),
+        { canForAll: true, canForSelf: true },
+      ),
+    )
+    s.send(Message.ConfirmedDelete())
     expect(linesNow()).toEqual([])
     expect(pendingArgs(s, 'DeleteChosen')).toMatchObject([{ before }])
     s.resolve(

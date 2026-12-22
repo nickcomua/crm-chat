@@ -459,13 +459,16 @@ export const Model = Schema.Struct({
   forward: Schema.Option(ForwardPicker),
   forwards: Schema.Array(ForwardRun),
   forwardCount: Schema.Number,
-  // The delete dialog: which messages, and whether for everyone.
+  // The delete dialog: which messages, whether for everyone, and what their
+  // network allows for all of them (asked: it has not said yet).
   deleting: Schema.Option(
     Schema.Struct({
       chatId: Schema.String,
       messageIds: Schema.Array(Schema.String),
       forAll: Schema.Boolean,
       canForAll: Schema.Boolean,
+      canForSelf: Schema.Boolean,
+      asking: Schema.Boolean,
     }),
   ),
   // A chat row's context menu: pin, archive, mute, read.
@@ -5381,16 +5384,55 @@ export const update = AppDef.update({
       (chat?.kind !== 'Saved' &&
         lines.length > 0 &&
         lines.every(line => line.mine || chat?.kind === 'Dialog'))
-    return $.evolve({
+    const asking =
+      menuActions === undefined &&
+      !model.fixturePreview &&
+      model.selectedAccountId !== '' &&
+      messageIds.every(id => isServerId(id, networkOfChat(model, chatId)))
+    const next = $.evolve({
       messageMenu: Option.none(),
       deleting: Option.some({
         chatId,
         messageIds,
         forAll: canForAll,
         canForAll,
+        canForSelf: menuActions?.canDeleteForSelf ?? true,
+        asking,
       }),
     })
+    return asking
+      ? next.run(
+          Commands.LoadDeletable.make({
+            accountId: model.selectedAccountId,
+            chatId,
+            messageIds,
+          }),
+        )
+      : next
   },
+  // What the network allows for every message chosen; without an answer the
+  // first guess stays.
+  LoadedDeletable: ($, { chatId, messageIds, allowed }) =>
+    $.evolve({
+      deleting: deleting =>
+        Option.map(deleting, current =>
+          current.chatId !== chatId ||
+          current.messageIds.join() !== messageIds.join()
+            ? current
+            : {
+                ...current,
+                asking: false,
+                ...Option.match(allowed, {
+                  onNone: () => ({}),
+                  onSome: ({ canForAll, canForSelf }) => ({
+                    canForAll,
+                    canForSelf,
+                    forAll: canForAll,
+                  }),
+                }),
+              },
+        ),
+    }),
   ToggledDeleteForAll: $ =>
     $.evolve({
       deleting: deleting =>
