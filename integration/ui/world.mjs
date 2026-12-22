@@ -153,6 +153,7 @@ const readThread = () => {
       sender: m.querySelector('.tg-sender')?.textContent.trim() ?? '',
       quote: m.querySelector('.tg-reply-quote') === null ? undefined : textOf(m.querySelector('.tg-reply-quote')).trim(),
       forwarded: m.querySelector('.tg-forwarded') === null ? undefined : textOf(m.querySelector('.tg-forwarded')).trim(),
+      forwardedLeads: m.querySelector('button.tg-forwarded') !== null,
       edited: m.querySelector('.tg-edited-mark') !== null,
       // Deleted, or view-once media Telegram destroyed, kept here.
       deleted: m.classList.contains('tg-deleted') || m.querySelector('.tg-deleted-mark, .tg-destroyed') !== null,
@@ -210,6 +211,9 @@ export const NETWORK_NAMES = {
   linkedin: 'LinkedIn',
   x: 'X',
 }
+
+/** The networks that say a message was forwarded, and not whose it was. */
+export const NAMES_NO_ORIGIN = ['whatsapp', 'discord']
 
 /** The chat rows of one network, when the accounts are on several. */
 const rowsOf = network => `.chat-row:has(.tg-network-badge[aria-label="${NETWORK_NAMES[network]}"])`

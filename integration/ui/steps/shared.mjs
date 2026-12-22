@@ -14,7 +14,7 @@ import { setTimeout as delay } from 'node:timers/promises'
 
 import { attachFiles, chooseNetwork, chooseTelegram, giveCamera, holdAndLock } from '../../driver.mjs'
 import { mockChat, parseChat, parseKind, parseMsg, showChat, showMsg } from '../sentence.mjs'
-import { DEFAULT, NETWORK_NAMES, QUIET, Skip, eventually, short, stays } from '../world.mjs'
+import { DEFAULT, NAMES_NO_ORIGIN, NETWORK_NAMES, QUIET, Skip, eventually, short, stays } from '../world.mjs'
 import { B_PHONE, contactsShared } from './contacts.mjs'
 import { places } from './places.mjs'
 
@@ -1463,7 +1463,16 @@ export const shared = [
   ['{msg} shows the reaction {emoji} from A', async (w, a) => withBubble(w, parseMsg(a.text(0)), a.bound(), b => b.reactions.some(r => r.label.startsWith(`${a.text(1)} `) && r.chosen), `A's ${a.text(1)} shows, highlighted`)],
   ['{msg} shows the reaction {emoji} from B', async (w, a) => withBubble(w, parseMsg(a.text(0)), a.bound(), b => b.reactions.some(r => r.label.startsWith(`${a.text(1)} `) && (!r.chosen || r.count > 1)), `B's ${a.text(1)} shows`)],
   ['{msg} shows no reactions', async (w, a) => stayBubble(w, parseMsg(a.text(0)), a.bound(), b => b.reactions.length === 0, 'no reactions show')],
-  ['{msg} shows it was forwarded from B', async (w, a) => withBubble(w, parseMsg(a.text(0)), a.bound(), b => b.forwarded?.includes(nameOf(w.b)) === true, 'Forwarded from B')],
+  [
+    '{msg} shows it was forwarded from B',
+    async (w, a) => {
+      // Where the network does not say whose it was, the page says no more,
+      // and has nothing to press.
+      const named = !NAMES_NO_ORIGIN.includes(w.pose)
+      const test = b => (named ? b.forwarded?.includes(nameOf(w.b)) === true && b.forwardedLeads : b.forwarded === 'Forwarded' && !b.forwardedLeads)
+      await withBubble(w, parseMsg(a.text(0)), a.bound(), test, named ? 'Forwarded from B' : 'Forwarded, and nothing more')
+    },
+  ],
   ['{msg} shows {text} as bold', async (w, a) => withBubble(w, parseMsg(a.text(0)), a.bound(), b => b.bold.includes(a.text(1)), `${a.text(1)} is bold`)],
   ['{msg} shows {text} as a spoiler', async (w, a) => withBubble(w, parseMsg(a.text(0)), a.bound(), b => b.spoiler.includes(a.text(1)), `${a.text(1)} is veiled`)],
   ['{msg} shows a translation containing {text}', async (w, a) => withBubble(w, parseMsg(a.text(0)), a.bound(), b => b.translation?.toLowerCase().includes(a.text(1).toLowerCase()) === true, 'the translation shows')],

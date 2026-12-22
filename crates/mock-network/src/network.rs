@@ -1565,6 +1565,10 @@ impl Forwards for MockNetwork {
         })
     }
 
+    fn names_origin(&self) -> bool {
+        crate::manners::names_origin(self.inner.pose)
+    }
+
     async fn forward_target(&self, id: &str, forward: &Forward) -> Result<ForwardTarget> {
         // Telegram's words (crates/telegram's `HIDDEN_ACCOUNT`).
         if forward.origin == crm_chat_core::ForwardOrigin::Hidden {

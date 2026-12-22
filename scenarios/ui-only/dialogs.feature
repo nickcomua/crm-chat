@@ -72,7 +72,7 @@ Feature: Polls, scheduling and channels as the page shows them
     When A goes back
     Then the channel shows "comment here" with "1 comment" once A has commented
 
-  @needs:forward
+  @needs:forward @needs:forwardOrigin
   Scenario: A forward from an account hidden in forwards says so
     Given A has a message forwarded from an account hidden in forwards
     When A opens its Forwarded from

@@ -40,6 +40,7 @@ import { fileURLToPath } from 'node:url'
 
 import { check, loadFeatures, report } from './coverage.mjs'
 import { Control, Host } from './mock.mjs'
+import { NAMES_NO_ORIGIN } from './world.mjs'
 
 const here = dirname(fileURLToPath(import.meta.url))
 const root = resolve(process.argv[2] ?? join(here, '../..'))
@@ -110,6 +111,13 @@ if (['whatsapp', 'messenger', 'instagram', 'tiktok'].includes(pose)) {
   for (const name of [...names].filter(name => name.startsWith('login') || name === 'cloneLogin' || name === 'approveLogin')) {
     missing.set(name, `no scenario starts a ${pose} login: it is a real network's`)
   }
+}
+// Whose a forwarded message was: these say only that it was forwarded
+// (`Forwards::names_origin`, NAMES_NO_ORIGIN in world.mjs).
+if (NAMES_NO_ORIGIN.includes(pose)) {
+  missing.set('forwardOrigin', `${pose} does not say whose a forwarded message was`)
+} else {
+  has.add('forwardOrigin')
 }
 // What a refused send becomes is the posed network's (crates/mock-network
 // manners.rs): an error of the send where its client says so at once, a

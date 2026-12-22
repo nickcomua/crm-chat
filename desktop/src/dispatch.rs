@@ -1353,6 +1353,17 @@ mod tests {
         for make in super::registrations() {
             let network = make(&root);
             let name = network.network().as_str();
+            if let Some(forwards) = network.forwards() {
+                let mock = crm_chat_mock_network::MockNetwork::posing_as(
+                    root.join("mock").join(name),
+                    network.network(),
+                );
+                assert_eq!(
+                    mock.forwards().map(|mock| mock.names_origin()),
+                    Some(forwards.names_origin()),
+                    "whether {name} says whose a forwarded message was"
+                );
+            }
             real.insert(
                 name.to_owned(),
                 Pose {

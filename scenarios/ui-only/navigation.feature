@@ -101,7 +101,7 @@ Feature: Moving around
     Then the viewer is closed
     And B's last photo shows highlighted in the chat with B
 
-  @needs:forward
+  @needs:forward @needs:forwardOrigin @needs:savedMessages
   Scenario: Forwarded from opens the chat it came from at the message
     Given B sends "go to the original"
     And A forwards "go to the original" to A's own notes
