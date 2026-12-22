@@ -10,6 +10,12 @@ before it is trusted.
 Stories are always seen anonymously: where a network cannot show one without
 telling the author, stories stay off.
 
+**Google Messages cannot be used now** (2026-12-22): one real login passed
+Google's own page, then the relay refused it with code 49, the BotGuard result
+this app does not have and does not fake. "Blocked" in its rows means: not
+reachable with the owner's account, whether built (and then tested only
+against this repository's stand-in) or not ([new-networks.md](new-networks.md#google-messages)).
+
 | Network | Capability | Status |
 |---|---|---|
 | Discord | deleteChat | yes, checked live (DM closed and opened again): closes a DM or leaves a group DM, for this account only (Discord has no deleting for both) |
@@ -48,17 +54,17 @@ telling the author, stories stay off.
 | TikTok | posts | later: profile videos come from a signed `item_list` call, not tried |
 | TikTok | typing, edit, presence, forward, polls | no (off before this work): not in what TikTok's web DMs were seen to do |
 | TikTok | delete | yes (was there): for this account only |
-| Google Messages | deleteChat | yes, *unverified*: moves the conversation to the phone's deleted folder |
-| Google Messages | archive, mute | yes (were there) |
-| Google Messages | pinChats, markUnread | later: their requests are not known here |
+| Google Messages | deleteChat | blocked (code 49); built, *unverified*: moves the conversation to the phone's deleted folder. mautrix-gmessages deletes with action 1 instead |
+| Google Messages | archive, mute | blocked (code 49); built, *unverified* |
+| Google Messages | pinChats, markUnread | blocked (code 49), not built. Mark unread is action 14 in mautrix-gmessages; it lists none for pinning |
 | Google Messages | requests | no: SMS has none (spam goes to the phone's spam folder) |
-| Google Messages | groupAdmin | later: starting conversations is not built |
-| Google Messages | people | yes, partly: who a conversation is with (name, number), block and unblock (actions 7/9, *unverified*). Finding numbers and starting a conversation: later |
+| Google Messages | groupAdmin | blocked (code 49), not built: begun and set aside 2026-12-22 |
+| Google Messages | people | blocked (code 49); built in part, *unverified*: who a conversation is with (name, number), block (action 7) and unblock. Unblock sends action 9, but mautrix-gmessages has 2: to be corrected before any use. Finding contacts and starting a conversation: begun and set aside 2026-12-22 |
 | Google Messages | matchContacts | no: every number can be written to |
-| Google Messages | profilePhotos | later: the phone sends contact pictures by a request not built yet |
+| Google Messages | profilePhotos | blocked (code 49), not built: begun and set aside 2026-12-22 |
 | Google Messages | stories, posts, presence, polls | no: SMS/RCS through the phone have none |
-| Google Messages | typing, delete | yes (were there) |
-| Google Messages | edit | no: SMS and RCS through the phone cannot be edited |
+| Google Messages | typing, delete | blocked (code 49); built, *unverified* |
+| Google Messages | edit | no: the actions mautrix-gmessages lists have no edit, and none to delete for everyone |
 | Google Messages | forward | later: the kit has no forward yet |
 | Google Chat | markUnread | yes, *unverified*: the read mark moved to just before the newest message |
 | Google Chat | deleteChat, archive, pinChats, mute | later: their requests are not known here |
