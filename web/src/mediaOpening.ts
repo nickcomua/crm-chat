@@ -27,9 +27,14 @@ export const STUCK_AFTER_MS = 10_000
  *  anyway: closing it too soon freezes the page. */
 export const SETTLED_AFTER_MS = 30_000
 /** How long a file that plays may stand still before it is nudged; twice as
- *  long each time that did not help, as a big video on a slow machine
- *  starts over from each seek. */
+ *  long each time that did not help. */
 export const NUDGE_AFTER_MS = 1_500
+/** The same for a file from the network that has not moved since its start
+ *  or a seek: it may be decoding all from its last whole picture on, seconds
+ *  for a big video on a slow machine, and a nudge starts that over. */
+export const NUDGE_AFTER_SEEK_MS = 6_000
+/** A jump of at least this, in seconds, between two looks is a seek. */
+const JUMPED_BY = 2
 /** What counts as moving on after a nudge, in seconds. */
 const MOVED_BY = 0.5
 /** How far a nudge moves it, in seconds: a seek to where it is does nothing. */
@@ -145,8 +150,15 @@ export const keepMoving = (
   moving.add(media)
   let at = media.currentTime
   let since = performance.now()
-  let wait = NUDGE_AFTER_MS
+  // Where it started or was sought to, until it has moved on from there.
+  let from: number | undefined = at
+  let nudges = 0
   let nudgedTo: number | undefined
+  const wait = () =>
+    (from === undefined || media.src.startsWith('blob:')
+      ? NUDGE_AFTER_MS
+      : NUDGE_AFTER_SEEK_MS) *
+    2 ** nudges
   const timer = setInterval(() => {
     if (media.paused || media.ended) {
       clearInterval(timer)
@@ -160,15 +172,21 @@ export const keepMoving = (
       media.readyState === 0 ||
       leaving.has(media)
     ) {
+      const was = at
       at = media.currentTime
       since = now
       if (nudgedTo !== undefined && Math.abs(at - nudgedTo) >= MOVED_BY) {
         nudgedTo = undefined
-        wait = NUDGE_AFTER_MS
+        nudges = 0
       }
-    } else if (now - since >= wait) {
+      if (at < was || at - was >= JUMPED_BY) {
+        from = at
+      } else if (from !== undefined && at - from >= MOVED_BY) {
+        from = undefined
+      }
+    } else if (now - since >= wait()) {
       since = now
-      wait *= 2
+      nudges += 1
       nudgedTo = at + NUDGE_SECONDS
       media.currentTime = nudgedTo
     }
