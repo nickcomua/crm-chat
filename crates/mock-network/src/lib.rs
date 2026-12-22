@@ -115,7 +115,7 @@
 //! | `state` | | the whole world and the running sessions |
 //! | `settings` | `{pollMs?, connectMs?, qrSeconds?, page?, code?, password?}` | the settings |
 //! | `seed_history` | `{chat, count}` | `{}`: `count` older read messages, B and A in turn |
-//! | `seed_heavy` | `{accounts?, chats?, long?, media?, each?, short?}` | `{}`: a heavy account in the world's place, for the performance scenarios (`heavy.rs`); before the shell starts. Only `save` and `shutdown` write it to disk |
+//! | `seed_heavy` | `{accounts?, chats?, long?, media?, each?, short?, topics?}` | `{}`: a heavy account in the world's place, for the performance scenarios (`heavy.rs`); before the shell starts. Only `save` and `shutdown` write it to disk |
 //! | `traffic` | `{messages?, statuses?}` | `{}`: that many new messages, each in the next short chat, and people coming and going |
 //! | `clock` | `{set?: unix, advance?: seconds}` | `{now}` |
 //! | `offline` | `{user: "b"\|"c", offline: bool}` | `{}` |

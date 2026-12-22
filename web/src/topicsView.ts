@@ -16,7 +16,7 @@ import { Message } from './message'
 import { previewText } from './overlays'
 import { emojiText, richText } from './richText'
 import type { ForumTopic } from './topicSchema'
-import { baseChatId, commentsLabel, rowTopicName } from './topics'
+import { baseChatId, commentsLabel, rowTopicName, topicRowKeys } from './topics'
 
 const iconButtonClass =
   'flex size-10 shrink-0 items-center justify-center rounded-full text-tg-muted hover:bg-tg-hover'
@@ -179,9 +179,8 @@ const topicsBody = (model: Model, chatId: string, h: Html.H<Message>) => {
   return VirtualList(h, {
     key: `topics:${chatId}`,
     props: {
-      count: topics.length,
       itemSize: 64,
-      keys: topics.map(topic => String(topic.id)),
+      keys: topicRowKeys(topics),
       initialCount: 16,
     },
     onEmit: {
