@@ -830,6 +830,7 @@ impl World {
         }
         if first {
             assert_eq!((ask.emoji_revision, ask.keys_revision), (1, 1));
+            assert!(ask.statement.is_empty(), "it comes with the last message");
             let key = ukey2::secret_key();
             let second = ukey2::envelope(
                 ukey2::SERVER_INIT,
@@ -851,6 +852,11 @@ impl World {
             self.account.second = second;
             self.account.key = Some(key);
             return self.say(&request.id, request.action, answer.encode_to_vec());
+        }
+        // As a real phone does, before it shows its question.
+        if ask.statement != crate::google::STATEMENT {
+            let why = if ask.statement.is_empty() { 32 } else { 33 };
+            return self.refuse_pairing(&request.id, request.action, ask.attempt, why);
         }
         // The key promised in the first message is the one that comes.
         let first = ukey2::Envelope::decode(&self.account.first[..]).unwrap();

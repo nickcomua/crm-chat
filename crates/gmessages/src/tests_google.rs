@@ -256,8 +256,8 @@ async fn what_the_phone_says_no_to_is_said() {
         (true, 24, "agree on their keys"),
         (true, 11, "Google Play services"),
         (false, 15, "does not wait for the emoji"),
-        (false, 32, "only with Google's own web page"),
-        (false, 33, "only with Google's own web page"),
+        (false, 32, "did not take this app for Google's"),
+        (false, 33, "did not take this app for Google's"),
         (false, 99, "code 99"),
     ] {
         let fake = Fake::start().await;

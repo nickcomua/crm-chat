@@ -4,11 +4,11 @@
 //! here. The keys come from a handshake with the phone (`ukey2`).
 //!
 //! Google's own page also sends the result of a check that runs in it
-//! (BotGuard): `check` runs that in a browser window, once a login. One
-//! thing the page sends is left out, and this app has no switch for it: a
-//! statement by which the page vouches for being Google's. Where a phone
-//! insists on it, or Google does not take the check's result, the login ends
-//! and says so (`docs/plans/new-networks.md`).
+//! (BotGuard): `check` runs that in a browser window, once a login. With the
+//! last message of the handshake it sends a fixed sentence (`STATEMENT`), and
+//! so does this app: a phone refuses the pairing without it. Where a phone
+//! does not take it, or Google does not take the check's result, the login
+//! ends and says so (`docs/plans/new-networks.md`).
 
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -55,6 +55,12 @@ const PHONES: [i64; 2] = [1, 4];
 /// the likely reason when none answers.
 const LONG_AWAY: i64 = 2 * DAY;
 const DAY: i64 = 24 * 60 * 60 * 1_000_000;
+/// What Google's page says with the last message of the handshake, word for
+/// word: the same for everyone, in the script it serves to anybody. A real
+/// phone refused the pairing without it (code 32, 2026-12-22). It says that
+/// Google does not allow this use; the owner of the app knows that and chose
+/// to send it.
+pub const STATEMENT: &str = "This is an undocumented API. Use or access of undocumented Google APIs without express authorization is prohibited per the Google API Terms of Service (https://developers.google.com/terms).";
 /// How long Google may take to end a login that came to nothing.
 const FORGET_WAIT: Duration = Duration::from_secs(10);
 
@@ -69,7 +75,7 @@ const WRONG: &str =
 const CANCELLED: &str = "The pairing was cancelled on the phone";
 const NOT_ME: &str = "On the phone, the pairing was turned down as somebody else's";
 const REPLACED: &str = "Another pairing was begun meanwhile. Log in again";
-const NO_STATEMENT: &str = "Your phone pairs only with Google's own web page, and this app does not pretend to be it. Google Messages cannot be used here with this phone now";
+const NO_STATEMENT: &str = "Your phone did not take this app for Google's own web page, and pairs only with that. Trying again will not help until the app is updated";
 const NO_KEYS: &str = "Your phone and this app could not agree on their keys. Close Google Messages on the phone, open it again, and log in again";
 const NO_QUESTION: &str = "Your phone could not show its question. Update Google Messages and Google Play services on it in the Play Store, then log in again";
 const NOT_WAITING: &str =
@@ -253,6 +259,7 @@ impl Attempt {
             handshake: handshake.to_vec(),
             emoji_revision: if first { emoji::REVISION } else { 0 },
             keys_revision: if first { ukey2::KEYS_REVISION } else { 0 },
+            statement: if first { "" } else { STATEMENT }.to_owned(),
         };
         let asked = async {
             let id = self.say(action, ask.encode_to_vec()).await?;

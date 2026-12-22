@@ -213,6 +213,10 @@ nothing after that point has been seen live.
 - Second try, the same day, with the check: code 49 again, "the check did not
   run here: nobody is logged in there". The window did not get the account's
   cookies ([gmessages-session.md](gmessages-session.md), with the fix).
+- Third try, the same day (build da564f39): **no code 49, and the phone
+  answered**. The emoji was shown here; the phone then refused the last
+  message with code 32 (client attestation missing) and showed nothing. What
+  was missing is the sentence below ("The statement"), sent since.
 
 **Sources.** Read for protocol knowledge, not copied:
 [mautrix-gmessages](https://github.com/mautrix/gmessages) (AGPL-3.0, commit
@@ -281,10 +285,14 @@ nothing here, and is signed out at Google as far as Google hears it. An account 
 renewed says so and waits for the person. No part of this goes round in
 circles: at most one registration a login, two requests a renewal.
 
-**One thing Google's page sends is still left out**: with its last pairing
-message it sends a statement that vouches for being Google's client. We send
-none and make none up. A phone may refuse the pairing for it (codes 32, 33 and
-35); the app says so.
+**The statement.** With its last pairing message Google's page sends a fixed
+sentence (field 8): that this is an undocumented API, whose use without
+Google's express authorization its API terms prohibit. It is the same for
+everyone and in the script Google serves to anybody. The app left it out at
+first; a real phone then refused with code 32. The owner was told what it
+says, and that Google may block the pairing or act against the account, and
+decided on 2026-12-22 to send it. If a phone still refuses (codes 32, 33 and
+35), the app says so.
 
 **Checked offline.** Against a relay and phone in `fake.rs`, which check the
 token, the encryption, the signature of a renewal and the acknowledgements:
@@ -298,8 +306,8 @@ for once, that its result goes in its place at the registration and at a
 renewal, and every way it can fail. The script itself ran against a made-up
 check only, in the app's own windows.
 
-**Unproven: the one real login stopped before any of it.** That Google accepts
-our requests at all (it refused the first, above), the version number we send, SIM selection on a phone with two SIMs, large
+**Unproven.** The real login of 2026-12-22 came as far as the emoji; nothing
+after it has been seen live: the version number we send, SIM selection on a phone with two SIMs, large
 MMS and RCS files, and how often Google expects a renewal. Of the login,
 all that follows Google's own page: the fake phone is ours, and taking our handshake
 proves nothing about a real one. In particular:
@@ -318,7 +326,7 @@ proves nothing about a real one. In particular:
   run on and lets the script load there, that the person's click is what was
   missing, and that Google takes the result from a request that this app sends
   rather than the page.
-- Whether a phone pairs without the statement.
+- Whether a phone pairs with the statement. Without it one refused (code 32).
 - Contacts, new chats, groups, their pictures, and the numbers of the actions:
   all from what mautrix-gmessages sends. Archiving is our own reading.
 - The emoji: that both sides work out the same one, and that the phone takes

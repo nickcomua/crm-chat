@@ -102,6 +102,9 @@ pub struct PairAsk {
     pub emoji_revision: i32,
     #[prost(int32, tag = "6")]
     pub keys_revision: i32,
+    /// With the last message only (`google::STATEMENT`).
+    #[prost(string, tag = "8")]
+    pub statement: String,
 }
 
 #[derive(Clone, PartialEq, Message)]
