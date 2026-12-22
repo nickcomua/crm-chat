@@ -623,7 +623,8 @@ impl Client {
 
     /// A group's or channel's photos: the current one, then those its
     /// "changed the photo" messages carry; `from` is the message to go on
-    /// from.
+    /// from. The current one is always named `photo<id>`, never by its
+    /// message: deleting that message alone would leave the group its photo.
     async fn group_photos(
         &self,
         client_id: i32,
@@ -633,6 +634,9 @@ impl Client {
         let from_message = from.and_then(|from| from.parse::<i64>().ok()).unwrap_or(0);
         let mut photos = Vec::new();
         let mut ids = std::collections::HashSet::new();
+        // Of the first page: whether the chat has a photo now, and the one
+        // its full info tells.
+        let mut now: Option<Option<types::ChatPhoto>> = None;
         if from_message == 0 {
             let enums::Chat::Chat(chat) = functions::get_chat(chat_id, client_id)
                 .await
@@ -660,10 +664,9 @@ impl Client {
                     return self.user_photos(client_id, secret.user_id, from).await;
                 }
             };
-            if let Some(current) = current {
-                ids.insert(current.id);
-                photos.extend(photo_message(&current, format!("photo{}", current.id)));
-            }
+            // The chat itself hears of a photo set or taken away at once;
+            // its full info may still have the one before.
+            now = chat.photo.is_some().then_some(current);
         }
         let enums::FoundChatMessages::FoundChatMessages(found) = functions::search_chat_messages(
             chat_id,
@@ -678,6 +681,19 @@ impl Client {
         )
         .await
         .map_err(public_error)?;
+        if let Some(told) = now {
+            let set = found
+                .messages
+                .iter()
+                .find_map(|message| match &message.content {
+                    MessageContent::MessageChatChangePhoto(change) => Some(&change.photo),
+                    _ => None,
+                });
+            if let Some(current) = current_photo(told.as_ref(), set) {
+                ids.insert(current.id);
+                photos.extend(photo_message(current, format!("photo{}", current.id)));
+            }
+        }
         for message in &found.messages {
             if let MessageContent::MessageChatChangePhoto(change) = &message.content {
                 if ids.insert(change.photo.id) {
@@ -896,18 +912,33 @@ impl Client {
     }
 }
 
+/// The photo a chat that has one shows now: what its full info told, or
+/// what its newest "changed the photo" message set, whichever is newer. The
+/// full info comes later than the message; the message may be deleted.
+fn current_photo<'a>(
+    told: Option<&'a types::ChatPhoto>,
+    set: Option<&'a types::ChatPhoto>,
+) -> Option<&'a types::ChatPhoto> {
+    match (told, set) {
+        (Some(told), Some(set)) if set.added_date >= told.added_date => Some(set),
+        (told, set) => told.or(set),
+    }
+}
+
 /// Test hooks for the live check (`integration/networks/examples/people_live.rs`):
 /// a story only one person may see, who saw it, and taking it down.
 #[cfg(all(feature = "testing", not(target_os = "emscripten")))]
 impl Client {
     /// Posts `photo` as a story that only `viewer` (a user id) may see, for
-    /// a day (the only period without Premium), and returns its id once
+    /// a day (the only period without Premium; `keep`: on the profile too, as
+    /// a post), and returns its id once
     /// Telegram has it (`postStory` answers with a temporary one).
     pub async fn post_test_story(
         &self,
         id: &str,
         photo: &std::path::Path,
         viewer: i64,
+        keep: bool,
     ) -> Result<i32, String> {
         let client_id = self.ready_client(id)?;
         let (me, _) = self.me(id).await?;
@@ -940,7 +971,7 @@ impl Client {
             Vec::new(),
             86_400,
             None,
-            false,
+            keep,
             true,
             client_id,
         )
@@ -1033,6 +1064,26 @@ mod tests {
             language_code: String::new(),
             added_to_attachment_menu: false,
         }
+    }
+
+    #[test]
+    fn a_groups_current_photo_is_the_newer_of_what_is_told_and_set() {
+        let photo = |id, added_date| types::ChatPhoto {
+            id,
+            added_date,
+            minithumbnail: None,
+            sizes: Vec::new(),
+            animation: None,
+            small_animation: None,
+            sticker: None,
+        };
+        let id = |told, set| current_photo(told, set).map(|photo| photo.id);
+        let (old, new) = (photo(1, 100), photo(2, 200));
+        assert_eq!(id(None, Some(&new)), Some(2));
+        assert_eq!(id(Some(&old), Some(&new)), Some(2));
+        assert_eq!(id(Some(&new), Some(&old)), Some(2));
+        assert_eq!(id(Some(&old), None), Some(1));
+        assert_eq!(id(None, None), None);
     }
 
     #[test]

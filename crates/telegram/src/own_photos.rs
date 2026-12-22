@@ -17,21 +17,25 @@ use tdlib_rs::{enums, functions, types};
 
 use crate::{public_error, Client};
 
+/// How many of a chat's "changed the photo" messages are looked through for
+/// the one that set a photo.
+const SETTING: i32 = 100;
+
 /// A group's photo as [`Client::chat_photos`] names it: the current one
-/// (`photo<id>`), or an older one by the message that set it.
+/// (`photo<Telegram's id>`), or an older one by the message that set it.
 #[derive(Debug, PartialEq, Eq)]
 enum ChatPhoto {
-    Current,
+    Current(i64),
     Message(i64),
 }
 
 fn chat_photo(photo: &str) -> Result<ChatPhoto, String> {
-    if photo.starts_with("photo") {
-        return Ok(ChatPhoto::Current);
-    }
-    photo
-        .parse::<i64>()
-        .map(ChatPhoto::Message)
+    let (id, of): (&str, fn(i64) -> ChatPhoto) = match photo.strip_prefix("photo") {
+        Some(id) => (id, ChatPhoto::Current),
+        None => (photo, ChatPhoto::Message),
+    };
+    id.parse::<i64>()
+        .map(of)
         .map_err(|_| "not one of this chat's photos".to_owned())
 }
 
@@ -145,8 +149,44 @@ impl Client {
         self.chat_photos(id, chat_id, None).await
     }
 
+    /// The messages that set a group's or channel's photo `photo` (an id of
+    /// Telegram's), among its last ones.
+    async fn messages_setting(
+        &self,
+        client_id: i32,
+        td_chat_id: i64,
+        photo: i64,
+    ) -> Result<Vec<i64>, String> {
+        let enums::FoundChatMessages::FoundChatMessages(found) = functions::search_chat_messages(
+            td_chat_id,
+            None,
+            String::new(),
+            None,
+            0,
+            0,
+            SETTING,
+            Some(enums::SearchMessagesFilter::ChatPhoto),
+            client_id,
+        )
+        .await
+        .map_err(public_error)?;
+        Ok(found
+            .messages
+            .iter()
+            .filter(|message| {
+                matches!(
+                    &message.content,
+                    enums::MessageContent::MessageChatChangePhoto(change)
+                        if change.photo.id == photo
+                )
+            })
+            .map(|message| message.id)
+            .collect())
+    }
+
     /// Deletes a group's or channel's photo: the current one leaves it with
-    /// none, an older one goes with the message that set it.
+    /// none and goes with the message that set it, or the page would list it
+    /// among the older ones; an older one goes with its message too.
     pub async fn delete_chat_photo(
         &self,
         id: &str,
@@ -156,7 +196,19 @@ impl Client {
         let client_id = self.ready_client(id)?;
         let td_chat_id = crate::chat_tdlib_id(id, chat_id)?;
         match chat_photo(photo)? {
-            ChatPhoto::Current => functions::set_chat_photo(td_chat_id, None, client_id).await,
+            ChatPhoto::Current(current) => {
+                let messages = self
+                    .messages_setting(client_id, td_chat_id, current)
+                    .await?;
+                functions::set_chat_photo(td_chat_id, None, client_id)
+                    .await
+                    .map_err(public_error)?;
+                if messages.is_empty() {
+                    Ok(())
+                } else {
+                    functions::delete_messages(td_chat_id, messages, true, client_id).await
+                }
+            }
             ChatPhoto::Message(message) => {
                 functions::delete_messages(td_chat_id, vec![message], true, client_id).await
             }
@@ -172,7 +224,8 @@ mod tests {
 
     #[test]
     fn a_groups_photos_are_named_as_its_page_names_them() {
-        assert_eq!(chat_photo("photo123"), Ok(ChatPhoto::Current));
+        assert_eq!(chat_photo("photo123"), Ok(ChatPhoto::Current(123)));
+        assert!(chat_photo("photo").is_err());
         assert_eq!(chat_photo("4194304"), Ok(ChatPhoto::Message(4_194_304)));
         assert!(chat_photo("someone").is_err());
         assert_eq!(profile_photo("77"), Ok(77));

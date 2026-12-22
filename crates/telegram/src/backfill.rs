@@ -502,6 +502,31 @@ fn walk_path(account_dir: &Path, chat_id: i64) -> PathBuf {
 // is the Origin Private File System, touched only on a stack that can
 // suspend.
 
+/// The first message a chat still has when `first` was its first one: itself,
+/// or the one that came after it once it was deleted. `None`: nothing found
+/// there, the chat is to be walked again.
+async fn first_left(client_id: i32, chat_id: i64, first: i64) -> Result<Option<i64>, String> {
+    functions::get_chat(chat_id, client_id)
+        .await
+        .map_err(public_error)?;
+    match functions::get_message(chat_id, first, client_id).await {
+        Err(error) if error.code == 404 || error.message.contains("not found") => {}
+        // There, or not to be told now: what is known stays.
+        _ => return Ok(Some(first)),
+    }
+    let enums::Messages::Messages(page) =
+        functions::get_chat_history(chat_id, first, 1 - PAGE, PAGE, false, client_id)
+            .await
+            .map_err(public_error)?;
+    let ids = page.messages.iter().flatten().map(|message| message.id);
+    Ok(next_first(ids, first))
+}
+
+/// The oldest of `ids` that is newer than `gone`.
+fn next_first(ids: impl Iterator<Item = i64>, gone: i64) -> Option<i64> {
+    ids.filter(|id| *id > gone).min()
+}
+
 /// What was downloaded of a chat, if anything.
 async fn load(account_dir: &Path, chat_id: i64) -> Option<Walk> {
     let path = walk_path(account_dir, chat_id);
@@ -627,7 +652,15 @@ impl Client {
         let account_dir = self.root.join(id);
         let mut walk = load(&account_dir, td_chat_id).await.unwrap_or_default();
         if walk.complete && walk.oldest != 0 {
-            return Ok(Some(walk.oldest.to_string()));
+            // It may have been deleted since, or the whole chat with it.
+            if let Some(first) = first_left(client_id, td_chat_id, walk.oldest).await? {
+                if first != walk.oldest {
+                    walk.oldest = first;
+                    save(&account_dir, td_chat_id, &walk).await;
+                }
+                return Ok(Some(first.to_string()));
+            }
+            walk = Walk::default();
         }
         let flag = Arc::new(AtomicBool::new(false));
         let key = (client_id, td_chat_id);
@@ -835,6 +868,14 @@ async fn background(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_deleted_first_message_is_followed_by_the_next() {
+        assert_eq!(next_first([30, 25, 20, 10].into_iter(), 10), Some(20));
+        assert_eq!(next_first([30, 25, 20, 5].into_iter(), 10), Some(20));
+        assert_eq!(next_first([10].into_iter(), 10), None);
+        assert_eq!(next_first(std::iter::empty(), 10), None);
+    }
 
     const STEP: i64 = SERVER_ID_STEP;
 
