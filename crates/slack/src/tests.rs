@@ -14,7 +14,7 @@ use crm_chat_network::{Error, Keys, LoginMethod, Network};
 use serde_json::{json, Value};
 
 use crate::client::Slack;
-use crate::fake::{channel, direct, said, ts, Fake, APP, ME, PERSON};
+use crate::fake::{channel, direct, said, ts, Fake, Fields, APP, ME, PERSON};
 
 struct Setup {
     fake: Fake,
@@ -576,6 +576,7 @@ fn the_apps_description_has_what_is_used() {
         "files:write",
         "reactions:write",
         "users:read",
+        "users.profile:write",
     ] {
         has(scopes, scope);
     }
@@ -646,6 +647,52 @@ async fn people_are_found_and_written_to_and_groups_made_and_left() {
     );
     groups.leave_group("a", &made.id).await.unwrap();
     assert_eq!(setup.fake.calls("conversations.leave").len(), 1);
+}
+
+#[tokio::test]
+async fn titles_and_channel_descriptions_are_shown_and_ones_own_title_changes() {
+    let fake = with_ann().await;
+    fake.member(member("ME", "Me Example"));
+    let mut garden = channel("C9", "garden");
+    garden["purpose"] = json!({ "value": "Seeds &amp; <https://garden.example|soil>" });
+    garden["topic"] = json!({ "value": "Tomatoes" });
+    garden["num_members"] = json!(3);
+    fake.have(garden);
+    let setup = Setup::online(fake).await;
+    setup.row("C9", |row| row.title == "#garden").await;
+    let network = &setup.network;
+
+    let profiles = network.profiles().expect("profile");
+    let shown = profiles.chat_profile("a", "a:C9").await.unwrap();
+    assert_eq!(shown.members, 3);
+    let lines: Vec<&str> = shown.bio.lines().collect();
+    assert_eq!(lines.len(), 2, "{lines:?}");
+    assert!(lines[0].starts_with("Seeds & soil"), "{lines:?}");
+    assert_eq!(lines[1], "Tomatoes");
+    // Opened again: asked once.
+    let asked = |fake: &Fake| {
+        let all = fake.calls("conversations.info");
+        let wide = |one: &&Fields| one.contains_key("include_num_members");
+        all.iter().filter(wide).count()
+    };
+    assert_eq!(profiles.chat_profile("a", "a:C9").await.unwrap(), shown);
+    assert_eq!(asked(&setup.fake), 1);
+
+    let bio = network.bio().expect("ownBio");
+    let own = bio.own_bio("a").await.unwrap();
+    assert_eq!((own.text.as_str(), own.rule.limit), ("Gardener", None));
+    let set = bio.set_own_bio("a", "Head\ngardener ").await.unwrap();
+    assert_eq!(set.text, "Head gardener");
+    let sent = &setup.fake.calls("users.profile.set")[0]["profile"];
+    let sent: Value = serde_json::from_str(sent).unwrap();
+    assert_eq!(sent, json!({ "title": "Head gardener" }));
+    assert_eq!(bio.own_bio("a").await.unwrap().text, "Head gardener");
+
+    // A login from before the permission was in the app's description.
+    setup.fake.refuse("users.profile.set", "missing_scope");
+    let error = bio.set_own_bio("a", "Other").await.unwrap_err();
+    assert!(error.to_string().contains("lacks a permission"), "{error}");
+    assert_eq!(bio.own_bio("a").await.unwrap().text, "Head gardener");
 }
 
 #[tokio::test]

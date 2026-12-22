@@ -17,7 +17,7 @@ use crm_chat_account_kit::{
     async_trait, Accounts, Client, DeleteScope, End, Features, Hub, Identity, LoginDesk, OutFile,
     Outgoing, Protocol, Sent,
 };
-use crm_chat_core::{Activity, MediaKind, Person, PhotoPage};
+use crm_chat_core::{Activity, BioRule, ChatProfile, MediaKind, Person, PhotoPage};
 use crm_chat_network::{Error, LoginKind, LoginMethod, Result};
 use futures::future::LocalBoxFuture;
 use futures::StreamExt;
@@ -89,6 +89,8 @@ static FEATURES: Features = Features {
     delivery_receipts: true,
     people: true,
     photos: true,
+    // "About"; the limit as Signal's apps have it (from memory).
+    own_bio: Some(BioRule::line(140)),
     ..Features::NONE
 };
 
@@ -420,7 +422,57 @@ impl Client for SignalClient {
         let user = user.to_owned();
         self.on(move |worker| async move {
             let row = worker.contact(&user)?;
-            Ok(worker.person_of(&row))
+            let mut person = worker.person_of(&row);
+            person.bio = worker.about(&user).await;
+            Ok(person)
+        })
+        .await
+    }
+
+    /// A group's description, from what this device keeps of the group.
+    async fn profile(&self, chat: &str) -> Result<ChatProfile> {
+        let chat = chat.to_owned();
+        self.on(move |worker| async move {
+            let Thread::Group(key) = worker.thread(&chat)? else {
+                return Ok(ChatProfile::default());
+            };
+            let group = worker.store.group(key).await;
+            let group = group.map_err(|error| Error::new(error.to_string()))?;
+            Ok(
+                group.map_or_else(ChatProfile::default, |group| ChatProfile {
+                    bio: group.description.unwrap_or_default(),
+                    members: i32::try_from(group.members.len()).unwrap_or(i32::MAX),
+                    ..ChatProfile::default()
+                }),
+            )
+        })
+        .await
+    }
+
+    async fn own_bio(&self) -> Result<String> {
+        self.on(|worker| async move {
+            let mut manager = worker.manager().await.map_err(|e| say(&e))?;
+            let own = Box::pin(manager.retrieve_profile()).await;
+            let own = own.map_err(|error| say(&error))?;
+            Ok(people::about(own.about, own.about_emoji))
+        })
+        .await
+    }
+
+    async fn set_own_bio(&self, text: &str) -> Result<()> {
+        let text = text.to_owned();
+        self.on(move |worker| async move {
+            let mut manager = worker.manager().await.map_err(|e| say(&e))?;
+            // The profile goes out whole: its name and emoji stay.
+            let own = Box::pin(manager.retrieve_profile()).await;
+            let own = own.map_err(|error| say(&error))?;
+            let name = own
+                .name
+                .ok_or_else(|| Error::new("Signal did not say this account's name"))?;
+            let (about, emoji) = people::apart(&text, own.about_emoji.as_deref());
+            Box::pin(manager.update_profile(name, about, emoji))
+                .await
+                .map_err(|error| say(&error))
         })
         .await
     }
@@ -784,6 +836,30 @@ impl Worker {
             .find_chat(user)?
             .filter(people::is_contact)
             .ok_or_else(|| Error::new("Signal on this device does not know them"))
+    }
+
+    /// Someone's "about": presage asks Signal once a day, and keeps it. ""
+    /// where this account was not given their profile's key.
+    async fn about(&self, user: &str) -> String {
+        let Ok(uuid) = user.parse::<Uuid>() else {
+            return String::new();
+        };
+        let key = self.store.profile_key(&ServiceId::from(Aci::from(uuid)));
+        let Ok(Some(key)) = key.await else {
+            return String::new();
+        };
+        let Ok(mut manager) = self.manager().await else {
+            return String::new();
+        };
+        let asked = Box::pin(manager.retrieve_profile_by_uuid(uuid, key));
+        match tokio::time::timeout(PROFILE_WAIT, asked).await {
+            Ok(Ok(profile)) => people::about(profile.about, profile.about_emoji),
+            Ok(Err(error)) => {
+                tracing::info!("Signal did not give a profile: {error}");
+                String::new()
+            }
+            Err(_) => String::new(),
+        }
     }
 
     fn person_of(&self, row: &Chat) -> Person {

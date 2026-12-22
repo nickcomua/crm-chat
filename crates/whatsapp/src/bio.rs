@@ -1,0 +1,348 @@
+//! "About": this account's own (`ownBio`), other people's, and a group's
+//! description.
+//!
+//! WhatsApp has two abouts. The older one is a line of text (usync
+//! `status`, set with the `status` IQ), which every client still shows. The
+//! newer "text status" has an emoji and a time it runs out (usync
+//! `text_status`, set with `WAWebMexUpdateTextStatusJobMutation`).
+//! whatsapp-rust 0.8 (MIT) notes that phones ignore a change of the older
+//! one and show the newer, so the newer is what is set here, and read first;
+//! the older is read where there is no newer one.
+//!
+//! The network names no limit in an answer; its phone apps stop at 139
+//! characters (from memory, not checked with a call).
+//!
+//! An about or description asked for lately is not asked for again
+//! ([`FRESH`]): a profile is often opened twice in a row, and WhatsApp
+//! limits such queries. A change WhatsApp tells of drops what is kept.
+
+use std::time::Duration;
+
+use crm_chat_core::{BioRule, BioText, SharedCount, SharedKind, SharedPage};
+use crm_chat_network::Recent;
+use whatsapp_rust::prelude::Jid;
+use whatsapp_rust::usync::{
+    UsyncContext, UsyncMode, UsyncOutcome, UsyncProtocol, UsyncProtocolKind, UsyncProtocolResult,
+    UsyncQuery, UsyncUser,
+};
+use whatsapp_rust::{GroupDescription, PreviousDescription, TextStatusExpiry};
+
+use crate::ids;
+use crate::page::{local, Accounts};
+use crate::{wa_error, ChatKind, Error, WhatsApp};
+
+/// An about: one line of 139 characters.
+pub(crate) const ABOUT: BioRule = BioRule::line(139);
+
+/// How long an about or description is good for without asking again.
+const FRESH: Duration = Duration::from_secs(60);
+
+/// Messages of a shared media tab handed over at a time.
+const SHARED: usize = 40;
+/// Messages read from this device's store at a time to fill a tab.
+const READ: usize = 200;
+
+/// The answers kept of one account.
+#[derive(Debug)]
+pub(crate) struct Asked {
+    abouts: Recent<String>,
+    /// A group's description and how many are in it.
+    groups: Recent<(String, usize)>,
+}
+
+impl Default for Asked {
+    fn default() -> Self {
+        Self {
+            abouts: Recent::new(FRESH),
+            groups: Recent::new(FRESH),
+        }
+    }
+}
+
+impl Asked {
+    /// Someone's about, or something about a group, changed.
+    pub(crate) fn forget(&self, jid: &Jid) {
+        let key = ids::bare(jid).to_string();
+        self.abouts.forget(&key);
+        self.groups.forget(&key);
+    }
+}
+
+/// The about to show: the text status with its emoji before it, or else the
+/// older about.
+fn shown(emoji: &str, text: &str, about: &str) -> String {
+    let newer = format!("{} {}", emoji.trim(), text.trim());
+    let newer = newer.trim();
+    if newer.is_empty() {
+        about.trim().to_owned()
+    } else {
+        newer.to_owned()
+    }
+}
+
+impl WhatsApp {
+    /// Someone's text status, its emoji first; both "" when they have none.
+    async fn text_status(&self, jid: &Jid) -> Result<(String, String), Error> {
+        let query = UsyncQuery::new(
+            UsyncMode::Query,
+            UsyncContext::Interactive,
+            vec![UsyncProtocol::TextStatus],
+            vec![UsyncUser::from_jid(ids::bare(jid))],
+        )
+        .map_err(wa_error)?;
+        let client = self.ready_client().await?;
+        let answer = client.query_usync(query).await.map_err(wa_error)?;
+        let found = answer
+            .users
+            .iter()
+            .find_map(|user| user.protocol(UsyncProtocolKind::TextStatus));
+        let Some(UsyncProtocolResult::TextStatus(UsyncOutcome::Value(status))) = found else {
+            return Ok(Default::default());
+        };
+        let text = |part: &Option<_>| part.as_ref().map(ToString::to_string).unwrap_or_default();
+        Ok((text(&status.emoji), text(&status.text)))
+    }
+
+    /// Someone's about as WhatsApp shows it, this account's own too; an
+    /// error only when WhatsApp answered neither question.
+    pub(crate) async fn about(&self, jid: &Jid) -> Result<String, Error> {
+        let key = ids::bare(jid).to_string();
+        if let Some(text) = self.inner.asked_for.abouts.get(&key) {
+            return Ok(text);
+        }
+        let client = self.ready_client().await?;
+        let contacts = client.contacts();
+        let (newer, older) = tokio::join!(
+            self.text_status(jid),
+            contacts.get_user_info(std::slice::from_ref(jid))
+        );
+        let older = older.map_err(wa_error).map(|info| {
+            info.into_values()
+                .find_map(|info| info.status)
+                .unwrap_or_default()
+        });
+        let text = match (newer, older) {
+            (Err(_), Err(error)) => return Err(error),
+            (newer, older) => {
+                let (emoji, text) = newer.unwrap_or_default();
+                shown(&emoji, &text, &older.unwrap_or_default())
+            }
+        };
+        self.inner.asked_for.abouts.keep(&key, text.clone());
+        Ok(text)
+    }
+
+    fn own_jid(&self) -> Result<Jid, Error> {
+        let own = self.inner.own();
+        let jid = own.jids().first().map(|jid| ids::bare(jid));
+        jid.ok_or(Error::NotLoggedIn)
+    }
+
+    /// Sets the account's about for good, or clears it with "".
+    async fn set_about(&self, text: &str) -> Result<(), Error> {
+        let client = self.ready_client().await?;
+        let profile = client.profile();
+        if text.is_empty() {
+            profile.clear_text_status().await.map_err(wa_error)?;
+        } else {
+            profile
+                .set_text_status(text, None, TextStatusExpiry::Never)
+                .await
+                .map_err(wa_error)?;
+        }
+        self.inner.asked_for.forget(&self.own_jid()?);
+        Ok(())
+    }
+
+    /// A group's description, and how many are in it.
+    async fn description(&self, group: &Jid) -> Result<(String, usize), Error> {
+        let key = ids::bare(group).to_string();
+        if let Some(found) = self.inner.asked_for.groups.get(&key) {
+            return Ok(found);
+        }
+        let client = self.ready_client().await?;
+        let found = client
+            .groups()
+            .fetch_metadata(group)
+            .await
+            .map_err(wa_error)?;
+        let found = (
+            found.description.unwrap_or_default(),
+            found.participants.len(),
+        );
+        self.inner.asked_for.groups.keep(&key, found.clone());
+        Ok(found)
+    }
+
+    async fn set_group_description(&self, group: &Jid, text: &str) -> Result<(), Error> {
+        let text = match text.trim() {
+            "" => None,
+            text => Some(GroupDescription::new(text).map_err(wa_error)?),
+        };
+        let client = self.ready_client().await?;
+        client
+            .groups()
+            .set_description(group.clone(), text, PreviousDescription::Resolve)
+            .await
+            .map_err(wa_error)?;
+        self.inner.asked_for.forget(group);
+        Ok(())
+    }
+}
+
+impl Accounts {
+    pub async fn own_bio(&self, id: &str) -> Result<BioText, String> {
+        let live = self.live(id).await?;
+        let me = live.whatsapp.own_jid().map_err(|e| e.to_string())?;
+        let about = live.whatsapp.about(&me).await;
+        Ok(ABOUT.with(about.map_err(|error| error.to_string())?))
+    }
+
+    pub async fn set_own_bio(&self, id: &str, text: &str) -> Result<BioText, String> {
+        let text = ABOUT.take(text)?;
+        let live = self.live(id).await?;
+        let set = live.whatsapp.set_about(&text).await;
+        set.map_err(|error| error.to_string())?;
+        Ok(ABOUT.with(text))
+    }
+
+    /// Who or what a chat is: a person's number and about, or a group's
+    /// description and size.
+    pub async fn chat_profile(
+        &self,
+        id: &str,
+        chat_id: &str,
+    ) -> Result<crm_chat_core::ChatProfile, String> {
+        let live = self.live(id).await?;
+        let jid = ids::parse(local(id, chat_id)?).ok_or("not a WhatsApp chat")?;
+        let kind = ids::chat_kind(&jid, &live.whatsapp.inner.own().jids());
+        let mut profile = crm_chat_core::ChatProfile::default();
+        match kind {
+            Some(ChatKind::Dialog) => {
+                let someone = live.whatsapp.someone(&jid).map_err(|e| e.to_string())?;
+                let about = live.whatsapp.about(&jid).await;
+                profile.phone = someone.phone;
+                profile.bio = about.map_err(|error| error.to_string())?;
+            }
+            Some(ChatKind::Group) => {
+                let found = live.whatsapp.description(&jid).await;
+                let (text, members) = found.map_err(|error| error.to_string())?;
+                profile.bio = text;
+                profile.members = i32::try_from(members).unwrap_or(i32::MAX);
+            }
+            _ => {}
+        }
+        Ok(profile)
+    }
+
+    /// Gives a group a description; WhatsApp says who may.
+    pub async fn set_description(&self, id: &str, chat_id: &str, text: &str) -> Result<(), String> {
+        let group = ids::parse(local(id, chat_id)?)
+            .filter(|jid| jid.to_string().ends_with("@g.us"))
+            .ok_or("Only a group's description can be changed here")?;
+        let live = self.live(id).await?;
+        let set = live.whatsapp.set_group_description(&group, text).await;
+        set.map_err(|error| error.to_string())
+    }
+
+    /// Goes through a chat's messages on this device, newest first, until
+    /// `each` says it has enough.
+    async fn read_back(
+        &self,
+        id: &str,
+        chat_id: &str,
+        from: Option<&str>,
+        mut each: impl FnMut(crm_chat_core::Message) -> bool,
+    ) -> Result<(), String> {
+        let live = self.live(id).await?;
+        let chat = local(id, chat_id)?;
+        let mut before = from.map(str::to_owned);
+        loop {
+            let page = live
+                .whatsapp
+                .history(chat, before.as_deref(), READ)
+                .map_err(|error| error.to_string())?;
+            for message in &page {
+                if !each(live.message(message)?) {
+                    return Ok(());
+                }
+            }
+            before = page.last().map(|oldest| oldest.id.clone());
+            if page.len() < READ {
+                return Ok(());
+            }
+        }
+    }
+
+    /// A tab of shared media, from the messages this device keeps; `from`
+    /// is the last message of the page before.
+    pub async fn shared_media(
+        &self,
+        id: &str,
+        chat_id: &str,
+        kind: SharedKind,
+        from: Option<&str>,
+    ) -> Result<SharedPage, String> {
+        let mut messages = Vec::new();
+        self.read_back(id, chat_id, from, |message| {
+            if kind.holds(
+                message.media.as_ref().map(|media| media.kind),
+                &message.text,
+            ) {
+                messages.push(message);
+            }
+            messages.len() <= SHARED
+        })
+        .await?;
+        let more = messages.len() > SHARED;
+        messages.truncate(SHARED);
+        let next = messages.last().map(|last| last.id.clone());
+        Ok(SharedPage {
+            next: next.filter(|_| more),
+            messages,
+        })
+    }
+
+    pub async fn shared_counts(&self, id: &str, chat_id: &str) -> Result<Vec<SharedCount>, String> {
+        let mut counts = SharedKind::ALL.map(|kind| SharedCount { kind, count: 0 });
+        self.read_back(id, chat_id, None, |message| {
+            let media = message.media.as_ref().map(|media| media.kind);
+            for tab in &mut counts {
+                tab.count += i32::from(tab.kind.holds(media, &message.text));
+            }
+            true
+        })
+        .await?;
+        Ok(counts.into())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_text_status_is_shown_before_the_older_about() {
+        assert_eq!(shown("", "", " Available "), "Available");
+        assert_eq!(shown("", "At the lake", "Available"), "At the lake");
+        assert_eq!(shown("🌊", "At the lake", "Available"), "🌊 At the lake");
+        assert_eq!(shown("🌊", "", ""), "🌊");
+        assert_eq!(shown("", "", ""), "");
+    }
+
+    #[test]
+    fn an_about_fits_139_characters() {
+        assert!(ABOUT.take(&"ž".repeat(139)).is_ok());
+        assert!(ABOUT.take(&"ž".repeat(140)).is_err());
+    }
+
+    #[tokio::test]
+    async fn too_long_is_refused_before_anything_is_asked() {
+        let accounts = Accounts::new(std::env::temp_dir().join("crm-chat-whatsapp-no-bio"));
+        let error = accounts
+            .set_own_bio("a", &"x".repeat(140))
+            .await
+            .unwrap_err();
+        assert!(error.contains("139"), "{error}");
+    }
+}

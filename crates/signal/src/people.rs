@@ -58,6 +58,23 @@ pub fn person(chat: &Chat, me: &str, phone: Option<String>) -> Person {
     }
 }
 
+/// An "about" as Signal shows it: its emoji, then its text.
+pub fn about(text: Option<String>, emoji: Option<String>) -> String {
+    let part = |part: Option<String>| part.unwrap_or_default().trim().to_owned();
+    format!("{} {}", part(emoji), part(text)).trim().to_owned()
+}
+
+/// The text and emoji of a new "about", where `emoji` is the old one's: it
+/// stays the emoji while it is still in front.
+pub fn apart(about: &str, emoji: Option<&str>) -> (Option<String>, Option<String>) {
+    let emoji = emoji.map(str::trim).filter(|emoji| !emoji.is_empty());
+    let (text, emoji) = match emoji.and_then(|emoji| Some((about.strip_prefix(emoji)?, emoji))) {
+        Some((text, emoji)) => (text.trim(), Some(emoji.to_owned())),
+        None => (about.trim(), None),
+    };
+    ((!text.is_empty()).then(|| text.to_owned()), emoji)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -82,6 +99,23 @@ mod tests {
         assert!(!matches(&ada, Some("+15550100"), "999"));
         // Words without digits are not a number.
         assert!(!matches(&ada, Some("+15550100"), "zed"));
+    }
+
+    #[test]
+    fn an_about_keeps_its_emoji_while_it_is_in_front() {
+        let some = |text: &str| Some(text.to_owned());
+        assert_eq!(about(some("At the lake"), some("🌊")), "🌊 At the lake");
+        assert_eq!(about(some("At the lake"), None), "At the lake");
+        assert_eq!(about(None, some("🌊")), "🌊");
+        assert_eq!(about(None, None), "");
+        assert_eq!(
+            apart("🌊 By the sea", Some("🌊")),
+            (some("By the sea"), some("🌊"))
+        );
+        assert_eq!(apart("By the sea", Some("🌊")), (some("By the sea"), None));
+        assert_eq!(apart("🌊", Some("🌊")), (None, some("🌊")));
+        assert_eq!(apart("☕ Coffee", None), (some("☕ Coffee"), None));
+        assert_eq!(apart("", Some("🌊")), (None, None));
     }
 
     #[test]

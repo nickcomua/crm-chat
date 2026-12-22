@@ -2,7 +2,7 @@
 
 use serde::{Deserialize, Serialize};
 
-use crate::Message;
+use crate::{MediaKind, Message};
 
 /// A tab of shared media, as Telegram's profile has them.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -27,6 +27,19 @@ impl SharedKind {
         SharedKind::Voice,
         SharedKind::Gifs,
     ];
+
+    /// Whether a message with this media and text is in the tab, for a
+    /// client that sorts its own messages.
+    pub fn holds(self, media: Option<MediaKind>, text: &str) -> bool {
+        match self {
+            SharedKind::Media => matches!(media, Some(MediaKind::Photo | MediaKind::Video)),
+            SharedKind::Files => media == Some(MediaKind::Document),
+            SharedKind::Links => text.contains("https://") || text.contains("http://"),
+            SharedKind::Music => media == Some(MediaKind::Audio),
+            SharedKind::Voice => matches!(media, Some(MediaKind::Voice | MediaKind::VideoNote)),
+            SharedKind::Gifs => media == Some(MediaKind::Animation),
+        }
+    }
 }
 
 /// A page of a shared media tab, newest first, and where the next starts.

@@ -137,6 +137,8 @@ pub(crate) const TELEGRAM_ON_TRAIT: &[&str] = &[
     "delete_own_photo",
     "add_chat_photo",
     "delete_chat_photo",
+    "own_bio",
+    "set_own_bio",
     "story_authors",
     "stories",
     "reply_to_story",

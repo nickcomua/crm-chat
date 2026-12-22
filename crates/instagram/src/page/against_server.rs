@@ -612,10 +612,15 @@ async fn people_stories_and_posts_are_the_web_clients_queries() {
             TOPSEARCH.name,
             FOLLOW.name,
             HOVER_CARD.name,
+            // The bio is not on the card; asked for once.
+            PROFILE_PAGE.name,
             UNFOLLOW.name,
             HOVER_CARD.name
         ]
     );
+    assert_eq!(made[3].1["id"], "5000");
+    assert_eq!(followed.bio, "Grows tomatoes\nand basil");
+    assert_eq!(unfollowed.bio, followed.bio);
     assert_eq!(made[0].1["data"]["query"], "carol");
     assert_eq!(made[0].1["data"]["search_surface"], "web_top_search");
     assert_eq!(

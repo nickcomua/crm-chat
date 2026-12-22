@@ -535,6 +535,15 @@ pub trait Profiles: MaybeSendSync {
         let _ = (id, name);
         Err(Error::unsupported("setUsername"))
     }
+
+    /// Gives a group or channel the account may change a description, or
+    /// removes it with "". The network half gives a group one for "A sees
+    /// the description of"; the page does not offer it. By default
+    /// unsupported.
+    async fn set_description(&self, id: &str, chat_id: &str, text: &str) -> Result<()> {
+        let _ = (id, chat_id, text);
+        Err(Error::unsupported("setDescription"))
+    }
 }
 
 /// The chat with oneself (`savedMessages`): Telegram's Saved Messages,
