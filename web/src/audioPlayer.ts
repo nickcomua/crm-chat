@@ -4,7 +4,7 @@ import * as Schema from 'effect/Schema'
 import * as Stream from 'effect/Stream'
 import { Mount } from 'effect/ui'
 
-import { changesOf, keepMoving, letGo } from './mediaOpening'
+import { apartFromPage, changesOf, keepMoving, letGo } from './mediaOpening'
 
 /** What the player reports: position, length, and whether it plays. */
 export type AudioState = {
@@ -37,7 +37,7 @@ export const PlayAudio = Mount.makeStream(
     Stream.callback<AudioState>(
       Effect.fnUntraced(function* (queue) {
         const audio = yield* Effect.acquireRelease(
-          Effect.sync(() => new Audio()),
+          Effect.sync(() => apartFromPage(new Audio())),
           player => Effect.sync(() => letGo(player)),
         )
         const changing = yield* Effect.acquireRelease(

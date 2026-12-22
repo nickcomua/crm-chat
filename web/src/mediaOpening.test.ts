@@ -5,6 +5,7 @@ import {
   NUDGE_AFTER_SEEK_MS,
   SETTLED_AFTER_MS,
   STUCK_AFTER_MS,
+  apartFromPage,
   changesOf,
   keepMoving,
   letGo,
@@ -127,6 +128,18 @@ test('a video found settled when the page asks again is closed once and no longe
   state.readyState = 2
   expect(letGoOfAll(page, true)).toBe(0)
   says('loadeddata')
+  expect(load).toHaveBeenCalledOnce()
+})
+
+test('a sound played outside the page is let go of with the page, once', () => {
+  const { element, state, load, says } = video()
+  apartFromPage(element)
+  const page = document.createElement('div')
+  expect(letGoOfAll(page, true)).toBe(1)
+  state.readyState = 2
+  says('loadeddata')
+  expect(load).toHaveBeenCalledOnce()
+  expect(letGoOfAll(page, true)).toBe(0)
   expect(load).toHaveBeenCalledOnce()
 })
 
