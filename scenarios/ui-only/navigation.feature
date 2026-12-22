@@ -64,6 +64,7 @@ Feature: Moving around
     When A presses Escape
     Then the chat's menu button has the focus
 
+  @needs:search
   Scenario: A found message opens highlighted
     Given A has the chat with B open
     And B sends "find and jump"
