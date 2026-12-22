@@ -100,6 +100,36 @@ pub(crate) async fn set_desktop_settings(
     })
 }
 
+/// What a keyboard shortcut does to the window (web/src/shortcuts.ts).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) enum WindowChange {
+    Minimise,
+    /// As its close button: hidden with a tray, else quit.
+    Hide,
+    Quit,
+}
+
+#[tauri::command]
+pub(crate) async fn desktop_window(app: tauri::AppHandle, what: WindowChange) {
+    #[cfg(desktop)]
+    match what {
+        WindowChange::Minimise => {
+            if let Some(window) = app.get_webview_window("main") {
+                let _ = window.minimize();
+            }
+        }
+        WindowChange::Hide => {
+            if let Some(window) = app.get_webview_window("main") {
+                let _ = window.close();
+            }
+        }
+        WindowChange::Quit => quit(&app),
+    }
+    #[cfg(not(desktop))]
+    let _ = (app, what);
+}
+
 /// Whether closing the window only hides it.
 fn hides(settings: Settings, tray: bool) -> bool {
     settings.close_to_tray && tray
@@ -167,6 +197,12 @@ fn quit(app: &tauri::AppHandle) {
         }
         app.exit(0);
     });
+}
+
+/// Quits; no video needs letting go of outside WebKitGTK.
+#[cfg(all(desktop, not(target_os = "linux")))]
+fn quit(app: &tauri::AppHandle) {
+    app.exit(0);
 }
 
 /// How long the app may take to end after a SIGTERM: the videos, the networks,

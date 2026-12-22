@@ -117,6 +117,7 @@ fn main() {
             "take_notified_chat",
             "desktop_settings",
             "set_desktop_settings",
+            "desktop_window",
             "telegram_open_content",
             "telegram_shared_media",
             "telegram_shared_counts",
