@@ -1,4 +1,5 @@
 import * as Option from 'effect/Option'
+import * as Schema from 'effect/Schema'
 import { Mount, type View } from 'effect/ui'
 import type { Html } from 'effect/ui/html'
 
@@ -59,6 +60,17 @@ const BLUR = 'tg-blur blur-[14px] scale-[1.12]'
 const miniUrl = (mini: string | undefined): string | undefined =>
   mini === undefined ? undefined : `data:image/jpeg;base64,${mini}`
 
+/**
+ * Asks for an avatar's photo once the avatar is on the page. A list renders
+ * only the rows near its screen, so the photos of a thousand chats are not
+ * all fetched, decoded and kept when the app starts.
+ */
+export const ShowAvatar = Mount.makeStream(
+  'ShowAvatar',
+  { args: { accountId: Schema.String, fileId: Schema.Number } },
+  (_node: HTMLElement, _first, changes) => changes,
+)
+
 /** A chat's round avatar: its photo, a blurred inline preview, or its letter. */
 export const avatar = (
   model: Model,
@@ -68,31 +80,37 @@ export const avatar = (
 ) => {
   const face = faceFor(model.faces, chat.id)
   // Every account's chats share the list: the photo is its account's file.
-  const photo = loaded(
-    model,
-    face.photo,
-    accountOfChat(model.accounts, chat.id)?.id,
-  )
+  const accountId = accountOfChat(model.accounts, chat.id)?.id
+  const photo = loaded(model, face.photo, accountId)
   const blur = photo === undefined ? miniUrl(face.mini) : undefined
   const image = photo ?? blur
-  return h.div
-    .class(
-      `tg-avatar flex ${sizeClass} shrink-0 items-center justify-center overflow-hidden rounded-full font-medium text-white ${tintFor(chat.kind)}`,
-    )
-    .children(
-      // Saved Messages shows a bookmark, never one's own photo, as in Telegram.
-      chat.kind === 'Saved'
-        ? savedIcon(h)
-        : image === undefined
-          ? markFor(chat.title)
-          : h.img
-              .class(
-                blur === undefined
-                  ? 'block size-full object-cover'
-                  : `${BLUR} block size-full object-cover`,
-              )
-              .attrs({ src: image, alt: '', draggable: 'false' }),
-    )
+  const round = h.div.class(
+    `tg-avatar flex ${sizeClass} shrink-0 items-center justify-center overflow-hidden rounded-full font-medium text-white ${tintFor(chat.kind)}`,
+  )
+  return (
+    face.photo === undefined ||
+    accountId === undefined ||
+    fileKey(accountId, face.photo) in model.files
+      ? round
+      : round.onMount(
+          ShowAvatar({ accountId, fileId: face.photo }).pipe(
+            Mount.map(wanted => Message.ShownAvatar(wanted)),
+          ),
+        )
+  ).children(
+    // Saved Messages shows a bookmark, never one's own photo, as in Telegram.
+    chat.kind === 'Saved'
+      ? savedIcon(h)
+      : image === undefined
+        ? markFor(chat.title)
+        : h.img
+            .class(
+              blur === undefined
+                ? 'block size-full object-cover'
+                : `${BLUR} block size-full object-cover`,
+            )
+            .attrs({ src: image, alt: '', draggable: 'false' }),
+  )
 }
 
 // Bubble media is at most this wide and this tall, keeping its shape, as

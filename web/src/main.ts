@@ -1359,10 +1359,18 @@ const mergeFaces = (
   incoming: ReadonlyArray<StoredFace>,
 ): Array<StoredFace> => {
   const next = [...current]
+  // Where each is: at the start a thousand come at once.
+  const places = new Map<string, number>()
+  for (const [index, face] of next.entries()) {
+    if (!places.has(face.id)) {
+      places.set(face.id, index)
+    }
+  }
   for (const face of incoming) {
-    const index = next.findIndex(item => item.id === face.id)
-    const previous = index < 0 ? undefined : next[index]
-    if (previous === undefined) {
+    const index = places.get(face.id)
+    const previous = index === undefined ? undefined : next[index]
+    if (index === undefined || previous === undefined) {
+      places.set(face.id, next.length)
       next.push(face)
       continue
     }
@@ -1794,6 +1802,25 @@ const avatarFiles = (faces: ReadonlyArray<StoredFace>) =>
       ? undefined
       : { fileId: face.photo, mime: 'image/jpeg' },
   )
+/**
+ * An account's own photo, which its chat with itself carries (Saved
+ * Messages): the account manager shows it, though that chat's row does not.
+ * Other chats' photos load as their avatars show (mediaView.ts).
+ */
+const loadOwnPhoto = (
+  $: Component.Step<Model, Message, never>,
+  account: Account,
+  faces: ReadonlyArray<StoredFace>,
+): Component.Step<Model, Message, never> => {
+  const own = new Set(
+    account.chats.filter(chat => chat.kind === 'Saved').map(chat => chat.id),
+  )
+  return loadFiles(
+    $,
+    account.id,
+    avatarFiles(faces.filter(face => own.has(face.id))),
+  )
+}
 /** Marks the newest incoming messages read while their chat is open. */
 const markOpenRead = (
   $: Component.Step<Model, Message, never>,
@@ -2768,7 +2795,7 @@ const applyLive = (
                     },
               ),
       })
-      return loadFiles(next, accountId, avatarFiles([event.face]))
+      return next
     }
     case 'Opened': {
       // A voice or round video message played: by the other side for one
@@ -4099,6 +4126,8 @@ export const update = AppDef.update({
       ),
       events,
     ),
+  ShownAvatar: ($, { accountId, fileId }) =>
+    loadFiles($, accountId, [{ fileId, mime: 'image/jpeg' }]),
   LoadedFile: ($, { key, url }) => {
     const next = $.evolve({ files: files => ({ ...files, [key]: url }) })
     // A Save that waited for the download.
@@ -4797,18 +4826,8 @@ export const update = AppDef.update({
             }),
           })
           .pipe(next =>
-            // Every account's chats share the list: each one's avatars.
             accounts.reduce(
-              (step, account) =>
-                loadFiles(
-                  step,
-                  account.id,
-                  avatarFiles(
-                    (faces ?? []).filter(face =>
-                      face.id.startsWith(`${account.id}:`),
-                    ),
-                  ),
-                ),
+              (step, account) => loadOwnPhoto(step, account, faces ?? []),
               next,
             ),
           )
@@ -4945,7 +4964,7 @@ export const update = AppDef.update({
         })
   },
   SucceededRefresh: ($, { account, faces }) =>
-    loadFiles(
+    loadOwnPhoto(
       People.startAsking(
         Stories.startStories(
           Join.startRequests(
@@ -4960,8 +4979,8 @@ export const update = AppDef.update({
           ),
         ),
       ),
-      account.id,
-      avatarFiles(faces ?? []),
+      account,
+      faces ?? [],
     ),
   LoadedHistory: ($, { id, lines, older, oldestId, complete, pinned }) => {
     const network = networkOfChat($.model, id)

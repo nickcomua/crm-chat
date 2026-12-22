@@ -115,6 +115,8 @@
 //! | `state` | | the whole world and the running sessions |
 //! | `settings` | `{pollMs?, connectMs?, qrSeconds?, page?, code?, password?}` | the settings |
 //! | `seed_history` | `{chat, count}` | `{}`: `count` older read messages, B and A in turn |
+//! | `seed_heavy` | `{accounts?, chats?, long?, media?, each?, short?}` | `{}`: a heavy account in the world's place, for the performance scenarios (`heavy.rs`); before the shell starts. Only `save` and `shutdown` write it to disk |
+//! | `traffic` | `{messages?, statuses?}` | `{}`: that many new messages, each in the next short chat, and people coming and going |
 //! | `clock` | `{set?: unix, advance?: seconds}` | `{now}` |
 //! | `offline` | `{user: "b"\|"c", offline: bool}` | `{}` |
 //! | `lose_network` / `network_back` | `{account?}` | `{}`: A's connections dropped silently / back |
@@ -199,6 +201,7 @@ mod bio;
 mod contacts;
 mod control;
 pub mod format;
+mod heavy;
 mod manners;
 mod network;
 mod own_photos;
@@ -222,7 +225,7 @@ pub const PROTOCOL: &str = "\
 crm-chat mock network: control port (test only)
 POST /world/<op> or /peer/<b|elsewhere|c>/<op> with a JSON body; answers {\"ok\": ...} or {\"error\": ...}.
 chat: \"direct\" | {\"group\": t} | {\"channel\": t} | \"notes\" | {\"topic\": {\"forum\": f, \"topic\": t}} | {\"comments\": {\"channel\": c, \"post\": p}}
-world: reset settings state seed_history protect clock offline lose_network network_back require_action action_done push pushes file sample link membership refuse_send refuse login approve_qr login_page_done tap_emoji end_session notices capabilities save shutdown
+world: reset settings state seed_history seed_heavy traffic protect clock offline lose_network network_back require_action action_done push pushes file sample link membership refuse_send refuse login approve_qr login_page_done tap_emoji end_session notices capabilities save shutdown
 peer: send send_mentioning_a send_media send_album send_sticker send_poll send_location send_contact start_live move_live stop_live vote retract_vote close_poll forward reply edit delete react pin open_content read typing go_offline go_online push_to_a view chats change_chat approve_qr end_session relate person people_asking set_bio set_description post_story add_post add_photo story_views
 login window: GET /login, GET /logged-in
 Full description: crates/mock-network/src/lib.rs and docs/plans/network-contract.md, \"The mock network\".

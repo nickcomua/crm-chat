@@ -259,6 +259,8 @@ export const Message = UiSchema.TaggedEnum({
   },
   PausedTyping: {},
   ReceivedLive: { accountId: Schema.String, events: Schema.Array(LiveEvent) },
+  // An avatar whose photo is not here yet came on the screen (mediaView.ts).
+  ShownAvatar: { accountId: Schema.String, fileId: Schema.Number },
   LoadedFile: { key: Schema.String, url: Schema.String },
   FailedFile: { key: Schema.String },
   ClickedMedia: { fileId: Schema.Number, mime: Schema.String },

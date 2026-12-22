@@ -134,8 +134,10 @@ const evolveLater = (
 ): Step => $.evolve({ later: later => ({ ...later, ...change(later) }) })
 
 /** Whether a chat is off the list for now. */
-export const isSnoozed = (model: Model, chatId: string): boolean =>
-  model.later.snoozes.some(snooze => snooze.chatId === chatId)
+export const isSnoozed = (
+  model: Pick<Model, 'later'>,
+  chatId: string,
+): boolean => model.later.snoozes.some(snooze => snooze.chatId === chatId)
 
 /** Whether a reminder's time has come. */
 export const isDue = (reminder: Reminder, now: number): boolean =>

@@ -1358,7 +1358,10 @@ fn context() -> tauri::Context {
     #[cfg_attr(not(feature = "mock-network"), expect(unused_mut))]
     let mut context = tauri::generate_context!();
     #[cfg(feature = "mock-network")]
-    mock::choose_page(&mut context);
+    {
+        mock::choose_page(&mut context);
+        mock::choose_site(&mut context);
+    }
     context
 }
 
@@ -1408,6 +1411,8 @@ pub fn run() {
     let builder = tauri::Builder::default();
     #[cfg(target_os = "linux")]
     let builder = builder.on_permission_request(|webview, kind| devices(webview.label(), kind));
+    #[cfg(feature = "mock-network")]
+    let builder = builder.plugin(mock::first_script());
     builder
         .plugin(
             tauri::plugin::Builder::<tauri::Wry>::new("stay-local")

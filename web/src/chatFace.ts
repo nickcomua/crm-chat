@@ -1,5 +1,3 @@
-import * as Array from 'effect/Array'
-import * as Option from 'effect/Option'
 import * as Schema from 'effect/Schema'
 import { UiSchema } from 'effect/ui'
 
@@ -451,17 +449,37 @@ export const emptyFace: ChatFace = {
   lines: [],
 }
 
+// The faces by chat. The view asks for a face several times for every chat
+// each time it renders, and a search through all of them for each made a
+// render of a thousand chats take a million steps. The faces are only ever
+// replaced, never changed, so one index serves them as long as they live.
+const indexes = new WeakMap<
+  ReadonlyArray<StoredFace>,
+  ReadonlyMap<string, StoredFace>
+>()
+
+export const facesById = (
+  faces: ReadonlyArray<StoredFace>,
+): ReadonlyMap<string, StoredFace> => {
+  const known = indexes.get(faces)
+  if (known !== undefined) {
+    return known
+  }
+  const index = new Map<string, StoredFace>()
+  for (const face of faces) {
+    // Of two with one id the first counts, as in a search.
+    if (!index.has(face.id)) {
+      index.set(face.id, face)
+    }
+  }
+  indexes.set(faces, index)
+  return index
+}
+
 export const faceFor = (
   faces: ReadonlyArray<StoredFace>,
   id: string,
-): ChatFace =>
-  Option.match(
-    Array.findFirst(faces, face => face.id === id),
-    {
-      onNone: () => emptyFace,
-      onSome: face => face,
-    },
-  )
+): ChatFace => facesById(faces).get(id) ?? emptyFace
 
 /** A user's last seen, as Telegram shares it. */
 export const Presence = UiSchema.TaggedEnum({

@@ -710,7 +710,7 @@ test('live updates add, confirm, edit and delete messages in an open thread', ()
   }).pipe(Effect.scoped, Effect.runSync)
 })
 
-test('a chat-list update reorders the list and loads the chat photo', () => {
+test('a chat-list update reorders the list, and its photo loads once its avatar shows', () => {
   Effect.gen(function* () {
     const s = yield* Story.make(App, {})
     s.given(signedIn).send(
@@ -735,6 +735,9 @@ test('a chat-list update reorders the list and loads the chat photo', () => {
     expect(s.model.faces.find(face => face.id === 'first:1')?.preview).toBe(
       'new',
     )
+    // Not for a row nobody sees: an account has a thousand of them.
+    expect(s.model.files['first:55']).toBeUndefined()
+    s.send(Message.ShownAvatar({ accountId: 'first', fileId: 55 }))
     expect(s.model.files['first:55']).toBe('')
     s.resolve(
       LoadFile,
