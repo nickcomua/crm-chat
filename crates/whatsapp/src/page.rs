@@ -229,6 +229,8 @@ pub(crate) fn preview(account: &str, chat: &model::Chat) -> core::ChatPreview {
         mentions: 0,
         carriage: None,
         closed: None,
+        read_inbox: String::new(),
+        reactions: 0,
     }
 }
 
@@ -359,6 +361,7 @@ impl Live {
                 chat_id: String::new(),
                 sender: reply.sender.clone(),
                 text: reply.text.clone(),
+                quoted: false,
             }),
             // WhatsApp says that it was forwarded, and not whose it was.
             forward: message.forwarded.then(core::Forward::default),

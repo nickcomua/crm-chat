@@ -63,7 +63,9 @@ use crm_chat_core::{
 };
 
 pub mod browser;
+pub mod calls;
 pub mod capabilities;
+pub mod chat_view;
 pub mod error;
 pub mod login;
 pub mod markup;
@@ -81,6 +83,7 @@ pub mod testing;
 pub mod vocabulary;
 
 pub use capabilities::*;
+pub use chat_view::*;
 pub use error::{Error, Result};
 pub use login::{
     BrowserIdentity, Keys, LoginInput, LoginKind, LoginMethod, LoginPage, WindowCookie, WindowLogin,
@@ -524,6 +527,25 @@ pub trait Network: MaybeSendSync {
         false
     }
 
+    /// Any emoji is a reaction (`anyReaction`), and
+    /// `MessageActions::reactions` only the ones offered first. Otherwise
+    /// that list is all of them.
+    fn any_reaction(&self) -> bool {
+        false
+    }
+
+    /// `SendOptions::quote` is honoured: a reply answers part of a message
+    /// (`quoteReplies`).
+    fn quotes_parts(&self) -> bool {
+        false
+    }
+
+    /// `SendOptions::reply_chat` is honoured: a message is answered in
+    /// another chat (`replyElsewhere`).
+    fn replies_elsewhere(&self) -> bool {
+        false
+    }
+
     /// Bold, spoilers and other formatting in text, both ways
     /// (`formatting`).
     fn formatting(&self) -> bool {
@@ -728,6 +750,34 @@ pub trait Network: MaybeSendSync {
         None
     }
 
+    /// [`Unseen`] (`unseenMentions`, `unseenReactions`).
+    fn unseen_marks(&self) -> Option<&dyn Unseen> {
+        None
+    }
+    /// [`NamePeople`] (`suggestMentions`).
+    fn name_people(&self) -> Option<&dyn NamePeople> {
+        None
+    }
+    /// [`Hashtags`] (`hashtags`).
+    fn known_hashtags(&self) -> Option<&dyn Hashtags> {
+        None
+    }
+    /// [`WhoReacted`] (`whoReacted`).
+    fn reactors(&self) -> Option<&dyn WhoReacted> {
+        None
+    }
+    /// [`QuickReaction`] (`quickReaction`).
+    fn quick_react(&self) -> Option<&dyn QuickReaction> {
+        None
+    }
+    /// [`Streaming`] (`streaming`).
+    fn streaming(&self) -> Option<&dyn Streaming> {
+        None
+    }
+    /// [`Gifs`] (`gifs`).
+    fn gifs(&self) -> Option<&dyn Gifs> {
+        None
+    }
     /// [`OwnBio`] (`ownBio`); named apart from its `own_bio` method.
     fn bio(&self) -> Option<&dyn OwnBio> {
         None

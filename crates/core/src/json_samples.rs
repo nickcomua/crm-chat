@@ -76,6 +76,7 @@ fn sample_message() -> crate::Message {
             chat_id: "-1001".to_owned(),
             sender: "Bob".to_owned(),
             text: "earlier".to_owned(),
+            quoted: false,
         }),
         forward: Some(crate::Forward {
             from: "News".to_owned(),
@@ -226,6 +227,8 @@ fn sample_preview() -> crate::ChatPreview {
         mentions: 0,
         carriage: Some(crate::Carriage::Sms),
         closed: Some(crate::Closed::CarrierOff),
+        read_inbox: String::new(),
+        reactions: 0,
     }
 }
 
@@ -672,6 +675,7 @@ pub(crate) fn samples() -> Vec<(&'static str, String)> {
             json(&crate::SendOptions {
                 silent: true,
                 schedule: Some(crate::Schedule::WhenOnline),
+                ..Default::default()
             }),
         ),
         (

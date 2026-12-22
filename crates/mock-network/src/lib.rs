@@ -48,6 +48,8 @@
 //!   id may change once the network has the message, and what the page
 //!   hears of it may come before the answer, after it, or not at all.
 //!   `/world/refuse_send` has the network refuse the next ones.
+//! - What the open chat asks for besides (`chat_view.rs`): unseen mentions
+//!   and reactions, names, hashtags, who reacted, GIFs, videos in pieces.
 //! - Unread: messages from others above the read mark (the network's, or
 //!   this device's in ghost mode) that are not deleted. A's own messages
 //!   never count. `mark_read` takes the highest id given.
@@ -149,7 +151,7 @@
 //! | `send` | `{chat, text, silent?}` | `{id}` |
 //! | `send_mentioning_a` | `{chat, text}` | `{id}` |
 //! | `send_hidden_forward` | `{chat, text}`: as a forward from an account hidden in forwards | `{id}` |
-//! | `send_media` | `{chat, kind, caption?, duration?, size?, data?, name?, selfDestruct?}` | `{id, sha256}` |
+//! | `send_media` | `{chat, kind, caption?, duration?, size?, data?, name?, selfDestruct?, qualities?}` | `{id, sha256}` |
 //! | `send_album` | `{chat, count?}` or `{chat, items: [media]}` | `{ids}` |
 //! | `send_sticker` | `{chat, pack}` | `{id}` |
 //! | `send_poll` | `{chat, poll: {question, options, quiz?, correct?, explanation?, multiple?, anonymous?, duration?}}` | `{id}` |
@@ -159,7 +161,7 @@
 //! | `move_live` / `stop_live` | `{chat, point}` (the newest live location) | `{}` |
 //! | `vote` / `retract_vote` / `close_poll` | `{chat, question, option}` | `{}` |
 //! | `forward` | `{from, text, to}` | `{id}` |
-//! | `reply` | `{chat, to, text}` | `{id}` |
+//! | `reply` | `{chat, to, text, quote?}`: `quote` a part of `to` | `{id}` |
 //! | `edit` | `{chat, text, newText}` | `{}` |
 //! | `delete` | `{chat, text, forEveryone?: true}` (`text` "" or a caption: newest media) | `{}` |
 //! | `react` | `{chat, text, emoji, add?: true}` | `{}` |
@@ -201,6 +203,7 @@
 
 mod bio;
 mod carriage;
+mod chat_view;
 mod contacts;
 mod control;
 pub mod format;

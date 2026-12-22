@@ -2119,6 +2119,8 @@ fn chat_row(account_id: &str, chat: types::Chat, me: i64) -> ChatPreview {
         mentions: chat.unread_mention_count.max(0),
         carriage: None,
         closed: None,
+        read_inbox: String::new(),
+        reactions: 0,
     }
 }
 
@@ -2177,6 +2179,7 @@ fn message_from_td(message: types::Message) -> Message {
                 .filter(|text| !text.trim().is_empty())
                 .or_else(|| reply.content.clone().map(rich::preview_text))
                 .unwrap_or_default(),
+            quoted: false,
         }),
         // The message replied to is gone (deleted for everyone): TDLib keeps
         // the reply but no id. Telegram's apps still quote it, as deleted.
@@ -2190,6 +2193,7 @@ fn message_from_td(message: types::Message) -> Message {
                 chat_id: String::new(),
                 sender: String::new(),
                 text: DELETED_REPLY.to_owned(),
+                quoted: false,
             })
         }
         // An answer to a story: the story is no message to go to.
@@ -2198,6 +2202,7 @@ fn message_from_td(message: types::Message) -> Message {
             chat_id: String::new(),
             sender: String::new(),
             text: STORY_REPLY.to_owned(),
+            quoted: false,
         }),
         _ => None,
     };
@@ -2773,6 +2778,8 @@ mod tests {
             mentions: 1,
             carriage: None,
             closed: None,
+            read_inbox: String::new(),
+            reactions: 0,
         };
         assert_eq!(
             serde_json::to_value(&preview).unwrap(),

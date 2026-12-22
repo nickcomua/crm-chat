@@ -349,6 +349,18 @@ Accessor, then trait, then name. The names in **bold** are the page's
 | `listened` | `Listened` (`open_content`) | `listened` |
 | `approve_login` | `ApproveLogin` (`confirm_qr`; `this_session` and `end_session`, unsupported by default) | `approveLogin` |
 | `clone_logins` | `CloneLogin` (`clone_wanted`, `clone_login`, `clone_password`, `clone_cancel`) | `cloneLogin` |
+| `unseen_marks` | `Unseen` (`unseen`, `see_all`; `unseen_kinds` says which: `unseenMentions`, `unseenReactions`) | **`unseenMentions`**, **`unseenReactions`** |
+| `name_people` | `NamePeople` (whom "@" may name in a chat, and what goes in the text) | **`suggestMentions`** |
+| `known_hashtags` | `Hashtags` | **`hashtags`** |
+| `reactors` | `WhoReacted` | **`whoReacted`** |
+| `quick_react` | `QuickReaction` (the double tap's, kept with the account; the page keeps one where a network has none) | **`quickReaction`** |
+| `streaming` | `Streaming` (`file_piece`, `stop_streaming`, `video_qualities`) | **`streaming`** |
+| `gifs` | `Gifs` (saved ones, searching, sending) | **`gifs`** |
+
+The last seven are in `crates/network/src/chat_view.rs`. Every shell calls
+them, and `quick_reaction` and the like, through
+`crates/network/src/calls.rs`: one table from a command's name to the
+trait's method, so a new one needs no arm in each shell.
 
 Some names come from behaviours rather than traits:
 
@@ -357,6 +369,12 @@ Some names come from behaviours rather than traits:
 - **`voice`** when `MediaKind::Voice` is in `sendable`.
 - **`roundVideo`** when `MediaKind::VideoNote` is in `sendable`.
 - `push` from `pushes`.
+- **`anyReaction`** from `any_reaction`: any emoji, not only those a
+  message's menu lists.
+- **`quoteReplies`** from `quotes_parts`: a reply may name a part of the
+  message (`SendOptions::quote`).
+- **`replyElsewhere`** from `replies_elsewhere`: a reply may go to another
+  chat (`SendOptions::reply_chat` is the answered message's).
 
 `Capabilities::page_features()` gives the network's row of `featuresOf`,
 in the page's order. A test reads `web/src/networks.ts` and checks that

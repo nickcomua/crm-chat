@@ -13,14 +13,16 @@ use async_trait::async_trait;
 use crm_chat_core::{
     Account, Activity, AuthStep, BackupCheck, BackupMethod, BackupState, BioText, Chat, ChatKind,
     ChatPreview, ChatProfile, CommentThread, Connection, Contact, ContactMatch, CustomEmoji,
-    ForumTopic, Forward, ForwardTarget, FoundChat, FoundMessage, Joined, LinkTarget, LiveEvent,
-    LivePoint, LiveShare, MediaKind, Membership, Message, MessageDetails, NewLocation, NewPoll,
-    Person, PersonAction, PhotoPage, PostPage, Presence, PushAddress, Receipt, Reply, SavedTopic,
-    Schedule, SendOptions, Sender, SharedCount, SharedKind, SharedPage, StickerItem, StickerPack,
-    Story, StoryAuthor, TopicInfo, TopicPage, Translation, Upload,
+    ForumTopic, Forward, ForwardTarget, FoundChat, FoundMessage, GifItem, GifPage, Joined,
+    LinkTarget, LiveEvent, LivePoint, LiveShare, MediaKind, Membership, Mentionable, Message,
+    MessageDetails, NewLocation, NewPoll, Person, PersonAction, PhotoPage, PostPage, Presence,
+    PushAddress, ReactorPage, Receipt, Reply, SavedTopic, Schedule, SendOptions, Sender,
+    SharedCount, SharedKind, SharedPage, StickerItem, StickerPack, Story, StoryAuthor, TopicInfo,
+    TopicPage, Translation, UnseenKind, Upload,
 };
 
 use crate::capabilities::*;
+use crate::chat_view::*;
 use crate::people::*;
 use crate::{Error, LoginInput, LoginKind, LoginMethod, Network, Result};
 
@@ -52,6 +54,8 @@ pub fn preview(id: &str, unread: i32, muted: bool) -> ChatPreview {
         mentions: 0,
         carriage: None,
         closed: None,
+        read_inbox: String::new(),
+        reactions: 0,
     }
 }
 
@@ -237,6 +241,7 @@ impl Network for Bare {
                 chat_id: String::new(),
                 sender: String::new(),
                 text: String::new(),
+                quoted: false,
             });
             thread.messages.push(sent.clone());
             sent
@@ -367,6 +372,36 @@ impl Network for Everything {
     }
     fn carrier_text(&self) -> Option<&dyn CarrierTexts> {
         Some(self)
+    }
+    fn unseen_marks(&self) -> Option<&dyn Unseen> {
+        Some(self)
+    }
+    fn name_people(&self) -> Option<&dyn NamePeople> {
+        Some(self)
+    }
+    fn known_hashtags(&self) -> Option<&dyn Hashtags> {
+        Some(self)
+    }
+    fn reactors(&self) -> Option<&dyn WhoReacted> {
+        Some(self)
+    }
+    fn quick_react(&self) -> Option<&dyn QuickReaction> {
+        Some(self)
+    }
+    fn streaming(&self) -> Option<&dyn Streaming> {
+        Some(self)
+    }
+    fn gifs(&self) -> Option<&dyn Gifs> {
+        Some(self)
+    }
+    fn any_reaction(&self) -> bool {
+        true
+    }
+    fn quotes_parts(&self) -> bool {
+        true
+    }
+    fn replies_elsewhere(&self) -> bool {
+        true
     }
     fn bio(&self) -> Option<&dyn OwnBio> {
         Some(self)
@@ -1106,6 +1141,90 @@ impl CarrierTexts for Everything {
         Err(no())
     }
     async fn set_carrier_texts(&self, _: &str, _: bool) -> Result<()> {
+        Err(no())
+    }
+}
+
+#[async_trait]
+impl Unseen for Everything {
+    fn unseen_kinds(&self) -> &'static [UnseenKind] {
+        &UnseenKind::ALL
+    }
+    async fn unseen(&self, _: &str, _: &str, _: UnseenKind) -> Result<Vec<String>> {
+        Err(no())
+    }
+    async fn see_all(&self, _: &str, _: &str, _: UnseenKind) -> Result<()> {
+        Err(no())
+    }
+}
+
+#[async_trait]
+impl NamePeople for Everything {
+    async fn mentionable(&self, _: &str, _: &str, _: &str) -> Result<Vec<Mentionable>> {
+        Err(no())
+    }
+}
+
+#[async_trait]
+impl Hashtags for Everything {
+    async fn hashtags(&self, _: &str, _: &str) -> Result<Vec<String>> {
+        Err(no())
+    }
+}
+
+#[async_trait]
+impl WhoReacted for Everything {
+    async fn who_reacted(
+        &self,
+        _: &str,
+        _: &str,
+        _: &str,
+        _: Option<&str>,
+        _: Option<&str>,
+    ) -> Result<ReactorPage> {
+        Err(no())
+    }
+}
+
+#[async_trait]
+impl QuickReaction for Everything {
+    async fn quick_reaction(&self, _: &str) -> Result<String> {
+        Err(no())
+    }
+    async fn set_quick_reaction(&self, _: &str, _: &str) -> Result<()> {
+        Err(no())
+    }
+}
+
+#[async_trait]
+impl Streaming for Everything {
+    async fn file_piece(&self, _: &str, _: i32, _: u64, _: u64) -> Result<FilePiece> {
+        Err(no())
+    }
+}
+
+#[async_trait]
+impl Gifs for Everything {
+    async fn saved_gifs(&self, _: &str) -> Result<Vec<GifItem>> {
+        Err(no())
+    }
+    async fn save_gif(&self, _: &str, _: &str, _: &str) -> Result<()> {
+        Err(no())
+    }
+    async fn unsave_gif(&self, _: &str, _: &GifItem) -> Result<()> {
+        Err(no())
+    }
+    async fn search_gifs(&self, _: &str, _: &str, _: Option<&str>) -> Result<GifPage> {
+        Err(no())
+    }
+    async fn send_gif(
+        &self,
+        _: &str,
+        _: &str,
+        _: &GifItem,
+        _: Option<&str>,
+        _: &SendOptions,
+    ) -> Result<Message> {
         Err(no())
     }
 }
