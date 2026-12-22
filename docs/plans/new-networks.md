@@ -3,9 +3,11 @@
 The first three come first; [Slack, LinkedIn and X](#slack-linkedin-and-x)
 have their own part below.
 
-Status (2026-12-21): built and tested offline only. **No account of any of
-the three has been used, and nothing has been asked of the services**, but for
-Google's public Messages for web page and its script, read without an account.
+Status (2026-12-22): built and tested offline only. **Google Messages cannot be
+used with the owner's account now**: a real login was refused with code 49
+([below](#google-messages)). No account of the other two has been used, and
+nothing has been asked of their services. Of Google Messages, the public web
+page and its script were read without an account before that login.
 "Works" below means: against a fake of the service written for the tests,
 through the same contract the page uses. The app calls the three networks
 experimental ("Experimental: not yet tested with a real account") until a
@@ -189,6 +191,22 @@ account → Signal, and scan the code with the phone.
 
 ## Google Messages
 
+**Live result, 2026-12-22: refused, code 49.** The owner logged in with a real
+account in the desktop app (build 09068000), one attempt. Google's own login
+page went through as normal. Then the relay answered code 49: it wants the
+result of the check that only runs in Google's page (BotGuard, below). This
+app has none, and does not fake one or work around it. No phone was paired and
+no chat was fetched, so nothing after that point has been seen live.
+
+- Everything here goes through this relay, so none of it can be used with that
+  account now. Whether another account would be asked for the check is not
+  known.
+- That build did not have the later login changes (10b2545d). They concern the
+  login window, the choice of the phone and the wording; none of them supplies
+  this check.
+- No further attempts against Google until the owner has decided the next
+  route.
+
 **Sources.** Read for protocol knowledge, not copied:
 [mautrix-gmessages](https://github.com/mautrix/gmessages) (AGPL-3.0, commit
 203ca86, and 52217b0 for the login by Google account), including its `.proto`
@@ -206,10 +224,18 @@ says that its older way, a QR code, is no longer available in the US: this app
 does not have it.
 
 **The login.** The window opens Google's list of accounts, which goes on to a
-page of Messages for web that does not pair by itself. Once the login's cookies
-are there the window closes. The app then registers with the relay, asks which
+page of Messages for web that does not pair by itself. The window goes through
+every page of Google's own on the way: offers (a passkey, a recovery number),
+consent, and the pages of the person's country, `google.nl` and the like. If an
+offer ends on the front page of the Google account instead of going on, the app
+sends the window on. A page of another company (a work account that logs in at
+its employer's) is not opened; Android's window says so under its title. The
+window closes once the account's cookies and the one of messages.google.com
+(`OSID`) are there, whatever the last page shows: it is data, which a browser
+may save instead of showing. The app then registers with the relay, asks which
 phones the account has, picks the one whose device pairing was turned on last,
-and does the handshake with it. Both sides work out the same emoji from the
+and does the handshake with it. A phone without that time is known by its
+number in the relay's other list of devices. Both sides work out the same emoji from the
 handshake's keys: the app shows it, the phone shows it among three, and the
 person taps it. The phone then names its keys, and everything after that is
 sealed with them, with Google's cookies on each request.
@@ -222,7 +248,7 @@ stops this from working, and going further is the owner's decision:
   the pairing for it (codes 32, 33 and 35); the app says so.
 - Google can ask for the result of a check that only runs in its page
   (BotGuard, code 49), at the login or a renewal. We have none; the app says
-  so and stops.
+  so and stops. **This is what happened on 2026-12-22.**
 
 **Checked offline.** Against a relay and phone in `fake.rs`, which check the
 token, the encryption, the signature of a renewal and the acknowledgements:
@@ -232,16 +258,22 @@ there, several accounts in the window, every refusal above), logging in again, t
 receipts, typing, mute, archive, deletes, a phone that sleeps, a phone that
 unpairs, another browser taking over, restarts.
 
-**Unproven until a real account is used.** That Google accepts our requests at
-all, the version number we send, SIM selection on a phone with two SIMs, large
+**Unproven: the one real login stopped before any of it.** That Google accepts
+our requests at all (it refused the first, above), the version number we send, SIM selection on a phone with two SIMs, large
 MMS and RCS files, and how often Google expects a renewal. Of the login,
-all of it: the fake phone is ours, and taking our handshake
+all that follows Google's own page: the fake phone is ours, and taking our handshake
 proves nothing about a real one. In particular:
 
-- **The login window.** Google may refuse it ("This browser or app may not be
+- **The login window.** It went through once, on the desktop (2026-12-22).
+  Google may still refuse it ("This browser or app may not be
   secure"). We do not disguise the window or work around that: Google
   Messages then cannot be used through the Google account on that device.
-- Whether a phone pairs without the statement, and whether Google lets the
+- Which pages come between the password and Messages for web, and that `OSID`
+  comes with the last of them.
+- Google Messages on the same phone as this app: Android may hold this app
+  still while the person taps the emoji. The answer is then read as they come
+  back.
+- Whether a phone pairs without the statement. Google did not let the
   registration through without its check (above).
 - The emoji: that both sides work out the same one, and that the phone takes
   the older list of emoji (revision 1) we ask for.
@@ -265,7 +297,8 @@ pairing is an official feature. Messages cost what they cost on the phone. Only 
 browser gets updates at a time: an open messages.google.com and this app take
 over from each other.
 
-**First login.**
+**First login.** Not now: it ends at code 49 (above). Kept for when the owner
+has decided the next route.
 
 1. The phone needs Google Messages as its SMS app, and a connection.
 2. On the phone: Google Messages → your picture → Device pairing, and choose
@@ -273,10 +306,13 @@ over from each other.
 3. Close messages.google.com where it is open.
 4. In the app: Menu → Accounts → Add account → Google Messages. A window with
    Google's login opens.
-5. Log in there to the same Google account, and to no other. The window closes
+5. Log in there to the same Google account, and to no other. Passkey and
+   recovery offers can be skipped. The window closes
    by itself. If it says that the browser or app may not be secure, stop: do
    not try repeatedly. Write the exact words down in this document.
-6. The app shows one emoji. Tap the same one on the phone. If the app shows an
+6. The app shows one emoji. Tap the same one on the phone. If this app is on
+   that same phone, remember the emoji, switch to Google Messages, tap it, and
+   come back within five minutes. If the app shows an
    error with a code instead, write that down here too.
 7. The chats arrive within half a minute. Keep the phone's screen on for this
    first time, in case its battery saver holds Messages back.

@@ -32,7 +32,8 @@
 //!   `photo PATH`, `file PATH`, `voice PATH`, `video PATH`,
 //!   `download MSG DIR`, `read MSG`, `history`, `chats`, `mute`, `unmute`,
 //!   `archive`, `unarchive`, `unread`, `markread`, `typing`, `stoptyping`,
-//!   `edit MSG TEXT`, `unsend MSG`, `requests`, `quit`.
+//!   `edit MSG TEXT`, `unsend MSG`, `requests`,
+//!   `deletechat` (for this account only), `quit`.
 //!   Delivery receipts go to `ID` only.
 
 #[path = "cli/browser.rs"]
@@ -583,6 +584,7 @@ async fn command(
             print_message(&m);
         }
         "unsend" => client.unsend(chat, &[rest.to_owned()]).await.map_err(err)?,
+        "deletechat" => client.delete_chat(chat).await.map_err(err)?,
         "requests" => println!("{} requests", client.requests().len()),
         _ => return Err(format!("unknown command {verb}")),
     }

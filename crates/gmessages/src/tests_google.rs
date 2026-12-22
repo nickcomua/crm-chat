@@ -149,9 +149,15 @@ async fn the_window_stays_until_googles_login_is_through() {
         .await
         .unwrap();
     let there = format!("{}/web/config", setup.fake.address);
+    let arriving = format!("{}/accounts/SetOSID", setup.fake.address);
+    // The account's own cookies come before Google's offers and questions;
+    // the site's (OSID) with the last step.
+    let account = ["SID", "HSID", "SSID", "APISID", "SAPISID"];
     for (url, cookies) in [
-        ("https://accounts.google.com/v3/signin", &ALL[..]),
-        ("about:blank", &ALL[..]),
+        ("https://accounts.google.com/v3/signin", &account[..]),
+        ("https://gds.google.com/web/chip", &account),
+        (arriving.as_str(), &account),
+        ("about:blank", &[]),
         (there.as_str(), &ALL[..5]),
         (there.as_str(), &[]),
     ] {
@@ -160,6 +166,52 @@ async fn the_window_stays_until_googles_login_is_through() {
         assert_eq!(step, None, "{url} with {} cookies", cookies.len());
     }
     assert!(!setup.root.join("a").join(COOKIES).exists());
+}
+
+#[tokio::test]
+async fn the_login_goes_on_whatever_the_last_page_shows() {
+    let account = ["SID", "HSID", "SSID", "APISID", "SAPISID"];
+    // The last page saved as a file, so the window stays where it was; or
+    // shown, without the site's cookie.
+    for (page, cookies) in [
+        (
+            "https://accounts.google.com/CheckCookie".to_owned(),
+            &ALL[..],
+        ),
+        ("about:blank".to_owned(), &ALL),
+        ("HERE/web/config".to_owned(), &account),
+    ] {
+        let setup = Setup::new(Fake::start().await).await;
+        let begun = setup.network.begin_login("a", LoginMethod::Window).await;
+        assert!(begun.is_ok());
+        let url = page.replace("HERE", &setup.fake.address);
+        let login = window(&url, cookies);
+        let step = setup.network.finish_window("a", login).await.unwrap();
+        assert!(matches!(step, Some(AuthStep::Emoji { .. })), "{page}");
+        let emoji = setup.emoji("a").await;
+        setup.fake.tap(&emoji);
+        setup.authorized("a").await;
+    }
+}
+
+#[tokio::test]
+async fn a_phone_known_by_its_number_only_is_paired_with() {
+    // Its time is missing, or all of it but the number.
+    for phones in [&[(PHONE, true, 0)][..], &[]] {
+        let fake = Fake::start().await;
+        fake.phones(phones);
+        fake.numbers(&[(PHONE, 7)]);
+        let setup = Setup::new(fake).await;
+        setup.log_in("a").await;
+    }
+    // Turned off is off.
+    let fake = Fake::start().await;
+    fake.phones(&[(PHONE, false, 0)]);
+    fake.numbers(&[(PHONE, 7)]);
+    let setup = Setup::new(fake).await;
+    setup.window_done("a").await;
+    let why = setup.fails("a").await;
+    assert!(why.contains("Device pairing is off"), "{why}");
 }
 
 #[cfg(unix)]
@@ -194,6 +246,9 @@ async fn what_the_phone_says_no_to_is_said() {
         (true, 10, "Another pairing"),
         (true, 4, "No phone"),
         (true, 25, "does not know yet"),
+        (true, 24, "agree on their keys"),
+        (true, 11, "Google Play services"),
+        (false, 15, "does not wait for the emoji"),
         (false, 32, "only with Google's own web page"),
         (false, 33, "only with Google's own web page"),
         (false, 99, "code 99"),
@@ -239,7 +294,7 @@ async fn an_account_without_a_phone_to_pair_says_what_to_do() {
 #[tokio::test]
 async fn a_phone_that_does_not_answer_is_said_and_told_later() {
     for (seen, word) in [
-        (now() * 1000, "did not answer. Check"),
+        (now() * 1000, "is on 2 phones"),
         ((now() - 5 * 86_400_000) * 1000, "for 5 days"),
     ] {
         let fake = Fake::start().await;

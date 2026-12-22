@@ -58,6 +58,8 @@ struct Account {
     /// The computer that introduced itself, until it is given a login.
     device: String,
     phones: Vec<(String, i64, wire::PairingState)>,
+    /// The numbers the devices have for pairing, in a list of their own.
+    numbers: Vec<(String, u64)>,
     seen: i64,
     /// How Google refuses the account: an error's code and Tachyon's.
     refuses: Option<(i64, i64)>,
@@ -292,6 +294,14 @@ impl Fake {
             .collect();
     }
 
+    /// The account's devices are listed once more, with these numbers.
+    pub fn numbers(&self, numbers: &[(&str, u64)]) {
+        self.world().account.numbers = numbers
+            .iter()
+            .map(|(id, number)| ((*id).to_owned(), *number))
+            .collect();
+    }
+
     /// When Google last heard from the phones, in Unix microseconds.
     pub fn seen(&self, at: i64) {
         self.world().account.seen = at;
@@ -501,6 +511,14 @@ impl Fake {
                 ])
             })
             .collect();
+        let numbers = world.account.numbers.iter().map(|(id, number)| {
+            message([
+                (1, pblite::bytes(id.as_bytes())),
+                (4, json!(1)),
+                (7, json!(number.to_string())),
+            ])
+        });
+        let numbers: Vec<Value> = numbers.collect();
         let owner = json!(["1", "Ann@example.org", "GDitto"]);
         let mut token = Value::Null;
         let key = pblite::read_bytes(at(&ask, &[2, 36]));
@@ -519,7 +537,7 @@ impl Fake {
             world.paired = true;
             token = json!([pblite::bytes(&world.token), world.life.to_string()]);
         }
-        let answer = message([(3, json!([[owner], [], phones])), (4, token)]);
+        let answer = message([(3, json!([[owner], numbers, phones])), (4, token)]);
         answer.to_string().into_bytes()
     }
 

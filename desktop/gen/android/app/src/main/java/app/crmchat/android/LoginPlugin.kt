@@ -223,7 +223,10 @@ class LoginPlugin(activity: Activity) : Plugin(activity) {
       override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean {
         val loads =
           if (request.isForMainFrame) allows(request.url, args.sites) else frames(request.url)
-        if (!loads) refused(request.url)
+        if (!loads) {
+          refused(request.url)
+          if (request.isForMainFrame) site.text = notHere(request.url)
+        }
         return !loads
       }
 
@@ -232,6 +235,7 @@ class LoginPlugin(activity: Activity) : Plugin(activity) {
         val uri = Uri.parse(url)
         if (!allows(uri, args.sites)) {
           refused(uri)
+          site.text = notHere(uri)
           view.stopLoading()
           return
         }
@@ -380,6 +384,9 @@ class LoginPlugin(activity: Activity) : Plugin(activity) {
       val path = request.url.pathSegments.take(2).joinToString("/").replace(SECRET, "[…]")
       Log.w("crm-chat", "login window: ${request.method} ${request.url.host}/$path: $why")
     }
+
+    /** What the header says when a page is not the network's, so that a button which does nothing is explained. */
+    fun notHere(url: Uri) = "${url.host ?: "That page"} cannot be opened here"
 
     /** Logs a page the window did not go to: its site only. */
     fun refused(url: Uri) {

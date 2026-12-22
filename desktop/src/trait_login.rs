@@ -14,7 +14,7 @@
 //! code): `begin_login` opens the window only for `LoginMethod::Window`,
 //! and `poll` reads the window only while it is open.
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::sync::{Arc, Mutex, PoisonError};
 
 use crm_chat_core::{AuthStep, Network as NetworkName};
@@ -32,199 +32,199 @@ pub(crate) const DISCORD: LoginPage = LoginPage {
     sites: &["discord.com", "hcaptcha.com", "challenges.cloudflare.com"],
 };
 
-/// Where Google's login goes: google.com and its subdomains, YouTube's,
-/// which it passes through to set its cookies, and the account pages of the
-/// person's country, which it passes through too (www.google.com/supported_domains).
-/// All of them are Google's own.
+/// Where Google's login goes: google.com and its subdomains (its account,
+/// recovery, passkey and consent pages), YouTube's, which it passes through to
+/// set its cookies, and the same of the person's country, which it passes
+/// through too (www.google.com/supported_domains). All of them are Google's own.
 const GOOGLE_SITES: &[&str] = &[
     "google.com",
     "youtube.com",
-    "accounts.google.ad",
-    "accounts.google.ae",
-    "accounts.google.al",
-    "accounts.google.am",
-    "accounts.google.as",
-    "accounts.google.at",
-    "accounts.google.az",
-    "accounts.google.ba",
-    "accounts.google.be",
-    "accounts.google.bf",
-    "accounts.google.bg",
-    "accounts.google.bi",
-    "accounts.google.bj",
-    "accounts.google.bs",
-    "accounts.google.bt",
-    "accounts.google.by",
-    "accounts.google.ca",
-    "accounts.google.cat",
-    "accounts.google.cd",
-    "accounts.google.cf",
-    "accounts.google.cg",
-    "accounts.google.ch",
-    "accounts.google.ci",
-    "accounts.google.cl",
-    "accounts.google.cm",
-    "accounts.google.cn",
-    "accounts.google.co.ao",
-    "accounts.google.co.bw",
-    "accounts.google.co.ck",
-    "accounts.google.co.cr",
-    "accounts.google.co.id",
-    "accounts.google.co.il",
-    "accounts.google.co.in",
-    "accounts.google.co.jp",
-    "accounts.google.co.ke",
-    "accounts.google.co.kr",
-    "accounts.google.co.ls",
-    "accounts.google.co.ma",
-    "accounts.google.co.mz",
-    "accounts.google.co.nz",
-    "accounts.google.co.th",
-    "accounts.google.co.tz",
-    "accounts.google.co.ug",
-    "accounts.google.co.uk",
-    "accounts.google.co.uz",
-    "accounts.google.co.ve",
-    "accounts.google.co.vi",
-    "accounts.google.co.za",
-    "accounts.google.co.zm",
-    "accounts.google.co.zw",
-    "accounts.google.com.af",
-    "accounts.google.com.ag",
-    "accounts.google.com.ar",
-    "accounts.google.com.au",
-    "accounts.google.com.bd",
-    "accounts.google.com.bh",
-    "accounts.google.com.bn",
-    "accounts.google.com.bo",
-    "accounts.google.com.br",
-    "accounts.google.com.bz",
-    "accounts.google.com.co",
-    "accounts.google.com.cu",
-    "accounts.google.com.cy",
-    "accounts.google.com.do",
-    "accounts.google.com.ec",
-    "accounts.google.com.eg",
-    "accounts.google.com.et",
-    "accounts.google.com.fj",
-    "accounts.google.com.gh",
-    "accounts.google.com.gi",
-    "accounts.google.com.gt",
-    "accounts.google.com.hk",
-    "accounts.google.com.jm",
-    "accounts.google.com.kh",
-    "accounts.google.com.kw",
-    "accounts.google.com.lb",
-    "accounts.google.com.ly",
-    "accounts.google.com.mm",
-    "accounts.google.com.mt",
-    "accounts.google.com.mx",
-    "accounts.google.com.my",
-    "accounts.google.com.na",
-    "accounts.google.com.ng",
-    "accounts.google.com.ni",
-    "accounts.google.com.np",
-    "accounts.google.com.om",
-    "accounts.google.com.pa",
-    "accounts.google.com.pe",
-    "accounts.google.com.pg",
-    "accounts.google.com.ph",
-    "accounts.google.com.pk",
-    "accounts.google.com.pr",
-    "accounts.google.com.py",
-    "accounts.google.com.qa",
-    "accounts.google.com.sa",
-    "accounts.google.com.sb",
-    "accounts.google.com.sg",
-    "accounts.google.com.sl",
-    "accounts.google.com.sv",
-    "accounts.google.com.tj",
-    "accounts.google.com.tr",
-    "accounts.google.com.tw",
-    "accounts.google.com.ua",
-    "accounts.google.com.uy",
-    "accounts.google.com.vc",
-    "accounts.google.com.vn",
-    "accounts.google.cv",
-    "accounts.google.cz",
-    "accounts.google.de",
-    "accounts.google.dj",
-    "accounts.google.dk",
-    "accounts.google.dm",
-    "accounts.google.dz",
-    "accounts.google.ee",
-    "accounts.google.es",
-    "accounts.google.fi",
-    "accounts.google.fm",
-    "accounts.google.fr",
-    "accounts.google.ga",
-    "accounts.google.ge",
-    "accounts.google.gg",
-    "accounts.google.gl",
-    "accounts.google.gm",
-    "accounts.google.gr",
-    "accounts.google.gy",
-    "accounts.google.hn",
-    "accounts.google.hr",
-    "accounts.google.ht",
-    "accounts.google.hu",
-    "accounts.google.ie",
-    "accounts.google.im",
-    "accounts.google.iq",
-    "accounts.google.is",
-    "accounts.google.it",
-    "accounts.google.je",
-    "accounts.google.jo",
-    "accounts.google.kg",
-    "accounts.google.ki",
-    "accounts.google.kz",
-    "accounts.google.la",
-    "accounts.google.li",
-    "accounts.google.lk",
-    "accounts.google.lt",
-    "accounts.google.lu",
-    "accounts.google.lv",
-    "accounts.google.md",
-    "accounts.google.me",
-    "accounts.google.mg",
-    "accounts.google.mk",
-    "accounts.google.ml",
-    "accounts.google.mn",
-    "accounts.google.mu",
-    "accounts.google.mv",
-    "accounts.google.mw",
-    "accounts.google.ne",
-    "accounts.google.nl",
-    "accounts.google.no",
-    "accounts.google.nr",
-    "accounts.google.nu",
-    "accounts.google.pl",
-    "accounts.google.pn",
-    "accounts.google.ps",
-    "accounts.google.pt",
-    "accounts.google.ro",
-    "accounts.google.rs",
-    "accounts.google.ru",
-    "accounts.google.rw",
-    "accounts.google.sc",
-    "accounts.google.se",
-    "accounts.google.sh",
-    "accounts.google.si",
-    "accounts.google.sk",
-    "accounts.google.sm",
-    "accounts.google.sn",
-    "accounts.google.so",
-    "accounts.google.sr",
-    "accounts.google.st",
-    "accounts.google.td",
-    "accounts.google.tg",
-    "accounts.google.tl",
-    "accounts.google.tm",
-    "accounts.google.tn",
-    "accounts.google.to",
-    "accounts.google.tt",
-    "accounts.google.vu",
-    "accounts.google.ws",
+    "google.ad",
+    "google.ae",
+    "google.al",
+    "google.am",
+    "google.as",
+    "google.at",
+    "google.az",
+    "google.ba",
+    "google.be",
+    "google.bf",
+    "google.bg",
+    "google.bi",
+    "google.bj",
+    "google.bs",
+    "google.bt",
+    "google.by",
+    "google.ca",
+    "google.cat",
+    "google.cd",
+    "google.cf",
+    "google.cg",
+    "google.ch",
+    "google.ci",
+    "google.cl",
+    "google.cm",
+    "google.cn",
+    "google.co.ao",
+    "google.co.bw",
+    "google.co.ck",
+    "google.co.cr",
+    "google.co.id",
+    "google.co.il",
+    "google.co.in",
+    "google.co.jp",
+    "google.co.ke",
+    "google.co.kr",
+    "google.co.ls",
+    "google.co.ma",
+    "google.co.mz",
+    "google.co.nz",
+    "google.co.th",
+    "google.co.tz",
+    "google.co.ug",
+    "google.co.uk",
+    "google.co.uz",
+    "google.co.ve",
+    "google.co.vi",
+    "google.co.za",
+    "google.co.zm",
+    "google.co.zw",
+    "google.com.af",
+    "google.com.ag",
+    "google.com.ar",
+    "google.com.au",
+    "google.com.bd",
+    "google.com.bh",
+    "google.com.bn",
+    "google.com.bo",
+    "google.com.br",
+    "google.com.bz",
+    "google.com.co",
+    "google.com.cu",
+    "google.com.cy",
+    "google.com.do",
+    "google.com.ec",
+    "google.com.eg",
+    "google.com.et",
+    "google.com.fj",
+    "google.com.gh",
+    "google.com.gi",
+    "google.com.gt",
+    "google.com.hk",
+    "google.com.jm",
+    "google.com.kh",
+    "google.com.kw",
+    "google.com.lb",
+    "google.com.ly",
+    "google.com.mm",
+    "google.com.mt",
+    "google.com.mx",
+    "google.com.my",
+    "google.com.na",
+    "google.com.ng",
+    "google.com.ni",
+    "google.com.np",
+    "google.com.om",
+    "google.com.pa",
+    "google.com.pe",
+    "google.com.pg",
+    "google.com.ph",
+    "google.com.pk",
+    "google.com.pr",
+    "google.com.py",
+    "google.com.qa",
+    "google.com.sa",
+    "google.com.sb",
+    "google.com.sg",
+    "google.com.sl",
+    "google.com.sv",
+    "google.com.tj",
+    "google.com.tr",
+    "google.com.tw",
+    "google.com.ua",
+    "google.com.uy",
+    "google.com.vc",
+    "google.com.vn",
+    "google.cv",
+    "google.cz",
+    "google.de",
+    "google.dj",
+    "google.dk",
+    "google.dm",
+    "google.dz",
+    "google.ee",
+    "google.es",
+    "google.fi",
+    "google.fm",
+    "google.fr",
+    "google.ga",
+    "google.ge",
+    "google.gg",
+    "google.gl",
+    "google.gm",
+    "google.gr",
+    "google.gy",
+    "google.hn",
+    "google.hr",
+    "google.ht",
+    "google.hu",
+    "google.ie",
+    "google.im",
+    "google.iq",
+    "google.is",
+    "google.it",
+    "google.je",
+    "google.jo",
+    "google.kg",
+    "google.ki",
+    "google.kz",
+    "google.la",
+    "google.li",
+    "google.lk",
+    "google.lt",
+    "google.lu",
+    "google.lv",
+    "google.md",
+    "google.me",
+    "google.mg",
+    "google.mk",
+    "google.ml",
+    "google.mn",
+    "google.mu",
+    "google.mv",
+    "google.mw",
+    "google.ne",
+    "google.nl",
+    "google.no",
+    "google.nr",
+    "google.nu",
+    "google.pl",
+    "google.pn",
+    "google.ps",
+    "google.pt",
+    "google.ro",
+    "google.rs",
+    "google.ru",
+    "google.rw",
+    "google.sc",
+    "google.se",
+    "google.sh",
+    "google.si",
+    "google.sk",
+    "google.sm",
+    "google.sn",
+    "google.so",
+    "google.sr",
+    "google.st",
+    "google.td",
+    "google.tg",
+    "google.tl",
+    "google.tm",
+    "google.tn",
+    "google.to",
+    "google.tt",
+    "google.vu",
+    "google.ws",
 ];
 
 /// Google Chat's login: Google's account pages and google.com's subdomains,
@@ -333,6 +333,64 @@ fn failed(network: NetworkName, id: &str, error: Option<String>) -> Option<Strin
     }
 }
 
+/// The window logins whose window this module opened, by network and account
+/// id: once the window is gone without an account, the person closed it.
+static OPENED: Mutex<BTreeSet<(&'static str, String)>> = Mutex::new(BTreeSet::new());
+
+const CLOSED: &str = "The login window was closed before the login was through. Try again";
+
+fn opened(network: NetworkName, id: &str, open: bool) {
+    let mut all = OPENED.lock().unwrap_or_else(PoisonError::into_inner);
+    let key = (network.as_str(), id.to_owned());
+    if open {
+        all.insert(key);
+    } else {
+        all.remove(&key);
+    }
+}
+
+/// What a login says whose window is gone: the network's answer, except that
+/// the person is no longer at a window this module had opened.
+fn after_the_window(network: NetworkName, id: &str, step: Result<AuthStep>) -> Result<AuthStep> {
+    let had = OPENED
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .contains(&(network.as_str(), id.to_owned()));
+    match step {
+        Ok(AuthStep::Window { .. }) if had => {
+            opened(network, id, false);
+            failed(network, id, Some(CLOSED.to_owned()));
+            Err(Error::new(CLOSED))
+        }
+        step => step,
+    }
+}
+
+/// Whether Google let the person in and then left them on a page that leads
+/// nowhere: the front page of the account or of the search, as after an
+/// offer (a passkey, a recovery number) that forgot where the login was
+/// going. Any other page may still be asking them something.
+fn strayed(page: &LoginPage, login: &WindowLogin) -> bool {
+    let Ok(url) = tauri::Url::parse(&login.url) else {
+        return false;
+    };
+    let host = url.host_str().unwrap_or_default();
+    page.sites == GOOGLE_SITES
+        && url.path() == "/"
+        && (host == "myaccount.google.com" || host.starts_with("www.google."))
+        && ["SID", "SAPISID"]
+            .iter()
+            .all(|name| login.cookies.iter().any(|cookie| cookie.name == *name))
+}
+
+/// Sends a window to `page`.
+fn go_script(page: &str) -> String {
+    format!(
+        "(() => {{ location.assign({}); return true; }})()",
+        serde_json::Value::from(page)
+    )
+}
+
 /// `begin_login`: the network's own answer; for a window login, the window
 /// opens too.
 pub(crate) async fn begin(
@@ -343,6 +401,7 @@ pub(crate) async fn begin(
 ) -> Result<AuthStep> {
     let name = network.network();
     failed(name, id, None);
+    opened(name, id, false);
     if let Some(window) = page(name).and_then(|page| LoginWindow::get(app, page, id).ok().flatten())
     {
         // Another way chosen: the window of the last try goes.
@@ -361,6 +420,7 @@ pub(crate) async fn begin(
             .is_some_and(|named| named.url == page.page)
         {
             page.open(app, id, None).map_err(Error::new)?;
+            opened(name, id, true);
         }
     }
     Ok(step)
@@ -374,14 +434,20 @@ pub(crate) async fn poll(
     id: &str,
 ) -> Result<AuthStep> {
     let name = network.network();
-    let window = page(name).and_then(|page| LoginWindow::get(app, page, id).ok().flatten());
+    let shown = page(name);
+    let window = match shown.map(|page| LoginWindow::get(app, page, id)) {
+        Some(Ok(window)) => window,
+        // Not told is not closed.
+        Some(Err(_)) => return network.poll(id).await,
+        None => None,
+    };
     let Some(window) = window else {
         if let Some(error) = failed(name, id, None) {
             // The page polls until the person leaves the login: keep saying why.
             failed(name, id, Some(error.clone()));
             return Err(Error::new(error));
         }
-        return network.poll(id).await;
+        return after_the_window(name, id, network.poll(id).await);
     };
     let Some(login_page) = network.login_page() else {
         return network.poll(id).await;
@@ -395,13 +461,24 @@ pub(crate) async fn poll(
     let Some(login) = login else {
         return Ok(waiting);
     };
+    let back = shown
+        .filter(|page| strayed(page, &login))
+        .map(|page| go_script(page.page));
     match network.finish_window(id, login).await {
         Ok(Some(step)) => {
+            opened(name, id, false);
             window.close();
             Ok(step)
         }
-        Ok(None) => Ok(waiting),
+        Ok(None) => {
+            if let Some(script) = back {
+                let ask = move || login_window::ask::<bool>(&window, &script);
+                let _ = tauri::async_runtime::spawn_blocking(ask).await;
+            }
+            Ok(waiting)
+        }
         Err(error) => {
+            opened(name, id, false);
             window.close();
             failed(name, id, Some(error.to_string()));
             Err(error)
@@ -418,6 +495,7 @@ pub(crate) async fn logout(
 ) -> Result<()> {
     let name = network.network();
     failed(name, id, None);
+    opened(name, id, false);
     if let Some(window) = page(name).and_then(|page| LoginWindow::get(app, page, id).ok().flatten())
     {
         window.close();
@@ -553,6 +631,105 @@ mod tests {
         assert!(!GOOGLE_MESSAGES.asks_for_desktop_site());
         assert!(LINKEDIN.asks_for_desktop_site());
         assert!(!GOOGLE_CHAT.owns("googlemessages-login-a"));
+    }
+
+    /// Every kind of page between the password and Messages for web.
+    #[test]
+    fn googles_window_goes_through_every_page_of_a_login() {
+        for page in [
+            "https://accounts.google.com/v3/signin/challenge/pwd",
+            "https://accounts.google.com/v3/signin/speedbump/passkeyenrollment",
+            "https://accounts.google.com/signin/v2/challenge/ipp/consent",
+            "https://accounts.google.com/CheckCookie",
+            "https://gds.google.com/web/chip",
+            "https://gds.google.com/web/recoveryoptions",
+            "https://myaccount.google.com/interstitials/birthday",
+            "https://myaccount.google.com/signinoptions/passkeys",
+            "https://consent.google.com/ml",
+            "https://consent.google.nl/ml",
+            "https://accounts.youtube.com/accounts/SetSID",
+            "https://accounts.google.nl/accounts/SetSID",
+            "https://www.google.nl/",
+            "https://accounts.google.com.hk/accounts/SetSID",
+            "https://accounts.google.cat/accounts/SetSID",
+            "https://messages.google.com/accounts/SetOSID",
+            "https://messages.google.com/web/config",
+        ] {
+            assert!(GOOGLE_MESSAGES.allows(&url(page)), "{page}");
+        }
+        // Another company's login, and look-alikes.
+        for page in [
+            "https://login.example.org/saml",
+            "https://notgoogle.nl/",
+            "https://google.example/",
+            "https://google.nl.example.org/",
+        ] {
+            assert!(!GOOGLE_MESSAGES.allows(&url(page)), "{page}");
+        }
+    }
+
+    fn at(page: &str, cookies: &[&str]) -> WindowLogin {
+        WindowLogin {
+            url: page.to_owned(),
+            cookies: cookies
+                .iter()
+                .map(|name| cookie(tauri::webview::Cookie::new((*name).to_owned(), "x")))
+                .collect(),
+            identity: crm_chat_network::BrowserIdentity {
+                user_agent: String::new(),
+                client_hints: Vec::new(),
+                accept_language: String::new(),
+                time_zone: String::new(),
+            },
+            stored: BTreeMap::new(),
+            late: false,
+        }
+    }
+
+    #[test]
+    fn a_google_login_left_on_a_front_page_is_sent_on() {
+        let through = ["SID", "SAPISID"];
+        for (page, cookies, sent_on) in [
+            ("https://myaccount.google.com/?pli=1", &through[..], true),
+            ("https://www.google.nl/", &through, true),
+            // Not in yet, or still asked something.
+            ("https://myaccount.google.com/", &[], false),
+            (
+                "https://myaccount.google.com/signinoptions/passkeys",
+                &through,
+                false,
+            ),
+            ("https://gds.google.com/", &through, false),
+            ("https://accounts.google.com/", &through, false),
+        ] {
+            let login = at(page, cookies);
+            assert_eq!(strayed(&GOOGLE_MESSAGES, &login), sent_on, "{page}");
+            assert!(!strayed(&DISCORD, &login));
+        }
+        assert!(go_script(GOOGLE_MESSAGES.page).contains("location.assign(\"https://accounts."));
+    }
+
+    #[test]
+    fn a_window_the_person_closed_is_said() {
+        let (network, id) = (NetworkName::GoogleMessages, "closed-window");
+        let window = || Ok(AuthStep::Window { id: id.to_owned() });
+        // A window elsewhere (the mock network's) is waited for.
+        assert_eq!(after_the_window(network, id, window()), window());
+        opened(network, id, true);
+        // Read and closed by this module: the login goes on without it.
+        let emoji = || {
+            Ok(AuthStep::Emoji {
+                id: id.to_owned(),
+                emoji: String::new(),
+            })
+        };
+        assert_eq!(after_the_window(network, id, emoji()), emoji());
+        assert_eq!(
+            after_the_window(network, id, window()).unwrap_err().text(),
+            CLOSED
+        );
+        assert_eq!(failed(network, id, None).as_deref(), Some(CLOSED));
+        assert_eq!(after_the_window(network, id, window()), window());
     }
 
     #[test]

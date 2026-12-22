@@ -1,6 +1,7 @@
 # What each network can do
 
-One row per network and capability: "yes", "no: reason" or "later: reason".
+One row per network and capability: "yes", "no: reason", "later: reason" or
+"not planned: reason" (the owner decided against it).
 The capability names are the shell's vocabulary
 (`crates/network/src/vocabulary.rs`). A "yes" marked *unverified* was built
 from the network's web client and tested only against this repository's
@@ -9,6 +10,12 @@ before it is trusted.
 
 Stories are always seen anonymously: where a network cannot show one without
 telling the author, stories stay off.
+
+**Google Messages cannot be used now** (2026-12-22): one real login passed
+Google's own page, then the relay refused it with code 49, the BotGuard result
+this app does not have and does not fake. "Blocked" in its rows means: not
+reachable with the owner's account, whether built (and then tested only
+against this repository's stand-in) or not ([new-networks.md](new-networks.md#google-messages)).
 
 | Network | Capability | Status |
 |---|---|---|
@@ -48,17 +55,17 @@ telling the author, stories stay off.
 | TikTok | posts | later: profile videos come from a signed `item_list` call, not tried |
 | TikTok | typing, edit, presence, forward, polls | no (off before this work): not in what TikTok's web DMs were seen to do |
 | TikTok | delete | yes (was there): for this account only |
-| Google Messages | deleteChat | yes, *unverified*: moves the conversation to the phone's deleted folder |
-| Google Messages | archive, mute | yes (were there) |
-| Google Messages | pinChats, markUnread | later: their requests are not known here |
+| Google Messages | deleteChat | blocked (code 49); built, *unverified*: moves the conversation to the phone's deleted folder. mautrix-gmessages deletes with action 1 instead |
+| Google Messages | archive, mute | blocked (code 49); built, *unverified* |
+| Google Messages | pinChats, markUnread | blocked (code 49), not built. Mark unread is action 14 in mautrix-gmessages; it lists none for pinning |
 | Google Messages | requests | no: SMS has none (spam goes to the phone's spam folder) |
-| Google Messages | groupAdmin | later: starting conversations is not built |
-| Google Messages | people | yes, partly: who a conversation is with (name, number), block and unblock (actions 7/9, *unverified*). Finding numbers and starting a conversation: later |
+| Google Messages | groupAdmin | blocked (code 49), not built: begun and set aside 2026-12-22 |
+| Google Messages | people | blocked (code 49); built in part, *unverified*: who a conversation is with (name, number), block (action 7) and unblock. Unblock sends action 9, but mautrix-gmessages has 2: to be corrected before any use. Finding contacts and starting a conversation: begun and set aside 2026-12-22 |
 | Google Messages | matchContacts | no: every number can be written to |
-| Google Messages | profilePhotos | later: the phone sends contact pictures by a request not built yet |
+| Google Messages | profilePhotos | blocked (code 49), not built: begun and set aside 2026-12-22 |
 | Google Messages | stories, posts, presence, polls | no: SMS/RCS through the phone have none |
-| Google Messages | typing, delete | yes (were there) |
-| Google Messages | edit | no: SMS and RCS through the phone cannot be edited |
+| Google Messages | typing, delete | blocked (code 49); built, *unverified* |
+| Google Messages | edit | no: the actions mautrix-gmessages lists have no edit, and none to delete for everyone |
 | Google Messages | forward | later: the kit has no forward yet |
 | Google Chat | markUnread | yes, *unverified*: the read mark moved to just before the newest message |
 | Google Chat | deleteChat, archive, pinChats, mute | later: their requests are not known here |
@@ -253,7 +260,7 @@ accounts A and B only, each check once:
 
 | Network | Capability | State |
 |---|---|---|
-| Messenger | deleteChat | yes: the web client's task 146 (`remove_type` 0) deletes the chat for this account, both for normal (`m:`) and encrypted (`e:`) chats; an encrypted chat's kept history goes too. For everyone: no, Messenger has no such thing |
+| Messenger | deleteChat | yes: the web client's task 146 (`remove_type` 0) deletes the chat for this account, both for normal (`m:`) and encrypted (`e:`) chats; an encrypted chat's kept history goes too. For everyone: no, Messenger has no such thing. Checked live once, from the spare account on an encrypted dialog (2026-12-21): the chat was gone after a fresh start, and a new message sent from the same account brought it back. That row is made from the messages this device keeps: Messenger itself had not listed the chat again two starts later, and until it does, muting, archiving, marking unread and deleting it again answer "Messenger has not listed this chat yet". Not checked: a message from the other side |
 | Messenger | archive | yes: task 146 (`remove_type` 1) and task 242 to take it back, for both kinds of chat |
 | Messenger | mute | yes: task 144, muted for good or unmuted, for both kinds of chat |
 | Messenger | markUnread | yes: task 49 sets the read mark before the newest message; task 21 marks read |
@@ -262,11 +269,11 @@ accounts A and B only, each check once:
 | Messenger | delete | yes: unsend for everyone, as the web client offers: task 33 in normal chats; in encrypted dialogs an encrypted revoke (application data, the stanza marked `edit="7"`), for the account's own messages kept on this device. Checked live from the spare account: the other side's client marked it unsent. Encrypted groups: no, as for edit |
 | Messenger | requests | yes: the pending and "other" folders; accepting is task 66, turning down is task 146 (`remove_type` 2) |
 | Messenger | pinChats | no: facebook.com/messages has no pinned chats |
-| Messenger | groupAdmin | later: making a group is task 130 with a first message, and a group needs two other people; there are only two spare accounts to try it with. Leaving (task 140) is written and waits for it |
+| Messenger | groupAdmin | not planned: Messenger is second tier (owner, 2026-12-21). Leaving a group (task 140) is written, never tried live |
 | Messenger | people | yes: through facebook.com's own GraphQL. Finding is the search page's people tab (`SearchCometResultsInitialResultsQuery`); someone's card is their profile header (`ProfileCometHeaderQuery`), where the deferred action bar says what this account is to them; friend requests are the requests page and its "sent requests" dialog. The friend buttons (add, cancel, confirm, delete, unfriend: `FriendingComet*Mutation`, the web page's inputs) are sent once, on a tap only. Reading was checked live from the spare account; the buttons were checked offline only, since the only other spare account is already a friend and the main one is a real account. A person's chat is their existing dialog: Messenger makes one with the first message |
 | Messenger | profilePhotos | yes: the current photo, large, from the profile header. Older photos: later, they are in the profile's photo albums (another set of queries) |
-| Messenger | stories | later: `StoriesTrayRectangularRootQuery` loads them; whether viewing marks one seen is not checked yet, so it stays off |
-| Messenger | posts | later: a profile's posts are `ProfileCometTimelineFeedQuery`, a Comet feed of many story kinds (shares, check-ins, life events) that needs its own reader |
+| Messenger | stories | not planned: Messenger is second tier (owner, 2026-12-21). Whether viewing one marks it seen was never checked, so they stay off |
+| Messenger | posts | not planned: Messenger is second tier (owner, 2026-12-21) |
 | Instagram | deleteChat | yes: "Delete chat" hides it for this account (`IGDInboxInfoDeleteThreadDialogOffMsysMutation`); a new message brings it back. For everyone: no, Instagram has no such thing |
 | Instagram | archive | no: Instagram has no Archive |
 | Instagram | mute | yes: `useIGDMuteThreadMutation`, muted for good or unmuted |
