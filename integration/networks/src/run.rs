@@ -117,27 +117,38 @@ async fn close(run: &Run) {
     }
 }
 
-/// Runs what must come after everything else: scenarios that take away what
-/// others need (Delete chat takes the chat's history).
-const LAST: &str = "last";
+/// The tags of what comes after the other scenarios, in this order: `@late`
+/// needs what they leave (a long history), `@last` takes it away (Delete chat
+/// takes the chat's history).
+const LATER: [&str; 2] = ["late", "last"];
 
-/// The scenario files of `dir` (not its subdirectories), in two cucumber
-/// runs: those tagged `@last` after all the others.
+/// The scenario files of `dir` (not its subdirectories): a cucumber run of
+/// those without a tag of [`LATER`], then one for each tag.
 pub async fn run_one(run: Arc<Run>, dir: &Path, only: Option<&str>) -> Outcome {
     let name = format!("{} ({})", run.network, name_of(run.kind));
     println!("\n== {name}: {}", describe(&run.capabilities));
-    let mut outcome = pass(run.clone(), dir, only, false).await;
-    let last = pass(run, dir, only, true).await;
-    outcome.name = name;
-    outcome.passed += last.passed;
-    outcome.failed += last.failed;
-    outcome.skipped.extend(last.skipped);
-    outcome.errors += last.errors;
+    let mut outcome = Outcome {
+        name,
+        ..Outcome::default()
+    };
+    for turn in [None, Some(LATER[0]), Some(LATER[1])] {
+        let done = pass(run.clone(), dir, only, turn).await;
+        outcome.passed += done.passed;
+        outcome.failed += done.failed;
+        outcome.skipped.extend(done.skipped);
+        outcome.errors += done.errors;
+    }
     outcome
 }
 
-/// One cucumber run: the scenarios tagged `@last`, or the others.
-async fn pass(run: Arc<Run>, dir: &Path, only: Option<&str>, last: bool) -> Outcome {
+/// One cucumber run: the scenarios with the tag `turn` of [`LATER`], or those
+/// with none.
+async fn pass(
+    run: Arc<Run>,
+    dir: &Path,
+    only: Option<&str>,
+    turn: Option<&'static str>,
+) -> Outcome {
     let capabilities = run.capabilities.clone();
     let skipped: Arc<Mutex<Vec<Skipped>>> = Arc::default();
     set_current(Some(run));
@@ -187,7 +198,12 @@ async fn pass(run: Arc<Run>, dir: &Path, only: Option<&str>, last: bool) -> Outc
                     .chain(rule.iter().flat_map(|r| r.tags.iter()))
                     .chain(scenario.tags.iter())
                     .collect();
-                if tags.iter().any(|tag| tag.trim_start_matches('@') == LAST) != last {
+                let later = tags.iter().find_map(|tag| {
+                    LATER
+                        .into_iter()
+                        .find(|l| *l == tag.trim_start_matches('@'))
+                });
+                if later != turn {
                     return false;
                 }
                 let missing: Vec<String> = needs(tags)

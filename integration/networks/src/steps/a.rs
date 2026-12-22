@@ -140,10 +140,12 @@ async fn fresh_topics(w: &World, forum: &str) -> Result<()> {
     }
     eventually!(Duration::from_secs(10), {
         let topics = forums.forum_topics(&w.aid, forum, None).await?.topics;
-        ensure!(
-            topics.iter().all(|topic| topic.unread == 0),
-            "a topic of the forum still shows unread messages"
-        );
+        let unread = topics
+            .iter()
+            .filter(|topic| topic.unread != 0)
+            .map(|topic| (&topic.info.name, topic.unread))
+            .collect::<Vec<_>>();
+        ensure!(unread.is_empty(), "topics still unread: {unread:?}");
         Ok(())
     })
 }

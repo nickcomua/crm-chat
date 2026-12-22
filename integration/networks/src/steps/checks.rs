@@ -368,7 +368,7 @@ async fn pages_of(
 /// a network takes from a person.
 pub async fn at_least_pages(w: &mut World, a: Args) -> Result<()> {
     const PACE: Duration = Duration::from_millis(1500);
-    const MOST: usize = 160;
+    const MOST: usize = 320;
     let n = a.n(0)? as usize;
     let id = w.a_chat(&ChatRef::Direct).await?;
     let mut written = 0;
@@ -565,8 +565,10 @@ pub async fn same_first(w: &mut World, a: Args) -> Result<()> {
         }
         None => bail!("B's network has no firstMessage"),
     };
+    // Each side has its own copy, dated when that copy was made.
+    let ((mine_at, mine_text), (their_at, their_text)) = (key(w, mine), key(w, &theirs));
     ensure!(
-        key(w, mine) == key(w, &theirs),
+        mine_text == their_text && (mine_at - their_at).abs() <= 2,
         "A's first message {:?} is not B's {:?}",
         key(w, mine),
         key(w, &theirs)

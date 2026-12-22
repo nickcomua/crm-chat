@@ -6,6 +6,8 @@
 //! What goes up only A may see, and it stays up for the rest of the
 //! network's runs, so that scenarios share it; [`take_down`] takes it away
 //! at their end, with the profile photo B got for the photo scenario.
+//! Telegram's story stays up for its day, and later runs use it again: an
+//! account may post only a few a week (`WeeklyLimitExceeded`).
 
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -18,7 +20,10 @@ use crate::world::Run;
 
 /// B's account, beyond the trait.
 pub trait Hands: Send + Sync {
-    /// Puts up a story only A may see, for a day, and where the network has
+    /// Whether a story stays up after the run, for the next one.
+    fn leaves_up(&self) -> bool;
+
+    /// The story B has up already, or puts up a story only A may see, for a day, and where the network has
     /// posts on B's profile too. Answers its id as A's network names it.
     fn post_story<'a>(&'a self, id: &'a str) -> BoxFuture<'a, Result<String>>;
 
@@ -56,8 +61,16 @@ struct TelegramHands {
 }
 
 impl Hands for TelegramHands {
+    fn leaves_up(&self) -> bool {
+        true
+    }
+
     fn post_story<'a>(&'a self, id: &'a str) -> BoxFuture<'a, Result<String>> {
         Box::pin(async move {
+            let up = self.network.client().test_story_up(id).await;
+            if let Some(story) = up.map_err(failed)? {
+                return Ok(story.to_string());
+            }
             // The runner may run away from its sources: the picture is in it.
             let photo =
                 std::env::temp_dir().join(format!("crm-chat-story-{}.jpg", std::process::id()));
@@ -114,6 +127,10 @@ struct WhatsAppHands {
 }
 
 impl Hands for WhatsAppHands {
+    fn leaves_up(&self) -> bool {
+        false
+    }
+
     fn post_story<'a>(&'a self, id: &'a str) -> BoxFuture<'a, Result<String>> {
         Box::pin(async move {
             self.network
@@ -152,7 +169,10 @@ pub fn whatsapp(dir: PathBuf, a: String) -> Result<(Arc<dyn Network>, Arc<dyn Ha
 
 /// Takes down what the runs put up on B's account; answers what stayed.
 pub async fn take_down(run: &Run) -> Vec<(String, String)> {
-    let up = std::mem::take(&mut *run.up.lock().await);
+    let mut up = std::mem::take(&mut *run.up.lock().await);
+    if run.hands.as_ref().is_some_and(|hands| hands.leaves_up()) {
+        up.story = None;
+    }
     let mut stayed = Vec::new();
     if up.photo.is_none() && up.story.is_none() {
         return stayed;

@@ -463,7 +463,8 @@ are watched unseen: no call tells their author that A looked
 (`docs/plans/people.md`). The trait has no call to put a story up, so on a
 real network the harness does it on B's account through that crate's
 `testing` hooks (`integration/networks/src/hands.rs`): one for the run, which
-only A may see, taken down at its end. A network without such hooks needs one
+only A may see, taken down at its end (Telegram's stays up its day for the
+next run: an account may post only a few a week). A network without such hooks needs one
 put up by hand; the mock seeds them (crates/mock-network's `stories.rs`).
 
 | Step | Network half | UI half |
@@ -477,7 +478,7 @@ put up by hand; the mock seeds them (crates/mock-network's `stories.rs`).
 | `A opens B's posts` | `Posts::posts` of B's, the first one's files | the profile's Posts tab |
 | `A sends B's newest post to {chat}` | sends the newest post's link as a text there; a B with no public name, whose posts have no link, is given one first | the first post's "Send to chat" in the viewer, then the forward picker's row |
 | `B is among the people with stories` | among `story_authors`, by name or by the chat with B | the row's "Stories of B" button |
-| `B is not told that A saw B's stories` | negative: 15 s later B's account counts no viewer of the story (through the hooks above), and nothing from A reached B's chat with A | negative: the mock's `story_views` names no viewer of B's stories |
+| `B is not told that A saw B's stories` | negative: 15 s later B's account counts no more viewers of the story than before (through the hooks above), and nothing from A reached B's chat with A | negative: the mock's `story_views` names no viewer of B's stories |
 | `A sees B's profile photos` | at least one, each a photo with a file | the viewer shows "1 of N" and the photo large |
 | `A sees B's posts` | at least one, each with media or words | the grid has the photo, the album of 3, the video and the text; the album opens "1 of 3" in the viewer |
 | `B receives the link of B's newest post in {chat}` | B has a message from A with the link there | the mock's record: A's message there with B's post's link |
@@ -489,8 +490,10 @@ put up by hand; the mock seeds them (crates/mock-network's `stories.rs`).
 
 ## Capability tags
 
-A scenario or feature tagged `@last` runs after all the others: it spoils
-something they need (`delete-chat.feature` empties the chat with B).
+The network half runs a scenario or feature tagged `@late` after the others,
+as it needs what they leave (`history.feature`: a long chat), and one tagged
+`@last` after those, as it takes that away (`delete-chat.feature` empties the
+chat with B).
 
 A scenario tagged `@needs:<capability>` is skipped, and reported as
 skipped, on a network without it. The names are the trait crate's

@@ -29,6 +29,8 @@ const TOLD: Duration = Duration::from_secs(15);
 pub struct Seen {
     pub photos: Option<Vec<Message>>,
     pub posts: Option<Vec<Post>>,
+    /// How many B's account was told had seen its story before A watched.
+    pub told: usize,
     /// The photo A added (`own_photos.rs`).
     pub new_photo: Option<super::own_photos::NewPhoto>,
 }
@@ -131,6 +133,10 @@ async fn b_stories(w: &World, user: &str) -> Result<Vec<Story>> {
 pub async fn watches(w: &mut World, _: Args) -> Result<()> {
     let user = b_user(w).await?;
     let list = b_stories(w, &user).await?;
+    let mine = w.run.up.lock().await.story.clone();
+    if let (Some(hands), Some(story)) = (&w.run.hands, mine) {
+        w.seen.told = hands.seen_by(&w.b_other.id, &story).await?;
+    }
     for story in &list {
         if let Some(media) = &story.message.media {
             w.a.file(&w.aid, media.file_id).await?;
@@ -139,7 +145,7 @@ pub async fn watches(w: &mut World, _: Args) -> Result<()> {
     Ok(())
 }
 
-/// B's account was told of nobody who saw the story this run put up, and
+/// B's account was told of nobody more who saw its story, and
 /// nothing of A's reached B: no message in their chat since the scenario
 /// began.
 pub async fn b_not_told(w: &mut World, a: Args) -> Result<()> {
@@ -148,7 +154,11 @@ pub async fn b_not_told(w: &mut World, a: Args) -> Result<()> {
     if let (Some(hands), Some(story)) = (&w.run.hands, story) {
         tokio::time::sleep(TOLD).await;
         let seen = hands.seen_by(&w.b_other.id, &story).await?;
-        ensure!(seen == 0, "B was told that {seen} saw its story");
+        let before = w.seen.told;
+        ensure!(
+            seen <= before,
+            "B was told that {seen} saw its story, {before} before A did"
+        );
     }
     check!(true, a.bound(), {
         let messages = w.b_messages(&ChatRef::Direct).await?;

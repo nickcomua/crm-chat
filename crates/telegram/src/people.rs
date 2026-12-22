@@ -990,6 +990,15 @@ impl Client {
         Err(format!("story {} never reached Telegram", story.id))
     }
 
+    /// The account's own story that is up now, the newest one.
+    pub async fn test_story_up(&self, id: &str) -> Result<Option<i32>, String> {
+        let client_id = self.ready_client(id)?;
+        let (me, _) = self.me(id).await?;
+        let chat_id = self.poster_chat(client_id, Who::User(me)).await?;
+        let up = self.own_story_ids(client_id, chat_id).await?;
+        Ok(up.into_iter().max())
+    }
+
     async fn own_story_ids(&self, client_id: i32, chat_id: i64) -> Result<Vec<i32>, String> {
         let enums::ChatActiveStories::ChatActiveStories(active) =
             functions::get_chat_active_stories(chat_id, client_id)
