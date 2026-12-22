@@ -28,8 +28,8 @@ const INTERNALS = String.raw`
   const page = Math.random().toString(36).slice(2)
   let next = 0
   globalThis.__TAURI_INTERNALS__ = {
-    // The Linux app's address for big files is that app's, not this browser's.
-    invoke: (command, args = {}) => command === 'big_files' ? Promise.resolve(null) :
+    // The Linux app's address for media is that app's, not this browser's.
+    invoke: (command, args = {}) => command === 'media_server' ? Promise.resolve(null) :
       new Promise((resolve, reject) => {
         const id = page + ':' + (next += 1)
         calls.set(id, { resolve, reject })

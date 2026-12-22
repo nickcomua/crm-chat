@@ -93,6 +93,23 @@ impl Registry {
         self.networks.iter()
     }
 
+    /// Where a file of an account open on one of these networks is,
+    /// downloading it first; `None` for any other account. A file's address
+    /// (`tdfile:`, media_server.rs) names its account, not its network.
+    pub(crate) async fn file_path(
+        &self,
+        account: &str,
+        file_id: i32,
+    ) -> Option<std::result::Result<String, String>> {
+        for network in self.all() {
+            if network.connection(account).await.is_ok() {
+                let path = network.file_path(account, file_id).await;
+                return Some(path.map_err(|error| error.to_string()));
+            }
+        }
+        None
+    }
+
     /// The registered network a command is for and the contract command it
     /// asks for: `("mock", "messages")` for `mock_messages`. `None` when the
     /// prefix is not a registered network or the rest is not a contract
@@ -1452,6 +1469,17 @@ mod tests {
         assert!(run(&network, "submit_code", json!({ "id": "n", "code": "1" })).is_err());
         let polled = run(&network, "poll", json!({ "id": "n" })).expect("polled");
         assert_eq!(polled["_tag"], "Authorized");
+    }
+
+    #[test]
+    fn a_file_is_asked_of_the_network_its_account_is_open_on() {
+        let find = |registry: &Registry| {
+            tauri::async_runtime::block_on(registry.file_path("someone", 7))
+        };
+        // On none: whoever asked looks elsewhere (Telegram's own client).
+        assert!(find(&Registry::new(vec![])).is_none());
+        // On one: its answer, here that it has no such file.
+        assert!(matches!(find(&registry()), Some(Err(_))));
     }
 
     #[test]

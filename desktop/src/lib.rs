@@ -501,24 +501,18 @@ async fn save_to_downloads(
     Ok(files::shown(&saved))
 }
 
-/// The file, when it is an account's of a network on the account kit.
-async fn kit_file(
-    app: &tauri::AppHandle,
-    wanted: &files::Wanted,
-) -> Option<Result<String, String>> {
-    let registry = dispatch::registry(app)?;
-    kit_networks::file_path_if_owned(registry, &wanted.account, wanted.file_id).await
-}
-
 /// Where the client's copy of a file is on disk, downloaded first if needed.
 async fn file_on_disk(app: &tauri::AppHandle, wanted: &files::Wanted) -> Result<String, String> {
     if let Some(path) = discord::file_path_if_owned(&wanted.account, wanted.file_id).await {
         return path;
     }
-    if let Some(path) = kit_file(app, wanted).await {
-        return path;
+    let registry = dispatch::registry(app);
+    if let Some(registry) = registry {
+        if let Some(path) = registry.file_path(&wanted.account, wanted.file_id).await {
+            return path;
+        }
     }
-    if let Some(network) = dispatch::registry(app).and_then(|registry| registry.get("telegram")) {
+    if let Some(network) = registry.and_then(|registry| registry.get("telegram")) {
         // Telegram's commands on the trait (the test build's mock): its
         // file_path, as the page's other calls for the account go there.
         return network
@@ -531,17 +525,37 @@ async fn file_on_disk(app: &tauri::AppHandle, wanted: &files::Wanted) -> Result<
         .await
 }
 
-/// Where the page finds a file too big for its byte limit, in place of
-/// `tdfile:`: only the Linux app has one (media_server.rs).
+/// Where the page plays a video or audio file from, the file's name to be
+/// added, once it is downloaded: only in the Linux app, and only for a file
+/// its web view would not play from the page's own bytes (media_server.rs).
 #[tauri::command]
-async fn big_files(app: tauri::AppHandle) -> Option<String> {
+async fn media_server(
+    app: tauri::AppHandle,
+    id: String,
+    file_id: i32,
+) -> Result<Option<String>, String> {
     #[cfg(target_os = "linux")]
-    return tauri::Manager::try_state::<media_server::Address>(&app)
-        .map(|address| address.0.clone());
+    return on_heap(async move {
+        let Some(address) = tauri::Manager::try_state::<media_server::Address>(&app) else {
+            return Ok(None);
+        };
+        let wanted = files::Wanted {
+            account: id,
+            file_id,
+            mime: String::new(),
+        };
+        let path = file_on_disk(&app, &wanted).await?;
+        let size = tokio::fs::metadata(path)
+            .await
+            .map_err(|error| error.to_string())?
+            .len();
+        Ok(media_server::serves(size).then(|| address.0.clone()))
+    })
+    .await;
     #[cfg(not(target_os = "linux"))]
     {
-        let _ = app;
-        None
+        let _ = (app, id, file_id);
+        Ok(None)
     }
 }
 
@@ -1499,7 +1513,7 @@ pub fn run() {
             telegram_restore,
             telegram_file_path,
             telegram_save_file,
-            big_files,
+            media_server,
             telegram_send_album,
             telegram_edit_message,
             telegram_forward_messages,

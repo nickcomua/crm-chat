@@ -57,6 +57,40 @@ Feature: The media viewer
     When A lets go
     Then it plays on from there
 
+  # Not the mock's tiny sample: files of the size and make that people post.
+  Scenario Outline: A video as people post them plays and seeks, on and back: <video>
+    Given B sends <video>
+    When A opens B's last video
+    Then the clip plays in the viewer, its picture moving on
+    When A seeks the viewer's clip on to 18 seconds
+    Then the clip plays on from 18 seconds, its picture moving on
+    When A seeks the viewer's clip back to 2 seconds
+    Then the clip plays on from 2 seconds, its picture moving on
+
+    Examples:
+      | video                            |
+      | a long video with sound          |
+      | a long video with its index last |
+      | a long video without sound       |
+      | a portrait video                 |
+
+  Scenario: A video in a channel's post plays
+    Given A is in the channel "Test channel"
+    And B posts a long video with its index last in the channel "Test channel"
+    When A opens the channel "Test channel"
+    And A opens B's last video
+    Then the clip plays in the viewer, its picture moving on
+
+  Scenario: A video in an album plays
+    Given B sends an album of a long video with sound and a photo
+    When A opens the video in B's last album
+    Then the clip plays in the viewer, its picture moving on
+
+  Scenario: A video that cannot be played says so, and can be saved
+    Given B sends a video of an unknown format
+    When A opens B's last video
+    Then the viewer says the video doesn't play here, and offers to save it
+
   Scenario: A round video message full screen goes on from where its circle was
     Given B sends a round video message
     And A plays the round video message for 2 seconds

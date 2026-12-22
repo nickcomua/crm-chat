@@ -1277,6 +1277,12 @@ export const mediaViewer = (model: Model, h: Html.H<Message>) => {
     ? Option.getOrUndefined(model.stories.gallery)?.link
     : undefined
   const { full, image, blurred } = stillOf(model, media)
+  const save = Message.ClickedSaveFile({
+    fileId: media.fileId,
+    name:
+      media.name ||
+      `${media.kind}-${messageId}.${media.kind === 'photo' ? 'jpg' : 'mp4'}`,
+  })
   const content =
     media.kind === 'videoNote'
       ? roundViewer(model, chatId, line, media, h)
@@ -1311,7 +1317,9 @@ export const mediaViewer = (model: Model, h: Html.H<Message>) => {
                     Mount.map((event: ViewerVideoEvent) =>
                       event.kind === 'playing'
                         ? Message.PlayedViewerVideo()
-                        : Message.CompletedQuietly(),
+                        : event.kind === 'save'
+                          ? save
+                          : Message.CompletedQuietly(),
                     ),
                   ),
                 )
@@ -1376,12 +1384,7 @@ export const mediaViewer = (model: Model, h: Html.H<Message>) => {
             : viewerButton(
                 'Save',
                 '⤓',
-                Message.ClickedSaveFile({
-                  fileId: media.fileId,
-                  name:
-                    media.name ||
-                    `${media.kind}-${messageId}.${media.kind === 'photo' ? 'jpg' : 'mp4'}`,
-                }),
+                save,
                 'top',
                 h,
               ),
