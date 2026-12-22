@@ -62,6 +62,8 @@
 //! | `posts` | [`Posts`](crate::Posts) | yes |
 //! | `silent` | [`Network::sends_silently`] | yes |
 //! | `ghost` | [`Network::ghost`] | yes |
+//! | `photos` | `MediaKind::Photo` in [`Network::sendable`] | yes |
+//! | `files` | `MediaKind::Document` in [`Network::sendable`] | yes |
 //! | `voice` | `MediaKind::Voice` in [`Network::sendable`] | yes |
 //! | `roundVideo` | `MediaKind::VideoNote` in [`Network::sendable`] | yes |
 //! | `push` | [`Network::pushes`] | |
@@ -155,6 +157,8 @@ pub const STORIES: &str = "stories";
 pub const POSTS: &str = "posts";
 pub const SILENT: &str = "silent";
 pub const GHOST: &str = "ghost";
+pub const PHOTOS: &str = "photos";
+pub const FILES: &str = "files";
 pub const VOICE: &str = "voice";
 pub const ROUND_VIDEO: &str = "roundVideo";
 pub const PUSH: &str = "push";
@@ -196,7 +200,7 @@ pub const TEST_ONLY: [&str; 4] = [
 ];
 
 /// Every name, in the table's order.
-pub const ALL: [&str; 71] = [
+pub const ALL: [&str; 73] = [
     EDIT,
     DELETE,
     DELETE_CHAT,
@@ -248,6 +252,8 @@ pub const ALL: [&str; 71] = [
     POSTS,
     SILENT,
     GHOST,
+    PHOTOS,
+    FILES,
     VOICE,
     ROUND_VIDEO,
     PUSH,
@@ -272,7 +278,7 @@ pub const ALL: [&str; 71] = [
 
 /// The page's `FEATURES` (`web/src/networks.ts`), in its order: the names
 /// the page's feature list is made of.
-pub const PAGE_FEATURES: [&str; 28] = [
+pub const PAGE_FEATURES: [&str; 30] = [
     POLLS,
     ALBUMS,
     LOCATIONS,
@@ -286,6 +292,8 @@ pub const PAGE_FEATURES: [&str; 28] = [
     MUTE,
     MARK_UNREAD,
     SAVED_MESSAGES,
+    PHOTOS,
+    FILES,
     VOICE,
     ROUND_VIDEO,
     AUTO_DELETE,
@@ -312,7 +320,7 @@ impl Capabilities {
     pub fn of<N: Network + ?Sized>(network: &N) -> Self {
         let sendable = network.sendable();
         let logins = network.login_kinds();
-        let pairs: [(&'static str, bool); 71] = [
+        let pairs: [(&'static str, bool); 73] = [
             (EDIT, network.edits().is_some()),
             (DELETE, network.deletes().is_some()),
             (DELETE_CHAT, network.delete_chats().is_some()),
@@ -369,6 +377,8 @@ impl Capabilities {
             (POSTS, network.posts_of().is_some()),
             (SILENT, network.sends_silently()),
             (GHOST, network.ghost()),
+            (PHOTOS, sendable.contains(&MediaKind::Photo)),
+            (FILES, sendable.contains(&MediaKind::Document)),
             (VOICE, sendable.contains(&MediaKind::Voice)),
             (ROUND_VIDEO, sendable.contains(&MediaKind::VideoNote)),
             (PUSH, network.pushes()),

@@ -120,6 +120,9 @@ export const FEATURES = [
   'markUnread',
   // Saved Messages.
   'savedMessages',
+  // Sending photos and videos, and any other file.
+  'photos',
+  'files',
   // Recording a voice message.
   'voice',
   // Recording a round video message.
@@ -183,6 +186,8 @@ const ownFeatures: Readonly<Record<Network, ReadonlyArray<Feature>>> = {
   // number, pictures (its own too) and status updates (crates/whatsapp/src/people.rs).
   // Next: autoDelete (disappearing messages), ghost (read receipts).
   whatsapp: [
+    'photos',
+    'files',
     'polls',
     'locations',
     'contacts',
@@ -205,6 +210,8 @@ const ownFeatures: Readonly<Record<Network, ReadonlyArray<Feature>>> = {
   // requests, deleting (hiding) chats, its groups, people and follows, profile
   // photos, stories (seen unseen) and posts. Next: stickers, ghost.
   instagram: [
+    'photos',
+    'files',
     'pinChats',
     'mute',
     'markUnread',
@@ -221,6 +228,8 @@ const ownFeatures: Readonly<Record<Network, ReadonlyArray<Feature>>> = {
   // message requests, deleting chats, people (search, cards, friend
   // requests) and their current photos. Next: polls, stickers.
   messenger: [
+    'photos',
+    'files',
     'archive',
     'mute',
     'markUnread',
@@ -234,6 +243,8 @@ const ownFeatures: Readonly<Record<Network, ReadonlyArray<Feature>>> = {
   // voice message), its servers' stickers, muting, closing a DM, marking
   // unread, friends and profile photos. Next: pinChats.
   discord: [
+    'photos',
+    'files',
     'polls',
     'albums',
     'stickers',
@@ -246,9 +257,11 @@ const ownFeatures: Readonly<Record<Network, ReadonlyArray<Feature>>> = {
     'profilePhotos',
   ],
   // Signal: voice messages. Muting, pinning and archiving stay on the phone.
-  signal: ['voice', 'resend'],
+  signal: ['photos', 'files', 'voice', 'resend'],
   // Google Messages: SMS, MMS and RCS through the phone.
   googlemessages: [
+    'photos',
+    'files',
     'voice',
     'mute',
     'archive',
@@ -260,15 +273,15 @@ const ownFeatures: Readonly<Record<Network, ReadonlyArray<Feature>>> = {
     'resend',
   ],
   // Google Chat: text, files, reactions, edits and deletes.
-  googlechat: ['resend'],
+  googlechat: ['photos', 'files', 'resend'],
   // Slack: files and voice messages; muting is this device's own.
-  slack: ['voice', 'mute', 'resend'],
+  slack: ['photos', 'files', 'voice', 'mute', 'resend'],
   // LinkedIn: text, files, reactions, edits, deletes, typing. It takes voice
   // messages in one format only, which the page does not record.
-  linkedin: ['mute', 'resend'],
+  linkedin: ['photos', 'files', 'mute', 'resend'],
   // X: text, photos, videos, reactions. Its encrypted chats (X Chat) are
   // listed, and to be read in X.
-  x: ['resend'],
+  x: ['photos', 'resend'],
   // TikTok: text, replies and reactions. The client cannot send photos,
   // videos, files or voice messages yet: the shell says so
   // (crates/tiktok/src/page.rs). Groups, who the people in the chats are,
@@ -281,6 +294,10 @@ const ownFeatures: Readonly<Record<Network, ReadonlyArray<Feature>>> = {
  * picture (crates/share). TikTok takes no files from here yet.
  */
 export const takesStickers = (network: Network): boolean => network !== 'tiktok'
+
+/** The feature sending a file needs. */
+export const featureOfFile = (file: { readonly type: string }): Feature =>
+  /^(image|video)\//.test(file.type) ? 'photos' : 'files'
 
 /**
  * What a network has: the shell's report when it gives one, else the

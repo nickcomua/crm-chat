@@ -27,12 +27,13 @@ import type { Html } from 'effect/ui/html'
 
 import { ATTACH_KEYS, type AttachKey } from './attach'
 import { openCamera } from './cameraView'
+import { contactIcon, hasContacts, openContactPicker } from './contactsView'
 import type { Chat } from './generated/core'
 import { attachIcon, cameraIcon, fileIcon, musicIcon, photoIcon } from './icons'
 import { openLibrary } from './libraryUpdates'
 import type { Model } from './main'
 import { Message } from './message'
-import { contactIcon, hasContacts, openContactPicker } from './contactsView'
+import { canHere } from './networks'
 import { locationIcon, openLocationPicker } from './placesView'
 import { canCreatePoll, pollIcon, pollUpdates } from './pollView'
 
@@ -60,12 +61,14 @@ const ENTRIES: Partial<Record<AttachKey, AttachEntry>> = {
     label: 'Photo or video',
     icon: h => photoIcon(h),
     files: { accept: 'image/*,video/*' },
+    shows: model => canHere(model, 'photos'),
   },
 
   // A photo or video taken on the spot (cameraView.ts).
   camera: {
     label: 'Camera',
     icon: h => cameraIcon(h),
+    shows: model => canHere(model, 'photos'),
     run: $ => openCamera($),
   },
 
@@ -73,6 +76,7 @@ const ENTRIES: Partial<Record<AttachKey, AttachEntry>> = {
     label: 'File',
     icon: h => fileIcon(h),
     files: {},
+    shows: model => canHere(model, 'files'),
   },
 
   // The music library, to choose a song from (libraryView.ts); music files
@@ -80,6 +84,7 @@ const ENTRIES: Partial<Record<AttachKey, AttachEntry>> = {
   music: {
     label: 'Music',
     icon: h => musicIcon(h),
+    shows: model => canHere(model, 'files'),
     run: $ => openLibrary($, Option.getOrUndefined($.model.maybeOpenChatId)),
   },
 

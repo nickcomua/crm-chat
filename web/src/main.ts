@@ -107,6 +107,7 @@ import {
   accountOfChat,
   canHere,
   canInChat,
+  featureOfFile,
   folderTab,
   listsSlowly,
   networkName,
@@ -1981,7 +1982,7 @@ const previewFiles = (
   ) {
     return $
   }
-  return $.evolve({
+  const next = $.evolve({
     attachMenu: Option.none(),
     camera: Option.none(),
     library: library => ({
@@ -1989,12 +1990,23 @@ const previewFiles = (
       open: false,
       sendTo: Option.none(),
     }),
-  }).run(
-    SendPreview.OpenSendPreview.make({
-      chatId: model.maybeOpenChatId.value,
-      files,
-    }),
-  )
+  })
+  // The chat's network may take photos and no other file, or neither.
+  const taken = files.filter(file => canHere(model, featureOfFile(file)))
+  const said =
+    taken.length === files.length
+      ? next
+      : next.evolve({
+          notice: `${networkName[networkOfChat(model, model.maybeOpenChatId.value)]} does not take such a file from here`,
+        })
+  return taken.length === 0
+    ? said
+    : said.run(
+        SendPreview.OpenSendPreview.make({
+          chatId: model.maybeOpenChatId.value,
+          files: taken,
+        }),
+      )
 }
 
 /** Where the player reads a track: a message's file, or the library's. */
