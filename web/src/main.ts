@@ -2291,6 +2291,12 @@ const viewMedia = (
     item => item.id === messageId,
   )
   const media = line?.media
+  // A post's words alone (mediaView's galleryText) have no file to load.
+  if (gallery && line !== undefined && media === undefined) {
+    return pauseRoundVideo($).evolve({
+      viewer: Option.some({ chatId, messageId, gallery: true }),
+    })
+  }
   if (line === undefined || media === undefined) {
     return $
   }

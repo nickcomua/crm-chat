@@ -9,7 +9,9 @@ import { Story } from 'effect/ui/testing'
 import { expect, test } from 'vitest'
 
 import type { ChatLine } from './chatFace'
+import { EmojiField } from './emojiField'
 import { ForwardAcross, WatchForward } from './forward'
+import { SwipeGestures } from './gestures'
 import { App, LoadFile, Message, type Model, initialModel } from './main'
 import {
   LoadPosts,
@@ -19,7 +21,9 @@ import {
   StoreSeenStories,
   StoryTimer,
 } from './stories'
+import { StoryGestures } from './storiesView'
 import { type StoryItem, initialStories } from './storySchema'
+import { ZoomPhoto } from './viewerZoom'
 
 const line = (id: string, text: string, media = true): ChatLine => ({
   id,
@@ -269,6 +273,92 @@ test('a post opens in the viewer, and its link goes to a chat', () => {
       ForwardAcross,
       Message.FinishedForward({ job: 'f1', sent: [], failed: [] }),
     ).resolve(WatchForward, Message.GotForwardStage({ job: 'f1' }))
+  }).pipe(Effect.scoped, Effect.runSync)
+})
+
+/** B's profile, on its posts. */
+const onPosts = (lines: ReadonlyArray<ChatLine>): Model =>
+  UiStruct.evolve(seeded, {
+    maybeOpenChatId: Option.some('a:b'),
+    profile: Option.some({
+      chatId: 'a:b',
+      tab: 'posts' as const,
+      counts: {},
+      topics: [],
+      items: [],
+      status: 'Loaded' as const,
+    }),
+    stories: {
+      ...seeded.stories,
+      posts: Option.some({
+        chatId: 'a:b',
+        status: 'Loaded' as const,
+        posts: [{ lines: [...lines], link: 'https://example.org/p/2' }],
+      }),
+    },
+  })
+
+const viewerDialog = HtmlLocator.role('dialog', { name: 'Media viewer' })
+
+test('a post of words alone opens in full, and its link goes to a chat', () => {
+  Effect.gen(function* () {
+    const s = yield* HtmlScene.make(App, {})
+    s.given(
+      onPosts([line('p3', 'only words', false), line('p4', 'more', false)]),
+    )
+      .expectMount(SwipeGestures({ back: true, reply: true }))
+      .expectMount(EmojiField({ text: '' }))
+      .click(HtmlLocator.role('button', { name: 'Post: only words' }))
+      .expect(viewerDialog)
+      .toHaveText(/only words/)
+      .click(HtmlLocator.role('button', { name: 'Next' }))
+      .expect(viewerDialog)
+      .toHaveText(/more/)
+      .click(HtmlLocator.role('button', { name: 'Send to chat' }))
+      .expect(viewerDialog)
+      .toBeAbsent()
+      .expect(HtmlLocator.role('dialog', { name: 'Forward to' }))
+      .toHaveText(/Send to…/)
+  }).pipe(Effect.scoped, Effect.runSync)
+})
+
+test('a post whose picture has not loaded opens with its words', () => {
+  Effect.gen(function* () {
+    const s = yield* HtmlScene.make(App, {})
+    s.given(onPosts([line('p5', 'a photo post')]))
+      .expectMount(SwipeGestures({ back: true, reply: true }))
+      .expectMount(EmojiField({ text: '' }))
+      .click(HtmlLocator.role('button', { name: 'Post: a photo post' }))
+      .expectMount(ZoomPhoto({ id: 'p5' }))
+      .resolve(LoadFile, Message.LoadedFile({ key: 'a:5', url: 'failed' }))
+      .expect(viewerDialog)
+      .toHaveText(/a photo post/)
+      .click(HtmlLocator.role('button', { name: 'Send to chat' }))
+      .expect(HtmlLocator.role('dialog', { name: 'Forward to' }))
+      .toExist()
+  }).pipe(Effect.scoped, Effect.runSync)
+})
+
+test('a story of words alone shows them', () => {
+  Effect.gen(function* () {
+    const s = yield* HtmlScene.make(App, {})
+    s.given(seeded)
+      .click(HtmlLocator.role('button', { name: 'Stories of C' }))
+      .expectMount(StoryGestures({ paused: false }))
+      .resolve(
+        LoadStories,
+        Message.LoadedStories({
+          accountId: 'a',
+          user: 'c',
+          stories: [{ ...story('s9'), line: line('s9', 'said it', false) }],
+        }),
+      )
+      .expectMount(StoryGestures({ paused: false }))
+      .resolve(StoreSeenStories, Message.CompletedQuietly())
+      .expect(HtmlLocator.role('dialog', { name: 'Stories' }))
+      .toHaveText(/said it/)
+      .click(HtmlLocator.role('button', { name: 'Close stories' }))
+      .resolve(StoryTimer, Message.EndedStoryTime({ timer: 0 }))
   }).pipe(Effect.scoped, Effect.runSync)
 })
 
