@@ -67,13 +67,13 @@ pub(crate) async fn song_link_audio(
 ) -> Result<Response, String> {
     on_heap(async move {
         let client = downloader(&app)?;
-        let media = client.resolve(&url).await.map_err(public)?;
-        let item = media
+        let mut media = client.resolve(&url).await.map_err(public)?;
+        let index = media
             .items
             .iter()
-            .find(|item| item.kind != linkmedia::ItemKind::Photo)
+            .position(|item| item.kind != linkmedia::ItemKind::Photo)
             .ok_or("There is nothing to play behind this link.")?;
-        if item.size.is_some_and(|size| size > MAX_SONG) {
+        if media.items[index].size.is_some_and(|size| size > MAX_SONG) {
             return Err("This is too long to play here.".to_owned());
         }
         let dir = app
@@ -83,7 +83,10 @@ pub(crate) async fn song_link_audio(
             .join("songs")
             .join(unique());
         let read = async {
-            let file = client.download(item, &dir, |_| {}).await.map_err(public)?;
+            let file = client
+                .download_from(&url, &mut media, index, &dir, |_| {})
+                .await
+                .map_err(public)?;
             if file.size > MAX_SONG {
                 return Err("This is too long to play here.".to_owned());
             }

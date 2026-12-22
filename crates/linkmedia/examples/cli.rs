@@ -122,7 +122,7 @@ async fn main() {
             user_agent: None,
         }));
     }
-    let media = match client.resolve(&args.url).await {
+    let mut media = match client.resolve(&args.url).await {
         Ok(media) => media,
         Err(error) => {
             eprintln!("resolve: {error}");
@@ -137,12 +137,16 @@ async fn main() {
     if !args.download {
         return;
     }
-    let all: Vec<&Item> = media.items.iter().chain(media.thumbnail.iter()).collect();
-    for item in all {
+    let items = media.items.len();
+    let cover = media.thumbnail.clone();
+    for (index, item) in media.items.clone().iter().chain(&cover).enumerate() {
         let started = std::time::Instant::now();
         let mut last = 0u64;
-        let result = client
-            .download(item, &args.dir, |progress: Progress| {
+        let before = media.items.get(index).map(|item| item.source.clone());
+        let show = |progress: Progress| {
+                if progress.done < last {
+                    last = 0;
+                }
                 if progress.done - last >= 512 * 1024 || Some(progress.done) == progress.total {
                     last = progress.done;
                     match progress.total {
@@ -151,9 +155,16 @@ async fn main() {
                     }
                     let _ = std::io::stderr().flush();
                 }
-            })
-            .await;
+        };
+        let result = if index < items {
+            client.download_from(&args.url, &mut media, index, &args.dir, show).await
+        } else {
+            client.download(item, &args.dir, show).await
+        };
         eprintln!();
+        if media.items.get(index).map(|item| item.source.clone()) != before {
+            println!("the site refused its first address; asked for a new one");
+        }
         match result {
             Ok(done) => println!(
                 "saved {} ({} bytes, {:.1} s)",
