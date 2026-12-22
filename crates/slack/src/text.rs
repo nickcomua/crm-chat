@@ -94,7 +94,14 @@ fn person(out: &mut Text, id: &str, label: &str, names: &dyn Names) {
         .person(id)
         .or_else(|| (!label.is_empty()).then(|| label.to_owned()))
         .unwrap_or_else(|| "someone".to_owned());
-    out.marked(&format!("@{name}"), EntityKind::Mention);
+    out.marked(&format!("@{name}"), named(id));
+}
+
+/// A person's mention, or with no id a channel's or everybody's.
+fn named(id: &str) -> EntityKind {
+    EntityKind::MentionName {
+        user_id: id.to_owned(),
+    }
 }
 
 fn channel(out: &mut Text, id: &str, label: &str, names: &dyn Names) {
@@ -102,7 +109,7 @@ fn channel(out: &mut Text, id: &str, label: &str, names: &dyn Names) {
         .channel(id)
         .or_else(|| (!label.is_empty()).then(|| format!("#{label}")))
         .unwrap_or_else(|| "#private-channel".to_owned());
-    out.marked(&name, EntityKind::Mention);
+    out.marked(&name, named(""));
 }
 
 /// One piece of a line of rich text.
@@ -122,9 +129,9 @@ fn piece(out: &mut Text, piece: &Value, names: &dyn Names) {
         "channel" => channel(out, str_of(piece, "channel_id"), "", names),
         "broadcast" => {
             let to = format!("@{}", str_of(piece, "range"));
-            out.marked(&to, EntityKind::Mention);
+            out.marked(&to, named(""));
         }
-        "usergroup" => out.marked("@group", EntityKind::Mention),
+        "usergroup" => out.marked("@group", named("")),
         "color" => out.push(str_of(piece, "value")),
         "date" => out.push(str_of(piece, "fallback")),
         _ => out.push(str_of(piece, "text")),
@@ -253,7 +260,7 @@ fn bracket(out: &mut Text, inside: &str, names: &dyn Names) {
         if !label.is_empty() {
             out.push(&label);
         } else {
-            out.marked(&format!("@{name}"), EntityKind::Mention);
+            out.marked(&format!("@{name}"), named(""));
         }
     } else {
         link(out, &plain(what), &label);
@@ -467,7 +474,7 @@ mod tests {
         assert_eq!(
             marks(&text),
             [
-                ("@Ann".to_owned(), EntityKind::Mention),
+                ("@Ann".to_owned(), named("U1")),
                 (
                     "this".to_owned(),
                     EntityKind::TextUrl {
@@ -493,8 +500,8 @@ mod tests {
             marks(&text),
             [
                 ("Build".to_owned(), EntityKind::Bold),
-                ("#garden".to_owned(), EntityKind::Mention),
-                ("@Ann".to_owned(), EntityKind::Mention),
+                ("#garden".to_owned(), named("")),
+                ("@Ann".to_owned(), named("U1")),
                 ("failed".to_owned(), EntityKind::Italic),
                 (
                     "log".to_owned(),

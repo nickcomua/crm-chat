@@ -16,6 +16,7 @@
 //                          settings are chromeFromEnv's (driver.mjs)
 //   CRM_CHAT_DESKTOP_APP, CRM_CHAT_WEBDRIVER, CRM_CHAT_XVFB,
 //   CRM_CHAT_PULSEAUDIO    the desktop shell (driver.mjs)
+//   CRM_CHAT_FFMPEG        makes the player's test clips (clips.mjs)
 //   CRM_CHAT_MOCK_HOST     the mock's standalone host (crm-chat-mock-network)
 //   CRM_CHAT_MOCK_AS       the network the mock poses as (default telegram)
 //   CRM_CHAT_UI_JOBS       scenarios run side by side (default 3)
@@ -61,8 +62,9 @@ const coverage = check(root)
 console.log(report(coverage))
 if (coverage.problems.length > 0) process.exit(1)
 
-// 2. What this run has: the mock's capabilities (it has every one), the
-// test environment's (the mock has a second session and a third account),
+// 2. What this run has: the mock's capabilities (those of the network it
+// poses as, crates/mock-network/poses.json; all as Telegram), the test
+// environment's (the mock has a second session and a third account),
 // less what the shell or the pose cannot show.
 const mockCapabilities = async () => {
   const dir = await mkdtemp(join(tmpdir(), 'crm-ui-caps-'))
@@ -101,16 +103,21 @@ if (shell !== 'android') {
 // The page logs into the network the mock poses as the way that network
 // does: Telegram's page has no login window.
 if (pose === 'telegram') missing.set('loginWindow', "the page's Telegram login has no login window (the mock poses as Telegram)")
+// These networks' logins are the shell's own modules' (desktop/src/networks.rs)
+// and reach the real network wherever the mock does not stand in for them: no
+// scenario starts one, whatever the pose. Telegram and Signal cover the login.
+if (['whatsapp', 'messenger', 'instagram', 'tiktok'].includes(pose)) {
+  for (const name of [...names].filter(name => name.startsWith('login') || name === 'cloneLogin' || name === 'approveLogin')) {
+    missing.set(name, `no scenario starts a ${pose} login: it is a real network's`)
+  }
+}
 // What a refused send becomes is the posed network's (crates/mock-network
 // manners.rs): an error of the send where its client says so at once, a
-// message marked failed elsewhere, which only some can send again.
+// message marked failed elsewhere, which only some (`resend`) can send again.
 if (['messenger', 'instagram', 'discord'].includes(pose)) {
   missing.set('failedSends', `${pose} refuses a send as an error of the send: no message is left marked failed`)
 } else {
   has.add('failedSends')
-}
-if (['messenger', 'instagram', 'discord', 'googlemessages', 'whatsapp'].includes(pose)) {
-  missing.set('resend', `${pose} cannot send a refused message again`)
 }
 for (const name of missing.keys()) has.delete(name)
 

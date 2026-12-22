@@ -2,7 +2,7 @@
 //! world's root while the shell that normally holds it is closed.
 //!
 //! `crm-chat-mock-network --root <dir> [--port <port>]` (the port also from
-//! `CRM_CHAT_MOCK_PORT`). Exits after `POST /world/shutdown`, the world
+//! `CRM_CHAT_MOCK_PORT`), posing as `CRM_CHAT_MOCK_AS` as the shell does. Exits after `POST /world/shutdown`, the world
 //! saved.
 
 use std::path::PathBuf;
@@ -28,7 +28,12 @@ async fn main() {
         eprintln!("usage: crm-chat-mock-network --root <dir> [--port <port>]");
         std::process::exit(2);
     };
-    let network = MockNetwork::new(root);
+    let pose = std::env::var("CRM_CHAT_MOCK_AS").unwrap_or_default();
+    let pose = crm_chat_core::Network::ALL
+        .into_iter()
+        .find(|network| network.as_str() == pose)
+        .unwrap_or(crm_chat_core::Network::Telegram);
+    let network = MockNetwork::posing_as(root, pose);
     let started = match port {
         Some(port) => network.start_control_on(port).await,
         None => network.start_control().await,

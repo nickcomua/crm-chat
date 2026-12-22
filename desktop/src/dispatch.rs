@@ -93,6 +93,23 @@ impl Registry {
         self.networks.iter()
     }
 
+    /// Where a file of an account open on one of these networks is,
+    /// downloading it first; `None` for any other account. A file's address
+    /// (`tdfile:`, media_server.rs) names its account, not its network.
+    pub(crate) async fn file_path(
+        &self,
+        account: &str,
+        file_id: i32,
+    ) -> Option<std::result::Result<String, String>> {
+        for network in self.all() {
+            if network.connection(account).await.is_ok() {
+                let path = network.file_path(account, file_id).await;
+                return Some(path.map_err(|error| error.to_string()));
+            }
+        }
+        None
+    }
+
     /// The registered network a command is for and the contract command it
     /// asks for: `("mock", "messages")` for `mock_messages`. `None` when the
     /// prefix is not a registered network or the rest is not a contract
@@ -1241,6 +1258,54 @@ mod tests {
         assert!(registry.get("whatsapp").is_some());
     }
 
+    /// The mock offers what the network it poses as does, and no more
+    /// (`crates/mock-network/poses.json`): held here against each real
+    /// client. `CRM_CHAT_WRITE_POSES=1` writes the rows anew. Signal's
+    /// client is only in a build with `agpl-signal`: elsewhere its row is
+    /// not looked at.
+    #[test]
+    fn the_mock_poses_as_the_networks_are() {
+        use crm_chat_mock_network::poses::{table, Pose};
+        let root = std::env::temp_dir().join(format!("crm-chat-poses-{}", std::process::id()));
+        let _runtime = tauri::async_runtime::handle().inner().enter();
+        let mut real = table().clone();
+        for make in super::registrations() {
+            let network = make(&root);
+            let name = network.network().as_str();
+            // A build with the mock registers it too.
+            if name == "telegram" {
+                continue;
+            }
+            real.insert(
+                name.to_owned(),
+                Pose {
+                    logins: network.login_kinds().to_vec(),
+                    capabilities: features_of(network.as_ref())
+                        .capabilities
+                        .into_iter()
+                        .map(str::to_owned)
+                        .collect(),
+                },
+            );
+        }
+        let _ = std::fs::remove_dir_all(&root);
+        if std::env::var_os("CRM_CHAT_WRITE_POSES").is_some() {
+            let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+                .join("../crates/mock-network/poses.json");
+            let mut text = serde_json::to_string_pretty(&real).expect("a table");
+            text.push('\n');
+            std::fs::write(path, text).expect("written");
+            return;
+        }
+        for (name, pose) in &real {
+            assert_eq!(
+                table().get(name),
+                Some(pose),
+                "the mock's {name} is not the client's: run this test with CRM_CHAT_WRITE_POSES=1"
+            );
+        }
+    }
+
     #[test]
     fn discords_page_commands_are_answered_by_the_trait() {
         let root =
@@ -1463,6 +1528,17 @@ mod tests {
     }
 
     #[test]
+    fn a_file_is_asked_of_the_network_its_account_is_open_on() {
+        let find = |registry: &Registry| {
+            tauri::async_runtime::block_on(registry.file_path("someone", 7))
+        };
+        // On none: whoever asked looks elsewhere (Telegram's own client).
+        assert!(find(&Registry::new(vec![])).is_none());
+        // On one: its answer, here that it has no such file.
+        assert!(matches!(find(&registry()), Some(Err(_))));
+    }
+
+    #[test]
     fn a_missing_capability_is_unsupported() {
         let bare = Bare::default();
         let ask = json!({
@@ -1492,8 +1568,10 @@ mod tests {
     fn features_come_from_the_trait() {
         let bare = features_of(&Bare::default());
         assert_eq!(bare.network, "whatsapp");
-        assert!(bare.features.is_empty());
-        assert_eq!(bare.capabilities, ["loginQr"]);
+        // The trait's own: photos and files are taken unless a network says
+        // otherwise.
+        assert_eq!(bare.features, ["photos", "files"]);
+        assert_eq!(bare.capabilities, ["files", "loginQr", "photos"]);
         let everything = features_of(&Everything::default());
         assert_eq!(
             everything.features,

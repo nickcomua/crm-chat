@@ -7,12 +7,15 @@ import { VirtualList } from 'effect/ui/kit'
 import { accountsWith } from './accountManager'
 import { accountTroubles, emptyListText } from './accountTrouble'
 import { activityLabel } from './activity'
+import { oneRowEach, rowFace, rowGhostReads, sameRow } from './addressBookState'
+import { mergedPeople, networkSwitch } from './addressBookView'
 import { attachButton } from './attachMenu'
 import { buildLabel } from './build'
 import {
   Presence,
   durationLabel,
   faceFor,
+  facesById,
   kindStatus,
   presenceLabel,
 } from './chatFace'
@@ -82,8 +85,6 @@ import {
   previewText,
   selectionHeader,
 } from './overlays'
-import { oneRowEach, rowFace, rowGhostReads, sameRow } from './addressBookState'
-import { mergedPeople, networkSwitch } from './addressBookView'
 import { groupAccounts } from './people'
 import { networkSearch } from './peopleView'
 import { sharingBar, sharingList } from './placesView'
@@ -91,6 +92,7 @@ import { playerSlot } from './player'
 import { canCreatePoll, pollIcon } from './pollView'
 import { profilePanel } from './profileView'
 import { RecordButton, type RecordGesture, recordHint } from './recordButton'
+import { remembered } from './remembered'
 import { emojiText } from './richText'
 import { scheduledIcon } from './schedule'
 import { SIDE_SCROLL } from './sideScroll'
@@ -117,48 +119,57 @@ const kindFolders = ['All', 'Personal', 'Groups', 'Channels'] as const
  * no folders get tabs by chat kind, and so does a list of several accounts'
  * chats (a folder holds one account's chats only).
  */
-export const folderTabs = (
-  model: Model,
-): ReadonlyArray<{
+type FolderTab = {
   readonly key: string
   readonly title: string
   readonly network?: Network
-}> => {
-  const accounts = shownAccounts(model)
-  const withFolders = accounts.filter(
-    account => (model.folders[account.id] ?? []).length > 0,
-  )
-  const networks = networksOf(model.accounts)
-  return [
-    { key: 'All', title: 'All' },
-    ...(networks.length > 1
-      ? networks.map(network => ({
-          key: networkTab(network),
-          title: networkName[network],
-          network,
-        }))
-      : []),
-    ...(withFolders.length === 0 || accounts.length > 1
-      ? kindFolders.slice(1).map(key => ({ key, title: key }))
-      : []),
-    ...withFolders.flatMap(account =>
-      (model.folders[account.id] ?? []).map(folder => ({
-        key: folderTab(account.id, folder.id),
-        title:
-          withFolders.length > 1
-            ? `${folder.title || 'Folder'} · ${account.title}`
-            : folder.title || 'Folder',
-      })),
-    ),
-  ]
 }
 
+export const folderTabs = remembered(
+  ['accounts', 'connection', 'folders'],
+  (model): ReadonlyArray<FolderTab> => {
+    const accounts = shownAccounts(model)
+    const withFolders = accounts.filter(
+      account => (model.folders[account.id] ?? []).length > 0,
+    )
+    const networks = networksOf(model.accounts)
+    return [
+      { key: 'All', title: 'All' },
+      ...(networks.length > 1
+        ? networks.map(network => ({
+            key: networkTab(network),
+            title: networkName[network],
+            network,
+          }))
+        : []),
+      ...(withFolders.length === 0 || accounts.length > 1
+        ? kindFolders.slice(1).map(key => ({ key, title: key }))
+        : []),
+      ...withFolders.flatMap(account =>
+        (model.folders[account.id] ?? []).map(folder => ({
+          key: folderTab(account.id, folder.id),
+          title:
+            withFolders.length > 1
+              ? `${folder.title || 'Folder'} · ${account.title}`
+              : folder.title || 'Folder',
+        })),
+      ),
+    ]
+  },
+)
+
 /** The folder tab shown: the chosen one, or All once it is gone. */
-const activeFolder = (model: Model): string =>
+const activeFolder = (
+  model: Pick<Model, 'accounts' | 'connection' | 'folders' | 'folder'>,
+): string =>
   folderTabs(model).some(tab => tab.key === model.folder) ? model.folder : 'All'
 
 /** Whether a chat is in a folder tab. */
-const inFolder = (model: Model, chat: Chat, folder: string): boolean => {
+const inFolder = (
+  model: Pick<Model, 'accounts' | 'faces'>,
+  chat: Chat,
+  folder: string,
+): boolean => {
   if (folder === 'All') {
     return true
   }
@@ -178,23 +189,43 @@ const inFolder = (model: Model, chat: Chat, folder: string): boolean => {
 }
 
 /**
- * Chats in a folder with unread messages, not muted, as its tab counts; a
+ * Chats in each folder with unread messages, not muted, as its tab counts; a
  * person joined across networks once, with "One row per person".
  */
-const unreadIn = (model: Model, folder: string): number =>
-  oneRowEach(
-    mergedPeople(model),
-    listedChats(model).filter(chat => {
+const unreadByFolder = remembered(
+  [
+    'accounts',
+    'connection',
+    'folders',
+    'faces',
+    'later',
+    'settings',
+    'addressBook',
+  ],
+  (model): ReadonlyMap<string, number> => {
+    const unread = listedChats(model).filter(chat => {
       const face = faceFor(model.faces, chat.id)
       return (
         (face.unread > 0 || face.markedUnread === true) &&
         !isSnoozed(model, chat.id) &&
-        face.muted !== true &&
-        inFolder(model, chat, folder) &&
-        (tabFolder(folder) !== undefined || face.archived !== true)
+        face.muted !== true
       )
-    }),
-  ).length
+    })
+    return new Map(
+      folderTabs(model).map(({ key }) => [
+        key,
+        oneRowEach(
+          mergedPeople(model),
+          unread.filter(
+            chat =>
+              inFolder(model, chat, key) &&
+              (tabFolder(key) !== undefined || !isArchived(model, chat.id)),
+          ),
+        ).length,
+      ]),
+    )
+  },
+)
 
 const folderFor = (kind: Chat['kind']): 'Personal' | 'Groups' | 'Channels' =>
   kind === 'Group' ? 'Groups' : kind === 'Channel' ? 'Channels' : 'Personal'
@@ -261,7 +292,7 @@ const skeletonClass =
 // A chat row. `chat-row` and `chat-row-selected` mark rows for tests and
 // for the `group/row` variants of what is inside.
 const chatRowBase =
-  'chat-row group/row flex items-center gap-3 rounded-xl px-3 py-[0.5625rem] pointer-coarse:select-none pointer-coarse:[-webkit-touch-callout:none]'
+  'chat-row group/row flex items-center gap-3 rounded-xl px-3 py-[0.5625rem] focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-tg-primary pointer-coarse:select-none pointer-coarse:[-webkit-touch-callout:none]'
 
 // A search result row: laid out as a chat row, but not one (no `chat-row`).
 const resultRowBase =
@@ -279,46 +310,63 @@ const rowMetaClass =
  * Every account's chats, on every network: they share the one chat list.
  * Chat ids are namespaced by account, so they do not collide.
  */
-const listedChats = (model: Model): ReadonlyArray<Chat> =>
-  shownAccounts(model).flatMap(account => account.chats)
+const listedChats = remembered(
+  ['accounts', 'connection'],
+  (model): ReadonlyArray<Chat> =>
+    shownAccounts(model).flatMap(account => account.chats),
+)
 
 /** Also those of an account added twice: one may be open. */
 const allChats = (model: Model): ReadonlyArray<Chat> =>
   model.accounts.flatMap(account => account.chats)
 
 /** Whether a chat is in the Archive, as its preview says. */
-const isArchived = (model: Model, chatId: string): boolean =>
+const isArchived = (model: Pick<Model, 'faces'>, chatId: string): boolean =>
   faceFor(model.faces, chatId).archived === true
 
-const shownChats = (model: Model): ReadonlyArray<Chat> => {
-  const needle = model.query.trim().toLowerCase()
-  const folder = activeFolder(model)
-  // Telegram's order: pinned first, then its sort key (newest activity).
-  // A search looks in both lists; otherwise one list shows. With "One row
-  // per person" a joined person's newest chat stands for their others.
-  return oneRowEach(
-    mergedPeople(model),
-    [
-      ...Array.filter(listedChats(model), chat =>
-        // In no list of Telegram's (order 0: left, or a channel only looked
-        // at from its link): no row, though it may be open.
-        faceFor(model.faces, chat.id).order === '0'
-          ? false
-          : needle === ''
-            ? model.archiveOpen
-              ? isArchived(model, chat.id)
-              : // Snoozed (later.ts): off the list for now; a search finds it.
-                !isSnoozed(model, chat.id) &&
-                // A Telegram folder holds what it holds, archived or not.
-                (tabFolder(folder) !== undefined
-                  ? inFolder(model, chat, folder)
-                  : !isArchived(model, chat.id) &&
-                    inFolder(model, chat, folder))
-            : chat.title.toLowerCase().includes(needle),
-      ),
-    ].sort(byOrder(model)),
-  )
-}
+const shownChats = remembered(
+  [
+    'accounts',
+    'connection',
+    'folders',
+    'folder',
+    'faces',
+    'query',
+    'archiveOpen',
+    'later',
+    'settings',
+    'addressBook',
+  ],
+  (model): ReadonlyArray<Chat> => {
+    const needle = model.query.trim().toLowerCase()
+    const folder = activeFolder(model)
+    // Telegram's order: pinned first, then its sort key (newest activity).
+    // A search looks in both lists; otherwise one list shows. With "One row
+    // per person" a joined person's newest chat stands for their others.
+    return oneRowEach(
+      mergedPeople(model),
+      [
+        ...Array.filter(listedChats(model), chat =>
+          // In no list of Telegram's (order 0: left, or a channel only looked
+          // at from its link): no row, though it may be open.
+          faceFor(model.faces, chat.id).order === '0'
+            ? false
+            : needle === ''
+              ? model.archiveOpen
+                ? isArchived(model, chat.id)
+                : // Snoozed (later.ts): off the list for now; a search finds it.
+                  !isSnoozed(model, chat.id) &&
+                  // A Telegram folder holds what it holds, archived or not.
+                  (tabFolder(folder) !== undefined
+                    ? inFolder(model, chat, folder)
+                    : !isArchived(model, chat.id) &&
+                      inFolder(model, chat, folder))
+              : chat.title.toLowerCase().includes(needle),
+        ),
+      ].sort(byOrder(model)),
+    )
+  },
+)
 
 // A forum's topic list, a topic or a post's comments too (topics.ts).
 const openChat = (model: Model): Option.Option<Chat> =>
@@ -754,9 +802,7 @@ const withBadge = (
 const chatRowContent = (model: Model, chat: Chat, h: Html.H<Message>) => {
   // A joined person's row: every chat's unread added up (addressBookState.ts).
   const face = Option.getOrElse(
-    rowFace(mergedPeople(model), chat.id, id =>
-      model.faces.find(known => known.id === id),
-    ),
+    rowFace(mergedPeople(model), chat.id, id => facesById(model.faces).get(id)),
     () => faceFor(model.faces, chat.id),
   )
   const preview = face.preview === '' ? kindStatus[chat.kind] : face.preview
@@ -769,6 +815,11 @@ const chatRowContent = (model: Model, chat: Chat, h: Html.H<Message>) => {
       : face.draft
   // "typing…" replaces both while it lasts, in the accent colour.
   const doing = doingIn(model, chat)
+  // What was read here in ghost mode does not count.
+  const unread = Math.max(
+    0,
+    face.unread - rowGhostReads(mergedPeople(model), chat.id, model.ghostReads),
+  )
   return [
     withBadge(
       model,
@@ -809,6 +860,15 @@ const chatRowContent = (model: Model, chat: Chat, h: Html.H<Message>) => {
                   ]),
           ),
         h.span.class('flex shrink-0 items-center gap-1').children(
+          // Telegram's "@" beside the count: somebody named this account.
+          unread > 0 && (face.mentions ?? 0) > 0
+            ? h.span
+                .class(
+                  'flex size-5 shrink-0 items-center justify-center rounded-full bg-tg-primary text-[12px] font-semibold text-tg-primary-text group-[.chat-row-selected]/row:bg-tg-selected-text group-[.chat-row-selected]/row:text-tg-selected',
+                )
+                .attrs({ role: 'img', 'aria-label': 'Mentioned' })
+                .children('@')
+            : null,
           face.unread === 0 && face.markedUnread === true
             ? // Marked unread by hand: Telegram's badge without a count.
               h.span
@@ -816,21 +876,7 @@ const chatRowContent = (model: Model, chat: Chat, h: Html.H<Message>) => {
                   `size-5 shrink-0 rounded-full ${face.muted === true ? 'bg-tg-badge-muted' : 'bg-tg-primary'} group-[.chat-row-selected]/row:bg-tg-selected-text`,
                 )
                 .attrs({ role: 'img', 'aria-label': 'Marked unread' })
-            : receipt(
-                // What was read here in ghost mode does not count.
-                Math.max(
-                  0,
-                  face.unread -
-                    rowGhostReads(
-                      mergedPeople(model),
-                      chat.id,
-                      model.ghostReads,
-                    ),
-                ),
-                face.receipt,
-                face.muted === true,
-                h,
-              ),
+            : receipt(unread, face.receipt, face.muted === true, h),
           face.unread === 0 && face.pinned === true
             ? h.span
                 .class(`${rowMetaClass} flex shrink-0`)
@@ -843,7 +889,33 @@ const chatRowContent = (model: Model, chat: Chat, h: Html.H<Message>) => {
   ] as const
 }
 
-/** Telegram's search results under the list's own: chats, then messages. */
+/**
+ * What the list's search left out: the networks whose clients do not search
+ * their messages, and the accounts that could not be asked. Without it a
+ * word that is in a chat there reads as in none.
+ */
+const searchNote = (model: Model): string => {
+  const unsearched = networksOf(model.accounts).filter(
+    network => !can(network, 'search', model.reportedFeatures),
+  )
+  const failed = networksOf(
+    model.accounts.filter(account => model.search.failed.includes(account.id)),
+  )
+  const names = (networks: ReadonlyArray<Network>): string =>
+    new Intl.ListFormat('en').format(
+      networks.map(network => networkName[network]),
+    )
+  return [
+    failed.length === 0 ? '' : `Could not search ${names(failed)}.`,
+    unsearched.length === 0
+      ? ''
+      : `Messages on ${names(unsearched)} cannot be searched here yet.`,
+  ]
+    .filter(note => note !== '')
+    .join(' ')
+}
+
+/** The networks' search results under the list's own: chats, then messages. */
 const searchResults = (
   model: Model,
   listed: ReadonlyArray<Chat>,
@@ -871,7 +943,7 @@ const searchResults = (
         ? h.p
             .class('m-0 px-4 py-2 text-[14px] text-tg-muted')
             .attr('role', 'status')
-            .children('Searching Telegram…')
+            .children('Searching…')
         : null,
       chats.length === 0
         ? null
@@ -984,6 +1056,13 @@ const searchResults = (
             .class('m-0 px-4 py-6 text-center text-sm text-tg-muted')
             .children('Nothing found')
         : null,
+      current && search.status === 'Done' && searchNote(model) !== ''
+        ? h.p
+            .class(
+              'tg-search-note m-0 px-4 py-2 text-center text-[13px] text-tg-muted',
+            )
+            .children(searchNote(model))
+        : null,
       // Then the networks themselves, once asked (peopleView.ts).
       networkSearch(model, h),
     )
@@ -996,7 +1075,7 @@ export const chatShell = (model: Model, h: Html.H<Message>) => {
 
   return h.section
     .class(shellClass)
-    .attr('aria-label', 'Telegram chats')
+    .attr('aria-label', 'Chats')
     .children(
       h.aside
         .class(
@@ -1165,7 +1244,7 @@ export const chatShell = (model: Model, h: Html.H<Message>) => {
             .attrs({ role: 'tablist', 'aria-label': 'Chat folders' })
             .children(
               folderTabs(model).map(({ key, title, network }) => {
-                const unread = unreadIn(model, key)
+                const unread = unreadByFolder(model).get(key) ?? 0
                 const shown = activeFolder(model) === key
                 return h.button
                   .key(key)
@@ -1271,6 +1350,20 @@ export const chatShell = (model: Model, h: Html.H<Message>) => {
                                   virtualList
                                     .item({ element: h.li.key(chat.id), index })
                                     .class(chatRowClass(selected))
+                                    .attrs({
+                                      tabindex: '0',
+                                      ...(selected
+                                        ? { 'aria-current': 'true' }
+                                        : {}),
+                                    })
+                                    .on(
+                                      'keydown',
+                                      ({ key }) =>
+                                        key === 'Enter'
+                                          ? Message.ClickedChat({ id: chat.id })
+                                          : undefined,
+                                      { preventDefault: true },
+                                    )
                                     .on(
                                       'click',
                                       Message.ClickedChat({ id: chat.id }),
@@ -1420,13 +1513,17 @@ export const chatShell = (model: Model, h: Html.H<Message>) => {
                             h.span
                               .class('flex shrink-0 items-center gap-0.5')
                               .children(
-                                iconButton(
-                                  'Search',
-                                  model.headerTool === 'Search',
-                                  Message.ClickedHeaderSearch(),
-                                  searchIcon(h),
-                                  h,
-                                ),
+                                // Where the network's client searches
+                                // its messages.
+                                canHere(model, 'search')
+                                  ? iconButton(
+                                      'Search',
+                                      model.headerTool === 'Search',
+                                      Message.ClickedHeaderSearch(),
+                                      searchIcon(h),
+                                      h,
+                                    )
+                                  : null,
                                 iconButton(
                                   'Call',
                                   false,
@@ -1455,7 +1552,7 @@ export const chatShell = (model: Model, h: Html.H<Message>) => {
                             model.headerMenuOpen
                               ? h.div
                                   .class(
-                                    `${menuClass} absolute right-2 top-12 z-40 w-52 py-1.5`,
+                                    `${menuClass} absolute right-2 top-12 z-40 w-56 py-1.5`,
                                   )
                                   .attrs({
                                     role: 'menu',
@@ -1558,9 +1655,16 @@ export const chatShell = (model: Model, h: Html.H<Message>) => {
                                               h,
                                             ),
                                           ),
-                                    // What Telegram deleted, kept here
+                                    // What others deleted, where the
+                                    // network's client keeps it here
                                     // (deletedView.ts).
-                                    deletedMenuItem(chat.id, menuItemClass, h),
+                                    canHere(model, 'kept')
+                                      ? deletedMenuItem(
+                                          chat.id,
+                                          menuItemClass,
+                                          h,
+                                        )
+                                      : null,
                                     // Where the network takes one
                                     // (pollView.ts).
                                     canCreatePoll(model, chat)
@@ -1868,7 +1972,7 @@ export const loadingShell = (h: Html.H<Message>) =>
                 .class(
                   `${emptyPillClass} animate-skeleton-pulse motion-reduce:animate-none`,
                 )
-                .children('Connecting to Telegram…'),
+                .children('Connecting…'),
             ),
         ),
     )

@@ -449,6 +449,15 @@ pub fn record(shared: &Shared, client_id: i32, update: Update) {
             dirty = Some(update.chat_id);
             None
         }
+        // A mention came or was read, here or on another device.
+        Update::ChatUnreadMentionCount(update) => {
+            dirty = Some(update.chat_id);
+            None
+        }
+        Update::MessageMentionRead(update) => {
+            dirty = Some(update.chat_id);
+            None
+        }
         Update::ChatReadOutbox(update) => {
             dirty = Some(update.chat_id);
             None

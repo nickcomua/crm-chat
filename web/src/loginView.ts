@@ -73,6 +73,8 @@ const textField = (
     readonly type?: 'password' | 'tel'
     readonly className?: string
     readonly onInput: (value: string) => Message
+    // What Enter does: the button under the field.
+    readonly onEnter: Message
   },
 ) =>
   Input(h, {
@@ -87,8 +89,11 @@ const textField = (
     .attrs({
       placeholder: field.placeholder,
       'aria-label': field.label,
+      // Takes the focus once it shows (pageFocus.ts).
+      'data-first-field': '',
       ...(field.type === undefined ? {} : { type: field.type }),
     })
+    .on('keydown', ({ key }) => (key === 'Enter' ? field.onEnter : undefined))
 
 const action = (
   label: string,
@@ -201,48 +206,55 @@ const qrSteps = (h: Html.H<Message>) =>
         .children('Point your phone at this screen to confirm login'),
     )
 
+// Each step has its key: without it the button just pressed became the next
+// step's button in the same place, and kept the focus from its field.
 const credentialsView = (model: Model, h: Html.H<Message>) =>
-  h.div.class('flex w-full flex-col gap-4').children(
-    h.p
-      .class('text-tg-muted text-center text-[15px] leading-6')
-      .children(
-        'Please confirm your country code and enter your phone number.',
+  h.div
+    .key('phone')
+    .class('flex w-full flex-col gap-4')
+    .children(
+      h.p
+        .class('text-tg-muted text-center text-[15px] leading-6')
+        .children(
+          'Please confirm your country code and enter your phone number.',
+        ),
+      countryPicker(model, h),
+      h.div
+        .class(
+          'flex w-full items-center gap-2 rounded-xl border border-tg-primary px-3 py-0',
+        )
+        .children(
+          h.span
+            .class('shrink-0 text-[16px] text-tg-primary')
+            .attr('aria-hidden', 'true')
+            .children(dialFor(model.countryIso)),
+          textField(model, h, {
+            id: 'telegram-phone',
+            label: 'Phone number',
+            value: Redacted.value(model.phone),
+            placeholder: 'Phone number',
+            type: 'tel',
+            className: inlineFieldClass,
+            onInput: value =>
+              Message.UpdatedPhone({ value: Redacted.make(value) }),
+            onEnter: Message.ClickedPhoneLogin(),
+          }),
+        ),
+      action(
+        'Next',
+        Message.ClickedPhoneLogin(),
+        model.status === 'Busy',
+        primaryClass,
+        h,
       ),
-    countryPicker(model, h),
-    h.div
-      .class(
-        'flex w-full items-center gap-2 rounded-xl border border-tg-primary px-3 py-0',
-      )
-      .children(
-        h.span
-          .class('shrink-0 text-[16px] text-tg-primary')
-          .attr('aria-hidden', 'true')
-          .children(dialFor(model.countryIso)),
-        textField(model, h, {
-          id: 'telegram-phone',
-          label: 'Phone number',
-          value: Redacted.value(model.phone),
-          placeholder: 'Phone number',
-          type: 'tel',
-          className: inlineFieldClass,
-          onInput: value =>
-            Message.UpdatedPhone({ value: Redacted.make(value) }),
-        }),
-      ),
-    action(
-      'Next',
-      Message.ClickedPhoneLogin(),
-      model.status === 'Busy',
-      primaryClass,
-      h,
-    ),
-    qrLink(model.status === 'Busy', h),
-    passkeyLink(model.status === 'Busy', h),
-    passkeyNote(model, h),
-  )
+      qrLink(model.status === 'Busy', h),
+      passkeyLink(model.status === 'Busy', h),
+      passkeyNote(model, h),
+    )
 
 const qrEntry = (model: Model, h: Html.H<Message>) =>
   h.div
+    .key('qr-entry')
     .class('flex w-full flex-col items-center gap-4')
     .children(
       h.p
@@ -262,30 +274,35 @@ const qrEntry = (model: Model, h: Html.H<Message>) =>
     )
 
 const answerView = (model: Model, password: boolean, h: Html.H<Message>) =>
-  h.div.class('flex w-full flex-col gap-4').children(
-    h.p
-      .class('text-tg-muted text-center text-[15px] leading-6')
-      .children(
-        password
-          ? 'Enter your Telegram two-step verification password.'
-          : 'Enter the login code Telegram sent to your app or phone.',
+  h.div
+    .key(password ? 'password' : 'code')
+    .class('flex w-full flex-col gap-4')
+    .children(
+      h.p
+        .class('text-tg-muted text-center text-[15px] leading-6')
+        .children(
+          password
+            ? 'Enter your Telegram two-step verification password.'
+            : 'Enter the login code Telegram sent to your app or phone.',
+        ),
+      textField(model, h, {
+        id: 'telegram-answer',
+        label: password ? '2FA password' : 'Login code',
+        value: Redacted.value(model.answer),
+        placeholder: password ? 'Password' : 'Code',
+        type: 'password',
+        onInput: value =>
+          Message.UpdatedAnswer({ value: Redacted.make(value) }),
+        onEnter: Message.SubmittedAnswer(),
+      }),
+      action(
+        'Continue',
+        Message.SubmittedAnswer(),
+        model.status === 'Busy',
+        primaryClass,
+        h,
       ),
-    textField(model, h, {
-      id: 'telegram-answer',
-      label: password ? '2FA password' : 'Login code',
-      value: Redacted.value(model.answer),
-      placeholder: password ? 'Password' : 'Code',
-      type: 'password',
-      onInput: value => Message.UpdatedAnswer({ value: Redacted.make(value) }),
-    }),
-    action(
-      'Continue',
-      Message.SubmittedAnswer(),
-      model.status === 'Busy',
-      primaryClass,
-      h,
-    ),
-  )
+    )
 
 const headingFor = (model: Model): string => {
   if (model.login._tag === 'Code') {
@@ -349,6 +366,7 @@ export const loginScreen = (model: Model, h: Html.H<Message>) => {
             Password: () => answerView(model, true, h),
             Qr: ({ image }) =>
               h.div
+                .key('qr')
                 .class('flex w-full flex-col items-center gap-4')
                 .children(
                   h.img

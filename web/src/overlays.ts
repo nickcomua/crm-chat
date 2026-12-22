@@ -7,15 +7,17 @@
  */
 import * as Option from 'effect/Option'
 import type { View } from 'effect/ui'
-import type { Html } from 'effect/ui/html'
+import { Html } from 'effect/ui/html'
 
 import { accountName, accountsPage } from './accountManager'
 import { SettingsTab } from './accountManagerSchema'
 import { connectionLine } from './accountTrouble'
+import { contactsSettings } from './addressBookView'
 import {
   type BackfillStatus,
   type ChatLine,
   faceFor,
+  facesById,
   fileKey,
 } from './chatFace'
 import { cloneHint } from './cloneLogin'
@@ -60,11 +62,11 @@ import { Message } from './message'
 import {
   accountOfChat,
   canInChat,
+  networkName,
   networkOfChat,
   selectedNetwork,
   takesStickers,
 } from './networks'
-import { contactsSettings } from './addressBookView'
 import { canStopPoll, retractIcon, stopPollIcon } from './pollView'
 import { emojiText, veiled } from './richText'
 import {
@@ -350,7 +352,7 @@ export const messageMenu = (model: Model, h: Html.H<Message>) => {
           h,
         ),
         // A group member's messages, in the in-chat search (senderSearch.ts).
-        sender === undefined
+        sender === undefined || !canInChat(model, chatId, 'search')
           ? null
           : item(
               searchIcon(h),
@@ -385,11 +387,15 @@ export const deleteDialog = (model: Model, h: Html.H<Message>) => {
   if (Option.isNone(model.deleting)) {
     return null
   }
-  const { chatId, messageIds, forAll, canForAll } = model.deleting.value
+  const { chatId, messageIds, forAll, canForAll, canForSelf, asking } =
+    model.deleting.value
   const chat = model.accounts
     .find(account => account.id === model.selectedAccountId)
     ?.chats.find(known => known.id === chatId)
   const many = messageIds.length > 1
+  const network = networkName[networkOfChat(model, chatId)]
+  // Not every network deletes for oneself alone, nor what others wrote.
+  const refused = !canForAll && !canForSelf
   return h.div.class(dialogBackdrop).children(
     h.div
       .class(dialogClass)
@@ -407,11 +413,18 @@ export const deleteDialog = (model: Model, h: Html.H<Message>) => {
         h.p
           .class('m-0 mb-3 text-[15px]')
           .children(
-            many
-              ? 'Are you sure you want to delete these messages?'
-              : 'Are you sure you want to delete this message?',
+            refused
+              ? `${network} deletes only your own messages.`
+              : many
+                ? 'Are you sure you want to delete these messages?'
+                : 'Are you sure you want to delete this message?',
           ),
-        canForAll
+        canForAll && !canForSelf
+          ? h.p
+              .class('m-0 mb-3 text-[14px] text-tg-muted')
+              .children(`On ${network} it goes for everyone.`)
+          : null,
+        canForAll && canForSelf
           ? h.label
               .class('mb-2 flex cursor-pointer items-center gap-3 text-[15px]')
               .children(
@@ -425,20 +438,21 @@ export const deleteDialog = (model: Model, h: Html.H<Message>) => {
                   : 'Delete for everyone',
               )
           : null,
-        h.div
-          .class('flex justify-end gap-1')
-          .children(
-            h.button
-              .class(primaryButton)
-              .attrs({ type: 'button' })
-              .on('click', Message.ClosedDeleteDialog())
-              .children('Cancel'),
-            h.button
-              .class(`${primaryButton} text-tg-danger`)
-              .attrs({ type: 'button' })
-              .on('click', Message.ConfirmedDelete())
-              .children('Delete'),
-          ),
+        h.div.class('flex justify-end gap-1').children(
+          h.button
+            .class(primaryButton)
+            .attrs({ type: 'button' })
+            .on('click', Message.ClosedDeleteDialog())
+            .children(refused ? 'Close' : 'Cancel'),
+          refused
+            ? null
+            : h.button
+                .class(`${primaryButton} text-tg-danger`)
+                .attrs({ type: 'button' })
+                .disabled(asking)
+                .on('click', Message.ConfirmedDelete())
+                .children('Delete'),
+        ),
       ),
   )
 }
@@ -561,9 +575,16 @@ export const logOutDialog = (model: Model, h: Html.H<Message>) => {
  * networks' keys are dates in units of their own (seconds, milliseconds), so
  * their chats take the same key made from their date.
  */
-const byOrder = (model: Model) => {
-  const faces = new Map(model.faces.map(face => [face.id, face]))
+const byOrder = (model: Pick<Model, 'accounts' | 'faces'>) => {
+  const faces = facesById(model.faces)
+  // Sorting asks for each chat's key some twenty times.
+  const keys = new Map<string, ReturnType<typeof keyOf>>()
   const key = (chat: Chat) => {
+    const known = keys.get(chat.id) ?? keyOf(chat)
+    keys.set(chat.id, known)
+    return known
+  }
+  const keyOf = (chat: Chat) => {
     const face = faces.get(chat.id)
     const date = face?.date ?? 0
     const network =
@@ -1330,7 +1351,13 @@ const previewText = (line: ChatLine): string => {
     case 'document':
       return line.media.name || 'File'
     case undefined:
-      return ''
+      return line.poll !== undefined
+        ? line.poll.question
+        : line.location !== undefined
+          ? 'Location'
+          : line.contacts !== undefined
+            ? 'Contact'
+            : ''
   }
 }
 
@@ -1371,6 +1398,8 @@ export const pinnedBar = (model: Model, chat: Chat, h: Html.H<Message>) => {
     )
 }
 
+export const ChatSearchField = Html.ref('ChatSearchField', 'input')
+
 /** Search in the open chat: the query, where the results are, up and down. */
 export const chatSearchBar = (model: Model, chat: Chat, h: Html.H<Message>) => {
   if (model.headerTool !== 'Search') {
@@ -1387,11 +1416,13 @@ export const chatSearchBar = (model: Model, chat: Chat, h: Html.H<Message>) => {
       ? ''
       : search.status === 'Loading'
         ? 'Searching…'
-        : results.length === 0 && search.status === 'Done'
-          ? 'No results'
-          : results.length === 0
-            ? ''
-            : `${search.index + 1} of ${results.length}`
+        : search.status === 'Failed'
+          ? 'Could not search'
+          : results.length === 0 && search.status === 'Done'
+            ? 'No results'
+            : results.length === 0
+              ? ''
+              : `${search.index + 1} of ${results.length}`
   // Keyed: the "from:" chip and the member picker come and go before and
   // after the field, which must keep its focus.
   return h.div
@@ -1407,8 +1438,10 @@ export const chatSearchBar = (model: Model, chat: Chat, h: Html.H<Message>) => {
       senderControl(model, chat, h),
       h.input
         .key('query')
+        .ref(ChatSearchField)
         .class(
-          'min-w-0 flex-1 bg-transparent px-2 py-1.5 text-[15px] text-tg-text outline-none placeholder:text-tg-muted pointer-coarse:text-[16px]',
+          // No cross of the browser's own: Close search is beside it.
+          'min-w-0 flex-1 bg-transparent px-2 py-1.5 text-[15px] text-tg-text outline-none placeholder:text-tg-muted pointer-coarse:text-[16px] [&::-webkit-search-cancel-button]:hidden',
         )
         .attrs({
           type: 'search',

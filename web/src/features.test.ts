@@ -3,6 +3,7 @@ import './main'
 import * as Effect from 'effect/Effect'
 import * as Option from 'effect/Option'
 import { UiStruct } from 'effect/ui'
+import { HtmlCommand } from 'effect/ui/html'
 import { HtmlLocator, HtmlScene } from 'effect/ui/html/testing'
 import { VirtualList } from 'effect/ui/kit'
 import { Locator, Story } from 'effect/ui/testing'
@@ -21,6 +22,7 @@ import {
   LoadAround,
   LoadChatProfile,
   LoadCustomEmoji,
+  LoadDeletable,
   LoadMessageActions,
   LoadNewer,
   LoadPinned,
@@ -256,6 +258,7 @@ test('the message field keeps its node while bars come and go', () => {
       )
       // In-chat search and the older-page pill come and go above it.
       .click(HtmlLocator.role('button', { name: 'Search' }))
+      .resolve(HtmlCommand.Focus, { found: true })
       .click(HtmlLocator.role('button', { name: 'Search' }))
       .childEmit(VirtualList, 'thread:a:1', {
         _tag: 'Scrolled',
@@ -387,6 +390,17 @@ test('editing puts the text in the composer and saves it with Send', () => {
   }).pipe(Effect.scoped, Effect.runSync)
 })
 
+/** The network's answer on deleting these messages of Ann's chat. */
+const deletable = (
+  messageIds: ReadonlyArray<string>,
+  allowed: { canForAll: boolean; canForSelf: boolean },
+) =>
+  Message.LoadedDeletable({
+    chatId: 'a:1',
+    messageIds,
+    allowed: Option.some(allowed),
+  })
+
 test('deleting asks first, then deletes for everyone or only here', () => {
   Effect.gen(function* () {
     const s = yield* Story.make(App, {})
@@ -394,6 +408,10 @@ test('deleting asks first, then deletes for everyone or only here', () => {
       Message.ClickedDelete({ chatId: 'a:1', messageIds: ['2097152'] }),
     )
     expect(Option.getOrUndefined(s.model.deleting)?.forAll).toBe(true)
+    s.resolve(
+      LoadDeletable,
+      deletable(['2097152'], { canForAll: true, canForSelf: true }),
+    )
     s.send(Message.ToggledDeleteForAll()).send(Message.ConfirmedDelete())
     expect(pendingArgs(s, 'DeleteChosen')).toMatchObject([
       { accountId: 'a', chatId: 'a:1', messageIds: ['2097152'], revoke: false },
@@ -401,6 +419,36 @@ test('deleting asks first, then deletes for everyone or only here', () => {
     expect(s.model.faces.find(item => item.id === 'a:1')?.lines).toHaveLength(1)
     s.resolve(DeleteChosen, quiet)
   }).pipe(Effect.scoped, Effect.runSync)
+})
+
+test('the delete dialog offers what the network allows for these messages', () => {
+  const answered = (allowed: { canForAll: boolean; canForSelf: boolean }) =>
+    Effect.gen(function* () {
+      const s = yield* Story.make(App, {})
+      s.given(openAnn).send(
+        Message.ClickedDelete({ chatId: 'a:1', messageIds: ['2097152'] }),
+      )
+      expect(Option.getOrUndefined(s.model.deleting)?.asking).toBe(true)
+      s.resolve(LoadDeletable, deletable(['2097152'], allowed))
+      return Option.getOrUndefined(s.model.deleting)
+    }).pipe(Effect.scoped, Effect.runSync)
+  // Messenger: its own messages, for everyone and no other way.
+  expect(answered({ canForAll: true, canForSelf: false })).toMatchObject({
+    asking: false,
+    forAll: true,
+    canForSelf: false,
+  })
+  // WhatsApp: another's message, only here.
+  expect(answered({ canForAll: false, canForSelf: true })).toMatchObject({
+    forAll: false,
+    canForAll: false,
+  })
+  // Messenger: another's message, not at all.
+  expect(answered({ canForAll: false, canForSelf: false })).toMatchObject({
+    forAll: false,
+    canForAll: false,
+    canForSelf: false,
+  })
 })
 
 test('a refused edit or deletion is taken back', () => {
@@ -432,7 +480,15 @@ test('a refused edit or deletion is taken back', () => {
         chatId: 'a:1',
         messageIds: before.map(item => item.id ?? ''),
       }),
-    ).send(Message.ConfirmedDelete())
+    )
+    s.resolve(
+      LoadDeletable,
+      deletable(
+        before.map(item => item.id ?? ''),
+        { canForAll: true, canForSelf: true },
+      ),
+    )
+    s.send(Message.ConfirmedDelete())
     expect(linesNow()).toEqual([])
     expect(pendingArgs(s, 'DeleteChosen')).toMatchObject([{ before }])
     s.resolve(
@@ -614,6 +670,63 @@ test('a found message opens its chat on the history around it', () => {
       'the invoice',
       'later',
     ])
+  }).pipe(Effect.scoped, Effect.runSync)
+})
+
+test('back at the newest messages, a page asked further up joins nothing', () => {
+  Effect.gen(function* () {
+    const s = yield* Story.make(App, {})
+    s.given(signedIn).send(
+      Message.ClickedFoundMessage({ chatId: 'a:2', messageId: '7340032' }),
+    )
+    const around = Message.LoadedAround({
+      id: 'a:2',
+      messageId: '7340032',
+      lines: [line('6291456', 'before'), line('7340032', 'the invoice')],
+      oldestId: '6291456',
+      newest: false,
+    })
+    const texts = () =>
+      s.model.faces
+        .find(item => item.id === 'a:2')
+        ?.lines.map(item => item.text)
+    s.resolve(LoadAround, around).resolve(MarkRead, quiet)
+    // Pages both ways are on their way when the thread leaves for the end.
+    s.send(Message.ScrolledThreadEnd({ id: 'a:2' }))
+      .keepPending(LoadNewer)
+      .send(Message.ScrolledThread({ id: 'a:2', first: 0, atEnd: false }))
+      .keepPending(LoadHistory)
+      .send(Message.ClickedScrollDown())
+      .keepPending(LoadHistory)
+    expect(texts()).toEqual([])
+    s.resolve(
+      LoadNewer,
+      Message.LoadedNewer({
+        id: 'a:2',
+        lines: [line('8388608', 'after')],
+        complete: false,
+      }),
+    ).resolve(
+      LoadHistory,
+      Message.LoadedHistory({
+        id: 'a:2',
+        lines: [line('5242880', 'long ago')],
+        older: true,
+        before: '6291456',
+        oldestId: '5242880',
+      }),
+    )
+    expect(texts()).toEqual([])
+    s.resolve(
+      LoadHistory,
+      Message.LoadedHistory({
+        id: 'a:2',
+        lines: [line('9437184', 'newest')],
+        oldestId: '9437184',
+      }),
+    ).resolve(MarkRead, quiet)
+    expect(texts()).toEqual(['newest'])
+    expect(s.model.faces.find(item => item.id === 'a:2')?.newer).toBeUndefined()
   }).pipe(Effect.scoped, Effect.runSync)
 })
 
@@ -886,17 +999,17 @@ test('the end of the list and a search ask Instagram for its older chats', () =>
       { accountId: 'ig', all: true },
     ])
     s.resolve(MoreChats, quiet)
-    for (const accountId of ['a', 'ig']) {
-      s.resolve(
-        SearchTelegram,
-        Message.FoundChats({
-          accountId,
-          query: 'bob',
-          chats: [],
-          messages: [],
-        }),
-      )
-    }
+    // Instagram's client does not search: only Telegram is asked.
+    s.resolve(
+      SearchTelegram,
+      Message.FoundChats({
+        accountId: 'a',
+        query: 'bob',
+        chats: [],
+        messages: [],
+      }),
+    )
+    expect(s.pending).toEqual([])
   }).pipe(Effect.scoped, Effect.runSync)
 })
 
@@ -1515,6 +1628,13 @@ test('formatting, links, spoilers and emoji show as Telegram shows them', () => 
                 },
               }),
               line('3145728', '🎉🎉'),
+              // Only a username is an address: t.me/news is not the tag's.
+              line('4194304', 'ask @ann of #news', {
+                entities: [
+                  { offset: 4, length: 4, type: 'mention' },
+                  { offset: 12, length: 5, type: 'mention' },
+                ],
+              }),
             ],
           }),
         ],
@@ -1527,6 +1647,10 @@ test('formatting, links, spoilers and emoji show as Telegram shows them', () => 
       .toHaveText('bold')
       .expect(HtmlLocator.role('link', { name: 'link' }))
       .toHaveAttribute('href', 'https://telegram.org')
+      .expect(HtmlLocator.role('link', { name: '@ann' }))
+      .toHaveAttribute('href', 'https://t.me/ann')
+      .expect(HtmlLocator.role('link', { name: '#news' }))
+      .toHaveCount(0)
       .expect(Locator.className('tg-spoiler'))
       .toHaveText('secret')
       .expect(HtmlLocator.role('img', { name: '👍' }))
@@ -2326,7 +2450,83 @@ test('Show in chat goes from the profile and its viewer to the message', () => {
     expect(pendingArgs(s, 'LoadAround')).toEqual([
       { accountId: 'a', chatId: 'a:1', messageId: '31457280' },
     ])
-    s.resolve(LoadAround, Message.FailedHistory({ id: 'a:1' }))
+    s.resolve(
+      LoadAround,
+      Message.FailedAround({ id: 'a:1', messageId: '31457280' }),
+    )
+  }).pipe(Effect.scoped, Effect.runSync)
+})
+
+test('a quoted message is looked for page by page where the history cannot open at it', () => {
+  const discord: Model = UiStruct.evolve(openAnn, {
+    accounts: [{ ...account, network: 'discord' }],
+    faces: faces =>
+      faces.map(item =>
+        item.id === 'a:1' ? { ...item, oldestId: '1048576' } : item,
+      ),
+  })
+  Effect.gen(function* () {
+    const s = yield* Story.make(App, {})
+    s.given(discord)
+      .send(Message.ClickedQuote({ chatId: 'a:1', messageId: 'first' }))
+      .resolve(
+        LoadAround,
+        Message.FailedAround({ id: 'a:1', messageId: 'first' }),
+      )
+    expect(pendingArgs(s, 'LoadHistory')).toEqual([
+      { accountId: 'a', chatId: 'a:1', before: '1048576' },
+    ])
+    s.resolve(
+      LoadHistory,
+      Message.LoadedHistory({
+        id: 'a:1',
+        older: true,
+        before: '1048576',
+        oldestId: 'middle',
+        complete: false,
+        lines: [line('middle', 'Between')],
+      }),
+    )
+    expect(pendingArgs(s, 'LoadHistory')).toEqual([
+      { accountId: 'a', chatId: 'a:1', before: 'middle' },
+    ])
+    s.resolve(
+      LoadHistory,
+      Message.LoadedHistory({
+        id: 'a:1',
+        older: true,
+        before: 'middle',
+        oldestId: 'first',
+        complete: false,
+        lines: [line('first', 'The first word')],
+      }),
+    )
+    expect(pendingArgs(s, 'LoadHistory')).toEqual([])
+    expect(Option.getOrUndefined(s.model.jump)).toMatchObject({
+      chatId: 'a:1',
+      messageId: 'first',
+    })
+    expect(s.model.error).toBe('')
+
+    // One that is nowhere is said not to be there, and the thread stays.
+    s.send(Message.ClickedQuote({ chatId: 'a:1', messageId: 'gone' }))
+      .resolve(
+        LoadAround,
+        Message.FailedAround({ id: 'a:1', messageId: 'gone' }),
+      )
+      .resolve(
+        LoadHistory,
+        Message.LoadedHistory({
+          id: 'a:1',
+          older: true,
+          before: 'first',
+          complete: true,
+          lines: [],
+        }),
+      )
+    expect(s.model.error).toBe('That message could not be found in this chat.')
+    expect(Option.isNone(s.model.seeking)).toBe(true)
+    expect(s.model.faces.find(item => item.id === 'a:1')?.lines).toHaveLength(4)
   }).pipe(Effect.scoped, Effect.runSync)
 })
 

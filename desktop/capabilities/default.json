@@ -36,7 +36,7 @@
     "allow-telegram-updates",
     "allow-telegram-file-path",
     "allow-telegram-save-file",
-    "allow-big-files",
+    "allow-media-server",
     "allow-telegram-file",
     "allow-telegram-send-media",
     "allow-telegram-upload-part",

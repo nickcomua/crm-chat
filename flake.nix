@@ -171,6 +171,7 @@
           ./crates/webpush/tests/vectors.json
           ./crates/gmessages/src/check.js
           ./crates/mock-network/samples
+          ./crates/mock-network/poses.json
           ./crates/slack/src/emoji.tsv
           ./crates/chrome-net/tests/fixtures
           ./crates/stickers/src/vp9.c
@@ -592,12 +593,19 @@
             # process pushing video frames (CoordinatedPlatformLayerBufferVideo)
             # once a chat had many videos and GIFs; without it, video is
             # painted the plain way. A default the user can override.
+            # WebKit plays a file over HTTP with GStreamer's old playbin
+            # unless told otherwise. That one stopped for good soon after
+            # it started, in more than half the tries: a pause to buffer
+            # that ends while the pause is still being made is never undone
+            # (MediaPlayerPrivateGStreamer::updateStates). playbin3, which
+            # it uses for everything else, plays on.
             # WebKit types a picked file (File.type) by its name through
             # shared-mime-info's database on XDG_DATA_DIRS; without one (a
             # bare system, the build sandbox) every file is untyped and the
             # page sends a photo, a video or a GIF as a plain file.
             makeWrapper $out/bin/.crm-chat-desktop-unwrapped $out/bin/crm-chat-desktop \
               --set-default WEBKIT_DISABLE_COMPOSITING_MODE 1 \
+              --set-default WEBKIT_GST_USE_PLAYBIN3 1 \
               --set CRM_CHAT_BUILD ${pkgs.lib.escapeShellArg stamp} \
               --prefix XDG_DATA_DIRS : "${pkgs.shared-mime-info}/share:${pkgs.gsettings-desktop-schemas}/share/gsettings-schemas/${pkgs.gsettings-desktop-schemas.name}:${pkgs.gtk3}/share/gsettings-schemas/${pkgs.gtk3.name}" \
               --prefix GIO_EXTRA_MODULES : "${pkgs.glib-networking}/lib/gio/modules" \
@@ -625,7 +633,7 @@
         # is closed. Test builds only.
         desktopMock = wrapDesktop "crm-chat-mock-0.1.0" buildStamp (desktopBuildWith {
           pname = "crm-chat-mock-unwrapped";
-          src = srcWith "app-mock" (appDirs ++ [./crates/mock-network]) (appFiles ++ [./crates/mock-network/samples]);
+          src = srcWith "app-mock" (appDirs ++ [./crates/mock-network]) (appFiles ++ [./crates/mock-network/samples ./crates/mock-network/poses.json]);
           features = ["mock-network"];
           extraBins = ["crm-chat-mock-network"];
           site = websiteInspect;
@@ -773,6 +781,7 @@
                 ./crates/mock-network
               ] [
                 ./crates/mock-network/samples
+                ./crates/mock-network/poses.json
                 ./crates/stickers/src/vp9.c
                 ./crates/stickers/tests/samples
                 ./web/src/generated/core.ts
@@ -1055,6 +1064,7 @@
           export CRM_CHAT_WEBDRIVER=${pkgs.webkitgtk_4_1}/bin/WebKitWebDriver
           export CRM_CHAT_XVFB=${pkgs.xvfb}/bin/Xvfb
           export CRM_CHAT_PULSEAUDIO=${pkgs.pulseaudio}/bin/pulseaudio
+          export CRM_CHAT_FFMPEG=${pkgs.lib.getExe' pkgs.ffmpeg-headless "ffmpeg"}
         '';
         # `nix run .#integration-test-ui`: CRM_CHAT_SHELL picks the shell
         # (desktop by default; android with a device on adb, opt-in; web and
@@ -1075,6 +1085,18 @@
           export CRM_CHAT_UI_WORK=''${CRM_CHAT_UI_WORK:-''${XDG_CACHE_HOME:-$HOME/.cache}/crm-chat/ui}
           mkdir -p "$CRM_CHAT_UI_WORK"
           exec ${pkgs.nodejs}/bin/node ${uiRunner}/integration/ui/run.mjs ${uiRunner}
+        '';
+        # `nix run .#perf-ui`: how fast the desktop app is with a heavy
+        # account (integration/ui/perf.mjs, which names its settings).
+        # CRM_CHAT_DESKTOP_APP and CRM_CHAT_MOCK_HOST may name another build,
+        # to compare.
+        perfUi = pkgs.writeShellScript "crm-chat-perf-ui" ''
+          set -euo pipefail
+          app=''${CRM_CHAT_DESKTOP_APP:-} host=''${CRM_CHAT_MOCK_HOST:-}
+          ${uiEnv}
+          export CRM_CHAT_DESKTOP_APP=''${app:-$CRM_CHAT_DESKTOP_APP}
+          export CRM_CHAT_MOCK_HOST=''${host:-$CRM_CHAT_MOCK_HOST}
+          exec ${pkgs.nodejs}/bin/node ${uiRunner}/integration/ui/perf.mjs
         '';
         loginTestAccount = pkgs.writeShellScript "crm-chat-login-test-account" ''
           set -euo pipefail
@@ -1561,6 +1583,10 @@
             integration-test-ui = {
               type = "app";
               program = "${integrationTestUi}";
+            };
+            perf-ui = {
+              type = "app";
+              program = "${perfUi}";
             };
             login-test-account = {
               type = "app";

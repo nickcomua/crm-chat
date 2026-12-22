@@ -9,6 +9,7 @@ import type { View } from 'effect/ui'
 import type { Html } from 'effect/ui/html'
 
 import type { ChatLine, Media } from './chatFace'
+import { playIcon } from './icons'
 import { downloadableLink, siteName } from './linkMedia'
 import type { Model } from './main'
 import { stillOf } from './mediaView'
@@ -64,7 +65,7 @@ const picture = (
                 .class(
                   'flex size-[44px] items-center justify-center rounded-full bg-black/45 text-[20px] text-white',
                 )
-                .children('▶'),
+                .children(playIcon(h)),
             )
         : null,
     )

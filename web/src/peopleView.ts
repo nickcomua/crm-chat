@@ -11,9 +11,12 @@ import { accountName } from './accountManager'
 import { markFor, tintFor } from './chatFace'
 import type { Model } from './main'
 import { Message } from './message'
+import { networkName, networkOfChat } from './networks'
 import {
   type Person,
+  type PersonAction,
   actionLabel,
+  asksFirst,
   groupAccounts,
   isBusy,
   peopleAccounts,
@@ -95,14 +98,7 @@ export const personCard = (
             .class(smallButton)
             .attrs({ type: 'button' })
             .disabled(busy)
-            .on(
-              'click',
-              Message.ClickedPersonAction({
-                accountId,
-                user: person.user,
-                action,
-              }),
-            )
+            .on('click', pressed(accountId, person, action))
             .children(actionLabel[action]),
         ),
       ),
@@ -257,19 +253,71 @@ export const profilePerson = (
             .class(smallButton)
             .attrs({ type: 'button' })
             .disabled(isBusy(model, accountId, person.user))
-            .on(
-              'click',
-              Message.ClickedPersonAction({
-                accountId,
-                user: person.user,
-                action,
-              }),
-            )
+            .on('click', pressed(accountId, person, action))
             .children(actionLabel[action]),
         ),
       ),
     )
 }
+
+/** What a person's button does: at once, or once the person is sure. */
+const pressed = (
+  accountId: string,
+  person: Person,
+  action: PersonAction,
+): Message =>
+  asksFirst(action)
+    ? Message.AskedPersonAction({
+        accountId,
+        user: person.user,
+        name: person.name,
+        action,
+      })
+    : Message.ClickedPersonAction({ accountId, user: person.user, action })
+
+/** Blocking someone, or letting a friend go, asks first. */
+export const personQuestion = (model: Model, h: Html.H<Message>) =>
+  Option.match(model.people.question, {
+    onNone: () => null,
+    onSome: ({ accountId, user, name, action }) => {
+      const network = networkName[networkOfChat(model, `${accountId}:`)]
+      const title = `${actionLabel[action]} ${name}?`
+      return h.div.class(dialogBackdrop).children(
+        h.div
+          .class(dialogClass)
+          .attrs({ role: 'dialog', 'aria-modal': 'true', 'aria-label': title })
+          .children(
+            h.h2
+              .class('m-0 mb-2 text-[18px] font-semibold wrap-anywhere')
+              .children(title),
+            h.p
+              .class('m-0 mb-4 text-[15px] wrap-anywhere')
+              .children(
+                action === 'block'
+                  ? `${name} will not be able to write to you on ${network}.`
+                  : `You and ${name} will no longer be connected on ${network}.`,
+              ),
+            h.div
+              .class('flex justify-end gap-2')
+              .children(
+                h.button
+                  .class(primaryButton)
+                  .attrs({ type: 'button' })
+                  .on('click', Message.ClosedPersonQuestion())
+                  .children('Cancel'),
+                h.button
+                  .class(`${primaryButton} text-tg-danger`)
+                  .attrs({ type: 'button' })
+                  .on(
+                    'click',
+                    Message.ClickedPersonAction({ accountId, user, action }),
+                  )
+                  .children(actionLabel[action]),
+              ),
+          ),
+      )
+    },
+  })
 
 /**
  * New group: which account (when several make groups), the title, and the

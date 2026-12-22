@@ -465,6 +465,9 @@ test('a post link opens its chat at the post', () => {
     expect(pendingArgs(s, 'LoadAround')).toEqual([
       { accountId: 'a', chatId: 'a:-100', messageId: '5242880' },
     ])
-    s.resolve(LoadAround, Message.FailedHistory({ id: 'a:-100' }))
+    s.resolve(
+      LoadAround,
+      Message.FailedAround({ id: 'a:-100', messageId: '5242880' }),
+    )
   }).pipe(Effect.scoped, Effect.runSync)
 })

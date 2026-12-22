@@ -94,6 +94,22 @@ export const NewGroup = Schema.Struct({
 })
 export type NewGroup = typeof NewGroup.Type
 
+/** Someone about to be blocked, or let go: asked before it is done. */
+export const PersonQuestion = Schema.Struct({
+  accountId: Schema.String,
+  user: Schema.String,
+  name: Schema.String,
+  action: PersonAction,
+})
+export type PersonQuestion = typeof PersonQuestion.Type
+
+/**
+ * Whether one of a person's buttons asks first: the other side may see it,
+ * and letting a friend go is taken back only if they agree.
+ */
+export const asksFirst = (action: PersonAction): boolean =>
+  action === 'remove' || action === 'block'
+
 export const PeopleState = Schema.Struct({
   // What "Search on networks" looked for, and where ('' every account).
   query: Schema.String,
@@ -110,6 +126,7 @@ export const PeopleState = Schema.Struct({
   // Taps under way: `<account> <user>`.
   busy: Schema.Array(Schema.String),
   newGroup: Schema.Option(NewGroup),
+  question: Schema.Option(PersonQuestion),
 })
 export type PeopleState = typeof PeopleState.Type
 
@@ -122,6 +139,7 @@ export const noPeople: PeopleState = {
   ofChat: {},
   busy: [],
   newGroup: Option.none(),
+  question: Option.none(),
 }
 
 /** The page's messages for people (spread into `Message`). */
@@ -149,6 +167,9 @@ export const peopleMessages = {
     user: Schema.String,
     action: PersonAction,
   },
+  // Remove or Block, before it is sure; and its Cancel.
+  AskedPersonAction: PersonQuestion.fields,
+  ClosedPersonQuestion: {},
   RelatedPerson: {
     accountId: Schema.String,
     user: Schema.String,
@@ -651,8 +672,21 @@ export const peopleHandlers = (steps: PeopleSteps) => ({
       ? $
       : evolvePeople($, state => ({
           ...state,
+          question: Option.none(),
           busy: [...state.busy, busyKey(accountId, user)],
         })).run(Relate.make({ accountId, user, action })),
+  AskedPersonAction: ($: Step, question: Of<'AskedPersonAction'>): Step =>
+    evolvePeople($, state => ({
+      ...state,
+      question: Option.some({
+        accountId: question.accountId,
+        user: question.user,
+        name: question.name,
+        action: question.action,
+      }),
+    })),
+  ClosedPersonQuestion: ($: Step): Step =>
+    evolvePeople($, state => ({ ...state, question: Option.none() })),
   RelatedPerson: (
     $: Step,
     { accountId, user, person, error }: Of<'RelatedPerson'>,

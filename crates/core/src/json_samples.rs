@@ -222,6 +222,7 @@ fn sample_preview() -> crate::ChatPreview {
         forum: true,
         thread: Some("t1".to_owned()),
         scheduled: false,
+        mentions: 0,
     }
 }
 

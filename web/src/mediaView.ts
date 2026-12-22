@@ -1,4 +1,5 @@
 import * as Option from 'effect/Option'
+import * as Schema from 'effect/Schema'
 import { Mount, type View } from 'effect/ui'
 import type { Html } from 'effect/ui/html'
 
@@ -16,8 +17,13 @@ import {
 } from './chatFace'
 import type { Chat } from './generated/core'
 import {
+  closeIcon,
+  downloadIcon,
+  forwardIcon,
+  nextIcon,
   pauseIcon,
   playIcon as playBarIcon,
+  previousIcon,
   savedIcon,
   showInChatIcon,
 } from './icons'
@@ -59,6 +65,17 @@ const BLUR = 'tg-blur blur-[14px] scale-[1.12]'
 const miniUrl = (mini: string | undefined): string | undefined =>
   mini === undefined ? undefined : `data:image/jpeg;base64,${mini}`
 
+/**
+ * Asks for an avatar's photo once the avatar is on the page. A list renders
+ * only the rows near its screen, so the photos of a thousand chats are not
+ * all fetched, decoded and kept when the app starts.
+ */
+export const ShowAvatar = Mount.makeStream(
+  'ShowAvatar',
+  { args: { accountId: Schema.String, fileId: Schema.Number } },
+  (_node: HTMLElement, _first, changes) => changes,
+)
+
 /** A chat's round avatar: its photo, a blurred inline preview, or its letter. */
 export const avatar = (
   model: Model,
@@ -68,31 +85,37 @@ export const avatar = (
 ) => {
   const face = faceFor(model.faces, chat.id)
   // Every account's chats share the list: the photo is its account's file.
-  const photo = loaded(
-    model,
-    face.photo,
-    accountOfChat(model.accounts, chat.id)?.id,
-  )
+  const accountId = accountOfChat(model.accounts, chat.id)?.id
+  const photo = loaded(model, face.photo, accountId)
   const blur = photo === undefined ? miniUrl(face.mini) : undefined
   const image = photo ?? blur
-  return h.div
-    .class(
-      `tg-avatar flex ${sizeClass} shrink-0 items-center justify-center overflow-hidden rounded-full font-medium text-white ${tintFor(chat.kind)}`,
-    )
-    .children(
-      // Saved Messages shows a bookmark, never one's own photo, as in Telegram.
-      chat.kind === 'Saved'
-        ? savedIcon(h)
-        : image === undefined
-          ? markFor(chat.title)
-          : h.img
-              .class(
-                blur === undefined
-                  ? 'block size-full object-cover'
-                  : `${BLUR} block size-full object-cover`,
-              )
-              .attrs({ src: image, alt: '', draggable: 'false' }),
-    )
+  const round = h.div.class(
+    `tg-avatar flex ${sizeClass} shrink-0 items-center justify-center overflow-hidden rounded-full font-medium text-white ${tintFor(chat.kind)}`,
+  )
+  return (
+    face.photo === undefined ||
+    accountId === undefined ||
+    fileKey(accountId, face.photo) in model.files
+      ? round
+      : round.onMount(
+          ShowAvatar({ accountId, fileId: face.photo }).pipe(
+            Mount.map(wanted => Message.ShownAvatar(wanted)),
+          ),
+        )
+  ).children(
+    // Saved Messages shows a bookmark, never one's own photo, as in Telegram.
+    chat.kind === 'Saved'
+      ? savedIcon(h)
+      : image === undefined
+        ? markFor(chat.title)
+        : h.img
+            .class(
+              blur === undefined
+                ? 'block size-full object-cover'
+                : `${BLUR} block size-full object-cover`,
+            )
+            .attrs({ src: image, alt: '', draggable: 'false' }),
+  )
 }
 
 // Bubble media is at most this wide and this tall, keeping its shape, as
@@ -112,7 +135,7 @@ const boxSize = (media: Media): { width: string; height: string } => {
 }
 
 const playIcon = (h: Html.H<Message>) =>
-  h.span.class('ml-[3px]').attr('aria-hidden', 'true').children('▶')
+  h.span.class('ml-[2px] flex').children(playBarIcon(h))
 
 /** A file's transfer, while TDLib moves it: bytes done of total. */
 const transferOf = (model: Model, fileId: number) => {
@@ -276,7 +299,7 @@ const secretPill = (
   if (media.destroyed === true) {
     return h.span
       .class(`tg-destroyed ${SECRET} bg-[rgba(0,0,0,0.55)] text-white`)
-      .children('🔥 Deleted in Telegram · kept here')
+      .children(...emojiText('🔥 Deleted in Telegram · kept here', h))
   }
   // Only Telegram has a timer to start. Elsewhere it says what it is.
   if (
@@ -285,19 +308,19 @@ const secretPill = (
   ) {
     return h.span
       .class(`${SECRET} bg-[rgba(0,0,0,0.55)] text-white`)
-      .children('🔥 View once · kept here')
+      .children(...emojiText('🔥 View once · kept here', h))
   }
   const left = secondsLeft(model, chatId, messageId)
   if (left !== undefined) {
     return h.span
       .class(`${SECRET} bg-[rgba(232,83,42,0.9)] text-white tabular-nums`)
       .attr('role', 'timer')
-      .children(left > 0 ? `🔥 ${left}s` : '🔥 Destroying…')
+      .children(...emojiText(left > 0 ? `🔥 ${left}s` : '🔥 Destroying…', h))
   }
   if ((media.destruct?.left ?? 0) > 0) {
     return h.span
       .class(`${SECRET} bg-[rgba(232,83,42,0.9)] text-white tabular-nums`)
-      .children('🔥 Timer running')
+      .children(...emojiText('🔥 Timer running', h))
   }
   const after = media.destruct?.after ?? 0
   return h.button
@@ -309,7 +332,12 @@ const secretPill = (
       title: 'Opens it in Telegram, which starts its self-destruct timer',
     })
     .on('click', Message.ClickedOpenSecret({ chatId, messageId }))
-    .children(after > 0 ? `🔥 Open · ${after}s timer` : '🔥 Open · view once')
+    .children(
+      ...emojiText(
+        after > 0 ? `🔥 Open · ${after}s timer` : '🔥 Open · view once',
+        h,
+      ),
+    )
 }
 
 /**
@@ -1091,9 +1119,11 @@ export const mediaLayout = (line: ChatLine): BubbleLayout => {
   }
 }
 
-// Under a player or file; under media filling a bubble, padded as text is.
+// Under a player or file; under media filling a bubble, padded as text is
+// and never wider than the media: the bubble is the photo's width, as in
+// Telegram, and a long caption wraps under it.
 const CAPTION =
-  'px-[4px] pt-[6px] whitespace-pre-wrap [overflow-wrap:anywhere] group-[.tg-bubble-visual]/bubble:py-[0.375rem] group-[.tg-bubble-visual]/bubble:pr-[0.5rem] group-[.tg-bubble-visual]/bubble:pl-[0.625rem]'
+  'group-[.tg-bubble-visual]/bubble:w-0 group-[.tg-bubble-visual]/bubble:min-w-[max(100%,12rem)] px-[4px] pt-[6px] whitespace-pre-wrap [overflow-wrap:anywhere] group-[.tg-bubble-visual]/bubble:py-[0.375rem] group-[.tg-bubble-visual]/bubble:pr-[0.5rem] group-[.tg-bubble-visual]/bubble:pl-[0.625rem]'
 
 /**
  * A media message's bubble content. `time` is the bubble's time; over media
@@ -1229,7 +1259,7 @@ const viewerButton = (
     .key(label)
     .class(
       `flex cursor-pointer items-center justify-center rounded-full border-0 bg-transparent text-white hover:bg-[rgba(255,255,255,0.12)] ${
-        size === 'side' ? 'size-[56px] text-[40px]' : 'size-[44px] text-[22px]'
+        size === 'side' ? 'size-[56px]' : 'size-[44px]'
       }`,
     )
     .attrs({ type: 'button', 'aria-label': label, title: label })
@@ -1277,6 +1307,12 @@ export const mediaViewer = (model: Model, h: Html.H<Message>) => {
     ? Option.getOrUndefined(model.stories.gallery)?.link
     : undefined
   const { full, image, blurred } = stillOf(model, media)
+  const save = Message.ClickedSaveFile({
+    fileId: media.fileId,
+    name:
+      media.name ||
+      `${media.kind}-${messageId}.${media.kind === 'photo' ? 'jpg' : 'mp4'}`,
+  })
   const content =
     media.kind === 'videoNote'
       ? roundViewer(model, chatId, line, media, h)
@@ -1311,7 +1347,9 @@ export const mediaViewer = (model: Model, h: Html.H<Message>) => {
                     Mount.map((event: ViewerVideoEvent) =>
                       event.kind === 'playing'
                         ? Message.PlayedViewerVideo()
-                        : Message.CompletedQuietly(),
+                        : event.kind === 'save'
+                          ? save
+                          : Message.CompletedQuietly(),
                     ),
                   ),
                 )
@@ -1373,18 +1411,7 @@ export const mediaViewer = (model: Model, h: Html.H<Message>) => {
           h.span.class('flex-1'),
           full === undefined
             ? null
-            : viewerButton(
-                'Save',
-                '⤓',
-                Message.ClickedSaveFile({
-                  fileId: media.fileId,
-                  name:
-                    media.name ||
-                    `${media.kind}-${messageId}.${media.kind === 'photo' ? 'jpg' : 'mp4'}`,
-                }),
-                'top',
-                h,
-              ),
+            : viewerButton('Save', downloadIcon(h), save, 'top', h),
           // Where it was sent: the chat, at its message (from the chat's
           // profile too), as Telegram's "Show in chat". A profile photo or
           // a post is in no chat; a post's link can be sent to one.
@@ -1401,12 +1428,12 @@ export const mediaViewer = (model: Model, h: Html.H<Message>) => {
             ? null
             : viewerButton(
                 'Send to chat',
-                '➦',
+                forwardIcon(h),
                 Message.ClickedSendLink(),
                 'top',
                 h,
               ),
-          viewerButton('Close', '✕', Message.ClosedViewer(), 'top', h),
+          viewerButton('Close', closeIcon(h), Message.ClosedViewer(), 'top', h),
         ),
       stage.children(
         content,
@@ -1423,7 +1450,7 @@ export const mediaViewer = (model: Model, h: Html.H<Message>) => {
             .children(
               viewerButton(
                 'Previous',
-                '‹',
+                previousIcon(h),
                 Message.SteppedViewer({ step: -1 }),
                 'side',
                 h,
@@ -1436,7 +1463,7 @@ export const mediaViewer = (model: Model, h: Html.H<Message>) => {
             .children(
               viewerButton(
                 'Next',
-                '›',
+                nextIcon(h),
                 Message.SteppedViewer({ step: 1 }),
                 'side',
                 h,
@@ -1492,12 +1519,12 @@ const galleryText = (
             ? null
             : viewerButton(
                 'Send to chat',
-                '➦',
+                forwardIcon(h),
                 Message.ClickedSendLink(),
                 'top',
                 h,
               ),
-          viewerButton('Close', '✕', Message.ClosedViewer(), 'top', h),
+          viewerButton('Close', closeIcon(h), Message.ClosedViewer(), 'top', h),
         ),
       h.div
         .class(
@@ -1510,7 +1537,7 @@ const galleryText = (
             .children(
               viewerButton(
                 'Previous',
-                '‹',
+                previousIcon(h),
                 Message.SteppedViewer({ step: -1 }),
                 'side',
                 h,
@@ -1523,7 +1550,7 @@ const galleryText = (
             .children(
               viewerButton(
                 'Next',
-                '›',
+                nextIcon(h),
                 Message.SteppedViewer({ step: 1 }),
                 'side',
                 h,

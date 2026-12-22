@@ -13,6 +13,7 @@ Feature: Recording voice and round video messages
     Then the recording shows the microphone level
     When A records for 10 seconds and taps Send
     Then A's last voice message is marked sent within 5 seconds
+    And the voice message shows its waveform
     And A's last voice message plays
 
   @needs:roundVideo

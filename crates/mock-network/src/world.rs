@@ -244,6 +244,18 @@ pub struct ChatData {
     #[serde(default)]
     pub protected: bool,
     pub last_seq: u64,
+    /// The one of A's accounts whose chat it is; all of them otherwise
+    /// (`crate::heavy`).
+    #[serde(default)]
+    pub account: Option<String>,
+    /// Its photo's file, and the tiny picture shown until that is here.
+    #[serde(default)]
+    pub photo: Option<i32>,
+    #[serde(default)]
+    pub mini: Option<String>,
+    /// The folders it is in (`SessionData::folders`).
+    #[serde(default)]
+    pub folders: Vec<i32>,
 }
 
 impl ChatData {
@@ -276,6 +288,10 @@ impl ChatData {
             request_for: None,
             protected: false,
             last_seq: 0,
+            account: None,
+            photo: None,
+            mini: None,
+            folders: Vec::new(),
         }
     }
 
@@ -299,8 +315,17 @@ impl ChatData {
         self.members.iter().filter(move |m| m.as_str() != user)
     }
 
+    /// Whether `who` can have it: any user, and of A's accounts its own.
+    pub fn is_of(&self, who: Who) -> bool {
+        match (&self.account, who.account) {
+            (Some(of), Some(account)) => of == account,
+            _ => true,
+        }
+    }
+
     pub fn title_for(&self, user: &str) -> String {
         match self.kind {
+            ChatKind::Dialog if !self.title.is_empty() => self.title.clone(),
             ChatKind::Dialog => self
                 .others(user)
                 .next()
@@ -353,6 +378,14 @@ pub struct SessionData {
     /// When it was added here (`Account::added`).
     #[serde(default)]
     pub added: i64,
+    /// Its user and title, where it is not plain A, and its folders'
+    /// titles, whose ids count from 1 (`crate::heavy`).
+    #[serde(default)]
+    pub user: String,
+    #[serde(default)]
+    pub title: String,
+    #[serde(default)]
+    pub folders: Vec<String>,
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
@@ -410,6 +443,9 @@ pub struct World {
     /// Profile photos, stories and posts (`crate::stories`).
     #[serde(default)]
     pub social: crate::stories::Social,
+    /// Made by `crate::heavy`: written to disk only when asked.
+    #[serde(default)]
+    pub heavy: bool,
 }
 
 // ---------------------------------------------------------------------
@@ -573,6 +609,8 @@ pub struct Runtime {
     /// What else of A's device the network refuses next (`edit`, `delete`,
     /// `pin`, `react`, `bio`), and why.
     pub refused: VecDeque<(String, String)>,
+    /// How much `crate::heavy`'s traffic came so far.
+    pub traffic: usize,
 }
 
 /// Who looks: a user, and for A the session (this device) if any.
@@ -983,7 +1021,8 @@ impl State {
         let Some(account) = who.account else {
             return false;
         };
-        (m.from != who.user || self.expired(m))
+        crate::poses::has(self.pose, crm_chat_network::vocabulary::KEPT)
+            && (m.from != who.user || self.expired(m))
             && m.deleted_by.as_deref() != Some(who.user)
             && !self
                 .world
@@ -1017,16 +1056,19 @@ impl State {
     }
 
     fn unread(&self, chat: &ChatData, who: Who, thread: Option<&str>) -> i32 {
+        self.unread_messages(chat, who, thread).count() as i32
+    }
+
+    fn unread_messages<'a>(
+        &'a self,
+        chat: &'a ChatData,
+        who: Who<'a>,
+        thread: Option<&'a str>,
+    ) -> impl Iterator<Item = &'a Msg> {
         let mark = self.read_mark(chat, who);
-        chat.messages
-            .iter()
-            .filter(|m| {
-                m.id > mark
-                    && m.from != who.user
-                    && !m.deleted
-                    && self.visible(chat, m, who, thread)
-            })
-            .count() as i32
+        chat.messages.iter().filter(move |m| {
+            m.id > mark && m.from != who.user && !m.deleted && self.visible(chat, m, who, thread)
+        })
     }
 
     fn receipt_of(&self, chat: &ChatData, m: &Msg) -> Receipt {
@@ -1099,10 +1141,14 @@ impl State {
         let order = if !self.listed(chat, who.user) {
             0
         } else if member.pinned {
-            1_000_000_000_000_000 + member.pin_seq
+            // Above any date's.
+            (i64::MAX as u64 / 10) * 9 + member.pin_seq
         } else {
-            // Never 0 while listed, so an empty chat keeps its row.
-            chat.last_seq.max(1)
+            // As Telegram's: the last message's date in the upper half, so
+            // that its chats sort among another network's. Never 0 while
+            // listed, so an empty chat keeps its row.
+            let date = last.map_or(0, |m| m.date.max(0) as u64);
+            (date << 32) + chat.last_seq.max(1)
         };
         ChatPreview {
             id: Self::chat_id(who, &chat.key, None),
@@ -1114,15 +1160,15 @@ impl State {
                 _ => Receipt::None,
             },
             draft: member.draft.clone(),
-            photo: None,
-            mini: None,
+            photo: chat.photo,
+            mini: chat.mini.clone(),
             title: chat.title_for(who.user),
             kind: chat.kind,
             pinned: member.pinned,
             archived: member.archived,
             order: order.to_string(),
             muted: member.muted,
-            folders: Vec::new(),
+            folders: chat.folders.clone(),
             marked_unread: member.marked_unread,
             // Telegram's ids are in order; the others say up to when
             // (`crm_chat_core::ReadMark`).
@@ -1142,6 +1188,16 @@ impl State {
                 .messages
                 .iter()
                 .any(|m| m.scheduled.is_some() && m.from == who.user),
+            // "@a" is A's; no other mention is made here.
+            mentions: if who.user == A
+                && crate::poses::has(self.pose, crm_chat_network::vocabulary::MENTIONS)
+            {
+                self.unread_messages(chat, who, None)
+                    .filter(|m| format::mentions_a(&m.entities))
+                    .count() as i32
+            } else {
+                0
+            },
         }
     }
 
@@ -1159,7 +1215,7 @@ impl State {
             .world
             .chats
             .values()
-            .filter(|chat| self.listed(chat, who.user))
+            .filter(|chat| chat.is_of(who) && self.listed(chat, who.user))
             .map(|chat| self.preview(chat, who))
             .collect();
         rows.sort_by(|x, y| {
@@ -1214,7 +1270,8 @@ impl State {
             },
             explanation_entities: Vec::new(),
             closed,
-            revocable: !poll.quiz,
+            // As TDLib: only a vote that was cast, while the poll is open.
+            revocable: voted && !poll.quiz && !closed,
             hidden_results: false,
             restricted: String::new(),
             close_date: poll.close_date,
@@ -1292,7 +1349,7 @@ impl State {
                 shown(m.id)
             },
             text: m.text.clone(),
-            entities: m.entities.clone(),
+            entities: format::shown_on(self.pose, &m.entities),
             big_emoji: (self.world.emoji_animation != 0
                 && m.media.is_none()
                 && m.entities.is_empty()
@@ -1375,16 +1432,19 @@ impl State {
         who: Who,
         before: Option<u64>,
     ) -> Result<Vec<Message>> {
-        let all = self.visible_messages(key, thread, who)?;
-        let end = match before {
-            Some(before) => all
-                .iter()
-                .position(|m| mid(&m.id).unwrap_or(0) >= before)
-                .unwrap_or(all.len()),
-            None => all.len(),
-        };
-        let start = end.saturating_sub(self.world.settings.page);
-        Ok(all[start..end].to_vec())
+        let chat = self.chat(key)?;
+        // Only the page is made for `who`, however long the chat is.
+        let mut page: Vec<Message> = chat
+            .messages
+            .iter()
+            .rev()
+            .filter(|m| self.visible(chat, m, who, thread))
+            .skip_while(|m| before.is_some_and(|before| m.id >= before))
+            .take(self.world.settings.page)
+            .map(|m| self.view_message(chat, m, who))
+            .collect();
+        page.reverse();
+        Ok(page)
     }
 
     /// The newest message `who` sees with this text (or matching `test`).
@@ -1438,7 +1498,7 @@ impl State {
     pub fn refresh(&mut self, key: &str) {
         self.tell_a(|state, account| {
             let chat = state.world.chats.get(key)?;
-            if !state.listed(chat, A) {
+            if !chat.is_of(Who::device(account)) || !state.listed(chat, A) {
                 return None;
             }
             Some(LiveEvent::Preview {
@@ -1877,7 +1937,10 @@ impl State {
                 return None;
             }
             let chat = state.world.chats.get(key)?;
-            if chat.request_for.as_deref() == Some(A) || !chat.members.iter().any(|m| m == A) {
+            if chat.request_for.as_deref() == Some(A)
+                || !chat.members.iter().any(|m| m == A)
+                || !chat.is_of(Who::device(account))
+            {
                 return None;
             }
             let m = chat.msg(id)?;
@@ -2527,7 +2590,10 @@ impl State {
         let who = Who::device(account);
         Account {
             id: account.into(),
-            title: "A".into(),
+            title: match self.world.sessions.get(account) {
+                Some(session) if !session.title.is_empty() => session.title.clone(),
+                _ => "A".into(),
+            },
             network: crm_chat_core::Network::Telegram,
             chats: self
                 .previews(who)
@@ -2539,7 +2605,10 @@ impl State {
                 })
                 .collect(),
             // The mock's phone number for A.
-            user: A.into(),
+            user: match self.world.sessions.get(account) {
+                Some(session) if !session.user.is_empty() => session.user.clone(),
+                _ => A.into(),
+            },
             handle: "+15550100".into(),
             added: self.world.sessions.get(account).map_or(0, |s| s.added),
         }

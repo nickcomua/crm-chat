@@ -201,8 +201,11 @@ pub fn entities(message: &wire::Message) -> Vec<Entity> {
                     8 => EntityKind::Underline,
                     _ => return None,
                 }
-            } else if mark.mention.is_some() {
-                EntityKind::Mention
+            } else if let Some(mention) = &mark.mention {
+                let who = mention.who.as_ref().map(|who| who.id.clone());
+                EntityKind::MentionName {
+                    user_id: who.unwrap_or_default(),
+                }
             } else {
                 let link = mark.link.as_ref()?.link.as_ref()?;
                 if link.url.is_empty() || run(&message.text, start, length) == link.url {

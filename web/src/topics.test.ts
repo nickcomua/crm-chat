@@ -530,7 +530,7 @@ test('the topic list shows its topics; a channel post shows its comments bar', (
       .expect(HtmlLocator.role('region', { name: 'Open chat' }))
       .toHaveText(/2 topics/)
       // The forum's row says which topic its newest message is in.
-      .expect(HtmlLocator.role('region', { name: 'Telegram chats' }))
+      .expect(HtmlLocator.role('region', { name: 'Chats' }))
       .toHaveText(/Plans · soon/)
   }).pipe(Effect.scoped, Effect.runSync)
 })

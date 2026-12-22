@@ -1408,7 +1408,7 @@ const mimeOf = path => MIME[path.split('.').pop()?.toLowerCase() ?? ''] ?? 'appl
 
 const ELEMENT = 'element-6066-11e4-a52e-4f735466cecf'
 // WebDriver key codes.
-const KEYS = { Escape: '\uE00C', Enter: '\uE007' }
+const KEYS = { Escape: '\uE00C', Enter: '\uE007', Tab: '\uE004', ArrowUp: '\uE013', ArrowDown: '\uE015' }
 // Element errors worth another try until the action's timeout.
 const RETRY = new Set(['element click intercepted', 'element not interactable', 'stale element reference'])
 
@@ -1478,18 +1478,10 @@ class DesktopShell extends Driver {
     await writeFile(join(this.dirs.config, 'user-dirs.dirs'), `XDG_DOWNLOAD_DIR="${this.dirs.downloads}"\n`)
     // 96 DPI, so WebKit draws one CSS pixel per screen pixel, as Chromium
     // does: WebDriver's pointer actions are in screen pixels.
-    this.xvfb = spawn(this.options.xvfb, ['-displayfd', '1', '-screen', '0', '1920x1080x24', '-dpi', '96', '-nolisten', 'tcp'], {
-      stdio: ['ignore', 'pipe', 'ignore'],
-    })
-    const display = await new Promise((resolve, reject) => {
-      let out = ''
-      this.xvfb.stdout.on('data', chunk => {
-        out += String(chunk)
-        if (out.includes('\n')) resolve(`:${out.trim()}`)
-      })
-      this.xvfb.once('exit', code => reject(new Error(`Xvfb exited ${code}`)))
-      this.xvfb.once('error', reject)
-    })
+    // A compositor given instead (`wayland`, its socket) shows the app on its
+    // own graphics hardware: only the performance scenarios ask for it.
+    const wayland = this.options.wayland || undefined
+    const display = wayland === undefined ? await this.startXvfb() : undefined
     this.port = await freePort()
     // The app gets the session's environment, as when a user starts it,
     // without what the test runner adds to build the native helper, and on
@@ -1504,8 +1496,7 @@ class DesktopShell extends Driver {
     this.webdriver = spawn(this.options.webdriver, [`--port=${this.port}`, '--host=127.0.0.1'], {
       env: {
         ...env,
-        DISPLAY: display,
-        GDK_BACKEND: 'x11',
+        ...(display === undefined ? { WAYLAND_DISPLAY: wayland, GDK_BACKEND: 'wayland' } : { DISPLAY: display, GDK_BACKEND: 'x11' }),
         // Tauri lets WebKit's automation drive the window only with this.
         TAURI_WEBVIEW_AUTOMATION: 'true',
         // GTK's own input method, not the desktop's (an fcitx module built
@@ -1531,6 +1522,22 @@ class DesktopShell extends Driver {
       await delay(100)
     }
     await this.launch()
+  }
+
+  /** The private X display's name. */
+  startXvfb() {
+    this.xvfb = spawn(this.options.xvfb, ['-displayfd', '1', '-screen', '0', '1920x1080x24', '-dpi', '96', '-nolisten', 'tcp'], {
+      stdio: ['ignore', 'pipe', 'ignore'],
+    })
+    return new Promise((resolve, reject) => {
+      let out = ''
+      this.xvfb.stdout.on('data', chunk => {
+        out += String(chunk)
+        if (out.includes('\n')) resolve(`:${out.trim()}`)
+      })
+      this.xvfb.once('exit', code => reject(new Error(`Xvfb exited ${code}`)))
+      this.xvfb.once('error', reject)
+    })
   }
 
   async call(method, path, body) {

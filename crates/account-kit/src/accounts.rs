@@ -1253,17 +1253,10 @@ fn keep_sent(hub: &Hub, local: &str, file: &OutFile) -> Result<Media> {
 /// The page's packed waveform (base64 of 5-bit samples, lowest bit first)
 /// as one 0–31 value a sample.
 fn unpack_waveform(packed: &str) -> Vec<u8> {
-    let Ok(bytes) = files::decode(packed) else {
-        return Vec::new();
-    };
-    let bit = |at: usize| {
-        bytes
-            .get(at / 8)
-            .is_some_and(|byte| byte >> (at % 8) & 1 == 1)
-    };
-    (0..bytes.len() * 8 / 5)
-        .map(|sample| (0..5).fold(0, |value, at| value | u8::from(bit(sample * 5 + at)) << at))
-        .collect()
+    files::decode(packed).map_or_else(
+        |_| Vec::new(),
+        |bytes| crm_chat_core::waveform_samples(&bytes),
+    )
 }
 
 #[cfg(test)]

@@ -619,6 +619,7 @@ impl Hub {
             forum: false,
             thread: None,
             scheduled: false,
+            mentions: 0,
         })
     }
 

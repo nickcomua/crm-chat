@@ -14,9 +14,15 @@ import { diag, since } from './diag'
  * and the packets are written into an Ogg file here.
  */
 
+/** What recording needs of the microphone's track. */
+type Microphone = Pick<MediaStreamTrack, 'getSettings' | 'stop'>
+
 // Chromium's stream-to-frames reader; not yet in TypeScript's DOM types.
 declare class MediaStreamTrackProcessor {
-  constructor(init: { track: MediaStreamTrack })
+  constructor(init: {
+    readonly track: Microphone
+    readonly maxBufferSize?: number
+  })
   readonly readable: ReadableStream<AudioData>
 }
 
@@ -181,9 +187,14 @@ export const waveformOf = (peaks: ReadonlyArray<number>): Array<number> => {
   return slices.map(peak => Math.round((peak / loudest) * 31))
 }
 
+// The microphone's blocks (10 ms each) that wait for a busy page to read
+// them. Chromium keeps ten unless told: a page busy for longer lost the rest,
+// words out of the middle of the message.
+const BLOCKS_WAITING = 1_000
+
 /** Chromium: WebCodecs' Opus encoder, written into Ogg here. */
-const encodeWithWebCodecs = (
-  track: MediaStreamTrack,
+export const encodeWithWebCodecs = (
+  track: Microphone,
   onLevel: (level: number) => void,
 ): Recording => {
   const packets: Array<Uint8Array> = []
@@ -206,7 +217,10 @@ const encodeWithWebCodecs = (
     numberOfChannels: 1,
     bitrate: 32_000,
   })
-  const processor = new MediaStreamTrackProcessor({ track })
+  const processor = new MediaStreamTrackProcessor({
+    track,
+    maxBufferSize: BLOCKS_WAITING,
+  })
   const reader = processor.readable.getReader()
   let running = true
   const pump = (async () => {
@@ -233,6 +247,17 @@ const encodeWithWebCodecs = (
   return {
     finish: async () => {
       const start = performance.now()
+      // What was said before the tap and still waits is part of the message;
+      // stopping the track throws it away. It is read far faster than it was
+      // said, so once no more comes than is being said, that was all.
+      while (since(start) < 1_000) {
+        const [read, at] = [samples, performance.now()]
+        await new Promise(resolve => setTimeout(resolve, 20))
+        const said = ((performance.now() - at) * SAMPLE_RATE) / 1_000
+        if (samples - read <= 2 * said) {
+          break
+        }
+      }
       running = false
       track.stop()
       await within(
@@ -276,6 +301,7 @@ const encodeWithWebCodecs = (
 const recordOgg = (
   stream: MediaStream,
   onLevel: (level: number) => void,
+  onStart: () => void,
 ): Recording => {
   const recorder = new MediaRecorder(stream, {
     mimeType: 'audio/ogg;codecs=opus',
@@ -292,7 +318,11 @@ const recordOgg = (
       buffer.reduce((peak, sample) => Math.max(peak, Math.abs(sample)), 0),
     )
   }, 100)
-  const started = performance.now()
+  let started = performance.now()
+  recorder.onstart = () => {
+    started = performance.now()
+    onStart()
+  }
   diag('voice: recording with MediaRecorder')
   recorder.start(250)
   const end = () => {
@@ -345,7 +375,18 @@ export const RecordVoice = Mount.makeStream(
   (_node: HTMLElement, first, changes) =>
     Stream.callback<RecordEvent>(
       Effect.fnUntraced(function* (queue) {
-        const started = performance.now()
+        const mounted = performance.now()
+        // When the microphone's first sound came. A microphone can take
+        // seconds to open; counting them told the person to speak while
+        // nothing was recorded.
+        let started: number | undefined
+        const onStart = () => {
+          if (started === undefined) {
+            started = performance.now()
+            diag(`voice: the microphone took ${since(mounted)} ms`)
+          }
+        }
+        let asked = first.send
         let level = 0
         // Every block's peak, for the waveform sent with the message.
         const peaks: Array<number> = []
@@ -356,7 +397,8 @@ export const RecordVoice = Mount.makeStream(
         const report = () => {
           Queue.offerUnsafe(queue, {
             kind: 'level',
-            elapsed: (performance.now() - started) / 1000,
+            elapsed:
+              started === undefined ? 0 : (performance.now() - started) / 1000,
             level,
           })
           level = 0
@@ -366,7 +408,9 @@ export const RecordVoice = Mount.makeStream(
             return
           }
           finished = true
-          diag(`voice: send tapped after ${since(started)} ms of recording`)
+          diag(
+            `voice: send tapped after ${since(started ?? mounted)} ms of recording`,
+          )
           const current = recording
           current
             .finish()
@@ -398,15 +442,22 @@ export const RecordVoice = Mount.makeStream(
                 throw new Error('no microphone')
               }
               const onLevel = (peak: number) => {
+                if (started === undefined) {
+                  return
+                }
                 level = Math.max(level, peak)
                 peaks.push(peak)
               }
               recording =
                 typeof MediaRecorder !== 'undefined' &&
                 MediaRecorder.isTypeSupported('audio/ogg;codecs=opus')
-                  ? recordOgg(stream, onLevel)
-                  : encodeWithWebCodecs(track, onLevel)
-              if (first.send) {
+                  ? recordOgg(stream, onLevel, onStart)
+                  : encodeWithWebCodecs(track, peak => {
+                      onStart()
+                      onLevel(peak)
+                    })
+              // Send may have come before the microphone.
+              if (asked) {
                 finish()
               }
             } catch (error) {
@@ -434,6 +485,7 @@ export const RecordVoice = Mount.makeStream(
         )
         yield* Stream.runForEach(changes, ({ send }) =>
           Effect.sync(() => {
+            asked = send
             if (send) {
               finish()
             }

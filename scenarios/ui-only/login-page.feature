@@ -38,6 +38,16 @@ Feature: The login page and staying logged in
     When A logs out
     Then the page lists the networks to log in to, Telegram and "WhatsApp" among them
 
+  @shell:desktop @shell:web @needs:loginCode @needs:loginPassword
+  Scenario: A logs in from the keyboard alone
+    Given A is logged out
+    And A's account has a password
+    When A opens the phone number login
+    And A presses Enter with no number
+    Then the login says "Enter your phone number"
+    When A types its number, code and password, each with Enter
+    Then A is logged in within 60 seconds
+
   @shell:web
   Scenario: The website keeps the account in its own file system, not IndexedDB
     Given A is online
@@ -50,6 +60,7 @@ Feature: The login page and staying logged in
     Then the chat list shows within 15 seconds
     And no login page is shown
 
+  @needs:loginQr @needs:loginPassword
   Scenario: A 2FA account with no stored password says so
     Given A is logged out
     And A's account has a password

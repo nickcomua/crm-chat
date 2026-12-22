@@ -34,13 +34,18 @@ Feature: Photos, videos, voice messages and files
     Then A's last <kind> is marked sent within 60 seconds
     And B receives a <kind> with the bytes A sent
 
-    Examples:
+    @needs:photos
+    Examples: photos and videos
+      | kind  |
+      | photo |
+      | video |
+      | GIF   |
+
+    @needs:files
+    Examples: files
       | kind       |
-      | photo      |
-      | video      |
       | document   |
       | music file |
-      | GIF        |
 
     @needs:voice
     Examples: voice messages
@@ -86,14 +91,14 @@ Feature: Photos, videos, voice messages and files
     And A sees download progress for B's last document
     And B's last document downloads whole, with the bytes B sent
 
-  @needs:largeFiles
+  @needs:largeFiles @needs:photos
   Scenario: A big video uploads with progress and arrives whole
     When A sends a video of 70 MB to the chat with B
     Then A sees upload progress for A's last video
     And A's last video is marked sent within 180 seconds
     And B receives a video with the bytes A sent
 
-  @needs:largeFiles
+  @needs:largeFiles @needs:files
   Scenario: A restart in the middle of an upload does not leave it stuck
     When A sends a document of 70 MB to the chat with B
     And A restarts the app while A's last document is uploading

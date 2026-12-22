@@ -109,7 +109,7 @@ export const LoadAround = Command.make(
             // first empty page joins the thread to the newest again.
             newest: false,
           }),
-        onFailure: () => Message.FailedHistory({ id: chatId }),
+        onFailure: () => Message.FailedAround({ id: chatId, messageId }),
       }),
     ),
 )
@@ -240,6 +240,34 @@ export const LoadMessageActions = Command.make(
           Message.LoadedMessageActions({ chatId, messageId, actions }),
         onFailure: () => Message.CompletedQuietly(),
       }),
+    ),
+)
+
+/** What may be done to every one of the messages chosen to delete. */
+export const LoadDeletable = Command.make(
+  'LoadDeletable',
+  {
+    args: {
+      accountId: Schema.String,
+      chatId: Schema.String,
+      messageIds: Schema.Array(Schema.String),
+    },
+  },
+  ({ accountId, chatId, messageIds }) =>
+    Effect.forEach(
+      messageIds,
+      messageId =>
+        Effect.tryPromise(() => messageActions(accountId, chatId, messageId)),
+      { concurrency: 8 },
+    ).pipe(
+      Effect.map(all => ({
+        canForAll: all.every(actions => actions.canDeleteForAll),
+        canForSelf: all.every(actions => actions.canDeleteForSelf),
+      })),
+      Effect.option,
+      Effect.map(allowed =>
+        Message.LoadedDeletable({ chatId, messageIds, allowed }),
+      ),
     ),
 )
 
@@ -514,22 +542,34 @@ export const SearchTelegram = Command.make(
   { args: { accountId: Schema.String, query: Schema.String } },
   ({ accountId, query }) =>
     Effect.tryPromise(async () => {
-      const [chats, messages] = await Promise.all([
-        searchChats(accountId, query).catch(() => []),
-        searchMessages(accountId, query).catch(() => []),
+      // What one of the two finds shows without the other.
+      const [chats, messages] = await Promise.allSettled([
+        searchChats(accountId, query),
+        searchMessages(accountId, query),
       ])
-      return { chats, messages }
+      return {
+        chats: chats.status === 'fulfilled' ? chats.value : [],
+        messages: messages.status === 'fulfilled' ? messages.value : [],
+        failed: chats.status === 'rejected' || messages.status === 'rejected',
+      }
     }).pipe(
       Effect.match({
-        onSuccess: ({ chats, messages }) =>
+        onSuccess: ({ chats, messages, failed }) =>
           Message.FoundChats({
             accountId,
             query,
             chats,
             messages: messages.filter(found => showable(found.line)),
+            ...(failed ? { failed } : {}),
           }),
         onFailure: () =>
-          Message.FoundChats({ accountId, query, chats: [], messages: [] }),
+          Message.FoundChats({
+            accountId,
+            query,
+            chats: [],
+            messages: [],
+            failed: true,
+          }),
       }),
     ),
 )
@@ -562,6 +602,7 @@ export const SearchInChat = Command.make(
             chatId,
             query,
             lines: [],
+            failed: true,
             ...(sender === undefined ? {} : { sender }),
           }),
       }),

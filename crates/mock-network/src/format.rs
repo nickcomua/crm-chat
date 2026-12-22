@@ -110,6 +110,22 @@ pub fn parse(source: &str) -> (String, Vec<Entity>) {
     (text, entities)
 }
 
+/// The entities as the network has them: a mention is Telegram's @username,
+/// a name with no address of its own elsewhere.
+pub fn shown_on(network: crm_chat_core::Network, entities: &[Entity]) -> Vec<Entity> {
+    let mut shown = entities.to_vec();
+    if network != crm_chat_core::Network::Telegram {
+        for entity in &mut shown {
+            if matches!(entity.kind, EntityKind::Mention) {
+                entity.kind = EntityKind::MentionName {
+                    user_id: "a".into(),
+                };
+            }
+        }
+    }
+    shown
+}
+
 /// Whether the entities mention A.
 pub fn mentions_a(entities: &[Entity]) -> bool {
     entities
@@ -139,7 +155,7 @@ pub fn translate(text: &str, language: &str) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::{parse, translate};
+    use super::{parse, shown_on, translate};
     use crm_chat_core::EntityKind;
 
     #[test]
@@ -167,6 +183,8 @@ mod tests {
         assert!(matches!(entities[0].kind, EntityKind::Mention));
         assert!(matches!(entities[1].kind, EntityKind::CustomEmoji { .. }));
         assert!(parse("@ab").1.is_empty());
+        let slack = shown_on(crm_chat_core::Network::Slack, &entities);
+        assert!(matches!(slack[0].kind, EntityKind::MentionName { .. }));
     }
 
     #[test]

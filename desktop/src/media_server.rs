@@ -1,8 +1,10 @@
-//! Big videos on the Linux desktop. WebKitGTK's player (GStreamer) plays no
-//! media from an app's own protocol: a `tdfile:` address (files.rs) fails
-//! there as a format error whatever the file. Over HTTP it plays, so the
-//! app serves the same files on this computer's loopback address, to its
-//! own page only: the address holds a random secret made at each start.
+//! Videos and audio on the Linux desktop. WebKitGTK's player (GStreamer)
+//! plays no media from an app's own protocol: a `tdfile:` address (files.rs)
+//! fails there as a format error whatever the file. And it does not play the
+//! page's own bytes (a `blob:` address) reliably past 2 MiB ([`serves`]).
+//! Over HTTP it plays, so the app serves the same files on this computer's
+//! loopback address, to its own page only: the address holds a random secret
+//! made at each start.
 
 use std::io::{self, SeekFrom};
 use std::net::{Ipv4Addr, SocketAddr};
@@ -25,14 +27,27 @@ const HEAD_WAIT: Duration = Duration::from_secs(10);
 /// How long the listener rests after it could not take a connection.
 const ACCEPT_REST: Duration = Duration::from_millis(200);
 
-/// Where the app's page finds big files: `http://127.0.0.1:<port>/<secret>`.
+/// The biggest file the page may play from its own bytes. WebKitGTK reads a
+/// `blob:` through a ring of 2 MiB (`MediaPlayerPrivateGStreamer.cpp`,
+/// `ring-buffer-max-size`). Once a longer file goes round it, GStreamer's
+/// `queue2` (1.28.7) still counts the overwritten start as there: the player
+/// that jumps back for the index or the sound reads garbage, and the video
+/// fails, or never starts. Half the ring, to stay well clear of its end.
+const PLAYS_FROM_PAGE: u64 = 1024 * 1024;
+
+/// Whether a file of `size` bytes is to be played from here.
+pub(crate) fn serves(size: u64) -> bool {
+    size > PLAYS_FROM_PAGE
+}
+
+/// Where the app's page finds its media: `http://127.0.0.1:<port>/<secret>`.
 pub(crate) struct Address(pub(crate) String);
 
 /// Starts serving. Without a free port or a source of secrets the app runs
-/// on, and big videos do not play.
+/// on, and videos past [`PLAYS_FROM_PAGE`] may not play.
 pub(crate) fn start(app: &tauri::AppHandle) {
     if let Err(error) = begin(app) {
-        eprintln!("crm-chat: big videos will not play: {error}");
+        eprintln!("crm-chat: videos may not play: {error}");
     }
 }
 
@@ -52,7 +67,7 @@ fn begin(app: &tauri::AppHandle) -> io::Result<()> {
         let listener = match TcpListener::from_std(listener) {
             Ok(listener) => listener,
             Err(error) => {
-                eprintln!("crm-chat: big videos will not play: {error}");
+                eprintln!("crm-chat: videos may not play: {error}");
                 return;
             }
         };
@@ -276,6 +291,15 @@ mod tests {
 
     fn get(path: &str, headers: &str) -> String {
         format!("GET {path} HTTP/1.1\r\nHost: 127.0.0.1:4000\r\n{headers}\r\n")
+    }
+
+    #[test]
+    fn a_video_past_what_the_page_can_play_is_served() {
+        // As small as a round video message: the page's own bytes.
+        assert!(!serves(300 * 1024));
+        // The smallest that failed was 2.2 MB: past the ring of 2 MiB.
+        assert!(serves(2 * 1024 * 1024));
+        assert!(serves(3 * 1024 * 1024 * 1024));
     }
 
     #[test]

@@ -1,0 +1,308 @@
+{
+  "discord": {
+    "logins": [
+      "Qr",
+      "Window",
+      "Keys"
+    ],
+    "capabilities": [
+      "albums",
+      "closePolls",
+      "delete",
+      "deleteChat",
+      "edit",
+      "files",
+      "forums",
+      "forward",
+      "groupAdmin",
+      "groups",
+      "loginKeys",
+      "loginQr",
+      "loginWindow",
+      "markUnread",
+      "mute",
+      "ownBio",
+      "people",
+      "photos",
+      "pinMessages",
+      "polls",
+      "profilePhotos",
+      "stickers",
+      "typing",
+      "voice"
+    ]
+  },
+  "googlechat": {
+    "logins": [
+      "Window",
+      "Keys"
+    ],
+    "capabilities": [
+      "delete",
+      "edit",
+      "files",
+      "groups",
+      "jump",
+      "largeFiles",
+      "loginKeys",
+      "loginWindow",
+      "markUnread",
+      "people",
+      "photos",
+      "profile",
+      "profilePhotos",
+      "readReceipts",
+      "resend",
+      "search",
+      "typing"
+    ]
+  },
+  "googlemessages": {
+    "logins": [
+      "Window"
+    ],
+    "capabilities": [
+      "archive",
+      "delete",
+      "deleteChat",
+      "deliveryReceipts",
+      "files",
+      "groupAdmin",
+      "groups",
+      "jump",
+      "largeFiles",
+      "loginWindow",
+      "markUnread",
+      "mute",
+      "people",
+      "photos",
+      "profile",
+      "profilePhotos",
+      "readReceipts",
+      "resend",
+      "search",
+      "typing",
+      "voice"
+    ]
+  },
+  "instagram": {
+    "logins": [
+      "Window",
+      "Keys"
+    ],
+    "capabilities": [
+      "delete",
+      "deleteChat",
+      "edit",
+      "files",
+      "groupAdmin",
+      "groups",
+      "largeFiles",
+      "linkMedia",
+      "loginKeys",
+      "loginWindow",
+      "markUnread",
+      "mute",
+      "people",
+      "photos",
+      "pinChats",
+      "posts",
+      "profilePhotos",
+      "push",
+      "pushContent",
+      "readReceipts",
+      "requests",
+      "stories",
+      "voice"
+    ]
+  },
+  "linkedin": {
+    "logins": [
+      "Window",
+      "Keys"
+    ],
+    "capabilities": [
+      "delete",
+      "deleteChat",
+      "edit",
+      "files",
+      "groups",
+      "jump",
+      "loginKeys",
+      "loginWindow",
+      "markUnread",
+      "mute",
+      "people",
+      "photos",
+      "profile",
+      "profilePhotos",
+      "readReceipts",
+      "requests",
+      "resend",
+      "search",
+      "typing"
+    ]
+  },
+  "messenger": {
+    "logins": [
+      "Window",
+      "Keys"
+    ],
+    "capabilities": [
+      "archive",
+      "backup",
+      "delete",
+      "deleteChat",
+      "edit",
+      "files",
+      "groups",
+      "largeFiles",
+      "loginKeys",
+      "loginWindow",
+      "markUnread",
+      "mute",
+      "people",
+      "photos",
+      "profilePhotos",
+      "push",
+      "readReceipts",
+      "requests",
+      "typing",
+      "voice"
+    ]
+  },
+  "signal": {
+    "logins": [
+      "Qr"
+    ],
+    "capabilities": [
+      "delete",
+      "deliveryReceipts",
+      "edit",
+      "files",
+      "groups",
+      "jump",
+      "largeFiles",
+      "loginQr",
+      "ownBio",
+      "people",
+      "photos",
+      "profile",
+      "profilePhotos",
+      "readReceipts",
+      "resend",
+      "search",
+      "typing",
+      "voice"
+    ]
+  },
+  "slack": {
+    "logins": [
+      "Keys"
+    ],
+    "capabilities": [
+      "delete",
+      "edit",
+      "files",
+      "groupAdmin",
+      "groups",
+      "jump",
+      "largeFiles",
+      "loginKeys",
+      "markUnread",
+      "mute",
+      "ownBio",
+      "people",
+      "photos",
+      "profile",
+      "profilePhotos",
+      "resend",
+      "search",
+      "voice"
+    ]
+  },
+  "tiktok": {
+    "logins": [
+      "Window",
+      "Keys"
+    ],
+    "capabilities": [
+      "delete",
+      "groupAdmin",
+      "groups",
+      "loginKeys",
+      "loginWindow",
+      "people",
+      "profilePhotos",
+      "readReceipts",
+      "resend"
+    ]
+  },
+  "whatsapp": {
+    "logins": [
+      "Qr"
+    ],
+    "capabilities": [
+      "archive",
+      "contacts",
+      "delete",
+      "deleteChat",
+      "deliveryReceipts",
+      "edit",
+      "files",
+      "forward",
+      "groupAdmin",
+      "groups",
+      "kept",
+      "largeFiles",
+      "locations",
+      "loginQr",
+      "markUnread",
+      "matchContacts",
+      "mute",
+      "ownBio",
+      "ownPhotos",
+      "people",
+      "photos",
+      "pinChats",
+      "polls",
+      "presence",
+      "profile",
+      "profilePhotos",
+      "push",
+      "readReceipts",
+      "recordingStatus",
+      "savedMessages",
+      "stickers",
+      "stories",
+      "typing",
+      "voice"
+    ]
+  },
+  "x": {
+    "logins": [
+      "Window",
+      "Keys"
+    ],
+    "capabilities": [
+      "delete",
+      "deleteChat",
+      "groups",
+      "jump",
+      "largeFiles",
+      "loginKeys",
+      "loginWindow",
+      "mute",
+      "ownBio",
+      "people",
+      "photos",
+      "profile",
+      "profilePhotos",
+      "readReceipts",
+      "requests",
+      "resend",
+      "search",
+      "typing"
+    ]
+  }
+}

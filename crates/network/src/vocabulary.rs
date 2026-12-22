@@ -25,7 +25,7 @@
 //! | `mute` | [`Mute`](crate::Mute) | yes |
 //! | `markUnread` | [`MarkUnread`](crate::MarkUnread) | yes |
 //! | `autoDelete` | [`AutoDelete`](crate::AutoDelete) | yes |
-//! | `search` | [`Search`](crate::Search) | |
+//! | `search` | [`Search`](crate::Search) | yes |
 //! | `jump` | [`Jump`](crate::Jump) | |
 //! | `polls` | [`Polls`](crate::Polls) | yes |
 //! | `quizzes` | [`Polls::quizzes`](crate::Polls::quizzes) | |
@@ -41,15 +41,15 @@
 //! | `comments` | [`Comments`](crate::Comments) | |
 //! | `join` | [`Joining`](crate::Joining) | |
 //! | `groupAdmin` | [`GroupAdmin`](crate::GroupAdmin) | yes |
-//! | `profile` | [`Profiles`](crate::Profiles) | |
+//! | `profile` | [`Profiles`](crate::Profiles) | yes |
 //! | `savedMessages` | [`SavedMessages`](crate::SavedMessages) | yes |
-//! | `savedTopics` | [`SavedTopics`](crate::SavedTopics) | |
+//! | `savedTopics` | [`SavedTopics`](crate::SavedTopics) | yes |
 //! | `linkMedia` | [`LinkDownloads`](crate::LinkDownloads) | |
 //! | `backup` | [`Backup`](crate::Backup) | |
 //! | `firstMessage` | [`Backfill`](crate::Backfill) | yes |
 //! | `translate` | [`Translate`](crate::Translate) | |
 //! | `details` | [`Details`](crate::Details) | |
-//! | `kept` | [`DeletedMessages`](crate::DeletedMessages) | |
+//! | `kept` | [`DeletedMessages`](crate::DeletedMessages) | yes |
 //! | `secretMedia` | [`SecretMedia`](crate::SecretMedia) | |
 //! | `listened` | [`Listened`](crate::Listened) | |
 //! | `approveLogin` | [`ApproveLogin`](crate::ApproveLogin) | |
@@ -63,6 +63,8 @@
 //! | `posts` | [`Posts`](crate::Posts) | yes |
 //! | `silent` | [`Network::sends_silently`] | yes |
 //! | `ghost` | [`Network::ghost`] | yes |
+//! | `photos` | `MediaKind::Photo` in [`Network::sendable`] | yes |
+//! | `files` | `MediaKind::Document` in [`Network::sendable`] | yes |
 //! | `voice` | `MediaKind::Voice` in [`Network::sendable`] | yes |
 //! | `roundVideo` | `MediaKind::VideoNote` in [`Network::sendable`] | yes |
 //! | `push` | [`Network::pushes`] | |
@@ -162,6 +164,8 @@ pub const STORIES: &str = "stories";
 pub const POSTS: &str = "posts";
 pub const SILENT: &str = "silent";
 pub const GHOST: &str = "ghost";
+pub const PHOTOS: &str = "photos";
+pub const FILES: &str = "files";
 pub const VOICE: &str = "voice";
 pub const ROUND_VIDEO: &str = "roundVideo";
 pub const PUSH: &str = "push";
@@ -217,7 +221,7 @@ pub const TEST_ONLY: [&str; 8] = [
 ];
 
 /// Every name, in the table's order.
-pub const ALL: [&str; 72] = [
+pub const ALL: [&str; 74] = [
     EDIT,
     DELETE,
     DELETE_CHAT,
@@ -270,6 +274,8 @@ pub const ALL: [&str; 72] = [
     POSTS,
     SILENT,
     GHOST,
+    PHOTOS,
+    FILES,
     VOICE,
     ROUND_VIDEO,
     PUSH,
@@ -294,7 +300,7 @@ pub const ALL: [&str; 72] = [
 
 /// The page's `FEATURES` (`web/src/networks.ts`), in its order: the names
 /// the page's feature list is made of.
-pub const PAGE_FEATURES: [&str; 29] = [
+pub const PAGE_FEATURES: [&str; 35] = [
     POLLS,
     ALBUMS,
     LOCATIONS,
@@ -308,11 +314,17 @@ pub const PAGE_FEATURES: [&str; 29] = [
     MUTE,
     MARK_UNREAD,
     SAVED_MESSAGES,
+    PHOTOS,
+    FILES,
     VOICE,
     ROUND_VIDEO,
     AUTO_DELETE,
     FIRST_MESSAGE,
     GHOST,
+    KEPT,
+    SEARCH,
+    PROFILE,
+    SAVED_TOPICS,
     REQUESTS,
     DELETE_CHAT,
     GROUP_ADMIN,
@@ -335,7 +347,7 @@ impl Capabilities {
     pub fn of<N: Network + ?Sized>(network: &N) -> Self {
         let sendable = network.sendable();
         let logins = network.login_kinds();
-        let pairs: [(&'static str, bool); 72] = [
+        let pairs: [(&'static str, bool); 74] = [
             (EDIT, network.edits().is_some()),
             (DELETE, network.deletes().is_some()),
             (DELETE_CHAT, network.delete_chats().is_some()),
@@ -393,6 +405,8 @@ impl Capabilities {
             (POSTS, network.posts_of().is_some()),
             (SILENT, network.sends_silently()),
             (GHOST, network.ghost()),
+            (PHOTOS, sendable.contains(&MediaKind::Photo)),
+            (FILES, sendable.contains(&MediaKind::Document)),
             (VOICE, sendable.contains(&MediaKind::Voice)),
             (ROUND_VIDEO, sendable.contains(&MediaKind::VideoNote)),
             (PUSH, network.pushes()),
@@ -500,10 +514,14 @@ mod tests {
     }
 
     #[test]
-    fn a_bare_network_has_only_its_login() {
+    fn a_bare_network_has_its_login_and_sends_files() {
         let capabilities = Capabilities::of(&Bare::default());
-        assert_eq!(capabilities.names().collect::<Vec<_>>(), ["loginQr"]);
-        assert!(capabilities.page_features().is_empty());
+        assert_eq!(
+            capabilities.names().collect::<Vec<_>>(),
+            ["files", "loginQr", "photos"]
+        );
+        // The trait's own: a network that takes neither says so.
+        assert_eq!(capabilities.page_features(), ["photos", "files"]);
     }
 
     #[test]

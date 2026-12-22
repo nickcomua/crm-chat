@@ -142,6 +142,7 @@ mod tests {
             text: "last line".into(),
             date: 100,
             unread,
+            mentions: 0,
             receipt: Receipt::None,
             draft: String::new(),
             photo: None,

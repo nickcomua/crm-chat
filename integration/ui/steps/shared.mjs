@@ -682,7 +682,7 @@ export const shared = [
       w.notes.layout = await chatLayout(w)
       // View-once media opens by its "🔥 Open · …" button (opening it
       // tells Telegram); the photo itself only shows it here.
-      const secret = at.getByRole('button', { name: /^🔥 Open/u })
+      const secret = at.getByRole('button', { name: /Open ·/u })
       const open = at.getByRole('button', { name: /^Open/ })
       if ((await secret.count()) > 0) await secret.first().click()
       else if ((await open.count()) > 0) await open.first().click()
@@ -711,7 +711,7 @@ export const shared = [
     async (w, a) => {
       await w.open(a.chat(0))
       const { mark } = await lastFrom(w, a.chat(0), w.b)
-      await w.messageMenu(mark.id)
+      await w.messageMenu(pageIdOf(mark))
       await w.choose(`Messages from ${nameOf(w.b)}`)
     },
   ],
@@ -720,7 +720,7 @@ export const shared = [
     async (w, a) => {
       await w.open(a.chat(0))
       const { mark } = await lastFrom(w, a.chat(0), w.b)
-      await w.messageMenu(mark.id)
+      await w.messageMenu(pageIdOf(mark))
       await w.choose(`Messages from ${nameOf(w.b)}`)
       await w.page.getByRole('searchbox', { name: 'Search messages' }).fill(a.text(1))
       await w.page.press('Enter')
@@ -1398,8 +1398,8 @@ export const shared = [
       await stays(a.n(0) * 1000, async () => (await settings.getByText(/Downloaded \d+ of \d+ chats/).count()) === 0, "Settings' line is gone")
     },
   ],
-  ['{chat} shows an unread mention', async (w, a) => withRow(w, a.chat(0), a.bound(), row => row?.marks.includes('Mention') || /@/.test(row?.line ?? ''), `${showChat(a.chat(0))} shows the @ mark`)],
-  ['{chat} shows no unread mention', async (w, a) => withRow(w, a.chat(0), a.bound(), row => row !== undefined && !row.marks.includes('Mention'), `${showChat(a.chat(0))} shows no @ mark`, true)],
+  ['{chat} shows an unread mention', async (w, a) => withRow(w, a.chat(0), a.bound(), row => row?.marks.includes('Mentioned') === true, `${showChat(a.chat(0))} shows the @ mark`)],
+  ['{chat} shows no unread mention', async (w, a) => withRow(w, a.chat(0), a.bound(), row => row !== undefined && !row.marks.includes('Mentioned'), `${showChat(a.chat(0))} shows no @ mark`, true)],
 
   // Checks: messages.
   ['A sees {text} from B in {chat}', async (w, a) => eventually(a.bound(), () => seesText(w, a.text(0), 'B', a.chat(1)), `A sees ${a.text(0)} from B`)],
@@ -2199,7 +2199,7 @@ const receives = async (w, kind, chat, bound) => {
     bound,
     async () => {
       const { mark } = await markOf(w, { last: 'B', kind }, 'elsewhere', chat)
-      const bubble = (await w.thread()).messages.find(m => m.id === mark.id)
+      const bubble = (await w.thread()).messages.find(m => m.id === pageIdOf(mark))
       if (bubble === undefined) return { seen: 'no bubble yet' }
       if (marker === undefined) return bubble.all.length > 0 ? true : { seen: bubble }
       return bubble.media.includes(marker) ? true : { seen: bubble.media }
@@ -2249,7 +2249,7 @@ const bReceivesWith = async (w, chat, bound, test, what) => {
     bound,
     async () => {
       const { marks } = await w.control.peer(w.b, 'view', { chat })
-      return marks.some(m => test(m, marks)) ? true : { seen: marks.slice(-4).map(m => m.text) }
+      return marks.some(m => test(m, marks)) ? true : { seen: marks.slice(-4).map(m => m.text || [m.kind, m.duration == null ? '' : `${m.duration} s`].join(' ').trim()) }
     },
     what,
   )
@@ -2418,6 +2418,14 @@ const personCard = (w, scope) => scope.locator(`li.tg-person[aria-label="${w.tit
  * requests, else a new search.
  */
 const personAction = async (w, label) => {
+  await pressPersonAction(w, label)
+  // Letting a friend go and blocking ask first.
+  if (label === 'Remove' || label === 'Block') {
+    await w.page.getByRole('dialog', { name: new RegExp(`^${label} `) }).getByRole('button', { name: label, exact: true }).click()
+  }
+}
+
+const pressPersonAction = async (w, label) => {
   const button = scope => personCard(w, scope).getByRole('button', { name: label, exact: true })
   const found = w.page.getByRole('region', { name: 'People on the networks', exact: true })
   if ((await button(found).count()) === 0) {

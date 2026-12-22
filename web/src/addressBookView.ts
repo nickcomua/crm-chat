@@ -19,13 +19,6 @@ import { Command, type Component, Subscription, type View } from 'effect/ui'
 import { type Html, HtmlSubscription } from 'effect/ui/html'
 
 import { accountName, accountsWith } from './accountManager'
-import type { StoredFace } from './chatFace'
-import * as Commands from './commands'
-import { closeIcon, networkIcon, searchIcon, usersIcon } from './icons'
-import { type Model, type Settings, openMessage } from './main'
-import { Message } from './message'
-import { type Network, networkName } from './networks'
-import { switchRow } from './overlays'
 import {
   PHONE_CONTACTS_EVENT,
   askPeople,
@@ -53,6 +46,13 @@ import {
   memberOf,
   personOfChat,
 } from './addressBookState'
+import type { StoredFace } from './chatFace'
+import * as Commands from './commands'
+import { closeIcon, networkIcon, searchIcon, usersIcon } from './icons'
+import { type Model, type Settings, openMessage } from './main'
+import { Message } from './message'
+import { type Network, networkName } from './networks'
+import { switchRow } from './overlays'
 import { desktopFailure } from './telegram'
 
 type Step = Component.Step<Model, Message, never>
@@ -145,7 +145,8 @@ export const ImportPhoneContacts = Command.make('ImportPhoneContacts', {}, () =>
 const evolvePeople = (
   $: Step,
   change: (people: AddressBookState) => Partial<AddressBookState>,
-): Step => $.evolve({ addressBook: people => ({ ...people, ...change(people) }) })
+): Step =>
+  $.evolve({ addressBook: people => ({ ...people, ...change(people) }) })
 
 const storeSettings = ($: Step, settings: Settings): Step =>
   $.evolve({ settings }).run(
@@ -531,7 +532,9 @@ const importRow = (model: Model, h: H) =>
       ? h.button
           .class(rowButton)
           .attrs({ type: 'button' })
-          .disabled(model.addressBook.busy || model.addressBook.phone === 'Asking')
+          .disabled(
+            model.addressBook.busy || model.addressBook.phone === 'Asking',
+          )
           .on('click', Message.ClickedImportPhone())
           .children(
             model.addressBook.phone === 'On'
@@ -872,5 +875,7 @@ export const networkSwitch = (
 }
 
 /** The joined people the chat list merges, when the setting is on. */
-export const mergedPeople = (model: Model): ReadonlyArray<Joined> =>
+export const mergedPeople = (
+  model: Pick<Model, 'settings' | 'addressBook'>,
+): ReadonlyArray<Joined> =>
   model.settings.onePerPerson === true ? model.addressBook.book.people : []

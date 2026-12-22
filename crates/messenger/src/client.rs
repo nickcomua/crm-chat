@@ -112,6 +112,20 @@ fn own_message(found: Option<&Message>, now_ms: i64, edit: bool) -> Result<(), E
     Ok(())
 }
 
+/// What Messenger allows for a message: one's own can be edited for a while
+/// and unsent, always for everyone.
+pub(crate) fn actions_on(message: &Message, now_ms: i64) -> crm_chat_core::MessageActions {
+    crm_chat_core::MessageActions {
+        can_edit: message.media.is_empty() && own_message(Some(message), now_ms, true).is_ok(),
+        can_delete_for_all: own_message(Some(message), now_ms, false).is_ok(),
+        can_delete_for_self: false,
+        can_reply: true,
+        can_translate: false,
+        can_pin: false,
+        reactions: crm_chat_network::usual_reactions(),
+    }
+}
+
 #[cfg(test)]
 mod own_message_tests {
     use super::*;
@@ -150,6 +164,20 @@ mod own_message_tests {
             ..mine
         };
         assert!(own_message(Some(&unsent), 0, true).is_err());
+        // The page offers just that.
+        let of = |message: &Message, now| {
+            let actions = actions_on(message, now);
+            assert!(!actions.can_delete_for_self && !actions.reactions.is_empty());
+            (actions.can_edit, actions.can_delete_for_all)
+        };
+        assert_eq!(of(&unsent, 0), (false, false));
+        assert_eq!(of(&theirs, later), (false, false));
+        let mine = Message {
+            deleted: false,
+            ..unsent
+        };
+        assert_eq!(of(&mine, later), (true, true));
+        assert_eq!(of(&mine, later + 1), (false, true));
         assert!(own_message(None, 0, false).is_err());
     }
 }
@@ -748,6 +776,14 @@ impl Client {
         }
         let key = self.thread(chat)?;
         self.mailbox.typing(key, typing)
+    }
+
+    /// A message kept here, in either kind of chat.
+    pub fn message(&self, chat: &ChatId, message_id: &str) -> Option<Message> {
+        match chat.thread_key() {
+            Some(_) => self.mailbox.message(message_id),
+            None => self.e2ee.message(chat, message_id),
+        }
     }
 
     /// Edits one of this account's texts: in a mailbox chat by the web

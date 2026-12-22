@@ -14,6 +14,7 @@ import { setTimeout as delay } from 'node:timers/promises'
 import { inflateSync } from 'node:zlib'
 
 import { attachFiles, holdAndLock } from '../../driver.mjs'
+import { CLIPS, CLIP_SECONDS, clip, colourAt } from '../clips.mjs'
 import { parseKind, parseMsg, showMsg } from '../sentence.mjs'
 import { DEFAULT, Skip, eventually, stays } from '../world.mjs'
 import { bubbleOf, chatLayout, openProfileTab, sendKind, withCamera } from './shared.mjs'
@@ -121,6 +122,29 @@ const viewerAt = w =>
 /** The viewer's own video controls. */
 const viewerControls = w => w.page.getByRole('dialog', { name: 'Media viewer' }).getByRole('group', { name: 'Video controls' })
 
+/** What B sends of a clip (../clips.mjs). */
+const clipMedia = async name => ({ kind: 'video', name: 'clip.mp4', duration: CLIP_SECONDS, data: (await clip(name)).toString('base64') })
+
+/** The colour the viewer's video is painted in, in the middle of its top half. */
+const viewerColour = async w => {
+  const path = join(w.shell.dirs.cache, 'viewer-video.png')
+  await w.page.locator('[role=dialog][aria-label="Media viewer"] video').screenshot({ path })
+  const png = decodePng(await readFile(path))
+  return png.at(Math.round(png.width / 2), Math.round(png.height / 4))
+}
+
+/** Once the viewer's clip has moved on past `from` seconds, by a second, with its picture painted for that time. */
+const clipPlays = async (w, from, bound = DEFAULT) =>
+  eventually(bound, async () => {
+    const at = await viewerAt(w)
+    if (at === null || at.time < from + 1) return { seen: { at, from } }
+    const painted = await viewerColour(w)
+    const after = await viewerAt(w)
+    // Either colour while it goes from one to the other.
+    const right = [at.time, after?.time ?? at.time].some(time => colourAt(time).every((v, i) => Math.abs(v - painted[i]) <= 60))
+    return right ? true : { seen: { at, painted, wanted: colourAt(at.time) } }
+  }, `the clip plays on from ${from} s with its picture`)
+
 /** An 8-bit RGB or RGBA PNG's pixels: `at(x, y)` answers [r, g, b]. */
 const decodePng = bytes => {
   let at = 8
@@ -174,6 +198,32 @@ const rowOfB = async w => {
 
 const fieldFocused = w =>
   w.page.evaluate(() => document.activeElement?.getAttribute('aria-label') === 'Message')
+
+/** Whether the keyboard's focus is in the dialog on top. */
+const focusInDialog = w =>
+  w.page.evaluate(() => document.activeElement?.closest('[role=dialog][aria-modal=true]') != null)
+
+/** The login's field has the focus without a click. */
+const firstField = (w, label) =>
+  eventually(DEFAULT, () => w.page.evaluate(name => document.activeElement?.getAttribute('aria-label') === name, label), `the field ${label} has the focus`)
+
+/** The open thread is at its end, with no button to go there. */
+const atNewest = w =>
+  eventually(DEFAULT, () => w.page.evaluate(() => {
+    const thread = document.querySelector('.tg-open-chat .tg-scroll')
+    if (thread === null || document.querySelector('[data-message-id]') === null) return false
+    const below = Math.round(thread.scrollHeight - thread.clientHeight - thread.scrollTop)
+    const button = document.querySelector('[aria-label="Scroll to newest messages"]') !== null
+    return (below < 8 && !button) || { below, button }
+  }), 'the thread shows its newest message')
+
+/** Takes the focus from whatever has it. */
+const blurred = w => w.page.evaluate(() => void (document.activeElement instanceof HTMLElement && document.activeElement.blur()))
+
+/** Types on the keyboard, key by key, wherever the focus is. */
+const keyed = async (w, text) => {
+  for (const key of text) await w.page.press(key)
+}
 
 const fieldText = w =>
   w.page.evaluate(() => {
@@ -306,7 +356,14 @@ export const uiOnly = [
   ],
   [/^"([^"]*)" plays its animation$/u, async w => eventually(DEFAULT, async () => (await w.page.locator('.tg-big-emoji [data-lottie=playing]').count()) > 0, 'the animation plays')],
   [/^"([^"]*)" shows big, without a bubble$/u, async w => eventually(DEFAULT, async () => (await w.page.locator('.tg-open-chat .tg-big-emoji').count()) > 0, 'the big emoji shows')],
-  [/^the newest message shows$/u, async w => eventually(DEFAULT, async () => (await w.thread()).messages.length > 0, 'the newest message shows')],
+  [/^the newest message shows$/u, async w => atNewest(w)],
+  [/^A scrolls up the chat and sends "([^"]*)"$/u, async (w, a) => {
+    await eventually(DEFAULT, async () => {
+      await w.page.evaluate(() => document.querySelector('.tg-open-chat .tg-scroll')?.scrollTo(0, 0))
+      return (await w.page.getByRole('button', { name: 'Scroll to newest messages' }).count()) > 0
+    }, 'the thread is scrolled up')
+    await w.send(a.text(0))
+  }],
   [/^the chat with B is open$/u, async w => eventually(DEFAULT, async () => (await w.openTitle()) === w.titleOf(B_ROW), 'the chat with B is open')],
   [/^the open chat stays open$/u, async w => stays(DEFAULT, async () => (await w.openTitle()) !== undefined, 'the chat stays open')],
   [/^the app opens on the chat with B$/u, async w => eventually(DEFAULT, async () => (await w.openTitle()) === w.titleOf(B_ROW), 'the app opens on the chat with B')],
@@ -372,7 +429,7 @@ export const uiOnly = [
   [/^A chooses Call$/u, async w => w.page.getByRole('button', { name: 'Call', exact: true }).click()],
   [/^A chooses Clear$/u, async w => w.page.getByRole('button', { name: 'Clear', exact: true }).first().click()],
   [
-    /^A chooses (Edit|Reply) on "([^"]*)"$/u,
+    /^A chooses (Edit|Reply|Delete) on "([^"]*)"$/u,
     async (w, a) => {
       const text = a.text(1).replace(/\*\*/g, '')
       const bubble = await sentWith(w, text)
@@ -591,6 +648,68 @@ export const uiOnly = [
     await w.messageMenu(bubble.id)
     await w.choose('Details')
   }],
+  [/^A opens the phone number login$/u, async w => {
+    await w.ensureShell()
+    const field = w.page.getByLabel('Phone number', { exact: true })
+    await eventually(30_000, async () => {
+      if ((await field.count()) > 0) return true
+      for (const name of ['Telegram', 'Log in by phone number']) {
+        const button = w.page.getByRole('button', { name, exact: true })
+        if ((await button.count()) > 0) await button.first().click()
+      }
+      return { seen: await w.pageText() }
+    }, 'the phone number field shows')
+  }],
+  [/^A presses Enter with no number$/u, async w => (await firstField(w, 'Phone number'), w.page.press('Enter'))],
+  [/^A types its number, code and password, each with Enter$/u, async w => {
+    await firstField(w, 'Phone number')
+    await keyed(w, '5550100')
+    await w.page.press('Enter')
+    await firstField(w, 'Login code')
+    await keyed(w, (await w.world('login', {})).code ?? '12345')
+    await w.page.press('Enter')
+    await firstField(w, '2FA password')
+    await keyed(w, w.password ?? '')
+    await w.page.press('Enter')
+  }],
+  [
+    /^A clicks the quote of "([^"]*)"$/u,
+    async (w, a) => {
+      const { id } = await sentWith(w, a.text(0))
+      await w.page.locator(`.tg-open-chat [data-message-id="${id}"] .tg-reply-quote`).click()
+    },
+  ],
+  [/^A opens the menu of "([^"]*)"$/u, async (w, a) => w.messageMenu((await sentWith(w, a.text(0))).id)],
+  [/^the message menu offers reactions$/u, async w => eventually(DEFAULT, async () => (await w.page.getByRole('menu', { name: 'Message menu' }).getByRole('button', { name: /^React / }).count()) > 0, 'the menu has reactions')],
+  [/^the message menu has "([^"]*)" and no "([^"]*)"$/u, async (w, a) => {
+    const menu = w.page.getByRole('menu', { name: 'Message menu' })
+    if ((await menu.getByRole('menuitem', { name: a.text(0), exact: true }).count()) === 0) throw new Error(`the menu has no ${a.text(0)}`)
+    if ((await menu.getByRole('menuitem', { name: a.text(1), exact: true }).count()) > 0) throw new Error(`the menu has ${a.text(1)}`)
+    await w.page.press('Escape')
+  }],
+  // Through the selection's Delete where the message's own menu has none.
+  [/^A deletes "([^"]*)" as its Delete dialog offers$/u, async (w, a) => {
+    const { id } = await sentWith(w, a.text(0))
+    await w.messageMenu(id)
+    const menu = w.page.getByRole('menu', { name: 'Message menu' })
+    if ((await menu.getByRole('menuitem', { name: 'Delete', exact: true }).count()) > 0) {
+      await w.choose('Delete')
+    } else {
+      await w.choose('Select')
+      await w.page.getByRole('button', { name: 'Delete', exact: true }).click()
+    }
+    const dialog = w.page.getByRole('dialog', { name: /^Delete/ })
+    const offered = dialog.getByRole('button', { name: 'Delete', exact: true })
+    const refused = dialog.getByRole('button', { name: 'Close', exact: true })
+    await eventually(DEFAULT, async () => (await refused.count()) > 0 || ((await offered.count()) > 0 && (await offered.isEnabled())), 'the dialog says what the network allows')
+    w.toldOnlyOwn = (await refused.count()) > 0 && /only your own messages/.test(await dialog.textContent())
+    await (w.toldOnlyOwn ? refused : offered).click()
+  }],
+  [/^"([^"]*)" is gone, or A was told that only its own messages can be deleted$/u, async (w, a) => {
+    if (w.toldOnlyOwn) return
+    await eventually(DEFAULT, async () => (await w.bubble(a.text(0))) === undefined, 'the message is gone')
+    await stays(2_000, async () => (await w.bubble(a.text(0))) === undefined && (await w.page.getByRole('alert').count()) === 0, 'the message stays gone, and nothing was refused')
+  }],
   [/^the Details show the time to the second$/u, async w => eventually(DEFAULT, async () => /\d{1,2}:\d{2}:\d{2}/.test(await w.pageText()), 'the time to the second')],
   [/^the Details show the message, sender and chat ids$/u, async w => eventually(DEFAULT, async () => { const t = await w.pageText(); return /Message ID/i.test(t) && /Chat ID/i.test(t) }, 'the ids')],
   [/^the Details show the photo's size, type and dimensions$/u, async w => eventually(DEFAULT, async () => { const t = await w.pageText(); return /image\/(png|jpeg)/.test(t) && /\d+ ?[×x] ?\d+/.test(t) }, "the photo's size, type and dimensions")],
@@ -635,7 +754,44 @@ export const uiOnly = [
     const name = a.text(0) === 'Retry' ? 'Retry sending' : 'Delete unsent message'
     await w.page.locator('.tg-open-chat .tg-message').filter({ hasText: a.text(1) }).last().getByRole('button', { name, exact: true }).click()
   }],
+  [/^A opens the chat with B again$/u, async w => w.open(B_ROW)],
+  [/^A types "([^"]*)" with no field focused$/u, async (w, a) => (await blurred(w), keyed(w, a.text(0)))],
+  [/^A types "([^"]*)" on the keyboard$/u, async (w, a) => keyed(w, a.text(0))],
+  [/^A opens the open chat's search$/u, async w => (await w.page.getByRole('button', { name: 'Search', exact: true }).click(), w.page.locator('.tg-chat-search input').waitFor({ timeout: DEFAULT }))],
+  [/^the chat's search field reads "([^"]*)"$/u, async (w, a) => eventually(DEFAULT, async () => (await w.page.evaluate(() => document.querySelector('.tg-chat-search input')?.value)) === a.text(0), `the search field reads ${a.text(0)}`)],
+  [/^A chooses the folder "([^"]*)"$/u, async (w, a) => {
+    await w.page.getByRole('tab', { name: a.text(0), exact: true }).first().click()
+    await w.page.locator(`[role=tab][aria-label="${a.text(0)}"][aria-selected=true]`).waitFor({ timeout: DEFAULT })
+  }],
+  [/^the chat with B is still open beside the list$/u, async w => stays(2_000, async () => (await w.openTitle()) === w.titleOf(B_ROW), 'the chat stays open')],
+  [/^A opens the chat with B with the Enter key$/u, async w => {
+    const index = await w.rowIndex(B_ROW)
+    await w.page.evaluate(at => document.querySelectorAll('.chat-row')[at]?.focus(), index)
+    if (!(await w.page.evaluate(() => document.activeElement?.matches('.chat-row')))) throw new Error('a chat row takes no focus')
+    await w.page.press('Enter')
+  }],
+  [/^the Delete dialog has the focus$/u, async w => eventually(DEFAULT, () => focusInDialog(w), 'the dialog has the focus')],
+  [/^Tab stays in the dialog$/u, async w => {
+    for (let i = 0; i < 6; i += 1) {
+      await w.page.press('Tab')
+      if (!(await focusInDialog(w))) throw new Error(`Tab number ${i + 1} left the dialog`)
+    }
+  }],
+  [/^the dialog is closed$/u, async w => eventually(DEFAULT, async () => (await w.page.locator('[role=dialog][aria-modal=true]').count()) === 0, 'the dialog closes')],
   [/^the message field has the focus$/u, async w => eventually(DEFAULT, () => fieldFocused(w), 'the field has the focus')],
+  [/^A opens the chat's menu with Enter$/u, async w => {
+    await w.page.evaluate(() => document.querySelector('[aria-label="Chat menu"]')?.focus())
+    await w.page.press('Enter')
+    await w.page.locator('[role=menu]').first().waitFor({ timeout: DEFAULT })
+  }],
+  [/^A presses the down arrow twice$/u, async w => (await w.page.press('ArrowDown'), w.page.press('ArrowDown'))],
+  [/^the menu's second entry has the focus$/u, async w =>
+    eventually(DEFAULT, () => w.page.evaluate(() => {
+      const entries = [...(document.querySelector('[role=menu]')?.querySelectorAll('button') ?? [])]
+      return entries[1] === document.activeElement || { focus: document.activeElement?.textContent?.slice(0, 40) }
+    }), "the menu's second entry has the focus")],
+  [/^the chat's menu button has the focus$/u, async w =>
+    eventually(DEFAULT, () => w.page.evaluate(() => document.activeElement?.getAttribute('aria-label') === 'Chat menu'), 'the menu button has the focus')],
   [/^the phone's keyboard is open$/u, skipOn(['web', 'desktop'], 'only a phone has a keyboard on screen')],
   [/^the message field is empty$/u, async w => eventually(DEFAULT, async () => (await fieldText(w))?.trim() === '', 'the field is empty')],
   [/^the message field reads "([^"]*)"$/u, async (w, a) => eventually(DEFAULT, async () => (await fieldText(w)) === a.text(0), `the field reads ${a.text(0)}`)],
@@ -646,6 +802,17 @@ export const uiOnly = [
   }],
   [/^the composer shows it is replying to B$/u, async w => eventually(DEFAULT, async () => /Reply to B|Replying to B|\bB\b/.test(await w.page.locator('.tg-open-chat').textContent()), 'the reply bar')],
   [/^nothing is sent$/u, async w => stays(DEFAULT, async () => (await w.thread()).messages.every(m => !m.mine), 'nothing is sent')],
+  [/^the message request reads "([^"]*)" in full$/u, async (w, a) => {
+    await w.page.getByRole('button', { name: /^Message requests, \d+$/ }).click()
+    const list = w.page.getByRole('region', { name: 'Message requests', exact: true })
+    await eventually(DEFAULT, async () => {
+      const shown = await list.evaluate((region, text) => {
+        const line = [...region.querySelectorAll('li div')].find(el => el.childElementCount === 0 && el.textContent === text)
+        return line === undefined ? region.textContent : line.scrollWidth <= line.clientWidth && line.scrollHeight <= line.clientHeight
+      }, a.text(0))
+      return shown === true ? true : { seen: shown === false ? 'the message is cut' : shown }
+    }, 'the request shows the whole message')
+  }],
   [/^A opens the attach menu$/u, async w => {
     await w.page.locator('.tg-attach').click()
     await w.page.locator('.tg-attach-menu').waitFor({ timeout: DEFAULT })
@@ -656,6 +823,18 @@ export const uiOnly = [
       const text = (await w.page.locator('.tg-attach-menu').textContent()) ?? ''
       return wanted.every(entry => text.includes(entry)) ? true : { seen: text }
     }, `the attach menu offers ${wanted.join(', ')}`)
+  }],
+  [/^the attach menu has photos, a camera, files and music only where the network takes them$/u, async w => {
+    const has = await w.world('capabilities', {})
+    const wanted = [
+      ...(has.includes('photos') ? ['Photo or video', 'Camera'] : []),
+      ...(has.includes('files') ? ['File', 'Music'] : []),
+    ].join()
+    await eventually(DEFAULT, async () => {
+      const text = (await w.page.locator('.tg-attach-menu').textContent()) ?? ''
+      const seen = ['Photo or video', 'Camera', 'File', 'Music'].filter(entry => text.includes(entry)).join()
+      return (seen === wanted && text.includes('Location')) || { seen: text, wanted }
+    }, 'the attach menu')
   }],
   // The music library (web/src/libraryView.ts).
   [/^A opens the music library$/u, async w => {
@@ -746,6 +925,28 @@ export const uiOnly = [
       return seen === wanted ? true : { seen }
     }, `the preview shows ${wanted} photos`)
   }],
+  // The system's clipboard cannot hold a picture for a driven browser: the
+  // page gets the event a real paste sends.
+  [/^A pastes a picture into the page$/u, async w => w.page.evaluate(async () => {
+    const canvas = document.createElement('canvas')
+    canvas.width = 640
+    canvas.height = 480
+    canvas.getContext('2d').fillRect(0, 0, 640, 480)
+    const blob = await new Promise(done => canvas.toBlob(done, 'image/png'))
+    const data = new DataTransfer()
+    data.items.add(new File([blob], 'image.png', { type: 'image/png' }))
+    document.body.dispatchEvent(new ClipboardEvent('paste', { clipboardData: data, bubbles: true, cancelable: true }))
+  })],
+  [/^B's last photo fills its bubble from side to side$/u, async w => eventually(DEFAULT, async () => {
+    const bubble = await bubbleWhere(w, m => m.id != null && !m.mine && m.media.includes('photo'))
+    if (bubble === undefined) return false
+    const sides = await w.page.evaluate(id => {
+      const frame = document.querySelector(`.tg-message[data-message-id="${id}"] .tg-bubble`)
+      const media = frame?.querySelector('.tg-media-wrap, .tg-media-clickable')
+      return [frame, media].map(node => Math.round(node?.getBoundingClientRect().width ?? 0))
+    }, bubble.id)
+    return sides[1] > 0 && Math.abs(sides[0] - sides[1]) <= 1 ? true : { seen: { bubble: sides[0], photo: sides[1] } }
+  }, 'the photo is as wide as its bubble')],
   [/^A removes the first photo from the preview$/u, async w => w.page.locator('.tg-send-preview').getByRole('button', { name: /^Remove first/ }).click()],
   [/^A presses (Send|Cancel) in the preview$/u, async (w, a) => w.page.locator('.tg-send-preview').getByRole('button', { name: a.text(0), exact: true }).click()],
   [/^A's sent photo shows with the text "([^"]*)"$/u, async (w, a) => eventually(DEFAULT, async () => {
@@ -936,16 +1137,16 @@ export const uiOnly = [
         return {
           loaded: img != null && img.complete && img.naturalWidth > 0,
           blurred: img?.classList.contains('tg-blur') ?? true,
-          open: [...(bubble?.querySelectorAll('button') ?? [])].some(b => b.textContent.startsWith('🔥 Open')),
+          open: [...(bubble?.querySelectorAll('button') ?? [])].some(b => /Open ·/.test(b.textContent)),
         }
       })
       return seen.loaded && !seen.blurred && seen.open ? true : { seen }
     }, 'the view-once photo shows unblurred, with Open')],
-  [/^A taps Open$/u, async w => w.page.getByRole('button', { name: /^🔥 Open/u }).last().click()],
+  [/^A taps Open$/u, async w => w.page.getByRole('button', { name: /Open ·/u }).last().click()],
   [/^a countdown shows$/u, async w =>
     eventually(DEFAULT, async () => {
       const timer = w.page.getByRole('timer').last()
-      return (await timer.count()) > 0 && /^🔥 \d+s$/u.test((await timer.textContent()).trim()) ? true : { seen: await w.pageText() }
+      return (await timer.count()) > 0 && /^(🔥 )?\d+s$/u.test((await timer.textContent()).trim()) ? true : { seen: await w.pageText() }
     }, 'a countdown')],
   [/^B's last document shows a Downloading ring$/u, async w => w.page.getByRole('progressbar', { name: 'Downloading' }).last().waitFor({ timeout: DEFAULT })],
   [/^the download progress is centred over a full-size preview$/u, async w => eventually(DEFAULT, async () => {
@@ -971,6 +1172,37 @@ export const uiOnly = [
     const at = await viewerAt(w)
     return at !== null && at.time > 0 && (!at.paused || at.ended) ? true : { seen: at }
   }, 'the video plays')],
+  [new RegExp(`^B sends (${CLIPS.join('|')})$`, 'u'), async (w, a) => w.peer('b', 'send_media', { chat: 'direct', ...(await clipMedia(a.text(0))) })],
+  [new RegExp(`^B posts (${CLIPS.join('|')}) in the channel "([^"]*)"$`, 'u'), async (w, a) => w.peer('b', 'send_media', { chat: { channel: a.text(1) }, ...(await clipMedia(a.text(0))) })],
+  [new RegExp(`^B sends an album of (${CLIPS.join('|')}) and a photo$`, 'u'), async (w, a) => w.peer('b', 'send_album', { chat: 'direct', items: [await clipMedia(a.text(0)), { kind: 'photo' }] })],
+  [/^A opens the video in B's last album$/u, async w => {
+    const video = w.page.locator('.tg-open-chat .tg-album').last().locator('.tg-album-cell [aria-label="Play video"]')
+    await video.waitFor({ timeout: DEFAULT })
+    await video.click()
+  }],
+  [/^the clip plays in the viewer, its picture moving on$/u, async w => clipPlays(w, 0, 60_000)],
+  [/^A seeks the viewer's clip (on|back) to (\d+) seconds$/u, async (w, a) => {
+    const seek = viewerControls(w).getByRole('slider', { name: 'Seek' })
+    const box = await seek.boundingBox()
+    // Its handle's middle goes from half its width in to half its width before the end.
+    const handle = 14
+    const x = box.x + handle / 2 + ((box.width - handle) * Number(a.text(1))) / CLIP_SECONDS
+    const mouse = await w.page.pointer('mouse')
+    await mouse.down(x, box.y + box.height / 2)
+    await mouse.up()
+    await mouse.close()
+    await eventually(DEFAULT, async () => {
+      const at = await viewerAt(w)
+      const to = Number(a.text(1))
+      return at !== null && at.time >= to - 0.5 && at.time < to + 4 ? true : { seen: at }
+    }, `the clip is at ${a.text(1)} s`)
+  }],
+  [/^the clip plays on from (\d+) seconds, its picture moving on$/u, async (w, a) => clipPlays(w, Number(a.text(0)) - 0.5)],
+  [/^the viewer says the video doesn't play here, and offers to save it$/u, async w => {
+    const note = w.page.getByRole('dialog', { name: 'Media viewer' }).getByRole('alert')
+    await eventually(30_000, async () => (await note.count()) > 0 && (await note.textContent()).includes("This video doesn't play here.") ? true : { seen: await viewerAt(w) }, 'the viewer says the video does not play')
+    await note.getByRole('button', { name: 'Save video', exact: true }).waitFor({ timeout: DEFAULT })
+  }],
   [/^A closes the viewer$/u, async w => w.page.getByRole('dialog', { name: 'Media viewer' }).getByRole('button', { name: 'Close', exact: true }).click()],
   [/^the viewer is closed$/u, async w => eventually(DEFAULT, async () => (await w.page.getByRole('dialog', { name: 'Media viewer' }).count()) === 0, 'the viewer is closed')],
   [/^the viewer shows the photo larger than half the screen$/u, async w => {
@@ -1161,7 +1393,12 @@ export const uiOnly = [
     await voice.getByRole('button', { name: 'Play voice message' }).click()
     await eventually(DEFAULT, async () => (await voice.getAttribute('data-playing')) === 'true', "A's last voice message plays")
   }],
-  [/^the voice message shows its waveform$/u, async w => w.page.locator('.tg-open-chat .tg-wave-bar').first().waitFor({ timeout: DEFAULT })],
+  [/^the voice message shows its waveform$/u, async w =>
+    // Its own, not the even line of a message that came without one.
+    eventually(DEFAULT, async () => {
+      const heights = await w.page.locator('.tg-open-chat .tg-message').last().locator('.tg-wave-bar').evaluateAll(bars => bars.map(bar => bar.getBoundingClientRect().height))
+      return new Set(heights).size > 1 ? true : { seen: heights.slice(0, 5) }
+    }, 'the voice message shows its waveform')],
   [/^A plays the (first|second) voice message( to its end)?$/u, async (w, a) => voiceButton(w, a.text(0)).click()],
   [/^the (first|second) voice message (plays|is paused)$/u, async (w, a) => {
     const voice = w.page.locator('.tg-open-chat .tg-listen-voice').nth(a.text(0) === 'first' ? 0 : 1)

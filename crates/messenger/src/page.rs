@@ -455,6 +455,7 @@ fn preview(account: &str, chat: &Chat, read_outbox: i64) -> core::ChatPreview {
         forum: false,
         thread: None,
         scheduled: false,
+        mentions: 0,
     }
 }
 
@@ -1816,6 +1817,22 @@ impl Accounts {
         live.client()?
             .typing(&chat, typing)
             .map_err(|error| error.to_string())
+    }
+
+    /// What the person can do with a message.
+    pub async fn message_actions(
+        &self,
+        id: &str,
+        chat_id: &str,
+        message_id: &str,
+    ) -> Result<core::MessageActions, String> {
+        let live = self.live(id).await?;
+        let message = live
+            .client()?
+            .message(&local(id, chat_id)?, message_id)
+            .ok_or("The message is not there any more")?;
+        let now = crate::meta::cookies::unix_now() * 1000;
+        Ok(crate::client::actions_on(&message, now))
     }
 
     pub async fn edit_message(

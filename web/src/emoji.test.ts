@@ -1,6 +1,6 @@
 import { expect, test } from 'vitest'
 
-import { emojiImage, onlyEmoji, pieces } from './emoji'
+import { emojiImage, emojiSections, onlyEmoji, pieces } from './emoji'
 import { markdownOf, veiled } from './richText'
 
 test('emoji are Apple images and the rest stays text', () => {
@@ -21,6 +21,40 @@ test('emoji are Apple images and the rest stays text', () => {
   // ©, digits and plain text stay text.
   expect(pieces('© 2026 #1')).toEqual([{ kind: 'text', text: '© 2026 #1' }])
   expect(pieces('')).toEqual([])
+})
+
+test('every emoji is found in a text, as one exact search would find them', () => {
+  // What a text is searched for, in one go: right, and far too slow for
+  // WebKitGTK (emoji.ts).
+  const exact = new RegExp(
+    String.raw`\p{RGI_Emoji}|\p{Extended_Pictographic}\uFE0F?`,
+    'gv',
+  )
+  const drawn = (text: string) =>
+    pieces(text).flatMap(piece => (piece.kind === 'emoji' ? [piece.emoji] : []))
+  const all = emojiSections.flatMap(section => section.emoji)
+  expect(all.length).toBeGreaterThan(1_000)
+  const odd = ['🇺', '🏽', '1', '#', '\u200D', '\uFE0F', '\u20E3', 'я', '—', ' ']
+  // Every third is enough, next to others from all over the set.
+  all.forEach((emoji, index) => {
+    if (index % 3 !== 0) {
+      return
+    }
+    const text = [
+      odd[index % odd.length],
+      emoji,
+      odd[(index * 7) % odd.length],
+      all[(index * 31) % all.length],
+      emoji.replaceAll('\uFE0F', ''),
+    ].join('')
+    expect(drawn(text)).toEqual(
+      [...text.matchAll(exact)]
+        .map(match => match[0])
+        .filter(
+          found => !/^[©®™]$/.test(found) && emojiImage(found) !== undefined,
+        ),
+    )
+  })
 })
 
 test('a message of up to three emoji alone shows big', () => {

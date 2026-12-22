@@ -144,6 +144,19 @@ test('an answer started to a message on its way goes to the message sent', () =>
   }).pipe(Effect.scoped, Effect.runSync)
 })
 
+test('a message sent from further up the thread is scrolled to', () => {
+  Effect.gen(function* () {
+    const s = yield* opened('slack')
+    const { endNonce } = s.model
+    s.send(Message.ScrolledThread({ id: chat, first: 0, atEnd: false }))
+      .send(Message.UpdatedDraft({ value: 'hello' }))
+      .send(Message.ClickedSend())
+      .resolve(SendMessage, Message.SentMessage({ id: chat, line: mine('m1') }))
+    expect(s.model.threadAtEnd).toBe(true)
+    expect(s.model.endNonce).toBe(endNonce + 1)
+  }).pipe(Effect.scoped, Effect.runSync)
+})
+
 test("the send's answer does not take back what the chat's row said since", () => {
   Effect.gen(function* () {
     const s = yield* opened('slack')

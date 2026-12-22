@@ -187,6 +187,10 @@ pub(crate) fn handler(telegram: Handler) -> impl Fn(Invoke<Wry>) -> bool + Send 
         // A window-login network's login stays with its own module
         // (`Registry::route_from_page`).
         let own_module = |network: Network| clients.iter().any(|(known, _)| *known == network);
+        // The mock answers for the network it poses as, its login too: the
+        // module would open the real network's.
+        #[cfg(feature = "mock-network")]
+        let own_module = |network: Network| own_module(network) && !crate::mock::stands_in(network);
         if let Some((network, command)) = crate::dispatch::registry(&app)
             .and_then(|registry| registry.route_from_page(command, own_module))
         {

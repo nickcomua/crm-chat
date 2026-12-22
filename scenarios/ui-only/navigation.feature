@@ -33,12 +33,51 @@ Feature: Moving around
     When A swipes right on the chat
     Then the chat list shows
 
+  @shell:desktop @shell:web
+  Scenario: A folder changes the list and leaves the open chat open
+    Given A has the chat with B open
+    When A chooses the folder "Groups"
+    Then the chat with B is still open beside the list
+
+  @shell:desktop @shell:web
+  Scenario: The keyboard opens a chat from the list
+    Given B sends "by keyboard"
+    When A opens the chat with B with the Enter key
+    Then the chat with B is open
+
+  @shell:desktop @shell:web
+  Scenario: A dialog takes the keyboard and gives it back
+    Given B sends "not this one"
+    And A has the chat with B open
+    When A chooses Delete on "not this one"
+    Then the Delete dialog has the focus
+    And Tab stays in the dialog
+    When A presses Escape
+    Then the dialog is closed
+
+  @shell:desktop @shell:web
+  Scenario: The keyboard goes through a menu, which gives it back
+    Given A has the chat with B open
+    When A opens the chat's menu with Enter
+    And A presses the down arrow twice
+    Then the menu's second entry has the focus
+    When A presses Escape
+    Then the chat's menu button has the focus
+
   Scenario: A found message opens highlighted
     Given A has the chat with B open
     And B sends "find and jump"
     When A searches the chat with B for "find and jump"
     And A opens the search's first result
     Then "find and jump" shows highlighted
+
+  Scenario: A quote opens the message it answers, however far up it is
+    Given B sends "the first word"
+    And B sends 70 numbered messages "between"
+    And B replies to "the first word" with "about that"
+    And A has the chat with B open
+    When A clicks the quote of "about that"
+    Then "the first word" shows highlighted in the chat with B
 
   Scenario Outline: Show in chat from the <place> closes it and jumps to the message
     Given B sends <what>
@@ -66,6 +105,13 @@ Feature: Moving around
     And A forwards "go to the original" to A's own notes
     When A opens the Forwarded from of "go to the original" in A's own notes
     Then "go to the original" shows highlighted in the chat with B
+
+  Scenario: A message sent from further up the chat shows at once
+    Given the chat with B has at least 2 pages of history
+    And A has the chat with B open
+    When A scrolls up the chat and sends "from up here"
+    Then "from up here" shows in the thread
+    And the newest message shows
 
   @needs:firstMessage
   Scenario: Go to first message shows its progress, then the first message

@@ -1,5 +1,6 @@
 import * as Effect from 'effect/Effect'
 import * as Option from 'effect/Option'
+import * as Redacted from 'effect/Redacted'
 import { UiStruct } from 'effect/ui'
 import { Story } from 'effect/ui/testing'
 import { expect, test } from 'vitest'
@@ -133,7 +134,12 @@ test('a chat-list failure keeps the authenticated account available for retry', 
 test('a failed login can be retried', () => {
   Effect.gen(function* () {
     const s = yield* Story.make(App, {})
-    s.given(UiStruct.evolve(signedIn, { login: { _tag: 'Editing' } }))
+    s.given(UiStruct.evolve(signedIn, { login: { _tag: 'Editing' } })).send(
+      Message.ClickedPhoneLogin(),
+    )
+    // Not the country's code alone.
+    expect(s.model.error).toBe('Enter your phone number')
+    s.send(Message.UpdatedPhone({ value: Redacted.make('5550100') }))
       .send(Message.ClickedPhoneLogin())
       .resolve(
         BeginLogin,
@@ -710,7 +716,7 @@ test('live updates add, confirm, edit and delete messages in an open thread', ()
   }).pipe(Effect.scoped, Effect.runSync)
 })
 
-test('a chat-list update reorders the list and loads the chat photo', () => {
+test('a chat-list update reorders the list, and its photo loads once its avatar shows', () => {
   Effect.gen(function* () {
     const s = yield* Story.make(App, {})
     s.given(signedIn).send(
@@ -735,6 +741,9 @@ test('a chat-list update reorders the list and loads the chat photo', () => {
     expect(s.model.faces.find(face => face.id === 'first:1')?.preview).toBe(
       'new',
     )
+    // Not for a row nobody sees: an account has a thousand of them.
+    expect(s.model.files['first:55']).toBeUndefined()
+    s.send(Message.ShownAvatar({ accountId: 'first', fileId: 55 }))
     expect(s.model.files['first:55']).toBe('')
     s.resolve(
       LoadFile,

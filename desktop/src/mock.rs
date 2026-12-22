@@ -30,9 +30,17 @@ fn pose() -> crm_chat_core::Network {
     named("CRM_CHAT_MOCK_AS").unwrap_or(crm_chat_core::Network::Telegram)
 }
 
+/// Whether a mock stands in for `network` in this run: nothing the page
+/// asks of it may reach the real one, its login least of all.
+pub(crate) fn stands_in(network: crm_chat_core::Network) -> bool {
+    network == pose() || named("CRM_CHAT_MOCK_ALSO") == Some(network)
+}
+
 /// The network an environment variable names.
 fn named(variable: &str) -> Option<crm_chat_core::Network> {
-    let wanted = std::env::var(variable).ok().filter(|name| !name.is_empty())?;
+    let wanted = std::env::var(variable)
+        .ok()
+        .filter(|name| !name.is_empty())?;
     let found = crm_chat_core::Network::ALL
         .into_iter()
         .find(|network| network.as_str() == wanted);
@@ -100,6 +108,50 @@ pub(crate) fn choose_page(context: &mut tauri::Context) {
     }
 }
 
+/// A site on disk in place of the one built in.
+struct Site(std::path::PathBuf);
+
+impl tauri::Assets<tauri::Wry> for Site {
+    fn get(&self, key: &tauri::utils::assets::AssetKey) -> Option<std::borrow::Cow<'_, [u8]>> {
+        let path = self.0.join(key.as_ref().trim_start_matches('/'));
+        std::fs::read(path).ok().map(std::borrow::Cow::Owned)
+    }
+
+    fn iter(&self) -> Box<tauri::utils::assets::AssetsIter<'_>> {
+        Box::new(std::iter::empty())
+    }
+
+    fn csp_hashes(
+        &self,
+        _html_path: &tauri::utils::assets::AssetKey,
+    ) -> Box<dyn Iterator<Item = tauri::utils::assets::CspHash<'_>> + '_> {
+        Box::new(std::iter::empty())
+    }
+}
+
+/// The app shows the site in the folder `CRM_CHAT_MOCK_SITE` when set: the
+/// performance scenarios measure the page that is released, without the
+/// inspector, which keeps every past state (`integration/ui/perf.mjs`).
+pub(crate) fn choose_site(context: &mut tauri::Context) {
+    if let Some(site) = std::env::var_os("CRM_CHAT_MOCK_SITE").filter(|site| !site.is_empty()) {
+        drop(context.set_assets(Box::new(Site(site.into()))));
+    }
+}
+
+/// Runs `CRM_CHAT_MOCK_SCRIPT` (a file) in every page before the page's own
+/// scripts, when set: the performance scenarios count and time what the page
+/// does from its first moment (`integration/ui/perf.mjs`).
+pub(crate) fn first_script() -> tauri::plugin::TauriPlugin<tauri::Wry> {
+    let script = std::env::var_os("CRM_CHAT_MOCK_SCRIPT").and_then(|path| {
+        std::fs::read_to_string(&path)
+            .inspect_err(|error| eprintln!("mock-network: CRM_CHAT_MOCK_SCRIPT: {error}"))
+            .ok()
+    });
+    tauri::plugin::Builder::new("mock-script")
+        .js_init_script(script.unwrap_or_default())
+        .build()
+}
+
 /// What notifications are up (`notifier.rs`), for a test to check without
 /// the operating system's.
 #[tauri::command]
@@ -142,4 +194,16 @@ pub(crate) fn commands() -> crate::networks::Handler {
         test_shown_reminders,
         test_advance_clock
     ])
+}
+
+#[cfg(test)]
+mod tests {
+    use crm_chat_core::Network;
+
+    #[test]
+    fn the_mock_stands_in_for_the_network_it_poses_as() {
+        // No variable set: Telegram, and no second mock.
+        assert!(super::stands_in(Network::Telegram));
+        assert!(!super::stands_in(Network::WhatsApp));
+    }
 }
