@@ -2102,6 +2102,12 @@ export const decodeFace = (value: unknown): Array<StoredFace> => {
       ...(typeof value['mentions'] === 'number'
         ? { mentions: value['mentions'] }
         : {}),
+      ...(typeof value['reactions'] === 'number'
+        ? { reactions: value['reactions'] }
+        : {}),
+      ...(typeof value['readInbox'] === 'string'
+        ? { readInbox: value['readInbox'] }
+        : {}),
       ...(value['forum'] === true ? { forum: true } : {}),
       ...(typeof value['thread'] === 'string'
         ? { thread: value['thread'] }

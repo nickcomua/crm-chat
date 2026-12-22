@@ -1,7 +1,7 @@
 import * as Array from 'effect/Array'
 import * as Option from 'effect/Option'
 import { Mount, type View } from 'effect/ui'
-import type { Html } from 'effect/ui/html'
+import { Html } from 'effect/ui/html'
 import { VirtualList } from 'effect/ui/kit'
 
 import { accountsWith } from './accountManager'
@@ -97,6 +97,7 @@ import { sharingBar, sharingList } from './placesView'
 import { playerSlot } from './player'
 import { canCreatePoll, pollIcon } from './pollView'
 import { profilePanel } from './profileView'
+import { swiped } from './reactions'
 import { RecordButton, type RecordGesture, recordHint } from './recordButton'
 import { remembered } from './remembered'
 import { emojiText } from './richText'
@@ -165,7 +166,7 @@ export const folderTabs = remembered(
 )
 
 /** The folder tab shown: the chosen one, or All once it is gone. */
-const activeFolder = (
+export const activeFolder = (
   model: Pick<Model, 'accounts' | 'connection' | 'folders' | 'folder'>,
 ): string =>
   folderTabs(model).some(tab => tab.key === model.folder) ? model.folder : 'All'
@@ -335,7 +336,7 @@ const allChats = (model: Model): ReadonlyArray<Chat> =>
 const isArchived = (model: Pick<Model, 'faces'>, chatId: string): boolean =>
   faceFor(model.faces, chatId).archived === true
 
-const shownChats = remembered(
+export const shownChats = remembered(
   [
     'accounts',
     'connection',
@@ -380,7 +381,7 @@ const shownChats = remembered(
 )
 
 // A forum's topic list, a topic or a post's comments too (topics.ts).
-const openChat = (model: Model): Option.Option<Chat> =>
+export const openChat = (model: Model): Option.Option<Chat> =>
   Option.flatMap(model.maybeOpenChatId, id =>
     openChatOf(model, allChats(model), id),
   )
@@ -458,7 +459,7 @@ const autoDeleteLabel = (seconds: number): string => {
  * Whether the open chat's menu has Delete chat (Leave group, Leave
  * channel): where the network deletes chats, or makes and leaves groups.
  */
-const canDeleteChat = (model: Model, chat: Chat): boolean =>
+export const canDeleteChat = (model: Model, chat: Chat): boolean =>
   canInChat(model, chat.id, 'deleteChat') ||
   (chat.kind === 'Group' && canInChat(model, chat.id, 'groupAdmin'))
 
@@ -1095,6 +1096,24 @@ const searchResults = (
     )
 }
 
+/** Where the list goes for a chat chosen with the keyboard. */
+const scrolledRow = (model: Model, chats: ReadonlyArray<Chat>) => {
+  const { id, nonce } = model.listScroll
+  const index = chats.findIndex(chat => chat.id === id)
+  return index < 0
+    ? {}
+    : {
+        scrollTo: {
+          target: { _tag: 'Index' as const, index },
+          align: 'nearest' as const,
+          id: String(nonce),
+        },
+      }
+}
+
+/** The field that searches every chat. */
+export const ListSearchField = Html.ref('ListSearchField', 'input')
+
 export const chatShell = (model: Model, h: Html.H<Message>) => {
   const opened = openChat(model)
   const isOpen = Option.isSome(opened)
@@ -1253,6 +1272,7 @@ export const chatShell = (model: Model, h: Html.H<Message>) => {
                       placeholder: 'Search',
                       'aria-label': 'Search chats',
                     })
+                    .ref(ListSearchField)
                     .value(model.query)
                     .on('input', ({ value }) =>
                       Message.UpdatedQuery({ value }),
@@ -1340,6 +1360,7 @@ export const chatShell = (model: Model, h: Html.H<Message>) => {
                       itemSize: 72,
                       keys: chatRowKeys(model.faces, items),
                       initialCount: 16,
+                      ...scrolledRow(model, items),
                     },
                     onEmit: {
                       Scrolled: ({ atEnd }) =>
@@ -1452,11 +1473,7 @@ export const chatShell = (model: Model, h: Html.H<Message>) => {
                       reply:
                         chat.kind !== 'Channel' && face.closed === undefined,
                     }).pipe(
-                      Mount.map((event: SwipeEvent) =>
-                        event.kind === 'back'
-                          ? Message.SwipedBack()
-                          : Message.SwipedReply({ messageId: event.messageId }),
-                      ),
+                      Mount.map((event: SwipeEvent) => swiped(chat.id, event)),
                     ),
                   )
                   // Each child keeps its key: unkeyed siblings pair up by

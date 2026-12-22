@@ -1523,6 +1523,7 @@ pub fn run() {
             later::take_notified_chat,
             background::desktop_settings,
             background::set_desktop_settings,
+            background::desktop_window,
             linkmedia::link_media_sites,
             linkmedia::telegram_link_media,
             songs::song_link_details,

@@ -68,7 +68,7 @@ async fn row(network: &MockNetwork, chat_id: &str) -> ChatPreview {
 
 /// Waits until nothing A sent there is on its way, as a network takes a
 /// moment, and answers A's history.
-async fn settled(network: &MockNetwork, chat_id: &str) -> Vec<Message> {
+pub(crate) async fn settled(network: &MockNetwork, chat_id: &str) -> Vec<Message> {
     for _ in 0..100 {
         let messages = network.messages(A, chat_id, None).await.expect("history");
         if messages.iter().all(|m| m.sending != Some(Sending::Pending)) {

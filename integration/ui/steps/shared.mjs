@@ -315,7 +315,7 @@ const sendMenu = async (w, chat, text) => {
   await w.page.getByRole('button', { name: 'Send', exact: true }).rightClick()
 }
 
-const openSettings = async w => {
+export const openSettings = async w => {
   const open = w.page.getByRole('dialog', { name: 'Settings', exact: true })
   if ((await open.count()) > 0) return open
   await w.back()

@@ -165,6 +165,26 @@ export const FEATURES = [
   'posts',
   // Sending a refused message again.
   'resend',
+  // Going to the mentions of the account, and to the reactions to its
+  // messages, that it has not seen: the buttons over the chat.
+  'unseenMentions',
+  'unseenReactions',
+  // Names while "@" is typed, and hashtags written before.
+  'suggestMentions',
+  'hashtags',
+  // Who reacted to a message, one by one.
+  'whoReacted',
+  // The double tap's reaction, kept with the account.
+  'quickReaction',
+  // Any emoji as a reaction, not only those the message's menu lists.
+  'anyReaction',
+  // Videos that play while they are coming.
+  'streaming',
+  // Saved GIFs, and searching for others.
+  'gifs',
+  // Answering a part of a message, and answering in another chat.
+  'quoteReplies',
+  'replyElsewhere',
 ] as const
 export const Feature = Schema.Literals(FEATURES)
 export type Feature = typeof Feature.Type
@@ -192,7 +212,11 @@ const ownFeatures: Readonly<Record<Network, ReadonlyArray<Feature>>> = {
   // Telegram has no message requests and no carrier. Its people, stories and posts (the
   // stories kept on a profile) go through its trait (crates/telegram/src/people.rs).
   telegram: every.filter(
-    feature => feature !== 'requests' && feature !== 'carrierTexts',
+    feature =>
+      feature !== 'requests' &&
+      feature !== 'carrierTexts' &&
+      // Its reactions are a list of its own.
+      feature !== 'anyReaction',
   ),
   // WhatsApp: voice messages (Opus in Ogg, as the page records them),
   // "Message yourself" as Saved Messages, muting, pinning, archiving and

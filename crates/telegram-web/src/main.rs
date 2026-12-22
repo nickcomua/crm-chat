@@ -961,7 +961,20 @@ mod web {
                     .restore(api_id(args)?, &text(args, "apiHash")?)
                     .await?,
             ),
-            _ => Err(format!("unknown command {command}")),
+            _ => {
+                // The commands every shell answers through the trait.
+                let network = crm_chat_telegram::Telegram::new(client, 0, "");
+                let answer = match (command.strip_prefix("telegram_"), args.as_object()) {
+                    (Some(command), Some(args)) => {
+                        crm_chat_network::calls::call(&network, command, args).await
+                    }
+                    _ => None,
+                };
+                match answer {
+                    Some(answer) => json(answer.map_err(String::from)?),
+                    None => Err(format!("unknown command {command}")),
+                }
+            }
         }
     }
 

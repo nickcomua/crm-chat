@@ -458,6 +458,8 @@ fn preview(account: &str, chat: &Chat, read_outbox: i64) -> core::ChatPreview {
         mentions: 0,
         carriage: None,
         closed: None,
+        read_inbox: String::new(),
+        reactions: 0,
     }
 }
 
@@ -651,6 +653,7 @@ impl Live {
                 chat_id: String::new(),
                 sender: reply.sender_id.as_deref().map(name).unwrap_or_default(),
                 text: reply.text.clone().unwrap_or_default(),
+                quoted: false,
             }),
             edited: message.edited,
             reactions: reactions(me, &message.reactions),

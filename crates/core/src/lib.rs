@@ -11,6 +11,7 @@ use ts_rs::TS;
 mod actions;
 mod bio;
 mod carriage;
+mod chat_view;
 mod details;
 mod join;
 mod later;
@@ -35,6 +36,9 @@ mod typing;
 pub use actions::{MessageActions, Translation};
 pub use bio::{BioRule, BioText};
 pub use carriage::{Carriage, Closed};
+pub use chat_view::{
+    GifItem, GifPage, Mentionable, Reactor, ReactorPage, UnseenKind, VideoQuality,
+};
 pub use details::{DetailsFile, DetailsForward, DetailsPeer, MessageDetails};
 pub use join::{InviteInfo, Joined, LinkTarget, Membership};
 pub use later::{Later, LaterChange, LaterFile, Reminder, Snooze, LATER_FILE};
@@ -54,7 +58,7 @@ pub use preview::{ChatPreview, ReadMark, Receipt};
 pub use profile::{ChatProfile, SavedTopic, SharedCount, SharedKind, SharedPage};
 pub use push::{FcmToken, Notice, NoticeGroup, PushAddress, WebPushAddress};
 pub use rich::{BigEmoji, CustomEmoji, Entity, EntityKind};
-pub use schedule::{Schedule, SendOptions};
+pub use schedule::{Quote, Schedule, SendOptions};
 pub use search::{FoundChat, FoundMessage};
 pub use stickers::{StickerFit, StickerFormat, StickerItem, StickerPack, StickerSpec};
 pub use threads::{CommentThread, ForumTopic, TopicInfo, TopicPage, TopicState};

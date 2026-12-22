@@ -325,6 +325,12 @@ export const firstIcon = <Message>(h: Html.H<Message>) =>
 export const downIcon = <Message>(h: Html.H<Message>) =>
   strokeIcon(h, 'M6 9l6 6 6-6')
 
+export const heartIcon = <Message>(h: Html.H<Message>) =>
+  strokeIcon(
+    h,
+    'M12 20C5.5 15.4 3.5 12 3.5 9A4.4 4.4 0 0 1 12 7.4 4.4 4.4 0 0 1 20.5 9c0 3-2 6.4-8.5 11z',
+  )
+
 export const ghostIcon = <Message>(h: Html.H<Message>) =>
   strokeIcon(
     h,

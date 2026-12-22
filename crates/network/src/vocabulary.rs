@@ -63,6 +63,17 @@
 //! | `carrierTexts` | [`CarrierTexts`](crate::CarrierTexts) | yes |
 //! | `stories` | [`Stories`](crate::Stories) | yes |
 //! | `posts` | [`Posts`](crate::Posts) | yes |
+//! | `unseenMentions` | `UnseenKind::Mention` in [`Unseen`](crate::Unseen) | yes |
+//! | `unseenReactions` | `UnseenKind::Reaction` in [`Unseen`](crate::Unseen) | yes |
+//! | `suggestMentions` | [`NamePeople`](crate::NamePeople) | yes |
+//! | `hashtags` | [`Hashtags`](crate::Hashtags) | yes |
+//! | `whoReacted` | [`WhoReacted`](crate::WhoReacted) | yes |
+//! | `quickReaction` | [`QuickReaction`](crate::QuickReaction) | yes |
+//! | `anyReaction` | [`Network::any_reaction`] | yes |
+//! | `streaming` | [`Streaming`](crate::Streaming) | yes |
+//! | `gifs` | [`Gifs`](crate::Gifs) | yes |
+//! | `quoteReplies` | [`Network::quotes_parts`] | yes |
+//! | `replyElsewhere` | [`Network::replies_elsewhere`] | yes |
 //! | `silent` | [`Network::sends_silently`] | yes |
 //! | `ghost` | [`Network::ghost`] | yes |
 //! | `photos` | `MediaKind::Photo` in [`Network::sendable`] | yes |
@@ -111,7 +122,7 @@
 
 use std::collections::BTreeSet;
 
-use crm_chat_core::MediaKind;
+use crm_chat_core::{MediaKind, UnseenKind};
 
 use crate::{LoginKind, Network, LARGE_FILE};
 
@@ -167,6 +178,17 @@ pub const OWN_BIO: &str = "ownBio";
 pub const CARRIER_TEXTS: &str = "carrierTexts";
 pub const STORIES: &str = "stories";
 pub const POSTS: &str = "posts";
+pub const UNSEEN_MENTIONS: &str = "unseenMentions";
+pub const UNSEEN_REACTIONS: &str = "unseenReactions";
+pub const SUGGEST_MENTIONS: &str = "suggestMentions";
+pub const HASHTAGS: &str = "hashtags";
+pub const WHO_REACTED: &str = "whoReacted";
+pub const QUICK_REACTION: &str = "quickReaction";
+pub const ANY_REACTION: &str = "anyReaction";
+pub const STREAMING: &str = "streaming";
+pub const GIFS: &str = "gifs";
+pub const QUOTE_REPLIES: &str = "quoteReplies";
+pub const REPLY_ELSEWHERE: &str = "replyElsewhere";
 pub const SILENT: &str = "silent";
 pub const GHOST: &str = "ghost";
 pub const PHOTOS: &str = "photos";
@@ -230,7 +252,7 @@ pub const TEST_ONLY: [&str; 9] = [
 ];
 
 /// Every name, in the table's order.
-pub const ALL: [&str; 76] = [
+pub const ALL: [&str; 87] = [
     EDIT,
     DELETE,
     DELETE_FOR_ALL,
@@ -283,6 +305,17 @@ pub const ALL: [&str; 76] = [
     CARRIER_TEXTS,
     STORIES,
     POSTS,
+    UNSEEN_MENTIONS,
+    UNSEEN_REACTIONS,
+    SUGGEST_MENTIONS,
+    HASHTAGS,
+    WHO_REACTED,
+    QUICK_REACTION,
+    ANY_REACTION,
+    STREAMING,
+    GIFS,
+    QUOTE_REPLIES,
+    REPLY_ELSEWHERE,
     SILENT,
     GHOST,
     PHOTOS,
@@ -311,7 +344,7 @@ pub const ALL: [&str; 76] = [
 
 /// The page's `FEATURES` (`web/src/networks.ts`), in its order: the names
 /// the page's feature list is made of.
-pub const PAGE_FEATURES: [&str; 36] = [
+pub const PAGE_FEATURES: [&str; 47] = [
     POLLS,
     ALBUMS,
     LOCATIONS,
@@ -348,6 +381,17 @@ pub const PAGE_FEATURES: [&str; 36] = [
     STORIES,
     POSTS,
     RESEND,
+    UNSEEN_MENTIONS,
+    UNSEEN_REACTIONS,
+    SUGGEST_MENTIONS,
+    HASHTAGS,
+    WHO_REACTED,
+    QUICK_REACTION,
+    ANY_REACTION,
+    STREAMING,
+    GIFS,
+    QUOTE_REPLIES,
+    REPLY_ELSEWHERE,
 ];
 
 /// The capabilities a network has, by name.
@@ -359,7 +403,12 @@ impl Capabilities {
     pub fn of<N: Network + ?Sized>(network: &N) -> Self {
         let sendable = network.sendable();
         let logins = network.login_kinds();
-        let pairs: [(&'static str, bool); 76] = [
+        let unseen = |kind| {
+            network
+                .unseen_marks()
+                .is_some_and(|marks| marks.unseen_kinds().contains(&kind))
+        };
+        let pairs: [(&'static str, bool); 87] = [
             (EDIT, network.edits().is_some()),
             (DELETE, network.deletes().is_some()),
             (
@@ -420,6 +469,17 @@ impl Capabilities {
             (CARRIER_TEXTS, network.carrier_text().is_some()),
             (STORIES, network.story_feed().is_some()),
             (POSTS, network.posts_of().is_some()),
+            (UNSEEN_MENTIONS, unseen(UnseenKind::Mention)),
+            (UNSEEN_REACTIONS, unseen(UnseenKind::Reaction)),
+            (SUGGEST_MENTIONS, network.name_people().is_some()),
+            (HASHTAGS, network.known_hashtags().is_some()),
+            (WHO_REACTED, network.reactors().is_some()),
+            (QUICK_REACTION, network.quick_react().is_some()),
+            (ANY_REACTION, network.any_reaction()),
+            (STREAMING, network.streaming().is_some()),
+            (GIFS, network.gifs().is_some()),
+            (QUOTE_REPLIES, network.quotes_parts()),
+            (REPLY_ELSEWHERE, network.replies_elsewhere()),
             (SILENT, network.sends_silently()),
             (GHOST, network.ghost()),
             (PHOTOS, sendable.contains(&MediaKind::Photo)),

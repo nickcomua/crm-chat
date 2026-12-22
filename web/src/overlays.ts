@@ -38,6 +38,7 @@ import {
   editIcon,
   forwardIcon,
   ghostIcon,
+  heartIcon,
   infoIcon,
   moonIcon,
   musicIcon,
@@ -70,6 +71,7 @@ import {
   takesStickers,
 } from './networks'
 import { canStopPoll, retractIcon, stopPollIcon } from './pollView'
+import { QUICK_REACTIONS, quickReactionSetting } from './reactions'
 import { emojiText, veiled } from './richText'
 import { rowKeys } from './rowKeys'
 import {
@@ -78,6 +80,7 @@ import {
   senderControl,
   senderOf,
 } from './senderSearch'
+import { shortcutsSettings } from './shortcutsView'
 import { SIDE_SCROLL } from './sideScroll'
 import { stickerPanel } from './stickerShelf'
 import { switchRow } from './switchRow'
@@ -126,8 +129,24 @@ const placed = (x: number, y: number, width: string, height: string) => ({
   top: `min(${Math.round(y)}px, calc(100dvh - ${height} - 0.5rem))`,
 })
 
-// Offered while Telegram's list for the chat loads.
-const QUICK_REACTIONS = ['👍', '❤', '🔥', '🥰', '👏', '😁', '🤔', '😢'] as const
+// With the arrow after them they fill the menu's width.
+const FIRST_REACTIONS = 8
+
+const reactionsShown = (
+  reactions: ReadonlyArray<string>,
+  every: boolean,
+  anyEmoji: boolean,
+): ReadonlyArray<string> =>
+  !every
+    ? reactions.slice(0, FIRST_REACTIONS)
+    : anyEmoji
+      ? [
+          ...new Set([
+            ...reactions,
+            ...emojiSections.flatMap(({ emoji }) => emoji),
+          ]),
+        ]
+      : reactions
 
 /**
  * A message's menu, as Telegram's: reactions on top, then Reply, Edit,
@@ -138,7 +157,8 @@ export const messageMenu = (model: Model, h: Html.H<Message>) => {
   if (Option.isNone(model.messageMenu)) {
     return null
   }
-  const { chatId, messageId, x, y, actions } = model.messageMenu.value
+  const { chatId, messageId, x, y, actions, everyReaction } =
+    model.messageMenu.value
   const line = lineIn(model, chatId, messageId)
   if (line === undefined) {
     return null
@@ -150,6 +170,10 @@ export const messageMenu = (model: Model, h: Html.H<Message>) => {
   // Nothing can be written there, and a reaction may go as a text of its own.
   const closed = closedChat(model, chatId) !== undefined
   const reactions = closed ? [] : (loaded?.reactions ?? QUICK_REACTIONS)
+  // Behind the arrow: the rest of the list, or every emoji there is.
+  const anyEmoji = canInChat(model, chatId, 'anyReaction')
+  const every = everyReaction === true
+  const width = every ? '19rem' : '14.5rem'
   const canReply = !closed && (loaded?.canReply ?? chat?.kind !== 'Channel')
   const canEdit =
     loaded?.canEdit ??
@@ -170,8 +194,8 @@ export const messageMenu = (model: Model, h: Html.H<Message>) => {
       .on('click', Message.ClosedMessageMenu())
       .on('contextmenu', Message.ClosedMessageMenu(), { preventDefault: true }),
     h.div
-      .class(`${menuClass} fixed z-100 w-[14.5rem]`)
-      .style(placed(x, y, '14.5rem', '30rem'))
+      .class(`${menuClass} fixed z-100 ${every ? 'w-[19rem]' : 'w-[14.5rem]'}`)
+      .style(placed(x, y, width, '30rem'))
       .attrs({
         role: 'menu',
         'aria-label': 'Message menu',
@@ -187,11 +211,29 @@ export const messageMenu = (model: Model, h: Html.H<Message>) => {
           ? null
           : h.div
               .class(
-                `flex gap-0.5 overflow-x-auto px-2 pt-0.5 pb-1.5 ${SIDE_SCROLL}`,
+                every
+                  ? 'flex max-h-[13rem] flex-wrap gap-0.5 overflow-y-auto px-2 pt-0.5 pb-1.5'
+                  : `flex gap-0.5 overflow-x-auto px-2 pt-0.5 pb-1.5 ${SIDE_SCROLL}`,
               )
               .attrs({ role: 'group', 'aria-label': 'React' })
               .children(
-                ...reactions.slice(0, 8).map(emoji =>
+                anyEmoji || reactions.length > FIRST_REACTIONS
+                  ? h.button
+                      .key('every')
+                      .class(
+                        'order-last flex size-[2.1rem] shrink-0 cursor-pointer items-center justify-center rounded-full border-0 bg-transparent text-tg-muted hover:bg-tg-hover',
+                      )
+                      .attrs({
+                        type: 'button',
+                        'aria-label': every
+                          ? 'Fewer reactions'
+                          : 'More reactions',
+                        'aria-expanded': every ? 'true' : 'false',
+                      })
+                      .on('click', Message.ToggledEveryReaction())
+                      .children(every ? upIcon(h) : downIcon(h))
+                  : null,
+                ...reactionsShown(reactions, every, anyEmoji).map(emoji =>
                   h.button
                     .key(emoji)
                     .class(
@@ -213,6 +255,16 @@ export const messageMenu = (model: Model, h: Html.H<Message>) => {
                     ),
                 ),
               ),
+        (line.reactions ?? []).length > 0 &&
+          line.deleted !== true &&
+          canInChat(model, chatId, 'whoReacted')
+          ? item(
+              heartIcon(h),
+              'Reactions',
+              Message.OpenedReactors({ chatId, messageId, emoji: '' }),
+              h,
+            )
+          : null,
         canReply && line.deleted !== true
           ? item(
               replyIcon(h),
@@ -981,7 +1033,7 @@ export const packDialog = (model: Model, h: Html.H<Message>) => {
 
 const settingsTabs = (model: Model, h: Html.H<Message>) =>
   h.div
-    .class('mb-2 flex shrink-0 gap-1 border-b border-tg-border')
+    .class('mb-2 flex shrink-0 gap-1 overflow-x-auto border-b border-tg-border')
     .attrs({ role: 'tablist', 'aria-label': 'Settings' })
     .children(
       SettingsTab.literals.map(tab => {
@@ -1040,7 +1092,9 @@ export const settingsDialog = (model: Model, h: Html.H<Message>) =>
                   ? accountsPage(model, h)
                   : model.settingsTab === 'Contacts'
                     ? contactsSettings(model, h)
-                    : generalSettings(model, h),
+                    : model.settingsTab === 'Shortcuts'
+                      ? shortcutsSettings(model, h)
+                      : generalSettings(model, h),
               ),
           ),
       )
@@ -1073,6 +1127,7 @@ const generalSettings = (model: Model, h: Html.H<Message>) =>
           h,
         )
       : null,
+    quickReactionSetting(model, h),
     cloneHint(model, h),
     desktopSection(model, h),
     // The apps show notifications of their own (Android).

@@ -804,11 +804,12 @@ pub(crate) async fn call(network: &dyn Network, command: &str, a: &Args) -> Resu
         ),
         "send_sticker" => json(
             has(n.stickers(), v::STICKERS)?
-                .send_sticker(
+                .send_sticker_as(
                     &a.id()?,
                     &a.chat()?,
                     a.req::<StickerItem>("sticker")?,
                     a.opt::<String>("replyTo")?.as_deref(),
+                    &a.opt::<SendOptions>("options")?.unwrap_or_default(),
                 )
                 .await?,
         ),
@@ -1201,7 +1202,10 @@ pub(crate) async fn call(network: &dyn Network, command: &str, a: &Args) -> Resu
                 .delete_group(&a.id()?, &a.chat()?)
                 .await?,
         ),
-        _ => Err(Error::new(format!("no such network command: {command}"))),
+        _ => match crm_chat_network::calls::call(n, command, &a.0).await {
+            Some(answer) => answer,
+            None => Err(Error::new(format!("no such network command: {command}"))),
+        },
     }
 }
 

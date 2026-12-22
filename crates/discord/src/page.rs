@@ -1983,6 +1983,7 @@ fn convert_message(
         chat_id: String::new(),
         sender: r.sender.clone(),
         text: r.text.clone(),
+        quoted: false,
     });
 
     let first = Message {
@@ -2102,6 +2103,8 @@ fn convert_preview(
         },
         carriage: None,
         closed: None,
+        read_inbox: String::new(),
+        reactions: 0,
     }
 }
 
@@ -4260,6 +4263,8 @@ mod tests {
             icon_url: None,
             recipient_ids: vec!["20".into()],
             topics: Vec::new(),
+            read_inbox: String::new(),
+            reactions: 0,
         }
     }
 
@@ -4329,6 +4334,8 @@ mod tests {
             icon_url: Some("https://cdn.discordapp.com/avatars/20/abc.png?size=128".into()),
             recipient_ids: vec!["20".into()],
             topics: Vec::new(),
+            read_inbox: String::new(),
+            reactions: 0,
         };
         let p_dialog = convert_preview("dc-1", &dialog, &mut inner);
         assert_eq!(p_dialog.id, "dc-1:100");
@@ -4364,6 +4371,8 @@ mod tests {
                 mentions: 0,
                 muted: false,
             }],
+            read_inbox: String::new(),
+            reactions: 0,
         };
         let p_forum = convert_preview("dc-1", &forum, &mut inner);
         assert_eq!(p_forum.id, "dc-1:200");

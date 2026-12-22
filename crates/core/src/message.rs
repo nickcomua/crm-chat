@@ -120,6 +120,9 @@ pub struct Reply {
     pub chat_id: String,
     pub sender: String,
     pub text: String,
+    /// `text` is only the part of the message that was answered.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub quoted: bool,
 }
 
 /// Who a forwarded message is from. `source` is `user:<id>` or

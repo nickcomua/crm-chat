@@ -49,7 +49,7 @@ import { ZoomPhoto } from './viewerZoom'
 import { looping, silent } from './webKitGtk'
 
 /** A downloaded file's object URL; undefined while loading or missing. */
-const loaded = (
+export const loaded = (
   model: Model,
   fileId: number | undefined,
   accountId: string = model.selectedAccountId,

@@ -397,6 +397,10 @@ export const StoredFace = Schema.Struct({
   scheduled: Schema.optional(Schema.Boolean),
   // How many of the unread messages mention this account: the row's "@".
   mentions: Schema.optional(Schema.Number),
+  // How many of this account's messages have reactions it has not seen.
+  reactions: Schema.optional(Schema.Number),
+  // The newest message this account has read: the unread ones follow it.
+  readInbox: Schema.optional(Schema.String),
   // The newest of this account's messages the other side has read: the
   // thread's double checks.
   readOutbox: Schema.optional(Schema.String),
@@ -440,6 +444,8 @@ export type ChatFace = {
   readonly canDeleteForAll?: boolean | undefined
   readonly scheduled?: boolean | undefined
   readonly mentions?: number | undefined
+  readonly reactions?: number | undefined
+  readonly readInbox?: string | undefined
   readonly readOutbox?: string | undefined
   readonly history?: HistoryState | undefined
   readonly newer?: 'Idle' | 'Loading' | undefined

@@ -840,6 +840,8 @@ impl ClientStateCache {
             icon_url,
             recipient_ids,
             topics: Vec::new(),
+            read_inbox: String::new(),
+            reactions: 0,
         })
     }
 
@@ -923,6 +925,8 @@ impl ClientStateCache {
             icon_url: forum_icon_url(&guild.id, guild.icon_hash()),
             recipient_ids: Vec::new(),
             topics,
+            read_inbox: String::new(),
+            reactions: 0,
         }
     }
 

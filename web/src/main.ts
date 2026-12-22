@@ -140,6 +140,8 @@ import * as Places from './placesView'
 import { PLAYBACK_RATES, adjacentTrack, currentPlayer, trackOf } from './player'
 import { PollState, initialPolls } from './poll'
 import * as Polls from './pollView'
+import * as Reactions from './reactions'
+import { ReactorList } from './reactionsSchema'
 import { type CustomShown, customEmojiIds, markdownOf } from './richText'
 import * as Scheduling from './schedule'
 import { ScheduleState, initialSchedule } from './scheduled'
@@ -147,7 +149,9 @@ import { SendOptions } from './sendOptions'
 import { SendPreviewState, batchesOf } from './sendPreview'
 import * as SendPreview from './sendPreviewView'
 import * as SenderSearch from './senderSearch'
-import { chatShell, folderTabs, loadingShell } from './shellView'
+import { chatShell, loadingShell } from './shellView'
+import * as Shortcuts from './shortcutActions'
+import { ShortcutCapture, ShortcutSettings } from './shortcuts'
 import { LOGIN_KEYS, givesKeys, takesKeys } from './slackLogin'
 import * as Shelf from './stickerShelf'
 import * as Stories from './stories'
@@ -198,6 +202,8 @@ import { topicModel } from './topicSchema'
 import * as Topics from './topics'
 import { activityHandlers, activitySubscriptions } from './typing'
 import { UnreadMark, markOf, markPage } from './unreadMark'
+import * as Unseen from './unseen'
+import { Unseen as UnseenState } from './unseenSchema'
 import { canRecordVideoNotes } from './videoRecorder'
 
 export { Message }
@@ -223,6 +229,10 @@ export const Settings = Schema.Struct({
   onePerPerson: Schema.optional(Schema.Boolean),
   // The phone's address book was imported: read again while allowed.
   phoneContacts: Schema.optional(Schema.Boolean),
+  // The keyboard shortcuts changed from the usual ones (shortcuts.ts).
+  shortcuts: Schema.optional(ShortcutSettings),
+  // A double tap's reaction where the network keeps none (reactions.ts).
+  quickReaction: Schema.optional(Schema.String),
 })
 export type Settings = typeof Settings.Type
 
@@ -474,8 +484,14 @@ export const Model = Schema.Struct({
       x: Schema.Number,
       y: Schema.Number,
       actions: Schema.Option(MessageActions),
+      // Every reaction shows, not only the first ones.
+      everyReaction: Schema.optional(Schema.Boolean),
     }),
   ),
+  // Who reacted to a message, and each account's double tap reaction, by
+  // account (reactions.ts).
+  reactors: Schema.Option(ReactorList),
+  quickReactions: Schema.Record(Schema.String, Schema.String),
   // Messages picked in the open chat, to forward or delete together.
   selection: Schema.Option(
     Schema.Struct({ chatId: Schema.String, ids: Schema.Array(Schema.String) }),
@@ -531,6 +547,8 @@ export const Model = Schema.Struct({
   // its first or newest message float over it), and a count bumped to
   // scroll it back to the newest.
   threadAtEnd: Schema.Boolean,
+  // The open chat's mentions and reactions not seen yet (unseen.ts).
+  unseen: Schema.Option(UnseenState),
   endNonce: Schema.Number,
   // The open chat's "Unread messages" line (unreadMark.ts).
   unreadMark: Schema.Option(UnreadMark),
@@ -556,6 +574,10 @@ export const Model = Schema.Struct({
   settings: Settings,
   settingsOpen: Schema.Boolean,
   settingsTab: SettingsTab,
+  // The shortcut in the settings that waits for its new keys.
+  shortcutCapture: Schema.Option(ShortcutCapture),
+  // The chat chosen last with the keyboard, whose row the list shows.
+  listScroll: Schema.Struct({ id: Schema.String, nonce: Schema.Number }),
   // Which account is it for? (accountManager.ts)
   accountChooser: Schema.Option(AccountChooser),
   // "Go to the first message" loading a chat's whole history: how far, of
@@ -710,9 +732,10 @@ const openChatStep = (
     id,
   )
   // Opening a chat marked unread by hand clears the mark, as in Telegram.
+  const asked = Unseen.askUnseen(presence, id)
   const next =
     face?.markedUnread === true && !isGhost(model, id)
-      ? presence
+      ? asked
           .evolve({
             faces: faces =>
               faces.map(item =>
@@ -727,7 +750,7 @@ const openChatStep = (
               archived: face.archived === true,
             }),
           )
-      : presence
+      : asked
   return known
     ? // Messages that came while another account was selected have not
       // loaded their files or asked about their links yet.
@@ -767,6 +790,8 @@ const noStickers = {
 const leftChat = {
   threadAtEnd: true,
   unreadMark: Option.none(),
+  unseen: Option.none(),
+  reactors: Option.none(),
   profile: Option.none(),
   // A round video plays in its thread: it stops when the chat is left.
   roundVideo: Option.none(),
@@ -1693,6 +1718,19 @@ const loadFiles = (
     ),
   )
 }
+/** The photos of people in a list. */
+export const loadPeople = (
+  $: Component.Step<Model, Message, never>,
+  people: ReadonlyArray<{ readonly photo?: number | undefined }>,
+): Component.Step<Model, Message, never> =>
+  loadFiles(
+    $,
+    $.model.selectedAccountId,
+    people.map(({ photo }) =>
+      photo === undefined ? undefined : { fileId: photo, mime: 'image/jpeg' },
+    ),
+  )
+
 /**
  * Loads files a tap asks for: as `loadFiles`, but one whose download
  * failed before is tried again (the page never retries one by itself).
@@ -1863,8 +1901,22 @@ const loadOwnPhoto = (
     avatarFiles(faces.filter(face => own.has(face.id))),
   )
 }
+/** Marks these messages of a chat read, whatever they are. */
+export const markMessages = (
+  $: Component.Step<Model, Message, never>,
+  chatId: string,
+  messageIds: ReadonlyArray<string>,
+): Component.Step<Model, Message, never> =>
+  $.run(
+    MarkRead.make({
+      accountId: $.model.selectedAccountId,
+      chatId,
+      messageIds,
+    }),
+  )
+
 /** Marks the newest incoming messages read while their chat is open. */
-const markOpenRead = (
+export const markOpenRead = (
   $: Component.Step<Model, Message, never>,
   chatId: string,
   lines: ReadonlyArray<ChatLine>,
@@ -1873,6 +1925,10 @@ const markOpenRead = (
   const ids = lines.flatMap(line =>
     !line.mine && line.id !== undefined ? [line.id] : [],
   )
+  // Which of them mention this account is asked first (unseen.ts).
+  if (Unseen.holdsReads(model, chatId)) {
+    return $
+  }
   // Lines of a chat that is not open are read when it opens.
   if (model.fixturePreview || !Option.contains(model.maybeOpenChatId, chatId)) {
     return $
@@ -2893,7 +2949,11 @@ const applyLive = (
                     },
               ),
       })
-      return next
+      return Unseen.moreUnseen(
+        next,
+        face.id,
+        $.model.faces.find(known => known.id === face.id),
+      )
     }
     case 'Opened': {
       // A voice or round video message played: by the other side for one
@@ -3156,6 +3216,47 @@ export const toggleReaction = (
     : [...without, { emoji, count: 1, chosen: true }]
 }
 
+/** Adds this account's reaction or takes it back: one at a time, as
+ * Telegram's free accounts. */
+export const reactWith = (
+  $: Component.Step<Model, Message, never>,
+  chatId: string,
+  messageId: string,
+  emoji: string,
+): Component.Step<Model, Message, never> => {
+  const { model } = $
+  const line = lineIn(model, chatId, messageId)
+  if (line === undefined) {
+    return $
+  }
+  const before = line.reactions ?? []
+  const had = before.some(
+    reaction => reaction.emoji === emoji && reaction.chosen,
+  )
+  const after = toggleReaction(before, emoji, !had)
+  const next = $.evolve({
+    messageMenu: Option.none(),
+    faces: faces =>
+      mapLines(faces, chatId, lines =>
+        lines.map(known =>
+          known.id === messageId ? { ...known, reactions: after } : known,
+        ),
+      ),
+  })
+  return model.fixturePreview || model.selectedAccountId === ''
+    ? next
+    : next.run(
+        Commands.React.make({
+          accountId: model.selectedAccountId,
+          chatId,
+          messageId,
+          emoji,
+          add: !had,
+          before,
+        }),
+      )
+}
+
 /** A file name's extension for a media type. */
 const extensionOf = (mime: string): string => {
   switch (mime) {
@@ -3184,7 +3285,7 @@ const extensionOf = (mime: string): string => {
  * Scrolls the open thread to a message, highlighted: at once when it is
  * loaded, or after loading the history around it.
  */
-const jumpTo = (
+export const jumpTo = (
   $: Component.Step<Model, Message, never>,
   chatId: string,
   messageId: string,
@@ -3402,9 +3503,11 @@ const openSettings = (
   $: Component.Step<Model, Message, never>,
   settingsTab: SettingsTab,
 ): Component.Step<Model, Message, never> =>
-  Carriage.askCarrierTexts(
-    Clone.askCloneWanted(
-      $.evolve({ ...closedMenus, settingsOpen: true, settingsTab }),
+  Reactions.askQuickReaction(
+    Carriage.askCarrierTexts(
+      Clone.askCloneWanted(
+        $.evolve({ ...closedMenus, settingsOpen: true, settingsTab }),
+      ),
     ),
   )
 
@@ -3658,8 +3761,27 @@ const showStickerTab = (
       )
 }
 
+/** The composer takes a message's text to edit it. */
+const startEdit = (
+  $: Component.Step<Model, Message, never>,
+  chatId: string,
+  messageId: string,
+): Component.Step<Model, Message, never> => {
+  const line = lineIn($.model, chatId, messageId)
+  return line === undefined
+    ? $
+    : storeDraft($).evolve({
+        messageMenu: Option.none(),
+        reply: Option.none(),
+        editing: Option.some({ chatId, messageId }),
+        composerFocus: asked => asked + 1,
+        // Its formatting as markdown, so the edit keeps it.
+        draft: markdownOf(line.text, line.entities),
+      })
+}
+
 /** New settings: applied, and kept for the next visit. */
-const storeSettings = (
+export const storeSettings = (
   $: Component.Step<Model, Message, never>,
   settings: Settings,
 ): Component.Step<Model, Message, never> =>
@@ -3836,6 +3958,21 @@ export const update = AppDef.update({
   ...OwnPhotos.ownPhotoUpdates({ loadFiles }),
   // The account's own bio (ownBio.ts).
   ...OwnBio.ownBioUpdates,
+  // The keyboard shortcuts (shortcutActions.ts).
+  ...Shortcuts.shortcutUpdates,
+  ...Unseen.unseenUpdates,
+  ...Reactions.reactionUpdates,
+  PressedChat: ($, { id }) =>
+    openChatStep(
+      $.evolve({ listScroll: ({ nonce }) => ({ id, nonce: nonce + 1 }) }),
+      id,
+    ),
+  CheckedEditLast: ($, { chatId, messageId, canEdit }) =>
+    !Option.contains($.model.maybeOpenChatId, chatId) || $.model.draft !== ''
+      ? $
+      : canEdit
+        ? startEdit($, chatId, messageId)
+        : $.evolve({ notice: 'This message cannot be edited' }),
   // What goes through the phone's carrier (carriage.ts).
   ...Carriage.carriageUpdates,
   // The composer's attach menu (attachMenu.ts).
@@ -4115,7 +4252,15 @@ export const update = AppDef.update({
       openSaved,
     ),
   ClickedAccounts: $ => openSettings($, 'Accounts'),
-  ClickedSettingsTab: ($, { tab }) => $.evolve({ settingsTab: tab }),
+  ClickedSettingsTab: ($, { tab }) =>
+    Reactions.askQuickReaction(
+      $.evolve({
+        ...closedMenus,
+        settingsOpen: true,
+        settingsTab: tab,
+        shortcutCapture: Option.none(),
+      }),
+    ),
   ClosedAccountChooser: $ => $.evolve({ accountChooser: Option.none() }),
   ChoseAccount: ($, { accountId }) => {
     const chooser = Option.getOrUndefined($.model.accountChooser)
@@ -5450,7 +5595,8 @@ export const update = AppDef.update({
         ),
     }),
   // Load the page before the oldest message once the top rows are on screen.
-  ScrolledThread: (step, { id, first, atEnd }) => {
+  ScrolledThread: (scrolled, { id, first, atEnd, seen }) => {
+    const step = Unseen.seenUnseen(scrolled, id, seen ?? [])
     const { model } = step
     // Away from the newest, buttons to the first and newest message show.
     // Its end once seen, the thread follows new messages, no longer kept
@@ -5702,19 +5848,7 @@ export const update = AppDef.update({
     }),
   ClickedCancelReply: $ => $.evolve({ reply: Option.none() }),
   // The composer takes the message's text; Send saves it.
-  ClickedEdit: ($, { chatId, messageId }) => {
-    const line = lineIn($.model, chatId, messageId)
-    return line === undefined
-      ? $
-      : storeDraft($).evolve({
-          messageMenu: Option.none(),
-          reply: Option.none(),
-          editing: Option.some({ chatId, messageId }),
-          composerFocus: asked => asked + 1,
-          // Its formatting as markdown, so the edit keeps it.
-          draft: markdownOf(line.text, line.entities),
-        })
-  },
+  ClickedEdit: ($, { chatId, messageId }) => startEdit($, chatId, messageId),
   ClickedCancelEdit: $ => editLeft($),
   EditedMessage: ($, { chatId, line }) =>
     loadLineAssets(
@@ -5848,40 +5982,8 @@ export const update = AppDef.update({
         )
   },
   ClosedDeleteDialog: $ => $.evolve({ deleting: Option.none() }),
-  // This account's reaction: one at a time, as Telegram's free accounts.
-  ClickedReaction: ($, { chatId, messageId, emoji }) => {
-    const { model } = $
-    const line = lineIn(model, chatId, messageId)
-    if (line === undefined) {
-      return $
-    }
-    const before = line.reactions ?? []
-    const had = before.some(
-      reaction => reaction.emoji === emoji && reaction.chosen,
-    )
-    const after = toggleReaction(before, emoji, !had)
-    const next = $.evolve({
-      messageMenu: Option.none(),
-      faces: faces =>
-        mapLines(faces, chatId, lines =>
-          lines.map(known =>
-            known.id === messageId ? { ...known, reactions: after } : known,
-          ),
-        ),
-    })
-    return model.fixturePreview || model.selectedAccountId === ''
-      ? next
-      : next.run(
-          Commands.React.make({
-            accountId: model.selectedAccountId,
-            chatId,
-            messageId,
-            emoji,
-            add: !had,
-            before,
-          }),
-        )
-  },
+  ClickedReaction: ($, { chatId, messageId, emoji }) =>
+    reactWith($, chatId, messageId, emoji),
   FailedReaction: ($, { chatId, messageId, reactions, error }) =>
     $.evolve({
       error,
@@ -6472,7 +6574,8 @@ export const update = AppDef.update({
     })
   },
   ClickedSettings: $ => openSettings($, 'General'),
-  ClosedSettings: $ => $.evolve({ settingsOpen: false }),
+  ClosedSettings: $ =>
+    $.evolve({ settingsOpen: false, shortcutCapture: Option.none() }),
   ToggledGhost: $ =>
     storeSettings($, { ...$.model.settings, ghost: !$.model.settings.ghost }),
   ToggledGhostChat: ($, { chatId }) => {
@@ -6788,6 +6891,8 @@ export const initialModel: Model = {
   ownPhotos: Option.none(),
   carrierTexts: {},
   ownBio: Option.none(),
+  shortcutCapture: Option.none(),
+  listScroll: { id: '', nonce: 0 },
   chatInfos: {},
   profile: Option.none(),
   roundVideo: Option.none(),
@@ -6845,6 +6950,9 @@ export const initialModel: Model = {
   translations: {},
   shownEarlier: [],
   threadAtEnd: true,
+  unseen: Option.none(),
+  reactors: Option.none(),
+  quickReactions: {},
   endNonce: 0,
   unreadMark: Option.none(),
   jump: Option.none(),
@@ -6908,7 +7016,7 @@ const storedSettings = (): Settings => {
   }
 }
 
-const showLogin = (model: Model): boolean =>
+export const showLogin = (model: Model): boolean =>
   model.login._tag !== 'Closed' || Array.isReadonlyArrayEmpty(model.accounts)
 
 /**
@@ -7002,6 +7110,9 @@ export const backMessage = (model: Model): Option.Option<Message> => {
   }
   if (Option.isSome(model.deleting)) {
     return Option.some(Message.ClosedDeleteDialog())
+  }
+  if (Option.isSome(model.reactors)) {
+    return Option.some(Message.ClosedReactors())
   }
   if (Option.isSome(model.deletingChat)) {
     return Option.some(Message.ClosedDeleteChatDialog())
@@ -7148,6 +7259,7 @@ export const view = (h: Html.H<Message>, model: Model) =>
         : [
             Overlays.messageMenu(model, h),
             Overlays.chatMenu(model, h),
+            Reactions.reactorsDialog(model, h),
             Overlays.deleteDialog(model, h),
             Overlays.deleteChatDialog(model, h),
             PeopleView.newGroupDialog(model, h),
@@ -7407,62 +7519,6 @@ const onlineSubscriptions = (model: Model) =>
         )
       })
 
-/** Ctrl+1 selects All, Ctrl+2 to Ctrl+8 the next folder tabs, as in Telegram Desktop. */
-/**
- * The page's keyboard shortcuts, in one Subscription: every `shortcuts`
- * listens under the same key, and two Subscriptions sharing a key fail the
- * page (it went blank when the viewer opened over the folder shortcuts).
- * The media viewer's keys while it is open; otherwise Ctrl+1 for All and
- * Ctrl+2 to Ctrl+8 for the next folder tabs, and Esc for what is open on
- * top (a menu, a dialog, the profile).
- */
-const keyboardShortcuts = (model: Model) => {
-  if (Option.isNone(model.viewer) && Option.isSome(model.stories.viewer)) {
-    return [
-      HtmlSubscription.shortcuts([
-        { key: 'Escape', message: Message.ClosedStories(), whileTyping: true },
-        { key: 'ArrowLeft', message: Message.SteppedStory({ step: -1 }) },
-        { key: 'ArrowRight', message: Message.SteppedStory({ step: 1 }) },
-      ]),
-    ]
-  }
-  if (Option.isSome(model.viewer)) {
-    return [
-      HtmlSubscription.shortcuts([
-        {
-          key: 'Escape',
-          message: Message.ClosedViewer(),
-          whileTyping: true,
-        },
-        { key: 'ArrowLeft', message: Message.SteppedViewer({ step: -1 }) },
-        { key: 'ArrowRight', message: Message.SteppedViewer({ step: 1 }) },
-      ]),
-    ]
-  }
-  const folders =
-    model.starting || showLogin(model) || model.archiveOpen
-      ? []
-      : folderTabs(model)
-          .slice(0, 8)
-          .map(({ key }, index) => ({
-            key: String(index + 1),
-            ctrl: true,
-            message: Message.ClickedFolder({ folder: key }),
-          }))
-  // Esc closes what is open on top, as in Telegram Desktop: a menu, a
-  // dialog, the profile, a recording (what Back closes), but never the open
-  // chat itself. Also while typing: a menu opened from the composer.
-  const escape = Option.match(backMessage(model), {
-    onNone: () => [],
-    onSome: message =>
-      message._tag === 'ClickedBack'
-        ? []
-        : [{ key: 'Escape', message, whileTyping: true }],
-  })
-  const keys = [...folders, ...escape]
-  return keys.length === 0 ? [] : [HtmlSubscription.shortcuts(keys)]
-}
-
 // A notice shows this long.
 const NOTICE_FOR = '2500 millis'
 
@@ -7592,7 +7648,7 @@ export const subscriptions = ({ model }: { readonly model: Model }) => {
         }),
       ],
     }),
-    ...keyboardShortcuts(model),
+    Shortcuts.shortcutSubscription(model),
   ]
   if (id === '') {
     return typing

@@ -664,7 +664,8 @@ async fn peer_op_inner(peer: &MockPeer, op: &str, body: Value) -> Result<Value> 
         }
         "reply" => {
             let to: String = arg(&body, "to")?;
-            json!({ "id": peer.reply(&need_conversation(&chat)?, &to, &text()?).await? })
+            let quote: Option<String> = arg_or(&body, "quote", None)?;
+            json!({ "id": peer.reply_to_part(&chat, &to, quote, &text()?)? })
         }
         "edit" => {
             let new_text: String = arg(&body, "newText")?;

@@ -221,6 +221,9 @@ pub struct Msg {
     pub link_media: Option<LinkMedia>,
     /// Deleted by the chat's auto-delete timer at this time.
     pub expires: Option<i32>,
+    /// `crate::chat_view`.
+    #[serde(default)]
+    pub extra: crate::chat_view::Extra,
 }
 
 /// The gap between one message id of a chat and the next, as TDLib's: a
@@ -466,6 +469,9 @@ pub struct World {
     /// A's accounts that may send SMS and MMS (`crate::carriage`).
     #[serde(default)]
     pub carrier_texts: BTreeSet<String>,
+    /// Saved GIFs and the quick reaction (`crate::chat_view`).
+    #[serde(default)]
+    pub kept: crate::chat_view::Kept,
     /// Made by `crate::heavy`: written to disk only when asked.
     #[serde(default)]
     pub heavy: bool,
@@ -677,6 +683,7 @@ pub struct Content {
     /// A big file whose upload takes a while: the message stays pending
     /// (only A has it, marked sending) until `State::finish_upload`.
     pub uploading: bool,
+    pub extra: crate::chat_view::Extra,
 }
 
 impl Content {
@@ -1083,7 +1090,7 @@ impl State {
         self.unread_messages(chat, who, thread).count() as i32
     }
 
-    fn unread_messages<'a>(
+    pub(crate) fn unread_messages<'a>(
         &'a self,
         chat: &'a ChatData,
         who: Who<'a>,
@@ -1147,6 +1154,20 @@ impl State {
         .into()
     }
 
+    /// "Read up to this message" as the posed network says it: Telegram's
+    /// ids are in order; the others say up to when
+    /// (`crm_chat_core::ReadMark`).
+    fn mark_of(&self, chat: &ChatData, read: u64) -> String {
+        if read == 0 {
+            String::new()
+        } else if self.pose == crm_chat_core::Network::Telegram {
+            read.to_string()
+        } else {
+            let read = chat.messages.iter().rev().find(|m| m.id <= read);
+            read.map_or_else(String::new, |m| format!("@{}", m.date))
+        }
+    }
+
     /// The chat's row as `who` sees it.
     pub fn preview(&self, chat: &ChatData, who: Who) -> ChatPreview {
         let last = chat
@@ -1194,16 +1215,7 @@ impl State {
             muted: member.muted,
             folders: chat.folders.clone(),
             marked_unread: member.marked_unread,
-            // Telegram's ids are in order; the others say up to when
-            // (`crm_chat_core::ReadMark`).
-            read_outbox: if read_outbox == 0 {
-                String::new()
-            } else if self.pose == crm_chat_core::Network::Telegram {
-                read_outbox.to_string()
-            } else {
-                let read = chat.messages.iter().rev().find(|m| m.id <= read_outbox);
-                read.map_or_else(String::new, |m| format!("@{}", m.date))
-            },
+            read_outbox: self.mark_of(chat, read_outbox),
             auto_delete: chat.auto_delete,
             can_delete_for_all: chat.kind == ChatKind::Dialog || chat.owner == who.user,
             forum: chat.forum,
@@ -1224,6 +1236,8 @@ impl State {
             } else {
                 0
             },
+            read_inbox: self.mark_of(chat, self.read_mark(chat, who)),
+            reactions: self.unseen_reactions(chat, who),
         }
     }
 
@@ -1346,19 +1360,17 @@ impl State {
             }
             media
         });
-        let reply = m
-            .reply_to
-            .and_then(|id| chat.msg(id))
-            .map(|original| Reply {
-                message_id: shown(original.id),
-                chat_id: String::new(),
-                sender: name_of(&original.from).into(),
-                text: if original.deleted {
-                    String::new()
-                } else {
-                    Self::line_of(original)
-                },
-            });
+        let reply = self.answered(chat, m).map(|(original, elsewhere)| Reply {
+            message_id: shown(original.id),
+            chat_id: elsewhere.map_or_else(String::new, |key| Self::chat_id(who, key, None)),
+            sender: name_of(&original.from).into(),
+            text: match &m.extra.quote {
+                Some(quote) => quote.text.clone(),
+                None if original.deleted => String::new(),
+                None => Self::line_of(original),
+            },
+            quoted: m.extra.quote.is_some(),
+        });
         let comments = (chat.kind == ChatKind::Channel && m.thread.is_none()).then(|| {
             let thread = format!("c{}", m.id);
             chat.messages
@@ -1780,6 +1792,7 @@ impl State {
             saved_from: content.saved_from,
             expires,
             carriage,
+            extra: content.extra,
             ..Msg::default()
         });
         if let Some(schedule) = content.schedule {
@@ -2322,7 +2335,7 @@ impl State {
                 comments: None,
             })
         });
-        Ok(())
+        self.reaction_seen(key, id, who.user, add)
     }
 
     pub fn pin_message(&mut self, who: Who, key: &str, id: u64, pinned: bool) -> Result<()> {
@@ -2915,6 +2928,8 @@ impl State {
                     "silent": m.silent,
                     "forwarded": m.forward.is_some(),
                     "replyTo": m.reply_to.map(|r| r.to_string()),
+                    "quote": m.extra.quote.as_ref().map(|quote| quote.text.clone()),
+                    "replyFrom": m.extra.reply_from.as_ref().map(|(key, _)| key.clone()),
                     "thread": m.thread,
                     "pinned": m.pinned,
                     "kind": m.media.as_ref().map(|media| media.kind),

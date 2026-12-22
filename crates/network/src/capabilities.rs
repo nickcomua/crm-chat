@@ -401,6 +401,21 @@ pub trait Stickers: MaybeSendSync {
         sticker: StickerItem,
         reply_to: Option<&str>,
     ) -> Result<Message>;
+
+    /// [`send_sticker`](Self::send_sticker) with the options of any other
+    /// message (silent, a quote, a reply in another chat). By default they
+    /// are left out.
+    async fn send_sticker_as(
+        &self,
+        id: &str,
+        chat_id: &str,
+        sticker: StickerItem,
+        reply_to: Option<&str>,
+        options: &SendOptions,
+    ) -> Result<Message> {
+        let _ = options;
+        self.send_sticker(id, chat_id, sticker, reply_to).await
+    }
 }
 
 /// Custom emoji in text (`customEmoji`).

@@ -189,6 +189,7 @@ mod tests {
         let options = send_options(&SendOptions {
             silent: true,
             schedule: None,
+            ..Default::default()
         })
         .expect("options");
         assert!(options.disable_notification);
@@ -202,6 +203,7 @@ mod tests {
             schedule: Some(Schedule::At {
                 date: 1_800_000_000,
             }),
+            ..Default::default()
         })
         .expect("options");
         assert!(!at.disable_notification);
@@ -234,6 +236,7 @@ mod tests {
                 schedule: Some(Schedule::At {
                     date: 1_800_000_000
                 }),
+                ..Default::default()
             }
         );
         let online: SendOptions = serde_json::from_value(serde_json::json!({
