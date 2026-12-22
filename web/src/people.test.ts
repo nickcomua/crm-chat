@@ -115,7 +115,18 @@ test('blocking someone is asked first, and Back takes it back', () => {
 test('a message request is deleted through answer_request', () => {
   Effect.gen(function* () {
     const s = yield* Story.make(App, {})
-    s.given(signedIn).send(Message.ClickedDeleteRequest({ chatId: 'a:b' }))
+    // Its Delete asks first; Cancel and Back leave the request.
+    s.given(signedIn).send(Message.AskedDeleteRequest({ chatId: 'a:b' }))
+    expect(pendingArgs(s, 'DeleteRequest')).toEqual([])
+    expect(backMessage(s.model)).toEqual(
+      Option.some(Message.ClosedDeleteRequest()),
+    )
+    s.send(Message.ClosedDeleteRequest())
+    expect(Option.isNone(s.model.people.deletingRequest)).toBe(true)
+    s.send(Message.AskedDeleteRequest({ chatId: 'a:b' })).send(
+      Message.ClickedDeleteRequest({ chatId: 'a:b' }),
+    )
+    expect(Option.isNone(s.model.people.deletingRequest)).toBe(true)
     expect(pendingArgs(s, 'DeleteRequest')).toEqual([
       { accountId: 'a', chatId: 'a:b' },
     ])

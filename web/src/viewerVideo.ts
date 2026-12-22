@@ -157,9 +157,11 @@ const SOUND_PATH =
   'M4 9.5h3.5L12 5.5v13l-4.5-4H4zM15.5 9.5a3.5 3.5 0 0 1 0 5M18 7a7 7 0 0 1 0 10'
 const MUTED_PATH = 'M4 9.5h3.5L12 5.5v13l-4.5-4H4zM16 9.5l5 5M21 9.5l-5 5'
 
-// The player fits the viewer's box (its `--tg-viewer-*`, or the screen).
+// The player fits the viewer's box (its `--tg-viewer-*`, or the screen),
+// and is never smaller than its controls need: a very small video has them
+// under it, not squeezed over its picture.
 const ROOT =
-  'tg-viewer-video relative flex w-fit max-h-[var(--tg-viewer-h,100dvh)] max-w-[var(--tg-viewer-w,100vw)] items-center justify-center outline-none select-none [-webkit-tap-highlight-color:transparent]'
+  'tg-viewer-video relative flex w-fit min-h-[min(15rem,var(--tg-viewer-h,100dvh))] min-w-[min(18.5rem,var(--tg-viewer-w,100vw))] max-h-[var(--tg-viewer-h,100dvh)] max-w-[var(--tg-viewer-w,100vw)] items-center justify-center outline-none select-none [-webkit-tap-highlight-color:transparent]'
 const VIDEO =
   'tg-viewer-media block max-h-[var(--tg-viewer-h,100dvh)] max-w-[var(--tg-viewer-w,100vw)] object-contain'
 const BIG_PLAY =

@@ -46,7 +46,6 @@ import {
   moreIcon,
   musicIcon,
   networkIcon,
-  phoneIcon,
   pinIcon,
   refreshIcon,
   searchIcon,
@@ -305,9 +304,14 @@ const chatRowBase =
 const resultRowBase =
   'group/row flex items-center gap-3 rounded-xl px-3 py-[0.5625rem]'
 
+// A dark emoji (a contact's silhouette) is all but lost on the selected
+// row's colour: a thin light edge sets each apart.
+const DARK_EMOJI =
+  '[&_.tg-emoji]:[filter:drop-shadow(0_0_1px_var(--tg-selected-text))_drop-shadow(0_0_1px_var(--tg-selected-text))]'
+
 const chatRowClass = (selected: boolean): string =>
   selected
-    ? `${chatRowBase} chat-row-selected cursor-pointer bg-tg-selected text-tg-selected-text`
+    ? `${chatRowBase} chat-row-selected cursor-pointer bg-tg-selected text-tg-selected-text ${DARK_EMOJI}`
     : `${chatRowBase} cursor-pointer hover:bg-tg-hover`
 
 const rowMetaClass =
@@ -1555,13 +1559,6 @@ export const chatShell = (model: Model, h: Html.H<Message>) => {
                                       h,
                                     )
                                   : null,
-                                iconButton(
-                                  'Call',
-                                  false,
-                                  Message.ClickedCall(),
-                                  phoneIcon(h),
-                                  h,
-                                ),
                                 // Last, so it coming and going moves no
                                 // other button.
                                 face.scheduled === true &&

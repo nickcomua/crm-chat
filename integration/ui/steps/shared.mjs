@@ -867,6 +867,8 @@ export const shared = [
       await openRequests(w)
       const list = w.page.getByRole('region', { name: 'Message requests', exact: true })
       await list.getByRole('button', { name: 'Delete', exact: true }).first().click()
+      // It asks first.
+      await w.page.getByRole('dialog', { name: 'Delete the request?', exact: true }).getByRole('button', { name: 'Delete', exact: true }).click()
     },
   ],
   // People: the page's "Search on networks" and each person's buttons.
