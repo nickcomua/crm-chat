@@ -5,11 +5,9 @@ Feature: Menus, Details and Settings
     And A is online
     And A has the chat with B open
 
-  Scenario: Call says calls are not supported, and does nothing else
-    When A chooses Call
-    Then a notice says calls are not supported yet
-    And the notice goes by itself within 10 seconds
-    And no dialog opens, no message is sent, and the chat stays open
+  # No network's client here calls: a button that only says so is not shown.
+  Scenario: Nothing offers a call
+    Then the chat's header and menu offer no call
 
   Scenario: The menu's last line names the build
     When A opens the menu

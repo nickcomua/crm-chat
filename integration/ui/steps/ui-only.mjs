@@ -443,7 +443,14 @@ export const uiOnly = [
     await w.entry('Auto-delete').click()
     await w.page.getByRole('menuitemradio', { name: a.text(0) }).first().click()
   }],
-  [/^A chooses Call$/u, async w => w.page.getByRole('button', { name: 'Call', exact: true }).click()],
+  [/^the chat's header and menu offer no call$/u, async w => {
+    await w.page.getByRole('button', { name: 'Chat menu', exact: true }).waitFor({ timeout: DEFAULT })
+    await w.chatMenu()
+    const calls = await w.page.locator('.tg-open-chat button, [role=menu] button').evaluateAll(all =>
+      all.map(button => button.getAttribute('aria-label') ?? button.textContent ?? '').filter(name => /\bcall\b/iu.test(name)))
+    if (calls.length > 0) throw new Error(`offers ${calls.join(', ')}`)
+    await w.page.press('Escape')
+  }],
   [/^A chooses Clear$/u, async w => w.page.getByRole('button', { name: 'Clear', exact: true }).first().click()],
   [
     /^A chooses (Edit|Reply|Delete) on "([^"]*)"$/u,
@@ -540,12 +547,41 @@ export const uiOnly = [
     await w.page.press('Escape')
     if (checked.length !== 1 || !checked[0].includes('1 day')) throw new Error(`checked: ${checked.join(', ')}`)
   }],
-  [/^a notice says calls are not supported yet$/u, async w => eventually(DEFAULT, async () => /call/i.test(await w.pageText()) && /not supported|not yet/i.test(await w.pageText()), 'the notice')],
-  [/^no dialog opens, no message is sent, and the chat stays open$/u, async w => stays(DEFAULT, async () => (await w.page.locator('[role=dialog][aria-modal=true]').count()) === 0 && (await w.openTitle()) !== undefined, 'nothing happens')],
-  [/^the notice goes by itself$/u, async (w, a) => eventually(a.bound(), async () => (await w.page.locator('button[role=status]').count()) === 0, 'the notice goes')],
 
   // Navigation.
   [/^A goes back$/u, async w => w.page.getByRole('button', { name: 'Back', exact: true }).first().click()],
+  [/^the unread messages are marked above "([^"]*)", (in view|at the end)$/u, async (w, a) => {
+    const thread = w.page.locator('.tg-open-chat')
+    await thread.locator('.tg-unread-mark').first().waitFor({ timeout: DEFAULT })
+    await eventually(DEFAULT, async () => {
+      const seen = await thread.evaluate((el, end) => {
+        const marks = [...el.querySelectorAll('.tg-unread-mark')]
+        const mark = marks[0]
+        const view = mark?.closest('.tg-scroll')?.getBoundingClientRect()
+        const box = mark?.getBoundingClientRect()
+        const messages = [...el.querySelectorAll('.tg-message')]
+        const below = messages.find(message => mark?.compareDocumentPosition(message) & Node.DOCUMENT_POSITION_FOLLOWING)
+        const last = messages.at(-1)?.getBoundingClientRect()
+        return {
+          marks: marks.length,
+          below: below?.textContent ?? '',
+          markInView: box !== undefined && view !== undefined && box.top >= view.top - 1 && box.bottom <= view.bottom + 1,
+          atEnd: last !== undefined && view !== undefined && last.bottom <= view.bottom + 1,
+          end,
+        }
+      }, a.text(1) === 'at the end')
+      return (seen.marks === 1 && seen.below.includes(a.text(0)) && seen.markInView && (!seen.end || seen.atEnd)) || { seen }
+    }, `the line stands above ${a.text(0)}`)
+  }],
+  [/^no message is marked unread$/u, async w => eventually(DEFAULT, async () => (await w.page.locator('.tg-unread-mark').count()) === 0, 'the line is gone')],
+  [/^deleting B's message request asks first, and Cancel leaves it$/u, async w => {
+    const list = w.page.getByRole('region', { name: 'Message requests', exact: true })
+    await list.getByRole('button', { name: 'Delete', exact: true }).first().click()
+    const dialog = w.page.getByRole('dialog', { name: 'Delete the request?', exact: true })
+    await dialog.waitFor({ timeout: DEFAULT })
+    await dialog.getByRole('button', { name: 'Cancel', exact: true }).click()
+    await stays(2_000, async () => (await list.getByRole('button', { name: 'Accept', exact: true }).count()) === 1, 'the request stays')
+  }],
   [/^A goes back to the chats$/u, async w => w.back()],
   [/^A presses Escape$/u, async w => w.page.press('Escape')],
   [/^A presses the phone's Back$/u, skipOn(['web', 'desktop'], "the phone's Back is Android's")],
@@ -599,6 +635,7 @@ export const uiOnly = [
     await w.page.swipe(pane.x + pane.width * 0.15, y, pane.x + pane.width * 0.9, y)
   }],
   [/^the profile is closed$/u, async w => eventually(DEFAULT, async () => (await w.page.getByRole('complementary', { name: 'Profile' }).count()) === 0, 'the profile is closed')],
+  [/^B has sent a GIF with no still$/u, async w => w.peer('b', 'send_media', { chat: 'direct', ...(await gifMedia()) })],
   [/^A opens the profile of the chat with B$/u, async w => (await w.open(B_ROW), w.page.getByRole('button', { name: 'Chat info' }).click())],
   [/^A opens the profile of A's own notes and chooses the chat with B$/u, async w => {
     await w.open({ kind: 'notes' })
@@ -612,6 +649,18 @@ export const uiOnly = [
     if (selected !== 'true' || (await profile.getByRole('tab', { name: 'Messages' }).count()) > 0) throw new Error('the Chats tab is not alone')
   }],
   [/^the messages saved from the chat with B show$/u, async w => eventually(DEFAULT, async () => (await w.page.locator('.tg-saved-message, .tg-saved-topic').count()) > 0, 'the saved messages show')],
+  [/^the profile's GIFs tab shows each GIF's picture$/u, async w => {
+    const profile = w.page.getByRole('complementary', { name: 'Profile' })
+    await openProfileTab(profile, 'GIFs')
+    const cells = profile.locator('.tg-shared-cell')
+    await eventually(DEFAULT, async () => {
+      const seen = await cells.evaluateAll(all => all.map(cell => {
+        const picture = cell.querySelector('img, video')
+        return picture === null ? 'blank' : (picture.naturalWidth ?? (picture.readyState >= 2 ? picture.videoWidth : 0)) > 0 ? 'shown' : 'empty'
+      }))
+      return (seen.length > 0 && seen.every(cell => cell === 'shown')) || { seen }
+    }, 'the GIFs show')
+  }],
   [/^the profile's Media tab lists B's last photo$/u, async w => {
     const profile = w.page.getByRole('complementary', { name: 'Profile' })
     await openProfileTab(profile, 'Media')
@@ -682,7 +731,7 @@ export const uiOnly = [
   [/^A goes back to change its number$/u, async w => w.page.getByRole('button', { name: 'Change number', exact: true }).click()],
   [/^A's number is still there to correct$/u, async w => {
     const field = w.page.getByLabel('Phone number', { exact: true })
-    await eventually(10_000, async () => (await field.count()) > 0 && (await field.inputValue()) === '5550100', 'the number is in its field')
+    await eventually(10_000, async () => (await field.count()) > 0 && (await field.evaluate(el => el.value)) === '5550100', 'the number is in its field')
   }],
   [/^A types its number, code and password, each with Enter$/u, async w => {
     await firstField(w, 'Phone number')
@@ -1261,6 +1310,22 @@ export const uiOnly = [
     await video.click()
   }],
   [/^the clip plays in the viewer, its picture moving on$/u, async w => clipPlays(w, 0, 60_000)],
+  [/^the viewer's controls have room and leave the video's middle free$/u, async w => {
+    const controls = viewerControls(w)
+    const measured = await controls.evaluate(bar => {
+      const row = [...bar.querySelectorAll('button')].map(button => button.getBoundingClientRect())
+      const outer = bar.getBoundingClientRect()
+      const picture = bar.parentElement.querySelector('video').getBoundingClientRect()
+      return {
+        inside: row.every(box => box.left >= outer.left && box.right <= outer.right),
+        apart: row.every((box, at) => at === 0 || box.left >= row[at - 1].right),
+        middle: picture.top + picture.height / 2 < outer.top,
+        picture: [picture.width, picture.height],
+        controls: [outer.width, outer.height],
+      }
+    })
+    if (!measured.inside || !measured.apart || !measured.middle) throw new Error(`the controls are squeezed: ${JSON.stringify(measured)}`)
+  }],
   [/^A seeks the viewer's clip (on|back) to (\d+) seconds$/u, async (w, a) => {
     const seek = viewerControls(w).getByRole('slider', { name: 'Seek' })
     const box = await seek.boundingBox()
