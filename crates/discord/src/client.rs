@@ -100,7 +100,13 @@ impl Client {
             ))
         })?;
 
-        let rest = Self::rest_for(&store, &mut session).await?;
+        #[allow(unused_mut)]
+        let mut rest = Self::rest_for(&store, &mut session).await?;
+        // A test's own server answers both.
+        #[cfg(test)]
+        if let Some(host) = gateway.strip_prefix("ws://") {
+            rest.api_base = format!("http://{host}/api/v9");
+        }
 
         // The Gateway and REST share one session: a token READY rotates is
         // the one the next request sends.
@@ -262,7 +268,31 @@ impl Client {
         let forum_id = self.resolve_forum_id(target_id).await?;
         let wire = self
             .rest
-            .send_text(target_id, text, None, forum_id.as_deref())
+            .send_text(
+                target_id,
+                text,
+                None,
+                forum_id.as_deref(),
+                &snowflake::generate_nonce(),
+            )
+            .await?;
+        let self_id = self.self_user_id().await;
+        Ok(message_from_wire(&wire, &self_id, forum_id.as_deref()))
+    }
+
+    /// Sends a text, as a reply when one is named, under a nonce of the
+    /// caller's: the same one when it is tried again.
+    pub(crate) async fn send_text_as(
+        &self,
+        nonce: &str,
+        target_id: &str,
+        text: &str,
+        reply_to: Option<&str>,
+    ) -> Result<Message> {
+        let forum_id = self.resolve_forum_id(target_id).await?;
+        let wire = self
+            .rest
+            .send_text(target_id, text, reply_to, forum_id.as_deref(), nonce)
             .await?;
         let self_id = self.self_user_id().await;
         Ok(message_from_wire(&wire, &self_id, forum_id.as_deref()))
@@ -283,6 +313,7 @@ impl Client {
                 text,
                 Some(reply_to_message_id),
                 forum_id.as_deref(),
+                &snowflake::generate_nonce(),
             )
             .await?;
         let self_id = self.self_user_id().await;
@@ -742,6 +773,16 @@ impl Client {
         gw.commands
             .send(GatewayCommand::DropConnection)
             .map_err(|_| Error::Gateway("gateway command channel closed".to_owned()))
+    }
+
+    /// Takes the network away, or gives it back (`Network::lose_network`).
+    #[cfg(any(test, feature = "testing"))]
+    pub(crate) fn lose_network(&self, lost: bool) -> Result<()> {
+        self.rest.lose_network(lost);
+        if lost {
+            self.drop_connection()?;
+        }
+        Ok(())
     }
 
     /// Cleanly disconnects the Gateway background task.
