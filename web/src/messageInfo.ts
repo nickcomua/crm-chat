@@ -9,6 +9,7 @@
 import * as Schema from 'effect/Schema'
 
 import { ChatLine, Sender, type StoredFace } from './chatFace'
+import { type Network, networkName } from './networks'
 
 /** Who sent a message, or whom a forward is from. */
 export const DetailsPeer = Schema.Struct({
@@ -122,6 +123,17 @@ export const serverNumber = (id: string | undefined): string => {
     : ''
 }
 
+/**
+ * What a network calls a message: Telegram's own number, elsewhere the id as
+ * it is. '' for one this client made up while the message is on its way.
+ */
+export const shownId = (id: string | undefined, network: Network): string =>
+  network === 'telegram'
+    ? serverNumber(id)
+    : id === undefined || /^(?:local|outbox)-/.test(id)
+      ? ''
+      : id
+
 const MONTHS = [
   'Jan',
   'Feb',
@@ -211,6 +223,7 @@ export const detailRows = (
   line: ChatLine,
   details: MessageDetails | undefined,
   chatId: string,
+  network: Network,
 ): ReadonlyArray<DetailRow> => {
   const rows: Array<DetailRow> = []
   const add = (label: string, value: string, copy?: string) => {
@@ -226,9 +239,9 @@ export const detailRows = (
     add('Edited', 'yes')
   }
   if (line.deleted === true) {
-    add('Deleted', 'in Telegram · kept here')
+    add('Deleted', `in ${networkName[network]} · kept here`)
   }
-  const number = details?.messageId ?? serverNumber(line.id)
+  const number = details?.messageId ?? shownId(line.id, network)
   add('Message ID', number, number)
   const sender = details?.sender
   if (sender !== undefined) {
