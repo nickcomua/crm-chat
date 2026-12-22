@@ -66,7 +66,7 @@ export const offersSteps = [
 
       // A message's menu, once the network said what the message allows.
       const { id } = await eventually(DEFAULT, async () => {
-        const mine = (await w.thread()).messages.find(m => m.text === 'mine to look at' && m.id !== null)
+        const mine = (await w.thread()).messages.find(m => m.text === 'mine to look at' && m.id != null)
         return mine === undefined ? { seen: 'not sent yet' } : { ok: true, id: mine.id }
       }, 'the message is sent')
       await w.messageMenu(id)
