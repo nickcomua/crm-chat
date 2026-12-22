@@ -112,7 +112,7 @@ test('a file that seeks is let go of once the seek is done in WebKitGTK', () => 
   expect(load).toHaveBeenCalledOnce()
 })
 
-test('a served file that stands still while it plays is nudged in WebKitGTK', () => {
+test('a file that stands still while it plays is nudged in WebKitGTK', () => {
   const nudgesOf = (src: string, webKitGtk: boolean) => {
     const { element, state } = video(src)
     state.readyState = 2
@@ -146,7 +146,7 @@ test('a served file that stands still while it plays is nudged in WebKitGTK', ()
   }
   expect(nudgesOf('http://127.0.0.1:4000/clip', true)).toBe(1)
   expect(nudgesOf('http://127.0.0.1:4000/clip', false)).toBe(0)
-  expect(nudgesOf('blob:clip', true)).toBe(0)
+  expect(nudgesOf('blob:clip', true)).toBe(1)
 })
 
 test("the page's own videos are watched in WebKitGTK", () => {

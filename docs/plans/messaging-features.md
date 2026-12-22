@@ -565,7 +565,7 @@ A round video message records in a circle over the thread
 - **A video that stops while it plays in the Linux app.** WebKit pauses its
   player to buffer whenever the queue is not full, and drops the order to
   play on when the data is back before that pause is done. `keepMoving`
-  (`mediaOpening.ts`) nudges a served file that stands still by a seek of 0.05 s, after
+  (`mediaOpening.ts`) nudges what stands still by a seek of 0.05 s, after
   1.5 s and then twice as long each time.
 - **The Linux app's microphone and camera.** WebKitGTK refuses both unless
   the app answers its request, so the shell allows them to its own page

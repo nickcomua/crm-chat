@@ -10,8 +10,8 @@ import { onWebKitGtk } from './webKitGtk'
  *   loads, and opens when tried again. What the network sends is served to
  *   the page instead (`servedMediaUrl` in telegram.ts); a file being sent is
  *   not.
- * - A served file can stop for good while it plays: the player pauses to
- *   buffer, has its data back before that pause is done, and never plays on
+ * - A file can stop for good while it plays: the player pauses to buffer,
+ *   has its data back before that pause is done, and never plays on
  *   (`MediaPlayerPrivateGStreamer::updateStates`). A seek sets it going.
  * - Closing a file while its first data comes in, at the start or after a
  *   seek, freezes the whole page: the page waits for the player's thread,
@@ -133,13 +133,13 @@ const onceSettled = (
 
 const moving = new WeakSet<HTMLMediaElement>()
 
-/** Nudges a served file each time it stands still while it plays, until it
+/** Nudges a file each time it stands still while it plays, until it
  *  is paused or ends. */
 export const keepMoving = (
   media: HTMLMediaElement,
   webKitGtk = onWebKitGtk(),
 ): void => {
-  if (!webKitGtk || !media.src.startsWith('http') || moving.has(media)) {
+  if (!webKitGtk || moving.has(media)) {
     return
   }
   moving.add(media)
