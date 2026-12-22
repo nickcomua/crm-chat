@@ -57,7 +57,11 @@ const save = async w => {
   await saveButton(w).click()
   await eventually(
     DEFAULT,
-    async () => (await panel(w).count()) === 0 || { seen: await panel(w).textContent() },
+    async () => {
+      // One look: asking a panel that has just closed for its text waits.
+      const open = await panel(w).allTextContents()
+      return open.length === 0 || { seen: open }
+    },
     'the bio is saved',
   )
   await closePanel(w)
