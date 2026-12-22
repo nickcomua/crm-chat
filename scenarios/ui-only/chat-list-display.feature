@@ -64,3 +64,11 @@ Feature: How the chat list and header show state
     And the Voice tab lists B's last voice message
     When A plays B's last voice message from the Voice tab
     Then it plays, and the chat stays open behind the profile
+
+  # What a stranger wrote is all there is to choose by: the chat opens once it
+  # is accepted.
+  @needs:requests @needs:thirdAccount
+  Scenario: A message request shows the whole message
+    Given B is a stranger to A
+    When B sends "Hello, we met at the market on Saturday: you asked for the name of the shop with the blue door, and I have found it"
+    Then the message request reads "Hello, we met at the market on Saturday: you asked for the name of the shop with the blue door, and I have found it" in full

@@ -771,6 +771,17 @@ export const uiOnly = [
   }],
   [/^the composer shows it is replying to B$/u, async w => eventually(DEFAULT, async () => /Reply to B|Replying to B|\bB\b/.test(await w.page.locator('.tg-open-chat').textContent()), 'the reply bar')],
   [/^nothing is sent$/u, async w => stays(DEFAULT, async () => (await w.thread()).messages.every(m => !m.mine), 'nothing is sent')],
+  [/^the message request reads "([^"]*)" in full$/u, async (w, a) => {
+    await w.page.getByRole('button', { name: /^Message requests, \d+$/ }).click()
+    const list = w.page.getByRole('region', { name: 'Message requests', exact: true })
+    await eventually(DEFAULT, async () => {
+      const shown = await list.evaluate((region, text) => {
+        const line = [...region.querySelectorAll('li div')].find(el => el.childElementCount === 0 && el.textContent === text)
+        return line === undefined ? region.textContent : line.scrollWidth <= line.clientWidth && line.scrollHeight <= line.clientHeight
+      }, a.text(0))
+      return shown === true ? true : { seen: shown === false ? 'the message is cut' : shown }
+    }, 'the request shows the whole message')
+  }],
   [/^A opens the attach menu$/u, async w => {
     await w.page.locator('.tg-attach').click()
     await w.page.locator('.tg-attach-menu').waitFor({ timeout: DEFAULT })
