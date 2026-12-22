@@ -682,7 +682,11 @@ other.
   (what the wrapper set before) the player's thread waits in
   `triggerRepaint` until the page has painted the frame. The page waits for
   that thread when it pauses or seeks the video. A machine without GL
-  composites nothing and can still freeze so.
+  composites nothing. Twelve GIFs played again and again froze such a page
+  in 3 of 5 runs of 150 s, however the replay was done (a seek first, a
+  later seek, the file loaded anew). So `watchLoops` does not replay where
+  `(-webkit-transform-3d)` does not match, which is WebKit's own word for
+  "no compositing": a GIF plays once and keeps its last picture.
 - **A freeze from `loop`.** WebKit loops such a video with a seek that does
   not flush, from the start of its play on. The demuxer then waits for its
   own thread, which waits for room in a full queue. `looping` and
