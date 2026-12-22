@@ -39,7 +39,13 @@ export const heavySteps = [
     /^the chat list shows, with photos$/u,
     async w => {
       await w.chatList(120_000)
-      await eventually(60_000, () => w.page.evaluate(() => globalThis.crmPerf.marks.avatars !== undefined), "the first rows' photos show")
+      const rows = () =>
+        w.page.evaluate(() =>
+          [...document.querySelectorAll('.chat-row')]
+            .filter(row => row.getBoundingClientRect().top < innerHeight)
+            .map(row => [row.querySelector('.truncate')?.textContent ?? '', row.querySelector('.tg-avatar img')?.src.slice(0, 12) ?? 'no photo']),
+        )
+      await eventually(60_000, async () => (await w.page.evaluate(() => globalThis.crmPerf.marks.avatars !== undefined)) || { rows: await rows(), asked: await counted(w) }, "the first rows' photos show")
       // Whatever else a start loads has begun by now.
       await w.calm(3_000)
     },
