@@ -1297,10 +1297,17 @@ async fn telegram_send_sticker(
     chat_id: String,
     sticker: crm_chat_telegram::StickerItem,
     reply_to: Option<String>,
+    options: Option<crm_chat_core::SendOptions>,
 ) -> Result<crm_chat_telegram::Message, String> {
     on_heap(async move {
         client(&app)?
-            .send_sticker(&id, &chat_id, sticker, reply_to.as_deref())
+            .send_sticker(
+                &id,
+                &chat_id,
+                sticker,
+                reply_to.as_deref(),
+                &options.unwrap_or_default(),
+            )
             .await
     })
     .await

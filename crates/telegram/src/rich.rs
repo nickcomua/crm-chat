@@ -200,15 +200,18 @@ pub(crate) fn keep_custom_emoji(
 /// A message's text as typed, with the markdown Telegram's desktop app
 /// takes (`**bold**`, `__italic__`, `~~strike~~`, `||spoiler||`,
 /// `` `code` ``, ```` ```pre``` ````, `[text](url)`) turned into formatting
-/// by TDLib (`parseMarkdown`). Text it cannot parse goes as typed.
+/// by TDLib (`parseMarkdown`), and underline and quotes by `marks.rs`.
+/// Text it cannot parse goes as typed.
 pub(crate) async fn typed(text: &str, client_id: i32) -> types::FormattedText {
     let plain = types::FormattedText {
         text: text.to_owned(),
         entities: Vec::new(),
     };
     match functions::parse_markdown(plain.clone(), client_id).await {
-        Ok(enums::FormattedText::FormattedText(parsed)) if !parsed.text.trim().is_empty() => parsed,
-        _ => plain,
+        Ok(enums::FormattedText::FormattedText(parsed)) if !parsed.text.trim().is_empty() => {
+            crate::marks::read(parsed)
+        }
+        _ => crate::marks::read(plain),
     }
 }
 

@@ -28,6 +28,7 @@ pub(crate) use diag;
 mod actions;
 mod backfill;
 mod bio;
+mod chat_view;
 mod chats;
 mod clone;
 mod details;
@@ -38,6 +39,7 @@ mod kept;
 mod link_preview;
 pub mod linked;
 mod live;
+mod marks;
 mod media;
 mod mute;
 pub mod network;
@@ -205,6 +207,8 @@ struct Shared {
     /// process: it keeps a session's address, so the same one is not sent
     /// again (Telegram limits `registerDevice`).
     registered: Mutex<std::collections::HashMap<String, PushAddress>>,
+    /// The reaction each client's double tap gives (`chat_view.rs`).
+    quick: Mutex<std::collections::HashMap<i32, String>>,
     /// The FCM token Telegram refused for good for each account's session
     /// in this process (`push::REFUSED`): it is not asked again.
     refused: Mutex<std::collections::HashMap<String, PushAddress>>,
@@ -232,6 +236,7 @@ impl Shared {
             saved_topics: Mutex::new(std::collections::HashMap::new()),
             stories: Mutex::default(),
             phones: Mutex::default(),
+            quick: Mutex::default(),
             history: Mutex::new(history::Seen::default()),
             backfill: Mutex::new(backfill::Registry::default()),
             sends: Mutex::new(std::collections::HashMap::new()),
@@ -887,8 +892,8 @@ impl Client {
         if text.is_empty() {
             return Err("message is empty".into());
         }
-        self.send_text(id, chat_id, text, reply_target(reply_to)?, options)
-            .await
+        let reply = self.reply_target(id, chat_id, reply_to, options).await?;
+        self.send_text(id, chat_id, text, reply, options).await
     }
 
     /// Sends `text` (already trimmed, not empty) as a reply to `reply_to`:
@@ -1151,7 +1156,9 @@ impl Client {
         // Staged in the account's own directory (OPFS in the browser), not a
         // temporary one, and noted in the outbox: after a reload the client
         // sends it again from there (see `outbox.rs`).
-        let reply = reply_target(upload.reply_to.as_deref())?;
+        let reply = self
+            .reply_target(id, chat_id, upload.reply_to.as_deref(), &upload.options)
+            .await?;
         let options = schedule::send_options(&upload.options);
         let started = std::time::Instant::now();
         let kind = upload.kind;
@@ -1229,11 +1236,13 @@ impl Client {
         functions::get_chat(td_chat_id, client_id)
             .await
             .map_err(public_error)?;
-        let reply = reply_target(
-            uploads
-                .first()
-                .and_then(|upload| upload.reply_to.as_deref()),
-        )?;
+        let reply = match uploads.first() {
+            Some(first) => {
+                self.reply_target(id, chat_id, first.reply_to.as_deref(), &first.options)
+                    .await?
+            }
+            None => None,
+        };
         let options = uploads
             .first()
             .and_then(|upload| schedule::send_options(&upload.options));
@@ -2010,25 +2019,6 @@ async fn apply_authorization(shared: &Shared, client_id: i32, state: Authorizati
     }
 }
 
-/// A reply's target for `sendMessage`: a message id in the same chat.
-fn reply_target(reply_to: Option<&str>) -> Result<Option<enums::InputMessageReplyTo>, String> {
-    reply_to
-        .filter(|id| !id.is_empty())
-        .map(|id| {
-            id.parse::<i64>()
-                .map(|message_id| {
-                    enums::InputMessageReplyTo::Message(types::InputMessageReplyToMessage {
-                        message_id,
-                        quote: None,
-                        checklist_task_id: 0,
-                        poll_option_id: String::new(),
-                    })
-                })
-                .map_err(|_| "message id is not a Telegram id".to_owned())
-        })
-        .transpose()
-}
-
 fn chat_tdlib_id(account_id: &str, chat_id: &str) -> Result<i64, String> {
     // A forum topic or comment thread is in its chat (`threads.rs`).
     let chat_id = threads::base(chat_id);
@@ -2155,8 +2145,8 @@ fn chat_row(account_id: &str, chat: types::Chat, me: i64) -> ChatPreview {
         mentions: chat.unread_mention_count.max(0),
         carriage: None,
         closed: None,
-        read_inbox: String::new(),
-        reactions: 0,
+        read_inbox: chat.last_read_inbox_message_id.to_string(),
+        reactions: chat.unread_reaction_count.max(0),
     }
 }
 
@@ -2215,7 +2205,10 @@ fn message_from_td(message: types::Message) -> Message {
                 .filter(|text| !text.trim().is_empty())
                 .or_else(|| reply.content.clone().map(rich::preview_text))
                 .unwrap_or_default(),
-            quoted: false,
+            quoted: reply
+                .quote
+                .as_ref()
+                .is_some_and(|quote| !quote.text.text.trim().is_empty()),
         }),
         // The message replied to is gone (deleted for everyone): TDLib keeps
         // the reply but no id. Telegram's apps still quote it, as deleted.

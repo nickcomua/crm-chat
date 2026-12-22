@@ -2,8 +2,8 @@
 //! the scenarios write them ("**bold**", "||spoiler||"), and a message is
 //! named by its plain text.
 //!
-//! Markers: `**bold**`, `__italic__`, `~~strike~~`, `||spoiler||` and
-//! `` `code` ``. The text `:test-custom-emoji:` stays as it is and gets a
+//! Markers: `**bold**`, `__italic__`, `~~strike~~`, `||spoiler||`,
+//! `<u>underline</u>` and `` `code` ``. The text `:test-custom-emoji:` stays as it is and gets a
 //! custom emoji entity from the "Test pack" ([`CUSTOM_EMOJI`]); `@a`
 //! (A's handle) gets a mention entity. Offsets and lengths count UTF-16
 //! code units, as Telegram's do.
@@ -17,14 +17,15 @@ pub const CUSTOM_EMOJI: (&str, &str, &str) = (":test-custom-emoji:", "mock-emoji
 /// A's handle, as a mention names A.
 pub const MENTION_A: &str = "@a";
 
-type Marker = (&'static str, fn() -> EntityKind);
+type Marker = (&'static str, &'static str, fn() -> EntityKind);
 
-const MARKERS: [Marker; 5] = [
-    ("**", || EntityKind::Bold),
-    ("__", || EntityKind::Italic),
-    ("~~", || EntityKind::Strike),
-    ("||", || EntityKind::Spoiler),
-    ("`", || EntityKind::Code),
+const MARKERS: [Marker; 6] = [
+    ("**", "**", || EntityKind::Bold),
+    ("__", "__", || EntityKind::Italic),
+    ("~~", "~~", || EntityKind::Strike),
+    ("||", "||", || EntityKind::Spoiler),
+    ("<u>", "</u>", || EntityKind::Underline),
+    ("`", "`", || EntityKind::Code),
 ];
 
 fn utf16_len(text: &str) -> i32 {
@@ -37,9 +38,9 @@ pub fn parse(source: &str) -> (String, Vec<Entity>) {
     let mut entities = Vec::new();
     let mut rest = source;
     'outer: while !rest.is_empty() {
-        for (marker, kind) in MARKERS {
-            if let Some(after) = rest.strip_prefix(marker) {
-                if let Some(end) = after.find(marker) {
+        for (open, close, kind) in MARKERS {
+            if let Some(after) = rest.strip_prefix(open) {
+                if let Some(end) = after.find(close) {
                     let inner = &after[..end];
                     if !inner.is_empty() {
                         let offset = utf16_len(&text);
@@ -49,7 +50,7 @@ pub fn parse(source: &str) -> (String, Vec<Entity>) {
                             length: utf16_len(inner),
                             kind: kind(),
                         });
-                        rest = &after[end + marker.len()..];
+                        rest = &after[end + close.len()..];
                         continue 'outer;
                     }
                 }

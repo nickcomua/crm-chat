@@ -1217,6 +1217,8 @@ pub(crate) struct NetworkFeatures {
     pub(crate) network: &'static str,
     pub(crate) features: Vec<&'static str>,
     pub(crate) capabilities: Vec<&'static str>,
+    /// The marks its texts take (`Markup::name`).
+    pub(crate) markup: &'static str,
 }
 
 /// What a network can do, read off the trait.
@@ -1226,6 +1228,7 @@ pub(crate) fn features_of(network: &dyn Network) -> NetworkFeatures {
         network: network.network().as_str(),
         features: capabilities.page_features(),
         capabilities: capabilities.names().collect(),
+        markup: network.markup().name(),
     }
 }
 
