@@ -1182,6 +1182,11 @@
             pkgs.nodejs
             pkgs.secretspec
             pkgs.cargo-tauri
+            # A web view that reaches https, a display for it where there is
+            # none, and a certificate for its tests' own servers:
+            # desktop/examples/google-self-test.rs, `cargo test -- --ignored`.
+            pkgs.xvfb-run
+            pkgs.openssl.bin
             # protoc: only the Signal feature (`agpl-signal`) builds with it.
             pkgs.protobuf
             pkgs.pkg-config
@@ -1190,6 +1195,7 @@
             pkgs.rustPlatform.bindgenHook
             pkgs.importNpmLock.hooks.linkNodeModulesHook
           ];
+          GIO_EXTRA_MODULES = "${pkgs.glib-networking}/lib/gio/modules";
           inherit (boringEnv) BORING_BSSL_PATH BORING_BSSL_INCLUDE_PATH CRM_CHAT_VPX_LIB CRM_CHAT_VPX_INCLUDE;
         };
         # The Vite dev server serves /tdlib/* from here; only the website

@@ -1,14 +1,14 @@
 // Asks Google's own check (BotGuard) for its result, on a page of
 // messages.google.com. Google's code is loaded from Google each time; nothing
 // of it is in this app. `ASK` is { bind, value }: what the result is for.
-// Evaluated again and again: starts once, then says how it stands. null: the
-// window is not on Google Messages (yet).
+// Evaluated again and again: starts once, then says how it stands, and at
+// which step. null: the window is not on Google Messages (yet).
 ((ask) => {
   const SITE = "messages.google.com";
   const KEPT = "crmChatCheck";
   if (location.hostname !== SITE || !document.documentElement) return null;
   if (window[KEPT]) return window[KEPT];
-  const told = (window[KEPT] = { state: "busy", why: "", token: "", salt: "" });
+  const told = (window[KEPT] = { state: "busy", step: "settings", why: "", token: "", salt: "" });
 
   const json = async (address, options) => {
     const answer = await fetch(address, options);
@@ -74,10 +74,14 @@
 
   const run = async () => {
     const { check, account } = await settings();
+    told.step = "account";
     const value = ask.value ?? account;
     if (!value) throw new Error("nobody is logged in there");
+    told.step = "challenge";
     const { address, program, name } = await challenge(check);
+    told.step = "load";
     if (!window[name]) await load(address);
+    told.step = "run";
     const nothing = () => {};
     const snapshot = await new Promise((done) => {
       window[name].a(program, done, true, undefined, nothing, [[], []], undefined, false, [nothing, nothing, nothing, nothing]);

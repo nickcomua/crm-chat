@@ -4,9 +4,10 @@ The first three come first; [Slack, LinkedIn and X](#slack-linkedin-and-x)
 have their own part below.
 
 Status (2026-12-22): built and tested offline only. **Google Messages: one
-real login was refused with code 49**; the app has since learned to run the
-check Google asked for, which no real login has tried yet
-([below](#google-messages)). No account of the other two has been used, and
+real account was refused twice with code 49**, the second time because the
+window of Google's check was not logged in; that is mended, and no real login
+has tried it since ([below](#google-messages),
+[gmessages-session.md](gmessages-session.md)). No account of the other two has been used, and
 nothing has been asked of their services. Of Google Messages, the public web
 page and its script were read without an account before that login.
 "Works" below means: against a fake of the service written for the tests,
@@ -209,6 +210,9 @@ nothing after that point has been seen live.
   through, that this is enough is a hope, not a result.
 - Not a second login right after a refused one. The app never tries again by
   itself.
+- Second try, the same day, with the check: code 49 again, "the check did not
+  run here: nobody is logged in there". The window did not get the account's
+  cookies ([gmessages-session.md](gmessages-session.md), with the fix).
 
 **Sources.** Read for protocol knowledge, not copied:
 [mautrix-gmessages](https://github.com/mautrix/gmessages) (AGPL-3.0, commit
@@ -253,8 +257,9 @@ for it). The app gets a genuine one, and only so (`crates/gmessages/src/check.rs
 
 1. After Google's login, and once the account is known to have a phone, the
    shell opens another window like the login's on a page of
-   messages.google.com, with the account's cookies. It is hidden on the
-   desktop; on Android it covers the app for some seconds.
+   messages.google.com. On the desktop it is of the same browser profile, which
+   is kept for it ([gmessages-session.md](gmessages-session.md)); on Android it
+   is a clean one with the account's cookies. It is on screen for some seconds.
 2. There, the script asks Google which check is due, loads that code from
    Google, and lets it run. None of Google's code is in this repository or in
    a build, and nothing of it is imitated: if it does not run, there is no
@@ -268,8 +273,9 @@ a result, since Google is not known to want one there. If it answers 49, the
 app runs the check anew, names this computer as at its registration (field 13.1),
 adds the result (13.39), and asks once more.
 
-If Google still says 49, that is the end: a login leaves nothing here, and is
-signed out at Google as far as Google hears it; an account that could not be
+If Google still says 49, that is the end: no phone is paired. On the desktop
+the login to Google stays for a week, for the next try; on Android it leaves
+nothing here, and is signed out at Google as far as Google hears it. An account that could not be
 renewed says so and waits for the person. No part of this goes round in
 circles: at most one registration a login, two requests a renewal.
 
@@ -288,7 +294,7 @@ new chats, groups of both kinds, contacts' pictures, a phone that sleeps, a phon
 unpairs, another browser taking over, restarts. Of the check: that it is asked
 for once, that its result goes in its place at the registration and at a
 renewal, and every way it can fail. The script itself ran against a made-up
-check only.
+check only, in the app's own windows.
 
 **Unproven: the one real login stopped before any of it.** That Google accepts
 our requests at all (it refused the first, above), the version number we send, SIM selection on a phone with two SIMs, large
@@ -305,7 +311,7 @@ proves nothing about a real one. In particular:
 - Google Messages on the same phone as this app: Android may hold this app
   still while the person taps the emoji. The answer is then read as they come
   back.
-- **Google's check**: that it runs in our window at all (WebKit on Linux, hidden;
+- **Google's check**: that it runs in our window to its end (WebKit on Linux;
   Android's WebView), that messages.google.com shows one of the two pages it is
   run on and lets the script load there, and that Google takes the result from
   a request that this app sends rather than the page.
@@ -326,7 +332,7 @@ Google Fi's "sync to your Google Account", and several Google accounts in one
 login.
 
 **Risk to the account: it is the whole Google account.** The session holds Google's login cookies (`google.json`, kept
-as Google Chat's are): whoever has the account's directory has the Google
+as Google Chat's are) and on the desktop its browser profile: whoever has the account's directory has the Google
 account, mail and all. Google does not support other clients, its terms
 forbid using its services by ways it does not document, and it may ask for a
 confirmation, end the login, or restrict the account. Sending the result of its
@@ -350,8 +356,8 @@ wait for another day.
    recovery offers can be skipped. The window closes
    by itself. If it says that the browser or app may not be secure, stop: do
    not try repeatedly. Write the exact words down in this document.
-   On Android a second window, "Google's check", covers the app for some seconds
-   after it: leave it alone.
+   A second window, "Google's check", is there for some seconds after it (on
+   Android it covers the app): leave it alone.
 6. The app shows one emoji. Tap the same one on the phone. If this app is on
    that same phone, remember the emoji, switch to Google Messages, tap it, and
    come back within five minutes. If the app shows an

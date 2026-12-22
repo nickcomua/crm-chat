@@ -243,7 +243,9 @@ async fn window_login(
                 None => default_method(network.login_kinds())?,
             };
             said_again(&**network, &id, a)?;
-            json(crate::trait_login::begin(app, network, &id, method).await?)
+            let again = a.opt::<String>("again")?;
+            let begun = crate::trait_login::begin(app, network, &id, method, again.as_deref());
+            json(begun.await?)
         }
         "poll" => json(crate::trait_login::poll(app, network, &id).await?),
         "logout" => json(crate::trait_login::logout(app, network, &id).await?),

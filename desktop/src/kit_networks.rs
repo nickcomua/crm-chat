@@ -19,6 +19,9 @@ const KIT: [Network; 6] = [
     Network::X,
 ];
 
+/// Google Messages' directory in the app's data.
+pub(crate) const GOOGLE_MESSAGES: &str = "googlemessages";
+
 pub(crate) fn registrations() -> Vec<Make> {
     vec![
         // Signal's library is AGPL-3.0: only in a build that asks for it.
@@ -26,7 +29,7 @@ pub(crate) fn registrations() -> Vec<Make> {
         |data| std::sync::Arc::new(crm_chat_signal::accounts(data.join("signal"))),
         |data| {
             std::sync::Arc::new(crm_chat_gmessages::accounts_with(
-                data.join("googlemessages"),
+                data.join(GOOGLE_MESSAGES),
                 std::sync::Arc::new(crate::google_check::Windows),
             ))
         },

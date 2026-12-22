@@ -10,7 +10,7 @@
 //! insists on it, or Google does not take the check's result, the login ends
 //! and says so (`docs/plans/new-networks.md`).
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 use std::time::Duration;
@@ -23,13 +23,14 @@ use prost::Message as _;
 use tokio::sync::{mpsc, Notify};
 use url::Url;
 
-use crate::check::{self, CheckWindow};
+use crate::check::{self, CheckWindow, NotRun};
 use crate::client::{Pace, FROM_PHONE, SILENCE};
 use crate::convert::ME;
 use crate::crypto::{self, Keys};
 use crate::emoji;
 use crate::pblite::{self, at, Items};
-use crate::relay::{new_id, Failed, Hosts, Registration, Relay};
+use crate::profile;
+use crate::relay::{new_id, Failed, Hosts, Registration, Relay, SignedIn};
 use crate::session::{now, Session, COOKIES};
 use crate::ukey2::{self, Handshake};
 use crate::wire::{self, Action};
@@ -44,6 +45,9 @@ pub const COOKIE_SITES: [&str; 2] = ["messages.google.com", "accounts.google.com
 const COOKIES_WANTED: [&str; 5] = ["SID", "HSID", "SSID", "APISID", "SAPISID"];
 /// Messages for web's own, given on the last step of the login.
 const COOKIE_OF_SITE: &str = "OSID";
+/// The same with its host: a browser that is kept has the last login's, and
+/// begins the next one without it.
+pub const ARRIVAL: (&str, &str) = ("messages.google.com", COOKIE_OF_SITE);
 
 /// The kinds of registration that are phones.
 const PHONES: [i64; 2] = [1, 4];
@@ -73,14 +77,19 @@ const NOT_WAITING: &str =
 const STRANGE: &str = "Your phone wants to pair in a way this app does not know yet";
 
 /// The end of a login Google refuses with code 49. `ran`: why its check did
-/// not run, if it did not.
-fn unproven(ran: Option<&str>) -> Error {
+/// not run, if it did not. `kept`: the login at Google waits for the next try.
+fn unproven(ran: Option<&str>, kept: bool) -> Error {
     let what = match ran {
         None => "This time Google asked for the result of its own page's check (code 49). Its check ran here, but Google did not accept the result".to_owned(),
         Some(why) => format!("This time Google asked for the result of its own page's check (code 49), and the check did not run here: {why}"),
     };
+    let left = if kept {
+        "The phone was not paired. The login to Google itself stays on this device for a week, so that the next try needs no password"
+    } else {
+        "The login stopped, and nothing of it is kept"
+    };
     Error::new(format!(
-        "{what}. The login stopped, and nothing of it is kept. Google does not ask every time: one more try later, not right away, may go through"
+        "{what}. {left}. Google does not ask every time: one more try later, not right away, may go through"
     ))
 }
 
@@ -340,7 +349,102 @@ fn refused(failed: Failed) -> Error {
     }
 }
 
-/// Takes the login over from the window, and pairs.
+/// A computer of the Google account, known to the relay, and no phone yet.
+pub(crate) struct Registered {
+    here: SignedIn,
+    device: String,
+    /// All the account has.
+    known: Vec<Registration>,
+}
+
+/// Why a computer was not registered.
+#[derive(Debug)]
+pub(crate) enum Unregistered {
+    /// The window was logged in to more than one Google account.
+    Several,
+    /// The relay refused the first question, which registers nothing yet.
+    Early(Failed),
+    /// The account has no phone to pair with, or the like; in words.
+    NotReady(Error),
+    /// The relay refused the registration, and why the check had no result to
+    /// go with it, if it had none.
+    Refused(Failed, Option<NotRun>),
+    /// The relay answered without a login.
+    NotTaken,
+}
+
+impl Unregistered {
+    /// In words, for the person. `kept` as for [`unproven`].
+    fn words(self, kept: bool) -> Error {
+        match self {
+            Self::Several => Error::new(SEVERAL),
+            Self::Early(Failed::Proof(_)) => {
+                unproven(Some("Google asked before the login was that far"), kept)
+            }
+            Self::NotReady(error) => error,
+            Self::Refused(Failed::Proof(_), ran) => {
+                unproven(ran.as_ref().map(|ran| ran.why.as_str()), kept)
+            }
+            Self::Early(failed) | Self::Refused(failed, _) => refused(failed),
+            Self::NotTaken => Error::new("Google did not take this computer in. Try again"),
+        }
+    }
+
+    /// Whether another try with the same login at Google can go through.
+    fn leaves_the_login(&self) -> bool {
+        !matches!(
+            self,
+            Self::Several | Self::Early(Failed::Unknown) | Self::Refused(Failed::Unknown, _)
+        )
+    }
+}
+
+/// Registers this computer with the relay, under the login of `session`:
+/// all of a pairing before the phone has a part in it. One registration at
+/// most, whatever the relay answers.
+pub(crate) async fn register(
+    relay: &mut Relay,
+    session: &Session,
+    window: Option<&Arc<dyn CheckWindow>>,
+    profile: Option<PathBuf>,
+) -> Result<Registered, Unregistered> {
+    if relay.learn_version().await.accounts.len() > 1 {
+        return Err(Unregistered::Several);
+    }
+    let device = format!("messages-web-{}", new_id().replace('-', ""));
+    // This first question registers nothing yet.
+    let known = relay
+        .sign_in(&device, None, None)
+        .await
+        .map_err(Unregistered::Early)?
+        .registrations;
+    choose(&known).map_err(Unregistered::NotReady)?;
+    let key = session.renewal.public().map_err(Unregistered::NotReady)?;
+    // Google's page sends its check's result with this one, asked or not. Not
+    // every account needs it: where it cannot be had, the relay decides.
+    let browser = Arc::clone(relay.google());
+    let proof = check::prove(window, &browser, profile, check::For::SignIn).await;
+    if let Err(ran) = &proof {
+        tracing::warn!("Google's check did not run ({}): {}", ran.step, ran.why);
+    }
+    // Once: another try is the person's to make.
+    let here = match relay.sign_in(&device, Some(key), proof.as_ref().ok()).await {
+        Ok(here) => here,
+        Err(failed) => return Err(Unregistered::Refused(failed, proof.err())),
+    };
+    if here.token.is_empty() || here.browser.source.is_empty() {
+        return Err(Unregistered::NotTaken);
+    }
+    Ok(Registered {
+        here,
+        device,
+        known,
+    })
+}
+
+/// Takes the login over from the window, and pairs. The window's browser
+/// profile, if the shell keeps one, becomes the account's; where the pairing
+/// comes to nothing, it waits for the next try.
 pub async fn pair(
     hosts: &Hosts,
     pace: Pace,
@@ -352,45 +456,38 @@ pub async fn pair(
         .site
         .parse()
         .map_err(|_| Error::new("Not an address"))?;
-    let browser = Arc::new(Browser::unsaved(cookies(login, &site))?);
+    let web = profile::of_login(desk.dir());
+    let place = web.clone().map(|profile| (profile, COOKIES));
+    let browser = Arc::new(Browser::kept_in(cookies(login, &site), place)?);
+    // At once: the person may give up, or the app end, at any time.
+    browser.save()?;
     let mut relay = Relay::new(hosts.clone(), Arc::clone(&browser))?;
-    if relay.learn_version().await.accounts.len() > 1 {
-        return Err(Error::new(SEVERAL));
-    }
-
     let mut session = Session::new();
-    let device = format!("messages-web-{}", new_id().replace('-', ""));
-    // This first question registers nothing yet.
-    let known = match relay.sign_in(&device, None, None).await {
-        Ok(answer) => answer.registrations,
-        Err(Failed::Proof(_)) => {
-            forget(hosts, &browser).await;
-            return Err(unproven(Some("Google asked before the login was that far")));
+    let registered = register(&mut relay, &session, window, web.clone()).await;
+    let Registered {
+        here,
+        device,
+        known,
+    } = match registered {
+        Ok(registered) => registered,
+        Err(why) => {
+            match &web {
+                Some(profile) if !why.leaves_the_login() => profile::discard(profile),
+                Some(_) => browser.save()?,
+                None if matches!(
+                    why,
+                    Unregistered::Early(Failed::Proof(_))
+                        | Unregistered::Refused(Failed::Proof(_), _)
+                ) =>
+                {
+                    forget(hosts, &browser).await;
+                }
+                None => {}
+            }
+            return Err(why.words(web.is_some()));
         }
-        Err(failed) => return Err(refused(failed)),
     };
     let phone = choose(&known)?;
-    // Google's page sends its check's result with this one, asked or not. Not
-    // every account needs it: where it cannot be had, the relay decides.
-    let proof = check::prove(window, &browser, check::For::SignIn).await;
-    if let Err(why) = &proof {
-        tracing::warn!("Google's check did not run: {why}");
-    }
-    let key = Some(session.renewal.public()?);
-    let here = match relay.sign_in(&device, key, proof.as_ref().ok()).await {
-        Ok(here) => here,
-        // Once: another try is the person's to make.
-        Err(Failed::Proof(_)) => {
-            forget(hosts, &browser).await;
-            return Err(unproven(proof.err().as_deref()));
-        }
-        Err(failed) => return Err(refused(failed)),
-    };
-    if here.token.is_empty() || here.browser.source.is_empty() {
-        return Err(Error::new(
-            "Google did not take this computer in. Try again",
-        ));
-    }
     let account = here.browser.source.to_lowercase();
     session.set_token(here.token, here.token_life);
     session.phone = crate::session::Device {
@@ -403,10 +500,13 @@ pub async fn pair(
 
     let (heard, answers) = mpsc::unbounded_channel();
     let open = Notify::new();
-    let (keys, done, attempt) = tokio::select! {
-        error = listen(&relay, &session, heard, &open) => return Err(error),
-        paired = shake_hands(&relay, &session, (phone, ready(&known).count()), pace, &desk, answers, &open) => paired?,
+    let paired = tokio::select! {
+        error = listen(&relay, &session, heard, &open) => Err(error),
+        paired = shake_hands(&relay, &session, (phone, ready(&known).count()), pace, &desk, answers, &open) => paired,
     };
+    // The newest cookies, for the next try or for the account.
+    browser.save()?;
+    let (keys, done, attempt) = paired?;
     session.keys = keys;
     let phone = if done.phone.is_empty() {
         phone.pairing.since.to_string()
@@ -417,6 +517,9 @@ pub async fn pair(
     session.account.user = format!("{account}/{phone}");
     browser.session().save_to(desk.dir(), COOKIES)?;
     session.save(desk.dir())?;
+    if let Some(profile) = &web {
+        profile::claim(profile, desk.dir())?;
+    }
     // The phone notes the pairing first.
     tokio::time::sleep(pace.settle).await;
     Ok(Identity {

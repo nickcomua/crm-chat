@@ -2,14 +2,15 @@
 //! registers a computer, and which the relay may insist on (code 49).
 //!
 //! The check is Google's code and runs where Google means it to: in a real
-//! browser window of the shell's, on a page of messages.google.com, with the
-//! account's own cookies. This app starts it there and passes on what it
+//! browser window of the shell's, on a page of messages.google.com, of the
+//! browser the account logged in to Google in (`profile`). This app starts it there and passes on what it
 //! answers (`check.js`). It holds none of Google's code, and makes no result
 //! up: where the check cannot run, the request goes without one.
 //!
 //! What is asked for and where the result goes was read in
 //! mautrix-gmessages (`docs/plans/new-networks.md`); no code was copied.
 
+use std::path::PathBuf;
 use std::sync::Arc;
 
 use crm_chat_network::{async_trait, BrowserIdentity, WindowCookie};
@@ -34,6 +35,9 @@ pub const CHECK_PAGES: [&str; 2] = [
 pub struct CheckPage {
     /// The account's, for the window to have before its first page.
     pub cookies: Vec<WindowCookie>,
+    /// The browser profile the account logged in to Google in (`profile`),
+    /// which the window is to be of. `None`: a clean one with those cookies.
+    pub profile: Option<PathBuf>,
     /// The sites whose cookies are read once the check is through.
     pub cookie_sites: Vec<String>,
     /// Evaluated until its answer is over ([`CheckState::over`]).
@@ -45,6 +49,8 @@ pub struct CheckPage {
 #[derive(Clone, PartialEq, Eq, Deserialize)]
 pub struct CheckState {
     state: String,
+    #[serde(default)]
+    step: String,
     #[serde(default)]
     why: String,
     #[serde(default)]
@@ -62,7 +68,7 @@ impl CheckState {
 /// The result acts for the account: it shows in no log.
 impl std::fmt::Debug for CheckState {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        write!(f, "a check: {} {}", self.state, self.why)
+        write!(f, "a check: {} at {}: {}", self.state, self.step, self.why)
     }
 }
 
@@ -122,38 +128,73 @@ fn script(what: For<'_>) -> String {
     format!("{}{ask})", &SCRIPT[..end])
 }
 
-/// Runs Google's check in a window of `window`'s with the cookies of
-/// `google`, which gets the newer ones of that window. Errors are in words.
+/// Why there is no result.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct NotRun {
+    /// How far the check came, one of [`STEPS`].
+    pub step: &'static str,
+    /// In words, for the person.
+    pub why: String,
+}
+
+/// `window`: before the script ran. The others are `check.js`'s; at `account`
+/// the window was not logged in to Google.
+const STEPS: [&str; 6] = ["window", "settings", "account", "challenge", "load", "run"];
+
+impl NotRun {
+    fn at(step: &str, why: impl Into<String>) -> Self {
+        let known = STEPS.into_iter().find(|known| *known == step);
+        Self {
+            step: known.unwrap_or(STEPS[0]),
+            why: why.into(),
+        }
+    }
+}
+
+/// The check, for a window of the login `google`.
+pub fn page(google: &Browser, profile: Option<PathBuf>, what: For<'_>) -> CheckPage {
+    CheckPage {
+        cookies: google.session().cookies().to_vec(),
+        profile,
+        cookie_sites: COOKIE_SITES.map(str::to_owned).to_vec(),
+        script: script(what),
+    }
+}
+
+/// Runs Google's check in a window of `window`'s, of the browser `profile`
+/// and with the cookies of `google`, which gets the newer ones of that window.
 pub async fn prove(
     window: Option<&Arc<dyn CheckWindow>>,
     google: &Browser,
+    profile: Option<PathBuf>,
     what: For<'_>,
-) -> Result<Proof, String> {
-    let window = window.ok_or("this app has no browser window for it here")?;
-    let page = CheckPage {
-        cookies: google.session().cookies().to_vec(),
-        cookie_sites: COOKIE_SITES.map(str::to_owned).to_vec(),
-        script: script(what),
-    };
-    let checked = window.check(page).await?;
+) -> Result<Proof, NotRun> {
+    let failed = |why: String| NotRun::at(STEPS[0], why);
+    let window =
+        window.ok_or_else(|| failed("this app has no browser window for it here".to_owned()))?;
+    let checked = window
+        .check(page(google, profile, what))
+        .await
+        .map_err(failed)?;
     let CheckState {
         state,
+        step,
         why,
         token,
         salt,
     } = checked.state;
+    // Also of a check that failed: the window's are the newest.
+    google.session().add(checked.cookies, &COOKIE_SITES);
     if state != "done" || token.is_empty() || salt.is_empty() {
         return Err(if why.is_empty() {
-            "it gave no result".to_owned()
+            NotRun::at("run", "it gave no result")
         } else {
-            why
+            NotRun::at(&step, why)
         });
     }
-    let mut session = google.session();
-    session.add(checked.cookies, &COOKIE_SITES);
     // The result is this browser's, and so is the request that carries it.
     if !checked.identity.user_agent.is_empty() {
-        session.browser = checked.identity;
+        google.session().browser = checked.identity;
     }
     Ok(Proof {
         token,

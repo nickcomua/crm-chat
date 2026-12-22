@@ -8,9 +8,11 @@
 //! about a frame's address and the window's with the same words, so the
 //! window's own is held here, by what the web view is about to show.
 
+use crm_chat_network::WindowCookie;
+use gtk::glib;
 use tauri::Url;
 use webkit2gtk::{
-    CookieAcceptPolicy, CookieManagerExt, WebView, WebViewExt, WebsiteDataManagerExt,
+    CookieAcceptPolicy, CookieManager, CookieManagerExt, WebView, WebViewExt, WebsiteDataManagerExt,
 };
 
 /// Whether a frame, or the window, may load `url` at all: web pages, and
@@ -22,7 +24,8 @@ pub(crate) fn loads(url: &Url) -> bool {
 /// Sets the web view up, before its first page. `shows`: whether the window
 /// itself may show a page.
 pub(crate) fn prepare(view: &WebView, shows: impl Fn(&Url) -> bool + 'static) {
-    // The window's cookies are its own and go with it (incognito).
+    // The window's cookies are its own, and go with it unless its browser is
+    // kept.
     if let Some(cookies) = view
         .website_data_manager()
         .and_then(|data| data.cookie_manager())
@@ -44,8 +47,87 @@ pub(crate) fn prepare(view: &WebView, shows: impl Fn(&Url) -> bool + 'static) {
     });
 }
 
+/// Gives the window's browser these cookies, and takes those of `without`
+/// (host and name) from it; then says so to `done`, on this thread.
+///
+/// Not by Tauri's own `set_cookie`: that loses the dot a domain's cookie
+/// begins with, and libsoup then keeps it for the bare domain alone. Google's
+/// login, for `.google.com`, was sent to google.com and never to
+/// messages.google.com (2026-12-22).
+pub(crate) fn set_cookies(
+    view: &WebView,
+    cookies: Vec<WindowCookie>,
+    without: &'static [(&'static str, &'static str)],
+    done: impl FnOnce(Result<(), String>) + 'static,
+) {
+    let Some(manager) = view
+        .website_data_manager()
+        .and_then(|data| data.cookie_manager())
+    else {
+        done(Err("the window has no cookies".to_owned()));
+        return;
+    };
+    glib::MainContext::default().spawn_local(async move {
+        let set = put(&manager, &cookies, without).await;
+        done(set.map_err(|error| error.to_string()));
+    });
+}
+
+async fn put(
+    manager: &CookieManager,
+    cookies: &[WindowCookie],
+    without: &[(&str, &str)],
+) -> Result<(), glib::Error> {
+    for cookie in cookies {
+        let host = cookie.domain.trim_start_matches('.');
+        let there = manager
+            .cookies_future(&format!("https://{host}{}", cookie.path))
+            .await?
+            .into_iter()
+            .find_map(|mut there| {
+                let same = there.name().as_deref() == Some(&cookie.name)
+                    && there.domain().as_deref() == Some(&cookie.domain)
+                    && there.path().as_deref() == Some(&cookie.path);
+                same.then_some(there)
+            });
+        // What the browser was given itself says more than what is kept here
+        // of it (`SameSite`): only a newer value takes its place.
+        let mut set = match there {
+            Some(mut there) => {
+                if there.value().as_deref() == Some(&cookie.value) {
+                    continue;
+                }
+                there.set_value(&cookie.value);
+                there
+            }
+            None => {
+                let (name, value) = (&cookie.name, &cookie.value);
+                let mut new = soup::Cookie::new(name, value, &cookie.domain, &cookie.path, -1);
+                new.set_secure(cookie.secure);
+                new.set_http_only(cookie.http_only);
+                new
+            }
+        };
+        if let Some(at) = cookie
+            .expires
+            .and_then(|at| glib::DateTime::from_unix_utc(at).ok())
+        {
+            set.set_expires(&at);
+        }
+        manager.add_cookie_future(&mut set).await?;
+    }
+    for (host, name) in without {
+        for mut there in manager.cookies_future(&format!("https://{host}/")).await? {
+            if there.name().as_deref() == Some(name) {
+                manager.delete_cookie_future(&mut there).await?;
+            }
+        }
+    }
+    Ok(())
+}
+
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use std::io::{BufRead, BufReader, Write};
     use std::path::{Path, PathBuf};
     use std::sync::mpsc;
@@ -86,7 +168,7 @@ mod tests {
 
     /// The local servers' own certificate: a cookie of another site's frame
     /// is kept over https only.
-    fn certificate() -> PathBuf {
+    pub(crate) fn certificate() -> PathBuf {
         let dir = std::env::temp_dir().join(format!("login-browser-{}", std::process::id()));
         std::fs::create_dir_all(&dir).expect("a folder");
         let (key, cert) = (dir.join("key.pem"), dir.join("cert.pem"));

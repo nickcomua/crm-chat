@@ -21,7 +21,7 @@ use crm_chat_core::{AuthStep, Network as NetworkName};
 use crm_chat_network::{Error, LoginMethod, Network, Result, WindowCookie, WindowLogin};
 use serde::Deserialize;
 
-use crate::login_window::{self, LoginPage, LoginWindow};
+use crate::login_window::{self, Kept, LoginPage, LoginWindow};
 
 /// Discord's login: discord.com and its subdomains, and the frames its
 /// checks put in the page (hCaptcha's captcha, Cloudflare's challenge).
@@ -391,13 +391,51 @@ pub(crate) fn go_script(page: &str) -> String {
     )
 }
 
+/// The browser a network keeps for its logins, for the window of `id`, or of
+/// the person of account `again` logging in again. Only Google Messages does:
+/// Google's check has to run in the browser that logged in, and a try that it
+/// stopped goes on without a new login (`crates/gmessages/src/profile.rs`).
+#[cfg(target_os = "linux")]
+fn kept(
+    app: &tauri::AppHandle,
+    network: NetworkName,
+    id: &str,
+    again: Option<&str>,
+) -> Result<Option<Kept>> {
+    use tauri::Manager;
+    if network != NetworkName::GoogleMessages {
+        return Ok(None);
+    }
+    let data = app
+        .path()
+        .app_data_dir()
+        .map_err(|error| Error::new(error.to_string()))?;
+    let root = data.join(crate::kit_networks::GOOGLE_MESSAGES);
+    Ok(Some(Kept {
+        profile: crm_chat_gmessages::login_profile(&root, id, again)?,
+        // It is through once Google gives this one, so it has to be anew.
+        without: &[crm_chat_gmessages::ARRIVAL],
+    }))
+}
+
+#[cfg(not(target_os = "linux"))]
+fn kept(
+    _app: &tauri::AppHandle,
+    _network: NetworkName,
+    _id: &str,
+    _again: Option<&str>,
+) -> Result<Option<Kept>> {
+    Ok(None)
+}
+
 /// `begin_login`: the network's own answer; for a window login, the window
-/// opens too.
+/// opens too. `again`: the account whose person logs in again.
 pub(crate) async fn begin(
     app: &tauri::AppHandle,
     network: &Arc<dyn Network>,
     id: &str,
     method: LoginMethod,
+    again: Option<&str>,
 ) -> Result<AuthStep> {
     let name = network.network();
     failed(name, id, None);
@@ -419,7 +457,8 @@ pub(crate) async fn begin(
             .login_page()
             .is_some_and(|named| named.url == page.page)
         {
-            page.open(app, id, None).map_err(Error::new)?;
+            let kept = kept(app, name, id, again)?;
+            page.open_kept(app, id, None, kept).map_err(Error::new)?;
             opened(name, id, true);
         }
     }

@@ -1,20 +1,24 @@
 //! The browser window Google's own check (BotGuard) runs in for Google
 //! Messages (`crates/gmessages/src/check.rs`): a login window of the app
-//! (`login_window.rs`) on a page of messages.google.com, with the account's
-//! cookies, that nobody has to do anything in. It is hidden on the desktop;
-//! on Android it covers the app for the seconds it takes.
+//! (`login_window.rs`) on a page of messages.google.com, that nobody has to do
+//! anything in. It is on screen for the seconds it takes: over the app on
+//! Android, beside it on the desktop. Out of sight, WebKit gives its page no
+//! size at all, which no browser in use has.
 //!
-//! Like a login's, the window has none of the shell's commands, goes to
-//! Google only and keeps nothing.
+//! On the desktop it is a window of the very browser the account logged in to
+//! Google in, whose profile the network keeps (`crates/gmessages/src/profile.rs`),
+//! brought up to the newest cookies. On Android it is a clean one with those
+//! cookies. Like a login's, the window has none of the shell's commands and
+//! goes to Google only.
 
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::OnceLock;
 use std::time::{Duration, Instant};
 
 use crm_chat_gmessages::{CheckPage, CheckState, CheckWindow, Checked, CHECK_PAGES};
-use crm_chat_network::{async_trait, BrowserIdentity, WindowCookie};
+use crm_chat_network::{async_trait, BrowserIdentity};
 
-use crate::login_window::{self, Device, LoginPage, LoginWindow};
+use crate::login_window::{self, Device, Kept, LoginPage, LoginWindow};
 
 pub(crate) const PAGE: LoginPage = LoginPage {
     label: "googlemessages-check-login-",
@@ -49,14 +53,65 @@ impl CheckWindow for Windows {
     }
 }
 
+/// Tries the login to Google kept in `data`, an app's data directory, in an
+/// app that is only the window above (`examples/google-self-test.rs`).
+#[cfg(target_os = "linux")]
+pub fn self_test(data: std::path::PathBuf, mint_only: bool) -> String {
+    use std::sync::{Arc, Mutex};
+    use tauri::RunEvent;
+
+    const NOT_RUN: &str = "FAIL code=none stage=no-window";
+    // Two browsers in one profile would spoil it.
+    if !tauri::async_runtime::block_on(crate::bus::alone(&data)) {
+        return "FAIL code=none stage=the-app-is-open".to_owned();
+    }
+    let root = data.join(crate::kit_networks::GOOGLE_MESSAGES);
+    let mut context = crate::context();
+    context.config_mut().app.windows.clear();
+    let said = Arc::new(Mutex::new(NOT_RUN.to_owned()));
+    let says = Arc::clone(&said);
+    let app = tauri::Builder::default()
+        .setup(move |app| {
+            start(app.handle());
+            crate::webgl::guard(app);
+            let app = app.handle().clone();
+            tauri::async_runtime::spawn(async move {
+                let outcome =
+                    crm_chat_gmessages::self_test(&root, Arc::new(Windows), mint_only).await;
+                *says.lock().expect("the outcome") = outcome.to_string();
+                app.exit(0);
+            });
+            Ok(())
+        })
+        .build(context);
+    let Ok(app) = app else {
+        return NOT_RUN.to_owned();
+    };
+    app.run_return(|_, event| {
+        // Its only window closes before the outcome is there.
+        if let RunEvent::ExitRequested {
+            code: None, api, ..
+        } = event
+        {
+            api.prevent_exit();
+        }
+    });
+    let said = said.lock().expect("the outcome").clone();
+    said
+}
+
 fn run(app: &tauri::AppHandle, page: &CheckPage) -> Result<Checked, String> {
     static COUNT: AtomicUsize = AtomicUsize::new(0);
     let id = COUNT.fetch_add(1, Ordering::Relaxed).to_string();
     let device = Device {
         user: String::new(),
-        cookies: page.cookies.iter().map(set_cookie).collect(),
+        cookies: page.cookies.clone(),
     };
-    PAGE.open(app, &id, Some(device))?;
+    let kept = page.profile.clone().map(|profile| Kept {
+        profile,
+        without: &[],
+    });
+    PAGE.open_kept(app, &id, Some(device), kept)?;
     let window = LoginWindow::get(app, &PAGE, &id)?.ok_or("its window did not open")?;
     PAGE.expect(&id, None);
     let checked = watch(&window, page);
@@ -128,26 +183,9 @@ fn follow(
     }
 }
 
-/// A kept cookie, for the window.
-fn set_cookie(cookie: &WindowCookie) -> tauri::webview::Cookie<'static> {
-    let mut set = tauri::webview::Cookie::build((cookie.name.clone(), cookie.value.clone()))
-        .path(cookie.path.clone())
-        .secure(cookie.secure)
-        .http_only(cookie.http_only);
-    // Android sets each on the page it opens, so the page's own need none;
-    // some (`__Host-…`) may name none.
-    let own = PAGE.page[8..].starts_with(&format!("{}/", cookie.domain));
-    if !(cfg!(target_os = "android") && own) {
-        set = set.domain(cookie.domain.clone());
-    }
-    if let Some(at) = cookie
-        .expires
-        .and_then(|at| time::OffsetDateTime::from_unix_timestamp(at).ok())
-    {
-        set = set.expires(at);
-    }
-    set.build()
-}
+#[cfg(all(test, target_os = "linux"))]
+#[path = "google_check_tests.rs"]
+mod made_up_google;
 
 #[cfg(test)]
 mod tests {
@@ -201,26 +239,8 @@ mod tests {
         }
         let other = "https://google.com.example.org/".parse().expect("url");
         assert!(!PAGE.allows(&other));
-        assert!(PAGE.hidden() && !PAGE.asks_for_desktop_site());
-        assert!(!crate::trait_login::GOOGLE_MESSAGES.hidden());
+        assert!(!PAGE.takes_the_person() && !PAGE.asks_for_desktop_site());
+        assert!(crate::trait_login::GOOGLE_MESSAGES.takes_the_person());
         assert!(!crate::trait_login::GOOGLE_MESSAGES.owns("googlemessages-check-login-0"));
-    }
-
-    #[test]
-    fn the_accounts_cookies_go_to_their_own_places() {
-        let kept = WindowCookie {
-            name: "SID".into(),
-            value: "x".into(),
-            domain: ".google.com".into(),
-            path: "/".into(),
-            expires: Some(4_000_000_000),
-            secure: true,
-            http_only: true,
-        };
-        let set = set_cookie(&kept);
-        assert_eq!(set.domain(), Some("google.com"));
-        assert!(set.to_string().contains("google.com"));
-        assert_eq!((set.secure(), set.http_only()), (Some(true), Some(true)));
-        assert!(set.expires_datetime().is_some());
     }
 }

@@ -13,6 +13,8 @@ use crm_chat_network::{
 
 use crate::check::{CheckPage, CheckWindow, Checked};
 use crate::fake::{text, with_ann, Fake, OLD_PHONE, PHONE};
+use crate::profile::login_profile;
+use crate::self_test::self_test_at;
 use crate::session::{now, COOKIES, FILE};
 use crate::tests::{network, until, Setup};
 
@@ -581,4 +583,130 @@ async fn a_renewal_carries_the_checks_result_once_it_is_asked_for() {
         assert_eq!(asked.len(), 2);
         assert!(asked[1].script.contains("messages-web-"));
     }
+}
+
+/// The login window of a shell that keeps its browser profile.
+fn kept_window(setup: &Setup, id: &str) -> std::path::PathBuf {
+    login_profile(&setup.root, id, None).expect("a profile")
+}
+
+#[tokio::test]
+async fn a_login_google_wants_more_from_waits_for_the_next_try() {
+    let window = Window::proves();
+    let setup = Setup::with(Fake::start().await, window.clone());
+    setup.fake.wants_proof(false);
+    let profile = kept_window(&setup, "a");
+    setup.window_done("a").await;
+    let why = setup.fails("a").await;
+    assert!(
+        why.contains("code 49") && why.contains("no password"),
+        "{why}"
+    );
+    assert_eq!(setup.fake.logged_out(), 0, "still logged in at Google");
+    assert!(profile.join(COOKIES).exists());
+    assert_eq!(setup.fake.proofs().len(), 1, "not again by itself");
+    // The next try is in the same browser, which is the account's then.
+    assert_eq!(kept_window(&setup, "b"), profile);
+    setup.fake.wants_proof(true);
+    setup.log_in("b").await;
+    let used: Vec<_> = window
+        .asked()
+        .into_iter()
+        .map(|page| page.profile)
+        .collect();
+    assert_eq!(used, [Some(profile.clone()), Some(profile.clone())]);
+    assert!(!profile.join(COOKIES).exists());
+    assert!(setup.root.join("b").join(COOKIES).exists());
+    // Another account's login does not find this one's.
+    assert_ne!(kept_window(&setup, "c"), profile);
+    setup.network.logout("b").await.unwrap();
+    assert!(!profile.exists(), "gone with its account");
+}
+
+#[tokio::test]
+async fn a_login_that_is_no_good_is_not_kept() {
+    for several in [true, false] {
+        let setup = Setup::with(Fake::start().await, Window::proves());
+        if several {
+            setup.fake.accounts(&["me@example.org", "you@example.org"]);
+        } else {
+            setup.fake.google_refuses(16, 0);
+        }
+        let profile = kept_window(&setup, "a");
+        setup.window_done("a").await;
+        setup.fails("a").await;
+        assert!(!profile.exists());
+        assert_ne!(kept_window(&setup, "b"), profile);
+    }
+}
+
+#[tokio::test]
+async fn a_renewal_runs_the_check_in_the_accounts_browser() {
+    let fake = Fake::start().await;
+    fake.short_tokens();
+    let window = Window::proves();
+    let setup = Setup::with(fake, window.clone());
+    let profile = kept_window(&setup, "a");
+    setup.window_done("a").await;
+    let emoji = setup.emoji("a").await;
+    setup.fake.wants_proof(true);
+    setup.fake.tap(&emoji);
+    setup.authorized("a").await;
+    setup.ready().await;
+    let asked = window.asked();
+    assert_eq!(asked.len(), 2);
+    assert_eq!(asked[1].profile, Some(profile));
+}
+
+#[tokio::test]
+async fn a_kept_login_is_tried_without_the_person() {
+    let failing = |step: &str| {
+        Window::new(Ok(serde_json::json!({
+            "state": "failed", "step": step, "why": "somebody@example.org said no",
+        })))
+    };
+    let setup = Setup::with(Fake::start().await, Window::proves());
+    let hosts = setup.fake.hosts();
+    let nothing = self_test_at(&hosts, &setup.root, Window::proves(), false).await;
+    assert_eq!(nothing.to_string(), "FAIL code=none stage=no-kept-login");
+
+    setup.fake.wants_proof(false);
+    kept_window(&setup, "a");
+    setup.window_done("a").await;
+    setup.fails("a").await;
+    let asked = setup.fake.proofs().len();
+    for (window, takes, mint_only, said) in [
+        (
+            Window::proves(),
+            false,
+            false,
+            "FAIL code=49 stage=registration",
+        ),
+        (
+            failing("account"),
+            true,
+            false,
+            "FAIL code=49 stage=registration check=account",
+        ),
+        // Only a word this crate knows is passed on.
+        (
+            failing("somebody@example.org"),
+            true,
+            true,
+            "FAIL code=none stage=check check=window",
+        ),
+        (Window::proves(), true, true, "PASS"),
+        (Window::proves(), true, false, "PASS"),
+    ] {
+        setup.fake.wants_proof(takes);
+        let outcome = self_test_at(&hosts, &setup.root, window, mint_only).await;
+        assert_eq!(outcome.to_string(), said);
+    }
+    assert_eq!(
+        setup.fake.proofs().len(),
+        asked + 3,
+        "one registration each"
+    );
+    assert!(setup.fake.emoji().is_none(), "the phone was not asked");
+    assert_eq!(setup.fake.logged_out(), 0);
 }
