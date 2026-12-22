@@ -1017,7 +1017,7 @@ const loadingBubbles = (h: Html.H<Message>) =>
  * none yet). Scrolls to the newest, or to a message the page jumped to.
  */
 const FLOAT_BUTTON =
-  'flex size-12 cursor-pointer items-center justify-center rounded-full border-0 bg-tg-panel text-tg-muted shadow-[0_1px_4px_rgba(0,0,0,0.25)]'
+  'flex size-12 cursor-pointer items-center justify-center rounded-full border-0 bg-tg-panel text-tg-muted shadow-tg-edge'
 
 export const threadView = (
   model: Model,

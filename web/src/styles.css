@@ -37,6 +37,13 @@
   --color-tg-pill: var(--tg-pill);
   --color-tg-danger: #e53935;
 
+  /*
+   * The edge under what stays on the screen: bubbles, bars, the chat list's
+   * card. Not blurred: the desktop app paints without the GPU, and there
+   * blurring them was half the work of a frame while scrolling.
+   */
+  --shadow-tg-edge: 0 1px 0 rgba(0, 0, 0, 0.14), 0 0 0 1px rgba(0, 0, 0, 0.04);
+
   --animate-skeleton-sweep: tg-skeleton-sweep 1.4s ease-in-out infinite;
   --animate-skeleton-in: tg-skeleton-in 0.35s ease-out both;
   --animate-skeleton-pulse: tg-skeleton-pulse 1.6s ease-in-out infinite;

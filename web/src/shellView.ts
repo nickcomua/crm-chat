@@ -264,7 +264,7 @@ const shellClass =
 // No overflow clipping on the card: the menus open past its edge. The
 // list's scroll area carries the bottom corners instead.
 const listClass =
-  'min-h-0 bg-tg-panel text-tg-text md:rounded-2xl md:shadow-[0_1px_3px_rgba(0,0,0,0.18)]'
+  'min-h-0 bg-tg-panel text-tg-text md:rounded-2xl md:shadow-tg-edge'
 
 // Below `md` a submenu opens under its item, as wide as the menu, instead
 // of beside the menu, which a phone's width has no room for.
@@ -280,10 +280,10 @@ const composerRowClass =
   'mx-auto flex w-full max-w-[calc(var(--tg-column)+2rem)] shrink-0 gap-2 px-3 pt-1 pb-3 md:px-4 md:pb-4'
 
 const composerClass =
-  'min-h-[3.375rem] rounded-xl bg-tg-panel text-tg-text shadow-[0_1px_3px_rgba(0,0,0,0.18)]'
+  'min-h-[3.375rem] rounded-xl bg-tg-panel text-tg-text shadow-tg-edge'
 
 const sendButtonClass =
-  'flex size-[3.375rem] shrink-0 items-center justify-center rounded-full bg-tg-primary text-tg-primary-text shadow-[0_1px_2px_rgba(0,0,0,0.12)] hover:bg-[color-mix(in_srgb,var(--tg-primary)_88%,#000000)]'
+  'flex size-[3.375rem] shrink-0 items-center justify-center rounded-full bg-tg-primary text-tg-primary-text shadow-tg-edge hover:bg-[color-mix(in_srgb,var(--tg-primary)_88%,#000000)]'
 
 // A soft band sweeps across the placeholders while the saved session loads.
 const skeletonClass =
@@ -744,7 +744,7 @@ const recordButton = (model: Model, h: Html.H<Message>) => {
       recording?.held === true
         ? h.span
             .class(
-              'tg-record-lock pointer-events-none absolute bottom-[calc(100%+0.75rem)] left-1/2 flex -translate-x-1/2 flex-col items-center gap-1 rounded-full bg-tg-panel px-2 py-2 text-tg-muted shadow-[0_1px_3px_rgba(0,0,0,0.18)]',
+              'tg-record-lock pointer-events-none absolute bottom-[calc(100%+0.75rem)] left-1/2 flex -translate-x-1/2 flex-col items-center gap-1 rounded-full bg-tg-panel px-2 py-2 text-tg-muted shadow-tg-edge',
             )
             .attr('aria-hidden', 'true')
             .children(lockIcon(h), h.span.class('text-[11px]').children('▲'))
@@ -1395,7 +1395,7 @@ export const chatShell = (model: Model, h: Html.H<Message>) => {
                       : h.header
                           .key('header')
                           .class(
-                            'relative z-30 flex h-14 w-full shrink-0 items-center gap-2 bg-tg-panel px-2 text-tg-text shadow-[0_1px_3px_rgba(0,0,0,0.18)] md:mx-auto md:mt-2 md:w-[calc(100%-2rem)] md:max-w-(--tg-column) md:rounded-xl',
+                            'relative z-30 flex h-14 w-full shrink-0 items-center gap-2 bg-tg-panel px-2 text-tg-text shadow-tg-edge md:mx-auto md:mt-2 md:w-[calc(100%-2rem)] md:max-w-(--tg-column) md:rounded-xl',
                           )
                           .children(
                             // In a topic or comments Back goes to the topic

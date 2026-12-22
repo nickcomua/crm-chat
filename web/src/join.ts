@@ -522,7 +522,7 @@ export const joinable = (model: Model, chatId: string): boolean => {
 const rowClass =
   'mx-auto flex w-full max-w-[calc(var(--tg-column)+2rem)] shrink-0 gap-2 px-3 pt-1 pb-3 md:px-4 md:pb-4'
 const cardClass =
-  'min-h-[3.375rem] rounded-xl bg-tg-panel text-tg-text shadow-[0_1px_3px_rgba(0,0,0,0.18)]'
+  'min-h-[3.375rem] rounded-xl bg-tg-panel text-tg-text shadow-tg-edge'
 
 const joinLabel = (kind: string, request: boolean): string =>
   request

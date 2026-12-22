@@ -814,7 +814,7 @@ export const composerPanel = (model: Model, h: Html.H<Message>) => {
   }
   return h.div
     .class(
-      'mx-auto mb-2 flex h-[min(18rem,40dvh)] w-[calc(100%-1.5rem)] max-w-[calc(var(--tg-column)+1rem)] flex-col overflow-hidden rounded-xl bg-tg-panel shadow-[0_1px_3px_rgba(0,0,0,0.18)] md:w-[calc(100%-2rem)]',
+      'mx-auto mb-2 flex h-[min(18rem,40dvh)] w-[calc(100%-1.5rem)] max-w-[calc(var(--tg-column)+1rem)] flex-col overflow-hidden rounded-xl bg-tg-panel shadow-tg-edge md:w-[calc(100%-2rem)]',
     )
     .attrs({
       role: 'dialog',
@@ -1352,7 +1352,7 @@ export const pinnedBar = (model: Model, chat: Chat, h: Html.H<Message>) => {
   }
   return h.button
     .class(
-      'tg-pinned-bar relative z-20 mx-auto mt-1 flex w-[calc(100%-1rem)] max-w-(--tg-column) cursor-pointer items-center gap-2 rounded-xl border-0 bg-tg-panel px-3 py-1.5 text-left text-tg-text shadow-[0_1px_3px_rgba(0,0,0,0.18)] md:w-[calc(100%-2rem)]',
+      'tg-pinned-bar relative z-20 mx-auto mt-1 flex w-[calc(100%-1rem)] max-w-(--tg-column) cursor-pointer items-center gap-2 rounded-xl border-0 bg-tg-panel px-3 py-1.5 text-left text-tg-text shadow-tg-edge md:w-[calc(100%-2rem)]',
     )
     .attrs({
       type: 'button',
@@ -1404,7 +1404,7 @@ export const chatSearchBar = (model: Model, chat: Chat, h: Html.H<Message>) => {
   // after the field, which must keep its focus.
   return h.div
     .class(
-      'tg-chat-search relative z-20 mx-auto mt-1 flex w-[calc(100%-1rem)] max-w-(--tg-column) items-center gap-1 rounded-xl bg-tg-panel px-2 py-1 shadow-[0_1px_3px_rgba(0,0,0,0.18)] md:w-[calc(100%-2rem)]',
+      'tg-chat-search relative z-20 mx-auto mt-1 flex w-[calc(100%-1rem)] max-w-(--tg-column) items-center gap-1 rounded-xl bg-tg-panel px-2 py-1 shadow-tg-edge md:w-[calc(100%-2rem)]',
     )
     .attrs({ role: 'search', 'data-no-swipe': '' })
     .children(
@@ -1484,7 +1484,7 @@ export const selectionHeader = (
   const count = selection.ids.length
   return h.header
     .class(
-      'relative z-30 flex h-14 w-full shrink-0 items-center gap-2 bg-tg-panel px-2 text-tg-text shadow-[0_1px_3px_rgba(0,0,0,0.18)] md:mx-auto md:mt-2 md:w-[calc(100%-2rem)] md:max-w-(--tg-column) md:rounded-xl',
+      'relative z-30 flex h-14 w-full shrink-0 items-center gap-2 bg-tg-panel px-2 text-tg-text shadow-tg-edge md:mx-auto md:mt-2 md:w-[calc(100%-2rem)] md:max-w-(--tg-column) md:rounded-xl',
     )
     .attrs({ 'aria-label': 'Selected messages' })
     .children(
