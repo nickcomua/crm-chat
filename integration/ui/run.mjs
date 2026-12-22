@@ -83,7 +83,7 @@ const mockCapabilities = async () => {
     return await new Control(port).world('capabilities', {})
   } finally {
     await host.stop()
-    await rm(dir, { recursive: true, force: true })
+    await rm(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 })
   }
 }
 if (!existsSync(process.env.CRM_CHAT_MOCK_HOST ?? '')) {
