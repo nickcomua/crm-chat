@@ -26,6 +26,7 @@ import {
 import type { Chat } from './generated/core'
 import type { Model } from './main'
 import { Message } from './message'
+import { rowKeys } from './rowKeys'
 import { TdMessage, accountCall, desktopFailure, lineFrom } from './telegram'
 import {
   CommentThread,
@@ -321,6 +322,12 @@ export const sortTopics = (
     })
   return [...pinned, ...rest]
 }
+
+/** The topic list's row keys (rowKeys.ts), by what `sortTopics` sorts by. */
+export const topicRowKeys = (
+  topics: ReadonlyArray<ForumTopic>,
+): ReadonlyArray<string> =>
+  rowKeys(topics, topic => [topic.pinned, lastDate(topic), topic.order])
 
 /** Topics from a further page after those shown, each once. */
 const withMore = (

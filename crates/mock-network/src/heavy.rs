@@ -14,7 +14,7 @@ use crm_chat_core::{ChatKind, Folder, LiveEvent, Media, MediaKind, Presence};
 use crm_chat_network::Result;
 use serde::{Deserialize, Serialize};
 
-use crate::world::{ChatData, Content, Msg, SessionData, State, Who, A, B, ID_STEP};
+use crate::world::{keys, ChatData, Content, Msg, SessionData, State, Who, A, B, ID_STEP};
 
 const PHOTO: &[u8] = include_bytes!("../samples/heavy/photo.jpg");
 const AVATAR: &[u8] = include_bytes!("../samples/heavy/avatar.jpg");
@@ -38,6 +38,9 @@ pub struct Heavy {
     pub each: usize,
     /// Messages in every other chat.
     pub short: usize,
+    /// More topics in "Test forum" ("Topic 1", …, the newest first), each
+    /// with one message of B's, which A has read.
+    pub topics: usize,
 }
 
 impl Default for Heavy {
@@ -49,6 +52,7 @@ impl Default for Heavy {
             media: 600,
             each: 3,
             short: 40,
+            topics: 0,
         }
     }
 }
@@ -291,6 +295,24 @@ impl State {
             self.world.chats.insert(key, chat);
         }
         self.world.seq += 10_000_000;
+        let forum = self.world.chats.get_mut(keys::FORUM);
+        if let Some(forum) = forum.filter(|_| heavy.topics > 0) {
+            for n in (1..=heavy.topics).rev() {
+                let topic = forum.topics.keys().max().copied().unwrap_or(0) + 1;
+                forum.topics.insert(topic, format!("Topic {n}"));
+                let id = forum.next_id;
+                forum.next_id += ID_STEP;
+                forum.messages.push(Msg {
+                    id,
+                    from: B.into(),
+                    text: text(n, 5),
+                    date: now - (n * 60) as i32,
+                    thread: Some(format!("t{topic}")),
+                    ..Msg::default()
+                });
+                forum.users.entry(A.into()).or_default().read = id;
+            }
+        }
         Ok(())
     }
 

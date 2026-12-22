@@ -18,6 +18,7 @@ import {
   initialModel,
 } from './main'
 import { RecordButton } from './recordButton'
+import { shownAfter } from './rowsOnScreen'
 import type { ForumTopic } from './topicSchema'
 import {
   LoadTopic,
@@ -31,6 +32,7 @@ import {
   sortTopics,
   threadRoot,
   topicFrom,
+  topicRowKeys,
 } from './topics'
 
 const quiet = Message.CompletedQuietly()
@@ -186,6 +188,31 @@ test('topics sort pinned first, then by their newest message', () => {
   expect(row.last?.reply).toBeUndefined()
   expect(row.last?.mine).toBe(true)
   expect(row.draft).toBeUndefined()
+})
+
+test('a topic with a new message moves up without moving what is looked at', () => {
+  const topics = sortTopics(
+    Array.from({ length: 40 }, (_, n) =>
+      topic(n, `Topic ${n}`, { last: line(String(n), 'a', { date: 100 - n }) }),
+    ),
+  )
+  const newMessage = (id: number) =>
+    sortTopics(
+      topics.map(one =>
+        one.id === id ? { ...one, last: line('99', 'b', { date: 200 }) } : one,
+      ),
+    )
+  const rows = (all: ReadonlyArray<ForumTopic>) => ({
+    ids: all.map(one => String(one.id)),
+    keys: topicRowKeys(all),
+  })
+  const after = (id: number, scrolled: number) =>
+    shownAfter(rows(topics), rows(newMessage(id)), scrolled)
+  // At its top, the list stays there and shows the topic.
+  expect(after(30, 0)).toEqual(['30', '0', '1', '2', '3'])
+  // Scrolled down, the rows on the screen stay, the topmost one's going too.
+  expect(after(30, 10)).toEqual(['10', '11', '12', '13', '14'])
+  expect(after(10, 10)).toEqual(['9', '11', '12', '13', '14'])
 })
 
 test('a forum opens to its topics; a topic opens its thread, and Back goes up', () => {
