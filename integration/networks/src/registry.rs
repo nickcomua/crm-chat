@@ -13,6 +13,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use anyhow::Result;
+use crm_chat_network::vocabulary::{DELETE_FOR_BOTH, MEDIA_CAPTIONS};
 use crm_chat_network::Network;
 use futures::future::BoxFuture;
 
@@ -31,8 +32,9 @@ pub struct Entry {
     /// WhatsApp: B is a linked device, and the account's phone stays online
     /// and receives (and marks delivered) for it.
     pub peer_offline: bool,
-    /// A chat can be deleted for B too (`deleteForBoth`).
-    pub delete_for_both: bool,
+    /// What the network's scenarios may need that no capability tells
+    /// (`vocabulary::TEST_ONLY`): `deleteForBoth`, `mediaCaptions`.
+    pub also: &'static [&'static str],
     /// B's account with what the trait has no call for ([`crate::hands`]).
     pub hands: Option<OpenHands>,
 }
@@ -50,7 +52,7 @@ pub fn registry() -> Vec<Entry> {
             },
             self_test: true,
             peer_offline: true,
-            delete_for_both: true,
+            also: &[DELETE_FOR_BOTH, MEDIA_CAPTIONS],
             hands: None,
         },
         Entry {
@@ -63,7 +65,8 @@ pub fn registry() -> Vec<Entry> {
             },
             self_test: false,
             peer_offline: true,
-            delete_for_both: false,
+            // Its captions go as messages of their own.
+            also: &[],
             hands: None,
         },
         Entry {
@@ -81,7 +84,7 @@ pub fn registry() -> Vec<Entry> {
             },
             self_test: false,
             peer_offline: true,
-            delete_for_both: false,
+            also: &[MEDIA_CAPTIONS],
             hands: None,
         },
         Entry {
@@ -96,7 +99,7 @@ pub fn registry() -> Vec<Entry> {
             },
             self_test: false,
             peer_offline: false,
-            delete_for_both: false,
+            also: &[MEDIA_CAPTIONS],
             hands: Some(crate::hands::whatsapp),
         },
         // `tiktok/test-a`, `tiktok/test-b`: single accounts as the crate's
@@ -111,7 +114,7 @@ pub fn registry() -> Vec<Entry> {
             },
             self_test: false,
             peer_offline: true,
-            delete_for_both: false,
+            also: &[MEDIA_CAPTIONS],
             hands: None,
         },
         Entry {
@@ -119,7 +122,7 @@ pub fn registry() -> Vec<Entry> {
             open: |dir| Box::pin(async move { Ok(discord(&dir)) }),
             self_test: false,
             peer_offline: true,
-            delete_for_both: false,
+            also: &[MEDIA_CAPTIONS],
             hands: None,
         },
         Entry {
@@ -129,7 +132,7 @@ pub fn registry() -> Vec<Entry> {
             open: |dir| Box::pin(async move { telegram(&dir) }),
             self_test: false,
             peer_offline: true,
-            delete_for_both: true,
+            also: &[DELETE_FOR_BOTH, MEDIA_CAPTIONS],
             hands: Some(crate::hands::telegram),
         },
     ]

@@ -83,7 +83,7 @@
 //! | `loginWindow` | `LoginKind::Window` in [`Network::login_kinds`] | |
 //! | `loginKeys` | `LoginKind::Keys` in [`Network::login_kinds`] | |
 //!
-//! Seven names are not the network's but the test run's ([`TEST_ONLY`]):
+//! Eight names are not the network's but the test run's ([`TEST_ONLY`]):
 //! `secondSession` (the run has a second session of A, "A elsewhere"),
 //! `thirdAccount` (the run has a third account, for strangers),
 //! `peerOffline` (B going offline takes all of B offline: no other device
@@ -93,8 +93,9 @@
 //! Telegram only a Premium account can send one), `deleteForBoth` (the
 //! network can delete a chat for B too, which only a chat's row says:
 //! `can_delete_for_all`), `spareLogin` (the run may lose a session of A: it
-//! can make a spare one, or `allow_logout`) and `loginPhone` (the run knows a
-//! number to log in by). The network-half
+//! can make a spare one, or `allow_logout`), `loginPhone` (the run knows a
+//! number to log in by) and `mediaCaptions` (words sent with a photo stay with
+//! it; Instagram sends them as a message of their own). The network-half
 //! configuration adds them (`peer::NetworkRun`), never
 //! [`Capabilities::of`].
 //!
@@ -197,9 +198,12 @@ pub const DELETE_FOR_BOTH: &str = "deleteForBoth";
 pub const SPARE_LOGIN: &str = "spareLogin";
 /// Test-only: the run is configured with a phone number to log in by.
 pub const LOGIN_PHONE: &str = "loginPhone";
+/// Test-only: words sent with a photo are its caption, not a message of
+/// their own.
+pub const MEDIA_CAPTIONS: &str = "mediaCaptions";
 
 /// The names a test run adds, never a network.
-pub const TEST_ONLY: [&str; 7] = [
+pub const TEST_ONLY: [&str; 8] = [
     SECOND_SESSION,
     THIRD_ACCOUNT,
     PEER_OFFLINE,
@@ -207,6 +211,7 @@ pub const TEST_ONLY: [&str; 7] = [
     DELETE_FOR_BOTH,
     SPARE_LOGIN,
     LOGIN_PHONE,
+    MEDIA_CAPTIONS,
 ];
 
 /// Every name, in the table's order.

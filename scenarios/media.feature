@@ -53,6 +53,7 @@ Feature: Photos, videos, voice messages and files
       | round video message |
 
   # A photo: Messenger takes a caption with a photo or a video only.
+  @needs:mediaCaptions
   Scenario: A caption comes with its file
     When B sends a photo with the caption "the notes"
     Then A receives a photo from B in the chat with B
