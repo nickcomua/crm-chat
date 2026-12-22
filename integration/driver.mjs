@@ -675,14 +675,24 @@ class WebShell extends Driver {
    * its content selected, then typed over, as a paste would.
    */
   async fill(chain, text, timeout) {
-    await until(timeout, () =>
+    const { value } = await until(timeout, () =>
       this.evaluate(
-        (steps, q) => {
+        ([steps, text], q) => {
           const found = q.single(steps, 'enabled')
           if (found.el === undefined) return found
           const el = found.el
           if (el instanceof HTMLInputElement || el instanceof HTMLTextAreaElement) {
             if (el.readOnly) return { wait: 'the field is read-only' }
+            // A date's or a time's parts take keys, never a whole text put
+            // in: it is set as the field's own picker sets it.
+            if (el.type === 'date' || el.type === 'time') {
+              el.focus()
+              Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(el, text)
+              if (el.value !== text) return { error: `"${text}" is no ${el.type}` }
+              el.dispatchEvent(new Event('input', { bubbles: true }))
+              el.dispatchEvent(new Event('change', { bubbles: true }))
+              return { value: 'set' }
+            }
             el.focus()
             el.select()
           } else if (el.isContentEditable) {
@@ -693,9 +703,10 @@ class WebShell extends Driver {
           }
           return el.contains(document.activeElement) ? {} : { wait: 'the field does not take the focus' }
         },
-        chain,
+        [chain, String(text)],
       ),
     )
+    if (value === 'set') return
     if (text === '') await this.page.press('Delete')
     else await this.page.insertText(String(text))
   }
