@@ -2,6 +2,7 @@ import { afterEach, beforeEach, expect, test, vi } from 'vitest'
 
 import {
   NUDGE_AFTER_MS,
+  SETTLED_AFTER_MS,
   STUCK_AFTER_MS,
   changesOf,
   keepMoving,
@@ -73,15 +74,19 @@ test('a file still opening is let go of once it is open in WebKitGTK', () => {
   const opening = video()
   letGo(opening.element, true)
   expect(opening.load).not.toHaveBeenCalled()
+  // Its tracks known, but not its first data yet.
   opening.state.readyState = 1
   opening.says('loadedmetadata')
+  expect(opening.load).not.toHaveBeenCalled()
+  opening.state.readyState = 2
+  opening.says('loadeddata')
   expect(opening.load).toHaveBeenCalledOnce()
   expect(opening.element.hasAttribute('src')).toBe(false)
   // Stuck: after a while anyway, and only once.
   const stuck = video()
   letGo(stuck.element, true)
   letGo(stuck.element, true)
-  vi.advanceTimersByTime(STUCK_AFTER_MS)
+  vi.advanceTimersByTime(SETTLED_AFTER_MS)
   stuck.says('error')
   expect(stuck.load).toHaveBeenCalledOnce()
   // Open already, or another browser: at once.
@@ -92,6 +97,19 @@ test('a file still opening is let go of once it is open in WebKitGTK', () => {
   const elsewhere = video()
   letGo(elsewhere.element, false)
   expect(elsewhere.load).toHaveBeenCalledOnce()
+})
+
+test('a file that seeks is let go of once the seek is done in WebKitGTK', () => {
+  const { element, state, load, says } = video()
+  state.readyState = 4
+  let seeking = true
+  Object.defineProperty(element, 'seeking', { get: () => seeking })
+  letGo(element, true)
+  says('loadeddata')
+  expect(load).not.toHaveBeenCalled()
+  seeking = false
+  says('seeked')
+  expect(load).toHaveBeenCalledOnce()
 })
 
 test('a served file that stands still while it plays is nudged in WebKitGTK', () => {
@@ -151,9 +169,9 @@ test('a change while a file opens waits until it is open in WebKitGTK, and only 
   expect(made).toEqual([])
   expect(changing.waits()).toBe(true)
   expect(element.volume).toBe(0)
-  state.readyState = 1
-  says('loadedmetadata')
-  says('loadedmetadata')
+  state.readyState = 2
+  says('loadeddata')
+  says('loadeddata')
   expect(made).toEqual(['third'])
   expect(changing.waits()).toBe(false)
   expect(element.volume).toBe(1)

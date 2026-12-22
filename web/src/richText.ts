@@ -10,7 +10,7 @@ import type { Entity } from './chatFace'
 import { pieces } from './emoji'
 import { PlayLottie } from './lottie'
 import { Message } from './message'
-import { silent } from './webKitGtk'
+import { looping, silent } from './webKitGtk'
 
 /** A custom emoji's file, once it is here: its object URL and type. */
 export type CustomShown = { readonly src: string; readonly mime: string }
@@ -67,7 +67,7 @@ export const customEmojiView = (
       .attrs({
         src: shown.src,
         autoplay: '',
-        loop: '',
+        ...looping(),
         playsinline: '',
         'aria-label': emoji,
       })

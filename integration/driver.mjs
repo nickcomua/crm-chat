@@ -1481,7 +1481,21 @@ class DesktopShell extends Driver {
     // A compositor given instead (`wayland`, its socket) shows the app on its
     // own graphics hardware: only the performance scenarios ask for it.
     const wayland = this.options.wayland || undefined
-    const display = wayland === undefined ? await this.startXvfb() : undefined
+    // Else software GL, if given (CRM_CHAT_MESA, Mesa's package): with it
+    // WebKit composites the page as it does on a person's screen. Without any
+    // GL it does not, and its video player works another way.
+    const mesa = wayland === undefined ? process.env.CRM_CHAT_MESA : undefined
+    const gl = mesa
+      ? {
+          LIBGL_ALWAYS_SOFTWARE: '1',
+          LIBGL_DRIVERS_PATH: join(mesa, 'lib/dri'),
+          GBM_BACKENDS_PATH: join(mesa, 'lib/gbm'),
+          __GLX_VENDOR_LIBRARY_NAME: 'mesa',
+          __EGL_VENDOR_LIBRARY_DIRS: join(mesa, 'share/glvnd/egl_vendor.d'),
+          LD_LIBRARY_PATH: join(mesa, 'lib'),
+        }
+      : {}
+    const display = wayland === undefined ? await this.startXvfb(gl) : undefined
     this.port = await freePort()
     // The app gets the session's environment, as when a user starts it,
     // without what the test runner adds to build the native helper, and on
@@ -1496,6 +1510,7 @@ class DesktopShell extends Driver {
     this.webdriver = spawn(this.options.webdriver, [`--port=${this.port}`, '--host=127.0.0.1'], {
       env: {
         ...env,
+        ...gl,
         ...(display === undefined ? { WAYLAND_DISPLAY: wayland, GDK_BACKEND: 'wayland' } : { DISPLAY: display, GDK_BACKEND: 'x11' }),
         // Tauri lets WebKit's automation drive the window only with this.
         TAURI_WEBVIEW_AUTOMATION: 'true',
@@ -1524,10 +1539,11 @@ class DesktopShell extends Driver {
     await this.launch()
   }
 
-  /** The private X display's name. */
-  startXvfb() {
+  /** The private X display's name; `gl` is what makes it draw with Mesa. */
+  startXvfb(gl = {}) {
     this.xvfb = spawn(this.options.xvfb, ['-displayfd', '1', '-screen', '0', '1920x1080x24', '-dpi', '96', '-nolisten', 'tcp'], {
       stdio: ['ignore', 'pipe', 'ignore'],
+      env: { ...process.env, ...gl },
     })
     return new Promise((resolve, reject) => {
       let out = ''

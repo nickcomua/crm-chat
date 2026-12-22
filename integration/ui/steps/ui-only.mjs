@@ -125,6 +125,20 @@ const viewerControls = w => w.page.getByRole('dialog', { name: 'Media viewer' })
 /** What B sends of a clip (../clips.mjs). */
 const clipMedia = async name => ({ kind: 'video', name: 'clip.mp4', duration: CLIP_SECONDS, data: (await clip(name)).toString('base64') })
 
+/** What B sends of a GIF of an ordinary size, and how long it is. */
+const GIF_SECONDS = 2
+const gifMedia = async () => ({ kind: 'animation', name: 'gif.mp4', duration: GIF_SECONDS, data: (await clip('a short GIF')).toString('base64') })
+
+/** The page's answer, or a failure: a frozen page never gives one. */
+const answers = async (w, ask, what) => answered(w.page.evaluate(ask), what)
+const answered = async (asked, what) => {
+  const none = Symbol('none')
+  asked.catch(() => undefined)
+  const answer = await Promise.race([asked, delay(30_000).then(() => none)])
+  if (answer === none) throw new Error(`the page stopped answering: ${what}`)
+  return answer
+}
+
 /** The colour the viewer's video is painted in, in the middle of its top half. */
 const viewerColour = async w => {
   const path = join(w.shell.dirs.cache, 'viewer-video.png')
@@ -1202,6 +1216,44 @@ export const uiOnly = [
     const note = w.page.getByRole('dialog', { name: 'Media viewer' }).getByRole('alert')
     await eventually(30_000, async () => (await note.count()) > 0 && (await note.textContent()).includes("This video doesn't play here.") ? true : { seen: await viewerAt(w) }, 'the viewer says the video does not play')
     await note.getByRole('button', { name: 'Save video', exact: true }).waitFor({ timeout: DEFAULT })
+  }],
+  [/^B has sent (\d+) short GIFs$/u, async (w, a) => {
+    const gif = await gifMedia()
+    for (let i = 0; i < Number(a.text(0)); i++) await w.peer('b', 'send_media', { chat: 'direct', ...gif })
+  }],
+  [/^A scrolls up and down the chat for (\d+) seconds while B sends more GIFs, and the page answers all along$/u, async (w, a) => {
+    const gif = await gifMedia()
+    const from = Date.now()
+    let more = from
+    for (let up = true; Date.now() < from + Number(a.text(0)) * 1000; up = !up) {
+      await answers(
+        w,
+        up
+          ? () => document.querySelector('.tg-open-chat .tg-scroll').scrollBy(0, -1500)
+          : () => { const scroll = document.querySelector('.tg-open-chat .tg-scroll'); scroll.scrollTop = scroll.scrollHeight },
+        `after ${Math.round((Date.now() - from) / 1000)} s of scrolling`,
+      )
+      if (Date.now() >= more) {
+        more = Date.now() + 5000
+        // It waits for the page to be calm first.
+        await answered(w.peer('b', 'send_media', { chat: 'direct', ...gif }), 'as B sends a GIF')
+      }
+      await delay(700)
+    }
+  }],
+  [/^B's last GIF plays, and starts again each time it ends$/u, async w => {
+    let before = null
+    let again = 0
+    await eventually(60_000, async () => {
+      const time = await answers(w, () => {
+        const scroll = document.querySelector('.tg-open-chat .tg-scroll')
+        scroll.scrollTop = scroll.scrollHeight
+        return [...scroll.querySelectorAll('video')].at(-1)?.currentTime ?? null
+      }, 'with the last GIF in view')
+      if (time !== null && before !== null && time < before) again++
+      before = time
+      return again >= 2 ? true : { seen: { time, again } }
+    }, 'the last GIF starts again twice')
   }],
   [/^A closes the viewer$/u, async w => w.page.getByRole('dialog', { name: 'Media viewer' }).getByRole('button', { name: 'Close', exact: true }).click()],
   [/^the viewer is closed$/u, async w => eventually(DEFAULT, async () => (await w.page.getByRole('dialog', { name: 'Media viewer' }).count()) === 0, 'the viewer is closed')],

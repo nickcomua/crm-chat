@@ -46,6 +46,41 @@ export const setSilent = (
 }
 
 /**
+ * The attribute of a video that starts again each time it ends. WebKitGTK
+ * loops one with `loop` by seeking without a flush, from the moment it
+ * starts: the player then waits for its own thread, which waits for room in
+ * a full queue, and the whole page freezes (WebKitGTK 2.54.1; a chat full of
+ * GIFs, within minutes). There `watchLoops` plays it again instead, with a
+ * short stop between.
+ */
+export const looping = (
+  webKitGtk = onWebKitGtk(),
+): Readonly<Record<string, string>> =>
+  webKitGtk ? { 'data-loop': '' } : { loop: '' }
+
+/** Plays again, each time it ends, a video that is `looping`. */
+export const watchLoops = (root: Document, webKitGtk = onWebKitGtk()): void => {
+  if (!webKitGtk) {
+    return
+  }
+  // Media events do not bubble.
+  root.addEventListener(
+    'ended',
+    ({ target }) => {
+      if (
+        target instanceof HTMLVideoElement &&
+        target.hasAttribute('data-loop')
+      ) {
+        // Playing it would do this too, and takes twice as long.
+        target.currentTime = 0
+        target.play().catch(() => undefined)
+      }
+    },
+    true,
+  )
+}
+
+/**
  * Stops a camera's or microphone's tracks, which `shown` may be showing.
  * WebKitGTK freezes the whole page when a track ends while a video element
  * still plays it: the page waits for the picture's thread, and that thread

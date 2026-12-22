@@ -3,7 +3,7 @@
 // WebKitGTK reads past 2 MiB another way, and so do players when the file's
 // index (`moov`) comes last or it has no sound.
 //
-// Each clip is CLIP_SECONDS long (enough for a slow machine to
+// Each clip but the GIF is CLIP_SECONDS long (enough for a slow machine to
 // look at the picture between two seeks before the clip ends) and tells its time by its colour, so a check
 // can see that the right picture is painted, not only that a clock runs: the
 // top half is red for the first half of the clip and blue after it. The
@@ -25,6 +25,7 @@ const SHAPES = {
   'a long video without sound': { mb: 3, silent: true, flags: ['-movflags', '+faststart'] },
   'a portrait video': { mb: 3, size: '360x640' },
   'a video of an unknown format': { mb: 3, unknown: true },
+  'a short GIF': { mb: 0.2, seconds: 2, size: '480x270', silent: true, flags: ['-movflags', '+faststart'] },
 }
 
 export const CLIPS = Object.keys(SHAPES)
@@ -38,16 +39,17 @@ export const clip = async name => {
   if (shape === undefined) throw new Error(`no clip ${JSON.stringify(name)}`)
   const ffmpeg = process.env.CRM_CHAT_FFMPEG
   if (ffmpeg === undefined || ffmpeg === '') throw new Error('CRM_CHAT_FFMPEG is not set')
-  const half = CLIP_SECONDS / 2
+  const seconds = shape.seconds ?? CLIP_SECONDS
+  const half = seconds / 2
   const top = (colour, when) => `drawbox=x=0:y=0:w=iw:h=ih/2:color=${colour}:t=fill:enable='${when}'`
-  const rate = `${Math.round((shape.mb * 8 * 1024) / CLIP_SECONDS)}k`
+  const rate = `${Math.round((shape.mb * 8 * 1024) / seconds)}k`
   const dir = await mkdtemp(join(tmpdir(), 'crm-clip-'))
   try {
     const path = join(dir, 'clip.mp4')
     await run(ffmpeg, [
       '-v', 'error',
-      '-f', 'lavfi', '-i', `testsrc2=s=${shape.size ?? '640x360'}:r=25:d=${CLIP_SECONDS}`,
-      ...(shape.silent ? [] : ['-f', 'lavfi', '-i', `sine=d=${CLIP_SECONDS}`, '-c:a', 'aac']),
+      '-f', 'lavfi', '-i', `testsrc2=s=${shape.size ?? '640x360'}:r=25:d=${seconds}`,
+      ...(shape.silent ? [] : ['-f', 'lavfi', '-i', `sine=d=${seconds}`, '-c:a', 'aac']),
       '-vf', `noise=alls=60:allf=t,${top('red', `lt(t,${half})`)},${top('blue', `gte(t,${half})`)}`,
       '-c:v', 'libx264', '-preset', 'superfast', '-profile:v', 'high', '-pix_fmt', 'yuv420p',
       '-b:v', rate, '-minrate', rate, '-maxrate', rate, '-bufsize', rate,
