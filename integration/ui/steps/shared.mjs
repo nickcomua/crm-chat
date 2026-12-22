@@ -2083,9 +2083,15 @@ const closeDialogs = async w => {
 const stickerPack = async (w, pack, add) => {
   const chat = w.openChat ?? w.lastChat ?? { kind: 'direct' }
   await w.open(chat)
-  const thread = await w.thread()
-  const sticker = [...thread.messages].reverse().find(m => m.media.includes('sticker'))
-  if (sticker === undefined) throw new Error('no sticker in the open chat to open its pack from')
+  // The newest sticker may be A's own, still on its way: no menu to act on yet.
+  const { sticker } = await eventually(
+    DEFAULT,
+    async () => {
+      const sticker = (await w.thread()).messages.findLast(m => m.media.includes('sticker'))
+      return sticker?.id == null ? { seen: sticker === undefined ? 'no sticker' : 'still on its way' } : { ok: true, sticker }
+    },
+    'a sent sticker in the open chat, to open its pack from',
+  )
   await w.messageMenu(sticker.id)
   await w.choose('View sticker pack')
   await w.page.getByRole('button', { name: add ? /^Add \d+ stickers$/ : /^Remove \d+ stickers$/ }).click()
