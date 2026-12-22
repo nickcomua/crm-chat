@@ -108,6 +108,25 @@ describe('streaming a file to the client', () => {
     expect(client.parts.size).toBe(0)
   })
 
+  test('the Linux app gets the pieces as their bytes', async () => {
+    const client = fakeClient()
+    const got: Array<string> = []
+    const file = new File(['0123456789'], 'digits.txt')
+    const part = await streamFile(
+      client.invoke,
+      'acct',
+      file,
+      4,
+      (bytes, offset, named) => {
+        got.push(`${named}@${offset}:${new TextDecoder().decode(bytes)}`)
+        return Promise.resolve('part-9')
+      },
+    )
+    expect(part).toBe('part-9')
+    expect(got).toEqual(['undefined@0:0123', 'part-9@4:4567', 'part-9@8:89'])
+    expect(client.calls).toEqual([])
+  })
+
   test('files stream one after another, never side by side', async () => {
     const client = fakeClient()
     const first = new File(['aaaaaaaa'], 'a.txt')

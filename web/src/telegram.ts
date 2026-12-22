@@ -43,13 +43,15 @@ import { Schedule, type SendOptions, sendOptionsArg } from './sendOptions'
 import { musicType, readTags, smallCover } from './songTags'
 import { wasmInvoke } from './telegramWasm'
 import {
+  PIECE_BYTES,
+  type SendPiece,
   dropPart,
   inOrder,
   readBase64,
   streamFile,
   withinAfter,
 } from './upload'
-import { setSilent } from './webKitGtk'
+import { onWebKitGtk, setSilent } from './webKitGtk'
 
 const isRecord = (value: unknown): value is Record<string, unknown> =>
   typeof value === 'object' && value !== null
@@ -109,6 +111,29 @@ const accountInvoke =
   (id: string): Invoke =>
   (name, args) =>
     invoke(commandFor(id, name), args)
+
+/**
+ * A piece of a picked file for an account's client as its bytes
+ * (desktop/src/dispatch.rs, `piece`), in the Linux app; none elsewhere.
+ */
+const rawPiece = (id: string): SendPiece | undefined => {
+  const internals: unknown = Reflect.get(globalThis, '__TAURI_INTERNALS__')
+  const call: unknown = isRecord(internals)
+    ? Reflect.get(internals, 'invoke')
+    : undefined
+  return typeof call !== 'function' || !onWebKitGtk()
+    ? undefined
+    : (bytes, offset, part) =>
+        Promise.resolve(
+          call(commandFor(id, 'upload_part'), bytes, {
+            headers: {
+              'piece-account': id,
+              'piece-offset': String(offset),
+              ...(part === undefined ? {} : { 'piece-part': part }),
+            },
+          }),
+        )
+}
 
 /**
  * The networks this shell has a client for. The browser has Telegram only;
@@ -1260,7 +1285,13 @@ const upload = async (
       return result
     })
   diag(`send ${kind}: preparing ${file.size} bytes`)
-  const streamed = streamFile(accountInvoke(id), id, file)
+  const streamed = streamFile(
+    accountInvoke(id),
+    id,
+    file,
+    PIECE_BYTES,
+    rawPiece(id),
+  )
   // The message waits for the bytes anyway, and handing over a big file
   // keeps the page busy: what is read from it has its seconds after that.
   const within = <A>(ms: number, work: Promise<A>, fallback: A) =>

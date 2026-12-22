@@ -212,6 +212,29 @@ pub(crate) fn allow(app: &tauri::AppHandle) -> tauri::Result<()> {
     Ok(())
 }
 
+/// The command the page may also send as raw bytes ([`piece`]).
+pub(crate) const UPLOAD_PART: &str = "upload_part";
+
+/// A piece of a file as the Linux app's page sends it (`web/src/upload.ts`):
+/// the bytes themselves, and the rest of `upload_part`'s arguments as
+/// headers. The page is spared making base64 and JSON of the whole file.
+fn piece(bytes: &[u8], headers: &tauri::http::HeaderMap) -> Args {
+    use base64::{engine::general_purpose::STANDARD, Engine};
+    let header = |name: &str| headers.get(name).and_then(|value| value.to_str().ok());
+    let mut args = Map::new();
+    if let Some(id) = header("piece-account") {
+        args.insert("id".into(), id.into());
+    }
+    if let Some(part) = header("piece-part") {
+        args.insert("part".into(), part.into());
+    }
+    if let Some(offset) = header("piece-offset").and_then(|offset| offset.parse::<u64>().ok()) {
+        args.insert("offset".into(), offset.into());
+    }
+    args.insert("data".into(), STANDARD.encode(bytes).into());
+    Args(args)
+}
+
 /// Answers `invoke` with `network`'s `command` (a contract command).
 pub(crate) fn invoke(
     network: Arc<dyn Network>,
@@ -221,6 +244,17 @@ pub(crate) fn invoke(
     let args = match invoke.message.payload() {
         tauri::ipc::InvokeBody::Json(Value::Object(args)) => Args(args.clone()),
         tauri::ipc::InvokeBody::Json(Value::Null) => Args(Map::new()),
+        tauri::ipc::InvokeBody::Raw(bytes) if command == UPLOAD_PART => {
+            piece(bytes, invoke.message.headers())
+        }
+        // The same when Tauri could not post the body as it is.
+        tauri::ipc::InvokeBody::Json(Value::Array(bytes)) if command == UPLOAD_PART => {
+            let bytes: Vec<u8> = bytes
+                .iter()
+                .filter_map(|byte| u8::try_from(byte.as_u64()?).ok())
+                .collect();
+            piece(&bytes, invoke.message.headers())
+        }
         _ => {
             invoke
                 .resolver
@@ -1202,6 +1236,25 @@ mod tests {
     }
 
     #[test]
+    fn a_raw_piece_has_its_place_in_the_headers() {
+        let mut headers = tauri::http::HeaderMap::new();
+        headers.insert("piece-account", "a".parse().expect("a header"));
+        headers.insert("piece-offset", "0".parse().expect("a header"));
+        let first = super::piece(b"clip", &headers);
+        assert_eq!(
+            Value::Object(first.0),
+            json!({"id": "a", "offset": 0, "data": "Y2xpcA=="})
+        );
+        headers.insert("piece-part", "part-1".parse().expect("a header"));
+        headers.insert("piece-offset", "2097152".parse().expect("a header"));
+        let next = super::piece(b"clip", &headers);
+        assert_eq!(
+            Value::Object(next.0),
+            json!({"id": "a", "part": "part-1", "offset": 2097152, "data": "Y2xpcA=="})
+        );
+    }
+
+    #[test]
     fn a_network_without_places_gets_them_as_text() {
         let bare = Bare::default();
         let sent = run(
@@ -1529,9 +1582,8 @@ mod tests {
 
     #[test]
     fn a_file_is_asked_of_the_network_its_account_is_open_on() {
-        let find = |registry: &Registry| {
-            tauri::async_runtime::block_on(registry.file_path("someone", 7))
-        };
+        let find =
+            |registry: &Registry| tauri::async_runtime::block_on(registry.file_path("someone", 7));
         // On none: whoever asked looks elsewhere (Telegram's own client).
         assert!(find(&Registry::new(vec![])).is_none());
         // On one: its answer, here that it has no such file.
