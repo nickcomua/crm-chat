@@ -26,10 +26,10 @@ use std::time::Duration;
 use base64::engine::general_purpose::STANDARD;
 use base64::Engine as _;
 use crm_chat_core::{
-    Account, Activity, AuthStep, Chat, ChatActivity, ChatKind, ChatPreview, Connection, ForumTopic,
-    Forward, ForwardOrigin, LiveEvent, Media, MediaKind, Message, MessageActions, Network, NewPoll,
-    Person, PersonAction, PhotoPage, Poll, Reaction, Receipt, Relation, Reply, Sender, TopicInfo,
-    TopicPage, Upload,
+    Account, Activity, AuthStep, BioRule, BioText, Chat, ChatActivity, ChatKind, ChatPreview,
+    Connection, ForumTopic, Forward, ForwardOrigin, LiveEvent, Media, MediaKind, Message,
+    MessageActions, Network, NewPoll, Person, PersonAction, PhotoPage, Poll, Reaction, Receipt,
+    Relation, Reply, Sender, TopicInfo, TopicPage, Upload,
 };
 use crm_chat_network::pace::{self, wall_clock, Clock, Pacer};
 use crm_chat_network::renewal;
@@ -42,6 +42,8 @@ use crate::stickers::{self, ServerStickers};
 use crate::{polls, snowflake};
 use crate::{Client, PendingQrLogin, QrPollState, SessionStore, UploadMedia};
 
+/// "About Me": the web client's own form stops at 190 characters.
+const ABOUT_ME: BioRule = BioRule::lines(190);
 const UPDATES_TIMEOUT: Duration = Duration::from_secs(25);
 const MAX_FILE_BYTES: u64 = 64 * 1024 * 1024;
 const MAX_PIECE_BYTES: usize = 8 * 1024 * 1024;
@@ -2052,6 +2054,15 @@ pub fn valid_id(id: &str) -> Result<(), String> {
     valid_account_id(id)
 }
 
+/// The "About Me" in a profile as the popout loads it.
+fn bio_of(profile: &serde_json::Value) -> String {
+    profile["user_profile"]["bio"]
+        .as_str()
+        .or_else(|| profile["user"]["bio"].as_str())
+        .unwrap_or_default()
+        .to_owned()
+}
+
 impl Accounts {
     /// The accounts kept under `root` (the app data directory's `discord`).
     /// Nothing is opened until [`restore`](Self::restore) or a login.
@@ -3116,12 +3127,24 @@ impl Accounts {
             .known_user(user)
             .await
             .ok_or_else(|| "Discord did not say who this is".to_owned())?;
-        let bio = profile["user_profile"]["bio"]
-            .as_str()
-            .or_else(|| profile["user"]["bio"].as_str())
-            .unwrap_or_default()
-            .to_owned();
-        self.person_of(&rt, id, &known, bio).await
+        self.person_of(&rt, id, &known, bio_of(&profile)).await
+    }
+
+    /// This account's "About Me".
+    pub async fn own_bio(&self, id: &str) -> Result<BioText, String> {
+        let rt = self.active(id).await?;
+        let client = rt.client()?.clone();
+        let me = client.current_user_id().await;
+        let profile = client.user_profile(&me).await;
+        Ok(ABOUT_ME.with(bio_of(&profile.map_err(|err| err.to_string())?)))
+    }
+
+    pub async fn set_own_bio(&self, id: &str, text: &str) -> Result<BioText, String> {
+        let text = ABOUT_ME.take(text)?;
+        let rt = self.active(id).await?;
+        let client = rt.client()?.clone();
+        client.set_bio(&text).await.map_err(|err| err.to_string())?;
+        Ok(ABOUT_ME.with(text))
     }
 
     pub async fn person_of_chat(&self, id: &str, chat_id: &str) -> Result<Option<Person>, String> {
@@ -3166,7 +3189,10 @@ impl Accounts {
             username: String::new(),
             avatar_url: None,
         });
-        self.person_of(&rt, id, &known, String::new()).await
+        // As the profile this was tapped on has it, asked for just before.
+        let bio = client.user_profile(user).await;
+        let bio = bio.map(|profile| bio_of(&profile)).unwrap_or_default();
+        self.person_of(&rt, id, &known, bio).await
     }
 
     /// Friend requests both ways.

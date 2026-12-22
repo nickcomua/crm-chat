@@ -28,6 +28,7 @@ import { linkMediaMessages } from './linkMedia'
 import { LoginMethod } from './login'
 import { messageInfoMessages } from './messageInfo'
 import { Network, ReportedFeatures } from './networks'
+import { ownBioMessages } from './ownBioSchema'
 import { ownPhotoMessages } from './ownPhotosSchema'
 import { peopleMessages } from './people'
 import { contactMessages, placesMessages } from './places'
@@ -116,6 +117,10 @@ export const Message = UiSchema.TaggedEnum({
   ...storyMessages,
   // The account's own photos and a group's (ownPhotosSchema.ts).
   ...ownPhotoMessages,
+  // The account's own bio (ownBioSchema.ts).
+  ...ownBioMessages,
+  // A long bio in a chat's profile: all of it, or its first lines.
+  ToggledProfileBio: {},
   UpdatedPhone: { value: Secret },
   ClickedCountry: {},
   SelectedCountry: { iso: Schema.String },

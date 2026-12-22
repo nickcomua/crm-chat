@@ -30,6 +30,7 @@ import {
   type Media,
   MediaKind,
   Presence,
+  ProfileInfo,
   ProfileState,
   type Reaction,
   type SharedTab,
@@ -116,6 +117,8 @@ import {
 } from './networks'
 import { NowPlaying } from './nowPlaying'
 import * as Overlays from './overlays'
+import * as OwnBio from './ownBio'
+import { OwnBioPanel } from './ownBioSchema'
 import * as OwnPhotos from './ownPhotos'
 import { OwnPhotosPanel } from './ownPhotosSchema'
 import { hasPaste, isPasting } from './pasteLogin'
@@ -347,6 +350,11 @@ export const Model = Schema.Struct({
   stories: StoriesState,
   // The photos panel: the account's own photos or a group's (ownPhotos.ts).
   ownPhotos: Schema.Option(OwnPhotosPanel),
+  // The panel with the account's own bio (ownBio.ts).
+  ownBio: Schema.Option(OwnBioPanel),
+  // Who or what each chat is, as last heard: its profile opens with it, and
+  // asks again.
+  chatInfos: Schema.Record(Schema.String, ProfileInfo),
   // The open chat's profile, beside it or over it.
   profile: Schema.Option(ProfileState),
   // The round video message playing (or paused) in its circle.
@@ -2320,9 +2328,11 @@ const openProfile = (
       .flatMap(account => account.chats)
       .find(chat => chat.id === chatId)?.kind === 'Saved'
   const tab = firstProfileTab(model, chatId, saved)
+  const known = model.chatInfos[chatId]
   const profile: ProfileState = {
     chatId,
     tab: tab ?? 'media',
+    ...(known === undefined ? {} : { info: known }),
     counts: {},
     topics: [],
     items: [],
@@ -3728,6 +3738,8 @@ export const update = AppDef.update({
   }),
   // The account's own photos and a group's (ownPhotos.ts).
   ...OwnPhotos.ownPhotoUpdates({ loadFiles }),
+  // The account's own bio (ownBio.ts).
+  ...OwnBio.ownBioUpdates,
   // The composer's attach menu (attachMenu.ts).
   ...Attach.attachUpdates,
   // The camera, and the files about to be sent (cameraView.ts,
@@ -4585,8 +4597,17 @@ export const update = AppDef.update({
       onNone: () => $,
       onSome: profile => viewMedia($, profile.chatId, messageId, true),
     }),
+  ToggledProfileBio: $ =>
+    $.evolve({
+      profile: profile =>
+        Option.map(profile, current => ({
+          ...current,
+          wholeBio: current.wholeBio !== true,
+        })),
+    }),
   LoadedChatProfile: ($, { chatId, info }) =>
     $.evolve({
+      chatInfos: known => ({ ...known, [chatId]: info }),
       profile: profile =>
         Option.map(profile, current =>
           current.chatId === chatId ? { ...current, info } : current,
@@ -6586,6 +6607,8 @@ export const initialModel: Model = {
   viewer: Option.none(),
   stories: initialStories(),
   ownPhotos: Option.none(),
+  ownBio: Option.none(),
+  chatInfos: {},
   profile: Option.none(),
   roundVideo: Option.none(),
   playbackRate: 1,
@@ -6764,6 +6787,11 @@ export const backMessage = (model: Model): Option.Option<Message> => {
   const overAll = Library.libraryBack(model)
   if (Option.isSome(overAll)) {
     return overAll
+  }
+  // Over the settings.
+  const bioBack = OwnBio.ownBioBack(model)
+  if (Option.isSome(bioBack)) {
+    return bioBack
   }
   if (Option.isSome(model.profile)) {
     return Option.some(Message.ClosedProfile())
@@ -6947,6 +6975,7 @@ export const view = (h: Html.H<Message>, model: Model) =>
             Overlays.logOutDialog(model, h),
             accountChooser(model, h),
             OwnPhotos.ownPhotosDialog(model, h),
+            OwnBio.ownBioDialog(model, h),
             Overlays.firstLoadDialog(model, h),
             Details.detailsDialog(model, h),
             deletedPanel(model, h),

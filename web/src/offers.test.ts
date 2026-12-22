@@ -96,8 +96,9 @@ test('"Messages from" a member is a search, and there only with one', () => {
 
 test('a profile lists media, files and links only where the client does', () => {
   expect(profileTabs(openOn('slack'), team)).toContain('files')
-  expect(profileTabs(openOn('whatsapp'), team)).toEqual([])
-  expect(profileTabs(openOn('whatsapp'), saved)).toEqual([])
+  expect(profileTabs(openOn('discord'), team)).toEqual([])
+  // Saved Messages by source chat is Telegram's; WhatsApp's has the rest.
+  expect(profileTabs(openOn('whatsapp'), saved)).not.toContain('chats')
   expect(profileTabs(openOn('telegram'), saved)[0]).toBe('chats')
   Effect.gen(function* () {
     const s = yield* Story.make(App, {})

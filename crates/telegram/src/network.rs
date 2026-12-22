@@ -32,8 +32,8 @@ use std::collections::{BTreeSet, HashMap};
 use std::sync::{Arc, Mutex};
 
 use crm_chat_core::{
-    Account, Activity, AuthStep, Chat, ChatPreview, ChatProfile, CommentThread, Connection,
-    Contact, ContactMatch, CustomEmoji, ForumTopic, Forward, ForwardTarget, FoundChat,
+    Account, Activity, AuthStep, BioText, Chat, ChatPreview, ChatProfile, CommentThread,
+    Connection, Contact, ContactMatch, CustomEmoji, ForumTopic, Forward, ForwardTarget, FoundChat,
     FoundMessage, Joined, LinkTarget, LiveEvent, LivePoint, LiveShare, MediaKind, Membership,
     Message, MessageActions, MessageDetails, NewLocation, NewPoll, NoticeGroup, Person,
     PersonAction, PhotoPage, PostPage, Presence, PushAddress, SavedTopic, Schedule, SendOptions,
@@ -44,9 +44,10 @@ use crm_chat_network::{
     Albums, ApproveLogin, Archive, AutoDelete, Backfill, CloneLogin, Comments, Contacts,
     CustomEmojis, DeleteChats, DeletedMessages, Deletes, Details, Edits, Error, Forums, Forwards,
     GroupAdmin, Joining, Jump, Listened, LiveLocations, Locations, LoginInput, LoginKind,
-    LoginMethod, MarkUnread, MatchContacts, MessagePins, Mute, Network, OnlineStatus, OwnPhotos,
-    People, PinChats, Polls, Posts, ProfilePhotos, Profiles, Resend, Result, SavedMessages,
-    SavedTopics, Scheduling, Search, SecretMedia, Stickers, Stories, Translate, Typing,
+    LoginMethod, MarkUnread, MatchContacts, MessagePins, Mute, Network, OnlineStatus, OwnBio,
+    OwnPhotos, People, PinChats, Polls, Posts, ProfilePhotos, Profiles, Resend, Result,
+    SavedMessages, SavedTopics, Scheduling, Search, SecretMedia, Stickers, Stories, Translate,
+    Typing,
 };
 
 use crate::Client;
@@ -620,6 +621,9 @@ impl Network for Telegram {
     fn own_photos(&self) -> Option<&dyn OwnPhotos> {
         Some(self)
     }
+    fn bio(&self) -> Option<&dyn OwnBio> {
+        Some(self)
+    }
     fn story_feed(&self) -> Option<&dyn Stories> {
         Some(self)
     }
@@ -775,6 +779,11 @@ capability!(OwnPhotos {
     fn delete_chat_photo(&self, id: &str, chat_id: &str, photo: &str) -> PhotoPage;
 });
 
+capability!(OwnBio {
+    fn own_bio(&self, id: &str) -> BioText;
+    fn set_own_bio(&self, id: &str, text: &str) -> BioText;
+});
+
 capability!(Stories {
     fn story_authors(&self, id: &str) -> Vec<StoryAuthor>;
     fn stories(&self, id: &str, user: &str) -> Vec<Story>;
@@ -909,6 +918,7 @@ capability!(Profiles {
     fn shared_media(&self, id: &str, chat_id: &str, kind: SharedKind, from: Option<&str>, topic: Option<&str>) -> SharedPage;
     fn shared_counts(&self, id: &str, chat_id: &str, topic: Option<&str>) -> Vec<SharedCount>;
     fn set_username(&self, id: &str, name: &str) -> String;
+    fn set_description(&self, id: &str, chat_id: &str, text: &str) -> ();
 });
 
 capability!(SavedMessages {

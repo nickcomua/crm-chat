@@ -243,7 +243,9 @@ async fn window_login(
                 None => default_method(network.login_kinds())?,
             };
             said_again(&**network, &id, a)?;
-            json(crate::trait_login::begin(app, network, &id, method).await?)
+            let again = a.opt::<String>("again")?;
+            let begun = crate::trait_login::begin(app, network, &id, method, again.as_deref());
+            json(begun.await?)
         }
         "poll" => json(crate::trait_login::poll(app, network, &id).await?),
         "logout" => json(crate::trait_login::logout(app, network, &id).await?),
@@ -1046,6 +1048,12 @@ pub(crate) async fn call(network: &dyn Network, command: &str, a: &Args) -> Resu
         "delete_chat_photo" => json(
             has(n.own_photos(), v::OWN_PHOTOS)?
                 .delete_chat_photo(&a.id()?, &a.chat()?, &a.req::<String>("photo")?)
+                .await?,
+        ),
+        "own_bio" => json(has(n.bio(), v::OWN_BIO)?.own_bio(&a.id()?).await?),
+        "set_own_bio" => json(
+            has(n.bio(), v::OWN_BIO)?
+                .set_own_bio(&a.id()?, &a.req::<String>("text")?)
                 .await?,
         ),
         "story_authors" => json(

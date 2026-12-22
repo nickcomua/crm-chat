@@ -278,6 +278,11 @@ const googleMessagesWindow = (
           .children('Log in to that same account, and no other, in the window'),
         h.li
           .class(stepClass)
+          .children(
+            'Google then opens its Messages page and checks that a person is there. If the window asks for it, click once on an empty place in that page, and pair nothing in it',
+          ),
+        h.li
+          .class(stepClass)
           .children('Pick on your phone the emoji that appears here'),
       ),
     h.p
@@ -296,6 +301,11 @@ const googleMessagesEmoji = (emoji: string, h: Html.H<Message>) => {
     .children(
       ...(emoji === ''
         ? [
+            h.p
+              .class(noteClass)
+              .children(
+                'If Google’s window is still open, click once on an empty place in its page. Google checks there that a person is logging in, and the window then closes by itself.',
+              ),
             h.p.class(noteClass).children('Waiting for your phone…'),
             h.p
               .class(noteClass)

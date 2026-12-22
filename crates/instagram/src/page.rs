@@ -378,6 +378,8 @@ struct Live {
     /// Usernames of the people this run has seen, by their user id: a
     /// profile's posts are asked for by username.
     usernames: Mutex<HashMap<String, String>>,
+    /// Bios as asked for lately: each costs a request of its own.
+    bios: crm_chat_network::Recent<String>,
     /// The cursor of the page older than a chat's message, by `chat\nmessage`:
     /// the page names an older page by its oldest message alone.
     cursors: Mutex<HashMap<String, String>>,
@@ -769,6 +771,7 @@ impl Live {
             parts: Mutex::new(HashMap::new()),
             shares: Mutex::new(HashMap::new()),
             usernames: Mutex::new(HashMap::new()),
+            bios: crm_chat_network::Recent::new(people::BIO_GOOD_FOR),
             cursors: Mutex::new(HashMap::new()),
             opened: Mutex::new(HashSet::new()),
             wanted: Mutex::new(list::Wanted::default()),

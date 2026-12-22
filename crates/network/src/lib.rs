@@ -74,6 +74,7 @@ pub mod paste;
 #[cfg(any(test, feature = "testing"))]
 pub mod peer;
 pub mod people;
+mod recent;
 pub mod renewal;
 #[cfg(any(test, feature = "testing"))]
 pub mod testing;
@@ -86,6 +87,7 @@ pub use login::{
 };
 pub use markup::Markup;
 pub use people::*;
+pub use recent::Recent;
 pub use vocabulary::Capabilities;
 
 /// `Send + Sync` on native targets, nothing on the Telegram browser build
@@ -711,6 +713,10 @@ pub trait Network: MaybeSendSync {
     }
     /// [`OwnPhotos`] (`ownPhotos`).
     fn own_photos(&self) -> Option<&dyn OwnPhotos> {
+        None
+    }
+    /// [`OwnBio`] (`ownBio`); named apart from its `own_bio` method.
+    fn bio(&self) -> Option<&dyn OwnBio> {
         None
     }
     /// [`Stories`] (`stories`).

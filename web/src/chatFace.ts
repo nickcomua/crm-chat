@@ -267,6 +267,8 @@ export const ProfileState = Schema.Struct({
   // A Saved Messages topic filtering it.
   topic: Schema.optional(Schema.String),
   info: Schema.optional(ProfileInfo),
+  // All of a long bio is shown.
+  wholeBio: Schema.optional(Schema.Boolean),
   // Telegram's count for each shared media tab.
   counts: Schema.Record(Schema.String, Schema.Number),
   topics: Schema.Array(SavedTopic),

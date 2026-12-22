@@ -155,6 +155,8 @@ export const FEATURES = [
   'profilePhotos',
   // Setting, adding and deleting this account's own photos, and a group's.
   'ownPhotos',
+  // Seeing and changing this account's own bio.
+  'ownBio',
   // Stories, always seen unseen.
   'stories',
   // The posts on someone's profile.
@@ -191,7 +193,7 @@ const ownFeatures: Readonly<Record<Network, ReadonlyArray<Feature>>> = {
   // WhatsApp: voice messages (Opus in Ogg, as the page records them),
   // "Message yourself" as Saved Messages, muting, pinning, archiving and
   // marking chats unread, its sticker lists, deleting chats, groups, people by
-  // number, pictures (its own too) and status updates (crates/whatsapp/src/people.rs).
+  // number, pictures and abouts (its own too) and status updates (crates/whatsapp/src/people.rs).
   // Next: autoDelete (disappearing messages), ghost (read receipts).
   whatsapp: [
     'photos',
@@ -207,12 +209,14 @@ const ownFeatures: Readonly<Record<Network, ReadonlyArray<Feature>>> = {
     'pinChats',
     'markUnread',
     'kept',
+    'profile',
     'deleteChat',
     'groupAdmin',
     'people',
     'matchContacts',
     'profilePhotos',
     'ownPhotos',
+    'ownBio',
     'stories',
   ],
   // Instagram: voice messages, pinning, muting, marking chats unread, message
@@ -264,9 +268,11 @@ const ownFeatures: Readonly<Record<Network, ReadonlyArray<Feature>>> = {
     'groupAdmin',
     'people',
     'profilePhotos',
+    'ownBio',
   ],
-  // Signal: voice messages. Muting, pinning and archiving stay on the phone.
-  signal: ['photos', 'files', 'voice', 'search', 'profile', 'resend'],
+  // Signal: voice messages, and this account's own bio (its "about").
+  // Muting, pinning and archiving stay on the phone.
+  signal: ['photos', 'files', 'voice', 'search', 'profile', 'ownBio', 'resend'],
   // Google Messages: SMS, MMS and RCS through the phone.
   googlemessages: [
     'photos',
@@ -286,13 +292,23 @@ const ownFeatures: Readonly<Record<Network, ReadonlyArray<Feature>>> = {
   // Google Chat: text, files, reactions, edits and deletes.
   googlechat: ['photos', 'files', 'search', 'profile', 'resend'],
   // Slack: files and voice messages; muting is this device's own.
-  slack: ['photos', 'files', 'voice', 'mute', 'search', 'profile', 'resend'],
+  // Its bio is the title in the profile.
+  slack: [
+    'photos',
+    'files',
+    'voice',
+    'mute',
+    'search',
+    'profile',
+    'ownBio',
+    'resend',
+  ],
   // LinkedIn: text, files, reactions, edits, deletes, typing. It takes voice
   // messages in one format only, which the page does not record.
   linkedin: ['photos', 'files', 'mute', 'search', 'profile', 'resend'],
   // X: text, photos, videos, reactions. Its encrypted chats (X Chat) are
   // listed, and to be read in X.
-  x: ['photos', 'search', 'profile', 'resend'],
+  x: ['photos', 'search', 'profile', 'ownBio', 'resend'],
   // TikTok: text, replies and reactions. The client cannot send photos,
   // videos, files or voice messages yet: the shell says so
   // (crates/tiktok/src/page.rs). Groups, who the people in the chats are,

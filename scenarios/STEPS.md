@@ -482,6 +482,24 @@ trait, so on a real network B has them by hand; the mock seeds them
 | `B sees A's new profile photo` / `B sees the new photo of {chat}` | B's `profile_photos` of A (`People::person_of_chat` of B's chat with A) / `chat_photos` has an id B did not see before the add | the mock's `photos` for B has one not there before |
 | `B no longer sees A's new profile photo` / `B no longer sees the new photo of {chat}` | B sees no id it did not see before the add | the same, through the mock |
 
+## Bios
+
+`scenarios/bio.feature`. Each scenario notes what was there and its last step
+puts it back; when a step before that fails, a live test account keeps the
+test's text. On WhatsApp the two accounts must see each other's "about"
+(contacts, or its privacy set to everyone), and on Telegram B must be allowed
+to see A's bio.
+
+| Step | Network half | UI half |
+|---|---|---|
+| `B's bio is {text}` / `B's old bio is put back` | `OwnBio::set_own_bio` on B's account | the mock's `set_bio` as B |
+| `A changes A's bio to {text}` / `A removes A's bio` / `A's old bio is put back` | `OwnBio::set_own_bio` on A's; the answer is the new text | Settings → Accounts → "Bio of …", the field, Save; the panel closes |
+| `A tries a bio one character too long` / `A is told the bio is too long` | one more character than `BioText`'s limit is an error that says so | the panel reads "Too long by 1" and Save is off |
+| `A's bio is still {text}` | `OwnBio::own_bio` | the panel, opened again |
+| `B sees the bio {text} of A` / `B sees no bio of A` | B's `People::person_of_chat` of the chat with A | the mock's `person` as B |
+| `the profile of {chat} says {text}` | `Profiles::chat_profile`, else `People::person_of_chat` | the chat's profile shows it, once, its emoji as pictures |
+| `the description of {chat} is {text}` / `the old description of {chat} is put back` | `Profiles::set_description` by A, who needs the right to | the mock's `set_description` as B |
+
 ## Capability tags
 
 A scenario tagged `@needs:<capability>` is skipped, and reported as
@@ -525,6 +543,7 @@ From the vocabulary:
 | `join` | resolve public and invite links; join and leave channels | `Joining` |
 | `profile` | a chat's shared media, files, voice messages and links | `Profiles` |
 | `profilePhotos` | someone's profile photos (a group's too), large | `ProfilePhotos` |
+| `ownBio` | see and change A's own bio | `OwnBio` |
 | `stories` | the stories of the people the account sees, watched unseen; reply and react | `Stories` |
 | `posts` | the posts on someone's profile | `Posts` |
 | `savedMessages` | A's own notes (Saved Messages, "Message yourself") | `SavedMessages` |

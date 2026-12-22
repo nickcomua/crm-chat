@@ -571,7 +571,7 @@ pub struct Runtime {
     /// It says so at once, whichever network it is: an error of the send.
     pub refuses_at_once: bool,
     /// What else of A's device the network refuses next (`edit`, `delete`,
-    /// `pin`, `react`), and why.
+    /// `pin`, `react`, `bio`), and why.
     pub refused: VecDeque<(String, String)>,
 }
 

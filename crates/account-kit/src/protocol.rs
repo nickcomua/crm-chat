@@ -4,8 +4,8 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use crm_chat_core::{
-    Activity, ChatProfile, Contact, ContactMatch, MediaKind, Network, Person, PersonAction,
-    PhotoPage, PostPage, Story, StoryAuthor,
+    Activity, BioRule, ChatProfile, Contact, ContactMatch, MediaKind, Network, Person,
+    PersonAction, PhotoPage, PostPage, Story, StoryAuthor,
 };
 pub use crm_chat_network::async_trait;
 use crm_chat_network::paste::Wanted;
@@ -61,6 +61,8 @@ pub struct Features {
     pub photos: bool,
     /// The account's own photos, and a group's, can be set and deleted.
     pub own_photos: bool,
+    /// The account's own bio can be changed, to one this rule takes.
+    pub own_bio: Option<BioRule>,
     pub stories: bool,
     pub posts: bool,
 }
@@ -87,6 +89,7 @@ impl Features {
         match_contacts: false,
         photos: false,
         own_photos: false,
+        own_bio: None,
         stories: false,
         posts: false,
     };
@@ -420,6 +423,17 @@ pub trait Client: Send + Sync {
     async fn delete_chat_photo(&self, chat: &str, photo: &str) -> Result<PhotoPage> {
         let _ = (chat, photo);
         Err(Error::unsupported(v::OWN_PHOTOS))
+    }
+
+    /// The account's own bio. Only with [`Features::own_bio`].
+    async fn own_bio(&self) -> Result<String> {
+        Err(Error::unsupported(v::OWN_BIO))
+    }
+
+    /// Replaces it with one the rule took, or removes it with "".
+    async fn set_own_bio(&self, text: &str) -> Result<()> {
+        let _ = text;
+        Err(Error::unsupported(v::OWN_BIO))
     }
 
     async fn story_authors(&self) -> Result<Vec<StoryAuthor>> {

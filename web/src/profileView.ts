@@ -29,6 +29,7 @@ import { accountOfChat, canInChat } from './networks'
 import { previewText } from './overlays'
 import { chatPhotosOn } from './ownPhotos'
 import { profilePerson } from './peopleView'
+import { bioOf, bioRow } from './profileBio'
 import { emojiText, veiled } from './richText'
 import { SIDE_SCROLL } from './sideScroll'
 import { PRESS_WHOLE, postsGrid } from './storiesView'
@@ -458,6 +459,11 @@ export const profilePanel = (model: Model, h: Html.H<Message>) => {
         : info !== undefined && info.members > 0
           ? `${info.members} ${chat.kind === 'Channel' ? 'subscribers' : 'members'}`
           : ''
+  // The person's card has one too, where a private chat's profile has none.
+  const bio = bioOf(
+    info,
+    chat.kind === 'Dialog' ? model.people.ofChat[chat.id] : undefined,
+  )
   const topic = profile.topics.find(known => known.id === profile.topic)
   const tabs = profileTabs(model, chat)
   const infoRow = (label: string, value: string) =>
@@ -532,18 +538,23 @@ export const profilePanel = (model: Model, h: Html.H<Message>) => {
                   .children('Change photo')
               : null,
           ),
-        info === undefined
+        info === undefined && bio === ''
           ? null
           : h.div
               .key('info')
               .class('tg-profile-info pb-2')
               .children(
-                infoRow('Bio', info.bio),
+                bioRow(
+                  bio,
+                  profile.wholeBio === true,
+                  chat.kind === 'Dialog',
+                  h,
+                ),
                 infoRow(
                   'Username',
-                  info.username === '' ? '' : `@${info.username}`,
+                  (info?.username ?? '') === '' ? '' : `@${info?.username}`,
                 ),
-                infoRow('Phone', phoneLabel(info.phone)),
+                infoRow('Phone', phoneLabel(info?.phone ?? '')),
               ),
         // A private chat's person: what the account is to them, and
         // their buttons (peopleView.ts).

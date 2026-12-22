@@ -8,7 +8,7 @@
 //! - A number: the usync "exists" query (`is_on_whatsapp`), many numbers in
 //!   one query, as WhatsApp Web checks a contact list. A name finds only the
 //!   account's own address book: WhatsApp has no directory of people.
-//! - A person's "about" (usync `status`) and the block list when their
+//! - A person's "about" (`bio.rs`) and the block list when their
 //!   profile opens; blocking and unblocking (`blocklist` IQ).
 //! - Profile pictures: the `w:profile:picture` IQ for the current one (no
 //!   older ones are kept), fetched when shown.
@@ -271,20 +271,13 @@ impl WhatsApp {
     pub async fn someone_now(&self, jid: &Jid) -> Result<Someone, Error> {
         let mut someone = self.someone(jid)?;
         if someone.me {
+            someone.about = self.about(jid).await.unwrap_or_default();
             return Ok(someone);
         }
         let client = self.ready_client().await?;
         someone.blocked = client.blocking().is_blocked(jid).await.map_err(wa_error)?;
-        if let Ok(info) = client
-            .contacts()
-            .get_user_info(std::slice::from_ref(jid))
-            .await
-        {
-            someone.about = info
-                .into_values()
-                .find_map(|info| info.status)
-                .unwrap_or_default();
-        }
+        // Without it the rest still shows.
+        someone.about = self.about(jid).await.unwrap_or_default();
         if self.picture(jid, false).await?.is_some() {
             someone.photo = Some(self.photo_file(&someone.key, PREVIEW)?);
         }

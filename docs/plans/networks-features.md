@@ -150,6 +150,32 @@ people are made up (A, B, C, "Dana Example", "Eli Example").
 - [M5] By the digits of the number (`contacts.rs`): anyone in the people
   directory but A, one answer per person, as `People::person` gives them.
 
+## Bios on every network (`ownBio`, 2026-12-22)
+
+"Shown" is in the person's profile, or the group's; "own" is Settings →
+Accounts → Bio (`ownBio`, `web/src/ownBio.ts`). Nothing here was tried live
+yet: the shapes are checked against made-up answers, and *unverified* marks a
+call whose shape itself comes from no client's own code here.
+
+| Network | A person's | A group's or channel's | Own, and its length |
+|---|---|---|---|
+| Telegram | yes (`getUserFullInfo`) | yes (the full info's description) | yes: `setBio`, one line, `bio_length_max` characters (70, 140 with Premium) |
+| WhatsApp | yes: the text status (emoji and words), else the older "about", kept a minute | yes: the group's description | yes: the text status, one line of 139 characters (the length is from memory, *unverified*). Removing it takes the text status away; an older "about" set before may then show again. The app sets the text status because phones no longer read the older one's update |
+| Discord | yes: the profile popout's "About me", kept a minute | no: a group DM has none; a server's description is not shown yet | yes: `PATCH /users/@me/profile`, 190 characters, any lines |
+| Signal | yes: the profile's emoji and "about", which presage asks for at most once a day, so a change can take a day to show | yes: the group's description | yes: one line of 140 characters (from memory, *unverified*); the name, picture and emoji stay |
+| Instagram | yes, *unverified*: the profile page's own query (`PolarisProfilePageContentQuery`), kept five minutes; the hover card has no bio | no: Instagram's groups have none | no: the call that changes it is in no part of the web client seen here, and a guessed one on an account is not worth its risk |
+| Slack | yes: the "title" (what someone does), its marks as words | yes: a channel's purpose and topic | yes: `users.profile.set` with `title`, one line; Slack documents no length. Needs the scope `users.profile:write`, which `web/src/slackManifest.json` now asks for: a login made before says `missing_scope` until the Slack app is updated and logged in again |
+| X | yes, its links written out | no: X's groups have none | yes, *unverified*: `account/update_profile` with `description`, 160 characters, any lines |
+| LinkedIn | yes: the headline | no | no: editing the headline goes through the profile editor's calls, not known here, on a network known to restrict accounts |
+| Messenger | no: the intro is not in the profile header this client reads, and no call for it is known here | no: Messenger's groups have none | no, for the same reason |
+| TikTok | no: the IM's profile answer is not known to carry the signature, and the web page's own call is signed | no | no: a signed web call, never tried (no live runs on TikTok) |
+| Google Chat | no: Google Chat has none for a person | later: a space has a description (`GroupDetails`), in an answer this client does not ask for yet | no: there is none |
+| Google Messages | no: SMS and RCS through the phone have none | no | no: there is none |
+
+A new bio is checked against the network's length before it is sent, and is
+refused, never cut. `Profiles::set_description` (Telegram, WhatsApp and the
+mock) is for the shared scenario; the page does not offer it.
+
 ## The same on every network (the app's own)
 
 - Contacts from a .vcf file on every shell (vCard 2.1, 3 and 4,
@@ -173,7 +199,7 @@ Same meaning of yes / no / later.
 | Network | deleteChat | groupAdmin | requests | people | matchContacts | profilePhotos | ownPhotos | stories | posts | archive | mute | pinChats | markUnread | typing | presence | edit | delete | forward | polls | profile | contacts | albums |
 |---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
 | Telegram | yes | yes | no: Telegram has no message requests | yes [T1] | yes [T2] | yes | yes [T5] | yes [T3] | yes [T4] | yes | yes | yes | yes | yes | yes | yes | yes | yes | yes | yes | yes | yes |
-| WhatsApp | yes [W1] | yes | no: WhatsApp shows a stranger's chat in the list | yes [W2] | yes [W3] | yes [W4] | yes [W6] | yes [W5] | no: WhatsApp has no posts on a profile | yes | yes | yes | yes | yes | yes | yes | yes | yes | yes | later: a chat's profile and shared media from this device's copy | yes | later: WhatsApp's album message (`albumMessage`) is not sent yet; photos go one by one |
+| WhatsApp | yes [W1] | yes | no: WhatsApp shows a stranger's chat in the list | yes [W2] | yes [W3] | yes [W4] | yes [W6] | yes [W5] | no: WhatsApp has no posts on a profile | yes | yes | yes | yes | yes | yes | yes | yes | yes | yes | yes [W7] | yes | later: WhatsApp's album message (`albumMessage`) is not sent yet; photos go one by one |
 
 ## Telegram (`crates/telegram/src/people.rs`)
 
@@ -237,6 +263,10 @@ Same meaning of yes / no / later.
   `profile().set_profile_picture`, `groups()` set and remove). Only a JPEG is
   taken (the page makes one); making an older picture current answers that
   WhatsApp keeps one (`crates/whatsapp/src/own_photos.rs`).
+- [W7] `profile`: who the chat is from WhatsApp (the number, the bio, a
+  group's description and size), its shared media, files, voice messages and
+  links from this device's copy of the messages
+  (`crates/whatsapp/src/bio.rs`). *Not run live yet.*
 
 ## Checked live (2026-12-21)
 

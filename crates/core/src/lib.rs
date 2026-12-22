@@ -9,6 +9,7 @@ use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
 mod actions;
+mod bio;
 mod details;
 mod join;
 mod later;
@@ -31,6 +32,7 @@ mod threads;
 mod typing;
 
 pub use actions::{MessageActions, Translation};
+pub use bio::{BioRule, BioText};
 pub use details::{DetailsFile, DetailsForward, DetailsPeer, MessageDetails};
 pub use join::{InviteInfo, Joined, LinkTarget, Membership};
 pub use later::{Later, LaterChange, LaterFile, Reminder, Snooze, LATER_FILE};

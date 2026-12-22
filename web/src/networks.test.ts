@@ -745,14 +745,18 @@ describe('Add account', () => {
         .expect(HtmlLocator.role('status'))
         .toHaveText('Log in to Google in the window that opened.')
         .expect(region)
-        .toHaveText(/Device pairing.*whole Google account.*may not be secure/)
+        .toHaveText(
+          /Device pairing.*click once on an empty place.*whole Google account.*may not be secure/,
+        )
         .expect(again)
         .toBeAbsent()
       const waiting = yield* HtmlScene.make(App, {})
       waiting
         .given(at({ emoji: '' }))
         .expect(HtmlLocator.role('status'))
-        .toHaveText(/Waiting for your phone.*wait here for the emoji first/)
+        .toHaveText(
+          /click once on an empty place.*Waiting for your phone.*wait here for the emoji first/,
+        )
       // The window closed, or Google refused: said, and tried again.
       const closed = yield* HtmlScene.make(App, {})
       closed

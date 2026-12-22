@@ -66,6 +66,26 @@ impl Client {
             .ok_or_else(|| Error::Protocol(format!("Instagram has no user {user}")))
     }
 
+    /// Someone's bio, which only their profile page has; "" when they have
+    /// none.
+    pub async fn bio(&self, user: &str) -> Result<String, Error> {
+        let data: api::ProfilePageResponse = self
+            .graphql(
+                api::PROFILE_PAGE,
+                &api::ProfilePageVariables {
+                    enable_integrity_filters: true,
+                    id: user,
+                    render_surface: "PROFILE",
+                    ..Default::default()
+                },
+            )
+            .await?;
+        let user = data
+            .user
+            .ok_or_else(|| Error::Protocol("Instagram's profile page has no user".into()))?;
+        Ok(user.biography.unwrap_or_default())
+    }
+
     /// Follows, unfollows, or answers a follow request.
     pub async fn relate(&self, user: &str, how: Relate) -> Result<(), Error> {
         let follow = |operation| async move {

@@ -1,14 +1,26 @@
 // Asks Google's own check (BotGuard) for its result, on a page of
 // messages.google.com. Google's code is loaded from Google each time; nothing
-// of it is in this app. `ASK` is { bind, value }: what the result is for.
-// Evaluated again and again: starts once, then says how it stands. null: the
+// of it is in this app, and nothing the check reads is changed here.
+// `ASK` is { bind, value, person }: what the result is for, and whether it
+// waits until a person has clicked in the page.
+// Run again and again, it starts once a page, and says how it stands and at
+// which step: as its value, and to the window where that listens. null: the
 // window is not on Google Messages (yet).
 ((ask) => {
   const SITE = "messages.google.com";
   const KEPT = "crmChatCheck";
   if (location.hostname !== SITE || !document.documentElement) return null;
   if (window[KEPT]) return window[KEPT];
-  const told = (window[KEPT] = { state: "busy", why: "", token: "", salt: "" });
+  const told = (window[KEPT] = { state: "busy", step: "settings", why: "", token: "", salt: "" });
+  const tell = (news) => {
+    Object.assign(told, news);
+    window.webkit?.messageHandlers?.[KEPT]?.postMessage(JSON.stringify(told));
+  };
+  // A click of the person's own, not one a program made.
+  const clicked = new Promise((done) => {
+    const heard = (event) => event.isTrusted && done();
+    window.addEventListener("click", heard, { capture: true, passive: true });
+  });
 
   const json = async (address, options) => {
     const answer = await fetch(address, options);
@@ -45,26 +57,36 @@
       for (let i = 0; i < moved.length; i++) bytes[i] = moved.charCodeAt(i) + 97;
       parts = JSON.parse(new TextDecoder().decode(bytes));
     }
-    const [address, program, name] = [parts?.[2]?.[3], parts?.[4], parts?.[5]];
-    if (!address || !program || !name) throw new Error("the check came in a form not known here");
-    return { address: new URL(address, "https://www.google.com/"), program, name };
+    // Where the code is, or the code itself.
+    const [address, text] = [parts?.[2]?.[3], parts?.[1]?.[5]];
+    const [program, name] = [parts?.[4], parts?.[5]];
+    if (!(address || typeof text === "string") || !program || !name) {
+      throw new Error("the check came in a form not known here");
+    }
+    return { address: address && new URL(address, "https://www.google.com/"), text, program, name };
   };
 
-  const load = (address) =>
+  const load = ({ address, text }) =>
     new Promise((done, failed) => {
-      // Google's own code, from Google only.
-      if (address.protocol !== "https:" || !/(^|\.)(google|gstatic)\.com$/.test(address.hostname)) {
+      // Google's own code, from Google only: there, or in its answer.
+      if (address && (address.protocol !== "https:" || !/(^|\.)(google|gstatic)\.com$/.test(address.hostname))) {
         failed(new Error("the check is not at Google"));
         return;
       }
       const script = document.createElement("script");
       const nonce = document.querySelector("script[nonce]")?.nonce;
       if (nonce) script.nonce = nonce;
-      const rule = window.trustedTypes?.createPolicy("crm-chat-check", { createScriptURL: (url) => url });
-      script.src = rule ? rule.createScriptURL(address.href) : address.href;
-      script.onload = done;
-      script.onerror = () => failed(new Error("the check did not load"));
+      const as = (it) => it;
+      const rule = window.trustedTypes?.createPolicy("crm-chat-check", { createScriptURL: as, createScript: as });
+      if (address) {
+        script.src = rule ? rule.createScriptURL(address.href) : address.href;
+        script.onload = done;
+        script.onerror = () => failed(new Error("the check did not load"));
+      } else {
+        script.text = rule ? rule.createScript(text) : text;
+      }
       document.documentElement.appendChild(script);
+      if (!address) done();
     });
 
   const hash = async (text) => {
@@ -74,21 +96,39 @@
 
   const run = async () => {
     const { check, account } = await settings();
+    tell({ step: "account" });
+    if (!account) throw new Error("nobody is logged in there");
     const value = ask.value ?? account;
-    if (!value) throw new Error("nobody is logged in there");
-    const { address, program, name } = await challenge(check);
-    if (!window[name]) await load(address);
+    tell({ step: "challenge" });
+    const { program, name, ...code } = await challenge(check);
+    tell({ step: "load" });
+    // The page may have run a check of its own, by the same name but perhaps
+    // of another day: only the very same code is taken for this one.
+    // A text that the page's rules hold back fails without a word.
+    const there = code.address && [...document.scripts].some((script) => script.src === code.address.href);
+    const before = window[name]?.a;
+    if (!there || !before) await load(code);
+    const start = window[name]?.a;
+    if (typeof start !== "function" || (!code.address && start === before)) throw new Error("the check did not load");
+    tell({ step: "run" });
     const nothing = () => {};
     const snapshot = await new Promise((done) => {
       window[name].a(program, done, true, undefined, nothing, [[], []], undefined, false, [nothing, nothing, nothing, nothing]);
     });
+    // It has seen the page so far, and sees the click too.
+    if (ask.person) {
+      tell({ state: "waiting" });
+      await clicked;
+      tell({ state: "busy" });
+    }
     const salt = crypto.randomUUID().toUpperCase();
     const about = { [ask.bind]: await hash(value + salt), salt: await hash(salt) };
     const token = await new Promise((done) => snapshot(done, [about]));
     if (typeof token !== "string" || !token) throw new Error("the check gave no result");
-    Object.assign(told, { state: "done", token, salt });
+    tell({ state: "done", token, salt });
   };
 
-  run().catch((error) => Object.assign(told, { state: "failed", why: String(error?.message ?? error) }));
+  tell({});
+  run().catch((error) => tell({ state: "failed", why: String(error?.message ?? error) }));
   return told;
 })(ASK)

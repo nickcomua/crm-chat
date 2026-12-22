@@ -127,7 +127,7 @@
 //! | `link` | `{chat, kind: "public"\|"post"\|"invite"\|"broken"}` | the URL |
 //! | `membership` | `{chat, user?: "a", member: bool}` | `{}` |
 //! | `refuse_send` | `{times?: 1, error?, atOnce?: false}` | `{}`: the network says no to A's next `times` sends; `atOnce`: as an error of the send, whichever network it is |
-//! | `refuse` | `{what: "edit"\|"delete"\|"pin"\|"react", error?}` | `{}`: the same for A's next edit, deletion, pin or reaction |
+//! | `refuse` | `{what: "edit"\|"delete"\|"pin"\|"react"\|"bio", error?}` | `{}`: the same for A's next edit, deletion, pin, reaction or own bio |
 //! | `protect` | `{chat, on?: true}` | `{}`: the chat's messages may not be forwarded |
 //! | `login` | | the logins under way (QR links), the code, the password |
 //! | `approve_qr` | `{link?}` | `{}` |
@@ -170,6 +170,7 @@
 //! | `change_chat` | `{chat, pinned?, archived?, muted?, markedUnread?, draft?}` | `{}` (A elsewhere's marks) |
 //! | `approve_qr` | `{link?}` | `{}` |
 //! | `end_session` | `{account?}` | `{}` |
+//! | `set_bio` / `set_description` | `{text}` / `{chat, text}` | the text before: the peer's own bio, or what a group or channel says about itself |
 //! | `relate` / `person` / `people_asking` | see [`people`](crate::people): friend requests, follows and blocks, the peer's side |
 //! | `post_story` | `{kind?: "photo"\|"video"\|"text", text?}` | `{id}`: a story for a day |
 //! | `add_post` | `{kind?: "photo"\|"album"\|"video"\|"text", text?, count?}` | `{id}` |
@@ -194,6 +195,7 @@
 //! `CRM_CHAT_MOCK_PORT`) on the same root, and `POST /world/shutdown` it
 //! before starting the shell again: one process owns the world at a time.
 
+mod bio;
 mod contacts;
 mod control;
 pub mod format;
@@ -222,7 +224,7 @@ crm-chat mock network: control port (test only)
 POST /world/<op> or /peer/<b|elsewhere|c>/<op> with a JSON body; answers {\"ok\": ...} or {\"error\": ...}.
 chat: \"direct\" | {\"group\": t} | {\"channel\": t} | \"notes\" | {\"topic\": {\"forum\": f, \"topic\": t}} | {\"comments\": {\"channel\": c, \"post\": p}}
 world: reset settings state seed_history protect clock offline lose_network network_back require_action action_done push pushes file sample link membership refuse_send refuse login approve_qr login_page_done tap_emoji end_session notices capabilities save shutdown
-peer: send send_mentioning_a send_media send_album send_sticker send_poll send_location send_contact start_live move_live stop_live vote retract_vote close_poll forward reply edit delete react pin open_content read typing go_offline go_online push_to_a view chats change_chat approve_qr end_session relate person people_asking post_story add_post add_photo story_views
+peer: send send_mentioning_a send_media send_album send_sticker send_poll send_location send_contact start_live move_live stop_live vote retract_vote close_poll forward reply edit delete react pin open_content read typing go_offline go_online push_to_a view chats change_chat approve_qr end_session relate person people_asking set_bio set_description post_story add_post add_photo story_views
 login window: GET /login, GET /logged-in
 Full description: crates/mock-network/src/lib.rs and docs/plans/network-contract.md, \"The mock network\".
 ";

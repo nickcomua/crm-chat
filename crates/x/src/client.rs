@@ -10,7 +10,7 @@ use crm_chat_account_kit::{
     async_trait, files, Accounts, Client, DeleteScope, End, Features, Hub, Identity, OutFile,
     Outgoing, Protocol, Sent,
 };
-use crm_chat_core::{Activity, MediaKind, Person, PersonAction, PhotoPage, Relation};
+use crm_chat_core::{Activity, BioRule, MediaKind, Person, PersonAction, PhotoPage, Relation};
 use crm_chat_network::paste::Wanted;
 use crm_chat_network::{Error, LoginKind, LoginPage, Result, WindowLogin};
 use crm_chat_web_session::{now, Session};
@@ -107,6 +107,7 @@ static FEATURES: Features = Features {
     people: true,
     // The picture someone has now, large: X keeps no earlier ones.
     photos: true,
+    own_bio: Some(BioRule::lines(160)),
     ..Features::NONE
 };
 
@@ -598,7 +599,7 @@ impl Online {
         Ok(Person {
             name: convert::name_of(user).to_owned(),
             username: screen.to_owned(),
-            bio: text_of(user, "description").to_owned(),
+            bio: convert::bio(user),
             photo,
             link: if screen.is_empty() {
                 String::new()
@@ -1015,6 +1016,29 @@ impl Client for Online {
             .known(user)
             .ok_or_else(|| Error::new("X has not shown this person here yet"))?;
         self.someone(&known)
+    }
+
+    /// As X last told of this account: it comes with every conversation.
+    async fn own_bio(&self) -> Result<String> {
+        let me = self
+            .known(self.hub.me())
+            .ok_or_else(|| Error::new("X has not shown this account's profile here yet"))?;
+        Ok(convert::bio(&me))
+    }
+
+    /// The profile's form. What is not named in it stays as it is.
+    async fn set_own_bio(&self, text: &str) -> Result<()> {
+        let fields = [("description", text)];
+        let answer = self.done(self.web.post_api("account/update_profile", &fields).await)?;
+        let me = self.hub.me();
+        let mut known = self.known(me).unwrap_or_else(|| json!({}));
+        // The links in it as X shortened them, where it says so.
+        known["description"] = match answer["description"].as_str() {
+            Some(description) => json!(description),
+            None => json!(text),
+        };
+        known["entities"]["description"] = answer["entities"]["description"].clone();
+        self.know(me, &known)
     }
 
     async fn user_of_chat(&self, chat: &str) -> Result<Option<String>> {
