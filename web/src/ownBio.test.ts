@@ -27,7 +27,9 @@ const seeded: Model = UiStruct.evolve(initialModel, {
       ],
     },
   ],
-  reportedFeatures: [{ network: 'telegram', features: ['ownBio', 'people'] }],
+  reportedFeatures: [
+    { network: 'telegram', features: ['ownBio', 'people', 'profile'] },
+  ],
   selectedAccountId: 'a',
   connection: { a: 'Ready' },
 })

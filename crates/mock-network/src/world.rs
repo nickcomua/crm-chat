@@ -1021,7 +1021,8 @@ impl State {
         let Some(account) = who.account else {
             return false;
         };
-        (m.from != who.user || self.expired(m))
+        crate::poses::has(self.pose, crm_chat_network::vocabulary::KEPT)
+            && (m.from != who.user || self.expired(m))
             && m.deleted_by.as_deref() != Some(who.user)
             && !self
                 .world
@@ -1055,16 +1056,19 @@ impl State {
     }
 
     fn unread(&self, chat: &ChatData, who: Who, thread: Option<&str>) -> i32 {
+        self.unread_messages(chat, who, thread).count() as i32
+    }
+
+    fn unread_messages<'a>(
+        &'a self,
+        chat: &'a ChatData,
+        who: Who<'a>,
+        thread: Option<&'a str>,
+    ) -> impl Iterator<Item = &'a Msg> {
         let mark = self.read_mark(chat, who);
-        chat.messages
-            .iter()
-            .filter(|m| {
-                m.id > mark
-                    && m.from != who.user
-                    && !m.deleted
-                    && self.visible(chat, m, who, thread)
-            })
-            .count() as i32
+        chat.messages.iter().filter(move |m| {
+            m.id > mark && m.from != who.user && !m.deleted && self.visible(chat, m, who, thread)
+        })
     }
 
     fn receipt_of(&self, chat: &ChatData, m: &Msg) -> Receipt {
@@ -1137,10 +1141,14 @@ impl State {
         let order = if !self.listed(chat, who.user) {
             0
         } else if member.pinned {
-            1_000_000_000_000_000 + member.pin_seq
+            // Above any date's.
+            (i64::MAX as u64 / 10) * 9 + member.pin_seq
         } else {
-            // Never 0 while listed, so an empty chat keeps its row.
-            chat.last_seq.max(1)
+            // As Telegram's: the last message's date in the upper half, so
+            // that its chats sort among another network's. Never 0 while
+            // listed, so an empty chat keeps its row.
+            let date = last.map_or(0, |m| m.date.max(0) as u64);
+            (date << 32) + chat.last_seq.max(1)
         };
         ChatPreview {
             id: Self::chat_id(who, &chat.key, None),
@@ -1180,6 +1188,16 @@ impl State {
                 .messages
                 .iter()
                 .any(|m| m.scheduled.is_some() && m.from == who.user),
+            // "@a" is A's; no other mention is made here.
+            mentions: if who.user == A
+                && crate::poses::has(self.pose, crm_chat_network::vocabulary::MENTIONS)
+            {
+                self.unread_messages(chat, who, None)
+                    .filter(|m| format::mentions_a(&m.entities))
+                    .count() as i32
+            } else {
+                0
+            },
         }
     }
 
@@ -1252,7 +1270,8 @@ impl State {
             },
             explanation_entities: Vec::new(),
             closed,
-            revocable: !poll.quiz,
+            // As TDLib: only a vote that was cast, while the poll is open.
+            revocable: voted && !poll.quiz && !closed,
             hidden_results: false,
             restricted: String::new(),
             close_date: poll.close_date,
@@ -1330,7 +1349,7 @@ impl State {
                 shown(m.id)
             },
             text: m.text.clone(),
-            entities: m.entities.clone(),
+            entities: format::shown_on(self.pose, &m.entities),
             big_emoji: (self.world.emoji_animation != 0
                 && m.media.is_none()
                 && m.entities.is_empty()

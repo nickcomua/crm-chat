@@ -261,6 +261,7 @@ export const rowFace = <
     readonly unread: number
     readonly muted?: boolean | undefined
     readonly markedUnread?: boolean | undefined
+    readonly mentions?: number | undefined
   },
 >(
   people: ReadonlyArray<Joined>,
@@ -284,6 +285,7 @@ export const rowFace = <
     unread: faces.reduce((sum, one) => sum + one.unread, 0),
     muted: faces.every(one => one.muted === true),
     markedUnread: faces.some(one => one.markedUnread === true),
+    mentions: faces.reduce((sum, one) => sum + (one.mentions ?? 0), 0),
   })
 }
 

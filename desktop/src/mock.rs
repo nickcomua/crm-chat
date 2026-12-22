@@ -30,6 +30,12 @@ fn pose() -> crm_chat_core::Network {
     named("CRM_CHAT_MOCK_AS").unwrap_or(crm_chat_core::Network::Telegram)
 }
 
+/// Whether a mock stands in for `network` in this run: nothing the page
+/// asks of it may reach the real one, its login least of all.
+pub(crate) fn stands_in(network: crm_chat_core::Network) -> bool {
+    network == pose() || named("CRM_CHAT_MOCK_ALSO") == Some(network)
+}
+
 /// The network an environment variable names.
 fn named(variable: &str) -> Option<crm_chat_core::Network> {
     let wanted = std::env::var(variable)
@@ -188,4 +194,16 @@ pub(crate) fn commands() -> crate::networks::Handler {
         test_shown_reminders,
         test_advance_clock
     ])
+}
+
+#[cfg(test)]
+mod tests {
+    use crm_chat_core::Network;
+
+    #[test]
+    fn the_mock_stands_in_for_the_network_it_poses_as() {
+        // No variable set: Telegram, and no second mock.
+        assert!(super::stands_in(Network::Telegram));
+        assert!(!super::stands_in(Network::WhatsApp));
+    }
 }

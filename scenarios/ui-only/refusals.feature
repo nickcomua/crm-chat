@@ -9,6 +9,7 @@ Feature: What the network refuses
     And A sends "as it was" to the chat with B
     And "as it was" is marked sent within 10 seconds
 
+  @needs:edit
   Scenario: A refused edit leaves the old text
     Given the network refuses A's next edit
     When A edits "as it was" to "changed"

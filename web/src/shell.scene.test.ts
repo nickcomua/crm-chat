@@ -199,12 +199,12 @@ test('the Groups folder shows only groups', () => {
       .click(HtmlLocator.role('tab', { name: 'Groups' }))
       .expect(HtmlLocator.role('listitem'))
       .toHaveCount(4)
-      .expect(HtmlLocator.role('region', { name: 'Telegram chats' }))
+      .expect(HtmlLocator.role('region', { name: 'Chats' }))
       .toHaveText(/Book club/)
-      .expect(HtmlLocator.role('region', { name: 'Telegram chats' }))
+      .expect(HtmlLocator.role('region', { name: 'Chats' }))
       .toHaveText(/Ops/)
     const chatsText = Locator.textOf(
-      s.get(HtmlLocator.role('region', { name: 'Telegram chats' })),
+      s.get(HtmlLocator.role('region', { name: 'Chats' })),
     )
     expect(chatsText).not.toContain('Ada')
     expect(chatsText).not.toContain('Announcements')

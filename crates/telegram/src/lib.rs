@@ -2101,6 +2101,7 @@ fn chat_row(account_id: &str, chat: types::Chat, me: i64) -> ChatPreview {
         forum,
         thread,
         scheduled: chat.has_scheduled_messages,
+        mentions: chat.unread_mention_count.max(0),
     }
 }
 
@@ -2751,6 +2752,7 @@ mod tests {
             forum: false,
             thread: None,
             scheduled: false,
+            mentions: 1,
         };
         assert_eq!(
             serde_json::to_value(&preview).unwrap(),
@@ -2758,6 +2760,7 @@ mod tests {
                 "id": "acct:7", "text": "see you", "date": 1_700_000_000,
                 "unread": 2, "receipt": "read", "draft": "call me",
                 "title": "Ann", "kind": "Dialog", "pinned": true,
+                "mentions": 1,
                 "archived": false, "order": "9223372036854775807", "muted": false,
                 "folders": [3], "markedUnread": true, "readOutbox": "42",
                 "autoDelete": 86_400, "canDeleteForAll": true

@@ -9,6 +9,7 @@ Feature: Polls, scheduling and channels as the page shows them
   Scenario: A poll's look before and after voting, and Retract vote
     Given B sends a poll "Colour?" with the options "Red, Green, Blue" in the chat with B
     Then the poll shows its question, "Public poll", "No votes" and three options to tap
+    And the poll's menu has no Retract vote
     When A votes "Green" in the poll "Colour?"
     Then each option shows its share, Green as A's vote, "1 vote"
     And the poll's menu offers Retract vote and no Edit

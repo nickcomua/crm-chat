@@ -194,13 +194,11 @@ test('"typing…" takes the header\'s status and the row\'s preview, in the acce
       .expectMount(RecordButton({}))
       .expect(HtmlLocator.role('button', { name: 'Chat info' }))
       .toHaveText(/Ann\s*typing…/)
-      .expect(HtmlLocator.role('region', { name: 'Telegram chats' }))
+      .expect(HtmlLocator.role('region', { name: 'Chats' }))
       .toHaveText(/Bob is recording a voice message…/)
     // In place of the preview, in the accent colour.
     expect(
-      Locator.textOf(
-        s.get(HtmlLocator.role('region', { name: 'Telegram chats' })),
-      ),
+      Locator.textOf(s.get(HtmlLocator.role('region', { name: 'Chats' }))),
     ).not.toContain('standup at 10')
     // Ann's row and Team's row, then the open chat's header.
     const status = s.all(Locator.className('tg-activity'))

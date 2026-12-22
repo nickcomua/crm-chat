@@ -12,6 +12,17 @@ Feature: The composer
     And the message field has the focus
     And the message field still has the focus once "by enter" is marked sent
 
+  @shell:desktop @shell:web
+  Scenario: Typing goes to the message field without a click
+    When A types "straightaway" with no field focused
+    Then the message field reads "straightaway"
+
+  @shell:desktop @shell:web
+  Scenario: Chat search opens with its field focused
+    When A opens the open chat's search
+    And A types "found" on the keyboard
+    Then the chat's search field reads "found"
+
   Scenario: The Send button keeps the field focused
     When A types "by button" and presses Send
     Then the message field has the focus
@@ -32,6 +43,15 @@ Feature: The composer
     When A chooses Reply on "answer me"
     Then the composer shows it is replying to B
     And the message field has the focus
+
+  @needs:edit
+  Scenario: Leaving a chat in the middle of an edit keeps the chat's own draft
+    Given A sends "sent already" to the chat with B
+    When A chooses Edit on "sent already"
+    And A opens A's own notes
+    Then the chat with B has no draft
+    When A opens the chat with B again
+    Then the message field is empty
 
   Scenario: Choosing Edit puts the typing in the message field
     Given A sends "to change" to the chat with B

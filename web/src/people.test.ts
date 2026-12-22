@@ -5,9 +5,15 @@ import { Story } from 'effect/ui/testing'
 import { expect, test } from 'vitest'
 
 // main.ts first: the page's modules import each other.
-import { App, Message, type Model, initialModel } from './main'
+import { App, Message, type Model, backMessage, initialModel } from './main'
 import { FEATURES } from './networks'
-import { CreateGroup, DeleteRequest, FindPeople } from './people'
+import {
+  CreateGroup,
+  DeleteRequest,
+  FindPeople,
+  Relate,
+  asksFirst,
+} from './people'
 
 const account = {
   id: 'a',
@@ -79,6 +85,31 @@ test('nothing goes to a network until Search on networks is tapped', () => {
       },
     ])
   }).pipe(Effect.scoped, Effect.runSync)
+})
+
+test('blocking someone is asked first, and Back takes it back', () => {
+  Effect.gen(function* () {
+    const s = yield* Story.make(App, {})
+    const person = { accountId: 'a', user: 'user:d', action: 'block' } as const
+    s.given(signedIn).send(
+      Message.AskedPersonAction({ ...person, name: 'Dana Example' }),
+    )
+    expect(pendingArgs(s, 'Relate')).toEqual([])
+    expect(backMessage(s.model)).toEqual(
+      Option.some(Message.ClosedPersonQuestion()),
+    )
+    s.send(Message.ClosedPersonQuestion())
+    expect(Option.isNone(s.model.people.question)).toBe(true)
+
+    s.send(Message.AskedPersonAction({ ...person, name: 'Dana Example' })).send(
+      Message.ClickedPersonAction(person),
+    )
+    expect(Option.isNone(s.model.people.question)).toBe(true)
+    expect(pendingArgs(s, 'Relate')).toEqual([person])
+    s.resolve(Relate, Message.RelatedPerson({ accountId: 'a', user: 'user:d' }))
+  }).pipe(Effect.scoped, Effect.runSync)
+  expect(asksFirst('add')).toBe(false)
+  expect(asksFirst('remove')).toBe(true)
 })
 
 test('a message request is deleted through answer_request', () => {

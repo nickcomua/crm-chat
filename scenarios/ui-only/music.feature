@@ -48,6 +48,7 @@ Feature: The music library
     And A adds the link "https://example.com/song" to the library
     Then the library does not take the link
 
+  @needs:files
   Scenario: A song goes to the chat from the attach menu
     When A opens the music library
     And A adds a song from the device to the library

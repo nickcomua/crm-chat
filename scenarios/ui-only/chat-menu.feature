@@ -29,6 +29,19 @@ Feature: Menus, Details and Settings
     When A opens the Details of B's last photo
     Then the Details show the photo's size, type and dimensions
 
+  # What a message allows is its network's word, not the page's guess.
+  Scenario: B's message offers its reactions and no editing
+    Given B sends "yours to keep"
+    When A opens the menu of "yours to keep"
+    Then the message menu offers reactions
+    And the message menu has "Reply" and no "Edit"
+
+  @needs:delete
+  Scenario: What the Delete dialog offers for B's message is done
+    Given B sends "theirs to delete"
+    When A deletes "theirs to delete" as its Delete dialog offers
+    Then "theirs to delete" is gone, or A was told that only its own messages can be deleted
+
   Scenario: Messages can be selected, and the selection cancelled
     Given B sends 2 numbered messages "select"
     When A selects "select 1" and "select 2"

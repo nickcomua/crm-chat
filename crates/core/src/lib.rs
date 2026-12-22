@@ -38,7 +38,7 @@ pub use join::{InviteInfo, Joined, LinkTarget, Membership};
 pub use later::{Later, LaterChange, LaterFile, Reminder, Snooze, LATER_FILE};
 pub use link_preview::{LinkMedia, LinkPreview};
 pub use live::{Connection, Folder, LiveEvent, Presence};
-pub use media::{Destruct, Media, MediaKind, Upload, UploadThumbnail};
+pub use media::{waveform_samples, Destruct, Media, MediaKind, Upload, UploadThumbnail};
 pub use message::{Forward, Message, Reaction, Reply, Sender, Sending};
 pub use origin::{ForwardOrigin, ForwardTarget};
 pub use people::{

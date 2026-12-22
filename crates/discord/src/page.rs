@@ -1728,6 +1728,12 @@ fn convert_preview(
         forum: chat.kind == dmodel::ChatKind::Forum,
         thread: None,
         scheduled: false,
+        // A direct message counts as a mention with Discord: not marked.
+        mentions: if chat.kind == dmodel::ChatKind::Forum {
+            i32::try_from(chat.mentions).unwrap_or(i32::MAX)
+        } else {
+            0
+        },
     }
 }
 

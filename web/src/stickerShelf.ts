@@ -28,6 +28,7 @@ import type { Model } from './main'
 import { Message } from './message'
 import { type Network, can, networkName } from './networks'
 import { tabClass } from './overlays'
+import { emojiText } from './richText'
 import { SIDE_SCROLL } from './sideScroll'
 import {
   StickerItem,
@@ -748,7 +749,7 @@ export const stickerPanel = (model: Model, h: Html.H<Message>) => {
           .children(
             tabButton('recent', 'Recent stickers', model, h)
               .class(`${tabClass(stickers.tab === 'recent')} shrink-0`)
-              .children('🕓'),
+              .children(...emojiText('🕓', h)),
             tabButton('saved', 'Saved stickers', model, h)
               .class(`${tabClass(stickers.tab === 'saved')} shrink-0`)
               .children('★'),

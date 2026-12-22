@@ -552,11 +552,13 @@ impl WhatsApp {
             .await
     }
 
-    /// Sends a voice message: an Ogg Opus file, as the phone records them.
+    /// Sends a voice message: an Ogg Opus file, as the phone records them,
+    /// with its loudness (64 samples, 0–100; empty for none).
     pub async fn send_voice(
         &self,
         chat_id: &str,
         path: &Path,
+        waveform: Vec<u8>,
         reply_to: Option<&str>,
     ) -> Result<Message, Error> {
         let data = tokio::fs::read(path)
@@ -569,6 +571,9 @@ impl WhatsApp {
             .with_mimetype("audio/ogg; codecs=opus")
             .with_ptt(true)
             .with_duration_seconds(seconds);
+        if !waveform.is_empty() {
+            options = options.with_waveform(waveform);
+        }
         if let Some(context) = self.quote(chat_id, reply_to)? {
             options = options.with_context_info(Box::new(context));
         }
@@ -743,6 +748,18 @@ impl WhatsApp {
             text: text.to_owned(),
         });
         Ok(message)
+    }
+
+    /// What WhatsApp allows for a message.
+    pub fn message_actions(
+        &self,
+        chat_id: &str,
+        message_id: &str,
+    ) -> Result<crm_chat_core::MessageActions, Error> {
+        Ok(actions_on(
+            &self.message_row(chat_id, message_id)?,
+            view::now(),
+        ))
     }
 
     /// Deletes messages: for everyone with `revoke` (one's own, or anyone's
@@ -1494,9 +1511,61 @@ fn mime_of(name: &str) -> &'static str {
     }
 }
 
+/// WhatsApp takes edits for this long after the send.
+const EDIT_WINDOW: i64 = 15 * 60;
+
+/// One's own texts can be edited for a while, one's own messages taken back
+/// from everyone, and any message dropped from here. An admin could take
+/// others' messages back from a group too; who runs it is not known here, so
+/// that is not offered.
+fn actions_on(row: &MessageRow, now: i64) -> crm_chat_core::MessageActions {
+    let text =
+        codec::message_decode(&row.body).is_ok_and(|body| content::media_of(&body).is_none());
+    crm_chat_core::MessageActions {
+        can_edit: row.from_me && text && now <= row.ts + EDIT_WINDOW,
+        can_delete_for_all: row.from_me,
+        can_delete_for_self: true,
+        can_reply: true,
+        can_translate: false,
+        can_pin: false,
+        reactions: crm_chat_network::usual_reactions(),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_message_offers_what_its_author_can_do() {
+        let row = |from_me: bool, body: wa::Message| MessageRow {
+            chat: "316@s.whatsapp.net".into(),
+            id: "3EB0".into(),
+            sender: String::new(),
+            from_me,
+            ts: 1_000,
+            receipt: Receipt::None,
+            edited_text: None,
+            deleted: false,
+            server_id: None,
+            body: codec::message_to_vec(&body),
+        };
+        let of = |row: &MessageRow, now| {
+            let actions = actions_on(row, now);
+            assert!(actions.can_delete_for_self && !actions.reactions.is_empty());
+            (actions.can_edit, actions.can_delete_for_all)
+        };
+        let mine = row(true, wa::Message::text("hi"));
+        assert_eq!(of(&mine, 1_000 + EDIT_WINDOW), (true, true));
+        assert_eq!(of(&mine, 1_001 + EDIT_WINDOW), (false, true));
+        let theirs = row(false, wa::Message::text("hi"));
+        assert_eq!(of(&theirs, 1_000), (false, false));
+        let mut photo = wa::Message::default();
+        photo.image_message = whatsapp_rust::waproto::protobuf::MessageField::some(
+            wa::message::ImageMessage::default(),
+        );
+        assert_eq!(of(&row(true, photo), 1_000), (false, true));
+    }
 
     fn media(kind: MediaKind, mime: &str, name: &str) -> Media {
         Media {

@@ -16,7 +16,7 @@ import { Mount, type View } from 'effect/ui'
 import type { Html } from 'effect/ui/html'
 
 import { type ChatLine, durationLabel, fileKey, markFor } from './chatFace'
-import { closeIcon } from './icons'
+import { closeIcon, nextIcon, pauseIcon, playIcon, previousIcon } from './icons'
 import type { Model } from './main'
 import { Message } from './message'
 import { emojiText } from './richText'
@@ -304,7 +304,7 @@ export const storyViewer = (model: Model, h: Html.H<Message>) => {
             .children(
               roundButton(
                 'Previous person',
-                '‹',
+                previousIcon(h, 'size-6'),
                 Message.SteppedStoryPerson({ step: -1 }),
                 h,
               ),
@@ -316,7 +316,7 @@ export const storyViewer = (model: Model, h: Html.H<Message>) => {
             .children(
               roundButton(
                 'Next person',
-                '›',
+                nextIcon(h, 'size-6'),
                 Message.SteppedStoryPerson({ step: 1 }),
                 h,
               ),
@@ -361,7 +361,7 @@ export const storyViewer = (model: Model, h: Html.H<Message>) => {
                 ),
               roundButton(
                 viewer.paused ? 'Play' : 'Pause',
-                viewer.paused ? '▶' : '❚❚',
+                viewer.paused ? playIcon(h) : pauseIcon(h),
                 Message.HeldStory({ held: !viewer.paused }),
                 h,
               ),
@@ -414,7 +414,7 @@ export const storyViewer = (model: Model, h: Html.H<Message>) => {
             .children(
               roundButton(
                 'Previous story',
-                '‹',
+                previousIcon(h, 'size-6'),
                 Message.SteppedStory({ step: -1 }),
                 h,
               ),
@@ -424,7 +424,7 @@ export const storyViewer = (model: Model, h: Html.H<Message>) => {
             .children(
               roundButton(
                 'Next story',
-                '›',
+                nextIcon(h, 'size-6'),
                 Message.SteppedStory({ step: 1 }),
                 h,
               ),
@@ -489,7 +489,7 @@ export const storyViewer = (model: Model, h: Html.H<Message>) => {
                               story.reaction === emoji ? 'true' : 'false',
                           })
                           .on('click', Message.ClickedStoryReaction({ emoji }))
-                          .children(emoji),
+                          .children(...emojiText(emoji, h)),
                       )
                     : []),
                 ),

@@ -90,7 +90,7 @@ export const deletedPanel = (model: Model, h: Html.H<Message>) => {
         h.p
           .class('m-0 px-4 pb-2 text-[13px] text-tg-muted')
           .children(
-            'Messages Telegram deleted that were seen here, kept on this device only.',
+            'Deleted messages that were seen here, kept on this device only.',
           ),
         h.div
           .class('tg-deleted-list min-h-0 flex-1 overflow-y-auto py-1')

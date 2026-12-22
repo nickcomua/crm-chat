@@ -292,7 +292,7 @@ const skeletonClass =
 // A chat row. `chat-row` and `chat-row-selected` mark rows for tests and
 // for the `group/row` variants of what is inside.
 const chatRowBase =
-  'chat-row group/row flex items-center gap-3 rounded-xl px-3 py-[0.5625rem] pointer-coarse:select-none pointer-coarse:[-webkit-touch-callout:none]'
+  'chat-row group/row flex items-center gap-3 rounded-xl px-3 py-[0.5625rem] focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-tg-primary pointer-coarse:select-none pointer-coarse:[-webkit-touch-callout:none]'
 
 // A search result row: laid out as a chat row, but not one (no `chat-row`).
 const resultRowBase =
@@ -815,6 +815,11 @@ const chatRowContent = (model: Model, chat: Chat, h: Html.H<Message>) => {
       : face.draft
   // "typing…" replaces both while it lasts, in the accent colour.
   const doing = doingIn(model, chat)
+  // What was read here in ghost mode does not count.
+  const unread = Math.max(
+    0,
+    face.unread - rowGhostReads(mergedPeople(model), chat.id, model.ghostReads),
+  )
   return [
     withBadge(
       model,
@@ -855,6 +860,15 @@ const chatRowContent = (model: Model, chat: Chat, h: Html.H<Message>) => {
                   ]),
           ),
         h.span.class('flex shrink-0 items-center gap-1').children(
+          // Telegram's "@" beside the count: somebody named this account.
+          unread > 0 && (face.mentions ?? 0) > 0
+            ? h.span
+                .class(
+                  'flex size-5 shrink-0 items-center justify-center rounded-full bg-tg-primary text-[12px] font-semibold text-tg-primary-text group-[.chat-row-selected]/row:bg-tg-selected-text group-[.chat-row-selected]/row:text-tg-selected',
+                )
+                .attrs({ role: 'img', 'aria-label': 'Mentioned' })
+                .children('@')
+            : null,
           face.unread === 0 && face.markedUnread === true
             ? // Marked unread by hand: Telegram's badge without a count.
               h.span
@@ -862,21 +876,7 @@ const chatRowContent = (model: Model, chat: Chat, h: Html.H<Message>) => {
                   `size-5 shrink-0 rounded-full ${face.muted === true ? 'bg-tg-badge-muted' : 'bg-tg-primary'} group-[.chat-row-selected]/row:bg-tg-selected-text`,
                 )
                 .attrs({ role: 'img', 'aria-label': 'Marked unread' })
-            : receipt(
-                // What was read here in ghost mode does not count.
-                Math.max(
-                  0,
-                  face.unread -
-                    rowGhostReads(
-                      mergedPeople(model),
-                      chat.id,
-                      model.ghostReads,
-                    ),
-                ),
-                face.receipt,
-                face.muted === true,
-                h,
-              ),
+            : receipt(unread, face.receipt, face.muted === true, h),
           face.unread === 0 && face.pinned === true
             ? h.span
                 .class(`${rowMetaClass} flex shrink-0`)
@@ -889,7 +889,33 @@ const chatRowContent = (model: Model, chat: Chat, h: Html.H<Message>) => {
   ] as const
 }
 
-/** Telegram's search results under the list's own: chats, then messages. */
+/**
+ * What the list's search left out: the networks whose clients do not search
+ * their messages, and the accounts that could not be asked. Without it a
+ * word that is in a chat there reads as in none.
+ */
+const searchNote = (model: Model): string => {
+  const unsearched = networksOf(model.accounts).filter(
+    network => !can(network, 'search', model.reportedFeatures),
+  )
+  const failed = networksOf(
+    model.accounts.filter(account => model.search.failed.includes(account.id)),
+  )
+  const names = (networks: ReadonlyArray<Network>): string =>
+    new Intl.ListFormat('en').format(
+      networks.map(network => networkName[network]),
+    )
+  return [
+    failed.length === 0 ? '' : `Could not search ${names(failed)}.`,
+    unsearched.length === 0
+      ? ''
+      : `Messages on ${names(unsearched)} cannot be searched here yet.`,
+  ]
+    .filter(note => note !== '')
+    .join(' ')
+}
+
+/** The networks' search results under the list's own: chats, then messages. */
 const searchResults = (
   model: Model,
   listed: ReadonlyArray<Chat>,
@@ -917,7 +943,7 @@ const searchResults = (
         ? h.p
             .class('m-0 px-4 py-2 text-[14px] text-tg-muted')
             .attr('role', 'status')
-            .children('Searching Telegram…')
+            .children('Searching…')
         : null,
       chats.length === 0
         ? null
@@ -1030,6 +1056,13 @@ const searchResults = (
             .class('m-0 px-4 py-6 text-center text-sm text-tg-muted')
             .children('Nothing found')
         : null,
+      current && search.status === 'Done' && searchNote(model) !== ''
+        ? h.p
+            .class(
+              'tg-search-note m-0 px-4 py-2 text-center text-[13px] text-tg-muted',
+            )
+            .children(searchNote(model))
+        : null,
       // Then the networks themselves, once asked (peopleView.ts).
       networkSearch(model, h),
     )
@@ -1042,7 +1075,7 @@ export const chatShell = (model: Model, h: Html.H<Message>) => {
 
   return h.section
     .class(shellClass)
-    .attr('aria-label', 'Telegram chats')
+    .attr('aria-label', 'Chats')
     .children(
       h.aside
         .class(
@@ -1317,6 +1350,20 @@ export const chatShell = (model: Model, h: Html.H<Message>) => {
                                   virtualList
                                     .item({ element: h.li.key(chat.id), index })
                                     .class(chatRowClass(selected))
+                                    .attrs({
+                                      tabindex: '0',
+                                      ...(selected
+                                        ? { 'aria-current': 'true' }
+                                        : {}),
+                                    })
+                                    .on(
+                                      'keydown',
+                                      ({ key }) =>
+                                        key === 'Enter'
+                                          ? Message.ClickedChat({ id: chat.id })
+                                          : undefined,
+                                      { preventDefault: true },
+                                    )
                                     .on(
                                       'click',
                                       Message.ClickedChat({ id: chat.id }),
@@ -1466,13 +1513,17 @@ export const chatShell = (model: Model, h: Html.H<Message>) => {
                             h.span
                               .class('flex shrink-0 items-center gap-0.5')
                               .children(
-                                iconButton(
-                                  'Search',
-                                  model.headerTool === 'Search',
-                                  Message.ClickedHeaderSearch(),
-                                  searchIcon(h),
-                                  h,
-                                ),
+                                // Where the network's client searches
+                                // its messages.
+                                canHere(model, 'search')
+                                  ? iconButton(
+                                      'Search',
+                                      model.headerTool === 'Search',
+                                      Message.ClickedHeaderSearch(),
+                                      searchIcon(h),
+                                      h,
+                                    )
+                                  : null,
                                 iconButton(
                                   'Call',
                                   false,
@@ -1501,7 +1552,7 @@ export const chatShell = (model: Model, h: Html.H<Message>) => {
                             model.headerMenuOpen
                               ? h.div
                                   .class(
-                                    `${menuClass} absolute right-2 top-12 z-40 w-52 py-1.5`,
+                                    `${menuClass} absolute right-2 top-12 z-40 w-56 py-1.5`,
                                   )
                                   .attrs({
                                     role: 'menu',
@@ -1604,9 +1655,16 @@ export const chatShell = (model: Model, h: Html.H<Message>) => {
                                               h,
                                             ),
                                           ),
-                                    // What Telegram deleted, kept here
+                                    // What others deleted, where the
+                                    // network's client keeps it here
                                     // (deletedView.ts).
-                                    deletedMenuItem(chat.id, menuItemClass, h),
+                                    canHere(model, 'kept')
+                                      ? deletedMenuItem(
+                                          chat.id,
+                                          menuItemClass,
+                                          h,
+                                        )
+                                      : null,
                                     // Where the network takes one
                                     // (pollView.ts).
                                     canCreatePoll(model, chat)
@@ -1914,7 +1972,7 @@ export const loadingShell = (h: Html.H<Message>) =>
                 .class(
                   `${emptyPillClass} animate-skeleton-pulse motion-reduce:animate-none`,
                 )
-                .children('Connecting to Telegram…'),
+                .children('Connecting…'),
             ),
         ),
     )

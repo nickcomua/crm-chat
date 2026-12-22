@@ -33,9 +33,11 @@ pub enum EntityKind {
     TextUrl {
         url: String,
     },
-    /// @username, #hashtag, $cashtag, /command, an e-mail address or a
-    /// phone number: shown as a link.
+    /// Telegram's @username, #hashtag, $cashtag or /command. A username is a
+    /// link to its t.me page: other networks' mentions are `MentionName`s.
     Mention,
+    /// Somebody's name, which is no address. No `user_id` (""): a channel,
+    /// or everybody.
     #[serde(rename_all = "camelCase")]
     MentionName {
         user_id: String,

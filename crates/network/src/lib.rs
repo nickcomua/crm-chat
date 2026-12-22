@@ -133,6 +133,14 @@ pub enum DialogKind {
     Encrypted,
 }
 
+/// The reactions a message's menu offers where the network names none of its
+/// own: the ones WhatsApp, Messenger and Instagram offer first.
+pub fn usual_reactions() -> Vec<String> {
+    ["👍", "❤️", "😂", "😮", "😢", "🙏"]
+        .map(str::to_owned)
+        .to_vec()
+}
+
 /// What every network does. See the crate documentation for the shape of
 /// the calls; the methods follow `desktop/src/networks.rs`'s contract and
 /// Telegram's client, with the page's JSON as answers.
@@ -288,9 +296,11 @@ pub trait Network: MaybeSendSync {
     /// without drafts keeps nothing and answers `Ok`.
     async fn set_draft(&self, id: &str, chat_id: &str, text: &str) -> Result<()>;
 
-    /// What the person can do with one message. By default what the
-    /// network's capabilities allow, for any message; a network that knows
-    /// better (its own messages only, a time limit) overrides it.
+    /// What the person can do with one message: the page offers just this.
+    /// By default what the network's capabilities allow, for any message. A
+    /// network whose people edit or delete only their own messages, or only
+    /// for a while, overrides it: nothing else tells the page. No
+    /// `reactions` means the chat takes none.
     async fn message_actions(
         &self,
         id: &str,
@@ -305,7 +315,7 @@ pub trait Network: MaybeSendSync {
             can_reply: true,
             can_translate: self.translation().is_some(),
             can_pin: self.message_pins().is_some(),
-            reactions: Vec::new(),
+            reactions: usual_reactions(),
         })
     }
 

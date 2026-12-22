@@ -552,7 +552,10 @@ export const requestsButton = (model: Model, h: Html.H<Message>) => {
     ? null
     : h.button
         .class(`tg-requests ${requestsRow}`)
-        .attrs({ type: 'button' })
+        .attrs({
+          type: 'button',
+          'aria-label': `Message requests, ${String(count)}`,
+        })
         .on('click', Message.ClickedRequests())
         .children(
           h.span
@@ -595,33 +598,43 @@ export const requestsList = (model: Model, h: Html.H<Message>) =>
           const title = face.title ?? ''
           return h.li
             .key(face.id)
-            .class('flex items-center gap-3 rounded-xl px-3 py-2')
+            .class('flex items-start gap-3 rounded-xl px-3 py-2')
             .children(
               h.div
                 .class(
                   `flex size-12 shrink-0 items-center justify-center rounded-full text-[18px] font-medium text-white ${tintFor(face.kind ?? 'Dialog')}`,
                 )
                 .children(markFor(title)),
-              h.div
-                .class('min-w-0 flex-1')
-                .children(
-                  h.div
-                    .class('truncate text-[15px] font-medium')
-                    .children(...emojiText(title, h)),
-                  h.div
-                    .class('truncate text-[14px] text-tg-muted')
-                    .children(...emojiText(face.preview, h)),
+              h.div.class('min-w-0 flex-1').children(
+                h.div
+                  .class('truncate text-[15px] font-medium')
+                  .children(...emojiText(title, h)),
+                // What they wrote is all there is to choose by: the chat
+                // opens once it is accepted.
+                h.div
+                  .class(
+                    'line-clamp-8 text-[14px] wrap-anywhere whitespace-pre-line text-tg-muted',
+                  )
+                  .children(...emojiText(face.preview, h)),
+                h.div.class('-ml-3 flex').children(
+                  h.button
+                    .class(primaryButton)
+                    .attrs({ type: 'button' })
+                    .on(
+                      'click',
+                      Message.ClickedAcceptRequest({ chatId: face.id }),
+                    )
+                    .children('Accept'),
+                  h.button
+                    .class(`${primaryButton} text-tg-danger`)
+                    .attrs({ type: 'button' })
+                    .on(
+                      'click',
+                      Message.ClickedDeleteRequest({ chatId: face.id }),
+                    )
+                    .children('Delete'),
                 ),
-              h.button
-                .class(primaryButton)
-                .attrs({ type: 'button' })
-                .on('click', Message.ClickedAcceptRequest({ chatId: face.id }))
-                .children('Accept'),
-              h.button
-                .class(`${primaryButton} text-tg-danger`)
-                .attrs({ type: 'button' })
-                .on('click', Message.ClickedDeleteRequest({ chatId: face.id }))
-                .children('Delete'),
+              ),
             )
         }),
       ),

@@ -263,7 +263,7 @@ impl Cli {
                 let sent = match kind {
                     "photo" => wa.send_photo(&chat, &path, &caption, None).await,
                     "file" => wa.send_file(&chat, &path, &caption, None).await,
-                    _ => wa.send_voice(&chat, &path, None).await,
+                    _ => wa.send_voice(&chat, &path, Vec::new(), None).await,
                 }
                 .map_err(|error| error.to_string())?;
                 println!("sent {}", sent.id);

@@ -22,6 +22,7 @@ use crm_chat_core::{
 };
 use crm_chat_network::capabilities::*;
 use crm_chat_network::paste::{self, Wanted};
+use crm_chat_network::vocabulary as v;
 use crm_chat_network::{
     notices, DialogKind, Error, Keys, LoginInput, LoginKind, LoginMethod, LoginPage, Network,
     Result, WindowLogin,
@@ -29,6 +30,7 @@ use crm_chat_network::{
 use tokio::sync::Notify;
 
 use crate::format;
+use crate::poses;
 use crate::samples;
 use crate::world::{
     mid, name_of, notes_key, ChatData, Content, PollData, PushPayload, RequiredAction, State, Who,
@@ -41,6 +43,8 @@ pub(crate) struct Inner {
     /// Woken on every change, for `updates` and the control port's waits.
     pub changed: Notify,
     pub pose: crm_chat_core::Network,
+    /// What it sends, as that network does.
+    pub sendable: &'static [MediaKind],
     pub control_port: AtomicU16,
     pub shutdown: Notify,
 }
@@ -58,30 +62,6 @@ pub const NAME: &str = "mock";
 
 /// The FCM sender the mock says it sends from.
 pub const MOCK_FCM_SENDER: &str = "mock";
-
-/// Media the mock sends. Stickers come last: posing as a network that
-/// takes none, it takes none either.
-const SENDABLE: &[MediaKind] = &[
-    MediaKind::Photo,
-    MediaKind::Video,
-    MediaKind::Animation,
-    MediaKind::Voice,
-    MediaKind::VideoNote,
-    MediaKind::Audio,
-    MediaKind::Document,
-    MediaKind::Sticker,
-];
-
-const LOGINS: &[LoginKind] = &[
-    LoginKind::Qr,
-    LoginKind::Code,
-    LoginKind::Password,
-    LoginKind::Window,
-    LoginKind::Keys,
-];
-
-/// Google Messages' only way in, as the real one has it.
-const GOOGLE_LOGINS: &[LoginKind] = &[LoginKind::Window];
 
 const DIALOGS: &[DialogKind] = &[DialogKind::Plain, DialogKind::Encrypted];
 
@@ -160,11 +140,21 @@ impl MockNetwork {
         let _ = std::fs::create_dir_all(&root);
         let state = State::load(&root, network);
         state.save();
+        let mut sendable = poses::sendable(network);
+        if matches!(
+            network,
+            crm_chat_core::Network::Telegram | crm_chat_core::Network::WhatsApp
+        ) {
+            sendable.push(MediaKind::Sticker);
+        }
+        // Once a process, or a test: never freed.
+        let sendable: &'static [MediaKind] = Vec::leak(sendable);
         Self {
             inner: Arc::new(Inner {
                 state: Mutex::new(state),
                 changed: Notify::new(),
                 pose: network,
+                sendable,
                 control_port: AtomicU16::new(0),
                 shutdown: Notify::new(),
             }),
@@ -183,6 +173,11 @@ impl MockNetwork {
             });
         }
         mock
+    }
+
+    /// Whether the network it poses as has the capability (`poses`).
+    fn has(&self, name: &str) -> bool {
+        poses::has(self.inner.pose, name)
     }
 
     pub(crate) fn lock(&self) -> MutexGuard<'_, State> {
@@ -451,6 +446,10 @@ impl MockNetwork {
         media.width = upload.width;
         media.height = upload.height;
         media.duration = upload.duration;
+        media.waveform = base64::engine::general_purpose::STANDARD
+            .decode(&upload.waveform)
+            .map(|packed| crm_chat_core::waveform_samples(&packed))
+            .unwrap_or_default();
         // The still a client sends with a video, kept as Telegram keeps it.
         if let Some(thumb) = &upload.thumbnail {
             let bytes = base64::engine::general_purpose::STANDARD
@@ -712,10 +711,7 @@ impl Network for MockNetwork {
     }
 
     fn login_kinds(&self) -> &'static [LoginKind] {
-        match self.inner.pose {
-            crm_chat_core::Network::GoogleMessages => GOOGLE_LOGINS,
-            _ => LOGINS,
-        }
+        poses::logins(self.inner.pose)
     }
 
     async fn begin_login(&self, id: &str, method: LoginMethod) -> Result<AuthStep> {
@@ -1009,15 +1005,17 @@ impl Network for MockNetwork {
                 .as_ref()
                 .is_some_and(|media| matches!(media.kind, MediaKind::Sticker));
             let reader = chat.kind == ChatKind::Channel && chat.owner != A;
+            let deletes = poses::Deletes::of(self.inner.pose);
+            let theirs = chat.kind == ChatKind::Dialog || chat.owner == A;
             Ok(MessageActions {
                 // TDLib's `can_be_edited`: also an own poll, which is
                 // what stopPoll asks for.
-                can_edit: mine && !sticker,
-                can_delete_for_all: mine || chat.kind == ChatKind::Dialog || chat.owner == A,
-                can_delete_for_self: true,
+                can_edit: self.has(v::EDIT) && mine && !sticker,
+                can_delete_for_all: self.has(v::DELETE) && deletes.for_all(mine, theirs),
+                can_delete_for_self: self.has(v::DELETE) && deletes.for_self(),
                 can_reply: !reader,
-                can_translate: !mine && !m.text.is_empty(),
-                can_pin: !reader,
+                can_translate: self.has(v::TRANSLATE) && !mine && !m.text.is_empty(),
+                can_pin: self.has(v::PIN_MESSAGES) && !reader,
                 reactions: ["👍", "❤", "🔥", "🥰", "👏", "😁", "🤔", "😢"]
                     .into_iter()
                     .map(String::from)
@@ -1118,10 +1116,7 @@ impl Network for MockNetwork {
     }
 
     fn sendable(&self) -> &'static [MediaKind] {
-        match self.sticker_spec() {
-            Some(_) => SENDABLE,
-            None => &SENDABLE[..SENDABLE.len() - 1],
-        }
+        self.inner.sendable
     }
 
     fn sticker_picture(&self) -> StickerSpec {
@@ -1182,24 +1177,24 @@ impl Network for MockNetwork {
     }
 
     fn pushes(&self) -> bool {
-        true
+        self.has(v::PUSH)
     }
     /// Takes an FCM token for sender `mock` as well; its pushes are
     /// recorded (`fcm:<token>`), not delivered.
     fn fcm_sender(&self) -> Option<String> {
-        Some(MOCK_FCM_SENDER.to_owned())
+        self.has(v::NATIVE_PUSH).then(|| MOCK_FCM_SENDER.to_owned())
     }
     fn push_content(&self) -> bool {
-        true
+        self.has(v::PUSH_CONTENT)
     }
     fn read_push(&self) -> bool {
-        true
+        self.has(v::READ_PUSH)
     }
     fn sends_silently(&self) -> bool {
-        true
+        self.has(v::SILENT)
     }
     fn ghost(&self) -> bool {
-        true
+        self.has(v::GHOST)
     }
 
     async fn set_ghost(&self, id: &str, on: bool) -> Result<()> {
@@ -1215,28 +1210,32 @@ impl Network for MockNetwork {
     }
 
     fn read_receipts(&self) -> bool {
-        true
+        self.has(v::READ_RECEIPTS)
     }
     fn delivery_receipts(&self) -> bool {
-        true
+        self.has(v::DELIVERY_RECEIPTS)
     }
     fn recording_status(&self) -> bool {
-        true
+        self.has(v::RECORDING_STATUS)
     }
     fn groups(&self) -> bool {
-        true
+        self.has(v::GROUPS)
     }
     fn mentions(&self) -> bool {
-        true
+        self.has(v::MENTIONS)
     }
     fn formatting(&self) -> bool {
-        true
+        self.has(v::FORMATTING)
     }
     fn draft_sync(&self) -> bool {
-        true
+        self.has(v::DRAFT_SYNC)
     }
     fn upload_limit(&self) -> Option<u64> {
-        Some(4 * 1000 * 1000 * 1000)
+        Some(if self.has(v::LARGE_FILES) {
+            4 * 1000 * 1000 * 1000
+        } else {
+            100 * 1000 * 1000
+        })
     }
     fn dialog_kinds(&self) -> &'static [DialogKind] {
         DIALOGS
@@ -1249,153 +1248,150 @@ impl Network for MockNetwork {
     }
 
     fn edits(&self) -> Option<&dyn Edits> {
-        Some(self)
+        self.has(v::EDIT).then_some(self as _)
     }
     fn deletes(&self) -> Option<&dyn Deletes> {
-        Some(self)
+        self.has(v::DELETE).then_some(self as _)
     }
     fn delete_chats(&self) -> Option<&dyn DeleteChats> {
-        Some(self)
+        self.has(v::DELETE_CHAT).then_some(self as _)
     }
     fn forwards(&self) -> Option<&dyn Forwards> {
-        Some(self)
+        self.has(v::FORWARD).then_some(self as _)
     }
     fn resending(&self) -> Option<&dyn Resend> {
-        Some(self)
+        self.has(v::RESEND).then_some(self as _)
     }
     fn albums(&self) -> Option<&dyn Albums> {
-        Some(self)
+        self.has(v::ALBUMS).then_some(self as _)
     }
     fn typing(&self) -> Option<&dyn Typing> {
-        Some(self)
+        self.has(v::TYPING).then_some(self as _)
     }
     fn online_status(&self) -> Option<&dyn OnlineStatus> {
-        Some(self)
+        self.has(v::PRESENCE).then_some(self as _)
     }
     fn message_pins(&self) -> Option<&dyn MessagePins> {
-        Some(self)
+        self.has(v::PIN_MESSAGES).then_some(self as _)
     }
     fn pin_chats(&self) -> Option<&dyn PinChats> {
-        Some(self)
+        self.has(v::PIN_CHATS).then_some(self as _)
     }
     fn archive(&self) -> Option<&dyn Archive> {
-        Some(self)
+        self.has(v::ARCHIVE).then_some(self as _)
     }
     fn mute(&self) -> Option<&dyn Mute> {
-        Some(self)
+        self.has(v::MUTE).then_some(self as _)
     }
     fn mark_unread(&self) -> Option<&dyn MarkUnread> {
-        Some(self)
+        self.has(v::MARK_UNREAD).then_some(self as _)
     }
     fn auto_delete(&self) -> Option<&dyn AutoDelete> {
-        Some(self)
+        self.has(v::AUTO_DELETE).then_some(self as _)
     }
     fn search(&self) -> Option<&dyn Search> {
-        Some(self)
+        self.has(v::SEARCH).then_some(self as _)
     }
     fn jump(&self) -> Option<&dyn Jump> {
-        Some(self)
+        self.has(v::JUMP).then_some(self as _)
     }
-    // Posing as a network without its own polls, places or contacts, it has
-    // none.
     fn polls(&self) -> Option<&dyn Polls> {
-        (self.sticker_spec().is_some() || self.inner.pose == crm_chat_core::Network::Discord)
-            .then_some(self as _)
+        self.has(v::POLLS).then_some(self as _)
     }
     fn locations(&self) -> Option<&dyn Locations> {
-        self.sticker_spec().is_some().then_some(self as _)
+        self.has(v::LOCATIONS).then_some(self as _)
     }
     fn live_locations(&self) -> Option<&dyn LiveLocations> {
-        Some(self)
+        self.has(v::LIVE_LOCATIONS).then_some(self as _)
     }
     fn contacts(&self) -> Option<&dyn Contacts> {
-        self.sticker_spec().is_some().then_some(self as _)
+        self.has(v::CONTACTS).then_some(self as _)
     }
     fn scheduling(&self) -> Option<&dyn Scheduling> {
-        Some(self)
+        self.has(v::SCHEDULED).then_some(self as _)
     }
     fn stickers(&self) -> Option<&dyn Stickers> {
-        Some(self)
+        self.has(v::STICKERS).then_some(self as _)
     }
     fn custom_emojis(&self) -> Option<&dyn CustomEmojis> {
-        Some(self)
+        self.has(v::CUSTOM_EMOJI).then_some(self as _)
     }
     fn forums(&self) -> Option<&dyn Forums> {
-        Some(self)
+        self.has(v::FORUMS).then_some(self as _)
     }
     fn comments(&self) -> Option<&dyn Comments> {
-        Some(self)
+        self.has(v::COMMENTS).then_some(self as _)
     }
     fn group_admin(&self) -> Option<&dyn GroupAdmin> {
-        Some(self)
+        self.has(v::GROUP_ADMIN).then_some(self as _)
     }
     /// `own_photos.rs`.
     fn own_photos(&self) -> Option<&dyn crm_chat_network::OwnPhotos> {
-        Some(self)
+        self.has(v::OWN_PHOTOS).then_some(self as _)
     }
     /// `bio.rs`.
     fn bio(&self) -> Option<&dyn crm_chat_network::OwnBio> {
-        Some(self)
+        self.has(v::OWN_BIO).then_some(self as _)
     }
     fn joining(&self) -> Option<&dyn Joining> {
-        Some(self)
+        self.has(v::JOIN).then_some(self as _)
     }
     fn profiles(&self) -> Option<&dyn Profiles> {
-        Some(self)
+        self.has(v::PROFILE).then_some(self as _)
     }
     fn saved(&self) -> Option<&dyn SavedMessages> {
-        Some(self)
+        self.has(v::SAVED_MESSAGES).then_some(self as _)
     }
     fn saved_topic_list(&self) -> Option<&dyn SavedTopics> {
-        Some(self)
+        self.has(v::SAVED_TOPICS).then_some(self as _)
     }
     fn link_downloads(&self) -> Option<&dyn LinkDownloads> {
-        Some(self)
+        self.has(v::LINK_MEDIA).then_some(self as _)
     }
     fn backups(&self) -> Option<&dyn Backup> {
-        Some(self)
+        self.has(v::BACKUP).then_some(self as _)
     }
     fn backfill(&self) -> Option<&dyn Backfill> {
-        Some(self)
+        self.has(v::FIRST_MESSAGE).then_some(self as _)
     }
     fn translation(&self) -> Option<&dyn Translate> {
-        Some(self)
+        self.has(v::TRANSLATE).then_some(self as _)
     }
     fn details(&self) -> Option<&dyn Details> {
-        Some(self)
+        self.has(v::DETAILS).then_some(self as _)
     }
     fn kept_deletes(&self) -> Option<&dyn DeletedMessages> {
-        Some(self)
+        self.has(v::KEPT).then_some(self as _)
     }
     fn secret_media(&self) -> Option<&dyn SecretMedia> {
-        Some(self)
+        self.has(v::SECRET_MEDIA).then_some(self as _)
     }
     fn listened(&self) -> Option<&dyn Listened> {
-        Some(self)
+        self.has(v::LISTENED).then_some(self as _)
     }
     fn clone_logins(&self) -> Option<&dyn CloneLogin> {
-        Some(self)
+        self.has(v::CLONE_LOGIN).then_some(self as _)
     }
     fn approve_login(&self) -> Option<&dyn ApproveLogin> {
-        Some(self)
+        self.has(v::APPROVE_LOGIN).then_some(self as _)
     }
     fn requests(&self) -> Option<&dyn Requests> {
-        Some(self)
+        self.has(v::REQUESTS).then_some(self as _)
     }
     fn people(&self) -> Option<&dyn crm_chat_network::People> {
-        Some(self)
+        self.has(v::PEOPLE).then_some(self as _)
     }
     fn match_contact(&self) -> Option<&dyn crm_chat_network::MatchContacts> {
-        Some(self)
+        self.has(v::MATCH_CONTACTS).then_some(self as _)
     }
     fn photos_of(&self) -> Option<&dyn crm_chat_network::ProfilePhotos> {
-        Some(self)
+        self.has(v::PROFILE_PHOTOS).then_some(self as _)
     }
     fn story_feed(&self) -> Option<&dyn crm_chat_network::Stories> {
-        Some(self)
+        self.has(v::STORIES).then_some(self as _)
     }
     fn posts_of(&self) -> Option<&dyn crm_chat_network::Posts> {
-        Some(self)
+        self.has(v::POSTS).then_some(self as _)
     }
 }
 
@@ -1433,6 +1429,24 @@ impl Deletes for MockNetwork {
             .collect::<Result<Vec<_>>>()?;
         self.write(|state| {
             state.refuse("delete")?;
+            // As the posed network's client refuses it.
+            let chat = state.chat(&key)?;
+            let deletes = poses::Deletes::of(self.inner.pose);
+            let theirs = chat.kind == ChatKind::Dialog || chat.owner == A;
+            let allowed = ids.iter().filter_map(|id| chat.msg(*id)).all(|m| {
+                if revoke {
+                    deletes.for_all(m.from == A, theirs)
+                } else {
+                    deletes.for_self()
+                }
+            });
+            if !allowed {
+                return Err(bad(if revoke {
+                    "This message cannot be deleted for everyone"
+                } else {
+                    "A message is deleted for everyone here, not for you alone"
+                }));
+            }
             state.delete(Who::device(id), &key, &ids, revoke)
         })
     }
@@ -1897,6 +1911,14 @@ impl Jump for MockNetwork {
 
 #[async_trait]
 impl Polls for MockNetwork {
+    fn quizzes(&self) -> bool {
+        self.has(v::QUIZZES)
+    }
+
+    fn closes(&self) -> bool {
+        self.has(v::CLOSE_POLLS)
+    }
+
     async fn send_poll(
         &self,
         id: &str,
@@ -2117,6 +2139,10 @@ impl Scheduling for MockNetwork {
 
 #[async_trait]
 impl Stickers for MockNetwork {
+    fn public_packs(&self) -> bool {
+        self.has(v::STICKER_PACKS)
+    }
+
     async fn sticker_packs(&self, id: &str) -> Result<Vec<StickerPack>> {
         self.read(|state| {
             Self::signed_in(state, id)?;

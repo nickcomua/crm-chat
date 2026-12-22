@@ -596,6 +596,8 @@ mod tests {
                 "stickers",
                 "mute",
                 "markUnread",
+                "photos",
+                "files",
                 "voice",
                 "deleteChat",
                 "groupAdmin",

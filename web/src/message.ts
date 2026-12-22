@@ -246,6 +246,8 @@ export const Message = UiSchema.TaggedEnum({
     lines: Schema.Array(ChatLine),
     // A page of older messages to put before the loaded ones.
     older: Schema.optional(Schema.Boolean),
+    // The message that page was asked before.
+    before: Schema.optional(Schema.String),
     // The page's oldest message id, including messages without text.
     oldestId: Schema.optional(Schema.String),
     // No messages before this page.
@@ -350,6 +352,8 @@ export const Message = UiSchema.TaggedEnum({
   CompletedDisconnect: {},
   // History: a page failed to load; Retry asks again.
   FailedHistory: { id: Schema.String },
+  // The history around a message did not come.
+  FailedAround: { id: Schema.String, messageId: Schema.String },
   ClickedRetryHistory: { id: Schema.String },
   // Paging forward after a jump: near the end, a page newer than the last.
   ScrolledThreadEnd: { id: Schema.String },
@@ -392,6 +396,17 @@ export const Message = UiSchema.TaggedEnum({
     chatId: Schema.String,
     messageId: Schema.String,
     actions: MessageActions,
+  },
+  LoadedDeletable: {
+    chatId: Schema.String,
+    messageIds: Schema.Array(Schema.String),
+    // None when the network did not say.
+    allowed: Schema.Option(
+      Schema.Struct({
+        canForAll: Schema.Boolean,
+        canForSelf: Schema.Boolean,
+      }),
+    ),
   },
   ClosedMessageMenu: {},
   ClickedReply: { chatId: Schema.String, messageId: Schema.String },
@@ -464,6 +479,8 @@ export const Message = UiSchema.TaggedEnum({
     messages: Schema.Array(
       Schema.Struct({ chatId: Schema.String, line: ChatLine }),
     ),
+    // The account could not be asked, or not for all of it.
+    failed: Schema.optional(Schema.Boolean),
   },
   ClickedFoundChat: { face: StoredFace },
   ClickedFoundMessage: { chatId: Schema.String, messageId: Schema.String },
@@ -478,6 +495,8 @@ export const Message = UiSchema.TaggedEnum({
     lines: Schema.Array(ChatLine),
     // The member the search was for ("from:").
     sender: Schema.optional(Schema.String),
+    // The network could not be asked.
+    failed: Schema.optional(Schema.Boolean),
   },
   SteppedChatResult: { step: Schema.Number },
   // Stickers: the panel's packs, a pack opened, sending one.

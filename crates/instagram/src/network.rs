@@ -32,8 +32,8 @@ use std::path::PathBuf;
 
 use crm_chat_core::{
     Account, AuthStep, Chat, ChatPreview, Connection, LinkMedia, LiveEvent, MediaKind, Message,
-    NoticeGroup, Person, PersonAction, PhotoPage, PostPage, PushAddress, SendOptions, Story,
-    StoryAuthor, Upload,
+    MessageActions, NoticeGroup, Person, PersonAction, PhotoPage, PostPage, PushAddress,
+    SendOptions, Story, StoryAuthor, Upload,
 };
 use crm_chat_network::paste::{self, Wanted};
 use crm_chat_network::{
@@ -251,6 +251,15 @@ impl Network for Accounts {
 
     async fn mark_read(&self, id: &str, chat_id: &str, message_ids: &[String]) -> Result<()> {
         Ok(Accounts::mark_read(self, id, chat_id, message_ids).await?)
+    }
+
+    async fn message_actions(
+        &self,
+        id: &str,
+        chat_id: &str,
+        message_id: &str,
+    ) -> Result<MessageActions> {
+        Ok(Accounts::message_actions(self, id, chat_id, message_id).await?)
     }
 
     async fn react(
@@ -717,6 +726,8 @@ mod tests {
                 "pinChats",
                 "mute",
                 "markUnread",
+                "photos",
+                "files",
                 "voice",
                 "requests",
                 "deleteChat",

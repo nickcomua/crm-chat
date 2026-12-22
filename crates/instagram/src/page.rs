@@ -368,6 +368,8 @@ struct Live {
     reactions: Mutex<HashMap<String, Vec<Reaction>>>,
     /// When each message the page has seen was sent (Unix seconds).
     times: Mutex<HashMap<String, i64>>,
+    /// The ones among them this account sent, and whether each is a text.
+    mine: Mutex<HashMap<String, bool>>,
     /// How many page messages each Instagram message became (an album).
     parts: Mutex<HashMap<String, usize>>,
     /// The page messages that share a link, by message id: a link's
@@ -696,6 +698,7 @@ fn preview(account: &str, chat: &Chat, unread: i32, photo: Option<i32>) -> core:
         forum: false,
         thread: None,
         scheduled: false,
+        mentions: 0,
     }
 }
 
@@ -764,6 +767,7 @@ impl Live {
             files: Mutex::new(Files::default()),
             reactions: Mutex::new(HashMap::new()),
             times: Mutex::new(HashMap::new()),
+            mine: Mutex::default(),
             parts: Mutex::new(HashMap::new()),
             shares: Mutex::new(HashMap::new()),
             usernames: Mutex::new(HashMap::new()),
@@ -1082,6 +1086,9 @@ impl Live {
     fn page_messages(&self, message: &Message) -> Result<Vec<core::Message>, String> {
         lock(&self.reactions).insert(message.id.clone(), message.reactions.clone());
         lock(&self.times).insert(message.id.clone(), message.date);
+        if message.outgoing {
+            lock(&self.mine).insert(message.id.clone(), message.media.is_empty());
+        }
         let count = message.media.len().max(1);
         lock(&self.parts).insert(message.id.clone(), count);
         let (sender, reply) = {
@@ -2206,6 +2213,18 @@ impl Accounts {
         Ok(())
     }
 
+    /// What the person can do with a message.
+    pub async fn message_actions(
+        &self,
+        id: &str,
+        chat_id: &str,
+        message_id: &str,
+    ) -> Result<core::MessageActions, String> {
+        let live = self.live(id).await?;
+        local(id, chat_id)?;
+        Ok(live.actions_on(message_id, now()))
+    }
+
     /// Replaces the text of this account's message, within the quarter of
     /// an hour Instagram's web client allows; answers it as it is now.
     pub async fn edit_message(
@@ -2513,11 +2532,30 @@ impl Accounts {
 }
 
 impl Live {
+    /// What Instagram allows for a message: one's own can be unsent, always
+    /// for everyone, and a text of one's own edited for a while.
+    fn actions_on(&self, message_id: &str, now: i64) -> core::MessageActions {
+        let message = base_id(message_id);
+        let mine = lock(&self.mine).get(message).copied();
+        let sent = lock(&self.times).get(message).copied();
+        core::MessageActions {
+            can_edit: mine == Some(true)
+                && sent.is_some_and(|at| now - at <= crate::api::EDIT_WINDOW_SECONDS),
+            can_delete_for_all: mine.is_some(),
+            can_delete_for_self: false,
+            can_reply: true,
+            can_translate: false,
+            can_pin: false,
+            reactions: crm_chat_network::usual_reactions(),
+        }
+    }
+
     /// A message this account just sent, as the page shows it until
     /// Instagram's echo replaces it.
     fn sent(&self, message_id: &str, text: &str, reply_to: Option<&str>) -> core::Message {
         let date = now();
         lock(&self.times).insert(message_id.to_owned(), date);
+        lock(&self.mine).insert(message_id.to_owned(), !text.is_empty());
         let me = self.me();
         let name = lock(&self.overview).title();
         core::Message {
@@ -2664,6 +2702,31 @@ mod tests {
         out.date = 200;
         assert!(overview.message(&out, "hi".into()));
         assert_eq!(receipt(&overview.chats[0]), core::Receipt::Sent);
+    }
+
+    #[test]
+    fn only_this_accounts_messages_are_edited_and_unsent_and_never_for_it_alone() {
+        let root = temp_root();
+        let live = live(&root);
+        let mut theirs = message("mid.$in", "900", Vec::new());
+        theirs.date = 1_000;
+        let mut mine = message("mid.$out", "900", Vec::new());
+        mine.outgoing = true;
+        mine.date = 1_000;
+        live.page_messages(&theirs).expect("theirs");
+        live.page_messages(&mine).expect("mine");
+        let of = |id: &str, now: i64| {
+            let actions = live.actions_on(id, now);
+            assert!(!actions.can_delete_for_self);
+            assert!(!actions.reactions.is_empty());
+            (actions.can_edit, actions.can_delete_for_all)
+        };
+        assert_eq!(of("mid.$in", 1_060), (false, false));
+        assert_eq!(of("mid.$out", 1_060), (true, true));
+        // An album's later part is its message; an hour on it stays put.
+        assert_eq!(of("mid.$out#2", 1_060), (true, true));
+        assert_eq!(of("mid.$out", 4_600), (false, true));
+        let _ = std::fs::remove_dir_all(&root);
     }
 
     #[test]

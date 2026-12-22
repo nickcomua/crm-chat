@@ -46,7 +46,7 @@ const shows = (shown: Model, text: RegExp) =>
   Effect.gen(function* () {
     const s = yield* HtmlScene.make(App, {})
     s.given(shown)
-      .expect(HtmlLocator.role('region', { name: 'Telegram chats' }))
+      .expect(HtmlLocator.role('region', { name: 'Chats' }))
       .toHaveText(text)
   }).pipe(Effect.scoped, Effect.runSync)
 

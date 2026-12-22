@@ -106,6 +106,22 @@ const argsOf = (
       : []
   })
 
+test('a file the network does not take is refused when picked, and said', () => {
+  Effect.gen(function* () {
+    const s = yield* Story.make(App, {})
+    // X takes photos and videos only.
+    s.given(openOn('x')).send(Message.ChoseAttachment({ files: [notes] }))
+    expect(argsOf(s, 'OpenSendPreview')).toEqual([])
+    expect(s.model.notice).toBe('X does not take such a file from here')
+    s.send(Message.ChoseAttachment({ files: [photo, notes] }))
+    expect(argsOf(s, 'OpenSendPreview')).toMatchObject([{ files: [photo] }])
+    s.resolve(
+      OpenSendPreview,
+      Message.OpenedSendPreview({ chatId: 'a:1', items: items([photo]) }),
+    )
+  }).pipe(Effect.scoped, Effect.runSync)
+})
+
 test('picked files wait for Send, with the composer text as their caption', () => {
   Effect.gen(function* () {
     const s = yield* Story.make(App, {})

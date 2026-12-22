@@ -171,6 +171,7 @@
           ./crates/webpush/tests/vectors.json
           ./crates/gmessages/src/check.js
           ./crates/mock-network/samples
+          ./crates/mock-network/poses.json
           ./crates/slack/src/emoji.tsv
           ./crates/chrome-net/tests/fixtures
           ./crates/stickers/src/vp9.c
@@ -632,7 +633,7 @@
         # is closed. Test builds only.
         desktopMock = wrapDesktop "crm-chat-mock-0.1.0" buildStamp (desktopBuildWith {
           pname = "crm-chat-mock-unwrapped";
-          src = srcWith "app-mock" (appDirs ++ [./crates/mock-network]) (appFiles ++ [./crates/mock-network/samples]);
+          src = srcWith "app-mock" (appDirs ++ [./crates/mock-network]) (appFiles ++ [./crates/mock-network/samples ./crates/mock-network/poses.json]);
           features = ["mock-network"];
           extraBins = ["crm-chat-mock-network"];
           site = websiteInspect;
@@ -780,6 +781,7 @@
                 ./crates/mock-network
               ] [
                 ./crates/mock-network/samples
+                ./crates/mock-network/poses.json
                 ./crates/stickers/src/vp9.c
                 ./crates/stickers/tests/samples
                 ./web/src/generated/core.ts
