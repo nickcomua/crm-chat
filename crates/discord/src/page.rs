@@ -31,7 +31,7 @@ use crm_chat_core::{
     MessageActions, Network, NewPoll, Person, PersonAction, PhotoPage, Poll, Reaction, Receipt,
     Relation, Reply, Sender, TopicInfo, TopicPage, Upload,
 };
-use crm_chat_network::pace::{self, wall_clock, Clock, Pacer};
+use crm_chat_network::pace::{self, wall_clock, Clock, Pace, Pacer};
 use crm_chat_network::renewal;
 use sha2::{Digest, Sha256};
 use tokio::sync::{Notify, RwLock};
@@ -407,6 +407,9 @@ struct AccountRuntime {
     pacer: Pacer,
     /// The person wants it now (`Accounts::try_again`).
     retry_now: Arc<Notify>,
+    /// They said so since the app last began to look: the answer on its way
+    /// may be from before they did it.
+    asked_since: std::sync::atomic::AtomicBool,
 }
 
 impl AccountRuntime {
@@ -437,6 +440,7 @@ impl AccountRuntime {
             handle: format!("@{}", session.username),
             pacer,
             retry_now: Arc::new(Notify::new()),
+            asked_since: Default::default(),
             title: session
                 .display_name
                 .filter(|name| !name.is_empty())
@@ -527,7 +531,7 @@ impl AccountRuntime {
                 true
             }
             Err(_) if self.paused() => {
-                self.pacer.change(|pace, now| pace.look_failed(now));
+                self.looked(|pace, now| pace.look_failed(now));
                 false
             }
             Err(error) => {
@@ -689,12 +693,23 @@ impl AccountRuntime {
         }
     }
 
+    /// What a look came to. A person who said it is done meanwhile is not
+    /// made to wait for the next one: the app looks once more.
+    fn looked(&self, came_to: impl FnOnce(&mut Pace, i64)) {
+        self.pacer.change(|pace, now| {
+            came_to(pace, now);
+            if self.asked_since.swap(false, Ordering::Relaxed) {
+                pace.person_asks();
+            }
+        });
+    }
+
     /// Discord said whether it wants the person to do something, `looked`:
     /// as the app asked it. True when the account was paused and goes on.
     fn heard_asks(&self, asked: bool, looked: bool) -> bool {
         if asked {
             if looked || !self.paused() {
-                self.pacer.change(|pace, now| pace.stop(now, ACTION_PAGE));
+                self.looked(|pace, now| pace.stop(now, ACTION_PAGE));
             }
             self.show_paused();
             return false;
@@ -1369,7 +1384,14 @@ async fn rest_while_asked(rt: &std::sync::Weak<AccountRuntime>) {
         let Some(rt) = rt.upgrade() else {
             return;
         };
-        let left = rt.pacer.look(|pace, now| pace.look_in(now));
+        // Who asked until here is answered by the look that begins now.
+        let left = rt.pacer.look(|pace, now| {
+            let left = pace.look_in(now);
+            if left.is_none_or(|left| left.is_zero()) {
+                rt.asked_since.store(false, Ordering::Relaxed);
+            }
+            left
+        });
         let Some(left) = left.filter(|_| !rt.logged_out.load(Ordering::Relaxed)) else {
             return;
         };
@@ -1429,7 +1451,7 @@ async fn follow_asks(
                         let Some(account) = rt.upgrade() else {
                             return;
                         };
-                        account.pacer.change(|pace, now| pace.look_failed(now));
+                        account.looked(|pace, now| pace.look_failed(now));
                         continue;
                     }
                 }
@@ -2439,7 +2461,11 @@ impl Accounts {
     /// on its page: the app looks at once.
     pub async fn try_again(&self, id: &str) -> Result<(), String> {
         let rt = self.active(id).await?;
-        rt.pacer.change(|pace, _| pace.person_asks());
+        rt.pacer.change(|pace, _| {
+            pace.person_asks();
+            let paused = pace.action().is_some();
+            rt.asked_since.store(paused, Ordering::Relaxed);
+        });
         rt.retry_now.notify_one();
         Ok(())
     }
