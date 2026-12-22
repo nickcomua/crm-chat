@@ -33,6 +33,7 @@ Feature: The composer
     When A types "on the phone" and taps Send
     Then the message field still has the focus once "on the phone" is marked sent
 
+  @needs:edit
   Scenario: Edit puts the text back in the composer, as markdown
     Given A sends "**bold** to edit" to the chat with B
     When A chooses Edit on "bold to edit"
@@ -53,6 +54,7 @@ Feature: The composer
     When A opens the chat with B again
     Then the message field is empty
 
+  @needs:edit
   Scenario: Choosing Edit puts the typing in the message field
     Given A sends "to change" to the chat with B
     When A chooses Edit on "to change"
