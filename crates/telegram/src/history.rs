@@ -432,7 +432,7 @@ fn seen_path(account_dir: &Path, chat_id: i64) -> PathBuf {
     seen_dir(account_dir).join(format!("{chat_id}.json"))
 }
 
-fn files_dir(account_dir: &Path) -> PathBuf {
+pub(crate) fn files_dir(account_dir: &Path) -> PathBuf {
     account_dir.join("history").join("files")
 }
 
@@ -444,7 +444,7 @@ fn link_path(account_dir: &Path, (chat_id, message_id): At, part: Part) -> PathB
 }
 
 /// The message a link file is for, from its name.
-fn link_owner(name: &str) -> Option<At> {
+pub(crate) fn link_owner(name: &str) -> Option<At> {
     let stem = name.strip_suffix(".bin")?;
     let stem = stem.strip_suffix("_thumb").unwrap_or(stem);
     // Chat ids may be negative; the message id follows the last '_'.
@@ -942,6 +942,30 @@ fn kept_files(deleted: &[Message]) -> Vec<i32> {
 impl Client {
     /// The messages Telegram deleted in a chat that this client kept,
     /// newest first, with their authors' names.
+    /// Saves what others edited and deleted up to now, as the page's poll
+    /// does (`storage.rs`, before a clearing).
+    pub(crate) async fn keep_changes(&self, id: &str, client_id: i32) {
+        let account_dir = self.root.join(id);
+        open(&self.shared.history, &account_dir, client_id).await;
+        let changes = crate::live::take_kept(&self.shared, client_id);
+        flush(&self.shared.history, &account_dir, client_id, changes).await;
+    }
+
+    /// The remembered messages with an auto-delete timer: Telegram drops
+    /// their files with them, so the links stay.
+    pub(crate) fn timed_messages(&self, client_id: i32) -> HashSet<(i64, i64)> {
+        let seen = self.shared.history.lock().expect("history");
+        let Some(buffer) = seen.buffers.get(&client_id) else {
+            return HashSet::new();
+        };
+        buffer
+            .messages
+            .iter()
+            .filter(|(_, message)| message.expires.is_some())
+            .map(|(at, _)| *at)
+            .collect()
+    }
+
     pub async fn deleted_messages(&self, id: &str, chat_id: &str) -> Result<Vec<Message>, String> {
         let client_id = self.ready_client(id)?;
         valid_account_id(id)?;
