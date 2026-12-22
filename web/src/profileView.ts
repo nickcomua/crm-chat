@@ -31,7 +31,7 @@ import { chatPhotosOn } from './ownPhotos'
 import { profilePerson } from './peopleView'
 import { emojiText, veiled } from './richText'
 import { SIDE_SCROLL } from './sideScroll'
-import { postsGrid } from './storiesView'
+import { PRESS_WHOLE, postsGrid } from './storiesView'
 
 /** Each tab's name, as Telegram's profile says it. */
 const TAB_LABELS: Readonly<Record<SharedTab, string>> = {
@@ -494,7 +494,7 @@ export const profilePanel = (model: Model, h: Html.H<Message>) => {
             canInChat(model, chat.id, 'profilePhotos') && chat.kind !== 'Saved'
               ? h.button
                   .class(
-                    'tg-profile-photo cursor-pointer rounded-full border-0 bg-transparent p-0',
+                    `tg-profile-photo cursor-pointer rounded-full border-0 bg-transparent p-0 ${PRESS_WHOLE}`,
                   )
                   .attrs({ type: 'button', 'aria-label': 'Profile photos' })
                   .on('click', Message.ClickedProfilePhotos())

@@ -39,6 +39,13 @@ const fileUrl = (
 const miniUrl = (mini: string | undefined): string | undefined =>
   mini === undefined ? undefined : `data:image/jpeg;base64,${mini}`
 
+/**
+ * For a button with a picture that comes in once loaded: a press stays the
+ * button's own. The browser sends no click when what was pressed is replaced
+ * before the pointer lifts.
+ */
+export const PRESS_WHOLE = '*:pointer-events-none'
+
 /** Someone's round photo, or their letter. */
 const personFace = (
   model: Model,
@@ -82,7 +89,7 @@ export const storyRow = (model: Model, h: Html.H<Message>) => {
         return h.button
           .key(`${author.accountId}|${author.person.user}`)
           .class(
-            'tg-story-author flex w-[4.25rem] shrink-0 cursor-pointer flex-col items-center gap-1 border-0 bg-transparent p-0 text-tg-text',
+            `tg-story-author flex w-[4.25rem] shrink-0 cursor-pointer flex-col items-center gap-1 border-0 bg-transparent p-0 text-tg-text ${PRESS_WHOLE}`,
           )
           .attrs({
             type: 'button',
@@ -521,7 +528,7 @@ const postCell = (
   return h.button
     .key(first.id ?? String(index))
     .class(
-      'tg-post-cell relative aspect-square cursor-pointer overflow-hidden border-0 bg-tg-hover p-0 text-left text-tg-text',
+      `tg-post-cell relative aspect-square cursor-pointer overflow-hidden border-0 bg-tg-hover p-0 text-left text-tg-text ${PRESS_WHOLE}`,
     )
     .attrs({
       type: 'button',
