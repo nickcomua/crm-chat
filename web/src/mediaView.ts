@@ -16,8 +16,13 @@ import {
 } from './chatFace'
 import type { Chat } from './generated/core'
 import {
+  closeIcon,
+  downloadIcon,
+  forwardIcon,
+  nextIcon,
   pauseIcon,
   playIcon as playBarIcon,
+  previousIcon,
   savedIcon,
   showInChatIcon,
 } from './icons'
@@ -112,7 +117,7 @@ const boxSize = (media: Media): { width: string; height: string } => {
 }
 
 const playIcon = (h: Html.H<Message>) =>
-  h.span.class('ml-[3px]').attr('aria-hidden', 'true').children('▶')
+  h.span.class('ml-[2px] flex').children(playBarIcon(h))
 
 /** A file's transfer, while TDLib moves it: bytes done of total. */
 const transferOf = (model: Model, fileId: number) => {
@@ -276,7 +281,7 @@ const secretPill = (
   if (media.destroyed === true) {
     return h.span
       .class(`tg-destroyed ${SECRET} bg-[rgba(0,0,0,0.55)] text-white`)
-      .children('🔥 Deleted in Telegram · kept here')
+      .children(...emojiText('🔥 Deleted in Telegram · kept here', h))
   }
   // Only Telegram has a timer to start. Elsewhere it says what it is.
   if (
@@ -285,19 +290,19 @@ const secretPill = (
   ) {
     return h.span
       .class(`${SECRET} bg-[rgba(0,0,0,0.55)] text-white`)
-      .children('🔥 View once · kept here')
+      .children(...emojiText('🔥 View once · kept here', h))
   }
   const left = secondsLeft(model, chatId, messageId)
   if (left !== undefined) {
     return h.span
       .class(`${SECRET} bg-[rgba(232,83,42,0.9)] text-white tabular-nums`)
       .attr('role', 'timer')
-      .children(left > 0 ? `🔥 ${left}s` : '🔥 Destroying…')
+      .children(...emojiText(left > 0 ? `🔥 ${left}s` : '🔥 Destroying…', h))
   }
   if ((media.destruct?.left ?? 0) > 0) {
     return h.span
       .class(`${SECRET} bg-[rgba(232,83,42,0.9)] text-white tabular-nums`)
-      .children('🔥 Timer running')
+      .children(...emojiText('🔥 Timer running', h))
   }
   const after = media.destruct?.after ?? 0
   return h.button
@@ -309,7 +314,12 @@ const secretPill = (
       title: 'Opens it in Telegram, which starts its self-destruct timer',
     })
     .on('click', Message.ClickedOpenSecret({ chatId, messageId }))
-    .children(after > 0 ? `🔥 Open · ${after}s timer` : '🔥 Open · view once')
+    .children(
+      ...emojiText(
+        after > 0 ? `🔥 Open · ${after}s timer` : '🔥 Open · view once',
+        h,
+      ),
+    )
 }
 
 /**
@@ -1231,7 +1241,7 @@ const viewerButton = (
     .key(label)
     .class(
       `flex cursor-pointer items-center justify-center rounded-full border-0 bg-transparent text-white hover:bg-[rgba(255,255,255,0.12)] ${
-        size === 'side' ? 'size-[56px] text-[40px]' : 'size-[44px] text-[22px]'
+        size === 'side' ? 'size-[56px]' : 'size-[44px]'
       }`,
     )
     .attrs({ type: 'button', 'aria-label': label, title: label })
@@ -1377,7 +1387,7 @@ export const mediaViewer = (model: Model, h: Html.H<Message>) => {
             ? null
             : viewerButton(
                 'Save',
-                '⤓',
+                downloadIcon(h),
                 Message.ClickedSaveFile({
                   fileId: media.fileId,
                   name:
@@ -1403,12 +1413,12 @@ export const mediaViewer = (model: Model, h: Html.H<Message>) => {
             ? null
             : viewerButton(
                 'Send to chat',
-                '➦',
+                forwardIcon(h),
                 Message.ClickedSendLink(),
                 'top',
                 h,
               ),
-          viewerButton('Close', '✕', Message.ClosedViewer(), 'top', h),
+          viewerButton('Close', closeIcon(h), Message.ClosedViewer(), 'top', h),
         ),
       stage.children(
         content,
@@ -1425,7 +1435,7 @@ export const mediaViewer = (model: Model, h: Html.H<Message>) => {
             .children(
               viewerButton(
                 'Previous',
-                '‹',
+                previousIcon(h),
                 Message.SteppedViewer({ step: -1 }),
                 'side',
                 h,
@@ -1438,7 +1448,7 @@ export const mediaViewer = (model: Model, h: Html.H<Message>) => {
             .children(
               viewerButton(
                 'Next',
-                '›',
+                nextIcon(h),
                 Message.SteppedViewer({ step: 1 }),
                 'side',
                 h,
@@ -1494,12 +1504,12 @@ const galleryText = (
             ? null
             : viewerButton(
                 'Send to chat',
-                '➦',
+                forwardIcon(h),
                 Message.ClickedSendLink(),
                 'top',
                 h,
               ),
-          viewerButton('Close', '✕', Message.ClosedViewer(), 'top', h),
+          viewerButton('Close', closeIcon(h), Message.ClosedViewer(), 'top', h),
         ),
       h.div
         .class(
@@ -1512,7 +1522,7 @@ const galleryText = (
             .children(
               viewerButton(
                 'Previous',
-                '‹',
+                previousIcon(h),
                 Message.SteppedViewer({ step: -1 }),
                 'side',
                 h,
@@ -1525,7 +1535,7 @@ const galleryText = (
             .children(
               viewerButton(
                 'Next',
-                '›',
+                nextIcon(h),
                 Message.SteppedViewer({ step: 1 }),
                 'side',
                 h,

@@ -303,6 +303,14 @@ export const unreadIcon = <Message>(h: Html.H<Message>) =>
 export const closeIcon = <Message>(h: Html.H<Message>) =>
   strokeIcon(h, 'M6 6l12 12M18 6 6 18')
 
+export const previousIcon = <Message>(
+  h: Html.H<Message>,
+  className = 'size-9',
+) => strokeIcon(h, 'M15 5l-7 7 7 7', className)
+
+export const nextIcon = <Message>(h: Html.H<Message>, className = 'size-9') =>
+  strokeIcon(h, 'M9 5l7 7-7 7', className)
+
 /** A message's place in its chat: a speech bubble with an arrow in it. */
 export const showInChatIcon = <Message>(h: Html.H<Message>) =>
   strokeIcon(h, 'M4 5h16v11H9l-5 4V5zM9 10.5h6M13 8.5l2 2-2 2')

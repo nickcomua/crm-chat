@@ -682,7 +682,7 @@ export const shared = [
       w.notes.layout = await chatLayout(w)
       // View-once media opens by its "🔥 Open · …" button (opening it
       // tells Telegram); the photo itself only shows it here.
-      const secret = at.getByRole('button', { name: /^🔥 Open/u })
+      const secret = at.getByRole('button', { name: /Open ·/u })
       const open = at.getByRole('button', { name: /^Open/ })
       if ((await secret.count()) > 0) await secret.first().click()
       else if ((await open.count()) > 0) await open.first().click()

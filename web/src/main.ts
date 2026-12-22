@@ -71,6 +71,7 @@ import { diag } from './diag'
 import * as Duplicates from './duplicates'
 import { filesIn } from './filesIn'
 import * as Forward from './forward'
+import { moonIcon, sunIcon } from './icons'
 import * as Join from './join'
 import { InviteDialog, Membership, Requests, noRequests } from './joinLink'
 import * as Later from './later'
@@ -6664,7 +6665,7 @@ const themeToggle = (model: Model, h: Html.H<Message>) =>
       model.theme === 'Night' ? 'Switch to day theme' : 'Switch to night theme',
     )
     .on('click', Message.ClickedTheme())
-    .children(model.theme === 'Night' ? '☀' : '☾')
+    .children(model.theme === 'Night' ? sunIcon(h) : moonIcon(h))
 
 export const view = (h: Html.H<Message>, model: Model) =>
   h.div

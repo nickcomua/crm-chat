@@ -10,6 +10,7 @@ import type { View } from 'effect/ui'
 import type { Html } from 'effect/ui/html'
 
 import { type ChatLine, fileKey } from './chatFace'
+import { downloadIcon, playIcon } from './icons'
 import { downloadableLink, linkItems, linkKey, siteName } from './linkMedia'
 import type { Model } from './main'
 import { albumCell, listen } from './mediaView'
@@ -139,7 +140,7 @@ export const linkMediaBlock = (
         Message.ClickedLinkMedia({ chatId, messageId, url: link.url }),
       )
       .children(
-        h.span.attr('aria-hidden', 'true').children(loading ? '↓' : '▶'),
+        h.span.class('flex').children(loading ? downloadIcon(h) : playIcon(h)),
         loading
           ? progressLabel(model, chatId, messageId)
           : music

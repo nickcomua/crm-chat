@@ -994,16 +994,16 @@ export const uiOnly = [
         return {
           loaded: img != null && img.complete && img.naturalWidth > 0,
           blurred: img?.classList.contains('tg-blur') ?? true,
-          open: [...(bubble?.querySelectorAll('button') ?? [])].some(b => b.textContent.startsWith('🔥 Open')),
+          open: [...(bubble?.querySelectorAll('button') ?? [])].some(b => /Open ·/.test(b.textContent)),
         }
       })
       return seen.loaded && !seen.blurred && seen.open ? true : { seen }
     }, 'the view-once photo shows unblurred, with Open')],
-  [/^A taps Open$/u, async w => w.page.getByRole('button', { name: /^🔥 Open/u }).last().click()],
+  [/^A taps Open$/u, async w => w.page.getByRole('button', { name: /Open ·/u }).last().click()],
   [/^a countdown shows$/u, async w =>
     eventually(DEFAULT, async () => {
       const timer = w.page.getByRole('timer').last()
-      return (await timer.count()) > 0 && /^🔥 \d+s$/u.test((await timer.textContent()).trim()) ? true : { seen: await w.pageText() }
+      return (await timer.count()) > 0 && /^(🔥 )?\d+s$/u.test((await timer.textContent()).trim()) ? true : { seen: await w.pageText() }
     }, 'a countdown')],
   [/^B's last document shows a Downloading ring$/u, async w => w.page.getByRole('progressbar', { name: 'Downloading' }).last().waitFor({ timeout: DEFAULT })],
   [/^the download progress is centred over a full-size preview$/u, async w => eventually(DEFAULT, async () => {
