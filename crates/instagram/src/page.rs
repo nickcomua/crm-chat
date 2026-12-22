@@ -696,6 +696,7 @@ fn preview(account: &str, chat: &Chat, unread: i32, photo: Option<i32>) -> core:
         forum: false,
         thread: None,
         scheduled: false,
+        mentions: 0,
     }
 }
 

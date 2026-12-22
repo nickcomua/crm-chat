@@ -49,6 +49,7 @@ pub fn preview(id: &str, unread: i32, muted: bool) -> ChatPreview {
         forum: false,
         thread: None,
         scheduled: false,
+        mentions: 0,
     }
 }
 

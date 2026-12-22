@@ -769,6 +769,11 @@ const chatRowContent = (model: Model, chat: Chat, h: Html.H<Message>) => {
       : face.draft
   // "typing…" replaces both while it lasts, in the accent colour.
   const doing = doingIn(model, chat)
+  // What was read here in ghost mode does not count.
+  const unread = Math.max(
+    0,
+    face.unread - rowGhostReads(mergedPeople(model), chat.id, model.ghostReads),
+  )
   return [
     withBadge(
       model,
@@ -809,6 +814,15 @@ const chatRowContent = (model: Model, chat: Chat, h: Html.H<Message>) => {
                   ]),
           ),
         h.span.class('flex shrink-0 items-center gap-1').children(
+          // Telegram's "@" beside the count: somebody named this account.
+          unread > 0 && (face.mentions ?? 0) > 0
+            ? h.span
+                .class(
+                  'flex size-5 shrink-0 items-center justify-center rounded-full bg-tg-primary text-[12px] font-semibold text-tg-primary-text group-[.chat-row-selected]/row:bg-tg-selected-text group-[.chat-row-selected]/row:text-tg-selected',
+                )
+                .attrs({ role: 'img', 'aria-label': 'Mentioned' })
+                .children('@')
+            : null,
           face.unread === 0 && face.markedUnread === true
             ? // Marked unread by hand: Telegram's badge without a count.
               h.span
@@ -816,21 +830,7 @@ const chatRowContent = (model: Model, chat: Chat, h: Html.H<Message>) => {
                   `size-5 shrink-0 rounded-full ${face.muted === true ? 'bg-tg-badge-muted' : 'bg-tg-primary'} group-[.chat-row-selected]/row:bg-tg-selected-text`,
                 )
                 .attrs({ role: 'img', 'aria-label': 'Marked unread' })
-            : receipt(
-                // What was read here in ghost mode does not count.
-                Math.max(
-                  0,
-                  face.unread -
-                    rowGhostReads(
-                      mergedPeople(model),
-                      chat.id,
-                      model.ghostReads,
-                    ),
-                ),
-                face.receipt,
-                face.muted === true,
-                h,
-              ),
+            : receipt(unread, face.receipt, face.muted === true, h),
           face.unread === 0 && face.pinned === true
             ? h.span
                 .class(`${rowMetaClass} flex shrink-0`)

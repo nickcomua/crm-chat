@@ -2086,6 +2086,9 @@ export const decodeFace = (value: unknown): Array<StoredFace> => {
         ? { canDeleteForAll: value['canDeleteForAll'] }
         : {}),
       ...(value['scheduled'] === true ? { scheduled: true } : {}),
+      ...(typeof value['mentions'] === 'number'
+        ? { mentions: value['mentions'] }
+        : {}),
       ...(value['forum'] === true ? { forum: true } : {}),
       ...(typeof value['thread'] === 'string'
         ? { thread: value['thread'] }

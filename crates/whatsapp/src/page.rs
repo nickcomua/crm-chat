@@ -199,6 +199,7 @@ pub(crate) fn preview(account: &str, chat: &model::Chat) -> core::ChatPreview {
         forum: false,
         thread: None,
         scheduled: false,
+        mentions: 0,
     }
 }
 

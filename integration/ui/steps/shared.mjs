@@ -1396,8 +1396,8 @@ export const shared = [
       await stays(a.n(0) * 1000, async () => (await settings.getByText(/Downloaded \d+ of \d+ chats/).count()) === 0, "Settings' line is gone")
     },
   ],
-  ['{chat} shows an unread mention', async (w, a) => withRow(w, a.chat(0), a.bound(), row => row?.marks.includes('Mention') || /@/.test(row?.line ?? ''), `${showChat(a.chat(0))} shows the @ mark`)],
-  ['{chat} shows no unread mention', async (w, a) => withRow(w, a.chat(0), a.bound(), row => row !== undefined && !row.marks.includes('Mention'), `${showChat(a.chat(0))} shows no @ mark`, true)],
+  ['{chat} shows an unread mention', async (w, a) => withRow(w, a.chat(0), a.bound(), row => row?.marks.includes('Mentioned') === true, `${showChat(a.chat(0))} shows the @ mark`)],
+  ['{chat} shows no unread mention', async (w, a) => withRow(w, a.chat(0), a.bound(), row => row !== undefined && !row.marks.includes('Mentioned'), `${showChat(a.chat(0))} shows no @ mark`, true)],
 
   // Checks: messages.
   ['A sees {text} from B in {chat}', async (w, a) => eventually(a.bound(), () => seesText(w, a.text(0), 'B', a.chat(1)), `A sees ${a.text(0)} from B`)],

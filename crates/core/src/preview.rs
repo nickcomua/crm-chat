@@ -76,6 +76,15 @@ pub struct ChatPreview {
     /// The chat has scheduled messages (TDLib's `has_scheduled_messages`).
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub scheduled: bool,
+    /// How many of the unread messages mention this account (TDLib's
+    /// `unread_mention_count`): the row's "@". 0 where the network does not
+    /// say.
+    #[serde(skip_serializing_if = "none")]
+    pub mentions: i32,
+}
+
+fn none(count: &i32) -> bool {
+    *count == 0
 }
 
 /// What a chat's `readOutbox` says, as the page reads it (`isRead` in

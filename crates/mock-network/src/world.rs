@@ -1018,16 +1018,19 @@ impl State {
     }
 
     fn unread(&self, chat: &ChatData, who: Who, thread: Option<&str>) -> i32 {
+        self.unread_messages(chat, who, thread).count() as i32
+    }
+
+    fn unread_messages<'a>(
+        &'a self,
+        chat: &'a ChatData,
+        who: Who<'a>,
+        thread: Option<&'a str>,
+    ) -> impl Iterator<Item = &'a Msg> {
         let mark = self.read_mark(chat, who);
-        chat.messages
-            .iter()
-            .filter(|m| {
-                m.id > mark
-                    && m.from != who.user
-                    && !m.deleted
-                    && self.visible(chat, m, who, thread)
-            })
-            .count() as i32
+        chat.messages.iter().filter(move |m| {
+            m.id > mark && m.from != who.user && !m.deleted && self.visible(chat, m, who, thread)
+        })
     }
 
     fn receipt_of(&self, chat: &ChatData, m: &Msg) -> Receipt {
@@ -1143,6 +1146,16 @@ impl State {
                 .messages
                 .iter()
                 .any(|m| m.scheduled.is_some() && m.from == who.user),
+            // "@a" is A's; no other mention is made here.
+            mentions: if who.user == A
+                && crate::poses::has(self.pose, crm_chat_network::vocabulary::MENTIONS)
+            {
+                self.unread_messages(chat, who, None)
+                    .filter(|m| format::mentions_a(&m.entities))
+                    .count() as i32
+            } else {
+                0
+            },
         }
     }
 
