@@ -1378,6 +1378,10 @@ fn devices(
     }
 }
 
+#[cfg(target_os = "linux")]
+#[doc(hidden)]
+pub use google_check::self_test as google_self_test;
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     // One app per data directory: a second start shows the first one.
@@ -1404,7 +1408,7 @@ pub fn run() {
                     ]
                     .into_iter()
                     .chain(trait_login::PAGES)
-                    .chain([&google_check::PAGE])
+                    .chain([&google_check::PAGE, &google_check::FOR_PERSON])
                     {
                         if login.owns(webview.label()) {
                             return login.loads(url);

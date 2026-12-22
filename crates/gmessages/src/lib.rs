@@ -15,6 +15,8 @@
 //!   `emoji`: what the person compares.
 //! - `people`: contacts, typed numbers, conversations begun, groups, pictures.
 //! - `check`: Google's own check, run in a browser window of the shell's.
+//! - `profile`: the browser profile a Google login was made in, kept for it.
+//! - [`self_test`]: a saved login tried up to the registration, by hand.
 //! - `convert`: the phone's conversations and messages as the kit keeps them.
 //! - `relay`: Google's relay over HTTP. `pblite`: its JSON form of protobuf.
 //! - `crypto`: what only the phone and this app can read.
@@ -30,7 +32,9 @@ mod fake;
 mod google;
 mod pblite;
 mod people;
+mod profile;
 mod relay;
+mod self_test;
 mod session;
 #[cfg(test)]
 mod tests;
@@ -39,6 +43,8 @@ mod tests_google;
 mod ukey2;
 mod wire;
 
-pub use check::{CheckPage, CheckState, CheckWindow, Checked, CHECK_PAGES};
+pub use check::{CheckPage, CheckState, CheckWindow, Checked, NoCheck, CHECK_LISTENER};
 pub use client::{accounts, accounts_with, GoogleMessages};
-pub use google::LOGIN_PAGE;
+pub use google::{ARRIVAL, LOGIN_PAGE};
+pub use profile::login_profile;
+pub use self_test::{self_test, Outcome, Try};

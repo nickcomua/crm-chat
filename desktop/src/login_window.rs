@@ -3,7 +3,8 @@
 //!
 //! The window has none of the shell's commands (the capability names the
 //! main window only), goes to the network's own sites only, and keeps
-//! nothing on this device. The network's login module opens it, and reads
+//! nothing on this device, except where the network keeps the browser a login
+//! was made in ([`Kept`]). The network's login module opens it, and reads
 //! its address, cookies and browser until the person is in.
 //!
 //! On the desktop it is a second webview window. On Android Tauri cannot
@@ -11,9 +12,11 @@
 //! the page (`LoginPlugin.kt`); this module is its only caller.
 
 use std::collections::BTreeMap;
+use std::path::PathBuf;
 use std::sync::{Mutex, PoisonError};
 use std::time::Duration;
 
+use crm_chat_network::WindowCookie;
 use serde::de::DeserializeOwned;
 use tauri::webview::Cookie;
 use tauri::Url;
@@ -60,15 +63,14 @@ impl LoginPage {
     /// turns some embedded browsers away, and this one says what it is.
     #[cfg(any(target_os = "android", test))]
     pub(crate) fn asks_for_desktop_site(&self) -> bool {
-        self.label != crate::trait_login::GOOGLE_MESSAGES.label
-            && self.label != crate::google_check::PAGE.label
+        !self.label.starts_with("googlemessages-")
     }
 
-    /// Whether the desktop keeps the window out of sight: nobody has to do
-    /// anything in it.
+    /// Whether somebody has something to do in the window: one that only
+    /// shows what goes on (`google_check.rs`) leaves them where they are.
     #[cfg(any(desktop, test))]
-    pub(crate) fn hidden(&self) -> bool {
-        self.label == crate::google_check::PAGE.label
+    pub(crate) fn takes_the_person(&self) -> bool {
+        self.label != crate::google_check::PAGE.label
     }
 
     /// Whether the window, or a frame in its page, may load `url`: the two
@@ -95,7 +97,40 @@ impl LoginPage {
 /// thing for it to check. Only for that account: `user` must be who logs in.
 pub(crate) struct Device {
     pub user: String,
-    pub cookies: Vec<Cookie<'static>>,
+    pub cookies: Vec<WindowCookie>,
+}
+
+/// A browser kept on this device for a login: its cookies and storage stay in
+/// `profile`, and every window of that profile has them. Android keeps none:
+/// its windows start clean (`LoginPlugin.kt`), with the cookies given.
+#[cfg_attr(target_os = "android", allow(dead_code))]
+pub(crate) struct Kept {
+    pub profile: PathBuf,
+    /// Cookies, by host and name, that the window begins without.
+    pub without: &'static [(&'static str, &'static str)],
+}
+
+/// A kept cookie as Tauri takes it. On Linux `login_browser.rs` sets them:
+/// this type forgets that a cookie is a whole domain's.
+#[cfg(any(not(target_os = "linux"), test))]
+fn browser_cookie(cookie: &WindowCookie, page: &str) -> Cookie<'static> {
+    let mut set = Cookie::build((cookie.name.clone(), cookie.value.clone()))
+        .path(cookie.path.clone())
+        .secure(cookie.secure)
+        .http_only(cookie.http_only);
+    // Android sets each on the page it opens, so the page's own need no
+    // domain; some (`__Host-…`) may name none.
+    let own = Url::parse(page).is_ok_and(|page| page.host_str() == Some(&cookie.domain));
+    if !(cfg!(target_os = "android") && own) {
+        set = set.domain(cookie.domain.clone());
+    }
+    if let Some(at) = cookie
+        .expires
+        .and_then(|at| time::OffsetDateTime::from_unix_timestamp(at).ok())
+    {
+        set = set.expires(at);
+    }
+    set.build()
 }
 
 /// By login window (its label), whom the login is for.
@@ -109,11 +144,22 @@ impl LoginPage {
         id: &str,
         device: Option<Device>,
     ) -> Result<(), String> {
+        self.open_kept(app, id, device, None)
+    }
+
+    /// The same in a browser that is kept, or as ever where `kept` is none.
+    pub(crate) fn open_kept(
+        &self,
+        app: &tauri::AppHandle,
+        id: &str,
+        device: Option<Device>,
+        kept: Option<Kept>,
+    ) -> Result<(), String> {
         let (user, cookies) = device.map_or((None, Vec::new()), |device| {
             (Some(device.user), device.cookies)
         });
         self.expect(id, user);
-        LoginWindow::open(app, self, id, cookies)
+        LoginWindow::open(app, self, id, cookies, kept)
     }
 
     /// Notes whom the login of account `id` is for; `None`: anyone.
@@ -152,12 +198,15 @@ pub(crate) use shell::{plugin, LoginWindow};
 mod shell {
     use tauri::{Manager, WebviewUrl, WebviewWindow, WebviewWindowBuilder};
 
-    use super::{Cookie, LoginPage, Url, ANSWER_WAIT};
+    use super::{Cookie, Kept, LoginPage, Url, WindowCookie, ANSWER_WAIT};
 
     /// An open login window. Its questions wait for the window's thread, so
     /// never ask them on that thread.
     #[derive(Clone)]
     pub(crate) struct LoginWindow(WebviewWindow);
+
+    #[cfg(target_os = "linux")]
+    const NO_COOKIES: &str = "the window did not take its cookies";
 
     /// Nothing to set up on the desktop.
     pub(crate) fn plugin() -> tauri::plugin::TauriPlugin<tauri::Wry> {
@@ -174,7 +223,8 @@ mod shell {
             app: &tauri::AppHandle,
             login: &LoginPage,
             id: &str,
-            cookies: Vec<Cookie<'static>>,
+            cookies: Vec<WindowCookie>,
+            kept: Option<Kept>,
         ) -> Result<(), String> {
             if let Some(Self(window)) = Self::get(app, login, id)? {
                 let _ = window.set_focus();
@@ -189,26 +239,116 @@ mod shell {
                     .title(login.title)
                     .inner_size(480.0, 760.0)
                     .devtools(false)
-                    .visible(!login.hidden())
-                    // Each account logs in from a clean browser.
-                    .incognito(true)
-                    .build()
-                    .map_err(text)?;
+                    .focused(login.takes_the_person());
+            let without = kept.as_ref().map_or(&[][..], |kept| kept.without);
+            let window = match kept {
+                Some(kept) => window.data_directory(kept.profile),
+                // Each account logs in from a clean browser.
+                None => window.incognito(true),
+            };
+            let window = window.build().map_err(text)?;
+            // One that is not set up is no use, and would be taken for open.
+            let ready = Self(window.clone()).prepare(login, cookies, without);
+            if let Err(error) = ready.and_then(|()| window.navigate(page).map_err(text)) {
+                let _ = window.destroy();
+                return Err(error);
+            }
+            Ok(())
+        }
+
+        /// Sets the window up, before its first page.
+        fn prepare(
+            &self,
+            login: &LoginPage,
+            cookies: Vec<WindowCookie>,
+            without: &'static [(&'static str, &'static str)],
+        ) -> Result<(), String> {
             #[cfg(target_os = "linux")]
             {
                 let shown = login.clone();
-                window
+                let (said, hears) = std::sync::mpsc::channel();
+                self.0
                     .with_webview(move |webview| {
-                        crate::login_browser::prepare(&webview.inner(), move |url| {
-                            shown.allows(url)
+                        let view = webview.inner();
+                        crate::login_browser::prepare(&view, move |url| shown.allows(url));
+                        crate::login_browser::set_cookies(&view, cookies, without, move |set| {
+                            let _ = said.send(set);
                         });
                     })
                     .map_err(text)?;
+                hears.recv_timeout(ANSWER_WAIT).map_err(|_| NO_COOKIES)?
             }
-            for cookie in cookies {
-                window.set_cookie(cookie).map_err(text)?;
+            #[cfg(not(target_os = "linux"))]
+            {
+                // Only on Linux is a browser kept (`trait_login.rs`).
+                let _ = without;
+                for cookie in &cookies {
+                    let cookie = super::browser_cookie(cookie, login.page);
+                    self.0.set_cookie(cookie).map_err(text)?;
+                }
+                Ok(())
             }
-            window.navigate(page).map_err(text)
+        }
+
+        /// Brings an open window's browser up to these cookies.
+        #[cfg(target_os = "linux")]
+        pub(crate) fn take_cookies(&self, cookies: Vec<WindowCookie>) -> Result<(), String> {
+            let (said, hears) = std::sync::mpsc::channel();
+            self.0
+                .with_webview(move |webview| {
+                    crate::login_browser::set_cookies(&webview.inner(), cookies, &[], move |set| {
+                        let _ = said.send(set);
+                    });
+                })
+                .map_err(text)?;
+            hears.recv_timeout(ANSWER_WAIT).map_err(|_| NO_COOKIES)?
+        }
+
+        /// Runs `script` in each page of `site` the window goes to from now
+        /// on, and hands on what it posts to the message handler `name`.
+        #[cfg(target_os = "linux")]
+        pub(crate) fn run_in_pages(
+            &self,
+            name: &'static str,
+            script: &str,
+            site: &'static str,
+            hears: impl Fn(String) + Send + 'static,
+        ) -> Result<(), String> {
+            let script = script.to_owned();
+            let (said, ready) = std::sync::mpsc::channel();
+            self.0
+                .with_webview(move |webview| {
+                    let view = webview.inner();
+                    let runs =
+                        crate::login_browser::run_in_pages(&view, name, &script, site, hears);
+                    let _ = said.send(runs);
+                })
+                .map_err(text)?;
+            ready
+                .recv_timeout(ANSWER_WAIT)
+                .map_err(|_| "the window did not answer".to_owned())?
+        }
+
+        /// Says above the page what the window is for, and brings it to the
+        /// front.
+        #[cfg(target_os = "linux")]
+        pub(crate) fn say(&self, title: &str, words: &'static str) -> Result<(), String> {
+            self.0.set_title(title).map_err(text)?;
+            let window = self.0.clone();
+            self.0
+                .run_on_main_thread(move || {
+                    if let Ok(above) = window.default_vbox() {
+                        crate::login_browser::say(&above, words);
+                    }
+                    let _ = window.unminimize();
+                    let _ = window.set_focus();
+                })
+                .map_err(text)
+        }
+
+        pub(crate) fn go(&self, url: &str) -> Result<(), String> {
+            let url = url.parse().expect("a fixed URL parses");
+            self.0.navigate(url).map_err(text)
         }
 
         /// An account's login window, while it is open.
@@ -255,7 +395,7 @@ mod shell {
     use tauri::plugin::PluginHandle;
     use tauri::{Manager, Wry};
 
-    use super::{Cookie, LoginPage, Url, ANSWER_WAIT};
+    use super::{browser_cookie, Cookie, Kept, LoginPage, Url, WindowCookie, ANSWER_WAIT};
 
     /// `LoginPlugin.kt`.
     struct Windows(PluginHandle<Wry>);
@@ -313,7 +453,8 @@ mod shell {
             app: &tauri::AppHandle,
             login: &LoginPage,
             id: &str,
-            cookies: Vec<Cookie<'static>>,
+            cookies: Vec<WindowCookie>,
+            _kept: Option<Kept>,
         ) -> Result<(), String> {
             run(
                 app,
@@ -324,7 +465,10 @@ mod shell {
                     "url": login.page,
                     "sites": login.sites,
                     "desktopSite": login.asks_for_desktop_site(),
-                    "cookies": cookies.iter().map(ToString::to_string).collect::<Vec<_>>(),
+                    "cookies": cookies
+                        .iter()
+                        .map(|cookie| browser_cookie(cookie, login.page).to_string())
+                        .collect::<Vec<_>>(),
                 }),
             )
         }
@@ -340,6 +484,10 @@ mod shell {
                 label: login.label(id),
             };
             Ok(window.state()?.url.is_some().then_some(window))
+        }
+
+        pub(crate) fn go(&self, url: &str) -> Result<(), String> {
+            self.ask(&crate::trait_login::go_script(url)).map(drop)
         }
 
         fn state(&self) -> Result<State, String> {
@@ -389,5 +537,27 @@ mod shell {
         pub(crate) fn close(&self) {
             let _ = run::<()>(&self.app, "close", json!({ "label": self.label }));
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_kept_cookie_goes_to_its_own_place() {
+        let kept = WindowCookie {
+            name: "SID".into(),
+            value: "x".into(),
+            domain: ".google.com".into(),
+            path: "/".into(),
+            expires: Some(4_000_000_000),
+            secure: true,
+            http_only: true,
+        };
+        let set = browser_cookie(&kept, "https://messages.google.com/web/config");
+        assert!(set.to_string().contains("Domain=google.com"));
+        assert_eq!((set.secure(), set.http_only()), (Some(true), Some(true)));
+        assert!(set.expires_datetime().is_some());
     }
 }
