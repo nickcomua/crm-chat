@@ -95,12 +95,15 @@
     return lengths
   }
 
-  // The first moment the chat list shows, and that its avatars do.
+  // The first moment the chat list shows, and that its photos do. A chat
+  // whose photo is still to come shows a blurred preview (a data: URL); one
+  // without a photo shows its letter, and is not waited for.
   const look = () => {
     const rows = document.querySelectorAll('.chat-row')
     if (rows.length > 0) perf.marks.rows ??= now()
     const seen = [...rows].filter(row => row.getBoundingClientRect().top < innerHeight)
-    if (seen.length > 0 && seen.every(row => row.querySelector('.tg-avatar img[src^="blob:"]') !== null)) {
+    const photos = seen.map(row => row.querySelector('.tg-avatar img')).filter(image => image !== null)
+    if (photos.length > 0 && photos.every(image => image.src.startsWith('blob:'))) {
       perf.marks.avatars ??= now()
       return
     }

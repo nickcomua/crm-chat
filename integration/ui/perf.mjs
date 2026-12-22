@@ -120,6 +120,21 @@ const memory = async pids => {
   return Math.round(kb / 1024)
 }
 
+/**
+ * How the page is drawn, asked of its own process: the app's wrapper sets
+ * the variables, so this script's say nothing. Compositing is on when
+ * WebKit started its compositor's thread, whatever they say.
+ */
+const drawing = async ([pid]) => {
+  const environment = (await readFile(`/proc/${pid}/environ`, 'utf8').catch(() => '')).split('\0')
+  const threads = []
+  for (const thread of await readdir(`/proc/${pid}/task`).catch(() => [])) threads.push(await readFile(`/proc/${pid}/task/${thread}/comm`, 'utf8').catch(() => ''))
+  return {
+    compositing: threads.some(name => /composit/i.test(name)),
+    set: environment.filter(one => /^(WEBKIT_(DISABLE|FORCE|GST|SKIA)|LIBGL_|GALLIUM_|GSK_)/.test(one)).sort(),
+  }
+}
+
 // ---------------------------------------------------------------------------
 
 const round = (value, digits = 1) => Number(value.toFixed(digits))
@@ -435,6 +450,14 @@ const PHASES = {
   },
 }
 
+/** What the page is drawn with, once it draws. */
+const seen = async perf => {
+  await perf.world.chatList(120_000)
+  const how = await drawing(perf.pids.web)
+  console.log(`compositing ${how.compositing ? 'on' : 'off'}; ${how.set.join(' ') || 'nothing set'}`)
+  return how
+}
+
 const run = async () => {
   const profile = await mkdtemp(join(process.env.CRM_CHAT_UI_WORK ?? tmpdir(), 'crm-perf-'))
   const world = new World({
@@ -458,6 +481,7 @@ const run = async () => {
     await world.control.world('seed_heavy', HEAVY)
     await world.ensureShell()
     perf.pids = await processes(world.shell)
+    perf.seen = await seen(perf)
     for (const [name, phase] of Object.entries(PHASES)) {
       if (only.length > 0 && name !== 'start' && !only.includes(name)) continue
       perf.results[name] = await phase(perf).catch(error => ({ error: String(error.message).slice(0, 300) }))
@@ -467,10 +491,10 @@ const run = async () => {
     await world.end()
     await rm(profile, { recursive: true, force: true })
   }
-  return perf.results
+  return { drawing: perf.seen, results: perf.results }
 }
 
-console.log(`performance: ${JSON.stringify(HEAVY)} on ${cpus()[0]?.model}, ${process.env.CRM_CHAT_WAYLAND ? 'Wayland' : 'Xvfb'}, compositing ${process.env.WEBKIT_DISABLE_COMPOSITING_MODE === '0' ? 'as set' : 'off'}`)
-const results = await run()
-if (process.env.CRM_CHAT_PERF_OUT) await writeFile(process.env.CRM_CHAT_PERF_OUT, JSON.stringify({ heavy: HEAVY, results }, null, 1))
+console.log(`performance: ${JSON.stringify(HEAVY)} on ${cpus()[0]?.model}, ${process.env.CRM_CHAT_WAYLAND ? 'Wayland' : 'Xvfb'}`)
+const { drawing: how, results } = await run()
+if (process.env.CRM_CHAT_PERF_OUT) await writeFile(process.env.CRM_CHAT_PERF_OUT, JSON.stringify({ heavy: HEAVY, drawing: how, results }, null, 1))
 process.exit(Object.values(results).some(one => one.error !== undefined) ? 1 : 0)
