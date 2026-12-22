@@ -10,7 +10,7 @@ import { EmojiField } from './emojiField'
 import { SwipeGestures } from './gestures'
 // main.ts first: the page's modules import each other.
 import { App, BACK_EVENT, Message, type Model, initialModel } from './main'
-import { LoadOwnBio, SaveOwnBio, bioLength } from './ownBio'
+import { LoadOwnBio, RefreshOwnBio, SaveOwnBio, bioLength } from './ownBio'
 import { LoadPersonOfChat } from './people'
 import { bioOf, isLongBio } from './profileBio'
 
@@ -81,6 +81,41 @@ test('A’s own bio: too long is not sent, a refusal keeps what was written', ()
       Message.SavedOwnBio({ accountId: 'a', bio: oneLine('Tea maps') }),
     )
     expect(Option.isNone(s.model.ownBio)).toBe(true)
+  }).pipe(Effect.scoped, Effect.runSync)
+})
+
+test('a stored bio shows at once, and the network’s own takes its place', () => {
+  Effect.gen(function* () {
+    const s = yield* Story.make(App, {})
+    const panel = () => Option.getOrThrow(s.model.ownBio)
+    const open = () =>
+      s.send(Message.ClickedOwnBio({ accountId: 'a' })).resolve(
+        LoadOwnBio,
+        Message.LoadedOwnBio({
+          accountId: 'a',
+          bio: { ...oneLine('Old'), stored: true },
+        }),
+      )
+    const refreshed = Message.RefreshedOwnBio({
+      accountId: 'a',
+      bio: oneLine('Tea'),
+    })
+    s.given(seeded)
+    open()
+    expect(panel()).toMatchObject({ status: 'Loaded', text: 'Old' })
+    s.resolve(RefreshOwnBio, refreshed)
+    expect(panel()).toMatchObject({ text: 'Tea', saved: { text: 'Tea' } })
+    // What was written meanwhile stays.
+    s.send(Message.ClosedOwnBio())
+    open()
+    s.keepPending(RefreshOwnBio).send(Message.UpdatedOwnBio({ value: 'Maps' }))
+    s.resolve(RefreshOwnBio, refreshed)
+    expect(panel()).toMatchObject({ text: 'Maps', saved: { text: 'Tea' } })
+    // Offline, the stored one stays.
+    s.send(Message.ClosedOwnBio())
+    open()
+    s.resolve(RefreshOwnBio, Message.CompletedQuietly())
+    expect(panel()).toMatchObject({ status: 'Loaded', text: 'Old', note: '' })
   }).pipe(Effect.scoped, Effect.runSync)
 })
 

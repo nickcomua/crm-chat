@@ -57,6 +57,7 @@ impl BioRule {
         BioText {
             text: text.into(),
             rule: self,
+            stored: false,
         }
     }
 }
@@ -69,6 +70,10 @@ pub struct BioText {
     pub text: String,
     #[serde(flatten)]
     pub rule: BioRule,
+    /// A copy kept on this device, which may be old: the network's own is
+    /// asked for apart (`OwnBio::own_bio_now`).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub stored: bool,
 }
 
 #[cfg(test)]

@@ -12,6 +12,8 @@ export const BioText = Schema.Struct({
   limit: Schema.optional(Schema.Number),
   // No line breaks.
   oneLine: Schema.Boolean,
+  // A copy kept on this device, which may be old.
+  stored: Schema.optional(Schema.Boolean),
 })
 export type BioText = typeof BioText.Type
 
@@ -36,6 +38,8 @@ export const ownBioMessages = {
   // "Bio" on an account in Settings, Accounts.
   ClickedOwnBio: { accountId: Schema.String },
   LoadedOwnBio: { accountId: Schema.String, bio: BioText },
+  // The network's own, after a stored one was shown.
+  RefreshedOwnBio: { accountId: Schema.String, bio: BioText },
   UpdatedOwnBio: { value: Schema.String },
   ClickedSaveOwnBio: {},
   SavedOwnBio: { accountId: Schema.String, bio: BioText },

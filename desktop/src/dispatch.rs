@@ -1068,6 +1068,7 @@ pub(crate) async fn call(network: &dyn Network, command: &str, a: &Args) -> Resu
                 .await?,
         ),
         "own_bio" => json(has(n.bio(), v::OWN_BIO)?.own_bio(&a.id()?).await?),
+        "own_bio_now" => json(has(n.bio(), v::OWN_BIO)?.own_bio_now(&a.id()?).await?),
         "set_own_bio" => json(
             has(n.bio(), v::OWN_BIO)?
                 .set_own_bio(&a.id()?, &a.req::<String>("text")?)
@@ -1529,9 +1530,8 @@ mod tests {
 
     #[test]
     fn a_file_is_asked_of_the_network_its_account_is_open_on() {
-        let find = |registry: &Registry| {
-            tauri::async_runtime::block_on(registry.file_path("someone", 7))
-        };
+        let find =
+            |registry: &Registry| tauri::async_runtime::block_on(registry.file_path("someone", 7));
         // On none: whoever asked looks elsewhere (Telegram's own client).
         assert!(find(&Registry::new(vec![])).is_none());
         // On one: its answer, here that it has no such file.
