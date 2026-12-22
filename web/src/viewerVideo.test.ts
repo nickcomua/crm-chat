@@ -6,6 +6,7 @@ import { describe, expect, it, vi } from 'vitest'
 
 import {
   FAILED_AFTER_MS,
+  HIDE_AFTER_MS,
   STUCK_AFTER_MS,
   type SeekStep,
   ViewerVideo,
@@ -324,6 +325,46 @@ describe('the viewer video player', () => {
     video.pause()
     vi.advanceTimersByTime(STUCK_AFTER_MS * 2)
     expect(note()).toBeNull()
+    player.dispose()
+    host.remove()
+    vi.useRealTimers()
+  })
+
+  it('has no controls and takes no keys while it says it does not play, and has them again after', () => {
+    vi.useFakeTimers()
+    const { video, seeks, host, player } = setUp()
+    const root = host.firstElementChild!
+    const controls = () =>
+      host.querySelector('[aria-label="Video controls"]') !== null
+    const viewer: Array<string> = []
+    const listen = (event: KeyboardEvent) => viewer.push(event.key)
+    document.addEventListener('keydown', listen)
+    expect(controls()).toBe(true)
+    vi.advanceTimersByTime(STUCK_AFTER_MS + 1000)
+    expect(host.querySelector('[role=alert]')).not.toBeNull()
+    expect(controls()).toBe(false)
+    expect(host.querySelectorAll('button')).toHaveLength(1)
+    // The arrows step through the viewer's media.
+    expect(key(root, 'ArrowRight').defaultPrevented).toBe(false)
+    key(root, ' ')
+    video.click()
+    expect(viewer).toEqual(['ArrowRight', ' '])
+    expect(seeks).toEqual([])
+    expect(video.paused).toBe(false)
+    // The pointer is not hidden from the note's button.
+    vi.advanceTimersByTime(HIDE_AFTER_MS * 2)
+    expect(root.classList.contains('cursor-none')).toBe(false)
+    // Another video, and this one again once it moves.
+    player.update({ src: 'blob:next' })
+    expect(controls()).toBe(true)
+    vi.advanceTimersByTime(STUCK_AFTER_MS + 1000)
+    expect(controls()).toBe(false)
+    video.currentTime = 1
+    vi.advanceTimersByTime(1000)
+    expect(controls()).toBe(true)
+    key(root, ' ')
+    expect(video.paused).toBe(true)
+    document.removeEventListener('keydown', listen)
     player.dispose()
     host.remove()
     vi.useRealTimers()
