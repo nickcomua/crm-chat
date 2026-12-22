@@ -1330,7 +1330,13 @@ const previewText = (line: ChatLine): string => {
     case 'document':
       return line.media.name || 'File'
     case undefined:
-      return ''
+      return line.poll !== undefined
+        ? line.poll.question
+        : line.location !== undefined
+          ? 'Location'
+          : line.contacts !== undefined
+            ? 'Contact'
+            : ''
   }
 }
 
