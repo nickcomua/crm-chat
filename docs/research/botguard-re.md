@@ -13,6 +13,8 @@ browser each time?
   A result comes out in about 0.4 s. Nothing here shows that Google would take
   it, and it differs measurably from a browser's. Making it look like a
   browser's would be forging it.
+- **It is a fingerprinter.** The Messages program makes the same 105 reads of the
+  browser each time: automation, screen, device, network, input, time ([below](#what-it-reads-from-the-browser)).
 - **Keep what the app has:** Google's script, unchanged, in a real browser
   window (`crates/gmessages/src/check.js`, `desktop/src/google_check.rs`). It is
   needed at a login and at some renewals, so there is little to save.
@@ -22,7 +24,7 @@ included. No result was sent to Google. Only a real login can show that.
 
 ## What was done, and what was not
 
-- Fetched, logged out: the public `/web/config`, seven challenges (six
+- Fetched, logged out: the public `/web/config`, nine challenges (eight
   for Messages, one for YouTube's public check name) and the scripts they name.
   The browser runs of `check.js` fetched four more.
 - Ran the script in Node 24 (bare V8, and jsdom 31.3) and in Chromium 159, with
@@ -31,9 +33,10 @@ included. No result was sent to Google. Only a real login can show that.
   picture, `messages.google.com/generate_204?<6 characters>` (read where the
   network was blocked). In the four `check.js` runs that request went out.
 - Google's script, the challenges and the traces are outside the repository.
-- Time: about 20 minutes by the clock, of the 4 hours allowed. It stopped
-  because the answer was clear, not because everything was mapped. The bytecode
-  was **not** disassembled in full, and the result was **not** decrypted.
+- Time: two sittings, about 17 and 35 minutes by the clock. The first answered
+  "can we build one" and got the reads wrong; the second watched it as a black
+  box. The bytecode was **not** disassembled in full, and the result was **not**
+  decrypted.
 
 Below, *seen* means measured here; *reported* means somebody else's claim.
 
@@ -63,33 +66,73 @@ itself version 41. The program's first three characters choose the entry
 | Errors | Recorded with message and stack and written into an encrypted output register |
 | Output | `!` and base64url; about 1,335–1,480 characters; different each time for the same input |
 
-**What a program does.** About 845 instructions from about 435 places, then the
-result. In three programs:
+**What a program does.** In four programs for Messages:
 
-1. Opens a hidden iframe and takes `String` and `Function.prototype.toString`
-   from it, so that a page that replaced its own is noticed.
+1. Opens a hidden iframe and takes clean built-ins from it (`Object`, `Math`,
+   `String`), so that a page that replaced its own is noticed.
 2. Reads the source text of the interpreter's functions and handlers and feeds
    each, with its name, to one collecting function: by the look of it, a hash for
-   an integrity check. The text of a native `toString` is among
-   what is written out.
+   an integrity check.
 3. Edits that text (`==` to `>`, `+` to `-`, `>>>` to `<<`) and `eval`s it as
-   new instructions, and replaces interpreter functions with fresh copies.
-4. Listens for 32 kinds of input (keys, pointer, touch, wheel, clipboard).
+   new instructions, and swaps the interpreter's functions for fresh copies. About
+   250 pieces of script are evaluated in one run.
+4. Reads the browser, as listed next.
 
-No read of `navigator`, `screen`, canvas or the like was caught. That is weak
-evidence: the traces miss reads made by replaced functions. Others report such
-reads in other BotGuard programs.
+## What it reads from the browser
 
-**Noise.** Every program runs cleanly for about 832 instructions and then hits
-71–106 undefined registers and unknown instructions. This was the same in
-jsdom, headless Chromium and an ordinary Chromium window, so it does not tell a
-browser from anything else. Why it happens is not known.
+Seen from outside, with Google's script unchanged. A breakpoint that never stops
+was put on each of 9,834 native functions of Chromium 159 (every getter and method
+of its interfaces, plus `Date`, `Math`, `Intl` and the like), which the page
+cannot see. A control script's reads were all caught, also those inside a new
+iframe. A second run put logpoints on every copy the program makes of its
+interpreter; it gives the names that do *not* exist, and the arguments. The two
+agree. Whether and how a value ends up in the result was not seen: only that it
+is read.
+
+**The same in all four programs:**
+
+| About | What is read |
+|---|---|
+| Automation, standard | `navigator.webdriver` (three times, also by its property descriptor); the `webdriver` attribute on `<html>` |
+| Automation, by name | `domAutomationController`, `callPhantom`, `__nightmare`, `Cypress`, `cefsharp_CreatePromise`, `boundObject`, `awesomium`, `windmill`, `ubot`, `____LocationIntercept`, `PerfTestReturnValue`, `window.webdriver`, `document.__webdriver_script_fn`, ChromeDriver's `document.$cdc_…` and `$wdc_` |
+| Is it really Chrome | `window.chrome`, `chrome.csi()` and its `pageT`; `a.hrefTranslate`; the wording of the error from `null.toString()`; whether the getters of `plugins` and `mimeTypes`, called directly, are native code |
+| Device | `hardwareConcurrency`, `deviceMemory`, `maxTouchPoints`, `platform`, `any-pointer: fine` and `coarse`, `performance.memory` (all three values) |
+| Graphics | `navigator.gpu.requestAdapter({powerPreference: "low-power"})` |
+| Screen and window | `screen` width, height and the four `avail…`; `devicePixelRatio`; `outer…` and `inner…` sizes; `window.parent`, `opener` |
+| Text layout | Height of "monospace" in a 5-character box, with `hyphens` on and off, language `en-US` |
+| Media | `canPlayType("audio/x-m4a")` |
+| Language, privacy | `navigator.languages`; `doNotTrack` (both places) |
+| Permissions | `Permissions.query({name: "notifications"})` |
+| Network | `connection.effectiveType`, `rtt`, `downlink`; DNS, connect and first-byte times of the page; a picture, `/generate_204?…`, and whether it fails |
+| Page | `document.URL` against `location.hostname` and `pathname`; `history.length`; `isSecureContext`; `readyState` |
+| Seen by a person? | `document.hidden` (about 3,500 times); an `IntersectionObserver` with `trackVisibility` on `<body>`; 61 animation frames; `navigator.userActivation` |
+| Input | 32 kinds of event: keys, clipboard, pointer, mouse, drag, touch, wheel. With real input it read `key` and `timeStamp` of the key events |
+| Time | `performance.now()` about 4,700 times, `timeOrigin`, `Date.now()`, local hours and minutes, time zone offset and the zone's name in the date's text |
+
+**Different each time:** the names of the properties of about ten interfaces
+picked at random from the iframe's window (`HIDDevice`, `OffscreenCanvas`,
+`WebGL2RenderingContext`, …), and one or two reads of random properties of an
+image. One of the four also laid out some `<span>`s and measured one. So a fixed
+list of answers would not do.
+
+**Read when the result is asked for,** not before: ChromeDriver's two names, the
+window's sizes and `userActivation`.
+
+**Not read, though common elsewhere:** `userAgent` and `userAgentData` (Google
+has the request's headers), cookies, `localStorage`, `indexedDB`, canvas
+pictures, WebGL parameters, audio, the list of fonts, media devices, `vendor`,
+`referrer`. *Not read here* only: the test machine has no graphics card, so what
+is asked of a real GPU adapter would not show.
+
+**YouTube's program reads almost none of this.** In one run the same net caught
+only the hidden iframe, random interfaces, clocks, `readyState` and the integrity
+check. (Probes for names that do not exist were not looked for there.) The
+interpreter is alike; each service's program decides what is read.
 
 ## How fast it changes
 
-- **Program:** different in every one of the challenges compared. Of the 25 or 26
-  instruction numbers a program used, 17 were common to three programs; the other
-  8 or 9 were its own.
+- **Program:** different in every one of the challenges compared, while its fixed
+  reads stayed the same.
 - **Script:** the same for Messages throughout these minutes. YouTube's, fetched
   at the same time and also "version 41", had other names, other instruction
   numbers and another cipher constant (856 instead of 273).
@@ -103,8 +146,8 @@ browser from anything else. Why it happens is not known.
 
 It would have to: decrypt and disassemble each program; follow instructions
 that exist only once `eval` has run on Google's text; answer for that exact
-text; reproduce the iframe's behaviour and the error stacks; and be redone
-when the script changes. Since programs carry JavaScript, a full copy needs a
+text; have true answers to all the reads above, the random ones included; and be
+redone when the script changes. Since programs carry JavaScript, a full copy needs a
 JavaScript engine and Google's script, which is option 2.
 
 There is also **no way to tell that it is right**. A deliberately altered script
@@ -118,11 +161,16 @@ the owner's account.
 |---|---|---|
 | Bare V8 | none: `E:document is not defined` | – |
 | jsdom, as itself | yes, 0.3–0.4 s | 1,335–1,369 |
-| Chromium | yes, 0.2–0.3 s | 1,413–1,424 |
+| Chromium | yes, 0.2–0.3 s | 1,397–1,443 |
 
 The ranges did not overlap in any of three challenges. So the result depends on
-where the script ran, though the instructions executed were almost the same.
-What the difference consists of was not decoded.
+where the script ran.
+
+And now it is plain why. Of what the program reads, jsdom 31.3 has no `webdriver`,
+`deviceMemory`, `maxTouchPoints`, `connection`, `gpu`, `userActivation`,
+`doNotTrack`, `chrome`, `Permissions`, `IntersectionObserver`,
+`performance.memory`, `getEntriesByType`, `isSecureContext` or `hrefTranslate`;
+its `platform` is empty, and every height is 0.
 
 `botguard-re/mint-offline.mjs` repeats this. It names itself as jsdom, prints
 only the length, and sends nothing.
@@ -156,9 +204,17 @@ WebKitGTK or Android windows.
    place). If Messages changes to that, the check ends with "the check came in a
    form not known here". Worth handling when that file is next changed; not done
    here.
-5. **If Google still answers 49**, look first at what differs from Google's own
-   page: the window's engine, that it is hidden and gets no input, the page it
-   is on, and the time between check and request. These are guesses.
+5. **If Google still answers 49, look at our window first.** On the desktop it is
+   hidden (`visible(!login.hidden())` in `desktop/src/login_window.rs`), gets no
+   input, and sits on `/web/config` or `/robots.txt`. The program reads all three:
+   visibility, activation and input, address. Google's own page, in use, is
+   visible, just clicked, and at another address. A result still comes from a hidden tab (4 of
+   4 in Chromium), so nothing here would tell us. The honest thing to try is to
+   *show* the window on Google's real page and let the person click in it. Not
+   tried, and no proof that this is the reason.
+6. **WebKitGTK is not Chrome.** On Linux the shell's window has no `chrome`,
+   `connection`, `deviceMemory` or `performance.memory` to read. Safari has none
+   either, so that need not matter. Not measured here.
 
 ## The rea toolkit
 
@@ -172,19 +228,21 @@ It helped little here. `analyze-javascript-application` parsed the inner script
 for it to map in one flattened file, and no command for a custom machine in
 JavaScript was found. Its
 runtime commands use the same V8 inspector that was used directly here. What
-worked was reading the script, debugger logpoints, and V8's call counts.
+worked was reading the script and breakpoints on the browser's own functions.
 radare2 and Frida were not needed: there is no native code.
 
 ## Mistakes made on the way
 
 Kept because each looked convincing:
 
-- With hooks added to the source, the run seemed to have stopped early for
-  tampering. It had not; about 845 instructions is a full run.
-- The noise above seemed to be caused by the debugger, then by a failed check.
-  An ordinary browser window shows it too.
-- A hook on one "read property" handler showed no reads at all. It was the
-  wrong handler.
+- **"No read of `navigator` was caught."** The first version of this report said
+  so. The hooks were on the interpreter's original functions, which the program
+  replaces early on, so they went blind after about 845 instructions. That was
+  taken for a full run. Watching the browser instead of the script put it right.
+- For the same reason, the 71–106 decoding faults seen at that point say nothing
+  about the run as a whole.
+- Visible and hidden tabs first looked alike because the test tool made every
+  page say it was visible.
 
 ## Sources
 
