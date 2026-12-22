@@ -889,6 +889,7 @@ mod tests {
                 "files",
                 "voice",
                 "kept",
+                "profile",
                 "deleteChat",
                 "groupAdmin",
                 "people",
