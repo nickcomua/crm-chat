@@ -62,6 +62,11 @@ const telegramScreens: ReadonlyArray<readonly [string, Partial<Model>]> = [
   ['the phone number', { login: Login.Editing(), authEntry: 'Phone' }],
   ['the QR code', { login: Login.Qr({ id: 'tg', image: 'data:,' }) }],
   ['the code', { login: Login.Code({ id: 'tg' }) }],
+  ['the e-mail address', { login: Login.Email({ id: 'tg' }) }],
+  [
+    'the code from an e-mail',
+    { login: Login.EmailCode({ id: 'tg', address: 'a***@b.c' }) },
+  ],
   ['the password', { login: Login.Password({ id: 'tg' }) }],
 ]
 

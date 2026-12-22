@@ -600,6 +600,37 @@ async fn a_required_action_pauses_the_account_until_it_is_done() {
 }
 
 #[tokio::test]
+async fn a_login_by_email_asks_for_the_address_then_its_code() {
+    let network = mock("login-email");
+    network.reset(&Setup {
+        logged_out: true,
+        email: true,
+        ..Setup::default()
+    });
+    let phone = LoginMethod::Phone {
+        phone: "+999".into(),
+    };
+    let step = network.begin_login("p", phone).await.expect("phone");
+    assert_eq!(step, AuthStep::Email { id: "p".into() });
+    let email = |address: &str| LoginInput::Email {
+        address: address.into(),
+    };
+    let wrong = network.submit("p", email("nobody")).await;
+    assert!(wrong.expect_err("no address").text().contains("EMAIL"));
+    let asked = AuthStep::EmailCode {
+        id: "p".into(),
+        address: "a***@example.com".into(),
+    };
+    let step = network.submit("p", email("ann@example.com")).await;
+    assert_eq!(step.expect("address"), asked);
+    assert_eq!(network.poll("p").await.expect("poll"), asked);
+    let code = |code: &str| LoginInput::Code { code: code.into() };
+    assert!(network.submit("p", code("0")).await.is_err());
+    let step = network.submit("p", code("12345")).await.expect("code");
+    assert!(matches!(step, AuthStep::Authorized { .. }));
+}
+
+#[tokio::test]
 async fn every_login_kind_walks_its_steps() {
     let network = mock("login");
     network.reset(&Setup {

@@ -79,7 +79,9 @@ fn next(phase: &Phase, approved: &[String]) -> Next {
         Phase::WaitPassword(hint) => Next::Password(hint.clone()),
         Phase::Ready => Next::Done,
         Phase::Opening => Next::Wait,
-        Phase::WaitCode => Next::Fail("Telegram asked for a code instead.".into()),
+        Phase::WaitCode | Phase::WaitEmail | Phase::WaitEmailCode(_) => {
+            Next::Fail("Telegram asked for a code instead.".into())
+        }
         Phase::Closed => Next::Fail("The new session closed.".into()),
         Phase::Failed(error) => Next::Fail(error.clone()),
     }

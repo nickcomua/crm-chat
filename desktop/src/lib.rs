@@ -147,6 +147,20 @@ async fn telegram_submit_code(
 }
 
 #[tauri::command]
+async fn telegram_submit_email(
+    app: tauri::AppHandle,
+    id: String,
+    address: String,
+) -> Result<crm_chat_telegram::AuthStep, String> {
+    on_heap(async move {
+        let client = client(&app)?;
+        let step = client.submit_email(&id, &address).await;
+        client.renew_login(&id, step).await
+    })
+    .await
+}
+
+#[tauri::command]
 async fn telegram_submit_password(
     app: tauri::AppHandle,
     id: String,
@@ -1475,6 +1489,7 @@ pub fn run() {
             dispatch::network_capabilities,
             telegram_begin_login,
             telegram_submit_code,
+            telegram_submit_email,
             telegram_submit_password,
             telegram_clone_wanted,
             telegram_clone_login,

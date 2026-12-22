@@ -57,6 +57,7 @@ fn main() {
         tauri_build::AppManifest::new().permissions_path_pattern(permissions(&[
             "telegram_begin_login",
             "telegram_submit_code",
+            "telegram_submit_email",
             "telegram_submit_password",
             "telegram_clone_wanted",
             "telegram_clone_login",
