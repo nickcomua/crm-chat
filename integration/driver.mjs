@@ -1955,6 +1955,7 @@ class DesktopShell extends Driver {
    */
   async quit() {
     await this.drain().catch(() => undefined)
+    await this.letGoOfMedia()
     const session = this.session
     this.session = undefined
     // The app must be gone before it starts again: a lingering one keeps
@@ -1967,6 +1968,19 @@ class DesktopShell extends Driver {
       throw error
     }
     await this.endApp(10_000)
+  }
+
+  /**
+   * WebDriver destroys the window, past the app's own way out (`leaving` in
+   * desktop/src/background.rs): so the page lets go of its videos here, for
+   * at most as long. One still opening leaves a stuck web process behind.
+   */
+  async letGoOfMedia() {
+    const by = Date.now() + 2_000
+    const left = () => this.raw('return globalThis.crmLetGoOfAll?.() ?? 0').catch(() => 0)
+    while (Date.now() < by && (await Promise.race([left(), delay(2_000, 0, { ref: false })])) > 0) {
+      await delay(50)
+    }
   }
 
   /** The app processes WebKitWebDriver started (its children). */
@@ -2061,6 +2075,7 @@ class DesktopShell extends Driver {
 
   async close() {
     if (this.session !== undefined) {
+      await this.letGoOfMedia()
       await this.call('DELETE', `/session/${this.session}`).catch(() => undefined)
     }
     await this.endApp(2_000)
