@@ -1541,7 +1541,10 @@ class DesktopShell extends Driver {
 
   /** The private X display's name; `gl` is what makes it draw with Mesa. */
   startXvfb(gl = {}) {
-    this.xvfb = spawn(this.options.xvfb, ['-displayfd', '1', '-screen', '0', '1920x1080x24', '-dpi', '96', '-nolisten', 'tcp'], {
+    // Without -noreset the server starts over when its last client leaves, as
+    // the app does when it quits; an app that starts again meanwhile may never
+    // get an answer, and hangs before its first line.
+    this.xvfb = spawn(this.options.xvfb, ['-displayfd', '1', '-screen', '0', '1920x1080x24', '-dpi', '96', '-nolisten', 'tcp', '-noreset'], {
       stdio: ['ignore', 'pipe', 'ignore'],
       env: { ...process.env, ...gl },
     })
