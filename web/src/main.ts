@@ -1351,10 +1351,18 @@ const mergeFaces = (
   incoming: ReadonlyArray<StoredFace>,
 ): Array<StoredFace> => {
   const next = [...current]
+  // Where each is: at the start a thousand come at once.
+  const places = new Map<string, number>()
+  for (const [index, face] of next.entries()) {
+    if (!places.has(face.id)) {
+      places.set(face.id, index)
+    }
+  }
   for (const face of incoming) {
-    const index = next.findIndex(item => item.id === face.id)
-    const previous = index < 0 ? undefined : next[index]
-    if (previous === undefined) {
+    const index = places.get(face.id)
+    const previous = index === undefined ? undefined : next[index]
+    if (index === undefined || previous === undefined) {
+      places.set(face.id, next.length)
       next.push(face)
       continue
     }

@@ -16,6 +16,7 @@ import {
   type BackfillStatus,
   type ChatLine,
   faceFor,
+  facesById,
   fileKey,
 } from './chatFace'
 import { cloneHint } from './cloneLogin'
@@ -562,7 +563,7 @@ export const logOutDialog = (model: Model, h: Html.H<Message>) => {
  * their chats take the same key made from their date.
  */
 const byOrder = (model: Model) => {
-  const faces = new Map(model.faces.map(face => [face.id, face]))
+  const faces = facesById(model.faces)
   const key = (chat: Chat) => {
     const face = faces.get(chat.id)
     const date = face?.date ?? 0

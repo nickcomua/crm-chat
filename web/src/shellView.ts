@@ -13,6 +13,7 @@ import {
   Presence,
   durationLabel,
   faceFor,
+  facesById,
   kindStatus,
   presenceLabel,
 } from './chatFace'
@@ -755,7 +756,7 @@ const chatRowContent = (model: Model, chat: Chat, h: Html.H<Message>) => {
   // A joined person's row: every chat's unread added up (addressBookState.ts).
   const face = Option.getOrElse(
     rowFace(mergedPeople(model), chat.id, id =>
-      model.faces.find(known => known.id === id),
+      facesById(model.faces).get(id),
     ),
     () => faceFor(model.faces, chat.id),
   )
