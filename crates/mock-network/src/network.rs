@@ -1327,6 +1327,10 @@ impl Network for MockNetwork {
     fn own_photos(&self) -> Option<&dyn crm_chat_network::OwnPhotos> {
         Some(self)
     }
+    /// `bio.rs`.
+    fn bio(&self) -> Option<&dyn crm_chat_network::OwnBio> {
+        Some(self)
+    }
     fn joining(&self) -> Option<&dyn Joining> {
         Some(self)
     }
@@ -2616,10 +2620,24 @@ impl Profiles for MockNetwork {
                 } else {
                     String::new()
                 },
-                bio: chat.description.clone(),
+                // The other's own, as Telegram's profile of a private chat
+                // has it too: the page shows it once.
+                bio: match chat
+                    .members
+                    .iter()
+                    .find(|m| m.as_str() != A)
+                    .filter(|_| chat.kind == ChatKind::Dialog)
+                {
+                    Some(user) => state.bio_of(user),
+                    None => chat.description.clone(),
+                },
                 members: chat.members.len() as i32,
             })
         })
+    }
+
+    async fn set_description(&self, id: &str, chat_id: &str, text: &str) -> Result<()> {
+        self.describe(id, chat_id, text)
     }
 
     async fn shared_media(
