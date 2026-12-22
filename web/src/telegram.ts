@@ -305,6 +305,7 @@ export const TdMessage = Schema.Struct({
   reactions: Schema.optional(Schema.Array(Reaction)),
   earlier: Schema.optional(Schema.Array(Schema.String)),
   deleted: Schema.optional(Schema.Boolean),
+  expired: Schema.optional(Schema.Boolean),
   pinned: Schema.optional(Schema.Boolean),
   thread: Schema.optional(Schema.String),
   comments: Schema.optional(Schema.Number),
@@ -356,6 +357,7 @@ export const lineFrom = (message: TdMessage): ChatLine => ({
     ? {}
     : { earlier: message.earlier }),
   ...(message.deleted === true ? { deleted: true } : {}),
+  ...(message.expired === true ? { expired: true } : {}),
   ...(message.pinned === true ? { pinned: true } : {}),
   ...(message.thread === undefined ? {} : { thread: message.thread }),
   ...(message.comments === undefined ? {} : { comments: message.comments }),
@@ -1772,6 +1774,7 @@ const liveEvent = (value: unknown): Array<LiveEvent> => {
     case 'Deleted': {
       const ids = value['messageIds']
       const kept = value['kept']
+      const expired = value['expired']
       return typeof chatId === 'string' && Array.isArray(ids)
         ? [
             LiveEvent.Deleted({
@@ -1779,6 +1782,9 @@ const liveEvent = (value: unknown): Array<LiveEvent> => {
               messageIds: ids.filter(item => typeof item === 'string'),
               ...(Array.isArray(kept)
                 ? { kept: kept.filter(item => typeof item === 'string') }
+                : {}),
+              ...(Array.isArray(expired)
+                ? { expired: expired.filter(item => typeof item === 'string') }
                 : {}),
             }),
           ]

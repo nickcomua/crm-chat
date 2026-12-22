@@ -940,6 +940,7 @@ impl AccountRuntime {
                     chat_id: format!("{}:{chat_id}", self.id),
                     message_ids,
                     kept: Vec::new(),
+                    expired: Vec::new(),
                 });
                 needs_preview_chat = Some(preview_of);
             }
@@ -1660,6 +1661,8 @@ fn convert_message(
         reactions,
         earlier: Vec::new(),
         deleted: false,
+        expired: false,
+        expires: None,
         pinned: msg.pinned,
         thread,
         comments: None,

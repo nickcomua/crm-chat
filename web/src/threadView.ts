@@ -241,7 +241,13 @@ const timeOf = (
       'bubble-time float-right -mr-1 -mb-[0.35rem] mt-[0.45rem] ml-[0.6rem] text-[11px] leading-none text-tg-bubble-meta',
     )
     .children(
-      line.deleted === true
+      line.expired === true
+        ? h.span
+            .class('tg-expired-mark mr-1')
+            .attr('title', 'Its disappearing timer ran out; kept here')
+            .children('expired')
+        : null,
+      line.deleted === true && line.expired !== true
         ? h.span
             .class('tg-deleted-mark mr-1 text-tg-danger')
             .children('deleted')

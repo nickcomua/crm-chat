@@ -335,6 +335,7 @@ impl Live {
             location: message.location.clone(),
             contacts: message.contacts.clone(),
             deleted: message.deleted,
+            expired: message.expired,
             sending: (message.receipt == model::Receipt::Pending).then_some(core::Sending::Pending),
             ..core::Message::default()
         })
@@ -444,6 +445,16 @@ impl Live {
                     Vec::new()
                 },
                 message_ids,
+                expired: Vec::new(),
+            }],
+            Update::Expired {
+                chat_id,
+                message_ids,
+            } => vec![core::LiveEvent::Deleted {
+                chat_id: namespaced(id, &chat_id),
+                message_ids: message_ids.clone(),
+                kept: message_ids.clone(),
+                expired: message_ids,
             }],
             Update::Presence {
                 chat_id,
@@ -637,6 +648,11 @@ impl Accounts {
             .hide(self.hidden.load(Ordering::SeqCst));
         let live = Arc::new(Live::new(id, whatsapp));
         *lock(&live.pump) = Some(tokio::spawn(pump(Arc::downgrade(&live), updates)));
+        tokio::spawn(crate::timers::watch(
+            Arc::downgrade(&live),
+            |live| &live.whatsapp,
+            self.dir(id).join(FILES),
+        ));
         open.insert(id.to_owned(), live.clone());
         Ok(live)
     }

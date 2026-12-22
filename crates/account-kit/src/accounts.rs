@@ -1089,10 +1089,10 @@ impl<P: Protocol> Accounts<P> {
     ) -> Result<()> {
         let live = self.live(id)?;
         let chat = local(id, chat_id)?;
-        // One that never went out is only here.
-        let (unsent, sent): (Vec<_>, Vec<_>) = Self::wanted(&live, chat, ids)?
+        // One that never went out, or whose timer ran out, is only here.
+        let (here, sent): (Vec<_>, Vec<_>) = Self::wanted(&live, chat, ids)?
             .into_iter()
-            .partition(|message| message.sending.is_some());
+            .partition(|message| message.sending.is_some() || message.expired);
         if !sent.is_empty() {
             let own_only = self.protocol.features().delete == Some(DeleteScope::Own);
             if (everyone || own_only) && sent.iter().any(|message| !message.outgoing) {
@@ -1102,7 +1102,7 @@ impl<P: Protocol> Accounts<P> {
             }
             live.client.delete(&sent, everyone).await?;
         }
-        let ids: Vec<String> = unsent.into_iter().chain(sent).map(|m| m.id).collect();
+        let ids: Vec<String> = here.into_iter().chain(sent).map(|m| m.id).collect();
         live.hub.deleted(chat, &ids)
     }
 
@@ -1201,10 +1201,11 @@ fn part_path(live: &Live, part: &str) -> Result<PathBuf> {
     Ok(live.hub.dir().join("parts").join(part))
 }
 
-fn write_file(path: &Path, bytes: &[u8]) -> Result<()> {
+pub(crate) fn write_file(path: &Path, bytes: &[u8]) -> Result<()> {
     let dir = path.parent().unwrap_or(Path::new("."));
     files::private_dir(dir)?;
-    let tmp = path.with_extension("part");
+    // Its own name: the page and the client may fetch one file at once.
+    let tmp = path.with_extension(format!("{}.part", files::random_hex(8)));
     std::fs::write(&tmp, bytes)
         .and_then(|()| std::fs::rename(&tmp, path))
         .map_err(|error| failed("The file could not be kept", error))

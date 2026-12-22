@@ -67,6 +67,13 @@ impl Hub {
         })))
     }
 
+    /// A hub of its own for a client's tests, with no network behind it.
+    #[cfg(feature = "testing")]
+    pub fn for_test(account: &str, dir: &Path, me: &str) -> Result<Self> {
+        let (title, me) = (String::new(), me.to_owned());
+        Self::open(account, dir, Identity { title, me })
+    }
+
     pub(crate) fn watch_action(&self, pacer: Arc<Pacer>) {
         let _ = self.0.pacer.set(pacer);
     }
@@ -329,6 +336,39 @@ impl Hub {
                 chat_id: self.page_id(chat),
                 message_ids,
                 kept: Vec::new(),
+                expired: Vec::new(),
+            },
+        );
+        self.refresh(&mut state, chat)
+    }
+
+    /// The messages' disappearing timers ran out: they are gone from the
+    /// network, and stay here with their files, marked expired. What was
+    /// sent to the person is theirs.
+    pub fn expired(&self, chat: &str, ids: &[String]) -> Result<()> {
+        let mut state = self.state();
+        let mut over = Vec::new();
+        for id in ids {
+            let Some(mut message) = state.store.message(chat, id)? else {
+                continue;
+            };
+            if message.expired {
+                continue;
+            }
+            message.expired = true;
+            state.store.put_message(&message)?;
+            over.push(id.clone());
+        }
+        if over.is_empty() {
+            return Ok(());
+        }
+        self.emit(
+            &mut state,
+            LiveEvent::Deleted {
+                chat_id: self.page_id(chat),
+                message_ids: over.clone(),
+                kept: over.clone(),
+                expired: over,
             },
         );
         self.refresh(&mut state, chat)
@@ -469,6 +509,19 @@ impl Hub {
         Ok(self.state().store.file_row(id)?.map(|row| row.source))
     }
 
+    /// Whether a file's bytes are on this device.
+    pub fn has_file(&self, id: i32) -> Result<bool> {
+        let row = self.state().store.file_row(id)?;
+        Ok(row.is_some_and(|row| self.file_path(id, &row.name).is_file()))
+    }
+
+    /// Keeps the bytes of a file the client fetched before anyone asked.
+    pub fn put_file(&self, id: i32, bytes: &[u8]) -> Result<()> {
+        let row = self.state().store.file_row(id)?;
+        let row = row.ok_or_else(|| Error::new("No such file"))?;
+        crate::accounts::write_file(&self.file_path(id, &row.name), bytes)
+    }
+
     /// Something small the client keeps with the account (a cursor).
     pub fn kept(&self, key: &str) -> Option<String> {
         self.state().store.kept(key).ok().flatten()
@@ -597,6 +650,8 @@ impl Hub {
             sender,
             reply,
             edited: message.edited,
+            deleted: message.expired,
+            expired: message.expired,
             reactions: shown_reactions(&message.reactions),
             ..core::Message::default()
         })
@@ -727,6 +782,7 @@ impl Batch<'_> {
         ) {
             *media = sent.clone();
         }
+        message.expired |= known.as_ref().is_some_and(|known| known.expired);
         if known.as_ref() == Some(&message) {
             return Ok(());
         }

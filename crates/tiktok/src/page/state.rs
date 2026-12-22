@@ -572,7 +572,7 @@ impl State {
                     chat.messages.remove(&at);
                     Vec::new()
                 };
-                events.push(core::LiveEvent::Deleted { chat_id, message_ids, kept });
+                events.push(core::LiveEvent::Deleted { chat_id, message_ids, kept, expired: Vec::new() });
                 changed.insert(id);
                 continue;
             }

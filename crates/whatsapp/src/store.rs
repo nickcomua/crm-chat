@@ -92,6 +92,19 @@ CREATE TABLE IF NOT EXISTS file (
     message TEXT NOT NULL,
     UNIQUE (chat, message)
 );
+-- Disappearing messages: when the timer ends (Unix seconds), whether it did
+-- (`over`: the message is kept, marked deleted), and whether its file is
+-- still to be fetched.
+CREATE TABLE IF NOT EXISTS timer (
+    chat TEXT NOT NULL,
+    message TEXT NOT NULL,
+    ends INTEGER NOT NULL,
+    over INTEGER NOT NULL DEFAULT 0,
+    fetch INTEGER NOT NULL DEFAULT 0,
+    tries INTEGER NOT NULL DEFAULT 0,
+    PRIMARY KEY (chat, message)
+);
+CREATE INDEX IF NOT EXISTS timer_by_end ON timer (over, ends);
 CREATE TABLE IF NOT EXISTS sticker (
     hash TEXT PRIMARY KEY,
     ts INTEGER NOT NULL,
@@ -338,6 +351,7 @@ impl Db<'_> {
 
     pub fn delete_chat(&self, id: &str) -> rusqlite::Result<()> {
         self.0.execute("DELETE FROM draft WHERE chat = ?1", [id])?;
+        self.0.execute("DELETE FROM timer WHERE chat = ?1", [id])?;
         self.0
             .execute("DELETE FROM reaction WHERE chat = ?1", [id])?;
         self.0
@@ -361,7 +375,7 @@ impl Db<'_> {
             "UPDATE OR IGNORE reaction SET chat = ?2 WHERE chat = ?1",
             params![from, into],
         )?;
-        for table in ["draft", "file", "vote"] {
+        for table in ["draft", "file", "vote", "timer"] {
             self.0.execute(
                 &format!("UPDATE OR IGNORE {table} SET chat = ?2 WHERE chat = ?1"),
                 params![from, into],
@@ -404,6 +418,7 @@ impl Db<'_> {
             ],
         )?;
         if changed > 0 {
+            crate::timers::note(self, message)?;
             self.0.execute(
                 "UPDATE chat SET last_ts = max(last_ts, ?2) WHERE id = ?1",
                 params![message.chat, message.ts],
@@ -574,6 +589,10 @@ impl Db<'_> {
     pub fn remove_messages(&self, chat: &str, ids: &[String]) -> rusqlite::Result<Vec<String>> {
         let mut found = Vec::new();
         for id in ids {
+            self.0.execute(
+                "DELETE FROM timer WHERE chat = ?1 AND message = ?2",
+                params![chat, id],
+            )?;
             self.0.execute(
                 "DELETE FROM reaction WHERE chat = ?1 AND message = ?2",
                 params![chat, id],
@@ -848,6 +867,111 @@ impl Db<'_> {
         Ok(())
     }
 
+    // --- Disappearing messages (`timers.rs`) ---
+
+    /// Notes when a message's disappearing timer ends, and whether its file
+    /// is to be fetched before that.
+    pub fn set_timer(
+        &self,
+        chat: &str,
+        message: &str,
+        ends: i64,
+        fetch: bool,
+    ) -> rusqlite::Result<()> {
+        self.0.execute(
+            "INSERT OR IGNORE INTO timer (chat, message, ends, fetch) VALUES (?1, ?2, ?3, ?4)",
+            params![chat, message, ends, fetch],
+        )?;
+        Ok(())
+    }
+
+    /// Marks the messages whose timer ended by `now` deleted by it. Answers
+    /// them by chat; one deleted by hand before keeps that mark.
+    pub fn expire(&self, now: i64) -> rusqlite::Result<Vec<(String, Vec<String>)>> {
+        let due = {
+            let mut statement = self.0.prepare_cached(
+                "SELECT chat, message FROM timer WHERE over = 0 AND ends <= ?1 ORDER BY chat",
+            )?;
+            let rows = statement.query_map([now], |row| Ok((row.get(0)?, row.get(1)?)))?;
+            rows.collect::<rusqlite::Result<Vec<(String, String)>>>()?
+        };
+        let mut over: Vec<(String, Vec<String>)> = Vec::new();
+        for (chat, id) in due {
+            let expired = self.0.execute(
+                "UPDATE message SET deleted = 1 WHERE chat = ?1 AND id = ?2 AND deleted = 0",
+                params![chat, id],
+            )? > 0;
+            if !expired {
+                self.0.execute(
+                    "DELETE FROM timer WHERE chat = ?1 AND message = ?2",
+                    params![chat, id],
+                )?;
+                continue;
+            }
+            self.0.execute(
+                "UPDATE timer SET over = 1 WHERE chat = ?1 AND message = ?2",
+                params![chat, id],
+            )?;
+            match over.last_mut() {
+                Some((last, ids)) if *last == chat => ids.push(id),
+                _ => over.push((chat, vec![id])),
+            }
+        }
+        Ok(over)
+    }
+
+    /// Whether a message's timer ran out before anyone deleted it.
+    pub fn expired(&self, chat: &str, message: &str) -> rusqlite::Result<bool> {
+        self.0.query_row(
+            "SELECT EXISTS (SELECT 1 FROM timer \
+             WHERE chat = ?1 AND message = ?2 AND over = 1)",
+            params![chat, message],
+            |row| row.get(0),
+        )
+    }
+
+    /// Messages with a timer whose file is still to be fetched, those that
+    /// end first before the others.
+    pub fn files_to_fetch(&self) -> rusqlite::Result<Vec<(String, String)>> {
+        let mut statement = self
+            .0
+            .prepare_cached("SELECT chat, message FROM timer WHERE fetch = 1 ORDER BY ends")?;
+        let rows = statement.query_map([], |row| Ok((row.get(0)?, row.get(1)?)))?;
+        rows.collect()
+    }
+
+    /// A file was fetched, or could not be: after `limit` failures it is
+    /// asked for by a tap only.
+    pub fn file_tried(
+        &self,
+        chat: &str,
+        message: &str,
+        here: bool,
+        limit: u32,
+    ) -> rusqlite::Result<()> {
+        self.0.execute(
+            "UPDATE timer SET tries = tries + 1, fetch = (?3 = 0 AND tries + 1 < ?4) \
+             WHERE chat = ?1 AND message = ?2",
+            params![chat, message, here, limit],
+        )?;
+        Ok(())
+    }
+
+    /// Every message's row, for what is read off them once.
+    pub fn each_message(
+        &self,
+        mut look: impl FnMut(MessageRow) -> rusqlite::Result<()>,
+    ) -> rusqlite::Result<()> {
+        let mut statement = self
+            .0
+            .prepare(&format!("SELECT {MESSAGE_COLUMNS} FROM message"))?;
+        let mut rows = statement.query([])?;
+        while let Some(row) = rows.next()? {
+            look(message_row(row)?)?;
+        }
+        Ok(())
+    }
+
     // --- File ids: the page names media by number ---
 
     /// The number of a message's media, made the first time it is asked.
@@ -958,7 +1082,7 @@ impl Db<'_> {
         self.0.execute_batch(
             "DELETE FROM reaction; DELETE FROM vote; DELETE FROM message; DELETE FROM chat; \
              DELETE FROM name; DELETE FROM alias; DELETE FROM meta; DELETE FROM draft; \
-             DELETE FROM file; DELETE FROM sticker;",
+             DELETE FROM file; DELETE FROM sticker; DELETE FROM timer;",
         )
     }
 }

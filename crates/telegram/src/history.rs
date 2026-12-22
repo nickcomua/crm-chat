@@ -25,6 +25,12 @@
 //!
 //! Only messages from others: what this account edits or deletes itself it
 //! already knows. Self-destructing media has its own copy (`kept.rs`).
+//!
+//! Auto-delete timers: a message whose timer ran out is kept the same way,
+//! and marked `expired` too, as nobody took it back. For these the account's
+//! own messages are remembered as well, and their files are downloaded
+//! without waiting for a tap (up to `FETCH_LIMIT`): Telegram drops the file
+//! with the message.
 
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::path::{Path, PathBuf};
@@ -37,6 +43,7 @@ use tdlib_rs::{enums, functions, types};
 use super::{chat_tdlib_id, enrich, valid_account_id, Client, Message, Reply, DELETED_REPLY};
 use crate::kept::{kept_file_id, kept_path};
 use crate::media::MediaKind;
+use crate::places::now;
 use crate::rt::blocking;
 
 /// Messages remembered per account; the oldest are forgotten.
@@ -48,6 +55,13 @@ const SAVE_EVERY: Duration = Duration::from_secs(10);
 /// Where hard links are refused (the browser's file system), files up to
 /// this size are copied instead; larger ones are not kept.
 const COPY_LIMIT: u64 = 20 * 1024 * 1024;
+
+/// Larger files of messages with an auto-delete timer wait for a tap.
+const FETCH_LIMIT: i64 = 100_000_000;
+
+/// How far this device's clock may be behind Telegram's when a message whose
+/// timer ran out is told from one deleted by hand.
+const CLOCK_SLACK: i32 = 60;
 
 /// A remembered message, by chat and message id.
 type At = (i64, i64);
@@ -67,6 +81,8 @@ struct Wanted {
     file_id: i32,
     /// Where TDLib has it, when it said so (`updateFile`); else asked.
     path: Option<String>,
+    /// The message has an auto-delete timer: downloaded when not here yet.
+    fetch: bool,
 }
 
 /// One TDLib client's remembered messages.
@@ -98,7 +114,7 @@ struct Buffer {
 /// The most early deletes a buffer holds until it is restored.
 const EARLY_DELETES: usize = 1000;
 
-/// The incoming messages this client has shown, per TDLib client.
+/// The messages this client has shown, per TDLib client.
 #[derive(Default)]
 pub struct Seen {
     buffers: HashMap<i32, Buffer>,
@@ -120,7 +136,7 @@ pub enum Change {
 
 /// Whether a message is one this module keeps a copy of.
 fn keepable(message: &Message) -> bool {
-    !message.outgoing
+    (!message.outgoing || message.expires.is_some())
         && message.sending.is_none()
         && !message.deleted
         && message
@@ -142,6 +158,11 @@ fn parts(message: &Message) -> Vec<(Part, i32)> {
 
 impl Buffer {
     fn index(&mut self, at: At, message: &Message) {
+        let fetch = message.expires.is_some()
+            && message
+                .media
+                .as_ref()
+                .is_some_and(|media| media.size <= FETCH_LIMIT);
         for (part, file_id) in parts(message) {
             self.files.entry(file_id).or_default().push((at, part));
             self.wanted.push(Wanted {
@@ -149,6 +170,7 @@ impl Buffer {
                 part,
                 file_id,
                 path: None,
+                fetch,
             });
         }
     }
@@ -184,7 +206,6 @@ impl Seen {
         self.buffers.entry(client_id).or_default()
     }
 
-    /// Remembers an incoming message as shown.
     /// The reply a remembered message had and `message`, the same one as
     /// TDLib has it now, lost: quoting a message since deleted.
     fn lost_reply(&mut self, client_id: i32, chat_id: i64, message: &Message) -> Option<Reply> {
@@ -197,6 +218,7 @@ impl Seen {
         })
     }
 
+    /// Remembers a message as shown.
     pub fn remember(&mut self, client_id: i32, chat_id: i64, message: &Message) {
         if !keepable(message) {
             return;
@@ -206,16 +228,22 @@ impl Seen {
         };
         let at = (chat_id, id);
         let buffer = self.buffer(client_id);
+        // Told as seconds left: the time first worked out stays.
+        let expires = buffer.messages.get(&at).and_then(|old| old.expires);
+        let message = Message {
+            expires: expires.or(message.expires),
+            ..message.clone()
+        };
         match buffer.messages.insert(at, message.clone()) {
-            Some(old) if &old == message => {}
+            Some(old) if old == message => {}
             Some(old) => {
                 buffer.unindex(at, &old);
-                buffer.index(at, message);
+                buffer.index(at, &message);
                 buffer.dirty.insert(chat_id);
             }
             None => {
                 buffer.order.push_back(at);
-                buffer.index(at, message);
+                buffer.index(at, &message);
                 buffer.dirty.insert(chat_id);
                 buffer.trim();
             }
@@ -238,6 +266,7 @@ impl Seen {
                 part: *part,
                 file_id: file.id,
                 path: Some(file.local.path.clone()),
+                fetch: false,
             });
         }
     }
@@ -268,14 +297,17 @@ impl Seen {
             message.text = text.to_owned();
         }
         buffer.dirty.insert(chat_id);
-        Some(Change::Edited {
+        // The account knows what it wrote before.
+        (!message.outgoing).then_some(Change::Edited {
             chat_id,
             message_id,
             earlier,
         })
     }
 
-    /// Messages deleted: the ones this client had shown.
+    /// Messages deleted: the ones this client had shown. One whose
+    /// auto-delete timer is over by now is marked expired; the account's own
+    /// stay for that only.
     pub fn deleted(&mut self, client_id: i32, chat_id: i64, ids: &[i64]) -> Vec<Change> {
         let buffer = self.buffer(client_id);
         if !buffer.restored {
@@ -286,6 +318,7 @@ impl Seen {
             return Vec::new();
         }
         let mut changes = Vec::new();
+        let now = now().saturating_add(CLOCK_SLACK);
         for id in ids {
             let at = (chat_id, *id);
             let Some(message) = buffer.messages.remove(&at) else {
@@ -294,10 +327,16 @@ impl Seen {
             buffer.unindex(at, &message);
             buffer.order.retain(|known| *known != at);
             buffer.dirty.insert(chat_id);
+            let expired = message.expires.is_some_and(|expires| expires <= now);
+            if message.outgoing && !expired {
+                buffer.forgotten.push(at);
+                continue;
+            }
             changes.push(Change::Deleted {
                 chat_id,
                 message: Box::new(Message {
                     deleted: true,
+                    expired,
                     ..message
                 }),
             });
@@ -616,7 +655,8 @@ async fn save(account_dir: &Path, chats: Vec<(i64, Vec<Message>)>) {
 }
 
 /// Links remembered messages' files that are on the device. A file TDLib
-/// did not report is asked for (`getFile`), never downloaded.
+/// did not report is asked for (`getFile`); only one that goes with its
+/// message at a set time is downloaded.
 async fn link(account_dir: &Path, client_id: i32, wanted: Vec<Wanted>) {
     if wanted.is_empty() {
         return;
@@ -650,6 +690,10 @@ async fn link(account_dir: &Path, client_id: i32, wanted: Vec<Wanted>) {
                 continue;
             };
             if !file.local.is_downloading_completed || file.local.path.is_empty() {
+                if item.fetch && file.local.can_be_downloaded {
+                    // In the background: `downloaded` hears when it is here.
+                    let _ = functions::download_file(item.file_id, 1, 0, 0, false, client_id).await;
+                }
                 continue;
             }
             item.path = Some(file.local.path);
@@ -975,6 +1019,65 @@ mod tests {
         assert_eq!(seen.edited(1, 7, 10, "changed"), None);
         assert!(seen.restore(1, Vec::new()).is_empty());
         assert_eq!(seen.deleted(1, -2_000_000_000_001, &[11]).len(), 1);
+    }
+
+    #[test]
+    fn a_message_whose_timer_ran_out_is_kept_and_marked_expired() {
+        let timed = |id: &str, outgoing: bool, left: i32| Message {
+            expires: Some(now() + left),
+            ..message(id, "timed", outgoing)
+        };
+        let mut seen = Seen::default();
+        seen.restore(1, Vec::new());
+        for outgoing in [false, true] {
+            let id = if outgoing { "11" } else { "10" };
+            seen.remember(1, 7, &timed(id, outgoing, 0));
+            // Shown again: the time first worked out stays.
+            seen.remember(1, 7, &timed(id, outgoing, 5_000));
+        }
+        seen.remember(1, 7, &timed("20", false, 5_000));
+        seen.remember(1, 7, &timed("21", true, 5_000));
+        assert_eq!(seen.edited(1, 7, 11, "changed"), None, "its own edit");
+        let kept = seen
+            .deleted(1, 7, &[10, 11, 20, 21])
+            .into_iter()
+            .map(|change| match change {
+                Change::Deleted { message, .. } => {
+                    assert!(message.deleted);
+                    (message.id, message.text, message.expired)
+                }
+                Change::Edited { .. } => panic!("nothing was edited"),
+            })
+            .collect::<Vec<_>>();
+        // Deleted before its time: by hand. Its own such message goes.
+        assert_eq!(
+            kept,
+            [
+                ("10".to_owned(), "timed".to_owned(), true),
+                ("11".to_owned(), "changed".to_owned(), true),
+                ("20".to_owned(), "timed".to_owned(), false),
+            ]
+        );
+        assert_eq!(seen.buffers[&1].forgotten, [(7, 21)]);
+    }
+
+    #[test]
+    fn a_file_with_a_timer_is_asked_to_download() {
+        let fetched = |expires: Option<i32>, large: bool| {
+            let mut message = Message {
+                expires,
+                ..photo("10", 31, None)
+            };
+            if large {
+                message.media.as_mut().expect("media").size = i32::MAX.into();
+            }
+            let mut seen = Seen::default();
+            seen.remember(1, 7, &message);
+            seen.buffers[&1].wanted[0].fetch
+        };
+        assert!(fetched(Some(5), false));
+        assert!(!fetched(Some(5), true));
+        assert!(!fetched(None, false));
     }
 
     #[test]

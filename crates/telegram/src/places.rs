@@ -26,7 +26,7 @@ const FOREVER: i32 = i32::MAX;
 /// How long a logout waits for one live location to stop.
 const LOGOUT_WAIT: std::time::Duration = std::time::Duration::from_secs(3);
 
-fn now() -> i32 {
+pub(crate) fn now() -> i32 {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map_or(0, |since| {

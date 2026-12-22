@@ -2670,7 +2670,7 @@ const applyLive = (
         : next.run(Commands.LoadPinned.make({ accountId, chatId }))
     }
     case 'Deleted': {
-      const { chatId, messageIds, kept = [] } = event
+      const { chatId, messageIds, kept = [], expired = [] } = event
       return $.evolve({
         faces: faces =>
           mapLines(faces, chatId, lines =>
@@ -2683,7 +2683,16 @@ const applyLive = (
                 return [{ ...line, media: { ...line.media, destroyed: true } }]
               }
               // Someone else's message stays as this client's copy (KAM-50).
-              return kept.includes(line.id) ? [{ ...line, deleted: true }] : []
+              // So does anyone's whose timer ran out, marked expired.
+              return kept.includes(line.id)
+                ? [
+                    {
+                      ...line,
+                      deleted: true,
+                      ...(expired.includes(line.id) ? { expired: true } : {}),
+                    },
+                  ]
+                : []
             }),
           ),
         selection: selection =>

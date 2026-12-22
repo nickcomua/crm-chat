@@ -115,6 +115,10 @@ pub struct Message {
     /// with a mark: what was sent to the person is theirs.
     #[serde(default)]
     pub once: bool,
+    /// Its disappearing timer ran out: gone from the network, kept here with
+    /// a mark ([`crate::Hub::expired`]).
+    #[serde(default)]
+    pub expired: bool,
     #[serde(default)]
     pub reply: Option<Reply>,
     #[serde(default)]

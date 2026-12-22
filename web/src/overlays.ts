@@ -364,7 +364,10 @@ export const messageMenu = (model: Model, h: Html.H<Message>) => {
           Message.ClickedDetails({ chatId, messageId }),
           h,
         ),
-        canDelete && line.deleted !== true
+        canDelete &&
+          (line.deleted !== true ||
+            // Only here now; the network's client says when it can.
+            (line.expired === true && loaded?.canDeleteForSelf === true))
           ? item(
               trashIcon(h),
               'Delete',

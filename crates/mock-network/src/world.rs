@@ -972,11 +972,18 @@ impl State {
         network.max(local)
     }
 
+    /// Whether its chat's auto-delete timer took the message.
+    fn expired(&self, m: &Msg) -> bool {
+        m.deleted
+            && m.deleted_by.as_deref() == Some("")
+            && m.expires.is_some_and(|expires| expires <= self.now())
+    }
+
     fn kept_for(&self, chat: &ChatData, m: &Msg, who: Who) -> bool {
         let Some(account) = who.account else {
             return false;
         };
-        m.from != who.user
+        (m.from != who.user || self.expired(m))
             && m.deleted_by.as_deref() != Some(who.user)
             && !self
                 .world
@@ -1327,6 +1334,8 @@ impl State {
                 Vec::new()
             },
             deleted: m.deleted,
+            expired: self.expired(m),
+            expires: None,
             pinned: m.pinned,
             thread: m.thread.clone(),
             comments,
@@ -1576,11 +1585,14 @@ impl State {
                     m.deleted_by = Some(String::new());
                 }
             }
-            self.tell_a(|_, account| {
+            self.tell_a(|state, account| {
+                let chat = state.world.chats.get(&key)?;
+                let timer = state.expired(chat.msg(id)?);
                 Some(LiveEvent::Deleted {
                     chat_id: Self::chat_id(Who::device(account), &key, None),
                     message_ids: vec![id.to_string()],
                     kept: vec![id.to_string()],
+                    expired: timer.then(|| id.to_string()).into_iter().collect(),
                 })
             });
             self.refresh(&key);
@@ -1801,6 +1813,7 @@ impl State {
                 chat_id: Self::chat_id(Who::device(acc), key, None),
                 message_ids: vec![manners::failed_id(pose, id)],
                 kept: Vec::new(),
+                expired: Vec::new(),
             })
         });
         self.rt.going.push((account.into(), key.into(), next));
@@ -2166,6 +2179,7 @@ impl State {
                     chat_id: Self::chat_id(Who::device(account), key, None),
                     message_ids: gone.clone(),
                     kept: kept.clone(),
+                    expired: Vec::new(),
                 })
             });
         }

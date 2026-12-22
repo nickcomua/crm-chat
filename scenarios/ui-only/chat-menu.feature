@@ -45,6 +45,22 @@ Feature: Menus, Details and Settings
     When A chooses Off in the Auto-delete menu
     Then the chat menu shows Off
 
+  # Networks' shortest timers are a day long, so only the mock, whose clock
+  # moves, can wait for one. The rule is every network's: a timer takes
+  # nothing from this client.
+  @needs:autoDelete @needs:kept
+  Scenario: Messages whose timer ran out stay, marked expired
+    Given A sets auto-delete in the chat with B to 1 day
+    When B sends a photo
+    And B sends "gone in a day"
+    And A sends "mine, for a day" to the chat with B
+    Then "mine, for a day" is marked sent
+    And A receives a photo from B in the chat with B
+    When 25 hours pass on the network
+    Then "gone in a day" stays, marked expired
+    And "mine, for a day" stays, marked expired
+    And the photo stays with its picture, marked expired
+
   @needs:ghost
   Scenario: Settings switch ghost mode on and off
     When A switches Ghost mode on in Settings

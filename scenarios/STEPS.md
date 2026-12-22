@@ -678,6 +678,7 @@ What today's tests check, and where it is now. "ui-only" points into
 | `comments` | channels: "Commenting on a channel post"; ui-only dialogs |
 | `zoom` | ui-only viewer |
 | `chatactions`: Call notice; Auto-delete 1 day as B sees it, then Off | ui-only chat-menu; auto-delete |
+| a message whose timer ran out stays, marked expired | ui-only chat-menu (on the mock's clock: networks' shortest timers are a day); each crate's own tests |
 | `playerseek` | ui-only player |
 | `showinchat` | ui-only navigation |
 | `forwardnav`: channel post, Saved copy, hidden account | ui-only navigation, dialogs; forward |

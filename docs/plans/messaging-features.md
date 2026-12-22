@@ -426,7 +426,8 @@ secret chats too; self-destructing media has its own copy (`kept.rs`).
   Telegram deletes the message (`delete_message_files`), before the client
   hears of it, so the client links each remembered message's file as soon
   as it is on the device: TDLib's `updateFile` for a download, `getFile`
-  for one already there (nothing is downloaded for this). The link is a
+  for one already there (nothing is downloaded for this, but for messages
+  with an auto-delete timer). The link is a
   hard link under `history/files/` (no extra space; in the browser's file
   system, which has none, a copy of files up to 20 MB). On a delete it
   moves into the account's `kept/` directory under a negative file id, as
@@ -444,6 +445,32 @@ secret chats too; self-destructing media has its own copy (`kept.rs`).
   copies in their places). **Clear** asks first, then forgets them and
   their kept files (`clear_deleted`); earlier texts of edited messages
   stay. Nothing leaves the device.
+
+## Disappearing messages stay, marked "expired"
+
+The owner's rule for every network: a message whose timer ran out stays here
+with its files. It is a kept copy like a deleted one (`deleted`: no reply,
+reaction or edit) that also carries `expired`, and the bubble says a muted
+"expired" in place of the red "deleted". Live, `Deleted` names it in `kept`
+and `expired`. Only this device's copy stays: the network and the other side's
+app delete theirs. Files with a timer are fetched without waiting for a tap,
+up to 100 MB each.
+
+- **Telegram** (`history.rs`): TDLib deletes the message when its
+  auto-delete time comes; the remembered copy is kept, and told from one
+  deleted by hand by `auto_delete_in`. The account's own messages are
+  remembered too when they have a timer. As with deletes, only messages this
+  client has shown (the newest 5,000), and in the browser files over 20 MB
+  lose their file.
+- **WhatsApp** (`timers.rs`): no server tells of it; each message says how
+  long it lasts (`ContextInfo.expiration`), and this client's clock marks it.
+  Not there: "Keep in chat" is not read, so a message kept by someone is
+  marked expired all the same, and what this client sends in such a chat
+  carries no timer, so it does not disappear at the other side.
+- **Signal** (`crates/signal/src/timer.rs`): the timer starts when the
+  message is read (sent, for the account's own).
+- Messages a timer took before this rule was built are gone.
+- View-once media has its own copy (`kept.rs`) and mark.
 
 ## Ghost mode and streamer mode (KAM-49, KAM-52)
 

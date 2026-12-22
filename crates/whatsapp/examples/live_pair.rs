@@ -47,6 +47,7 @@ fn chat_of(update: &Update) -> Option<&str> {
         Update::Edited { chat_id, .. }
         | Update::Poll { chat_id, .. }
         | Update::Deleted { chat_id, .. }
+        | Update::Expired { chat_id, .. }
         | Update::Reactions { chat_id, .. }
         | Update::Receipt { chat_id, .. }
         | Update::Activity { chat_id, .. }
@@ -127,6 +128,7 @@ fn describe(update: &Update) -> String {
             message_id, poll, ..
         } => format!("{} votes on {message_id}", poll.total),
         Update::Deleted { message_ids, .. } => format!("deleted {}", message_ids.join(", ")),
+        Update::Expired { message_ids, .. } => format!("expired {}", message_ids.join(", ")),
         Update::Activity {
             sender, activity, ..
         } => format!("{sender}: {activity:?}"),

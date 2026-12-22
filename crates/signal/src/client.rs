@@ -47,6 +47,7 @@ use crate::convert::{
 };
 use crate::people;
 use crate::store::{Error as StoreError, SignalStore};
+use crate::timer;
 
 /// What presage keeps, in the account's directory.
 const STORE: &str = "signal.db";
@@ -63,7 +64,8 @@ const UPLOAD_LIMIT: u64 = 100_000_000;
 const SWEEP: Duration = Duration::from_secs(2);
 /// How long presage may take to fetch a new person's profile.
 const PROFILE_WAIT: Duration = Duration::from_secs(4);
-const EXPIRING: &str = "expiring";
+/// How long between looks for files to fetch ahead (`timer.rs`).
+const FETCH: Duration = Duration::from_secs(5);
 /// The side of a Signal profile picture, as its apps crop it.
 const AVATAR: i32 = 640;
 
@@ -551,6 +553,7 @@ impl Worker {
         self.hub.updating();
         let mut messages = std::pin::pin!(messages);
         let mut sweep = tokio::time::interval(SWEEP);
+        let mut fetching = std::pin::pin!(self.fetch_ahead());
         loop {
             let done = tokio::select! {
                 next = messages.next() => match next {
@@ -564,6 +567,7 @@ impl Worker {
                     Some(Received::DecryptionError(who)) => self.unreadable(who),
                 },
                 _ = sweep.tick() => self.sweep(),
+                never = &mut fetching => match never {},
             };
             if let Err(error) = done {
                 tracing::warn!("a Signal message was not kept: {error}");
@@ -664,10 +668,11 @@ impl Worker {
             } => {
                 self.open_chat(&thread)?;
                 for message in with_files(hub, *message, &files)? {
+                    timer::want_file(hub, &message)?;
                     let mine = message.outgoing.then(|| message.clone());
                     hub.message(message, None)?;
                     if let Some(message) = mine {
-                        self.start_timer(&message, message.at)?;
+                        timer::start(hub, &message, message.at)?;
                     }
                 }
                 Ok(())
@@ -729,7 +734,9 @@ impl Worker {
                             row.read_in = row.read_in.max(message.at);
                             row.unread = 0;
                         })?;
-                        self.start_timer(&message, now)?;
+                        // It names the message, not the rows of its files:
+                        // `sweep` takes those along.
+                        timer::start(hub, &message, now)?;
                     }
                 }
                 Ok(())
@@ -764,16 +771,7 @@ impl Worker {
 
     /// Takes a message away, with the files that came with it.
     fn forget(&self, message: &Message) -> Result<()> {
-        let id = whole(&message.id);
-        let mut ids = vec![id.to_owned()];
-        // Signal allows 32 files in a message.
-        for part in 2..=32 {
-            let part = format!("{id}/{part}");
-            if self.hub.find_message(&message.chat, &part)?.is_none() {
-                break;
-            }
-            ids.push(part);
-        }
+        let ids = timer::parts(&self.hub, &message.chat, &message.id)?;
         self.hub.deleted(&message.chat, &ids)
     }
 
@@ -901,37 +899,30 @@ impl Worker {
         })
     }
 
-    // Disappearing messages.
+    // Disappearing messages (`timer.rs`).
 
-    fn expiring(&self) -> Vec<(String, String, i64)> {
-        self.hub
-            .kept(EXPIRING)
-            .and_then(|kept| serde_json::from_str(&kept).ok())
-            .unwrap_or_default()
-    }
-
-    /// A message with a timer goes once the time is up, counted from `from`.
-    fn start_timer(&self, message: &Message, from: i64) -> Result<()> {
-        let Some(seconds) = message
-            .extra
-            .get("timer")
-            .and_then(serde_json::Value::as_i64)
-        else {
-            return Ok(());
-        };
-        let mut expiring = self.expiring();
-        if expiring
-            .iter()
-            .any(|(chat, id, _)| *chat == message.chat && *id == message.id)
-        {
-            return Ok(());
+    /// Fetches the files of messages with a timer, one after another, for as
+    /// long as the account is connected.
+    async fn fetch_ahead(&self) -> std::convert::Infallible {
+        let hub = &self.hub;
+        loop {
+            for file in timer::wanted(hub) {
+                let done = match self.source(file) {
+                    Some(source) if !hub.has_file(file).unwrap_or(false) => self
+                        .download(&source)
+                        .await
+                        .and_then(|bytes| hub.put_file(file, &bytes)),
+                    _ => Ok(()),
+                };
+                if let Err(error) = &done {
+                    tracing::warn!("a file with a timer was not fetched: {error}");
+                }
+                if let Err(error) = timer::tried(hub, file, done.is_ok()) {
+                    tracing::warn!("{error}");
+                }
+            }
+            tokio::time::sleep(FETCH).await;
         }
-        expiring.push((
-            message.chat.clone(),
-            message.id.clone(),
-            from + seconds * 1000,
-        ));
-        self.hub.keep(EXPIRING, &json!(expiring).to_string())
     }
 
     fn sweep(&self) -> Result<()> {
@@ -941,18 +932,7 @@ impl Worker {
                 "Your safety number with {name} changed: they may have a new phone"
             ));
         }
-        let now = chrono::Utc::now().timestamp_millis();
-        let (over, left): (Vec<_>, Vec<_>) = self
-            .expiring()
-            .into_iter()
-            .partition(|(_, _, at)| *at <= now);
-        if over.is_empty() {
-            return Ok(());
-        }
-        for (chat, id, _) in over {
-            self.hub.deleted(&chat, &[id])?;
-        }
-        self.hub.keep(EXPIRING, &json!(left).to_string())
+        timer::sweep(&self.hub, chrono::Utc::now().timestamp_millis())
     }
 
     // Sending.
@@ -1025,7 +1005,8 @@ impl Worker {
         let id = message_id(time, self.me);
         let at = i64::try_from(time).unwrap_or(i64::MAX);
         let extra = timer.map_or(serde_json::Value::Null, |timer| json!({ "timer": timer }));
-        self.start_timer(
+        timer::start(
+            &self.hub,
             &Message {
                 id: id.clone(),
                 chat: message.chat,
@@ -1145,7 +1126,7 @@ impl Worker {
         let now = chrono::Utc::now().timestamp_millis();
         let mut senders: BTreeMap<Uuid, Vec<u64>> = BTreeMap::new();
         for message in read {
-            self.start_timer(message, now)?;
+            timer::start(&self.hub, message, now)?;
             let (time, author) = named(message)?;
             let times = senders.entry(author).or_default();
             if !times.contains(&time) {

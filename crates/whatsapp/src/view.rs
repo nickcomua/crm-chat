@@ -106,7 +106,9 @@ fn chat_title(db: &Db<'_>, row: &ChatRow) -> rusqlite::Result<String> {
 pub fn chat(db: &Db<'_>, row: &ChatRow) -> rusqlite::Result<Chat> {
     let last = db.last_message(&row.id)?;
     let text = match &last {
-        Some(message) if message.deleted => "Deleted message".to_owned(),
+        Some(message) if message.deleted && !db.expired(&message.chat, &message.id)? => {
+            "Deleted message".to_owned()
+        }
         Some(message) => match &message.edited_text {
             Some(text) if !text.is_empty() => text.clone(),
             _ => codec::message_decode(&message.body)
@@ -204,6 +206,7 @@ pub fn message(db: &Db<'_>, row: &MessageRow, kind: ChatKind) -> rusqlite::Resul
             Vec::new()
         },
         deleted: row.deleted,
+        expired: row.deleted && db.expired(&row.chat, &row.id)?,
         forwarded: content::forwarded(&body),
         receipt: row.receipt,
         poll: polls::poll_of(db, row, &body)?,
