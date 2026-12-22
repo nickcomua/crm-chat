@@ -195,6 +195,11 @@ mod web {
                 let step = client.submit_code(&id, &text(args, "code")?).await;
                 json(client.renew_login(&id, step).await?)
             }
+            "telegram_submit_email" => {
+                let id = text(args, "id")?;
+                let step = client.submit_email(&id, &text(args, "address")?).await;
+                json(client.renew_login(&id, step).await?)
+            }
             "telegram_submit_password" => {
                 let id = text(args, "id")?;
                 let step = client.submit_password(&id, &text(args, "password")?).await;

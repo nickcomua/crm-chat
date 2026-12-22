@@ -39,6 +39,7 @@ pub const COMMANDS: &[&str] = &[
     "begin_login",
     "submit",
     "submit_code",
+    "submit_email",
     "submit_password",
     "poll",
     // The account's state.

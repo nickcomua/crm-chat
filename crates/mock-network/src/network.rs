@@ -725,6 +725,9 @@ impl Network for MockNetwork {
         self.write(|state| {
             Ok(match method {
                 LoginMethod::Qr => state.begin_login(id, "qr"),
+                LoginMethod::Phone { .. } if state.world.settings.email => {
+                    state.begin_login(id, "email")
+                }
                 LoginMethod::Phone { .. } => state.begin_login(id, "code"),
                 LoginMethod::Window => state.begin_login(id, "window"),
                 LoginMethod::Keys { .. } => return Err(Error::unsupported("loginKeys")),
@@ -742,7 +745,27 @@ impl Network for MockNetwork {
                 .map(|l| l.step.clone())
                 .ok_or_else(|| bad("No login under way"))?;
             let answer = match (step.as_str(), input) {
-                ("code", LoginInput::Code { code }) => {
+                ("email", LoginInput::Email { address }) => {
+                    // As Telegram refuses it, and shows it back.
+                    let Some((name, domain)) = address
+                        .trim()
+                        .split_once('@')
+                        .filter(|(name, _)| !name.is_empty())
+                    else {
+                        return Err(bad("EMAIL_INVALID"));
+                    };
+                    let shown: String = name.chars().take(1).collect();
+                    let shown = format!("{shown}***@{domain}");
+                    if let Some(login) = state.world.logins.get_mut(id) {
+                        login.step = "emailCode".into();
+                        login.address.clone_from(&shown);
+                    }
+                    AuthStep::EmailCode {
+                        id: id.into(),
+                        address: shown,
+                    }
+                }
+                ("code" | "emailCode", LoginInput::Code { code }) => {
                     if code.trim() != state.world.settings.code {
                         return Err(bad("The code is wrong. Try again."));
                     }

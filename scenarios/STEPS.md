@@ -118,6 +118,7 @@ Given, where it waits for that state.
 | `A is not in the channel {text}` | A leaves the channel first if it is in it | the mock has A outside the channel |
 | `A is in the channel {text}` | A joins by the channel's public link first if it is not in it | the mock has A in the channel |
 | `A is logged out` | no saved session for A in the run's data directory | the shell opens on the login page |
+| `A's account logs in by e-mail, with no address yet` | the account of `login.email` is used | the mock asks for an e-mail address after the number, and sends the code there |
 | `A's account has a password` | the test account with a two-step password is used | the mock asks for a password after the code |
 | `A is online` | `restore()`, then `connection(A)` until `Ready` | the shell open with A logged in; the Connection status gone |
 | `A goes offline` | `close()`; the client dropped, its data kept | close the shell |
@@ -209,6 +210,10 @@ Given, where it waits for that state.
 | `A is asked for a code` | `AuthStep::Code` | a code field |
 | `A enters a wrong code` / `A enters the code it was sent` | `submit(id, Code(..))`; the real code is read from A elsewhere (Telegram's service chat) | type it |
 | `A is asked for a code again, told it was wrong` | `AuthStep::Code` with an error | the code field again, with the error |
+| `A is asked for its e-mail address` / `... again, told it was wrong` | `AuthStep::Email` (with an error) | the e-mail field (with the error) |
+| `A enters a wrong e-mail address` / `A enters its e-mail address` | `submit(id, Email(..))`: `nobody`, or `login.email.address` | type it |
+| `A is asked for the code sent to its e-mail address` / `... again, told it was wrong` | `AuthStep::EmailCode` (with an error) | the e-mail code field, and the address with most of it hidden (with the error) |
+| `A enters a wrong code from its e-mail` / `A enters the code sent to its e-mail address` | `submit(id, Code(..))`; the real code is read from the file `login.email.code_file` | type it |
 | `A is asked for its password` / `... again, told it was wrong` | `AuthStep::Password` (with an error) | the password field (with the error) |
 | `A enters a wrong password` / `A enters its password` | `submit(id, Password(..))` | type it |
 | `A is asked to open the network's login page` | `AuthStep::Window` (`login_page()`) | the shell's login window opens |
@@ -601,6 +606,7 @@ Also in the vocabulary, for behaviour and for the test environment:
 | `deleteForBoth` | the network can delete the chat with B for B too (Telegram; WhatsApp deletes a chat for this account only) |
 | `spareLogin` | the run may lose a session of A: it makes a spare one (`approveLogin` from a second session), or the configuration says `allow_logout` |
 | `loginPhone` | the test configuration has a phone number to log in by (`login.phone`), whose code the run can read |
+| `loginEmail` | the test configuration has an account whose login asks for an e-mail address (`login.email`), and someone who reads its mailbox |
 | `mediaCaptions` | words sent with a photo are its caption (Instagram sends them as a message of their own, after the photo) |
 
 The UI-only suite also uses `@shell:web`, `@shell:desktop` and

@@ -443,6 +443,7 @@ export const shared = [
       await w.reset({ password: w.password })
     },
   ],
+  ["A's account logs in by e-mail, with no address yet", async w => w.reset({ email: true })],
   [
     'A is online',
     async (w, a) => {
@@ -975,6 +976,20 @@ export const shared = [
   ['A is asked for a code again, told it was wrong', async (w, a) => asked(w, a.bound(), 'code', true)],
   ['A is asked for its password', async (w, a) => asked(w, a.bound(), 'password', false)],
   ['A is asked for its password again, told it was wrong', async (w, a) => asked(w, a.bound(), 'password', true)],
+  ['A is asked for its e-mail address', async (w, a) => asked(w, a.bound(), 'email', false)],
+  ['A is asked for its e-mail address again, told it was wrong', async (w, a) => asked(w, a.bound(), 'email', true)],
+  ['A enters a wrong e-mail address', async w => enter(w, 'email', 'nobody')],
+  ['A enters its e-mail address', async w => enter(w, 'email', 'ann@example.com')],
+  [
+    'A is asked for the code sent to its e-mail address',
+    async (w, a) => {
+      await asked(w, a.bound(), 'emailCode', false)
+      if (!(await w.pageText()).includes('a***@example.com')) throw new Error('the page does not say which address')
+    },
+  ],
+  ['A is asked for the code sent to its e-mail address again, told it was wrong', async (w, a) => asked(w, a.bound(), 'emailCode', true)],
+  ['A enters a wrong code from its e-mail', async w => enter(w, 'emailCode', '00000')],
+  ['A enters the code sent to its e-mail address', async w => enter(w, 'emailCode', (await w.world('login', {})).code)],
   ['A enters a wrong code', async w => enter(w, 'code', '00000')],
   [
     'A enters the code it was sent',
@@ -2242,8 +2257,10 @@ const shownQr = async (w, bound, different) => {
   )
 }
 
-/** The login page's field for a code or the password. */
-const answerField = (w, kind) => w.page.getByLabel(kind === 'code' ? 'Login code' : '2FA password', { exact: true })
+const ANSWER_FIELDS = { code: 'Login code', email: 'E-mail address', emailCode: 'E-mail code', password: '2FA password' }
+
+/** The login page's field for a code, an e-mail address or the password. */
+const answerField = (w, kind) => w.page.getByLabel(ANSWER_FIELDS[kind], { exact: true })
 
 /** The login page asks for a code or the password (again, saying the last was wrong). */
 const asked = async (w, bound, kind, wrong) =>

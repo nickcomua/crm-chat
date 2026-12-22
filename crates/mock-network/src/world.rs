@@ -88,6 +88,9 @@ pub struct Settings {
     pub code: String,
     /// A's two-step password; `None`: no password step.
     pub password: Option<String>,
+    /// A phone login asks for an e-mail address first, and sends the code
+    /// there.
+    pub email: bool,
 }
 
 impl Default for Settings {
@@ -99,6 +102,7 @@ impl Default for Settings {
             page: 30,
             code: "12345".into(),
             password: None,
+            email: false,
         }
     }
 }
@@ -119,6 +123,8 @@ pub struct Setup {
     pub dialogs: Vec<String>,
     /// A's two-step password.
     pub password: Option<String>,
+    /// See [`Settings::email`].
+    pub email: bool,
     /// A starts outside "Test channel".
     pub not_in_channel: bool,
 }
@@ -401,13 +407,16 @@ pub struct SessionData {
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct LoginData {
-    /// `qr`, `code`, `password`, `window`, `emoji` (to pick on the phone,
+    /// `qr`, `code`, `email`, `emailCode`, `password`, `window`, `emoji` (to pick on the phone,
     /// after the window), `failed`.
     pub step: String,
     pub link: String,
     pub link_at: i64,
     pub links: u32,
     pub approved: bool,
+    /// The address of the step `emailCode`, as it shows.
+    #[serde(default)]
+    pub address: String,
     /// The emoji of the step `emoji`; "" while the phone has not answered.
     #[serde(default)]
     pub emoji: String,
@@ -761,6 +770,7 @@ impl State {
     pub fn reset(&mut self, setup: &Setup) {
         let settings = Settings {
             password: setup.password.clone(),
+            email: setup.email,
             ..Settings::default()
         };
         self.world = World {
@@ -2726,6 +2736,7 @@ impl State {
                 link: self.qr_link(id),
             },
             "code" => AuthStep::Code { id: id.into() },
+            "email" => AuthStep::Email { id: id.into() },
             _ => AuthStep::Window { id: id.into() },
         }
     }
@@ -2798,6 +2809,11 @@ impl State {
                 }
             }
             "code" => AuthStep::Code { id: id.into() },
+            "email" => AuthStep::Email { id: id.into() },
+            "emailCode" => AuthStep::EmailCode {
+                id: id.into(),
+                address: login.address,
+            },
             "password" => AuthStep::Password {
                 id: id.into(),
                 hint: String::new(),

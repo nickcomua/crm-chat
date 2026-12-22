@@ -89,7 +89,7 @@
 //! | `loginWindow` | `LoginKind::Window` in [`Network::login_kinds`] | |
 //! | `loginKeys` | `LoginKind::Keys` in [`Network::login_kinds`] | |
 //!
-//! Eight names are not the network's but the test run's ([`TEST_ONLY`]):
+//! Nine names are not the network's but the test run's ([`TEST_ONLY`]):
 //! `secondSession` (the run has a second session of A, "A elsewhere"),
 //! `thirdAccount` (the run has a third account, for strangers),
 //! `peerOffline` (B going offline takes all of B offline: no other device
@@ -100,7 +100,8 @@
 //! network can delete a chat for B too, which only a chat's row says:
 //! `can_delete_for_all`), `spareLogin` (the run may lose a session of A: it
 //! can make a spare one, or `allow_logout`), `loginPhone` (the run knows a
-//! number to log in by) and `mediaCaptions` (words sent with a photo stay with
+//! number to log in by), `loginEmail` (the account of that number, or another,
+//! logs in by a code sent to an e-mail address) and `mediaCaptions` (words sent with a photo stay with
 //! it; Instagram sends them as a message of their own). The network-half
 //! configuration adds them (`peer::NetworkRun`), never
 //! [`Capabilities::of`].
@@ -210,12 +211,15 @@ pub const DELETE_FOR_BOTH: &str = "deleteForBoth";
 pub const SPARE_LOGIN: &str = "spareLogin";
 /// Test-only: the run is configured with a phone number to log in by.
 pub const LOGIN_PHONE: &str = "loginPhone";
+/// Test-only: the run is configured with an account that logs in by a code
+/// sent to an e-mail address, which it first asks for.
+pub const LOGIN_EMAIL: &str = "loginEmail";
 /// Test-only: words sent with a photo are its caption, not a message of
 /// their own.
 pub const MEDIA_CAPTIONS: &str = "mediaCaptions";
 
 /// The names a test run adds, never a network.
-pub const TEST_ONLY: [&str; 8] = [
+pub const TEST_ONLY: [&str; 9] = [
     SECOND_SESSION,
     THIRD_ACCOUNT,
     PEER_OFFLINE,
@@ -223,6 +227,7 @@ pub const TEST_ONLY: [&str; 8] = [
     DELETE_FOR_BOTH,
     SPARE_LOGIN,
     LOGIN_PHONE,
+    LOGIN_EMAIL,
     MEDIA_CAPTIONS,
 ];
 

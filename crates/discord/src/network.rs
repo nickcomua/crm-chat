@@ -250,6 +250,11 @@ impl Network for Accounts {
         Ok(Accounts::drop_connections(self, id).await?)
     }
 
+    #[cfg(feature = "testing")]
+    async fn lose_network(&self, id: &str, lost: bool) -> Result<()> {
+        Ok(Accounts::lose_network(self, id, lost).await?)
+    }
+
     fn edits(&self) -> Option<&dyn Edits> {
         Some(self)
     }

@@ -325,6 +325,9 @@ pub async fn prepare(entry: &Entry, root: &Path) -> Result<Vec<Arc<Run>>> {
     if config.login.phone.is_some() {
         also.push(vocabulary::LOGIN_PHONE);
     }
+    if config.login.email.is_some() {
+        also.push(vocabulary::LOGIN_EMAIL);
+    }
     for kind in config.kinds(a.dialog_kinds())? {
         let direct = config.direct(kind).cloned().expect("checked by kinds");
         let capabilities = NetworkRun {
