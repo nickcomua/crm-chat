@@ -1479,6 +1479,23 @@ async fn where_a_refusal_is_the_sends_error_there_is_no_message() {
         assert!(sent.before.is_empty() && sent.after.is_empty(), "{pose:?}");
         let all = settled(&network, DIRECT).await;
         assert!(all.iter().all(|m| m.text != "no"));
+        // Nor of a file big enough to go up over time.
+        network
+            .write(|state| {
+                state.rt.refusals = ["Too big".to_owned()].into();
+                Ok(())
+            })
+            .expect("set");
+        let big: crm_chat_core::Upload = serde_json::from_value(serde_json::json!({
+            "kind": "document",
+            "name": "big.bin",
+            "data": "AAAA".repeat(512 * 1024),
+        }))
+        .expect("an upload");
+        let answer = network.send_media(A, DIRECT, big).await;
+        assert_eq!(answer.expect_err("refused").to_string(), "Too big");
+        let all = settled(&network, DIRECT).await;
+        assert!(all.iter().all(|m| m.media.is_none()), "{pose:?}");
         // The next one goes.
         sent_as(&network, "yes").await.answer.expect("sent");
     }
