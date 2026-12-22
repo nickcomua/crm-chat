@@ -74,6 +74,8 @@ static TELEGRAM: std::sync::Mutex<Option<std::sync::Arc<crm_chat_telegram::Clien
 fn telegram_at(
     root: std::path::PathBuf,
 ) -> Result<std::sync::Arc<crm_chat_telegram::Client>, String> {
+    #[cfg(feature = "mock-network")]
+    mock::no_real_network::<()>()?;
     let mut guard = TELEGRAM.lock().expect("telegram state");
     if let Some(client) = guard.as_ref() {
         return Ok(std::sync::Arc::clone(client));

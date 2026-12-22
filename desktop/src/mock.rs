@@ -15,6 +15,12 @@
 //! (`Registry::new`): the mock stands in for the network it poses as, whose
 //! contract commands all reach the mock. "The UI half" in
 //! `docs/plans/network-contract.md` has the reasons.
+//!
+//! **No real network.** A test build reaches none, whatever a scenario or a
+//! person at the app presses: the real networks are not registered
+//! (`dispatch.rs`), a command the mock does not answer is refused
+//! (`answer`, from `networks.rs`), Telegram's own client does not open
+//! (`telegram_at`, `lib.rs`), nor does a login window (`login_window.rs`).
 
 use crate::dispatch::Make;
 
@@ -30,10 +36,23 @@ fn pose() -> crm_chat_core::Network {
     named("CRM_CHAT_MOCK_AS").unwrap_or(crm_chat_core::Network::Telegram)
 }
 
-/// Whether a mock stands in for `network` in this run: nothing the page
-/// asks of it may reach the real one, its login least of all.
-pub(crate) fn stands_in(network: crm_chat_core::Network) -> bool {
-    network == pose() || named("CRM_CHAT_MOCK_ALSO") == Some(network)
+/// Refuses what needs a real network.
+pub(crate) fn no_real_network<T>() -> Result<T, String> {
+    Err(format!(
+        "This is a test build: it reaches no real network, only the mock's {}.",
+        pose().as_str()
+    ))
+}
+
+/// Answers a network's command that is not the mock's, without the network:
+/// none keeps an account here (the page asks every network as it starts),
+/// and anything else is refused, the start of a login first of all.
+pub(crate) fn answer(command: &str) -> Result<serde_json::Value, String> {
+    if command.ends_with("_restore") {
+        Ok(serde_json::json!([]))
+    } else {
+        no_real_network()
+    }
 }
 
 /// The network an environment variable names.
@@ -201,9 +220,29 @@ mod tests {
     use crm_chat_core::Network;
 
     #[test]
-    fn the_mock_stands_in_for_the_network_it_poses_as() {
-        // No variable set: Telegram, and no second mock.
-        assert!(super::stands_in(Network::Telegram));
-        assert!(!super::stands_in(Network::WhatsApp));
+    fn telegrams_own_client_does_not_open() {
+        let root = std::env::temp_dir().join(format!("crm-chat-tdlib-{}", std::process::id()));
+        assert!(crate::telegram_at(root.clone()).is_err());
+        assert!(!root.exists());
+    }
+
+    #[test]
+    fn a_command_the_mock_does_not_answer_is_refused() {
+        for network in Network::ALL {
+            let name = network.as_str();
+            assert_eq!(
+                super::answer(&format!("{name}_restore")),
+                Ok(serde_json::json!([]))
+            );
+            for command in [
+                "begin_login",
+                "submit",
+                "submit_code",
+                "clone_login",
+                "load_account",
+            ] {
+                assert!(super::answer(&format!("{name}_{command}")).is_err());
+            }
+        }
     }
 }
