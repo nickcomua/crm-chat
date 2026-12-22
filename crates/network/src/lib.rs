@@ -458,11 +458,18 @@ pub trait Network: MaybeSendSync {
         false
     }
 
-    /// A photo arrives with the bytes sent. A network that re-encodes
-    /// photos (Telegram makes every one a JPEG of its own) answers false:
-    /// the photo arrives as the same picture, of the same size, not the
-    /// same file. Other files keep their bytes everywhere.
-    fn keeps_photo_bytes(&self) -> bool {
+    /// The kind a file sent as `kind` is once it is in the chat, on a network
+    /// without that kind of its own (Instagram: a GIF is a video).
+    fn arrives_as(&self, kind: MediaKind) -> MediaKind {
+        kind
+    }
+
+    /// A file of `kind` arrives with the bytes sent. A network that makes its
+    /// own of a kind (Telegram makes every photo a JPEG of its own) answers
+    /// false for it: it arrives as the same picture, video or sound, not the
+    /// same file.
+    fn keeps_bytes(&self, kind: MediaKind) -> bool {
+        let _ = kind;
         true
     }
 

@@ -89,9 +89,11 @@ fn shown(emoji: &str, text: &str, about: &str) -> String {
 }
 
 /// The emoji and text of the first text status in an answer, both "" for
-/// none or one that ran out by `now` (Unix seconds).
-fn text_status_in(answer: &Value, now: i64) -> (String, String) {
-    let status = &answer["xwa2_text_status_list"][0];
+/// none or one that ran out by `now` (Unix seconds); `None` for an answer of
+/// another shape.
+fn text_status_in(answer: &Value, now: i64) -> Option<(String, String)> {
+    let status = answer["xwa2_text_status_list"].as_array()?.first();
+    let status = status.unwrap_or(&Value::Null);
     let number = |value: &Value| {
         let text = value.as_str().and_then(|text| text.parse().ok());
         value.as_i64().or(text)
@@ -99,16 +101,16 @@ fn text_status_in(answer: &Value, now: i64) -> (String, String) {
     let lasts = number(&status["ephemeral_duration_sec"]).filter(|seconds| *seconds > 0);
     if let (Some(set), Some(lasts)) = (number(&status["last_update_time"]), lasts) {
         if set.saturating_add(lasts) <= now {
-            return Default::default();
+            return Some(Default::default());
         }
     }
     let emoji = &status["emoji"];
     let emoji = emoji.as_str().or_else(|| emoji["content"].as_str());
     let text = status["text"].as_str();
-    (
+    Some((
         emoji.unwrap_or_default().to_owned(),
         text.unwrap_or_default().to_owned(),
-    )
+    ))
 }
 
 impl WhatsApp {
@@ -125,16 +127,15 @@ impl WhatsApp {
         let now = std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
             .map_or(0, |since| since.as_secs() as i64);
-        Ok(text_status_in(&answer.data.unwrap_or_default(), now))
+        text_status_in(&answer.data.unwrap_or_default(), now)
+            .ok_or_else(|| wa_error("the text status came in an unknown form"))
     }
 
-    /// Someone's about as WhatsApp shows it, this account's own too; an
-    /// error only when WhatsApp answered neither question.
-    pub(crate) async fn about(&self, jid: &Jid) -> Result<String, Error> {
-        let key = ids::bare(jid).to_string();
-        if let Some(text) = self.inner.asked_for.abouts.get(&key) {
-            return Ok(text);
-        }
+    /// Asks for someone's newer and older about.
+    async fn abouts(
+        &self,
+        jid: &Jid,
+    ) -> Result<(Result<(String, String), Error>, Result<String, Error>), Error> {
         let client = self.ready_client().await?;
         let contacts = client.contacts();
         let (newer, older) = tokio::join!(
@@ -146,13 +147,39 @@ impl WhatsApp {
                 .find_map(|info| info.status)
                 .unwrap_or_default()
         });
-        let text = match (newer, older) {
-            (Err(_), Err(error)) => return Err(error),
-            (newer, older) => {
-                let (emoji, text) = newer.unwrap_or_default();
-                shown(&emoji, &text, &older.unwrap_or_default())
+        Ok((newer, older))
+    }
+
+    /// Someone's about as WhatsApp shows it, from the question it answered
+    /// when it answered only one. Kept only when it answered both.
+    pub(crate) async fn about(&self, jid: &Jid) -> Result<String, Error> {
+        let key = ids::bare(jid).to_string();
+        if let Some(text) = self.inner.asked_for.abouts.get(&key) {
+            return Ok(text);
+        }
+        match self.abouts(jid).await? {
+            (Ok((emoji, text)), Ok(older)) => {
+                let text = shown(&emoji, &text, &older);
+                self.inner.asked_for.abouts.keep(&key, text.clone());
+                Ok(text)
             }
-        };
+            (Ok((emoji, text)), Err(_)) => Ok(shown(&emoji, &text, "")),
+            (Err(_), older) => Ok(shown("", "", &older?)),
+        }
+    }
+
+    /// This account's own about, or an error when either question went
+    /// unanswered: it is what the person edits, so a guess would have them
+    /// write over a text they never saw.
+    async fn own_about(&self) -> Result<String, Error> {
+        let jid = self.own_jid()?;
+        let key = jid.to_string();
+        if let Some(text) = self.inner.asked_for.abouts.get(&key) {
+            return Ok(text);
+        }
+        let (newer, older) = self.abouts(&jid).await?;
+        let (emoji, text) = newer?;
+        let text = shown(&emoji, &text, &older?);
         self.inner.asked_for.abouts.keep(&key, text.clone());
         Ok(text)
     }
@@ -218,8 +245,7 @@ impl WhatsApp {
 impl Accounts {
     pub async fn own_bio(&self, id: &str) -> Result<BioText, String> {
         let live = self.live(id).await?;
-        let me = live.whatsapp.own_jid().map_err(|e| e.to_string())?;
-        let about = live.whatsapp.about(&me).await;
+        let about = live.whatsapp.own_about().await;
         Ok(ABOUT.with(about.map_err(|error| error.to_string())?))
     }
 
@@ -367,14 +393,16 @@ mod tests {
                 "text": "At the lake",
             }] })
         };
-        let lake = |emoji: &str| (emoji.to_owned(), "At the lake".to_owned());
+        let lake = |emoji: &str| Some((emoji.to_owned(), "At the lake".to_owned()));
         assert_eq!(text_status_in(&answer(-1, Value::Null), 5000), lake(""));
         let wave = json!({ "content": "🌊" });
         assert_eq!(text_status_in(&answer(-1, wave), 5000), lake("🌊"));
         assert_eq!(text_status_in(&answer(60, Value::Null), 1059), lake(""));
-        let none = (String::new(), String::new());
+        let none = Some((String::new(), String::new()));
         assert_eq!(text_status_in(&answer(60, Value::Null), 1060), none);
-        assert_eq!(text_status_in(&Value::Null, 0), none);
+        let nobody = json!({ "xwa2_text_status_list": [] });
+        assert_eq!(text_status_in(&nobody, 0), none);
+        assert_eq!(text_status_in(&Value::Null, 0), None);
     }
 
     #[test]

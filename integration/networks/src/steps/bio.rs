@@ -6,12 +6,12 @@
 //! scenario's last step. When a step before it fails, the run puts it back
 //! at its end ([`crate::hands::take_down`]).
 
-use anyhow::{anyhow, ensure, Context as _, Result};
+use anyhow::{anyhow, bail, ensure, Context as _, Result};
 use crm_chat_network::{Network, OwnBio};
 
 use super::Args;
 use crate::eventually;
-use crate::sentence::ChatRef;
+use crate::sentence::{ChatRef, Side};
 use crate::world::World;
 
 /// What the steps noted.
@@ -65,22 +65,75 @@ async fn b_sees_of_a(w: &World) -> Result<String> {
         .bio)
 }
 
+/// A bio as it was before the run changed it. Refuses when it cannot be
+/// read for certain, since what is not known cannot be put back: the
+/// account and the other side must read the same, and no bio this run wrote
+/// may have read back as something else.
+async fn known_before(w: &World, side: Side) -> Result<String> {
+    if let Some(why) = &w.run.up.lock().await.bios_unread {
+        bail!("no bio is changed any more: {why}");
+    }
+    let (network, id) = match side {
+        Side::A => (w.a.as_ref(), &w.aid),
+        Side::B => (w.b_other.network.as_ref(), &w.b_other.id),
+    };
+    let own = own(network)?
+        .own_bio(id)
+        .await
+        .context("the bio cannot be read, so it is not changed")?
+        .text;
+    let first = {
+        let up = w.run.up.lock().await;
+        match side {
+            Side::A => up.a_bio.is_none(),
+            Side::B => up.b_bio.is_none(),
+        }
+    };
+    if first {
+        let seen = match side {
+            Side::A => b_sees_of_a(w).await?,
+            Side::B => profile_says(w, &ChatRef::Direct).await?,
+        };
+        ensure!(
+            seen == own,
+            "{side:?}'s bio is not changed: it reads {own:?} there and {seen:?} from the other side"
+        );
+    }
+    Ok(own)
+}
+
+/// Writes a bio and reads it back; when it reads as something else, the run
+/// changes no bio again.
+async fn write(w: &World, side: Side, text: &str) -> Result<()> {
+    let (network, id) = match side {
+        Side::A => (w.a.as_ref(), &w.aid),
+        Side::B => (w.b_other.network.as_ref(), &w.b_other.id),
+    };
+    let bio = own(network)?;
+    let answer = bio.set_own_bio(id, text).await?.text;
+    ensure!(
+        answer == text,
+        "set {text:?}, and the network answered {answer:?}"
+    );
+    let now = bio.own_bio(id).await.map(|bio| bio.text);
+    if !matches!(&now, Ok(now) if now == text) {
+        let why = format!("{side:?}'s bio was set to {text:?} and reads {now:?}");
+        w.run.up.lock().await.bios_unread = Some(why.clone());
+        bail!(why);
+    }
+    Ok(())
+}
+
 /// Sets A's bio, noting the one before the scenario's first change.
 async fn change(w: &mut World, text: &str) -> Result<()> {
     if w.seen.bios.a_before.is_none() {
-        let before = own(w.a.as_ref())?.own_bio(&w.aid).await?.text;
+        let before = known_before(w, Side::A).await?;
         let mut up = w.run.up.lock().await;
         up.a_bio.get_or_insert_with(|| before.clone());
         drop(up);
         w.seen.bios.a_before = Some(before);
     }
-    let now = own(w.a.as_ref())?.set_own_bio(&w.aid, text).await?;
-    ensure!(
-        now.text == text,
-        "A set {text:?} and the network answered {:?}",
-        now.text
-    );
-    Ok(())
+    write(w, Side::A, text).await
 }
 
 pub async fn a_changes(w: &mut World, a: Args) -> Result<()> {
@@ -137,16 +190,12 @@ pub async fn a_puts_back(w: &mut World, _: Args) -> Result<()> {
 }
 
 pub async fn b_has(w: &mut World, a: Args) -> Result<()> {
-    let id = w.b_other.id.clone();
-    let network = w.b_other.network.clone();
-    let bio = own(network.as_ref())?;
-    let before = bio.own_bio(&id).await?.text;
+    let before = known_before(w, Side::B).await?;
     let mut up = w.run.up.lock().await;
     up.b_bio.get_or_insert_with(|| before.clone());
     drop(up);
-    bio.set_own_bio(&id, a.text(0)).await?;
     w.seen.bios.b_before.get_or_insert(before);
-    Ok(())
+    write(w, Side::B, a.text(0)).await
 }
 
 pub async fn b_puts_back(w: &mut World, _: Args) -> Result<()> {

@@ -677,10 +677,20 @@ impl World {
             Named::Last(side, kind) => history
                 .iter()
                 .rev()
-                .find(|m| m.outgoing == (*side == Side::A) && is_kind(m, *kind))
+                .find(|m| m.outgoing == (*side == Side::A) && self.is_kind(m, *kind))
                 .cloned()
                 .ok_or_else(|| anyhow!("no {kind:?} from {side:?} in chat {chat_id}")),
         }
+    }
+
+    /// Whether a message is of a kind the scenarios name, as the network
+    /// shows that kind.
+    pub fn is_kind(&self, message: &Message, kind: Kind) -> bool {
+        let shown = self.a.arrives_as(kind.media());
+        message
+            .media
+            .as_ref()
+            .is_some_and(|media| media.kind == shown && (kind != Kind::ViewOnce || media.secret))
     }
 
     // B's side.
@@ -782,7 +792,7 @@ impl World {
                 .iter()
                 .rev()
                 // At B, B's own messages are the outgoing ones.
-                .find(|m| m.outgoing == (*side == Side::B) && is_kind(m, *kind))
+                .find(|m| m.outgoing == (*side == Side::B) && self.is_kind(m, *kind))
                 .cloned()
                 .ok_or_else(|| anyhow!("B has no {kind:?} from {side:?}")),
         }
@@ -929,14 +939,6 @@ pub async fn topic_id(network: &dyn Network, id: &str, forum: &str, topic: &str)
         .find(|t| t.info.name == topic)
         .map(|t| format!("{forum}~t{}", t.info.id))
         .ok_or_else(|| anyhow!("the forum {forum} has no topic {topic:?}"))
-}
-
-/// Whether a message is of a kind the scenarios name.
-pub fn is_kind(message: &Message, kind: Kind) -> bool {
-    message
-        .media
-        .as_ref()
-        .is_some_and(|media| media.kind == kind.media() && (kind != Kind::ViewOnce || media.secret))
 }
 
 /// Bytes of a given size that differ per run (so a network cannot

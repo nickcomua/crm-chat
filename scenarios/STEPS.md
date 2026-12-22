@@ -341,10 +341,10 @@ and A's typing and online status.
 
 | Step | Network half | UI half |
 |---|---|---|
-| `A receives a {kind} from B in {chat}` | an incoming message whose `media.kind` is that kind | the bubble shows that kind (img, Play video, the waveform, the circle, the file name) |
+| `A receives a {kind} from B in {chat}` | an incoming message whose `media.kind` is that kind (or the kind the network makes of it, `arrives_as`) | the bubble shows that kind (img, Play video, the waveform, the circle, the file name) |
 | `A receives a voice message of {n} seconds from B in {chat}` | that kind, `duration` within ±1 s | the length by the waveform |
 | `A receives an album of {n} photos from B in {chat}` | {n} messages sharing one `album` id | one grouped bubble with {n} photos |
-| `{msg} downloads whole, with the bytes B sent` | `file(A, file_id)` gives a file whose hash equals the sample's (a photo on a network that re-encodes photos, `keeps_photo_bytes` false: a picture of the same size) | the page's file loads; the saved copy's hash matches |
+| `{msg} downloads whole, with the bytes B sent` | `file(A, file_id)` gives a file whose hash equals the sample's (where the network makes a file of its own of that kind, `keeps_bytes` false: a picture of the same size, a video of the same size and length, a voice message with the same sound) | the page's file loads; the saved copy's hash matches |
 | `{msg} has the caption {text}` | the message's `text` | the text under the media |
 | `{msg} belongs to the pack {text}` | the sticker's set | the pack it opens |
 | `A sees download progress for {msg}` / `A sees upload progress for {msg}` | `Progress` events between 0 and 100% | the ring or bar on the bubble |
