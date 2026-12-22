@@ -315,6 +315,27 @@ async fn topic_unread(topic: &types::ForumTopic, chat: i64, client_id: i32) -> i
     i32::try_from(counted).unwrap_or(i32::MAX).max(1)
 }
 
+/// The account's own newest message in a forum topic, to be read along with
+/// `ids`. Once it wrote there TDLib takes all before as read and tells
+/// Telegram nothing of them being read, so the topic would stay unread on
+/// Telegram, and in the list that comes from there, for good.
+pub(crate) async fn answered(
+    chat_id: &str,
+    td_chat_id: i64,
+    ids: &[i64],
+    client_id: i32,
+) -> Option<i64> {
+    let Some(Thread::Topic(topic)) = Thread::of(chat_id) else {
+        return None;
+    };
+    let enums::ForumTopic::ForumTopic(topic) =
+        functions::get_forum_topic(td_chat_id, topic, client_id)
+            .await
+            .ok()?;
+    let last = topic.last_message?;
+    (last.is_outgoing && ids.iter().all(|id| *id < last.id)).then_some(last.id)
+}
+
 /// The most messages [`topic_unread`] counts.
 const UNREAD_PAGE: i32 = 100;
 

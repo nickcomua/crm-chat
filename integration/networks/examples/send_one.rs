@@ -2,12 +2,14 @@
 //!
 //! ```text
 //! cargo run -p crm-chat-integration-networks --example send_one -- NETWORK ACCOUNT chats
+//! cargo run -p crm-chat-integration-networks --example send_one -- NETWORK ACCOUNT media CHAT_ID
 //! cargo run -p crm-chat-integration-networks --example send_one -- NETWORK ACCOUNT send CHAT_ID TEXT…
 //! ```
 //!
 //! The account is `$CRM_CHAT_TEST_ACCOUNTS/NETWORK/ACCOUNT` (default
 //! `~/.local/share/crm-chat-dev`). `chats` lists the private chats' ids
-//! and titles; `send` sends one text and waits a little for it to leave.
+//! and titles; `media` says which files the chat's newest messages have;
+//! `send` sends one text and waits a little for it to leave.
 
 use std::path::PathBuf;
 use std::time::Duration;
@@ -19,7 +21,9 @@ use crm_chat_core::SendOptions;
 async fn main() -> Result<()> {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let [network, account, command, rest @ ..] = args.as_slice() else {
-        return Err(anyhow!("NETWORK ACCOUNT (chats | send CHAT_ID TEXT…)"));
+        return Err(anyhow!(
+            "NETWORK ACCOUNT (chats | media CHAT_ID | send CHAT_ID TEXT…)"
+        ));
     };
     let root = std::env::var_os("CRM_CHAT_TEST_ACCOUNTS")
         .map(PathBuf::from)
@@ -56,6 +60,23 @@ async fn main() -> Result<()> {
                 }
             }
         }
+        ("media", [chat]) => {
+            for message in net.messages(&id, chat, None).await? {
+                let Some(media) = &message.media else {
+                    continue;
+                };
+                println!(
+                    "{}\t{}\t{:?}\t{}\t{} bytes\t{} s\t{}",
+                    message.date,
+                    if message.outgoing { "sent" } else { "received" },
+                    media.kind,
+                    media.mime,
+                    media.size,
+                    media.duration,
+                    media.name,
+                );
+            }
+        }
         ("send", [chat, text @ ..]) if !text.is_empty() => {
             let sent = net
                 .send_message(&id, chat, &text.join(" "), None, &SendOptions::default())
@@ -63,7 +84,7 @@ async fn main() -> Result<()> {
             println!("sent {}", sent.id);
             tokio::time::sleep(Duration::from_secs(5)).await;
         }
-        _ => return Err(anyhow!("chats | send CHAT_ID TEXT…")),
+        _ => return Err(anyhow!("chats | media CHAT_ID | send CHAT_ID TEXT…")),
     }
     net.close().await;
     Ok(())

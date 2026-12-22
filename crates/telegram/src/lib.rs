@@ -1317,13 +1317,14 @@ impl Client {
     ) -> Result<(), String> {
         let client_id = self.ready_client(id)?;
         let td_chat_id = chat_tdlib_id(id, chat_id)?;
-        let ids = message_ids
+        let mut ids = message_ids
             .iter()
             .filter_map(|message| message.parse::<i64>().ok())
             .collect::<Vec<_>>();
         if ids.is_empty() {
             return Ok(());
         }
+        ids.extend(threads::answered(chat_id, td_chat_id, &ids, client_id).await);
         functions::view_messages(
             td_chat_id,
             ids,
