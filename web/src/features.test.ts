@@ -673,6 +673,63 @@ test('a found message opens its chat on the history around it', () => {
   }).pipe(Effect.scoped, Effect.runSync)
 })
 
+test('back at the newest messages, a page asked further up joins nothing', () => {
+  Effect.gen(function* () {
+    const s = yield* Story.make(App, {})
+    s.given(signedIn).send(
+      Message.ClickedFoundMessage({ chatId: 'a:2', messageId: '7340032' }),
+    )
+    const around = Message.LoadedAround({
+      id: 'a:2',
+      messageId: '7340032',
+      lines: [line('6291456', 'before'), line('7340032', 'the invoice')],
+      oldestId: '6291456',
+      newest: false,
+    })
+    const texts = () =>
+      s.model.faces
+        .find(item => item.id === 'a:2')
+        ?.lines.map(item => item.text)
+    s.resolve(LoadAround, around).resolve(MarkRead, quiet)
+    // Pages both ways are on their way when the thread leaves for the end.
+    s.send(Message.ScrolledThreadEnd({ id: 'a:2' }))
+      .keepPending(LoadNewer)
+      .send(Message.ScrolledThread({ id: 'a:2', first: 0, atEnd: false }))
+      .keepPending(LoadHistory)
+      .send(Message.ClickedScrollDown())
+      .keepPending(LoadHistory)
+    expect(texts()).toEqual([])
+    s.resolve(
+      LoadNewer,
+      Message.LoadedNewer({
+        id: 'a:2',
+        lines: [line('8388608', 'after')],
+        complete: false,
+      }),
+    ).resolve(
+      LoadHistory,
+      Message.LoadedHistory({
+        id: 'a:2',
+        lines: [line('5242880', 'long ago')],
+        older: true,
+        before: '6291456',
+        oldestId: '5242880',
+      }),
+    )
+    expect(texts()).toEqual([])
+    s.resolve(
+      LoadHistory,
+      Message.LoadedHistory({
+        id: 'a:2',
+        lines: [line('9437184', 'newest')],
+        oldestId: '9437184',
+      }),
+    ).resolve(MarkRead, quiet)
+    expect(texts()).toEqual(['newest'])
+    expect(s.model.faces.find(item => item.id === 'a:2')?.newer).toBeUndefined()
+  }).pipe(Effect.scoped, Effect.runSync)
+})
+
 /** A channel post Ann forwarded, and where Telegram says it came from. */
 const newsPost = {
   from: 'News',

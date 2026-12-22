@@ -89,6 +89,13 @@ Feature: Moving around
     When A opens the Forwarded from of "go to the original" in A's own notes
     Then "go to the original" shows highlighted in the chat with B
 
+  Scenario: A message sent from further up the chat shows at once
+    Given the chat with B has at least 2 pages of history
+    And A has the chat with B open
+    When A scrolls up the chat and sends "from up here"
+    Then "from up here" shows in the thread
+    And the newest message shows
+
   @needs:firstMessage
   Scenario: Go to first message shows its progress, then the first message
     Given the chat with B has at least 3 pages of history

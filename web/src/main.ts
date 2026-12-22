@@ -970,7 +970,7 @@ export const LoadHistory = Command.make(
       Effect.map(([messages, pinned]) =>
         Message.LoadedHistory({
           id: chatId,
-          older: before !== undefined,
+          ...(before === undefined ? {} : { older: true, before }),
           // Service messages are not shown, but still move the cursor.
           oldestId: messages[0]?.id,
           complete: messages.length === 0,
@@ -3499,6 +3499,22 @@ const sentLine = (
   line: ChatLine,
   localUrl: string | undefined,
 ): Component.Step<Model, Message, never> => {
+  const next = addSentLine($, id, line, localUrl)
+  const left =
+    !next.model.threadAtEnd ||
+    next.model.faces.find(face => face.id === id)?.newer !== undefined
+  // Sent from further up: the thread goes to it, as in Telegram's apps.
+  return left && Option.contains(next.model.maybeOpenChatId, id)
+    ? toNewest(next)
+    : next
+}
+
+const addSentLine = (
+  $: Component.Step<Model, Message, never>,
+  id: string,
+  line: ChatLine,
+  localUrl: string | undefined,
+): Component.Step<Model, Message, never> => {
   // The live update already swapped this temporary id for the server's.
   if (line.id !== undefined && $.model.replacedIds.includes(line.id)) {
     return $
@@ -3553,6 +3569,48 @@ const sentLine = (
     },
   })
   return loadLineAssets(next, $.model.selectedAccountId, [line])
+}
+
+/** Back to the newest messages: reload them when the thread left them. */
+const toNewest = (
+  $: Component.Step<Model, Message, never>,
+): Component.Step<Model, Message, never> => {
+  const { model } = $
+  if (Option.isNone(model.maybeOpenChatId)) {
+    return $
+  }
+  const chatId = model.maybeOpenChatId.value
+  const face = model.faces.find(item => item.id === chatId)
+  // The thread scrolls to its newest message (the end's target changes).
+  const next = $.evolve({
+    jump: Option.none(),
+    endNonce: nonce => nonce + 1,
+    threadAtEnd: true,
+  })
+  if (
+    face?.newer === undefined ||
+    model.fixturePreview ||
+    model.selectedAccountId === ''
+  ) {
+    return next
+  }
+  return next
+    .evolve({
+      faces: faces =>
+        faces.map(item => {
+          if (item.id !== chatId) {
+            return item
+          }
+          const { newer: _newer, oldestId: _oldest, ...rest } = item
+          return {
+            ...rest,
+            lines: [],
+            older: 'Idle' as const,
+            history: 'Loading' as const,
+          }
+        }),
+    })
+    .run(LoadHistory.make({ accountId: model.selectedAccountId, chatId }))
 }
 
 // A forum topic or a post's comments opens and closes as a chat does
@@ -4989,8 +5047,19 @@ export const update = AppDef.update({
       account.id,
       avatarFiles(faces ?? []),
     ),
-  LoadedHistory: ($, { id, lines, older, oldestId, complete, pinned }) => {
+  LoadedHistory: (
+    $,
+    { id, lines, older, before, oldestId, complete, pinned },
+  ) => {
     const network = networkOfChat($.model, id)
+    // An older page of messages the thread has left since (a jump, back to
+    // the newest): joined here, those between would be missing.
+    if (
+      before !== undefined &&
+      $.model.faces.find(face => face.id === id)?.oldestId !== before
+    ) {
+      return $
+    }
     const next = $.evolve({
       pinnedBar: bar =>
         older === true
@@ -5181,6 +5250,10 @@ export const update = AppDef.update({
     )
   },
   LoadedNewer: ($, { id, lines, complete }) => {
+    // The page after messages the thread has left since: not shown, not read.
+    if ($.model.faces.find(face => face.id === id)?.newer !== 'Loading') {
+      return $
+    }
     const next = $.evolve({
       faces: faces =>
         faces.map(face => {
@@ -5256,40 +5329,7 @@ export const update = AppDef.update({
       lines,
     )
   },
-  // Back to the newest messages: reload them when the thread left them.
-  ClickedScrollDown: $ => {
-    const { model } = $
-    if (Option.isNone(model.maybeOpenChatId)) {
-      return $
-    }
-    const chatId = model.maybeOpenChatId.value
-    const face = model.faces.find(item => item.id === chatId)
-    // The thread scrolls to its newest message (the end's target changes).
-    const next = $.evolve({
-      jump: Option.none(),
-      endNonce: nonce => nonce + 1,
-      threadAtEnd: true,
-    })
-    if (
-      face?.newer === undefined ||
-      model.fixturePreview ||
-      model.selectedAccountId === ''
-    ) {
-      return next
-    }
-    return next
-      .evolve({
-        faces: faces =>
-          faces.map(item => {
-            if (item.id !== chatId) {
-              return item
-            }
-            const { newer: _newer, ...rest } = item
-            return { ...rest, lines: [], history: 'Loading' as const }
-          }),
-      })
-      .run(LoadHistory.make({ accountId: model.selectedAccountId, chatId }))
-  },
+  ClickedScrollDown: $ => toNewest($),
   OpenedMessageMenu: ($, { chatId, messageId, x, y }) => {
     const { model } = $
     // In selection mode a press picks the message instead.

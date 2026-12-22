@@ -241,6 +241,8 @@ export const Message = UiSchema.TaggedEnum({
     lines: Schema.Array(ChatLine),
     // A page of older messages to put before the loaded ones.
     older: Schema.optional(Schema.Boolean),
+    // The message that page was asked before.
+    before: Schema.optional(Schema.String),
     // The page's oldest message id, including messages without text.
     oldestId: Schema.optional(Schema.String),
     // No messages before this page.

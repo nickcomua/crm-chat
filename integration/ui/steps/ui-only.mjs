@@ -183,6 +183,16 @@ const focusInDialog = w =>
 const firstField = (w, label) =>
   eventually(DEFAULT, () => w.page.evaluate(name => document.activeElement?.getAttribute('aria-label') === name, label), `the field ${label} has the focus`)
 
+/** The open thread is at its end, with no button to go there. */
+const atNewest = w =>
+  eventually(DEFAULT, () => w.page.evaluate(() => {
+    const thread = document.querySelector('.tg-open-chat .tg-scroll')
+    if (thread === null || document.querySelector('[data-message-id]') === null) return false
+    const below = Math.round(thread.scrollHeight - thread.clientHeight - thread.scrollTop)
+    const button = document.querySelector('[aria-label="Scroll to newest messages"]') !== null
+    return (below < 8 && !button) || { below, button }
+  }), 'the thread shows its newest message')
+
 /** Takes the focus from whatever has it. */
 const blurred = w => w.page.evaluate(() => void (document.activeElement instanceof HTMLElement && document.activeElement.blur()))
 
@@ -322,7 +332,14 @@ export const uiOnly = [
   ],
   [/^"([^"]*)" plays its animation$/u, async w => eventually(DEFAULT, async () => (await w.page.locator('.tg-big-emoji [data-lottie=playing]').count()) > 0, 'the animation plays')],
   [/^"([^"]*)" shows big, without a bubble$/u, async w => eventually(DEFAULT, async () => (await w.page.locator('.tg-open-chat .tg-big-emoji').count()) > 0, 'the big emoji shows')],
-  [/^the newest message shows$/u, async w => eventually(DEFAULT, async () => (await w.thread()).messages.length > 0, 'the newest message shows')],
+  [/^the newest message shows$/u, async w => atNewest(w)],
+  [/^A scrolls up the chat and sends "([^"]*)"$/u, async (w, a) => {
+    await eventually(DEFAULT, async () => {
+      await w.page.evaluate(() => document.querySelector('.tg-open-chat .tg-scroll')?.scrollTo(0, 0))
+      return (await w.page.getByRole('button', { name: 'Scroll to newest messages' }).count()) > 0
+    }, 'the thread is scrolled up')
+    await w.send(a.text(0))
+  }],
   [/^the chat with B is open$/u, async w => eventually(DEFAULT, async () => (await w.openTitle()) === w.titleOf(B_ROW), 'the chat with B is open')],
   [/^the open chat stays open$/u, async w => stays(DEFAULT, async () => (await w.openTitle()) !== undefined, 'the chat stays open')],
   [/^the app opens on the chat with B$/u, async w => eventually(DEFAULT, async () => (await w.openTitle()) === w.titleOf(B_ROW), 'the app opens on the chat with B')],
