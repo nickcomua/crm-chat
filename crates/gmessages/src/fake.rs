@@ -52,6 +52,10 @@ struct World {
     /// New groups are RCS ones, once asked for as such.
     rcs_groups: bool,
     account: Account,
+    /// RCS does not work, though conversations are of that kind.
+    no_rcs: bool,
+    /// What went through the carrier, and cost money.
+    carried: Vec<String>,
 }
 
 /// The Google account, its phone's part of a pairing, and what is to go
@@ -128,6 +132,7 @@ pub fn text(id: &str, conversation: &str, sender: &str, at: i64, words: &str) ->
 pub fn person(id: &str, name: &str, number: &str, is_me: bool) -> wire::Person {
     wire::Person {
         id: Some(wire::PersonId {
+            kind: 1,
             number: number.to_owned(),
             id: id.to_owned(),
         }),
@@ -313,6 +318,30 @@ impl Fake {
 
     pub fn rcs_groups(&self) {
         self.world().rcs_groups = true;
+    }
+
+    /// The conversation is as this from now on, and the phone says so or not.
+    pub fn becomes(&self, conversation: wire::Conversation, says: bool) {
+        let mut world = self.world();
+        world.conversations.retain(|one| one.id != conversation.id);
+        world.conversations.push(conversation.clone());
+        if says {
+            world.update(&wire::Update {
+                conversations: Some(wire::ChangedConversations {
+                    conversations: vec![conversation],
+                }),
+                ..Default::default()
+            });
+        }
+    }
+
+    pub fn no_rcs(&self) {
+        self.world().no_rcs = true;
+    }
+
+    /// What went as SMS or MMS.
+    pub fn carried(&self) -> Vec<String> {
+        self.world().carried.clone()
     }
 
     pub fn copy_first(&self) {
@@ -917,7 +946,11 @@ impl World {
                 name: ask.name.clone().unwrap_or_default(),
                 me: "1".to_owned(),
                 folder: 1,
-                kind: if group && !self.rcs_groups { 1 } else { 2 },
+                kind: if self.no_rcs || (group && !self.rcs_groups) {
+                    1
+                } else {
+                    2
+                },
                 group,
                 // As a new group is for a moment.
                 read_only: group,
@@ -998,6 +1031,27 @@ impl World {
                 } else {
                     let payload = ask.payload.unwrap();
                     assert_eq!(payload.sender, "1");
+                    let to = self
+                        .conversations
+                        .iter()
+                        .find(|one| one.id == ask.conversation);
+                    let to = to.expect("a conversation of the phone's");
+                    if to.read_only && !to.group {
+                        let answer = wire::SendAnswer { status: 2 };
+                        return self.respond(
+                            &request.id,
+                            request.action,
+                            &answer.encode_to_vec(),
+                        );
+                    }
+                    // What a real phone does without RCS: SMS, unless told
+                    // not to.
+                    let rcs = to.kind == 2 && to.send_mode == 0 && !self.no_rcs;
+                    let failed = !rcs && ask.force_rcs;
+                    if !rcs && !failed {
+                        let words = payload.parts.iter().find_map(|part| part.words.clone());
+                        self.carried.push(words.unwrap_or_default().text);
+                    }
                     let mut copy = text(
                         &format!("sent-{}", self.texts.len()),
                         &ask.conversation,
@@ -1005,6 +1059,17 @@ impl World {
                         crate::session::now(),
                         "",
                     );
+                    if !rcs {
+                        copy.kind = if payload.parts.iter().any(|part| part.file.is_some()) {
+                            3
+                        } else {
+                            1
+                        };
+                    }
+                    if failed {
+                        copy.kind = 4;
+                        copy.status.as_mut().unwrap().status = 8;
+                    }
                     copy.parts = payload.parts;
                     copy.temporary = ask.temporary;
                     copy.reply = ask.reply;
@@ -1063,7 +1128,34 @@ impl World {
             }
             22 => Vec::new(),
             19 | 23 => wire::Success2 { success: true }.encode_to_vec(),
-            15 | 38 => ok1,
+            38 => {
+                let ask = wire::React::decode(&body[..]).unwrap();
+                let about = self.texts.iter().find(|text| text.id == ask.message);
+                let about = about.expect("a message of the phone's");
+                let to = self
+                    .conversations
+                    .iter()
+                    .find(|one| one.id == about.conversation);
+                let rcs = to.is_some_and(|to| to.kind == 2 && to.send_mode == 0);
+                if !rcs || about.kind != 4 || self.no_rcs {
+                    // The others get it as a text.
+                    let emoji = ask.emoji.unwrap_or_default().emoji;
+                    self.carried.push(format!("Reacted {emoji}"));
+                }
+                ok1
+            }
+            43 => {
+                let ask = wire::GetConversation::decode(&body[..]).unwrap();
+                let found = self
+                    .conversations
+                    .iter()
+                    .find(|one| one.id == ask.conversation);
+                wire::GotConversation {
+                    conversation: found.cloned(),
+                }
+                .encode_to_vec()
+            }
+            15 => ok1,
             other => panic!("the phone was asked {other}"),
         };
         self.respond(&request.id, request.action, &answer);

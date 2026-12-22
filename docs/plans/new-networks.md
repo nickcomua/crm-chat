@@ -294,6 +294,41 @@ says, and that Google may block the pairing or act against the account, and
 decided on 2026-12-22 to send it. If a phone still refuses (codes 32, 33 and
 35), the app says so.
 
+**SMS and MMS: off until allowed (2026-12-22, the owner's decision).** The
+carrier may charge for them, so an account sends by RCS only until the person
+turns on "Allow SMS and MMS" (Settings → Accounts, or the button in such a
+chat). The switch is kept with the account on this device and starts off,
+also after a new login. It is kept to in `crates/gmessages/src/client.rs`: what
+is sent needs a `WayOut`, which only `Phone::way_out` makes. While off:
+
+- Before every send the phone is asked anew how the chat goes
+  (`GET_CONVERSATION`, action 43). Only a chat of type RCS with send mode
+  "auto" goes on; SMS, MMS, a chat the person switched to text on the phone,
+  and a phone that does not answer are refused, and nothing is left at the
+  relay. After a file's upload it is asked again.
+- The request says `forceRCS` (field 6).
+- Reactions go by the same rule: in an SMS chat a reaction is a text of its
+  own. So do the words after a picture, and a retry.
+- An SMS chat has no composer; the page says why.
+
+What that cannot rule out:
+
+- Whether a real phone keeps to `forceRCS` and fails instead of falling back
+  is concluded from what mautrix-gmessages writes about it, not seen.
+- The phone's own setting to resend a failed RCS message as text (Google
+  Messages → RCS chats → "Automatically resend as text") is the phone's; no
+  field for it is known. The page says to turn it off there.
+- A message handed to the relay while SMS was allowed still goes after the
+  switch is turned off.
+
+**Which way a message went.** The conversation's type and each message's type
+say it (RCS, SMS, MMS); the chat list marks chats by SMS, the header and the
+message field say it, and the thread says where it changes. A sender that
+takes no answers has no composer: the phone's `readOnly`, or a number it
+gives as an alphanumeric sender or a service (kinds 4, 13, 14), never the
+name's looks. A group's `readOnly` is not taken as that: a new RCS group has it
+for a moment.
+
 **Checked offline.** Against a relay and phone in `fake.rs`, which check the
 token, the encryption, the signature of a renewal and the acknowledgements:
 pairing (also the wrong emoji, a phone that
@@ -399,7 +434,9 @@ Only on the person's own phone:
 To an own number:
 
 6. A text by RCS; delivered and read show. Then a reply, a reaction, and
-   taking it back. Then a text by SMS.
+   taking it back. Look under each on the phone: it must say RCS.
+   Then, and only if a text may cost money: allow SMS and MMS under Accounts,
+   and a text by SMS. Turn it off again: that chat has no message field.
 7. A photo without words, then one with words: by RCS the words arrive as a
    second message.
 8. "New chat" with a typed number that has no conversation yet.

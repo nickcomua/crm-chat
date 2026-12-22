@@ -8,7 +8,7 @@ use crm_chat_core::{
     Upload,
 };
 use crm_chat_network::{
-    async_trait, DeleteChats, Error, GroupAdmin, MarkUnread, MatchContacts, OwnBio, OwnPhotos,
+    async_trait, CarrierTexts, DeleteChats, Error, GroupAdmin, MarkUnread, MatchContacts, OwnBio, OwnPhotos,
     People, PinChats, Posts, ProfilePhotos, Profiles, Requests, Result, Stories,
 };
 
@@ -374,5 +374,16 @@ impl<P: Protocol> Stories for Accounts<P> {
 impl<P: Protocol> Posts for Accounts<P> {
     async fn posts(&self, id: &str, user: &str, from: Option<&str>) -> Result<PostPage> {
         self.live(id)?.client.posts(user, from).await
+    }
+}
+
+#[async_trait]
+impl<P: Protocol> CarrierTexts for Accounts<P> {
+    async fn carrier_texts(&self, id: &str) -> Result<bool> {
+        self.live(id)?.client.carrier_texts().await
+    }
+
+    async fn set_carrier_texts(&self, id: &str, on: bool) -> Result<()> {
+        self.live(id)?.client.set_carrier_texts(on).await
     }
 }

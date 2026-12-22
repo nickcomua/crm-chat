@@ -206,6 +206,9 @@ pub struct Msg {
     /// Why the network refused it: it stays pending, marked failed.
     #[serde(default)]
     pub failed: Option<String>,
+    /// The way it went (`crate::carriage`).
+    #[serde(default)]
+    pub carriage: Option<crm_chat_core::Carriage>,
     /// For a copy in someone's notes: the chat it was forwarded from.
     pub saved_from: Option<String>,
     pub pinned: bool,
@@ -243,6 +246,12 @@ pub struct ChatData {
     /// The chat keeps its content from being forwarded.
     #[serde(default)]
     pub protected: bool,
+    /// The way its messages go, once set, and whether its sender takes no
+    /// answers (`crate::carriage`).
+    #[serde(default)]
+    pub carriage: Option<crm_chat_core::Carriage>,
+    #[serde(default)]
+    pub one_way: bool,
     pub last_seq: u64,
     /// The one of A's accounts whose chat it is; all of them otherwise
     /// (`crate::heavy`).
@@ -287,6 +296,8 @@ impl ChatData {
             discussion: None,
             request_for: None,
             protected: false,
+            carriage: None,
+            one_way: false,
             last_seq: 0,
             account: None,
             photo: None,
@@ -443,6 +454,9 @@ pub struct World {
     /// Profile photos, stories and posts (`crate::stories`).
     #[serde(default)]
     pub social: crate::stories::Social,
+    /// A's accounts that may send SMS and MMS (`crate::carriage`).
+    #[serde(default)]
+    pub carrier_texts: BTreeSet<String>,
     /// Made by `crate::heavy`: written to disk only when asked.
     #[serde(default)]
     pub heavy: bool,
@@ -1188,6 +1202,8 @@ impl State {
                 .messages
                 .iter()
                 .any(|m| m.scheduled.is_some() && m.from == who.user),
+            carriage: self.carriage_of(chat),
+            closed: self.closed_for(chat, who),
             // "@a" is A's; no other mention is made here.
             mentions: if who.user == A
                 && crate::poses::has(self.pose, crm_chat_network::vocabulary::MENTIONS)
@@ -1408,6 +1424,7 @@ impl State {
             scheduled: m.scheduled,
             link_preview: None,
             link_media: m.link_media.clone(),
+            carriage: m.carriage,
         }
     }
 
@@ -1675,6 +1692,9 @@ impl State {
         content: Content,
     ) -> Result<u64> {
         let user = who.user.to_owned();
+        if self.world.chats.contains_key(key) {
+            self.open_for(key, who)?;
+        }
         if !self.world.chats.contains_key(key) && key == keys::STRANGER && user == C {
             let mut chat = ChatData::new(keys::STRANGER, ChatKind::Dialog, "", &[A, C], C);
             chat.dialog = Some("plain".into());
@@ -1718,6 +1738,8 @@ impl State {
                 member.hidden = false;
             }
         }
+        let carriage = self.way_of(self.chat(key)?, content.media.is_some());
+        let chat = self.chat_mut(key)?;
         let id = chat.next_id;
         chat.next_id += ID_STEP;
         let expires = (chat.auto_delete > 0).then(|| now + chat.auto_delete);
@@ -1747,6 +1769,7 @@ impl State {
             uploading,
             saved_from: content.saved_from,
             expires,
+            carriage,
             ..Msg::default()
         });
         if let Some(schedule) = content.schedule {
@@ -1842,6 +1865,7 @@ impl State {
     /// A message this device sent that the network refused is sent again;
     /// `false` when it is none.
     pub fn resend(&mut self, account: &str, key: &str, id: u64) -> Result<bool> {
+        self.open_for(key, Who::device(account))?;
         let id = self.waiting(key, id);
         let pose = self.pose;
         let chat = self.chat_mut(key)?;
@@ -2259,6 +2283,8 @@ impl State {
     }
 
     pub fn react(&mut self, who: Who, key: &str, id: u64, emoji: &str, add: bool) -> Result<()> {
+        // Through the carrier a reaction is a text of its own.
+        self.open_for(key, who)?;
         {
             let chat = self.chat_mut(key)?;
             let m = chat.msg_mut(id)?;

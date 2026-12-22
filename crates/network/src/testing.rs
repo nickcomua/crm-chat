@@ -50,6 +50,8 @@ pub fn preview(id: &str, unread: i32, muted: bool) -> ChatPreview {
         thread: None,
         scheduled: false,
         mentions: 0,
+        carriage: None,
+        closed: None,
     }
 }
 
@@ -361,6 +363,9 @@ impl Network for Everything {
         Some(self)
     }
     fn own_photos(&self) -> Option<&dyn OwnPhotos> {
+        Some(self)
+    }
+    fn carrier_text(&self) -> Option<&dyn CarrierTexts> {
         Some(self)
     }
     fn bio(&self) -> Option<&dyn OwnBio> {
@@ -1091,6 +1096,16 @@ impl OwnPhotos for Everything {
         Err(no())
     }
     async fn delete_chat_photo(&self, _: &str, _: &str, _: &str) -> Result<PhotoPage> {
+        Err(no())
+    }
+}
+
+#[async_trait]
+impl CarrierTexts for Everything {
+    async fn carrier_texts(&self, _: &str) -> Result<bool> {
+        Err(no())
+    }
+    async fn set_carrier_texts(&self, _: &str, _: bool) -> Result<()> {
         Err(no())
     }
 }

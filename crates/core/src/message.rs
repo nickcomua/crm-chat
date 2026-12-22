@@ -97,6 +97,9 @@ pub struct Message {
     /// Media this client downloaded from a link in the text (`LinkMedia`).
     #[serde(default, rename = "linkMedia", skip_serializing_if = "Option::is_none")]
     pub link_media: Option<LinkMedia>,
+    /// The way it went, where the network has more than one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub carriage: Option<crate::Carriage>,
 }
 
 /// A message's author. `id` is `user:<id>` or `chat:<id>`; `name` is filled

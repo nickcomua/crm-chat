@@ -1675,6 +1675,7 @@ fn convert_message(
         scheduled: None,
         link_preview: None,
         link_media: None,
+        carriage: None,
     }
 }
 
@@ -1735,6 +1736,8 @@ fn convert_preview(
         } else {
             0
         },
+        carriage: None,
+        closed: None,
     }
 }
 

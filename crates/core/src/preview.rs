@@ -2,7 +2,7 @@
 
 use serde::Serialize;
 
-use crate::ChatKind;
+use crate::{Carriage, ChatKind, Closed};
 
 /// Whether the other side has read an outgoing message.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
@@ -81,6 +81,13 @@ pub struct ChatPreview {
     /// say.
     #[serde(skip_serializing_if = "none")]
     pub mentions: i32,
+    /// The way what is written here goes, where the network has more than
+    /// one (`carriage.rs`). It may change while the chat is open.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub carriage: Option<Carriage>,
+    /// Why nothing can be written here now.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub closed: Option<Closed>,
 }
 
 fn none(count: &i32) -> bool {

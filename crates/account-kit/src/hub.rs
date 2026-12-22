@@ -620,6 +620,8 @@ impl Hub {
             thread: None,
             scheduled: false,
             mentions: 0,
+            carriage: chat.carriage,
+            closed: chat.closed,
         })
     }
 
@@ -654,6 +656,7 @@ impl Hub {
             deleted: message.expired,
             expired: message.expired,
             reactions: shown_reactions(&message.reactions),
+            carriage: message.carriage,
             ..core::Message::default()
         })
     }

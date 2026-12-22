@@ -60,6 +60,7 @@
 //! | `profilePhotos` | [`ProfilePhotos`](crate::ProfilePhotos) | yes |
 //! | `ownPhotos` | [`OwnPhotos`](crate::OwnPhotos) | yes |
 //! | `ownBio` | [`OwnBio`](crate::OwnBio) | yes |
+//! | `carrierTexts` | [`CarrierTexts`](crate::CarrierTexts) | yes |
 //! | `stories` | [`Stories`](crate::Stories) | yes |
 //! | `posts` | [`Posts`](crate::Posts) | yes |
 //! | `silent` | [`Network::sends_silently`] | yes |
@@ -162,6 +163,7 @@ pub const MATCH_CONTACTS: &str = "matchContacts";
 pub const PROFILE_PHOTOS: &str = "profilePhotos";
 pub const OWN_PHOTOS: &str = "ownPhotos";
 pub const OWN_BIO: &str = "ownBio";
+pub const CARRIER_TEXTS: &str = "carrierTexts";
 pub const STORIES: &str = "stories";
 pub const POSTS: &str = "posts";
 pub const SILENT: &str = "silent";
@@ -223,7 +225,7 @@ pub const TEST_ONLY: [&str; 8] = [
 ];
 
 /// Every name, in the table's order.
-pub const ALL: [&str; 75] = [
+pub const ALL: [&str; 76] = [
     EDIT,
     DELETE,
     DELETE_FOR_ALL,
@@ -273,6 +275,7 @@ pub const ALL: [&str; 75] = [
     PROFILE_PHOTOS,
     OWN_PHOTOS,
     OWN_BIO,
+    CARRIER_TEXTS,
     STORIES,
     POSTS,
     SILENT,
@@ -303,7 +306,7 @@ pub const ALL: [&str; 75] = [
 
 /// The page's `FEATURES` (`web/src/networks.ts`), in its order: the names
 /// the page's feature list is made of.
-pub const PAGE_FEATURES: [&str; 35] = [
+pub const PAGE_FEATURES: [&str; 36] = [
     POLLS,
     ALBUMS,
     LOCATIONS,
@@ -336,6 +339,7 @@ pub const PAGE_FEATURES: [&str; 35] = [
     PROFILE_PHOTOS,
     OWN_PHOTOS,
     OWN_BIO,
+    CARRIER_TEXTS,
     STORIES,
     POSTS,
     RESEND,
@@ -350,7 +354,7 @@ impl Capabilities {
     pub fn of<N: Network + ?Sized>(network: &N) -> Self {
         let sendable = network.sendable();
         let logins = network.login_kinds();
-        let pairs: [(&'static str, bool); 75] = [
+        let pairs: [(&'static str, bool); 76] = [
             (EDIT, network.edits().is_some()),
             (DELETE, network.deletes().is_some()),
             (
@@ -408,6 +412,7 @@ impl Capabilities {
             (PROFILE_PHOTOS, network.photos_of().is_some()),
             (OWN_PHOTOS, network.own_photos().is_some()),
             (OWN_BIO, network.bio().is_some()),
+            (CARRIER_TEXTS, network.carrier_text().is_some()),
             (STORIES, network.story_feed().is_some()),
             (POSTS, network.posts_of().is_some()),
             (SILENT, network.sends_silently()),

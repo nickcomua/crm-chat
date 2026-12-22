@@ -722,6 +722,12 @@ pub trait Network: MaybeSendSync {
     fn own_photos(&self) -> Option<&dyn OwnPhotos> {
         None
     }
+    /// [`CarrierTexts`] (`carrierTexts`); named apart from its
+    /// `carrier_texts` method.
+    fn carrier_text(&self) -> Option<&dyn CarrierTexts> {
+        None
+    }
+
     /// [`OwnBio`] (`ownBio`); named apart from its `own_bio` method.
     fn bio(&self) -> Option<&dyn OwnBio> {
         None

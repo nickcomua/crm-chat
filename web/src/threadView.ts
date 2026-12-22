@@ -14,6 +14,8 @@ import { VirtualList } from 'effect/ui/kit'
 import { encryptedChat } from './accountTrouble'
 import { restoreOffer } from './backup'
 import { bubbleClass, tailClass } from './bubble'
+import { turnOf } from './carriage'
+import type { Carriage } from './carriageSchema'
 import {
   type ChatFace,
   type ChatLine,
@@ -827,6 +829,20 @@ const failedRow = (
     )
 }
 
+/** How the message before a row went, as far as that is known. */
+const wayBefore = (
+  rows: ReadonlyArray<Row>,
+  index: number,
+): Carriage | undefined => {
+  for (let at = index - 1; at >= 0; at -= 1) {
+    const way = rows[at]?.lines.at(-1)?.carriage
+    if (way !== undefined) {
+      return way
+    }
+  }
+  return undefined
+}
+
 /** One row of the thread: a day pill when the day changes, then the bubble. */
 const rowView = (
   model: Model,
@@ -846,6 +862,9 @@ const rowView = (
   const newDay =
     line.date !== undefined &&
     (previous?.date === undefined || dayOf(previous.date) !== dayOf(line.date))
+  // RCS or the carrier, where the messages before it went the other way.
+  const turn =
+    line.carriage === undefined ? '' : turnOf(line, wayBefore(rows, index))
   const album = row.lines.length > 1
   const messageId = line.id
   const selection = Option.getOrUndefined(
@@ -957,6 +976,13 @@ const rowView = (
           )
           .children(dayLabel(line.date))
       : null,
+    turn === ''
+      ? null
+      : h.div
+          .class(
+            'tg-carriage-turn mx-auto mt-1 mb-2 w-fit rounded-full bg-tg-pill px-[0.625rem] py-0.5 text-[13px] text-white',
+          )
+          .children(turn),
     interactive.children(
       selection === undefined ? null : selectMark(selected, h),
       // While selecting, a tap anywhere on the message picks it, not what

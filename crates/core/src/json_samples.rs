@@ -139,6 +139,7 @@ fn sample_message() -> crate::Message {
             author: String::new(),
             media: Vec::new(),
         }),
+        carriage: Some(crate::Carriage::Mms),
     }
 }
 
@@ -223,6 +224,8 @@ fn sample_preview() -> crate::ChatPreview {
         thread: Some("t1".to_owned()),
         scheduled: false,
         mentions: 0,
+        carriage: Some(crate::Carriage::Sms),
+        closed: Some(crate::Closed::CarrierOff),
     }
 }
 

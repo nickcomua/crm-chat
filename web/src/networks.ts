@@ -157,6 +157,8 @@ export const FEATURES = [
   'ownPhotos',
   // Seeing and changing this account's own bio.
   'ownBio',
+  // Messages through the phone's carrier (SMS, MMS), allowed by the person.
+  'carrierTexts',
   // Stories, always seen unseen.
   'stories',
   // The posts on someone's profile.
@@ -187,9 +189,11 @@ export type ReportedFeatures = typeof ReportedFeatures.Type
  * lands.
  */
 const ownFeatures: Readonly<Record<Network, ReadonlyArray<Feature>>> = {
-  // Telegram has no message requests. Its people, stories and posts (the
+  // Telegram has no message requests and no carrier. Its people, stories and posts (the
   // stories kept on a profile) go through its trait (crates/telegram/src/people.rs).
-  telegram: every.filter(feature => feature !== 'requests'),
+  telegram: every.filter(
+    feature => feature !== 'requests' && feature !== 'carrierTexts',
+  ),
   // WhatsApp: voice messages (Opus in Ogg, as the page records them),
   // "Message yourself" as Saved Messages, muting, pinning, archiving and
   // marking chats unread, its sticker lists, deleting chats, groups, people by
@@ -287,6 +291,7 @@ const ownFeatures: Readonly<Record<Network, ReadonlyArray<Feature>>> = {
     'groupAdmin',
     'people',
     'profilePhotos',
+    'carrierTexts',
     'resend',
   ],
   // Google Chat: text, files, reactions, edits and deletes.

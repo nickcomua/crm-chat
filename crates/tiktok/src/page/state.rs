@@ -379,6 +379,8 @@ impl State {
             date: seconds(last.created),
             unread: i32::try_from(chat.info.unread).unwrap_or(i32::MAX),
             mentions: 0,
+            carriage: None,
+            closed: None,
             receipt: match mine {
                 false => core::Receipt::None,
                 true if last.index <= chat.other_read => core::Receipt::Read,

@@ -36,7 +36,6 @@ import {
 import { type Model, lineIn, openMessage } from './main'
 import { Message } from './message'
 import { accountOfChat } from './networks'
-import { switchRow } from './overlays'
 import { scheduledText } from './schedule'
 import {
   atLabel,
@@ -45,6 +44,7 @@ import {
   scheduleProblem,
   scheduledUnix,
 } from './sendOptions'
+import { switchRow } from './switchRow'
 import { desktopFailure } from './telegram'
 import { baseChatId } from './topics'
 

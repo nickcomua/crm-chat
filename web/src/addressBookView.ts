@@ -52,7 +52,7 @@ import { closeIcon, networkIcon, searchIcon, usersIcon } from './icons'
 import { type Model, type Settings, openMessage } from './main'
 import { Message } from './message'
 import { type Network, networkName } from './networks'
-import { switchRow } from './overlays'
+import { switchRow } from './switchRow'
 import { desktopFailure } from './telegram'
 
 type Step = Component.Step<Model, Message, never>

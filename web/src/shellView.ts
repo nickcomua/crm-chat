@@ -12,6 +12,12 @@ import { mergedPeople, networkSwitch } from './addressBookView'
 import { attachButton } from './attachMenu'
 import { buildLabel } from './build'
 import {
+  carriageMark,
+  carriageStatus,
+  closedBar,
+  composerHint,
+} from './carriage'
+import {
   Presence,
   durationLabel,
   faceFor,
@@ -846,7 +852,14 @@ const chatRowContent = (model: Model, chat: Chat, h: Html.H<Message>) => {
             .children(...emojiText(chat.title, h)),
           h.div
             .class(`${rowMetaClass} shrink-0 text-xs`)
-            .children(face.muted === true ? 'Muted' : face.time),
+            .children(
+              carriageMark(face.carriage) === ''
+                ? null
+                : h.span
+                    .class('tg-carriage mr-1.5 font-medium')
+                    .children(carriageMark(face.carriage)),
+              face.muted === true ? 'Muted' : face.time,
+            ),
         ),
       h.div.class('flex items-center justify-between gap-3').children(
         h.div
@@ -1420,6 +1433,10 @@ export const chatShell = (model: Model, h: Html.H<Message>) => {
               }
               const face = faceFor(model.faces, chat.id)
               const muted = face.muted === true
+              // Nothing can be written there (carriage.ts). What is being
+              // recorded stays in hand until it is sent or thrown away.
+              const closed =
+                face.closed !== undefined && Option.isNone(model.recording)
               const selecting = selectionHeader(model, chat, h)
               return (
                 h.div
@@ -1428,7 +1445,8 @@ export const chatShell = (model: Model, h: Html.H<Message>) => {
                   .onMount(
                     SwipeGestures({
                       back: true,
-                      reply: chat.kind !== 'Channel',
+                      reply:
+                        chat.kind !== 'Channel' && face.closed === undefined,
                     }).pipe(
                       Mount.map((event: SwipeEvent) =>
                         event.kind === 'back'
@@ -1503,17 +1521,21 @@ export const chatShell = (model: Model, h: Html.H<Message>) => {
                                             ? doingIn(model, chat)
                                             : muted
                                               ? 'muted'
-                                              : chat.kind === 'Dialog'
-                                                ? presenceLabel(
-                                                    model.presence[chat.id] ??
-                                                      Presence.Recently(),
-                                                  )
-                                                : // A topic's forum, or how many comments.
-                                                  (threadStatus(
-                                                    model,
-                                                    allChats(model),
-                                                    chat.id,
-                                                  ) ?? kindStatus[chat.kind]),
+                                              : carriageStatus(
+                                                    face.carriage,
+                                                  ) !== ''
+                                                ? carriageStatus(face.carriage)
+                                                : chat.kind === 'Dialog'
+                                                  ? presenceLabel(
+                                                      model.presence[chat.id] ??
+                                                        Presence.Recently(),
+                                                    )
+                                                  : // A topic's forum, or how many comments.
+                                                    (threadStatus(
+                                                      model,
+                                                      allChats(model),
+                                                      chat.id,
+                                                    ) ?? kindStatus[chat.kind]),
                                         ),
                                 ),
                               ),
@@ -1763,120 +1785,138 @@ export const chatShell = (model: Model, h: Html.H<Message>) => {
                     slot('search', chatSearchBar(model, chat, h)),
                     slot('thread', threadView(model, chat, face, h)),
                     slot('round-recorder', roundRecorder(model, h)),
-                    chat.kind === 'Channel' || joinable(model, chat.id)
+                    chat.kind === 'Channel' ||
+                      closed ||
+                      joinable(model, chat.id)
                       ? null
                       : slot('composer-bar', composerBar(model, chat, h)),
                     // A group or channel the account is not in: Join takes
                     // the composer's place (join.ts).
                     joinBar(model, chat, h) ??
-                      (chat.kind === 'Channel'
+                      (closed
                         ? h.div
                             .key('composer')
                             .class(composerRowClass)
                             .children(
                               h.div
-                                .class(
-                                  `${composerClass} flex flex-1 items-center justify-center text-sm text-tg-muted`,
-                                )
-                                .children('Replies are off'),
+                                .class(`${composerClass} flex min-w-0 flex-1`)
+                                .children(closedBar(model, chat.id, h)),
                             )
-                        : h.div
-                            .key('composer')
-                            .class(
-                              `${composerRowClass} items-end justify-center`,
-                            )
-                            .children(
-                              Option.match(model.recording, {
-                                onNone: () =>
-                                  h.div
-                                    .class(
-                                      `${composerClass} flex min-w-0 flex-1 items-center gap-0.5 px-1.5`,
-                                    )
-                                    .children(
-                                      // Photos, files, polls and the rest
-                                      // (attachMenu.ts).
-                                      attachButton(model, chat, h),
-                                      // Editable rather than a text input,
-                                      // so emoji show as Apple's images
-                                      // while they are typed (emojiField.ts).
-                                      h.div
-                                        .class(
-                                          `tg-composer-field max-h-[9rem] min-w-0 flex-1 cursor-text overflow-y-auto bg-transparent px-2 py-[0.6rem] whitespace-pre-wrap ${inputTextClass} text-tg-text outline-none [overflow-wrap:anywhere] empty:before:pointer-events-none empty:before:text-tg-muted empty:before:content-[attr(data-placeholder)]`,
-                                        )
-                                        .attrs({
-                                          role: 'textbox',
-                                          contenteditable: 'plaintext-only',
-                                          tabindex: '0',
-                                          'aria-label': 'Message',
-                                          'aria-multiline': 'true',
-                                          'data-placeholder': 'Message',
-                                          enterkeyhint: 'send',
-                                        })
-                                        .onMount(
-                                          EmojiField({
-                                            text: model.draft,
-                                            ...(model.draftTaken === 0
-                                              ? {}
-                                              : { taken: model.draftTaken }),
-                                            ...(model.composerFocus === 0
-                                              ? {}
-                                              : { focus: model.composerFocus }),
-                                          }).pipe(
-                                            Mount.map(event =>
-                                              event.kind === 'send'
-                                                ? Message.SubmittedDraft({
-                                                    value: event.text,
-                                                  })
-                                                : Message.UpdatedDraft({
-                                                    value: event.text,
+                        : chat.kind === 'Channel'
+                          ? h.div
+                              .key('composer')
+                              .class(composerRowClass)
+                              .children(
+                                h.div
+                                  .class(
+                                    `${composerClass} flex flex-1 items-center justify-center text-sm text-tg-muted`,
+                                  )
+                                  .children('Replies are off'),
+                              )
+                          : h.div
+                              .key('composer')
+                              .class(
+                                `${composerRowClass} items-end justify-center`,
+                              )
+                              .children(
+                                Option.match(model.recording, {
+                                  onNone: () =>
+                                    h.div
+                                      .class(
+                                        `${composerClass} flex min-w-0 flex-1 items-center gap-0.5 px-1.5`,
+                                      )
+                                      .children(
+                                        // Photos, files, polls and the rest
+                                        // (attachMenu.ts).
+                                        attachButton(model, chat, h),
+                                        // Editable rather than a text input,
+                                        // so emoji show as Apple's images
+                                        // while they are typed (emojiField.ts).
+                                        h.div
+                                          .class(
+                                            `tg-composer-field max-h-[9rem] min-w-0 flex-1 cursor-text overflow-y-auto bg-transparent px-2 py-[0.6rem] whitespace-pre-wrap ${inputTextClass} text-tg-text outline-none [overflow-wrap:anywhere] empty:before:pointer-events-none empty:before:text-tg-muted empty:before:content-[attr(data-placeholder)]`,
+                                          )
+                                          .attrs({
+                                            role: 'textbox',
+                                            contenteditable: 'plaintext-only',
+                                            tabindex: '0',
+                                            'aria-label': 'Message',
+                                            'aria-multiline': 'true',
+                                            'data-placeholder': composerHint(
+                                              face.carriage,
+                                            ),
+                                            enterkeyhint: 'send',
+                                          })
+                                          .onMount(
+                                            EmojiField({
+                                              text: model.draft,
+                                              ...(model.draftTaken === 0
+                                                ? {}
+                                                : { taken: model.draftTaken }),
+                                              ...(model.composerFocus === 0
+                                                ? {}
+                                                : {
+                                                    focus: model.composerFocus,
                                                   }),
+                                            }).pipe(
+                                              Mount.map(event =>
+                                                event.kind === 'send'
+                                                  ? Message.SubmittedDraft({
+                                                      value: event.text,
+                                                    })
+                                                  : Message.UpdatedDraft({
+                                                      value: event.text,
+                                                    }),
+                                              ),
                                             ),
                                           ),
+                                        iconButton(
+                                          'Emoji',
+                                          model.composerTool === 'Emoji',
+                                          Message.ClickedEmoji(),
+                                          emojiIcon(h),
+                                          h,
                                         ),
-                                      iconButton(
-                                        'Emoji',
-                                        model.composerTool === 'Emoji',
-                                        Message.ClickedEmoji(),
-                                        emojiIcon(h),
-                                        h,
                                       ),
+                                  onSome: recording =>
+                                    recordingBar(recording, h),
+                                }),
+                                Option.isSome(model.recording) ||
+                                  (model.draft.trim() === '' &&
+                                    canHere(model, 'voice'))
+                                  ? recordButton(model, h)
+                                  : h.span.class('flex shrink-0').children(
+                                      h.button
+                                        .class(sendButtonClass)
+                                        .attrs({
+                                          type: 'button',
+                                          'aria-label': 'Send',
+                                        })
+                                        // The message field keeps the focus,
+                                        // so a phone's keyboard stays open
+                                        // from one message to the next, as in
+                                        // Telegram (the press would move the
+                                        // focus to this button).
+                                        .on(
+                                          'mousedown',
+                                          Message.CompletedQuietly(),
+                                          { preventDefault: true },
+                                        )
+                                        .on('click', Message.ClickedSend())
+                                        // A right click or a long press: send
+                                        // without sound, schedule (schedule.ts).
+                                        .on(
+                                          'contextmenu',
+                                          ({ x, y }) =>
+                                            Message.OpenedSendMenu({ x, y }),
+                                          { preventDefault: true },
+                                        )
+                                        .children(sendIcon(h)),
                                     ),
-                                onSome: recording => recordingBar(recording, h),
-                              }),
-                              Option.isSome(model.recording) ||
-                                (model.draft.trim() === '' &&
-                                  canHere(model, 'voice'))
-                                ? recordButton(model, h)
-                                : h.span.class('flex shrink-0').children(
-                                    h.button
-                                      .class(sendButtonClass)
-                                      .attrs({
-                                        type: 'button',
-                                        'aria-label': 'Send',
-                                      })
-                                      // The message field keeps the focus,
-                                      // so a phone's keyboard stays open
-                                      // from one message to the next, as in
-                                      // Telegram (the press would move the
-                                      // focus to this button).
-                                      .on(
-                                        'mousedown',
-                                        Message.CompletedQuietly(),
-                                        { preventDefault: true },
-                                      )
-                                      .on('click', Message.ClickedSend())
-                                      // A right click or a long press: send
-                                      // without sound, schedule (schedule.ts).
-                                      .on(
-                                        'contextmenu',
-                                        ({ x, y }) =>
-                                          Message.OpenedSendMenu({ x, y }),
-                                        { preventDefault: true },
-                                      )
-                                      .children(sendIcon(h)),
-                                  ),
-                            )),
-                    chat.kind === 'Channel' || joinable(model, chat.id)
+                              )),
+                    chat.kind === 'Channel' ||
+                      closed ||
+                      joinable(model, chat.id)
                       ? null
                       : slot('composer-panel', composerPanel(model, h)),
                   )

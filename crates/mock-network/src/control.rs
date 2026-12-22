@@ -192,7 +192,7 @@ fn arg<T: DeserializeOwned>(body: &Value, name: &str) -> Result<T> {
         .map_err(|e| Error::new(format!("{name}: {e}")))
 }
 
-fn arg_or<T: DeserializeOwned>(body: &Value, name: &str, default: T) -> Result<T> {
+pub(crate) fn arg_or<T: DeserializeOwned>(body: &Value, name: &str, default: T) -> Result<T> {
     match body.get(name) {
         None | Some(Value::Null) => Ok(default),
         Some(_) => arg(body, name),
@@ -257,6 +257,9 @@ struct SettingsChange {
 }
 
 async fn world(network: &MockNetwork, op: &str, body: Value) -> Result<Value> {
+    if let Some(answer) = crate::carriage::world_op(network, op, &body) {
+        return answer;
+    }
     let account: Option<String> = arg_or(&body, "account", None)?;
     Ok(match op {
         "reset" => {

@@ -2,6 +2,7 @@ import * as Schema from 'effect/Schema'
 import { UiSchema } from 'effect/ui'
 
 import { ChatActivity } from './activity'
+import { Carriage, Closed } from './carriageSchema'
 import type { ChatKind } from './generated/core'
 import { Contact, Location } from './places'
 import { Poll } from './poll'
@@ -218,6 +219,8 @@ export const ChatLine = Schema.Struct({
   linkPreview: Schema.optional(LinkPreview),
   // Media this client downloaded from a link in the text.
   linkMedia: Schema.optional(LinkMedia),
+  // The way it went, where the network has more than one (carriage.ts).
+  carriage: Schema.optional(Carriage),
 })
 export type ChatLine = typeof ChatLine.Type
 
@@ -406,6 +409,10 @@ export const StoredFace = Schema.Struct({
   // the topic of its last message.
   forum: Schema.optional(Schema.Boolean),
   thread: Schema.optional(Schema.String),
+  // The way its next message goes, and why nothing can be written in it
+  // (carriage.ts).
+  carriage: Schema.optional(Carriage),
+  closed: Schema.optional(Closed),
 })
 export type StoredFace = typeof StoredFace.Type
 
@@ -438,6 +445,8 @@ export type ChatFace = {
   readonly newer?: 'Idle' | 'Loading' | undefined
   readonly forum?: boolean | undefined
   readonly thread?: string | undefined
+  readonly carriage?: Carriage | undefined
+  readonly closed?: Closed | undefined
 }
 
 /** Whether older messages may exist before the loaded ones. */

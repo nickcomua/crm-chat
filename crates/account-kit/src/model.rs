@@ -2,7 +2,7 @@
 //! ids. Times are Unix milliseconds. [`crate::Hub`] turns these into the
 //! page's model.
 
-use crm_chat_core::{ChatKind, Entity, MediaKind, Sending};
+use crm_chat_core::{Carriage, ChatKind, Closed, Entity, MediaKind, Sending};
 use serde::{Deserialize, Serialize};
 
 /// A chat as kept.
@@ -50,6 +50,12 @@ pub struct Chat {
     pub delivered: i64,
     #[serde(default)]
     pub draft: String,
+    /// The way what is written here goes, on a network with more than one.
+    #[serde(default)]
+    pub carriage: Option<Carriage>,
+    /// Why nothing can be written here now.
+    #[serde(default)]
+    pub closed: Option<Closed>,
     /// What the protocol keeps with the chat (its participants, …).
     #[serde(default)]
     pub extra: serde_json::Value,
@@ -76,6 +82,8 @@ impl Chat {
             read_out: 0,
             delivered: 0,
             draft: String::new(),
+            carriage: None,
+            closed: None,
             extra: serde_json::Value::Null,
         }
     }
@@ -127,6 +135,9 @@ pub struct Message {
     pub reactions: Vec<Reaction>,
     #[serde(default)]
     pub sending: Option<Sending>,
+    /// The way it went, on a network with more than one.
+    #[serde(default)]
+    pub carriage: Option<Carriage>,
     /// What the protocol needs to act on it later (a thread id, …).
     #[serde(default)]
     pub extra: serde_json::Value,
