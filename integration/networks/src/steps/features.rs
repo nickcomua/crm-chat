@@ -8,7 +8,7 @@ use crm_chat_network::peer::{Conversation, Peer};
 use super::checks::{has_entity, Style};
 use super::Args;
 use crate::sentence::{ChatRef, Kind, MsgRef, Named, Side};
-use crate::world::{is_kind, unix_now, World, CONNECT};
+use crate::world::{unix_now, World, CONNECT};
 use crate::{check, eventually, holds};
 
 #[derive(Debug, Clone, Copy)]
@@ -131,7 +131,7 @@ pub async fn b_one_document(w: &mut World, a: Args) -> Result<()> {
         let messages = w.b_messages(&ChatRef::Direct).await?;
         let count = messages
             .iter()
-            .filter(|m| !m.outgoing && m.date >= since && is_kind(m, Kind::Document))
+            .filter(|m| !m.outgoing && m.date >= since && w.is_kind(m, Kind::Document))
             .count();
         ensure!(count <= 1, "B has {count} documents from A");
         Ok(())
@@ -186,7 +186,7 @@ pub async fn b_receives_media(w: &mut World, a: Args, how: BMedia) -> Result<()>
         let messages = w.b_messages(&ChatRef::Direct).await?;
         let fresh: Vec<Message> = messages
             .into_iter()
-            .filter(|m| !m.outgoing && m.date >= since && is_kind(m, kind))
+            .filter(|m| !m.outgoing && m.date >= since && w.is_kind(m, kind))
             .collect();
         let found = match how {
             BMedia::Seconds => {
@@ -232,7 +232,7 @@ pub async fn b_receives_media(w: &mut World, a: Args, how: BMedia) -> Result<()>
         })
         .await?;
         let bytes = tokio::fs::read(&path).await?;
-        super::checks::same_file(w.b_other.network.as_ref(), media.kind, &bytes, sent)
+        crate::files::same_file(w.b_other.network.as_ref(), media.kind, &bytes, sent)
             .map_err(|error| anyhow!("B's download: {error}"))?;
     }
     Ok(())

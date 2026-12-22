@@ -46,6 +46,9 @@ pub struct Up {
     /// The bios A and B had before the run first changed them.
     pub a_bio: Option<String>,
     pub b_bio: Option<String>,
+    /// Why no bio may be changed any more: one that was written read back as
+    /// something else, so what is there cannot be known.
+    pub bios_unread: Option<String>,
     /// A group whose description a scenario changed and has not put back:
     /// its id at A, and what it said.
     pub described: Option<(String, String)>,

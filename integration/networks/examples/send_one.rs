@@ -9,6 +9,7 @@
 //! The account is `$CRM_CHAT_TEST_ACCOUNTS/NETWORK/ACCOUNT` (default
 //! `~/.local/share/crm-chat-dev`). `chats` lists the private chats' ids
 //! and titles; `media` says which files the chat's newest messages have;
+//! `bio` is the account's own bio or a chat's, and `set-bio` writes the own one;
 //! `send` sends one text and waits a little for it to leave.
 
 use std::path::PathBuf;
@@ -22,7 +23,7 @@ async fn main() -> Result<()> {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let [network, account, command, rest @ ..] = args.as_slice() else {
         return Err(anyhow!(
-            "NETWORK ACCOUNT (chats | media CHAT_ID | send CHAT_ID TEXT…)"
+            "NETWORK ACCOUNT (chats | media CHAT_ID | bio [CHAT_ID] | set-bio TEXT | send CHAT_ID TEXT…)"
         ));
     };
     let root = std::env::var_os("CRM_CHAT_TEST_ACCOUNTS")
@@ -77,6 +78,26 @@ async fn main() -> Result<()> {
                 );
             }
         }
+        // What the account says about itself, or a chat's bio or description.
+        ("bio", []) => {
+            let bio = net.bio().ok_or_else(|| anyhow!("no ownBio"))?;
+            println!("{:?}", bio.own_bio(&id).await?.text);
+        }
+        ("bio", [chat]) => {
+            let own = match net.profiles() {
+                Some(profiles) => profiles.chat_profile(&id, chat).await?.bio,
+                None => String::new(),
+            };
+            let person = match net.people() {
+                Some(people) if own.is_empty() => people.person_of_chat(&id, chat).await?,
+                _ => None,
+            };
+            println!("{:?}", person.map_or(own, |person| person.bio));
+        }
+        ("set-bio", [text]) => {
+            let bio = net.bio().ok_or_else(|| anyhow!("no ownBio"))?;
+            println!("{:?}", bio.set_own_bio(&id, text).await?.text);
+        }
         ("send", [chat, text @ ..]) if !text.is_empty() => {
             let sent = net
                 .send_message(&id, chat, &text.join(" "), None, &SendOptions::default())
@@ -84,7 +105,11 @@ async fn main() -> Result<()> {
             println!("sent {}", sent.id);
             tokio::time::sleep(Duration::from_secs(5)).await;
         }
-        _ => return Err(anyhow!("chats | media CHAT_ID | send CHAT_ID TEXT…")),
+        _ => {
+            return Err(anyhow!(
+                "chats | media CHAT_ID | bio [CHAT_ID] | set-bio TEXT | send CHAT_ID TEXT…"
+            ))
+        }
     }
     net.close().await;
     Ok(())

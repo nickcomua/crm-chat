@@ -7,12 +7,11 @@ use anyhow::{anyhow, bail, ensure, Result};
 use crm_chat_core::{
     Activity, ChatPreview, EntityKind, LiveEvent, Message, Presence, Receipt, Sending, SharedKind,
 };
-use sha2::{Digest, Sha256};
 
 use super::{b::elsewhere_chat, Args};
 use crate::sentence::{connection, ChatRef, Kind, MsgRef, Named, Side, State};
 use crate::text::{plain, utf16_slice};
-use crate::world::{is_kind, World, CONNECT};
+use crate::world::{World, CONNECT};
 use crate::{check, eventually, holds};
 
 /// A forum's topic as A's topic list shows it.
@@ -1064,7 +1063,7 @@ pub async fn receives(w: &mut World, a: Args, what: Received) -> Result<()> {
                 !m.outgoing
                     && m.date >= since
                     && !w.before_media.contains(&m.id)
-                    && is_kind(m, kind)
+                    && w.is_kind(m, kind)
             })
             .collect();
         match what {
@@ -1114,7 +1113,9 @@ pub async fn downloads_whole(w: &mut World, a: Args) -> Result<()> {
         let sent = w
             .sent_bytes
             .iter()
-            .find(|((side, kind), _)| *side == Side::B && kind.media() == media.kind)
+            .find(|((side, kind), _)| {
+                *side == Side::B && w.a.arrives_as(kind.media()) == media.kind
+            })
             .map(|(_, bytes)| bytes.clone())
             .ok_or_else(|| anyhow!("B sent no {:?} in this scenario", media.kind))?;
         let path = crate::world::within(CONNECT * 5, "the download", async {
@@ -1122,7 +1123,7 @@ pub async fn downloads_whole(w: &mut World, a: Args) -> Result<()> {
         })
         .await?;
         let bytes = tokio::fs::read(&path).await?;
-        same_file(w.a.as_ref(), media.kind, &bytes, &sent)
+        crate::files::same_file(w.a.as_ref(), media.kind, &bytes, &sent)
             .map_err(|error| anyhow!("A's download: {error}"))
     })
 }
@@ -1325,74 +1326,9 @@ pub async fn connection_reports(w: &mut World, a: Args) -> Result<()> {
     })
 }
 
-/// Whether a downloaded file is the one sent: the same bytes, or, for a
-/// photo on a network that re-encodes photos (`keeps_photo_bytes`), the
-/// same picture: a picture of the same size.
-pub(crate) fn same_file(
-    network: &dyn crm_chat_network::Network,
-    kind: crm_chat_core::MediaKind,
-    got: &[u8],
-    sent: &[u8],
-) -> Result<()> {
-    if Sha256::digest(got) == Sha256::digest(sent) {
-        return Ok(());
-    }
-    if kind == crm_chat_core::MediaKind::Photo && !network.keeps_photo_bytes() {
-        let (got_size, sent_size) = (picture_size(got), picture_size(sent));
-        ensure!(
-            got_size.is_some() && got_size == sent_size,
-            "the photo ({} bytes, {got_size:?}) is not the picture sent ({} bytes, {sent_size:?})",
-            got.len(),
-            sent.len()
-        );
-        return Ok(());
-    }
-    bail!(
-        "the file ({} bytes) is not what was sent ({} bytes)",
-        got.len(),
-        sent.len()
-    )
-}
-
-/// A PNG's or a JPEG's width and height, from its header.
-pub(crate) fn picture_size(bytes: &[u8]) -> Option<(u32, u32)> {
-    let be16 = |at: usize| -> Option<u32> {
-        Some(u32::from(u16::from_be_bytes(
-            bytes.get(at..at + 2)?.try_into().ok()?,
-        )))
-    };
-    let be32 = |at: usize| -> Option<u32> {
-        Some(u32::from_be_bytes(bytes.get(at..at + 4)?.try_into().ok()?))
-    };
-    if bytes.starts_with(b"\x89PNG\r\n\x1a\n") {
-        return Some((be32(16)?, be32(20)?));
-    }
-    if !bytes.starts_with(&[0xFF, 0xD8]) {
-        return None;
-    }
-    let mut at = 2;
-    while at + 4 <= bytes.len() {
-        if bytes[at] != 0xFF {
-            at += 1;
-            continue;
-        }
-        let marker = bytes[at + 1];
-        // A start of frame (not DHT, JPG or DAC, which share the range).
-        if (0xC0..=0xCF).contains(&marker) && !matches!(marker, 0xC4 | 0xC8 | 0xCC) {
-            return Some((be16(at + 7)?, be16(at + 5)?));
-        }
-        if marker == 0xFF || marker == 0x01 || (0xD0..=0xD9).contains(&marker) {
-            at += if marker == 0xFF { 1 } else { 2 };
-            continue;
-        }
-        at += 2 + usize::try_from(be16(at + 2)?).ok()?;
-    }
-    None
-}
-
 #[cfg(test)]
-mod picture_tests {
-    use super::{picture_size, unmatched, Seen};
+mod page_tests {
+    use super::{unmatched, Seen};
 
     fn seen(date: i32, text: &str, media: bool) -> Seen {
         Seen {
@@ -1418,17 +1354,5 @@ mod picture_tests {
         let (only_mine, only_theirs) = unmatched(&mine, &theirs);
         assert!(only_mine.is_empty());
         assert_eq!(only_theirs, [seen(40, "c", false)]);
-    }
-
-    #[test]
-    fn a_png_and_a_jpeg_say_their_size() {
-        assert_eq!(picture_size(crate::world::TINY_PNG), Some((1, 1)));
-        // SOI, an APP0 of 2 bytes, SOF0: 8 bits, 3 high, 5 wide.
-        let jpeg = [
-            0xFF, 0xD8, 0xFF, 0xE0, 0x00, 0x02, 0xFF, 0xC0, 0x00, 0x11, 0x08, 0x00, 0x03, 0x00,
-            0x05,
-        ];
-        assert_eq!(picture_size(&jpeg), Some((5, 3)));
-        assert_eq!(picture_size(b"GIF89a"), None);
     }
 }

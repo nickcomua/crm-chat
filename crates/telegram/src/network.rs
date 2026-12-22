@@ -434,8 +434,8 @@ impl Network for Telegram {
     }
 
     /// Telegram stores every photo as a JPEG of its own.
-    fn keeps_photo_bytes(&self) -> bool {
-        false
+    fn keeps_bytes(&self, kind: MediaKind) -> bool {
+        kind != MediaKind::Photo
     }
 
     fn ghost(&self) -> bool {

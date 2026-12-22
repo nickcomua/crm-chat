@@ -311,6 +311,11 @@ fn media_from(content: &api::Content) -> Vec<Media> {
                 }
                 .to_owned()
             });
+            // A song is a file like any other to Instagram.
+            let kind = match kind {
+                MediaKind::Document if mime.starts_with("audio/") => MediaKind::Audio,
+                kind => kind,
+            };
             Some(Media {
                 kind,
                 url,
@@ -496,6 +501,11 @@ mod tests {
         assert_eq!(file.kind, MediaKind::Document);
         assert_eq!((file.name.as_str(), file.size), ("sticker.gif", 154_645));
         assert_eq!(file.mime, "image/gif");
+        let song = media(
+            r#"{"__typename":"SlideMessageFilesContent","file_attachments":[{"attachment_cdn_url":"https://cdn.example/s","attachment_fbid":"3","file_extension":"mp3","file_size_bytes":12384,"filename":"music.mp3"}]}"#,
+        );
+        assert_eq!(song.kind, MediaKind::Audio);
+        assert_eq!(song.mime, "audio/mpeg");
     }
 
     #[test]
