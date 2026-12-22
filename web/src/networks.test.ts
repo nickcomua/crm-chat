@@ -33,6 +33,7 @@ import {
   triesAgain,
 } from './networks'
 import { byOrder } from './overlays'
+import { phoneLabel } from './profileView'
 import { RecordButton } from './recordButton'
 import { SLACK_APP_PAGE } from './slackLogin'
 import type { Account } from './telegram'
@@ -1137,4 +1138,11 @@ describe('message ids that are not numbers', () => {
     ).toBe(false)
     expect(comesAfter(line('3EB0AA', 10), undefined, 'whatsapp')).toBe(true)
   })
+})
+
+test("a profile's number has one plus, and a short one has none", () => {
+  expect(phoneLabel('15550101000')).toBe('+15550101000')
+  expect(phoneLabel('+1 555 0101')).toBe('+1 555 0101')
+  expect(phoneLabel('72345')).toBe('72345')
+  expect(phoneLabel('')).toBe('')
 })

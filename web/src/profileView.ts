@@ -425,6 +425,14 @@ const moreButton = (loading: boolean, h: Html.H<Message>) =>
     .on('click', Message.ClickedMoreShared())
     .children(loading ? 'Loading…' : 'Show more')
 
+/**
+ * A profile's phone number as it is read out: Telegram gives the digits
+ * alone, WhatsApp and the others with their "+". A short one has none (a
+ * bank's five digits, by SMS).
+ */
+export const phoneLabel = (phone: string): string =>
+  /^\d{7,}$/.test(phone) ? `+${phone}` : phone
+
 /** The profile panel, while one is open for the open chat. */
 export const profilePanel = (model: Model, h: Html.H<Message>) => {
   const profile = Option.getOrUndefined(model.profile)
@@ -531,7 +539,7 @@ export const profilePanel = (model: Model, h: Html.H<Message>) => {
                   'Username',
                   info.username === '' ? '' : `@${info.username}`,
                 ),
-                infoRow('Phone', info.phone === '' ? '' : `+${info.phone}`),
+                infoRow('Phone', phoneLabel(info.phone)),
               ),
         // A private chat's person: what the account is to them, and
         // their buttons (peopleView.ts).
