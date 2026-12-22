@@ -1336,6 +1336,9 @@ impl Client {
             return Ok(());
         }
         ids.extend(threads::answered(chat_id, td_chat_id, &ids, client_id).await);
+        if threads::source_of(chat_id).is_none() {
+            ids.extend(schedule::went_out(td_chat_id, &ids, client_id).await);
+        }
         functions::view_messages(
             td_chat_id,
             ids,
