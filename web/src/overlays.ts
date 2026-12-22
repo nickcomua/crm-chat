@@ -12,6 +12,7 @@ import type { Html } from 'effect/ui/html'
 import { accountName, accountsPage } from './accountManager'
 import { SettingsTab } from './accountManagerSchema'
 import { connectionLine } from './accountTrouble'
+import { contactsSettings } from './addressBookView'
 import {
   type BackfillStatus,
   type ChatLine,
@@ -65,7 +66,6 @@ import {
   selectedNetwork,
   takesStickers,
 } from './networks'
-import { contactsSettings } from './addressBookView'
 import { canStopPoll, retractIcon, stopPollIcon } from './pollView'
 import { emojiText, veiled } from './richText'
 import {
@@ -562,9 +562,16 @@ export const logOutDialog = (model: Model, h: Html.H<Message>) => {
  * networks' keys are dates in units of their own (seconds, milliseconds), so
  * their chats take the same key made from their date.
  */
-const byOrder = (model: Model) => {
+const byOrder = (model: Pick<Model, 'accounts' | 'faces'>) => {
   const faces = facesById(model.faces)
+  // Sorting asks for each chat's key some twenty times.
+  const keys = new Map<string, ReturnType<typeof keyOf>>()
   const key = (chat: Chat) => {
+    const known = keys.get(chat.id) ?? keyOf(chat)
+    keys.set(chat.id, known)
+    return known
+  }
+  const keyOf = (chat: Chat) => {
     const face = faces.get(chat.id)
     const date = face?.date ?? 0
     const network =

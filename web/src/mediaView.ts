@@ -98,18 +98,18 @@ export const avatar = (
           ),
         )
   ).children(
-      // Saved Messages shows a bookmark, never one's own photo, as in Telegram.
-      chat.kind === 'Saved'
-        ? savedIcon(h)
-        : image === undefined
-          ? markFor(chat.title)
-          : h.img
-              .class(
-                blur === undefined
-                  ? 'block size-full object-cover'
-                  : `${BLUR} block size-full object-cover`,
-              )
-              .attrs({ src: image, alt: '', draggable: 'false' }),
+    // Saved Messages shows a bookmark, never one's own photo, as in Telegram.
+    chat.kind === 'Saved'
+      ? savedIcon(h)
+      : image === undefined
+        ? markFor(chat.title)
+        : h.img
+            .class(
+              blur === undefined
+                ? 'block size-full object-cover'
+                : `${BLUR} block size-full object-cover`,
+            )
+            .attrs({ src: image, alt: '', draggable: 'false' }),
   )
 }
 
