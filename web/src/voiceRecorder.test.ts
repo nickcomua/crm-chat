@@ -1,6 +1,6 @@
-import { expect, test } from 'vitest'
+import { afterEach, expect, test, vi } from 'vitest'
 
-import { oggOpus, waveformOf } from './voiceRecorder'
+import { encodeWithWebCodecs, oggOpus, waveformOf } from './voiceRecorder'
 
 // Reads an Ogg file's pages: header type, granule, sequence and packets.
 const pages = (bytes: Uint8Array) => {
@@ -58,4 +58,62 @@ test("a recording's waveform is 100 samples scaled to 31", () => {
   expect(waveformOf([])).toEqual([])
   // Fewer peaks than samples still fill all 100.
   expect(waveformOf([0.5, 1])).toHaveLength(100)
+})
+
+afterEach(() => {
+  vi.unstubAllGlobals()
+})
+
+test('a page too busy to read the microphone loses nothing of what was said', async () => {
+  // Chromium's reader of a track: it keeps the newest blocks nobody has read
+  // yet, ten unless told, and drops them all when the track stops.
+  const kept = { size: 0, blocks: 0 }
+  class Processor {
+    readonly readable: ReadableStream<unknown>
+    constructor({ maxBufferSize = 10 }: { maxBufferSize?: number }) {
+      kept.size = maxBufferSize
+      this.readable = new ReadableStream(
+        {
+          pull: async controller => {
+            while (kept.blocks === 0) {
+              await new Promise(resolve => setTimeout(resolve, 1))
+            }
+            kept.blocks -= 1
+            controller.enqueue({
+              numberOfFrames: 480,
+              sampleRate: 48_000,
+              copyTo: () => undefined,
+              close: () => undefined,
+            })
+          },
+        },
+        { highWaterMark: 0 },
+      )
+    }
+  }
+  vi.stubGlobal('MediaStreamTrackProcessor', Processor)
+  vi.stubGlobal(
+    'AudioEncoder',
+    class {
+      state = 'configured'
+      configure() {}
+      encode() {}
+      flush = () => Promise.resolve()
+      close() {
+        this.state = 'closed'
+      }
+    },
+  )
+  const track = {
+    getSettings: () => ({}),
+    stop: () => {
+      kept.blocks = 0
+    },
+  }
+  const recording = encodeWithWebCodecs(track, () => {})
+  // 3 s are said while the page does something else, and Send is tapped.
+  for (let block = 0; block < 300; block += 1) {
+    kept.blocks = Math.min(kept.size, kept.blocks + 1)
+  }
+  expect((await recording.finish()).duration).toBe(3)
 })

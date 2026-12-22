@@ -14,9 +14,15 @@ import { diag, since } from './diag'
  * and the packets are written into an Ogg file here.
  */
 
+/** What recording needs of the microphone's track. */
+type Microphone = Pick<MediaStreamTrack, 'getSettings' | 'stop'>
+
 // Chromium's stream-to-frames reader; not yet in TypeScript's DOM types.
 declare class MediaStreamTrackProcessor {
-  constructor(init: { track: MediaStreamTrack })
+  constructor(init: {
+    readonly track: Microphone
+    readonly maxBufferSize?: number
+  })
   readonly readable: ReadableStream<AudioData>
 }
 
@@ -181,9 +187,14 @@ export const waveformOf = (peaks: ReadonlyArray<number>): Array<number> => {
   return slices.map(peak => Math.round((peak / loudest) * 31))
 }
 
+// The microphone's blocks (10 ms each) that wait for a busy page to read
+// them. Chromium keeps ten unless told: a page busy for longer lost the rest,
+// words out of the middle of the message.
+const BLOCKS_WAITING = 1_000
+
 /** Chromium: WebCodecs' Opus encoder, written into Ogg here. */
-const encodeWithWebCodecs = (
-  track: MediaStreamTrack,
+export const encodeWithWebCodecs = (
+  track: Microphone,
   onLevel: (level: number) => void,
 ): Recording => {
   const packets: Array<Uint8Array> = []
@@ -206,7 +217,10 @@ const encodeWithWebCodecs = (
     numberOfChannels: 1,
     bitrate: 32_000,
   })
-  const processor = new MediaStreamTrackProcessor({ track })
+  const processor = new MediaStreamTrackProcessor({
+    track,
+    maxBufferSize: BLOCKS_WAITING,
+  })
   const reader = processor.readable.getReader()
   let running = true
   const pump = (async () => {
@@ -233,6 +247,17 @@ const encodeWithWebCodecs = (
   return {
     finish: async () => {
       const start = performance.now()
+      // What was said before the tap and still waits is part of the message;
+      // stopping the track throws it away. It is read far faster than it was
+      // said, so once no more comes than is being said, that was all.
+      while (since(start) < 1_000) {
+        const [read, at] = [samples, performance.now()]
+        await new Promise(resolve => setTimeout(resolve, 20))
+        const said = ((performance.now() - at) * SAMPLE_RATE) / 1_000
+        if (samples - read <= 2 * said) {
+          break
+        }
+      }
       running = false
       track.stop()
       await within(
