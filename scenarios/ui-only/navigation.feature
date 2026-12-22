@@ -55,6 +55,15 @@ Feature: Moving around
     When A presses Escape
     Then the dialog is closed
 
+  @shell:desktop @shell:web
+  Scenario: The keyboard goes through a menu, which gives it back
+    Given A has the chat with B open
+    When A opens the chat's menu with Enter
+    And A presses the down arrow twice
+    Then the menu's second entry has the focus
+    When A presses Escape
+    Then the chat's menu button has the focus
+
   Scenario: A found message opens highlighted
     Given A has the chat with B open
     And B sends "find and jump"

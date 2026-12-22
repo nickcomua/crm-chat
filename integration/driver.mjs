@@ -1408,7 +1408,7 @@ const mimeOf = path => MIME[path.split('.').pop()?.toLowerCase() ?? ''] ?? 'appl
 
 const ELEMENT = 'element-6066-11e4-a52e-4f735466cecf'
 // WebDriver key codes.
-const KEYS = { Escape: '\uE00C', Enter: '\uE007', Tab: '\uE004' }
+const KEYS = { Escape: '\uE00C', Enter: '\uE007', Tab: '\uE004', ArrowUp: '\uE013', ArrowDown: '\uE015' }
 // Element errors worth another try until the action's timeout.
 const RETRY = new Set(['element click intercepted', 'element not interactable', 'stale element reference'])
 

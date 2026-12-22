@@ -2,6 +2,7 @@
  * Where the keyboard's keys go, for the whole page, as in Telegram Desktop:
  * a dialog takes the focus when it opens and gives it back when it closes,
  * and typing with no field focused writes in the open chat's message field.
+ * A menu gives the focus back too, and Up and Down go through it.
  * Started once, with the page (start.ts), so no dialog needs its own.
  */
 
@@ -84,6 +85,34 @@ const onArrow = (event: KeyboardEvent, row: Element) => {
   }
 }
 
+/** The menu on top, if one is open. */
+const topMenu = (page: Document) =>
+  [...page.querySelectorAll<HTMLElement>('[role="menu"]')].at(-1)
+
+/** Up and Down go through an open menu, and round its ends. */
+const onMenuArrow = (event: KeyboardEvent, menu: HTMLElement) => {
+  const items = stopsIn(menu)
+  const at = items.findIndex(item => item === menu.ownerDocument.activeElement)
+  const down = event.key === 'ArrowDown'
+  const next = at < 0 ? (down ? 0 : -1) : (at + (down ? 1 : -1)) % items.length
+  event.preventDefault()
+  items.at(next)?.focus()
+}
+
+const lostFocus = (page: Document) =>
+  page.activeElement === null || page.activeElement === page.body
+
+const giveBack = (page: Document, opener: Element | null | undefined) => {
+  if (
+    lostFocus(page) &&
+    opener instanceof HTMLElement &&
+    opener.isConnected &&
+    opener !== page.body
+  ) {
+    opener.focus({ preventScroll: true })
+  }
+}
+
 /** A key that writes, or a paste. */
 const typed = (event: KeyboardEvent) =>
   (event.key.length === 1 &&
@@ -117,6 +146,11 @@ const onKey = (page: Document, event: KeyboardEvent) => {
   }
   const { activeElement } = page
   if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
+    const menu = topMenu(page)
+    if (menu !== undefined) {
+      onMenuArrow(event, menu)
+      return
+    }
     if (activeElement?.matches('.chat-row') === true) {
       onArrow(event, activeElement)
     }
@@ -127,7 +161,7 @@ const onKey = (page: Document, event: KeyboardEvent) => {
     writes(activeElement) ||
     // Space presses the button, opens the menu or scrolls.
     (event.key === ' ' && activeElement !== page.body) ||
-    page.querySelector('[role="menu"]') !== null
+    topMenu(page) !== undefined
   ) {
     return
   }
@@ -142,18 +176,22 @@ export const watchFocus = (page: Document): MutationObserver => {
   let open: HTMLElement | undefined
   // What had the focus before each dialog, to give it back to.
   const before = new Map<HTMLElement, Element | null>()
+  // The same for the open menu, while there is one.
+  let menuOpener: Element | null | undefined
   const observer = new MutationObserver(() => {
     // A login's field: the code after the number, and again once a wrong one
     // was refused (it is disabled while Telegram looks, which takes its focus).
     const field = page.querySelector<HTMLElement>(
       '[data-first-field]:not(:disabled)',
     )
-    if (
-      field !== null &&
-      (page.activeElement === null || page.activeElement === page.body) &&
-      hasKeyboard(page)
-    ) {
+    if (field !== null && lostFocus(page) && hasKeyboard(page)) {
       field.focus({ preventScroll: true })
+    }
+    if (topMenu(page) === undefined) {
+      giveBack(page, menuOpener)
+      menuOpener = undefined
+    } else if (menuOpener === undefined) {
+      menuOpener = page.activeElement
     }
     const top = topDialog(page)
     if (top === open) {
@@ -168,11 +206,7 @@ export const watchFocus = (page: Document): MutationObserver => {
     if (closed !== undefined && !closed.isConnected) {
       const opener = before.get(closed)
       before.delete(closed)
-      const lost =
-        page.activeElement === null || page.activeElement === page.body
-      if (lost && opener instanceof HTMLElement && opener.isConnected) {
-        opener.focus({ preventScroll: true })
-      }
+      giveBack(page, opener)
       if (top !== undefined) {
         enter(top)
       }

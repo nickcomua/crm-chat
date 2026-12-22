@@ -748,6 +748,19 @@ export const uiOnly = [
   }],
   [/^the dialog is closed$/u, async w => eventually(DEFAULT, async () => (await w.page.locator('[role=dialog][aria-modal=true]').count()) === 0, 'the dialog closes')],
   [/^the message field has the focus$/u, async w => eventually(DEFAULT, () => fieldFocused(w), 'the field has the focus')],
+  [/^A opens the chat's menu with Enter$/u, async w => {
+    await w.page.evaluate(() => document.querySelector('[aria-label="Chat menu"]')?.focus())
+    await w.page.press('Enter')
+    await w.page.locator('[role=menu]').first().waitFor({ timeout: DEFAULT })
+  }],
+  [/^A presses the down arrow twice$/u, async w => (await w.page.press('ArrowDown'), w.page.press('ArrowDown'))],
+  [/^the menu's second entry has the focus$/u, async w =>
+    eventually(DEFAULT, () => w.page.evaluate(() => {
+      const entries = [...(document.querySelector('[role=menu]')?.querySelectorAll('button') ?? [])]
+      return entries[1] === document.activeElement || { focus: document.activeElement?.textContent?.slice(0, 40) }
+    }), "the menu's second entry has the focus")],
+  [/^the chat's menu button has the focus$/u, async w =>
+    eventually(DEFAULT, () => w.page.evaluate(() => document.activeElement?.getAttribute('aria-label') === 'Chat menu'), 'the menu button has the focus')],
   [/^the phone's keyboard is open$/u, skipOn(['web', 'desktop'], 'only a phone has a keyboard on screen')],
   [/^the message field is empty$/u, async w => eventually(DEFAULT, async () => (await fieldText(w))?.trim() === '', 'the field is empty')],
   [/^the message field reads "([^"]*)"$/u, async (w, a) => eventually(DEFAULT, async () => (await fieldText(w)) === a.text(0), `the field reads ${a.text(0)}`)],

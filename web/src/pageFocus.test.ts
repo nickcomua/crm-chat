@@ -46,6 +46,27 @@ const composer = () =>
     '<div class="tg-composer-field" contenteditable="plaintext-only" tabindex="0">half</div>',
   )
 
+test('up and down go through an open menu, which gives the focus back', async () => {
+  const opener = add('<button>Chat menu</button>')
+  opener.focus()
+  const menu = add(
+    '<div role="menu"><button>Mute</button><button>Leave</button></div>',
+  )
+  const [mute, leave] = [...menu.querySelectorAll('button')]
+  await settled()
+  const at = (key: string) => {
+    press(key)
+    return document.activeElement
+  }
+  expect(at('ArrowDown')).toBe(mute)
+  expect(at('ArrowDown')).toBe(leave)
+  expect(at('ArrowDown')).toBe(mute)
+  expect(at('ArrowUp')).toBe(leave)
+  menu.remove()
+  await settled()
+  expect(document.activeElement).toBe(opener)
+})
+
 test("a login's field takes the focus, and takes it back once refused", async () => {
   const field = add('<input data-first-field aria-label="Login code">')
   await settled()
