@@ -186,10 +186,12 @@ const TIME =
 const SPEED =
   'h-8 min-w-11 shrink-0 cursor-pointer rounded-full border-0 bg-transparent px-2 text-[13px] font-semibold text-white tabular-nums hover:bg-white/15'
 // Over the picture, and wider than a video of unknown size.
-const NOTE =
+export const NOTE =
   'tg-viewer-video-note absolute top-1/2 left-1/2 flex w-max max-w-[80vw] -translate-x-1/2 -translate-y-1/2 flex-col items-center gap-2 rounded-xl bg-black/75 px-5 py-4 text-center text-[15px] text-white'
-const NOTE_BUTTON =
+export const NOTE_BUTTON =
   'h-9 cursor-pointer rounded-full border-0 bg-white/20 px-4 text-[14px] font-semibold text-white hover:bg-white/30'
+export const NOTE_WORDS = "This video doesn't play here."
+export const NOTE_SAVE = 'Save video'
 // The controls while hidden.
 const FADED = 'opacity-0'
 const INERT = 'pointer-events-none'
@@ -315,10 +317,10 @@ export const attachViewerVideo = (
   row.append(playButton, time, element(doc, 'span', 'flex-1'), speed, mute)
   bar.append(seek, row)
   const saveButton = element(doc, 'button', NOTE_BUTTON, { type: 'button' })
-  saveButton.textContent = 'Save video'
+  saveButton.textContent = NOTE_SAVE
   const note = element(doc, 'div', NOTE, { role: 'alert' })
   const words = element(doc, 'span', '')
-  words.textContent = "This video doesn't play here."
+  words.textContent = NOTE_WORDS
   note.append(words, saveButton)
   root.append(video, big, shade, bar)
   node.append(root)

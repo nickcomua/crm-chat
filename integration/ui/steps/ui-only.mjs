@@ -8,7 +8,7 @@
 // coverage.mjs counts and lists those bindings, so "bound" never means
 // "passes without a check".
 import { createHash } from 'node:crypto'
-import { readFile, readdir, writeFile } from 'node:fs/promises'
+import { readFile, readdir, rename, stat, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { setTimeout as delay } from 'node:timers/promises'
 import { inflateSync } from 'node:zlib'
@@ -1217,6 +1217,18 @@ export const uiOnly = [
     await eventually(30_000, async () => (await note.count()) > 0 && (await note.textContent()).includes("This video doesn't play here.") ? true : { seen: await viewerAt(w) }, 'the viewer says the video does not play')
     await note.getByRole('button', { name: 'Save video', exact: true }).waitFor({ timeout: DEFAULT })
   }],
+  [/^the network has lost the video B sent$/u, async w => {
+    // Its file, the newest big one, is gone from the mock's disk.
+    const files = join(w.mockRoot, 'files')
+    const big = (await Promise.all((await readdir(files)).map(async name => ({ name, at: await stat(join(files, name)) }))))
+      .filter(({ at }) => at.size > 1024 * 1024)
+      .sort((a, b) => b.at.mtimeMs - a.at.mtimeMs)[0]
+    if (big === undefined) throw new Error('B sent no video over 1 MB')
+    w.lostFile = join(files, big.name)
+    await rename(w.lostFile, `${w.lostFile}.lost`)
+  }],
+  [/^the network has that video again$/u, async w => rename(`${w.lostFile}.lost`, w.lostFile)],
+  [/^A clicks the viewer's Save video$/u, async w => w.page.getByRole('dialog', { name: 'Media viewer' }).getByRole('alert').getByRole('button', { name: 'Save video', exact: true }).click()],
   [/^B has sent (\d+) short GIFs$/u, async (w, a) => {
     const gif = await gifMedia()
     for (let i = 0; i < Number(a.text(0)); i++) await w.peer('b', 'send_media', { chat: 'direct', ...gif })

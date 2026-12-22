@@ -1966,6 +1966,41 @@ test('the viewer plays a video in its own player, and stops the voice playing', 
   }).pipe(Effect.scoped, Effect.runSync)
 })
 
+test('the viewer says a video that could not be loaded does not play, and its Save tries again', () => {
+  Effect.gen(function* () {
+    const s = yield* HtmlScene.make(App, {})
+    const viewer = HtmlLocator.role('dialog', { name: 'Media viewer' })
+    const saving = Locator.inside(
+      viewer,
+      HtmlLocator.role('button', { name: 'Save video' }),
+    )
+    s.given(
+      UiStruct.evolve(voices, {
+        files: { 'a:13': 'failed' },
+        viewer: Option.some({ chatId: 'a:1', messageId: '13631488' }),
+      }),
+    )
+      .expectMount(SwipeGestures({ back: true, reply: true }))
+      .expectMount(EmojiField({ text: '' }))
+      .expectMount(RecordButton({}))
+      .expect(Locator.inside(viewer, HtmlLocator.role('alert')))
+      .toExist()
+      .expect(Locator.inside(viewer, HtmlLocator.role('status')))
+      .toBeAbsent()
+      .click(saving)
+      // Loading again: it spins, and no longer says so.
+      .expect(Locator.inside(viewer, HtmlLocator.role('status')))
+      .toExist()
+      .expect(saving)
+      .toBeAbsent()
+      .resolve(LoadFile, Message.FailedFile({ key: 'a:13' }))
+      .expect(saving)
+      .toExist()
+      .expect(Locator.text('Could not download the file.'))
+      .toExist()
+  }).pipe(Effect.scoped, Effect.runSync)
+})
+
 test('in ghost mode playing a voice message tells Telegram nothing', () => {
   Effect.gen(function* () {
     const s = yield* Story.make(App, {})
