@@ -1562,6 +1562,9 @@ class DesktopShell extends Driver {
       method,
       headers: { 'content-type': 'application/json' },
       body: body === undefined ? undefined : JSON.stringify(body),
+    }).catch(error => {
+      // The driver closed, or gave no answer for 300 s (Node's limit).
+      throw new Error(`webdriver ${method} ${path.replace(/[0-9a-f-]{20,}/g, ':id')}: ${error.message} (${error.cause?.code ?? error.cause?.message ?? 'no cause given'})`)
     })
     const reply = await response.json().catch(() => ({}))
     if (!response.ok) {
