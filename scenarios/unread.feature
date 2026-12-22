@@ -49,7 +49,7 @@ Feature: Unread counts
   Scenario: Reading the chat here clears it on another device
     Given B sends "read here"
     When A reads the chat with B
-    Then A elsewhere sees the chat with B read
+    Then A elsewhere sees the chat with B read within 60 seconds
 
   Scenario: A's own messages are never unread
     When A sends "mine" to the chat with B

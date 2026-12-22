@@ -83,7 +83,9 @@ impl Client {
         let user = data
             .user
             .ok_or_else(|| Error::Protocol("Instagram's profile page has no user".into()))?;
-        Ok(user.biography.unwrap_or_default())
+        // Named, if only as "": left out, it is not known to be empty.
+        user.biography
+            .ok_or_else(|| Error::Protocol("Instagram's profile page names no bio".into()))
     }
 
     /// Follows, unfollows, or answers a follow request.

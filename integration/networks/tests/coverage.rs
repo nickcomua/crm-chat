@@ -3,6 +3,7 @@
 //! some scenario uses or `scenarios/STEPS.md` lists. Offline: nothing runs.
 
 use std::collections::BTreeSet;
+use std::path::Path;
 
 use crm_chat_integration_networks::run::{needs, scenarios_dir};
 use crm_chat_integration_networks::sentence::within;
@@ -11,8 +12,11 @@ use cucumber::feature::Ext as _;
 use cucumber::gherkin::{Feature, GherkinEnv};
 
 fn features() -> Vec<Feature> {
-    let dir = scenarios_dir();
-    let mut paths: Vec<_> = std::fs::read_dir(&dir)
+    parsed(&scenarios_dir())
+}
+
+fn parsed(dir: &Path) -> Vec<Feature> {
+    let mut paths: Vec<_> = std::fs::read_dir(dir)
         .expect("the scenarios directory")
         .map(|entry| entry.expect("an entry").path())
         .filter(|path| path.extension().is_some_and(|e| e == "feature"))
@@ -46,6 +50,14 @@ fn steps(feature: &Feature) -> Vec<String> {
         .chain(scenarios)
         .map(|step| step.value.clone())
         .collect()
+}
+
+/// The runner reads `ui-only/` too, and a file it cannot parse ends every
+/// run in an error: a description line may not start with a word such as
+/// "Scenarios" or "Given".
+#[test]
+fn the_ui_only_features_parse() {
+    parsed(&scenarios_dir().join("ui-only"));
 }
 
 #[test]

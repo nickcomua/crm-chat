@@ -7,6 +7,7 @@
 //!   login --cookies FILE [--user-agent UA]
 //!                                   import a browser's cookie export
 //!   whoami                          load the inbox page, say who is logged in
+//!   bio                             read the account's own bio, say how long it is
 //! ```
 //!
 //! Each account lives in `~/.local/share/crm-chat-dev/instagram/<NAME>/`
@@ -90,6 +91,7 @@ async fn main() -> ExitCode {
     let result = match args.command.as_str() {
         "login" => login(&args, &dir).await,
         "whoami" => whoami(&dir).await,
+        "bio" => bio(&dir).await,
         "page" => page(&args, &dir).await,
         "raw" => raw(&args, &dir).await,
         "chats" => chats(&args, &dir).await,
@@ -586,6 +588,16 @@ async fn requests(dir: &Path) -> Result<()> {
     let (client, _) = connected(dir).await?;
     let requests = client.message_requests(15).await?;
     println!("{} requests", requests.len());
+    Ok(())
+}
+
+/// Reads the account's own bio, once: whether Instagram answered, and how
+/// long it is.
+async fn bio(dir: &Path) -> Result<()> {
+    let client = Client::open(dir)?;
+    let viewer = client.connect().await?;
+    let bio = client.bio(&viewer.user_id).await?;
+    println!("a bio of {} characters", bio.chars().count());
     Ok(())
 }
 
