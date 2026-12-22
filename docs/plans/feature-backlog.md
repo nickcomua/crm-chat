@@ -30,10 +30,15 @@ are in [telegram-gaps.md](telegram-gaps.md).
 - The News tab: TDLib 1.8.71 has no function for it.
 - Business tools, the TON wallet, gift auctions, bot making, paid channel
   messages.
-- Telegram's own ads in channels: asked for by its terms, not shown; the owner
-  has not decided.
+- Ads: the owner wants none from any network (2026-12-22). Not a gap, a decision.
 
 ## Other networks
 
-WhatsApp, Signal, Instagram, Google Messages and Discord are being compared
-now. What the owner does not pick from that list goes here.
+The owner picked everything in [other-networks-gaps.md](other-networks-gaps.md)
+on 2026-12-22 but the calls:
+
+| # | Feature | Size | Note |
+|---|---|---|---|
+| W13 | WhatsApp voice and video calls | L | its library already has them: the first to try |
+| S20 | Signal calls | L | |
+| D11 | Discord voice channels and calls | L | more risk for the account |
