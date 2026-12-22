@@ -7,6 +7,37 @@ Feature: The login page and staying logged in
     Then the page shows a QR code that decodes to a login link
     And the page never asks for an API ID or hash
 
+  # The app opens on the networks, whichever the first account is on.
+  @shell:desktop @needs:loginQr
+  Scenario: The first account can be on any network
+    Given the mock network is WhatsApp
+    And A is logged out
+    When A starts the app
+    Then the page lists the networks to log in to, Telegram and WhatsApp among them
+    When A chooses WhatsApp from the networks
+    Then the page shows WhatsApp's QR code
+    When A goes back to the other networks
+    Then the page lists the networks to log in to, Telegram and WhatsApp among them
+    When A chooses WhatsApp from the networks
+    Then the page shows WhatsApp's QR code
+    When A elsewhere approves the QR code
+    Then A is logged in within 60 seconds
+    And the chat with B is in the chat list
+
+  @needs:loginQr
+  Scenario: Telegram's login leads back to the networks, and so does logging out
+    Given A is logged out
+    When A begins logging in by QR code
+    Then A is shown a QR code within 60 seconds
+    When A goes back to the other networks
+    Then the page lists the networks to log in to, Telegram and WhatsApp among them
+    When A begins logging in by QR code
+    Then A is shown a QR code within 60 seconds
+    When A elsewhere approves the QR code
+    Then A is logged in within 60 seconds
+    When A logs out
+    Then the page lists the networks to log in to, Telegram and WhatsApp among them
+
   @shell:web
   Scenario: The website keeps the account in its own file system, not IndexedDB
     Given A is online

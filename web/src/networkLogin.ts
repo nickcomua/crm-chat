@@ -407,6 +407,22 @@ const listed = (model: Model, network: Network): boolean =>
 export const canLogIn = (model: Model, network: Network): boolean =>
   unavailable(model, network) === undefined
 
+/**
+ * Whether this shell logs in to more than Telegram: its first screen is then
+ * the networks' list, which every login leads back to.
+ */
+export const choosesNetwork = (model: Model): boolean =>
+  NETWORKS.some(network => network !== 'telegram' && canLogIn(model, network))
+
+/** Back to the networks' list, from a login. */
+export const otherNetworks = (model: Model, h: Html.H<Message>) =>
+  h.button
+    .class(linkClass)
+    .attrs({ type: 'button' })
+    .disabled(model.status === 'Busy')
+    .on('click', Message.ClickedAddAccount())
+    .children('Other networks')
+
 /** Add account's list: every network, each with its mark. */
 export const networkChooser = (model: Model, h: Html.H<Message>) =>
   h.div.class('flex w-full flex-col items-center gap-4').children(
@@ -481,11 +497,6 @@ export const networkLogin = (
           .attr('role', 'status')
           .children(note ?? ''),
     note === undefined && !pastes ? pasteLink(model, network, h) : null,
-    h.button
-      .class(linkClass)
-      .attrs({ type: 'button' })
-      .disabled(model.status === 'Busy')
-      .on('click', Message.ClickedAddAccount())
-      .children('Other networks'),
+    otherNetworks(model, h),
   )
 }

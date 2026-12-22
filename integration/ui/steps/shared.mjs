@@ -12,7 +12,7 @@ import { readFile, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { setTimeout as delay } from 'node:timers/promises'
 
-import { attachFiles, giveCamera, holdAndLock } from '../../driver.mjs'
+import { attachFiles, chooseTelegram, giveCamera, holdAndLock } from '../../driver.mjs'
 import { mockChat, parseChat, parseKind, parseMsg, showChat, showMsg } from '../sentence.mjs'
 import { DEFAULT, QUIET, Skip, eventually, short, stays } from '../world.mjs'
 import { contactsShared } from './contacts.mjs'
@@ -432,7 +432,7 @@ export const shared = [
         return
       }
       // As a check: the login page shows.
-      await eventually(a.bound(), async () => (await w.rows()).length === 0 && /log in|QR|phone/i.test(await w.pageText()), 'the login page shows')
+      await eventually(a.bound(), async () => (await w.rows()).length === 0 && /log in|QR|phone|Add account/i.test(await w.pageText()), 'the login page shows')
     },
   ],
   [
@@ -913,11 +913,13 @@ export const shared = [
     'A begins logging in by QR code',
     async w => {
       await w.ensureShell()
-      // The page starts a QR login by itself; else its button does.
+      // Telegram, chosen from the networks, starts a QR login by itself; else
+      // its button does.
       await eventually(
         30_000,
         async () => {
           if ((await w.page.locator('img[alt="Telegram login QR code"]').count()) > 0) return true
+          await chooseTelegram(w.page)
           const button = w.page.getByRole('button', { name: 'Log in by QR code', exact: true })
           // A short click: the page may start the QR login itself meanwhile,
           // and the button goes; the loop then sees the code.
@@ -935,6 +937,7 @@ export const shared = [
       const field = w.page.getByLabel('Phone number', { exact: true })
       await eventually(30_000, async () => {
         if ((await field.count()) > 0) return true
+        await chooseTelegram(w.page)
         const link = w.page.getByRole('button', { name: /^Log in by phone number$/ })
         if ((await link.count()) > 0) await link.first().click()
         return { seen: 'no phone field' }

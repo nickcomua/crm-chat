@@ -258,6 +258,9 @@ export class World {
     process.env.CRM_CHAT_MOCK_PORT = String(this.options.port)
     process.env.CRM_CHAT_MOCK_ROOT = this.mockRoot
     process.env.CRM_CHAT_MOCK_ALSO = this.also ?? ''
+    // A scenario may have the mock pose as another network than the run's
+    // (steps/first-login.mjs); each scenario has a process of its own.
+    process.env.CRM_CHAT_MOCK_AS = this.pose
     // Now and then (about one start in ten in the build sandbox) the app
     // closes WebKit's automation connection as it starts, which the driver
     // sees at once; more rarely its page never loads. The app is started

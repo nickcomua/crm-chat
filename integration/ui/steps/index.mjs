@@ -6,6 +6,7 @@
 import { compile, parseChat, parseKind, parseMsg, within } from '../sentence.mjs'
 import { DEFAULT } from '../world.mjs'
 import { contactSteps } from './contacts.mjs'
+import { firstLogin } from './first-login.mjs'
 import { googleMessages } from './google-messages.mjs'
 import { laterSteps } from './later.mjs'
 import { ownPhotoSteps } from './own-photos.mjs'
@@ -72,7 +73,7 @@ const make = (sentence, run, origin) => ({
 /** Every binding, shared first. */
 export const bindings = [
   ...[...shared, ...stories, ...ownPhotoSteps].map(([sentence, run]) => make(sentence, run, 'shared')),
-  ...[...uiOnly, ...laterSteps, ...contactSteps, ...sharing, ...googleMessages, ...pasting].map(([sentence, run]) => make(sentence, run, 'ui-only')),
+  ...[...uiOnly, ...laterSteps, ...contactSteps, ...sharing, ...googleMessages, ...firstLogin, ...pasting].map(([sentence, run]) => make(sentence, run, 'ui-only')),
 ]
 
 /** The bindings a step's text matches. */
