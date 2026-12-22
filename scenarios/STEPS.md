@@ -200,7 +200,7 @@ Given, where it waits for that state.
 
 | Step | Network half | UI half |
 |---|---|---|
-| `A begins logging in by QR code` | `begin_login(id, Qr)` | the login page, Telegram in the networks' list, QR |
+| `A begins logging in by QR code` | `begin_login(id, Qr)` | the login page, the network the mock poses as in the list, QR |
 | `A begins logging in with its phone number` | `begin_login(id, Phone(number))` | the login page, Telegram in the networks' list, phone, the number |
 | `A begins logging in through the network's web page` | `begin_login(id, Web)` | the network's Log in |
 | `A is shown a QR code within {s} seconds` | the answer is `AuthStep::Qr(link)` | a QR that decodes to a login link |

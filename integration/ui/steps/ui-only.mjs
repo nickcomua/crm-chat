@@ -16,7 +16,7 @@ import { inflateSync } from 'node:zlib'
 import { attachFiles, holdAndLock } from '../../driver.mjs'
 import { CLIPS, CLIP_SECONDS, clip, colourAt } from '../clips.mjs'
 import { parseKind, parseMsg, showMsg } from '../sentence.mjs'
-import { DEFAULT, Skip, eventually, stays } from '../world.mjs'
+import { DEFAULT, NETWORK_NAMES, Skip, eventually, stays } from '../world.mjs'
 import { bubbleOf, chatLayout, openProfileTab, sendKind, withCamera } from './shared.mjs'
 
 /** The music library's dialog. */
@@ -325,8 +325,9 @@ export const uiOnly = [
   [/^A chooses Add account under Accounts$/u, async w => {
     const accounts = await accountsTab(w)
     await accounts.getByRole('button', { name: 'Add account', exact: true }).click()
-    // Which network, where the page offers more than one.
-    await w.page.getByRole('button', { name: /^Telegram/ }).first().click()
+    // Which network, where the page offers more than one: the one the mock
+    // poses as, for a login at any other would be the real network's.
+    await w.page.getByRole('button', { name: new RegExp(`^${NETWORK_NAMES[w.pose]}`, 'u') }).first().click()
   }],
   [/^a note says "(.+)"$/u, async (w, a) => eventually(DEFAULT, async () => {
     const said = await w.page.getByRole('status').allTextContents()
@@ -555,7 +556,7 @@ export const uiOnly = [
   [/^A starts the app twice$/u, async w => (await w.ensureShell(), await w.restart())],
   [/^the app has never been started$/u, async w => { if (w.started) throw new Error('the app was started') }],
   [/^the chat list shows$/u, async (w, a) => w.chatList(a.bound())],
-  [/^no login page is shown$/u, async w => stays(DEFAULT, async () => (await w.page.locator('img[alt="Telegram login QR code"], section[aria-label="Add account"]').count()) === 0, 'no login page')],
+  [/^no login page is shown$/u, async w => stays(DEFAULT, async () => (await w.page.locator('img[alt$=" login QR code"], section[aria-label="Add account"]').count()) === 0, 'no login page')],
   [/^A opens A's own notes$/u, async w => w.open({ kind: 'notes' })],
   [/^A opens the channel "([^"]*)"$/u, async (w, a) => w.open({ kind: 'channel', name: a.text(0) })],
   [/^A opens the group "([^"]*)"$/u, async (w, a) => w.open({ kind: 'group', name: a.text(0) })],
@@ -1140,7 +1141,7 @@ export const uiOnly = [
   [/^the line in Settings goes$/u, async w => eventually(DEFAULT, async () => !/Downloaded \d+ of \d+ chats/.test(await w.pageText()), 'the line goes')],
 
   // Login page.
-  [/^the page shows a QR code that decodes to a login link$/u, async w => w.page.locator('img[alt="Telegram login QR code"]').waitFor({ timeout: 30_000 })],
+  [/^the page shows a QR code that decodes to a login link$/u, async w => w.page.locator(`img[alt="${NETWORK_NAMES[w.pose]} login QR code"]`).waitFor({ timeout: 30_000 })],
   [/^the page never asks for an API ID or hash$/u, async w => stays(DEFAULT, async () => !/API (ID|hash)/i.test(await w.pageText()), 'no API ID or hash')],
   [/^the page asks for the 2FA password$/u, async w => eventually(DEFAULT, async () => /password/i.test(await w.pageText()), 'the password field')],
   [/^the account is stored in the page's private file system$/u, skipOn(['desktop', 'android'], "the app keeps its accounts in the shell, not the page's file system")],

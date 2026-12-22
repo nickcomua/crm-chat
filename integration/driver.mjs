@@ -2167,8 +2167,11 @@ export const holdAndLock = async (page, button) => {
  * An app with no account opens on the networks' list: picks Telegram there.
  * Nothing where the list does not show (the website logs in to Telegram only).
  */
-export const chooseTelegram = async page => {
-  const row = page.locator('section[aria-label="Add account"] button[aria-label="Telegram"]')
+export const chooseTelegram = page => chooseNetwork(page, 'Telegram')
+
+/** Picks a network, by the name the page gives it, in that list. */
+export const chooseNetwork = async (page, name) => {
+  const row = page.locator(`section[aria-label="Add account"] button[aria-label="${name}"]`)
   // A short click: the list may go meanwhile, and the caller looks again.
   if ((await row.count()) > 0) await row.first().click({ timeout: 3_000 }).catch(() => undefined)
 }

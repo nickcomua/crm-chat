@@ -196,13 +196,19 @@ const readPageText = () => document.body.innerText
 // ---------------------------------------------------------------------------
 
 /** The networks' names as a chat's badge says them. */
-const NETWORK_NAMES = {
+export const NETWORK_NAMES = {
   telegram: 'Telegram',
   whatsapp: 'WhatsApp',
   discord: 'Discord',
   messenger: 'Messenger',
   instagram: 'Instagram',
   tiktok: 'TikTok',
+  signal: 'Signal',
+  googlemessages: 'Google Messages',
+  googlechat: 'Google Chat',
+  slack: 'Slack',
+  linkedin: 'LinkedIn',
+  x: 'X',
 }
 
 /** The chat rows of one network, when the accounts are on several. */
