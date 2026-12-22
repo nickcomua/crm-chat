@@ -49,6 +49,7 @@ import { pollView } from './pollView'
 import { customEmojiView, emojiText, richText } from './richText'
 import { withLinks } from './textLinks'
 import { commentsBar } from './topicsView'
+import { unseenButtons, unseenIds } from './unseen'
 
 /** One row of the thread: a message, or an album sent together. */
 export type Row = {
@@ -440,6 +441,7 @@ const reactionsRow = (
     return null
   }
   const messageId = line.id
+  const who = canInChat(model, chatId, 'whoReacted')
   return h.div
     .class(
       'tg-reactions mt-1 flex flex-wrap gap-1 group-[.tg-bubble-visual]/bubble:w-0 group-[.tg-bubble-visual]/bubble:min-w-full group-[.tg-bubble-visual]/bubble:px-[0.5rem] group-[.tg-bubble-visual]/bubble:pb-[0.375rem] group-[.tg-bare]/bubble:mt-1',
@@ -458,6 +460,8 @@ const reactionsRow = (
           )
           .attrs({
             type: 'button',
+            // A right click or a long press: who (reactions.ts).
+            ...(who ? { 'data-reaction': reaction.emoji } : {}),
             'aria-pressed': reaction.chosen ? 'true' : 'false',
             'aria-label': `${reaction.custom === undefined ? reaction.emoji : 'Custom emoji'} ${reaction.count}`,
           })
@@ -536,7 +540,7 @@ const fixtureCaption = (caption: string, h: Html.H<Message>) =>
     )
 
 /** A reaction's emoji: Apple's image, or a custom emoji's sticker. */
-const reactionEmoji = (
+export const reactionEmoji = (
   model: Model,
   reaction: { readonly emoji: string; readonly custom?: string | undefined },
   h: Html.H<Message>,
@@ -1053,6 +1057,23 @@ const loadingBubbles = (h: Html.H<Message>) =>
 const FLOAT_BUTTON =
   'flex size-12 cursor-pointer items-center justify-center rounded-full border-0 bg-tg-panel text-tg-muted shadow-tg-edge'
 
+/** Which of the unseen messages are among the rows on the screen. */
+const seenBetween = (
+  rows: ReadonlyArray<Row>,
+  first: number,
+  last: number,
+  unseen: ReadonlyArray<string>,
+): { readonly seen?: ReadonlyArray<string> } => {
+  if (unseen.length === 0) {
+    return {}
+  }
+  const seen = rows
+    .slice(first, last + 1)
+    .flatMap(row => row.lines)
+    .flatMap(({ id }) => (id !== undefined && unseen.includes(id) ? [id] : []))
+  return seen.length === 0 ? {} : { seen }
+}
+
 export const threadView = (
   model: Model,
   chat: Chat,
@@ -1117,6 +1138,7 @@ export const threadView = (
       ? undefined
       : rows.find(row => row.lines.some(line => line.id === jump.messageId))
   const detached = face.newer !== undefined
+  const unseen = unseenIds(model, chat.id)
   return h.div.class('relative flex min-h-0 flex-1 flex-col').children(
     VirtualList(h, {
       key: `thread:${chat.id}`,
@@ -1148,7 +1170,12 @@ export const threadView = (
         Scrolled: ({ first, last, atEnd }) =>
           detached && last >= rows.length - 3
             ? Message.ScrolledThreadEnd({ id: chat.id })
-            : Message.ScrolledThread({ id: chat.id, first, atEnd }),
+            : Message.ScrolledThread({
+                id: chat.id,
+                first,
+                atEnd,
+                ...seenBetween(rows, first, last, unseen),
+              }),
       },
       view: virtualList =>
         virtualList
@@ -1188,27 +1215,32 @@ export const threadView = (
     }),
     // Scrolled up (or after a jump): round buttons over the thread's
     // corner, to its first message and to its newest.
-    detached || !model.threadAtEnd
+    detached || !model.threadAtEnd || unseen.length > 0
       ? h.div
           .class('absolute right-4 bottom-3 z-10 flex flex-col gap-2')
           .children(
-            h.button
-              .class(FLOAT_BUTTON)
-              .attrs({
-                type: 'button',
-                'aria-label': 'Go to first message',
-                title: 'Go to first message',
-              })
-              .on('click', Message.ClickedFirstMessage())
-              .children(firstIcon(h)),
-            h.button
-              .class(FLOAT_BUTTON)
-              .attrs({
-                type: 'button',
-                'aria-label': 'Scroll to newest messages',
-              })
-              .on('click', Message.ClickedScrollDown())
-              .children(downIcon(h)),
+            ...unseenButtons(model, chat.id, FLOAT_BUTTON, h),
+            ...(detached || !model.threadAtEnd
+              ? [
+                  h.button
+                    .class(FLOAT_BUTTON)
+                    .attrs({
+                      type: 'button',
+                      'aria-label': 'Go to first message',
+                      title: 'Go to first message',
+                    })
+                    .on('click', Message.ClickedFirstMessage())
+                    .children(firstIcon(h)),
+                  h.button
+                    .class(FLOAT_BUTTON)
+                    .attrs({
+                      type: 'button',
+                      'aria-label': 'Scroll to newest messages',
+                    })
+                    .on('click', Message.ClickedScrollDown())
+                    .children(downIcon(h)),
+                ]
+              : []),
           )
       : null,
     face.newer === 'Loading'

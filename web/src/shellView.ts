@@ -98,6 +98,7 @@ import { sharingBar, sharingList } from './placesView'
 import { playerSlot } from './player'
 import { canCreatePoll, pollIcon } from './pollView'
 import { profilePanel } from './profileView'
+import { swiped } from './reactions'
 import { RecordButton, type RecordGesture, recordHint } from './recordButton'
 import { remembered } from './remembered'
 import { emojiText } from './richText'
@@ -1468,11 +1469,7 @@ export const chatShell = (model: Model, h: Html.H<Message>) => {
                       reply:
                         chat.kind !== 'Channel' && face.closed === undefined,
                     }).pipe(
-                      Mount.map((event: SwipeEvent) =>
-                        event.kind === 'back'
-                          ? Message.SwipedBack()
-                          : Message.SwipedReply({ messageId: event.messageId }),
-                      ),
+                      Mount.map((event: SwipeEvent) => swiped(chat.id, event)),
                     ),
                   )
                   // Each child keeps its key: unkeyed siblings pair up by

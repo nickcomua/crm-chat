@@ -35,6 +35,7 @@ import { ownPhotoMessages } from './ownPhotosSchema'
 import { peopleMessages } from './people'
 import { contactMessages, placesMessages } from './places'
 import { pollMessages } from './poll'
+import { reactionMessages } from './reactionsSchema'
 import { scheduleMessages } from './scheduled'
 import { sendPreviewMessages } from './sendPreview'
 import { shortcutMessages } from './shortcuts'
@@ -49,6 +50,7 @@ import {
   StickerPack,
 } from './telegram'
 import { topicMessages } from './topicSchema'
+import { unseenMessages } from './unseenSchema'
 
 export const Secret = Schema.Redacted(Schema.String)
 
@@ -127,6 +129,10 @@ export const Message = UiSchema.TaggedEnum({
   ...carriageMessages,
   // The keyboard shortcuts and their settings (shortcuts.ts).
   ...shortcutMessages,
+  // Mentions and reactions not seen yet (unseen.ts).
+  ...unseenMessages,
+  // Reactions in full, and the double tap's (reactions.ts).
+  ...reactionMessages,
   // A chat chosen with the keyboard: the list shows its row.
   PressedChat: { id: Schema.String },
   // A long bio in a chat's profile: all of it, or its first lines.
@@ -371,6 +377,8 @@ export const Message = UiSchema.TaggedEnum({
     id: Schema.String,
     first: Schema.Number,
     atEnd: Schema.Boolean,
+    // The unseen ones (unseen.ts) on the screen, if any.
+    seen: Schema.optional(Schema.Array(Schema.String)),
   },
   FailedRefresh: {},
   CompletedDisconnect: {},

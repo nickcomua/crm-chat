@@ -9,7 +9,7 @@ use std::sync::LazyLock;
 use std::time::Duration;
 
 use anyhow::{anyhow, bail, Context as _, Result};
-use crm_chat_core::{Activity, PersonAction, Relation};
+use crm_chat_core::{Activity, PersonAction, Relation, UnseenKind};
 use futures::future::LocalBoxFuture;
 use regex::Regex;
 
@@ -20,6 +20,7 @@ use places::Sort;
 pub mod a;
 pub mod b;
 pub mod bio;
+pub mod chat_view;
 pub mod checks;
 pub mod contacts;
 pub mod features;
@@ -583,6 +584,18 @@ fn table() -> Vec<Binding> {
             "A elsewhere sets the draft {text} in {chat}",
             b::elsewhere_draft
         ),
+        bind!(
+            "A goes through the unseen mentions of {chat}, {text} the last",
+            chat_view::goes_through,
+            UnseenKind::Mention
+        ),
+        bind!(
+            "A goes through the unseen reactions of {chat}, {text} the last",
+            chat_view::goes_through,
+            UnseenKind::Reaction
+        ),
+        bind!("A's double tap reaction is {emoji}", chat_view::set_quick),
+        bind!("A double taps {msg}", chat_view::double_taps),
         // B: actions (Peer).
         bind!("B sends {text}", b::sends, false),
         bind!("B sends {text} in {chat}", b::sends, true),
@@ -753,6 +766,20 @@ fn table() -> Vec<Binding> {
             "{chat} shows no unread mention",
             checks::unread_mention,
             false
+        ),
+        bind!(
+            "{chat} has no unseen mention",
+            chat_view::none_unseen,
+            UnseenKind::Mention
+        ),
+        bind!(
+            "{chat} has no unseen reaction",
+            chat_view::none_unseen,
+            UnseenKind::Reaction
+        ),
+        bind!(
+            "B is among those who reacted to {msg}, with {emoji}",
+            chat_view::among_reactors
         ),
         // Checks: messages.
         bind!("A sees {text} from B in {chat}", checks::sees, false),

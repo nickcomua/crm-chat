@@ -140,6 +140,8 @@ import * as Places from './placesView'
 import { PLAYBACK_RATES, adjacentTrack, currentPlayer, trackOf } from './player'
 import { PollState, initialPolls } from './poll'
 import * as Polls from './pollView'
+import * as Reactions from './reactions'
+import { ReactorList } from './reactionsSchema'
 import { type CustomShown, customEmojiIds, markdownOf } from './richText'
 import * as Scheduling from './schedule'
 import { ScheduleState, initialSchedule } from './scheduled'
@@ -198,6 +200,8 @@ import { inAndroidApp, telegramApp } from './telegramApp'
 import { topicModel } from './topicSchema'
 import * as Topics from './topics'
 import { activityHandlers, activitySubscriptions } from './typing'
+import * as Unseen from './unseen'
+import { Unseen as UnseenState } from './unseenSchema'
 import { canRecordVideoNotes } from './videoRecorder'
 
 export { Message }
@@ -225,6 +229,8 @@ export const Settings = Schema.Struct({
   phoneContacts: Schema.optional(Schema.Boolean),
   // The keyboard shortcuts changed from the usual ones (shortcuts.ts).
   shortcuts: Schema.optional(ShortcutSettings),
+  // A double tap's reaction where the network keeps none (reactions.ts).
+  quickReaction: Schema.optional(Schema.String),
 })
 export type Settings = typeof Settings.Type
 
@@ -476,8 +482,14 @@ export const Model = Schema.Struct({
       x: Schema.Number,
       y: Schema.Number,
       actions: Schema.Option(MessageActions),
+      // Every reaction shows, not only the first ones.
+      everyReaction: Schema.optional(Schema.Boolean),
     }),
   ),
+  // Who reacted to a message, and each account's double tap reaction, by
+  // account (reactions.ts).
+  reactors: Schema.Option(ReactorList),
+  quickReactions: Schema.Record(Schema.String, Schema.String),
   // Messages picked in the open chat, to forward or delete together.
   selection: Schema.Option(
     Schema.Struct({ chatId: Schema.String, ids: Schema.Array(Schema.String) }),
@@ -533,6 +545,8 @@ export const Model = Schema.Struct({
   // its first or newest message float over it), and a count bumped to
   // scroll it back to the newest.
   threadAtEnd: Schema.Boolean,
+  // The open chat's mentions and reactions not seen yet (unseen.ts).
+  unseen: Schema.Option(UnseenState),
   endNonce: Schema.Number,
   // Where the open thread scrolls to: a message, highlighted.
   jump: Schema.Option(
@@ -708,9 +722,10 @@ const openChatStep = (
     id,
   )
   // Opening a chat marked unread by hand clears the mark, as in Telegram.
+  const asked = Unseen.askUnseen(presence, id)
   const next =
     face?.markedUnread === true && !isGhost(model, id)
-      ? presence
+      ? asked
           .evolve({
             faces: faces =>
               faces.map(item =>
@@ -725,7 +740,7 @@ const openChatStep = (
               archived: face.archived === true,
             }),
           )
-      : presence
+      : asked
   return known
     ? // Messages that came while another account was selected have not
       // loaded their files or asked about their links yet.
@@ -764,6 +779,8 @@ const noStickers = {
 /** What belongs to the open chat and goes when another one opens. */
 const leftChat = {
   threadAtEnd: true,
+  unseen: Option.none(),
+  reactors: Option.none(),
   profile: Option.none(),
   // A round video plays in its thread: it stops when the chat is left.
   roundVideo: Option.none(),
@@ -1680,6 +1697,19 @@ const loadFiles = (
     ),
   )
 }
+/** The photos of people in a list. */
+export const loadPeople = (
+  $: Component.Step<Model, Message, never>,
+  people: ReadonlyArray<{ readonly photo?: number | undefined }>,
+): Component.Step<Model, Message, never> =>
+  loadFiles(
+    $,
+    $.model.selectedAccountId,
+    people.map(({ photo }) =>
+      photo === undefined ? undefined : { fileId: photo, mime: 'image/jpeg' },
+    ),
+  )
+
 /**
  * Loads files a tap asks for: as `loadFiles`, but one whose download
  * failed before is tried again (the page never retries one by itself).
@@ -1850,8 +1880,22 @@ const loadOwnPhoto = (
     avatarFiles(faces.filter(face => own.has(face.id))),
   )
 }
+/** Marks these messages of a chat read, whatever they are. */
+export const markMessages = (
+  $: Component.Step<Model, Message, never>,
+  chatId: string,
+  messageIds: ReadonlyArray<string>,
+): Component.Step<Model, Message, never> =>
+  $.run(
+    MarkRead.make({
+      accountId: $.model.selectedAccountId,
+      chatId,
+      messageIds,
+    }),
+  )
+
 /** Marks the newest incoming messages read while their chat is open. */
-const markOpenRead = (
+export const markOpenRead = (
   $: Component.Step<Model, Message, never>,
   chatId: string,
   lines: ReadonlyArray<ChatLine>,
@@ -1860,6 +1904,10 @@ const markOpenRead = (
   const ids = lines.flatMap(line =>
     !line.mine && line.id !== undefined ? [line.id] : [],
   )
+  // Which of them mention this account is asked first (unseen.ts).
+  if (Unseen.holdsReads(model, chatId)) {
+    return $
+  }
   // Lines of a chat that is not open are read when it opens.
   if (model.fixturePreview || !Option.contains(model.maybeOpenChatId, chatId)) {
     return $
@@ -2880,7 +2928,11 @@ const applyLive = (
                     },
               ),
       })
-      return next
+      return Unseen.moreUnseen(
+        next,
+        face.id,
+        $.model.faces.find(known => known.id === face.id),
+      )
     }
     case 'Opened': {
       // A voice or round video message played: by the other side for one
@@ -3143,6 +3195,47 @@ export const toggleReaction = (
     : [...without, { emoji, count: 1, chosen: true }]
 }
 
+/** Adds this account's reaction or takes it back: one at a time, as
+ * Telegram's free accounts. */
+export const reactWith = (
+  $: Component.Step<Model, Message, never>,
+  chatId: string,
+  messageId: string,
+  emoji: string,
+): Component.Step<Model, Message, never> => {
+  const { model } = $
+  const line = lineIn(model, chatId, messageId)
+  if (line === undefined) {
+    return $
+  }
+  const before = line.reactions ?? []
+  const had = before.some(
+    reaction => reaction.emoji === emoji && reaction.chosen,
+  )
+  const after = toggleReaction(before, emoji, !had)
+  const next = $.evolve({
+    messageMenu: Option.none(),
+    faces: faces =>
+      mapLines(faces, chatId, lines =>
+        lines.map(known =>
+          known.id === messageId ? { ...known, reactions: after } : known,
+        ),
+      ),
+  })
+  return model.fixturePreview || model.selectedAccountId === ''
+    ? next
+    : next.run(
+        Commands.React.make({
+          accountId: model.selectedAccountId,
+          chatId,
+          messageId,
+          emoji,
+          add: !had,
+          before,
+        }),
+      )
+}
+
 /** A file name's extension for a media type. */
 const extensionOf = (mime: string): string => {
   switch (mime) {
@@ -3171,7 +3264,7 @@ const extensionOf = (mime: string): string => {
  * Scrolls the open thread to a message, highlighted: at once when it is
  * loaded, or after loading the history around it.
  */
-const jumpTo = (
+export const jumpTo = (
   $: Component.Step<Model, Message, never>,
   chatId: string,
   messageId: string,
@@ -3389,9 +3482,11 @@ const openSettings = (
   $: Component.Step<Model, Message, never>,
   settingsTab: SettingsTab,
 ): Component.Step<Model, Message, never> =>
-  Carriage.askCarrierTexts(
-    Clone.askCloneWanted(
-      $.evolve({ ...closedMenus, settingsOpen: true, settingsTab }),
+  Reactions.askQuickReaction(
+    Carriage.askCarrierTexts(
+      Clone.askCloneWanted(
+        $.evolve({ ...closedMenus, settingsOpen: true, settingsTab }),
+      ),
     ),
   )
 
@@ -3838,6 +3933,8 @@ export const update = AppDef.update({
   ...OwnBio.ownBioUpdates,
   // The keyboard shortcuts (shortcutActions.ts).
   ...Shortcuts.shortcutUpdates,
+  ...Unseen.unseenUpdates,
+  ...Reactions.reactionUpdates,
   PressedChat: ($, { id }) =>
     openChatStep(
       $.evolve({ listScroll: ({ nonce }) => ({ id, nonce: nonce + 1 }) }),
@@ -4124,12 +4221,14 @@ export const update = AppDef.update({
     ),
   ClickedAccounts: $ => openSettings($, 'Accounts'),
   ClickedSettingsTab: ($, { tab }) =>
-    $.evolve({
-      ...closedMenus,
-      settingsOpen: true,
-      settingsTab: tab,
-      shortcutCapture: Option.none(),
-    }),
+    Reactions.askQuickReaction(
+      $.evolve({
+        ...closedMenus,
+        settingsOpen: true,
+        settingsTab: tab,
+        shortcutCapture: Option.none(),
+      }),
+    ),
   ClosedAccountChooser: $ => $.evolve({ accountChooser: Option.none() }),
   ChoseAccount: ($, { accountId }) => {
     const chooser = Option.getOrUndefined($.model.accountChooser)
@@ -5457,7 +5556,8 @@ export const update = AppDef.update({
         ),
     }),
   // Load the page before the oldest message once the top rows are on screen.
-  ScrolledThread: (step, { id, first, atEnd }) => {
+  ScrolledThread: (scrolled, { id, first, atEnd, seen }) => {
+    const step = Unseen.seenUnseen(scrolled, id, seen ?? [])
     const { model } = step
     // Away from the newest, buttons to the first and newest message show.
     const $ =
@@ -5830,40 +5930,8 @@ export const update = AppDef.update({
         )
   },
   ClosedDeleteDialog: $ => $.evolve({ deleting: Option.none() }),
-  // This account's reaction: one at a time, as Telegram's free accounts.
-  ClickedReaction: ($, { chatId, messageId, emoji }) => {
-    const { model } = $
-    const line = lineIn(model, chatId, messageId)
-    if (line === undefined) {
-      return $
-    }
-    const before = line.reactions ?? []
-    const had = before.some(
-      reaction => reaction.emoji === emoji && reaction.chosen,
-    )
-    const after = toggleReaction(before, emoji, !had)
-    const next = $.evolve({
-      messageMenu: Option.none(),
-      faces: faces =>
-        mapLines(faces, chatId, lines =>
-          lines.map(known =>
-            known.id === messageId ? { ...known, reactions: after } : known,
-          ),
-        ),
-    })
-    return model.fixturePreview || model.selectedAccountId === ''
-      ? next
-      : next.run(
-          Commands.React.make({
-            accountId: model.selectedAccountId,
-            chatId,
-            messageId,
-            emoji,
-            add: !had,
-            before,
-          }),
-        )
-  },
+  ClickedReaction: ($, { chatId, messageId, emoji }) =>
+    reactWith($, chatId, messageId, emoji),
   FailedReaction: ($, { chatId, messageId, reactions, error }) =>
     $.evolve({
       error,
@@ -6830,6 +6898,9 @@ export const initialModel: Model = {
   translations: {},
   shownEarlier: [],
   threadAtEnd: true,
+  unseen: Option.none(),
+  reactors: Option.none(),
+  quickReactions: {},
   endNonce: 0,
   jump: Option.none(),
   seeking: Option.none(),
@@ -6987,6 +7058,9 @@ export const backMessage = (model: Model): Option.Option<Message> => {
   if (Option.isSome(model.deleting)) {
     return Option.some(Message.ClosedDeleteDialog())
   }
+  if (Option.isSome(model.reactors)) {
+    return Option.some(Message.ClosedReactors())
+  }
   if (Option.isSome(model.deletingChat)) {
     return Option.some(Message.ClosedDeleteChatDialog())
   }
@@ -7129,6 +7203,7 @@ export const view = (h: Html.H<Message>, model: Model) =>
         : [
             Overlays.messageMenu(model, h),
             Overlays.chatMenu(model, h),
+            Reactions.reactorsDialog(model, h),
             Overlays.deleteDialog(model, h),
             Overlays.deleteChatDialog(model, h),
             PeopleView.newGroupDialog(model, h),
