@@ -333,11 +333,6 @@ impl<P: Protocol> Deletes for Accounts<P> {
         message_ids: &[String],
         revoke: bool,
     ) -> Result<()> {
-        if revoke && !Deletes::for_all(self) {
-            return Err(Error::new(
-                "Messages cannot be deleted for everyone on this network",
-            ));
-        }
         Accounts::delete_messages(self, id, chat_id, message_ids, revoke).await
     }
 

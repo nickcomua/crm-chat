@@ -1450,7 +1450,10 @@ impl Deletes for MockNetwork {
             let deletes = poses::Deletes::of(self.inner.pose);
             let theirs = chat.kind == ChatKind::Dialog || chat.owner == A;
             let allowed = ids.iter().filter_map(|id| chat.msg(*id)).all(|m| {
-                if revoke {
+                // One that never went out is only here.
+                if m.pending || m.failed.is_some() {
+                    true
+                } else if revoke {
                     deletes.for_all(m.from == A, theirs)
                 } else {
                     deletes.for_self()

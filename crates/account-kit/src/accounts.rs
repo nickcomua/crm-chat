@@ -1107,7 +1107,13 @@ impl<P: Protocol> Accounts<P> {
             .into_iter()
             .partition(|message| message.sending.is_some() || message.expired);
         if !sent.is_empty() {
-            let own_only = self.protocol.features().delete == Some(DeleteScope::Own);
+            let scope = self.protocol.features().delete;
+            if everyone && !scope.is_some_and(DeleteScope::for_all) {
+                return Err(Error::new(
+                    "Messages cannot be deleted for everyone on this network",
+                ));
+            }
+            let own_only = scope == Some(DeleteScope::Own);
             if (everyone || own_only) && sent.iter().any(|message| !message.outgoing) {
                 return Err(Error::new(
                     "Only your own messages can be deleted for everyone",
