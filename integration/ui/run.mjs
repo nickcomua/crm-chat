@@ -40,6 +40,7 @@ import { fileURLToPath } from 'node:url'
 
 import { check, loadFeatures, report } from './coverage.mjs'
 import { Control, Host } from './mock.mjs'
+import { NAMES_NO_ORIGIN } from './world.mjs'
 
 const here = dirname(fileURLToPath(import.meta.url))
 const root = resolve(process.argv[2] ?? join(here, '../..'))
@@ -111,6 +112,13 @@ if (['whatsapp', 'messenger', 'instagram', 'tiktok'].includes(pose)) {
     missing.set(name, `no scenario starts a ${pose} login: it is a real network's`)
   }
 }
+// Whose a forwarded message was: these say only that it was forwarded
+// (`Forwards::names_origin`, NAMES_NO_ORIGIN in world.mjs).
+if (NAMES_NO_ORIGIN.includes(pose)) {
+  missing.set('forwardOrigin', `${pose} does not say whose a forwarded message was`)
+} else {
+  has.add('forwardOrigin')
+}
 // What a refused send becomes is the posed network's (crates/mock-network
 // manners.rs): an error of the send where its client says so at once, a
 // message marked failed elsewhere, which only some (`resend`) can send again.
@@ -119,6 +127,9 @@ if (['messenger', 'instagram', 'discord'].includes(pose)) {
 } else {
   has.add('failedSends')
 }
+// Its client sends again only what never reached the phone; the scenarios'
+// message is one the phone refused (crates/gmessages convert.rs).
+if (pose === 'googlemessages') missing.set('resend', 'what the phone refused is not sent again')
 // A phone shows the chat list or a chat, and its login does not bring up the
 // keyboard by itself (web/src/pageFocus.ts).
 if (['web-phone', 'chrome-android', 'android'].includes(shell)) {

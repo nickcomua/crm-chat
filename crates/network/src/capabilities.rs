@@ -53,6 +53,12 @@ pub trait Deletes: MaybeSendSync {
         message_ids: &[String],
         revoke: bool,
     ) -> Result<()>;
+
+    /// Whether a message of one's own can be deleted for everyone, and not
+    /// only for this account (`deleteForAll`).
+    fn for_all(&self) -> bool {
+        true
+    }
 }
 
 /// Deleting or leaving a whole chat (`deleteChat`).

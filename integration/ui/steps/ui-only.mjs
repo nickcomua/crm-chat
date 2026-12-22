@@ -720,13 +720,23 @@ export const uiOnly = [
     const offered = dialog.getByRole('button', { name: 'Delete', exact: true })
     const refused = dialog.getByRole('button', { name: 'Close', exact: true })
     await eventually(DEFAULT, async () => (await refused.count()) > 0 || ((await offered.count()) > 0 && (await offered.isEnabled())), 'the dialog says what the network allows')
-    w.toldOnlyOwn = (await refused.count()) > 0 && /only your own messages/.test(await dialog.textContent())
+    const said = await dialog.textContent()
+    w.toldOnlyOwn = (await refused.count()) > 0 && /only your own messages/.test(said)
+    const box = dialog.locator('input[type=checkbox]')
+    w.toldForAll = /goes for everyone/.test(said) || ((await box.count()) > 0 && (await box.evaluate(el => el.checked)))
+    w.toldForSelf = /deleted for you only/.test(said)
     await (w.toldOnlyOwn ? refused : offered).click()
   }],
   [/^"([^"]*)" is gone, or A was told that only its own messages can be deleted$/u, async (w, a) => {
     if (w.toldOnlyOwn) return
     await eventually(DEFAULT, async () => (await w.bubble(a.text(0))) === undefined, 'the message is gone')
     await stays(2_000, async () => (await w.bubble(a.text(0))) === undefined && (await w.page.getByRole('alert').count()) === 0, 'the message stays gone, and nothing was refused')
+  }],
+  [/^B has "([^"]*)" still only if the dialog said that it goes for A alone$/u, async (w, a) => {
+    if (w.toldForAll === w.toldForSelf) throw new Error('the dialog did not say for whom the message goes')
+    const has = async () => (await w.view({ kind: 'direct' }, 'b')).marks.some(m => m.text === a.text(0))
+    await eventually(DEFAULT, async () => (await has()) === w.toldForSelf, w.toldForSelf ? 'B still has it' : 'B no longer has it')
+    await stays(2_000, async () => (await has()) === w.toldForSelf, 'as the dialog said')
   }],
   [/^the Details show the time to the second$/u, async w => eventually(DEFAULT, async () => /\d{1,2}:\d{2}:\d{2}/.test(await w.pageText()), 'the time to the second')],
   [/^the Details show the message, sender and chat ids$/u, async w => eventually(DEFAULT, async () => { const t = await w.pageText(); return /Message ID/i.test(t) && /Chat ID/i.test(t) }, 'the ids')],
@@ -870,6 +880,8 @@ export const uiOnly = [
     await writeFile(path, Buffer.from(sample.data, 'base64'))
     await library(w).locator('input[data-songs]').setInputFiles([path])
     await library(w).locator('.tg-song').first().waitFor({ timeout: DEFAULT })
+    // Empty again, so that choosing the same file counts too.
+    await eventually(DEFAULT, () => w.page.evaluate(() => document.querySelector('input[data-songs]').files.length === 0), 'the input forgot the file')
   }],
   [/^A adds B's music file to the library$/u, async w => {
     const { id } = await eventually(DEFAULT, async () => {
@@ -993,6 +1005,20 @@ export const uiOnly = [
       const picker = await w.page.evaluate(() => globalThis.__picker ?? null)
       return picker?.multiple === true ? true : { seen: picker }
     }, 'the file picker opens, taking several files')
+  }],
+  // News comes between the input getting its file and its `change`: the
+  // redraw it brings runs before the page reads the files.
+  [/^A sends a GIF through the paper clip while the page redraws$/u, async w => {
+    await w.page.evaluate(() => {
+      const redraw = event => {
+        if (event.target.type !== 'file') return
+        removeEventListener('input', redraw, true)
+        dispatchEvent(new Event('offline'))
+        setTimeout(() => dispatchEvent(new Event('online')), 0)
+      }
+      addEventListener('input', redraw, true)
+    })
+    await sendKind(w, parseKind('GIF'), { kind: 'direct' })
   }],
   [/^A sends a GIF through the paper clip$/u, async w => sendKind(w, parseKind('GIF'), { kind: 'direct' })],
   // Big enough that the mock's upload takes a few seconds to watch.

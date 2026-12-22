@@ -1360,6 +1360,31 @@ fn settles(events: &[LiveEvent]) -> (&str, &Message) {
 }
 
 #[tokio::test]
+async fn a_forward_names_its_origin_only_where_the_posed_network_does() {
+    use crm_chat_core::Network as N;
+    for (pose, named) in [
+        (N::Telegram, true),
+        (N::WhatsApp, false),
+        (N::Discord, false),
+    ] {
+        let network = posed("forwards", pose).await;
+        let sent = sent_as(&network, "pass it on").await;
+        let id = settled(&network, DIRECT).await.pop().expect("one").id;
+        assert!(sent.answer.is_ok());
+        let forwards = network.forwards().expect("forwards");
+        forwards
+            .forward_messages(A, DIRECT, &[id], DIRECT)
+            .await
+            .expect("forwarded");
+        let copy = settled(&network, DIRECT).await.pop().expect("the copy");
+        let forward = copy.forward.expect("marked forwarded");
+        assert_eq!(forwards.names_origin(), named, "{pose:?}");
+        assert_eq!(!forward.from.is_empty(), named, "{pose:?}");
+        assert_eq!(!forward.message_id.is_empty(), named, "{pose:?}");
+    }
+}
+
+#[tokio::test]
 async fn a_send_goes_as_the_posed_networks_client_has_it() {
     use crm_chat_core::Network as N;
     for pose in [

@@ -245,8 +245,8 @@ async fn a_failure_on_the_phone_is_said() {
         .network
         .send_message("a", "a:7", "no", None, &options)
         .await;
-    let text = format!("{sent:?}");
-    assert!(text.contains("texting app"), "{text}");
+    let said = format!("{sent:?}");
+    assert!(said.contains("texting app"), "{said}");
     setup.fake.refuse(false);
     setup.say("7", "later", None).await;
     setup
@@ -264,6 +264,24 @@ async fn a_failure_on_the_phone_is_said() {
         })
         .await;
     assert!(format!("{:?}", all.last().unwrap().sending).contains("No signal"));
+    // It went to nobody, so it can go, whoever it is asked for; one that was
+    // sent goes for this account only.
+    let deletes = setup.network.deletes().expect("deletes");
+    let failed = ["sent-0".to_owned()];
+    deletes
+        .delete_messages("a", "a:7", &failed, true)
+        .await
+        .expect("deleted");
+    let left = setup.messages("7").await;
+    assert!(left.iter().all(|m| m.id != "sent-0"));
+    setup.fake.had(text("m1", "7", "2", 3000, "hi"));
+    setup.fake.text(text("m1", "7", "2", 3000, "hi"));
+    setup
+        .held("7", |all| all.iter().any(|m| m.id == "m1"))
+        .await;
+    let theirs = ["m1".to_owned()];
+    let refused = deletes.delete_messages("a", "a:7", &theirs, true).await;
+    assert!(refused.unwrap_err().to_string().contains("for everyone"));
 }
 
 #[tokio::test]

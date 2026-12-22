@@ -19,7 +19,7 @@ Feature: What the network refuses
 
   Scenario: A refused deletion leaves the message
     Given the network refuses A's next deletion
-    When A deletes "as it was" for everyone
+    When A deletes "as it was" as its Delete dialog offers
     Then the page says the network said no
     And A sees "as it was" from A in the chat with B
     And A has "as it was" exactly once in the chat with B

@@ -447,7 +447,6 @@ export const ownPhotosDialog = (model: Model, h: Html.H<Message>) => {
                   'aria-label': 'Add photo',
                 })
                 .disabled(busy)
-                .value('')
                 .on('change', ({ files }) => Message.ChoseOwnPhoto({ files })),
             ),
           panel.note === ''

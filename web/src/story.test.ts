@@ -6,11 +6,10 @@ import { Story } from 'effect/ui/testing'
 import { expect, test } from 'vitest'
 
 import { LiveEvent, Presence } from './chatFace'
-import { TakeNotifiedChat } from './commands'
+import { DeleteChosen, TakeNotifiedChat } from './commands'
 import {
   App,
   BeginLogin,
-  DeleteMessages,
   Disconnect,
   KeepSecret,
   LoadFile,
@@ -1382,10 +1381,23 @@ test('a refused message shows why, and can be sent again or deleted', () => {
     ).resolve(ResendMessage, quiet)
     expect(line()).toMatchObject({ id: '902', sending: true })
     expect(line()?.failed).toBeUndefined()
-    // Delete gives it up.
+    // Delete gives it up; when that is refused, it is back and says why.
+    const failed = line()
+    s.send(Message.ClickedDeleteFailed({ chatId: 'first:1', messageId: '902' }))
+    expect(line()).toBeUndefined()
+    s.resolve(
+      DeleteChosen,
+      Message.FailedChange({
+        chatId: 'first:1',
+        before: failed === undefined ? [] : [failed],
+        error: 'Not now',
+      }),
+    )
+    expect(line()).toEqual(failed)
+    expect(s.model.error).toBe('Not now')
     s.send(
       Message.ClickedDeleteFailed({ chatId: 'first:1', messageId: '902' }),
-    ).resolve(DeleteMessages, quiet)
+    ).resolve(DeleteChosen, quiet)
     expect(line()).toBeUndefined()
   }).pipe(Effect.scoped, Effect.runSync)
 })

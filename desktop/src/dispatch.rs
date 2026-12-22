@@ -1323,11 +1323,6 @@ mod tests {
         assert!(registry.get("whatsapp").is_some());
     }
 
-    /// The mock offers what the network it poses as does, and no more
-    /// (`crates/mock-network/poses.json`): held here against each real
-    /// client. `CRM_CHAT_WRITE_POSES=1` writes the rows anew. Signal's
-    /// client is only in a build with `agpl-signal`: elsewhere its row is
-    /// not looked at.
     /// No variable set: the mock as Telegram, and no second one.
     #[cfg(feature = "mock-network")]
     #[test]
@@ -1342,7 +1337,12 @@ mod tests {
         assert_eq!(networks, [crm_chat_core::Network::Telegram]);
     }
 
-    // A test build registers no real network to compare with.
+    /// The mock offers what the network it poses as does, and no more
+    /// (`crates/mock-network/poses.json`): held here against each real
+    /// client. `CRM_CHAT_WRITE_POSES=1` writes the rows anew. Signal's
+    /// client is only in a build with `agpl-signal`: elsewhere its row is
+    /// not looked at. A test build registers no real network to compare
+    /// with.
     #[cfg(not(feature = "mock-network"))]
     #[test]
     fn the_mock_poses_as_the_networks_are() {
@@ -1353,6 +1353,17 @@ mod tests {
         for make in super::registrations() {
             let network = make(&root);
             let name = network.network().as_str();
+            if let Some(forwards) = network.forwards() {
+                let mock = crm_chat_mock_network::MockNetwork::posing_as(
+                    root.join("mock").join(name),
+                    network.network(),
+                );
+                assert_eq!(
+                    mock.forwards().map(|mock| mock.names_origin()),
+                    Some(forwards.names_origin()),
+                    "whether {name} says whose a forwarded message was"
+                );
+            }
             real.insert(
                 name.to_owned(),
                 Pose {

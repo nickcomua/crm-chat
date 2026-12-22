@@ -42,6 +42,13 @@ Feature: Menus, Details and Settings
     When A deletes "theirs to delete" as its Delete dialog offers
     Then "theirs to delete" is gone, or A was told that only its own messages can be deleted
 
+  @needs:delete
+  Scenario: The Delete dialog says whether B loses the message too
+    Given A sends "whose copy goes" to the chat with B
+    When A deletes "whose copy goes" as its Delete dialog offers
+    Then "whose copy goes" is gone, or A was told that only its own messages can be deleted
+    And B has "whose copy goes" still only if the dialog said that it goes for A alone
+
   Scenario: Messages can be selected, and the selection cancelled
     Given B sends 2 numbered messages "select"
     When A selects "select 1" and "select 2"

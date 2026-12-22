@@ -525,7 +525,8 @@ From the vocabulary:
 | Tag | The network can | From |
 |---|---|---|
 | `edit` | edit sent messages, and report edits | `Edits` |
-| `delete` | delete for everyone, and report deletes | `Deletes` |
+| `delete` | delete a message, and report deletes | `Deletes` |
+| `deleteForAll` | delete A's own message for everyone, and not only for A (Google Messages, X and TikTok cannot) | `Deletes::for_all` |
 | `kept` | keep a copy of what others edit and delete (earlier texts, deleted messages and their files), and forget it | `DeletedMessages` |
 | `forward` | forward a message, keeping its origin | `Forwards` |
 | `albums` | several photos as one album | `Albums` |

@@ -79,6 +79,12 @@ impl Sends {
     }
 }
 
+/// Whether a forwarded message says whose it was (`Forwards::names_origin`):
+/// WhatsApp and Discord say only that it was forwarded.
+pub fn names_origin(pose: Network) -> bool {
+    !matches!(pose, Network::WhatsApp | Network::Discord)
+}
+
 // An odd factor and its inverse modulo 2^63: ids in no order.
 const MIX: u64 = 0x1E37_79B9_7F4A_7C15;
 const LOW: u64 = (1 << 63) - 1;

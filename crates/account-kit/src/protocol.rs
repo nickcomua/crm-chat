@@ -29,6 +29,13 @@ pub enum DeleteScope {
     Own,
 }
 
+impl DeleteScope {
+    /// Whether one's own messages can go for everyone.
+    pub fn for_all(self) -> bool {
+        matches!(self, Self::Everyone | Self::Own)
+    }
+}
+
 /// What the network can do; the page hides the rest.
 #[derive(Debug, Clone, Copy)]
 pub struct Features {

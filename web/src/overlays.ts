@@ -426,6 +426,16 @@ export const deleteDialog = (model: Model, h: Html.H<Message>) => {
               .class('m-0 mb-3 text-[14px] text-tg-muted')
               .children(`On ${network} it goes for everyone.`)
           : null,
+        // Else the person would think the others lose it too.
+        !canForAll && canForSelf && chat?.kind !== 'Saved'
+          ? h.p
+              .class('m-0 mb-3 text-[14px] text-tg-muted')
+              .children(
+                many
+                  ? 'They are deleted for you only.'
+                  : 'It is deleted for you only.',
+              )
+          : null,
         canForAll && canForSelf
           ? h.label
               .class('mb-2 flex cursor-pointer items-center gap-3 text-[15px]')

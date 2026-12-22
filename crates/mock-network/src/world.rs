@@ -1376,6 +1376,9 @@ impl State {
             }),
             reply,
             forward: m.forward.clone().map(|mut forward| {
+                if !manners::names_origin(self.pose) {
+                    return Forward::default();
+                }
                 if let Ok(id) = forward.message_id.parse() {
                     forward.message_id = shown(id);
                 }

@@ -2,6 +2,7 @@ import * as Effect from 'effect/Effect'
 import * as Layer from 'effect/Layer'
 import { BrowserHost } from 'effect/ui/html'
 
+import { forgetChosenFiles } from './fileInput'
 import { App, NOTIFIED_CHAT_EVENT } from './main'
 import { watchOpenings } from './mediaOpening'
 import { watchFocus } from './pageFocus'
@@ -19,6 +20,7 @@ export const start = (around: Layer.Layer<never> = Layer.empty): void => {
   watchRemovedVideos(document.body)
   watchOpenings(document)
   watchFocus(document)
+  forgetChosenFiles(document)
   watchLoops(document)
   // Before the page starts: a clicked notification's chat may be in the
   // address the site opened with (push.ts).

@@ -163,7 +163,6 @@ const filePicker = (
         'aria-label': label,
         'data-songs': '',
       })
-      .value('')
       .on('change', ({ files }) => chose(files)),
   )
 

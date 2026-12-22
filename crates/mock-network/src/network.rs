@@ -1450,7 +1450,10 @@ impl Deletes for MockNetwork {
             let deletes = poses::Deletes::of(self.inner.pose);
             let theirs = chat.kind == ChatKind::Dialog || chat.owner == A;
             let allowed = ids.iter().filter_map(|id| chat.msg(*id)).all(|m| {
-                if revoke {
+                // One that never went out is only here.
+                if m.pending || m.failed.is_some() {
+                    true
+                } else if revoke {
                     deletes.for_all(m.from == A, theirs)
                 } else {
                     deletes.for_self()
@@ -1465,6 +1468,10 @@ impl Deletes for MockNetwork {
             }
             state.delete(Who::device(id), &key, &ids, revoke)
         })
+    }
+
+    fn for_all(&self) -> bool {
+        poses::Deletes::of(self.inner.pose).for_all(true, true)
     }
 }
 
@@ -1563,6 +1570,10 @@ impl Forwards for MockNetwork {
                     .msg(message)
                     .is_some_and(|m| !m.media.as_ref().is_some_and(|media| media.secret)))
         })
+    }
+
+    fn names_origin(&self) -> bool {
+        crate::manners::names_origin(self.inner.pose)
     }
 
     async fn forward_target(&self, id: &str, forward: &Forward) -> Result<ForwardTarget> {

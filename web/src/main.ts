@@ -168,7 +168,6 @@ import {
   loadAccount,
   loadMessages,
   loadPresence,
-  deleteMessages,
   keepSecret,
   markRead,
   resendMessages,
@@ -1250,25 +1249,6 @@ export const ResendMessage = Command.make(
             messageId,
             error: desktopFailure(error.cause),
           }),
-      }),
-    ),
-)
-export const DeleteMessages = Command.make(
-  'DeleteMessages',
-  {
-    args: {
-      accountId: Schema.String,
-      chatId: Schema.String,
-      messageId: Schema.String,
-    },
-  },
-  ({ accountId, chatId, messageId }) =>
-    Effect.tryPromise(() =>
-      deleteMessages(accountId, chatId, [messageId]),
-    ).pipe(
-      Effect.match({
-        onSuccess: () => Message.CompletedQuietly(),
-        onFailure: () => Message.CompletedQuietly(),
       }),
     ),
 )
@@ -4491,10 +4471,12 @@ export const update = AppDef.update({
               lines.filter(line => line.id !== messageId),
             ),
         }).run(
-          DeleteMessages.make({
+          Commands.DeleteChosen.make({
             accountId: $.model.selectedAccountId,
             chatId,
-            messageId,
+            messageIds: [messageId],
+            revoke: true,
+            before: linesIn($.model, chatId, [messageId]),
           }),
         )),
   ClickedOpenSecret: ($, { chatId, messageId }) => {

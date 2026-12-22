@@ -187,7 +187,6 @@ const menuEntry = (key: AttachKey, entry: AttachEntry, h: Html.H<Message>) =>
                 ? {}
                 : { capture: entry.files.capture }),
             })
-            .value('')
             .on('change', ({ files }) => Message.ChoseAttachment({ files })),
         )
 

@@ -43,7 +43,7 @@ Feature: Recording voice and round video messages
     Then nothing is sent
     And the camera and microphone are off
 
-  @shell:desktop
+  @shell:desktop @needs:roundVideo
   Scenario: With no camera, holding the button says so
     Given the record button records a round video message
     When A holds the record button
