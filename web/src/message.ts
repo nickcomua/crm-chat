@@ -48,6 +48,7 @@ import {
   StickerPack,
 } from './telegram'
 import { topicMessages } from './topicSchema'
+import { UnsentText } from './unsentSchema'
 
 export const Secret = Schema.Redacted(Schema.String)
 
@@ -360,6 +361,9 @@ export const Message = UiSchema.TaggedEnum({
     replyTo: Schema.optional(Schema.String),
     sending: outgoingKey,
   },
+  // Texts that were on their way when the app closed, and are not in their
+  // chats (unsentTexts.ts).
+  FoundUnsent: { unsent: Schema.Array(UnsentText) },
   // The thread scrolled: its first row shown, and whether its end is in view.
   ScrolledThread: {
     id: Schema.String,

@@ -837,6 +837,11 @@ export const uiOnly = [
     const name = a.text(0) === 'Retry' ? 'Retry sending' : 'Delete unsent message'
     await w.page.locator('.tg-open-chat .tg-message').filter({ hasText: a.text(1) }).last().getByRole('button', { name, exact: true }).click()
   }],
+  [/^A's next message takes ([\d.]+) seconds to reach the network$/u, async (w, a) => w.world('slow_send', { seconds: Number(a.text(0)) })],
+  [/^the page says a message to B is back in the message field$/u, async w => eventually(20_000, async () => {
+    const said = (await w.pageText()).replaceAll(/\s+/gu, ' ')
+    return /The app closed before your message to .+ was (sent|scheduled)\. It is back in the message field\./u.test(said) ? true : { seen: said.slice(0, 300) }
+  }, 'the page says the message is back')],
   [/^A opens the chat with B again$/u, async w => w.open(B_ROW)],
   [/^A types "([^"]*)" with no field focused$/u, async (w, a) => (await blurred(w), keyed(w, a.text(0)))],
   [/^A types "([^"]*)" on the keyboard$/u, async (w, a) => keyed(w, a.text(0))],

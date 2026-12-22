@@ -246,6 +246,64 @@ fn piece(bytes: &[u8], headers: &tauri::http::HeaderMap) -> Args {
     Args(args)
 }
 
+/// What a person says and does: the page shows it at once, so an app that
+/// closes hands it to the network first ([`handed_over`]).
+const SAID: &[&str] = &[
+    "send_message",
+    "send_media",
+    "send_album",
+    "send_sticker",
+    "send_poll",
+    "send_location",
+    "send_contact",
+    "forward_messages",
+    "resend",
+    "edit_message",
+    "delete_messages",
+    "react",
+    "vote",
+    "reschedule",
+    "set_draft",
+    "reply_to_story",
+    "react_to_story",
+];
+
+/// How many of [`SAID`] the networks are answering now.
+static SAYING: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+
+/// One of [`SAYING`], while it lives.
+struct Saying;
+
+impl Saying {
+    fn of(command: &str) -> Option<Self> {
+        SAID.contains(&command).then(|| {
+            SAYING.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            Self
+        })
+    }
+}
+
+impl Drop for Saying {
+    fn drop(&mut self) {
+        SAYING.fetch_sub(1, std::sync::atomic::Ordering::SeqCst);
+    }
+}
+
+/// How long a closing app waits for what the person has just said. A text
+/// that needs longer comes back to its message field at the next start
+/// (web/src/unsentTexts.ts).
+pub(crate) const HAND_OVER_WITHIN: std::time::Duration = std::time::Duration::from_secs(3);
+
+/// Waits until the networks have what the person said, or a while.
+pub(crate) async fn handed_over() {
+    let done = async {
+        while SAYING.load(std::sync::atomic::Ordering::SeqCst) > 0 {
+            tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+        }
+    };
+    let _ = tokio::time::timeout(HAND_OVER_WITHIN, done).await;
+}
+
 /// Answers `invoke` with `network`'s `command` (a contract command).
 pub(crate) fn invoke(
     network: Arc<dyn Network>,
@@ -275,7 +333,9 @@ pub(crate) fn invoke(
     };
     use tauri::Manager;
     let app = invoke.message.webview().app_handle().clone();
+    let saying = Saying::of(command);
     invoke.resolver.respond_async(crate::on_heap(async move {
+        let _saying = saying;
         let window = crate::trait_login::page(network.network()).is_some()
             && WINDOW_LOGIN_COMMANDS.contains(&command);
         let answer = if command == "save_file" {

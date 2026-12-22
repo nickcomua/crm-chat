@@ -83,6 +83,7 @@ import {
   translateMessage,
   tryAgain,
 } from './telegram'
+import { forgetTextsOf } from './unsentTexts'
 
 const quietly = {
   onSuccess: () => Message.CompletedQuietly(),
@@ -532,6 +533,7 @@ export const LogOut = Command.make(
       await forgetPush(accountId).catch(() => undefined)
       await removeConnection(accountId)
       forgetSendsOf(accountId)
+      forgetTextsOf(accountId)
     }).pipe(
       Effect.match({
         onSuccess: () => Message.LoggedOut({ accountId }),

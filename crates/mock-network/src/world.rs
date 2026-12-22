@@ -620,6 +620,9 @@ pub struct Runtime {
     pub refusals: VecDeque<String>,
     /// It says so at once, whichever network it is: an error of the send.
     pub refuses_at_once: bool,
+    /// How long the next sends from A's device take to reach the network: an
+    /// app that closes meanwhile never sent them.
+    pub slow_sends: VecDeque<std::time::Duration>,
     /// What else of A's device the network refuses next (`edit`, `delete`,
     /// `pin`, `react`, `bio`), and why.
     pub refused: VecDeque<(String, String)>,

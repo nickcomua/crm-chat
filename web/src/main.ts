@@ -198,6 +198,7 @@ import * as Topics from './topics'
 import { activityHandlers, activitySubscriptions } from './typing'
 import { UnreadMark, markOf, markPage } from './unreadMark'
 import { canRecordVideoNotes } from './videoRecorder'
+import * as Unsent from './unsentTexts'
 
 export { Message }
 
@@ -406,6 +407,9 @@ export const Model = Schema.Struct({
   // How often each account's login was renewed since the page loaded.
   renewals: Schema.Record(Schema.String, Schema.Number),
   // Each account's connection to Telegram.
+  /** Accounts that had a text on its way when the app closed, not looked for
+   *  yet (unsentTexts.ts). */
+  unsentOf: Schema.Array(Schema.String),
   connection: Schema.Record(Schema.String, Connection),
   // Why each account's chats could not be loaded, '' once they were
   // (accountTrouble.ts).
@@ -1045,14 +1049,28 @@ export const SendMessage = Command.make(
       options: Schema.optional(SendOptions),
     },
   },
-  ({ accountId, chatId, text, fixture, replyTo, options }) =>
+  ({ accountId, chatId, text, fixture, replyTo, options, before }) =>
+      // How many just like it the chat has (unsentTexts.ts).
+      before: Schema.optional(Schema.Number),
     Effect.tryPromise(async (): Promise<ChatLine> => {
       if (!fixture) {
-        // As the network answered: on its way until `Sent` (Telegram), or
-        // already sent (Messenger), which nothing tells of again.
-        return lineFrom(
-          await sendMessage(accountId, chatId, text, replyTo, options),
-        )
+        const key = Unsent.keepText({
+          accountId,
+          chatId,
+          text,
+          replyTo,
+          schedule: options?.schedule,
+          before,
+        })
+        try {
+          // As the network answered: on its way until `Sent` (Telegram), or
+          // already sent (Messenger), which nothing tells of again.
+          return lineFrom(
+            await sendMessage(accountId, chatId, text, replyTo, options),
+          )
+        } finally {
+          Unsent.forgetTexts([key])
+        }
       }
       // The fixture preview has no Telegram; the line only stays in this tab.
       const date = Math.floor(Date.now() / 1000)
@@ -1465,6 +1483,11 @@ export const sendDraft = (
   // sendMessage clears the Telegram draft (clear_draft), so only this tab's
   // copy needs clearing.
   return $.evolve({
+  const before = Unsent.alike(
+    model.faces.find(face => face.id === chatId)?.lines ?? [],
+    text,
+    Math.floor(Date.now() / 1000),
+  )
     draft: '',
     draftTaken: taken => taken + 1,
     composerTool: 'Closed',
@@ -1489,10 +1512,54 @@ export const sendDraft = (
     }),
   )
 }
+      ...(before === 0 ? {} : { before }),
 
 /**
  * Keeps the open chat's composer text as that chat's draft: in the model, and
  * with Telegram when it changed. Call before the composer is cleared or moves
+/**
+ * A text that did not go is back in its chat's message field, above what was
+ * written since: in the field when that chat is open, else as its draft.
+ */
+const backInField = (
+  $: Component.Step<Model, Message, never>,
+  {
+    id,
+    text,
+    replyTo,
+  }: {
+    readonly id: string
+    readonly text: string
+    readonly replyTo?: string | undefined
+  },
+): Component.Step<Model, Message, never> => {
+  const { model } = $
+  const above = (draft: string) =>
+    draft.trim() === '' ? text : `${text}\n${draft}`
+  const inField =
+    Option.contains(model.maybeOpenChatId, id) && Option.isNone(model.editing)
+  if (inField) {
+    return $.evolve({
+      draft: above,
+      reply: reply =>
+        Option.isNone(reply) && replyTo !== undefined
+          ? Option.some({ chatId: id, messageId: replyTo })
+          : reply,
+    })
+  }
+  const draft = above(draftFor(model, id))
+  const kept = $.evolve({
+    faces: faces =>
+      faces.map(face => (face.id === id ? { ...face, draft } : face)),
+  })
+  const owner = model.accounts.find(account =>
+    account.chats.some(chat => chat.id === id),
+  )
+  return model.fixturePreview || owner === undefined
+    ? kept
+    : kept.run(SaveDraft.make({ accountId: owner.id, chatId: id, text: draft }))
+}
+
  * to another chat.
  */
 const storeDraft = (
@@ -4953,35 +5020,7 @@ export const update = AppDef.update({
     }
     const { model } = $
     const failed = $.evolve({ error })
-    if (text === '') {
-      return failed
-    }
-    const above = (draft: string) =>
-      draft.trim() === '' ? text : `${text}\n${draft}`
-    const inField =
-      Option.contains(model.maybeOpenChatId, id) && Option.isNone(model.editing)
-    if (inField) {
-      return failed.evolve({
-        draft: above,
-        reply: reply =>
-          Option.isNone(reply) && replyTo !== undefined
-            ? Option.some({ chatId: id, messageId: replyTo })
-            : reply,
-      })
-    }
-    const draft = above(draftFor(model, id))
-    const kept = failed.evolve({
-      faces: faces =>
-        faces.map(face => (face.id === id ? { ...face, draft } : face)),
-    })
-    const owner = model.accounts.find(account =>
-      account.chats.some(chat => chat.id === id),
-    )
-    return model.fixturePreview || owner === undefined
-      ? kept
-      : kept.run(
-          SaveDraft.make({ accountId: owner.id, chatId: id, text: draft }),
-        )
+    return text === '' ? failed : backInField(failed, { id, text, replyTo })
   },
   ClickedAutoDelete: $ => $.evolve({ autoDeleteOpen: open => !open }),
   // Shown at once and set in Telegram; the chat's next preview confirms it.
@@ -4997,6 +5036,23 @@ export const update = AppDef.update({
       return closed
     }
     const next = closed.evolve({ faces: withAutoDelete(chatId, seconds) })
+  FoundUnsent: ($, { unsent }) =>
+    unsent
+      .reduceRight<Component.Step<Model, Message, never>>(
+        (step, { chatId, text, replyTo }) =>
+          backInField(step, { id: chatId, text, replyTo }),
+        $,
+      )
+      .evolve({
+        notice: current =>
+          Unsent.unsentNotice(
+            unsent,
+            chatId =>
+              $.model.accounts
+                .flatMap(account => account.chats)
+                .find(chat => chat.id === chatId)?.title ?? 'a chat',
+          ) || current,
+      }),
     return model.fixturePreview || model.selectedAccountId === ''
       ? next
       : next.run(
@@ -5168,6 +5224,7 @@ export const update = AppDef.update({
     }
     return known.evolve({ starting: false, status: 'Ready' })
   },
+          .pipe(Unsent.findUnsent)
   SucceededAuthenticate: ($, { result, sourceId }) => {
     const { model } = $
     if (
@@ -5282,17 +5339,19 @@ export const update = AppDef.update({
   },
   SucceededRefresh: ($, { account, faces }) =>
     loadOwnPhoto(
-      People.startAsking(
-        Stories.startStories(
-          Join.startRequests(
-            $.evolve({
-              accounts: Array.map(current =>
-                current.id === account.id ? account : current,
-              ),
-              status: 'Ready',
-              faces: current =>
-                faces === undefined ? current : mergeFaces(current, faces),
-            }),
+      Unsent.findUnsent(
+        People.startAsking(
+          Stories.startStories(
+            Join.startRequests(
+              $.evolve({
+                accounts: Array.map(current =>
+                  current.id === account.id ? account : current,
+                ),
+                status: 'Ready',
+                faces: current =>
+                  faces === undefined ? current : mergeFaces(current, faces),
+              }),
+            ),
           ),
         ),
       ),
@@ -6809,6 +6868,7 @@ export const initialModel: Model = {
     messages: [],
   },
   chatSearch: {
+  unsentOf: [],
     chatId: '',
     query: '',
     searched: '',
@@ -7639,6 +7699,7 @@ export const App = AppDef.make({
         ...(next.model.androidApp
           ? [
               Commands.SetPushMode.make({
+        unsentOf: () => Unsent.accountsWithTexts(),
                 native: next.model.settings.nativePush === true,
               }),
             ]

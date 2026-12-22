@@ -244,6 +244,10 @@ impl MockNetwork {
     /// A send from A's device: where the page hears of it before the answer
     /// (`Sends::tells_first`), the answer waits a moment, so it does.
     pub(crate) async fn send<T>(&self, change: impl FnOnce(&mut State) -> Result<T>) -> Result<T> {
+        let slow = self.write(|state| Ok(state.rt.slow_sends.pop_front()))?;
+        if let Some(slow) = slow {
+            tokio::time::sleep(slow).await;
+        }
         let answer = self.write(change);
         if crate::manners::Sends::of(self.inner.pose).tells_first() {
             tokio::time::sleep(ANSWERS_AFTER).await;
