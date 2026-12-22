@@ -9,6 +9,7 @@
 //! The account is `$CRM_CHAT_TEST_ACCOUNTS/NETWORK/ACCOUNT` (default
 //! `~/.local/share/crm-chat-dev`). `chats` lists the private chats' ids
 //! and titles; `media` says which files the chat's newest messages have;
+//! `scheduled` lists what waits in the chat to be sent later, `unschedule` deletes it;
 //! `bio` is the account's own bio or a chat's, and `set-bio` writes the own one;
 //! `send` sends one text and waits a little for it to leave.
 
@@ -23,7 +24,7 @@ async fn main() -> Result<()> {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let [network, account, command, rest @ ..] = args.as_slice() else {
         return Err(anyhow!(
-            "NETWORK ACCOUNT (chats | media CHAT_ID | bio [CHAT_ID] | set-bio TEXT | send CHAT_ID TEXT…)"
+            "NETWORK ACCOUNT (chats | media CHAT_ID | scheduled CHAT_ID | unschedule CHAT_ID | bio [CHAT_ID] | set-bio TEXT | send CHAT_ID TEXT…)"
         ));
     };
     let root = std::env::var_os("CRM_CHAT_TEST_ACCOUNTS")
@@ -51,6 +52,27 @@ async fn main() -> Result<()> {
         ("chats", _) => {
             for chat in net.chat_previews(&id).await? {
                 println!("{}\t{:?}\t{}", chat.id, chat.kind, chat.title);
+            }
+        }
+        // What waits in the chat to be sent later.
+        ("scheduled", [chat]) => {
+            let scheduling = net.scheduling().ok_or_else(|| anyhow!("no scheduled"))?;
+            for message in scheduling.scheduled_messages(&id, chat).await? {
+                println!(
+                    "{}\t{:?}\t{:?}\t{}",
+                    message.date, message.scheduled, message.sending, message.text
+                );
+            }
+        }
+        // Takes back what a broken-off run left waiting there.
+        ("unschedule", [chat]) => {
+            let scheduling = net.scheduling().ok_or_else(|| anyhow!("no scheduled"))?;
+            let deletes = net.deletes().ok_or_else(|| anyhow!("no deleting"))?;
+            for message in scheduling.scheduled_messages(&id, chat).await? {
+                deletes
+                    .delete_messages(&id, chat, std::slice::from_ref(&message.id), true)
+                    .await?;
+                println!("deleted: {}", message.text);
             }
         }
         // The chat's newest messages that contain `WORD`, one line each.

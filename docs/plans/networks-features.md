@@ -169,7 +169,7 @@ call whose shape itself comes from no client's own code here.
 | WhatsApp | yes: the text status (emoji and words, `WAWebMexFetchTextStatusListJobQuery`), else the older "about", kept a minute | yes: the group's description | yes: the text status, one line of 139 characters (the length is from memory, *unverified*: the app refuses a longer one itself). Removing it takes the text status away; an older "about" set before may then show again. The app sets the text status because phones no longer read the older one's update |
 | Discord | live (2026-12-22): the profile popout's "About me", kept a minute | no: a group DM has none; a server's description is not shown yet | live (2026-12-22): `PATCH /users/@me/profile`, any lines (one line tried live), 190 characters as the web client's form has it (the app refuses a longer one itself; Discord was not sent one) |
 | Signal | yes: the profile's emoji and "about", which presage asks for at most once a day, so a change can take a day to show | yes: the group's description | yes: one line of 140 characters (from memory, *unverified*); the name, picture and emoji stay |
-| Instagram | yes, *unverified*: the profile page's own query (`PolarisProfilePageContentQuery`), kept five minutes; the hover card has no bio | no: Instagram's groups have none | no: the call that changes it is in no part of the web client seen here, and a guessed one on an account is not worth its risk |
+| Instagram | yes: the profile page's own query (`PolarisProfilePageContentQuery`), kept five minutes; the hover card has no bio. Live (2026-12-22) it answered for both spare accounts, whose bios are empty; one with words in it is *unverified* | no: Instagram's groups have none | no: the call that changes it is in no part of the web client seen here, and a guessed one on an account is not worth its risk |
 | Slack | yes: the "title" (what someone does), its marks as words | yes: a channel's purpose and topic | yes: `users.profile.set` with `title`, one line; Slack documents no length. Needs the scope `users.profile:write`, which `web/src/slackManifest.json` now asks for: a login made before says `missing_scope` until the Slack app is updated and logged in again |
 | X | yes, its links written out | no: X's groups have none | yes, *unverified*: `account/update_profile` with `description`, 160 characters, any lines |
 | LinkedIn | yes: the headline | no | no: editing the headline goes through the profile editor's calls, not known here, on a network known to restrict accounts |
@@ -201,7 +201,9 @@ mock) is for the shared scenario; the page does not offer it.
 ## Telegram and WhatsApp
 
 What the shared scenarios did between the test accounts A and B on the real
-networks (`integration/networks`), the newest result of each on 2026-12-22.
+networks (`integration/networks`), from one full run of each on 2026-12-22 at
+6113c21c ([the results](#the-full-runs-of-2026-12-22)), except where a row names
+an earlier one.
 "Live" means every scenario that needs the capability and could run passed;
 "part live" names what could not run. "Mock only" means that
 no real account was tried.
@@ -227,8 +229,8 @@ no real account was tried.
 | matchContacts [T2] [W3] | live | live |
 | profilePhotos, ownPhotos [T5] [W4] [W6] | live, a group's too | live, a group's too |
 | ownBio, and a group's description | live | live |
-| stories [T3] [W5] | live: listed, seen without the author being told, answered | live, the same |
-| posts [T4] | live: listed, and one sent to a chat | no: WhatsApp has no posts on a profile |
+| stories [T3] [W5] | live: listed, seen without the author being told, answered (on an earlier build the same day; B may post no story until about 28 December) | live, the same |
+| posts [T4] | live: listed, and one sent to a chat (the earlier build too) | no: WhatsApp has no posts on a profile |
 | firstMessage (the whole history) | live | no |
 | ghost | live | no |
 | readReceipts | live | live. Sent, delivered, read apart (`deliveryReceipts`): mock only, B's phone would have to be offline |
@@ -237,8 +239,57 @@ no real account was tried.
 | logging out, and a session ended elsewhere | live, on a spare login | mock only: it would end a saved session |
 | loginQr | live | live as far as showing a code and a fresh one after it; linking by it: mock only |
 | loginCode, loginPassword | mock only: no test number (`loginPhone`) | no |
-| push, pushContent | live, but one scenario is **failing**: an address given while offline is not registered while Telegram limits registrations (`FLOOD_WAIT`) | **failing**: no Web Push arrives ([android-native-push.md](android-native-push.md)) |
+| push, pushContent | live; while Telegram limits registrations (`FLOOD_WAIT`, about seven minutes in the full run) no push address is registered | **failing**: no Web Push arrives ([android-native-push.md](android-native-push.md)) |
 | nativePush | on a phone only, outside the scenarios | no |
+
+### The full runs of 2026-12-22
+
+Commit 6113c21c, test accounts A and B. Each account's bio, name and photos
+were saved first and were the same afterwards. No security check or logout.
+
+| | Passed | Failed | Skipped |
+|---|---|---|---|
+| Telegram | 211 | 9 | 16 |
+| WhatsApp | 153 | 7 | 76 |
+
+Telegram, failed:
+
+- Five story and post scenarios ("A sees B's posts", "A sends B's post to a
+  chat", "B's story is among A's stories", "B's story is seen without B being
+  told", "A replies to B's story"): Telegram lets B post no more stories this
+  week. They passed with A and B swapped on an earlier build that day.
+- "The push address outlasts a restart" and "An address given while offline is
+  registered once A is online": Telegram limited the registrations
+  (`FLOOD_WAIT` of about seven minutes). Both passed after the wait.
+- "Messages sent while A was offline arrive, counted unread" (4 unread, not 3):
+  a fault in the app. Telegram counts a scheduled message that went out while
+  the app was closed as unread for its own sender, and reading the chat up to
+  the newest incoming message left it so. Fixed since
+  (`crates/telegram/src/schedule.rs`, `went_out`), with a scenario of its own.
+- "A scheduled message waits, then goes when sent now": the message was at
+  Telegram, but missing from A's list for 15 seconds right after a restart. It
+  passed when run again; the cause is not known.
+
+The run then ended in a crash, after its last result: TDLib crashes when the
+program quits while it runs, which could happen to the desktop app too. Fixed
+since (`crates/telegram/src/quit.rs`): quitting closes the clients first.
+
+With both fixes, 32 of 32 unread, restart, catch-up and scheduling scenarios and
+the new one passed live the same day, and the program ended cleanly.
+
+Telegram, skipped, for want of: a test number (`loginPhone`, 2), a login window
+(1), a push only a phone can read (1), a third account (10), a phone that is
+offline (`deliveryReceipts`, 1), a Premium account (`customEmojiText`, 1).
+
+WhatsApp, failed:
+
+- All six push scenarios: no Web Push arrives.
+- "Reading the chat here clears it on another device": WhatsApp usually takes
+  about 11 seconds to tell the account's other device, and the scenario waited
+  15. It passed when run again with a longer wait; it now waits 60 seconds.
+
+WhatsApp, skipped: what WhatsApp lacks, and what needs a third account, a spare
+login or sticker packs.
 
 ## Telegram (`crates/telegram/src/people.rs`)
 
@@ -368,16 +419,15 @@ accounts A and B only, each check once:
 A few scenarios each once, between the spare accounts, with long pauses; no
 security check came.
 
-- Passed: receiving and sending a video, a voice message and a music file,
-  receiving a GIF, B's profile photos, messages that came during a restart,
+- Passed: receiving and sending a video, a voice message, a music file and a
+  GIF, B's profile photos, messages that came during a restart,
   and a push to a new address.
 - Instagram makes files of its own: photos and videos are encoded anew, a
   voice message is packed anew with the same sound, and a GIF (an MP4) is a
   video. Other files keep their bytes.
-- Not settled: sending a GIF (the comparison took an earlier video; fixed in
-  the scenarios, not run again), a chat read right after a restart (fixed, not
+- Not settled: a chat read right after a restart (fixed, not
   run again), a photo opened after a restart (compared byte for byte then; not
   run again since), and a message sent while the network was lost (the
   harness cannot cut Instagram's sending).
-- Not checked: posts (B has none) and a bio (B's reads empty, and Instagram's
-  cannot be set here).
+- Not checked: posts (B has none) and a bio with words in it (both accounts'
+  are empty, and Instagram's cannot be set here).
