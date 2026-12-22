@@ -711,7 +711,7 @@ export const shared = [
     async (w, a) => {
       await w.open(a.chat(0))
       const { mark } = await lastFrom(w, a.chat(0), w.b)
-      await w.messageMenu(mark.id)
+      await w.messageMenu(pageIdOf(mark))
       await w.choose(`Messages from ${nameOf(w.b)}`)
     },
   ],
@@ -720,7 +720,7 @@ export const shared = [
     async (w, a) => {
       await w.open(a.chat(0))
       const { mark } = await lastFrom(w, a.chat(0), w.b)
-      await w.messageMenu(mark.id)
+      await w.messageMenu(pageIdOf(mark))
       await w.choose(`Messages from ${nameOf(w.b)}`)
       await w.page.getByRole('searchbox', { name: 'Search messages' }).fill(a.text(1))
       await w.page.press('Enter')
@@ -2197,7 +2197,7 @@ const receives = async (w, kind, chat, bound) => {
     bound,
     async () => {
       const { mark } = await markOf(w, { last: 'B', kind }, 'elsewhere', chat)
-      const bubble = (await w.thread()).messages.find(m => m.id === mark.id)
+      const bubble = (await w.thread()).messages.find(m => m.id === pageIdOf(mark))
       if (bubble === undefined) return { seen: 'no bubble yet' }
       if (marker === undefined) return bubble.all.length > 0 ? true : { seen: bubble }
       return bubble.media.includes(marker) ? true : { seen: bubble.media }
@@ -2247,7 +2247,7 @@ const bReceivesWith = async (w, chat, bound, test, what) => {
     bound,
     async () => {
       const { marks } = await w.control.peer(w.b, 'view', { chat })
-      return marks.some(m => test(m, marks)) ? true : { seen: marks.slice(-4).map(m => m.text) }
+      return marks.some(m => test(m, marks)) ? true : { seen: marks.slice(-4).map(m => m.text || [m.kind, m.duration == null ? '' : `${m.duration} s`].join(' ').trim()) }
     },
     what,
   )
