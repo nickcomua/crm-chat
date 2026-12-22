@@ -32,6 +32,7 @@ import {
   networkName,
   networksOf,
 } from './networks'
+import { ownBioOn } from './ownBio'
 import { ownPhotosOn } from './ownPhotos'
 import type { Account } from './telegram'
 
@@ -212,6 +213,14 @@ const accountRow = (model: Model, account: Account, h: Html.H<Message>) => {
               .attrs({ type: 'button', 'aria-label': `Photos of ${named}` })
               .on('click', Message.ClickedOwnPhotos({ accountId: account.id }))
               .children('Photos'),
+        // Its own bio (ownBio.ts).
+        removes || !ownBioOn(model, account)
+          ? null
+          : h.button
+              .class(`${actionClass} shrink-0 text-tg-primary`)
+              .attrs({ type: 'button', 'aria-label': `Bio of ${named}` })
+              .on('click', Message.ClickedOwnBio({ accountId: account.id }))
+              .children('Bio'),
         h.button
           .class(`${actionClass} shrink-0 text-tg-danger`)
           .attrs({
