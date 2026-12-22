@@ -383,6 +383,10 @@ impl Deletes for Accounts {
     ) -> Result<()> {
         Ok(Accounts::delete_messages(self, id, chat_id, message_ids, revoke).await?)
     }
+
+    fn for_all(&self) -> bool {
+        false
+    }
 }
 
 /// Groups by TikTok user ids, as the web client's "New group" makes them
@@ -534,6 +538,7 @@ mod tests {
         for name in [
             "push",
             "edit",
+            "deleteForAll",
             "forward",
             "voice",
             "typing",

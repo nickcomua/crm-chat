@@ -23,7 +23,7 @@ Feature: Replies
     Then "second thought" quotes "first thought"
     And B receives "second thought" as a reply to "first thought"
 
-  @needs:delete
+  @needs:deleteForAll
   Scenario: A reply to a deleted message still says it was a reply
     Given A sends "soon deleted" to the chat with B
     And B replies to "soon deleted" with "reply to deleted"

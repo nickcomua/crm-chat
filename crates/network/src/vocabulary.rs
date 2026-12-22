@@ -13,6 +13,7 @@
 //! |---|---|---|
 //! | `edit` | [`Edits`](crate::Edits) | |
 //! | `delete` | [`Deletes`](crate::Deletes) | |
+//! | `deleteForAll` | [`Deletes::for_all`](crate::Deletes::for_all) | |
 //! | `deleteChat` | [`DeleteChats`](crate::DeleteChats) | yes |
 //! | `forward` | [`Forwards`](crate::Forwards) | |
 //! | `resend` | [`Resend`](crate::Resend) | |
@@ -114,6 +115,7 @@ use crate::{LoginKind, Network, LARGE_FILE};
 
 pub const EDIT: &str = "edit";
 pub const DELETE: &str = "delete";
+pub const DELETE_FOR_ALL: &str = "deleteForAll";
 pub const DELETE_CHAT: &str = "deleteChat";
 pub const FORWARD: &str = "forward";
 pub const RESEND: &str = "resend";
@@ -221,9 +223,10 @@ pub const TEST_ONLY: [&str; 8] = [
 ];
 
 /// Every name, in the table's order.
-pub const ALL: [&str; 74] = [
+pub const ALL: [&str; 75] = [
     EDIT,
     DELETE,
+    DELETE_FOR_ALL,
     DELETE_CHAT,
     FORWARD,
     RESEND,
@@ -347,9 +350,13 @@ impl Capabilities {
     pub fn of<N: Network + ?Sized>(network: &N) -> Self {
         let sendable = network.sendable();
         let logins = network.login_kinds();
-        let pairs: [(&'static str, bool); 74] = [
+        let pairs: [(&'static str, bool); 75] = [
             (EDIT, network.edits().is_some()),
             (DELETE, network.deletes().is_some()),
+            (
+                DELETE_FOR_ALL,
+                network.deletes().is_some_and(|deletes| deletes.for_all()),
+            ),
             (DELETE_CHAT, network.delete_chats().is_some()),
             (FORWARD, network.forwards().is_some()),
             (RESEND, network.resending().is_some()),

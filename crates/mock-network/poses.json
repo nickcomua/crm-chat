@@ -9,6 +9,7 @@
       "albums",
       "closePolls",
       "delete",
+      "deleteForAll",
       "deleteChat",
       "edit",
       "files",
@@ -39,6 +40,7 @@
     ],
     "capabilities": [
       "delete",
+      "deleteForAll",
       "edit",
       "files",
       "groups",
@@ -92,6 +94,7 @@
     ],
     "capabilities": [
       "delete",
+      "deleteForAll",
       "deleteChat",
       "edit",
       "files",
@@ -123,6 +126,7 @@
     ],
     "capabilities": [
       "delete",
+      "deleteForAll",
       "deleteChat",
       "edit",
       "files",
@@ -152,6 +156,7 @@
       "archive",
       "backup",
       "delete",
+      "deleteForAll",
       "deleteChat",
       "edit",
       "files",
@@ -177,6 +182,7 @@
     ],
     "capabilities": [
       "delete",
+      "deleteForAll",
       "deliveryReceipts",
       "edit",
       "files",
@@ -202,6 +208,7 @@
     ],
     "capabilities": [
       "delete",
+      "deleteForAll",
       "edit",
       "files",
       "groupAdmin",
@@ -246,6 +253,7 @@
       "archive",
       "contacts",
       "delete",
+      "deleteForAll",
       "deleteChat",
       "deliveryReceipts",
       "edit",

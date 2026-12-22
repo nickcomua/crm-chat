@@ -152,10 +152,8 @@ impl<P: Protocol> Network for Accounts<P> {
         let own_only = features.delete == Some(DeleteScope::Own);
         Ok(MessageActions {
             can_edit: features.edit && sent && message.outgoing,
-            can_delete_for_all: matches!(
-                features.delete,
-                Some(DeleteScope::Everyone | DeleteScope::Own)
-            ) && sent
+            can_delete_for_all: features.delete.is_some_and(DeleteScope::for_all)
+                && sent
                 && message.outgoing,
             can_delete_for_self: features.delete.is_some() && !(own_only && sent),
             can_reply: sent,
@@ -335,13 +333,19 @@ impl<P: Protocol> Deletes for Accounts<P> {
         message_ids: &[String],
         revoke: bool,
     ) -> Result<()> {
-        let scope = self.protocol.features().delete;
-        if revoke && !matches!(scope, Some(DeleteScope::Everyone | DeleteScope::Own)) {
+        if revoke && !Deletes::for_all(self) {
             return Err(Error::new(
                 "Messages cannot be deleted for everyone on this network",
             ));
         }
         Accounts::delete_messages(self, id, chat_id, message_ids, revoke).await
+    }
+
+    fn for_all(&self) -> bool {
+        self.protocol
+            .features()
+            .delete
+            .is_some_and(DeleteScope::for_all)
     }
 }
 

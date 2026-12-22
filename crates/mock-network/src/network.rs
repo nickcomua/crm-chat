@@ -1466,6 +1466,10 @@ impl Deletes for MockNetwork {
             state.delete(Who::device(id), &key, &ids, revoke)
         })
     }
+
+    fn for_all(&self) -> bool {
+        poses::Deletes::of(self.inner.pose).for_all(true, true)
+    }
 }
 
 #[async_trait]

@@ -14,7 +14,7 @@ import { setTimeout as delay } from 'node:timers/promises'
 
 import { attachFiles, chooseNetwork, chooseTelegram, giveCamera, holdAndLock } from '../../driver.mjs'
 import { mockChat, parseChat, parseKind, parseMsg, showChat, showMsg } from '../sentence.mjs'
-import { DEFAULT, DELETES_FOR_SELF, NAMES_NO_ORIGIN, NETWORK_NAMES, QUIET, Skip, eventually, short, stays } from '../world.mjs'
+import { DEFAULT, NAMES_NO_ORIGIN, NETWORK_NAMES, QUIET, Skip, eventually, short, stays } from '../world.mjs'
 import { B_PHONE, contactsShared } from './contacts.mjs'
 import { places } from './places.mjs'
 
@@ -581,11 +581,6 @@ export const shared = [
     async (w, a) => {
       await messageAction(w, parseMsg(a.text(0)), 'Delete')
       const dialog = w.page.getByRole('dialog', { name: /^Delete message/ })
-      if (DELETES_FOR_SELF.includes(w.pose)) {
-        // Not offered, and the page says so.
-        await eventually(DEFAULT, async () => /deleted for you only/.test(await dialog.textContent()), 'the dialog says that it goes for A alone')
-        throw new Skip(`${w.pose} deletes a message for oneself alone`)
-      }
       const box = dialog.locator('input[type=checkbox]')
       if ((await box.count()) > 0 && !(await box.evaluate(el => el.checked))) await box.click()
       await dialog.getByRole('button', { name: 'Delete', exact: true }).click()

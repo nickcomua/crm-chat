@@ -309,7 +309,7 @@ Accessor, then trait, then name. The names in **bold** are the page's
 | Accessor | Trait | Name |
 |---|---|---|
 | `edits` | `Edits` | `edit` |
-| `deletes` | `Deletes` | `delete` |
+| `deletes` | `Deletes` | `delete`; `deleteForAll` where `Deletes::for_all` |
 | `delete_chats` | `DeleteChats` | `deleteChat` |
 | `forwards` | `Forwards` | `forward` |
 | `resending` | `Resend` | `resend` |

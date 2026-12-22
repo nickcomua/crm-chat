@@ -35,7 +35,7 @@ Feature: Editing and deleting messages
     When A elsewhere edits "edit elsewhere" to "edited elsewhere"
     Then "edit elsewhere" now reads "edited elsewhere", marked edited
 
-  @needs:delete
+  @needs:deleteForAll
   Scenario: A deletes a message for everyone
     Given A sends "delete me" to the chat with B
     When A deletes "delete me" for everyone
