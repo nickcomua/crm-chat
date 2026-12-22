@@ -215,6 +215,9 @@ export const NETWORK_NAMES = {
 /** The networks that say a message was forwarded, and not whose it was. */
 export const NAMES_NO_ORIGIN = ['whatsapp', 'discord']
 
+/** The networks that delete a message for oneself alone (`DeleteScope::Me`). */
+export const DELETES_FOR_SELF = ['googlemessages', 'x', 'tiktok']
+
 /** The chat rows of one network, when the accounts are on several. */
 const rowsOf = network => `.chat-row:has(.tg-network-badge[aria-label="${NETWORK_NAMES[network]}"])`
 
