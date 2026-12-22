@@ -326,6 +326,21 @@ const evolveLine = (
       ),
   })
 
+/**
+ * Whether a file has an address in the page. One that has keeps it: another
+ * for the same file would start a video that plays anew.
+ */
+export const hasAddress = (url: string | undefined): boolean =>
+  url !== undefined && url !== '' && url !== 'failed'
+
+/**
+ * Whether the network's file may show the picked one: not while it has an
+ * address, and not the MP4 Telegram makes of a GIF, which plays as a video.
+ */
+export const takesPicked = (url: string | undefined, media: Media): boolean =>
+  !hasAddress(url) &&
+  (media.kind !== 'animation' || media.mime === 'image/gif')
+
 /** What the page's own message shows goes on showing in the network's. */
 const withPictures = (
   $: Step,
@@ -344,10 +359,13 @@ const withPictures = (
   return $.evolve({
     files: files => ({
       ...files,
-      ...(picture === undefined
+      ...(picture === undefined ||
+      !takesPicked(files[fileKey(accountId, media.fileId)], media)
         ? {}
         : { [fileKey(accountId, media.fileId)]: picture }),
-      ...(still === undefined || media.thumbFileId === undefined
+      ...(still === undefined ||
+      media.thumbFileId === undefined ||
+      hasAddress(files[fileKey(accountId, media.thumbFileId)])
         ? {}
         : { [fileKey(accountId, media.thumbFileId)]: still }),
     }),

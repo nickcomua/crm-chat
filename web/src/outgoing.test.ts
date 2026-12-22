@@ -663,3 +663,43 @@ test('a file that went out as the app closed does not come back twice', () => {
     vi.unstubAllGlobals()
   }
 })
+
+// A video whose address changes starts anew, so an address in use stays.
+test('a sent video keeps the address it plays from', () => {
+  const sent = (id: string, localUrl?: string) =>
+    Message.SentMessage({ id: chat, line: theirs(id), localUrl })
+  story(s => {
+    s.given(on('telegram')).send(sent('m1', 'blob:picked'))
+    expect(s.model.files['me:7']).toBe('blob:picked')
+    // The network's own copy of it, and the same file sent once more.
+    s.send(Message.LoadedFile({ key: 'me:7', url: 'http://media/7' }))
+    s.send(sent('m2', 'blob:again'))
+    expect(s.model.files['me:7']).toBe('blob:picked')
+  })
+  // One that could not be loaded takes the next address.
+  story(s => {
+    s.given({ ...on('telegram'), files: { 'me:7': 'failed' } })
+    s.send(Message.LoadedFile({ key: 'me:7', url: 'http://media/7' }))
+    expect(s.model.files['me:7']).toBe('http://media/7')
+  })
+})
+
+// Telegram answers a GIF file with an MP4, which the page plays as a video.
+test.each([
+  ['image/gif', 'blob:picked'],
+  ['video/mp4', ''],
+])('a sent GIF kept as %s shows %j first', (mime, shows) => {
+  const line = theirs('m1', 'animation', {
+    media: { ...mediaOf('animation', 7), mime },
+  })
+  story(s => {
+    s.given(on('telegram')).send(
+      Message.SentMessage({ id: chat, line, localUrl: 'blob:picked' }),
+    )
+    expect(s.model.files['me:7']).toBe(shows)
+    if (shows === '') {
+      s.resolve(LoadFile, Message.LoadedFile({ key: 'me:7', url: 'served:7' }))
+      expect(s.model.files['me:7']).toBe('served:7')
+    }
+  })
+})

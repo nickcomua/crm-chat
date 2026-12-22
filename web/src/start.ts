@@ -4,7 +4,7 @@ import { BrowserHost } from 'effect/ui/html'
 
 import { forgetChosenFiles } from './fileInput'
 import { App, NOTIFIED_CHAT_EVENT } from './main'
-import { watchOpenings } from './mediaOpening'
+import { letGoOfAll, watchOpenings } from './mediaOpening'
 import { watchFocus } from './pageFocus'
 import { listenForNotifiedChats } from './push'
 import { sideScrollOnWheel } from './sideScroll'
@@ -22,6 +22,8 @@ export const start = (around: Layer.Layer<never> = Layer.empty): void => {
   watchFocus(document)
   forgetChosenFiles(document)
   watchLoops(document)
+  // The desktop app asks for this before it quits.
+  Reflect.set(globalThis, 'crmLetGoOfAll', () => letGoOfAll(document))
   // Before the page starts: a clicked notification's chat may be in the
   // address the site opened with (push.ts).
   listenForNotifiedChats(NOTIFIED_CHAT_EVENT)

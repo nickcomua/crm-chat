@@ -121,6 +121,106 @@ pub(crate) fn closing(app: &tauri::AppHandle) -> bool {
     true
 }
 
+/// How long quitting waits for the page's videos.
+#[cfg(target_os = "linux")]
+const LEAVE_WITHIN: std::time::Duration = std::time::Duration::from_secs(2);
+
+/// The main window is on its way out (`leaving`).
+#[cfg(target_os = "linux")]
+static LEAVING: AtomicBool = AtomicBool::new(false);
+
+/// The main window is let go: out of sight at once (`true`), and closed once
+/// the page's videos are. A page that closes while one of them opens never
+/// ends: WebKitGTK's web process stands still, and aborts ten seconds later
+/// (web/src/mediaOpening.ts).
+#[cfg(target_os = "linux")]
+pub(crate) fn leaving(app: &tauri::AppHandle) -> bool {
+    let Some(window) = app.get_webview_window("main") else {
+        return false;
+    };
+    if window.hide().is_err() {
+        return false;
+    }
+    if !LEAVING.swap(true, Ordering::SeqCst) {
+        std::thread::spawn(move || {
+            without_media(&window);
+            let _ = window.destroy();
+        });
+    }
+    true
+}
+
+#[cfg(all(desktop, not(target_os = "linux")))]
+pub(crate) fn leaving(_app: &tauri::AppHandle) -> bool {
+    false
+}
+
+/// Quits from the tray, letting go of the videos first as `leaving` does. The
+/// main window may be gone already, with a login window still open.
+#[cfg(target_os = "linux")]
+fn quit(app: &tauri::AppHandle) {
+    let app = app.clone();
+    std::thread::spawn(move || {
+        if let Some(window) = app.get_webview_window("main") {
+            let _ = window.hide();
+            without_media(&window);
+        }
+        app.exit(0);
+    });
+}
+
+/// How long the app may take to end after a SIGTERM: the videos, the networks,
+/// and TDLib's 3 s (crates/telegram/src/quit.rs).
+#[cfg(target_os = "linux")]
+const END_WITHIN: std::time::Duration = std::time::Duration::from_secs(10);
+
+/// A SIGTERM (the session ends) quits as the tray does. An app that stands
+/// still ends all the same, only later.
+#[cfg(target_os = "linux")]
+fn quit_when_told(app: &tauri::AppHandle) {
+    let app = app.clone();
+    tauri::async_runtime::spawn(async move {
+        use tokio::signal::unix::{signal, SignalKind};
+        // Without a listener the signal ends the app at once.
+        let Ok(mut told) = signal(SignalKind::terminate()) else {
+            return;
+        };
+        if told.recv().await.is_some() {
+            quit(&app);
+            tokio::time::sleep(END_WITHIN).await;
+            std::process::exit(1);
+        }
+    });
+}
+
+/// Has the page let go of its videos, and waits until it has, or a while. A
+/// page that gives no answer is not waited for longer.
+#[cfg(target_os = "linux")]
+fn without_media(window: &tauri::WebviewWindow) {
+    let by = std::time::Instant::now() + LEAVE_WITHIN;
+    let (tell, told) = std::sync::mpsc::channel();
+    while let Some(left) = by.checked_duration_since(std::time::Instant::now()) {
+        let tell = tell.clone();
+        let asked = window.eval_with_callback("globalThis.crmLetGoOfAll?.() ?? 0", move |left| {
+            let _ = tell.send(left);
+        });
+        if asked.is_err() || told.recv_timeout(left).map_or(true, |left| settled(&left)) {
+            return;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(50));
+    }
+}
+
+/// Whether the page's answer says that no video is still settling: a number,
+/// or nothing from a page that could not tell.
+#[cfg(target_os = "linux")]
+fn settled(answer: &str) -> bool {
+    answer
+        .trim()
+        .parse::<f64>()
+        .map_or(true, |left| left == 0.0)
+}
+
 /// Brings the window back, from the tray, a notification or a second start.
 #[cfg(desktop)]
 pub(crate) fn open(app: &tauri::AppHandle) {
@@ -152,7 +252,10 @@ pub(crate) fn start(app: &tauri::AppHandle) {
         }
     }
     #[cfg(target_os = "linux")]
-    tauri::async_runtime::spawn(tray::run(app.clone()));
+    {
+        quit_when_told(app);
+        tauri::async_runtime::spawn(tray::run(app.clone()));
+    }
 }
 
 /// Writes or removes the login entry.
@@ -269,7 +372,7 @@ mod tray {
                 .into(),
                 StandardItem {
                     label: "Quit".into(),
-                    activate: Box::new(|tray: &mut Self| tray.app.exit(0)),
+                    activate: Box::new(|tray: &mut Self| super::quit(&tray.app)),
                     ..Default::default()
                 }
                 .into(),
@@ -347,6 +450,8 @@ fn open_if_hidden(app: &tauri::AppHandle) {
 
 #[cfg(test)]
 mod tests {
+    #[cfg(target_os = "linux")]
+    use super::settled;
     use super::{argb, hides, login_entry, read, Settings};
     use std::path::Path;
 
@@ -361,6 +466,16 @@ mod tests {
             ..on
         };
         assert!(!hides(off, true));
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn quitting_waits_only_for_videos_the_page_counts() {
+        assert!(!settled("3"));
+        assert!(!settled(" 1 "));
+        assert!(settled("0"));
+        // A page that did not start, or failed.
+        assert!(settled("null") && settled("") && settled("undefined"));
     }
 
     #[test]

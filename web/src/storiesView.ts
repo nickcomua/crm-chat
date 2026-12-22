@@ -258,7 +258,7 @@ const storyContent = (
     fileUrl(model, accountId, media.thumbFileId) ?? miniUrl(media.mini)
   return media.kind === 'video' && full !== undefined
     ? h.video
-        .key(`story:${story.line.id ?? ''}`)
+        .key(`story:${story.line.id ?? ''}:${full}`)
         .class('tg-story-media block max-h-full max-w-full object-contain')
         .attrs({ src: full, autoplay: '', playsinline: '' })
     : (media.kind === 'photo' ? full : still) === undefined

@@ -507,6 +507,8 @@ const picture = (
   }
   return drawn.mime === 'video/webm'
     ? h.video
+        // By its file, never another in the same element (mediaView.ts).
+        .key(`video:${url}`)
         .class('block size-full object-contain')
         .attrs({ src: url, autoplay: '', ...looping(), playsinline: '' })
         .prop('muted', silent().muted)

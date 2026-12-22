@@ -8,6 +8,7 @@ import {
   changesOf,
   keepMoving,
   letGo,
+  letGoOfAll,
   opened,
   watchOpenings,
 } from './mediaOpening'
@@ -98,6 +99,35 @@ test('a file still opening is let go of once it is open in WebKitGTK', () => {
   const elsewhere = video()
   letGo(elsewhere.element, false)
   expect(elsewhere.load).toHaveBeenCalledOnce()
+})
+
+test('every video of a page about to close is let go of, and those still opening are counted', () => {
+  const page = document.createElement('div')
+  const opening = video()
+  const open = video()
+  open.state.readyState = 4
+  page.append(opening.element, open.element, document.createElement('video'))
+  expect(letGoOfAll(page, true)).toBe(1)
+  expect(open.load).toHaveBeenCalledOnce()
+  expect(opening.load).not.toHaveBeenCalled()
+  expect(letGoOfAll(page, true)).toBe(1)
+  opening.state.readyState = 2
+  opening.says('loadeddata')
+  expect(opening.load).toHaveBeenCalledOnce()
+  expect(letGoOfAll(page, true)).toBe(0)
+  expect(open.load).toHaveBeenCalledOnce()
+})
+
+test('a video found settled when the page asks again is closed once and no longer counted', () => {
+  const page = document.createElement('div')
+  const { element, state, load, says } = video()
+  page.append(element)
+  expect(letGoOfAll(page, true)).toBe(1)
+  // Its data is here, and the page has not been told yet.
+  state.readyState = 2
+  expect(letGoOfAll(page, true)).toBe(0)
+  says('loadeddata')
+  expect(load).toHaveBeenCalledOnce()
 })
 
 test('a file that seeks is let go of once the seek is done in WebKitGTK', () => {

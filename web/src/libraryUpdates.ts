@@ -30,6 +30,7 @@ import {
   songFile,
 } from './libraryStore'
 import type { Model } from './main'
+import { letGo } from './mediaOpening'
 import { type AudioTrack, Message } from './message'
 import { DropPictures } from './sendPreviewView'
 import {
@@ -81,7 +82,7 @@ const lengthOf = (file: Blob): Promise<number> =>
     const audio = document.createElement('audio')
     const settle = (seconds: number) => {
       clearTimeout(timer)
-      audio.removeAttribute('src')
+      letGo(audio)
       URL.revokeObjectURL(url)
       resolve(seconds)
     }

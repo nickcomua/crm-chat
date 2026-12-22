@@ -55,6 +55,8 @@ tokio = { version = "1", features = ["fs", "io-util", "net", "sync", "time"] }
 # the page's WebGL setting (src/webgl.rs), the version Tauri uses.
 [target.'cfg(target_os = "linux")'.dependencies]
 gtk = "0.18"
+# SIGTERM quits as the tray does (src/background.rs).
+tokio = { version = "1", features = ["signal"] }
 webkit2gtk = { version = "2.0", features = ["v2_40"] }
 # What a page tells the app (src/login_browser.rs): webkit2gtk's own.
 javascriptcore-rs = "1.1"

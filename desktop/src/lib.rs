@@ -1589,7 +1589,7 @@ pub fn run() {
                 ..
             } = &event
             {
-                if label == "main" && background::closing(_app) {
+                if label == "main" && (background::closing(_app) || background::leaving(_app)) {
                     api.prevent_close();
                 }
             }

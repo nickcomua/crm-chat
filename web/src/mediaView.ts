@@ -416,9 +416,15 @@ const stillImage = (
         .class(fillClass(fit, blurred))
         .attrs({ src: image, alt, draggable: 'false' })
 
+// Each video is keyed by its file. Another file in the same element would
+// close the first at once, even while it opens, which can freeze the Linux
+// app's page (mediaOpening.ts); an element that goes is let go of safely
+// (videoTeardown.ts).
+
 /** A looping, muted video: GIFs and video stickers. */
 const loopVideo = (src: string, fit: Fit, h: Html.H<Message>) =>
   h.video
+    .key(`video:${src}`)
     .class(FILL[fit])
     .attrs({ src, autoplay: '', ...looping(), playsinline: '' })
     // The property, not the attribute, is what lets autoplay start.
@@ -429,6 +435,7 @@ const loopVideo = (src: string, fit: Fit, h: Html.H<Message>) =>
  *  (one still uploading, its file the page's own) shows this instead. */
 const videoFrame = (src: string, h: Html.H<Message>) =>
   h.video
+    .key(`video:${src}`)
     .class(FILL.cover)
     .attrs({ src, preload: 'auto', playsinline: '' })
     .prop('muted', silent().muted)
@@ -621,6 +628,7 @@ const roundCircle = (
         src === ''
           ? stillImage(image, blurred, 'Video message', 'round', h)
           : h.video
+              .key(`video:${src}`)
               .class(FILL.round)
               .attrs({ src, playsinline: '', preload: 'auto' })
               .prop('muted', false),
@@ -1345,7 +1353,8 @@ export const mediaViewer = (model: Model, h: Html.H<Message>) => {
         : full !== undefined
           ? media.kind === 'animation'
             ? h.video
-                .key(`viewer:${messageId}`)
+                // By its file alone: a message just sent gets another id.
+                .key(`viewer:${full}`)
                 .class(`${VIEWER_MEDIA} object-contain`)
                 .attrs({
                   src: full,
@@ -1359,7 +1368,7 @@ export const mediaViewer = (model: Model, h: Html.H<Message>) => {
               // while it is dragged, as Telegram's does (a WebView's native
               // one shows the frame only once the handle is let go).
               h.div
-                .key(`viewer:${messageId}`)
+                .key(`viewer:${full}`)
                 .class('flex')
                 .onMount(
                   ViewerVideo({ src: full, rate: model.playbackRate }).pipe(
