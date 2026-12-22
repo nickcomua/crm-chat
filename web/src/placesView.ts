@@ -773,7 +773,7 @@ export const sharingBar = (model: Model, chat: Chat, h: Html.H<Message>) => {
     ? null
     : h.div
         .class(
-          'tg-sharing relative z-20 mx-auto mt-1 flex w-[calc(100%-1rem)] max-w-(--tg-column) flex-col rounded-xl bg-tg-panel text-tg-text shadow-[0_1px_3px_rgba(0,0,0,0.18)] md:w-[calc(100%-2rem)]',
+          'tg-sharing relative z-20 mx-auto mt-1 flex w-[calc(100%-1rem)] max-w-(--tg-column) flex-col rounded-xl bg-tg-panel text-tg-text shadow-tg-edge md:w-[calc(100%-2rem)]',
         )
         .attrs({
           role: 'status',

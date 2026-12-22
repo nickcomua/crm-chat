@@ -37,15 +37,11 @@ export const bubbleClass = (
     case 'visual':
     case 'visual-only':
       // Media is clipped to the bubble's rounded corners, so it has no tail.
-      return `${frame} ${side(mine)} tg-bubble-visual overflow-hidden p-0 ${
-        layout === 'visual-only'
-          ? 'shadow-[0_1px_2px_rgba(0,0,0,0.18)]'
-          : 'shadow-[0_1px_2px_rgba(0,0,0,0.12)]'
-      }`
+      return `${frame} ${side(mine)} tg-bubble-visual overflow-hidden p-0 shadow-tg-edge`
     case 'row':
-      return `${frame} ${side(mine)} ${padded} min-w-[15rem] shadow-[0_1px_2px_rgba(0,0,0,0.12)]${tail ? ` ${tailCorner(mine)}` : ''}`
+      return `${frame} ${side(mine)} ${padded} min-w-[15rem] shadow-tg-edge${tail ? ` ${tailCorner(mine)}` : ''}`
     case 'text':
-      return `${frame} ${side(mine)} ${padded} shadow-[0_1px_2px_rgba(0,0,0,0.12)]${tail ? ` ${tailCorner(mine)}` : ''}`
+      return `${frame} ${side(mine)} ${padded} shadow-tg-edge${tail ? ` ${tailCorner(mine)}` : ''}`
   }
 }
 

@@ -241,7 +241,7 @@ export const topicListPane = (model: Model, chat: Chat, h: Html.H<Message>) => {
       h.header
         .key('header')
         .class(
-          'relative z-30 flex h-14 w-full shrink-0 items-center gap-2 bg-tg-panel px-2 text-tg-text shadow-[0_1px_3px_rgba(0,0,0,0.18)] md:mx-auto md:mt-2 md:w-[calc(100%-2rem)] md:max-w-(--tg-column) md:rounded-xl',
+          'relative z-30 flex h-14 w-full shrink-0 items-center gap-2 bg-tg-panel px-2 text-tg-text shadow-tg-edge md:mx-auto md:mt-2 md:w-[calc(100%-2rem)] md:max-w-(--tg-column) md:rounded-xl',
         )
         .children(
           h.button

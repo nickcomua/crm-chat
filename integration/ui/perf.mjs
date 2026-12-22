@@ -11,13 +11,19 @@
 //                          as {"chats":300}
 //   CRM_CHAT_PERF_ONLY     comma-separated phases (PHASES below) to run
 //   CRM_CHAT_PERF_OUT      where the JSON results go
-//   CRM_CHAT_PERF_BUDGET=1 fail when a count is over its budget (BUDGETS)
+//   CRM_CHAT_MOCK_SITE     a folder with a website build to show in place of
+//                          the app's own: `.#perf-ui` names the released
+//                          one, as the mock app's has the inspector, which
+//                          keeps every Model there was. Also the way to
+//                          compare two versions of the page with one app.
 //   CRM_CHAT_WAYLAND       a compositor's socket to show the app on in place
 //                          of Xvfb (driver.mjs): real hardware
 //
 // The counts (calls over the bridge, object URLs, DOM nodes) depend on the
-// account alone, and have budgets. The times and the CPU depend on the
-// machine, and what is drawn on Xvfb is drawn by the CPU.
+// account alone; scenarios/ui-only/heavy-account.feature holds them to
+// limits. The times and the CPU depend on the machine, and what is drawn on
+// Xvfb is drawn by the CPU. On a busy machine compare CPU, not times:
+// `waited` is how long the page's process wanted a CPU and got none.
 import { mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promises'
 import { createServer } from 'node:net'
 import { cpus, tmpdir } from 'node:os'
@@ -91,6 +97,19 @@ const cpu = async pids => {
   return ticks / TICKS
 }
 
+/**
+ * Seconds a set of processes' main threads wanted a CPU and got none: with
+ * other work on the machine, times on the clock say little, and this says so.
+ */
+const starved = async pids => {
+  let ns = 0
+  for (const pid of pids) {
+    const status = await readFile(`/proc/${pid}/schedstat`, 'utf8').catch(() => '')
+    ns += Number(status.split(' ')[1] ?? 0)
+  }
+  return ns / 1e9
+}
+
 /** Their own memory (PSS), in MB. */
 const memory = async pids => {
   let kb = 0
@@ -152,30 +171,42 @@ class Perf {
   /** CPU used while `work` runs, in seconds and as a share of one core. */
   async busy(work) {
     const { app, web } = this.pids
-    const before = [await cpu(web), await cpu(app)]
+    const before = [await cpu(web), await cpu(app), await starved(web)]
     const started = Date.now()
     const answer = await work()
     const seconds = (Date.now() - started) / 1000
     const used = [(await cpu(web)) - before[0], (await cpu(app)) - before[1]]
-    return { answer, seconds, web: round(used[0], 2), app: round(used[1], 2), webShare: round((100 * used[0]) / seconds), appShare: round((100 * used[1]) / seconds) }
+    return { answer, seconds, waited: round((await starved(web)) - before[2]), web: round(used[0], 2), app: round(used[1], 2), webShare: round((100 * used[0]) / seconds), appShare: round((100 * used[1]) / seconds) }
   }
 
-  /** Waits until the page has nothing to do. */
+  /** Waits until the page has nothing to do: it neither runs nor waits to. */
   async calm(quiet = 1500, limit = 120_000) {
     const { web } = this.pids
     const deadline = Date.now() + limit
     while (Date.now() < deadline) {
-      const before = await cpu(web)
+      const wanted = async () => (await cpu(web)) + (await starved(web))
+      const before = await wanted()
       await delay(quiet)
-      if (((await cpu(web)) - before) / (quiet / 1000) < 0.12) return true
+      if (((await wanted()) - before) / (quiet / 1000) < 0.12) return true
     }
     return false
   }
 
-  /** Clicks the row titled `title`; ms until its messages show. */
+  /** Clicks the row titled `title`, wherever it is in the list; ms until its messages show. */
   async openChat(title) {
     return this.evaluate(async wanted => {
-      const row = [...document.querySelectorAll('.chat-row')].find(one => one.querySelector('.truncate')?.textContent === wanted)
+      const { frame, scroller } = globalThis.crmPerf
+      const find = () => [...document.querySelectorAll('.chat-row')].find(one => one.querySelector('.truncate')?.textContent === wanted)
+      const list = scroller('.chat-row')
+      // Down the whole list; again with more time to draw, if it was missed.
+      for (const wait of [2, 6]) {
+        if (find() === undefined) list.scrollTop = 0
+        for (let n = 0; n < 250 && find() === undefined; n += 1) {
+          for (let drawn = 0; drawn < wait; drawn += 1) await frame()
+          if (find() === undefined) list.scrollTop += 500
+        }
+      }
+      const row = find()
       if (row === undefined) throw new Error(`no row ${wanted}`)
       const started = performance.now()
       row.click()
@@ -226,9 +257,7 @@ const THREAD = '.tg-open-chat .tg-message'
 const scroll = (perf, inside, by, count) =>
   perf.evaluate(
     async ([selector, step, times]) => {
-      let area = document.querySelector(selector)
-      while (area !== null && !(area.scrollHeight > area.clientHeight + 1 && /auto|scroll/.test(getComputedStyle(area).overflowY))) area = area.parentElement
-      if (area === null) throw new Error(`nothing scrolls around ${selector}`)
+      const area = globalThis.crmPerf.scroller(selector)
       return globalThis.crmPerf.frames(times, () => {
         area.scrollTop += step
       })
@@ -253,6 +282,7 @@ const PHASES = {
       usableMs: told.gaps.length === 0 ? round(told.marks.rows) : Math.max(...told.gaps.map(([at, ms]) => at + ms)),
       settled,
       webCpu: round(await cpu(perf.pids.web), 2),
+      waited: round(await starved(perf.pids.web)),
       appCpu: round(await cpu(perf.pids.app), 2),
       calls: sum(counted.calls),
       fileCalls: counted.calls.telegram_file ?? 0,
@@ -266,16 +296,16 @@ const PHASES = {
   // Nothing happens.
   idle: async perf => {
     await perf.calm()
-    const { webShare, appShare } = await perf.busy(() => delay(15_000))
-    return { webShare, appShare }
+    const { web, waited, webShare, appShare } = await perf.busy(() => delay(15_000))
+    return { webShare, appShare, waited }
   },
   // News from everywhere while no chat is open: a message and five people
   // coming or going every second.
   news: async perf => {
     await perf.counts()
     await perf.evaluate(() => globalThis.crmPerf.watch())
-    const { webShare, appShare } = await perf.busy(async () => {
-      for (let n = 0; n < 75; n += 1) {
+    const { web, waited, webShare, appShare } = await perf.busy(async () => {
+      for (let n = 0; n < 50; n += 1) {
         const started = Date.now()
         await perf.world.control.world('traffic', n % 5 === 0 ? { messages: 1, statuses: 1 } : { statuses: 1 })
         await delay(Math.max(0, 200 - (Date.now() - started)))
@@ -283,7 +313,7 @@ const PHASES = {
     })
     const gaps = await perf.evaluate(() => globalThis.crmPerf.unwatch())
     const counted = await perf.counts()
-    return { webShare, appShare, blockedMs: gaps.reduce((all, [, ms]) => all + ms, 0), calls: sum(counted.calls), urls: counted.urls }
+    return { webCpu: web, webShare, appShare, waited, blockedMs: gaps.reduce((all, [, ms]) => all + ms, 0), calls: sum(counted.calls), urls: counted.urls }
   },
   // From the network having a message to its row being drawn.
   update: async perf => {
@@ -291,9 +321,13 @@ const PHASES = {
     for (let n = 0; n < 12; n += 1) {
       const text = `probe ${n} ${Date.now()}`
       const seen = perf.evaluate(async wanted => {
+        const started = performance.now()
         for (;;) {
+          // The newest chat's row is the first one.
+          globalThis.crmPerf.scroller('.chat-row').scrollTop = 0
           await globalThis.crmPerf.frame()
           if ([...document.querySelectorAll('.chat-row')].some(row => row.textContent.includes(wanted))) return Date.now()
+          if (performance.now() - started > 30_000) throw new Error(`no row says ${wanted}`)
         }
       }, text)
       await delay(150)
@@ -305,9 +339,9 @@ const PHASES = {
     return spread(times)
   },
   listScroll: async perf => {
-    const { answer, web } = await perf.busy(() => scroll(perf, LIST, 160, 240))
+    const { answer, web, waited } = await perf.busy(() => scroll(perf, LIST, 160, 240))
     await scroll(perf, LIST, -100_000, 2)
-    return { ...frames(answer), webCpu: web }
+    return { ...frames(answer), webCpu: web, waited }
   },
   open: async perf => {
     const out = {}
@@ -326,31 +360,32 @@ const PHASES = {
   threadScroll: async perf => {
     await perf.openChat('Long 1')
     await perf.calm(600, 15_000)
-    const { answer, web } = await perf.busy(() => scroll(perf, THREAD, -160, 360))
+    const { answer, web, waited } = await perf.busy(() => scroll(perf, THREAD, -160, 360))
     const messages = await perf.evaluate(() => document.querySelectorAll('.tg-message').length)
     const { nodes } = await perf.counts()
-    return { ...frames(answer), webCpu: web, messages, nodes }
+    return { ...frames(answer), webCpu: web, waited, messages, nodes }
   },
   mediaScroll: async perf => {
     await perf.openChat('Media 2')
     await perf.calm(600, 15_000)
-    const { answer, web } = await perf.busy(() => scroll(perf, THREAD, -160, 240))
-    return { ...frames(answer), webCpu: web }
+    const { answer, web, waited } = await perf.busy(() => scroll(perf, THREAD, -160, 240))
+    return { ...frames(answer), webCpu: web, waited }
   },
   // A media channel is open, its GIFs and stickers playing, and nothing else.
   mediaIdle: async perf => {
     await perf.openChat('Media 3')
     await delay(4000)
-    const { webShare, appShare } = await perf.busy(() => delay(10_000))
-    return { webShare, appShare }
+    const { web, waited, webShare, appShare } = await perf.busy(() => delay(10_000))
+    return { webShare, appShare, waited }
   },
   typing: async perf => {
     await perf.openChat('Long 2')
     await perf.calm(600, 15_000)
-    return perf.typing('[role=textbox][aria-label=Message]', 'The quick brown fox jumps over')
+    const { answer, web, waited } = await perf.busy(() => perf.typing('[role=textbox][aria-label=Message]', 'The quick brown fox jumps over'))
+    return { ...answer, webCpu: web, waited }
   },
   search: async perf => {
-    const typed = await perf.typing('input[type=search], input[aria-label*="Search"]', 'meeting')
+    const { answer, web, waited } = await perf.busy(() => perf.typing('input[type=search], input[aria-label*="Search"]', 'meeting'))
     await delay(1500)
     await perf.evaluate(() => {
       const field = document.activeElement
@@ -358,7 +393,7 @@ const PHASES = {
       document.execCommand('delete')
     })
     await delay(500)
-    return typed
+    return { ...answer, webCpu: web, waited }
   },
   // From chat to chat, and what stays behind.
   switching: async perf => {
@@ -369,13 +404,13 @@ const PHASES = {
     const before = await memoryNow()
     await perf.counts()
     const times = []
-    const { web } = await perf.busy(async () => {
+    const { web, waited } = await perf.busy(async () => {
       for (let n = 0; n < 96; n += 1) times.push(await perf.openChat(chats[(n * 5) % chats.length]))
     })
     await perf.calm(600, 15_000)
     const after = await memoryNow()
     const counted = await perf.counts()
-    return { ...spread(times), webCpu: web, calls: sum(counted.calls), urls: counted.urls - counted.revoked, webMB: after.web, webGrowthMB: after.web - before.web, appGrowthMB: after.app - before.app, nodes: counted.nodes }
+    return { ...spread(times), webCpu: web, waited, calls: sum(counted.calls), urls: counted.urls - counted.revoked, webMB: after.web, webGrowthMB: after.web - before.web, appGrowthMB: after.app - before.app, nodes: counted.nodes }
   },
 }
 
