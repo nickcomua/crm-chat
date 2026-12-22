@@ -27,6 +27,7 @@ pub(crate) use diag;
 
 mod actions;
 mod backfill;
+mod bio;
 mod chats;
 mod clone;
 mod details;

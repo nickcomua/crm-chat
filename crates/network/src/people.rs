@@ -1,6 +1,6 @@
 //! People: finding and befriending them, a chat with anyone, the person's
 //! contacts on a network, profile photos (theirs and this account's own),
-//! stories and posts
+//! this account's own bio, stories and posts
 //! (`docs/plans/people.md`). Shared by every network as the other
 //! capabilities are.
 //!
@@ -10,8 +10,8 @@
 
 use async_trait::async_trait;
 use crm_chat_core::{
-    ChatPreview, Contact, ContactMatch, Message, Person, PersonAction, PhotoPage, PostPage, Story,
-    StoryAuthor, Upload,
+    BioText, ChatPreview, Contact, ContactMatch, Message, Person, PersonAction, PhotoPage,
+    PostPage, Story, StoryAuthor, Upload,
 };
 
 use crate::{MaybeSendSync, Result};
@@ -100,6 +100,23 @@ pub trait OwnPhotos: MaybeSendSync {
     /// chat with none, or with the one before it where the network keeps
     /// more.
     async fn delete_chat_photo(&self, id: &str, chat_id: &str, photo: &str) -> Result<PhotoPage>;
+}
+
+/// This account's own bio (`ownBio`): what the network shows under its name,
+/// whatever it calls it (about, headline, title). Another person's is
+/// [`Person::bio`], and a chat's
+/// [`ChatProfile::bio`](crm_chat_core::ChatProfile::bio).
+#[cfg_attr(not(target_os = "emscripten"), async_trait)]
+#[cfg_attr(target_os = "emscripten", async_trait(?Send))]
+pub trait OwnBio: MaybeSendSync {
+    /// The bio as the network has it now, and what it takes for a new one.
+    async fn own_bio(&self, id: &str) -> Result<BioText>;
+
+    /// Replaces it, or removes it with ""; answers it as it is then. One
+    /// that is too long, or that the network refuses, is an error, and the
+    /// old one stays: it is never cut
+    /// ([`BioRule::take`](crm_chat_core::BioRule::take)).
+    async fn set_own_bio(&self, id: &str, text: &str) -> Result<BioText>;
 }
 
 /// Stories (`stories`). Always seen unseen: no call here, nor loading the

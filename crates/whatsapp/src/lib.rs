@@ -17,6 +17,7 @@
 // limit lets the compiler prove them `Send`.
 #![recursion_limit = "256"]
 
+mod bio;
 mod content;
 mod history;
 mod ids;

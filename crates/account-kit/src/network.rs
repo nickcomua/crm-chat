@@ -7,9 +7,9 @@ use crm_chat_core::{
 };
 use crm_chat_network::{
     async_trait, Archive, DeleteChats, Deletes, Edits, Error, GroupAdmin, Jump, LoginInput,
-    LoginKind, LoginMethod, LoginPage, MarkUnread, MatchContacts, Mute, Network, OwnPhotos, People,
-    PinChats, Posts, ProfilePhotos, Profiles, Requests, Resend, Result, Search, Stories, Typing,
-    WindowLogin,
+    LoginKind, LoginMethod, LoginPage, MarkUnread, MatchContacts, Mute, Network, OwnBio, OwnPhotos,
+    People, PinChats, Posts, ProfilePhotos, Profiles, Requests, Resend, Result, Search, Stories,
+    Typing, WindowLogin,
 };
 
 use crate::accounts::{local, valid_id, Accounts};
@@ -290,6 +290,10 @@ impl<P: Protocol> Network for Accounts<P> {
 
     fn own_photos(&self) -> Option<&dyn OwnPhotos> {
         self.protocol.features().own_photos.then_some(self as _)
+    }
+
+    fn bio(&self) -> Option<&dyn OwnBio> {
+        self.protocol.features().own_bio.map(|_| self as _)
     }
 
     fn story_feed(&self) -> Option<&dyn Stories> {

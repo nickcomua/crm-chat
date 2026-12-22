@@ -25,14 +25,14 @@
 //!   yet) and played marks (Discord has none).
 
 use crm_chat_core::{
-    Account, Activity, AuthStep, Chat, ChatPreview, Connection, ForumTopic, LiveEvent, MediaKind,
-    Message, MessageActions, NewPoll, Person, PersonAction, PhotoPage, PushAddress, SendOptions,
-    TopicInfo, TopicPage, Upload,
+    Account, Activity, AuthStep, BioText, Chat, ChatPreview, Connection, ForumTopic, LiveEvent,
+    MediaKind, Message, MessageActions, NewPoll, Person, PersonAction, PhotoPage, PushAddress,
+    SendOptions, TopicInfo, TopicPage, Upload,
 };
 use crm_chat_network::{
     Albums, DeleteChats, Deletes, Edits, Error, Forums, GroupAdmin, LoginInput, LoginKind,
-    LoginMethod, LoginPage, MarkUnread, MessagePins, Mute, Network, People, Polls, ProfilePhotos,
-    Result, Typing, WindowLogin,
+    LoginMethod, LoginPage, MarkUnread, MessagePins, Mute, Network, OwnBio, People, Polls,
+    ProfilePhotos, Result, Typing, WindowLogin,
 };
 
 use crate::page::{valid_id, Accounts};
@@ -301,6 +301,10 @@ impl Network for Accounts {
     fn photos_of(&self) -> Option<&dyn ProfilePhotos> {
         Some(self)
     }
+
+    fn bio(&self) -> Option<&dyn OwnBio> {
+        Some(self)
+    }
 }
 
 /// Muting a DM or group DM for good, as Discord's "Mute Conversation".
@@ -363,6 +367,19 @@ impl People for Accounts {
 
     async fn person_chat(&self, id: &str, user: &str) -> Result<ChatPreview> {
         Ok(Accounts::person_chat(self, id, user).await?)
+    }
+}
+
+/// The account's own "About Me".
+#[cfg_attr(not(target_os = "emscripten"), crm_chat_network::async_trait)]
+#[cfg_attr(target_os = "emscripten", crm_chat_network::async_trait(?Send))]
+impl OwnBio for Accounts {
+    async fn own_bio(&self, id: &str) -> Result<BioText> {
+        Ok(Accounts::own_bio(self, id).await?)
+    }
+
+    async fn set_own_bio(&self, id: &str, text: &str) -> Result<BioText> {
+        Ok(Accounts::set_own_bio(self, id, text).await?)
     }
 }
 
@@ -583,7 +600,8 @@ mod tests {
                 "deleteChat",
                 "groupAdmin",
                 "people",
-                "profilePhotos"
+                "profilePhotos",
+                "ownBio"
             ]
         );
         for name in [

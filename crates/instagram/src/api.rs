@@ -130,6 +130,13 @@ pub const HOVER_CARD: Operation = Operation {
     name: "PolarisUserHoverCardContentV2Query",
     doc_id: "28949219061332276",
 };
+/// The head of someone's profile page: their bio, among the rest. The name,
+/// `doc_id` and variables are the web client's (its bundle, 2026-12);
+/// *unverified*: the answer was not seen from a live account.
+pub const PROFILE_PAGE: Operation = Operation {
+    name: "PolarisProfilePageContentQuery",
+    doc_id: "29442174885450179",
+};
 /// Those who asked to follow this account.
 pub const FOLLOW_REQUESTS: Operation = Operation {
     name: "PolarisActivityFeedFollowRequestsViewQuery",
@@ -1021,6 +1028,32 @@ pub struct HoverCardVariables<'a> {
     pub user_id: &'a str,
 }
 
+/// The page's own switches go with it, all off.
+#[derive(Default, Serialize)]
+pub struct ProfilePageVariables<'a> {
+    pub enable_integrity_filters: bool,
+    pub id: &'a str,
+    pub render_surface: &'a str,
+    #[serde(rename = "__relay_internal__pv__PolarisCannesGuardianExperienceEnabledrelayprovider")]
+    pub guardian: bool,
+    #[serde(rename = "__relay_internal__pv__PolarisCASB976ProfileEnabledrelayprovider")]
+    pub casb976: bool,
+    #[serde(
+        rename = "__relay_internal__pv__PolarisProfileInformTreatmentBannerEnabledrelayprovider"
+    )]
+    pub inform_banner: bool,
+    #[serde(rename = "__relay_internal__pv__PolarisWebSchoolsEnabledrelayprovider")]
+    pub schools: bool,
+    #[serde(rename = "__relay_internal__pv__PolarisProfileRingsGradientEnabledrelayprovider")]
+    pub rings: bool,
+    #[serde(rename = "__relay_internal__pv__PolarisLegalReportEnabledrelayprovider")]
+    pub legal_report: bool,
+    #[serde(rename = "__relay_internal__pv__PolarisRepostsConsumptionEnabledrelayprovider")]
+    pub reposts: bool,
+    #[serde(rename = "__relay_internal__pv__PolarisShortDramaEnabledrelayprovider")]
+    pub short_drama: bool,
+}
+
 #[derive(Serialize)]
 pub struct FollowRequestsVariables {
     pub _request_data: serde_json::Map<String, serde_json::Value>,
@@ -1158,6 +1191,17 @@ pub struct HoverCardResponse {
 #[derive(Debug, Deserialize)]
 pub struct HoverCardUser {
     pub user_dict: IgUser,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct ProfilePageResponse {
+    pub user: Option<ProfilePageUser>,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct ProfilePageUser {
+    #[serde(default)]
+    pub biography: Option<String>,
 }
 
 #[derive(Debug, Deserialize)]

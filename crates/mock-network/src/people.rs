@@ -86,6 +86,11 @@ pub(crate) fn is_user(user: &str) -> bool {
     someone(user).is_some()
 }
 
+/// The bio a user starts with; `State::bio_of` has the one of now.
+pub(crate) fn first_bio(user: &str) -> &'static str {
+    someone(user).map(|s| s.bio).unwrap_or_default()
+}
+
 fn someone(user: &str) -> Option<&'static Someone> {
     DIRECTORY.iter().find(|s| s.user == user)
 }
@@ -278,7 +283,7 @@ pub(crate) fn person(state: &State, who: Who, to: &str) -> Person {
             .filter(|_| relation == Relation::Friend)
             .map(|s| vec![s.phone.to_owned()])
             .unwrap_or_default(),
-        bio: known.map(|s| s.bio.to_owned()).unwrap_or_default(),
+        bio: state.bio_of(to),
         link: known
             .map(|s| format!("https://mock.invalid/{}", s.username))
             .unwrap_or_default(),

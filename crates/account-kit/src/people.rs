@@ -3,13 +3,13 @@
 //! names chats by its own ids; the account's id is put before them here.
 
 use crm_chat_core::{
-    Chat as PageChat, ChatPreview, ChatProfile, Contact, ContactMatch, MediaKind, Message, Person,
+    BioText, Chat as PageChat, ChatPreview, ChatProfile, Contact, ContactMatch, Message, Person,
     PersonAction, PhotoPage, PostPage, SharedCount, SharedKind, SharedPage, Story, StoryAuthor,
     Upload,
 };
 use crm_chat_network::{
-    async_trait, DeleteChats, Error, GroupAdmin, MarkUnread, MatchContacts, OwnPhotos, People,
-    PinChats, Posts, ProfilePhotos, Profiles, Requests, Result, Stories,
+    async_trait, DeleteChats, Error, GroupAdmin, MarkUnread, MatchContacts, OwnBio, OwnPhotos,
+    People, PinChats, Posts, ProfilePhotos, Profiles, Requests, Result, Stories,
 };
 
 use crate::accounts::{local, Accounts, Live};
@@ -34,20 +34,11 @@ fn row(live: &Live, chat: &str) -> Result<ChatPreview> {
     live.hub.preview(&state, &chat)
 }
 
-fn is_link(text: &str) -> bool {
-    text.contains("https://") || text.contains("http://")
-}
-
 fn in_tab(message: &model::Message, kind: SharedKind) -> bool {
-    let media = message.media.as_ref().map(|media| media.kind);
-    match kind {
-        SharedKind::Media => matches!(media, Some(MediaKind::Photo | MediaKind::Video)),
-        SharedKind::Files => media == Some(MediaKind::Document),
-        SharedKind::Links => is_link(&message.text),
-        SharedKind::Music => media == Some(MediaKind::Audio),
-        SharedKind::Voice => matches!(media, Some(MediaKind::Voice | MediaKind::VideoNote)),
-        SharedKind::Gifs => media == Some(MediaKind::Animation),
-    }
+    kind.holds(
+        message.media.as_ref().map(|media| media.kind),
+        &message.text,
+    )
 }
 
 #[async_trait]
@@ -327,6 +318,21 @@ impl<P: Protocol> OwnPhotos for Accounts<P> {
         live.client
             .delete_chat_photo(local(id, chat_id)?, photo)
             .await
+    }
+}
+
+#[async_trait]
+impl<P: Protocol> OwnBio for Accounts<P> {
+    async fn own_bio(&self, id: &str) -> Result<BioText> {
+        let rule = self.protocol.features().own_bio.unwrap_or_default();
+        Ok(rule.with(self.live(id)?.client.own_bio().await?))
+    }
+
+    async fn set_own_bio(&self, id: &str, text: &str) -> Result<BioText> {
+        let rule = self.protocol.features().own_bio.unwrap_or_default();
+        let text = rule.take(text)?;
+        self.live(id)?.client.set_own_bio(&text).await?;
+        Ok(rule.with(text))
     }
 }
 

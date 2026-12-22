@@ -204,7 +204,7 @@ fn whole<T: DeserializeOwned>(body: &Value) -> Result<T> {
 }
 
 /// The chat a body names (`chat`, default the direct chat).
-fn place(body: &Value, name: &str) -> Result<Place> {
+pub(crate) fn place(body: &Value, name: &str) -> Result<Place> {
     arg_or(body, name, Place::Direct)
 }
 
@@ -456,10 +456,10 @@ async fn world(network: &MockNetwork, op: &str, body: Value) -> Result<Value> {
             })?;
             json!({})
         }
-        // The same for A's next edit, deletion, pin or reaction.
+        // The same for A's next edit, deletion, pin, reaction or own bio.
         "refuse" => {
             let what: String = arg(&body, "what")?;
-            if !["edit", "delete", "pin", "react"].contains(&what.as_str()) {
+            if !["edit", "delete", "pin", "react", "bio"].contains(&what.as_str()) {
                 return Err(Error::new(format!("Cannot refuse {what:?}")));
             }
             let error: String = arg_or(&body, "error", "The network said no".to_owned())?;
@@ -554,6 +554,9 @@ async fn peer_op(
 ) -> Option<Result<Value>> {
     let _ = network;
     if let Some(answer) = crate::people::peer_op(peer, op, &body) {
+        return Some(answer);
+    }
+    if let Some(answer) = crate::bio::peer_op(peer, op, &body) {
         return Some(answer);
     }
     if let Some(answer) = crate::stories::peer_op(peer, op, &body) {

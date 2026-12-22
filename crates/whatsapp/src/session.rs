@@ -125,6 +125,8 @@ pub struct Inner {
     pub(crate) outbox: tokio::sync::Mutex<()>,
     /// The people whose presence this client subscribed to.
     watched: Mutex<HashSet<String>>,
+    /// Abouts and group descriptions asked for lately.
+    pub(crate) asked_for: crate::bio::Asked,
     /// The last presence each subscribed person sent: online, and when
     /// last seen (Unix seconds) when they share it.
     presences: Mutex<HashMap<String, (bool, Option<i64>)>>,
@@ -276,6 +278,7 @@ impl Inner {
             downloads: Mutex::new(HashMap::new()),
             outbox: tokio::sync::Mutex::new(()),
             watched: Mutex::new(HashSet::new()),
+            asked_for: crate::bio::Asked::default(),
             presences: Mutex::new(HashMap::new()),
             presence: crate::presence::Presence::default(),
             limits: crate::limits::Limits::default(),

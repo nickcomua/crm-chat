@@ -5,6 +5,7 @@
 // (coverage.mjs checks that offline).
 import { compile, parseChat, parseKind, parseMsg, within } from '../sentence.mjs'
 import { DEFAULT } from '../world.mjs'
+import { bioSteps, bioUiSteps } from './bio.mjs'
 import { contactSteps } from './contacts.mjs'
 import { firstLogin } from './first-login.mjs'
 import { googleMessages } from './google-messages.mjs'
@@ -72,8 +73,8 @@ const make = (sentence, run, origin) => ({
 
 /** Every binding, shared first. */
 export const bindings = [
-  ...[...shared, ...stories, ...ownPhotoSteps].map(([sentence, run]) => make(sentence, run, 'shared')),
-  ...[...uiOnly, ...laterSteps, ...contactSteps, ...sharing, ...googleMessages, ...firstLogin, ...pasting].map(([sentence, run]) => make(sentence, run, 'ui-only')),
+  ...[...shared, ...stories, ...ownPhotoSteps, ...bioSteps].map(([sentence, run]) => make(sentence, run, 'shared')),
+  ...[...uiOnly, ...bioUiSteps, ...laterSteps, ...contactSteps, ...sharing, ...googleMessages, ...firstLogin, ...pasting].map(([sentence, run]) => make(sentence, run, 'ui-only')),
 ]
 
 /** The bindings a step's text matches. */

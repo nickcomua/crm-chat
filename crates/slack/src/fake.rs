@@ -404,6 +404,17 @@ impl Fake {
                     "profile": { "display_name": "", "real_name": format!("Name of {id}") },
                 }}),
             },
+            "users.profile.set" => {
+                let new: Value = serde_json::from_str(&field("profile")).unwrap_or_default();
+                let mut world = self.world();
+                let me = world.people.iter_mut().find(|one| one["id"] == ME);
+                if let (Some(me), Some(new)) = (me, new.as_object()) {
+                    for (key, value) in new {
+                        me["profile"][key] = value.clone();
+                    }
+                }
+                json!({ "profile": new })
+            }
             "users.list" => json!({ "members": self.world().people }),
             "conversations.create" => {
                 let id = format!("G{}", self.tick());

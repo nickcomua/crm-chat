@@ -42,6 +42,21 @@ pub fn id_at(at: i64) -> String {
     (since << 22).to_string()
 }
 
+/// Someone's bio, with the addresses its short links stand for.
+pub fn bio(user: &Value) -> String {
+    let mut bio = text_of(user, "description")
+        .replace("&lt;", "<")
+        .replace("&gt;", ">")
+        .replace("&amp;", "&");
+    for link in list_of(&user["entities"]["description"], "urls") {
+        let (short, whole) = (text_of(link, "url"), text_of(link, "expanded_url"));
+        if !short.is_empty() && !whole.is_empty() {
+            bio = bio.replace(short, whole);
+        }
+    }
+    bio
+}
+
 pub fn name_of(user: &Value) -> &str {
     match text_of(user, "name") {
         "" => text_of(user, "screen_name"),

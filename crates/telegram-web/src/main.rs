@@ -876,6 +876,12 @@ mod web {
                     )
                     .await?,
             ),
+            "telegram_own_bio" => json(client.own_bio(&text(args, "id")?).await?),
+            "telegram_set_own_bio" => json(
+                client
+                    .set_own_bio(&text(args, "id")?, &text(args, "text")?)
+                    .await?,
+            ),
             "telegram_story_authors" => json(client.story_authors(&text(args, "id")?).await?),
             "telegram_stories" => json(
                 client

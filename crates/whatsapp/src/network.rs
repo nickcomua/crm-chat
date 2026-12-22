@@ -29,16 +29,17 @@
 use std::time::Duration;
 
 use crm_chat_core::{
-    Account, Activity, AuthStep, Chat, ChatPreview, Connection, Contact, ContactMatch, Forward,
-    ForwardTarget, LiveEvent, MediaKind, Message, MessageActions, NewLocation, NewPoll,
-    NoticeGroup, Person, PersonAction, PhotoPage, Presence, PushAddress, SendOptions, StickerItem,
-    StickerPack, StickerSpec, Story, StoryAuthor, Upload,
+    Account, Activity, AuthStep, BioText, Chat, ChatPreview, ChatProfile, Connection, Contact,
+    ContactMatch, Forward, ForwardTarget, LiveEvent, MediaKind, Message, MessageActions,
+    NewLocation, NewPoll, NoticeGroup, Person, PersonAction, PhotoPage, Presence, PushAddress,
+    SendOptions, SharedCount, SharedKind, SharedPage, StickerItem, StickerPack, StickerSpec, Story,
+    StoryAuthor, Upload,
 };
 use crm_chat_network::{
     Archive, Contacts, DeleteChats, DeletedMessages, Deletes, Edits, Error, Forwards, GroupAdmin,
     Locations, LoginInput, LoginKind, LoginMethod, MarkUnread, Markup, MatchContacts, Mute,
-    Network, OnlineStatus, OwnPhotos, People, PinChats, Polls, ProfilePhotos, Result,
-    SavedMessages, Stickers, Stories, Typing,
+    Network, OnlineStatus, OwnBio, OwnPhotos, People, PinChats, Polls, ProfilePhotos, Profiles,
+    Result, SavedMessages, Stickers, Stories, Typing,
 };
 
 use crate::page::{Accounts, MAX_UPLOAD_BYTES};
@@ -364,6 +365,14 @@ impl Network for Accounts {
         Some(self)
     }
 
+    fn bio(&self) -> Option<&dyn OwnBio> {
+        Some(self)
+    }
+
+    fn profiles(&self) -> Option<&dyn Profiles> {
+        Some(self)
+    }
+
     fn story_feed(&self) -> Option<&dyn Stories> {
         Some(self)
     }
@@ -421,6 +430,53 @@ impl People for Accounts {
 impl MatchContacts for Accounts {
     async fn match_contacts(&self, id: &str, contacts: &[Contact]) -> Result<Vec<ContactMatch>> {
         Ok(Accounts::match_contacts(self, id, contacts).await?)
+    }
+}
+
+/// The account's own about (`bio.rs`).
+#[cfg_attr(not(target_os = "emscripten"), crm_chat_network::async_trait)]
+#[cfg_attr(target_os = "emscripten", crm_chat_network::async_trait(?Send))]
+impl OwnBio for Accounts {
+    async fn own_bio(&self, id: &str) -> Result<BioText> {
+        Ok(Accounts::own_bio(self, id).await?)
+    }
+
+    async fn set_own_bio(&self, id: &str, text: &str) -> Result<BioText> {
+        Ok(Accounts::set_own_bio(self, id, text).await?)
+    }
+}
+
+/// What was shared is told from the messages this device keeps. WhatsApp
+/// has no topics.
+#[cfg_attr(not(target_os = "emscripten"), crm_chat_network::async_trait)]
+#[cfg_attr(target_os = "emscripten", crm_chat_network::async_trait(?Send))]
+impl Profiles for Accounts {
+    async fn chat_profile(&self, id: &str, chat_id: &str) -> Result<ChatProfile> {
+        Ok(Accounts::chat_profile(self, id, chat_id).await?)
+    }
+
+    async fn shared_media(
+        &self,
+        id: &str,
+        chat_id: &str,
+        kind: SharedKind,
+        from: Option<&str>,
+        _topic: Option<&str>,
+    ) -> Result<SharedPage> {
+        Ok(Accounts::shared_media(self, id, chat_id, kind, from).await?)
+    }
+
+    async fn shared_counts(
+        &self,
+        id: &str,
+        chat_id: &str,
+        _topic: Option<&str>,
+    ) -> Result<Vec<SharedCount>> {
+        Ok(Accounts::shared_counts(self, id, chat_id).await?)
+    }
+
+    async fn set_description(&self, id: &str, chat_id: &str, text: &str) -> Result<()> {
+        Ok(Accounts::set_description(self, id, chat_id, text).await?)
     }
 }
 
@@ -844,6 +900,7 @@ mod tests {
                 "matchContacts",
                 "profilePhotos",
                 "ownPhotos",
+                "ownBio",
                 "stories"
             ]
         );
@@ -861,6 +918,7 @@ mod tests {
             "typing",
             "recordingStatus",
             "presence",
+            "profile",
         ] {
             assert!(capabilities.has(name), "{name}");
         }
