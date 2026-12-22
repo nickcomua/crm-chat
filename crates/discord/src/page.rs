@@ -2054,6 +2054,13 @@ pub fn valid_id(id: &str) -> Result<(), String> {
     valid_account_id(id)
 }
 
+/// Whether a profile says what the "About Me" is, an empty one too.
+fn names_a_bio(profile: &serde_json::Value) -> bool {
+    ["user_profile", "user"]
+        .iter()
+        .any(|part| profile[part].get("bio").is_some())
+}
+
 /// The "About Me" in a profile as the popout loads it.
 fn bio_of(profile: &serde_json::Value) -> String {
     profile["user_profile"]["bio"]
@@ -3136,7 +3143,13 @@ impl Accounts {
         let client = rt.client()?.clone();
         let me = client.current_user_id().await;
         let profile = client.user_profile(&me).await;
-        Ok(ABOUT_ME.with(bio_of(&profile.map_err(|err| err.to_string())?)))
+        let profile = profile.map_err(|err| err.to_string())?;
+        // What is not there is not known to be empty: an edit would be made
+        // over a text nobody saw.
+        if !names_a_bio(&profile) {
+            return Err("Discord did not say what your bio is".to_owned());
+        }
+        Ok(ABOUT_ME.with(bio_of(&profile)))
     }
 
     pub async fn set_own_bio(&self, id: &str, text: &str) -> Result<BioText, String> {
@@ -3488,6 +3501,16 @@ mod against_server;
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_profile_without_a_bio_field_is_not_an_empty_bio() {
+        let empty = serde_json::json!({ "user_profile": { "bio": "" } });
+        assert!(names_a_bio(&empty));
+        assert_eq!(bio_of(&empty), "");
+        let none = serde_json::json!({ "user": { "bio": null } });
+        assert!(names_a_bio(&none));
+        assert!(!names_a_bio(&serde_json::json!({ "user": { "id": "1" } })));
+    }
 
     #[test]
     fn pauses_are_uneven_and_near_their_base() {
