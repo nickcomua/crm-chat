@@ -120,13 +120,64 @@ impl Client {
     }
 }
 
+/// How far back [`went_out`] looks.
+const OWN_TAIL: i32 = 50;
+
+/// The chat's newest message, when it is the account's own and so is every
+/// one after the newest of `read`. Telegram counts a scheduled message as
+/// unread for its own sender once it goes out, so a chat read only up to the
+/// newest incoming message would stay unread.
+pub(crate) async fn went_out(td_chat_id: i64, read: &[i64], client_id: i32) -> Option<i64> {
+    let enums::Chat::Chat(chat) = functions::get_chat(td_chat_id, client_id).await.ok()?;
+    if chat.unread_count == 0 || !chat.last_message?.is_outgoing {
+        return None;
+    }
+    // What this device has: the messages that count here are kept here.
+    let enums::Messages::Messages(page) =
+        functions::get_chat_history(td_chat_id, 0, 0, OWN_TAIL, true, client_id)
+            .await
+            .ok()?;
+    let newest_first = page
+        .messages
+        .iter()
+        .flatten()
+        .map(|message| (message.id, message.is_outgoing));
+    own_tail(newest_first, *read.iter().max()?)
+}
+
+/// The newest of `(id, own)`, when all that are newer than `read` are own.
+fn own_tail(newest_first: impl Iterator<Item = (i64, bool)>, read: i64) -> Option<i64> {
+    let mut newest = None;
+    for (id, own) in newest_first {
+        if id <= read {
+            return newest;
+        }
+        if !own {
+            return None;
+        }
+        newest = newest.or(Some(id));
+    }
+    None
+}
+
 #[cfg(test)]
 mod tests {
     use super::{
-        by_send_time, scheduled_of, scheduling_state, send_options, Schedule, SendOptions,
+        by_send_time, own_tail, scheduled_of, scheduling_state, send_options, Schedule, SendOptions,
     };
     use crate::Message;
     use tdlib_rs::{enums, types};
+
+    #[test]
+    fn own_messages_after_the_newest_one_read_are_read_too() {
+        let tail = |messages: &[(i64, bool)], read| own_tail(messages.iter().copied(), read);
+        assert_eq!(tail(&[(9, true), (8, true), (7, false)], 7), Some(9));
+        // Nothing newer, or one from someone else that was not read.
+        assert_eq!(tail(&[(7, false), (6, true)], 7), None);
+        assert_eq!(tail(&[(9, true), (8, false), (7, false)], 7), None);
+        // The one read is further back than what was looked at.
+        assert_eq!(tail(&[(9, true), (8, true)], 7), None);
+    }
 
     #[test]
     fn plain_sends_have_no_options() {

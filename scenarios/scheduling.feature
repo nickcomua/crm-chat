@@ -19,11 +19,25 @@ Feature: Scheduled messages and sending options
     And B receives "later 1"
 
   @needs:scheduled
+  Scenario: A scheduled message that went out while A was offline is read with the chat
+    Given B sends "before it"
+    And A sees "before it" from B in the chat with B
+    And A schedules "went out" in the chat with B for 1 minutes from now
+    When A goes offline
+    Then B receives "went out" within 120 seconds
+    When A comes online
+    And A sees "went out" from A in the chat with B
+    And A reads the chat with B
+    Then the chat with B shows 0 unread within 15 seconds
+
+  @needs:scheduled
   Scenario: Moving a scheduled message a day later
     Given A schedules "later 2" in the chat with B for 30 minutes from now
     When A moves the scheduled "later 2" one day later
     Then "later 2" is scheduled in the chat with B for 1469 to 1471 minutes from now
     And the chat with B has 1 scheduled message
+    When A deletes the scheduled "later 2"
+    Then the chat with B has 0 scheduled messages
 
   @needs:scheduled
   Scenario: Deleting a scheduled message

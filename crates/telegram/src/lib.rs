@@ -50,6 +50,8 @@ mod places;
 mod polls;
 mod profile;
 mod push;
+#[cfg(not(target_os = "emscripten"))]
+mod quit;
 mod renewal;
 mod rich;
 mod rt;
@@ -542,16 +544,25 @@ impl Client {
                 handle_update(&handler, client_id, update).await;
             }
         });
-        std::thread::Builder::new()
+        quit::prepare();
+        let receiver = std::thread::Builder::new()
             .name("tdlib-receive".into())
-            .spawn(move || loop {
-                if let Some(update) = tdlib_rs::receive() {
-                    if tx.blocking_send(update).is_err() {
-                        break;
+            .spawn(move || {
+                let mut open = quit::Open::default();
+                while !quit::quitting() {
+                    if let Some(update) = tdlib_rs::receive() {
+                        open.see(&update);
+                        if tx.blocking_send(update).is_err() {
+                            break;
+                        }
                     }
+                }
+                if quit::quitting() {
+                    open.close();
                 }
             })
             .map_err(|_| "could not start TDLib".to_owned())?;
+        quit::keep(receiver);
         Ok(Self {
             root,
             shared,
@@ -1325,6 +1336,9 @@ impl Client {
             return Ok(());
         }
         ids.extend(threads::answered(chat_id, td_chat_id, &ids, client_id).await);
+        if threads::source_of(chat_id).is_none() {
+            ids.extend(schedule::went_out(td_chat_id, &ids, client_id).await);
+        }
         functions::view_messages(
             td_chat_id,
             ids,

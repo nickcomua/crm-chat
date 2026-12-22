@@ -21,6 +21,8 @@ use serde_json::Value;
 use std::sync::atomic::{AtomicU32, Ordering};
 
 static EXTRA_COUNTER: AtomicU32 = AtomicU32::new(0);
+/// The `@extra` of [`wake_receive`], whose answer nobody waits for.
+const WAKE: &str = "wake";
 static OBSERVER: Lazy<observer::Observer> = Lazy::new(observer::Observer::new);
 
 /// Create a TdLib client returning its id. Note that to start receiving
@@ -55,6 +57,22 @@ pub fn receive() -> Option<(Update, i32)> {
 /// [`decode_incoming`].
 pub fn receive_payload(timeout: f64) -> Option<String> {
     tdjson::receive(timeout)
+}
+
+/// crm-chat: ends a `receive` that is waiting, at once. TDLib answers a request
+/// to a client that cannot exist with an error and opens no client for it.
+#[cfg(not(target_os = "emscripten"))]
+pub fn wake_receive() {
+    let request = serde_json::json!({"@type": "getOption", "name": "version", "@extra": WAKE});
+    tdjson::send(-1, request.to_string());
+}
+
+/// crm-chat: asks a client to close, for a caller that takes the payloads
+/// itself (`receive_payload`) and waits for `authorizationStateClosed` there.
+#[cfg(not(target_os = "emscripten"))]
+pub fn send_close(client_id: i32) {
+    let request = serde_json::json!({"@type": "close"});
+    tdjson::send(client_id, request.to_string());
 }
 
 /// crm-chat: seconds until TDLib's scheduler wants the next receive. Only the
@@ -92,6 +110,9 @@ pub fn decode_incoming(response_str: &str) -> Option<(Update, i32)> {
             return None;
         }
     };
+    if response.get("@extra").and_then(Value::as_str) == Some(WAKE) {
+        return None;
+    }
     if response.get("@extra").is_some() {
         OBSERVER.notify(response);
         return None;

@@ -764,7 +764,10 @@ fn people_data(world: &mut World, name: &str, variables: &Value) -> Value {
                 "user_dict": made_up_user(pk, &world.follows)}})
         }
         n if n == api::PROFILE_PAGE.name => {
-            let bio = (variables["id"] == "5000").then_some("Grows tomatoes\nand basil");
+            let bio = match variables["id"] == "5000" {
+                true => "Grows tomatoes\nand basil",
+                false => "",
+            };
             json!({"user": {"id": variables["id"], "biography": bio}})
         }
         n if n == api::FOLLOW.name => {

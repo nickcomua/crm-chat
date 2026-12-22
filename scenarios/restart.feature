@@ -37,7 +37,7 @@ Feature: Restarting the app
     And A sees "read after restart, elsewhere" from B in the chat with B
     When A restarts the app
     And A reads the chat with B before its history loads
-    Then A elsewhere sees the chat with B read
+    Then A elsewhere sees the chat with B read within 60 seconds
 
  
   Scenario: A file downloaded before a restart still opens as itself

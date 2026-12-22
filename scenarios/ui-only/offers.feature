@@ -1,7 +1,7 @@
 Feature: The page offers what the network can
-  Scenarios that need something are skipped where a network lacks it
-  (@needs). Here the page is looked at instead, on every network: a control
-  is there when the network can, and is not when it cannot.
+  What needs something is skipped where a network lacks it (@needs). Here
+  the page is looked at instead, on every network: a control is there when
+  the network can, and is not when it cannot.
 
   Background:
     Given A has a chat with B
