@@ -61,6 +61,7 @@ export const offersSteps = [
       await w.page.press('Enter')
       await says(/Press Enter to search/, false, 'to press Enter, after it')
 
+      await w.page.getByRole('searchbox', { name: 'Search chats' }).fill('')
       await w.open(B_ROW)
       await w.page.getByRole('button', { name: 'Search', exact: true }).click()
       const field = w.page.getByRole('searchbox', { name: 'Search messages' })

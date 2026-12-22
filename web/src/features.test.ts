@@ -930,6 +930,16 @@ test('a Saved Messages copy\'s "Forwarded from" opens the sender\'s chat when th
   }).pipe(Effect.scoped, Effect.runSync)
 })
 
+test('the Archive opens whole, whatever was searched for', () => {
+  Effect.gen(function* () {
+    const s = yield* Story.make(App, {})
+    s.given(UiStruct.evolve(initialModel, { query: 'nowhere' })).send(
+      Message.ClickedArchive(),
+    )
+    expect([s.model.archiveOpen, s.model.query]).toEqual([true, ''])
+  }).pipe(Effect.scoped, Effect.runSync)
+})
+
 test('pin, archive and mute change the chat at once and in Telegram', () => {
   Effect.gen(function* () {
     const s = yield* Story.make(App, {})

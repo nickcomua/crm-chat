@@ -6132,7 +6132,10 @@ export const update = AppDef.update({
     ),
   SwipedBack: $ => Topics.back($, threadSteps),
   // As a folder does: the open chat stays.
-  ClickedArchive: $ => $.evolve({ archiveOpen: open => !open, ...closedMenus }),
+  // The Archive has no search field: what was searched for would hide its
+  // chats unseen.
+  ClickedArchive: $ =>
+    $.evolve({ archiveOpen: open => !open, query: '', ...closedMenus }),
   OpenedChatMenu: ($, { chatId, x, y }) =>
     $.evolve({ ...closedMenus, chatMenu: Option.some({ chatId, x, y }) }),
   ClosedChatMenu: $ => $.evolve({ chatMenu: Option.none() }),
