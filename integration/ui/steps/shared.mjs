@@ -800,7 +800,18 @@ export const shared = [
       await dialog.getByRole('button', { name: /^Send|^Schedule/ }).last().click()
     },
   ],
-  ['A moves the scheduled {text} one day later', async (w, a) => scheduledAction(w, a.text(0), 'Reschedule')],
+  [
+    'A moves the scheduled {text} one day later',
+    async (w, a) => {
+      await scheduledAction(w, a.text(0), 'Reschedule')
+      const dialog = w.page.getByRole('dialog', { name: /^(Schedule|Reschedule)/ })
+      const date = dialog.locator('input[type=date]')
+      await date.waitFor({ timeout: DEFAULT })
+      const [year, month, day] = (await date.evaluateAll(all => all[0].value)).split('-').map(Number)
+      await date.fill(dayOf(new Date(year, month - 1, day + 1)))
+      await dialog.getByRole('button', { name: /^Send|^Schedule|^Reschedule/ }).last().click()
+    },
+  ],
   ['A sends the scheduled {text} now', async (w, a) => scheduledAction(w, a.text(0), 'Send now')],
   ['A deletes the scheduled {text}', async (w, a) => scheduledAction(w, a.text(0), 'Delete')],
   ['A adds the sticker pack {text}', async (w, a) => stickerPack(w, a.text(0), true)],
@@ -1838,7 +1849,7 @@ export const shared = [
   ],
   [
     '{text} is scheduled in {chat} for {n} to {n} minutes from now',
-    async (w, a) => scheduledList(w, a.chat(1), a.bound(), rows => rows.some(r => r.includes(a.text(0)))),
+    async (w, a) => scheduledList(w, a.chat(1), a.bound(), rows => rows.some(r => r.includes(a.text(0)) && saysWhen(r, a.n(2), a.n(3)))),
   ],
   ['{text} is scheduled in {chat} for when B comes online', async (w, a) => scheduledList(w, a.chat(1), a.bound(), rows => rows.some(r => r.includes(a.text(0)) && /online/i.test(r)))],
   [
@@ -2106,6 +2117,22 @@ const scheduledAction = async (w, text, name) => {
   const confirm = w.page.getByRole('dialog').getByRole('button', { name: new RegExp(`^${name}`) })
   await w.calm(300)
   if (name === 'Delete' && (await confirm.count()) > 1) await confirm.last().click()
+}
+
+const two = n => String(n).padStart(2, '0')
+/** A date as a date field takes it. */
+const dayOf = at => `${at.getFullYear()}-${two(at.getMonth() + 1)}-${two(at.getDate())}`
+
+/** Whether a row of the scheduled messages names a minute that is `from` to
+ *  `to` minutes away: "Today at 14:05", "Tomorrow at 09:00". */
+const saysWhen = (row, from, to) => {
+  const day = away => dayOf(new Date(Date.now() + away * 86_400_000))
+  for (let n = from; n <= to; n += 1) {
+    const at = new Date(Date.now() + n * 60_000)
+    const name = dayOf(at) === day(0) ? /^Today at/ : dayOf(at) === day(1) ? /^Tomorrow at/ : /^(?!Today|Tomorrow)/
+    if (name.test(row) && row.includes(` at ${two(at.getHours())}:${two(at.getMinutes())}`)) return true
+  }
+  return false
 }
 
 const scheduledList = async (w, chat, bound, test) => {
