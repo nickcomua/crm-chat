@@ -1,8 +1,10 @@
 import { afterEach, beforeEach, expect, test, vi } from 'vitest'
 
 import {
+  NUDGE_AFTER_MS,
   STUCK_AFTER_MS,
   changesOf,
+  keepMoving,
   letGo,
   opened,
   watchOpenings,
@@ -90,6 +92,43 @@ test('a file still opening is let go of once it is open in WebKitGTK', () => {
   const elsewhere = video()
   letGo(elsewhere.element, false)
   expect(elsewhere.load).toHaveBeenCalledOnce()
+})
+
+test('a served file that stands still while it plays is nudged in WebKitGTK', () => {
+  const nudgesOf = (src: string, webKitGtk: boolean) => {
+    const { element, state } = video(src)
+    state.readyState = 2
+    let paused = false
+    const at = { time: 3, nudges: 0 }
+    Object.defineProperty(element, 'paused', { get: () => paused })
+    Object.defineProperty(element, 'currentTime', {
+      get: () => at.time,
+      set: (time: number) => {
+        at.time = time
+        at.nudges += 1
+      },
+    })
+    keepMoving(element, webKitGtk)
+    keepMoving(element, webKitGtk)
+    // It moves.
+    for (let step = 0; step < 10; step++) {
+      vi.advanceTimersByTime(500)
+      at.time += 0.5
+    }
+    expect(at.nudges).toBe(0)
+    vi.advanceTimersByTime(NUDGE_AFTER_MS + 1000)
+    const { nudges } = at
+    // Not again as soon: it may only be slow.
+    vi.advanceTimersByTime(NUDGE_AFTER_MS)
+    expect(at.nudges).toBe(nudges)
+    paused = true
+    vi.advanceTimersByTime(NUDGE_AFTER_MS * 4)
+    expect(at.nudges).toBe(nudges)
+    return nudges
+  }
+  expect(nudgesOf('http://127.0.0.1:4000/clip', true)).toBe(1)
+  expect(nudgesOf('http://127.0.0.1:4000/clip', false)).toBe(0)
+  expect(nudgesOf('blob:clip', true)).toBe(0)
 })
 
 test("the page's own videos are watched in WebKitGTK", () => {
