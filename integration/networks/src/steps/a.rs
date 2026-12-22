@@ -309,14 +309,14 @@ pub async fn restarts_while_uploading(w: &mut World, a: Args) -> Result<()> {
 }
 
 pub async fn loses_network(w: &mut World, _: Args) -> Result<()> {
-    w.a.drop_connections(&w.aid).await?;
+    w.a.lose_network(&w.aid, true).await?;
     w.network_lost = true;
     Ok(())
 }
 
 pub async fn network_back(w: &mut World, _: Args) -> Result<()> {
-    // `drop_connections` cuts once and keeps nothing from connecting again,
-    // so there is nothing to let go of: the client reconnects by itself.
+    // The client is not told: it reconnects by itself.
+    w.a.lose_network(&w.aid, false).await?;
     w.network_lost = false;
     Ok(())
 }
@@ -490,6 +490,10 @@ async fn send_text(
             .await?)
     })
     .await?;
+    if sent.sending == Some(Sending::Pending) {
+        let mut waiting = w.waiting.lock().unwrap_or_else(|e| e.into_inner());
+        waiting.push((chat, sent.clone()));
+    }
     w.sent_in.insert(crate::text::plain(text), chat_ref.clone());
     w.sent_in.insert(text.to_owned(), chat_ref.clone());
     Ok(sent)
