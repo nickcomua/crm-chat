@@ -20,6 +20,8 @@ mod polls_schedule;
 mod threads;
 
 const LOGIN_PROBE: &str = "login-probe";
+/// A phone login's step, never a QR login's.
+const LOGIN_EMAIL: &str = "Telegram asked for an e-mail during a QR login";
 /// Other networks log in on a page in a window; Telegram has no such step.
 const LOGIN_WINDOW: &str = "Telegram asked for a login window, which it does not have";
 
@@ -235,6 +237,7 @@ async fn qr_login(
         AuthStep::Code { .. } => {
             return Err("Telegram asked for a phone code during a QR login".into());
         }
+        AuthStep::Email { .. } | AuthStep::EmailCode { .. } => return Err(LOGIN_EMAIL.into()),
         AuthStep::Window { .. } | AuthStep::Emoji { .. } => return Err(LOGIN_WINDOW.into()),
     };
     let confirmed = client.confirm_qr(approver, &link).await;
@@ -249,6 +252,9 @@ async fn qr_login(
             }
             Ok(AuthStep::Code { .. }) => {
                 return Err("Telegram asked for a phone code during a QR login".into());
+            }
+            Ok(AuthStep::Email { .. } | AuthStep::EmailCode { .. }) => {
+                return Err(LOGIN_EMAIL.into())
             }
             Ok(AuthStep::Window { .. } | AuthStep::Emoji { .. }) => return Err(LOGIN_WINDOW.into()),
             Ok(AuthStep::Qr { .. }) => {}
@@ -389,6 +395,14 @@ async fn finish_login(client: &Client, slot: &str, mut step: AuthStep) -> Result
         match step {
             AuthStep::Code { .. } => {
                 let code = prompt("Code from Telegram:", true)?;
+                step = client.submit_code(slot, &code).await?;
+            }
+            AuthStep::Email { .. } => {
+                let address = prompt("E-mail address for Telegram's codes:", false)?;
+                step = client.submit_email(slot, &address).await?;
+            }
+            AuthStep::EmailCode { address, .. } => {
+                let code = prompt(&format!("Code Telegram sent to {address}:"), true)?;
                 step = client.submit_code(slot, &code).await?;
             }
             AuthStep::Password { .. } => {

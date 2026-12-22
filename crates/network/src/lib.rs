@@ -64,7 +64,9 @@ use crm_chat_core::{
 
 pub mod browser;
 pub mod capabilities;
+pub mod commands;
 pub mod error;
+mod groups;
 pub mod login;
 pub mod markup;
 pub mod notices;
@@ -82,6 +84,7 @@ pub mod vocabulary;
 
 pub use capabilities::*;
 pub use error::{Error, Result};
+pub use groups::*;
 pub use login::{
     BrowserIdentity, Keys, LoginInput, LoginKind, LoginMethod, LoginPage, WindowCookie, WindowLogin,
 };
@@ -725,6 +728,15 @@ pub trait Network: MaybeSendSync {
     /// [`CarrierTexts`] (`carrierTexts`); named apart from its
     /// `carrier_texts` method.
     fn carrier_text(&self) -> Option<&dyn CarrierTexts> {
+        None
+    }
+
+    /// [`WriteRules`] (`writeRules`).
+    fn write_rules(&self) -> Option<&dyn WriteRules> {
+        None
+    }
+    /// [`Moderation`] (`moderation`).
+    fn moderation(&self) -> Option<&dyn Moderation> {
         None
     }
 
