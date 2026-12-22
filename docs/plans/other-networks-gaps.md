@@ -1,0 +1,325 @@
+# What WhatsApp, Signal, Instagram, Google Messages and Discord have and our client does not
+
+Researched on 2026-12-22 at ea9cd3b3, by reading the code. Nothing was run,
+neither on a live account nor on the mock, and nothing in the app was changed.
+The owner picks from this list; the numbers are the same in the short list
+sent to them. Telegram's own list is `telegram-gaps.md`.
+
+**Compared with:** the library or protocol source each network uses (named at
+each table) and what the real apps offer. The real apps were not opened: what
+they do is from general knowledge of them, checked where possible against the
+pages under "Sources". A few of their newest features may be missing here.
+
+**How "missing" was checked:** the network's crate does not offer the
+capability (`crates/network/src/capabilities.rs`), or the crate drops the
+thing when it reads a message, or the page has no way to it.
+
+**Columns.** "How": *library* = our library has a call for it; *protocol* =
+the message or call is known from public sources, and we write it; *unknown* =
+it must first be found out. None of these means that it was tried. "Trait" is
+the capability it goes through; **new** means there is none yet, [T1] [T2]
+[T3] [L] [V] mean that the Telegram round being built now makes it. Size is
+agent work, a rough guess: S under half a day, M up to about two days, L more.
+Use: A every day, B every week, C now and then, D rarely. Risk "none" means
+nothing beyond using an unofficial app at all.
+
+## Two faults found on the way
+
+They are in things we already have, so they are not for picking:
+
+1. **WhatsApp: what we send into a chat with disappearing messages does not
+   disappear for the other side.** Such a message has to carry the chat's
+   timer. We read the timer on received messages (`timers.rs`) and never set
+   it on sent ones: no caller of the library's `with_ephemeral_expiration`,
+   and `SendOptions::default()` in `lib.rs` and `outbox.rs`. The others
+   believe that the chat clears itself. Size S.
+2. **Discord: of a message with several files only the first is shown.**
+   `convert_message` in `page.rs` takes `msg.media.first()` and sets
+   `album: None`. The rest is lost without a word. Size S.
+
+Close to a fault: a bot's or a link's card on Discord is not read at all, so a
+message that is only a card has no text and no media for us (D2).
+
+## WhatsApp
+
+Library: whatsapp-rust 0.8.0 (MIT). It can do much more than we use.
+
+| # | Feature | In the real app | Ours now | How | Trait | Size | Risk | Use |
+|---|---|---|---|---|---|---|---|---|
+| W1 | Chat pictures in the chat list | A picture on every row | `photo: None` in `preview()` (`page.rs`); pictures only on a person's page | library: `pictures()`, group pictures | existing chat preview | S | many requests at once: load slowly | A |
+| W2 | Bold, italic, code, lists | Shown formatted, sent by marks or menu | Marks shown raw (`*bold*`); `formatting()` is false | text only, our `markup` reads marks already | `formatting`, `markup`; menu from [T1] | S | none | A |
+| W3 | Mentions | "@" suggests members; a mark on a chat where you are named | None: `mentions: 0`, a number may show in place of the name | library: message context | existing `mentions`; suggestions from [T1] | M | none | A |
+| W4 | Search in messages, and jump to an old message | Both | Neither: no `Search`, no `Jump`, though the messages are in our own store | ours: local store | `Search`, `Jump` | M | none | A |
+| W5 | Link cards | A card with picture and title, on both sides | None shown (`link_preview: None`), none sent | protocol: fields of the text message | existing preview; before sending from [T2] | M | fetching a page shows our address to that site | A |
+| W6 | Lines such as "Ann joined", "missed call" | Small grey lines | Only a new group name is taken over; the rest is dropped | library: group updates, `MissedCall`, `CallLogSync` | new: service lines, [L] | M | none | A |
+| W7 | Group people and admin tools | See members, add, remove, make admin, rename, picture, who may write | Make and leave only (`group_admin`) | library: `add_participants`, `promote_…`, `set_subject`, `set_announce` and more | [L] | M | adding strangers gets accounts limited | B |
+| W8 | Invite links and requests to join | Make, reset, join by link, approve | None; an invite shows as "not supported here yet" | library: `get_invite_link`, `join_with_invite_v4`, requests | `Joining`; the rest [L] | S | joining many groups quickly | B |
+| W9 | Who read it, in groups | Names with times | One state for the whole message | library gives a receipt per person; we must keep them | [T2] | M | none | B |
+| W10 | Disappearing messages, the setting | 24 hours, 7 or 90 days, per chat or for all new ones | Followed when received, no setting (the fault above comes first) | library: `set_ephemeral`, `set_default_disappearing_mode` | `AutoDelete` | S | none | B |
+| W11 | Pinned messages | Up to three on top of the chat | Neither shown nor set | library: `pin_message` | `MessagePins`; all of them from [T2] | S | none | B |
+| W12 | Starred messages | Star, and a list | None | library: `star_message` | new, small | S | none | B |
+| W13 | Voice and video calls | One to one and groups | None, and nobody is told that a call came | library: behind its feature `voip`; we would supply camera, sound and picture | new: calls | L | untried; a wrong call flow is visible to the server | A |
+| W14 | Events, business buttons, group invites | Answer an event, press a button | "…: not supported here yet" | library: events; buttons are protocol | [T2] for buttons, new for events | M | none | B |
+| W15 | Photos as an album, in high quality, view once, round videos | All | Albums go out one by one; no HD, no view once, no round video. All but view once are shown when received | library for view once and round video, protocol for albums | `Albums`, `sendable`; view once from [T2] | M | none | B |
+| W16 | Post a status, like one | Text, photo, video, who may see it | Seeing (unseen by them) and answering only | library: `status().send_text`, `send_image`, `send_video` | `Stories`, extended | M | a status goes to every contact | B |
+| W17 | Privacy settings and blocked people | Last seen, photo, groups, read receipts, blocked list | Block on a person only | library: `set_privacy_setting`, `get_blocklist` | [T3] | S | none | C |
+| W18 | Mute for a time, clear a chat | 8 hours, a week; empty it but keep it | Mute for good; delete only | library: mute until, `clear_chat` | `Mute`, [L] | S | none | B |
+| W19 | Log in with a code instead of a QR | Type 8 characters on the phone | The crate can (`session.rs`); the page ignores that step | library, ours is ready | existing login steps | S | none | C |
+| W20 | "Played" mark on voice messages | Blue microphone | `listened: false` | library: receipts | `Listened` | S | none | C |
+| W21 | Channels: find, follow, react, make | A whole tab | Followed ones are listed and read | library: newsletter calls | `Joining`, Telegram's channel parts | M | none | C |
+| W22 | Communities | Groups under one roof | Hidden | library | `Forums` might fit; to be decided | M | none | C |
+| W23 | Own name, find by username | Both | Photo and "about" only | library: `set_push_name`, `find_by_username` | [T3], `People` | S | many lookups in a row | C |
+| W24 | Edit a caption | Yes | Text only | protocol; to be tried | `Edits` | S | none | C |
+| W25 | Sticker packs | Packs and a shop | Favourites and received ones | library: `sticker_pack.rs` | `Stickers` | M | none | C |
+| W26 | Quiz | In channels and groups | None | library: `create_quiz` | `Polls` (has quizzes) | S | none | D |
+| W27 | Live location | Share for a time | None | protocol only, no helper | `LiveLocations` | M | none | D |
+| W28 | Business labels, quick replies, catalogue | Business app | None | library, in part | new | M | none | D |
+
+In progress: push messages while the app is closed ([K]).
+
+## Signal
+
+Libraries: presage and libsignal-service (AGPL, so only in the owner's own
+build). "Patch" means that presage hides the call or drops the field, and we
+must keep our own changed copy.
+
+| # | Feature | In the real app | Ours now | How | Trait | Size | Risk | Use |
+|---|---|---|---|---|---|---|---|---|
+| S1 | Mute, pin, archive, mark unread | All, the same on every device | None (`FEATURES` in `client.rs`: `mute: false`, `archive: false`) | fields known (storage service). Reading them: a patch; writing them back: we write it | `Mute`, `PinChats`, `Archive`, `MarkUnread` | M to L | a wrong write could spoil settings on the phone: read first, write later | A |
+| S2 | Formatting and mentions when sending | Bold, italic, spoiler, "@" | Shown when received, never sent | library: `body_ranges` | `formatting`, `mentions`; menu from [T1] | S | none | A |
+| S3 | Link cards | Yes | Neither shown nor sent | library: `link_preview()` | existing preview; [T2] | S | a page fetch shows our address | A |
+| S4 | Lines such as "Ann joined", "missed call" | Yes | Dropped | protocol: group changes, call events | new: service lines, [L] | M | none | A |
+| S5 | Several photos in one message | Yes | Shown when received; sent one by one | library: a list of files | `Albums` | S | none | A |
+| S6 | Polls | In groups and chats | The question as plain text; votes dropped | protocol: `PollCreate`, `PollVote`, `PollTerminate` | `Polls` | M | none | B |
+| S7 | Pinned messages | Up to three, for 24 hours, 7 or 30 days, or for good | Ignored | protocol: `PinMessage`, `UnpinMessage` | `MessagePins` | S | none | B |
+| S8 | Disappearing messages, the setting | Any time, per chat | Followed only; no setting | protocol; for groups a patch | `AutoDelete` | S people, M groups | none | B |
+| S9 | Message requests and blocking | Accept, delete, block | None | library: `send_message_request_response` | `Requests`, `People` | M | none | B |
+| S10 | Find people by number or username | Both | Only those the phone already sent us | library: `lookup_username`; by number needs its feature `cdsi` | `People`, `MatchContacts` | S username, M number | the server limits number lookups | B |
+| S11 | Groups: make, people, admin, links | All | None | the service library can; a patch in presage | `GroupAdmin`, `Joining`, [L] | L | group rules are strict: a bad change is refused | B |
+| S12 | Stickers | Packs, send, install | Received ones show | library: packs, install, download | `Stickers` | M | none | B |
+| S13 | Stories | See, answer, post | None | library reads them (and marks as seen apart, so unseen stays possible); posting is protocol | `Stories` | M | none | C |
+| S14 | Delete a chat everywhere | Yes | None | protocol: `DeleteForMe` | `DeleteChats` | S | none | B |
+| S15 | Forward, Note to Self | Both | No forward; Note to Self is an ordinary chat | ours: send again | `Forwards`, `SavedMessages` | S | none | B |
+| S16 | View-once photos, contacts | Both | Received contacts as text; neither sent | protocol | `Contacts`; view once from [T2] | S | none | C |
+| S17 | Own name and photo, linked devices | Both | "About" only | library: `update_profile`, `devices()` | `OwnPhotos`, [T3] | S | none | C |
+| S18 | Admin deletes others' messages | In groups | Ignored: the message stays here | protocol: `AdminDelete` | `Deletes` | S | none | C |
+| S19 | Older messages when linking | The phone offers to pass them on | Starts empty | protocol: the encrypted archive | `Backfill` | L | none | B |
+| S20 | Voice and video calls | One to one and groups | None | Signal's RingRTC (AGPL), a large library to build | new: calls | L | untried | B |
+| S21 | Chat folders, nicknames, notes on people | Yes | None from Signal | same storage as S1 | Telegram's folders [L] | M after S1 | as S1 | D |
+
+Signal gives a linked app no push that we know how to use: messages come when
+the app runs.
+
+## Instagram
+
+Our own client of Instagram's website. Its calls have changing numbers that
+come from the website. For the calls below public sources show the call; its
+current number would still have to be read from the owner's own web page.
+**This table is less certain than the others**: the website's message pages
+were not looked at.
+
+| # | Feature | In the real app | Ours now | How | Trait | Size | Risk | Use |
+|---|---|---|---|---|---|---|---|---|
+| I1 | GIFs and stickers from others | Shown | "GIF or sticker: not supported here yet" | protocol: addresses of the files are in the message | existing media | S | none | A |
+| I2 | "typing…" | Both ways | None | protocol: `indicate_activity`, and a subscription | `Typing` | M | one more steady connection | A |
+| I3 | Lines such as "Ann joined", "named the group" | Small grey lines | Shown as if the person had written them, as an ordinary message (`convert.rs`) | ours: the text is read already | new: service lines, [L] | S | none | A |
+| I4 | Changes arrive at once: name, picture, people of a group | Yes | Dropped until the chat is loaded again (`Mutation::Other`) | protocol | existing updates | S | none | B |
+| I5 | Search in messages, jump far back | Search, yes | Neither | ours, in what is loaded; the site's search is unknown | `Search`, `Jump` | M | the site's own search: more calls | B |
+| I6 | Mentions | "@" in groups | Neither sent nor marked (`mentions: vec![]`) | protocol: a field of the text call | `mentions`, [T1] | S | none | B |
+| I7 | Pinned messages | Up to three | None | protocol: pin and unpin calls | `MessagePins` | S | none | B |
+| I8 | Send stickers and GIFs | A panel | None | protocol: sticker call; GIF search unknown | `Stickers`, [T1] | M | none | B |
+| I9 | Groups: rename, picture, people, admins | All | Make and leave. The rename call is in our client, without a button | protocol: all calls seen | `GroupAdmin`, [L] | M | adding strangers | B |
+| I10 | Block a person | Yes | None | protocol: block and unblock calls | `People` | S | none | B |
+| I11 | Forward a message | Yes | None | sending again: ours. A real forward: the field is known | `Forwards` | S | many forwards look like spam | B |
+| I12 | Several photos in one message | Yes | Shown when received; sent one by one | unknown for the website | `Albums` | M | none | B |
+| I13 | "Active now" | Yes | None | unknown; public clients do not have it either | `OnlineStatus` | M | guessing | B |
+| I14 | Post a story | Photo, video, text | Seeing (unseen), answering, liking | unknown | `Stories`, extended | L | posting by unofficial apps is watched closely | C |
+| I15 | Notes, themes, translation, scheduling | All in the phone app | None | unknown on the website | `Translate`, `Scheduling` | M each | guessing | C |
+
+## Google Messages
+
+[H] is building this network now. **In progress there, not for picking:** SIM
+choice, contacts, failure reasons, delivered and read by person, sending
+again, group rename, people and picture, MMS subject and fetching, contact
+cards, places, business cards and suggested replies, the spam folder, pinned
+chats as the phone shows them, link cards, any emoji as reaction, typing, mute
+from the phone, search on the phone. Done: RCS and SMS told apart, SMS off by
+default, senders that take no answer.
+
+What is left outside that work (protocol facts from the public description):
+
+| # | Feature | In the real app | Ours now | How | Trait | Size | Risk | Use |
+|---|---|---|---|---|---|---|---|---|
+| G1 | Notifications while the app is closed | On the phone itself; the website while open | None | unknown: only an on/off setting is described | `pushes` | M | guessing at a Google account | A |
+| G2 | Lines such as "Ann joined", "now RCS", "encrypted" | Grey lines | Not shown | protocol: a status on such messages | new: service lines, [L] | S | none | B |
+| G3 | Lock mark for encrypted chats | A small lock | None | to be found out: which field says it | existing carriage line | S | must never claim more than is known | B |
+| G4 | Forward a message | Yes | None | ours: send again | `Forwards` | S | as SMS it costs money: SMS switch applies | B |
+| G5 | Block and report spam, list of blocked | Yes | Block only | protocol: `BLOCK_AND_REPORT`, `FETCH_BLOCKED_CONTACTS` | `People`, [T3] | S | a report cannot be taken back | C |
+| G6 | Stickers and GIFs | A panel | GIF files only | protocol: sticker lists; GIF search unknown | `Stickers`, [T1] | M | by MMS it costs money | C |
+| G7 | People you write to most | On top of a new chat | None | protocol: `LIST_TOP_CONTACTS` | `People` | S | none | C |
+| G8 | Our app and Messages for Web side by side | One website at a time | Opening one stops the other | protocol: "tablet mode", used by one public client since December 2026 | none, the login only | M | new kind of session on a real Google account | B |
+
+Wait with these until [H] is done: the same files.
+
+## Discord
+
+Our own client with a normal user's login. See the section on risk below.
+"Site" means that the call is in the website's own scripts (our copy).
+
+| # | Feature | In the real app | Ours now | How | Trait | Size | Risk | Use |
+|---|---|---|---|---|---|---|---|---|
+| D1 | Formatting, names and emoji in texts | **Bold**, @Ann, #channel, server emoji | Raw: `**bold**`, `<@123…>`, `<:name:123…>` (`entities` is empty) | ours; the names are in what we already receive | entities, `CustomEmojis` | M | none | A |
+| D2 | Link cards and bots' cards | Shown | Not read; a card alone looks empty | in the message already | existing preview; cards from [T2] | M | none | A |
+| D3 | Lines such as "Ann joined", "pinned a message", "missed call" | Grey lines | Kind of message is not looked at | in the message already | new: service lines, [L] | S | none | A |
+| D4 | Who is online, own status | Dots, "playing…", custom text | None | the connection sends it | `OnlineStatus` | M | low if only for what is on screen | A |
+| D5 | Search | In a chat or server, by person, kind, date | None | site: `messages/search` | `Search`, [T2] | M | one search per press of Enter, not per letter | A |
+| D6 | Jump to an old message | Yes | None beyond what is loaded | documented: messages around an id | `Jump` | S | low | A |
+| D7 | Mute a server or a channel, for a time | Yes, and "only mentions" | A direct chat, for good | site | `Mute`, extended | M | low | A |
+| D8 | All server emoji, who reacted | Full picker, names | Seven fixed ones; no names | site: reactions list | `CustomEmojis`, [T1] | M | low | B |
+| D9 | "@" suggestions | Yes | None | those already seen: ours; others: a search on the connection | [T1] | M | reading many members raises risk: seen ones only | B |
+| D10 | Bots: buttons and slash commands | Yes | None | site: `interactions` | bot buttons from [T2]; commands new | M buttons, L commands | middle: exact form is checked | B |
+| D11 | Voice channels and calls | The heart of Discord | None | protocol, encrypted end to end; no library checked | new: calls | L | middle to high: one more thing that must match | A |
+| D12 | Notifications while the app is closed | Phone push | None | site registers devices; the rest unknown | `pushes` | M | middle | A |
+| D13 | Pins in servers, moderators' delete | By right | Pins in direct chats and groups; own messages only | same calls as now, with a check of rights | `MessagePins`, `Deletes` | S | low | C |
+| D14 | Silent message | `@silent` | None | documented flag | `silent` | S | low | C |
+| D15 | GIF panel | Search, favourites | GIF files only | site: `gifs/search`, `gifs/trending` | [T1] | M | low | B |
+| D16 | Start a thread or a forum post | Yes | Reading and answering only | documented | `Forums` | S | low | B |
+| D17 | Server members, roles, own nickname | A side list | None | site and connection | [L] | M | middle: member lists are what scrapers read | C |
+| D18 | Join and leave a server | By invite | None | site: `invites` | `Joining` | S | **high to join** (often asks for a captcha), low to leave | C |
+| D19 | Message requests | A separate folder | None | site: message requests | `Requests` | S | low | C |
+| D20 | Inbox of mentions, saved messages | Both | None | site: `mentions`, `saved-messages` | `SavedMessages`, new | S | low | C |
+| D21 | Own name and picture, devices, blocked people | Yes | Bio only | site: `auth/sessions` and others | `OwnPhotos`, [T3] | M | middle: changes to an account may ask for the password | C |
+| D22 | Scheduled messages | In the site's scripts, listed as a Nitro extra | None | site: `scheduled-messages` | `Scheduling` | S | low | C |
+| D23 | Notes on people, server events | Yes | None | site | new | S each | low | D |
+
+### Discord: what raises the risk
+
+Discord forbids using a user's login in any other application, whatever that
+application does; its safety page says it may suspend or end the account for
+it. So nothing here is allowed, only more or less likely to be noticed. One of
+our test accounts was logged out once. No feature makes this go away. These
+are our judgement, not published rules:
+
+- **Raises it most:** friend requests and first messages to strangers, joining
+  servers, reading a server's whole member list, doing the same to many people
+  or messages at once, sending the phone's contacts.
+- **Raises it some:** calls the website does not make, or makes in another
+  form; searching while typing; running day and night; a client description
+  that differs from the website's (ours does differ today: `capabilities`
+  2047 against 1767421 on the site, and no `launch_signature`).
+- **Low:** only showing better what already arrives. D1, D2 and D3 send
+  nothing new at all.
+
+## Which Telegram parts being built now fit which network
+
+"Yes": through the same trait with what is known today. "Try": the way is not
+known yet. "No": the network has no such thing, or no way for us. "Own": in
+progress there.
+
+| Telegram item | WhatsApp | Signal | Instagram | Google M. | Discord |
+|---|---|---|---|---|---|
+| 1 Desktop notifications, 11 shortcuts, 29 media editor, 36 speech to text, 54 lock, 55 themes, 59 languages | yes | yes | yes | yes | yes |
+| 2 Open at first unread | yes | yes | yes | yes | yes |
+| 3 Service lines | yes | yes | yes | yes | yes |
+| 4 Jump to mentions | yes, after W3 | yes | after I6 | try | yes |
+| 5 "@" suggestions | yes | yes | yes | try | yes, those seen |
+| 6 Formatting menu | yes | yes | no | no | yes |
+| 7 Quote a part | no | no | no | no | no |
+| 8 Who reacted | yes | yes | yes | own | yes |
+| 9 Play while downloading | try, the files are encrypted | try, the same | yes | no, comes through the phone | yes |
+| 10 GIF panel | try | try | try | try | yes |
+| 13, 16 to 20 Group people and tools | yes | yes, with a patch | yes | own | yes, with care |
+| 21, 22 Invite links and requests | yes | yes, with a patch | no | no | invites: risk |
+| 28 View once | yes | yes | no | no | no |
+| 28 Spoiler on a photo | no | no | no | no | yes |
+| 30 Link card before sending | yes | yes | try | no | no |
+| 33 Who read it | yes | yes | yes | own | no |
+| 34 Search by date and kind | yes, own store | yes, own store | loaded part | own | yes |
+| 35 All pinned messages | yes | yes | yes | no | yes |
+| 44 Bot buttons | business buttons | no | no | own | yes |
+| 50 Privacy, blocked people | yes | blocked only | blocked only | blocked only | try |
+| 51 Devices | no | yes | no | no | yes |
+| 56 Storage, 60 save a chat | yes | yes | yes | yes | yes |
+| 58 Proxy | try | try | try | try | try |
+
+The rows 56, 58 and 60 depend on how [T3] builds them: if they are made for
+Telegram's library alone, the other networks need their own part.
+
+## Cannot be done, and why
+
+- **WhatsApp:** seeing or ending other linked devices, and changing the
+  number: only the phone may. Payments: tied to the phone and the country.
+  Meta AI: not wanted without asking, it reads what it is given.
+- **Signal:** payments and donations: money, left out. Registering as the main
+  phone: it would throw the real phone out. Released builds: the licence keeps
+  Signal in the owner's own build. The lasting safety of a linked device: it
+  is unlinked after some weeks without use.
+- **Instagram:** sending view-once photos and polls: public clients can do it
+  only with the phone app's own login, which we do not use and which would add
+  risk. Own bio: no call is known. Archive: our client knows none. Vanish mode
+  and calls: nothing public describes them for the website.
+- **Google Messages:** editing, deleting for everyone, scheduling, pinning a
+  chat from here, group invite links: the phone has some of these, but the
+  public description of the link to the phone has no action for them. Calls
+  are not part of this app.
+- **Discord:** read and delivered marks do not exist there. Nitro things
+  (emoji of other servers, big files, scheduled messages) need the
+  subscription; going round it is the surest way to lose the account.
+  Streaming and activities: far beyond a chat client.
+
+## Already there
+
+So that nobody lists these as missing:
+
+- **WhatsApp:** edits, deletes and kept deletes, polls, places, contacts,
+  typing, online, pin and archive of chats, blocking, photos and "about", the
+  status feed unseen.
+- **Signal:** edits, deletes, typing, both receipts, search and jump, sending
+  again.
+- **Instagram:** requests, follow, mute, pin, edit, unsend, stories unseen,
+  posts, push with content.
+- **Discord:** servers with channels and threads, albums out, polls and votes,
+  forwards, server stickers, group chats, typing.
+- **Every network:** reminders, snooze, the tray, one person across networks.
+
+## If the owner has no preference
+
+A first round, all of it felt daily and none of it adding calls that look
+strange:
+
+1. The two faults above.
+2. Shared by all five: service lines (W6, S4, I3, G2, D3), after [L] has the
+   trait.
+3. WhatsApp: W1, W2, W4, W3, W5.
+4. Discord: D1, D2, D6, D7.
+5. Signal: S2, S3, S5, S7.
+6. Instagram: I1, I4, I7, I10.
+7. Google Messages: nothing before [H] is done; then G4.
+
+A second round: W7 to W11, S1 (reading first), S6, I2, I9, D4, D5. Calls (W13,
+S20, D11) are the biggest gap everywhere and a job of their own for each
+network; WhatsApp first, because its library already has them.
+
+## Sources
+
+Read on 2026-12-22:
+
+- our crates and the pinned sources of whatsapp-rust, presage and
+  libsignal-service;
+- mautrix-gmessages, mautrix-signal and mautrix-meta (AGPL): facts about the
+  protocols only, nothing copied;
+- our saved copy of Discord's website scripts;
+- <https://signal.org/blog/pinned-messages/>;
+- <https://9to5google.com/2026/11/27/new-google-messages-features/>;
+- <https://discord.com/blog/discord-patch-notes-december-14-2026> and
+  <https://discord.com/blog/discord-update-september-25-2026>.
+
+From search results only, the pages were not opened:
+
+- Discord on user logins in other apps:
+  <https://discord.com/safety/360044104071-Tips-against-spam-and-hacking> and
+  <https://support.discord.com/hc/articles/115002192352>;
+- Instagram's messages:
+  <https://about.fb.com/news/2025/02/new-instagram-dm-features-stay-connected/>;
+- WhatsApp:
+  <https://blog.whatsapp.com/new-feature-roundup-missed-call-messages-new-status-stickers-and-more>.

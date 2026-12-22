@@ -441,6 +441,28 @@ const videoFrame = (src: string, h: Html.H<Message>) =>
     .prop('muted', silent().muted)
     .prop('volume', silent().volume)
 
+/**
+ * A cell of a profile's Media or GIFs grid, filled: its still, or where the
+ * network gave none, the first frame of the file once it is here (a GIF's
+ * comes by itself).
+ */
+export const gridPicture = (
+  model: Model,
+  media: Media,
+  h: Html.H<Message>,
+): View.Input<Message> => {
+  const { full, image, blurred } = stillOf(model, media)
+  const moving = media.kind === 'animation' || media.kind === 'video'
+  if ((image === undefined || blurred) && moving && full !== undefined) {
+    return media.mime === 'image/gif'
+      ? stillImage(full, false, '', 'cover', h)
+      : videoFrame(full, h)
+  }
+  return image === undefined && media.kind === 'video'
+    ? h.span.class(`${CENTER} text-tg-muted`).children(playIcon(h))
+    : stillImage(image, blurred, '', 'cover', h)
+}
+
 /** Photo, video and GIF: edge to edge in the bubble; a click opens the viewer. */
 const visual = (
   model: Model,

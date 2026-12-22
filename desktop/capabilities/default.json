@@ -10,6 +10,7 @@
     "telegram-contract",
     "allow-telegram-begin-login",
     "allow-telegram-submit-code",
+    "allow-telegram-submit-email",
     "allow-telegram-submit-password",
     "allow-telegram-clone-wanted",
     "allow-telegram-clone-login",
