@@ -23,6 +23,8 @@ pub enum How {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Ask {
     Code,
+    Email,
+    EmailCode,
     Password,
 }
 
@@ -85,6 +87,22 @@ pub async fn has_password(w: &mut World, _: Args) -> Result<()> {
     );
     login(w)?.phone = config.password_phone;
     Ok(())
+}
+
+pub async fn wants_email(w: &mut World, _: Args) -> Result<()> {
+    let email = email(w)?;
+    let _ = std::fs::remove_file(w.run.dir.join(&email.code_file));
+    login(w)?.phone = Some(email.phone);
+    Ok(())
+}
+
+fn email(w: &World) -> Result<crate::config::EmailLogin> {
+    w.run
+        .config
+        .login
+        .email
+        .clone()
+        .ok_or_else(|| anyhow!("login.email is not configured"))
 }
 
 fn record(login: &mut Login, answer: crm_chat_network::Result<AuthStep>) {
@@ -169,7 +187,10 @@ pub async fn approves(w: &mut World, _: Args) -> Result<()> {
 fn asks(step: &AuthStep, ask: Ask) -> bool {
     matches!(
         (step, ask),
-        (AuthStep::Code { .. }, Ask::Code) | (AuthStep::Password { .. }, Ask::Password)
+        (AuthStep::Code { .. }, Ask::Code)
+            | (AuthStep::Email { .. }, Ask::Email)
+            | (AuthStep::EmailCode { .. }, Ask::EmailCode)
+            | (AuthStep::Password { .. }, Ask::Password)
     )
 }
 
@@ -227,7 +248,21 @@ async fn sent_code(w: &World, since: i32) -> Result<String> {
 
 pub async fn enters(w: &mut World, _: Args, ask: Ask, right: bool) -> Result<()> {
     let input = match (ask, right) {
-        (Ask::Code, false) => LoginInput::Code {
+        (Ask::Email, false) => LoginInput::Email {
+            address: "nobody".into(),
+        },
+        (Ask::Email, true) => LoginInput::Email {
+            address: email(w)?.address,
+        },
+        (Ask::EmailCode, true) => {
+            let file = w.run.dir.join(email(w)?.code_file);
+            let code = eventually!(Duration::from_secs(120), {
+                std::fs::read_to_string(&file)
+                    .with_context(|| format!("no e-mail code in {} yet", file.display()))
+            })?;
+            LoginInput::Code { code }
+        }
+        (Ask::Code | Ask::EmailCode, false) => LoginInput::Code {
             code: "00000".into(),
         },
         (Ask::Code, true) => {

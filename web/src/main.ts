@@ -90,7 +90,7 @@ import {
 } from './linkMedia'
 import * as LinkMedia from './linkMediaUpdates'
 import { makeLivePolls } from './livePolls'
-import { Login, LoginKeys, LoginMethod } from './login'
+import { Login, LoginAnswer, LoginKeys, LoginMethod, asksAnswer } from './login'
 import { loginCancels, loginScreen } from './loginView'
 import { isLottie } from './lottie'
 import { urlOf } from './mediaFacts'
@@ -186,6 +186,7 @@ import {
   setOnline,
   showable,
   submitCode,
+  submitEmail,
   submitPassword,
   savedMessages,
   setBackgroundDownload,
@@ -905,17 +906,27 @@ export const BeginNetworkLogin = Command.make(
       ),
     ),
 )
+const answerTo = {
+  Code: submitCode,
+  Email: submitEmail,
+  EmailCode: submitCode,
+  Password: submitPassword,
+} as const satisfies Record<LoginAnswer, unknown>
+
+const nothingTyped: Readonly<Record<LoginAnswer, string>> = {
+  Code: 'Enter the code',
+  Email: 'Enter your e-mail address',
+  EmailCode: 'Enter the code',
+  Password: 'Enter your password',
+}
+
 export const SubmitAnswer = Command.make(
   'SubmitAnswer',
   {
-    args: { id: Schema.String, answer: Secret, password: Schema.Boolean },
+    args: { id: Schema.String, answer: Secret, step: LoginAnswer },
   },
-  ({ id, answer, password }) =>
-    Effect.tryPromise(() =>
-      password
-        ? submitPassword(id, Redacted.value(answer))
-        : submitCode(id, Redacted.value(answer)),
-    ).pipe(
+  ({ id, answer, step }) =>
+    Effect.tryPromise(() => answerTo[step](id, Redacted.value(answer))).pipe(
       Effect.map(result =>
         Message.SucceededAuthenticate({ result, sourceId: id }),
       ),
@@ -3966,16 +3977,13 @@ export const update = AppDef.update({
     if (
       model.fixturePreview ||
       model.status === 'Busy' ||
-      (model.login._tag !== 'Code' && model.login._tag !== 'Password')
+      !asksAnswer(model.login)
     ) {
       return $
     }
     if (Redacted.value(model.answer).trim() === '') {
       return $.evolve({
-        error:
-          model.login._tag === 'Password'
-            ? 'Enter your password'
-            : 'Enter the code',
+        error: nothingTyped[model.login._tag],
       })
     }
     return $.evolve({
@@ -3986,7 +3994,7 @@ export const update = AppDef.update({
       SubmitAnswer.make({
         id: model.login.id,
         answer: model.answer,
-        password: model.login._tag === 'Password',
+        step: model.login._tag,
       }),
     )
   },
@@ -5264,8 +5272,8 @@ export const update = AppDef.update({
       return $
     }
     return $.evolve({
-      login:
-        result._tag === 'Code' ? Login.Code(result) : Login.Password(result),
+      // A step of the login is what the network answered.
+      login: result,
       status: 'Ready',
       error: '',
     })
@@ -7520,9 +7528,7 @@ const noticeSubscription = (model: Model) =>
 export const subscriptions = ({ model }: { readonly model: Model }) => {
   const id = model.fixturePreview
     ? ''
-    : model.login._tag === 'Qr' ||
-        model.login._tag === 'Code' ||
-        model.login._tag === 'Password'
+    : model.login._tag === 'Qr' || asksAnswer(model.login)
       ? model.login.id
       : (networkLoginId(model.login) ?? '')
   const typing = [

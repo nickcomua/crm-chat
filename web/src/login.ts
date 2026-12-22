@@ -23,6 +23,10 @@ export const Login = UiSchema.TaggedEnum({
   Editing: {},
   Closed: {},
   Code: { id: Schema.String },
+  // The e-mail address Telegram sends its codes to, asked of an account
+  // that has none yet, and the code it sent there.
+  Email: { id: Schema.String },
+  EmailCode: { id: Schema.String, address: Schema.String },
   Password: { id: Schema.String },
   Qr: { id: Schema.String, image: Schema.String },
   // Add account: which network the new account is on.
@@ -45,3 +49,20 @@ export const Login = UiSchema.TaggedEnum({
   },
 })
 export type Login = typeof Login.Type
+
+/** What a login step asks the person to type, by step. */
+export const LoginAnswer = Schema.Literals([
+  'Code',
+  'Email',
+  'EmailCode',
+  'Password',
+])
+export type LoginAnswer = typeof LoginAnswer.Type
+
+const isLoginAnswer = Schema.is(LoginAnswer)
+
+/** A step of Telegram's login that waits for something typed. */
+export const asksAnswer = (
+  login: Login,
+): login is Extract<Login, { readonly _tag: LoginAnswer }> =>
+  isLoginAnswer(login._tag)

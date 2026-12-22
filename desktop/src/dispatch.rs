@@ -423,6 +423,15 @@ pub(crate) async fn call(network: &dyn Network, command: &str, a: &Args) -> Resu
             )
             .await?,
         ),
+        "submit_email" => json(
+            n.submit(
+                &a.id()?,
+                LoginInput::Email {
+                    address: a.req("address")?,
+                },
+            )
+            .await?,
+        ),
         "submit_password" => json(
             n.submit(
                 &a.id()?,

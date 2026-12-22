@@ -45,6 +45,22 @@ Feature: Logging in and out
     When A enters its password
     Then A is logged in within 30 seconds
 
+  # An account with no login e-mail is asked for one, and its code goes there.
+  @needs:loginCode @needs:loginEmail
+  Scenario: Logging in by an e-mail address and the code sent to it
+    Given A is logged out
+    And A's account logs in by e-mail, with no address yet
+    When A begins logging in with its phone number
+    Then A is asked for its e-mail address within 30 seconds
+    When A enters a wrong e-mail address
+    Then A is asked for its e-mail address again, told it was wrong
+    When A enters its e-mail address
+    Then A is asked for the code sent to its e-mail address within 30 seconds
+    When A enters a wrong code from its e-mail
+    Then A is asked for the code sent to its e-mail address again, told it was wrong
+    When A enters the code sent to its e-mail address
+    Then A is logged in within 30 seconds
+
   @needs:loginWindow
   Scenario: Logging in through the network's web page
     Given A is logged out
