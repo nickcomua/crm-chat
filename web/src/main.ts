@@ -102,6 +102,7 @@ import {
   chatSearchKey,
   senderSearchFields,
 } from './messageInfo'
+import { MessageRow, movedRow } from './messageRows'
 import { canLogIn, choosesNetwork } from './networkLogin'
 import {
   Network,
@@ -402,6 +403,8 @@ export const Model = Schema.Struct({
   people: PeopleState,
   // Temporary ids of sent messages that already got their server id.
   replacedIds: Schema.Array(Schema.String),
+  /** Messages that keep the row they had under an earlier id. */
+  messageRows: Schema.Array(MessageRow),
   // Files on their way out, and those that failed (outgoing.ts).
   outgoing: Schema.Array(OutgoingSend),
   // How often each account's login was renewed since the page loaded.
@@ -2630,7 +2633,10 @@ const tookNewId = (
     viewer: named,
     selection: selection =>
       Option.map(selection, chosen =>
+  // One the thread shows already, as news of the chat, has its row.
+  const shown = lineIn($.model, chatId, id) !== undefined
         chosen.chatId === chatId
+    messageRows: rows => (shown ? rows : movedRow(rows, oldId, id)),
           ? {
               ...chosen,
               ids: chosen.ids.map(item => (item === oldId ? id : item)),
@@ -6860,6 +6866,7 @@ export const initialModel: Model = {
   pinnedBar: {},
   archiveOpen: false,
   search: {
+  messageRows: [],
     query: '',
     status: 'Idle',
     waiting: [],

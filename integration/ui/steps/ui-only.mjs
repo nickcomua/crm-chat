@@ -1603,6 +1603,18 @@ export const uiOnly = [
     eventually(DEFAULT, async () => {
       const heights = await w.page.locator('.tg-open-chat .tg-listen-voice').last().locator('.tg-wave-bar').evaluateAll(bars => bars.map(bar => bar.getBoundingClientRect().height))
       return new Set(heights).size > 1 ? true : { seen: heights.slice(0, 5) }
+    // Known again, should its row be made anew ("its circle is the one…").
+    await w.page.evaluate(() => {
+      globalThis.__played = [...document.querySelectorAll('.tg-open-chat .tg-message .tg-media-round')].at(-1)
+      globalThis.__playedVideo = globalThis.__played.querySelector('video')
+    })
+  }],
+  [/^its circle is the one that played$/u, async w => {
+    const seen = await w.page.evaluate(() => {
+      const last = [...document.querySelectorAll('.tg-open-chat .tg-message .tg-media-round')].at(-1)
+      return { circle: last === globalThis.__played, video: last?.querySelector('video') === globalThis.__playedVideo }
+    })
+    if (!seen.circle || !seen.video) throw new Error(`the circle was made anew: ${JSON.stringify(seen)}`)
     }, 'the voice message shows its waveform')],
   [/^A plays the (first|second) voice message( to its end)?$/u, async (w, a) => voiceButton(w, a.text(0)).click()],
   [/^the (first|second) voice message (plays|is paused)$/u, async (w, a) => {
