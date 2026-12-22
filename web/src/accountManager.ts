@@ -181,7 +181,7 @@ const accountRow = (model: Model, account: Account, h: Html.H<Message>) => {
       `${named}, ${networkName[account.network]}${twice ? ', added twice' : ''}`,
     )
     .children(
-      h.div.class('flex items-center gap-3').children(
+      h.div.class('flex flex-wrap items-center gap-x-3').children(
         accountAvatar(model, account, h),
         h.div
           .class('min-w-0 flex-1')
@@ -205,30 +205,40 @@ const accountRow = (model: Model, account: Account, h: Html.H<Message>) => {
                 h.span.class('min-w-0').children(text),
               ),
           ),
-        // Its own profile photos: set, added and deleted (ownPhotos.ts).
-        removes || !ownPhotosOn(model, account)
-          ? null
-          : h.button
-              .class(`${actionClass} shrink-0 text-tg-primary`)
-              .attrs({ type: 'button', 'aria-label': `Photos of ${named}` })
-              .on('click', Message.ClickedOwnPhotos({ accountId: account.id }))
-              .children('Photos'),
-        // Its own bio (ownBio.ts).
-        removes || !ownBioOn(model, account)
-          ? null
-          : h.button
-              .class(`${actionClass} shrink-0 text-tg-primary`)
-              .attrs({ type: 'button', 'aria-label': `Bio of ${named}` })
-              .on('click', Message.ClickedOwnBio({ accountId: account.id }))
-              .children('Bio'),
-        h.button
-          .class(`${actionClass} shrink-0 text-tg-danger`)
-          .attrs({
-            type: 'button',
-            'aria-label': `${removes ? 'Remove' : 'Log out of'} ${named}`,
-          })
-          .on('click', Message.ClickedLogOut({ accountId: account.id }))
-          .children(removes ? 'Remove' : 'Log out'),
+        // On a phone they have a line of their own, or the name has no room.
+        h.div
+          .class(
+            `flex shrink-0 items-center gap-3 ${removes ? '' : 'max-sm:w-full max-sm:justify-end'}`,
+          )
+          .children(
+            // Its own profile photos: set, added and deleted (ownPhotos.ts).
+            removes || !ownPhotosOn(model, account)
+              ? null
+              : h.button
+                  .class(`${actionClass} shrink-0 text-tg-primary`)
+                  .attrs({ type: 'button', 'aria-label': `Photos of ${named}` })
+                  .on(
+                    'click',
+                    Message.ClickedOwnPhotos({ accountId: account.id }),
+                  )
+                  .children('Photos'),
+            // Its own bio (ownBio.ts).
+            removes || !ownBioOn(model, account)
+              ? null
+              : h.button
+                  .class(`${actionClass} shrink-0 text-tg-primary`)
+                  .attrs({ type: 'button', 'aria-label': `Bio of ${named}` })
+                  .on('click', Message.ClickedOwnBio({ accountId: account.id }))
+                  .children('Bio'),
+            h.button
+              .class(`${actionClass} shrink-0 text-tg-danger`)
+              .attrs({
+                type: 'button',
+                'aria-label': `${removes ? 'Remove' : 'Log out of'} ${named}`,
+              })
+              .on('click', Message.ClickedLogOut({ accountId: account.id }))
+              .children(removes ? 'Remove' : 'Log out'),
+          ),
       ),
       twice
         ? h.p
