@@ -16,7 +16,9 @@
 //! on its own site first (a checkpoint, a consent page, a verification),
 //! the account sends nothing until it has looked again: after
 //! [`LOOK_FIRST`], doubled each time up to [`LOOK_LAST`], or at once when
-//! the person says it is done. This app never answers such a page.
+//! the person says it is done. Said while a look is under way, that brings
+//! one more look after it: the answer coming may be from before. This app
+//! never answers such a page.
 //!
 //! What a person does themselves (a login, "try again") waits for nothing.
 //!
@@ -54,6 +56,29 @@ pub struct Action {
     looks: u32,
     /// When it looks again, in Unix seconds.
     look_at: i64,
+    /// The look under way, of this run of the app: never kept. A press kept
+    /// from one that did not end is a `look_at` of zero.
+    #[serde(skip)]
+    look: Look,
+}
+
+/// Whether the app is looking just now.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+enum Look {
+    #[default]
+    No,
+    UnderWay,
+    /// And the person has said since it began that it is done.
+    AskedSince,
+}
+
+impl Action {
+    /// A look came to nothing: the next one is at `look_at`, or at once when
+    /// the person asked during this one.
+    fn wait_until(&mut self, look_at: i64) {
+        let asked = std::mem::take(&mut self.look) == Look::AskedSince;
+        self.look_at = if asked { 0 } else { look_at };
+    }
 }
 
 /// What the person is told while `network` waits for them on its own site.
@@ -146,20 +171,37 @@ impl Pace {
             .take()
             .filter(|(_, at)| (0..seconds(PAGE_LASTS)).contains(&(now - at)))
             .map(|(looks, _)| looks);
-        let looks = self.action.as_ref().map(|action| action.looks);
+        let before = self.action.take();
+        let looks = before.as_ref().map(|action| action.looks);
         let looks = looks.or(came_back).map_or(0, |looks| looks + 1);
-        self.action = Some(Action {
+        let mut action = Action {
             page: page.to_owned(),
             looks,
-            look_at: now + seconds(doubled(LOOK_FIRST, looks, LOOK_LAST)),
-        });
+            look_at: 0,
+            look: before.map_or(Look::No, |action| action.look),
+        };
+        action.wait_until(now + seconds(doubled(LOOK_FIRST, looks, LOOK_LAST)));
+        self.action = Some(action);
+    }
+
+    /// The app looks now whether the action is done, until [`stop`],
+    /// [`look_failed`] or [`go_on`] says what came of it. Who asked until
+    /// here is answered by this look.
+    ///
+    /// [`stop`]: Self::stop
+    /// [`look_failed`]: Self::look_failed
+    /// [`go_on`]: Self::go_on
+    pub fn look_begins(&mut self) {
+        if let Some(action) = &mut self.action {
+            action.look = Look::UnderWay;
+        }
     }
 
     /// Looking again reached nobody: the next look does not count as one
     /// more.
     pub fn look_failed(&mut self, now: i64) {
         if let Some(action) = &mut self.action {
-            action.look_at = now + seconds(LOOK_FIRST);
+            action.wait_until(now + seconds(LOOK_FIRST));
         }
     }
 
@@ -181,11 +223,15 @@ impl Pace {
         }
     }
 
-    /// The person wants it now: "try again", or "it is done".
+    /// The person wants it now: "try again", or "it is done". During a look
+    /// that is one more look after it, however often they say so.
     pub fn person_asks(&mut self) {
         self.loaded_at = None;
         if let Some(action) = &mut self.action {
             action.look_at = 0;
+            if action.look == Look::UnderWay {
+                action.look = Look::AskedSince;
+            }
         }
     }
 }
@@ -346,6 +392,72 @@ mod tests {
         pace.go_on(HOUR);
         pace.stop(30 * HOUR, "https://example.org/check");
         assert_eq!(pace.look_in(30 * HOUR), Some(LOOK_FIRST));
+    }
+
+    #[test]
+    fn who_asks_during_a_look_gets_one_more() {
+        let page = "https://example.org/check";
+        let minutes = |pace: &Pace| pace.look_in(0).unwrap().as_secs() / 60;
+        let mut pace = Pace::default();
+        // Nothing asked of the person yet: a press is not kept for later.
+        pace.look_begins();
+        pace.person_asks();
+        pace.stop(0, page);
+        assert_eq!(minutes(&pace), 5);
+        // A press while it waits is the look it brings, not one more.
+        pace.person_asks();
+        pace.look_begins();
+        pace.stop(0, page);
+        assert_eq!(minutes(&pace), 10);
+        // During a look: one more, however often, and it counts.
+        pace.look_begins();
+        for _ in 0..3 {
+            pace.person_asks();
+        }
+        pace.stop(0, page);
+        assert_eq!(minutes(&pace), 0);
+        pace.look_begins();
+        pace.stop(0, page);
+        assert_eq!(minutes(&pace), 40);
+        // The same when that look reached nobody.
+        pace.look_begins();
+        pace.person_asks();
+        pace.look_failed(0);
+        assert_eq!(minutes(&pace), 0);
+        pace.look_begins();
+        pace.look_failed(0);
+        assert_eq!(minutes(&pace), 5);
+        // The look found it over: the press is answered, should it be back.
+        pace.look_begins();
+        pace.person_asks();
+        pace.go_on(0);
+        pace.stop(0, page);
+        assert_eq!(minutes(&pace), 80);
+    }
+
+    #[test]
+    fn a_look_the_app_did_not_outlive_is_not_kept() {
+        let page = "https://example.org/check";
+        let mut pace = Pace::default();
+        pace.stop(0, page);
+        pace.look_begins();
+        let kept = |pace: &Pace| serde_json::to_string(pace).unwrap();
+        // The file is the one older apps write and read.
+        let action = r#""action":{"page":"https://example.org/check","looks":0,"lookAt":"#;
+        assert!(kept(&pace).contains(&format!("{action}300}}")));
+        // Nobody asked: the next start waits as long as it would have.
+        let mut again: Pace = serde_json::from_str(&kept(&pace)).unwrap();
+        assert_eq!(again.look_in(0), Some(LOOK_FIRST));
+        again.stop(0, page);
+        assert_eq!(again.look_in(0), Some(2 * LOOK_FIRST));
+        // Somebody did: it looks at once, and once.
+        pace.person_asks();
+        assert!(kept(&pace).contains(&format!("{action}0}}")));
+        let mut again: Pace = serde_json::from_str(&kept(&pace)).unwrap();
+        assert_eq!(again.look_in(0), Some(Duration::ZERO));
+        again.look_begins();
+        again.stop(0, page);
+        assert_eq!(again.look_in(0), Some(2 * LOOK_FIRST));
     }
 
     #[test]

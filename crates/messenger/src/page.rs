@@ -907,7 +907,9 @@ async fn rest_while_asked(live: &std::sync::Weak<Live>) {
     let _ = live.source().close();
     live.trouble(pace::action_text("Messenger"), Some(page));
     live.connection(core::Connection::ActionRequired);
+    let pacer = live.pacer.clone();
     rest(live, |pace, now| pace.look_in(now).unwrap_or_default()).await;
+    pacer.change(|pace, _| pace.look_begins());
 }
 
 /// What becomes of an account Facebook turned down.

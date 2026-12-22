@@ -123,6 +123,14 @@ async fn hold(hub: &Hub, kick: &Notify, pacer: &Pacer, network: &str) {
     hub.set_connection(Connection::ActionRequired);
     while let Some(wait) = pacer.look(pace::Pace::look_in) {
         if wait.is_zero() {
+            // Whoever kicked until here is answered by the look that begins
+            // now; left over, the kick would end it to begin another.
+            tokio::select! {
+                biased;
+                () = kick.notified() => {}
+                () = std::future::ready(()) => {}
+            }
+            pacer.change(|pace, _| pace.look_begins());
             return;
         }
         // A kick is a changed network, or the person's word, which has made

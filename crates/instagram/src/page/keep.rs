@@ -213,16 +213,19 @@ async fn rest(live: &Weak<Live>, due: impl Fn(&Pace, i64) -> Duration) {
         let Some(account) = live.upgrade() else {
             return;
         };
+        // Heard from here on: nobody asks between the look at the clock and
+        // the wait.
+        let restart = account.restart.clone();
+        let restarted = restart.notified();
         let left = account.pacer.look(&due);
         if left.is_zero() {
             return;
         }
-        let restart = account.restart.clone();
         let nap = left.min(NAP) / account.haste;
         drop(account);
         tokio::select! {
             () = tokio::time::sleep(nap) => {}
-            () = restart.notified() => {}
+            () = restarted => {}
         }
     }
 }
@@ -243,6 +246,9 @@ async fn rest_while_asked(live: &Weak<Live>) {
     account.connection(core::Connection::ActionRequired);
     drop(account);
     rest(live, |pace, now| pace.look_in(now).unwrap_or_default()).await;
+    if let Some(account) = live.upgrade() {
+        account.pacer.change(|pace, _| pace.look_begins());
+    }
 }
 
 /// A client from the page kept, or from one loaded now if that may be.
