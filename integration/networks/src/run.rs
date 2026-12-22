@@ -314,10 +314,7 @@ pub async fn prepare(entry: &Entry, root: &Path) -> Result<Vec<Arc<Run>>> {
     };
     let groups: Arc<crate::groups::Groups> = Arc::default();
     let mut runs = Vec::new();
-    let mut also = Vec::new();
-    if entry.delete_for_both {
-        also.push(vocabulary::DELETE_FOR_BOTH);
-    }
+    let mut also = entry.also.to_vec();
     // As `steps::login::disposable` decides.
     let approves = elsewhere
         .as_ref()

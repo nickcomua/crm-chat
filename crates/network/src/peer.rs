@@ -192,7 +192,7 @@ pub struct NetworkRun {
     /// (`customEmojiText`).
     pub custom_emoji_text: bool,
     /// What else the run has, of `vocabulary::TEST_ONLY`: `deleteForBoth`,
-    /// `spareLogin`, `loginPhone`.
+    /// `spareLogin`, `loginPhone`, `mediaCaptions`.
     pub also: Vec<&'static str>,
 }
 

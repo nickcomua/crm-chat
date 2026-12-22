@@ -598,6 +598,7 @@ Also in the vocabulary, for behaviour and for the test environment:
 | `deleteForBoth` | the network can delete the chat with B for B too (Telegram; WhatsApp deletes a chat for this account only) |
 | `spareLogin` | the run may lose a session of A: it makes a spare one (`approveLogin` from a second session), or the configuration says `allow_logout` |
 | `loginPhone` | the test configuration has a phone number to log in by (`login.phone`), whose code the run can read |
+| `mediaCaptions` | words sent with a photo are its caption (Instagram sends them as a message of their own, after the photo) |
 
 The UI-only suite also uses `@shell:web`, `@shell:desktop` and
 `@shell:android`: the scenario runs only on those shells. The website on a

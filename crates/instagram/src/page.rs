@@ -727,6 +727,10 @@ fn account_of(id: &str, live: &Live) -> core::Account {
     }
 }
 
+/// How long a read made before the account is connected waits for it.
+const READ_WAITS: Duration = Duration::from_secs(60);
+const READ_POLL: Duration = Duration::from_millis(250);
+
 /// What the page is told when Instagram is not reachable for a command.
 fn not_connected(state: core::Connection, problem: Option<String>) -> String {
     match state {
@@ -2013,9 +2017,27 @@ impl Accounts {
             diag!("mark read: no message ids");
             return Ok(());
         };
-        let client = live
-            .client()
-            .inspect_err(|_| diag!("mark read: not connected"))?;
+        // Read straight after a start, before the account is connected: the
+        // read waits for it rather than being lost.
+        let mut waited = Duration::ZERO;
+        let client = loop {
+            match live.client() {
+                Ok(client) => break client,
+                Err(error) => {
+                    let state = *lock(&live.connection);
+                    let may_come = !matches!(
+                        state,
+                        core::Connection::LoggedOut | core::Connection::ActionRequired
+                    );
+                    if waited >= READ_WAITS || !may_come {
+                        diag!("mark read: not connected");
+                        return Err(error);
+                    }
+                }
+            }
+            tokio::time::sleep(READ_POLL).await;
+            waited += READ_POLL;
+        };
         let marked = match client.mark_read(chat, &newest).await {
             // Marking read needs the chat's older id, which reading it
             // teaches the client.
