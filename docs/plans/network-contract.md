@@ -635,7 +635,7 @@ account C (`third()`), all acting on one world. The crate documentation
 - Refusals: `/world/refuse_send` has the network say no to A's next
   sends: an error of the send with Messenger, Instagram and Discord, else a
   message marked failed (`SendFailed`), which `Resend` sends again.
-  `/world/refuse` does so to an edit, a deletion, a pin or a reaction,
+  `/world/refuse` does so to an edit, a deletion, a pin, a reaction or A's own bio,
   which the page then puts back as it was.
 - Push: while A's session is closed and has an address, a new message in
   an unmuted chat makes a `message` push carrying that chat's
@@ -687,7 +687,8 @@ A chat is `"direct"` (default), `{"group": title}`, `{"channel": title}`,
   `edit`, `delete`, `react`, `pin`, `open_content`, `read`, `typing`,
   `go_offline`, `go_online`, `push_to_a`, `view`), plus `retract_vote`,
   `close_poll`, `chats`, `change_chat` (A elsewhere's pin, archive, mute,
-  marked unread, draft), `approve_qr` and `end_session`. `view` adds to
+  marked unread, draft), `set_bio`, `set_description`, `approve_qr` and
+  `end_session`. `view` adds to
   `PeerView` the marks per message (read by, delivered to, played by,
   opened by, reactions and votes by user, silent, forwarded, reply,
   thread, kind, SHA-256), the count of A's activity reports, the pinned
