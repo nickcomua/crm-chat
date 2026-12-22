@@ -40,31 +40,65 @@ export const videoNoteFormat = (
     typeof MediaRecorder !== 'undefined' && MediaRecorder.isTypeSupported(type),
 ): string | undefined => FORMATS.find(type => supported(type))
 
+/** How long the sound may take to stop before the recorder is stopped. */
+const QUIET_WITHIN_MS = 500
+
+type RecordableSound = {
+  readonly tracks: ReadonlyArray<MediaStreamTrack>
+  /** Stops the recorder that records these tracks. */
+  readonly stopRecorder: (
+    recorder: Pick<MediaRecorder, 'state' | 'stop'>,
+  ) => void
+  /** Ends the sound, not the microphone, once the recorder is stopped. */
+  readonly close: () => void
+}
+
 /**
  * The microphone's tracks as this page can record them. WebKitGTK (the
  * Linux app) writes an empty file for a microphone's own track as AAC, and
- * a whole one for the same sound through Web Audio. `close` ends that, not
- * the microphone.
+ * a whole one for the same sound through Web Audio.
+ *
+ * There the sound stops before the recorder. A recorder that stops lets go
+ * of its end of the sound, on the sound's own thread if that is just bringing
+ * more. That thread then waits for the page, and the page for it, as it
+ * closes the sound: the app stands still for good.
  */
 export const recordableSound = (
   tracks: ReadonlyArray<MediaStreamTrack>,
   webKitGtk = onWebKitGtk(),
-): {
-  readonly tracks: ReadonlyArray<MediaStreamTrack>
-  readonly close: () => void
-} => {
+): RecordableSound => {
+  const stop = (recorder: Pick<MediaRecorder, 'state' | 'stop'>) => {
+    if (recorder.state !== 'inactive') {
+      recorder.stop()
+    }
+  }
   if (!webKitGtk || tracks.length === 0) {
-    return { tracks, close: () => undefined }
+    return { tracks, stopRecorder: stop, close: () => undefined }
   }
   const context = new AudioContext()
   context.resume().catch(() => undefined)
   const through = context.createMediaStreamDestination()
   context.createMediaStreamSource(new MediaStream([...tracks])).connect(through)
+  let quiet: Promise<unknown> | undefined
+  const end = () => {
+    if (context.state !== 'closed') {
+      context.close().catch(() => undefined)
+    }
+  }
   return {
     tracks: through.stream.getAudioTracks(),
+    stopRecorder: recorder => {
+      quiet ??= Promise.race([
+        context.suspend().catch(() => undefined),
+        new Promise(resolve => setTimeout(resolve, QUIET_WITHIN_MS)),
+      ])
+      quiet = quiet.then(() => stop(recorder))
+    },
     close: () => {
-      if (context.state !== 'closed') {
-        context.close().catch(() => undefined)
+      if (quiet === undefined) {
+        end()
+      } else {
+        void quiet.then(end)
       }
     },
   }
@@ -145,7 +179,7 @@ export const RecordVideo = Mount.makeStream(
       Effect.fnUntraced(function* (queue) {
         let camera: MediaStream | undefined
         let recorder: MediaRecorder | undefined
-        let closeSound: (() => void) | undefined
+        let sound: RecordableSound | undefined
         let frame: number | undefined
         let startedAt: number | undefined
         let still: Blob | undefined
@@ -170,7 +204,7 @@ export const RecordVideo = Mount.makeStream(
           }
           const shown = preview()
           stopTracks(camera?.getTracks() ?? [], shown)
-          closeSound?.()
+          sound?.close()
           if (shown !== null) {
             shown.srcObject = null
           }
@@ -258,7 +292,7 @@ export const RecordVideo = Mount.makeStream(
           if (recorder.state === 'inactive') {
             deliver(recorder)
           } else {
-            recorder.stop()
+            sound?.stopRecorder(recorder)
           }
         }
         // First, so it runs however the circle goes, even while the camera
@@ -267,8 +301,8 @@ export const RecordVideo = Mount.makeStream(
         yield* Effect.addFinalizer(() =>
           Effect.sync(() => {
             closed = true
-            if (!finished && recorder?.state !== 'inactive') {
-              recorder?.stop()
+            if (!finished && recorder !== undefined) {
+              sound?.stopRecorder(recorder)
             }
             // Whatever happened, the camera and microphone end with the
             // circle.
@@ -330,8 +364,7 @@ export const RecordVideo = Mount.makeStream(
                 }),
               )
               .catch(() => undefined)
-            const sound = recordableSound(camera.getAudioTracks())
-            closeSound = sound.close
+            sound = recordableSound(camera.getAudioTracks())
             const output = new MediaStream([
               ...canvas.captureStream(30).getVideoTracks(),
               ...sound.tracks,

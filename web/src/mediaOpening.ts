@@ -57,6 +57,16 @@ const isUnsettled = (media: HTMLMediaElement) =>
 // What is being let go of, once its file is open.
 const leaving = new Set<HTMLMediaElement>()
 
+// What plays or is measured outside the document, until it is let go of.
+const apart = new Set<HTMLMediaElement>()
+
+/** Marks a media element that is never put in the document, where
+ *  `letGoOfAll` would not find it. `letGo` ends it. */
+export const apartFromPage = <M extends HTMLMediaElement>(media: M): M => {
+  apart.add(media)
+  return media
+}
+
 /** Resolves once the file set as the element's `src` is open: its metadata
  *  read, or its first frame there. Rejects when it cannot be opened. */
 export const opened = (
@@ -242,6 +252,7 @@ export const letGo = (
 ): void => {
   const close = () => {
     leaving.delete(media)
+    apart.delete(media)
     media.pause()
     media.removeAttribute('src')
     media.load()
@@ -274,7 +285,8 @@ export const letGoOfAll = (
   root: ParentNode,
   webKitGtk = onWebKitGtk(),
 ): number => {
-  for (const media of root.querySelectorAll<HTMLMediaElement>('video, audio')) {
+  const inPage = root.querySelectorAll<HTMLMediaElement>('video, audio')
+  for (const media of [...inPage, ...apart]) {
     if (media.hasAttribute('src')) {
       letGo(media, webKitGtk)
     }
