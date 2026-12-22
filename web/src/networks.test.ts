@@ -347,6 +347,36 @@ describe('one chat list for every network', () => {
     }).pipe(Effect.scoped, Effect.runSync)
   })
 
+  test('a chat’s menu shows only where it has an entry', () => {
+    // Mute alone on Slack; Google Chat has none of what the menu lists.
+    for (const [network, there] of [
+      ['slack', true],
+      ['googlechat', false],
+    ] as const) {
+      Effect.gen(function* () {
+        const s = yield* HtmlScene.make(App, {})
+        const menu = s
+          .given(
+            UiStruct.evolve(both, {
+              accounts: () => [{ ...whatsapp, network }],
+              selectedAccountId: () => 'wa',
+              maybeOpenChatId: () => Option.some('wa:1'),
+              faces: all => all.filter(known => known.id === 'wa:1'),
+            }),
+          )
+          .expectMount(SwipeGestures({ back: true, reply: true }))
+          .expectMount(EmojiField({ text: '' }))
+          .expect(HtmlLocator.role('button', { name: 'Chat menu' }))
+        if (there) {
+          // Slack has voice messages too.
+          menu.toExist().expectMount(RecordButton({}))
+        } else {
+          menu.toBeAbsent()
+        }
+      }).pipe(Effect.scoped, Effect.runSync)
+    }
+  })
+
   test('a Telegram chat keeps everything', () => {
     Effect.gen(function* () {
       const s = yield* HtmlScene.make(App, {})
