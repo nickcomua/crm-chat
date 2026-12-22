@@ -1103,10 +1103,14 @@ impl State {
         let order = if !self.listed(chat, who.user) {
             0
         } else if member.pinned {
-            1_000_000_000_000_000 + member.pin_seq
+            // Above any date's.
+            (i64::MAX as u64 / 10) * 9 + member.pin_seq
         } else {
-            // Never 0 while listed, so an empty chat keeps its row.
-            chat.last_seq.max(1)
+            // As Telegram's: the last message's date in the upper half, so
+            // that its chats sort among another network's. Never 0 while
+            // listed, so an empty chat keeps its row.
+            let date = last.map_or(0, |m| m.date.max(0) as u64);
+            (date << 32) + chat.last_seq.max(1)
         };
         ChatPreview {
             id: Self::chat_id(who, &chat.key, None),
