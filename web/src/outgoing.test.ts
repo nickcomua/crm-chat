@@ -5,9 +5,10 @@ import { Story } from 'effect/ui/testing'
 import { expect, test, vi } from 'vitest'
 
 import { type ChatLine, LiveEvent, type Media } from './chatFace'
-import { SendAlbum } from './commands'
+import { LogOut, SendAlbum } from './commands'
 import {
   App,
+  LoadFile,
   MarkRead,
   Message,
   type Model,
@@ -23,6 +24,15 @@ import {
   withOutgoing,
 } from './outgoing'
 import { forget, keepSend } from './outgoingKept'
+import type * as Telegram from './telegram'
+
+const { removeConnection } = vi.hoisted(() => ({
+  removeConnection: vi.fn(async (_id: string) => undefined),
+}))
+vi.mock('./telegram', async importOriginal => ({
+  ...(await importOriginal<typeof Telegram>()),
+  removeConnection,
+}))
 
 // A file on its way shows at once, on every network, and never twice
 // (outgoing.ts).
@@ -383,7 +393,14 @@ test('a chat read again meanwhile keeps the file on its way', () => {
 })
 
 /** A device's storage, and what it kept when the app closed. */
-const closedWith = (date: number) => {
+const closedWith = (
+  date: number,
+  sends: ReadonlyArray<{
+    readonly file: File
+    readonly kind: Media['kind']
+    readonly alone?: boolean
+  }> = [{ file: clip, kind: 'video' }],
+) => {
   const stored = new Map<string, string>()
   vi.stubGlobal('localStorage', {
     getItem: (key: string) => stored.get(key) ?? null,
@@ -391,9 +408,13 @@ const closedWith = (date: number) => {
   })
   vi.useFakeTimers()
   vi.setSystemTime(date * 1000)
-  keepSend('sending-x', { accountId: 'me', chatId: chat, caption: 'look' }, [
-    { file: clip, kind: 'video' },
-  ])
+  for (const [index, { file, kind, alone }] of sends.entries()) {
+    keepSend(
+      index === 0 ? 'sending-x' : `sending-x${index}`,
+      { accountId: 'me', chatId: chat, caption: 'look', alone },
+      [{ file, kind }],
+    )
+  }
   vi.useRealTimers()
   return stored
 }
@@ -433,6 +454,189 @@ test('a file the app closed on is marked failed at the next start, until removed
     })
     forget(['sending-x'])
     expect(restored()).toEqual([])
+  } finally {
+    vi.unstubAllGlobals()
+  }
+})
+
+const picture = new File(['picture'], 'IMG_1.jpg', { type: 'image/jpeg' })
+const other = new File(['other one'], 'IMG_2.jpg', { type: 'image/jpeg' })
+
+/** A message with the file's words, and what the network says of its file. */
+const sentAs = (
+  id: string,
+  kind: Media['kind'],
+  media: Partial<Media>,
+  more: Partial<ChatLine> = {},
+) =>
+  theirs(id, kind, {
+    text: 'look',
+    date: 1_700_000_030,
+    media: { ...mediaOf(kind, 7), ...media },
+    ...more,
+  })
+
+/** How many are still marked "Not sent" once the chat's messages are read. */
+const marked = (...lines: ReadonlyArray<ChatLine>): number => {
+  const outgoing = restored()
+  let left = -1
+  story(s => {
+    s.given({ ...on('whatsapp'), outgoing }).send(
+      Message.LoadedHistory({ id: chat, lines }),
+    )
+    left = s.model.outgoing.length
+    // The chat's own work is not what this is about.
+    const running = new Set(s.pending.map(({ command }) => command.name))
+    if (running.has('ForgetOutgoing')) {
+      s.resolve(ForgetOutgoing, quiet)
+    }
+    if (running.has('MarkRead')) {
+      s.resolve(MarkRead, quiet)
+    }
+    if (running.has('LoadFile')) {
+      s.resolve(LoadFile, Message.LoadedFile({ key: 'me:7', url: 'blob:x' }))
+    }
+  })
+  return left
+}
+
+test('only the very message takes the mark off a file the app closed on', () => {
+  const since = 1_700_000_000
+  const alone = true
+  try {
+    closedWith(since, [{ file: paper, kind: 'document', alone }])
+    const same = { name: 'paper.pdf', size: paper.size }
+    expect(marked(sentAs('1', 'document', same))).toBe(0)
+    expect(marked(sentAs('1', 'document', { ...same, name: '' }))).toBe(0)
+    // A file goes as it is: another size is another version of it.
+    expect(marked(sentAs('1', 'document', { ...same, size: 9 }))).toBe(1)
+    expect(marked(sentAs('1', 'document', { ...same, size: 0 }))).toBe(1)
+    expect(marked(sentAs('1', 'document', { ...same, name: 'b.pdf' }))).toBe(1)
+    expect(marked(sentAs('1', 'audio', same))).toBe(1)
+    expect(marked(sentAs('1', 'document', same, { mine: false }))).toBe(1)
+    expect(marked(sentAs('1', 'document', same, { text: 'Look' }))).toBe(1)
+    expect(marked(sentAs('1', 'document', same, { date: since - 1 }))).toBe(1)
+
+    // A photo the network made anew: by its time alone, and not for long.
+    closedWith(since, [{ file: picture, kind: 'photo', alone }])
+    const anew = { size: 99 }
+    expect(marked(sentAs('1', 'photo', anew))).toBe(0)
+    expect(marked(sentAs('1', 'photo', { ...anew, name: 'IMG_2.jpg' }))).toBe(1)
+    expect(marked(sentAs('1', 'photo', anew, { date: since + 121 }))).toBe(1)
+    // Its own size tells it at any time.
+    expect(
+      marked(
+        sentAs('1', 'photo', { size: picture.size }, { date: since + 999 }),
+      ),
+    ).toBe(0)
+  } finally {
+    vi.unstubAllGlobals()
+  }
+})
+
+test('a photo sent after the start is not the one the app closed on', () => {
+  const since = 1_700_000_000
+  closedWith(since, [{ file: picture, kind: 'photo', alone: true }])
+  vi.useFakeTimers()
+  try {
+    // The app was open again after ten seconds.
+    vi.setSystemTime((since + 10) * 1000)
+    expect(marked(sentAs('1', 'photo', { size: 99 }))).toBe(1)
+  } finally {
+    vi.useRealTimers()
+    vi.unstubAllGlobals()
+  }
+})
+
+test('of files that were on their way together, none is taken for another', () => {
+  const since = 1_700_000_000
+  try {
+    // One got out before the app closed; its own mark is gone since.
+    closedWith(since, [
+      { file: picture, kind: 'photo', alone: true },
+      { file: other, kind: 'photo', alone: true },
+    ])
+    forget(['sending-x1'])
+    expect(marked(sentAs('1', 'photo', { size: 99 }))).toBe(1)
+    // The same file twice, and one message: which went is unknown.
+    closedWith(since, [
+      { file: clip, kind: 'video' },
+      { file: clip, kind: 'video' },
+    ])
+    expect(marked(sentAs('1', 'video', {}))).toBe(2)
+    expect(marked(sentAs('1', 'video', {}), sentAs('2', 'video', {}))).toBe(0)
+  } finally {
+    vi.unstubAllGlobals()
+  }
+})
+
+test('of an album, every file must have come', () => {
+  closedWith(1_700_000_000, [])
+  try {
+    keepSend('sending-a', { accountId: 'me', chatId: chat, caption: '' }, [
+      { file: clip, kind: 'video' },
+      { file: picture, kind: 'photo' },
+    ])
+    const date = Math.floor(Date.now() / 1000) + 5
+    const first = sentAs('1', 'video', {}, { text: '', date })
+    const second = sentAs(
+      '2',
+      'photo',
+      { size: picture.size },
+      { text: '', date },
+    )
+    expect(marked(first)).toBe(1)
+    expect(marked(first, second)).toBe(0)
+  } finally {
+    vi.unstubAllGlobals()
+  }
+})
+
+test('what is kept of a send is its words and names, never what is in it', () => {
+  const stored = closedWith(1_700_000_000, [
+    { file: picture, kind: 'photo', alone: true },
+  ])
+  try {
+    expect([...stored.keys()]).toEqual(['crm-chat.outgoing'])
+    expect(JSON.parse(stored.get('crm-chat.outgoing') ?? '')).toEqual([
+      {
+        key: 'sending-x',
+        accountId: 'me',
+        chatId: chat,
+        caption: 'look',
+        date: 1_700_000_000,
+        files: [
+          { kind: 'photo', name: 'IMG_1.jpg', mime: 'image/jpeg', size: 7 },
+        ],
+        alone: true,
+      },
+    ])
+  } finally {
+    vi.unstubAllGlobals()
+  }
+})
+
+test('nothing on its way stays of an account that is logged out', async () => {
+  closedWith(1_700_000_000)
+  try {
+    keepSend('sending-y', { accountId: 'you', chatId: 'you:1', caption: '' }, [
+      { file: paper, kind: 'document' },
+    ])
+    const outgoing = restored()
+    story(s => {
+      const model = on('whatsapp')
+      const accounts = [
+        ...model.accounts,
+        { id: 'you', network: 'signal' as const, title: 'You', chats: [] },
+      ]
+      s.given({ ...model, accounts, outgoing }).send(
+        Message.LoggedOut({ accountId: 'me' }),
+      )
+      expect(s.model.outgoing.map(item => item.key)).toEqual(['sending-y'])
+    })
+    await Effect.runPromise(LogOut.make({ accountId: 'me' }).effect)
+    expect(removeConnection).toHaveBeenCalledWith('me')
+    expect(restored().map(item => item.key)).toEqual(['sending-y'])
   } finally {
     vi.unstubAllGlobals()
   }

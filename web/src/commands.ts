@@ -19,8 +19,12 @@ import {
 } from './chatFace'
 import { desktopNotified } from './laterClient'
 import { Message } from './message'
-import { forget, keepSend } from './outgoingKept'
-import { albumArgs, outgoingKey } from './outgoingSchema'
+import {
+  forget,
+  forgetAccount as forgetSendsOf,
+  keepSend,
+} from './outgoingKept'
+import { albumArgs, outgoingAlone, outgoingKey } from './outgoingSchema'
 import {
   PushUnavailable,
   closeChatNotifications,
@@ -527,6 +531,7 @@ export const LogOut = Command.make(
       // Its pushes stop first: the logout ends the session they go to.
       await forgetPush(accountId).catch(() => undefined)
       await removeConnection(accountId)
+      forgetSendsOf(accountId)
     }).pipe(
       Effect.match({
         onSuccess: () => Message.LoggedOut({ accountId }),
@@ -830,14 +835,14 @@ export const SendSticker = Command.make(
 export const SendAlbum = Command.make(
   'SendAlbum',
   {
-    args: { ...albumArgs, sending: outgoingKey },
+    args: { ...albumArgs, sending: outgoingKey, alone: outgoingAlone },
   },
-  ({ accountId, chatId, files, caption, replyTo, batch, sending }) =>
+  ({ accountId, chatId, files, caption, replyTo, batch, sending, alone }) =>
     Effect.tryPromise(async () => {
       if (sending !== undefined) {
         keepSend(
           sending,
-          { accountId, chatId, caption },
+          { accountId, chatId, caption, alone },
           files.map(file => ({ file, kind: kindForFile(file) })),
         )
       }

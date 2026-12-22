@@ -121,6 +121,7 @@ import { forget, keepSend } from './outgoingKept'
 import {
   Outgoing as OutgoingSend,
   mediaArgs,
+  outgoingAlone,
   outgoingKey,
 } from './outgoingSchema'
 import * as Overlays from './overlays'
@@ -1087,7 +1088,7 @@ export const SaveDraft = Command.make(
 export const SendMedia = Command.make(
   'SendMedia',
   {
-    args: { ...mediaArgs, sending: outgoingKey },
+    args: { ...mediaArgs, sending: outgoingKey, alone: outgoingAlone },
   },
   ({
     accountId,
@@ -1102,10 +1103,13 @@ export const SendMedia = Command.make(
     still,
     batch,
     sending,
+    alone,
   }) =>
     Effect.tryPromise(async () => {
       if (sending !== undefined) {
-        keepSend(sending, { accountId, chatId, caption }, [{ file, kind }])
+        keepSend(sending, { accountId, chatId, caption, alone }, [
+          { file, kind },
+        ])
       }
       const message = await sendMedia(
         accountId,
@@ -3531,7 +3535,10 @@ const loggedOut = (
   const { [accountId]: _trouble, ...trouble } = model.trouble
   const { [accountId]: _page, ...actionPages } = model.actionPages
   const { [accountId]: _backup, ...backups } = model.backups
-  const next = Places.forgetShares($, accountId).evolve({
+  const next = Outgoing.forgetAccount(
+    Places.forgetShares($, accountId),
+    accountId,
+  ).evolve({
     accounts: remaining,
     connection,
     trouble,
@@ -5064,10 +5071,7 @@ export const update = AppDef.update({
   },
   LoggedOut: ($, { accountId }) =>
     loggedOut(
-      Outgoing.forgetAccount(
-        Later.forgetAccount($.evolve({ loggingOut: Option.none() }), accountId),
-        accountId,
-      ),
+      Later.forgetAccount($.evolve({ loggingOut: Option.none() }), accountId),
       accountId,
     ),
   FailedLogOut: ($, { error }) =>

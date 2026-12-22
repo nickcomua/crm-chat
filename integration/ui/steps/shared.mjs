@@ -1634,7 +1634,7 @@ export const shared = [
   ['B receives a {kind}', async (w, a) => bReceives(w, 'direct', a.bound(), m => m.from === 'a' && m.kind === parseKind(a.text(0)).media, `B receives a ${a.text(0)}`)],
   [
     'B receives a {kind} of {n} seconds',
-    async (w, a) => bReceives(w, 'direct', a.bound(), m => m.from === 'a' && m.kind === parseKind(a.text(0)).media && Math.abs((m.duration ?? 0) - a.n(1)) <= 1, `B receives a ${a.text(0)} of ${a.n(1)} s`),
+    async (w, a) => bReceives(w, 'direct', a.bound(), m => m.from === 'a' && m.kind === parseKind(a.text(0)).media && isLong(w, m, a.n(1)), `B receives a ${a.text(0)} of ${a.n(1)} s`),
   ],
   [
     'B receives a {kind} from the pack {text}',
@@ -1930,6 +1930,10 @@ export const sendKind = async (w, kind, chat, megabytes) => {
   w.actionDone = Date.now()
 }
 
+/** Within a second as long, but for what A's microphone did not make. */
+const isLong = (w, { kind, duration = 0 }, seconds) =>
+  duration <= seconds + 1 && duration >= seconds - 1 - (kind === 'voice' ? (w.notes.silent ?? 0) : 0)
+
 /** A camera for A's page: the browser shells have Chromium's made-up one, the
  *  computer the desktop app is tested on has none. */
 export const withCamera = async w => {
@@ -1975,10 +1979,37 @@ const recordFor = async (w, seconds) => {
   )
 }
 
+/**
+ * Keeps the microphone the page opens next, to ask it what it gave. The
+ * browsers' made-up one falls behind on a busy computer: its clock jumps over
+ * what it did not make in time (8.7 s of sound in 10 s, measured), and no
+ * recorder can have that. Sound it made and the page lost still counts.
+ */
+const watchMicrophone = page => page.evaluate(() => {
+  const media = navigator.mediaDevices
+  if (media === undefined) return
+  const open = media.getUserMedia
+  media.getUserMedia = async wanted => {
+    media.getUserMedia = open
+    const stream = await open.call(media, wanted)
+    globalThis.__microphone = { track: stream.getAudioTracks()[0], since: performance.now() }
+    return stream
+  }
+})
+
+/** Seconds of the recording the microphone made no sound for. */
+const silentSeconds = page => page.evaluate(() => {
+  const { track, since } = globalThis.__microphone ?? {}
+  const made = track?.stats?.totalFramesDuration
+  return made === undefined ? 0 : Math.max(0, (performance.now() - since - made) / 1000)
+})
+
 const recordVoice = async (w, chat, seconds) => {
   await w.open(chat)
+  await watchMicrophone(w.page)
   await holdAndLock(w.page, w.page.getByRole('button', { name: 'Record voice message' }))
   await recordFor(w, seconds)
+  w.notes.silent = await silentSeconds(w.page)
   await w.page.getByRole('button', { name: 'Send voice message' }).click()
   w.notes.sent = undefined
   w.actionDone = Date.now()
