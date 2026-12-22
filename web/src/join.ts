@@ -17,6 +17,7 @@
  *   one to the list.
  */
 import * as Effect from 'effect/Effect'
+import * as Equal from 'effect/Equal'
 import * as Option from 'effect/Option'
 import * as Schema from 'effect/Schema'
 import { Command, type Component } from 'effect/ui'
@@ -278,6 +279,12 @@ const ofOthers = (
 ): ReadonlyArray<StoredFace> =>
   faces.filter(face => !face.id.startsWith(`${accountId}:`))
 
+const ofAccount = (
+  faces: ReadonlyArray<StoredFace>,
+  accountId: string,
+): ReadonlyArray<StoredFace> =>
+  faces.filter(face => face.id.startsWith(`${accountId}:`))
+
 /** The message requests without an account's: it is gone. */
 export const withoutRequests = (
   requests: Requests,
@@ -351,8 +358,11 @@ export const joinHandlers = (steps: JoinSteps) => ({
         requests: requests => withoutRequests(requests, accountId),
       })
     }
+    // Asked every few seconds, and nearly always answered the same: then
+    // nothing changes, and nothing is drawn again.
     const known =
-      faces === undefined
+      faces === undefined ||
+      Equal.equals(faces, ofAccount($.model.requests.faces, accountId))
         ? $
         : $.evolve({
             requests: requests => {
