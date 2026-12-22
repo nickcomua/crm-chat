@@ -40,9 +40,16 @@ impl Outbox {
         self.0.lock().unwrap_or_else(|poison| poison.into_inner())
     }
 
-    /// Keeps a text for `chat_id`, and answers the message to show for it.
-    /// [`deliver`](Self::deliver) sends it.
-    pub fn put(&self, chat_id: &str, text: &str, reply_to: Option<&str>) -> Message {
+    /// Keeps a text for `chat_id` (and the thread of it, if it is for one),
+    /// and answers the message to show for it. [`deliver`](Self::deliver)
+    /// sends it.
+    pub fn put(
+        &self,
+        chat_id: &str,
+        thread: Option<&str>,
+        text: &str,
+        reply_to: Option<&str>,
+    ) -> Message {
         static NEXT: AtomicU64 = AtomicU64::new(1);
         let message = Message {
             id: format!("outbox-{}", NEXT.fetch_add(1, Ordering::Relaxed)),
@@ -52,6 +59,7 @@ impl Outbox {
                 .duration_since(UNIX_EPOCH)
                 .map_or(0, |now| i32::try_from(now.as_secs()).unwrap_or(i32::MAX)),
             sending: Some(Sending::Pending),
+            thread: thread.map(str::to_owned),
             reply: reply_to.map(|reply| Reply {
                 message_id: reply.to_owned(),
                 chat_id: String::new(),
@@ -168,7 +176,7 @@ mod tests {
     #[tokio::test]
     async fn a_text_waits_for_the_network_and_goes_once() {
         let outbox = Outbox::default();
-        let shown = outbox.put("a:1", "queued", Some("7"));
+        let shown = outbox.put("a:1", None, "queued", Some("7"));
         assert_eq!(shown.sending, Some(Sending::Pending));
         assert_eq!(shown.reply.as_ref().expect("a reply").message_id, "7");
         assert_eq!(outbox.of("a:1"), std::slice::from_ref(&shown));
@@ -197,8 +205,8 @@ mod tests {
     #[tokio::test]
     async fn a_chats_texts_keep_their_order() {
         let outbox = Outbox::default();
-        let first = outbox.put("a:1", "first", None);
-        let second = outbox.put("a:1", "second", None);
+        let first = outbox.put("a:1", None, "first", None);
+        let second = outbox.put("a:1", None, "second", None);
         let order = RefCell::new(Vec::new());
         let tries = RefCell::new(0);
         let go = |text: &'static str, after: u32| {
@@ -224,7 +232,7 @@ mod tests {
     #[tokio::test]
     async fn it_gives_up_in_the_end_and_keeps_the_text() {
         let outbox = Outbox::default();
-        let shown = outbox.put("a:1", "never", None);
+        let shown = outbox.put("a:1", None, "never", None);
         let slept = RefCell::new(Duration::ZERO);
         let told = outbox
             .deliver(
@@ -248,7 +256,7 @@ mod tests {
     #[tokio::test]
     async fn an_ended_account_tells_nobody() {
         let outbox = Outbox::default();
-        let shown = outbox.put("a:1", "gone", None);
+        let shown = outbox.put("a:1", None, "gone", None);
         let told = outbox
             .deliver("a:1", &shown.id, || async { Attempt::Ended }, |_| async {})
             .await;

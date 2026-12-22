@@ -2630,7 +2630,7 @@ impl Live {
         reply_to: Option<&str>,
     ) -> core::Message {
         let chat_id = namespaced(&self.id, chat);
-        let shown_as = self.outbox.put(&chat_id, text, reply_to);
+        let shown_as = self.outbox.put(&chat_id, None, text, reply_to);
         diag!("Instagram cannot be reached: a text waits");
         let (outbox, live) = (self.outbox.clone(), Arc::downgrade(self));
         let (chat, id) = (chat.to_owned(), shown_as.id.clone());
