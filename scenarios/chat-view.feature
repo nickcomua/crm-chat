@@ -48,3 +48,17 @@ Feature: What waits for A in a chat
     Given A has a chat with B
     When A writes "make this strong" to the chat with B, with "strong" made bold
     Then B sees "strong" as bold in "make this strong"
+
+  @needs:quoteReplies
+  Scenario: A part of a message is answered
+    Given A has a chat with B
+    When B sends "tea or coffee tonight"
+    And A answers only "coffee" of "tea or coffee tonight" with "that one, please"
+    Then "that one, please" quotes only "coffee"
+
+  @needs:replyElsewhere
+  Scenario: A message is answered in another chat
+    Given A has a chat with B
+    When B sends "asked in private"
+    And A answers "asked in private" in the group "Test group" with "said to all"
+    Then "said to all" in the group "Test group" quotes "asked in private"

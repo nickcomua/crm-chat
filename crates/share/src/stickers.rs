@@ -2,7 +2,7 @@
 
 use std::sync::{Mutex, PoisonError};
 
-use crm_chat_core::{Message, StickerItem};
+use crm_chat_core::{Message, SendOptions, StickerItem};
 use crm_chat_network::{Error, Result};
 use crm_chat_stickers::{Kept, Shelf, Sticker};
 use serde::{Deserialize, Serialize};
@@ -30,6 +30,9 @@ pub struct Send {
     pub to: At,
     #[serde(default)]
     pub reply_to: Option<String>,
+    /// How it goes, as any other message's (`SendOptions`).
+    #[serde(default)]
+    pub options: SendOptions,
     #[serde(default)]
     pub key: Option<String>,
     #[serde(default)]
@@ -94,6 +97,7 @@ pub async fn send(hub: &dyn Hub, request: Send, now: i64) -> Result<Message> {
     let target = hub.network(&request.to.network)?;
     let to = &request.to;
     let reply = request.reply_to;
+    let options = request.options;
     let (sticker, sent) = match (request.key, request.from, request.sticker) {
         (Some(key), _, _) => (on_shelf(hub, move |shelf| shelf.open(&key)).await?, None),
         (None, Some(from), Some(item)) => {
@@ -102,7 +106,13 @@ pub async fn send(hub: &dyn Hub, request: Send, now: i64) -> Result<Message> {
             let sent = match target.stickers().filter(|_| own && !item.set_id.is_empty()) {
                 Some(stickers) => {
                     let sent = stickers
-                        .send_sticker(&to.account, &to.chat, item.clone(), reply.as_deref())
+                        .send_sticker_as(
+                            &to.account,
+                            &to.chat,
+                            item.clone(),
+                            reply.as_deref(),
+                            &options,
+                        )
                         .await;
                     match sent {
                         Ok(sent) => Some(sent),
@@ -128,6 +138,7 @@ pub async fn send(hub: &dyn Hub, request: Send, now: i64) -> Result<Message> {
             let mut upload =
                 carry::sticker(&*target, sticker.bytes.clone(), &sticker.emoji).await?;
             upload.reply_to = reply;
+            upload.options = options;
             target.send_media(&to.account, &to.chat, upload).await?
         }
     };

@@ -148,6 +148,8 @@ Given, where it waits for that state.
 | `A's double tap reaction is {emoji}` | `QuickReaction::set_quick_reaction` | Settings, that emoji under Double tap reaction |
 | `A starts naming B in {chat}` | nothing: no draft is told | "@" and B's handle typed in the field |
 | `A writes {text} to {chat}, with {text} made bold` | sent with the network's marks around it (`markup::write`) | typed, the word chosen, Bold in the bar over the field, Send |
+| `A answers only {text} of {msg} with {text}` | sent with `SendOptions::quote`, that part and its place | the message's Quote and reply, the part chosen in the dialog, Quote, send |
+| `A answers {text} in {chat} with {text}` | sent to {chat} with `SendOptions::reply_chat`, B's chat | the message's Reply, Reply options, Reply in another chat, {chat}, send |
 | `A double taps {msg}` | `quick_reaction`, then `react` with it | a double click beside the bubble |
 | `A takes back the reaction {emoji} on {msg}` | `react(A, chat, msg, emoji, add: false)` | tap A's reaction on the message |
 | `A forwards {msg} to {chat}` | `Forwards` | the message's Forward, pick {chat} |
@@ -321,6 +323,7 @@ and A's typing and online status.
 | `A sees {text} from B in {chat}` | the message is in `messages(A, chat)`, incoming, sender B; with `within`, it also came on A's `updates` in time | {chat} open: the bubble shows (no reload); otherwise the row's line reads it |
 | `A sees {text} from A in {chat}` | as above, `outgoing` | as above, on A's side |
 | `{msg} is from B` | `sender` is B, by name | the bubble's sender name |
+| `{msg} quotes only {text}` | `reply` is a part (`quoted`), of exactly that text | the quote above the text ends so, without what stands before it |
 | `{msg} quotes {text}` / `quotes a deleted message` | `reply` names that message / a deleted one | the quote above the text |
 | `{msg} now reads {text}, marked edited` | `text` and `edited` | the bubble's text and "edited" |
 | `{msg} keeps its earlier text {text}` | `earlier` contains it | "show the original" shows it |

@@ -2,7 +2,7 @@
 // its thread and in its field.
 import { parseMsg } from '../sentence.mjs'
 import { DEFAULT, eventually, stays } from '../world.mjs'
-import { bubbleOf, openSettings } from './shared.mjs'
+import { bubbleNow, bubbleOf, messageAction, openSettings } from './shared.mjs'
 
 const BUTTONS = {
   mention: 'button[aria-label^="Go to the next mention"]',
@@ -107,7 +107,49 @@ const madeBold = async (w, a) => {
   await w.page.getByRole('button', { name: 'Send', exact: true }).click()
 }
 
+/** With nothing chosen in the message, its menu asks for the part. */
+const answersPart = async (w, a) => {
+  const part = a.text(0)
+  await messageAction(w, parseMsg(a.text(1)), 'Quote and reply')
+  const field = w.page.locator('#reply-part')
+  await field.waitFor({ timeout: DEFAULT })
+  const found = await w.page.evaluate(wanted => {
+    const area = document.getElementById('reply-part')
+    const at = area.value.indexOf(wanted)
+    area.focus()
+    if (at >= 0) area.setSelectionRange(at, at + wanted.length)
+    return at >= 0
+  }, part)
+  if (!found) throw new Error(`“${part}” is not in the message`)
+  await w.page.getByRole('button', { name: 'Quote', exact: true }).click()
+  await field.waitFor({ state: 'hidden', timeout: DEFAULT })
+  await w.send(a.text(2))
+}
+
+const answersElsewhere = async (w, a) => {
+  await messageAction(w, parseMsg(`"${a.text(0)}"`), 'Reply')
+  await w.page.getByRole('button', { name: 'Reply options', exact: true }).click()
+  const elsewhere = w.page.getByRole('button', { name: 'Reply in another chat', exact: true })
+  if ((await elsewhere.count()) > 0) await elsewhere.click()
+  await w.page.getByRole('button', { name: `Reply in ${w.titleOf(a.chat(1))}`, exact: true }).click()
+  await w.send(a.text(2))
+}
+
 export const chatViewSteps = [
+  ['A answers only {text} of {msg} with {text}', answersPart],
+  ['A answers {text} in {chat} with {text}', answersElsewhere],
+  [
+    '{msg} quotes only {text}',
+    async (w, a) =>
+      eventually(
+        a.bound(),
+        async () => {
+          const { quote } = await bubbleNow(w, parseMsg(a.text(0)))
+          return quote?.endsWith(a.text(1)) === true && !quote.includes(`or ${a.text(1)}`) ? true : { seen: quote }
+        },
+        `the quote is only ${a.text(1)}`,
+      ),
+  ],
   ['A starts naming B in {chat}', startsNaming],
   ["A is offered B's name in {chat}", isOffered],
   ['A writes {text} to {chat}, with {text} made bold', madeBold],

@@ -14,10 +14,20 @@ export const Schedule = UiSchema.TaggedEnum({
 })
 export type Schedule = typeof Schedule.Type
 
-/** "Send without sound" and "Schedule message". */
+/** A part of a message: its words, and where they start (UTF-16). */
+export const Quote = Schema.Struct({
+  text: Schema.String,
+  position: Schema.Number,
+})
+export type Quote = typeof Quote.Type
+
+/** "Send without sound", "Schedule message", and what of a message, or a
+ *  message of which other chat, is answered (replying.ts). */
 export const SendOptions = Schema.Struct({
   silent: Schema.optional(Schema.Boolean),
   schedule: Schema.optional(Schedule),
+  quote: Schema.optional(Quote),
+  replyChat: Schema.optional(Schema.String),
 })
 export type SendOptions = typeof SendOptions.Type
 
@@ -32,6 +42,8 @@ export const sendOptionsArg = (options: SendOptions) => ({
             ? { _tag: 'At', date: options.schedule.date }
             : { _tag: 'WhenOnline' },
       }),
+  ...(options.quote === undefined ? {} : { quote: options.quote }),
+  ...(options.replyChat === undefined ? {} : { replyChat: options.replyChat }),
 })
 
 /** Telegram takes a scheduled time at most this far ahead. */

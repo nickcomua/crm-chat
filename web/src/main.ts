@@ -146,6 +146,8 @@ import { PollState, initialPolls } from './poll'
 import * as Polls from './pollView'
 import * as Reactions from './reactions'
 import { ReactorList } from './reactionsSchema'
+import { ReplyDialog, ReplyTarget } from './replySchema'
+import * as Replying from './replying'
 import { type CustomShown, customEmojiIds, markdownOf } from './richText'
 import * as Scheduling from './schedule'
 import { ScheduleState, initialSchedule } from './scheduled'
@@ -207,7 +209,13 @@ import { inAndroidApp, telegramApp } from './telegramApp'
 import { topicModel } from './topicSchema'
 import * as Topics from './topics'
 import { activityHandlers, activitySubscriptions } from './typing'
-import { UnreadMark, markOf, markPage } from './unreadMark'
+import {
+  UnreadMark,
+  markAround,
+  markOf,
+  markPage,
+  readBefore,
+} from './unreadMark'
 import * as Unseen from './unseen'
 import { Unseen as UnseenState } from './unseenSchema'
 import { canRecordVideoNotes } from './videoRecorder'
@@ -479,9 +487,9 @@ export const Model = Schema.Struct({
   cloneWanted: Schema.Array(Schema.String),
   cloneDialog: Schema.Option(CloneDialog),
   // The composer answers this message, or edits it.
-  reply: Schema.Option(
-    Schema.Struct({ chatId: Schema.String, messageId: Schema.String }),
-  ),
+  reply: Schema.Option(ReplyTarget),
+  // Which part of it is answered, or where (replying.ts).
+  replyDialog: Schema.Option(ReplyDialog),
   editing: Schema.Option(
     Schema.Struct({ chatId: Schema.String, messageId: Schema.String }),
   ),
@@ -699,7 +707,7 @@ const closeNotifications = (
  * Opens a chat: its history (loaded if new), presence for a person. With
  * `load` false the caller loads the history itself (around a message).
  */
-const openChatStep = (
+export const openChatStep = (
   $: Component.Step<Model, Message, never>,
   id: string,
   load = true,
@@ -774,12 +782,47 @@ const openChatStep = (
   return known
     ? // Messages that came while another account was selected have not
       // loaded their files or asked about their links yet.
-      markOpenRead(loadLineAssets(next, accountId, face.lines), id, face.lines)
+      markOpenRead(
+        seekUnread(loadLineAssets(next, accountId, face.lines), id),
+        id,
+        face.lines,
+      )
     : load
       ? historyLoading(next, id).run(
           LoadHistory.make({ accountId, chatId: id }),
         )
       : historyLoading(next, id)
+}
+
+/**
+ * The unread messages of a chat being opened begin before its newest page:
+ * the history around the last one read is loaded, and the thread opens
+ * there. Until then nothing is marked read (`markOpenRead`), so leaving the
+ * chat keeps its place.
+ */
+const seekUnread = (
+  $: Component.Step<Model, Message, never>,
+  chatId: string,
+): Component.Step<Model, Message, never> => {
+  const { model } = $
+  const mark = Option.getOrUndefined(model.unreadMark)
+  const face = model.faces.find(item => item.id === chatId)
+  const lastRead =
+    mark === undefined || mark.chatId !== chatId || face?.newer !== undefined
+      ? undefined
+      : readBefore(mark, face?.readInbox)
+  return mark === undefined || lastRead === undefined
+    ? $
+    : $.evolve({
+        unreadMark: Option.some({ ...mark, seeking: lastRead }),
+      }).run(
+        Commands.LoadAround.make({
+          accountId: accountIdOf(model, chatId),
+          chatId,
+          messageId: lastRead,
+          unread: true,
+        }),
+      )
 }
 
 /** Another account's chat opens: what was the last account's goes. */
@@ -820,6 +863,7 @@ const leftChat = {
   // A round video plays in its thread: it stops when the chat is left.
   roundVideo: Option.none(),
   reply: Option.none(),
+  replyDialog: Option.none(),
   editing: Option.none(),
   selection: Option.none(),
   messageMenu: Option.none(),
@@ -1134,6 +1178,7 @@ export const SendMessage = Command.make(
             text,
             error: desktopFailure(error.cause),
             ...(replyTo === undefined ? {} : { replyTo }),
+            ...(options === undefined ? {} : { options }),
           }),
         ),
       ),
@@ -1170,6 +1215,7 @@ export const SendMedia = Command.make(
     file,
     caption,
     replyTo,
+    options,
     duration,
     waveform,
     side,
@@ -1191,7 +1237,7 @@ export const SendMedia = Command.make(
         file,
         caption,
         replyTo,
-        { duration, waveform, side, still, batch },
+        { duration, waveform, side, still, batch, options },
       )
       forget(sending === undefined ? [] : [sending])
       return message
@@ -1521,7 +1567,8 @@ export const sendDraft = (
           }),
         )
   }
-  const replyTo = replyFor(model, chatId)
+  const answered = Replying.replyArgs(model, chatId)
+  const how = { ...options, ...answered.options }
   // sendMessage clears the Telegram draft (clear_draft), so only this tab's
   // copy needs clearing.
   return $.evolve({
@@ -1544,8 +1591,8 @@ export const sendDraft = (
       chatId,
       text,
       fixture: model.fixturePreview,
-      ...(replyTo === undefined ? {} : { replyTo }),
-      ...(options === undefined ? {} : { options }),
+      ...answered,
+      ...(Object.keys(how).length === 0 ? {} : { options: how }),
     }),
   )
 }
@@ -1601,7 +1648,7 @@ const storeDraft = (
 }
 
 /** Ends an edit unsaved: the composer has the chat's own draft again. */
-const editLeft = (
+export const editLeft = (
   $: Component.Step<Model, Message, never>,
 ): Component.Step<Model, Message, never> =>
   Option.match($.model.editing, {
@@ -1972,6 +2019,20 @@ export const markMessages = (
     }),
   )
 
+/** The place where the unread messages begin is not to be had: the chat stays
+ *  at its newest ones, and they are read. */
+const stopSeekingUnread = (
+  $: Component.Step<Model, Message, never>,
+  chatId: string,
+): Component.Step<Model, Message, never> =>
+  markOpenRead(
+    $.evolve({
+      unreadMark: Option.map(({ seeking: _seeking, ...mark }) => mark),
+    }),
+    chatId,
+    $.model.faces.find(face => face.id === chatId)?.lines ?? [],
+  )
+
 /** Marks the newest incoming messages read while their chat is open. */
 export const markOpenRead = (
   $: Component.Step<Model, Message, never>,
@@ -1983,7 +2044,14 @@ export const markOpenRead = (
     !line.mine && line.id !== undefined ? [line.id] : [],
   )
   // Which of them mention this account is asked first (unseen.ts).
-  if (Unseen.holdsReads(model, chatId)) {
+  if (
+    Unseen.holdsReads(model, chatId) ||
+    // Where the unread ones begin is on its way (`seekUnread`).
+    Option.exists(
+      model.unreadMark,
+      mark => mark.chatId === chatId && mark.seeking !== undefined,
+    )
+  ) {
     return $
   }
   // Lines of a chat that is not open are read when it opens.
@@ -2104,15 +2172,6 @@ const ownCameIn = (
       ? Outgoing.cameIn($, accountId, event.chatId, event.line, event.oldId)
       : $
 
-/** The message the composer answers in a chat, if any. */
-const replyFor = (model: Model, chatId: string): string | undefined =>
-  Option.getOrUndefined(
-    Option.map(
-      Option.filter(model.reply, reply => reply.chatId === chatId),
-      reply => reply.messageId,
-    ),
-  )
-
 let batches = 0
 
 /**
@@ -2128,7 +2187,7 @@ const sendFiles = (
   caption: string,
 ): Component.Step<Model, Message, never> => {
   const { model } = $
-  const replyTo = replyFor(model, chatId)
+  const answered = Replying.replyArgs(model, chatId)
   const accountId = model.selectedAccountId
   batches += 1
   const batch = String(batches)
@@ -2145,7 +2204,7 @@ const sendFiles = (
         accountId,
         chatId,
         caption: index === 0 ? caption : '',
-        ...(index === 0 && replyTo !== undefined ? { replyTo } : {}),
+        ...(index === 0 ? answered : {}),
         ...(parts.length > 1 ? { batch } : {}),
       }
       const [file] = part.files
@@ -3287,7 +3346,7 @@ export const sendSticker = (
     return $
   }
   const chatId = model.maybeOpenChatId.value
-  const replyTo = replyFor(model, chatId)
+  const answered = Replying.replyArgs(model, chatId)
   return $.evolve({
     composerTool: 'Closed',
     pack: Option.none(),
@@ -3297,7 +3356,7 @@ export const sendSticker = (
       accountId: model.selectedAccountId,
       chatId,
       sticker,
-      ...(replyTo === undefined ? {} : { replyTo }),
+      ...answered,
     }),
   )
 }
@@ -3832,7 +3891,7 @@ const showStickerTab = (
   }
   const pack = model.stickers.packs.find(known => known.id === tab)
   if (pack === undefined) {
-    return Shelf.showOtherTab($, tab, { loadFiles, replyFor })
+    return Shelf.showOtherTab($, tab, { loadFiles })
   }
   if (pack.stickers.length > 0) {
     return loadFiles($, model.selectedAccountId, pack.stickers.map(stickerFile))
@@ -4055,6 +4114,7 @@ export const update = AppDef.update({
   ...Suggest.suggestUpdates,
   ...Notices.noticeUpdates,
   ...Formatting.formattingUpdates,
+  ...Replying.replyUpdates,
   PressedChat: ($, { id }) =>
     openChatStep(
       $.evolve({ listScroll: ({ nonce }) => ({ id, nonce: nonce + 1 }) }),
@@ -4531,7 +4591,7 @@ export const update = AppDef.update({
     ) {
       return next
     }
-    const replyTo = replyFor(model, model.maybeOpenChatId.value)
+    const answered = Replying.replyArgs(model, model.maybeOpenChatId.value)
     return toSent(
       Outgoing.sendFile(next.evolve({ reply: Option.none() }), {
         accountId: model.selectedAccountId,
@@ -4542,7 +4602,7 @@ export const update = AppDef.update({
         duration,
         side,
         ...(still === undefined ? {} : { still }),
-        ...(replyTo === undefined ? {} : { replyTo }),
+        ...answered,
       }),
       model.maybeOpenChatId.value,
     )
@@ -4576,7 +4636,7 @@ export const update = AppDef.update({
     ) {
       return next
     }
-    const replyTo = replyFor(model, model.maybeOpenChatId.value)
+    const answered = Replying.replyArgs(model, model.maybeOpenChatId.value)
     return toSent(
       Outgoing.sendFile(next.evolve({ reply: Option.none() }), {
         accountId: model.selectedAccountId,
@@ -4586,7 +4646,7 @@ export const update = AppDef.update({
         caption: '',
         duration,
         ...(waveform === undefined ? {} : { waveform }),
-        ...(replyTo === undefined ? {} : { replyTo }),
+        ...answered,
       }),
       model.maybeOpenChatId.value,
     )
@@ -5209,7 +5269,7 @@ export const update = AppDef.update({
   // What was written is never lost: it goes back in the field, above what
   // was typed since, or in the draft of its chat when that is closed.
   // A file's stay with it, in the message that failed.
-  FailedSend: ($, { id, text, error, replyTo, sending }) => {
+  FailedSend: ($, { id, text, error, replyTo, options, sending }) => {
     const own = Outgoing.failed($, sending, error)
     if (own !== undefined) {
       return own
@@ -5228,7 +5288,7 @@ export const update = AppDef.update({
         draft: above,
         reply: reply =>
           Option.isNone(reply) && replyTo !== undefined
-            ? Option.some({ chatId: id, messageId: replyTo })
+            ? Option.some(Replying.targetOf(id, replyTo, options))
             : reply,
       })
     }
@@ -5681,7 +5741,9 @@ export const update = AppDef.update({
     const counting =
       running.length === 0 ? withFiles : withFiles.run(...running)
     const shown = seekOn(
-      older === true ? counting : markOpenRead(counting, id, lines),
+      older === true
+        ? counting
+        : markOpenRead(seekUnread(counting, id), id, lines),
       id,
     )
     return older !== true || complete === true
@@ -5760,6 +5822,14 @@ export const update = AppDef.update({
         ),
     }),
   FailedAround: ($, { id, messageId }) => {
+    if (
+      Option.exists(
+        $.model.unreadMark,
+        mark => mark.chatId === id && mark.seeking === messageId,
+      )
+    ) {
+      return stopSeekingUnread($, id)
+    }
     const face = $.model.faces.find(item => item.id === id)
     // Telegram opens its history anywhere, so there the message is gone or
     // the connection is.
@@ -5846,7 +5916,30 @@ export const update = AppDef.update({
     )
   },
   // A found or quoted message's history replaces the thread, scrolled to it.
-  LoadedAround: ($, { id, messageId, lines, oldestId, newest, start }) => {
+  LoadedAround: (
+    $,
+    { id, messageId, lines, oldestId, newest, start, unread },
+  ) => {
+    const sought = Option.filter(
+      $.model.unreadMark,
+      mark => mark.chatId === id && mark.seeking === messageId,
+    )
+    // The chat was left, or a jump took it elsewhere, before this came.
+    if (unread === true && Option.isNone(sought)) {
+      return $
+    }
+    const line = Option.flatMap(sought, mark =>
+      markAround(mark, lines, item =>
+        comesAfter(
+          item,
+          { ...item, id: messageId },
+          networkOfChat($.model, id),
+        ),
+      ),
+    )
+    if (unread === true && Option.isNone(line)) {
+      return stopSeekingUnread($, id)
+    }
     const next = $.evolve({
       faces: faces => {
         const base = faces.some(face => face.id === id)
@@ -5879,17 +5972,22 @@ export const update = AppDef.update({
         })
       },
       jump: jump =>
-        Option.some({
-          chatId: id,
-          messageId,
-          nonce: Option.match(jump, {
-            onNone: () => 1,
-            onSome: j => j.nonce + 1,
-          }),
-        }),
+        unread === true
+          ? Option.none()
+          : Option.some({
+              chatId: id,
+              messageId,
+              nonce: Option.match(jump, {
+                onNone: () => 1,
+                onSome: j => j.nonce + 1,
+              }),
+            }),
       // Its place is counted back from the newest message, which the thread
       // has left.
-      unreadMark: Option.filter(mark => mark.messageId !== undefined),
+      unreadMark: mark =>
+        unread === true
+          ? line
+          : Option.filter(mark, known => known.messageId !== undefined),
     })
     return markOpenRead(
       loadLineAssets(next, $.model.selectedAccountId, lines),
@@ -6567,7 +6665,7 @@ export const update = AppDef.update({
       ? loadFiles(next, accountId, emoji.flatMap(customEmojiFiles))
       : next
   },
-  ...Shelf.shelfHandlers({ loadFiles, replyFor }),
+  ...Shelf.shelfHandlers({ loadFiles }),
   ClickedOpenPack: ($, { setId }) => {
     const { model } = $
     const known = model.stickers.packs.find(
@@ -7023,6 +7121,7 @@ export const initialModel: Model = {
   cloneWanted: [],
   cloneDialog: Option.none(),
   reply: Option.none(),
+  replyDialog: Option.none(),
   editing: Option.none(),
   messageMenu: Option.none(),
   selection: Option.none(),
@@ -7206,6 +7305,9 @@ export const backMessage = (model: Model): Option.Option<Message> => {
   if (Option.isSome(model.reactors)) {
     return Option.some(Message.ClosedReactors())
   }
+  if (Option.isSome(model.replyDialog)) {
+    return Option.some(Message.ClosedReplyDialog())
+  }
   if (Option.isSome(model.deletingChat)) {
     return Option.some(Message.ClosedDeleteChatDialog())
   }
@@ -7355,6 +7457,7 @@ export const view = (h: Html.H<Message>, model: Model) =>
             Overlays.messageMenu(model, h),
             Overlays.chatMenu(model, h),
             Reactions.reactorsDialog(model, h),
+            Replying.replyDialog(model, h),
             Overlays.deleteDialog(model, h),
             Overlays.deleteChatDialog(model, h),
             PeopleView.newGroupDialog(model, h),

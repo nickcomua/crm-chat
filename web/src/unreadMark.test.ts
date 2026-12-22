@@ -5,9 +5,18 @@ import { Story } from 'effect/ui/testing'
 import { expect, test } from 'vitest'
 
 import type { ChatLine } from './chatFace'
+import { LoadAround } from './commands'
 // main.ts first: the page's modules import each other.
-import { App, LoadPresence, Message, type Model, initialModel } from './main'
-import { type UnreadMark, markOf, markPage } from './unreadMark'
+import {
+  App,
+  LoadHistory,
+  LoadPresence,
+  MarkRead,
+  Message,
+  type Model,
+  initialModel,
+} from './main'
+import { type UnreadMark, markAround, markOf, markPage } from './unreadMark'
 
 const line = (id: string, mine = false): ChatLine => ({
   id,
@@ -90,5 +99,80 @@ test('it stands while the chat is open, and is not new again in ghost mode', () 
     s.send(Message.ClickedChat({ id: 'a:b' }))
     expect(Option.isNone(s.model.unreadMark)).toBe(true)
     settle()
+  }).pipe(Effect.scoped, Effect.runSync)
+})
+
+test('around the last message read, the line is over the next one of theirs', () => {
+  const mark = { ...begun(5), older: 3, opensHere: false, seeking: '3' }
+  const lines = [line('2'), line('3'), line('4', true), line('5'), line('6')]
+  const after = (item: ChatLine) => Number(item.id) > 3
+  const found = { chatId: 'a:b', messageId: '5', older: 0, opensHere: true }
+  expect(markAround(mark, lines, after)).toEqual(Option.some(found))
+  // The one read is deleted: what comes after it is told by its place.
+  const gone = lines.filter(item => item.id !== '3')
+  expect(markAround(mark, gone, after)).toEqual(Option.some(found))
+  expect(Option.isNone(markAround(mark, lines.slice(0, 3), after))).toBe(true)
+})
+
+const farBehind: Model = UiStruct.evolve(signedIn, {
+  settings: { ghost: false, ghostChats: [], streamer: false },
+  faces: faces =>
+    faces.map(face => ({
+      ...face,
+      unread: 90,
+      readInbox: '10',
+      lines: [],
+    })),
+})
+const newestPage = Message.LoadedHistory({
+  id: 'a:b',
+  lines: [line('99'), line('100')],
+  oldestId: '99',
+})
+
+test('unread messages past the newest page: the chat opens around the last read, and reads nothing before', () => {
+  Effect.gen(function* () {
+    const s = yield* Story.make(App, {})
+    s.given(farBehind)
+      .send(Message.ClickedChat({ id: 'a:b' }))
+      .resolve(LoadPresence, Message.CompletedQuietly())
+      .resolve(LoadHistory, newestPage)
+    const pending = s.pending.map(item => item.command.name)
+    expect(pending).toContain('LoadAround')
+    expect(pending).not.toContain('MarkRead')
+    s.resolve(
+      LoadAround,
+      Message.LoadedAround({
+        id: 'a:b',
+        messageId: '10',
+        lines: [line('9'), line('10'), line('11'), line('12')],
+        oldestId: '9',
+        newest: false,
+        unread: true,
+      }),
+    )
+    expect(Option.getOrThrow(s.model.unreadMark)).toEqual({
+      chatId: 'a:b',
+      messageId: '11',
+      older: 0,
+      opensHere: true,
+    })
+    // No message is highlighted, as one jumped to is.
+    expect(Option.isNone(s.model.jump)).toBe(true)
+    s.resolve(MarkRead, Message.CompletedQuietly())
+  }).pipe(Effect.scoped, Effect.runSync)
+})
+
+test('that place not to be had, the chat stays at its newest and reads them', () => {
+  Effect.gen(function* () {
+    const s = yield* Story.make(App, {})
+    s.given(farBehind)
+      .send(Message.ClickedChat({ id: 'a:b' }))
+      .resolve(LoadPresence, Message.CompletedQuietly())
+      .resolve(LoadHistory, newestPage)
+      .resolve(LoadAround, Message.FailedAround({ id: 'a:b', messageId: '10' }))
+      .resolve(MarkRead, Message.CompletedQuietly())
+    expect(s.model.error).toBe('')
+    expect(s.model.faces[0]?.lines.map(item => item.id)).toEqual(['99', '100'])
   }).pipe(Effect.scoped, Effect.runSync)
 })

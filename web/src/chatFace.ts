@@ -145,6 +145,8 @@ export const Reply = Schema.Struct({
   chatId: Schema.optional(Schema.String),
   sender: Schema.String,
   text: Schema.String,
+  // The text is the part answered, not the whole message's.
+  quoted: Schema.optional(Schema.Boolean),
 })
 export type Reply = typeof Reply.Type
 

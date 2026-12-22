@@ -648,6 +648,14 @@ fn table() -> Vec<Binding> {
         ),
         bind!("A's double tap reaction is {emoji}", chat_view::set_quick),
         bind!("A double taps {msg}", chat_view::double_taps),
+        bind!(
+            "A answers only {text} of {msg} with {text}",
+            chat_view::answers_part
+        ),
+        bind!(
+            "A answers {text} in {chat} with {text}",
+            chat_view::answers_elsewhere
+        ),
         bind!("A starts naming B in {chat}", chat_view::starts_naming),
         bind!(
             "A writes {text} to {chat}, with {text} made bold",
@@ -844,6 +852,7 @@ fn table() -> Vec<Binding> {
         bind!("A sees {text} from A in {chat}", checks::sees, true),
         bind!("{msg} is from B", checks::is_from_b),
         bind!("{msg} quotes {text}", checks::quotes, false),
+        bind!("{msg} quotes only {text}", chat_view::quotes_only),
         bind!("{msg} quotes a deleted message", checks::quotes, true),
         bind!("{msg} now reads {text}, marked edited", checks::now_reads),
         bind!("{msg} keeps its earlier text {text}", checks::keeps_earlier),

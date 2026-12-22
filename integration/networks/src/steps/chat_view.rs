@@ -2,7 +2,7 @@
 //! capabilities of `crm_chat_network::chat_view`.
 
 use anyhow::{anyhow, ensure, Result};
-use crm_chat_core::{Entity, EntityKind, SendOptions, UnseenKind};
+use crm_chat_core::{Entity, EntityKind, Quote, SendOptions, UnseenKind};
 use crm_chat_network::{markup, QuickReaction, Unseen};
 
 use super::Args;
@@ -141,5 +141,55 @@ pub async fn sends_bold(w: &mut World, a: Args) -> Result<()> {
     };
     let marked = markup::write(&text, &[bold], w.a.markup());
     super::a::send_text(w, &chat, &marked, None, &SendOptions::default()).await?;
+    Ok(())
+}
+
+/// A quote of a part of a message, and the answer to it.
+pub async fn answers_part(w: &mut World, a: Args) -> Result<()> {
+    let (part, message) = (a.text(0).to_owned(), a.msg(1)?);
+    let (_, found) = w.find_arrived(&message).await?;
+    let at = found
+        .text
+        .find(&part)
+        .ok_or_else(|| anyhow!("{part:?} is not in {:?}", found.text))?;
+    let before = found.text[..at].encode_utf16().count();
+    let options = SendOptions {
+        quote: Some(Quote {
+            text: part,
+            position: i32::try_from(before).unwrap_or(i32::MAX),
+        }),
+        ..SendOptions::default()
+    };
+    let chat = w.chat_of(&message);
+    super::a::send_text(w, &chat, a.text(2), Some(&found.id), &options).await?;
+    Ok(())
+}
+
+pub async fn quotes_only(w: &mut World, a: Args) -> Result<()> {
+    let message = a.msg(0)?;
+    eventually!(a.bound(), {
+        let (_, found) = w.find(&message).await?;
+        let reply = found.reply.ok_or_else(|| anyhow!("it answers nothing"))?;
+        ensure!(
+            reply.quoted && reply.text == a.text(1),
+            "it quotes {:?} (a part: {})",
+            reply.text,
+            reply.quoted
+        );
+        Ok(())
+    })
+}
+
+pub async fn answers_elsewhere(w: &mut World, a: Args) -> Result<()> {
+    let message = MsgRef {
+        what: Named::Text(a.text(0).to_owned()),
+        chat: None,
+    };
+    let (from, found) = w.find_arrived(&message).await?;
+    let options = SendOptions {
+        reply_chat: Some(from),
+        ..SendOptions::default()
+    };
+    super::a::send_text(w, &a.chat(1)?, a.text(2), Some(&found.id), &options).await?;
     Ok(())
 }

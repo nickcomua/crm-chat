@@ -1203,6 +1203,7 @@ export type Known = {
   readonly still?: Blob | undefined
   /** Files picked together: they go out in this order, one after another. */
   readonly batch?: string | undefined
+  readonly options?: SendOptions | undefined
 }
 
 /**
@@ -1281,6 +1282,9 @@ const upload = async (
     ...(thumbnail === undefined ? {} : { thumbnail }),
     ...song,
     ...(replyTo === undefined ? {} : { replyTo }),
+    ...(known.options === undefined
+      ? {}
+      : { options: sendOptionsArg(known.options) }),
   }
 }
 
@@ -1317,10 +1321,13 @@ export const sendAlbum = async (
   caption: string,
   replyTo?: string,
   batch?: string,
+  options?: SendOptions,
 ): Promise<Array<TdMessage>> =>
   messagesFrom(
-    await inOrder(batch, albumOf(id, files, caption, replyTo), uploads =>
-      accountCall(id, 'send_album', { chatId, uploads }),
+    await inOrder(
+      batch,
+      albumOf(id, files, caption, replyTo, options),
+      uploads => accountCall(id, 'send_album', { chatId, uploads }),
     ),
   )
 
@@ -1330,10 +1337,13 @@ const albumOf = async (
   files: ReadonlyArray<File>,
   caption: string,
   replyTo: string | undefined,
+  options: SendOptions | undefined,
 ): Promise<ReadonlyArray<Prepared>> => {
   const settled = await Promise.allSettled(
     files.map((file, index) =>
-      upload(id, kindForFile(file), file, index === 0 ? caption : '', replyTo),
+      upload(id, kindForFile(file), file, index === 0 ? caption : '', replyTo, {
+        options,
+      }),
     ),
   )
   const uploads = settled.flatMap(result =>

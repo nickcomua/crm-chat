@@ -43,6 +43,7 @@ import {
   moonIcon,
   musicIcon,
   pinIcon,
+  quoteIcon,
   replyIcon,
   searchIcon,
   selectIcon,
@@ -72,6 +73,7 @@ import {
 } from './networks'
 import { canStopPoll, retractIcon, stopPollIcon } from './pollView'
 import { QUICK_REACTIONS, quickReactionSetting } from './reactions'
+import { hasReplyDialog } from './replying'
 import { emojiText, veiled } from './richText'
 import { rowKeys } from './rowKeys'
 import {
@@ -270,6 +272,17 @@ export const messageMenu = (model: Model, h: Html.H<Message>) => {
               replyIcon(h),
               'Reply',
               Message.ClickedReply({ chatId, messageId }),
+              h,
+            )
+          : null,
+        canReply &&
+          line.deleted !== true &&
+          line.text !== '' &&
+          canInChat(model, chatId, 'quoteReplies')
+          ? item(
+              quoteIcon(h),
+              'Quote and reply',
+              Message.ClickedReplyPart({ chatId, messageId }),
               h,
             )
           : null,
@@ -1308,6 +1321,13 @@ export const connectionStatus = (model: Model, h: Html.H<Message>) => {
     )
 }
 
+const titleOf = (model: Model, chatId: string | undefined): string =>
+  chatId === undefined
+    ? ''
+    : (model.accounts
+        .flatMap(account => account.chats)
+        .find(chat => chat.id === chatId)?.title ?? '')
+
 /** Who and what the composer answers, or the message it edits. */
 export const composerBar = (model: Model, chat: Chat, h: Html.H<Message>) => {
   const editing = Option.getOrUndefined(
@@ -1320,7 +1340,12 @@ export const composerBar = (model: Model, chat: Chat, h: Html.H<Message>) => {
   if (target === undefined) {
     return null
   }
-  const line = lineIn(model, chat.id, target.messageId)
+  const line = lineIn(
+    model,
+    (editing === undefined ? reply?.from : undefined) ?? chat.id,
+    target.messageId,
+  )
+  const quote = editing === undefined ? reply?.quote : undefined
   const name =
     editing !== undefined
       ? 'Edit message'
@@ -1328,7 +1353,7 @@ export const composerBar = (model: Model, chat: Chat, h: Html.H<Message>) => {
         ? 'Reply'
         : line.mine
           ? 'Reply to yourself'
-          : `Reply to ${line.sender?.name || chat.title}`
+          : `Reply to ${line.sender?.name || titleOf(model, reply?.from) || chat.title}`
   return h.div
     .class(
       'tg-composer-bar mx-auto flex w-[calc(100%-1.5rem)] max-w-[calc(var(--tg-column)+1rem)] items-center gap-2 rounded-t-xl bg-tg-panel px-3 pt-2 pb-1 md:w-[calc(100%-2rem)]',
@@ -1342,8 +1367,17 @@ export const composerBar = (model: Model, chat: Chat, h: Html.H<Message>) => {
       h.span
         .class('flex shrink-0 text-tg-primary')
         .children(editing === undefined ? replyIcon(h) : editIcon(h)),
-      h.div
-        .class('min-w-0 flex-1 border-l-2 border-tg-primary pl-2')
+      (editing === undefined &&
+      reply !== undefined &&
+      hasReplyDialog(model, reply)
+        ? h.button
+            .attrs({ type: 'button', 'aria-label': 'Reply options' })
+            .on('click', Message.OpenedReplyDialog())
+        : h.div
+      )
+        .class(
+          'min-w-0 flex-1 border-0 border-l-2 border-solid border-tg-primary bg-transparent p-0 pl-2 text-left',
+        )
         .children(
           h.div
             .class('truncate text-[14px] font-semibold text-tg-primary')
@@ -1351,7 +1385,11 @@ export const composerBar = (model: Model, chat: Chat, h: Html.H<Message>) => {
           h.div
             .class('truncate text-[14px] text-tg-muted')
             .children(
-              ...(line === undefined ? [] : emojiText(previewText(line), h)),
+              ...(quote !== undefined
+                ? emojiText(`“${quote.text}”`, h)
+                : line === undefined
+                  ? []
+                  : emojiText(previewText(line), h)),
             ),
         ),
       h.button

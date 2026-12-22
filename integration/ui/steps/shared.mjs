@@ -140,7 +140,7 @@ const tick = async box => {
 }
 
 /** The bubble of a message in the open chat (opening its chat first), now. */
-const bubbleNow = async (w, msg, fallbackChat = undefined) => {
+export const bubbleNow = async (w, msg, fallbackChat = undefined) => {
   const chat = msg.chat ?? fallbackChat ?? w.openChat ?? w.lastChat ?? { kind: 'direct' }
   await w.open(chat)
   const thread = await w.thread()

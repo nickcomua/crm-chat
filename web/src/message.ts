@@ -37,7 +37,9 @@ import { peopleMessages } from './people'
 import { contactMessages, placesMessages } from './places'
 import { pollMessages } from './poll'
 import { reactionMessages } from './reactionsSchema'
+import { replyMessages } from './replySchema'
 import { scheduleMessages } from './scheduled'
+import { SendOptions } from './sendOptions'
 import { sendPreviewMessages } from './sendPreview'
 import { shortcutMessages } from './shortcuts'
 import { storyMessages } from './storySchema'
@@ -139,6 +141,7 @@ export const Message = UiSchema.TaggedEnum({
   ...reactionMessages,
   // Suggestions while a message is written (suggest.ts).
   ...suggestMessages,
+  ...replyMessages,
   // Formatting what is chosen in it (formatting.ts).
   ...formattingMessages,
   // A chat chosen with the keyboard: the list shows its row.
@@ -377,6 +380,7 @@ export const Message = UiSchema.TaggedEnum({
     text: Schema.String,
     error: Schema.String,
     replyTo: Schema.optional(Schema.String),
+    options: Schema.optional(SendOptions),
     sending: outgoingKey,
   },
   // The thread scrolled: its first row shown, and whether its end is in view.
@@ -411,6 +415,8 @@ export const Message = UiSchema.TaggedEnum({
     newest: Schema.Boolean,
     // The message is the chat's first: nothing older to page to.
     start: Schema.optional(Schema.Boolean),
+    // Around the last message read: the unread ones follow it.
+    unread: Schema.optional(Schema.Boolean),
   },
   ClickedScrollDown: {},
   // "Go to the first message" (the chat's menu): the whole history loads to
