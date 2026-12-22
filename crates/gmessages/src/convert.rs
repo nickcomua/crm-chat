@@ -64,25 +64,30 @@ pub fn chat(hub_chat: &mut Chat, conversation: &wire::Conversation) {
             let me = conversation.people.iter().find(|person| person.is_me)?;
             me.sim.as_ref()
         });
+    let others = others(conversation);
     if !conversation.name.is_empty() {
         hub_chat.title.clone_from(&conversation.name);
     } else if hub_chat.title.is_empty() {
-        let people: Vec<String> = conversation
-            .people
-            .iter()
-            .filter(|person| !person.is_me)
-            .map(name)
-            .collect();
+        let people: Vec<String> = others.iter().map(|person| name(person)).collect();
         hub_chat.title = people.join(", ");
     }
     hub_chat.group = conversation.group;
     hub_chat.pinned = conversation.pinned;
     hub_chat.archived = matches!(folder, 2 | 4);
     // Deleted, spam and blocked conversations stay on the phone.
-    hub_chat.left = matches!(folder, 3 | 5..=8);
+    // So does a group this account left; a new one is read-only for a moment,
+    // with this account in it.
+    let out = conversation.group
+        && conversation.read_only
+        && !conversation.people.iter().any(|person| person.is_me);
+    hub_chat.left = matches!(folder, 3 | 5..=8) || out;
     let at = conversation.at / 1000;
     hub_chat.date = hub_chat.date.max(at);
-    if conversation.unread {
+    hub_chat.marked_unread =
+        conversation.unread && conversation.marked > 0 && conversation.marked >= conversation.at;
+    if hub_chat.marked_unread {
+        // Nothing new in it.
+    } else if conversation.unread {
         hub_chat.unread = hub_chat.unread.max(1);
     } else {
         hub_chat.unread = 0;
@@ -94,21 +99,37 @@ pub fn chat(hub_chat: &mut Chat, conversation: &wire::Conversation) {
         "sim": sim.map(|sim| [sim.kind, sim.number]),
         "rcs": conversation.kind == 2,
     });
-    let others: Vec<&wire::Person> = conversation
-        .people
-        .iter()
-        .filter(|person| !person.is_me)
-        .collect();
-    if let (false, [other]) = (conversation.group, others.as_slice()) {
-        let id = other.id.clone().unwrap_or_default();
-        let number = if other.shown_number.is_empty() {
-            id.number
-        } else {
-            other.shown_number.clone()
-        };
-        hub_chat.extra["with"] = json!({ "id": id.id, "number": number, "name": name(other) });
+    let known: Vec<Value> = others.iter().map(|person| known(person)).collect();
+    if conversation.group {
+        hub_chat.extra["people"] = json!(known);
+    } else if let [other] = known.as_slice() {
+        hub_chat.extra["with"] = other.clone();
     }
     hub_chat.extra["blocked"] = json!(folder == 6);
+}
+
+/// Whom a conversation is with. The phone lists some of them twice, once as
+/// someone who is not to be seen.
+pub fn others(conversation: &wire::Conversation) -> Vec<&wire::Person> {
+    let all = conversation.people.iter().filter(|person| !person.is_me);
+    let seen: Vec<&wire::Person> = all.clone().filter(|person| person.visible).collect();
+    if seen.is_empty() {
+        all.collect()
+    } else {
+        seen
+    }
+}
+
+/// What is kept of a person with their conversation.
+fn known(person: &wire::Person) -> Value {
+    let id = person.id.clone().unwrap_or_default();
+    json!({
+        "id": id.id,
+        "number": id.number,
+        "shown": person.shown_number,
+        "name": name(person),
+        "contact": person.contact,
+    })
 }
 
 /// The person id this account writes under in a chat.
@@ -379,7 +400,14 @@ pub fn format(mime: &str) -> i32 {
         "application/pdf" => 25,
         "text/html" => 27,
         "application/msword" => 28,
+        "application/vnd.openxmlformats-officedocument.wordprocessingml.document" => 29,
+        "application/vnd.openxmlformats-officedocument.presentationml.presentation" => 30,
+        "application/vnd.ms-powerpoint" => 31,
+        "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" => 32,
+        "application/vnd.ms-excel" => 33,
+        "application/vnd.android.package-archive" => 34,
         "application/zip" => 35,
+        "application/java-archive" => 36,
         "text/calendar" => 40,
         _ => match mime.split('/').next() {
             Some("image") => 7,

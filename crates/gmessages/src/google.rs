@@ -3,11 +3,12 @@
 //! account's phones, and the person picks on the phone the emoji shown
 //! here. The keys come from a handshake with the phone (`ukey2`).
 //!
-//! Two things Google's own page sends are left out, and this app has no
-//! switch for them: a statement by which the page vouches for being
-//! Google's, and the result of a check that only runs in that page
-//! (BotGuard). Where a phone or Google insists on one, the login ends and
-//! says so (`docs/plans/new-networks.md`).
+//! Google's own page also sends the result of a check that runs in it
+//! (BotGuard): `check` runs that in a browser window, once a login. One
+//! thing the page sends is left out, and this app has no switch for it: a
+//! statement by which the page vouches for being Google's. Where a phone
+//! insists on it, or Google does not take the check's result, the login ends
+//! and says so (`docs/plans/new-networks.md`).
 
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -22,6 +23,7 @@ use prost::Message as _;
 use tokio::sync::{mpsc, Notify};
 use url::Url;
 
+use crate::check::{self, CheckWindow};
 use crate::client::{Pace, FROM_PHONE, SILENCE};
 use crate::convert::ME;
 use crate::crypto::{self, Keys};
@@ -49,6 +51,8 @@ const PHONES: [i64; 2] = [1, 4];
 /// the likely reason when none answers.
 const LONG_AWAY: i64 = 2 * DAY;
 const DAY: i64 = 24 * 60 * 60 * 1_000_000;
+/// How long Google may take to end a login that came to nothing.
+const FORGET_WAIT: Duration = Duration::from_secs(10);
 
 const ENDED: &str = "Google did not accept this login. Log in again";
 const SEVERAL: &str = "The window was logged in to more than one Google account. Log in again with only the one that is on your phone";
@@ -67,6 +71,18 @@ const NO_QUESTION: &str = "Your phone could not show its question. Update Google
 const NOT_WAITING: &str =
     "Your phone does not wait for the emoji any more. Open Google Messages on it and log in again";
 const STRANGE: &str = "Your phone wants to pair in a way this app does not know yet";
+
+/// The end of a login Google refuses with code 49. `ran`: why its check did
+/// not run, if it did not.
+fn unproven(ran: Option<&str>) -> Error {
+    let what = match ran {
+        None => "This time Google asked for the result of its own page's check (code 49). Its check ran here, but Google did not accept the result".to_owned(),
+        Some(why) => format!("This time Google asked for the result of its own page's check (code 49), and the check did not run here: {why}"),
+    };
+    Error::new(format!(
+        "{what}. The login stopped, and nothing of it is kept. Google does not ask every time: one more try later, not right away, may go through"
+    ))
+}
 
 pub fn login_page() -> LoginPage {
     LoginPage {
@@ -114,6 +130,15 @@ pub async fn log_out(hosts: &Hosts, browser: &Browser) -> Result<()> {
         return Err(Error::new("Google did not end the login"));
     }
     Ok(())
+}
+
+/// Ends a login that came to nothing at Google too, as far as Google hears
+/// it: the window it was made in is gone.
+async fn forget(hosts: &Hosts, browser: &Browser) {
+    let ended = tokio::time::timeout(FORGET_WAIT, log_out(hosts, browser)).await;
+    if !matches!(ended, Ok(Ok(()))) {
+        tracing::debug!("a refused login was not ended at Google");
+    }
 }
 
 fn is_phone(one: &Registration) -> bool {
@@ -319,6 +344,7 @@ fn refused(failed: Failed) -> Error {
 pub async fn pair(
     hosts: &Hosts,
     pace: Pace,
+    window: Option<&Arc<dyn CheckWindow>>,
     login: WindowLogin,
     desk: LoginDesk,
 ) -> Result<Identity> {
@@ -334,15 +360,32 @@ pub async fn pair(
 
     let mut session = Session::new();
     let device = format!("messages-web-{}", new_id().replace('-', ""));
-    let known = match relay.sign_in(&device, None).await {
+    // This first question registers nothing yet.
+    let known = match relay.sign_in(&device, None, None).await {
         Ok(answer) => answer.registrations,
+        Err(Failed::Proof(_)) => {
+            forget(hosts, &browser).await;
+            return Err(unproven(Some("Google asked before the login was that far")));
+        }
         Err(failed) => return Err(refused(failed)),
     };
     let phone = choose(&known)?;
-    let here = relay
-        .sign_in(&device, Some(session.renewal.public()?))
-        .await
-        .map_err(refused)?;
+    // Google's page sends its check's result with this one, asked or not. Not
+    // every account needs it: where it cannot be had, the relay decides.
+    let proof = check::prove(window, &browser, check::For::SignIn).await;
+    if let Err(why) = &proof {
+        tracing::warn!("Google's check did not run: {why}");
+    }
+    let key = Some(session.renewal.public()?);
+    let here = match relay.sign_in(&device, key, proof.as_ref().ok()).await {
+        Ok(here) => here,
+        // Once: another try is the person's to make.
+        Err(Failed::Proof(_)) => {
+            forget(hosts, &browser).await;
+            return Err(unproven(proof.err().as_deref()));
+        }
+        Err(failed) => return Err(refused(failed)),
+    };
     if here.token.is_empty() || here.browser.source.is_empty() {
         return Err(Error::new(
             "Google did not take this computer in. Try again",
@@ -356,6 +399,7 @@ pub async fn pair(
     };
     session.browser = here.browser;
     session.account.registration.clone_from(&phone.id);
+    session.account.device = device;
 
     let (heard, answers) = mpsc::unbounded_channel();
     let open = Notify::new();

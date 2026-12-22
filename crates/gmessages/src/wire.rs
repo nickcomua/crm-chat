@@ -196,14 +196,22 @@ pub enum Action {
     ListConversations = 1,
     ListMessages = 2,
     SendMessage = 3,
+    ListContacts = 6,
+    /// The conversation with these numbers, begun when there is none.
+    Converse = 9,
     MarkRead = 10,
     Typing = 12,
     UpdateConversation = 15,
     /// Makes this browser the one that gets updates; they come under it.
     Updates = 16,
+    LeaveGroup = 19,
     Ping = 22,
     DeleteMessage = 23,
+    /// Pictures of contacts, by the contact's id.
+    ContactFaces = 29,
     FullSizeImage = 36,
+    /// Pictures of people in conversations, by the person's id there.
+    Faces = 37,
     React = 38,
     PairFirst = 44,
     PairLast = 45,
@@ -340,11 +348,143 @@ pub struct Change {
 pub struct UpdateConversation {
     #[prost(message, optional, tag = "1")]
     pub change: Option<Change>,
-    /// 5 mute, 6 unmute.
+    /// 1 delete, 2 unblock, 5 mute, 6 unmute, 7 block, 14 mark unread.
     #[prost(int32, tag = "2")]
     pub action: i32,
     #[prost(string, tag = "3")]
     pub conversation: String,
+    #[prost(message, optional, tag = "5")]
+    pub block: Option<Block>,
+    /// Which one again, with every action but the change above.
+    #[prost(message, optional, tag = "6")]
+    pub about: Option<About>,
+}
+
+/// Goes with a block; what it says is not known.
+#[derive(Clone, PartialEq, Message)]
+pub struct Block {
+    #[prost(bool, tag = "2")]
+    pub yes: bool,
+}
+
+#[derive(Clone, PartialEq, Message)]
+pub struct About {
+    #[prost(string, tag = "1")]
+    pub conversation: String,
+    /// Whom it is with, where it is with one person.
+    #[prost(string, optional, tag = "3")]
+    pub number: Option<String>,
+}
+
+// Contacts, and conversations begun.
+
+#[derive(Clone, PartialEq, Message)]
+pub struct Number {
+    /// 2 for every number sent.
+    #[prost(int32, tag = "1")]
+    pub kind: i32,
+    #[prost(string, tag = "2")]
+    pub number: String,
+    #[prost(string, tag = "3")]
+    pub again: String,
+    /// As the phone shows it.
+    #[prost(string, optional, tag = "4")]
+    pub shown: Option<String>,
+}
+
+/// A contact of the phone's: one for each of their numbers.
+#[derive(Clone, PartialEq, Message)]
+pub struct Contact {
+    /// The id the person has in conversations.
+    #[prost(string, tag = "1")]
+    pub person: String,
+    #[prost(string, tag = "2")]
+    pub name: String,
+    #[prost(message, optional, tag = "3")]
+    pub number: Option<Number>,
+    #[prost(string, tag = "8")]
+    pub other_name: String,
+    #[prost(string, tag = "11")]
+    pub id: String,
+}
+
+/// The last three are what Messages for web sends: 1, 350 and 50.
+#[derive(Clone, PartialEq, Message)]
+pub struct ListContacts {
+    #[prost(string, tag = "3")]
+    pub page: String,
+    #[prost(int32, tag = "5")]
+    pub one: i32,
+    #[prost(int32, tag = "6")]
+    pub most: i32,
+    #[prost(int32, tag = "7")]
+    pub count: i32,
+}
+
+#[derive(Clone, PartialEq, Message)]
+pub struct Contacts {
+    #[prost(message, repeated, tag = "2")]
+    pub contacts: Vec<Contact>,
+    #[prost(string, tag = "3")]
+    pub next: String,
+}
+
+#[derive(Clone, PartialEq, Message)]
+pub struct Converse {
+    #[prost(message, repeated, tag = "2")]
+    pub numbers: Vec<Number>,
+    /// An RCS group's name.
+    #[prost(string, optional, tag = "3")]
+    pub name: Option<String>,
+    /// Make an RCS group: only once the phone has answered 3.
+    #[prost(bool, optional, tag = "4")]
+    pub rcs_group: Option<bool>,
+}
+
+#[derive(Clone, PartialEq, Message)]
+pub struct Conversed {
+    #[prost(message, optional, tag = "2")]
+    pub conversation: Option<Conversation>,
+    /// 1 done, 3 this would be an RCS group: to be asked for as one.
+    #[prost(int32, tag = "3")]
+    pub status: i32,
+}
+
+#[derive(Clone, PartialEq, Message)]
+pub struct LeaveGroup {
+    #[prost(string, tag = "2")]
+    pub conversation: String,
+    #[prost(message, optional, tag = "3")]
+    pub sim: Option<Sim>,
+}
+
+#[derive(Clone, PartialEq, Message)]
+pub struct WantedFaces {
+    #[prost(string, repeated, tag = "1")]
+    pub ids: Vec<String>,
+}
+
+#[derive(Clone, PartialEq, Message)]
+pub struct FaceData {
+    #[prost(bytes = "vec", tag = "3")]
+    pub image: Vec<u8>,
+    #[prost(message, optional, tag = "5")]
+    pub size: Option<Size>,
+}
+
+#[derive(Clone, PartialEq, Message)]
+pub struct Face {
+    /// As it was asked for.
+    #[prost(string, tag = "1")]
+    pub id: String,
+    #[prost(message, optional, tag = "2")]
+    pub data: Option<FaceData>,
+}
+
+#[derive(Clone, PartialEq, Message)]
+pub struct Faces {
+    #[prost(message, repeated, tag = "1")]
+    pub faces: Vec<Face>,
 }
 
 #[derive(Clone, PartialEq, Message)]
@@ -463,6 +603,12 @@ pub struct Person {
     pub is_me: bool,
     #[prost(message, optional, tag = "7")]
     pub sim: Option<Sim>,
+    /// Not so for a second entry of someone, which is no member.
+    #[prost(bool, tag = "8")]
+    pub visible: bool,
+    /// Their contact on the phone.
+    #[prost(string, tag = "10")]
+    pub contact: String,
     #[prost(string, tag = "15")]
     pub shown_number: String,
 }
@@ -493,6 +639,9 @@ pub struct Conversation {
     /// 1 inbox, 2 and 4 archived, 3 and 8 deleted, 5 spam, 6 blocked.
     #[prost(int32, tag = "12")]
     pub folder: i32,
+    /// A group this account left, or for a moment a new one.
+    #[prost(bool, tag = "13")]
+    pub read_only: bool,
     #[prost(string, tag = "17")]
     pub latest: String,
     #[prost(message, repeated, tag = "20")]
@@ -502,6 +651,9 @@ pub struct Conversation {
     pub kind: i32,
     #[prost(bool, tag = "26")]
     pub pinned: bool,
+    /// When it was marked unread, in microseconds.
+    #[prost(int64, tag = "28")]
+    pub marked: i64,
     #[prost(message, optional, tag = "31")]
     pub other_id: Option<OtherId>,
     #[prost(message, optional, tag = "32")]

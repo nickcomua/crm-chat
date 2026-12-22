@@ -248,7 +248,17 @@ const ownFeatures: Readonly<Record<Network, ReadonlyArray<Feature>>> = {
   // Signal: voice messages. Muting, pinning and archiving stay on the phone.
   signal: ['voice', 'resend'],
   // Google Messages: SMS, MMS and RCS through the phone.
-  googlemessages: ['voice', 'mute', 'archive', 'resend'],
+  googlemessages: [
+    'voice',
+    'mute',
+    'archive',
+    'markUnread',
+    'deleteChat',
+    'groupAdmin',
+    'people',
+    'profilePhotos',
+    'resend',
+  ],
   // Google Chat: text, files, reactions, edits and deletes.
   googlechat: ['resend'],
   // Slack: files and voice messages; muting is this device's own.

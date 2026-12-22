@@ -61,6 +61,14 @@ impl LoginPage {
     #[cfg(any(target_os = "android", test))]
     pub(crate) fn asks_for_desktop_site(&self) -> bool {
         self.label != crate::trait_login::GOOGLE_MESSAGES.label
+            && self.label != crate::google_check::PAGE.label
+    }
+
+    /// Whether the desktop keeps the window out of sight: nobody has to do
+    /// anything in it.
+    #[cfg(any(desktop, test))]
+    pub(crate) fn hidden(&self) -> bool {
+        self.label == crate::google_check::PAGE.label
     }
 
     /// Whether the window, or a frame in its page, may load `url`: the two
@@ -181,6 +189,7 @@ mod shell {
                     .title(login.title)
                     .inner_size(480.0, 760.0)
                     .devtools(false)
+                    .visible(!login.hidden())
                     // Each account logs in from a clean browser.
                     .incognito(true)
                     .build()
@@ -190,7 +199,9 @@ mod shell {
                 let shown = login.clone();
                 window
                     .with_webview(move |webview| {
-                        crate::login_browser::prepare(&webview.inner(), move |url| shown.allows(url));
+                        crate::login_browser::prepare(&webview.inner(), move |url| {
+                            shown.allows(url)
+                        });
                     })
                     .map_err(text)?;
             }

@@ -8,12 +8,12 @@ use std::time::Duration;
 
 use base64::engine::general_purpose::STANDARD as BASE64;
 use base64::Engine;
-use crm_chat_account_kit::model::Message;
+use crm_chat_account_kit::model::{Chat, Message};
 use crm_chat_account_kit::{
     async_trait, Accounts, Client, DeleteScope, End, Features, Hub, Identity, LoginDesk, OutFile,
     Outgoing, Protocol, Sent,
 };
-use crm_chat_core::{Activity, MediaKind, Person, PersonAction, Relation};
+use crm_chat_core::{Activity, MediaKind, Person, PersonAction, PhotoPage, Sending};
 use crm_chat_network::{Error, LoginKind, LoginPage, Result, WindowLogin};
 use crm_chat_web_session::Browser;
 use futures::StreamExt;
@@ -21,10 +21,12 @@ use prost::Message as _;
 use serde_json::{json, Value};
 use tokio::sync::oneshot;
 
+use crate::check::{self, CheckWindow};
 use crate::convert::{self, State};
 use crate::crypto;
 use crate::google;
 use crate::pblite::{self, at, Items};
+use crate::people::Book;
 use crate::relay::{new_id, uuid_of, Failed, Hosts, Relay};
 use crate::session::{now, Session};
 use crate::wire::{self, Action};
@@ -69,18 +71,69 @@ static FEATURES: Features = Features {
     archive: true,
     read_receipts: true,
     delivery_receipts: true,
-    // Into the phone's Deleted folder, as its own "Delete" does.
+    // "Mark as unread", which the phone's own app shows too.
+    mark_unread: true,
+    // As the phone's own "Delete" does; an RCS group is left first.
     delete_chat: true,
-    // Who a conversation is with, and blocking them on the phone. Finding
-    // numbers and starting conversations is not here yet
-    // (docs/plans/networks-features.md).
+    // Of RCS or MMS, as the phone finds. Only RCS groups can be left.
+    groups: true,
+    // The phone's contacts and typed numbers; blocking them on the phone.
     people: true,
+    // The pictures the phone's contacts have.
+    photos: true,
     ..Features::NONE
 };
 
 /// The accounts (paired phones), each in a directory of `root`.
 pub fn accounts(root: impl Into<PathBuf>) -> Accounts<GoogleMessages> {
     Accounts::new(root, GoogleMessages::default())
+}
+
+/// The same, where the shell can run Google's check in a browser window.
+pub fn accounts_with(
+    root: impl Into<PathBuf>,
+    window: Arc<dyn CheckWindow>,
+) -> Accounts<GoogleMessages> {
+    let network = GoogleMessages {
+        window: Some(window),
+        ..GoogleMessages::default()
+    };
+    Accounts::new(root, network)
+}
+
+// What is done about a conversation, by the phone's numbers.
+const DELETE: i32 = 1;
+const UNBLOCK: i32 = 2;
+const MUTE: i32 = 5;
+const UNMUTE: i32 = 6;
+const BLOCK: i32 = 7;
+const MARK_UNREAD: i32 = 14;
+
+/// The number a private conversation is with.
+fn number_of(chat: &Chat) -> Option<String> {
+    let number = chat.extra["with"]["number"].as_str()?;
+    (!number.is_empty()).then(|| number.to_owned())
+}
+
+fn message_of(
+    chat: &Chat,
+    id: &str,
+    parts: Vec<wire::Part>,
+    reply: Option<String>,
+) -> wire::SendMessage {
+    wire::SendMessage {
+        conversation: chat.id.clone(),
+        payload: Some(wire::Payload {
+            temporary: id.to_owned(),
+            conversation: chat.id.clone(),
+            sender: convert::sender_in(chat),
+            parts,
+            temporary_again: id.to_owned(),
+        }),
+        sim: convert::sim_of(chat),
+        temporary: id.to_owned(),
+        reply: reply.map(|message| wire::ReplyTo { message }),
+    }
 }
 
 /// How long things are waited for; the tests wait less.
@@ -116,6 +169,8 @@ impl Default for Pace {
 pub struct GoogleMessages {
     pub(crate) hosts: Hosts,
     pub(crate) pace: Pace,
+    /// Where Google's check runs; without it, requests go without its result.
+    pub(crate) window: Option<Arc<dyn CheckWindow>>,
 }
 
 #[async_trait]
@@ -150,7 +205,7 @@ impl Protocol for GoogleMessages {
     }
 
     async fn after_window(&self, login: WindowLogin, desk: LoginDesk) -> Result<Identity> {
-        google::pair(&self.hosts, self.pace, login, desk).await
+        google::pair(&self.hosts, self.pace, self.window.as_ref(), login, desk).await
     }
 
     async fn open(&self, dir: &Path, hub: Hub) -> Result<Arc<dyn Client>> {
@@ -165,6 +220,8 @@ impl Protocol for GoogleMessages {
             dir: dir.to_owned(),
             hub,
             pace: self.pace,
+            window: self.window.clone(),
+            unproven: Mutex::default(),
             renewing: tokio::sync::Mutex::default(),
             waiting: Mutex::default(),
             taken: Mutex::default(),
@@ -175,6 +232,8 @@ impl Protocol for GoogleMessages {
             listed: AtomicBool::new(false),
             elsewhere: AtomicBool::new(false),
             silent: AtomicBool::new(false),
+            book: tokio::sync::Mutex::default(),
+            held_faces: Mutex::default(),
         }))
     }
 }
@@ -182,13 +241,13 @@ impl Protocol for GoogleMessages {
 /// An incoming item the phone sent.
 pub(crate) const FROM_PHONE: i64 = 19;
 
-fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
+pub(crate) fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
     mutex
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner)
 }
 
-struct Phone {
+pub(crate) struct Phone {
     relay: tokio::sync::Mutex<Relay>,
     /// Where a login by Google account has its cookies.
     google: Arc<Browser>,
@@ -196,8 +255,12 @@ struct Phone {
     learned: AtomicBool,
     session: Mutex<Session>,
     dir: PathBuf,
-    hub: Hub,
+    pub(crate) hub: Hub,
     pace: Pace,
+    window: Option<Arc<dyn CheckWindow>>,
+    /// Why Google did not renew the login for want of its check's result: not
+    /// asked again until the person connects the account anew.
+    unproven: Mutex<Option<String>>,
     renewing: tokio::sync::Mutex<()>,
     /// Requests the phone has not answered yet.
     waiting: Mutex<HashMap<String, oneshot::Sender<wire::Response>>>,
@@ -216,21 +279,28 @@ struct Phone {
     elsewhere: AtomicBool,
     /// The page was told that the phone does not answer.
     silent: AtomicBool,
+    pub(crate) book: tokio::sync::Mutex<Option<Book>>,
+    /// Pictures of people that came and are not written to a file yet.
+    pub(crate) held_faces: Mutex<HashMap<String, Vec<u8>>>,
 }
 
 /// How a connection ends whose login the relay was asked about.
 fn end(failed: Failed) -> End {
     match failed {
         Failed::Unknown => End::LoggedOut,
-        Failed::Proof | Failed::NotAllowed => End::Refused(Error::from(failed).to_string()),
+        Failed::Proof(_) | Failed::NotAllowed => End::Refused(Error::from(failed).to_string()),
         Failed::Other(why) => End::Lost(why),
     }
 }
 
 /// The relay refuses single requests now and then: only the long poll and the
-/// renewal end a login.
+/// renewal end a login. Asked for Google's proof, though, nothing here tries
+/// again by itself.
 fn lost(failed: Failed) -> End {
-    End::Lost(Error::from(failed).to_string())
+    match failed {
+        Failed::Proof(_) => end(failed),
+        failed => End::Lost(Error::from(failed).to_string()),
+    }
 }
 
 impl Phone {
@@ -252,7 +322,19 @@ impl Phone {
         if !session.wants_renewal() {
             return Ok(session);
         }
-        match self.relay().await.renew(&session).await {
+        if let Some(why) = lock(&self.unproven).clone() {
+            return Err(Failed::Proof(why));
+        }
+        let relay = self.relay().await;
+        let mut answer = relay.renew(&session, None).await;
+        if matches!(answer, Err(Failed::Proof(_))) {
+            // Asked for once, with the result of a check run for this.
+            answer = self.renew_with_proof(&relay, &session).await;
+        }
+        if let Err(Failed::Proof(why)) = &answer {
+            *lock(&self.unproven) = Some(why.clone());
+        }
+        match answer {
             Ok((token, life)) => {
                 let mut kept = lock(&self.session);
                 kept.set_token(token, life);
@@ -265,6 +347,26 @@ impl Phone {
             Err(Failed::Other(_)) if session.token_until > now() => Ok(session),
             Err(failed) => Err(failed),
         }
+    }
+
+    async fn renew_with_proof(
+        &self,
+        relay: &Relay,
+        session: &Session,
+    ) -> Result<(Vec<u8>, i64), Failed> {
+        let what = check::For::Renewal(&session.account.device);
+        let why = match check::prove(self.window.as_ref(), &self.google, what).await {
+            Ok(proof) => match relay.renew(session, Some(&proof)).await {
+                Err(Failed::Proof(_)) => {
+                    "its check ran here, but Google did not accept the result".to_owned()
+                }
+                answer => return answer,
+            },
+            Err(why) => format!("the check did not run here: {why}"),
+        };
+        Err(Failed::Proof(format!(
+            "Google renews this login only with the result of its own page's check (code 49), and {why}. The app does not ask again by itself. Try again later, or log in again"
+        )))
     }
 
     // Requests.
@@ -298,7 +400,7 @@ impl Phone {
             .map_err(Error::from)
     }
 
-    async fn ask<A: prost::Message + Default>(
+    pub(crate) async fn ask<A: prost::Message + Default>(
         &self,
         action: Action,
         body: &impl prost::Message,
@@ -361,7 +463,7 @@ impl Phone {
     }
 
     /// Takes the updates back from another browser: the person acts here.
-    async fn awake(&self) -> Result<()> {
+    pub(crate) async fn awake(&self) -> Result<()> {
         if self.elsewhere.swap(false, Ordering::Relaxed) {
             self.hub.trouble("");
             self.activate().await?;
@@ -495,6 +597,7 @@ impl Phone {
                 self.hub.trouble(ELSEWHERE);
             }
             Some(2) if self.elsewhere.swap(false, Ordering::Relaxed) => self.hub.trouble(""),
+            Some(17) => self.contacts_changed().await,
             _ => {}
         }
         Ok(())
@@ -503,7 +606,7 @@ impl Phone {
     // What the phone has.
 
     /// Answers when the chat's messages held here are behind the phone's.
-    fn keep_chat(&self, mut conversation: wire::Conversation) -> Result<bool> {
+    pub(crate) fn keep_chat(&self, mut conversation: wire::Conversation) -> Result<bool> {
         convert::complete_conversation(&mut conversation);
         if conversation.id.is_empty() {
             return Ok(false);
@@ -578,7 +681,7 @@ impl Phone {
     }
 
     /// Fetches a page of messages. Those after `since` are news.
-    async fn fetch(
+    pub(crate) async fn fetch(
         &self,
         chat: &str,
         before: Option<&Message>,
@@ -738,6 +841,9 @@ impl Phone {
             tracing::debug!("the chats were not fetched: {error}");
             tokio::time::sleep(self.pace.ping).await;
         }
+        if let Err(error) = self.chat_faces().await {
+            tracing::debug!("the contacts' pictures were not fetched: {error}");
+        }
         loop {
             tokio::time::sleep(self.pace.ping).await;
             let was_silent = self.silent.load(Ordering::Relaxed);
@@ -803,6 +909,7 @@ impl Client for Phone {
         self.hub.updating();
         self.unreadable.store(0, Ordering::Relaxed);
         self.elsewhere.store(false, Ordering::Relaxed);
+        *lock(&self.unproven) = None;
         let end = tokio::select! {
             end = self.listen() => end,
             end = self.acknowledging() => end,
@@ -819,64 +926,44 @@ impl Client for Phone {
             .hub
             .find_chat(&message.chat)?
             .ok_or_else(|| Error::new("Not a chat of this account"))?;
-        let mut parts = Vec::new();
+        let words = |text: String| wire::Part {
+            words: Some(wire::Words { text }),
+            ..Default::default()
+        };
+        let (mut parts, mut after) = (Vec::new(), None);
         if let Some(file) = message.file {
             parts.push(self.upload(file).await?);
         }
         if !message.text.is_empty() {
-            parts.push(wire::Part {
-                words: Some(wire::Words { text: message.text }),
-                ..Default::default()
-            });
+            // RCS has no words under a file: they are a message of their own.
+            if !parts.is_empty() && chat.extra["rcs"] == true {
+                after = Some(message.text);
+            } else {
+                parts.push(words(message.text));
+            }
         }
         let id = temporary(&message.local);
-        let request = wire::SendMessage {
-            conversation: message.chat.clone(),
-            payload: Some(wire::Payload {
-                temporary: id.clone(),
-                conversation: message.chat,
-                sender: convert::sender_in(&chat),
-                parts,
-                temporary_again: id.clone(),
-            }),
-            sim: convert::sim_of(&chat),
-            temporary: id.clone(),
-            // SMS has no replies: it goes as a plain message there.
-            reply: message
-                .reply
-                .filter(|to| to.extra.get("kind").and_then(Value::as_i64) == Some(4))
-                .map(|to| wire::ReplyTo {
-                    message: convert::whole(&to.id).to_owned(),
-                }),
-        };
+        // SMS has no replies: it goes as a plain message there.
+        let reply = message
+            .reply
+            .filter(|to| to.extra.get("kind").and_then(Value::as_i64) == Some(4))
+            .map(|to| convert::whole(&to.id).to_owned());
         let at = now();
         lock(&self.sent).insert(id.clone(), None);
-        let answer: Result<wire::SendAnswer> = self.ask(Action::SendMessage, &request).await;
+        let answer = self.hand_over(&chat, &id, parts, reply).await;
         let own = lock(&self.sent).remove(&id).flatten();
-        if let Some(own) = own {
-            return Ok(Sent {
-                id: own,
-                at,
-                pending: false,
-                extra: Value::Null,
-            });
-        }
-        match answer {
-            Ok(answer) if answer.status == 1 => {}
-            Ok(answer) if answer.status == 4 => {
-                return Err(Error::new(
-                    "Google Messages is not your phone's texting app",
-                ))
-            }
-            Ok(_) => return Err(Error::new("Your phone did not take the message")),
-            // The relay has it, and hands it over once the phone is back.
-            Err(error) if error.text() == NO_ANSWER => {}
-            Err(error) => return Err(error),
+        // The phone's own copy says more than its answer.
+        let taken = match (&own, answer) {
+            (Some(_), _) => true,
+            (None, answer) => answer?,
+        };
+        if let Some(text) = after {
+            self.words_after(&chat, text, at + 1, taken).await?;
         }
         Ok(Sent {
-            id,
+            pending: own.is_none(),
+            id: own.unwrap_or(id),
             at,
-            pending: true,
             extra: Value::Null,
         })
     }
@@ -958,12 +1045,18 @@ impl Client for Phone {
     }
 
     async fn set_muted(&self, chat: &str, muted: bool) -> Result<()> {
-        self.change(wire::UpdateConversation {
-            change: None,
-            action: if muted { 5 } else { 6 },
-            conversation: chat.to_owned(),
-        })
-        .await
+        self.act(chat, if muted { MUTE } else { UNMUTE }, None)
+            .await
+    }
+
+    async fn set_marked_unread(&self, chat: &str, unread: bool) -> Result<()> {
+        if unread {
+            return self.act(chat, MARK_UNREAD, None).await;
+        }
+        match self.hub.last_message(chat)? {
+            Some(last) => self.read(chat, &last, &[]).await,
+            None => Ok(()),
+        }
     }
 
     async fn set_archived(&self, chat: &str, archived: bool) -> Result<()> {
@@ -972,66 +1065,59 @@ impl Client for Phone {
                 conversation: chat.to_owned(),
                 folder: Some(if archived { 2 } else { 1 }),
             }),
-            action: 0,
             conversation: chat.to_owned(),
+            ..Default::default()
         })
         .await
     }
 
-    /// The phone's "Delete": the conversation goes to its Deleted folder,
-    /// for this phone only.
+    /// The phone's "Delete", for this phone only. A group of RCS is left
+    /// first: it would come back with its next message.
     async fn delete_chat(&self, chat: &str, everyone: bool) -> Result<()> {
         if everyone {
             return Err(Error::new(
                 "A text conversation is deleted on your phone only",
             ));
         }
-        self.change(wire::UpdateConversation {
-            change: Some(wire::Change {
-                conversation: chat.to_owned(),
-                folder: Some(3),
-            }),
-            action: 0,
-            conversation: chat.to_owned(),
+        let row = self
+            .hub
+            .find_chat(chat)?
+            .ok_or_else(|| Error::new("The chat is not here any more"))?;
+        let leaves = row.group && row.extra["rcs"] == true && !row.left;
+        if leaves {
+            self.leave(&row).await?;
+            self.hub.chat(chat, |row| row.left = true)?;
+        }
+        let deleted = self.act(chat, DELETE, number_of(&row)).await;
+        deleted.map_err(|error| {
+            if leaves {
+                Error::new(format!(
+                    "You left the group, but it is not deleted: {error}"
+                ))
+            } else {
+                error
+            }
         })
-        .await
     }
 
-    async fn find_people(&self, _: &str) -> Result<Vec<Person>> {
-        Err(Error::new(
-            "Finding numbers is not here yet: start the conversation on your phone",
-        ))
+    async fn create_group(&self, title: &str, members: &[String]) -> Result<String> {
+        self.group_of(title, members).await
+    }
+
+    async fn leave_group(&self, chat: &str) -> Result<()> {
+        let row = self
+            .hub
+            .find_chat(chat)?
+            .ok_or_else(|| Error::new("The chat is not here any more"))?;
+        self.leave(&row).await
+    }
+
+    async fn find_people(&self, query: &str) -> Result<Vec<Person>> {
+        self.search(query).await
     }
 
     async fn person(&self, user: &str) -> Result<Person> {
-        let row = self
-            .with(user)?
-            .ok_or_else(|| Error::new("There is no conversation with them here"))?;
-        let with = &row.extra["with"];
-        let text = |key: &str| with[key].as_str().unwrap_or_default().to_owned();
-        let blocked = row.extra["blocked"] == true;
-        let number = text("number");
-        Ok(Person {
-            user: user.to_owned(),
-            name: text("name"),
-            phones: if number.is_empty() {
-                Vec::new()
-            } else {
-                vec![number]
-            },
-            relation: if blocked {
-                Relation::Blocked
-            } else {
-                Relation::None
-            },
-            actions: vec![if blocked {
-                PersonAction::Unblock
-            } else {
-                PersonAction::Block
-            }],
-            chat_id: (!row.left).then_some(row.id),
-            ..Person::default()
-        })
+        self.who(user).await
     }
 
     async fn user_of_chat(&self, chat: &str) -> Result<Option<String>> {
@@ -1043,19 +1129,14 @@ impl Client for Phone {
     /// conversation's own "Block" does; unblocking undoes it.
     async fn relate(&self, user: &str, action: PersonAction, _: &str) -> Result<Person> {
         let code = match action {
-            PersonAction::Block => 7,
-            PersonAction::Unblock => 9,
+            PersonAction::Block => BLOCK,
+            PersonAction::Unblock => UNBLOCK,
             _ => return Err(Error::new("Only blocking is done about a number")),
         };
         let row = self
             .with(user)?
             .ok_or_else(|| Error::new("There is no conversation with them here"))?;
-        self.change(wire::UpdateConversation {
-            change: None,
-            action: code,
-            conversation: row.id.clone(),
-        })
-        .await?;
+        self.act(&row.id, code, number_of(&row)).await?;
         let blocked = action == PersonAction::Block;
         self.hub.chat(&row.id, |row| {
             row.extra["blocked"] = json!(blocked);
@@ -1065,10 +1146,15 @@ impl Client for Phone {
     }
 
     async fn person_chat(&self, user: &str) -> Result<String> {
-        let row = self.with(user)?.filter(|row| !row.left);
-        row.map(|row| row.id).ok_or_else(|| {
-            Error::new("Write to them first from your phone: this app starts no conversations yet")
-        })
+        self.chat_with(user).await
+    }
+
+    async fn profile_photos(&self, user: &str, from: Option<&str>) -> Result<PhotoPage> {
+        match from {
+            // A contact has one.
+            Some(_) => Ok(PhotoPage::default()),
+            None => self.photos(user).await,
+        }
     }
 
     async fn history(&self, chat: &str, before: Option<&Message>) -> Result<bool> {
@@ -1080,6 +1166,9 @@ impl Client for Phone {
     }
 
     async fn download(&self, source: &Value) -> Result<Vec<u8>> {
+        if source.get("face").is_some() {
+            return self.face(source).await;
+        }
         let text = |name: &str| pblite::read_text(&source[name]);
         let key = |name: &str| BASE64.decode(text(name)).unwrap_or_default();
         let (mut id, mut secret) = (text("id"), key("key"));
@@ -1142,13 +1231,76 @@ impl Client for Phone {
 }
 
 impl Phone {
-    /// The one-to-one conversation with someone, also a blocked one.
-    fn with(&self, user: &str) -> Result<Option<crm_chat_account_kit::model::Chat>> {
-        Ok(self
-            .hub
-            .chats()?
-            .into_iter()
-            .find(|row| !row.group && row.extra["with"]["id"] == user))
+    /// Hands the phone a message. Answers whether the phone took it; if not,
+    /// the relay has it, and hands it over once the phone is back.
+    async fn hand_over(
+        &self,
+        chat: &Chat,
+        id: &str,
+        parts: Vec<wire::Part>,
+        reply: Option<String>,
+    ) -> Result<bool> {
+        let request = message_of(chat, id, parts, reply);
+        let answer: Result<wire::SendAnswer> = self.ask(Action::SendMessage, &request).await;
+        match answer {
+            Ok(answer) if answer.status == 1 => Ok(true),
+            Ok(answer) if answer.status == 4 => Err(Error::new(
+                "Google Messages is not your phone's texting app",
+            )),
+            Ok(_) => Err(Error::new("Your phone did not take the message")),
+            Err(error) if error.text() == NO_ANSWER => Ok(false),
+            Err(error) => Err(error),
+        }
+    }
+
+    /// Sends the words that belong to a file sent just now. The file is on
+    /// its way: what goes wrong with them is said at their own row.
+    async fn words_after(&self, chat: &Chat, text: String, at: i64, awake: bool) -> Result<()> {
+        let id = new_id();
+        self.hub.message(
+            Message {
+                id: id.clone(),
+                chat: chat.id.clone(),
+                at,
+                outgoing: true,
+                sender: convert::ME.to_owned(),
+                text: text.clone(),
+                sending: Some(Sending::Pending),
+                ..Message::default()
+            },
+            None,
+        )?;
+        let parts = vec![wire::Part {
+            words: Some(wire::Words { text }),
+            ..Default::default()
+        }];
+        let sent = if awake {
+            self.hand_over(chat, &id, parts, None).await.map(drop)
+        } else {
+            // It did not answer for the file: no second wait.
+            let request = message_of(chat, &id, parts, None);
+            self.tell(Action::SendMessage, &request).await
+        };
+        match sent {
+            Ok(()) => Ok(()),
+            Err(error) => self.hub.failed(&chat.id, &id, error.text(), true),
+        }
+    }
+
+    /// Does one of the numbered actions about a conversation; `number` is
+    /// whom it is with, where the action is about them too.
+    async fn act(&self, chat: &str, action: i32, number: Option<String>) -> Result<()> {
+        self.change(wire::UpdateConversation {
+            change: None,
+            action,
+            conversation: chat.to_owned(),
+            block: (action == BLOCK).then_some(wire::Block { yes: true }),
+            about: Some(wire::About {
+                conversation: chat.to_owned(),
+                number,
+            }),
+        })
+        .await
     }
 
     async fn change(&self, change: wire::UpdateConversation) -> Result<()> {

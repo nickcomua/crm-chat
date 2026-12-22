@@ -605,6 +605,11 @@ impl<P: Protocol> Accounts<P> {
                 let shown = login.shown.borrow().clone();
                 return Ok(shown.map(|shown| step(id, shown)));
             }
+            // Nor does it try again what failed: that is for the person, who
+            // begins anew.
+            if let Some(error) = lock(&self.failed).get(id) {
+                return Err(error.clone());
+            }
             files::private_dir(&dir)?;
             let waiting = Shown::Emoji(String::new());
             let (sender, shown) = watch::channel(Some(waiting.clone()));

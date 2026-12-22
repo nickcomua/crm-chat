@@ -384,7 +384,7 @@ fn strayed(page: &LoginPage, login: &WindowLogin) -> bool {
 }
 
 /// Sends a window to `page`.
-fn go_script(page: &str) -> String {
+pub(crate) fn go_script(page: &str) -> String {
     format!(
         "(() => {{ location.assign({}); return true; }})()",
         serde_json::Value::from(page)
@@ -545,7 +545,7 @@ fn read(
     }))
 }
 
-fn cookie(cookie: tauri::webview::Cookie<'static>) -> WindowCookie {
+pub(crate) fn cookie(cookie: tauri::webview::Cookie<'static>) -> WindowCookie {
     WindowCookie {
         name: cookie.name().to_owned(),
         value: cookie.value().to_owned(),

@@ -3,10 +3,15 @@
 //! sends, which a real phone may not (`docs/plans/new-networks.md`).
 
 use std::collections::BTreeMap;
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
 
 use crm_chat_core::{Account, AuthStep, Connection};
-use crm_chat_network::{BrowserIdentity, LoginKind, LoginMethod, WindowCookie, WindowLogin};
+use crm_chat_network::{
+    async_trait, BrowserIdentity, LoginKind, LoginMethod, WindowCookie, WindowLogin,
+};
 
+use crate::check::{CheckPage, CheckWindow, Checked};
 use crate::fake::{text, with_ann, Fake, OLD_PHONE, PHONE};
 use crate::session::{now, COOKIES, FILE};
 use crate::tests::{network, until, Setup};
@@ -354,7 +359,7 @@ async fn a_window_with_several_accounts_is_refused() {
 #[tokio::test]
 async fn googles_own_refusals_are_said_as_they_are() {
     for (code, detail, word) in [
-        (7, 49, "only its own web page can give"),
+        (7, 49, "code 49"),
         (7, 3, "does not let this Google account"),
         (16, 0, "did not accept this login"),
     ] {
@@ -434,4 +439,146 @@ async fn logging_in_again_renews_the_account_and_keeps_its_chats() {
     assert_eq!(account.chats.len(), 1);
     setup.ready().await;
     assert_eq!(setup.network.restore().await.unwrap().len(), 1);
+}
+
+/// A browser window whose check answers `says`.
+struct Window {
+    says: Result<serde_json::Value, String>,
+    asked: Mutex<Vec<CheckPage>>,
+}
+
+impl Window {
+    fn new(says: Result<serde_json::Value, String>) -> Arc<Self> {
+        Arc::new(Self {
+            says,
+            asked: Mutex::default(),
+        })
+    }
+
+    fn proves() -> Arc<Self> {
+        Self::new(Ok(
+            serde_json::json!({ "state": "done", "token": "result", "salt": "SALT" }),
+        ))
+    }
+
+    fn asked(&self) -> Vec<CheckPage> {
+        self.asked.lock().unwrap().clone()
+    }
+}
+
+#[async_trait]
+impl CheckWindow for Window {
+    async fn check(&self, page: CheckPage) -> Result<Checked, String> {
+        self.asked.lock().unwrap().push(page);
+        let state = serde_json::from_value(self.says.clone()?).unwrap();
+        let window = window("", &[]);
+        Ok(Checked {
+            state,
+            cookies: window.cookies,
+            identity: window.identity,
+        })
+    }
+}
+
+#[tokio::test]
+async fn the_checks_result_goes_with_the_registration_once() {
+    let fake = Fake::start().await;
+    fake.wants_proof(true);
+    let window = Window::proves();
+    let setup = Setup::with(fake, window.clone());
+    setup.log_in("a").await;
+    setup.ready().await;
+    let sent = serde_json::json!(["result", "U0FMVA==", 1, null]);
+    assert_eq!(setup.fake.proofs(), [sent]);
+    let asked = window.asked();
+    assert_eq!(asked.len(), 1);
+    let page = &asked[0];
+    assert!(page.script.contains("selfId"));
+    assert!(page.cookies.iter().any(|cookie| cookie.name == "SAPISID"));
+}
+
+#[tokio::test]
+async fn code_49_ends_a_login_once_and_for_all_and_leaves_nothing() {
+    let failing = || Window::new(Err("the page did not open".to_owned()));
+    let odd = || {
+        Window::new(Ok(
+            serde_json::json!({ "state": "failed", "why": "the check did not load" }),
+        ))
+    };
+    for (window, word) in [
+        (Some(Window::proves()), "did not accept"),
+        (Some(failing()), "the page did not open"),
+        (Some(odd()), "the check did not load"),
+        (None, "no browser window"),
+    ] {
+        let fake = Fake::start().await;
+        fake.wants_proof(false);
+        let setup = match window.clone() {
+            Some(window) => Setup::with(fake, window),
+            None => Setup::new(fake).await,
+        };
+        setup.window_done("a").await;
+        let why = setup.fails("a").await;
+        assert!(why.contains("code 49") && why.contains(word), "{why}");
+        assert!(why.contains("one more try later"), "{why}");
+        // Not by itself, whoever looks at the window again meanwhile.
+        let login = window_login(&setup);
+        let again = setup.network.finish_window("a", login).await;
+        assert_eq!(again.unwrap_err().text(), why);
+        tokio::time::sleep(Duration::from_millis(100)).await;
+        assert_eq!(setup.fake.proofs().len(), 1);
+        assert!(window.is_none_or(|window| window.asked().len() == 1));
+        assert!(!setup.fake.paired());
+        assert_eq!(setup.fake.logged_out(), 1, "ended at Google too");
+        // The person's own next try is a login like any other.
+        setup.fake.wants_proof(true);
+        let step = setup.network.begin_login("a", LoginMethod::Window).await;
+        assert!(matches!(step, Ok(AuthStep::Window { .. })));
+    }
+}
+
+fn window_login(setup: &Setup) -> WindowLogin {
+    window(&format!("{}/web/config", setup.fake.address), &ALL)
+}
+
+#[tokio::test]
+async fn a_check_that_does_not_run_stops_no_login_google_lets_through() {
+    let window = Window::new(Err("no window".to_owned()));
+    let setup = Setup::with(Fake::start().await, window);
+    setup.log_in("a").await;
+    assert_eq!(setup.fake.proofs(), [serde_json::Value::Null]);
+}
+
+#[tokio::test]
+async fn a_renewal_carries_the_checks_result_once_it_is_asked_for() {
+    for takes in [true, false] {
+        let fake = Fake::start().await;
+        fake.short_tokens();
+        let window = Window::proves();
+        let setup = Setup::with(fake, window.clone());
+        setup.window_done("a").await;
+        let emoji = setup.emoji("a").await;
+        setup.fake.wants_proof(takes);
+        setup.fake.tap(&emoji);
+        setup.authorized("a").await;
+        let wanted = if takes {
+            Connection::Ready
+        } else {
+            Connection::Refused
+        };
+        until("the end of the renewal", || async {
+            (setup.network.connection("a").await.ok()? == wanted).then_some(())
+        })
+        .await;
+        tokio::time::sleep(Duration::from_millis(200)).await;
+        // At the registration, the renewal without, and the one with it.
+        let result = |asked: serde_json::Value| serde_json::json!(["result", "U0FMVA==", 1, asked]);
+        let [first, without, with] = setup.fake.proofs().try_into().expect("three calls");
+        assert_eq!(first, result(serde_json::Value::Null));
+        assert!(without.is_null());
+        assert_eq!(with, result(1.into()));
+        let asked = window.asked();
+        assert_eq!(asked.len(), 2);
+        assert!(asked[1].script.contains("messages-web-"));
+    }
 }

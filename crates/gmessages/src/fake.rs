@@ -46,6 +46,11 @@ struct World {
     refuse: bool,
     /// Answers a sent message only after its copy went out.
     copy_first: bool,
+    contacts: Vec<wire::Contact>,
+    /// Pictures, by the id of a person or a contact.
+    faces: HashMap<String, Vec<u8>>,
+    /// New groups are RCS ones, once asked for as such.
+    rcs_groups: bool,
     account: Account,
 }
 
@@ -63,6 +68,10 @@ struct Account {
     seen: i64,
     /// How Google refuses the account: an error's code and Tachyon's.
     refuses: Option<(i64, i64)>,
+    /// Google wants its check's result: whether it takes the one it gets.
+    wants_proof: Option<bool>,
+    /// The results that came with a registration or a renewal.
+    proofs: Vec<Value>,
     /// How the phone does, by code: at the first message, or the last.
     turns_down: Option<(bool, i32)>,
     /// Which emoji and keys the phone settles for.
@@ -123,11 +132,29 @@ pub fn person(id: &str, name: &str, number: &str, is_me: bool) -> wire::Person {
             id: id.to_owned(),
         }),
         full_name: name.to_owned(),
+        visible: true,
         is_me,
         sim: is_me.then_some(wire::Sim { kind: 2, number: 1 }),
         ..Default::default()
     }
 }
+
+pub fn contact(id: &str, person: &str, name: &str, number: &str) -> wire::Contact {
+    wire::Contact {
+        id: id.to_owned(),
+        person: person.to_owned(),
+        name: name.to_owned(),
+        number: Some(wire::Number {
+            kind: 2,
+            number: number.to_owned(),
+            ..Default::default()
+        }),
+        ..Default::default()
+    }
+}
+
+/// A number the phone begins no conversation with.
+pub const NO_NUMBER: &str = "+15550199";
 
 /// A conversation of this account (person 1) with Ann (person 2).
 pub fn with_ann(id: &str) -> wire::Conversation {
@@ -276,6 +303,18 @@ impl Fake {
         self.world().refuse = refuse;
     }
 
+    pub fn knows(&self, contacts: Vec<wire::Contact>) {
+        self.world().contacts = contacts;
+    }
+
+    pub fn has_face(&self, id: &str, image: &[u8]) {
+        self.world().faces.insert(id.to_owned(), image.to_vec());
+    }
+
+    pub fn rcs_groups(&self) {
+        self.world().rcs_groups = true;
+    }
+
     pub fn copy_first(&self) {
         self.world().copy_first = true;
     }
@@ -309,6 +348,16 @@ impl Fake {
 
     pub fn google_refuses(&self, code: i64, detail: i64) {
         self.world().account.refuses = Some((code, detail));
+    }
+
+    /// From now on Google wants its check's result, and takes it or not.
+    pub fn wants_proof(&self, takes: bool) {
+        self.world().account.wants_proof = Some(takes);
+    }
+
+    /// What came for a result with each registration and renewal, in turn.
+    pub fn proofs(&self) -> Vec<Value> {
+        self.world().account.proofs.clone()
     }
 
     /// The phone turns pairings down with `why`, at once or in place of
@@ -441,7 +490,7 @@ impl Fake {
             return self.files(stream, &ask).await;
         }
         assert_eq!(ask.headers["origin"], "https://messages.google.com");
-        let refused = self.google(&ask);
+        let refused = self.google(&ask).or_else(|| self.proof(method, &ask.body));
         if let Some((code, detail)) = refused {
             let kind = "type.googleapis.com/x.TachyonError";
             let said = json!([code, "no", [[kind, [detail]]]]).to_string();
@@ -489,14 +538,34 @@ impl Fake {
         world.account.refuses
     }
 
+    /// Looks at the check's result where Google does.
+    fn proof(&self, method: &str, body: &[u8]) -> Option<(i64, i64)> {
+        let at_proof: &[usize] = match method {
+            "SignInGaia" => &[2, 39],
+            "RegisterRefresh" => &[13, 39],
+            _ => return None,
+        };
+        let ask: Value = serde_json::from_slice(body).unwrap();
+        let proof = at(&ask, at_proof).clone();
+        if method == "SignInGaia" && at(&ask, &[2, 36]).is_null() {
+            assert!(proof.is_null(), "nothing is registered yet");
+            return None;
+        }
+        let mut world = self.world();
+        if method == "RegisterRefresh" && !proof.is_null() {
+            assert_eq!(at(&ask, &[13, 1, 2]), &json!(world.account.device));
+        }
+        world.account.proofs.push(proof.clone());
+        let takes = world.account.wants_proof?;
+        (proof.is_null() || !takes).then_some((7, 49))
+    }
+
     fn sign_in(&self, body: &[u8]) -> Vec<u8> {
         let ask: Value = serde_json::from_slice(body).unwrap();
         let device = pblite::read_text(at(&ask, &[2, 1, 2]));
         assert!(device.starts_with("messages-web-") && device.len() == 45);
         assert_eq!(at(&ask, &[1, 3]), "GDitto");
         assert_eq!(at(&ask, &[4]), "GDitto");
-        // What only Google's own page can say is not made up.
-        assert!(at(&ask, &[2, 39]).is_null());
         let mut world = self.world();
         let phones: Vec<Value> = world
             .account
@@ -799,6 +868,66 @@ impl World {
         self.account.asks = Some((request.id.clone(), ask.attempt));
     }
 
+    fn converse(&mut self, ask: &wire::Converse) -> wire::Conversed {
+        let numbers: Vec<&str> = ask.numbers.iter().map(|one| one.number.as_str()).collect();
+        assert!(ask
+            .numbers
+            .iter()
+            .all(|n| n.kind == 2 && n.again == n.number));
+        if numbers.contains(&NO_NUMBER) {
+            return wire::Conversed::default();
+        }
+        let group = numbers.len() > 1;
+        if group && self.rcs_groups && ask.rcs_group != Some(true) {
+            return wire::Conversed {
+                conversation: None,
+                status: 3,
+            };
+        }
+        let held = self.conversations.iter().find(|held| {
+            let with = |p: &wire::Person| p.id.as_ref().is_some_and(|id| id.number == numbers[0]);
+            !group && !held.group && held.people.iter().any(with)
+        });
+        let conversation = held.cloned().unwrap_or_else(|| {
+            let mut people = vec![person("1", "Me", "+15550100", true)];
+            people.extend(numbers.iter().map(|number| {
+                let known = self.contacts.iter().find(|one| {
+                    let has = one.number.as_ref();
+                    has.is_some_and(|has| has.number == *number)
+                });
+                let known = known.cloned().unwrap_or_default();
+                let id = if known.person.is_empty() {
+                    format!("p{number}")
+                } else {
+                    known.person
+                };
+                wire::Person {
+                    contact: known.id,
+                    ..person(&id, &known.name, number, false)
+                }
+            }));
+            wire::Conversation {
+                id: format!("new-{}", self.conversations.len()),
+                name: ask.name.clone().unwrap_or_default(),
+                me: "1".to_owned(),
+                folder: 1,
+                kind: if group && !self.rcs_groups { 1 } else { 2 },
+                group,
+                // As a new group is for a moment.
+                read_only: group,
+                people,
+                ..Default::default()
+            }
+        });
+        if held.is_none() {
+            self.conversations.push(conversation.clone());
+        }
+        wire::Conversed {
+            conversation: Some(conversation),
+            status: 1,
+        }
+    }
+
     /// What the phone does with a request.
     fn asked(&mut self, request: &wire::Request) {
         if self.asleep {
@@ -891,8 +1020,43 @@ impl World {
                     return;
                 }
             }
+            6 => {
+                let ask = wire::ListContacts::decode(&body[..]).unwrap();
+                assert_eq!((ask.one, ask.most, ask.count), (1, 350, 50));
+                // Two at a time.
+                let from: usize = ask.page.parse().unwrap_or(0);
+                let page = self.contacts.iter().skip(from).take(2);
+                wire::Contacts {
+                    contacts: page.cloned().collect(),
+                    next: if from + 2 < self.contacts.len() {
+                        (from + 2).to_string()
+                    } else {
+                        String::new()
+                    },
+                }
+                .encode_to_vec()
+            }
+            9 => self
+                .converse(&wire::Converse::decode(&body[..]).unwrap())
+                .encode_to_vec(),
+            29 | 37 => {
+                let ask = wire::WantedFaces::decode(&body[..]).unwrap();
+                let faces = ask.ids.into_iter().filter_map(|id| {
+                    let image = self.faces.get(&id)?.clone();
+                    let size = Some(wire::Size {
+                        width: 96,
+                        height: 96,
+                    });
+                    let data = Some(wire::FaceData { image, size });
+                    Some(wire::Face { id, data })
+                });
+                wire::Faces {
+                    faces: faces.collect(),
+                }
+                .encode_to_vec()
+            }
             22 => Vec::new(),
-            23 => wire::Success2 { success: true }.encode_to_vec(),
+            19 | 23 => wire::Success2 { success: true }.encode_to_vec(),
             15 | 38 => ok1,
             other => panic!("the phone was asked {other}"),
         };
