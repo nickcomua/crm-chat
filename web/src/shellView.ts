@@ -77,6 +77,7 @@ import {
 } from './networks'
 import {
   byOrder,
+  chatRowKeys,
   chatSearchBar,
   composerBar,
   composerPanel,
@@ -1310,9 +1311,8 @@ export const chatShell = (model: Model, h: Html.H<Message>) => {
                   VirtualList(h, {
                     key: 'chat-list',
                     props: {
-                      count: items.length,
                       itemSize: 72,
-                      keys: items.map(chat => chat.id),
+                      keys: chatRowKeys(model.faces, items),
                       initialCount: 16,
                     },
                     onEmit: {

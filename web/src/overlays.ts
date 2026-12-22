@@ -16,6 +16,7 @@ import { contactsSettings } from './addressBookView'
 import {
   type BackfillStatus,
   type ChatLine,
+  type StoredFace,
   faceFor,
   facesById,
   fileKey,
@@ -611,7 +612,31 @@ const byOrder = (model: Pick<Model, 'accounts' | 'faces'>) => {
   }
 }
 
-export { byOrder }
+/**
+ * The keys the chat list's virtual list knows its rows by, in `byOrder`'s
+ * order. It keeps the topmost row in view where it is on the screen, found
+ * again by its key, so the keys say what stays put when chats move:
+ *
+ * - The first row's key is the place's, whichever chat has it: while it
+ *   shows, the list is at its top and stays there, and a chat that moves up
+ *   comes into view.
+ * - Any other row's is its chat's and what the chat is sorted by: the rows on
+ *   the screen stay when others come before them, and a chat that itself
+ *   moves away does not take the list along.
+ */
+const chatRowKeys = (
+  faces: ReadonlyArray<StoredFace>,
+  chats: ReadonlyArray<Chat>,
+): ReadonlyArray<string> =>
+  chats.map(({ id }, index) => {
+    if (index === 0) {
+      return 'first'
+    }
+    const { pinned, order, date } = faceFor(faces, id)
+    return `${id} ${pinned === true} ${order} ${date}`
+  })
+
+export { byOrder, chatRowKeys }
 
 /** A chat row's menu: pin, archive, mute, mark read, snooze, remind me. */
 export const chatMenu = (model: Model, h: Html.H<Message>) => {
