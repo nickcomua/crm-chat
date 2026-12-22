@@ -1201,7 +1201,10 @@ pub(crate) async fn call(network: &dyn Network, command: &str, a: &Args) -> Resu
                 .delete_group(&a.id()?, &a.chat()?)
                 .await?,
         ),
-        _ => Err(Error::new(format!("no such network command: {command}"))),
+        _ => match crm_chat_network::commands::answer(n, command, &a.0).await {
+            Some(answer) => answer,
+            None => Err(Error::new(format!("no such network command: {command}"))),
+        },
     }
 }
 

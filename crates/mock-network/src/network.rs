@@ -1376,6 +1376,13 @@ impl Network for MockNetwork {
     fn carrier_text(&self) -> Option<&dyn crm_chat_network::CarrierTexts> {
         self.has(v::CARRIER_TEXTS).then_some(self as _)
     }
+    /// `groups.rs`.
+    fn write_rules(&self) -> Option<&dyn crm_chat_network::WriteRules> {
+        self.has(v::WRITE_RULES).then_some(self as _)
+    }
+    fn moderation(&self) -> Option<&dyn crm_chat_network::Moderation> {
+        self.has(v::MODERATION).then_some(self as _)
+    }
     fn joining(&self) -> Option<&dyn Joining> {
         self.has(v::JOIN).then_some(self as _)
     }
@@ -2421,8 +2428,8 @@ impl Forums for MockNetwork {
     }
 }
 
-/// A chat A makes, with A in it.
-fn new_chat(key: &str, kind: ChatKind, title: &str, owner: &str) -> ChatData {
+/// A chat its owner makes, with nobody else in it.
+pub(crate) fn new_chat(key: &str, kind: ChatKind, title: &str, owner: &str) -> ChatData {
     let mut chat: ChatData = serde_json::from_value(serde_json::json!({
         "key": key, "kind": kind, "title": title, "username": "", "description": "",
         "dialog": null, "members": [owner], "owner": owner, "messages": [], "next_id": crate::world::ID_STEP,

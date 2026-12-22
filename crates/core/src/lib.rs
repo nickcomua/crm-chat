@@ -12,6 +12,7 @@ mod actions;
 mod bio;
 mod carriage;
 mod details;
+mod groups;
 mod join;
 mod later;
 mod link_preview;
@@ -36,6 +37,7 @@ pub use actions::{MessageActions, Translation};
 pub use bio::{BioRule, BioText};
 pub use carriage::{Carriage, Closed};
 pub use details::{DetailsFile, DetailsForward, DetailsPeer, MessageDetails};
+pub use groups::{AdminRight, MemberRight, Role, WriteRule};
 pub use join::{InviteInfo, Joined, LinkTarget, Membership};
 pub use later::{Later, LaterChange, LaterFile, Reminder, Snooze, LATER_FILE};
 pub use link_preview::{LinkMedia, LinkPreview};
@@ -349,6 +351,7 @@ mod generated_types {
                 .unwrap_or(""),
             include_str!("actions.rs"),
             include_str!("details.rs"),
+            include_str!("groups.rs"),
             include_str!("join.rs"),
             include_str!("later.rs"),
             include_str!("link_preview.rs"),

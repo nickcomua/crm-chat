@@ -258,6 +258,9 @@ pub struct ChatData {
     pub carriage: Option<crm_chat_core::Carriage>,
     #[serde(default)]
     pub one_way: bool,
+    /// Who may do what in it (`crate::groups`).
+    #[serde(default)]
+    pub rights: crate::groups::Rights,
     pub last_seq: u64,
     /// The one of A's accounts whose chat it is; all of them otherwise
     /// (`crate::heavy`).
@@ -304,6 +307,7 @@ impl ChatData {
             protected: false,
             carriage: None,
             one_way: false,
+            rights: Default::default(),
             last_seq: 0,
             account: None,
             photo: None,
@@ -1728,8 +1732,12 @@ impl State {
             return Err(bad(format!("{} is not in this chat", name_of(&user))));
         }
         let comment = thread.as_deref().is_some_and(|t| t.starts_with('c'));
-        if chat.kind == ChatKind::Channel && chat.owner != user && !comment {
+        let posts = chat.may(&user, crm_chat_core::AdminRight::Post);
+        if chat.kind == ChatKind::Channel && !posts && !comment {
             return Err(bad("You cannot write in this channel"));
+        }
+        if !comment {
+            self.takes(key, who, &content)?;
         }
         // A big file too: its client answers for the whole send, upload and all.
         let at_once = self.rt.refuses_at_once || sends.is_some_and(Sends::refuses_at_once);
