@@ -37,6 +37,7 @@ import { contactMessages, placesMessages } from './places'
 import { pollMessages } from './poll'
 import { scheduleMessages } from './scheduled'
 import { sendPreviewMessages } from './sendPreview'
+import { shortcutMessages } from './shortcuts'
 import { storyMessages } from './storySchema'
 import {
   Account,
@@ -124,6 +125,10 @@ export const Message = UiSchema.TaggedEnum({
   ...ownBioMessages,
   // What goes through the phone's carrier (carriageSchema.ts).
   ...carriageMessages,
+  // The keyboard shortcuts and their settings (shortcuts.ts).
+  ...shortcutMessages,
+  // A chat chosen with the keyboard: the list shows its row.
+  PressedChat: { id: Schema.String },
   // A long bio in a chat's profile: all of it, or its first lines.
   ToggledProfileBio: {},
   UpdatedPhone: { value: Secret },

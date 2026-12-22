@@ -147,7 +147,9 @@ import { SendOptions } from './sendOptions'
 import { SendPreviewState, batchesOf } from './sendPreview'
 import * as SendPreview from './sendPreviewView'
 import * as SenderSearch from './senderSearch'
-import { chatShell, folderTabs, loadingShell } from './shellView'
+import { chatShell, loadingShell } from './shellView'
+import * as Shortcuts from './shortcutActions'
+import { ShortcutCapture, ShortcutSettings } from './shortcuts'
 import { LOGIN_KEYS, givesKeys, takesKeys } from './slackLogin'
 import * as Shelf from './stickerShelf'
 import * as Stories from './stories'
@@ -221,6 +223,8 @@ export const Settings = Schema.Struct({
   onePerPerson: Schema.optional(Schema.Boolean),
   // The phone's address book was imported: read again while allowed.
   phoneContacts: Schema.optional(Schema.Boolean),
+  // The keyboard shortcuts changed from the usual ones (shortcuts.ts).
+  shortcuts: Schema.optional(ShortcutSettings),
 })
 export type Settings = typeof Settings.Type
 
@@ -552,6 +556,10 @@ export const Model = Schema.Struct({
   settings: Settings,
   settingsOpen: Schema.Boolean,
   settingsTab: SettingsTab,
+  // The shortcut in the settings that waits for its new keys.
+  shortcutCapture: Schema.Option(ShortcutCapture),
+  // The chat chosen last with the keyboard, whose row the list shows.
+  listScroll: Schema.Struct({ id: Schema.String, nonce: Schema.Number }),
   // Which account is it for? (accountManager.ts)
   accountChooser: Schema.Option(AccountChooser),
   // "Go to the first message" loading a chat's whole history: how far, of
@@ -3637,8 +3645,27 @@ const showStickerTab = (
       )
 }
 
+/** The composer takes a message's text to edit it. */
+const startEdit = (
+  $: Component.Step<Model, Message, never>,
+  chatId: string,
+  messageId: string,
+): Component.Step<Model, Message, never> => {
+  const line = lineIn($.model, chatId, messageId)
+  return line === undefined
+    ? $
+    : storeDraft($).evolve({
+        messageMenu: Option.none(),
+        reply: Option.none(),
+        editing: Option.some({ chatId, messageId }),
+        composerFocus: asked => asked + 1,
+        // Its formatting as markdown, so the edit keeps it.
+        draft: markdownOf(line.text, line.entities),
+      })
+}
+
 /** New settings: applied, and kept for the next visit. */
-const storeSettings = (
+export const storeSettings = (
   $: Component.Step<Model, Message, never>,
   settings: Settings,
 ): Component.Step<Model, Message, never> =>
@@ -3809,6 +3836,19 @@ export const update = AppDef.update({
   ...OwnPhotos.ownPhotoUpdates({ loadFiles }),
   // The account's own bio (ownBio.ts).
   ...OwnBio.ownBioUpdates,
+  // The keyboard shortcuts (shortcutActions.ts).
+  ...Shortcuts.shortcutUpdates,
+  PressedChat: ($, { id }) =>
+    openChatStep(
+      $.evolve({ listScroll: ({ nonce }) => ({ id, nonce: nonce + 1 }) }),
+      id,
+    ),
+  CheckedEditLast: ($, { chatId, messageId, canEdit }) =>
+    !Option.contains($.model.maybeOpenChatId, chatId) || $.model.draft !== ''
+      ? $
+      : canEdit
+        ? startEdit($, chatId, messageId)
+        : $.evolve({ notice: 'This message cannot be edited' }),
   // What goes through the phone's carrier (carriage.ts).
   ...Carriage.carriageUpdates,
   // The composer's attach menu (attachMenu.ts).
@@ -4083,7 +4123,13 @@ export const update = AppDef.update({
       openSaved,
     ),
   ClickedAccounts: $ => openSettings($, 'Accounts'),
-  ClickedSettingsTab: ($, { tab }) => $.evolve({ settingsTab: tab }),
+  ClickedSettingsTab: ($, { tab }) =>
+    $.evolve({
+      ...closedMenus,
+      settingsOpen: true,
+      settingsTab: tab,
+      shortcutCapture: Option.none(),
+    }),
   ClosedAccountChooser: $ => $.evolve({ accountChooser: Option.none() }),
   ChoseAccount: ($, { accountId }) => {
     const chooser = Option.getOrUndefined($.model.accountChooser)
@@ -5650,19 +5696,7 @@ export const update = AppDef.update({
     }),
   ClickedCancelReply: $ => $.evolve({ reply: Option.none() }),
   // The composer takes the message's text; Send saves it.
-  ClickedEdit: ($, { chatId, messageId }) => {
-    const line = lineIn($.model, chatId, messageId)
-    return line === undefined
-      ? $
-      : storeDraft($).evolve({
-          messageMenu: Option.none(),
-          reply: Option.none(),
-          editing: Option.some({ chatId, messageId }),
-          composerFocus: asked => asked + 1,
-          // Its formatting as markdown, so the edit keeps it.
-          draft: markdownOf(line.text, line.entities),
-        })
-  },
+  ClickedEdit: ($, { chatId, messageId }) => startEdit($, chatId, messageId),
   ClickedCancelEdit: $ => editLeft($),
   EditedMessage: ($, { chatId, line }) =>
     loadLineAssets(
@@ -6420,7 +6454,8 @@ export const update = AppDef.update({
     })
   },
   ClickedSettings: $ => openSettings($, 'General'),
-  ClosedSettings: $ => $.evolve({ settingsOpen: false }),
+  ClosedSettings: $ =>
+    $.evolve({ settingsOpen: false, shortcutCapture: Option.none() }),
   ToggledGhost: $ =>
     storeSettings($, { ...$.model.settings, ghost: !$.model.settings.ghost }),
   ToggledGhostChat: ($, { chatId }) => {
@@ -6736,6 +6771,8 @@ export const initialModel: Model = {
   ownPhotos: Option.none(),
   carrierTexts: {},
   ownBio: Option.none(),
+  shortcutCapture: Option.none(),
+  listScroll: { id: '', nonce: 0 },
   chatInfos: {},
   profile: Option.none(),
   roundVideo: Option.none(),
@@ -6855,7 +6892,7 @@ const storedSettings = (): Settings => {
   }
 }
 
-const showLogin = (model: Model): boolean =>
+export const showLogin = (model: Model): boolean =>
   model.login._tag !== 'Closed' || Array.isReadonlyArrayEmpty(model.accounts)
 
 /**
@@ -7350,62 +7387,6 @@ const onlineSubscriptions = (model: Model) =>
         )
       })
 
-/** Ctrl+1 selects All, Ctrl+2 to Ctrl+8 the next folder tabs, as in Telegram Desktop. */
-/**
- * The page's keyboard shortcuts, in one Subscription: every `shortcuts`
- * listens under the same key, and two Subscriptions sharing a key fail the
- * page (it went blank when the viewer opened over the folder shortcuts).
- * The media viewer's keys while it is open; otherwise Ctrl+1 for All and
- * Ctrl+2 to Ctrl+8 for the next folder tabs, and Esc for what is open on
- * top (a menu, a dialog, the profile).
- */
-const keyboardShortcuts = (model: Model) => {
-  if (Option.isNone(model.viewer) && Option.isSome(model.stories.viewer)) {
-    return [
-      HtmlSubscription.shortcuts([
-        { key: 'Escape', message: Message.ClosedStories(), whileTyping: true },
-        { key: 'ArrowLeft', message: Message.SteppedStory({ step: -1 }) },
-        { key: 'ArrowRight', message: Message.SteppedStory({ step: 1 }) },
-      ]),
-    ]
-  }
-  if (Option.isSome(model.viewer)) {
-    return [
-      HtmlSubscription.shortcuts([
-        {
-          key: 'Escape',
-          message: Message.ClosedViewer(),
-          whileTyping: true,
-        },
-        { key: 'ArrowLeft', message: Message.SteppedViewer({ step: -1 }) },
-        { key: 'ArrowRight', message: Message.SteppedViewer({ step: 1 }) },
-      ]),
-    ]
-  }
-  const folders =
-    model.starting || showLogin(model) || model.archiveOpen
-      ? []
-      : folderTabs(model)
-          .slice(0, 8)
-          .map(({ key }, index) => ({
-            key: String(index + 1),
-            ctrl: true,
-            message: Message.ClickedFolder({ folder: key }),
-          }))
-  // Esc closes what is open on top, as in Telegram Desktop: a menu, a
-  // dialog, the profile, a recording (what Back closes), but never the open
-  // chat itself. Also while typing: a menu opened from the composer.
-  const escape = Option.match(backMessage(model), {
-    onNone: () => [],
-    onSome: message =>
-      message._tag === 'ClickedBack'
-        ? []
-        : [{ key: 'Escape', message, whileTyping: true }],
-  })
-  const keys = [...folders, ...escape]
-  return keys.length === 0 ? [] : [HtmlSubscription.shortcuts(keys)]
-}
-
 // A notice shows this long.
 const NOTICE_FOR = '2500 millis'
 
@@ -7537,7 +7518,7 @@ export const subscriptions = ({ model }: { readonly model: Model }) => {
         }),
       ],
     }),
-    ...keyboardShortcuts(model),
+    Shortcuts.shortcutSubscription(model),
   ]
   if (id === '') {
     return typing
