@@ -844,8 +844,8 @@ impl Worker {
         let Ok(uuid) = user.parse::<Uuid>() else {
             return String::new();
         };
-        let key = self.store.profile_key(&ServiceId::from(Aci::from(uuid)));
-        let Ok(Some(key)) = key.await else {
+        let who = ServiceId::from(Aci::from(uuid));
+        let Ok(Some(key)) = self.store.profile_key(&who).await else {
             return String::new();
         };
         let Ok(mut manager) = self.manager().await else {
