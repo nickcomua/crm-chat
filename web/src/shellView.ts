@@ -871,7 +871,7 @@ const searchResults = (
         ? h.p
             .class('m-0 px-4 py-2 text-[14px] text-tg-muted')
             .attr('role', 'status')
-            .children('Searching Telegram…')
+            .children('Searching…')
         : null,
       chats.length === 0
         ? null
@@ -996,7 +996,7 @@ export const chatShell = (model: Model, h: Html.H<Message>) => {
 
   return h.section
     .class(shellClass)
-    .attr('aria-label', 'Telegram chats')
+    .attr('aria-label', 'Chats')
     .children(
       h.aside
         .class(

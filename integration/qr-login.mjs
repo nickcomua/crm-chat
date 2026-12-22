@@ -114,7 +114,7 @@ const visiblePreview = async page => {
   if (await visible(page.locator('img[alt="Telegram login QR code"]'))) {
     return ''
   }
-  if ((await page.locator('[aria-label="Telegram chats"]').count()) === 0) {
+  if ((await page.locator('[aria-label="Chats"]').count()) === 0) {
     return ''
   }
   const previews = await page.locator('.chat-row .chat-row-meta.truncate').allTextContents()
