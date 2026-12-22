@@ -264,6 +264,8 @@ impl Client {
             can_translate: translatable || properties.can_be_copied,
             can_pin: properties.can_be_pinned,
             reactions,
+            can_replace: false,
+            can_see_readers: false,
         })
     }
 
@@ -541,6 +543,8 @@ mod tests {
             can_translate: false,
             can_pin: true,
             reactions: vec!["👍".into()],
+            can_replace: false,
+            can_see_readers: false,
         };
         assert_eq!(
             serde_json::to_value(&actions).unwrap(),

@@ -163,6 +163,7 @@ fn upload(name: &str, part: String, caption: &str) -> Upload {
         performer: String::new(),
         reply_to: None,
         options: SendOptions::default(),
+        spoiler: false,
     }
 }
 

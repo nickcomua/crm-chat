@@ -164,6 +164,8 @@ impl<P: Protocol> Network for Accounts<P> {
             } else {
                 Vec::new()
             },
+            can_replace: false,
+            can_see_readers: false,
         })
     }
 

@@ -63,6 +63,27 @@
 //! | `carrierTexts` | [`CarrierTexts`](crate::CarrierTexts) | yes |
 //! | `stories` | [`Stories`](crate::Stories) | yes |
 //! | `posts` | [`Posts`](crate::Posts) | yes |
+//! | `replaceMedia` | [`Edits::replaces_media`](crate::Edits::replaces_media) | yes |
+//! | `hideForwardSender` | [`Forwards::hides_sender`](crate::Forwards::hides_sender) | yes |
+//! | `hideForwardCaption` | [`Forwards::hides_caption`](crate::Forwards::hides_caption) | yes |
+//! | `manyPins` | [`MessagePins::many_pins`](crate::MessagePins::many_pins) | yes |
+//! | `pinNotice` | [`MessagePins::pin_notice`](crate::MessagePins::pin_notice) | yes |
+//! | `searchFilters` | [`Search::search_filters`](crate::Search::search_filters) | yes |
+//! | `publicPosts` | [`Search::public_posts`](crate::Search::public_posts) | yes |
+//! | `jumpToDate` | [`Jump::by_date`](crate::Jump::by_date) | yes |
+//! | `openPolls` | [`Polls::open_polls`](crate::Polls::open_polls) | yes |
+//! | `pollPhotos` | [`Polls::poll_photos`](crate::Polls::poll_photos) | yes |
+//! | `bots` | [`Bots`](crate::Bots) | yes |
+//! | `readBy` | [`Readers`](crate::Readers) | yes |
+//! | `linkCard` | [`LinkCards`](crate::LinkCards) | yes |
+//! | `linkCardLayout` | [`LinkCards::layouts`](crate::LinkCards::layouts) | yes |
+//! | `checklists` | [`Checklists`](crate::Checklists) | yes |
+//! | `messageEffects` | [`Effects`](crate::Effects) | yes |
+//! | `articles` | [`Articles`](crate::Articles) | yes |
+//! | `mediaCover` | [`Network::covers_media`] | yes |
+//! | `viewOnce` | [`Network::view_once`] | yes |
+//! | `mediaTimer` | [`Network::media_timer`] | yes |
+//! | `dice` | [`Network::dice`] | yes |
 //! | `silent` | [`Network::sends_silently`] | yes |
 //! | `ghost` | [`Network::ghost`] | yes |
 //! | `photos` | `MediaKind::Photo` in [`Network::sendable`] | yes |
@@ -166,6 +187,27 @@ pub const OWN_BIO: &str = "ownBio";
 pub const CARRIER_TEXTS: &str = "carrierTexts";
 pub const STORIES: &str = "stories";
 pub const POSTS: &str = "posts";
+pub const REPLACE_MEDIA: &str = "replaceMedia";
+pub const HIDE_FORWARD_SENDER: &str = "hideForwardSender";
+pub const HIDE_FORWARD_CAPTION: &str = "hideForwardCaption";
+pub const MANY_PINS: &str = "manyPins";
+pub const PIN_NOTICE: &str = "pinNotice";
+pub const SEARCH_FILTERS: &str = "searchFilters";
+pub const PUBLIC_POSTS: &str = "publicPosts";
+pub const JUMP_TO_DATE: &str = "jumpToDate";
+pub const OPEN_POLLS: &str = "openPolls";
+pub const POLL_PHOTOS: &str = "pollPhotos";
+pub const BOTS: &str = "bots";
+pub const READ_BY: &str = "readBy";
+pub const LINK_CARD: &str = "linkCard";
+pub const LINK_CARD_LAYOUT: &str = "linkCardLayout";
+pub const CHECKLISTS: &str = "checklists";
+pub const MESSAGE_EFFECTS: &str = "messageEffects";
+pub const ARTICLES: &str = "articles";
+pub const MEDIA_COVER: &str = "mediaCover";
+pub const VIEW_ONCE: &str = "viewOnce";
+pub const MEDIA_TIMER: &str = "mediaTimer";
+pub const DICE: &str = "dice";
 pub const SILENT: &str = "silent";
 pub const GHOST: &str = "ghost";
 pub const PHOTOS: &str = "photos";
@@ -225,7 +267,7 @@ pub const TEST_ONLY: [&str; 8] = [
 ];
 
 /// Every name, in the table's order.
-pub const ALL: [&str; 76] = [
+pub const ALL: [&str; 97] = [
     EDIT,
     DELETE,
     DELETE_FOR_ALL,
@@ -278,6 +320,27 @@ pub const ALL: [&str; 76] = [
     CARRIER_TEXTS,
     STORIES,
     POSTS,
+    REPLACE_MEDIA,
+    HIDE_FORWARD_SENDER,
+    HIDE_FORWARD_CAPTION,
+    MANY_PINS,
+    PIN_NOTICE,
+    SEARCH_FILTERS,
+    PUBLIC_POSTS,
+    JUMP_TO_DATE,
+    OPEN_POLLS,
+    POLL_PHOTOS,
+    BOTS,
+    READ_BY,
+    LINK_CARD,
+    LINK_CARD_LAYOUT,
+    CHECKLISTS,
+    MESSAGE_EFFECTS,
+    ARTICLES,
+    MEDIA_COVER,
+    VIEW_ONCE,
+    MEDIA_TIMER,
+    DICE,
     SILENT,
     GHOST,
     PHOTOS,
@@ -306,7 +369,7 @@ pub const ALL: [&str; 76] = [
 
 /// The page's `FEATURES` (`web/src/networks.ts`), in its order: the names
 /// the page's feature list is made of.
-pub const PAGE_FEATURES: [&str; 36] = [
+pub const PAGE_FEATURES: [&str; 57] = [
     POLLS,
     ALBUMS,
     LOCATIONS,
@@ -343,6 +406,27 @@ pub const PAGE_FEATURES: [&str; 36] = [
     STORIES,
     POSTS,
     RESEND,
+    REPLACE_MEDIA,
+    HIDE_FORWARD_SENDER,
+    HIDE_FORWARD_CAPTION,
+    MANY_PINS,
+    PIN_NOTICE,
+    SEARCH_FILTERS,
+    PUBLIC_POSTS,
+    JUMP_TO_DATE,
+    OPEN_POLLS,
+    POLL_PHOTOS,
+    BOTS,
+    READ_BY,
+    LINK_CARD,
+    LINK_CARD_LAYOUT,
+    CHECKLISTS,
+    MESSAGE_EFFECTS,
+    ARTICLES,
+    MEDIA_COVER,
+    VIEW_ONCE,
+    MEDIA_TIMER,
+    DICE,
 ];
 
 /// The capabilities a network has, by name.
@@ -354,7 +438,7 @@ impl Capabilities {
     pub fn of<N: Network + ?Sized>(network: &N) -> Self {
         let sendable = network.sendable();
         let logins = network.login_kinds();
-        let pairs: [(&'static str, bool); 76] = [
+        let pairs: [(&'static str, bool); 97] = [
             (EDIT, network.edits().is_some()),
             (DELETE, network.deletes().is_some()),
             (
@@ -415,6 +499,54 @@ impl Capabilities {
             (CARRIER_TEXTS, network.carrier_text().is_some()),
             (STORIES, network.story_feed().is_some()),
             (POSTS, network.posts_of().is_some()),
+            (
+                REPLACE_MEDIA,
+                network.edits().is_some_and(|e| e.replaces_media()),
+            ),
+            (
+                HIDE_FORWARD_SENDER,
+                network.forwards().is_some_and(|f| f.hides_sender()),
+            ),
+            (
+                HIDE_FORWARD_CAPTION,
+                network.forwards().is_some_and(|f| f.hides_caption()),
+            ),
+            (
+                MANY_PINS,
+                network.message_pins().is_some_and(|p| p.many_pins()),
+            ),
+            (
+                PIN_NOTICE,
+                network.message_pins().is_some_and(|p| p.pin_notice()),
+            ),
+            (
+                SEARCH_FILTERS,
+                network.search().is_some_and(|s| s.search_filters()),
+            ),
+            (
+                PUBLIC_POSTS,
+                network.search().is_some_and(|s| s.public_posts()),
+            ),
+            (JUMP_TO_DATE, network.jump().is_some_and(|j| j.by_date())),
+            (OPEN_POLLS, network.polls().is_some_and(|p| p.open_polls())),
+            (
+                POLL_PHOTOS,
+                network.polls().is_some_and(|p| p.poll_photos()),
+            ),
+            (BOTS, network.bots().is_some()),
+            (READ_BY, network.readers().is_some()),
+            (LINK_CARD, network.link_cards().is_some()),
+            (
+                LINK_CARD_LAYOUT,
+                network.link_cards().is_some_and(|l| l.layouts()),
+            ),
+            (CHECKLISTS, network.checklists().is_some()),
+            (MESSAGE_EFFECTS, network.effects().is_some()),
+            (ARTICLES, network.articles().is_some()),
+            (MEDIA_COVER, network.covers_media()),
+            (VIEW_ONCE, network.view_once()),
+            (MEDIA_TIMER, network.media_timer()),
+            (DICE, !network.dice().is_empty()),
             (SILENT, network.sends_silently()),
             (GHOST, network.ghost()),
             (PHOTOS, sendable.contains(&MediaKind::Photo)),

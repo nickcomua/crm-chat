@@ -441,6 +441,7 @@ async fn pictures_go_both_ways() {
         performer: String::new(),
         reply_to: None,
         options: SendOptions::default(),
+        spoiler: false,
     };
     let chat = format!("a:{CHAT}");
     setup.network.send_media("a", &chat, sent).await.unwrap();

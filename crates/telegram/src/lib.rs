@@ -2243,6 +2243,7 @@ fn message_from_td(message: types::Message) -> Message {
         text: content_text(message.content),
         outgoing: message.is_outgoing,
         date: message.date,
+        extras: None,
     }
 }
 

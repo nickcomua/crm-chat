@@ -27,6 +27,7 @@ fn link_preview(preview: &types::LinkPreview) -> LinkPreview {
         large: preview.has_large_media && preview.show_large_media,
         media_above: preview.show_media_above_description,
         above_text: preview.show_above_text,
+        article: false,
     }
 }
 

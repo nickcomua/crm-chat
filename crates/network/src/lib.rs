@@ -63,8 +63,10 @@ use crm_chat_core::{
 };
 
 pub mod browser;
+pub mod calls;
 pub mod capabilities;
 pub mod error;
+pub mod extras;
 pub mod login;
 pub mod markup;
 pub mod notices;
@@ -82,6 +84,7 @@ pub mod vocabulary;
 
 pub use capabilities::*;
 pub use error::{Error, Result};
+pub use extras::*;
 pub use login::{
     BrowserIdentity, Keys, LoginInput, LoginKind, LoginMethod, LoginPage, WindowCookie, WindowLogin,
 };
@@ -315,6 +318,8 @@ pub trait Network: MaybeSendSync {
             can_reply: true,
             can_translate: self.translation().is_some(),
             can_pin: self.message_pins().is_some(),
+            can_replace: false,
+            can_see_readers: false,
             reactions: usual_reactions(),
         })
     }
@@ -477,6 +482,30 @@ pub trait Network: MaybeSendSync {
     /// (`silent`).
     fn sends_silently(&self) -> bool {
         false
+    }
+
+    /// A photo, video or GIF can be sent covered, `Upload::spoiler`
+    /// (`mediaCover`).
+    fn covers_media(&self) -> bool {
+        false
+    }
+
+    /// A photo or video can be sent to be seen once, `Upload::self_destruct`
+    /// 0, in a private chat (`viewOnce`).
+    fn view_once(&self) -> bool {
+        false
+    }
+
+    /// It can be sent to go some seconds after it is opened,
+    /// `Upload::self_destruct` 1 to 60, in a private chat (`mediaTimer`).
+    fn media_timer(&self) -> bool {
+        false
+    }
+
+    /// One of these emoji sent alone is thrown as a die
+    /// ([`Extras::dice`](crm_chat_core::Extras)) (`dice`).
+    fn dice(&self) -> &'static [&'static str] {
+        &[]
     }
 
     /// The network can read, play and type without telling the other side,
@@ -738,6 +767,30 @@ pub trait Network: MaybeSendSync {
     }
     /// [`Posts`] (`posts`).
     fn posts_of(&self) -> Option<&dyn Posts> {
+        None
+    }
+    /// [`Bots`] (`bots`).
+    fn bots(&self) -> Option<&dyn Bots> {
+        None
+    }
+    /// [`Readers`] (`readBy`).
+    fn readers(&self) -> Option<&dyn Readers> {
+        None
+    }
+    /// [`LinkCards`] (`linkCard`).
+    fn link_cards(&self) -> Option<&dyn LinkCards> {
+        None
+    }
+    /// [`Checklists`] (`checklists`).
+    fn checklists(&self) -> Option<&dyn Checklists> {
+        None
+    }
+    /// [`Effects`] (`messageEffects`).
+    fn effects(&self) -> Option<&dyn Effects> {
+        None
+    }
+    /// [`Articles`] (`articles`).
+    fn articles(&self) -> Option<&dyn Articles> {
         None
     }
 }

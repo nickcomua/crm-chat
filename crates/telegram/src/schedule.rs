@@ -234,6 +234,8 @@ mod tests {
                 schedule: Some(Schedule::At {
                     date: 1_800_000_000
                 }),
+                link: None,
+                effect: None,
             }
         );
         let online: SendOptions = serde_json::from_value(serde_json::json!({

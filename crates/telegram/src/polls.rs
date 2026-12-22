@@ -63,6 +63,8 @@ pub(crate) fn poll_from(poll: &types::Poll) -> Poll {
                 percent: option.vote_percentage.clamp(0, 100),
                 chosen: option.is_chosen,
                 pending: option.is_being_chosen,
+                media: None,
+                by: None,
             })
         })
         .collect::<Vec<_>>();
@@ -96,6 +98,9 @@ pub(crate) fn poll_from(poll: &types::Poll) -> Poll {
             .map(restriction)
             .unwrap_or_default(),
         close_date: poll.close_date,
+        about: String::new(),
+        media: None,
+        can_add: false,
     }
 }
 

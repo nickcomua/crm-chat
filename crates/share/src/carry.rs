@@ -209,6 +209,10 @@ fn new_poll(poll: &Poll, quizzes: bool, anonymous: bool) -> NewPoll {
             String::new()
         },
         duration: 0,
+        open: false,
+        about: String::new(),
+        photo: None,
+        option_photos: Vec::new(),
     }
 }
 
@@ -306,6 +310,7 @@ pub async fn upload(
         performer: song.artist,
         reply_to: None,
         options: SendOptions::default(),
+        spoiler: false,
     };
     Ok((upload, after))
 }
@@ -381,6 +386,7 @@ pub async fn sticker(target: &dyn Network, bytes: Vec<u8>, emoji: &str) -> Resul
         performer: String::new(),
         reply_to: None,
         options: SendOptions::default(),
+        spoiler: false,
     })
 }
 

@@ -2573,6 +2573,8 @@ impl Live {
             can_translate: false,
             can_pin: false,
             reactions: crm_chat_network::usual_reactions(),
+            can_replace: false,
+            can_see_readers: false,
         }
     }
 

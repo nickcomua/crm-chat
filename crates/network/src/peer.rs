@@ -410,6 +410,7 @@ impl AccountPeer {
             performer: String::new(),
             reply_to: None,
             options: SendOptions::default(),
+            spoiler: false,
         })
     }
 

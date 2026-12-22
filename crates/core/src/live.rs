@@ -42,6 +42,19 @@ pub enum LiveEvent {
         #[serde(rename = "linkPreview", skip_serializing_if = "Option::is_none")]
         link_preview: Option<crate::LinkPreview>,
     },
+    /// A message's extras are now these; none: it has no more of them.
+    Extras {
+        chat_id: String,
+        message_id: String,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        extras: Option<Box<crate::Extras>>,
+    },
+    /// The keyboard a bot shows in a chat; none takes it away.
+    Keyboard {
+        chat_id: String,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        keyboard: Option<crate::ChatKeyboard>,
+    },
     /// A live location moved, was stopped or got a new end (`places.rs`).
     Location {
         chat_id: String,

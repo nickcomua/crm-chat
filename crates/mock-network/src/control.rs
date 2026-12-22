@@ -570,6 +570,9 @@ async fn peer_op(
     if let Some(answer) = crate::bio::peer_op(peer, op, &body) {
         return Some(answer);
     }
+    if let Some(answer) = crate::extras::peer_op(peer, op, &body) {
+        return Some(answer);
+    }
     if let Some(answer) = crate::stories::peer_op(peer, op, &body) {
         return Some(answer);
     }

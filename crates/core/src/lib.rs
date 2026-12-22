@@ -9,9 +9,11 @@ use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
 mod actions;
+mod article;
 mod bio;
 mod carriage;
 mod details;
+mod extras;
 mod join;
 mod later;
 mod link_preview;
@@ -28,14 +30,21 @@ mod push;
 mod rich;
 mod schedule;
 mod search;
+mod sending;
 mod stickers;
 mod threads;
 mod typing;
 
 pub use actions::{MessageActions, Translation};
+pub use article::{Align, Article, ArticleLink, Block, Cell, ListItem, RichLine};
 pub use bio::{BioRule, BioText};
 pub use carriage::{Carriage, Closed};
 pub use details::{DetailsFile, DetailsForward, DetailsPeer, MessageDetails};
+pub use extras::{
+    BotCommand, BotMenu, ButtonAnswer, ButtonDoes, Card, CardFact, CardKind, CardOpens,
+    ChatKeyboard, Checklist, ChecklistTask, Dice, Extras, KeyDoes, KeyboardKey, MessageButton,
+    MessageEffect,
+};
 pub use join::{InviteInfo, Joined, LinkTarget, Membership};
 pub use later::{Later, LaterChange, LaterFile, Reminder, Snooze, LATER_FILE};
 pub use link_preview::{LinkMedia, LinkPreview};
@@ -56,6 +65,7 @@ pub use push::{FcmToken, Notice, NoticeGroup, PushAddress, WebPushAddress};
 pub use rich::{BigEmoji, CustomEmoji, Entity, EntityKind};
 pub use schedule::{Schedule, SendOptions};
 pub use search::{FoundChat, FoundMessage};
+pub use sending::{ForwardHow, FoundPage, LinkCard, PeoplePage, PersonAt, ReadBy, SearchQuery};
 pub use stickers::{StickerFit, StickerFormat, StickerItem, StickerPack, StickerSpec};
 pub use threads::{CommentThread, ForumTopic, TopicInfo, TopicPage, TopicState};
 pub use typing::{Activity, ChatActivity};
@@ -336,7 +346,9 @@ mod generated_types {
                 .next()
                 .unwrap_or(""),
             include_str!("actions.rs"),
+            include_str!("article.rs"),
             include_str!("details.rs"),
+            include_str!("extras.rs"),
             include_str!("join.rs"),
             include_str!("later.rs"),
             include_str!("link_preview.rs"),
@@ -351,6 +363,7 @@ mod generated_types {
             include_str!("rich.rs"),
             include_str!("schedule.rs"),
             include_str!("search.rs"),
+            include_str!("sending.rs"),
             include_str!("stickers.rs"),
             include_str!("threads.rs"),
             include_str!("typing.rs"),

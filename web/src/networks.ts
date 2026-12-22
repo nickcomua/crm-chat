@@ -165,6 +165,48 @@ export const FEATURES = [
   'posts',
   // Sending a refused message again.
   'resend',
+  // Putting another picture or file in a sent message.
+  'replaceMedia',
+  // Forwarding without the name of who wrote it.
+  'hideForwardSender',
+  // And without the words under a picture.
+  'hideForwardCaption',
+  // Several pinned messages in a chat, and all of them in a list.
+  'manyPins',
+  // Pinning with a notification to everyone.
+  'pinNotice',
+  // Searching by kind, sender and date, to the last message.
+  'searchFilters',
+  // Posts of public channels the account is not in.
+  'publicPosts',
+  // A chat's calendar: jump to a day.
+  'jumpToDate',
+  // Polls that take options from those who vote.
+  'openPolls',
+  // Pictures in polls.
+  'pollPhotos',
+  // Bots' buttons, keyboards and commands.
+  'bots',
+  // Who has read a message, and when.
+  'readBy',
+  // The card of a link before sending, and sending without it.
+  'linkCard',
+  // That card big or small, over the text or under it.
+  'linkCardLayout',
+  // Ticking and adding to checklists.
+  'checklists',
+  // Messages with an effect.
+  'messageEffects',
+  // Long posts and pages read in the app.
+  'articles',
+  // A covered photo or video.
+  'mediaCover',
+  // A photo or video to be seen once.
+  'viewOnce',
+  // One that goes some seconds after it is opened.
+  'mediaTimer',
+  // A die, dart or ball thrown by sending its emoji.
+  'dice',
 ] as const
 export const Feature = Schema.Literals(FEATURES)
 export type Feature = typeof Feature.Type
@@ -182,6 +224,31 @@ export const ReportedFeatures = Schema.Struct({
 })
 export type ReportedFeatures = typeof ReportedFeatures.Type
 
+/** On the trait and the mock, and not yet in crates/telegram. */
+const comingToTelegram: ReadonlyArray<Feature> = [
+  'replaceMedia',
+  'hideForwardSender',
+  'hideForwardCaption',
+  'manyPins',
+  'pinNotice',
+  'searchFilters',
+  'publicPosts',
+  'jumpToDate',
+  'openPolls',
+  'pollPhotos',
+  'bots',
+  'readBy',
+  'linkCard',
+  'linkCardLayout',
+  'checklists',
+  'messageEffects',
+  'articles',
+  'mediaCover',
+  'viewOnce',
+  'mediaTimer',
+  'dice',
+]
+
 /**
  * What each network has, until the shell reports it from the network's trait.
  * Telegram has everything the page does. The others start with nothing past
@@ -192,7 +259,10 @@ const ownFeatures: Readonly<Record<Network, ReadonlyArray<Feature>>> = {
   // Telegram has no message requests and no carrier. Its people, stories and posts (the
   // stories kept on a profile) go through its trait (crates/telegram/src/people.rs).
   telegram: every.filter(
-    feature => feature !== 'requests' && feature !== 'carrierTexts',
+    feature =>
+      feature !== 'requests' &&
+      feature !== 'carrierTexts' &&
+      !comingToTelegram.includes(feature),
   ),
   // WhatsApp: voice messages (Opus in Ogg, as the page records them),
   // "Message yourself" as Saved Messages, muting, pinning, archiving and

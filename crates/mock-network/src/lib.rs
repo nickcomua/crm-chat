@@ -129,7 +129,7 @@
 //! | `link` | `{chat, kind: "public"\|"post"\|"invite"\|"broken"}` | the URL |
 //! | `membership` | `{chat, user?: "a", member: bool}` | `{}` |
 //! | `refuse_send` | `{times?: 1, error?, atOnce?: false}` | `{}`: the network says no to A's next `times` sends; `atOnce`: as an error of the send, whichever network it is |
-//! | `refuse` | `{what: "edit"\|"delete"\|"pin"\|"react"\|"bio", error?}` | `{}`: the same for A's next edit, deletion, pin, reaction or own bio |
+//! | `refuse` | `{what: "edit"\|"delete"\|"pin"\|"react"\|"bio"\|"button"\|"task"\|"media"\|"search", error?}` | `{}`: the same for A's next edit, deletion, pin, reaction or own bio |
 //! | `protect` | `{chat, on?: true}` | `{}`: the chat's messages may not be forwarded |
 //! | `carriage` | `{chat, carriage?: "Rcs"\|"Sms"\|"Mms", noReplies?}` | `{}`: the way the chat's messages go, and whether its sender takes answers (`carriage.rs`) |
 //! | `carrier_texts` | `{account?}` | whether A allowed SMS and MMS |
@@ -174,6 +174,7 @@
 //! | `change_chat` | `{chat, pinned?, archived?, muted?, markedUnread?, draft?}` | `{}` (A elsewhere's marks) |
 //! | `approve_qr` | `{link?}` | `{}` |
 //! | `end_session` | `{account?}` | `{}` |
+//! | `send_extras`, `set_extras`, `keyboard`, `be_bot`, `mark_task`, `extras` | | a bot's buttons and keyboard, cards, checklists, dice, articles (`extras.rs`) |
 //! | `set_bio` / `set_description` | `{text}` / `{chat, text}` | the text before: the peer's own bio, or what a group or channel says about itself |
 //! | `relate` / `person` / `people_asking` | see [`people`](crate::people): friend requests, follows and blocks, the peer's side |
 //! | `post_story` | `{kind?: "photo"\|"video"\|"text", text?}` | `{id}`: a story for a day |
@@ -203,6 +204,7 @@ mod bio;
 mod carriage;
 mod contacts;
 mod control;
+mod extras;
 pub mod format;
 mod heavy;
 mod manners;

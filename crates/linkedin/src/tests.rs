@@ -502,6 +502,7 @@ async fn files_go_both_ways_and_a_stale_address_is_renewed() {
         performer: String::new(),
         reply_to: None,
         options: SendOptions::default(),
+        spoiler: false,
     };
     setup
         .network

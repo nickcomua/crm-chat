@@ -151,11 +151,13 @@ pub(crate) const TELEGRAM_ON_TRAIT: &[&str] = &[
     "delete_group",
 ];
 
-/// The contract command a `telegram_<command>` of [`TELEGRAM_ON_TRAIT`] is.
+/// The contract command a `telegram_<command>` of [`TELEGRAM_ON_TRAIT`] or
+/// `crm_chat_network::calls` is.
 fn telegram_on_trait(command: &str) -> Option<&'static str> {
     let rest = command.strip_prefix("telegram_")?;
     TELEGRAM_ON_TRAIT
         .iter()
+        .chain(crm_chat_network::calls::COMMANDS)
         .find(|known| **known == rest)
         .copied()
 }
@@ -302,7 +304,10 @@ mod tests {
 
     #[test]
     fn telegram_people_go_through_its_trait() {
-        for command in super::TELEGRAM_ON_TRAIT {
+        for command in super::TELEGRAM_ON_TRAIT
+            .iter()
+            .chain(crm_chat_network::calls::COMMANDS)
+        {
             assert!(
                 crate::contract::COMMANDS.contains(command),
                 "{command} is no contract command"

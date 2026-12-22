@@ -450,12 +450,16 @@ pub async fn sends(w: &mut World, a: Args, how: Send) -> Result<()> {
         Send::Silent => SendOptions {
             silent: true,
             schedule: None,
+            link: None,
+            effect: None,
         },
         Send::WhenOnline => {
             ensure!(w.a.scheduling().is_some(), "the network has no scheduling");
             SendOptions {
                 silent: false,
                 schedule: Some(Schedule::WhenOnline),
+                link: None,
+                effect: None,
             }
         }
     };
@@ -577,6 +581,7 @@ pub async fn upload(
         performer: if music { SONG.1.into() } else { String::new() },
         reply_to: None,
         options: SendOptions::default(),
+        spoiler: false,
     })
 }
 
@@ -1016,6 +1021,10 @@ pub async fn creates_poll(w: &mut World, a: Args) -> Result<()> {
         correct: None,
         explanation: String::new(),
         duration: 0,
+        open: false,
+        about: String::new(),
+        photo: None,
+        option_photos: Vec::new(),
     };
     polls
         .send_poll(&w.aid, &chat, &poll, &SendOptions::default())
@@ -1056,6 +1065,8 @@ pub async fn schedules(w: &mut World, a: Args) -> Result<()> {
         schedule: Some(Schedule::At {
             date: now() + (minutes as i32) * 60,
         }),
+        link: None,
+        effect: None,
     };
     send_text(w, &a.chat(1)?, a.text(0), None, &options).await?;
     Ok(())
