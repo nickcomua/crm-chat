@@ -23,7 +23,7 @@ Feature: Logging in and out
     Then A is shown a QR code within 60 seconds
     And A is shown a different QR code within 60 seconds
 
-  @needs:loginCode
+  @needs:loginCode @needs:loginPhone
   Scenario: Logging in by a code, with a wrong code first
     Given A is logged out
     When A begins logging in with its phone number
@@ -33,7 +33,7 @@ Feature: Logging in and out
     When A enters the code it was sent
     Then A is logged in within 30 seconds
 
-  @needs:loginCode @needs:loginPassword
+  @needs:loginCode @needs:loginPassword @needs:loginPhone
   Scenario: Logging in by a code and a password, with a wrong password first
     Given A is logged out
     And A's account has a password
@@ -54,13 +54,14 @@ Feature: Logging in and out
     Then A is logged in within 30 seconds
     And A's chat list lists the chat with B within 15 seconds
 
+  @needs:spareLogin
   Scenario: Logging out
     Given A is online
     When A logs out
     Then A is logged out
     And A has no notifications
 
-  @needs:secondSession
+  @needs:secondSession @needs:spareLogin
   Scenario: A session ended on another device says so
     Given A is online
     When A elsewhere ends A's session here

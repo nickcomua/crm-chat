@@ -134,6 +134,14 @@ pub enum Change {
     },
 }
 
+/// What a message says: its text, or its media's caption.
+fn shown(message: &Message) -> &str {
+    message
+        .media
+        .as_ref()
+        .map_or(message.text.as_str(), |media| media.caption.as_str())
+}
+
 /// Whether a message is one this module keeps a copy of.
 fn keepable(message: &Message) -> bool {
     (!message.outgoing || message.expires.is_some())
@@ -346,16 +354,50 @@ impl Seen {
 
     /// Puts messages read from the saved buffer behind the ones remembered
     /// since; the oldest past the limit are forgotten.
-    /// Returns the deletes reported early, now applied.
+    /// Returns the deletes reported early, now applied, and the earlier texts
+    /// of messages a page showed edited while the buffer was being read.
     fn restore(&mut self, client_id: i32, saved: Vec<(i64, Vec<Message>)>) -> Vec<Change> {
+        let mut changes = self.edited_since(client_id, &saved);
         self.restore_saved(client_id, saved);
         let buffer = self.buffer(client_id);
         buffer.restored = true;
         let early = std::mem::take(&mut buffer.early_deletes);
-        early
-            .into_iter()
-            .flat_map(|(chat_id, ids)| self.deleted(client_id, chat_id, &ids))
-            .collect()
+        changes.extend(
+            early
+                .into_iter()
+                .flat_map(|(chat_id, ids)| self.deleted(client_id, chat_id, &ids)),
+        );
+        changes
+    }
+
+    /// What saved messages said that have been remembered with another text
+    /// since: `edited` had nothing to compare them with.
+    fn edited_since(&mut self, client_id: i32, saved: &[(i64, Vec<Message>)]) -> Vec<Change> {
+        let buffer = self.buffer(client_id);
+        let mut changes = Vec::new();
+        for (chat_id, messages) in saved {
+            for old in messages {
+                let Ok(message_id) = old.id.parse::<i64>() else {
+                    continue;
+                };
+                let Some(now) = buffer.messages.get(&(*chat_id, message_id)) else {
+                    continue;
+                };
+                let earlier = shown(old);
+                if now.edited
+                    && !now.outgoing
+                    && earlier != shown(now)
+                    && !earlier.trim().is_empty()
+                {
+                    changes.push(Change::Edited {
+                        chat_id: *chat_id,
+                        message_id,
+                        earlier: earlier.to_owned(),
+                    });
+                }
+            }
+        }
+        changes
     }
 
     fn restore_saved(&mut self, client_id: i32, saved: Vec<(i64, Vec<Message>)>) {
@@ -1117,6 +1159,32 @@ mod tests {
             [Change::Deleted { chat_id: 7, message }] if message.deleted && message.text == "gone"
         ));
         assert!(seen.deleted(1, 7, &[20]).is_empty(), "kept once");
+    }
+
+    #[test]
+    fn an_edit_shown_before_the_saved_buffer_is_in_keeps_the_earlier_text() {
+        let mut seen = Seen::default();
+        // The poll is still reading the saved buffer when a page comes with
+        // a message edited while the client was closed.
+        let after = Message {
+            edited: true,
+            ..message("10", "after", false)
+        };
+        assert_eq!(seen.edited(1, 7, 10, "after"), None);
+        seen.remember(1, 7, &after);
+        seen.remember(1, 7, &message("11", "as it was", false));
+        let saved = vec![
+            message("10", "before", false),
+            message("11", "as it was", false),
+        ];
+        assert_eq!(
+            seen.restore(1, vec![(7, saved)]),
+            [Change::Edited {
+                chat_id: 7,
+                message_id: 10,
+                earlier: "before".into()
+            }]
+        );
     }
 
     #[test]

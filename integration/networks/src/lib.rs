@@ -9,6 +9,7 @@
 
 pub mod config;
 pub mod groups;
+pub mod hands;
 pub mod provision;
 pub mod registry;
 pub mod run;

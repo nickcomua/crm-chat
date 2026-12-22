@@ -10,6 +10,7 @@ Feature: Profile photos and posts
 
   @needs:profilePhotos
   Scenario: A sees B's profile photos
+    Given B has a profile photo
     When A opens the profile photos of the chat with B
     Then A sees B's profile photos
 

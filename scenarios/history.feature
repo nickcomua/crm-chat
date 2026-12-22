@@ -1,6 +1,8 @@
+@late
 Feature: A chat's history
   The history comes newest page first and pages back without gaps or
   repeats; reading it back is not reading the chat.
+  Late in a run, which has written a history to page back by then.
 
   Background:
     Given A has a chat with B

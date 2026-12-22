@@ -371,7 +371,7 @@ async fn story(a: &Side, b: &Side) -> Result<()> {
     );
     let client = network_b.client();
     let posted = client
-        .post_test_story(&b.id, &photo, a_id)
+        .post_test_story(&b.id, &photo, a_id, false)
         .await
         .map_err(anyhow::Error::msg)?;
     println!("story: posted by B");

@@ -32,6 +32,18 @@ pub async fn has_chat_with_b(w: &mut World, _: Args) -> Result<()> {
         w.come_online(false).await?;
     }
     let id = w.a_chat(&ChatRef::Direct).await?;
+    let listed = eventually!(Duration::from_secs(10), {
+        ensure!(
+            w.previews().await?.iter().any(|row| row.id == id),
+            "no chat"
+        );
+        Ok(())
+    });
+    if listed.is_err() {
+        // A run before may have ended with the chat deleted: B begins it
+        // again.
+        super::b::send(w, &ChatRef::Direct, "hello again").await?;
+    }
     let row = eventually!(w.run.connect, {
         w.previews()
             .await?
@@ -128,10 +140,12 @@ async fn fresh_topics(w: &World, forum: &str) -> Result<()> {
     }
     eventually!(Duration::from_secs(10), {
         let topics = forums.forum_topics(&w.aid, forum, None).await?.topics;
-        ensure!(
-            topics.iter().all(|topic| topic.unread == 0),
-            "a topic of the forum still shows unread messages"
-        );
+        let unread = topics
+            .iter()
+            .filter(|topic| topic.unread != 0)
+            .map(|topic| (&topic.info.name, topic.unread))
+            .collect::<Vec<_>>();
+        ensure!(unread.is_empty(), "topics still unread: {unread:?}");
         Ok(())
     })
 }

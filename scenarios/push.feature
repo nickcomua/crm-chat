@@ -36,11 +36,12 @@ Feature: Push
     Then A gets a push within 10 seconds
     And A has a notification for the group "Test group"
 
+  # Telegram holds a push back for some 8 seconds after A was last there.
   Scenario: The push address outlasts a restart
     Given A restarts the app
     And A goes offline
     When B sends "push after restart"
-    Then A gets a push within 10 seconds
+    Then A gets a push within 20 seconds
 
   Scenario: An address given while offline is registered once A is online
     Given A goes offline
@@ -50,6 +51,7 @@ Feature: Push
     And B sends "push new address"
     Then A gets a push at the new address within 10 seconds
 
+  @needs:spareLogin
   Scenario: A logged-out account shows nothing
     Given A logs out
     When B sends "push logged out"

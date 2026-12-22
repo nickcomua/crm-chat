@@ -206,6 +206,7 @@ fn table() -> Vec<Binding> {
         // Stories, profile photos and posts (stories.rs).
         bind!("B has a story", stories::b_has_story),
         bind!("B has posts", stories::b_has_posts),
+        bind!("B has a profile photo", stories::b_has_photo),
         bind!("A watches B's stories", stories::watches),
         bind!("A replies {text} to B's story", stories::replies),
         bind!(
@@ -436,6 +437,10 @@ fn table() -> Vec<Binding> {
         // People, Delete chat and made groups (steps/people.rs).
         bind!("A looks for B on the network", people::looks_for_b),
         bind!(
+            "A looks for B's number on the network",
+            people::looks_for_number
+        ),
+        bind!(
             "A writes {text} to B from the people found",
             people::writes_from_found
         ),
@@ -632,6 +637,11 @@ fn table() -> Vec<Binding> {
             places::b_sends_contact
         ),
         bind!("B posts {text} in the channel {text}", b::posts),
+        bind!(
+            "B posts a {kind} in the channel {text}",
+            b::sends_media,
+            b::Media::Post
+        ),
         bind!("B has {text} in its own notes", b::has_in_notes),
         bind!("B forwards {msg} to the chat with A", b::forwards),
         bind!("B replies to {msg} with {text}", b::replies),

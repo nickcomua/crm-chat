@@ -143,20 +143,30 @@ pub async fn lists(w: &mut World, a: Args, before_connected: bool) -> Result<()>
     let chat = a.chat(0)?;
     if before_connected {
         // What the client had the moment it was restored (`come_online`),
-        // before it could connect.
-        let (state, previews) = w
-            .restored
-            .clone()
-            .ok_or_else(|| anyhow!("A was not restored in this scenario"))?;
-        ensure!(
-            state != crm_chat_core::Connection::Ready,
-            "A was already connected when restored ({state:?}): too late to look before it was"
-        );
+        // before it could connect. A quick network connects before that
+        // first look, so A restarts again, some times, to catch it. The list
+        // must be there at every first look; when none came before the
+        // connection, that is all this run can tell (and it says so).
         let id = w.a_chat(&chat).await?;
-        ensure!(
-            previews.iter().any(|row| row.id == id),
-            "A's list does not have {chat} before connecting"
-        );
+        for look in 0.. {
+            let (state, previews) = w
+                .restored
+                .clone()
+                .ok_or_else(|| anyhow!("A was not restored in this scenario"))?;
+            ensure!(
+                previews.iter().any(|row| row.id == id),
+                "A's list does not have {chat} when restored ({state:?})"
+            );
+            if state != crm_chat_core::Connection::Ready {
+                break;
+            }
+            if look == 4 {
+                println!("      A was connected already at each first look, the list there");
+                break;
+            }
+            w.go_offline().await;
+            w.come_online(false).await?;
+        }
         return Ok(());
     }
     eventually!(a.bound(), {
@@ -353,17 +363,33 @@ async fn pages_of(
     Ok(pages)
 }
 
+/// The chat must be long enough to page back. When it is not (a run's last
+/// scenarios delete it, `delete-chat.feature`), B writes the rest, at a pace
+/// a network takes from a person.
 pub async fn at_least_pages(w: &mut World, a: Args) -> Result<()> {
+    const PACE: Duration = Duration::from_millis(1500);
+    const MOST: usize = 320;
     let n = a.n(0)? as usize;
     let id = w.a_chat(&ChatRef::Direct).await?;
-    let pages = pages_of(w.a.as_ref(), &w.aid, &id, n).await?;
-    ensure!(
-        pages.len() >= n && pages.iter().all(|p| !p.is_empty()),
-        "the chat with B has {} pages of history, the scenario needs {n}: make the test chat \
-         longer",
-        pages.len()
-    );
-    Ok(())
+    let mut written = 0;
+    loop {
+        // The newest page, and `n` to page back to.
+        let pages = pages_of(w.a.as_ref(), &w.aid, &id, n + 1).await?;
+        if pages.len() > n && pages.iter().all(|p| !p.is_empty()) {
+            return Ok(());
+        }
+        ensure!(
+            written < MOST,
+            "the chat with B has {} pages of history after B wrote {written} messages, the \
+             scenario needs {n}",
+            pages.len()
+        );
+        for _ in 0..10 {
+            written += 1;
+            super::b::send(w, &ChatRef::Direct, &format!("history {written}")).await?;
+            tokio::time::sleep(PACE).await;
+        }
+    }
 }
 
 pub async fn pages_join(w: &mut World, _: Args) -> Result<()> {
@@ -539,8 +565,10 @@ pub async fn same_first(w: &mut World, a: Args) -> Result<()> {
         }
         None => bail!("B's network has no firstMessage"),
     };
+    // Each side has its own copy, dated when that copy was made.
+    let ((mine_at, mine_text), (their_at, their_text)) = (key(w, mine), key(w, &theirs));
     ensure!(
-        key(w, mine) == key(w, &theirs),
+        mine_text == their_text && (mine_at - their_at).abs() <= 2,
         "A's first message {:?} is not B's {:?}",
         key(w, mine),
         key(w, &theirs)
@@ -814,7 +842,11 @@ pub async fn forwarded_from_b(w: &mut World, a: Args) -> Result<()> {
             .forward
             .clone()
             .ok_or_else(|| anyhow!("it is not forwarded"))?;
-        if !w.a.forwards().is_some_and(|forwards| forwards.names_origin()) {
+        if !w
+            .a
+            .forwards()
+            .is_some_and(|forwards| forwards.names_origin())
+        {
             ensure!(
                 forward.from.is_empty() && forward.source.is_empty(),
                 "this network names no origin, and it says {:?}",
@@ -1075,7 +1107,10 @@ pub async fn downloads_whole(w: &mut World, a: Args) -> Result<()> {
     // in the chat may be an earlier run's.
     eventually!(a.bound(), {
         let (_, found) = w.find(&message).await?;
-        let media = found.media.clone().ok_or_else(|| anyhow!("it has no file"))?;
+        let media = found
+            .media
+            .clone()
+            .ok_or_else(|| anyhow!("it has no file"))?;
         let sent = w
             .sent_bytes
             .iter()

@@ -1,0 +1,207 @@
+//! What a scenario needs B's account to do that the trait has no call for,
+//! since the app never does it: put up a story or a post, and hear who was
+//! told to have seen it. Each network's own test hooks do it
+//! (`testing` features); a network without them says to do it by hand.
+//!
+//! What goes up only A may see, and it stays up for the rest of the
+//! network's runs, so that scenarios share it; [`take_down`] takes it away
+//! at their end, with the profile photo B got for the photo scenario.
+//! Telegram's story stays up for its day, and later runs use it again: an
+//! account may post only a few a week (`WeeklyLimitExceeded`).
+
+use std::path::PathBuf;
+use std::sync::Arc;
+
+use anyhow::{anyhow, Context as _, Result};
+use crm_chat_network::Network;
+use futures::future::BoxFuture;
+
+use crate::world::Run;
+
+/// B's account, beyond the trait.
+pub trait Hands: Send + Sync {
+    /// Whether a story stays up after the run, for the next one.
+    fn leaves_up(&self) -> bool;
+
+    /// The story B has up already, or puts up a story only A may see, for a day, and where the network has
+    /// posts on B's profile too. Answers its id as A's network names it.
+    fn post_story<'a>(&'a self, id: &'a str) -> BoxFuture<'a, Result<String>>;
+
+    /// How many people B's account was told have seen the story.
+    fn seen_by<'a>(&'a self, id: &'a str, story: &'a str) -> BoxFuture<'a, Result<usize>>;
+
+    fn take_down<'a>(&'a self, id: &'a str, story: &'a str) -> BoxFuture<'a, Result<()>>;
+}
+
+/// B's network with its hands; `a` is A's address as B's chat with A names
+/// it.
+pub type OpenHands = fn(PathBuf, String) -> Result<(Arc<dyn Network>, Arc<dyn Hands>)>;
+
+/// What the runs put up on B's account.
+#[derive(Debug, Default)]
+pub struct Up {
+    pub story: Option<String>,
+    /// B's own id of the profile photo it was given.
+    pub photo: Option<String>,
+}
+
+/// The part of a private chat's id that names the other side
+/// (`b:<user id>`, `b:<number>@s.whatsapp.net`).
+pub fn address(direct: &str) -> &str {
+    direct.split_once(':').map_or(direct, |(_, rest)| rest)
+}
+
+fn failed(error: String) -> anyhow::Error {
+    anyhow!(error)
+}
+
+struct TelegramHands {
+    network: Arc<crm_chat_telegram::Telegram>,
+    a: i64,
+}
+
+impl Hands for TelegramHands {
+    fn leaves_up(&self) -> bool {
+        true
+    }
+
+    fn post_story<'a>(&'a self, id: &'a str) -> BoxFuture<'a, Result<String>> {
+        Box::pin(async move {
+            let up = self.network.client().test_story_up(id).await;
+            if let Some(story) = up.map_err(failed)? {
+                return Ok(story.to_string());
+            }
+            // The runner may run away from its sources: the picture is in it.
+            let photo =
+                std::env::temp_dir().join(format!("crm-chat-story-{}.jpg", std::process::id()));
+            std::fs::write(&photo, STORY)?;
+            let story = self
+                .network
+                .client()
+                .post_test_story(id, &photo, self.a, true)
+                .await;
+            let _ = std::fs::remove_file(&photo);
+            Ok(story.map_err(failed)?.to_string())
+        })
+    }
+
+    fn seen_by<'a>(&'a self, id: &'a str, story: &'a str) -> BoxFuture<'a, Result<usize>> {
+        Box::pin(async move {
+            let seen = self
+                .network
+                .client()
+                .test_story_viewers(id, story.parse()?)
+                .await
+                .map_err(failed)?;
+            Ok(usize::try_from(seen)?)
+        })
+    }
+
+    fn take_down<'a>(&'a self, id: &'a str, story: &'a str) -> BoxFuture<'a, Result<()>> {
+        Box::pin(async move {
+            self.network
+                .client()
+                .delete_test_story(id, story.parse()?)
+                .await
+                .map_err(failed)
+        })
+    }
+}
+
+/// A made-up picture of a phone's shape.
+const STORY: &[u8] = include_bytes!("../samples/story.jpg");
+
+pub fn telegram(dir: PathBuf, a: String) -> Result<(Arc<dyn Network>, Arc<dyn Hands>)> {
+    let network = crate::registry::telegram_network(&dir)?;
+    let a = a.parse().context("A's user id in B's chat with A")?;
+    let hands = TelegramHands {
+        network: network.clone(),
+        a,
+    };
+    Ok((network, Arc::new(hands)))
+}
+
+struct WhatsAppHands {
+    network: Arc<crm_chat_whatsapp::page::Accounts>,
+    a: String,
+}
+
+impl Hands for WhatsAppHands {
+    fn leaves_up(&self) -> bool {
+        false
+    }
+
+    fn post_story<'a>(&'a self, id: &'a str) -> BoxFuture<'a, Result<String>> {
+        Box::pin(async move {
+            self.network
+                .post_test_status(id, "A test status", &self.a)
+                .await
+                .map_err(failed)
+        })
+    }
+
+    fn seen_by<'a>(&'a self, _: &'a str, story: &'a str) -> BoxFuture<'a, Result<usize>> {
+        Box::pin(async move {
+            let reads = self.network.test_status_reads();
+            Ok(reads.iter().filter(|read| *read == story).count())
+        })
+    }
+
+    fn take_down<'a>(&'a self, id: &'a str, story: &'a str) -> BoxFuture<'a, Result<()>> {
+        Box::pin(async move {
+            self.network
+                .revoke_test_status(id, story, &self.a)
+                .await
+                .map_err(failed)
+        })
+    }
+}
+
+pub fn whatsapp(dir: PathBuf, a: String) -> Result<(Arc<dyn Network>, Arc<dyn Hands>)> {
+    let root = crate::registry::accounts_root("whatsapp", &dir, "session.db")?;
+    let network = Arc::new(crm_chat_whatsapp::page::Accounts::new(root));
+    let hands = WhatsAppHands {
+        network: network.clone(),
+        a,
+    };
+    Ok((network, Arc::new(hands)))
+}
+
+/// Takes down what the runs put up on B's account; answers what stayed.
+pub async fn take_down(run: &Run) -> Vec<(String, String)> {
+    let mut up = std::mem::take(&mut *run.up.lock().await);
+    if run.hands.as_ref().is_some_and(|hands| hands.leaves_up()) {
+        up.story = None;
+    }
+    let mut stayed = Vec::new();
+    if up.photo.is_none() && up.story.is_none() {
+        return stayed;
+    }
+    let b = &run.b;
+    let _ = b.network.restore().await;
+    crate::world::ready(b.network.as_ref(), &b.id, run.connect).await;
+    if let Some(hands) = &run.hands {
+        if let Some(story) = up.story {
+            println!("  taking down B's story");
+            if let Err(error) = hands.take_down(&b.id, &story).await {
+                stayed.push((format!("B's story {story}"), format!("{error:#}")));
+            }
+        }
+    }
+    if let (Some(photo), Some(own)) = (up.photo, b.network.own_photos()) {
+        println!("  deleting B's profile photo");
+        if let Err(error) = own.delete_own_photo(&b.id, &photo).await {
+            stayed.push(("B's profile photo".to_owned(), error.to_string()));
+        }
+    }
+    stayed
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn a_chat_names_its_other_side() {
+        assert_eq!(super::address("b:123"), "123");
+        assert_eq!(super::address("b:1@s.whatsapp.net"), "1@s.whatsapp.net");
+    }
+}

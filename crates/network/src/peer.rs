@@ -191,6 +191,9 @@ pub struct NetworkRun {
     /// The configuration gives a text with a custom emoji B can send
     /// (`customEmojiText`).
     pub custom_emoji_text: bool,
+    /// What else the run has, of `vocabulary::TEST_ONLY`: `deleteForBoth`,
+    /// `spareLogin`, `loginPhone`.
+    pub also: Vec<&'static str>,
 }
 
 impl NetworkRun {
@@ -204,12 +207,13 @@ impl NetworkRun {
             third_account: false,
             peer_offline: false,
             custom_emoji_text: false,
+            also: Vec::new(),
         }
     }
 
     /// The capabilities a scenario's `@needs:` tags are checked against:
     /// the network's, and the run's `secondSession`, `thirdAccount`,
-    /// `peerOffline` and `customEmojiText`.
+    /// `peerOffline`, `customEmojiText` and what it has [`also`](Self::also).
     pub fn capabilities(&self, network: &dyn Network) -> Capabilities {
         let mut test = Vec::new();
         if self.second_session {
@@ -224,6 +228,7 @@ impl NetworkRun {
         if self.custom_emoji_text {
             test.push(CUSTOM_EMOJI_TEXT);
         }
+        test.extend(&self.also);
         network.capabilities().with_test_run(&test)
     }
 }
@@ -838,5 +843,9 @@ mod tests {
         assert!(!run.capabilities(network.as_ref()).has("customEmojiText"));
         run.custom_emoji_text = true;
         assert!(run.capabilities(network.as_ref()).has("customEmojiText"));
+        run.also = vec!["spareLogin", "forums-anyway"];
+        let capabilities = run.capabilities(network.as_ref());
+        assert!(capabilities.has("spareLogin") && !capabilities.has("deleteForBoth"));
+        assert!(!capabilities.has("forums-anyway"));
     }
 }

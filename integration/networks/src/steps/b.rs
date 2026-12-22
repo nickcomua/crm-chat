@@ -220,7 +220,7 @@ pub async fn elsewhere_draft(w: &mut World, a: Args) -> Result<()> {
 }
 
 /// B sends a text in a chat: through `Peer`, or B's network for a topic.
-async fn send(w: &mut World, chat: &ChatRef, text: &str) -> Result<()> {
+pub(super) async fn send(w: &mut World, chat: &ChatRef, text: &str) -> Result<()> {
     let tagged = w.expand(&w.tag(text));
     w.touches(chat).await;
     match chat {
@@ -280,11 +280,17 @@ pub enum Media {
     Megabytes,
     Seconds,
     Caption,
+    /// `B posts a {kind} in the channel {text}`.
+    Post,
 }
 
 pub async fn sends_media(w: &mut World, a: Args, how: Media) -> Result<()> {
+    let to = match how {
+        Media::Post => ChatRef::Channel(a.text(1).to_owned()),
+        _ => ChatRef::Direct,
+    };
     let (kind, seconds, megabytes, caption) = match how {
-        Media::Sample => (a.kind(0)?, None, None, None),
+        Media::Sample | Media::Post => (a.kind(0)?, None, None, None),
         Media::Megabytes => (a.kind(0)?, None, Some(a.n(1)? as usize), None),
         Media::Seconds => (Kind::Voice, Some(a.n(0)? as i32), None, None),
         Media::Caption => (a.kind(0)?, None, None, Some(a.text(1).to_owned())),
@@ -296,7 +302,7 @@ pub async fn sends_media(w: &mut World, a: Args, how: Media) -> Result<()> {
         ),
         None => w.sample(kind, seconds),
     };
-    if let Ok(chat) = w.a_chat(&ChatRef::Direct).await {
+    if let Ok(chat) = w.a_chat(&to).await {
         if let Ok(history) = w.history(&chat).await {
             w.before_media = history.into_iter().map(|m| m.id).collect();
         }
@@ -304,7 +310,7 @@ pub async fn sends_media(w: &mut World, a: Args, how: Media) -> Result<()> {
     let caption_text = caption.as_deref().map(|c| w.tag(c)).unwrap_or_default();
     if kind == Kind::ViewOnce {
         // `PeerMedia` has no self-destruct: B's network sends it.
-        let chat = w.b_chat(&ChatRef::Direct).await?;
+        let chat = w.b_chat(&to).await?;
         let upload = super::a::upload(
             w.b_other.network.as_ref(),
             &w.b_other.id,
@@ -327,10 +333,11 @@ pub async fn sends_media(w: &mut World, a: Args, how: Media) -> Result<()> {
             caption: caption_text,
             duration: seconds.unwrap_or(0),
         };
-        w.b.send_media(&Conversation::Direct, media).await?;
+        let conversation = w.b_conversation(&to)?;
+        w.b.send_media(&conversation, media).await?;
     }
     if let Some(caption) = caption {
-        w.sent_in.insert(caption, ChatRef::Direct);
+        w.sent_in.insert(caption, to);
     }
     w.sent_bytes.insert((Side::B, kind), bytes);
     Ok(())

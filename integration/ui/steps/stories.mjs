@@ -66,6 +66,8 @@ export const stories = [
     },
   ],
   // The mock seeds B's posts: a photo, an album, a video, a text.
+  // It seeds B's profile photos too.
+  ['B has a profile photo', async () => {}],
   ['B has posts', async () => {}],
   [
     "A watches B's stories",

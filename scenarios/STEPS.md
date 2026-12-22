@@ -191,6 +191,7 @@ Given, where it waits for that state.
 | `A makes a group {text} with B` | `GroupAdmin::create_group` with B's `own_user_id`, titled `<text> (crm-chat <nonce>)`, taken down at the run's end unless left | New group in the menu, B ticked, the title, Create |
 | `A leaves the group {text}` | `GroupAdmin::leave_group`; a group the scenario made B leaves too | the chat menu's Leave group, confirmed |
 | `A looks for B on the network` | `People::find_people` with B's name (`names.third` for the stranger) | the search: B's name typed, then "Search on networks" |
+| `A looks for B's number on the network` | `People::find_people` with B's number (the configuration's `phones.b`, else what B's own account says; never printed) | the same search with B's number |
 | `A writes {text} to B from the people found` | `person_chat` with B from the people found, then `send_message`; B's chat with A is the one B then has the text in | the found person's Message, then the text sent in the chat that opens |
 | `A asks B to be friends` / `A takes back the request to B` / `A accepts B's request` / `A declines B's request` / `A removes B from friends` / `A blocks B` / `A unblocks B` | `People::relate` with `Add` / `Cancel` / `Accept` / `Decline` / `Remove` / `Block` / `Unblock`, which B's `Person::actions` must offer | the button of that action on B's card (the people found, or the people asking A under Requests) |
 | `A logs out` | `logout(A)` | Log out under Accounts in the menu |
@@ -258,6 +259,7 @@ and A's typing and online status.
 | `B shares its live location {text} for {n} minutes` / `B's live location moves to {text}` / `B stops sharing its live location` | B's `LiveLocations` | the same |
 | `B sends the contact {text} with the number {text}` | B's `Contacts` | the same |
 | `B posts {text} in the channel {text}` | `Peer::send` in the channel B owns (`Conversation::Channel`) | the same |
+| `B posts a {kind} in the channel {text}` | `Peer::send_media(sample of that kind)` there | the same |
 | `B has {text} in its own notes` | `Peer::send` to B's own notes (`Conversation::Notes`) | the mock has it |
 | `B forwards {msg} to the chat with A` | `Peer::forward` | the same |
 | `B replies to {msg} with {text}` | `Peer::reply` | the same |
@@ -293,7 +295,7 @@ and A's typing and online status.
 | `{chat} is among A's message requests` / `is not ...` | the requests list of the `requests` capability | the requests list |
 | `the search lists {chat}` | the chat among `Search`'s chats by name | the row in the search's chats |
 | `the last {n} messages of {chat} are, oldest first:` (table `from`, `text`) | the newest {n} of `messages(A, chat)`, oldest first, sender and text | the last {n} bubbles, with their side and text |
-| `the chat with B has at least {n} pages of history` | precondition on the real chat (the test chat is long); fails the run if not | the mock seeds that much |
+| `the chat with B has at least {n} pages of history` | B writes the rest, some 1.5 s apart, when the real chat is shorter (the last scenarios of a run delete it) | the mock seeds that much |
 | `each older page of {chat} ends just before the page after it` | consecutive pages neither overlap nor leave a gap (ids and dates) | the thread has no repeated or missing message across pages |
 | `A has the same last {n} pages of {chat} as B` | the ids of A's pages match `Peer`'s own paging | the mock's history matches what the page shows |
 | `A has the same first message of {chat} as B` | `Backfill` equals `Peer`'s first message | the highlighted first bubble is the mock's first |
@@ -458,25 +460,29 @@ muted scenarios use messages without mentions.
 
 `scenarios/stories.feature` and `scenarios/profile-photos.feature`. Stories
 are watched unseen: no call tells their author that A looked
-(`docs/plans/people.md`). B cannot post a story or a post through the
-trait, so on a real network B has them by hand; the mock seeds them
-(crates/mock-network's `stories.rs`).
+(`docs/plans/people.md`). The trait has no call to put a story up, so on a
+real network the harness does it on B's account through that crate's
+`testing` hooks (`integration/networks/src/hands.rs`): one for the run, which
+only A may see, taken down at its end (Telegram's stays up its day for the
+next run: an account may post only a few a week). A network without such hooks needs one
+put up by hand; the mock seeds them (crates/mock-network's `stories.rs`).
 
 | Step | Network half | UI half |
 |---|---|---|
-| `B has a story` | B is among A's `Stories::story_authors`; fails, saying to put one up on B's account by hand, when not | the mock's `story_views` has one (seeded), else `post_story` |
-| `B has posts` | `Posts::posts` of B's has one; fails, saying to put one up by hand, when not | the mock seeds B's (a photo, an album of 3, a video, a text) |
+| `B has a story` | puts one up unless the run did; B is among A's `Stories::story_authors` within a minute | the mock's `story_views` has one (seeded), else `post_story` |
+| `B has a profile photo` | when A sees none, B's account gets the sample picture (`samples/profile.jpg`), deleted at the run's end | the mock seeds B's |
+| `B has posts` | `Posts::posts` of B's has one; else B's story goes up, which is kept on the profile | the mock seeds B's (a photo, an album of 3, a video, a text) |
 | `A watches B's stories` | `Stories::stories` of B's, and each one's file through `file` | the row's "Stories of B", Next story through each, Close stories |
 | `A replies {text} to B's story` | `Stories::reply_to_story` on B's first story that takes one | the viewer's "Reply to story" box, Send reply, "Reply sent" |
 | `A opens the profile photos of {chat}` | `ProfilePhotos::profile_photos` of the person (`People::person_of_chat`, else the stories row by name), `chat_photos` of a group; each one's file | the profile's photo, which opens the media viewer |
 | `A opens B's posts` | `Posts::posts` of B's, the first one's files | the profile's Posts tab |
-| `A sends B's newest post to {chat}` | sends the newest post's link as a text there | the first post's "Send to chat" in the viewer, then the forward picker's row |
+| `A sends B's newest post to {chat}` | sends the newest post's link as a text there; a B with no public name, whose posts have no link, is given one first | the first post's "Send to chat" in the viewer, then the forward picker's row |
 | `B is among the people with stories` | among `story_authors`, by name or by the chat with B | the row's "Stories of B" button |
-| `B is not told that A saw B's stories` | negative: nothing from A reaches B's chat with A (the trait lists no viewers) | negative: the mock's `story_views` names no viewer of B's stories |
+| `B is not told that A saw B's stories` | negative: 15 s later B's account counts no more viewers of the story than before (through the hooks above), and nothing from A reached B's chat with A | negative: the mock's `story_views` names no viewer of B's stories |
 | `A sees B's profile photos` | at least one, each a photo with a file | the viewer shows "1 of N" and the photo large |
 | `A sees B's posts` | at least one, each with media or words | the grid has the photo, the album of 3, the video and the text; the album opens "1 of 3" in the viewer |
 | `B receives the link of B's newest post in {chat}` | B has a message from A with the link there | the mock's record: A's message there with B's post's link |
-| `A adds a profile photo` | notes the ids of A's photos B sees, then `OwnPhotos::add_own_photo` with the sample JPEG (`samples/cover.jpg`) | the same note (the mock's `photos`), then Settings → Accounts → "Photos of …" → Add photo with the sample |
+| `A adds a profile photo` | notes the ids of A's photos B sees, then `OwnPhotos::add_own_photo` with the sample JPEG (`samples/profile.jpg`) | the same note (the mock's `photos`), then Settings → Accounts → "Photos of …" → Add photo with the sample |
 | `A adds a photo to {chat}` | as above, of the group's photos, `add_chat_photo` | as above, the group's profile → Change photo → Add photo |
 | `A deletes A's new profile photo` / `A deletes the new photo of {chat}` | `delete_own_photo` / `delete_chat_photo` of the one the add answered with; it is gone from the answer | the dialog's "Delete current photo"; the dialog no longer has it |
 | `B sees A's new profile photo` / `B sees the new photo of {chat}` | B's `profile_photos` of A (`People::person_of_chat` of B's chat with A) / `chat_photos` has an id B did not see before the add | the mock's `photos` for B has one not there before |
@@ -501,6 +507,11 @@ to see A's bio.
 | `the description of {chat} is {text}` / `the old description of {chat} is put back` | `Profiles::set_description` by A, who needs the right to | the mock's `set_description` as B |
 
 ## Capability tags
+
+The network half runs a scenario or feature tagged `@late` after the others,
+as it needs what they leave (`history.feature`: a long chat), and one tagged
+`@last` after those, as it takes that away (`delete-chat.feature` empties the
+chat with B).
 
 A scenario tagged `@needs:<capability>` is skipped, and reported as
 skipped, on a network without it. The names are the trait crate's
@@ -584,6 +595,9 @@ Also in the vocabulary, for behaviour and for the test environment:
 | `thirdAccount` | the test environment has a third account that has never written to A, to play B as a stranger (message requests) |
 | `peerOffline` | B going offline takes all of B offline: no other device of B's (a WhatsApp account's phone) stays online to receive for it, so nothing is delivered meanwhile |
 | `customEmojiText` | the test configuration gives `:test-custom-emoji:`, a text with a custom emoji B can send (on Telegram B needs Premium, or the server strips the emoji) |
+| `deleteForBoth` | the network can delete the chat with B for B too (Telegram; WhatsApp deletes a chat for this account only) |
+| `spareLogin` | the run may lose a session of A: it makes a spare one (`approveLogin` from a second session), or the configuration says `allow_logout` |
+| `loginPhone` | the test configuration has a phone number to log in by (`login.phone`), whose code the run can read |
 
 The UI-only suite also uses `@shell:web`, `@shell:desktop` and
 `@shell:android`: the scenario runs only on those shells. The website on a

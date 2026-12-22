@@ -3,7 +3,8 @@
 //! networks `CRM_CHAT_NETWORKS` names (comma-separated; by default every
 //! one with test accounts), with the test accounts under
 //! `$CRM_CHAT_TEST_ACCOUNTS` (default `~/.local/share/crm-chat-dev`).
-//! `CRM_CHAT_SCENARIOS` overrides the scenario directory and
+//! `CRM_CHAT_SCENARIOS` overrides the scenario directory,
+//! `CRM_CHAT_PAUSE` waits so many seconds before each scenario, and
 //! `CRM_CHAT_SCENARIO` (substrings, separated by `|`) narrows the scenarios
 //! by name.
 //! `CRM_CHAT_PROVISION=1` makes, once, what a network's `network-half.json`
