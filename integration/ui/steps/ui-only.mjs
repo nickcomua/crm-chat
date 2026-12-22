@@ -345,7 +345,7 @@ export const uiOnly = [
   // An account its network paused until the person does something.
   [/^the network wants A to confirm something on its own site$/u, async w => w.world('require_action', { text: PAUSED })],
   [/^A has confirmed it on the network's site$/u, async w => w.world('action_done', {})],
-  [/^A says in the chat list that it is done$/u, async w => paused(w).getByRole('button', { name: 'I’ve done it' }).click()],
+  [/^A says in the chat list that it is done$/u, async w => (await w.back(), paused(w).getByRole('button', { name: 'I’ve done it' }).click())],
   [
     /^the chat list says the account is paused, with the network's page to open$/u,
     async w => {
