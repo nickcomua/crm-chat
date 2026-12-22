@@ -2885,6 +2885,10 @@ const startLogin = (
   ) {
     return $
   }
+  // Without a number only the country's code would go to Telegram.
+  if (!qr && !/\d/.test(Redacted.value(model.phone))) {
+    return $.evolve({ error: 'Enter your phone number' })
+  }
   return $.evolve({ status: 'Busy', error: '' }).run(
     BeginLogin.make({ phone: phoneForLogin(model), qr }),
   )
@@ -3712,6 +3716,14 @@ export const update = AppDef.update({
       (model.login._tag !== 'Code' && model.login._tag !== 'Password')
     ) {
       return $
+    }
+    if (Redacted.value(model.answer).trim() === '') {
+      return $.evolve({
+        error:
+          model.login._tag === 'Password'
+            ? 'Enter your password'
+            : 'Enter the code',
+      })
     }
     return $.evolve({
       status: 'Busy',

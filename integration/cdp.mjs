@@ -265,6 +265,8 @@ const keyOf = name => {
   if (named !== undefined) return { key: name === 'Space' ? ' ' : name, code: named[0], keyCode: named[1], text: named[2] }
   if (/^[a-z]$/i.test(name)) return { key: name, code: `Key${name.toUpperCase()}`, keyCode: name.toUpperCase().charCodeAt(0), text: name }
   if (/^[0-9]$/.test(name)) return { key: name, code: `Digit${name}`, keyCode: name.charCodeAt(0), text: name }
+  // Any other character: the page gets its text, with no key of its own.
+  if ([...name].length === 1) return { key: name, code: '', keyCode: 0, text: name }
   throw new Error(`no key named ${name}`)
 }
 

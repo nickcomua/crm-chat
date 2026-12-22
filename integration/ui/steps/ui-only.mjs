@@ -179,6 +179,10 @@ const fieldFocused = w =>
 const focusInDialog = w =>
   w.page.evaluate(() => document.activeElement?.closest('[role=dialog][aria-modal=true]') != null)
 
+/** The login's field has the focus without a click. */
+const firstField = (w, label) =>
+  eventually(DEFAULT, () => w.page.evaluate(name => document.activeElement?.getAttribute('aria-label') === name, label), `the field ${label} has the focus`)
+
 /** Takes the focus from whatever has it. */
 const blurred = w => w.page.evaluate(() => void (document.activeElement instanceof HTMLElement && document.activeElement.blur()))
 
@@ -602,6 +606,30 @@ export const uiOnly = [
     if (bubble === undefined) throw new Error(`no ${showMsg(msg)}`)
     await w.messageMenu(bubble.id)
     await w.choose('Details')
+  }],
+  [/^A opens the phone number login$/u, async w => {
+    await w.ensureShell()
+    const field = w.page.getByLabel('Phone number', { exact: true })
+    await eventually(30_000, async () => {
+      if ((await field.count()) > 0) return true
+      for (const name of ['Telegram', 'Log in by phone number']) {
+        const button = w.page.getByRole('button', { name, exact: true })
+        if ((await button.count()) > 0) await button.first().click()
+      }
+      return { seen: await w.pageText() }
+    }, 'the phone number field shows')
+  }],
+  [/^A presses Enter with no number$/u, async w => (await firstField(w, 'Phone number'), w.page.press('Enter'))],
+  [/^A types its number, code and password, each with Enter$/u, async w => {
+    await firstField(w, 'Phone number')
+    await keyed(w, '5550100')
+    await w.page.press('Enter')
+    await firstField(w, 'Login code')
+    await keyed(w, (await w.world('login', {})).code ?? '12345')
+    await w.page.press('Enter')
+    await firstField(w, '2FA password')
+    await keyed(w, w.password ?? '')
+    await w.page.press('Enter')
   }],
   [/^A opens the menu of "([^"]*)"$/u, async (w, a) => w.messageMenu((await sentWith(w, a.text(0))).id)],
   [/^the message menu offers reactions$/u, async w => eventually(DEFAULT, async () => (await w.page.getByRole('menu', { name: 'Message menu' }).getByRole('button', { name: /^React / }).count()) > 0, 'the menu has reactions')],

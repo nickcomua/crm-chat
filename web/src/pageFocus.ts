@@ -143,6 +143,18 @@ export const watchFocus = (page: Document): MutationObserver => {
   // What had the focus before each dialog, to give it back to.
   const before = new Map<HTMLElement, Element | null>()
   const observer = new MutationObserver(() => {
+    // A login's field: the code after the number, and again once a wrong one
+    // was refused (it is disabled while Telegram looks, which takes its focus).
+    const field = page.querySelector<HTMLElement>(
+      '[data-first-field]:not(:disabled)',
+    )
+    if (
+      field !== null &&
+      (page.activeElement === null || page.activeElement === page.body) &&
+      hasKeyboard(page)
+    ) {
+      field.focus({ preventScroll: true })
+    }
     const top = topDialog(page)
     if (top === open) {
       return

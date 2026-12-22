@@ -1,5 +1,6 @@
 import * as Effect from 'effect/Effect'
 import * as Option from 'effect/Option'
+import * as Redacted from 'effect/Redacted'
 import { UiStruct } from 'effect/ui'
 import { Story } from 'effect/ui/testing'
 import { expect, test } from 'vitest'
@@ -133,7 +134,12 @@ test('a chat-list failure keeps the authenticated account available for retry', 
 test('a failed login can be retried', () => {
   Effect.gen(function* () {
     const s = yield* Story.make(App, {})
-    s.given(UiStruct.evolve(signedIn, { login: { _tag: 'Editing' } }))
+    s.given(UiStruct.evolve(signedIn, { login: { _tag: 'Editing' } })).send(
+      Message.ClickedPhoneLogin(),
+    )
+    // Not the country's code alone.
+    expect(s.model.error).toBe('Enter your phone number')
+    s.send(Message.UpdatedPhone({ value: Redacted.make('5550100') }))
       .send(Message.ClickedPhoneLogin())
       .resolve(
         BeginLogin,

@@ -46,6 +46,18 @@ const composer = () =>
     '<div class="tg-composer-field" contenteditable="plaintext-only" tabindex="0">half</div>',
   )
 
+test("a login's field takes the focus, and takes it back once refused", async () => {
+  const field = add('<input data-first-field aria-label="Login code">')
+  await settled()
+  expect(document.activeElement).toBe(field)
+  field.setAttribute('disabled', '')
+  field.blur()
+  field.removeAttribute('disabled')
+  add('<p role="alert">The code is wrong.</p>')
+  await settled()
+  expect(document.activeElement).toBe(field)
+})
+
 const dialog = (inside: string) =>
   add(`<div role="dialog" aria-modal="true">${inside}</div>`)
 

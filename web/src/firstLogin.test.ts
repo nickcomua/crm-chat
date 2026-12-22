@@ -4,6 +4,7 @@
 import './main'
 import * as Effect from 'effect/Effect'
 import * as Option from 'effect/Option'
+import * as Redacted from 'effect/Redacted'
 import { UiStruct } from 'effect/ui'
 import { HtmlLocator, HtmlScene } from 'effect/ui/html/testing'
 import { Story } from 'effect/ui/testing'
@@ -142,7 +143,14 @@ describe('the first login in an app with other networks', () => {
 
   test('a wrong code leads back as well', () => {
     story({ ...inTheApp, login: Login.Code({ id: 'tg' }) }, s => {
-      s.send(Message.SubmittedAnswer()).resolve(
+      // Nothing written yet: nothing is sent.
+      s.send(Message.SubmittedAnswer())
+      expect(s.model.error).toBe('Enter the code')
+      expect(s.model.status).toBe('Ready')
+      s.send(Message.UpdatedAnswer({ value: Redacted.make('12345') })).send(
+        Message.SubmittedAnswer(),
+      )
+      s.resolve(
         SubmitAnswer,
         Message.FailedAuthenticate({ error: 'wrong', sourceId: 'tg' }),
       )
