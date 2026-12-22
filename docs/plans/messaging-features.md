@@ -694,6 +694,14 @@ other.
   while the page knows it (`hasAddress` in `outgoing.ts`), so a video just
   sent plays on when the network answers with its own copy.
 
+Quitting closes every video at once and met the same freeze: the web process
+stood for ten seconds after the app and ended with a core dump. On Linux the
+window is now hidden first, the page lets go of its videos (`letGoOfAll`),
+and the window closes once they are settled, after at most 2 s (`leaving` and
+`quit` in `desktop/src/background.rs`). The networks are closed after that,
+as before. A SIGTERM (the session ends) quits the same way; an app that stands
+still ends 10 s after it.
+
 Two other WebKit switches brought the crash within minutes when they were
 tried with compositing and the GL sink, so the app does not set them:
 

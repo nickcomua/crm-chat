@@ -55,7 +55,7 @@ const isUnsettled = (media: HTMLMediaElement) =>
   media.seeking || (media.readyState < 2 && media.networkState === LOADING)
 
 // What is being let go of, once its file is open.
-const leaving = new WeakSet<HTMLMediaElement>()
+const leaving = new Set<HTMLMediaElement>()
 
 /** Resolves once the file set as the element's `src` is open: its metadata
  *  read, or its first frame there. Rejects when it cannot be opened. */
@@ -241,6 +241,7 @@ export const letGo = (
   webKitGtk = onWebKitGtk(),
 ): void => {
   const close = () => {
+    leaving.delete(media)
     media.pause()
     media.removeAttribute('src')
     media.load()
@@ -256,9 +257,29 @@ export const letGo = (
   leaving.add(media)
   media.volume = 0
   onceSettled(media, SETTLED_AFTER_MS, () => {
-    leaving.delete(media)
-    close()
+    // Asked for again meanwhile, it may be closed already.
+    if (leaving.has(media)) {
+      close()
+    }
   })
+}
+
+/**
+ * Lets go of every video and sound in the page, which is about to close, and
+ * tells how many still have to settle first: the page closing with one of
+ * those in it never ends (as a file closed too soon, above). Asked again
+ * until none is left (`leaving` in desktop/src/background.rs).
+ */
+export const letGoOfAll = (
+  root: ParentNode,
+  webKitGtk = onWebKitGtk(),
+): number => {
+  for (const media of root.querySelectorAll<HTMLMediaElement>('video, audio')) {
+    if (media.hasAttribute('src')) {
+      letGo(media, webKitGtk)
+    }
+  }
+  return leaving.size
 }
 
 /** Opens again what does not open in the page (`opened`), and nudges what
