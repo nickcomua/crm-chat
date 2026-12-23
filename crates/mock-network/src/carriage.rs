@@ -11,6 +11,7 @@
 //! | op (`/world/…`) | body | answers |
 //! |---|---|---|
 //! | `carriage` | `{chat, carriage?: "Rcs"\|"Sms"\|"Mms", noReplies?: bool}` | `{}`: how the chat's messages go from now on, and whether its sender takes answers; the page hears of it |
+//! | `rcs` | `{on}` | `{}`: RCS is on on the phone, or off or not connected yet |
 //! | `carrier_texts` | `{account?}` | whether A allowed SMS and MMS |
 
 use async_trait::async_trait;
@@ -29,7 +30,11 @@ impl State {
     /// The way the chat's next message goes.
     pub(crate) fn carriage_of(&self, chat: &ChatData) -> Option<Carriage> {
         let ways = crate::poses::has(self.pose, vocabulary::CARRIER_TEXTS);
-        chat.carriage
+        // A card without RCS sends SMS.
+        let bare = self.world.rcs_off
+            || self.sim_of(chat).is_some_and(|card| card.rcs != Some(true));
+        bare.then_some(Carriage::Sms)
+            .or(chat.carriage)
             .or((self.pose == Network::GoogleMessages).then_some(Carriage::Rcs))
             .filter(|_| ways)
     }
@@ -52,14 +57,19 @@ impl State {
         let carrier = self
             .carriage_of(chat)
             .is_some_and(crm_chat_core::Carriage::by_carrier);
-        (carrier && !self.world.carrier_texts.contains(account)).then_some(Closed::CarrierOff)
+        let why = if self.world.rcs_off {
+            Closed::RcsOff
+        } else {
+            Closed::CarrierOff
+        };
+        (carrier && !self.world.carrier_texts.contains(account)).then_some(why)
     }
 
     /// Refuses what this device would write there, if it is closed.
     pub(crate) fn open_for(&self, key: &str, who: Who) -> Result<()> {
         match self.closed_for(self.chat(key)?, who) {
             Some(Closed::NoReplies) => Err(Error::new(NO_REPLIES)),
-            Some(Closed::CarrierOff) => Err(Error::new(CARRIER_OFF)),
+            Some(Closed::CarrierOff | Closed::RcsOff) => Err(Error::new(CARRIER_OFF)),
             None => Ok(()),
         }
     }
@@ -91,6 +101,13 @@ impl CarrierTexts for MockNetwork {
 pub(crate) fn world_op(network: &MockNetwork, op: &str, body: &Value) -> Option<Result<Value>> {
     match op {
         "carriage" => Some(set_carriage(network, body)),
+        "rcs" => Some(arg_or(body, "on", true).and_then(|on| {
+            network.write(|state| {
+                state.world.rcs_off = !on;
+                state.refresh_all();
+                Ok(json!({}))
+            })
+        })),
         "carrier_texts" => Some(arg_or(body, "account", A.to_owned()).and_then(|account| {
             network.read(|state| Ok(json!(state.world.carrier_texts.contains(&account))))
         })),

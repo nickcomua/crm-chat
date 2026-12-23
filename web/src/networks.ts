@@ -159,6 +159,8 @@ export const FEATURES = [
   'ownBio',
   // Messages through the phone's carrier (SMS, MMS), allowed by the person.
   'carrierTexts',
+  // Which of the phone's SIM cards a chat goes by.
+  'simCards',
   // Stories, always seen unseen.
   'stories',
   // The posts on someone's profile.
@@ -192,7 +194,10 @@ const ownFeatures: Readonly<Record<Network, ReadonlyArray<Feature>>> = {
   // Telegram has no message requests and no carrier. Its people, stories and posts (the
   // stories kept on a profile) go through its trait (crates/telegram/src/people.rs).
   telegram: every.filter(
-    feature => feature !== 'requests' && feature !== 'carrierTexts',
+    feature =>
+      feature !== 'requests' &&
+      feature !== 'carrierTexts' &&
+      feature !== 'simCards',
   ),
   // WhatsApp: voice messages (Opus in Ogg, as the page records them),
   // "Message yourself" as Saved Messages, muting, pinning, archiving and
@@ -292,6 +297,7 @@ const ownFeatures: Readonly<Record<Network, ReadonlyArray<Feature>>> = {
     'people',
     'profilePhotos',
     'carrierTexts',
+    'simCards',
     'resend',
   ],
   // Google Chat: text, files, reactions, edits and deletes.

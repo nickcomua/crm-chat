@@ -187,7 +187,7 @@ async fn connection(network: MockNetwork, mut stream: TcpStream) -> std::io::Res
     Ok(())
 }
 
-fn arg<T: DeserializeOwned>(body: &Value, name: &str) -> Result<T> {
+pub(crate) fn arg<T: DeserializeOwned>(body: &Value, name: &str) -> Result<T> {
     serde_json::from_value(body.get(name).cloned().unwrap_or(Value::Null))
         .map_err(|e| Error::new(format!("{name}: {e}")))
 }
@@ -258,6 +258,9 @@ struct SettingsChange {
 
 async fn world(network: &MockNetwork, op: &str, body: Value) -> Result<Value> {
     if let Some(answer) = crate::carriage::world_op(network, op, &body) {
+        return answer;
+    }
+    if let Some(answer) = crate::sims::world_op(network, op, &body) {
         return answer;
     }
     let account: Option<String> = arg_or(&body, "account", None)?;

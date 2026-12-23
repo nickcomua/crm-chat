@@ -557,6 +557,7 @@ From the vocabulary:
 | `profilePhotos` | someone's profile photos (a group's too), large | `ProfilePhotos` |
 | `ownBio` | see and change A's own bio | `OwnBio` |
 | `carrierTexts` | messages that go through the phone's carrier (SMS, MMS), only once A allows it | `CarrierTexts` |
+| `simCards` | which of the phone's SIM cards a chat goes by | `SimCards` |
 | `stories` | the stories of the people the account sees, watched unseen; reply and react | `Stories` |
 | `posts` | the posts on someone's profile | `Posts` |
 | `savedMessages` | A's own notes (Saved Messages, "Message yourself") | `SavedMessages` |

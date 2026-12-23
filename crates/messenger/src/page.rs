@@ -458,6 +458,7 @@ fn preview(account: &str, chat: &Chat, read_outbox: i64) -> core::ChatPreview {
         mentions: 0,
         carriage: None,
         closed: None,
+        sim: None,
     }
 }
 

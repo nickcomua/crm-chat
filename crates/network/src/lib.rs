@@ -728,6 +728,11 @@ pub trait Network: MaybeSendSync {
         None
     }
 
+    /// [`SimCards`] (`simCards`); named apart from its `sim_cards` method.
+    fn sims(&self) -> Option<&dyn SimCards> {
+        None
+    }
+
     /// [`OwnBio`] (`ownBio`); named apart from its `own_bio` method.
     fn bio(&self) -> Option<&dyn OwnBio> {
         None

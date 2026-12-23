@@ -67,6 +67,7 @@ only the next login shows. Every "yes" in its rows is *unverified* until then
 | Google Messages | groupAdmin | yes, *unverified*: a group of two or more people, RCS where the phone says all of them have it, else MMS. Only an RCS group can be left; an MMS group can be muted or deleted here. Adding and removing people and renaming: later (the contract has no calls for them) |
 | Google Messages | people | yes, *unverified*: the phone's contacts by name or number, any typed number, who a conversation is with, their chat (nothing is sent by opening it), block (action 7) and unblock (action 2), from an existing conversation only |
 | Google Messages | carrierTexts | yes, *unverified*: "Allow SMS and MMS", off at first; until then RCS only, and an SMS chat shows why it has no message field ([new-networks.md](new-networks.md)) |
+| Google Messages | simCards | yes, *unverified*: where the phone has two or more SIM cards, a chat names its own above the message field and another can be taken for it; an RCS group stays with its number ([new-networks.md](new-networks.md)) |
 | Google Messages | matchContacts | no: every number can be written to |
 | Google Messages | profilePhotos | yes, *unverified*: the picture the phone's contact has (one) |
 | Google Messages | stories, posts, presence, polls | no: SMS/RCS through the phone have none |

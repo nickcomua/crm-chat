@@ -37,6 +37,7 @@ import { contactMessages, placesMessages } from './places'
 import { pollMessages } from './poll'
 import { scheduleMessages } from './scheduled'
 import { sendPreviewMessages } from './sendPreview'
+import { simMessages } from './simsSchema'
 import { storyMessages } from './storySchema'
 import {
   Account,
@@ -124,6 +125,8 @@ export const Message = UiSchema.TaggedEnum({
   ...ownBioMessages,
   // What goes through the phone's carrier (carriageSchema.ts).
   ...carriageMessages,
+  // The phone's SIM cards (simsSchema.ts).
+  ...simMessages,
   // A long bio in a chat's profile: all of it, or its first lines.
   ToggledProfileBio: {},
   UpdatedPhone: { value: Secret },

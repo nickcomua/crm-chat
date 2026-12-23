@@ -4,12 +4,12 @@
 
 use crm_chat_core::{
     BioText, Chat as PageChat, ChatPreview, ChatProfile, Contact, ContactMatch, Message, Person,
-    PersonAction, PhotoPage, PostPage, SharedCount, SharedKind, SharedPage, Story, StoryAuthor,
-    Upload,
+    PersonAction, PhotoPage, PostPage, SharedCount, SharedKind, SharedPage, SimCard, Story,
+    StoryAuthor, Upload,
 };
 use crm_chat_network::{
     async_trait, CarrierTexts, DeleteChats, Error, GroupAdmin, MarkUnread, MatchContacts, OwnBio, OwnPhotos,
-    People, PinChats, Posts, ProfilePhotos, Profiles, Requests, Result, Stories,
+    People, PinChats, Posts, ProfilePhotos, Profiles, Requests, Result, SimCards, Stories,
 };
 
 use crate::accounts::{local, Accounts, Live};
@@ -385,5 +385,19 @@ impl<P: Protocol> CarrierTexts for Accounts<P> {
 
     async fn set_carrier_texts(&self, id: &str, on: bool) -> Result<()> {
         self.live(id)?.client.set_carrier_texts(on).await
+    }
+}
+
+#[async_trait]
+impl<P: Protocol> SimCards for Accounts<P> {
+    async fn sim_cards(&self, id: &str, chat_id: &str) -> Result<Vec<SimCard>> {
+        self.live(id)?.client.sim_cards(local(id, chat_id)?).await
+    }
+
+    async fn set_sim_card(&self, id: &str, chat_id: &str, sim: &str) -> Result<ChatPreview> {
+        let live = self.live(id)?;
+        let chat = local(id, chat_id)?;
+        live.client.set_sim_card(chat, sim).await?;
+        row(&live, chat)
     }
 }

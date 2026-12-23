@@ -28,4 +28,21 @@ pub enum Closed {
     /// It goes through the carrier, which the person has not allowed
     /// (`CarrierTexts`).
     CarrierOff,
+    /// The same, because the phone has no RCS at all now: it is off there, or
+    /// not connected yet.
+    RcsOff,
+}
+
+/// A SIM card of the phone's that chats can go by.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SimCard {
+    pub id: String,
+    /// The carrier's name.
+    pub name: String,
+    /// Its phone number as people read it; "" when the phone does not say.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub number: String,
+    /// Whether it does RCS; absent when the phone does not say.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub rcs: Option<bool>,
 }

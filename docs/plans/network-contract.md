@@ -678,7 +678,9 @@ A chat is `"direct"` (default), `{"group": title}`, `{"channel": title}`,
   `offline` (B or C), `lose_network`, `network_back`,
   `refuse_send` (`times`, `error`, `atOnce`), `refuse` (`what`, `error`),
   `carriage` (`chat`, `carriage`, `noReplies`: which way a chat's messages
-  go, RCS or the carrier), `carrier_texts`,
+  go, RCS or the carrier), `rcs` (`on`: whether the phone has it at all),
+  `carrier_texts`,
+  `sims` (`cards`), `sim` (`chat`, `sim`: the phone's SIM cards, and the one a chat goes by),
   `require_action` (`text`, `page`), `action_done`, `push`, `pushes`
   (long-poll after a sequence number), `file` (path, size, SHA-256),
   `sample`, `link` (public, post, invite, broken), `membership`,

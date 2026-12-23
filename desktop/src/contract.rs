@@ -169,6 +169,8 @@ pub const COMMANDS: &[&str] = &[
     "delete_chat_photo",
     "carrier_texts",
     "set_carrier_texts",
+    "sim_cards",
+    "set_sim_card",
     "own_bio",
     "own_bio_now",
     "set_own_bio",

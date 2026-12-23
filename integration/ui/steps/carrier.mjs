@@ -26,7 +26,10 @@ const allowed = async (w, on) =>
 /** Turns the account's switch, waits until the client kept it, and closes Settings. */
 const turn = async (w, on) => {
   const settings = await accountsTab(w)
-  const lever = settings.getByRole('switch', { name: ALLOW, exact: true })
+  // Both mocks have such a switch, whatever network they pose as.
+  const lever = settings
+    .getByRole('region', { name: 'Google Messages', exact: true })
+    .getByRole('switch', { name: ALLOW, exact: true })
   await lever.waitFor({ timeout: DEFAULT })
   if (((await lever.getAttribute('aria-checked')) === 'true') !== on) await lever.click()
   await eventually(DEFAULT, async () => ((await lever.getAttribute('aria-checked')) === 'true') === on, `the switch is ${on ? 'on' : 'off'}`)
@@ -48,6 +51,8 @@ const textOf = async (w, wanted, what) =>
 export const carrier = [
   ['the Google Messages chat with B goes by SMS', async w => goes(w, { carriage: 'Sms' })],
   ['the Google Messages chat with B goes by RCS', async w => goes(w, { carriage: 'Rcs' })],
+  ["RCS is turned off on A's phone", async w => w.second.world('rcs', { on: false })],
+  ["RCS is turned on on A's phone", async w => w.second.world('rcs', { on: true })],
   ['the Google Messages chat with B takes no answers', async w => goes(w, { carriage: 'Sms', noReplies: true })],
   [
     'A opens the Google Messages chat with B',

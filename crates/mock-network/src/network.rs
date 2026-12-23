@@ -1353,6 +1353,10 @@ impl Network for MockNetwork {
     fn carrier_text(&self) -> Option<&dyn crm_chat_network::CarrierTexts> {
         self.has(v::CARRIER_TEXTS).then_some(self as _)
     }
+    /// `sims.rs`.
+    fn sims(&self) -> Option<&dyn crm_chat_network::SimCards> {
+        self.has(v::SIM_CARDS).then_some(self as _)
+    }
     fn joining(&self) -> Option<&dyn Joining> {
         self.has(v::JOIN).then_some(self as _)
     }

@@ -148,6 +148,8 @@ import { SendPreviewState, batchesOf } from './sendPreview'
 import * as SendPreview from './sendPreviewView'
 import * as SenderSearch from './senderSearch'
 import { chatShell, folderTabs, loadingShell } from './shellView'
+import * as Sims from './sims'
+import { SimPick } from './simsSchema'
 import { LOGIN_KEYS, givesKeys, takesKeys } from './slackLogin'
 import * as Shelf from './stickerShelf'
 import * as Stories from './stories'
@@ -361,6 +363,8 @@ export const Model = Schema.Struct({
   ownPhotos: Schema.Option(OwnPhotosPanel),
   // Whether each account may send SMS and MMS (carriage.ts).
   carrierTexts: CarrierStates,
+  // The choice of a SIM card for a chat (sims.ts).
+  simPick: Schema.Option(SimPick),
   // The panel with the account's own bio (ownBio.ts).
   ownBio: Schema.Option(OwnBioPanel),
   // Who or what each chat is, as last heard: its profile opens with it, and
@@ -3811,6 +3815,7 @@ export const update = AppDef.update({
   ...OwnBio.ownBioUpdates,
   // What goes through the phone's carrier (carriage.ts).
   ...Carriage.carriageUpdates,
+  ...Sims.simUpdates,
   // The composer's attach menu (attachMenu.ts).
   ...Attach.attachUpdates,
   // The camera, and the files about to be sent (cameraView.ts,
@@ -6735,6 +6740,7 @@ export const initialModel: Model = {
   stories: initialStories(),
   ownPhotos: Option.none(),
   carrierTexts: {},
+  simPick: Option.none(),
   ownBio: Option.none(),
   chatInfos: {},
   profile: Option.none(),

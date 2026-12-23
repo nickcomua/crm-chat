@@ -103,6 +103,7 @@ import { remembered } from './remembered'
 import { emojiText } from './richText'
 import { scheduledIcon } from './schedule'
 import { SIDE_SCROLL } from './sideScroll'
+import { simBar } from './sims'
 import { storyRow } from './storiesView'
 import { threadView } from './threadView'
 import {
@@ -1790,6 +1791,7 @@ export const chatShell = (model: Model, h: Html.H<Message>) => {
                       joinable(model, chat.id)
                       ? null
                       : slot('composer-bar', composerBar(model, chat, h)),
+                    slot('sim', simBar(model, chat.id, h)),
                     // A group or channel the account is not in: Join takes
                     // the composer's place (join.ts).
                     joinBar(model, chat, h) ??

@@ -1738,6 +1738,7 @@ fn convert_preview(
         },
         carriage: None,
         closed: None,
+        sim: None,
     }
 }
 

@@ -52,6 +52,7 @@ pub fn preview(id: &str, unread: i32, muted: bool) -> ChatPreview {
         mentions: 0,
         carriage: None,
         closed: None,
+        sim: None,
     }
 }
 
@@ -366,6 +367,9 @@ impl Network for Everything {
         Some(self)
     }
     fn carrier_text(&self) -> Option<&dyn CarrierTexts> {
+        Some(self)
+    }
+    fn sims(&self) -> Option<&dyn SimCards> {
         Some(self)
     }
     fn bio(&self) -> Option<&dyn OwnBio> {
@@ -1096,6 +1100,16 @@ impl OwnPhotos for Everything {
         Err(no())
     }
     async fn delete_chat_photo(&self, _: &str, _: &str, _: &str) -> Result<PhotoPage> {
+        Err(no())
+    }
+}
+
+#[async_trait]
+impl SimCards for Everything {
+    async fn sim_cards(&self, _: &str, _: &str) -> Result<Vec<crm_chat_core::SimCard>> {
+        Err(no())
+    }
+    async fn set_sim_card(&self, _: &str, _: &str, _: &str) -> Result<ChatPreview> {
         Err(no())
     }
 }

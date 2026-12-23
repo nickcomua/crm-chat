@@ -703,6 +703,7 @@ fn preview(account: &str, chat: &Chat, unread: i32, photo: Option<i32>) -> core:
         mentions: 0,
         carriage: None,
         closed: None,
+        sim: None,
     }
 }
 
