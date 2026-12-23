@@ -68,6 +68,14 @@ enum Command {
         limit: u8,
     },
 
+    /// Discord's own search, asked once: how many messages it finds, and when they were sent.
+    Search {
+        text: String,
+        /// Only this Dialog, Group or Topic; every DM and group DM without it.
+        #[arg(long)]
+        chat: Option<String>,
+    },
+
     /// Stream live updates from Gateway v9 (new messages, edits, deletes, reactions, read states, typing).
     Listen {
         /// Optional Forum ID to subscribe to lazily via op 37.
@@ -305,6 +313,18 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
             }
             client.disconnect();
         }
+        Command::Search { text, chat } => {
+            let client = Client::open_rest(&session_dir).await?;
+            let found = match &chat {
+                Some(chat) => client.search(chat, false, &text, None).await?,
+                None => client.search_everywhere(&text).await?,
+            };
+            println!("{} found", found.len());
+            for message in &found {
+                println!("     [{}] sent at {}", message.id, message.date);
+            }
+        }
+
         Command::History {
             target_id,
             before,
