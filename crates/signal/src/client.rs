@@ -56,6 +56,7 @@ use crate::convert::{
 };
 use crate::erase;
 use crate::groups::Groups;
+use crate::history;
 use crate::lines;
 use crate::people;
 use crate::phone::{self, Change};
@@ -267,7 +268,7 @@ async fn link(dir: PathBuf, desk: LoginDesk) -> Result<Identity> {
         let desk = desk.clone();
         let show = async move {
             if let Ok(link) = link.await {
-                desk.qr(link.as_str());
+                desk.qr(history::asking(link).as_str());
                 return true;
             }
             false
@@ -278,6 +279,12 @@ async fn link(dir: PathBuf, desk: LoginDesk) -> Result<Identity> {
                 let data = manager.registration_data();
                 let me = data.service_ids.aci;
                 let number = data.phone_number.to_string();
+                // Without it the account only begins empty.
+                if let Some(key) = data.ephemeral_backup_key() {
+                    if let Err(error) = history::expect(&dir, &key) {
+                        tracing::warn!("no older messages: {error}");
+                    }
+                }
                 let profile =
                     tokio::time::timeout(Duration::from_secs(15), manager.retrieve_profile()).await;
                 let title = match profile {
@@ -340,8 +347,10 @@ impl Protocol for Signal {
             .parse()
             .map_err(|_| Error::new("The saved account cannot be read"))?;
         let (jobs, mut waiting) = mpsc::unbounded_channel::<Job>();
+        let dir = dir.to_owned();
         thread(move || async move {
             let worker = Rc::new(Worker {
+                dir,
                 store,
                 hub,
                 me,
@@ -913,6 +922,8 @@ pub(crate) fn group_id(key: &[u8; 32]) -> Vec<u8> {
 
 /// An account's side of the thread.
 pub(crate) struct Worker {
+    /// The account's directory.
+    pub(crate) dir: PathBuf,
     pub(crate) store: SignalStore,
     pub(crate) hub: Hub,
     pub(crate) me: Uuid,
@@ -980,6 +991,7 @@ impl Worker {
         let mut sweep = tokio::time::interval(SWEEP);
         let mut fetching = std::pin::pin!(self.fetch_ahead());
         let mut looking = std::pin::pin!(self.keep_looking());
+        let mut older = std::pin::pin!(self.older());
         self.look.notify_one();
         loop {
             let done = tokio::select! {
@@ -996,6 +1008,7 @@ impl Worker {
                 _ = sweep.tick() => self.sweep(),
                 never = &mut fetching => match never {},
                 never = &mut looking => match never {},
+                never = &mut older => match never {},
             };
             if let Err(error) = done {
                 tracing::warn!("a Signal message was not kept: {error}");
@@ -1729,10 +1742,7 @@ impl Worker {
 
     /// An edit's own time names the message from then on, too.
     fn note_edit(&self, message: &Message, time: u64, author: Uuid) -> Result<()> {
-        let edit = message_id(time, author);
-        self.hub.keep(&format!("edit/{edit}"), &message.id)?;
-        self.hub
-            .keep(&format!("edited/{}", message.id), &time.to_string())
+        convert::note_edit(&self.hub, message, time, author)
     }
 
     async fn edit(&self, message: &Message, text: String, ranges: Vec<BodyRange>) -> Result<()> {
@@ -1913,6 +1923,12 @@ impl Worker {
         let missing = || Error::new("Signal has no picture for them any more");
         let mut manager = self.manager().await.map_err(|e| say(&e))?;
         if let Some(pointer) = pointer(source) {
+            if let Some(hash) = source.get("open").and_then(|hash| hash.as_str()) {
+                return match self.older_file(&pointer, hash).await {
+                    Ok(bytes) => Ok(bytes),
+                    Err(error) => self.sticker(source).await?.ok_or(error),
+                };
+            }
             return match Box::pin(manager.get_attachment(&pointer)).await {
                 Ok(bytes) => Ok(bytes),
                 // A sticker is in its pack when the message's copy is gone.

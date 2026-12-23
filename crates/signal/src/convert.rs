@@ -7,7 +7,7 @@
 
 use base64::Engine;
 use crm_chat_account_kit::model::{Media, Message, Reply};
-use crm_chat_account_kit::{files, Hub};
+use crm_chat_account_kit::{files, Batch, Hub};
 use crm_chat_core::{Entity, EntityKind, LinkPreview, MediaKind, ServiceEvent};
 use crm_chat_network::Result;
 use presage::libsignal_service::content::{AttachmentPointerFlags, Content, ContentBody};
@@ -302,7 +302,8 @@ fn edit_facts(
     }]
 }
 
-fn data_facts(
+/// What a message that `author` sent to `thread` says.
+pub fn data_facts(
     me: Uuid,
     author: Uuid,
     time: u64,
@@ -648,7 +649,7 @@ pub fn ranges(text: &str, entities: &[Entity]) -> (String, Vec<BodyRange>) {
 
 /// The card of a link in `text`. As Signal's apps, it shows none for a link
 /// that the text does not have: it could lead elsewhere than it says.
-pub fn card(hub: &Hub, preview: &Preview, text: &str) -> Result<Option<LinkPreview>> {
+pub fn card(hub: &dyn Files, preview: &Preview, text: &str) -> Result<Option<LinkPreview>> {
     let url = preview.url();
     let Some(address) = url.strip_prefix("https://").filter(|_| text.contains(url)) else {
         return Ok(None);
@@ -682,7 +683,7 @@ pub fn card(hub: &Hub, preview: &Preview, text: &str) -> Result<Option<LinkPrevi
 /// Keeps a message's file for download. Signal can put several in one
 /// message; the page shows one a message, so the others follow as messages
 /// of their own (`…/2`, `…/3`).
-pub fn with_files(hub: &Hub, message: Message, files: &[Attached]) -> Result<Vec<Message>> {
+pub fn with_files(hub: &dyn Files, message: Message, files: &[Attached]) -> Result<Vec<Message>> {
     let Some((first, rest)) = files.split_first() else {
         return Ok(vec![message]);
     };
@@ -697,13 +698,38 @@ pub fn with_files(hub: &Hub, message: Message, files: &[Attached]) -> Result<Vec
     Ok(messages)
 }
 
+/// Notes an edit of a message: later edits, answers and reactions may name
+/// it by the edit's time.
+pub fn note_edit(hub: &Hub, message: &Message, time: u64, author: Uuid) -> Result<()> {
+    let edit = message_id(time, author);
+    hub.keep(&format!("edit/{edit}"), &message.id)?;
+    hub.keep(&format!("edited/{}", message.id), &time.to_string())
+}
+
 /// The id of the message a part (`…/2`) belongs to.
 pub fn whole(id: &str) -> &str {
     id.split_once('/').map_or(id, |(whole, _)| whole)
 }
 
+/// What numbers files: the hub, and a [`Batch`] of it.
+pub trait Files {
+    fn number(&self, key: &str, name: &str, source: &serde_json::Value) -> Result<i32>;
+}
+
+impl Files for Hub {
+    fn number(&self, key: &str, name: &str, source: &serde_json::Value) -> Result<i32> {
+        self.file(key, name, source)
+    }
+}
+
+impl Files for Batch<'_> {
+    fn number(&self, key: &str, name: &str, source: &serde_json::Value) -> Result<i32> {
+        self.file(key, name, source)
+    }
+}
+
 pub fn media(
-    hub: &Hub,
+    hub: &dyn Files,
     pointer: &AttachmentPointer,
     kind: MediaKind,
     sticker: &serde_json::Value,
@@ -719,6 +745,8 @@ pub fn media(
     let key = match &pointer.attachment_identifier {
         Some(AttachmentIdentifier::CdnId(id)) => format!("cdn/{id}"),
         Some(AttachmentIdentifier::CdnKey(key)) => format!("cdn/{key}"),
+        // An older message's sticker, which only its pack has.
+        None if pointer.digest.is_none() => format!("sticker/{sticker}"),
         None => format!("digest/{}", hex(pointer.digest())),
     };
     let mut source = json!({ "pointer": BASE64.encode(pointer.encode_to_vec()) });
@@ -728,7 +756,7 @@ pub fn media(
     let number = |value: Option<u32>| i32::try_from(value.unwrap_or(0)).unwrap_or(0);
     Ok(Media {
         kind,
-        file: hub.file(&key, &name, &source)?,
+        file: hub.number(&key, &name, &source)?,
         thumb: None,
         mini: pointer
             .thumbnail

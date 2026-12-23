@@ -129,24 +129,25 @@ fn chat_of(who: Uuid) -> String {
     chat_id(&Thread::Contact(Aci::from(who).into()))
 }
 
+/// The line for a call that went so.
+pub fn event(how: How, video: bool) -> ServiceEvent {
+    match how {
+        How::Declined => ServiceEvent::Note {
+            text: format!("Declined {}", if video { "video call" } else { "call" }),
+        },
+        how => ServiceEvent::Call {
+            missed: how == How::Missed,
+            video,
+            seconds: 0,
+        },
+    }
+}
+
 fn tell(hub: &Hub, ring: &Ring, outgoing: bool, how: How) -> Result<()> {
     let sender = if outgoing {
         hub.me().to_owned()
     } else {
         ring.who.to_string()
-    };
-    let event = match how {
-        How::Declined => ServiceEvent::Note {
-            text: format!(
-                "Declined {}",
-                if ring.video { "video call" } else { "call" }
-            ),
-        },
-        how => ServiceEvent::Call {
-            missed: how == How::Missed,
-            video: ring.video,
-            seconds: 0,
-        },
     };
     let line = Message {
         id: line_id(ring.id),
@@ -154,7 +155,7 @@ fn tell(hub: &Hub, ring: &Ring, outgoing: bool, how: How) -> Result<()> {
         at: ring.at,
         outgoing,
         sender,
-        service: Some(event),
+        service: Some(event(how, ring.video)),
         ..Message::default()
     };
     hub.message(line, None)

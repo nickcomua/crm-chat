@@ -34,20 +34,31 @@ pub fn tell_all(
     who: Uuid,
     events: Vec<ServiceEvent>,
 ) -> Result<()> {
-    let sender = who.to_string();
+    let mine = who.to_string() == hub.me();
     for (index, event) in events.into_iter().enumerate() {
-        let line = Message {
-            id: part_id(&message_id(time, who), index),
-            chat: chat.to_owned(),
-            at: i64::try_from(time).unwrap_or(i64::MAX),
-            outgoing: sender == hub.me(),
-            sender: sender.clone(),
-            service: Some(event),
-            ..Message::default()
-        };
-        hub.message(line, None)?;
+        hub.message(row(chat, time, who, index, event, mine), None)?;
     }
     Ok(())
+}
+
+/// The line for the thing `index` of those `who` did at `time`.
+pub fn row(
+    chat: &str,
+    time: u64,
+    who: Uuid,
+    index: usize,
+    event: ServiceEvent,
+    mine: bool,
+) -> Message {
+    Message {
+        id: part_id(&message_id(time, who), index),
+        chat: chat.to_owned(),
+        at: i64::try_from(time).unwrap_or(i64::MAX),
+        outgoing: mine,
+        sender: who.to_string(),
+        service: Some(event),
+        ..Message::default()
+    }
 }
 
 /// What `author`'s message says happened in the chat. `None`: it is an

@@ -17,11 +17,13 @@ agpl-signal = [
     "dep:crm-chat-account-kit",
     "dep:crm-chat-core",
     "dep:crm-chat-network",
+    "dep:flate2",
     "dep:futures",
     "dep:hkdf",
     "dep:hmac",
     "dep:http",
     "dep:presage",
+    "dep:prost",
     "dep:rand",
     "dep:rusqlite",
     "dep:serde",
@@ -41,12 +43,14 @@ chrono = { version = "0.4", default-features = false, features = ["clock"], opti
 crm-chat-account-kit = { path = "../account-kit", optional = true }
 crm-chat-core = { path = "../core", optional = true }
 crm-chat-network = { path = "../network", optional = true }
+flate2 = { version = "1", optional = true }
 futures = { version = "0.3", optional = true }
 hkdf = { version = "0.13", optional = true }
 hmac = { version = "0.13", optional = true }
 http = { version = "1", optional = true }
 # Signal's protocol. AGPL-3.0-only.
 presage = { git = "https://github.com/whisperfish/presage", rev = "81815abf15f7c7efe476f7476481a86171cd2e40", default-features = false, optional = true }
+prost = { version = "0.14", optional = true }
 rand = { version = "0.9", optional = true }
 rusqlite = { version = "0.43", features = ["bundled"], optional = true }
 serde = { version = "1", optional = true }

@@ -7,6 +7,7 @@
 //! See `docs/plans/new-networks.md`.
 //!
 //! - [`accounts`]: the network, on the shared account kit.
+//! - `archive`: the archive a phone makes of its messages.
 //! - `asks`: strangers let in or turned down, and blocking.
 //! - `calls`: the lines about calls.
 //! - `client`: a thread per account on which presage runs (its futures stay
@@ -15,6 +16,8 @@
 //! - `convert`: Signal's messages to and from the kit's.
 //! - `erase`: deleting for this account only, messages and whole chats.
 //! - `groups`: changing a group.
+//! - `history`: the older messages a phone passes on when it links this
+//!   device.
 //! - `lines`: what happened in a chat, as grey lines.
 //! - `members`: into a group and out of it.
 //! - `phone`: what the account's devices share of each chat.
@@ -33,6 +36,8 @@
 //! - `wire`: one field of an encoded record changed, the rest left.
 
 #[cfg(feature = "agpl-signal")]
+mod archive;
+#[cfg(feature = "agpl-signal")]
 mod asks;
 #[cfg(feature = "agpl-signal")]
 mod calls;
@@ -46,6 +51,8 @@ mod convert;
 mod erase;
 #[cfg(feature = "agpl-signal")]
 mod groups;
+#[cfg(feature = "agpl-signal")]
+mod history;
 #[cfg(feature = "agpl-signal")]
 mod lines;
 #[cfg(feature = "agpl-signal")]

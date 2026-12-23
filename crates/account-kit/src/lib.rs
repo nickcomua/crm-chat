@@ -44,7 +44,7 @@ mod stickers;
 mod store;
 
 pub use accounts::{Accounts, ACCOUNT_FILE};
-pub use hub::Hub;
+pub use hub::{Batch, Hub};
 pub use protocol::{
     async_trait, Client, DeleteScope, End, Features, Identity, LoginDesk, OutFile, Outgoing,
     Protocol, Sent,
