@@ -17,6 +17,8 @@ pub const COMMANDS: &[&str] = &[
     "set_refused",
     "set_slow_mode",
     "hide_online",
+    "transcribe",
+    "speech_allowance",
 ];
 
 /// The page's arguments.
@@ -84,6 +86,16 @@ async fn call(n: &dyn Network, command: &str, a: &Args<'_>) -> Result<Value> {
         "hide_online" => json(
             has(n.online_status(), v::HIDE_ONLINE)?
                 .hide_online(id, &chat()?, a.req("hidden")?)
+                .await?,
+        ),
+        "transcribe" => json(
+            has(n.speech(), v::SPEECH_TO_TEXT)?
+                .transcribe(id, &chat()?, &a.text("messageId")?)
+                .await?,
+        ),
+        "speech_allowance" => json(
+            has(n.speech(), v::SPEECH_TO_TEXT)?
+                .speech_allowance(id)
                 .await?,
         ),
         _ => Err(Error::new(format!("no such network command: {command}"))),

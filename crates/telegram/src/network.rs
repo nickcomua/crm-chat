@@ -37,8 +37,8 @@ use crm_chat_core::{
     FoundMessage, Joined, LinkTarget, LiveEvent, LivePoint, LiveShare, MediaKind, MemberPage,
     Membership, Message, MessageActions, MessageDetails, NewLocation, NewPoll, NoticeGroup, Person,
     PersonAction, PhotoPage, PostPage, Presence, PushAddress, SavedTopic, Schedule, SendOptions,
-    Sender, SharedCount, SharedKind, SharedPage, StickerItem, StickerPack, Story, StoryAuthor,
-    TopicInfo, TopicPage, Translation, Upload,
+    Sender, SharedCount, SharedKind, SharedPage, SpeechAllowance, StickerItem, StickerPack, Story,
+    StoryAuthor, TopicInfo, TopicPage, Transcript, Translation, Upload,
 };
 use crm_chat_network::{
     Albums, ApproveLogin, Archive, AutoDelete, Backfill, CloneLogin, Comments, Contacts,
@@ -46,8 +46,8 @@ use crm_chat_network::{
     GroupAdmin, GroupMembers, Joining, Jump, Listened, LiveLocations, Locations, LoginInput,
     LoginKind, LoginMethod, MarkUnread, MatchContacts, MessagePins, Mute, Network, OnlineStatus,
     OwnBio, OwnPhotos, People, PinChats, Polls, Posts, ProfilePhotos, Profiles, Resend, Result,
-    SavedMessages, SavedTopics, Scheduling, Search, SecretMedia, Stickers, Stories, Translate,
-    Typing,
+    SavedMessages, SavedTopics, Scheduling, Search, SecretMedia, SpeechToText, Stickers, Stories,
+    Translate, Typing,
 };
 
 use crate::Client;
@@ -622,6 +622,9 @@ impl Network for Telegram {
     fn own_photos(&self) -> Option<&dyn OwnPhotos> {
         Some(self)
     }
+    fn speech(&self) -> Option<&dyn SpeechToText> {
+        Some(self)
+    }
     fn bio(&self) -> Option<&dyn OwnBio> {
         Some(self)
     }
@@ -947,6 +950,11 @@ capability!(Backfill {
 
 capability!(Translate {
     fn translate(&self, id: &str, chat_id: &str, message: &str, language: &str) -> Translation;
+});
+
+capability!(SpeechToText {
+    fn transcribe(&self, id: &str, chat_id: &str, message_id: &str) -> Transcript;
+    fn speech_allowance(&self, id: &str) -> SpeechAllowance;
 });
 
 capability!(Details {
