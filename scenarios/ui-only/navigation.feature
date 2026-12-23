@@ -85,6 +85,15 @@ Feature: Moving around
     When A presses Escape
     Then the chat's menu button has the focus
 
+  @shell:desktop @shell:web @needs:mute
+  Scenario: Escape closes a menu over the profile first, then the profile
+    When A opens the profile of the chat with B
+    And A opens the chat's menu with Enter
+    And A presses Escape
+    Then the profile is open and no menu is
+    When A presses Escape
+    Then the profile is closed
+
   @needs:search
   Scenario: A found message opens highlighted
     Given A has the chat with B open

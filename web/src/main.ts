@@ -7111,9 +7111,6 @@ export const backMessage = (model: Model): Option.Option<Message> => {
   if (Option.isSome(bioBack)) {
     return bioBack
   }
-  if (Option.isSome(model.profile)) {
-    return Option.some(Message.ClosedProfile())
-  }
   // A poll's or a scheduled message's dialog or menu (pollView.ts,
   // schedule.ts).
   const ownBack = Option.firstSomeOf([
@@ -7198,6 +7195,11 @@ export const backMessage = (model: Model): Option.Option<Message> => {
   }
   if (model.menuOpen) {
     return Option.some(Message.ClickedMenu())
+  }
+  // Menus and dialogs show over the profile, what the chat has open beside
+  // it, or under it on a phone.
+  if (Option.isSome(model.profile)) {
+    return Option.some(Message.ClosedProfile())
   }
   if (Option.isSome(model.recording)) {
     return Option.some(Message.ClickedCancelRecording())

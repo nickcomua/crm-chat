@@ -1885,6 +1885,23 @@ test('one thing plays at a time, and a voice message plays on into the next', ()
   }).pipe(Effect.scoped, Effect.runSync)
 })
 
+test('Esc closes a menu over the profile first, then the profile', () => {
+  const beside = UiStruct.evolve(openAnn, {
+    profile: Option.some({
+      chatId: 'a:5',
+      tab: 'media' as const,
+      counts: {},
+      topics: [],
+      items: [],
+      status: 'Loaded' as const,
+    }),
+    reply: Option.some({ chatId: 'a:5', messageId: '1' }),
+  })
+  const menu = UiStruct.evolve(beside, { headerMenuOpen: true })
+  expect(backMessage(menu)).toEqual(Option.some(Message.ClickedHeaderMenu()))
+  expect(backMessage(beside)).toEqual(Option.some(Message.ClosedProfile()))
+})
+
 test("a voice message played from the profile has the profile's next and previous", () => {
   const model = UiStruct.evolve(openAnn, {
     profile: Option.some({

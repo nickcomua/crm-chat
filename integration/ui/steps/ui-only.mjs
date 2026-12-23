@@ -879,6 +879,13 @@ export const uiOnly = [
     }
   }],
   [/^the dialog is closed$/u, async w => eventually(DEFAULT, async () => (await w.page.locator('[role=dialog][aria-modal=true]').count()) === 0, 'the dialog closes')],
+  [/^the profile is open and no menu is$/u, async w => eventually(DEFAULT, async () => {
+    const seen = {
+      profile: await w.page.getByRole('complementary', { name: 'Profile' }).count(),
+      menus: await w.page.locator('[role=menu]').count(),
+    }
+    return (seen.profile === 1 && seen.menus === 0) || { seen }
+  }, 'the profile is open and no menu is')],
   [/^the message field has the focus$/u, async w => eventually(DEFAULT, () => fieldFocused(w), 'the field has the focus')],
   [/^A opens the chat's menu with Enter$/u, async w => {
     await w.page.evaluate(() => document.querySelector('[aria-label="Chat menu"]')?.focus())
