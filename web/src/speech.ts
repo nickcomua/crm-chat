@@ -108,6 +108,8 @@ export const SpeechEntry = Schema.Struct({
     Schema.Struct({ kind: Schema.Literal('asked') }),
     SpeechStatus,
   ]),
+  // What the person said it is in, when it was heard wrongly.
+  language: Schema.optional(Schema.String),
   // Hidden by a second tap; the text stays here.
   shown: Schema.Boolean,
 })
@@ -183,6 +185,8 @@ export const speechMessages = {
     messageId: Schema.String,
     fileId: Schema.Number,
   },
+  // "Transcribe again as…", by `speechKey`.
+  ChoseSpokenLanguage: { key: Schema.String, language: Schema.String },
   ClickedStopTranscribing: { key: Schema.String },
   // The shell's or the network's answer.
   AnsweredTranscribe: { key: Schema.String, status: SpeechStatus },
@@ -229,6 +233,30 @@ export const recogniserFor = (
       : settings.available
         ? 'device'
         : undefined
+
+/**
+ * The languages a message can be read in again on this device: those that are
+ * here, but the one it was read in. None while it is being read, and none for
+ * a text of the network's.
+ */
+export const otherLanguages = (
+  settings: SpeechSettings | null,
+  { status }: SpeechEntry,
+): ReadonlyArray<string> => {
+  const read =
+    status.kind === 'done' && status.transcript.onDevice
+      ? status.transcript.language
+      : undefined
+  const over =
+    (status.kind === 'done' && status.transcript.onDevice) ||
+    status.kind === 'noWords' ||
+    (status.kind === 'needs' && status.language !== null)
+  return over && settings?.available === true
+    ? settings.languages
+        .filter(each => each.here && each.language !== read)
+        .map(each => each.language)
+    : []
+}
 
 /** Something goes on that the shell will tell more of. */
 export const awaitsNews = (state: SpeechState): boolean =>

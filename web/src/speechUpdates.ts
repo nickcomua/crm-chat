@@ -25,6 +25,7 @@ import {
   Transcript,
   awaitsNews,
   isSpoken,
+  otherLanguages,
   recogniserFor,
   speechKey,
 } from './speech'
@@ -136,12 +137,18 @@ const answered = (key: string) =>
 /** This device's own: puts the recording in its queue. */
 export const TranscribeHere = Command.make(
   'TranscribeHere',
-  { args: { place: Place, fileId: Schema.Number } },
-  ({ place, fileId }) =>
+  {
+    args: {
+      place: Place,
+      fileId: Schema.Number,
+      language: Schema.optional(Schema.String),
+    },
+  },
+  ({ place, fileId, language }) =>
     ask(SpeechStatus, 'speech_transcribe', {
       place,
       fileId,
-      again: false,
+      language,
     }).pipe(answered(speechKey(place))),
 )
 
@@ -255,11 +262,16 @@ const withoutEntry = ($: Step, key: string): Step =>
 
 /** Asks whoever recognises in the entry's chat. */
 const transcribe = ($: Step, entry: SpeechEntry): Step => {
-  const { place, fileId } = entry
-  const source = recogniserFor(
-    $.model.speech.settings,
-    canInChat($.model, place.chatId, 'speechToText'),
-  )
+  const { place, fileId, language } = entry
+  const { settings } = $.model.speech
+  // A language is said to this device only.
+  const source =
+    language !== undefined && settings?.available === true
+      ? 'device'
+      : recogniserFor(
+          settings,
+          canInChat($.model, place.chatId, 'speechToText'),
+        )
   if (source === undefined) {
     return $
   }
@@ -272,7 +284,12 @@ const transcribe = ($: Step, entry: SpeechEntry): Step => {
   }))
   return source === 'network'
     ? next.run(TranscribeByNetwork.make({ place }))
-    : next.run(TranscribeHere.make({ place, fileId }))
+    : next.run(TranscribeHere.make({
+          place,
+          fileId,
+          ...(language === undefined ? {} : { language }),
+        }),
+      )
 }
 
 /** Asks what the shell can do, the first time it matters. */
@@ -440,6 +457,16 @@ export const speechUpdates = {
       ...state,
       entries: { ...state.entries, [key]: { ...entry, shown: !entry.shown } },
     }))
+  },
+  ChoseSpokenLanguage: (
+    $: Step,
+    { key, language }: Of<'ChoseSpokenLanguage'>,
+  ): Step => {
+    const entry = $.model.speech.entries[key]
+    return entry === undefined ||
+      !otherLanguages($.model.speech.settings, entry).includes(language)
+      ? $
+      : transcribe($, { ...entry, language })
   },
   ClickedStopTranscribing: (
     $: Step,

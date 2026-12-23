@@ -25,6 +25,16 @@ Feature: Voice messages as text, on this device
     And the network read nothing for A
 
   @shell:desktop
+  Scenario: A message heard in the wrong language is read again
+    Given A has downloaded "English"
+    When B sends a voice message of 3 seconds
+    And A asks for the text of B's last voice message
+    Then B's last voice message was read in "English"
+    When A has B's last voice message read again as "Ukrainian"
+    Then B's last voice message was read in "Ukrainian"
+    And the text of B's last voice message says "This was heard on the device."
+
+  @shell:desktop
   Scenario: A round video message is read too, and the text is kept
     Given A has downloaded "English"
     When B sends a round video message

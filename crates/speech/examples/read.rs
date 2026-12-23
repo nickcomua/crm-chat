@@ -56,7 +56,7 @@ async fn main() -> Result<(), String> {
             chat_id: "test".into(),
             message_id: file.clone(),
         };
-        speech.transcribe(place, Path::new(&file).to_owned(), true)?;
+        speech.transcribe(place, Path::new(&file).to_owned(), true, None)?;
         let mut first = None;
         loop {
             match heard.recv().map_err(|error| error.to_string())? {

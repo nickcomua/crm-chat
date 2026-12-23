@@ -127,6 +127,7 @@ pub struct Reports {
 struct Job {
     place: Place,
     file: PathBuf,
+    language: Option<String>,
     cancelled: Arc<AtomicBool>,
 }
 
@@ -474,12 +475,15 @@ impl Speech {
     }
 
     /// Puts a recording in the queue, and says where it is. The reports say
-    /// the rest. A kept text is given at once unless `again`.
+    /// the rest. A kept text is given at once unless `again`, and stays until
+    /// a new one is there. `language`: what the person says it is in; none to
+    /// hear that first.
     pub fn transcribe(
         self: &Arc<Self>,
         place: Place,
         file: PathBuf,
         again: bool,
+        language: Option<String>,
     ) -> Result<Status, String> {
         let catalog = self
             .catalog()
@@ -508,6 +512,7 @@ impl Speech {
         inner.queue.push_back(Job {
             place,
             file,
+            language,
             cancelled: Arc::default(),
         });
         if !inner.working {
@@ -653,9 +658,15 @@ impl Speech {
             self.on_disk(file)
                 .unwrap_or_else(|| self.models().join(file.stored()))
         };
-        let likely = recogniser.languages(&files, &samples[..samples.len().min(START)])?;
         let settings = self.inner().settings.clone();
-        let chosen = route(catalog, &likely, settings.picked(), &|pack| self.has(pack))?;
+        let chosen = if let Some(language) = &job.language {
+            // Nobody asks the detector: it was wrong.
+            let said = std::slice::from_ref(language);
+            route(catalog, &[], said, &|pack| self.has(pack))?
+        } else {
+            let likely = recogniser.languages(&files, &samples[..samples.len().min(START)])?;
+            route(catalog, &likely, settings.picked(), &|pack| self.has(pack))?
+        };
         let codes: Vec<&str> = chosen
             .languages
             .iter()
@@ -832,7 +843,7 @@ mod tests {
     impl Here {
         fn ask(&self, message: &str) -> Status {
             self.speech
-                .transcribe(place(message), voice(), false)
+                .transcribe(place(message), voice(), false, None)
                 .expect("asked")
         }
 
@@ -886,7 +897,7 @@ mod tests {
         let (again, _) = open(&here.folder, posed);
         assert_eq!(again.kept(&[place("1"), place("2")]).len(), 1);
         assert!(matches!(
-            again.transcribe(place("1"), voice(), false),
+            again.transcribe(place("1"), voice(), false, None),
             Ok(Status::Done { .. })
         ));
         assert_eq!(again.forget(|place| place.account == "a"), Ok(1));
@@ -999,9 +1010,40 @@ mod tests {
             .expect("downloaded");
         let not_sound = Path::new(env!("CARGO_MANIFEST_DIR")).join("Cargo.toml");
         here.speech
-            .transcribe(place("1"), not_sound, false)
+            .transcribe(place("1"), not_sound, false, None)
             .expect("asked");
         assert!(matches!(here.end("1"), Status::Failed { .. }));
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_message_is_read_again_in_the_language_the_person_says() {
+        // Heard as Ukrainian, which it is not.
+        let here = here("as", 1, "uk");
+        here.speech.download("en").await.expect("downloaded");
+        here.ask("1");
+        let language = |status| match status {
+            Status::Done { transcript } => transcript.language,
+            other => panic!("{other:?}"),
+        };
+        assert_eq!(language(here.end("1")).as_deref(), Some("uk"));
+        here.heard.lock().expect("heard").clear();
+        let asked = |language: &str| {
+            let language = Some(language.to_owned());
+            here.speech.transcribe(place("1"), voice(), true, language)
+        };
+        asked("ru").expect("asked");
+        assert_eq!(language(here.end("1")).as_deref(), Some("ru"));
+        // The new text is the one kept.
+        let kept = here.speech.kept(&[place("1")]).remove(0).1;
+        assert_eq!(kept.language.as_deref(), Some("ru"));
+        // One that is not here is asked for, and the text stays.
+        here.heard.lock().expect("heard").clear();
+        asked("uz").expect("asked");
+        let needs = here.end("1");
+        assert!(
+            matches!(needs, Status::Needs { language: Some(language), .. } if language == "uz")
+        );
+        assert_eq!(here.speech.kept(&[place("1")]).len(), 1);
     }
 
     #[test]

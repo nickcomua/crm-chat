@@ -88,6 +88,9 @@ Models come from Telegram's Hugging Face page, at the revision above. Each
 file's address and SHA-256 are in `crates/speech/src/catalog.rs`; one that does
 not match is thrown away. No recording leaves the device.
 
+Under a text, "Transcribe again as…" lists the other languages that are here,
+for a message whose language was heard wrongly. The detector is not asked then.
+
 **Other than in Telegram:**
 
 - With Auto-Detect off, only the languages picked are recognised.

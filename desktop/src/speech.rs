@@ -218,10 +218,12 @@ pub(crate) async fn speech_transcribe(
     app: tauri::AppHandle,
     place: Place,
     file_id: i32,
-    again: bool,
+    // What the person says it is in: read again, whatever is kept.
+    language: Option<String>,
 ) -> Result<Status, String> {
     on_heap(async move {
         let speech = &ours(&app)?.speech;
+        let again = language.is_some();
         if !again {
             if let Some((_, transcript)) = speech.kept(std::slice::from_ref(&place)).pop() {
                 return Ok(Status::Done { transcript });
@@ -233,7 +235,7 @@ pub(crate) async fn speech_transcribe(
             mime: String::new(),
         };
         let file = PathBuf::from(file_on_disk(&app, &wanted).await?);
-        speech.transcribe(place, file, again)
+        speech.transcribe(place, file, again, language)
     })
     .await
 }

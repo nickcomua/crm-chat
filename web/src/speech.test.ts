@@ -17,6 +17,7 @@ import {
   initialSpeech,
   isSpoken,
   listedLanguages,
+  otherLanguages,
   recogniserFor,
   variantName,
 } from './speech'
@@ -227,6 +228,43 @@ test('a message in a language that is missing is read once it is here', () => {
       TranscribeHere,
       Message.AnsweredTranscribe({ key, status: { kind: 'done', transcript } }),
     )
+  }).pipe(Effect.scoped, Effect.runSync)
+})
+
+test('a message heard in the wrong language is read again in the one chosen', () => {
+  const both = settings({
+    languages: [row('en', { here: true }), row('ru', { here: true }), row('de')],
+  })
+  Effect.gen(function* () {
+    const s = yield* Story.make(App, {})
+    s.given(withLine(line(), both)).send(click)
+    s.resolve(
+      TranscribeHere,
+      Message.AnsweredTranscribe({ key, status: { kind: 'done', transcript } }),
+    )
+    const entry = s.model.speech.entries[key]
+    if (entry === undefined) {
+      throw new Error('no text')
+    }
+    // Not the one it was read in, nor one that is not here.
+    expect(otherLanguages(both, entry)).toEqual(['ru'])
+    s.send(Message.ChoseSpokenLanguage({ key, language: 'de' }))
+    expect(names(s)).toEqual([])
+    s.send(Message.ChoseSpokenLanguage({ key, language: 'ru' }))
+    expect(s.pending.map(item => item.command.args)).toMatchObject([
+      { fileId: 7, language: 'ru' },
+    ])
+    s.resolve(
+      TranscribeHere,
+      Message.AnsweredTranscribe({ key, status: { kind: 'noWords' } }),
+    )
+    const byNetwork = { ...transcript, onDevice: false }
+    expect(
+      otherLanguages(both, {
+        ...entry,
+        status: { kind: 'done', transcript: byNetwork },
+      }),
+    ).toEqual([])
   }).pipe(Effect.scoped, Effect.runSync)
 })
 

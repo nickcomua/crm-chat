@@ -18,6 +18,7 @@ import {
   isSpoken,
   languageName,
   listedLanguages,
+  otherLanguages,
   recogniserFor,
   speechKey,
   variantName,
@@ -132,6 +133,38 @@ const askedFor = (
   ]
 }
 
+/** "Transcribe again as…": for a message whose language was heard wrongly. */
+const readAgain = (
+  model: Model,
+  entry: SpeechEntry,
+  h: Html.H<Message>,
+): View.Input<Message> => {
+  const languages = otherLanguages(model.speech.settings, entry)
+  if (languages.length === 0) {
+    return null
+  }
+  const key = speechKey(entry.place)
+  return h.select
+    .key('again')
+    .class(
+      'mt-1 block max-w-full cursor-pointer border-0 bg-transparent p-0 text-[12px] text-tg-muted outline-offset-2 group-[.bubble-out]/bubble:text-tg-bubble-meta',
+    )
+    .attr('aria-label', 'Transcribe again as')
+    .value('')
+    .on('change', ({ value }) =>
+      Message.ChoseSpokenLanguage({ key, language: value }),
+    )
+    .children(
+      h.option.attr('value', '').children('Transcribe again as…'),
+      ...languages.map(language =>
+        h.option
+          .key(language)
+          .attr('value', language)
+          .children(languageName(language)),
+      ),
+    )
+}
+
 /** What a recording says, or how far that is, under it. */
 export const speechText = (
   model: Model,
@@ -190,6 +223,7 @@ export const speechText = (
                           .children(status.why),
                       ]
                     : []),
+      readAgain(model, entry, h),
     )
 }
 

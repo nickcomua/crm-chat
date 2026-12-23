@@ -118,6 +118,28 @@ export const speechUi = [
     },
   ],
   [
+    'A has {msg} read again as {text}',
+    async (w, a) => {
+      const at = await bubble(w, a.msg(0))
+      const choice = at.getByRole('combobox', { name: 'Transcribe again as', exact: true })
+      await choice.waitFor({ timeout: DEFAULT })
+      await choice.evaluate((select, name) => {
+        select.value = [...select.options].find(option => option.label === name).value
+        select.dispatchEvent(new Event('change', { bubbles: true }))
+      }, a.text(1))
+    },
+  ],
+  // The languages it can be read again in are all that are here but this.
+  [
+    '{msg} was read in {text}',
+    async (w, a) =>
+      eventually(DEFAULT * 2, async () => {
+        const at = await bubble(w, a.msg(0))
+        const seen = await at.getByRole('combobox', { name: 'Transcribe again as', exact: true }).locator('option').allTextContents()
+        return (seen.length === 3 && !seen.includes(a.text(1))) || { seen }
+      }, `it was read in ${a.text(1)}`),
+  ],
+  [
     'A chooses languages from there',
     async w => {
       await w.page.getByRole('button', { name: 'Choose languages', exact: true }).click()
