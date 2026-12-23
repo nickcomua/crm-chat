@@ -241,6 +241,8 @@ pub struct World {
     pub action_done: Instant,
     /// A was connected to catch up after a push (the shell wakes it).
     pub woken: bool,
+    /// The app is closed and stays connected (`steps::closed`).
+    pub closed: Option<crate::steps::closed::Closed>,
     /// When the scenario began (Unix seconds), to tell its messages from
     /// older ones.
     pub started: i32,
@@ -407,6 +409,7 @@ impl World {
             action_at: Instant::now(),
             action_done: Instant::now(),
             woken: false,
+            closed: None,
             started: unix_now() - 5,
             before_media: HashSet::new(),
             found: None,

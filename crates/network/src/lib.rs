@@ -438,7 +438,24 @@ pub trait Network: MaybeSendSync {
         CATCH_UP_GRACE
     }
 
+    /// Waits up to `wait` for something to happen in any open account since
+    /// `seen`, an earlier answer (0 at first: answers at once), and says what
+    /// to pass next. It takes nothing from `updates`. A phone app
+    /// that stays connected notifies by it where no pushes come
+    /// ([`pushes`](Self::pushes)). By default `None`: it cannot be asked
+    /// ([`has_news`](Self::has_news)).
+    async fn news(&self, seen: u64, wait: Duration) -> Option<u64> {
+        let _ = (seen, wait);
+        None
+    }
+
     // Behaviours: what a network promises, with no methods of its own.
+
+    /// [`news`](Self::news) answers, so an app that stays connected while it
+    /// is closed can notify of messages by itself (`news`).
+    fn has_news(&self) -> bool {
+        false
+    }
 
     /// The network has a push service: a message to an account whose app is
     /// closed comes as a push to its address (`push`).

@@ -476,7 +476,8 @@ Now (`crates/whatsapp/src/presence.rs`):
 - `available` is sent only while the page wants it (on screen, ghost mode off) and the app is not in the background. Everything else is `unavailable`, which is also what a connect says first.
 - WhatsApp forgets the status with the connection, so the wanted one is kept and said again after each connect. Before, the page said it only when it changed.
 - **Android** also tells WhatsApp directly when the app is shown or left (`MainActivity.kt`, `onStart` and `onStop`). A page that is loading, frozen or gone cannot.
-- **Desktop** needs nothing more: closing the window ends the app.
+- **Desktop** tells the page when the window is hidden in the tray
+  (`crm:app`, `desktop/src/background.rs`), and the page says it.
 - Delivery receipts follow from the status: whatsapp-rust marks them `inactive` while `unavailable`, as WhatsApp Web does. So a sender's second tick may wait until the phone has the message.
 
 Checked live on 2026-12-21 between the test accounts A and B (`push_check presence`), over the old transport and over Chrome's TLS:
