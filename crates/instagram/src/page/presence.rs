@@ -219,13 +219,33 @@ async fn stream(live: &Weak<Live>, client: &Client, on: &mut bool) -> Result<End
 }
 
 impl Live {
-    /// The private chat's person, by the id messages know them by.
-    fn person_in(&self, chat: &str) -> Option<String> {
+    /// The private chat's person: their user id, and the id messages know
+    /// them by ("" when the list does not say).
+    fn person_in(&self, chat: &str) -> Option<(String, String)> {
         let overview = lock(&self.overview);
         let mut chats = overview.chats.iter();
         let chat = chats.find(|row| row.id == chat && row.kind != ChatKind::Group)?;
         let person = chat.members.first()?;
-        (!person.interop.is_empty()).then(|| person.interop.clone())
+        Some((person.id.clone(), person.interop.clone()))
+    }
+
+    /// The id messages know someone of a chat by, which a list kept by an
+    /// earlier version lacks: from the chat then, and kept in the list.
+    async fn known_as(&self, chat: &str, user: &str) -> String {
+        let Ok(client) = self.client() else {
+            return String::new();
+        };
+        let interop = client.interop_of(chat, user).await.unwrap_or_default();
+        if interop.is_empty() {
+            diag!("who is active: a chat does not say whom to ask for");
+        } else {
+            let mut overview = lock(&self.overview);
+            let members = overview.chats.iter_mut().flat_map(|chat| &mut chat.members);
+            for member in members.filter(|member| member.id == user) {
+                member.interop.clone_from(&interop);
+            }
+        }
+        interop
     }
 
     fn saw(&self, told: Told) {
@@ -307,9 +327,20 @@ impl Accounts {
     /// is found out comes as an event.
     pub async fn presence(&self, id: &str, chat_id: &str) -> Result<core::Presence, String> {
         let live = self.live(id).await?;
-        let Some(person) = live.person_in(local(id, chat_id)?) else {
+        let chat = local(id, chat_id)?;
+        let Some((user, mut person)) = live.person_in(chat) else {
             return Ok(core::Presence::Hidden);
         };
+        // Nothing is told of anybody: no need to find out whom to ask for.
+        if let Some(why) = lock(&live.activity.state).untold.clone() {
+            return Ok(why);
+        }
+        if person.is_empty() {
+            person = live.known_as(chat, &user).await;
+        }
+        if person.is_empty() {
+            return Ok(core::Presence::Hidden);
+        }
         let mut state = lock(&live.activity.state);
         let known = state.of(&person);
         if state.watched.insert(person) {

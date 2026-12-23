@@ -473,6 +473,34 @@ async fn who_is_active_shows_and_this_account_only_when_it_is() {
     over(root, accounts).await;
 }
 
+/// The list an earlier version kept has no such ids: nobody was asked for.
+#[tokio::test(flavor = "multi_thread")]
+async fn someone_the_kept_list_names_by_one_id_only_is_asked_for_too() {
+    let (root, server, accounts) = with_a_group().await;
+    let live = accounts.live("acc").await.unwrap();
+    let forget = |chat: &mut crate::model::Chat| {
+        let members = chat.members.iter_mut();
+        members.for_each(|member| member.interop.clear());
+    };
+    lock(&live.overview).chats.iter_mut().for_each(forget);
+    accounts.presence("acc", "acc:1001").await.unwrap();
+    let mut asked = Vec::new();
+    until("the person is asked for", async || {
+        asked.extend(server.activity());
+        asked.len() == 2
+    })
+    .await;
+    let watched = &asked[1]["payload"]["additionalContacts"]["additionalContacts"];
+    assert_eq!(watched, &json!(["71001"]));
+    // What is told finds its chat.
+    server.is_active(&[("71001", true, 0)], true);
+    until("they are active", async || {
+        accounts.presence("acc", "acc:1001").await.unwrap() == core::Presence::Online
+    })
+    .await;
+    over(root, accounts).await;
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn an_account_with_its_activity_off_says_and_sees_nothing() {
     let (root, server, accounts) = with_a_group().await;
@@ -489,7 +517,14 @@ async fn an_account_with_its_activity_off_says_and_sees_nothing() {
     tokio::time::sleep(std::time::Duration::from_millis(200)).await;
     assert!(server.activity().is_empty());
     assert!(!server.is_active(&[("71001", true, 0)], true));
-    // And the page can say why.
+    // And the page can say why, of whomever.
+    let live = accounts.live("acc").await.unwrap();
+    for chat in &mut lock(&live.overview).chats {
+        let members = chat.members.iter_mut();
+        members.for_each(|member| member.interop.clear());
+    }
+    let known = accounts.presence("acc", "acc:1002").await.unwrap();
+    assert_eq!(known, core::Presence::Off);
     let known = accounts.presence("acc", "acc:1001").await.unwrap();
     assert_eq!(known, core::Presence::Off);
     let events = accounts.updates("acc", true).await.unwrap();
