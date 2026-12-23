@@ -138,6 +138,9 @@ Given, where it waits for that state.
 | `A sends a {kind} to {chat}` | `upload_part` then `send_media(A, chat, upload)` with the run's sample file of that kind | the paper clip's menu, File, with the sample file (a voice message: the recorded file) |
 | `A sends a {kind} of {n} MB to {chat}` | as above with a generated file of that size | as above |
 | `A sends a voice message of {n} seconds to {chat}` | as above with a voice sample of that length | as above |
+| `A sends a photo as a file to {chat}` | `send_media` with the sample photo as a document | the paper clip's menu, File, then "Send as a file, nothing made smaller" |
+| `A sends a covered photo to {chat}` | `send_media` with `spoiler` | then "Covered until a tap" |
+| `A sends a photo to {chat} that goes {n} seconds after opening` | `send_media` with `self_destruct` | then that timer under "Once it is opened" |
 | `A sends a sticker from the pack {text} to {chat}` | `Stickers`: the pack's first sticker | the composer's Stickers tab, the pack's first sticker |
 | `A replies to {msg} with {text}` | `send_message(A, chat, text, reply_to: msg)` | the message's Reply, then send |
 | `A edits {msg} to {text}` | `Edits` | the message's Edit, then send |
@@ -146,6 +149,8 @@ Given, where it waits for that state.
 | `A reacts {emoji} to {msg}` | `react(A, chat, msg, emoji, add: true)` | the message's menu, React {emoji} |
 | `A takes back the reaction {emoji} on {msg}` | `react(A, chat, msg, emoji, add: false)` | tap A's reaction on the message |
 | `A forwards {msg} to {chat}` | `Forwards` | the message's Forward, pick {chat} |
+| `A forwards {msg} to {chat} without its sender` / `without its caption` | `Forwards::forward_how` with `hide_sender` (and `hide_caption`) | the picker's "Hide the sender" / "Leave out captions" first |
+| `A forwards {msg} to {chat} with the comment {text}` | the comment as a message, then the forward | the picker's Comment first |
 | `A pins {msg}` / `A unpins {msg}` | `MessagePins` | the message's Pin / Unpin |
 | `A pins {chat}` / `A unpins {chat}` | `PinChats` | the chat's menu, Pin / Unpin |
 | `A archives {chat}` / `A unarchives {chat}` | `Archive` | the chat's menu, Archive / Unarchive |
@@ -359,7 +364,11 @@ and A's typing and online status.
 | `B has no more than one document from A` | at most one document from this run | at most one upload reached the mock |
 | `B does not have {text}` | none at B for the quiet period; while B is offline and its side cannot be read, nothing reaches it (checked when it comes back) | the mock got none |
 | `B receives {text} as a reply to {text}` / `as a comment on {text}` | its reply target / comment thread | the mock's record of the send |
+| `B receives {text} not marked forwarded` / `B receives a photo without a caption` | no forward origin (and no caption) | the same |
 | `B receives {text} marked forwarded` / `sent without sound` | the forward origin / `Message::silent` (Telegram: from the notification, waited for up to 45 s) | the same |
+| `B receives A's photo as a file, with the bytes A sent` | the newest file from A is a document with that hash | the mock's upload |
+| `B sees A's photo covered` | `media.spoiler` | the same |
+| `B sees that A's photo can be seen once` / `goes {n} seconds after opening` | `media.secret`, `destruct.after` 0 (or none) / {n} | the same |
 | `B receives a {kind}` (`of {n} seconds`, `from the pack {text}`) / `with the bytes A sent` | the kind (length, pack) / the hash (a re-encoded photo: its size, as above) | the mock's upload |
 | `B receives the poll {text} with the options {text}` | the poll's question and options | the same |
 | `B sees A's location at {text}` / `place {text} at {text}` / `live location at {text}` / `B sees that A's live location ended` | the location in a message since the scenario began, to about 10 m | the mock's record |

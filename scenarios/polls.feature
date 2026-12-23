@@ -52,3 +52,18 @@ Feature: Polls and quizzes
     When A closes the poll "Dinner?"
     Then the poll "Dinner?" is closed
     And B sees the poll "Dinner?" closed
+
+  @needs:groups @needs:openPolls
+  Scenario: Adding an option to a poll that takes them
+    Given A and B are in the group "Test group"
+    And B sends a poll "Where to?" with the options "Sea, Hills" that others may add to in the group "Test group"
+    When A adds the option "Forest" to the poll "Where to?"
+    Then B sees the option "Forest" in the poll "Where to?"
+
+  @needs:groups
+  Scenario: Seeing who voted
+    Given A and B are in the group "Test group"
+    And A creates a multiple-answer poll "Tea?" with the options "Green, Black" in the group "Test group"
+    When B votes "Black" in the poll "Tea?"
+    And A votes "Green" in the poll "Tea?"
+    Then A sees that B voted "Black" in the poll "Tea?"

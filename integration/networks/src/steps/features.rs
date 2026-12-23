@@ -224,7 +224,7 @@ pub async fn b_receives_media(w: &mut World, a: Args, how: BMedia) -> Result<()>
 }
 
 /// Whether B's copy of a file is what A sent.
-async fn b_has_the_bytes(w: &World, kind: Kind, found: Message) -> Result<()> {
+pub(super) async fn b_has_the_bytes(w: &World, kind: Kind, found: Message) -> Result<()> {
     let sent = w
         .sent_bytes
         .get(&(Side::A, kind))
@@ -268,7 +268,7 @@ fn music_as_sent(network: &str, media: &crm_chat_core::Media) -> Result<()> {
     Ok(())
 }
 
-async fn b_poll(w: &World, question: &str) -> Result<crm_chat_core::Poll> {
+pub(super) async fn b_poll(w: &World, question: &str) -> Result<crm_chat_core::Poll> {
     let chat = w.chat_of(&named(question, None));
     let messages = w.b_messages(&chat).await?;
     messages
