@@ -10,7 +10,9 @@ use crm_chat_account_kit::{
     async_trait, crowd, files, Accounts, Client, DeleteScope, End, Features, Hub, Identity,
     LoginDesk, OutFile, Outgoing, Protocol, Sent,
 };
-use crm_chat_core::{BioRule, ChatProfile, MediaKind, MemberPage, Person, PhotoPage, Relation};
+use crm_chat_core::{
+    BioRule, ChatProfile, Entity, MediaKind, MemberPage, Person, PhotoPage, Relation,
+};
 use crm_chat_network::{Error, LoginKind, LoginMethod, Recent, Result};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
@@ -971,6 +973,7 @@ impl Online {
                 .duration_since(std::time::UNIX_EPOCH)
                 .map_or(0, |now| i64::try_from(now.as_millis()).unwrap_or(0)),
             pending: true,
+            link: None,
             extra: Value::Null,
         })
     }
@@ -1152,6 +1155,7 @@ fn sent(ts: &str, thread: Option<&str>) -> Sent {
         id: ts.to_owned(),
         at: convert::millis(ts),
         pending: false,
+        link: None,
         extra: convert::extra(thread.unwrap_or_default(), ts),
     }
 }
@@ -1205,7 +1209,7 @@ impl Client for Online {
         self.reaction(message, emoji, add).await
     }
 
-    async fn edit(&self, message: &Message, text: &str) -> Result<()> {
+    async fn edit(&self, message: &Message, text: &str, _entities: &[Entity]) -> Result<()> {
         let words = Self::worded(text);
         let mut with = vec![
             ("channel", message.chat.as_str()),

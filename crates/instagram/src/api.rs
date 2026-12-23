@@ -7,6 +7,12 @@ use serde::{Deserialize, Serialize};
 
 use crate::meta::graphql::Operation;
 
+pub mod chats;
+pub mod groups;
+pub mod notes;
+pub mod stickers;
+pub mod themes;
+
 /// The chat list's first page (the main folder) and the sync cursor.
 pub const INBOX: Operation = Operation {
     name: "PolarisDirectInboxQuery",
@@ -158,6 +164,16 @@ pub const APPROVE_FOLLOW: Operation = Operation {
 pub const IGNORE_FOLLOW: Operation = Operation {
     name: "PolarisFollowRequestButtonsIgnoreMutation",
     doc_id: "29685127434406711",
+};
+/// Blocks someone, as a chat's details do. This and the next are
+/// mautrix-meta's (2026-12), *unverified* here.
+pub const BLOCK: Operation = Operation {
+    name: "IGDBlockUserDialogOffMsysMutation",
+    doc_id: "28875204315418002",
+};
+pub const UNBLOCK: Operation = Operation {
+    name: "IGDBlockUserDialogOffMsysUnblockMutation",
+    doc_id: "28615617751365746",
 };
 /// The stories tray: whom this account sees stories of.
 pub const STORY_TRAY: Operation = Operation {
@@ -374,6 +390,27 @@ pub struct SensitiveString<'a> {
     pub sensitive_string_value: &'a str,
 }
 
+/// A name in a text that is sent: its place in UTF-16 units, "@" and all.
+#[derive(Debug, Clone, Serialize)]
+pub struct MentionRange {
+    pub offset: i32,
+    pub length: i32,
+    /// The person's interop id.
+    pub fbid: String,
+}
+
+/// A name in a received text.
+#[derive(Debug, Clone, Deserialize)]
+pub struct MessageMention {
+    pub offset: i32,
+    pub length: i32,
+    /// `PROFILE` for a person; `THREAD` for everybody in the chat.
+    #[serde(default)]
+    pub profile_range_type: Option<String>,
+    #[serde(default)]
+    pub user_fbid: Option<String>,
+}
+
 #[derive(Serialize)]
 pub struct SendTextVariables<'a> {
     /// The thread's `thread_fbid`; `None` for a first message to
@@ -388,8 +425,9 @@ pub struct SendTextVariables<'a> {
     pub reply_to_message_id: Option<&'a str>,
     pub sampled: Option<bool>,
     pub text: SensitiveString<'a>,
-    pub mentions: Vec<String>,
-    pub mentioned_user_ids: Vec<String>,
+    pub mentions: &'a [MentionRange],
+    /// The same people's interop ids.
+    pub mentioned_user_ids: Vec<&'a str>,
     pub commands: Option<Vec<String>>,
     pub forwarded_from_thread_id: Option<&'a str>,
     pub is_forwarded_from_own_message: Option<bool>,
@@ -529,6 +567,9 @@ pub struct Thread {
     pub thread_title: Option<String>,
     #[serde(default)]
     pub is_group: bool,
+    /// A group's own picture, a signed address.
+    #[serde(default)]
+    pub thread_image_url: Option<String>,
     #[serde(default)]
     pub is_muted: Option<bool>,
     #[serde(default)]
@@ -550,6 +591,12 @@ pub struct Thread {
     pub slide_messages: Option<Connection<SlideMessage>>,
     #[serde(default = "Vec::new")]
     pub slide_read_receipts: Vec<ReadReceipt>,
+    /// A group's admins, by user id.
+    #[serde(default, deserialize_with = "lenient")]
+    pub admin_user_ids: Option<Vec<String>>,
+    /// The messages pinned in it; absent from the chat list.
+    #[serde(default, deserialize_with = "lenient")]
+    pub pinned_messages: Option<Vec<chats::PinnedMessage>>,
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -618,6 +665,14 @@ pub struct SlideMessage {
     pub slide_edit_history: Option<Vec<serde::de::IgnoredAny>>,
     #[serde(default)]
     pub sender: Option<Sender>,
+    #[serde(default)]
+    pub is_pinned: Option<bool>,
+    /// Sent on from another chat. Whose it was is not said.
+    #[serde(default)]
+    pub igd_is_forwarded: Option<bool>,
+    /// Who is named in the text.
+    #[serde(default, deserialize_with = "lenient")]
+    pub mentions: Option<Vec<MessageMention>>,
 }
 
 impl SlideMessage {
@@ -627,6 +682,11 @@ impl SlideMessage {
             .as_deref()
             .or(self.id.as_deref())
             .unwrap_or_default()
+    }
+
+    /// Whether it tells what happened in the chat, and nobody wrote it.
+    pub fn is_service(&self) -> bool {
+        matches!(self.content, Some(Content::SlideMessageAdminText { .. }))
     }
 
     /// The log line a reaction leaves. It duplicates the reaction already
@@ -709,8 +769,22 @@ pub enum Content {
         #[serde(default, deserialize_with = "lenient")]
         xma: Option<Xma>,
     },
-    /// A GIF or sticker from the picker.
-    SlideMessageAnimatedMediaContent,
+    /// A GIF from the picker, or a sticker that moves.
+    SlideMessageAnimatedMediaContent {
+        #[serde(default, deserialize_with = "lenient")]
+        animated_media: Option<Vec<AnimatedMedia>>,
+    },
+    /// A sticker: of Instagram's store, an avatar, one cut out of a photo,
+    /// or one an AI drew.
+    #[serde(
+        alias = "SlideMessageAvatarStickerXMAContent",
+        alias = "SlideMessageCutoutStickerXMAContent",
+        alias = "SlideMessageAIStickerXMAContent"
+    )]
+    SlideMessageStoreStickerContent {
+        #[serde(flatten)]
+        sticker: StickerPicture,
+    },
     /// A service line ("Liked a message", a rename, a call log).
     SlideMessageAdminText {
         /// Set on the log a reaction leaves; the reaction itself is on the
@@ -722,6 +796,29 @@ pub enum Content {
     },
     #[serde(other)]
     Other,
+}
+
+/// A moving picture; the files' addresses are signed and expire.
+#[derive(Debug, Clone, Default, Deserialize)]
+#[serde(default)]
+pub struct AnimatedMedia {
+    pub attachment_mp4_url: Option<String>,
+    pub attachment_webp_url: Option<String>,
+    pub preview_cdn_url: Option<String>,
+    pub preview_width: Option<u32>,
+    pub preview_height: Option<u32>,
+    pub alt_text: Option<String>,
+    pub is_sticker: Option<bool>,
+}
+
+/// A sticker's one picture.
+#[derive(Debug, Clone, Default, Deserialize)]
+#[serde(default)]
+pub struct StickerPicture {
+    pub preview_url: Option<String>,
+    pub preview_width: Option<u32>,
+    pub preview_height: Option<u32>,
+    pub alt_text: Option<String>,
 }
 
 /// A card's contents. Instagram has several kinds (`SlideMessagePortraitXMA`
@@ -849,6 +946,13 @@ impl Uploaded {
 #[derive(Debug, Clone, Deserialize)]
 #[serde(tag = "__typename")]
 pub enum Mutation {
+    /// The other names are of a photo that disappears, an AI's message, and
+    /// a line about the chat.
+    #[serde(
+        alias = "SlideUQPPNewRavenMessage",
+        alias = "SlideUQPPNewGenieMessage",
+        alias = "SlideUQPPAdminTextMessage"
+    )]
     SlideUQPPNewMessage {
         thread_fbid: String,
         message: Box<SlideMessage>,
@@ -889,8 +993,87 @@ pub enum Mutation {
         thread_fbid: String,
         marked_as_unread: bool,
     },
+    /// A chat's name, picture, people, and this account's own settings of
+    /// it, changed by anyone or on another device. The first four bring the
+    /// line that tells of it.
+    SlideUQPPThreadName {
+        thread_fbid: String,
+        #[serde(default)]
+        thread_name: Option<String>,
+        #[serde(default, deserialize_with = "lenient")]
+        message: Option<Box<SlideMessage>>,
+    },
+    SlideUQPPThreadImage {
+        thread_fbid: String,
+        #[serde(default, deserialize_with = "lenient")]
+        thread_image: Option<ThreadImage>,
+        #[serde(default, deserialize_with = "lenient")]
+        message: Option<Box<SlideMessage>>,
+    },
+    SlideUQPPParticipantsAddedToGroupThread {
+        thread_fbid: String,
+        #[serde(default, deserialize_with = "lenient")]
+        thread: Option<PeopleNode>,
+        #[serde(default, deserialize_with = "lenient")]
+        message: Option<Box<SlideMessage>>,
+    },
+    SlideUQPPParticipantLeftGroupThread {
+        thread_fbid: String,
+        /// Who is out, by interop id: they left, or somebody removed them.
+        #[serde(default)]
+        left_participant_fbid: Option<String>,
+        #[serde(default, deserialize_with = "lenient")]
+        message: Option<Box<SlideMessage>>,
+    },
+    SlideUQPPChangeMuteSettings {
+        thread_fbid: String,
+        is_muted_now: bool,
+    },
+    SlideUQPPPinnedThread {
+        thread_fbid: String,
+        is_pinned: bool,
+    },
+    /// A chat has another theme, for everyone in it.
+    SlideUQPPUpdateThreadTheme {
+        thread_fbid: String,
+        #[serde(default, deserialize_with = "lenient")]
+        theme_data: Option<themes::ThemeData>,
+    },
+    /// A group has other admins now. It names some, but not what became of
+    /// them.
+    SlideUQPPGenericMapAdminsKeyMutation {
+        thread_fbid: String,
+        #[serde(default, deserialize_with = "lenient")]
+        message: Option<Box<SlideMessage>>,
+    },
+    /// Messages pinned in a chat, or their pins taken off, by anyone.
+    SlideUQPPPinUnpinMessage {
+        thread_fbid: String,
+        #[serde(default, deserialize_with = "lenient")]
+        pinned_messages: Option<Vec<String>>,
+        #[serde(default, deserialize_with = "lenient")]
+        unpinned_messages: Option<Vec<String>>,
+    },
     #[serde(other)]
     Other,
+}
+
+#[derive(Debug, Clone, Default, Deserialize)]
+#[serde(default)]
+pub struct ThreadImage {
+    pub uri: Option<String>,
+}
+
+/// The people of a thread, as a change to them brings them.
+#[derive(Debug, Clone, Deserialize)]
+pub struct PeopleNode {
+    pub as_ig_direct_thread: Option<PeopleOfThread>,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+pub struct PeopleOfThread {
+    #[serde(default = "Vec::new")]
+    pub users: Vec<User>,
 }
 
 #[cfg(test)]
@@ -967,8 +1150,21 @@ pub(crate) mod tests {
             Mutation::SlideUQPPNewMessage { .. }
         ));
         let other: Mutation =
-            serde_json::from_str(r#"{"__typename":"SlideUQPPThreadName","x":1}"#).unwrap();
+            serde_json::from_str(r#"{"__typename":"SlideUQPPNoOpMutation","x":1}"#).unwrap();
         assert!(matches!(other, Mutation::Other));
+    }
+
+    /// Of an odd shape, a change is still the change it can be.
+    #[test]
+    fn a_changed_chat_is_read_without_its_line() {
+        let name: Mutation = serde_json::from_str(
+            r#"{"__typename":"SlideUQPPThreadName","thread_fbid":"9","thread_name":"Trip","message":{"odd":1}}"#,
+        )
+        .unwrap();
+        assert!(matches!(
+            name,
+            Mutation::SlideUQPPThreadName { thread_name: Some(ref name), message: None, .. } if name == "Trip"
+        ));
     }
 
     /// A reel's link sent between the A/B accounts (URLs shortened).
@@ -1016,7 +1212,7 @@ pub(crate) mod tests {
             text: SensitiveString {
                 sensitive_string_value: "hi",
             },
-            mentions: vec![],
+            mentions: &[],
             mentioned_user_ids: vec![],
             commands: None,
             forwarded_from_thread_id: None,
@@ -1098,6 +1294,12 @@ pub struct FollowVariables<'a> {
 #[derive(Serialize)]
 pub struct TargetUserVariables<'a> {
     pub target_user_id: &'a str,
+}
+
+#[derive(Serialize)]
+pub struct BlockVariables<'a> {
+    pub target_user_id: &'a str,
+    pub surface: &'a str,
 }
 
 #[derive(Serialize)]

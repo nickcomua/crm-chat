@@ -588,7 +588,7 @@ async fn who_a_conversation_is_with_is_blocked_and_it_is_deleted_on_the_phone() 
     let asked: Vec<wire::UpdateConversation> = setup.fake.asked(Action::UpdateConversation);
     let codes: Vec<i32> = asked.iter().map(|one| one.action).collect();
     assert_eq!(codes, [7, 2]);
-    assert!(asked[0].block.as_ref().unwrap().yes && asked[1].block.is_none());
+    assert!(asked[0].block.as_ref().unwrap().place == 1 && asked[1].block.is_none());
     for one in &asked {
         let about = one.about.as_ref().unwrap();
         assert_eq!(about.conversation, "7");

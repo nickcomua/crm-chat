@@ -10,12 +10,13 @@ use base64::engine::general_purpose::STANDARD as BASE64;
 use base64::Engine;
 use crm_chat_account_kit::model::{Chat, Message};
 use crm_chat_account_kit::{
-    async_trait, Accounts, Client, DeleteScope, End, Features, Hub, Identity, LoginDesk, OutFile,
-    Outgoing, Protocol, Sent,
+    async_trait, push_address, Accounts, Client, DeleteScope, End, Features, Hub, Identity,
+    LoginDesk, OutFile, Outgoing, Protocol, Sent,
 };
 use crm_chat_core::{
-    Activity, Carriage, Closed, Contact, ContactMatch, MediaKind, Person, PersonAction, PhotoPage,
-    Sending as Fate, SimCard,
+    Activity, ButtonAnswer, Carriage, Closed, Contact, ContactMatch, EditRule, MediaKind,
+    MemberFilter, MemberPage, Named, Person, PersonAction, PhotoPage, ReadBy, Role,
+    Sending as Fate, SimCard, WebPushAddress,
 };
 use crm_chat_network::{Error, LoginKind, LoginPage, Result, WindowLogin};
 use crm_chat_web_session::Browser;
@@ -31,7 +32,8 @@ use crate::google;
 use crate::pblite::{self, at, Items};
 use crate::people::Book;
 use crate::profile;
-use crate::relay::{new_id, uuid_of, Failed, Hosts, Relay};
+use crate::relay::{new_id, uuid_of, Failed, Hosts, Pushes, Relay};
+use crate::rich;
 use crate::session::{now, Session};
 use crate::sims::{self, Rules};
 use crate::wire::{self, Action};
@@ -43,7 +45,7 @@ pub(crate) const SILENCE: Duration = Duration::from_secs(60);
 /// Messages asked for at a time.
 const PAGE: i64 = 30;
 /// Conversations asked for at a time, and at most.
-const CHATS: i64 = 50;
+pub(crate) const CHATS: i64 = 50;
 const CHATS_MOST: usize = 200;
 /// Chats whose latest messages are fetched as the app connects; the others'
 /// are when they are opened.
@@ -64,6 +66,10 @@ const CARRIER_OFF: &str = "This would go as SMS or MMS, which your carrier may c
 const RCS_OFF: &str = "RCS is off on your phone or not connected yet, so this would go as SMS or MMS, which your carrier may charge for. Turn RCS on in Google Messages on the phone, or allow SMS and MMS for this account";
 const NO_REPLIES: &str = "This sender takes no answers";
 const NOT_ASKED: &str = "Your phone does not answer, so nothing was sent: while SMS and MMS are not allowed, the app first asks it whether the chat goes by RCS";
+
+/// What Google's page subscribes to pushes with; public, as every such key.
+const PUSH_KEY: &str =
+    "BKXiqRFb-3xiLFDOB8MjGiShfSfD2mf5TEeOtL9FLiI3gGxxm5LDb4pOmrsv4cY_6n4TD_GQ67uCtblfErqu9d0";
 
 static FEATURES: Features = Features {
     login: &[LoginKind::Window],
@@ -90,6 +96,11 @@ static FEATURES: Features = Features {
     delete_chat: true,
     // Of RCS or MMS, as the phone finds. Only RCS groups can be left.
     groups: true,
+    group_members: true,
+    // Of RCS groups: their name, and who is in them.
+    group_care: true,
+    group_removal: true,
+    readers: true,
     // The phone's contacts and typed numbers; blocking them on the phone.
     people: true,
     // The pictures the phone's contacts have.
@@ -98,6 +109,17 @@ static FEATURES: Features = Features {
     carrier_texts: true,
     sim_cards: true,
     phone_book: true,
+    top_people: true,
+    who_reacted: true,
+    // "Ann joined", as the phone writes it.
+    service_lines: true,
+    // The phone's; one is sent as a vCard file.
+    contacts: true,
+    buttons: true,
+    // "Spam & blocked" of the phone.
+    blocked_list: true,
+    report_spam: true,
+    push_key: Some(PUSH_KEY),
     ..Features::NONE
 };
 
@@ -122,16 +144,18 @@ pub fn accounts_with(
 
 // What is done about a conversation, by the phone's numbers.
 const DELETE: i32 = 1;
-const UNBLOCK: i32 = 2;
+pub(crate) const UNBLOCK: i32 = 2;
 const UNARCHIVE: i32 = 3;
 const ARCHIVE: i32 = 4;
 const MUTE: i32 = 5;
 const UNMUTE: i32 = 6;
 const BLOCK: i32 = 7;
+pub(crate) const BLOCK_AND_REPORT: i32 = 8;
+pub(crate) const REPORT: i32 = 9;
 const MARK_UNREAD: i32 = 14;
 
 /// The number a private conversation is with.
-fn number_of(chat: &Chat) -> Option<String> {
+pub(crate) fn number_of(chat: &Chat) -> Option<String> {
     let number = chat.extra["with"]["number"].as_str()?;
     (!number.is_empty()).then(|| number.to_owned())
 }
@@ -374,34 +398,48 @@ impl Phone {
         if let Some(why) = lock(&self.unproven).clone() {
             return Err(Failed::Proof(why));
         }
-        let relay = self.relay().await;
-        let mut answer = relay.renew(&session, None).await;
-        if matches!(answer, Err(Failed::Proof(_))) {
-            // Asked for once, with the result of a check run for this.
-            answer = self.renew_with_proof(&relay, &session).await;
+        // Google's page tells the relay of its subscription each time it
+        // loads, so a renewal here says it again.
+        let pushes = push_address(&self.dir).map_or(Pushes::Same, Pushes::To);
+        let mut answer = self.renew(&session, &pushes).await;
+        if pushes != Pushes::Same && matches!(answer, Err(Failed::Other(_))) {
+            // The login must not end over the address.
+            answer = self.renew(&session, &Pushes::Same).await;
         }
         if let Err(Failed::Proof(why)) = &answer {
             *lock(&self.unproven) = Some(why.clone());
         }
         match answer {
-            Ok((token, life)) => {
-                let mut kept = lock(&self.session);
-                kept.set_token(token, life);
-                if let Err(error) = kept.save(&self.dir) {
-                    tracing::warn!("the renewed login was not saved: {error}");
-                }
-                Ok(kept.clone())
-            }
+            Ok(session) => Ok(session),
             // It still has some time: tried again later.
             Err(Failed::Other(_)) if session.token_until > now() => Ok(session),
             Err(failed) => Err(failed),
         }
     }
 
+    /// Renews the login, which is also how the relay is told where the
+    /// account's pushes go. The caller holds `renewing`.
+    async fn renew(&self, session: &Session, pushes: &Pushes) -> Result<Session, Failed> {
+        let relay = self.relay().await;
+        let mut answer = relay.renew(session, None, pushes).await;
+        if matches!(answer, Err(Failed::Proof(_))) {
+            // Asked for once, with the result of a check run for this.
+            answer = self.renew_with_proof(&relay, session, pushes).await;
+        }
+        let (token, life) = answer?;
+        let mut kept = lock(&self.session);
+        kept.set_token(token, life);
+        if let Err(error) = kept.save(&self.dir) {
+            tracing::warn!("the renewed login was not saved: {error}");
+        }
+        Ok(kept.clone())
+    }
+
     async fn renew_with_proof(
         &self,
         relay: &Relay,
         session: &Session,
+        pushes: &Pushes,
     ) -> Result<(Vec<u8>, i64), Failed> {
         let what = check::For::Renewal(&session.account.device);
         let web = profile::of_account(&self.dir);
@@ -409,7 +447,7 @@ impl Phone {
         // way, with nobody asked to click.
         let window = self.window.as_ref();
         let why = match check::prove(window, &self.google, web, what, false).await {
-            Ok(proof) => match relay.renew(session, Some(&proof)).await {
+            Ok(proof) => match relay.renew(session, Some(&proof), pushes).await {
                 Err(Failed::Proof(_)) => {
                     "its check ran here, but Google did not accept the result".to_owned()
                 }
@@ -1098,7 +1136,8 @@ impl Client for Phone {
             ..Default::default()
         };
         let (mut parts, mut after) = (Vec::new(), None);
-        if let Some(file) = message.file {
+        let card = convert::card_file(&message.contacts);
+        if let Some(file) = message.file.or(card) {
             parts.push(self.upload(file).await?);
             // That took a while: the chat may go another way by now.
             way = self.way_out(&message.chat).await?;
@@ -1147,6 +1186,7 @@ impl Client for Phone {
         };
         words?;
         Ok(Sent {
+            link: None,
             pending: own.is_none(),
             id: own.unwrap_or(id),
             at,
@@ -1320,6 +1360,88 @@ impl Client for Phone {
         self.leave(&row).await
     }
 
+    async fn group_members(&self, chat: &str, _: Option<&str>) -> Result<MemberPage> {
+        self.people_of(chat)
+    }
+
+    async fn own_role(&self, chat: &str) -> Result<Role> {
+        self.role(chat)
+    }
+
+    async fn edit_rule(&self, chat: &str) -> Result<EditRule> {
+        self.may_edit(chat)
+    }
+
+    async fn roster(&self, chat: &str, _: MemberFilter) -> Result<Vec<(String, Role)>> {
+        self.everyone(chat)
+    }
+
+    async fn set_title(&self, chat: &str, title: &str) -> Result<()> {
+        self.rename_chat(chat, title).await
+    }
+
+    async fn add_member(&self, chat: &str, user: &str) -> Result<()> {
+        self.add(chat, user).await
+    }
+
+    /// Only taking someone out: there are no admins.
+    async fn set_role(&self, chat: &str, user: &str, role: Role) -> Result<()> {
+        if role != Role::Left {
+            return Err(Error::new("People can only be added here and taken out"));
+        }
+        self.remove(chat, user).await
+    }
+
+    async fn read_by(&self, message: &Message) -> Result<ReadBy> {
+        self.readers(message)
+    }
+
+    async fn find_chats(&self, query: &str) -> Result<Vec<String>> {
+        self.find(query).await
+    }
+
+    async fn contacts(&self) -> Result<Vec<Contact>> {
+        self.contact_cards().await
+    }
+
+    async fn contact_chat(&self, contact: &Contact) -> Result<Option<String>> {
+        self.chat_of(contact).await.map(Some)
+    }
+
+    /// As Google's page tells the relay of its browser's subscription: with a
+    /// renewal of the login.
+    async fn set_push(&self, address: Option<&WebPushAddress>) -> Result<()> {
+        let _one = self.renewing.lock().await;
+        if let Some(why) = lock(&self.unproven).clone() {
+            return Err(Failed::Proof(why).into());
+        }
+        let pushes = address.map_or(Pushes::Off, |address| Pushes::To(address.clone()));
+        self.renew(&self.session(), &pushes)
+            .await
+            .map(drop)
+            .map_err(Error::from)
+    }
+
+    async fn top_people(&self) -> Result<Vec<Person>> {
+        self.top().await
+    }
+
+    async fn blocked(&self) -> Result<Vec<Named>> {
+        self.blocked_numbers().await
+    }
+
+    async fn report_spam(&self, chat: &str) -> Result<()> {
+        self.report(chat).await
+    }
+
+    async fn spam_chats(&self) -> Result<Vec<String>> {
+        self.spam().await
+    }
+
+    async fn not_spam(&self, chat: &str) -> Result<()> {
+        self.no_spam(chat).await
+    }
+
     async fn find_people(&self, query: &str) -> Result<Vec<Person>> {
         self.search(query).await
     }
@@ -1343,11 +1465,15 @@ impl Client for Phone {
         };
         let row = self
             .with(user)?
-            .ok_or_else(|| Error::new("There is no conversation with them here"))?;
+            .ok_or_else(|| Error::new("There is no conversation with them. Do it on the phone"))?;
         self.act(&row.id, code, number_of(&row)).await?;
         let blocked = action == PersonAction::Block;
         self.hub.chat(&row.id, |row| {
             row.extra["blocked"] = json!(blocked);
+            // One request on the phone is for both.
+            if !blocked {
+                row.extra["spam"] = json!(false);
+            }
             row.left = blocked;
         })?;
         self.person(user).await
@@ -1371,6 +1497,35 @@ impl Client for Phone {
 
     async fn set_carrier_texts(&self, on: bool) -> Result<()> {
         sims::allow_carrier(&self.hub, on)
+    }
+
+    async fn press(&self, message: &Message, button: &str) -> Result<ButtonAnswer> {
+        self.awake().await?;
+        if button == rich::FETCH {
+            let fetch = wire::FetchMessage {
+                message: convert::phone_id(message),
+            };
+            // How it went comes with the message.
+            self.tell(Action::FetchMessage, &fetch).await?;
+            return Ok(ButtonAnswer::default());
+        }
+        let taken =
+            rich::taking(button).ok_or_else(|| Error::new("This button does nothing here"))?;
+        let mut way = self.way_out(&message.chat).await?;
+        if way.chat.carriage != Some(Carriage::Rcs) {
+            return Err(Error::new(
+                "This chat does not go by RCS now, and the answer cannot go another way",
+            ));
+        }
+        // It means nothing as an SMS, whatever the person allows.
+        way.only_rcs = true;
+        // It shows once the phone hands over its own copy.
+        let there = self.hand_over(&way, &new_id(), vec![taken], None).await?;
+        let mut answer = ButtonAnswer::default();
+        if !there {
+            "Your phone does not answer. This goes once it is back".clone_into(&mut answer.text);
+        }
+        Ok(answer)
     }
 
     async fn phone_book(&self) -> Result<Vec<ContactMatch>> {
@@ -1469,7 +1624,7 @@ impl Client for Phone {
 }
 
 impl Phone {
-    fn kept(&self, chat: &str) -> Result<Chat> {
+    pub(crate) fn kept(&self, chat: &str) -> Result<Chat> {
         let row = self.hub.find_chat(chat)?;
         row.ok_or_else(|| Error::new("Not a chat of this account"))
     }
@@ -1482,20 +1637,13 @@ impl Phone {
         let mut row = self.kept(chat)?;
         let only_rcs = !sims::carrier_allowed(&self.hub);
         if only_rcs {
-            let request = wire::GetConversation {
-                conversation: chat.to_owned(),
-            };
-            let answer: Result<wire::GotConversation> =
-                self.ask(Action::GetConversation, &request).await;
-            let mut conversation = match answer {
-                Ok(answer) => answer.conversation.unwrap_or_default(),
-                Err(error) if error.text() == NO_ANSWER => return Err(Error::new(NOT_ASKED)),
-                Err(error) => return Err(error),
-            };
-            convert::complete_conversation(&mut conversation);
-            if conversation.id != chat {
-                return Err(Error::new("Your phone does not have this chat any more"));
-            }
+            let conversation = self.conversation(chat).await.map_err(|error| {
+                if error.text() == NO_ANSWER {
+                    Error::new(NOT_ASKED)
+                } else {
+                    error
+                }
+            })?;
             self.keep_chat(conversation)?;
             row = self.kept(chat)?;
             if row.carriage != Some(Carriage::Rcs) && row.closed != Some(Closed::NoReplies) {
@@ -1577,20 +1725,22 @@ impl Phone {
 
     /// Does one of the numbered actions about a conversation; `number` is
     /// whom it is with, where the action is about them too.
-    async fn act(&self, chat: &str, action: i32, number: Option<String>) -> Result<()> {
+    pub(crate) async fn act(&self, chat: &str, action: i32, number: Option<String>) -> Result<()> {
         self.change(wire::UpdateConversation {
             action,
             conversation: chat.to_owned(),
-            block: (action == BLOCK).then_some(wire::Block { yes: true }),
+            block: matches!(action, BLOCK | BLOCK_AND_REPORT | REPORT)
+                .then_some(wire::Block { place: 1 }),
             about: Some(wire::About {
                 conversation: chat.to_owned(),
                 number,
             }),
+            name: None,
         })
         .await
     }
 
-    async fn change(&self, change: wire::UpdateConversation) -> Result<()> {
+    pub(crate) async fn change(&self, change: wire::UpdateConversation) -> Result<()> {
         self.awake().await?;
         let answer: wire::Success1 = self.ask(Action::UpdateConversation, &change).await?;
         if answer.success {

@@ -8,7 +8,8 @@
 //! Stories are always seen unseen: nothing A's side calls tells an author
 //! it looked. Each story keeps who was told ([`StoryData::viewers`]); A's
 //! calls never add to it, and the peers' `story_views` operation answers it
-//! for the tests. A story's id (`story:<n>`) is no message id: any message
+//! for the tests. A's own stories (`postStories`) are up for the peers who
+//! may see them (`stories_of`), and `see_story` has a peer look at one. A story's id (`story:<n>`) is no message id: any message
 //! call given one fails loudly (see `world::mid`), as marking it read or
 //! played would tell its author.
 //!
@@ -19,11 +20,12 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use async_trait::async_trait;
 use crm_chat_core::{
-    ChatKind, Media, MediaKind, Message, Person, PhotoPage, Post, PostPage, Relation, Sender,
-    Story, StoryAuthor,
+    AudienceChoice, ChatKind, Media, MediaKind, Message, Network as Net, NewStory, Person,
+    PersonAt, PhotoPage, Post, PostPage, ReadBy, Relation, Sender, Story, StoryAudience,
+    StoryAuthor,
 };
 use crm_chat_network::{Error, Result};
-use crm_chat_network::{Posts, ProfilePhotos, Stories};
+use crm_chat_network::{OwnStories, Posts, ProfilePhotos, Stories};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
@@ -66,6 +68,8 @@ pub struct StoryData {
     pub until: i32,
     pub text: String,
     pub media: Option<Media>,
+    /// Who may see it; everyone when none are named.
+    pub only: BTreeSet<String>,
     /// Who the author was told saw it. A's calls never add to it.
     pub viewers: BTreeSet<String>,
     /// Each user's emoji on it.
@@ -336,6 +340,12 @@ impl State {
             until: s.until,
             can_reply: s.author != user,
             can_react: s.author != user,
+            // WhatsApp has one emoji for a status.
+            reactions: match self.pose {
+                Net::WhatsApp => vec!["💚".into()],
+                _ => Vec::new(),
+            },
+            can_delete: s.author == user,
             link: format!("https://mock.example/{}/s/{}", s.author, s.id),
         }
     }
@@ -463,13 +473,17 @@ impl Stories for MockNetwork {
     async fn story_authors(&self, id: &str) -> Result<Vec<StoryAuthor>> {
         self.read(|state| {
             Self::signed_in(state, id)?;
-            let mut authors: Vec<StoryAuthor> = [B, C]
+            let mut authors: Vec<StoryAuthor> = [A, B, C]
                 .into_iter()
                 .filter_map(|user| {
                     let live: Vec<&StoryData> = state.live_stories(user).collect();
                     let newest = live.iter().map(|s| s.date).max()?;
+                    let mut person = state.person_for(id, user);
+                    if user == A {
+                        person.chat_id = None;
+                    }
                     Some(StoryAuthor {
-                        person: state.person_for(id, user),
+                        person,
                         count: live.len() as i32,
                         newest,
                     })
@@ -552,6 +566,112 @@ impl Stories for MockNetwork {
 }
 
 #[async_trait]
+impl OwnStories for MockNetwork {
+    async fn story_audience(&self, id: &str) -> Result<StoryAudience> {
+        self.read(|state| {
+            Self::signed_in(state, id)?;
+            let choice = |id: &str, label: &str, picks: bool| AudienceChoice {
+                id: id.into(),
+                label: label.into(),
+                picks,
+            };
+            Ok(StoryAudience {
+                choices: vec![
+                    choice("contacts", "All my contacts", false),
+                    choice("picked", "Only the people I pick", true),
+                ],
+                chosen: "contacts".into(),
+                people: [B, C]
+                    .into_iter()
+                    .map(|user| Sender {
+                        id: user.into(),
+                        name: name_of(user).into(),
+                    })
+                    .collect(),
+            })
+        })
+    }
+
+    async fn post_story(&self, id: &str, story: NewStory) -> Result<Story> {
+        self.write(|state| {
+            Self::signed_in(state, id)?;
+            let text = story.text.trim();
+            let only = match story.audience.as_str() {
+                "contacts" => BTreeSet::new(),
+                "picked" if story.people.is_empty() => {
+                    return Err(bad("Nobody would see this story: choose who does"))
+                }
+                "picked" => story
+                    .people
+                    .iter()
+                    .map(|user| known(user).map(str::to_owned))
+                    .collect::<Result<_>>()?,
+                _ => return Err(bad("Choose who sees the story")),
+            };
+            let media = match &story.upload {
+                None if text.is_empty() => return Err(bad("The story is empty")),
+                None => None,
+                Some(upload) if !matches!(upload.kind, MediaKind::Photo | MediaKind::Video) => {
+                    return Err(bad("A story takes a photo or a video"))
+                }
+                Some(upload) => Self::upload_content(state, upload)?.media,
+            };
+            let date = state.now();
+            let made = StoryData {
+                id: format!("story:{}", state.social_id()),
+                author: A.into(),
+                date,
+                until: date + STORY_SECONDS,
+                text: text.into(),
+                media,
+                only,
+                ..StoryData::default()
+            };
+            let shown = state.story_of(&made, A);
+            state.world.social.stories.push(made);
+            Ok(shown)
+        })
+    }
+
+    async fn delete_story(&self, id: &str, story: &str) -> Result<()> {
+        self.write(|state| {
+            Self::signed_in(state, id)?;
+            let stories = &mut state.world.social.stories;
+            let before = stories.len();
+            stories.retain(|s| s.id != story || s.author != A);
+            if stories.len() == before {
+                return Err(bad(format!("A has no story {story}")));
+            }
+            Ok(())
+        })
+    }
+
+    async fn story_viewers(&self, id: &str, story: &str) -> Result<ReadBy> {
+        self.read(|state| {
+            Self::signed_in(state, id)?;
+            let found = state
+                .live_stories(A)
+                .find(|s| s.id == story)
+                .ok_or_else(|| bad(format!("A has no story {story}")))?;
+            Ok(ReadBy {
+                people: found
+                    .viewers
+                    .iter()
+                    .map(|user| PersonAt {
+                        who: Sender {
+                            id: user.clone(),
+                            name: name_of(user).into(),
+                        },
+                        at: found.date,
+                    })
+                    .collect(),
+                refusal: String::new(),
+            })
+        })
+    }
+}
+
+#[async_trait]
 impl Posts for MockNetwork {
     async fn posts(&self, id: &str, user: &str, _from: Option<&str>) -> Result<PostPage> {
         self.read(|state| {
@@ -599,6 +719,8 @@ impl Default for Making {
 /// | `post_story` | `{kind?: "photo"\|"video"\|"text", text?}` | `{id}` |
 /// | `add_post` | `{kind?: "photo"\|"album"\|"video"\|"text", text?, count?}` | `{id}` |
 /// | `add_photo` | | `{id}`: a new profile photo |
+/// | `stories_of` | `{user}` | `[{id, text, kind}]`: the stories of `user` up for this peer |
+/// | `see_story` | `{id}` | the author is told this peer saw it |
 /// | `story_views` | | `[{id, text, viewers, reactions}]`: the peer's stories, who was told they saw each, and the emoji on each |
 pub(crate) fn peer_op(peer: &MockPeer, op: &str, body: &Value) -> Option<Result<Value>> {
     let user = peer.user();
@@ -640,6 +762,33 @@ pub(crate) fn peer_op(peer: &MockPeer, op: &str, body: &Value) -> Option<Result<
                 .map(|photos| photos.iter().map(|p| p.id.as_str()).collect())
                 .unwrap_or_default();
             Ok(json!(ids))
+        }),
+        "stories_of" => Ok(peer.network.read(|state| {
+            let author = user_of(body["user"].as_str().unwrap_or(A));
+            let up: Vec<Value> = state
+                .live_stories(author)
+                .filter(|s| s.only.is_empty() || s.only.contains(user))
+                .map(|s| {
+                    json!({
+                        "id": s.id,
+                        "text": s.text,
+                        "kind": s.media.as_ref().map(|media| media.kind),
+                    })
+                })
+                .collect();
+            json!(up)
+        })),
+        "see_story" => peer.network.write(|state| {
+            let id = body["id"].as_str().unwrap_or_default();
+            let story = state
+                .world
+                .social
+                .stories
+                .iter_mut()
+                .find(|s| s.id == id && (s.only.is_empty() || s.only.contains(user)))
+                .ok_or_else(|| bad(format!("{} sees no story {id:?}", name_of(user))))?;
+            story.viewers.insert(user.to_owned());
+            Ok(Value::Null)
         }),
         "story_views" => Ok(peer.network.read(|state| {
             let views: Vec<Value> = state
@@ -748,6 +897,51 @@ mod tests {
             assert_eq!(story["viewers"], json!([]), "B was told: {story}");
             assert_eq!(story["reactions"], json!({}));
         }
+    }
+
+    #[tokio::test]
+    async fn a_puts_up_a_story_for_some_and_takes_it_down() {
+        let network = online("own").await;
+        let new = |text: &str, audience: &str, people: &[&str]| NewStory {
+            text: text.into(),
+            audience: audience.into(),
+            people: people.iter().map(|&user| user.to_owned()).collect(),
+            ..NewStory::default()
+        };
+        for wrong in [
+            new("", "contacts", &[]),
+            new("hi", "", &[]),
+            new("hi", "picked", &[]),
+        ] {
+            network.post_story(A, wrong).await.expect_err("refused");
+        }
+        let made = network
+            .post_story(A, new("only B", "picked", &["b"]))
+            .await
+            .expect("posted");
+        assert!(made.message.outgoing && made.can_delete && !made.can_reply);
+        let id = made.message.id.clone();
+        let sees = |peer: &MockPeer| {
+            peer_op(peer, "stories_of", &json!({"user": "a"}))
+                .expect("an operation")
+                .expect("answered")
+        };
+        let (b, c) = (network.peer_b(), network.third());
+        assert_eq!(sees(&b)[0]["text"], "only B");
+        assert_eq!(sees(&c), json!([]));
+        assert!(peer_op(&c, "see_story", &json!({"id": id}))
+            .expect("an operation")
+            .is_err());
+        peer_op(&b, "see_story", &json!({"id": id}))
+            .expect("an operation")
+            .expect("seen");
+        let seen = network.story_viewers(A, &id).await.expect("viewers");
+        assert_eq!(seen.people[0].who.name, "B");
+        let authors = network.story_authors(A).await.expect("authors");
+        assert_eq!(authors[0].person.relation, Relation::Me);
+        network.delete_story(A, &id).await.expect("deleted");
+        assert_eq!(sees(&b), json!([]));
+        network.delete_story(A, "story:1").await.expect_err("B's");
     }
 
     #[tokio::test]

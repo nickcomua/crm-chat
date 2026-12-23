@@ -142,6 +142,24 @@ export const received = (
   }
 }
 
+/** Someone's message came: what they were doing is over. Telegram says so
+ *  itself; Discord and Messenger leave it to the app. Without a name it is a
+ *  private chat's, where only the other person can be doing something. */
+export const wrote = (
+  state: ActivityState,
+  chatId: string,
+  senderId: string | undefined,
+): ActivityState => {
+  const isOver = (shown: Shown) =>
+    shown.senderId === senderId || shown.name === ''
+  return state.chats[chatId]?.some(isOver) === true
+    ? {
+        ...state,
+        chats: without(state.chats, chatId, shown => !isOver(shown)),
+      }
+    : state
+}
+
 /** Someone's activity went unrenewed for `SHOWN_FOR_MS`. */
 export const expired = (
   state: ActivityState,

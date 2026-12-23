@@ -45,11 +45,14 @@ struct Side {
 
 fn chat_of(update: &Update) -> Option<&str> {
     match update {
-        Update::Message { message } | Update::Sent { message } => Some(&message.chat_id),
+        Update::Message { message }
+        | Update::Sent { message }
+        | Update::Extras { message }
+        | Update::Media { message } => Some(&message.chat_id),
         Update::Edited { chat_id, .. }
+        | Update::Views { chat_id, .. }
         | Update::Poll { chat_id, .. }
         | Update::Pinned { chat_id, .. }
-        | Update::Starred { chat_id, .. }
         | Update::Rules { chat_id }
         | Update::Played { chat_id, .. }
         | Update::Deleted { chat_id, .. }
@@ -63,6 +66,7 @@ fn chat_of(update: &Update) -> Option<&str> {
         Update::Login(_)
         | Update::Connection(_)
         | Update::Notice { .. }
+        | Update::Folders { .. }
         | Update::History { .. }
         | Update::Progress { .. } => None,
     }
@@ -132,14 +136,14 @@ fn describe(update: &Update) -> String {
         } => format!("edited {message_id}: {text}"),
         Update::Played { message_ids, .. } => format!("played {}", message_ids.join(", ")),
         Update::Rules { .. } => "what may be written changed".to_owned(),
+        Update::Views {
+            message_id, views, ..
+        } => format!("{views} saw {message_id}"),
         Update::Pinned {
             message_id, pinned, ..
         } => format!("pinned {message_id}: {pinned}"),
-        Update::Starred {
-            message_id,
-            starred,
-            ..
-        } => format!("starred {message_id}: {starred}"),
+        Update::Extras { message } => format!("starred {}: {}", message.id, message.starred),
+        Update::Media { message } => format!("the pack of {} is known", message.id),
         Update::Poll {
             message_id, poll, ..
         } => format!("{} votes on {message_id}", poll.total),
@@ -175,6 +179,7 @@ fn describe(update: &Update) -> String {
         } => format!("{receipt:?}: {}", message_ids.join(", ")),
         Update::Chat { chat } => format!("chat row: {:?}, unread {}", chat.kind, chat.unread),
         Update::ChatRemoved { .. } => "chat removed".into(),
+        Update::Folders { folders } => format!("{} lists", folders.len()),
         Update::History {
             chats,
             messages,

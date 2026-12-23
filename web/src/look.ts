@@ -388,6 +388,19 @@ const blend = (colours: ReadonlyArray<string>): string | undefined => {
       : `linear-gradient(160deg, ${known.join(', ')})`
 }
 
+/** How far two colours are apart, from 1 to 21, as WCAG counts it. */
+const contrast = (one: string, other: string): number => {
+  const light = (colour: string): number => {
+    const [red = 0, green = 0, blue = 0] = [1, 3, 5].map(at => {
+      const part = Number.parseInt(colour.slice(at, at + 2), 16) / 255
+      return part <= 0.04045 ? part / 12.92 : ((part + 0.055) / 1.055) ** 2.4
+    })
+    return red * 0.2126 + green * 0.7152 + blue * 0.0722
+  }
+  const [a, b] = [light(one), light(other)]
+  return (Math.max(a, b) + 0.05) / (Math.min(a, b) + 0.05)
+}
+
 /** White or black, whichever is read better on a colour. */
 export const readableOn = (colour: string): string => {
   const [red = 0, green = 0, blue = 0] = [1, 3, 5].map(at =>
@@ -418,6 +431,14 @@ export const chatStyle = (model: Model, chatId: string): string => {
       ? [
           ...accentStyle(colours.accent, mine),
           `--tg-bubble-out-text: ${readableOn(mine)}`,
+          // On a bubble as strong as the accent, links and the time would
+          // not be seen in it.
+          ...(contrast(colours.accent, mine) < 2.5
+            ? [
+                `--tg-link-out: ${readableOn(mine)}`,
+                `--tg-bubble-meta: color-mix(in srgb, ${readableOn(mine)} 75%, ${mine})`,
+              ]
+            : []),
         ]
       : []),
     ...(behind === undefined ? [] : [`background: ${behind}`]),

@@ -16,6 +16,7 @@ import { Message } from './message'
 import { canInChat } from './networks'
 import { previewText } from './overlays'
 import { customEmojiView, emojiText, richText } from './richText'
+import { may } from './rooms'
 import type { ForumTopic } from './topicSchema'
 import { baseChatId, commentsLabel, rowTopicName, topicRowKeys } from './topics'
 
@@ -90,11 +91,22 @@ const topicPreview = (
   ]
 }
 
+/** What the button beside a topic opens, for who may change it. */
+const topicChanges = (
+  model: Model,
+  chatId: string,
+): 'topic' | 'permissions' | undefined =>
+  canInChat(model, chatId, 'manageTopics')
+    ? 'topic'
+    : canInChat(model, chatId, 'topicRules') && may(model, chatId, 'Topics')
+      ? 'permissions'
+      : undefined
+
 const topicRow = (
   model: Model,
   chatId: string,
   topic: ForumTopic,
-  changes: boolean,
+  opens: 'topic' | 'permissions' | undefined,
   h: Html.H<Message>,
 ): ReadonlyArray<View.Input<Message>> => [
   h.button
@@ -154,14 +166,15 @@ const topicRow = (
         ),
       ),
     ),
-  // Its name, icon, pin, sound and lock (roomsView.ts).
-  changes
+  // Its name, icon, pin, sound and lock, or what may be written in it
+  // (roomsView.ts).
+  opens !== undefined
     ? h.button
         .class(iconButtonClass)
         .attrs({ type: 'button', 'aria-label': `Change topic ${topic.name}` })
         .on(
           'click',
-          Message.OpenedRoom({ view: 'topic', chatId, topic: topic.id }),
+          Message.OpenedRoom({ view: opens, chatId, topic: topic.id }),
         )
         .children(moreIcon(h))
     : null,
@@ -235,7 +248,7 @@ const topicsBody = (model: Model, chatId: string, h: Html.H<Message>) => {
                       model,
                       chatId,
                       topic,
-                      canInChat(model, chatId, 'manageTopics'),
+                      topicChanges(model, chatId),
                       h,
                     ),
                   )

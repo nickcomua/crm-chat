@@ -11,7 +11,7 @@ use crate::model::{ChatKind, Receipt};
 use crate::session::{store_error, Own};
 use crate::store::{Db, Store};
 use crate::view::{self, ME};
-use crate::{pins, polls, service, timers, Error};
+use crate::{events, pins, polls, service, timers, Error};
 
 /// What one chunk brought.
 #[derive(Debug, Default, PartialEq, Eq)]
@@ -272,9 +272,11 @@ fn apply_message(
         },
         server_id: None,
     };
-    // A poll's secret, which its votes need, may come beside the message.
+    // The secret a poll's votes and an event's answers need may come beside
+    // the message.
     let mut kept = std::borrow::Cow::Borrowed(message);
-    if let (Some(secret), Some(_)) = (&info.message_secret, polls::creation(message)) {
+    let answered = polls::creation(message).is_some() || events::of(message).is_some();
+    if let (Some(secret), true) = (&info.message_secret, answered) {
         let context = kept.to_mut().message_context_info.get_or_insert_default();
         if context.message_secret.is_none() {
             context.message_secret = Some(secret.clone());
@@ -292,6 +294,7 @@ fn apply_message(
         db.set_star(chat_id, id, true)?;
     }
     polls::apply_history(db, chat_id, id, &info.poll_updates)?;
+    events::apply_history(db, chat_id, id, &info.event_responses)?;
     if from_me {
         for receipt in &info.user_receipt {
             // The phone keeps 0 for what has not happened.

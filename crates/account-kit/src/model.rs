@@ -3,8 +3,8 @@
 //! page's model.
 
 use crm_chat_core::{
-    Carriage, ChatKind, Closed, Contact, Entity, LinkPreview, Location, MediaKind, Sending,
-    ServiceEvent, SimCard,
+    Card, Carriage, ChatKind, Closed, Contact, Entity, EntityKind, LinkPreview, Location,
+    MediaKind, MessageButton, Sending, ServiceEvent, SimCard,
 };
 use serde::{Deserialize, Serialize};
 
@@ -62,6 +62,16 @@ pub struct Chat {
     /// The SIM card it goes by, where the phone has more than one.
     #[serde(default)]
     pub sim: Option<SimCard>,
+    /// After how many seconds a new message goes for everyone; 0: never.
+    #[serde(default)]
+    pub timer: i32,
+    /// Its pinned messages, the last pinned at the end.
+    #[serde(default)]
+    pub pins: Vec<String>,
+    /// The network says that what is written here now goes end-to-end
+    /// encrypted, on one with chats that do not.
+    #[serde(default)]
+    pub encrypted: bool,
     /// What the protocol keeps with the chat (its participants, …).
     #[serde(default)]
     pub extra: serde_json::Value,
@@ -91,6 +101,9 @@ impl Chat {
             carriage: None,
             closed: None,
             sim: None,
+            timer: 0,
+            pins: Vec::new(),
+            encrypted: false,
             extra: serde_json::Value::Null,
         }
     }
@@ -126,6 +139,23 @@ pub struct Message {
     pub entities: Vec<Entity>,
     #[serde(default)]
     pub media: Option<Media>,
+    /// The card of a link in the text.
+    #[serde(default)]
+    pub link: Option<LinkPreview>,
+    /// The contacts it shares.
+    #[serde(default)]
+    pub contacts: Vec<Contact>,
+    /// The place it shares.
+    #[serde(default)]
+    pub location: Option<Location>,
+    /// The poll it is; `text` is the question.
+    #[serde(default)]
+    pub poll: Option<crate::polls::Ballot>,
+    /// The message of several files this row is one of: the id of the first,
+    /// which has the text; the others' are [`part_id`]s of it. Together they
+    /// count as one message.
+    #[serde(default)]
+    pub album: Option<String>,
     /// Its media was sent to be seen once. It is kept and shown as any other,
     /// with a mark: what was sent to the person is theirs.
     #[serde(default)]
@@ -136,6 +166,12 @@ pub struct Message {
     pub expired: bool,
     #[serde(default)]
     pub reply: Option<Reply>,
+    /// Pinned in its chat; [`Chat::pins`] has it too.
+    #[serde(default)]
+    pub pinned: bool,
+    /// It says that it was forwarded; not from where.
+    #[serde(default)]
+    pub forwarded: bool,
     #[serde(default)]
     pub edited: bool,
     #[serde(default)]
@@ -145,14 +181,12 @@ pub struct Message {
     /// The way it went, on a network with more than one.
     #[serde(default)]
     pub carriage: Option<Carriage>,
-    /// The card of a link in the text.
     #[serde(default)]
-    pub link: Option<LinkPreview>,
+    pub card: Option<Card>,
+    /// The buttons under it, in rows; one that is an answer goes to
+    /// [`crate::Client::press`].
     #[serde(default)]
-    pub location: Option<Location>,
-    /// The contacts it shares.
-    #[serde(default)]
-    pub contacts: Vec<Contact>,
+    pub buttons: Vec<Vec<MessageButton>>,
     /// What happened in the chat, for a grey line: `sender` did it. The
     /// people in it need only their id, as `sender` has it; the hub adds
     /// names and words.
@@ -212,6 +246,13 @@ pub struct Media {
     pub waveform: Vec<u8>,
 }
 
+impl Media {
+    /// As a link's card shows it.
+    pub fn on_card(&self) -> crm_chat_core::Media {
+        crate::hub::shown_media(self, "", false)
+    }
+}
+
 /// What the chat list says for a message with no words.
 pub fn media_label(kind: MediaKind) -> &'static str {
     match kind {
@@ -226,17 +267,55 @@ pub fn media_label(kind: MediaKind) -> &'static str {
     }
 }
 
+/// The id of the row for a message's file `index`, the first being 0.
+pub fn part_id(id: &str, index: usize) -> String {
+    if index == 0 {
+        id.to_owned()
+    } else {
+        format!("{id}/{}", index + 1)
+    }
+}
+
 impl Message {
+    /// The row for another file of this message.
+    pub fn part(&self, index: usize, media: Option<Media>) -> Self {
+        Self {
+            id: part_id(&self.id, index),
+            text: String::new(),
+            entities: Vec::new(),
+            reply: None,
+            link: None,
+            contacts: Vec::new(),
+            location: None,
+            media,
+            ..self.clone()
+        }
+    }
+
+    pub fn mentions(&self, person: &str) -> bool {
+        self.entities.iter().any(|entity| {
+            matches!(&entity.kind, EntityKind::MentionName { user_id } if user_id == person)
+        })
+    }
+
     /// Its line in the chat list and in a quote.
     pub fn summary(&self) -> String {
         if !self.text.is_empty() {
             return self.text.clone();
         }
         if let Some(contact) = self.contacts.first() {
-            return contact.shown().to_owned();
+            return contact.line();
         }
-        if self.location.is_some() {
-            return "Location".to_owned();
+        if let Some(location) = &self.location {
+            return location.line();
+        }
+        if let Some(card) = &self.card {
+            let words = if card.title.is_empty() {
+                &card.text
+            } else {
+                &card.title
+            };
+            return words.clone();
         }
         match &self.media {
             Some(media) if media.kind == MediaKind::Document && !media.name.is_empty() => {

@@ -76,12 +76,16 @@ impl WhatsApp {
                             Some(_) if mine || row.from_me => mine && row.from_me,
                             Some(sender) => view::person_key(db, &row.sender)? == sender,
                         };
-                        let Some(chat) = db.chat(&row.chat)?.filter(|chat| !chat.is_community)
+                        let Some(found) = db.chat(&row.chat)?.filter(|chat| !chat.is_community)
                         else {
                             continue;
                         };
+                        // One only looked into is searched when asked for.
+                        if chat.is_none() && crate::channels::is_hidden(db, &found)? {
+                            continue;
+                        }
                         if from {
-                            hits.push(view::message(db, &row, chat.kind)?);
+                            hits.push(view::message(db, &row, found.kind)?);
                         }
                     }
                     Ok((next, hits))
@@ -134,9 +138,11 @@ impl WhatsApp {
 }
 
 impl Accounts {
-    /// Chats whose name matches.
+    /// Chats whose name matches, then the channels anyone may follow.
     pub async fn search_chats(&self, id: &str, query: &str) -> Result<Vec<FoundChat>, String> {
-        Ok(chats_named(self.chat_previews(id).await?, query))
+        let mut found = chats_named(self.chat_previews(id).await?, query);
+        found.extend(self.found_channels(id, query).await);
+        Ok(found)
     }
 
     pub async fn search_messages(

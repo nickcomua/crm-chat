@@ -8,7 +8,7 @@ use crm_chat_core::{
     SimCard, Story, StoryAuthor, Upload,
 };
 use crm_chat_network::{
-    async_trait, CarrierTexts, DeleteChats, Error, GroupAdmin, GroupMembers, MarkUnread,
+    async_trait, user_id, CarrierTexts, DeleteChats, Error, GroupAdmin, GroupMembers, MarkUnread,
     MatchContacts, OwnBio, OwnPhotos, People, PhoneBook, PinChats, Posts, ProfilePhotos, Profiles,
     Requests, Result, SimCards, Stories,
 };
@@ -26,7 +26,7 @@ fn named(id: &str, mut person: Person) -> Person {
     person
 }
 
-fn row(live: &Live, chat: &str) -> Result<ChatPreview> {
+pub(crate) fn row(live: &Live, chat: &str) -> Result<ChatPreview> {
     let state = live.hub.state();
     let chat = state
         .store
@@ -98,7 +98,7 @@ impl<P: Protocol> Requests for Accounts<P> {
         let state = live.hub.state();
         let mut rows = Vec::new();
         for chat in state.store.chats()? {
-            if chat.request && !chat.left {
+            if chat.request && !chat.left && !chat.quiet {
                 rows.push(live.hub.preview(&state, &chat)?);
             }
         }
@@ -149,6 +149,12 @@ impl<P: Protocol> GroupAdmin for Accounts<P> {
         live.hub.chat(chat, |row| row.left = true)
     }
 
+    async fn add_to_group(&self, id: &str, chat_id: &str, user: &str) -> Result<()> {
+        let live = self.live(id)?;
+        let chat = local(id, chat_id)?;
+        live.client.add_member(chat, user_id(user)).await
+    }
+
     async fn delete_group(&self, _: &str, _: &str) -> Result<()> {
         Err(Error::unsupported("deleteGroup"))
     }
@@ -180,6 +186,12 @@ impl<P: Protocol> GroupMembers for Accounts<P> {
 impl<P: Protocol> Profiles for Accounts<P> {
     async fn chat_profile(&self, id: &str, chat_id: &str) -> Result<ChatProfile> {
         self.live(id)?.client.profile(local(id, chat_id)?).await
+    }
+
+    async fn set_description(&self, id: &str, chat_id: &str, text: &str) -> Result<()> {
+        let live = self.live(id)?;
+        let chat = local(id, chat_id)?;
+        live.client.describe_group(chat, text.trim()).await
     }
 
     async fn shared_media(
@@ -421,6 +433,14 @@ impl<P: Protocol> SimCards for Accounts<P> {
         let chat = local(id, chat_id)?;
         live.client.set_sim_card(chat, sim).await?;
         row(&live, chat)
+    }
+}
+
+#[async_trait]
+impl<P: Protocol> crm_chat_network::TopPeople for Accounts<P> {
+    async fn top_people(&self, id: &str) -> Result<Vec<Person>> {
+        let top = self.live(id)?.client.top_people().await?;
+        Ok(top.into_iter().map(|one| named(id, one)).collect())
     }
 }
 

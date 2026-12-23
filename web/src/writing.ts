@@ -21,7 +21,7 @@ import type { Model } from './main'
 import { Message } from './message'
 import { canInChat } from './networks'
 import { accountCall } from './telegram'
-import { baseChatId, isTopicList } from './topics'
+import { baseChatId, isThread, isTopicList } from './topics'
 import { type MemberRight, WriteRule, type Writing } from './writingSchema'
 
 type Step = Component.Step<Model, Message, never>
@@ -50,15 +50,19 @@ export const closedChat = (
 ): Closed | undefined => {
   const base = baseChatId(chatId)
   const face = model.faces.find(known => known.id === base)
-  const why = face?.closed ?? ruleOf(model, chatId).closed
-  if (why !== undefined || face !== undefined) {
-    return why
+  const channel =
+    face?.kind === 'Channel' ||
+    model.accounts.some(account =>
+      account.chats.some(chat => chat.id === base && chat.kind === 'Channel'),
+    )
+  const own = ruleOf(model, chatId).closed
+  // Who may post in a channel says nothing of the comments under its posts.
+  if (channel && isThread(chatId)) {
+    return face?.closed === 'AdminsOnly' ? own : (face?.closed ?? own)
   }
+  const why = face?.closed ?? own
   // A channel whose row has not come yet: most take no posts from readers.
-  const channel = model.accounts.some(account =>
-    account.chats.some(chat => chat.id === base && chat.kind === 'Channel'),
-  )
-  return channel ? 'AdminsOnly' : undefined
+  return why === undefined && face === undefined && channel ? 'AdminsOnly' : why
 }
 
 /**

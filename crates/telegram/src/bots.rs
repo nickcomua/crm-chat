@@ -33,6 +33,7 @@ fn command(command: &types::BotCommand, bot: Option<&str>) -> BotCommand {
             None => format!("/{name}"),
         },
         about: command.description.clone(),
+        options: Vec::new(),
     }
 }
 

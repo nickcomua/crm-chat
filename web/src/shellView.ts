@@ -19,7 +19,12 @@ import {
   startBar,
 } from './bots'
 import { buildLabel } from './build'
-import { carriageMark, carriageStatus, composerHint } from './carriage'
+import {
+  carriageMark,
+  carriageStatus,
+  composerHint,
+  goesEncrypted,
+} from './carriage'
 import { durationLabel, faceFor, facesById, kindStatus } from './chatFace'
 import { timerLabel } from './dates'
 import { deletedMenuItem } from './deletedView'
@@ -50,10 +55,13 @@ import {
   musicIcon,
   networkIcon,
   pinIcon,
+  plusIcon,
+  quoteIcon,
   refreshIcon,
   searchIcon,
   sendIcon,
   settingsIcon,
+  spamIcon,
   starIcon,
   sunIcon,
   switchCameraIcon,
@@ -99,6 +107,7 @@ import {
   previewText,
   selectionHeader,
 } from './overlays'
+import { storyAccounts } from './ownStories'
 import { groupAccounts } from './people'
 import { networkSearch } from './peopleView'
 import { pinnedBar } from './pins'
@@ -115,12 +124,14 @@ import {
   channelAccounts,
   folderAccounts,
   headcount,
+  replyAccounts,
   unreadChats,
 } from './rooms'
 import { chosenBar, nameBadge } from './roomsView'
 import { scheduledIcon } from './schedule'
 import { SIDE_SCROLL } from './sideScroll'
 import { simBar } from './sims'
+import { canReportSpam, reportSpamLabel } from './spam'
 import { storyRow } from './storiesView'
 import { offered, suggestionList, written } from './suggest'
 import { threadView } from './threadView'
@@ -471,6 +482,7 @@ const hasChatMenu = (model: Model, chat: Chat): boolean =>
     feature => canHere(model, feature),
   ) ||
   canCreatePoll(model, chat) ||
+  canReportSpam(model, chat) ||
   canDeleteChat(model, chat)
 
 /** What the open chat's menu calls Delete chat for each kind, as Telegram. */
@@ -1311,6 +1323,14 @@ export const chatShell = (model: Model, h: Html.H<Message>) => {
                               h,
                             )
                           : null,
+                        storyAccounts(model).length > 0
+                          ? menuButton(
+                              plusIcon(h),
+                              'Add a story',
+                              Message.ClickedAddStory(),
+                              h,
+                            )
+                          : null,
                         channelAccounts(model).length > 0
                           ? menuButton(
                               channelIcon(h),
@@ -1319,6 +1339,18 @@ export const chatShell = (model: Model, h: Html.H<Message>) => {
                                 view: 'channel',
                                 chatId: '',
                                 accountId: channelAccounts(model)[0]?.id,
+                              }),
+                              h,
+                            )
+                          : null,
+                        replyAccounts(model).length > 0
+                          ? menuButton(
+                              quoteIcon(h),
+                              'Quick replies',
+                              Message.OpenedRoom({
+                                view: 'replies',
+                                chatId: '',
+                                accountId: replyAccounts(model)[0]?.id,
                               }),
                               h,
                             )
@@ -1713,7 +1745,18 @@ export const chatShell = (model: Model, h: Html.H<Message>) => {
                                               : carriageStatus(
                                                     face.carriage,
                                                   ) !== ''
-                                                ? carriageStatus(face.carriage)
+                                                ? goesEncrypted(face)
+                                                  ? h.span
+                                                      .class(
+                                                        'tg-encrypted inline-flex items-center gap-1',
+                                                      )
+                                                      .children(
+                                                        lockIcon(h),
+                                                        `${carriageStatus(face.carriage)}, end-to-end encrypted now`,
+                                                      )
+                                                  : carriageStatus(
+                                                      face.carriage,
+                                                    )
                                                 : chat.kind === 'Dialog'
                                                   ? personStatus(model, chat.id)
                                                   : // A topic's forum, or how many comments.
@@ -2028,6 +2071,26 @@ export const chatShell = (model: Model, h: Html.H<Message>) => {
                                                 )
                                             : null,
                                         ),
+                                    !canReportSpam(model, chat)
+                                      ? null
+                                      : h.button
+                                          .class(
+                                            `${menuItemClass} text-tg-danger`,
+                                          )
+                                          .on(
+                                            'click',
+                                            Message.ClickedReportSpam({
+                                              chatId: chat.id,
+                                            }),
+                                          )
+                                          .children(
+                                            ...menuLabel(
+                                              spamIcon(h),
+                                              reportSpamLabel(chat.kind),
+                                              h,
+                                              true,
+                                            ),
+                                          ),
                                     !canDeleteChat(model, chat)
                                       ? null
                                       : h.button

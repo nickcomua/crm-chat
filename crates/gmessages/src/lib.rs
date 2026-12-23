@@ -30,14 +30,17 @@ mod emoji;
 #[cfg(test)]
 mod fake;
 mod google;
+mod groups;
 mod pblite;
 mod people;
 mod profile;
 mod relay;
+mod rich;
 mod self_test;
 mod service;
 mod session;
 mod sims;
+mod spam;
 #[cfg(test)]
 mod tests;
 #[cfg(test)]
@@ -45,11 +48,19 @@ mod tests_carrier;
 #[cfg(test)]
 mod tests_google;
 #[cfg(test)]
+mod tests_groups;
+#[cfg(test)]
 mod tests_messages;
+#[cfg(test)]
+mod tests_push;
+#[cfg(test)]
+mod tests_rich;
 #[cfg(test)]
 mod tests_service;
 #[cfg(test)]
 mod tests_sims;
+#[cfg(test)]
+mod tests_spam;
 mod ukey2;
 mod wire;
 

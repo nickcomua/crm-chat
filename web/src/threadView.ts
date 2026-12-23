@@ -244,6 +244,8 @@ const deliveryMark = (
   if (
     line.sending === true ||
     line.id === undefined ||
+    // Another picture is on its way into it (replaceMedia.ts).
+    model.replacing.includes(`${chatId}/${line.id}`) ||
     !isServerId(line.id, networkOfChat(model, chatId))
   ) {
     return h.span

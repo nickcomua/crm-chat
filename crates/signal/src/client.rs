@@ -13,26 +13,32 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use crm_chat_account_kit::model::{Chat, Message};
+use crm_chat_account_kit::polls::Vote;
+use crm_chat_account_kit::rooms::Invite;
 use crm_chat_account_kit::{
     async_trait, Accounts, Client, DeleteScope, End, Features, Hub, Identity, LoginDesk, OutFile,
     Outgoing, Protocol, Sent,
 };
 use crm_chat_core::{
-    Activity, BioRule, ChatProfile, MediaKind, MemberPage, MemberRole, Person, PhotoPage,
+    Activity, BioRule, ChatProfile, Contact, ContactMatch, DetailChange, DeviceList, EditRule,
+    Entity, FolderRules, GroupRules, InviteLink, MediaKind, MemberFilter, MemberPage, MemberRight,
+    MemberRole, Named, OwnDetails, Person, PersonAction, PhotoPage, Role, Sender, ServiceEvent,
+    StickerPack, StickerSpec, Story, StoryAuthor, WriteRule,
 };
-use crm_chat_network::{Error, LoginKind, LoginMethod, Result};
+use crm_chat_network::{Error, LoginKind, LoginMethod, Markup, Result};
 use futures::future::LocalBoxFuture;
 use futures::StreamExt;
 use presage::libsignal_service::configuration::SignalServers;
 use presage::libsignal_service::content::{Content, ContentBody};
-use presage::libsignal_service::groups_v2::Role;
+use presage::libsignal_service::groups_v2::Role as GroupRole;
 use presage::libsignal_service::prelude::{
-    AttachmentPointer, GroupMasterKey, GroupSecretParams, MessageSenderError, ServiceError, Uuid,
+    AttachmentPointer, GroupMasterKey, GroupSecretParams, MessageSenderError, ProtobufMessage,
+    ServiceError, Uuid,
 };
+use presage::libsignal_service::proto::group_change::Actions;
 use presage::libsignal_service::proto::{
-    addressable_message, conversation_identifier, data_message, receipt_message, sync_message,
-    typing_message, AddressableMessage, ConversationIdentifier, DataMessage, EditMessage,
-    GroupContextV2, ReceiptMessage, SyncMessage, TypingMessage,
+    data_message, receipt_message, sync_message, typing_message, BodyRange, DataMessage,
+    EditMessage, GroupContextV2, ReceiptMessage, SyncMessage, TypingMessage,
 };
 use presage::libsignal_service::protocol::{Aci, ServiceId};
 use presage::libsignal_service::provisioning::ProvisioningError;
@@ -44,13 +50,25 @@ use presage::Manager;
 use serde_json::json;
 use tokio::sync::{mpsc, oneshot};
 
+use crate::calls::{self, Call, Ring};
+use crate::contacts;
 use crate::convert::{
-    chat_extra, chat_id, message_id, parse_id, pointer, quote, read, thread_of, whole, with_files,
-    Fact, Place, BASE64,
+    self, chat_extra, chat_id, message_id, parse_id, pointer, quote, ranges, read, thread_of,
+    whole, with_files, Fact, Place, BASE64,
 };
+use crate::erase;
+use crate::groups::Groups;
+use crate::history;
+use crate::lines;
 use crate::people;
+use crate::phone::{self, Change};
+use crate::pins;
+use crate::polls;
+use crate::profile::Change as ProfileChange;
+use crate::stickers;
 use crate::store::{Error as StoreError, SignalStore};
 use crate::timer;
+use crate::usernames;
 
 /// What presage keeps, in the account's directory.
 const STORE: &str = "signal.db";
@@ -67,6 +85,8 @@ const UPLOAD_LIMIT: u64 = 100_000_000;
 const SWEEP: Duration = Duration::from_secs(2);
 /// How long presage may take to fetch a new person's profile.
 const PROFILE_WAIT: Duration = Duration::from_secs(4);
+/// How long until what the devices share is asked for again after a failure.
+const LOOK_AGAIN: Duration = Duration::from_secs(300);
 /// How long between looks for files to fetch ahead (`timer.rs`).
 const FETCH: Duration = Duration::from_secs(5);
 /// The side of a Signal profile picture, as its apps crop it.
@@ -81,17 +101,53 @@ static FEATURES: Features = Features {
         MediaKind::Voice,
         MediaKind::Audio,
         MediaKind::Document,
+        MediaKind::Sticker,
     ],
     upload_limit: Some(UPLOAD_LIMIT),
+    markup: Markup::Signal,
+    mentions: true,
+    pin_messages: true,
+    service_lines: true,
+    album: timer::PARTS,
+    forward: true,
+    saved: true,
     edit: true,
+    auto_delete: true,
+    delete_chat: true,
+    contacts: true,
+    polls: true,
+    groups: true,
+    invites: true,
+    link_hosts: &["signal.group", "sgnl:"],
+    folders: true,
+    related: true,
+    person_notes: true,
+    moderation: true,
+    group_care: true,
+    mute_for: true,
+    who_reacted: true,
+    // As Signal's own apps offer.
+    timers: &[30, 300, 3_600, 28_800, 86_400, 604_800, 2_419_200],
+    write_rules: true,
+    stories: true,
+    stickers: Some(StickerSpec::SIGNAL),
+    view_once: true,
     delete: Some(DeleteScope::Everyone),
     typing: true,
-    mute: false,
-    archive: false,
+    mute: true,
+    archive: true,
+    pin: true,
+    mark_unread: true,
+    requests: true,
     read_receipts: true,
     delivery_receipts: true,
     people: true,
+    match_contacts: true,
     photos: true,
+    own_photos: true,
+    devices: true,
+    own_details: true,
+    blocked_list: true,
     group_members: true,
     // "About"; the limit as Signal's apps have it (from memory).
     own_bio: Some(BioRule::line(140)),
@@ -110,7 +166,7 @@ pub fn accounts(root: impl Into<PathBuf>) -> Accounts<Signal> {
 pub struct Signal;
 
 /// An error as the page shows it.
-fn say(error: &SignalError) -> Error {
+pub(crate) fn say(error: &SignalError) -> Error {
     let service =
         match error {
             SignalError::ServiceError(error) => Some(error),
@@ -225,7 +281,7 @@ async fn link(dir: PathBuf, desk: LoginDesk) -> Result<Identity> {
         let desk = desk.clone();
         let show = async move {
             if let Ok(link) = link.await {
-                desk.qr(link.as_str());
+                desk.qr(history::asking(link).as_str());
                 return true;
             }
             false
@@ -236,6 +292,12 @@ async fn link(dir: PathBuf, desk: LoginDesk) -> Result<Identity> {
                 let data = manager.registration_data();
                 let me = data.service_ids.aci;
                 let number = data.phone_number.to_string();
+                // Without it the account only begins empty.
+                if let Some(key) = data.ephemeral_backup_key() {
+                    if let Err(error) = history::expect(&dir, &key) {
+                        tracing::warn!("no older messages: {error}");
+                    }
+                }
                 let profile =
                     tokio::time::timeout(Duration::from_secs(15), manager.retrieve_profile()).await;
                 let title = match profile {
@@ -268,10 +330,6 @@ impl Protocol for Signal {
         crm_chat_core::Network::Signal
     }
 
-    fn blocks(&self) -> bool {
-        false
-    }
-
     fn features(&self) -> &'static Features {
         &FEATURES
     }
@@ -302,12 +360,17 @@ impl Protocol for Signal {
             .parse()
             .map_err(|_| Error::new("The saved account cannot be read"))?;
         let (jobs, mut waiting) = mpsc::unbounded_channel::<Job>();
+        let dir = dir.to_owned();
         thread(move || async move {
             let worker = Rc::new(Worker {
+                dir,
                 store,
                 hub,
                 me,
                 manager: RefCell::new(None),
+                groups: tokio::sync::Mutex::new(None),
+                sharing: tokio::sync::Mutex::new(()),
+                look: tokio::sync::Notify::new(),
                 clock: Cell::new(0),
             });
             while let Some(job) = waiting.recv().await {
@@ -325,6 +388,12 @@ struct SignalClient {
 }
 
 impl SignalClient {
+    async fn share(&self, chat: &str, change: Change) -> Result<()> {
+        let chat = chat.to_owned();
+        self.on(move |worker| async move { worker.share(&chat, change).await })
+            .await
+    }
+
     /// Runs `work` on the account's thread, to its end even when nobody
     /// waits any more: half a send would be worse.
     async fn on<T, F>(&self, work: impl FnOnce(Rc<Worker>) -> F + Send + 'static) -> Result<T>
@@ -397,15 +466,109 @@ impl Client for SignalClient {
         .await
     }
 
-    async fn edit(&self, message: &Message, text: &str) -> Result<()> {
-        let (message, text) = (message.clone(), text.to_owned());
-        self.on(move |worker| async move { worker.edit(&message, text).await })
+    async fn edit(&self, message: &Message, text: &str, entities: &[Entity]) -> Result<()> {
+        let message = message.clone();
+        let (text, ranges) = ranges(text, entities);
+        self.on(move |worker| async move { worker.edit(&message, text, ranges).await })
             .await
+    }
+
+    /// A group's admin may.
+    async fn may_delete_others(&self, chat: &str) -> Result<bool> {
+        let chat = chat.to_owned();
+        self.on(move |worker| async move {
+            // Not in a group that this account has left.
+            let rights = worker.rights(&worker.thread(&chat)?).await;
+            Ok(rights.ok().flatten().is_some_and(|rights| rights.admin))
+        })
+        .await
     }
 
     async fn delete(&self, messages: &[Message], everyone: bool) -> Result<()> {
         let messages = messages.to_vec();
         self.on(move |worker| async move { worker.delete(&messages, everyone).await })
+            .await
+    }
+
+    async fn set_muted(&self, chat: &str, muted: bool) -> Result<()> {
+        self.share(chat, Change::Muted(if muted { i64::MAX } else { 0 }))
+            .await
+    }
+
+    async fn mute_for(&self, chat: &str, seconds: u32) -> Result<()> {
+        let until = chrono::Utc::now().timestamp_millis() + i64::from(seconds) * 1000;
+        self.share(chat, Change::Muted(until)).await
+    }
+
+    async fn set_archived(&self, chat: &str, archived: bool) -> Result<()> {
+        self.share(chat, Change::Archived(archived)).await
+    }
+
+    async fn set_pinned(&self, chat: &str, pinned: bool) -> Result<()> {
+        self.share(chat, Change::Pinned(pinned)).await
+    }
+
+    async fn set_marked_unread(&self, chat: &str, unread: bool) -> Result<()> {
+        self.share(chat, Change::Unread(unread)).await
+    }
+
+    async fn contacts(&self) -> Result<Vec<Contact>> {
+        self.on(|worker| async move { worker.contacts() }).await
+    }
+
+    async fn contact_chat(&self, contact: &Contact) -> Result<Option<String>> {
+        let contact = contact.clone();
+        self.on(move |worker| async move { worker.contact_chat(&contact) })
+            .await
+    }
+
+    /// Signal has no deleting of a chat for the others in it.
+    async fn delete_chat(&self, chat: &str, _everyone: bool) -> Result<()> {
+        let chat = chat.to_owned();
+        self.on(move |worker| async move { worker.erase(&chat).await })
+            .await
+    }
+
+    async fn saved_chat(&self) -> Result<String> {
+        self.on(|worker| async move {
+            let thread = Thread::Contact(Aci::from(worker.me).into());
+            let id = chat_id(&thread);
+            worker.hub.chat(&id, |chat| {
+                chat.quiet = false;
+                "Note to Self".clone_into(&mut chat.title);
+            })?;
+            Ok(id)
+        })
+        .await
+    }
+
+    async fn pin_message(&self, message: &Message, pinned: bool) -> Result<()> {
+        let message = message.clone();
+        self.on(move |worker| async move { worker.pin(&message, pinned).await })
+            .await
+    }
+
+    async fn vote(&self, message: &Message, vote: &Vote) -> Result<()> {
+        let (message, vote) = (message.clone(), vote.clone());
+        self.on(move |worker| async move { worker.vote(&message, &vote).await })
+            .await
+    }
+
+    async fn close_poll(&self, message: &Message) -> Result<()> {
+        let message = message.clone();
+        self.on(move |worker| async move { worker.end_poll(&message).await })
+            .await
+    }
+
+    async fn set_timer(&self, chat: &str, after: u32) -> Result<()> {
+        let chat = chat.to_owned();
+        self.on(move |worker| async move { worker.set_timer(&chat, after).await })
+            .await
+    }
+
+    async fn may_pin(&self, chat: &str) -> Result<bool> {
+        let chat = chat.to_owned();
+        self.on(move |worker| async move { worker.may_pin(&worker.thread(&chat)?).await })
             .await
     }
 
@@ -421,9 +584,234 @@ impl Client for SignalClient {
             .await
     }
 
+    async fn sticker_packs(&self) -> Result<Vec<StickerPack>> {
+        self.on(move |worker| async move { worker.sticker_packs().await })
+            .await
+    }
+
+    async fn sticker_pack(&self, set: &str) -> Result<StickerPack> {
+        let set = set.to_owned();
+        self.on(move |worker| async move { worker.sticker_pack(&set).await })
+            .await
+    }
+
+    /// Packs have no names of their own to be found by: it is their link.
+    async fn sticker_pack_named(&self, name: &str) -> Result<StickerPack> {
+        self.sticker_pack(name).await
+    }
+
+    async fn set_sticker_pack_installed(&self, set: &str, installed: bool) -> Result<()> {
+        let set = set.to_owned();
+        self.on(move |worker| async move { worker.keep_pack(&set, installed).await })
+            .await
+    }
+
+    async fn create_group(&self, title: &str, members: &[String]) -> Result<String> {
+        let (title, members) = (title.to_owned(), members.to_vec());
+        self.on(move |worker| async move { worker.new_group(&title, &members).await })
+            .await
+    }
+
+    async fn leave_group(&self, chat: &str) -> Result<()> {
+        let chat = chat.to_owned();
+        self.on(move |worker| async move { worker.leave(worker.group_key(&chat)?).await })
+            .await
+    }
+
+    async fn describe_group(&self, chat: &str, text: &str) -> Result<()> {
+        let (chat, text) = (chat.to_owned(), text.to_owned());
+        self.on(move |worker| async move { worker.describe_group(&chat, &text).await })
+            .await
+    }
+
+    async fn add_member(&self, chat: &str, user: &str) -> Result<()> {
+        let (chat, user) = (chat.to_owned(), user.to_owned());
+        self.on(move |worker| async move { worker.add_member(&chat, &user).await })
+            .await
+    }
+
+    async fn invite_link(&self, chat: &str) -> Result<String> {
+        let chat = chat.to_owned();
+        self.on(move |worker| async move { worker.invite_link(&chat).await })
+            .await
+    }
+
+    async fn open_invite(&self, url: &str) -> Result<Option<Invite>> {
+        let url = url.to_owned();
+        self.on(move |worker| async move { worker.open_invite(&url).await })
+            .await
+    }
+
+    async fn join_by_invite(&self, url: &str) -> Result<Option<String>> {
+        let url = url.to_owned();
+        self.on(move |worker| async move { worker.join_by_invite(&url).await })
+            .await
+    }
+
+    async fn set_role(&self, chat: &str, user: &str, role: Role) -> Result<()> {
+        let (chat, user) = (chat.to_owned(), user.to_owned());
+        self.on(move |worker| async move { worker.set_role(&chat, &user, &role).await })
+            .await
+    }
+
+    async fn group_rules(&self, chat: &str) -> Result<GroupRules> {
+        let chat = chat.to_owned();
+        self.on(move |worker| async move { worker.group_rules(&chat).await })
+            .await
+    }
+
+    async fn set_refused(&self, chat: &str, refused: &[MemberRight]) -> Result<()> {
+        let (chat, refused) = (chat.to_owned(), refused.to_vec());
+        self.on(move |worker| async move { worker.set_refused(&chat, &refused).await })
+            .await
+    }
+
+    async fn save_folder(&self, key: Option<&str>, rules: &FolderRules) -> Result<String> {
+        let (key, rules) = (key.map(str::to_owned), rules.clone());
+        self.on(move |worker| async move { worker.save_folder(key, rules).await })
+            .await
+    }
+
+    async fn delete_folder(&self, key: &str) -> Result<()> {
+        let key = key.to_owned();
+        self.on(move |worker| async move { worker.delete_folder(&key).await })
+            .await
+    }
+
+    async fn order_folders(&self, keys: &[String]) -> Result<()> {
+        let keys = keys.to_vec();
+        self.on(move |worker| async move { worker.order_folders(&keys).await })
+            .await
+    }
+
+    async fn common_groups(&self, chat: &str) -> Result<Vec<String>> {
+        let chat = chat.to_owned();
+        self.on(move |worker| async move { worker.common_groups(&chat).await })
+            .await
+    }
+
+    async fn person_note(&self, user: &str) -> Result<String> {
+        let user = user.to_owned();
+        self.on(move |worker| async move {
+            let row = worker.contact(&user)?;
+            Ok(phone::note(&worker.hub, &row.id))
+        })
+        .await
+    }
+
+    async fn set_person_note(&self, user: &str, text: &str) -> Result<()> {
+        let (user, text) = (user.to_owned(), text.to_owned());
+        self.on(move |worker| async move {
+            let row = worker.contact(&user)?;
+            worker.set_note(&row.id, &text).await
+        })
+        .await
+    }
+
+    async fn roster(&self, chat: &str, filter: MemberFilter) -> Result<Vec<(String, Role)>> {
+        let chat = chat.to_owned();
+        self.on(move |worker| async move { worker.roster(&chat, filter).await })
+            .await
+    }
+
+    async fn own_role(&self, chat: &str) -> Result<Role> {
+        let chat = chat.to_owned();
+        self.on(move |worker| async move { worker.own_role(&chat).await })
+            .await
+    }
+
+    async fn edit_rule(&self, chat: &str) -> Result<EditRule> {
+        let chat = chat.to_owned();
+        self.on(move |worker| async move { worker.edit_rule(&chat).await })
+            .await
+    }
+
+    async fn set_title(&self, chat: &str, title: &str) -> Result<()> {
+        let (chat, title) = (chat.to_owned(), title.to_owned());
+        self.on(move |worker| async move { worker.set_title(&chat, &title).await })
+            .await
+    }
+
+    async fn group_link(&self, chat: &str) -> Result<Option<InviteLink>> {
+        let chat = chat.to_owned();
+        self.on(move |worker| async move { worker.group_link(&chat).await })
+            .await
+    }
+
+    async fn rule_link(&self, chat: &str, asks: bool) -> Result<InviteLink> {
+        let chat = chat.to_owned();
+        self.on(move |worker| async move { worker.rule_link(&chat, asks).await })
+            .await
+    }
+
+    async fn renew_link(&self, chat: &str) -> Result<()> {
+        let chat = chat.to_owned();
+        self.on(move |worker| async move { worker.renew_link(&chat).await })
+            .await
+    }
+
+    async fn join_asks(&self, chat: &str) -> Result<Vec<(String, i64)>> {
+        let chat = chat.to_owned();
+        self.on(move |worker| async move { worker.join_asks(&chat).await })
+            .await
+    }
+
+    async fn answer_ask(&self, chat: &str, user: &str, accept: bool) -> Result<()> {
+        let (chat, user) = (chat.to_owned(), user.to_owned());
+        self.on(move |worker| async move { worker.answer_ask(&chat, &user, accept).await })
+            .await
+    }
+
+    async fn write_rule(&self, chat: &str) -> Result<WriteRule> {
+        let chat = chat.to_owned();
+        self.on(move |worker| async move { worker.write_rule(&chat).await })
+            .await
+    }
+
+    async fn story_authors(&self) -> Result<Vec<StoryAuthor>> {
+        self.on(move |worker| async move { worker.story_authors().await })
+            .await
+    }
+
+    async fn stories(&self, user: &str) -> Result<Vec<Story>> {
+        let user = user.to_owned();
+        self.on(move |worker| async move { worker.stories_of(&user).await })
+            .await
+    }
+
+    async fn reply_to_story(&self, _user: &str, story: &str, text: &str) -> Result<Message> {
+        let (story, text) = (story.to_owned(), text.trim().to_owned());
+        if text.is_empty() {
+            return Err(Error::new("There is nothing to send"));
+        }
+        self.on(move |worker| async move { worker.answer_story(&story, &text).await })
+            .await
+    }
+
+    async fn react_to_story(&self, _user: &str, story: &str, emoji: &str) -> Result<()> {
+        let (story, emoji) = (story.to_owned(), emoji.to_owned());
+        self.on(move |worker| async move { worker.like_story(&story, &emoji).await })
+            .await
+    }
+
     async fn find_people(&self, query: &str) -> Result<Vec<Person>> {
         let query = query.to_owned();
-        self.on(move |worker| async move { worker.find_people(&query) })
+        self.on(move |worker| async move {
+            let mut found = worker.find_people(&query)?;
+            if let Some(asked) = usernames::asked(&query) {
+                if let Some(person) = worker.by_username(asked).await? {
+                    found.retain(|known| known.user != person.user);
+                    found.insert(0, person);
+                }
+            }
+            Ok(found)
+        })
+        .await
+    }
+
+    async fn match_contacts(&self, contacts: &[Contact]) -> Result<Vec<ContactMatch>> {
+        let contacts = contacts.to_vec();
+        self.on(move |worker| async move { worker.match_contacts(&contacts) })
             .await
     }
 
@@ -438,12 +826,54 @@ impl Client for SignalClient {
         .await
     }
 
+    async fn relate(&self, user: &str, action: PersonAction, _note: &str) -> Result<Person> {
+        let user = user.to_owned();
+        self.on(move |worker| async move {
+            let row = worker.contact(&user)?;
+            worker.relate(&row.id, action).await?;
+            Ok(worker.person_of(&worker.contact(&user)?))
+        })
+        .await
+    }
+
+    async fn answer_request(&self, chat: &str, accept: bool) -> Result<()> {
+        let chat = chat.to_owned();
+        self.on(move |worker| async move { worker.answer(&chat, accept).await })
+            .await
+    }
+
+    async fn members(&self, chat: &str) -> Result<Option<Vec<Sender>>> {
+        let chat = chat.to_owned();
+        self.on(move |worker| async move {
+            let Thread::Group(key) = worker.thread(&chat)? else {
+                return Ok(None);
+            };
+            let group = worker.store.group(key).await;
+            let group = group.map_err(|error| Error::new(error.to_string()))?;
+            let people = group.map(|group| {
+                let ids = group.members.iter().map(|member| Uuid::from(member.aci));
+                ids.filter(|id| *id != worker.me)
+                    .map(|id| Sender {
+                        id: format!("user:{id}"),
+                        name: worker.hub.known_as(&id.to_string()).unwrap_or_default(),
+                    })
+                    .collect()
+            });
+            Ok(people)
+        })
+        .await
+    }
+
     /// A group's description, from what this device keeps of the group.
     async fn profile(&self, chat: &str) -> Result<ChatProfile> {
         let chat = chat.to_owned();
         self.on(move |worker| async move {
             let Thread::Group(key) = worker.thread(&chat)? else {
-                return Ok(ChatProfile::default());
+                let common = worker.common_groups(&chat).await?.len();
+                return Ok(ChatProfile {
+                    common: i32::try_from(common).unwrap_or(i32::MAX),
+                    ..ChatProfile::default()
+                });
             };
             let group = worker.store.group(key).await;
             let group = group.map_err(|error| Error::new(error.to_string()))?;
@@ -476,7 +906,7 @@ impl Client for SignalClient {
                 .collect();
             let mut members = worker.hub.members(&ids)?;
             for (member, of) in members.iter_mut().zip(&group.members) {
-                if of.role == Role::Administrator {
+                if of.role == GroupRole::Administrator {
                     member.role = MemberRole::Admin;
                 }
                 // Those in this device's contacts can be opened and blocked
@@ -504,16 +934,11 @@ impl Client for SignalClient {
         let text = text.to_owned();
         self.on(move |worker| async move {
             let mut manager = worker.manager().await.map_err(|e| say(&e))?;
-            // The profile goes out whole: its name and emoji stay.
             let own = Box::pin(manager.retrieve_profile()).await;
             let own = own.map_err(|error| say(&error))?;
-            let name = own
-                .name
-                .ok_or_else(|| Error::new("Signal did not say this account's name"))?;
             let (about, emoji) = people::apart(&text, own.about_emoji.as_deref());
-            Box::pin(manager.update_profile(name, about, emoji))
-                .await
-                .map_err(|error| say(&error))
+            let change = ProfileChange::About(about, emoji);
+            worker.change_profile(change).await
         })
         .await
     }
@@ -544,25 +969,66 @@ impl Client for SignalClient {
             return Ok(PhotoPage::default());
         }
         let user = user.to_owned();
+        self.on(move |worker| async move { worker.pictures(&worker.contact(&user)?.id) })
+            .await
+    }
+
+    async fn chat_photos(&self, chat: &str, from: Option<&str>) -> Result<PhotoPage> {
+        if from.is_some() {
+            return Ok(PhotoPage::default());
+        }
+        let chat = chat.to_owned();
+        self.on(move |worker| async move { worker.pictures(&chat) })
+            .await
+    }
+
+    async fn add_own_photo(&self, photo: OutFile) -> Result<PhotoPage> {
+        self.on(move |worker| async move { worker.change_picture(Some(photo.bytes)).await })
+            .await
+    }
+
+    /// There is only the one.
+    async fn delete_own_photo(&self, _photo: &str) -> Result<PhotoPage> {
+        self.on(|worker| async move { worker.change_picture(None).await })
+            .await
+    }
+
+    async fn add_chat_photo(&self, chat: &str, photo: OutFile) -> Result<PhotoPage> {
+        let chat = chat.to_owned();
         self.on(move |worker| async move {
-            let row = worker.contact(&user)?;
-            // Signal keeps one picture, the one the chat already shows.
-            if row.photo.is_none() {
-                return Ok(PhotoPage::default());
-            }
-            let source = json!({ "avatar": row.id });
-            let photo = worker.hub.photo_of(
-                &row.id,
-                &format!("photo/{}", row.id),
-                &source,
-                (AVATAR, AVATAR),
-            )?;
-            Ok(PhotoPage {
-                photos: vec![photo],
-                next: None,
-            })
+            let picture = Some(photo.bytes);
+            worker.change_group_picture(&chat, picture).await?;
+            worker.pictures(&chat)
         })
         .await
+    }
+
+    async fn delete_chat_photo(&self, chat: &str, _photo: &str) -> Result<PhotoPage> {
+        let chat = chat.to_owned();
+        self.on(move |worker| async move {
+            worker.change_group_picture(&chat, None).await?;
+            worker.pictures(&chat)
+        })
+        .await
+    }
+
+    async fn devices(&self) -> Result<DeviceList> {
+        self.on(|worker| async move { worker.devices().await })
+            .await
+    }
+
+    async fn own_details(&self) -> Result<OwnDetails> {
+        self.on(|worker| async move { worker.own_details().await })
+            .await
+    }
+
+    async fn change_details(&self, change: DetailChange) -> Result<OwnDetails> {
+        self.on(move |worker| async move { worker.change_details(change).await })
+            .await
+    }
+
+    async fn blocked(&self) -> Result<Vec<Named>> {
+        self.on(|worker| async move { worker.blocked() }).await
     }
 
     async fn logout(&self) -> Result<()> {
@@ -575,22 +1041,55 @@ impl Client for SignalClient {
 }
 
 /// When and by whom `message` was sent.
-fn named(message: &Message) -> Result<(u64, Uuid)> {
+pub(crate) fn named(message: &Message) -> Result<(u64, Uuid)> {
     parse_id(whole(&message.id)).ok_or_else(|| Error::new("Signal does not know this message"))
 }
 
-fn group_id(key: &[u8; 32]) -> Vec<u8> {
+/// The version of Signal's apps that a message with mentions asks for, as
+/// theirs do: an older one says it cannot show it.
+fn needs(ranges: &[BodyRange]) -> Option<u32> {
+    use presage::libsignal_service::proto::body_range::AssociatedValue;
+    ranges
+        .iter()
+        .any(|range| {
+            matches!(
+                range.associated_value,
+                Some(AssociatedValue::MentionAci(_) | AssociatedValue::MentionAciBinary(_))
+            )
+        })
+        .then_some(data_message::ProtocolVersion::Mentions as u32)
+}
+
+/// Where a message sent from here keeps what Signal calls its files.
+fn sent_files(id: &str) -> String {
+    format!("files/{id}")
+}
+
+/// As the page counts them.
+fn seconds(after: u32) -> i32 {
+    i32::try_from(after).unwrap_or(i32::MAX)
+}
+
+pub(crate) fn group_id(key: &[u8; 32]) -> Vec<u8> {
     GroupSecretParams::derive_from_master_key(GroupMasterKey::new(*key))
         .get_group_identifier()
         .to_vec()
 }
 
 /// An account's side of the thread.
-struct Worker {
-    store: SignalStore,
-    hub: Hub,
-    me: Uuid,
+pub(crate) struct Worker {
+    /// The account's directory.
+    pub(crate) dir: PathBuf,
+    pub(crate) store: SignalStore,
+    pub(crate) hub: Hub,
+    pub(crate) me: Uuid,
     manager: RefCell<Option<SignalManager>>,
+    /// One look at, or change to, what the devices share at a time.
+    pub(crate) sharing: tokio::sync::Mutex<()>,
+    /// Another device changed something of it.
+    look: tokio::sync::Notify,
+    /// For changes to groups; opened with the first.
+    pub(crate) groups: tokio::sync::Mutex<Option<Groups>>,
     /// The last time given to a message: they are named by it, so no two
     /// may share one.
     clock: Cell<u64>,
@@ -599,7 +1098,7 @@ struct Worker {
 impl Worker {
     // The size of the library's own error.
     #[allow(clippy::result_large_err)]
-    async fn manager(&self) -> Result<SignalManager, SignalError> {
+    pub(crate) async fn manager(&self) -> Result<SignalManager, SignalError> {
         if let Some(manager) = self.manager.borrow().as_ref() {
             return Ok(manager.clone());
         }
@@ -607,14 +1106,14 @@ impl Worker {
         Ok(self.manager.borrow_mut().get_or_insert(manager).clone())
     }
 
-    fn now(&self) -> u64 {
+    pub(crate) fn now(&self) -> u64 {
         let now = u64::try_from(chrono::Utc::now().timestamp_millis()).unwrap_or(0);
         let time = now.max(self.clock.get() + 1);
         self.clock.set(time);
         time
     }
 
-    fn thread(&self, chat: &str) -> Result<Thread> {
+    pub(crate) fn thread(&self, chat: &str) -> Result<Thread> {
         self.hub
             .find_chat(chat)?
             .and_then(|row| thread_of(&row.id, &row.extra))
@@ -647,6 +1146,9 @@ impl Worker {
         let mut messages = std::pin::pin!(messages);
         let mut sweep = tokio::time::interval(SWEEP);
         let mut fetching = std::pin::pin!(self.fetch_ahead());
+        let mut looking = std::pin::pin!(self.keep_looking());
+        let mut older = std::pin::pin!(self.older());
+        self.look.notify_one();
         loop {
             let done = tokio::select! {
                 next = messages.next() => match next {
@@ -661,9 +1163,24 @@ impl Worker {
                 },
                 _ = sweep.tick() => self.sweep(),
                 never = &mut fetching => match never {},
+                never = &mut looking => match never {},
+                never = &mut older => match never {},
             };
             if let Err(error) = done {
                 tracing::warn!("a Signal message was not kept: {error}");
+            }
+        }
+    }
+
+    /// Reads what the account's devices share whenever it may have changed.
+    async fn keep_looking(&self) -> std::convert::Infallible {
+        loop {
+            self.look.notified().await;
+            if let Err(error) = self.look().await {
+                tracing::warn!("what the phone shares was not read: {error}");
+                // Asked again, unless it is asked for sooner.
+                let _ = tokio::time::timeout(LOOK_AGAIN, self.look.notified()).await;
+                self.look.notify_one();
             }
         }
     }
@@ -686,29 +1203,40 @@ impl Worker {
     }
 
     /// Makes sure a thread has its chat.
-    fn open_chat(&self, thread: &Thread) -> Result<()> {
+    pub(crate) fn open_chat(&self, thread: &Thread) -> Result<()> {
         let id = chat_id(thread);
         if self.hub.find_chat(&id)?.is_some() {
             return Ok(());
         }
+        let shared = phone::shared(&self.hub, &id);
+        let now = chrono::Utc::now().timestamp_millis();
         self.hub.chat(&id, |chat| {
             chat.extra = chat_extra(thread);
             chat.group = matches!(thread, Thread::Group(_));
+            if let Some(shared) = &shared {
+                shared.put(chat, now);
+            }
             chat.title = if chat.group { "Group" } else { "Signal user" }.to_owned();
         })
     }
 
+    /// Someone's name, for words about them.
+    pub(crate) fn name(&self, who: Uuid) -> String {
+        self.hub
+            .known_as(&who.to_string())
+            .unwrap_or_else(|| "someone".to_owned())
+    }
+
     async fn take(&self, content: &Content) -> Result<()> {
-        let hub = &self.hub;
-        let name = |who: Uuid| {
-            hub.name_of(&who.to_string())
-                .unwrap_or_else(|| "someone".to_owned())
-        };
-        for fact in read(self.me, content, &name) {
+        for fact in read(self.me, content, &|who| self.name(who)) {
             self.apply(fact).await?;
         }
+        // Any message may bring the chat's new timer; presage keeps the newest.
+        if let Ok(thread @ Thread::Contact(_)) = Thread::try_from(content) {
+            self.note_timer(&thread).await?;
+        }
         let sender = content.metadata.sender.raw_uuid().to_string();
-        if self.hub.name_of(&sender).is_none() || self.nameless_group(content) {
+        if self.hub.known_as(&sender).is_none() || self.nameless_group(content) {
             // presage fetches a new person's or group's details by itself.
             tokio::time::timeout(PROFILE_WAIT, self.named_soon(&sender))
                 .await
@@ -732,7 +1260,7 @@ impl Worker {
     async fn named_soon(&self, who: &str) -> Result<()> {
         loop {
             self.people().await?;
-            if self.hub.name_of(who).is_some() {
+            if self.hub.known_as(who).is_some() {
                 return Ok(());
             }
             tokio::time::sleep(Duration::from_millis(500)).await;
@@ -740,7 +1268,7 @@ impl Worker {
     }
 
     /// The kept message Signal means: by its time, or by a later edit's.
-    fn target(&self, time: u64, author: Uuid) -> Result<Option<Message>> {
+    pub(crate) fn target(&self, time: u64, author: Uuid) -> Result<Option<Message>> {
         let id = message_id(time, author);
         if let Some(message) = self.hub.message_anywhere(&id)? {
             return Ok(Some(message));
@@ -756,10 +1284,15 @@ impl Worker {
         match fact {
             Fact::Message {
                 thread,
-                message,
+                mut message,
                 files,
+                card,
             } => {
                 self.open_chat(&thread)?;
+                if let Some(preview) = card {
+                    message.link = convert::card(hub, &preview, &message.text)?;
+                }
+                let outgoing = message.outgoing;
                 for message in with_files(hub, *message, &files)? {
                     timer::want_file(hub, &message)?;
                     let mine = message.outgoing.then(|| message.clone());
@@ -768,7 +1301,7 @@ impl Worker {
                         timer::start(hub, &message, message.at)?;
                     }
                 }
-                Ok(())
+                self.said(&chat_id(&thread), outgoing)
             }
             Fact::Edited {
                 author,
@@ -776,17 +1309,38 @@ impl Worker {
                 time,
                 text,
                 entities,
+                card,
             } => {
                 let Some(message) = self.target(target, author)? else {
                     return Ok(());
                 };
                 self.note_edit(&message, time, author)?;
-                hub.edited(&message.chat, &message.id, &text, entities)
+                hub.edited(&message.chat, &message.id, &text, entities)?;
+                let card = card.map(|preview| convert::card(hub, &preview, &text));
+                match card.transpose()?.flatten() {
+                    Some(link) => hub.linked(&message.chat, &message.id, link),
+                    None => Ok(()),
+                }
             }
             Fact::Deleted { author, target } => match self.target(target, author)? {
                 Some(message) => self.forget(&message),
                 None => Ok(()),
             },
+            Fact::TakenOut {
+                thread,
+                admin,
+                author,
+                target,
+            } => {
+                let rights = self.rights_of(&thread, admin).await?;
+                if !rights.is_some_and(|rights| rights.admin) {
+                    return Ok(());
+                }
+                match self.target(target, author)? {
+                    Some(message) if message.chat == chat_id(&thread) => self.forget(&message),
+                    _ => Ok(()),
+                }
+            }
             Fact::Reacted {
                 who,
                 author,
@@ -801,6 +1355,56 @@ impl Worker {
                 ),
                 None => Ok(()),
             },
+            Fact::Polled(polling) => self.polled(polling),
+            Fact::Answered(answered) => self.answered(answered).await,
+            Fact::ChatErased(erased) => self.erased(erased).await,
+            Fact::Pinned(pinning) => {
+                self.open_chat(&pinning.thread)?;
+                self.pinned(&pinning)
+            }
+            Fact::Told {
+                thread,
+                who,
+                time,
+                events,
+            } => {
+                self.open_chat(&thread)?;
+                lines::tell_all(hub, &chat_id(&thread), time, who, events)?;
+                match thread {
+                    // presage has the changed group by now.
+                    Thread::Group(_) => self.people().await,
+                    Thread::Contact(_) => Ok(()),
+                }
+            }
+            Fact::Made { thread, who, time } => {
+                self.open_chat(&thread)?;
+                let chat = chat_id(&thread);
+                if hub.last_message(&chat)?.is_none() {
+                    let title = String::new();
+                    lines::tell(hub, &chat, time, who, ServiceEvent::Created { title })?;
+                }
+                self.people().await
+            }
+            Fact::Call(call) => {
+                if let Call::Rings(Ring { who, .. })
+                | Call::Known {
+                    ring: Ring { who, .. },
+                    ..
+                } = &call
+                {
+                    self.open_chat(&Thread::Contact(Aci::from(*who).into()))?;
+                }
+                calls::follow(hub, call)
+            }
+            Fact::GroupCall {
+                thread,
+                who,
+                time,
+                era,
+            } => {
+                self.open_chat(&thread)?;
+                calls::group(hub, &chat_id(&thread), who, time, &era)
+            }
             Fact::Received { times, read } => {
                 let mut newest: BTreeMap<String, i64> = BTreeMap::new();
                 for time in times {
@@ -850,11 +1454,15 @@ impl Worker {
                 hub.typing(&chat_id(&thread), &who.to_string(), action);
                 Ok(())
             }
+            Fact::Shared => {
+                self.look.notify_one();
+                self.people().await
+            }
             Fact::People => self.people().await,
         }
     }
 
-    async fn group_named(&self, id: &[u8]) -> Option<Thread> {
+    pub(crate) async fn group_named(&self, id: &[u8]) -> Option<Thread> {
         let groups = self.store.groups().await.ok()?;
         groups
             .flatten()
@@ -877,6 +1485,27 @@ impl Worker {
             .find_chat(user)?
             .filter(people::is_contact)
             .ok_or_else(|| Error::new("Signal on this device does not know them"))
+    }
+
+    /// The picture of a person or a group: Signal keeps one, which the chat
+    /// already shows.
+    pub(crate) fn pictures(&self, chat: &str) -> Result<PhotoPage> {
+        let row = self.hub.find_chat(chat)?;
+        let row = row.ok_or_else(|| Error::new("Not a chat of this account"))?;
+        let Some(small) = row.photo else {
+            return Ok(PhotoPage::default());
+        };
+        let source = match self.thread(chat)? {
+            Thread::Contact(_) => json!({ "avatar": row.id }),
+            Thread::Group(key) => json!({ "group_avatar": encode(&key) }),
+        };
+        // A new picture is another file.
+        let key = format!("photo/{}/{small}", row.id);
+        let size = (AVATAR, AVATAR);
+        Ok(PhotoPage {
+            photos: vec![self.hub.photo_of(&row.id, &key, &source, size)?],
+            next: None,
+        })
     }
 
     /// Someone's "about": presage asks Signal once a day, and keeps it. ""
@@ -903,9 +1532,11 @@ impl Worker {
         }
     }
 
-    fn person_of(&self, row: &Chat) -> Person {
+    pub(crate) fn person_of(&self, row: &Chat) -> Person {
         let phone = self.hub.kept(&people::phone_key(&row.id));
-        people::person(row, self.hub.me(), phone)
+        let blocked = phone::shared(&self.hub, &row.id).is_some_and(|shared| shared.blocked);
+        let username = self.hub.kept(&usernames::username_key(&row.id));
+        people::person(row, self.hub.me(), phone, username, blocked)
     }
 
     fn find_people(&self, query: &str) -> Result<Vec<Person>> {
@@ -916,7 +1547,7 @@ impl Worker {
             }
             let phone = self.hub.kept(&people::phone_key(&row.id));
             if people::matches(&row, phone.as_deref(), query) {
-                found.push(people::person(&row, self.hub.me(), phone));
+                found.push(self.person_of(&row));
             }
             if found.len() == people::FOUND {
                 break;
@@ -926,9 +1557,10 @@ impl Worker {
     }
 
     /// Names and groups as the store has them now.
-    async fn people(&self) -> Result<()> {
+    pub(crate) async fn people(&self) -> Result<()> {
         let failed = |error: StoreError| Error::new(error.to_string());
         let mut contacts = Vec::new();
+        let nicknames = phone::nicknames(&self.hub);
         for contact in self.store.contacts().await.map_err(failed)?.flatten() {
             let id = ServiceId::from(Aci::from(contact.uuid));
             let key = self.store.profile_key(&id).await.map_err(failed)?;
@@ -947,7 +1579,9 @@ impl Worker {
                 )?;
             }
             let named = profile.as_ref().and_then(|p| p.name.as_ref());
+            let row = chat_id(&Thread::Contact(id));
             let title = [
+                nicknames.get(&row).cloned().unwrap_or_default(),
                 contact.name.clone(),
                 named.map(ToString::to_string).unwrap_or_default(),
                 contact
@@ -958,16 +1592,25 @@ impl Worker {
             ]
             .into_iter()
             .find(|name| !name.trim().is_empty());
-            contacts.push((contact.uuid, title, profile.and_then(|p| p.avatar)));
+            contacts.push((
+                contact.uuid,
+                title,
+                profile.and_then(|p| p.avatar),
+                seconds(contact.expire_timer),
+            ));
         }
         let mut groups = Vec::new();
         for (key, group) in self.store.groups().await.map_err(failed)?.flatten() {
             let left = self.store.is_group_left(key).await.map_err(failed)?;
             let member = group.is_member(&Aci::from(self.me));
-            groups.push((key, group.title, group.avatar, left || !member));
+            let invited = !left && !member && self.invited(key).await?;
+            let timer = group.disappearing_messages_timer;
+            let timer = seconds(timer.map_or(0, |timer| timer.duration));
+            let out = left || !(member || invited);
+            groups.push((key, group.title, group.avatar, out, invited, timer));
         }
         self.hub.batch(|batch| {
-            for (uuid, title, avatar) in contacts {
+            for (uuid, title, avatar, timer) in contacts {
                 let id = uuid.to_string();
                 let title = match title {
                     _ if uuid == self.me => Some("Note to Self".to_owned()),
@@ -991,9 +1634,10 @@ impl Worker {
                     chat.quiet |= chat.title.is_empty();
                     chat.title = title.unwrap_or_else(|| "Signal user".to_owned());
                     chat.photo = photo.or(chat.photo);
+                    chat.timer = timer;
                 })?;
             }
-            for (key, title, avatar, left) in groups {
+            for (key, title, avatar, left, invited, timer) in groups {
                 let thread = Thread::Group(key);
                 let photo = if avatar.is_empty() {
                     None
@@ -1005,11 +1649,19 @@ impl Worker {
                     )?)
                 };
                 batch.chat(&chat_id(&thread), |chat| {
+                    let was = phone::invited(chat);
                     chat.extra = chat_extra(&thread);
+                    if invited {
+                        chat.extra["invited"] = json!(true);
+                    }
+                    if was || invited {
+                        chat.request = invited;
+                    }
                     chat.group = true;
                     chat.title = title;
                     chat.photo = photo;
                     chat.left = left;
+                    chat.timer = timer;
                 })?;
             }
             Ok(())
@@ -1017,6 +1669,49 @@ impl Worker {
     }
 
     // Disappearing messages (`timer.rs`).
+
+    /// After how long new messages of the chat go, as presage has it.
+    async fn note_timer(&self, thread: &Thread) -> Result<()> {
+        let chat = chat_id(thread);
+        if self.hub.find_chat(&chat)?.is_none() {
+            return Ok(());
+        }
+        let timer = self.store.expire_timer(thread).await;
+        let timer = timer.map_err(|error| Error::new(error.to_string()))?;
+        self.hub.chat(&chat, |chat| {
+            chat.timer = seconds(timer.map_or(0, |(seconds, _)| seconds));
+        })
+    }
+
+    async fn set_timer(&self, chat: &str, after: u32) -> Result<()> {
+        let thread = self.thread(chat)?;
+        if let Thread::Group(key) = thread {
+            return self
+                .change_group(key, |_, operations| {
+                    let action = operations
+                        .build_modify_disappearing_messages_timer_action(after, &mut rand::rng());
+                    Ok(Actions {
+                        modify_disappearing_message_timer: Some(action),
+                        ..Default::default()
+                    })
+                })
+                .await
+                .map(drop);
+        }
+        let time = self.now();
+        let data = DataMessage {
+            flags: Some(data_message::Flags::ExpirationTimerUpdate as u32),
+            expire_timer: Some(after),
+            timestamp: Some(time),
+            ..Default::default()
+        };
+        self.post_at(&thread, data, time).await?;
+        let event = ServiceEvent::Timer {
+            seconds: seconds(after),
+        };
+        lines::tell(&self.hub, chat, time, self.me, event)?;
+        self.note_timer(&thread).await
+    }
 
     /// Fetches the files of messages with a timer, one after another, for as
     /// long as the account is connected.
@@ -1044,17 +1739,27 @@ impl Worker {
 
     fn sweep(&self) -> Result<()> {
         for who in self.store.changed() {
-            let name = self.hub.name_of(&who).unwrap_or(who);
-            self.hub.trouble(&format!(
-                "Your safety number with {name} changed: they may have a new phone"
-            ));
+            let name = self
+                .hub
+                .known_as(&who)
+                .unwrap_or_else(|| "someone".to_owned());
+            let text = format!("Your safety number with {name} changed: they may have a new phone");
+            self.hub.trouble(&text);
+            if let (Ok(who), Some(_)) = (who.parse::<Uuid>(), self.hub.find_chat(&who)?) {
+                let event = ServiceEvent::Note { text };
+                lines::tell(&self.hub, &who.to_string(), self.now(), who, event)?;
+            }
         }
-        timer::sweep(&self.hub, chrono::Utc::now().timestamp_millis())
+        let now = chrono::Utc::now().timestamp_millis();
+        calls::sweep(&self.hub, now)?;
+        phone::sweep(&self.hub, now)?;
+        pins::sweep(&self.hub, now)?;
+        timer::sweep(&self.hub, now)
     }
 
     // Sending.
 
-    async fn post_at(
+    pub(crate) async fn post_at(
         &self,
         thread: &Thread,
         body: impl Into<ContentBody>,
@@ -1068,12 +1773,12 @@ impl Worker {
         sent.map_err(|error| say(&error))
     }
 
-    async fn post(&self, chat: &str, body: impl Into<ContentBody>) -> Result<Content> {
+    pub(crate) async fn post(&self, chat: &str, body: impl Into<ContentBody>) -> Result<Content> {
         self.post_at(&self.thread(chat)?, body, self.now()).await
     }
 
     /// Tells the account's other devices.
-    async fn sync(&self, message: SyncMessage) -> Result<()> {
+    pub(crate) async fn sync(&self, message: SyncMessage) -> Result<()> {
         let me = Thread::Contact(Aci::from(self.me).into());
         self.post_at(&me, message, self.now()).await.map(drop)
     }
@@ -1086,7 +1791,7 @@ impl Worker {
             file_name: (file.kind != MediaKind::Voice).then_some(file.name),
             preview: None,
             voice_note: Some(file.kind == MediaKind::Voice),
-            borderless: None,
+            borderless: (file.kind == MediaKind::Sticker).then_some(true),
             width: size(file.width),
             height: size(file.height),
             caption: None,
@@ -1100,13 +1805,53 @@ impl Worker {
     }
 
     async fn send(&self, message: Outgoing) -> Result<Sent> {
-        let attachments = match message.file {
-            Some(file) => vec![self.upload(file).await?],
-            None => Vec::new(),
-        };
+        let kind = message.file.as_ref().map(|file| file.kind);
+        if message.once && !matches!(kind, Some(MediaKind::Photo | MediaKind::Video)) {
+            return Err(Error::new("Only a photo or a video can be seen once"));
+        }
+        if message.once && !message.text.is_empty() {
+            return Err(Error::new("What is seen once has no caption on Signal"));
+        }
+        let source = message.file.as_ref().map(|file| file.source.clone());
+        self.may_write(&self.thread(&message.chat)?).await?;
+        let mut attachments = Vec::new();
+        for file in message.file.into_iter().chain(message.more) {
+            attachments.push(self.upload(file).await?);
+        }
+        let pointers: Vec<String> = attachments
+            .iter()
+            .map(|pointer| encode(&pointer.encode_to_vec()))
+            .collect();
+        let sticker = source.as_ref().zip(attachments.first());
+        let sticker = sticker.and_then(|(source, file)| stickers::made(source, file));
+        if sticker.is_some() {
+            attachments.clear();
+        }
         let time = self.now();
+        let (mut text, ranges) = ranges(&message.text, &message.entities);
+        let poll = message.poll.as_ref();
+        let poll = poll.map(|poll| polls::made(&message.text, poll));
+        let poll = poll.transpose()?;
+        if poll.is_some() {
+            text.clear();
+        }
         let data = DataMessage {
-            body: (!message.text.is_empty()).then_some(message.text),
+            body: (!text.is_empty()).then_some(text),
+            required_protocol_version: if message.once {
+                Some(data_message::ProtocolVersion::ViewOnceVideo as u32)
+            } else if poll.is_some() {
+                Some(data_message::ProtocolVersion::Polls as u32)
+            } else {
+                needs(&ranges)
+            },
+            poll_create: poll,
+            sticker,
+            is_view_once: message.once.then_some(true),
+            contact: message.contacts.iter().map(contacts::made).collect(),
+            body_ranges: ranges,
+            flags: message
+                .forwarded
+                .then_some(data_message::Flags::Forward as u32),
             attachments,
             quote: message.reply.as_ref().and_then(quote),
             timestamp: Some(time),
@@ -1115,11 +1860,24 @@ impl Worker {
         let sent = self
             .post_at(&self.thread(&message.chat)?, data, time)
             .await?;
-        let timer = match &sent.body {
-            ContentBody::DataMessage(data) => data.expire_timer.filter(|seconds| *seconds > 0),
-            _ => None,
+        // presage added the chat's timer, and the card of the first link where
+        // the person's phone has link previews on.
+        let (timer, link) = match &sent.body {
+            ContentBody::DataMessage(data) => {
+                let preview = data.preview.first();
+                let link = preview.map(|preview| convert::card(&self.hub, preview, data.body()));
+                (
+                    data.expire_timer.filter(|seconds| *seconds > 0),
+                    link.transpose()?.flatten(),
+                )
+            }
+            _ => (None, None),
         };
         let id = message_id(time, self.me);
+        if !pointers.is_empty() {
+            self.hub
+                .keep(&sent_files(&id), &json!(pointers).to_string())?;
+        }
         let at = i64::try_from(time).unwrap_or(i64::MAX);
         let extra = timer.map_or(serde_json::Value::Null, |timer| json!({ "timer": timer }));
         timer::start(
@@ -1136,19 +1894,17 @@ impl Worker {
             id,
             at,
             pending: false,
+            link,
             extra,
         })
     }
 
     /// An edit's own time names the message from then on, too.
     fn note_edit(&self, message: &Message, time: u64, author: Uuid) -> Result<()> {
-        let edit = message_id(time, author);
-        self.hub.keep(&format!("edit/{edit}"), &message.id)?;
-        self.hub
-            .keep(&format!("edited/{}", message.id), &time.to_string())
+        convert::note_edit(&self.hub, message, time, author)
     }
 
-    async fn edit(&self, message: &Message, text: String) -> Result<()> {
+    async fn edit(&self, message: &Message, text: String, ranges: Vec<BodyRange>) -> Result<()> {
         let (first, _) = named(message)?;
         // An edit replaces the version before it.
         let target = self
@@ -1159,16 +1915,14 @@ impl Worker {
         let time = self.now();
         let mut data = DataMessage {
             body: Some(text),
+            required_protocol_version: needs(&ranges),
+            body_ranges: ranges,
             timestamp: Some(time),
             ..Default::default()
         };
         // The files stay as they were.
-        if let Some(media) = &message.media {
-            let source = self.source(media.file);
-            data.attachments.extend(source.as_ref().and_then(pointer));
-            if data.attachments.is_empty() {
-                return Err(Error::new("A sent file's caption cannot be edited here"));
-            }
+        if message.media.is_some() {
+            data.attachments = self.attachments(message)?;
         }
         let edit = EditMessage {
             target_sent_timestamp: Some(target),
@@ -1179,13 +1933,44 @@ impl Worker {
         self.note_edit(message, time, self.me)
     }
 
+    /// The files of one of this account's messages, as Signal has them.
+    fn attachments(&self, message: &Message) -> Result<Vec<AttachmentPointer>> {
+        let lost = || Error::new("A sent file's caption cannot be edited here");
+        let id = whole(&message.id);
+        // Sent from this device.
+        if let Some(kept) = self.hub.kept(&sent_files(id)) {
+            let kept: Vec<String> = serde_json::from_str(&kept).unwrap_or_default();
+            return kept
+                .iter()
+                .map(|kept| pointer(&json!({ "pointer": kept })).ok_or_else(lost))
+                .collect();
+        }
+        let mut files = Vec::new();
+        for part in timer::parts(&self.hub, &message.chat, id)? {
+            let row = self.hub.find_message(&message.chat, &part)?;
+            let source = row
+                .and_then(|row| row.media)
+                .and_then(|media| self.source(media.file));
+            files.push(source.as_ref().and_then(pointer).ok_or_else(lost)?);
+        }
+        Ok(files)
+    }
+
     fn source(&self, file: i32) -> Option<serde_json::Value> {
         self.hub.file_source(file).ok().flatten()
     }
 
     async fn delete(&self, messages: &[Message], everyone: bool) -> Result<()> {
         let mut targets = Vec::new();
-        for message in messages {
+        // A grey line is only here.
+        let (lines, messages): (Vec<_>, Vec<_>) = messages
+            .iter()
+            .cloned()
+            .partition(|message| message.service.is_some());
+        for line in lines {
+            self.hub.deleted(&line.chat, &[line.id])?;
+        }
+        for message in &messages {
             let target = named(message)?;
             if !targets.contains(&target) {
                 targets.push(target);
@@ -1195,9 +1980,14 @@ impl Worker {
             return Ok(());
         };
         if everyone {
-            for (time, _) in targets {
+            for (time, author) in targets {
+                let own = author == self.me;
                 let data = DataMessage {
-                    delete: Some(data_message::Delete {
+                    delete: own.then_some(data_message::Delete {
+                        target_sent_timestamp: Some(time),
+                    }),
+                    admin_delete: (!own).then(|| data_message::AdminDelete {
+                        target_author_aci_binary: Some(author.as_bytes().to_vec()),
                         target_sent_timestamp: Some(time),
                     }),
                     ..Default::default()
@@ -1205,33 +1995,13 @@ impl Worker {
                 self.post(&first.chat, data).await?;
             }
         } else {
-            use conversation_identifier::Identifier;
-            let identifier = match self.thread(&first.chat)? {
-                Thread::Contact(id) => Identifier::ThreadServiceId(id.service_id_string()),
-                Thread::Group(key) => Identifier::ThreadGroupId(group_id(&key)),
-            };
             let deletes = sync_message::delete_for_me::MessageDeletes {
-                conversation: Some(ConversationIdentifier {
-                    identifier: Some(identifier),
-                }),
-                messages: targets
-                    .into_iter()
-                    .map(|(time, author)| AddressableMessage {
-                        author: Some(addressable_message::Author::AuthorServiceId(
-                            author.to_string(),
-                        )),
-                        sent_timestamp: Some(time),
-                    })
-                    .collect(),
+                conversation: Some(erase::conversation(&self.thread(&first.chat)?)),
+                messages: targets.into_iter().map(erase::address).collect(),
             };
-            self.sync(SyncMessage {
-                content: Some(sync_message::Content::DeleteForMe(
-                    sync_message::DeleteForMe {
-                        message_deletes: vec![deletes],
-                        ..Default::default()
-                    },
-                )),
-                ..SyncMessage::with_padding(&mut rand::rng())
+            self.sync_deletes(sync_message::DeleteForMe {
+                message_deletes: vec![deletes],
+                ..Default::default()
             })
             .await?;
         }
@@ -1242,7 +2012,8 @@ impl Worker {
     async fn mark_read(&self, read: &[Message]) -> Result<()> {
         let now = chrono::Utc::now().timestamp_millis();
         let mut senders: BTreeMap<Uuid, Vec<u64>> = BTreeMap::new();
-        for message in read {
+        // A grey line is no message: nobody waits for its receipt.
+        for message in read.iter().filter(|message| message.service.is_none()) {
             timer::start(&self.hub, message, now)?;
             let (time, author) = named(message)?;
             let times = senders.entry(author).or_default();
@@ -1311,9 +2082,20 @@ impl Worker {
         let missing = || Error::new("Signal has no picture for them any more");
         let mut manager = self.manager().await.map_err(|e| say(&e))?;
         if let Some(pointer) = pointer(source) {
-            return Box::pin(manager.get_attachment(&pointer))
-                .await
-                .map_err(|error| say(&error));
+            if let Some(hash) = source.get("open").and_then(|hash| hash.as_str()) {
+                return match self.older_file(&pointer, hash).await {
+                    Ok(bytes) => Ok(bytes),
+                    Err(error) => self.sticker(source).await?.ok_or(error),
+                };
+            }
+            return match Box::pin(manager.get_attachment(&pointer)).await {
+                Ok(bytes) => Ok(bytes),
+                // A sticker is in its pack when the message's copy is gone.
+                Err(error) => self.sticker(source).await?.ok_or_else(|| say(&error)),
+            };
+        }
+        if let Some(bytes) = self.sticker(source).await? {
+            return Ok(bytes);
         }
         let text = |name: &str| source.get(name).and_then(|value| value.as_str());
         let avatar = if let Some(uuid) = text("avatar").and_then(|id| id.parse::<Uuid>().ok()) {

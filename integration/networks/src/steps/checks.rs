@@ -1051,6 +1051,18 @@ pub(crate) fn read_up_to(message: &crm_chat_core::Message, mark: &str) -> bool {
 pub async fn mark(w: &mut World, a: Args, mark: Mark, positive: bool) -> Result<()> {
     let message = a.msg(0)?;
     check!(!positive, a.bound(), {
+        // Messenger's client has no message of a file before it is up. What
+        // the page does then (`web/src/outgoingKept.ts`: the file shows as
+        // not sent) is the UI half's; here nothing may be left.
+        if w.upload_unlisted && mark == Mark::SentOrFailed && positive {
+            let chat = w.a_chat(&w.chat_of(&message)).await?;
+            let there = w.pick(&chat, &w.history(&chat).await?, &message);
+            ensure!(
+                !there.is_ok_and(|found| found.sending == Some(Sending::Pending)),
+                "{message:?} is stuck"
+            );
+            return Ok(());
+        }
         let (chat, found) = w.find(&message).await?;
         let holds = match mark {
             Mark::Sending => found.sending == Some(Sending::Pending),
@@ -1301,6 +1313,8 @@ pub async fn sees_activity(w: &mut World, a: Args, activity: Option<Activity>) -
     let since = w.action_at;
     eventually!(a.bound(), {
         let id = w.a_chat(&chat).await?;
+        // As the page has it (`web/src/activity.ts`): a message of B's ends
+        // what B was doing, whether the network says so or not.
         let events: Vec<(Instant, Activity)> = w
             .a_log
             .lock()
@@ -1309,6 +1323,9 @@ pub async fn sees_activity(w: &mut World, a: Args, activity: Option<Activity>) -
             .filter(|(at, _)| *at >= since)
             .filter_map(|(at, e)| match e {
                 LiveEvent::Activity(x) if x.chat_id == id => Some((*at, x.action)),
+                LiveEvent::Message { chat_id, message } if *chat_id == id && !message.outgoing => {
+                    Some((*at, Activity::Cancel))
+                }
                 _ => None,
             })
             .collect();

@@ -58,6 +58,8 @@ const DOUBT_AFTER: u32 = 3;
 /// The longest sleep before the device's clock is looked at again.
 const NAP: Duration = Duration::from_secs(60);
 const HISTORY_LIMIT: usize = 40;
+/// How many people's names are asked for on one connection or message.
+const NAMES_AT_ONCE: usize = 20;
 const OLDER_PAGE: usize = 100;
 const MAX_FILE_BYTES: usize = 64 * 1024 * 1024;
 pub(crate) const MAX_UPLOAD_BYTES: u64 = 100 * 1024 * 1024;
@@ -238,6 +240,8 @@ struct Live {
     in_use: AtomicBool,
     /// [`Accounts::hidden`].
     hidden: Arc<AtomicBool>,
+    /// Whose names were asked for since the app started (`ask_names`).
+    names_asked: Mutex<HashSet<String>>,
     /// The texts of the mailbox's messages this device was given, for
     /// search. The encrypted chats' are kept whole (`e2ee/history.rs`).
     texts: KeptTexts,
@@ -460,6 +464,7 @@ fn preview(account: &str, chat: &Chat, read_outbox: i64) -> core::ChatPreview {
         closed: (chat.kind == ChatKind::Channel).then_some(core::Closed::AdminsOnly),
         badge: None,
         sim: None,
+        encrypted: false,
     }
 }
 
@@ -499,6 +504,7 @@ impl Live {
             pacer,
             in_use: AtomicBool::new(false),
             hidden,
+            names_asked: Mutex::default(),
             id: id.to_owned(),
             source: RwLock::new(Arc::new(source)),
             events: Mutex::new(Vec::new()),
@@ -570,6 +576,42 @@ impl Live {
         if let Source::Client(client) = &*self.source() {
             client.set_available(self.used_now());
         }
+    }
+
+    /// Asks Messenger who the people of the encrypted chats are that it did
+    /// not tell of, each once, and shows their chats by name then.
+    fn ask_names(self: &Arc<Self>) {
+        let Source::Client(client) = &*self.source() else {
+            return;
+        };
+        let ask: Vec<String> = client
+            .nameless()
+            .into_iter()
+            .filter(|user| lock(&self.names_asked).insert(user.clone()))
+            .take(NAMES_AT_ONCE)
+            .collect();
+        if ask.is_empty() {
+            return;
+        }
+        let (live, client) = (Arc::downgrade(self), client.clone());
+        tokio::spawn(async move {
+            for (at, user) in ask.iter().enumerate() {
+                let asked = client.ask_name(user).await;
+                let Some(live) = live.upgrade() else {
+                    return;
+                };
+                if let Err(error) = asked {
+                    tracing::warn!("messenger: a name was not told: {error}");
+                    // The next connection or message asks again.
+                    let mut known = lock(&live.names_asked);
+                    for user in &ask[at..] {
+                        known.remove(user);
+                    }
+                    return;
+                }
+                live.push(live.preview_of(&ChatId::encrypted_dialog(user)));
+            }
+        });
     }
 
     /// A new connection stands: its chats replace what was shown.
@@ -1190,6 +1232,9 @@ async fn keep_open(
         };
         let opened = Instant::now();
         let asking = base.clone();
+        if let Some(live) = live.upgrade() {
+            live.ask_names();
+        }
         loop {
             let event = tokio::select! {
                 event = coming.recv() => match event {
@@ -1232,8 +1277,12 @@ async fn keep_open(
                 } => Some(Error::Http(reason.clone())),
                 _ => None,
             };
+            let message = matches!(event, Event::Message { .. });
             let page = live.apply(event);
             live.push(page);
+            if message {
+                live.ask_names();
+            }
             if let Some(reason) = dropped {
                 diag!("the connection dropped: {}", reason.reason());
                 break;

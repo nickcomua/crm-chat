@@ -109,6 +109,8 @@ export const NewGroup = Schema.Struct({
   title: Schema.String,
   // The private chats whose people join.
   picked: Schema.Array(Schema.String),
+  // Those with the people written to most (`topPeople`).
+  top: Schema.Array(Schema.String),
   busy: Schema.Boolean,
   error: Schema.optional(Schema.String),
 })
@@ -233,6 +235,11 @@ export const peopleMessages = {
   ToggledNewGroupMember: { chatId: Schema.String },
   ClickedCreateGroup: {},
   ClosedNewGroup: {},
+  // Those the network says one writes to most, by their private chats.
+  LoadedTopPeople: {
+    accountId: Schema.String,
+    chatIds: Schema.Array(Schema.String),
+  },
   CreatedGroup: {
     accountId: Schema.String,
     face: Schema.optional(StoredFace),
@@ -459,6 +466,31 @@ export const LoadPersonOfChat = Command.make(
           person === null
             ? Message.CompletedQuietly()
             : Message.LoadedPersonOfChat({ chatId, person }),
+        onFailure: () => Message.CompletedQuietly(),
+      }),
+    ),
+)
+
+/** Those with a chat of their own: the dialog offers no others. */
+export const LoadTopPeople = Command.make(
+  'LoadTopPeople',
+  { args: { accountId: Schema.String } },
+  ({ accountId }) =>
+    Effect.tryPromise(async () =>
+      Option.getOrThrowWith(
+        decodePeople(await accountCall(accountId, 'top_people')),
+        failed,
+      ),
+    ).pipe(
+      Effect.match({
+        onSuccess: people =>
+          Message.LoadedTopPeople({
+            accountId,
+            chatIds: people.flatMap(({ chatId }) =>
+              chatId === undefined ? [] : [chatId],
+            ),
+          }),
+        // The list is whole without it.
         onFailure: () => Message.CompletedQuietly(),
       }),
     ),
@@ -704,6 +736,16 @@ export const loadMembers = (step: Step, chatId: string): Step => {
 
 /** The accounts New group may make a group on. */
 export const groupAccounts = (model: Model) => accountsWith(model, 'groupAdmin')
+
+/** Asks whom the dialog's account writes to most, where that is known. */
+const askTop = ($: Step): Step => {
+  const accountId = Option.getOrUndefined($.model.people.newGroup)?.accountId
+  return accountId === undefined ||
+    $.model.fixturePreview ||
+    !accountsWith($.model, 'topPeople').some(({ id }) => id === accountId)
+    ? $
+    : $.run(LoadTopPeople.make({ accountId }))
+}
 
 /** What main.ts lends the handlers. */
 export type PeopleSteps = {
@@ -974,34 +1016,50 @@ export const peopleHandlers = (steps: PeopleSteps) => ({
     const first = groupAccounts($.model)[0]
     return first === undefined
       ? $
-      : evolvePeople($.evolve({ menuOpen: false }), state => ({
-          ...state,
-          newGroup: Option.some({
-            accountId:
-              $.model.selectedAccountId !== '' &&
-              groupAccounts($.model).some(
-                account => account.id === $.model.selectedAccountId,
-              )
-                ? $.model.selectedAccountId
-                : first.id,
-            title: '',
-            picked: [],
-            busy: false,
-          }),
-        }))
+      : askTop(
+          evolvePeople($.evolve({ menuOpen: false }), state => ({
+            ...state,
+            newGroup: Option.some({
+              accountId:
+                $.model.selectedAccountId !== '' &&
+                groupAccounts($.model).some(
+                  account => account.id === $.model.selectedAccountId,
+                )
+                  ? $.model.selectedAccountId
+                  : first.id,
+              title: '',
+              picked: [],
+              top: [],
+              busy: false,
+            }),
+          })),
+        )
   },
+  LoadedTopPeople: (
+    $: Step,
+    { accountId, chatIds }: Of<'LoadedTopPeople'>,
+  ): Step =>
+    evolvePeople($, state => ({
+      ...state,
+      newGroup: Option.map(state.newGroup, group =>
+        group.accountId === accountId ? { ...group, top: chatIds } : group,
+      ),
+    })),
   ChangedNewGroupAccount: (
     $: Step,
     { accountId }: Of<'ChangedNewGroupAccount'>,
   ): Step =>
-    evolvePeople($, state => ({
-      ...state,
-      newGroup: Option.map(state.newGroup, group => ({
-        ...group,
-        accountId,
-        picked: [],
+    askTop(
+      evolvePeople($, state => ({
+        ...state,
+        newGroup: Option.map(state.newGroup, group => ({
+          ...group,
+          accountId,
+          picked: [],
+          top: [],
+        })),
       })),
-    })),
+    ),
   ChangedNewGroupTitle: (
     $: Step,
     { title }: Of<'ChangedNewGroupTitle'>,

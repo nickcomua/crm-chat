@@ -145,6 +145,40 @@ of files, albums with captions, sticker search, "forwarded from" and its jump,
 unseen, downloading whole chats, an app tray with "open at login", and the
 player with speed.
 
+## What was tried on the real network, and what was not
+
+Of items 28, 30 to 35, 39 to 41, 44 and 49, built on 22 and 23 December 2026.
+"Mock" is the made-up network the page is tested against.
+
+**On the mock only, on purpose**: they cost money, need Premium, or need
+somebody else's bot or channel.
+
+- Checklists (39): making one needs Premium, so no test account can send one.
+- Gifts, bills, giveaways and paid media (41): each costs money to send. The
+  cards show them and pay nothing.
+- A shared story's card (41): the app cannot share a story into a chat, so no
+  test account can send one with it.
+- A bot's buttons that pay, open a page or start its small app (44).
+
+- A bot's buttons at all (44): @BotFather shows none to an account without
+  bots, and no bot was made or asked for this.
+- A long post read whole (40): none was found among some 600 newest posts of
+  four public channels.
+- Public posts by words (34): Telegram answers `PREMIUM_ACCOUNT_REQUIRED` to
+  an account without Premium, on the first search. The app says so and points
+  to hashtags.
+
+**On real test accounts too**: 28, 31, 32, 35, a link's card left out or above
+the text (30), who read a message in a private chat and in a group (33), the
+search by kind and day and the calendar (34), adding an option, who voted and
+a poll with pictures (39), a page read in the app (40), @BotFather's Start,
+command menu and answer to `/help` (44), a message's effect, a die and a
+reaction's animation (49).
+
+**Not proven there yet**: a card made small (30) came big on 23 December, as
+Telegram heeds a size only for a link that is named; mended since, to be tried
+again. Public posts by a hashtag (34) were not searched for.
+
 ## If the owner has no preference
 
 A first round that is small and felt every day: 14, 4, 11, 16, 15, 28, 31, 51

@@ -253,6 +253,13 @@ export const bellOffIcon = <Message>(h: Html.H<Message>) =>
     'M8.6 4.6A6 6 0 0 1 18 9.5c0 3 .6 4.9 1.3 6M17 17H3.5S6 15.5 6 9.5c0-.8.1-1.5.4-2.2M10.2 20a2 2 0 0 0 3.6 0M3 3l18 18',
   )
 
+/** A report: a warning in an octagon. */
+export const spamIcon = <Message>(h: Html.H<Message>) =>
+  strokeIcon(
+    h,
+    'M8.3 3.5h7.4l5.2 5.2v7.4l-5.2 5.2H8.3l-5.2-5.2V8.7zM12 8v5M12 16.2v.1',
+  )
+
 export const trashIcon = <Message>(h: Html.H<Message>) =>
   strokeIcon(
     h,

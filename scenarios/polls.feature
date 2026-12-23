@@ -29,11 +29,25 @@ Feature: Polls and quizzes
   @needs:groups @needs:quizzes
   Scenario: Answering a quiz wrongly
     Given A and B are in the group "Test group"
-    And B sends a quiz "Sky?" with the options "Red, Blue", the right one "Blue", explained "Rayleigh scattering", in the group "Test group"
+    And B sends a quiz "Sky?" with the options "Red, Blue", the right one "Blue", in the group "Test group"
     When A votes "Red" in the poll "Sky?"
     Then the quiz "Sky?" marks "Red" wrong and "Blue" right
-    And the quiz "Sky?" shows the explanation "Rayleigh scattering"
     And A cannot take back its vote in the poll "Sky?"
+
+  @needs:groups @needs:explainQuizzes
+  Scenario: A quiz explains its answer once it was given
+    Given A and B are in the group "Test group"
+    And B sends a quiz "Sea?" with the options "Red, Blue", the right one "Blue", explained "Rayleigh scattering", in the group "Test group"
+    When A votes "Blue" in the poll "Sea?"
+    Then the quiz "Sea?" shows the explanation "Rayleigh scattering"
+
+  @needs:groups @needs:quizzes
+  Scenario: Making a quiz
+    Given A and B are in the group "Test group"
+    When A creates a quiz "Grass?" with the options "Pink, Green", the right one "Green", in the group "Test group"
+    Then B receives the poll "Grass?" with the options "Pink, Green"
+    When A votes "Pink" in the poll "Grass?"
+    Then the quiz "Grass?" marks "Pink" wrong and "Green" right
 
   @needs:groups
   Scenario: Making a multiple-answer poll and voting twice
@@ -59,6 +73,12 @@ Feature: Polls and quizzes
     And B sends a poll "Where to?" with the options "Sea, Hills" that others may add to in the group "Test group"
     When A adds the option "Forest" to the poll "Where to?"
     Then B sees the option "Forest" in the poll "Where to?"
+
+  @needs:groups @needs:pollPhotos
+  Scenario: A poll with pictures
+    Given A and B are in the group "Test group"
+    When A creates a poll "Which one?" with a picture, and one for each of the options "Left, Right", in the group "Test group"
+    Then B sees a picture for the poll "Which one?" and for each of its options within 60 seconds
 
   @needs:groups
   Scenario: Seeing who voted

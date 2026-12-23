@@ -63,18 +63,26 @@ only the next login shows. Every "yes" in its rows is *unverified* until then
 | Google Messages | archive, mute | yes, *unverified*. Archiving is sub-action 4 of action 15 and taking back 3, as in the code of Google's own web page |
 | Google Messages | markUnread | yes, *unverified*: action 14; read again by the read mark on the last message. A mark set on the phone shows here |
 | Google Messages | pinChats | later: a conversation pinned on the phone shows as pinned here, but no action to pin one is known |
-| Google Messages | requests | no: SMS has none (spam goes to the phone's spam folder) |
-| Google Messages | groupAdmin | yes, *unverified*: a group of two or more people, RCS where the phone says all of them have it, else MMS. Only an RCS group can be left; an MMS group can be muted or deleted here. Adding and removing people and renaming: later (the contract has no calls for them) |
+| Google Messages | requests | no: SMS has none (what the phone takes for spam is under `reportSpam`) |
+| Google Messages | blockedList, reportSpam | yes, *unverified*: whom the phone blocked (action 53 and its folder 6); a person's chat is blocked and reported at once (sub-action 8 of action 15), a group only reported (9), asked first, as the messages go to Google and may go to the carrier. The phone's spam (folder 5) is a list in the account's settings, with "Not spam" (sub-action 2) |
+| Google Messages | groupAdmin | yes, *unverified*: a group of two or more people, RCS where the phone says all of them have it, else MMS. Only an RCS group can be left; an MMS group can be muted or deleted here |
+| Google Messages | members, editChat, moderation | yes, *unverified*, RCS groups only: rename (sub-action 17), add (action 20, only someone the phone says has RCS, and in an encrypted group only one who can encrypt), remove (action 54). The phone does not say who made a group, so everyone in one is offered this, as on Google's own web page. No group pictures: that page has none either |
+| Google Messages | readBy | yes, *unverified*: only the names the phone puts in a message's own line ("Read by …") |
+| Google Messages | bots | yes, *unverified*: the replies and cards a business offers, and "Download" on an MMS that waits. Links, calls and places open here and the business is not told; an answer goes by RCS or not at all |
+| Google Messages | search | what is kept here, and chats the phone finds by name (action 49), 4 s at most |
 | Google Messages | people | yes, *unverified*: the phone's contacts by name or number, any typed number, who a conversation is with, their chat (nothing is sent by opening it), block (action 7) and unblock (action 2), from an existing conversation only |
 | Google Messages | carrierTexts | yes, *unverified*: "Allow SMS and MMS", off at first; until then RCS only, and an SMS chat shows why it has no message field ([new-networks.md](new-networks.md)) |
 | Google Messages | simCards | yes, *unverified*: where the phone has two or more SIM cards, a chat names its own above the message field and another can be taken for it; an RCS group stays with its number ([new-networks.md](new-networks.md)) |
 | Google Messages | phoneBook | yes, *unverified*: the phone's contacts (names, all numbers; their pictures come with their chats) are kept on this device once "Contacts of …" in Settings → Contacts is on; changes and deletes on the phone follow at once, and are also looked for at every start. Chats and groups use the names whether it is on or not. Nothing about them is sent to anyone unless "Find contacts on …" is on for a network |
+| Google Messages | topPeople | yes, *unverified*: the eight the phone counts (action 28), first in New group |
+| Google Messages | whoReacted | yes: from the reactions the phone hands over with a message |
+| Google Messages | contacts | yes, *unverified*: the phone's contacts are listed when one is to be sent, and it goes as a vCard file, by RCS or (with the switch on) MMS; one that comes shows as a contact. Opening a contact's chat sends nothing |
 | Google Messages | matchContacts | no: every number can be written to |
 | Google Messages | profilePhotos | yes, *unverified*: the picture the phone's contact has (one) |
 | Google Messages | stories, posts, presence, polls | no: SMS/RCS through the phone have none |
 | Google Messages | typing, delete | yes, *unverified* |
 | Google Messages | edit | no: the code of Google's own web page (read 2026-12-22, without a login) sends the phone no action that edits, deletes for everyone or schedules. Edits and deletions made on a phone are shown |
-| Google Messages | forward | later: the kit has no forward yet |
+| Google Messages | forward | no mark of a forward exists there: a message sent on is a new one, by the same way as anything written in that chat, so "Allow SMS and MMS" holds for it (`crates/share`) |
 | Google Chat | markUnread | yes, *unverified*: the read mark moved to just before the newest message |
 | Google Chat | deleteChat, archive, pinChats, mute | later: their requests are not known here |
 | Google Chat | requests | later: Google Chat's "message requests" are not listed yet |
@@ -315,6 +323,10 @@ Telegram, skipped, for want of: a test number (`loginPhone`, 2), a login window
 (1), a push only a phone can read (1), a third account (10), a phone that is
 offline (`deliveryReceipts`, 1), a Premium account (`customEmojiText`, 1).
 
+Both Telegram faults were then tried on purpose, twelve rounds each on account A
+(2026-12-23): without the two changes each was seen once in twelve, with them
+not again. That does not prove them gone.
+
 WhatsApp, failed:
 
 - All six push scenarios: no Web Push arrives.
@@ -447,6 +459,39 @@ accounts A and B only, each check once:
 | Instagram | stories | yes, seen unseen: the tray and someone's stories, without the viewer's seen calls (`PolarisAPIReelSeenMutation`, `PolarisAPIForceStorySeenMutation`), and the CDN tells nobody. Replying and reacting: yes, a DM to the author (`IGDirectStoryShareReplyMutation`, words or an emoji), checked offline only so far: the spare b has no story |
 | Instagram | posts | yes: a profile's posts, 12 at a time, an album as one message per photo or video |
 | Instagram | matchContacts | no: Instagram's web client does not match contacts |
+
+### Discord, live on 2026-12-23
+
+One full run between the spare accounts, then only the failed scenarios again,
+each after its fix. No security check.
+
+- 77 passed in the full run; every one that failed passed when run again.
+- Not tried: "A forum's topics are their own threads". The accounts share no
+  server with a forum.
+- Discord never says that someone stopped typing: it goes ten seconds after the
+  last word of it, as in its own client.
+- Discord changes one's picture only from a session that is connected to its
+  gateway; one that only calls the REST API is answered "Unknown Session".
+
+### Messenger, live on 2026-12-23
+
+One full run, all in the encrypted chat of the spare accounts, then only the
+failed scenarios again. No security check. 78 passed and 25 failed. Of those 25:
+
+- 18 cannot be tried here: 11 need a test group (Messenger is second tier,
+  without groups; 4 of them need pushes too), 5 need pushes, which a web session
+  does not get for encrypted chats, one would log A in on a new device, and one
+  blocks B, which Messenger's web page did not offer.
+- The other 7 passed when run again: unsending, a big file each way, older
+  pages, typing both ways, and a restart in the middle of an upload.
+- A file on its way as the app closes is not kept by this network's client; the
+  page keeps its name and shows it as not sent (`web/src/outgoingKept.ts`).
+  That is the page's, so this run does not prove it.
+- Found on the way: after an encrypted chat was deleted and written in again,
+  Messenger lists neither the chat nor the person, and the app had no name for
+  them. It now keeps the names it knew and asks for one it does not know.
+- Nobody says that typing is over when the message comes (nor does Discord): the
+  page ends it (`web/src/activity.ts`).
 
 ### Instagram, live on 2026-12-22
 

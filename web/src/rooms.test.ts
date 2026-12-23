@@ -15,7 +15,9 @@ import { App, Message, type Model, initialModel } from './main'
 import { FEATURES } from './networks'
 import { RecordButton } from './recordButton'
 import {
+  AddToRoom,
   ChangeRoom,
+  InviteToRoom,
   LoadRoom,
   OrderPinned,
   birthdayLabel,
@@ -29,6 +31,7 @@ import {
   unreadChats,
 } from './rooms'
 import type { Member, Role } from './roomsSchema'
+import { shopFacts } from './roomsView'
 import { LoadTopic } from './topics'
 
 const face = (id: string, more: Partial<StoredFace> = {}): StoredFace => ({
@@ -140,6 +143,32 @@ test('a member becomes an admin with the rights ticked, and goes back', () => {
     s.resolve(ChangeRoom, Message.ChangedRoom({ chatId: 'a:g', then: 'Back' }))
     expect(Option.getOrThrow(s.model.rooms.panel).view).toBe('members')
     s.resolve(LoadRoom, Message.FailedRoom({ error: '' }))
+  }).pipe(Effect.scoped, Effect.runSync)
+})
+
+test('one who may not be added is sent an invite, and those before are in', () => {
+  Effect.gen(function* () {
+    const s = yield* Story.make(App, {})
+    s.given(asRole({ _tag: 'Owner' }))
+      .send(Message.OpenedRoom({ view: 'add', chatId: 'a:g' }))
+      .send(Message.ToggledRoomPick({ pick: 'a:1' }))
+      .send(Message.ToggledRoomPick({ pick: 'a:2' }))
+      .send(Message.SubmittedRoom())
+    s.resolve(
+      AddToRoom,
+      Message.RefusedRoomPerson({
+        error: 'They choose who may add them',
+        person: { chat: 'a:2', user: 'user:2' },
+      }),
+    )
+    expect(Option.getOrThrow(s.model.rooms.panel)).toMatchObject({
+      picks: ['a:2'],
+      note: 'They choose who may add them',
+      status: 'Loaded',
+    })
+    s.send(Message.ClickedInviteRefused())
+    s.resolve(InviteToRoom, Message.InvitedRefused({ chat: 'a:2' }))
+    expect(Option.isNone(s.model.rooms.panel)).toBe(true)
   }).pipe(Effect.scoped, Effect.runSync)
 })
 
@@ -283,6 +312,25 @@ test('a folder keeps the chats it leaves out', () => {
   })
 })
 
+test('a business says where and when', () => {
+  const shop = {
+    about: 'Bread',
+    address: '1 Mill Lane',
+    hours: ['Monday: 09:00–17:30', 'Friday: by appointment'],
+    email: '',
+    websites: ['https://bread.example'],
+    catalogue: 'https://wa.me/c/15552223333',
+  }
+  expect(shopFacts(undefined, '')).toEqual([])
+  const facts = new Map(shopFacts(shop, 'Bread '))
+  // Its about says it already.
+  expect(facts.get('About the business')).toBe('')
+  expect(facts.get('Opening hours')).toBe(
+    'Monday: 09:00–17:30\nFriday: by appointment',
+  )
+  expect(new Map(shopFacts(shop, '')).get('About the business')).toBe('Bread')
+})
+
 test('members, a birthday and views in words', () => {
   const model = UiStruct.evolve(seeded, {
     rooms: {
@@ -378,5 +426,66 @@ test("a topic's rights are asked for from the topic list, with no profile open",
     expect(Option.isNone(s.model.profile)).toBe(true)
     expect(lookedAfter(s.model)).toBe('a:g')
     s.resolve(LoadRoom, Message.FailedRoom({ error: '' }))
+  }).pipe(Effect.scoped, Effect.runSync)
+})
+
+test("what may be written in one topic is that topic's own, where rules are the topics'", () => {
+  Effect.gen(function* () {
+    const s = yield* Story.make(App, {})
+    s.given(
+      UiStruct.evolve(asRole({ _tag: 'Admin', rights: ['Topics'] }), {
+        maybeOpenChatId: Option.some('a:g~topics'),
+        topics: {
+          'a:g': {
+            status: 'Loaded' as const,
+            topics: [
+              {
+                id: 3,
+                name: 'general',
+                color: 0,
+                unread: 0,
+                mentions: 0,
+                order: '1',
+                readOutbox: '',
+                pinned: false,
+                muted: false,
+              },
+            ],
+            total: 1,
+            more: 'Idle' as const,
+          },
+        },
+      }),
+    )
+    // Who may change them is asked for while the topic list is open.
+    expect(lookedAfter(s.model)).toBe('a:g')
+    s.send(Message.OpenedRoom({ view: 'permissions', chatId: 'a:g', topic: 3 }))
+    s.resolve(
+      LoadRoom,
+      Message.LoadedRoom({
+        view: 'permissions',
+        chatId: 'a:g',
+        more: false,
+        query: 'All ',
+        part: { fields: { slow: '0' }, picks: ['Text', 'Photos'] },
+      }),
+    )
+    expect(Option.getOrThrow(s.model.rooms.panel).title).toBe('general')
+    s.send(Message.EditedRoomField({ name: 'slow', value: '30' }))
+    s.send(Message.SubmittedRoom())
+    expect(calls(s)).toEqual([
+      {
+        accountId: 'a',
+        chatId: 'a:g',
+        calls: [
+          {
+            command: 'set_slow_mode',
+            args: { chatId: 'a:g~t3', seconds: 30 },
+          },
+        ],
+        then: 'Close',
+      },
+    ])
+    s.resolve(ChangeRoom, Message.FailedRoom({ error: '' }))
   }).pipe(Effect.scoped, Effect.runSync)
 })

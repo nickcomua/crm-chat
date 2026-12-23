@@ -10,6 +10,12 @@ Feature: Badges, head counts and many chats at once
     When the network says that B is "Verified"
     Then the badge "Verified" stands after the name of the chat with B
 
+  Scenario: A business says where it is and what it sells
+    When B is a business at "1 Mill Lane", open "Monday: 09:00–17:30"
+    Then the profile of B says "1 Mill Lane"
+    And the profile of B says "Monday: 09:00–17:30"
+    And the profile of B leads to its catalogue
+
   Scenario: A group says how many of its members are online
     When 14 more people are online in the group "Test group"
     Then the group "Test group" says "online"
@@ -26,3 +32,9 @@ Feature: Badges, head counts and many chats at once
     And B sends "unread two" in the group "Test group"
     And A marks all chats read
     Then no chat is unread
+
+  @needs:topicRules @needs:members @needs:slowMode
+  Scenario: What may be written in one topic is set from the topic list
+    Given A has the forum "Own forum" of its own
+    When A sets slow mode of "30 seconds" in the topic "General" of the forum "Own forum"
+    Then the forum "Own forum" has slow mode of 30 seconds

@@ -19,6 +19,10 @@ Feature: Stickers
     When A removes the sticker pack "Test pack"
     Then A's sticker packs do not include "Test pack"
 
+  Scenario: A sends a sticker of a pack A has
+    When A sends the first sticker of A's own packs to the chat with B
+    Then B receives a sticker
+
   # B sends the configured `:test-custom-emoji:` text (`customEmojiText`):
   # Telegram strips a custom emoji from what a non-Premium account sends.
   @needs:customEmoji @needs:customEmojiText

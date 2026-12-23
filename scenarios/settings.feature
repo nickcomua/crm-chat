@@ -14,13 +14,15 @@ Feature: The account's settings on its network
     Then A's devices list this app, and it cannot be ended
 
   @needs:ownDetails @needs:people
-  Scenario: A changes A's last name
-    When A changes A's last name to "Riverside"
+  Scenario: A changes A's name
+    When A adds "Riverside" to A's name
+    And A sends "it is me" to the chat with B
     Then B sees A by a name with "Riverside" within 90 seconds
     When A's old name is put back
+    And A sends "me again" to the chat with B
     Then B sees A by a name without "Riverside" within 90 seconds
 
-  @needs:ownDetails
+  @needs:ownDetails @needs:moreDetails
   Scenario: A changes A's birthday
     When A changes A's birthday to 29 February
     Then A's birthday is 29 February

@@ -38,7 +38,7 @@
 //!   "mention": "@a_test",
 //!   "aliases": { "Test group": "<the real group's title>",
 //!                "Test channel": "…", "Test forum": "…", "Test topic": "…",
-//!                "Test pack": "<a sticker pack's name>",
+//!                "Test pack": "<a sticker pack's name; on WhatsApp its id>",
 //!                ":test-custom-emoji:": "<text with a custom emoji>" },
 //!   "links": { "Test channel": { "public": "https://t.me/…",
 //!                                "post": "https://t.me/…/123",

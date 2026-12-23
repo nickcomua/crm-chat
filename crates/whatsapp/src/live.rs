@@ -7,7 +7,7 @@ use std::sync::Arc;
 use crm_chat_core::ServiceEvent;
 use whatsapp_rust::prelude::{Client, Event, Jid};
 use whatsapp_rust::types::events::UnavailableType;
-use whatsapp_rust::types::message::MessageInfo;
+use whatsapp_rust::types::message::{EditAttribute, MessageInfo};
 use whatsapp_rust::types::presence::{ChatActivity, PresenceStatus, ReceiptType};
 use whatsapp_rust::wacore::stanza::groups::GroupNotificationAction;
 use whatsapp_rust::waproto::codec;
@@ -17,10 +17,11 @@ use whatsapp_rust::GroupHierarchy;
 use crate::content::{self, Content};
 use crate::ids;
 use crate::model::{Activity, ChatKind, Receipt, Update};
+use crate::rooms::Place;
 use crate::session::{store_error, Inner};
 use crate::store::{ChatRow, Db, MessageRow};
 use crate::view::{self, ME};
-use crate::{pins, polls, service, Error};
+use crate::{channels, events, pins, polls, service, Error};
 
 /// Where one message came from, as the store keeps it.
 pub struct Incoming<'a> {
@@ -43,6 +44,9 @@ pub enum Effect {
     Pinned(String, bool),
     /// The votes of the poll with this id changed.
     Voted(String),
+    /// What the message with this id shows besides its text changed: an
+    /// event was answered, or is another one now.
+    Extras(String),
     /// The message with this id got this text.
     Edited(String, String),
     /// Someone else deleted these messages for everyone: kept, marked
@@ -102,6 +106,13 @@ pub fn apply_content(
             let Some(target) = key.id.as_deref() else {
                 return Ok(Effect::Nothing);
             };
+            if events::of(message).is_some() {
+                return Ok(if events::change(db, chat_id, target, message)? {
+                    Effect::Extras(target.to_owned())
+                } else {
+                    Effect::Nothing
+                });
+            }
             let text = content::text_of(message);
             if db.edit_message(chat_id, target, &text)? {
                 Effect::Edited(target.to_owned(), text)
@@ -125,6 +136,15 @@ pub fn apply_content(
             update,
         )?
         .map_or(Effect::Nothing, Effect::Voted),
+        Content::Answer { answer } => events::apply(
+            db,
+            chat_id,
+            incoming.from_me,
+            incoming.sender,
+            incoming.ts,
+            answer,
+        )?
+        .map_or(Effect::Nothing, Effect::Extras),
         Content::Revoke { key } => {
             let Some(target) = key.id.as_deref() else {
                 return Ok(Effect::Nothing);
@@ -264,7 +284,9 @@ pub fn apply(inner: &Arc<Inner>, client: &Arc<Client>, event: &Event) -> Result<
                         db.read_by(&chat_id, &ids, &who, receipt.timestamp.as_secs())?;
                     }
                     let changed = db.raise_receipt(&chat_id, &ids, state)?;
-                    Ok((!changed.is_empty()).then_some(Update::Receipt {
+                    // A status is in no chat: who saw it is asked for.
+                    let shown = !changed.is_empty() && chat_id != crate::people::STATUS_CHAT;
+                    Ok(shown.then_some(Update::Receipt {
                         chat_id,
                         message_ids: changed,
                         receipt: state,
@@ -402,6 +424,7 @@ pub fn apply(inner: &Arc<Inner>, client: &Arc<Client>, event: &Event) -> Result<
             }
             Ok(())
         }
+        Event::NewsletterLiveUpdate(update) => channels::on_counts(inner, update),
         Event::ChatPresence(update) => on_activity(inner, update),
         Event::Presence(update) => on_presence(inner, update),
         Event::PinUpdate(pin) => {
@@ -426,6 +449,16 @@ pub fn apply(inner: &Arc<Inner>, client: &Arc<Client>, event: &Event) -> Result<
                 crate::stickers::favorite(db, &update.filehash, at, &update.action)
             })
             .map_err(store_error),
+        Event::LabelEditUpdate(update) => {
+            crate::lists::on_list(inner, &update.label_id, &update.action)
+        }
+        Event::LabelAssociationUpdate(update) => {
+            let inside = update.action.labeled.unwrap_or(false);
+            crate::lists::on_place(inner, &update.label_id, &update.chat_jid, inside)
+        }
+        Event::QuickReplyUpdate(update) => {
+            crate::quick::on_reply(inner, &update.id, &update.action)
+        }
         Event::StarUpdate(star) => {
             let starred = star.action.starred.unwrap_or(false);
             crate::stars::keep(inner, &star.chat_jid, &star.message_id, starred)
@@ -675,6 +708,23 @@ fn on_message(
                 };
                 db.set_push_name(who, &info.push_name)?;
             }
+            let number = info
+                .newsletter_server_id
+                .and_then(|number| i64::try_from(number).ok());
+            if kind == ChatKind::Channel {
+                let (target, edit) = match content::classify(message) {
+                    Content::Edit { key, .. } => (key.id.as_deref(), &EditAttribute::AdminEdit),
+                    Content::Revoke { key } => (key.id.as_deref(), &EditAttribute::AdminRevoke),
+                    _ => (None, &info.edit),
+                };
+                let sent_as = target.unwrap_or(info.id.as_str());
+                // A change has a number of its own, or its post's.
+                let number = number.filter(|_| target.is_none());
+                if let Some(told) = channels::again(db, &chat_id, number, sent_as, edit, message)? {
+                    updates.extend(told);
+                    return Ok((updates, false));
+                }
+            }
             let id = match (kind, info.newsletter_server_id) {
                 (ChatKind::Channel, Some(server_id)) => server_id.to_string(),
                 _ => info.id.as_str().to_owned(),
@@ -690,12 +740,19 @@ fn on_message(
                 } else {
                     Receipt::None
                 },
-                server_id: info
-                    .newsletter_server_id
-                    .and_then(|server_id| i64::try_from(server_id).ok()),
+                server_id: number,
             };
             let effect = apply_content(db, &chat_id, kind, &incoming, message)?;
             let inserted = matches!(effect, Effect::Inserted(_));
+            if inserted && kind == ChatKind::Channel {
+                if id != info.id.as_str() {
+                    db.set_sent_as(&chat_id, &id, info.id.as_str())?;
+                }
+                // Only looked into here, and followed on the phone since.
+                if db.room(&chat_id)?.1 == Place::Out {
+                    db.set_room(&chat_id, true, Place::Member)?;
+                }
+            }
             if inserted && matches!(kind, ChatKind::Dialog | ChatKind::Saved) {
                 crate::timers::learn_from(db, &chat_id, message, ts)?;
             }
@@ -712,7 +769,9 @@ fn on_message(
             let mut changed = false;
             match effect {
                 Effect::Inserted(row) => {
-                    if from_me && polls::creation(message).is_some() {
+                    if from_me
+                        && (polls::creation(message).is_some() || events::of(message).is_some())
+                    {
                         polls::remember_author(db, &chat_id, &row.id, &info.source.sender)?;
                     }
                     updates.push(Update::Message {
@@ -765,6 +824,13 @@ fn on_message(
                         message_id,
                         poll: Box::new(poll),
                     }));
+                }
+                Effect::Extras(message_id) => {
+                    if let Some(row) = db.message(&chat_id, &message_id)? {
+                        updates.push(Update::Extras {
+                            message: Box::new(view::message(db, &row, kind)?),
+                        });
+                    }
                 }
                 Effect::Edited(message_id, text) => {
                     let (text, entities) = crate::mentions::shown(db, &text, None)?;
@@ -849,10 +915,13 @@ fn ask_group_title(inner: &Arc<Inner>, client: &Arc<Client>, group: &Jid) {
         let Some(subject) = metadata.subject.filter(|subject| !subject.is_empty()) else {
             return;
         };
+        let community = metadata.parent_group_jid;
         let update = inner.store.write(|db| {
             let id = group.to_string();
             let (mut chat, _) = db.ensure_chat(&id, ChatKind::Group)?;
             chat.title = subject;
+            chat.is_community = metadata.is_parent_group;
+            chat.community = community.map(|community| ids::bare(&community).to_string());
             db.put_chat(&chat)?;
             chat_update(db, &id)
         });
@@ -871,7 +940,7 @@ pub async fn refresh_titles(inner: &Arc<Inner>, client: &Arc<Client>) -> Result<
         .list_participating()
         .await
         .map_err(|error| Error::WhatsApp(error.to_string()))?;
-    let channels = client
+    let followed = client
         .newsletter()
         .list_subscribed()
         .await
@@ -893,26 +962,15 @@ pub async fn refresh_titles(inner: &Arc<Inner>, client: &Arc<Client>) -> Result<
                     GroupHierarchy::Subgroup { parent, .. } => {
                         chat.community = Some(ids::bare(parent).to_string());
                     }
-                    _ => {}
+                    // Taken out of one while this device was away.
+                    _ => chat.community = None,
                 }
                 if new || chat != before {
                     db.put_chat(&chat)?;
                     updates.extend(chat_update(db, &id)?);
                 }
             }
-            for channel in &channels {
-                let id = ids::bare(&channel.jid).to_string();
-                let (mut chat, new) = db.ensure_chat(&id, ChatKind::Channel)?;
-                let before = chat.clone();
-                chat.title = channel.name.clone();
-                if let Some(muted) = channel.muted {
-                    chat.muted_until = if muted { -1 } else { 0 };
-                }
-                if new || chat != before {
-                    db.put_chat(&chat)?;
-                    updates.extend(chat_update(db, &id)?);
-                }
-            }
+            updates.extend(channels::keep_followed(db, &followed)?);
             Ok(updates)
         })
         .map_err(store_error)?;

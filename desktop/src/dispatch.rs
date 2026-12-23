@@ -436,17 +436,19 @@ fn default_method(kinds: &[LoginKind]) -> Result<LoginMethod> {
         .find_map(|kind| match kind {
             LoginKind::Qr => Some(LoginMethod::Qr),
             LoginKind::Window => Some(LoginMethod::Window),
-            LoginKind::Code | LoginKind::Password | LoginKind::Keys => None,
+            LoginKind::Code | LoginKind::PairCode | LoginKind::Password | LoginKind::Keys => None,
         })
         .ok_or_else(|| Error::new("this network needs something typed to log in"))
 }
 
 /// Tells the network whom the login `id` is for, when the page says so
-/// (`again`, from "Log in again").
+/// (`again`, from "Log in again"), and whether it is to work beside the
+/// network's website (`beside`).
 fn said_again(network: &dyn Network, id: &str, a: &Args) -> Result<()> {
     if let Some(account) = a.opt::<String>("again")? {
         network.logs_in_again(id, &account);
     }
+    network.logs_in_beside(id, a.opt("beside")?.unwrap_or(false));
     Ok(())
 }
 

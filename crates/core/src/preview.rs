@@ -110,6 +110,11 @@ pub struct ChatPreview {
     /// than one.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub sim: Option<SimCard>,
+    /// What is written here now goes end-to-end encrypted, as the network
+    /// says of this chat. Only where some chats do and others do not, and
+    /// nothing about what was written before.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub encrypted: bool,
 }
 
 impl ChatPreview {

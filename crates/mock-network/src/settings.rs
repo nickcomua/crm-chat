@@ -242,6 +242,10 @@ fn names_people(pose: crm_chat_core::Network) -> bool {
     crate::poses::has(pose, crm_chat_network::vocabulary::PRIVACY_NAMES)
 }
 
+fn more_details(pose: crm_chat_core::Network) -> bool {
+    crate::poses::has(pose, crm_chat_network::vocabulary::MORE_DETAILS)
+}
+
 /// The settings of the network the mock poses as.
 fn privacy_of(pose: crm_chat_core::Network) -> &'static [(PrivacyKey, Audience)] {
     match pose {
@@ -387,13 +391,17 @@ impl State {
             birthday: own.birthday,
             colour: own.colour.clone(),
             colours: colours(),
-            can: vec![
-                DetailKey::Name,
-                DetailKey::LastName,
-                DetailKey::Username,
-                DetailKey::Birthday,
-                DetailKey::Colour,
-            ],
+            can: if more_details(self.pose) {
+                vec![
+                    DetailKey::Name,
+                    DetailKey::LastName,
+                    DetailKey::Username,
+                    DetailKey::Birthday,
+                    DetailKey::Colour,
+                ]
+            } else {
+                vec![DetailKey::Name]
+            },
             name_limit: Some(NAME_LIMIT),
             note: String::new(),
         }
@@ -553,6 +561,10 @@ impl Devices for MockNetwork {
 
 #[async_trait]
 impl OwnProfile for MockNetwork {
+    fn more_details(&self) -> bool {
+        more_details(self.inner.pose)
+    }
+
     async fn own_details(&self, id: &str) -> Result<OwnDetails> {
         self.read(|state| {
             Self::signed_in(state, id)?;
@@ -564,6 +576,9 @@ impl OwnProfile for MockNetwork {
         self.write(|state| {
             Self::signed_in(state, id)?;
             state.refuse("details")?;
+            if !more_details(state.pose) && !matches!(change, DetailChange::Name { .. }) {
+                return Err(Error::new("Only the name is changed here"));
+            }
             match change {
                 DetailChange::Name { name, last_name } => {
                     let name = name.trim();

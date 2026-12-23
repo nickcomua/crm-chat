@@ -16,8 +16,44 @@ pub fn link_preview_of(content: &MessageContent) -> Option<LinkPreview> {
     text.link_preview.as_ref().map(link_preview)
 }
 
-/// What was chosen for a link's card, as TDLib takes it.
-pub(crate) fn options_of(choice: &LinkCard) -> types::LinkPreviewOptions {
+/// What was chosen for the card of `text`'s link, as TDLib takes it. A size
+/// is only heeded for a link that is named: the first of the text, when the
+/// choice names none.
+pub(crate) async fn options_for(
+    choice: &LinkCard,
+    text: &types::FormattedText,
+    client_id: i32,
+) -> types::LinkPreviewOptions {
+    let mut options = options_of(choice);
+    if options.url.is_empty() && choice.large.is_some() {
+        let mut entities = text.entities.clone();
+        // Offline: the links written as they are, which the text comes without.
+        if let Ok(enums::TextEntities::TextEntities(found)) =
+            functions::get_text_entities(text.text.clone(), client_id).await
+        {
+            entities.extend(found.entities);
+        }
+        options.url = first_link(&text.text, &entities).unwrap_or_default();
+    }
+    options
+}
+
+fn first_link(text: &str, entities: &[types::TextEntity]) -> Option<String> {
+    use enums::TextEntityType as Kind;
+    let units: Vec<u16> = text.encode_utf16().collect();
+    let first = entities
+        .iter()
+        .filter(|entity| matches!(entity.r#type, Kind::Url | Kind::TextUrl(_)))
+        .min_by_key(|entity| entity.offset)?;
+    if let Kind::TextUrl(link) = &first.r#type {
+        return Some(link.url.clone());
+    }
+    let start = usize::try_from(first.offset).ok()?;
+    let end = start + usize::try_from(first.length).ok()?;
+    units.get(start..end).map(String::from_utf16_lossy)
+}
+
+fn options_of(choice: &LinkCard) -> types::LinkPreviewOptions {
     types::LinkPreviewOptions {
         is_disabled: choice.off,
         url: choice.url.clone(),
@@ -41,7 +77,8 @@ impl Client {
             return Ok(None);
         }
         let typed = crate::rich::typed(text.trim(), client_id).await;
-        match functions::get_link_preview(typed, Some(options_of(choice)), client_id).await {
+        let options = options_for(choice, &typed, client_id).await;
+        match functions::get_link_preview(typed, Some(options), client_id).await {
             Ok(enums::LinkPreview::LinkPreview(preview)) => Ok(Some(link_preview(&preview))),
             Err(error) if error.code == 404 => Ok(None),
             Err(error) => Err(public_error(error)),
@@ -108,5 +145,36 @@ fn preview_media(kind: &Type) -> Vec<Media> {
         Type::Chat(item) => one(chat_photo(&item.photo)),
         Type::User(item) => one(chat_photo(&item.photo)),
         _ => Vec::new(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_cards_link_is_the_first_of_the_text() {
+        let entity = |offset, length, kind| types::TextEntity {
+            offset,
+            length,
+            r#type: kind,
+        };
+        let url = enums::TextEntityType::Url;
+        // The emoji counts as two.
+        let text = "🎉 see a.example and b.example";
+        let plain = [entity(21, 9, url.clone()), entity(7, 9, url.clone())];
+        assert_eq!(first_link(text, &plain).as_deref(), Some("a.example"));
+        let named = enums::TextEntityType::TextUrl(types::TextEntityTypeTextUrl {
+            url: "https://c.example".into(),
+        });
+        let with_named = [entity(7, 9, url), entity(3, 3, named)];
+        assert_eq!(
+            first_link(text, &with_named).as_deref(),
+            Some("https://c.example")
+        );
+        assert_eq!(
+            first_link(text, &[entity(0, 2, enums::TextEntityType::Bold)]),
+            None
+        );
     }
 }

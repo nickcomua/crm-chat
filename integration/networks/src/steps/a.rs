@@ -310,11 +310,12 @@ pub async fn restarts_while_uploading(w: &mut World, a: Args) -> Result<()> {
                 _ => None,
             })
             .unwrap_or(false);
-        let pending = match w.find(&message).await {
-            Ok((_, found)) => found.sending == Some(Sending::Pending),
-            Err(_) => false,
+        let (listed, pending) = match w.find(&message).await {
+            Ok((_, found)) => (true, found.sending == Some(Sending::Pending)),
+            Err(_) => (false, false),
         };
         ensure!(uploading || pending, "nothing is uploading");
+        w.upload_unlisted = !listed;
         Ok(())
     })?;
     w.go_offline().await;
@@ -690,6 +691,21 @@ pub async fn sends_sticker(w: &mut World, a: Args) -> Result<()> {
     Ok(())
 }
 
+pub async fn sends_own_sticker(w: &mut World, a: Args) -> Result<()> {
+    let stickers =
+        w.a.stickers()
+            .ok_or_else(|| anyhow!("the network has no stickers"))?;
+    let chat = w.a_chat(&a.chat(0)?).await?;
+    for pack in stickers.sticker_packs(&w.aid).await? {
+        let pack = stickers.sticker_pack(&w.aid, &pack.id).await?;
+        if let Some(sticker) = pack.stickers.into_iter().next() {
+            stickers.send_sticker(&w.aid, &chat, sticker, None).await?;
+            return Ok(());
+        }
+    }
+    bail!("A has no stickers")
+}
+
 pub async fn replies(w: &mut World, a: Args) -> Result<()> {
     let message = a.msg(0)?;
     let chat_ref = w.chat_of(&message);
@@ -882,9 +898,16 @@ fn searched_for(w: &World, query: &str, from_b: bool) -> Vec<String> {
         .collect()
 }
 
-/// A real network's search finds a message a few seconds after it was
-/// sent: searches again until it finds all of `texts`, then takes what it
-/// finds.
+/// How long a network may take to find a message it was just sent (Discord
+/// took more than half a minute, live).
+const INDEXED: Duration = Duration::from_secs(120);
+/// The longest wait between two searches. Discord refuses more than a few in
+/// a row.
+const SEARCH_AGAIN: Duration = Duration::from_secs(8);
+
+/// A real network's search finds a message some time after it was sent:
+/// searches again, less and less often, until it finds all of `texts` or
+/// [`INDEXED`] is over, then takes what it finds.
 async fn search_settled<F, Fut>(
     w: &World,
     texts: &[String],
@@ -894,18 +917,20 @@ where
     F: Fn() -> Fut,
     Fut: std::future::Future<Output = Result<Vec<(String, crm_chat_core::Message)>>>,
 {
-    let settled = eventually!(crate::world::ARRIVAL, {
-        let found = search().await?;
-        let missing = texts
-            .iter()
-            .filter(|text| !found.iter().any(|(_, m)| w.is(&m.text, text)))
-            .count();
-        ensure!(missing == 0, "{missing} not found yet");
-        Ok(found)
-    });
-    match settled {
-        Ok(found) => Ok(found),
-        Err(_) => search().await,
+    let deadline = Instant::now() + INDEXED;
+    let mut wait = Duration::from_secs(1);
+    loop {
+        let answer = search().await;
+        let all = answer.as_ref().is_ok_and(|found| {
+            texts
+                .iter()
+                .all(|text| found.iter().any(|(_, m)| w.is(&m.text, text)))
+        });
+        if all || Instant::now() >= deadline {
+            return answer;
+        }
+        tokio::time::sleep(wait).await;
+        wait = (wait * 2).min(SEARCH_AGAIN);
     }
 }
 
@@ -1046,19 +1071,22 @@ pub async fn votes(w: &mut World, a: Args, count: usize) -> Result<()> {
     Ok(())
 }
 
-pub async fn creates_poll(w: &mut World, a: Args) -> Result<()> {
+/// A makes a poll with several answers, or a quiz with one right.
+pub async fn creates_poll(w: &mut World, a: Args, quiz: bool) -> Result<()> {
     let polls =
         w.a.polls()
             .ok_or_else(|| anyhow!("the network has no polls"))?;
-    let chat_ref = a.chat(2)?;
+    let chat_ref = a.chat(if quiz { 3 } else { 2 })?;
     let chat = w.a_chat(&chat_ref).await?;
+    let options = options(a.text(1));
+    let right = |option: &String| quiz && option == a.text(2);
     let poll = NewPoll {
         question: w.tag(a.text(0)),
-        options: options(a.text(1)),
+        correct: options.iter().position(right).map(|place| place as i32),
+        options,
         anonymous: false,
-        multiple: true,
-        quiz: false,
-        correct: None,
+        multiple: !quiz,
+        quiz,
         explanation: String::new(),
         duration: 0,
         open: false,

@@ -11,17 +11,21 @@
 //! | `badge` | `{chat, badge?}` | `{}`: `Verified`, `Premium`, `Scam`, `Fake`, none |
 //! | `headcount` | `{chat, online}` | `{}`: that many more are online |
 //! | `birthday` | `{chat, birthday?}` | `{}`: of the person in a private chat |
+//! | `shop` | `{chat, shop?}` | `{}`: the same, a business from now on |
 //! | `add_member` | `{chat, user}` | `{}`: the owner adds someone |
+//! | `shy` | `{chat, user}` | `{}`: someone nobody may add to it, only invite |
+//! | `take_invite` | `{chat, user}` | `{}`: they come in by the invite they were sent |
+//! | `plans` | `{chat}` | the names of what it plans |
 //! | `room` | `{chat}` | `{title, description, username, members, tags, links, asks, log, topics, topicNames, note}` |
 //! | `folder_rules` | `{account?}` | `{folders: [{id, …FolderRules}]}`, in their order |
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use async_trait::async_trait;
 use crm_chat_core::{
-    AdminAction, AdminLog, AdminRight, Badge, Birthday, ChatKind, ClearRule, EditRule, Folder,
-    FolderRules, InviteLink, JoinAsk, LinkRules, LiveEvent, Member, MemberFilter, NamedChat,
-    NamedChats, Role, Roster, Sender, ServiceEvent, TopicIcon,
+    AdminAction, AdminLog, AdminRight, Badge, Birthday, Card, CardKind, ChatKind, ClearRule,
+    EditRule, Folder, FolderRules, InviteLink, JoinAsk, LinkRules, LiveEvent, Member, MemberFilter,
+    NamedChat, NamedChats, Role, Roster, Sender, ServiceEvent, Shop, TopicIcon,
 };
 use crm_chat_network::{
     user_id, ClearHistory, EditChat, EditFolders, Error, InviteLinks, Joining, Members, Related,
@@ -31,7 +35,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
 use crate::control::{arg, arg_or, place};
-use crate::world::{name_of, ChatData, SessionData, State, Who, A, C};
+use crate::world::{name_of, ChatData, Content, SessionData, State, Who, A, C};
 use crate::MockNetwork;
 
 /// What a chat has beside its rights.
@@ -50,7 +54,10 @@ pub struct Room {
     pub online: i32,
     pub badge: Option<Badge>,
     pub birthday: Option<Birthday>,
-    pub note: String,
+    pub shop: Option<Shop>,
+    /// Those who let nobody add them, and those sent an invite.
+    pub shy: BTreeSet<String>,
+    pub invited: BTreeSet<String>,
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
@@ -205,6 +212,41 @@ impl State {
             text,
             date,
         });
+        Ok(())
+    }
+
+    /// Whether someone lets others add them to the group.
+    pub(crate) fn lets_in(&self, key: &str, user: &str) -> Result<()> {
+        if self.chat(key)?.room.shy.contains(user) {
+            return Err(Error::new(
+                "They choose who may add them to groups. Send them an invite.",
+            ));
+        }
+        Ok(())
+    }
+
+    /// Sends someone who could not be added an invite in their chat.
+    pub(crate) fn invite(&mut self, account: &str, key: &str, user: &str) -> Result<()> {
+        let room = self.chat(key)?;
+        if !room.room.shy.contains(user) {
+            return Err(Error::new("Add them: they let you"));
+        }
+        let title = room.title.clone();
+        let who = Who::device(account);
+        let chat = crate::people::dialog_key(self, who.user, user)
+            .ok_or_else(|| Error::new("There is no chat with them"))?;
+        let mut content = Content::text(&format!("Group invite: {title}"));
+        content.extras.card = Some(Card {
+            kind: CardKind::Invite,
+            title,
+            text: String::new(),
+            facts: Vec::new(),
+            media: Vec::new(),
+            locked: String::new(),
+            opens: None,
+        });
+        self.post(who, &chat, None, content)?;
+        self.chat_mut(key)?.room.invited.insert(user.to_owned());
         Ok(())
     }
 
@@ -750,18 +792,19 @@ impl ClearHistory for MockNetwork {
             if theirs {
                 let chat = state.chat_mut(&key)?;
                 chat.messages.retain(|m| !gone.contains(&m.id));
-                state.tell_a(|_, account| {
-                    let who = Who::device(account);
-                    Some(LiveEvent::Deleted {
-                        chat_id: State::chat_id(who, &key, None),
-                        message_ids: gone.iter().map(ToString::to_string).collect(),
-                        kept: Vec::new(),
-                        expired: Vec::new(),
-                    })
-                });
             } else {
                 state.delete(who, &key, &gone, everyone)?;
             }
+            // `delete` tells the other devices, as a page takes off itself the
+            // messages it picked. Which ones a cleared chat had, it is told.
+            state.tell_a(|_, account| {
+                (theirs || account == id).then(|| LiveEvent::Deleted {
+                    chat_id: State::chat_id(Who::device(account), &key, None),
+                    message_ids: gone.iter().map(ToString::to_string).collect(),
+                    kept: Vec::new(),
+                    expired: Vec::new(),
+                })
+            });
             state.refresh(&key);
             Ok(())
         })
@@ -770,6 +813,14 @@ impl ClearHistory for MockNetwork {
 
 #[async_trait]
 impl EditFolders for MockNetwork {
+    fn takes_kinds(&self) -> bool {
+        self.has(crm_chat_network::vocabulary::FOLDER_KINDS)
+    }
+
+    fn shares(&self) -> bool {
+        self.has(crm_chat_network::vocabulary::SHARE_FOLDERS)
+    }
+
     async fn folder_rules(&self, id: &str, folder: i32) -> Result<FolderRules> {
         self.read(|state| {
             let session = state.session(id)?;
@@ -803,6 +854,9 @@ impl EditFolders for MockNetwork {
             return Err(Error::new("FILTER_TITLE_EMPTY"));
         }
         let kinds = rules.contacts || rules.others || rules.groups || rules.channels || rules.bots;
+        if kinds && !self.has(crm_chat_network::vocabulary::FOLDER_KINDS) {
+            return Err(Error::new("A folder has chosen chats here, not kinds"));
+        }
         if rules.chats.is_empty() && !kinds {
             return Err(Error::new("FILTER_INCLUDE_EMPTY"));
         }
@@ -892,15 +946,6 @@ impl Related for MockNetwork {
             })
         })
     }
-
-    async fn set_note(&self, id: &str, chat_id: &str, text: &str) -> Result<()> {
-        let (key, _) = self.chat(id, chat_id)?;
-        self.write(|state| {
-            other_in(state.chat(&key)?)?;
-            state.chat_mut(&key)?.room.note = text.trim().to_owned();
-            Ok(())
-        })
-    }
 }
 
 /// The other person of a private chat.
@@ -945,11 +990,15 @@ pub(crate) fn world_op(network: &MockNetwork, op: &str, body: &Value) -> Option<
     }
     let known = [
         "ask_to_join",
+        "plans",
+        "shy",
+        "take_invite",
         "views",
         "signs",
         "badge",
         "headcount",
         "birthday",
+        "shop",
         "add_member",
         "room",
     ];
@@ -988,6 +1037,21 @@ fn change(network: &MockNetwork, op: &str, body: &Value) -> Result<Value> {
         };
         let now = state.now();
         match op {
+            "plans" => {
+                let plans = state.plans(&key)?.iter();
+                return Ok(json!(plans.map(|plan| &plan.title).collect::<Vec<_>>()));
+            }
+            "shy" => {
+                let user: String = arg(body, "user")?;
+                state.chat_mut(&key)?.room.shy.insert(user);
+            }
+            "take_invite" => {
+                let user: String = arg(body, "user")?;
+                if !state.chat_mut(&key)?.room.invited.remove(&user) {
+                    return Err(Error::new("They were sent no invite"));
+                }
+                state.put_in(&key, Who::user(&user), &user)?;
+            }
             "ask_to_join" => {
                 let ask = Ask {
                     user: arg_or(body, "user", C.to_owned())?,
@@ -1023,6 +1087,7 @@ fn change(network: &MockNetwork, op: &str, body: &Value) -> Result<Value> {
                 state.headcount(&key);
             }
             "birthday" => state.chat_mut(&key)?.room.birthday = arg_or(body, "birthday", None)?,
+            "shop" => state.chat_mut(&key)?.room.shop = arg_or(body, "shop", None)?,
             "add_member" => {
                 let user: String = arg(body, "user")?;
                 let owner = state.chat(&key)?.owner.clone();
@@ -1041,7 +1106,6 @@ fn change(network: &MockNetwork, op: &str, body: &Value) -> Result<Value> {
                     "log": chat.room.log,
                     "topics": chat.room.topics,
                     "topicNames": chat.topics,
-                    "note": chat.room.note,
                 }));
             }
         }
@@ -1103,6 +1167,25 @@ mod tests {
         assert_eq!(page.expect("banned").total, 1);
         let log = network.admin_log(A, &group, None).await.expect("log");
         assert_eq!(log.actions[0].text, "banned B");
+    }
+
+    #[tokio::test]
+    async fn who_lets_nobody_add_them_comes_by_an_invite() {
+        let network = online("shy").await;
+        let group = own(&network).await;
+        let at = json!({"chat": {"group": "Makers"}, "user": "b"});
+        assert!(network.invite_member(A, &group, "user:b").await.is_err());
+        change(&network, "shy", &at).expect("shy");
+        assert!(network.add_member(A, &group, "user:b").await.is_err());
+        assert!(change(&network, "take_invite", &at).is_err());
+        network
+            .invite_member(A, &group, "user:b")
+            .await
+            .expect("sent");
+        change(&network, "take_invite", &at).expect("in");
+        let all = MemberFilter::All;
+        let page = network.members(A, &group, all, "", None).await;
+        assert_eq!(page.expect("members").total, 2);
     }
 
     #[tokio::test]
@@ -1231,11 +1314,19 @@ mod tests {
             .await
             .expect("no such day");
         assert_eq!(kept(&network), before);
+        let _ = network.updates(A, true).await.expect("drained");
         network
-            .clear_history(A, &direct, 0, 0, true)
+            .clear_history(A, &direct, 0, 0, false)
             .await
             .expect("cleared");
         assert_eq!(kept(&network), 0);
+        // The device that cleared it hears which messages went.
+        let events = network.updates(A, false).await.expect("events");
+        let told = events.iter().find_map(|event| match event {
+            LiveEvent::Deleted { message_ids, .. } => Some(message_ids.len()),
+            _ => None,
+        });
+        assert_eq!(told, Some(before));
     }
 
     #[tokio::test]
@@ -1278,18 +1369,13 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn a_profile_tells_of_common_groups_and_keeps_a_note() {
+    async fn a_profile_tells_of_common_groups() {
         let network = online("related").await;
         let direct = network.read(|_| {
             let who = Who::device(A);
             State::chat_id(who, crate::world::keys::DIRECT, None)
         });
-        network
-            .set_note(A, &direct, "met in May")
-            .await
-            .expect("kept");
         let profile = network.chat_profile(A, &direct).await.expect("profile");
-        assert_eq!(profile.note, "met in May");
         let groups = network.common_groups(A, &direct, None).await;
         let groups = groups.expect("groups");
         assert_eq!(groups.total, profile.common);

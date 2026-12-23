@@ -251,6 +251,7 @@ fn sample_preview() -> crate::ChatPreview {
             number: "+1 555 0100".to_owned(),
             rcs: Some(true),
         }),
+        encrypted: false,
     }
 }
 
@@ -418,6 +419,10 @@ pub(crate) fn samples() -> Vec<(&'static str, String)> {
                 crate::AuthStep::Emoji {
                     id: "a1".to_owned(),
                     emoji: "🦊".to_owned(),
+                },
+                crate::AuthStep::PairCode {
+                    id: "a1".to_owned(),
+                    code: "ABCD2345".to_owned(),
                 },
             ]),
         ),

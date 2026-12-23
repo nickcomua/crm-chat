@@ -31,6 +31,23 @@ pub(crate) const GATEWAY: &str = "wss://gateway.facebook.com/ws/lightspeed";
 #[derive(Clone, Default)]
 pub struct Shelf(Arc<Mutex<Inner>>);
 
+impl Shelf {
+    /// The names this device knew people by. The server tells only of those
+    /// in the chats it lists, and an encrypted chat that was deleted and
+    /// written in again is not among them. What it says is taken over these.
+    pub(crate) fn remember_names(&self, names: HashMap<String, String>) {
+        let mut inner = self.0.lock().unwrap_or_else(|poison| poison.into_inner());
+        for (id, name) in names {
+            let Ok(id) = id.parse() else {
+                continue;
+            };
+            let entry = inner.contacts.entry(id).or_default();
+            entry.id = id;
+            entry.name.get_or_insert(name);
+        }
+    }
+}
+
 /// The mailbox of one account, live while its gateway socket is open.
 #[derive(Clone)]
 pub struct Mailbox {
@@ -94,6 +111,12 @@ struct MessagesRangeQuery<'a> {
     reference_message_id: &'a str,
     sync_group: i64,
     cursor: Option<&'a str>,
+}
+
+/// The web client's task that asks who someone is.
+#[derive(Serialize)]
+struct AskContact {
+    contact_id: i64,
 }
 
 /// The web client's task for a thread read up to a time.
@@ -886,6 +909,15 @@ impl Mailbox {
     pub fn contact_name(&self, user_id: &str) -> Option<String> {
         let id: i64 = user_id.parse().ok()?;
         self.lock().name_of(id)
+    }
+
+    /// Asks the server who someone is, whom none of its chats told of; the
+    /// mailbox knows their name after it.
+    pub async fn ask_contact(&self, user_id: &str) -> Result<(), Error> {
+        let contact_id = user_id
+            .parse()
+            .map_err(|_| Error::Protocol("not a person's number".to_owned()))?;
+        self.run("207", "cpq_v2", &AskContact { contact_id }).await
     }
 
     /// Who is in a chat: their ids, names and pictures.

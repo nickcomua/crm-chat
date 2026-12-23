@@ -44,6 +44,12 @@ Feature: Searching messages
     When A looks for "needle 4715" of before today in the chat with B
     Then A finds nothing
 
+  @needs:publicPosts @needs:join
+  Scenario: Finding posts of public channels by a hashtag
+    Given B posts "#telegram tips for everyone" in the channel "Test channel"
+    When A looks for public posts with "#telegram"
+    Then A finds a public post with "#telegram"
+
   @needs:jumpToDate
   Scenario: Going to a day in the calendar
     Given B sends "written today"

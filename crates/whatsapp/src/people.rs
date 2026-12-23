@@ -8,6 +8,7 @@
 //! - A number: the usync "exists" query (`is_on_whatsapp`), many numbers in
 //!   one query, as WhatsApp Web checks a contact list. A name finds only the
 //!   account's own address book: WhatsApp has no directory of people.
+//! - A username, written with its `@`: the usync query by username.
 //! - A person's "about" (`bio.rs`) and the block list when their
 //!   profile opens; blocking and unblocking (`blocklist` IQ).
 //! - Profile pictures: `pictures.rs`.
@@ -21,15 +22,15 @@
 //!   `mark_as_read`, never called for a status, does), so the poster's
 //!   viewer list does not show this account. A reply goes into the dialog
 //!   with the poster, quoting the status (`contextInfo.remoteJid` is
-//!   `status@broadcast`), as WhatsApp's own reply does. Status likes are
-//!   left off: they are a protocol of their own.
+//!   `status@broadcast`), as WhatsApp's own reply does. This account's own
+//!   status updates and likes: `statuses.rs`.
 
 use crm_chat_core as core;
 use whatsapp_rust::prelude::Jid;
 use whatsapp_rust::proto_helpers::{build_quote_context, MessageBuilderExt};
 use whatsapp_rust::waproto::codec;
 use whatsapp_rust::waproto::whatsapp as wa;
-use whatsapp_rust::{ClearChatOptions, MediaDeletion, StarredMessages};
+use whatsapp_rust::{ClearChatOptions, MediaDeletion, StarredMessages, UsernameLookup};
 
 use crate::live::{self, Incoming};
 use crate::page::{local, namespaced, Accounts, FILES};
@@ -42,6 +43,8 @@ use crate::{ids, parse_chat, view, wa_error, ChatKind, Error, Message, Receipt, 
 pub(crate) const STATUS_CHAT: &str = "status@broadcast";
 /// How long a status update is up: WhatsApp's day.
 pub const STATUS_LIFETIME: i64 = 24 * 60 * 60;
+/// The shortest username WhatsApp takes a question about.
+const USERNAME_MIN: usize = 3;
 
 /// Someone as this device and WhatsApp know them.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -49,6 +52,8 @@ pub struct Someone {
     /// Their dialog's key: the phone-number JID when known, else the LID.
     pub key: String,
     pub name: String,
+    /// Without an `@`, when they were found by it.
+    pub username: String,
     /// `+<digits>` for a phone-number JID.
     pub phone: String,
     /// Their "about", when it was asked for and they share it.
@@ -77,31 +82,50 @@ fn number(text: &str) -> Option<String> {
     (only_number && digits.len() >= 7).then_some(digits)
 }
 
-/// Keeps a status update a contact posted. Nothing is shown or counted, and
-/// nothing is told to anybody.
+/// The username typed with its `@`, and the key some accounts want with it
+/// ("@ann 1234").
+fn username(text: &str) -> Option<(&str, Option<&str>)> {
+    let mut words = text.strip_prefix('@')?.split_whitespace();
+    let name = words.next()?;
+    let key = words.next();
+    let digits = |key: &str| key.chars().all(|c| c.is_ascii_digit());
+    (words.next().is_none() && key.is_none_or(digits)).then_some((name, key))
+}
+
+/// Keeps a status update a contact posted, or this account from another of
+/// its devices. Nothing is shown or counted, and nothing is told to anybody.
 pub(crate) fn on_status(
     inner: &Inner,
     info: &whatsapp_rust::types::message::MessageInfo,
     message: &wa::Message,
 ) -> Result<(), Error> {
     let ts = info.timestamp.as_secs();
-    if info.source.is_from_me || ts < now() - STATUS_LIFETIME {
+    if ts < now() - STATUS_LIFETIME {
         return Ok(());
     }
-    let sender = ids::bare(&info.source.sender).to_string();
+    let from_me = info.source.is_from_me;
+    let sender = if from_me {
+        String::new()
+    } else {
+        ids::bare(&info.source.sender).to_string()
+    };
     let id = info.id.as_str().to_owned();
     inner
         .store
         .write(|db| {
-            if !info.push_name.is_empty() {
+            if !from_me && !info.push_name.is_empty() {
                 db.set_push_name(&sender, &info.push_name)?;
             }
             let incoming = Incoming {
                 id: &id,
                 sender: &sender,
-                from_me: false,
+                from_me,
                 ts,
-                receipt: Receipt::None,
+                receipt: if from_me {
+                    Receipt::Sent
+                } else {
+                    Receipt::None
+                },
                 server_id: None,
             };
             live::apply_content(db, STATUS_CHAT, ChatKind::Group, &incoming, message)?;
@@ -130,7 +154,7 @@ pub(crate) fn person(account: &str, someone: &Someone) -> core::Person {
     core::Person {
         user: someone.key.clone(),
         name: someone.name.clone(),
-        username: String::new(),
+        username: someone.username.clone(),
         phones: Some(someone.phone.clone())
             .filter(|phone| !phone.is_empty())
             .into_iter()
@@ -239,8 +263,30 @@ impl WhatsApp {
             .collect())
     }
 
-    /// People by a number (asking WhatsApp), or by a name in the account's
-    /// address book (asking nobody).
+    /// Who has a username. WhatsApp limits accounts that look up many.
+    async fn by_username(&self, name: &str, key: Option<&str>) -> Result<Vec<Someone>, Error> {
+        let client = self.ready_client().await?;
+        let found = client.contacts().find_by_username(name, key).await;
+        match found.map_err(wa_error)? {
+            UsernameLookup::Found(user) => {
+                let mut someone = self.someone(user.pn_jid.as_ref().unwrap_or(&user.jid))?;
+                someone.username = user
+                    .username
+                    .map_or_else(|| name.to_owned(), |name| name.to_string());
+                if someone.name.is_empty() || someone.name == ids::phone(&user.jid) {
+                    someone.name = format!("@{}", someone.username);
+                }
+                Ok(vec![someone])
+            }
+            UsernameLookup::KeyRequired { .. } => Err(Error::Unsupported(format!(
+                "They are found only with their key: write \"@{name} 1234\", with their numbers"
+            ))),
+            _ => Ok(Vec::new()),
+        }
+    }
+
+    /// People by a number or a username with its `@` (asking WhatsApp), or
+    /// by a name in the account's address book (asking nobody).
     pub async fn find_people(&self, query: &str) -> Result<Vec<Someone>, Error> {
         let query = query.trim();
         if query.is_empty() {
@@ -252,6 +298,13 @@ impl WhatsApp {
                 found.push(self.someone(&jid)?);
             }
             return Ok(found);
+        }
+        if query.starts_with('@') {
+            // One still being typed is nobody's yet.
+            return match username(query).filter(|(name, _)| name.len() >= USERNAME_MIN) {
+                Some((name, key)) => self.by_username(name, key).await,
+                None => Ok(Vec::new()),
+            };
         }
         let words = query.to_lowercase();
         let mut found = Vec::new();
@@ -295,6 +348,9 @@ impl WhatsApp {
     /// Deletes a chat on every device of the account; a group is left
     /// first. The other side keeps theirs.
     pub async fn delete_chat(&self, chat_id: &str) -> Result<(), Error> {
+        if crate::channels::is(chat_id) {
+            return self.unfollow(chat_id).await;
+        }
         let client = self.ready_client().await?;
         let jid = parse_chat(chat_id)?;
         if ids::chat_kind(&jid, &self.inner.own().jids()) == Some(ChatKind::Group) {
@@ -319,6 +375,11 @@ impl WhatsApp {
     /// Empties a chat on every device of the account; it stays in the list,
     /// and the other side keeps theirs. What others deleted before is kept.
     pub async fn clear_chat(&self, chat_id: &str) -> Result<(), Error> {
+        if crate::channels::is(chat_id) {
+            return Err(Error::Unsupported(
+                "A channel's posts are WhatsApp's to keep: they cannot be cleared".into(),
+            ));
+        }
         let client = self.ready_client().await?;
         let target = self.app_state_jid(&client, chat_id).await?;
         let newest = self
@@ -343,6 +404,11 @@ impl WhatsApp {
     /// Mutes a chat for so many seconds from now, on every device of the
     /// account.
     pub async fn mute_for(&self, chat_id: &str, seconds: u32) -> Result<(), Error> {
+        if crate::channels::is(chat_id) {
+            return Err(Error::Unsupported(
+                "WhatsApp mutes a channel for good or not at all".into(),
+            ));
+        }
         let client = self.ready_client().await?;
         let target = self.app_state_jid(&client, chat_id).await?;
         let until = now() + i64::from(seconds);
@@ -358,6 +424,7 @@ impl WhatsApp {
     /// ones are dropped here.
     fn statuses(&self) -> Result<Vec<(String, Vec<MessageRow>)>, Error> {
         let since = now() - STATUS_LIFETIME;
+        let me = self.account().map(|account| account.id);
         let rows = self
             .inner
             .store
@@ -368,7 +435,11 @@ impl WhatsApp {
                     if row.deleted {
                         continue;
                     }
-                    let poster = view::person_key(db, &row.sender)?;
+                    let poster = match (row.from_me, &me) {
+                        (true, Some(me)) => me.clone(),
+                        (true, None) => continue,
+                        (false, _) => view::person_key(db, &row.sender)?,
+                    };
                     rows.push((poster, row));
                 }
                 Ok(rows)
@@ -378,7 +449,7 @@ impl WhatsApp {
     }
 
     /// A status update as a message.
-    fn status_message(&self, row: &MessageRow) -> Result<Message, Error> {
+    pub(crate) fn status_message(&self, row: &MessageRow) -> Result<Message, Error> {
         self.inner
             .store
             .read(|db| view::message(db, row, ChatKind::Dialog))
@@ -633,19 +704,7 @@ impl Accounts {
         };
         let mut stories = Vec::with_capacity(rows.len());
         for row in rows {
-            let message = live
-                .whatsapp
-                .status_message(&row)
-                .map_err(|error| error.to_string())?;
-            let mut message = live.message(&message)?;
-            message.outgoing = false;
-            stories.push(core::Story {
-                message,
-                until: i32::try_from(row.ts + STATUS_LIFETIME).unwrap_or(i32::MAX),
-                can_reply: true,
-                can_react: false,
-                link: String::new(),
-            });
+            stories.push(live.story(&row)?);
         }
         Ok(stories)
     }
@@ -675,6 +734,16 @@ impl Accounts {
         let live = self.live(id).await?;
         live.whatsapp
             .delete_chat(local(id, chat_id)?)
+            .await
+            .map_err(|error| error.to_string())
+    }
+
+    /// Mutes a chat for so many seconds, here and on the account's other
+    /// devices.
+    pub async fn mute_for(&self, id: &str, chat_id: &str, seconds: u32) -> Result<(), String> {
+        let live = self.live(id).await?;
+        live.whatsapp
+            .mute_for(local(id, chat_id)?, seconds)
             .await
             .map_err(|error| error.to_string())
     }
@@ -851,6 +920,15 @@ mod tests {
         );
         assert_eq!(me.relation, core::Relation::Me);
         assert!(me.actions.is_empty());
+    }
+
+    #[test]
+    fn a_username_has_its_sign_and_maybe_a_key() {
+        assert_eq!(username("@ann"), Some(("ann", None)));
+        assert_eq!(username("@ann 1234"), Some(("ann", Some("1234"))));
+        assert_eq!(username("ann"), None);
+        assert_eq!(username("@ann lee"), None);
+        assert_eq!(username("@"), None);
     }
 
     fn status(id: &str, sender: &str, ts: i64) -> MessageRow {

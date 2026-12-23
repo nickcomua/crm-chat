@@ -7,10 +7,11 @@ import { Network } from './networks'
  * How a network's login goes, where it has more than one way (Discord,
  * Google Messages): a
  * QR code its phone app scans, or its own login page in a window the shell
- * opens; or a session the person pastes (`Keys`, pasteLogin.ts). The shell's
+ * opens; or a session the person pastes (`Keys`, pasteLogin.ts); or a code
+ * to type on the phone with a number (`Phone`, WhatsApp). The shell's
  * `LoginMethod` (`<network>_begin_login`'s `method`).
  */
-export const LoginMethod = Schema.Literals(['Qr', 'Window', 'Keys'])
+export const LoginMethod = Schema.Literals(['Qr', 'Window', 'Keys', 'Phone'])
 export type LoginMethod = typeof LoginMethod.Type
 
 /**
@@ -37,15 +38,19 @@ export const Login = UiSchema.TaggedEnum({
   // `method` is the way in the person chose, where the network has more
   // than one (Discord); none is the network's first. `again` is the account
   // whose person logs in again. `emoji` is the one to pick on the phone
-  // (Google Messages), '' until the phone has answered.
+  // (Google Messages), '' until the phone has answered; `code` the one to
+  // type there (WhatsApp). `beside`: the network's own website is to stay
+  // open too (Google Messages has only one at a time).
   Network: {
     network: Network,
     method: Schema.optional(LoginMethod),
     id: Schema.optional(Schema.String),
     image: Schema.optional(Schema.String),
     emoji: Schema.optional(Schema.String),
+    code: Schema.optional(Schema.String),
     keys: Schema.optional(LoginKeys),
     again: Schema.optional(Schema.String),
+    beside: Schema.optional(Schema.Boolean),
   },
 })
 export type Login = typeof Login.Type

@@ -21,6 +21,7 @@ const CHAT_MENU = [
   [/^Go to first message$/, 'firstMessage'],
   [/^Deleted messages$/, 'kept'],
   [/^Ghost mode/, 'ghost'],
+  [/^Block and report$/, 'reportSpam'],
   [/^Delete chat$/, 'deleteChat'],
 ]
 const ROW_MENU = [
@@ -94,7 +95,7 @@ export const offersSteps = [
       }, `the chat's search reads ${wanted}`)
       if (can.includes('searchOnEnter')) {
         await reads('Press Enter')
-        await field.press('Enter')
+        await w.page.press('Enter')
       }
       await reads(can.includes('wholeSearch') ? 'No results' : 'No results on this device')
     },
@@ -181,7 +182,7 @@ export const offersSteps = [
       one('own bio', (await settings.getByRole('button', { name: /^Bio of / }).count()) > 0, 'ownBio')
       one('proxy', (await settings.getByRole('button', { name: /^Proxy for / }).count()) > 0, 'proxy')
       const own = settings.getByRole('button', { name: /^Settings of / }).first()
-      const pages = [[/^Devices$/, 'devices'], [/^Name and username$/, 'ownDetails'], [/^Privacy$/, 'privacy'], [/^Blocked people$/, 'blockedList'], [/^Storage$/, 'storage'], [/^Password and login e-mail$/, 'accountPassword'], [/^Passkeys$/, 'passkeys']]
+      const pages = [[/^Devices$/, 'devices'], [/^Name and username$/, 'ownDetails'], [/^Privacy$/, 'privacy'], [/^Blocked people$/, 'blockedList'], [/^Spam$/, 'reportSpam'], [/^Storage$/, 'storage'], [/^Password and login e-mail$/, 'accountPassword'], [/^Passkeys$/, 'passkeys']]
       if ((await own.count()) > 0) {
         await own.click()
         const panel = w.page.locator('.tg-account-settings')
@@ -214,7 +215,7 @@ export const offersSteps = [
       }
       await w.page.getByRole('button', { name: 'Menu', exact: true }).click()
       await menu('Menu').waitFor({ timeout: DEFAULT })
-      compare('main menu', await entriesOf(menu('Menu')), [[/^New group$/, 'groupAdmin']])
+      compare('main menu', await entriesOf(menu('Menu')), [[/^New group$/, 'groupAdmin'], [/^Add a story$/, 'postStories']])
       await shutMenu(w, 'Menu')
 
       // A group: who is in it, and leaving it.

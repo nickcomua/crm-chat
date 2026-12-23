@@ -18,6 +18,8 @@ page says what is to come of it, and who does what.
   it honours a network's own wait and stops at a security check (`pace`).
 - **Stories** are always seen unseen: neither a call nor loading the media
   tells the author. A reply or reaction does, and only the person sends one.
+- **A story of one's own** says who will see it before it goes. Where the
+  network does not tell what the account has chosen, nothing is chosen.
 - **Own photos**: the person sets, changes, adds and deletes the photos of
   their own profile, and of a group or channel where they may, from the
   app. Adding a photo makes it the current one; deleting the current one
@@ -45,11 +47,13 @@ page says what is to come of it, and who does what.
 | `blocking` | `People::blocks` | block and unblock; not Instagram, Messenger, TikTok |
 | `matchContacts` | `MatchContacts` | which contacts are on the network |
 | `phoneBook` | `PhoneBook` | the contacts of the phone the account is on (Google Messages); `LiveEvent::Contacts` when they change |
+| `topPeople` | `TopPeople` | whom the account writes to most, as the network counts it: first in New group |
 | `profilePhotos` | `ProfilePhotos` | photos, large |
 | `ownPhotos` | `OwnPhotos` | set, add, change and delete the account's own photos and a group's or channel's |
 | `ownBio` | `OwnBio` | see and change the account's own bio; the network's length limit comes with it |
 | `groupMembers` | `GroupMembers` | who is in a group, a page at a time, with its owner and admins where the network says |
 | `stories` | `Stories` | stories, replies, reactions |
+| `postStories` | `OwnStories` | a story of one's own: who may see it, putting it up, who saw it, taking it down |
 | `posts` | `Posts` | posts on a profile |
 
 `Person::actions` says what can be done about someone now, so the page has no
@@ -105,6 +109,7 @@ kit does the rest. The others implement the traits.
 ## The shared scenarios
 
 `scenarios/people.feature`, `scenarios/stories.feature`,
+`scenarios/own-stories.feature`,
 `scenarios/profile-photos.feature`, `scenarios/bio.feature`,
 `scenarios/delete-chat.feature`, and more in `requests.feature` and
 `groups.feature`, run against every network that has the capability, on the

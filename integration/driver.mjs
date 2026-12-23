@@ -424,6 +424,11 @@ export class Locator {
     return this.driver.act(this.chain, 'click', undefined, options.timeout ?? DEFAULT_TIMEOUT)
   }
 
+  /** Ticks a checkbox that is not ticked yet. */
+  async check(options = {}) {
+    if (!(await this.evaluate(el => el.checked, undefined, options))) await this.click(options)
+  }
+
   /** A right click: the page's context menu (a long press on a phone). */
   rightClick(options = {}) {
     return this.driver.act(this.chain, 'rightClick', undefined, options.timeout ?? DEFAULT_TIMEOUT)
@@ -1452,6 +1457,8 @@ const KEYS = {
   ArrowDown: '\uE015',
   ArrowLeft: '\uE012',
   ArrowRight: '\uE014',
+  End: '\uE010',
+  Home: '\uE011',
   Shift: '\uE008',
   Control: '\uE009',
   Alt: '\uE00A',
