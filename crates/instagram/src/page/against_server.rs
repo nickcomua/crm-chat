@@ -815,19 +815,19 @@ async fn texts_written_without_a_network_go_out_once_it_is_back() {
     accounts.restore().await.unwrap();
     ready(&accounts).await;
     accounts.lose_network("acc", true).await.unwrap();
-    let send = async |text: &str| {
+    let send = async |chat: &str, text: &str| {
         accounts
-            .send_message("acc", "acc:1000", text, None)
+            .send_message("acc", chat, text, None)
             .await
             .unwrap()
     };
-    let one = send("one").await;
+    let one = send("acc:1000", "one").await;
     assert_eq!(one.sending, Some(core::Sending::Pending));
     until("the loss", async || {
         is(&accounts, core::Connection::WaitingForNetwork).await
     })
     .await;
-    let two = send("two").await;
+    let two = send("acc:1000", "two").await;
     assert_eq!(two.sending, Some(core::Sending::Pending));
     accounts
         .messages("acc", "acc:1000", None)
@@ -835,9 +835,15 @@ async fn texts_written_without_a_network_go_out_once_it_is_back() {
         .unwrap_err();
     assert_eq!(server.texts("1000"), ["hello"]);
 
+    // The client is gone before the account says it waits: another chat's waits too.
+    let live = accounts.live("acc").await.unwrap();
+    live.connection(core::Connection::Ready);
+    let three = send("acc:1001", "three").await;
+    assert_eq!(three.sending, Some(core::Sending::Pending));
+
     accounts.lose_network("acc", false).await.unwrap();
     let mut told = Vec::new();
-    until("both sent", async || {
+    until("all sent", async || {
         for event in accounts.updates("acc", true).await.unwrap() {
             match event {
                 core::LiveEvent::Sent {
@@ -850,10 +856,12 @@ async fn texts_written_without_a_network_go_out_once_it_is_back() {
                 _ => {}
             }
         }
-        told.len() == 2
+        told.len() == 3
     })
     .await;
+    told.retain(|id| *id != three.id);
     assert_eq!(told, [one.id, two.id]);
+    assert_eq!(server.texts("1001"), ["hello", "three"]);
     assert_eq!(server.texts("1000"), ["hello", "one", "two"]);
     let page = accounts.messages("acc", "acc:1000", None).await.unwrap();
     assert!(page.iter().all(|message| message.sending.is_none()));

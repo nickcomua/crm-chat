@@ -1954,14 +1954,23 @@ impl Accounts {
                 core::Connection::Connecting | core::Connection::WaitingForNetwork
             );
         if !waits {
-            let sent = live
-                .client()?
-                .send_text_as(&otid, chat, text, reply_to.map(base_id))
-                .await;
-            match sent {
-                Ok(message_id) => return Ok(live.sent(&message_id, text, reply_to)),
-                Err(Error::Http(_)) => {}
-                Err(error) => return Err(shown(error)),
+            let client = match live.client() {
+                Ok(client) => Some(client),
+                // Only for now: between two connections there is none.
+                Err(_) if matches!(state, core::Connection::Ready | core::Connection::Updating) => {
+                    None
+                }
+                Err(error) => return Err(error),
+            };
+            if let Some(client) = client {
+                let sent = client
+                    .send_text_as(&otid, chat, text, reply_to.map(base_id))
+                    .await;
+                match sent {
+                    Ok(message_id) => return Ok(live.sent(&message_id, text, reply_to)),
+                    Err(Error::Http(_)) => {}
+                    Err(error) => return Err(shown(error)),
+                }
             }
         }
         Ok(live.queue(otid, chat, text, reply_to))

@@ -214,6 +214,15 @@ async fn pass(
                 }
             })
         })
+        // One that failed without a network does not leave the next one so.
+        .after(|_, _, _, _, world| {
+            Box::pin(async {
+                if let Some(world) = world.filter(|world| world.network_lost) {
+                    let _ = world.a.lose_network(&world.aid, false).await;
+                    let _ = world.a.network_changed(&world.aid).await;
+                }
+            })
+        })
         .with_cli(cucumber::cli::Opts::<_, _, _, cucumber::cli::Empty>::default())
         .given(any.clone(), steps::dispatch)
         .when(any.clone(), steps::dispatch)
