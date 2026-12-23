@@ -421,7 +421,7 @@ struct Live {
     /// Each chat's pinned messages, once the chat was read.
     pins: Mutex<HashMap<String, Vec<chats::Pin>>>,
     /// Who types now.
-    typists: typing::Typists,
+    typists: Mutex<typing::Typists>,
     /// Who is active now, and whether this account shows as it.
     activity: Arc<presence::Activity>,
     looks: themes::Looks,

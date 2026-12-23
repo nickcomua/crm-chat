@@ -357,6 +357,20 @@ async fn typing_shows_both_ways_and_ends_with_the_message() {
         activity(&told, core::Activity::Cancel)
     })
     .await;
+    // Her typing that is heard only now is of the message that is here: not
+    // shown. Another's is.
+    told.clear();
+    server.types("1000", "5000", true);
+    server.types("1000", "5001", true);
+    until("another types", async || {
+        told.extend(accounts.updates("acc", true).await.unwrap());
+        told.iter().any(|event| {
+            matches!(event, core::LiveEvent::Activity(of) if of.sender_id == "5001"
+                && of.action == core::Activity::Typing)
+        })
+    })
+    .await;
+    assert!(!activity(&told, core::Activity::Typing));
     // This account's own, from another device, is not shown.
     server.types("1000", ME, true);
 
@@ -475,6 +489,14 @@ async fn an_account_with_its_activity_off_says_and_sees_nothing() {
     tokio::time::sleep(std::time::Duration::from_millis(200)).await;
     assert!(server.activity().is_empty());
     assert!(!server.is_active(&[("71001", true, 0)], true));
+    // And the page can say why.
+    let known = accounts.presence("acc", "acc:1001").await.unwrap();
+    assert_eq!(known, core::Presence::Off);
+    let events = accounts.updates("acc", true).await.unwrap();
+    assert!(
+        events.iter().any(|event| matches!(event,
+        core::LiveEvent::Status { chat_id, status: core::Presence::Off } if chat_id == "acc:1001"))
+    );
     over(root, accounts).await;
 }
 
@@ -534,7 +556,13 @@ async fn a_sticker_of_the_panel_is_sent_by_its_id() {
     let names: Vec<&str> = calls.iter().map(|(name, _)| name.as_str()).collect();
     // The panel is asked for once.
     assert_eq!(names, [stickers::TRAY.name, stickers::SEND.name]);
+    assert_eq!(calls[0].1, json!({"search_query": ""}));
     assert_eq!(calls[1].1["data"]["sticker_id"], "72");
+    assert_eq!(calls[1].1["data"]["ig_thread_igid"], "1000");
+    assert_eq!(
+        calls[1].1["data"]["offline_threading_id"],
+        calls[1].1["send_data"]["offline_threading_id"]
+    );
     assert_eq!(calls[1].1["send_data"]["thread_id"], "1000");
     assert_eq!(calls[1].1["send_data"]["reply_to_message_id"], "mid.1");
     // As the chat has it.
