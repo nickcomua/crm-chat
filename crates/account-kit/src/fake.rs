@@ -142,7 +142,7 @@ impl Server {
         self.0.lock().unwrap_or_else(|e| e.into_inner())
     }
 
-    /// Sends and logins fail while on.
+    /// Sends, read marks and logins fail while on.
     pub fn refuse(&self, on: bool) {
         self.world().refuse = on;
     }
@@ -160,6 +160,15 @@ impl Server {
     /// The person taps an emoji on the phone: the right one, or another.
     pub fn tap(&self, right: bool) {
         self.world().tapped = Some(right);
+    }
+
+    /// How many read marks reached the network.
+    pub fn read_marks(&self) -> usize {
+        let world = self.world();
+        let marks = world.log.iter();
+        marks
+            .filter(|(_, _, wire)| matches!(wire, Wire::Read(_)))
+            .count()
     }
 
     pub fn drop_connection(&self, who: &str) {
@@ -544,11 +553,15 @@ impl Client for FakeClient {
             at,
             pending: false,
             link: None,
+            expires: None,
             extra: serde_json::Value::Null,
         })
     }
 
     async fn read(&self, chat: &str, newest: &Message, _read: &[Message]) -> Result<()> {
+        if self.server.world().refuse {
+            return Err(Error::new("refused"));
+        }
         self.server
             .publish(self.hub.me(), &self.theirs(chat), Wire::Read(newest.at));
         Ok(())

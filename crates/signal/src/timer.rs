@@ -64,12 +64,11 @@ pub fn start(hub: &Hub, message: &Message, from: i64) -> Result<()> {
     {
         return Ok(());
     }
-    expiring.push((
-        message.chat.clone(),
-        message.id.clone(),
-        from + seconds * 1000,
-    ));
-    hub.keep(EXPIRING, &json!(expiring).to_string())
+    let ends = from + seconds * 1000;
+    expiring.push((message.chat.clone(), message.id.clone(), ends));
+    hub.keep(EXPIRING, &json!(expiring).to_string())?;
+    let rows = parts(hub, &message.chat, &message.id)?;
+    hub.expires(&message.chat, &rows, ends)
 }
 
 /// Marks the messages whose time is up at `now` (milliseconds).
@@ -194,6 +193,11 @@ mod tests {
         start(hub, &first, 9000).expect("runs already");
         sweep(hub, 10_999).expect("swept");
         let now = |id: &str| hub.find_message(CHAT, id).expect("read").expect("there");
+        for id in ["5-ann", "5-ann/2"] {
+            let shown = hub.showing(&now(id)).expect("shown");
+            assert_eq!(shown.expires, Some(11), "ten seconds from being read");
+        }
+        assert_eq!(now("6-ann").expires, None, "not read yet");
         assert!(!now("5-ann").expired);
         sweep(hub, 11_000).expect("swept");
         for message in [&first, &second] {

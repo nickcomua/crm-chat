@@ -164,6 +164,9 @@ pub struct Message {
     /// a mark ([`crate::Hub::expired`]).
     #[serde(default)]
     pub expired: bool,
+    /// When its disappearing timer ends, once that runs ([`crate::Hub::expires`]).
+    #[serde(default)]
+    pub expires: Option<i64>,
     #[serde(default)]
     pub reply: Option<Reply>,
     /// Pinned in its chat; [`Chat::pins`] has it too.

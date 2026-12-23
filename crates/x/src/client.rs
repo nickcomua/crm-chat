@@ -888,6 +888,7 @@ impl Online {
             },
             pending: false,
             link: None,
+            expires: None,
             extra: Value::Null,
         })
     }

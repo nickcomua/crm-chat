@@ -29,7 +29,7 @@ use crm_chat_network::{Error, LoginKind, LoginMethod, Markup, Result};
 use futures::future::LocalBoxFuture;
 use futures::StreamExt;
 use presage::libsignal_service::configuration::SignalServers;
-use presage::libsignal_service::content::{Content, ContentBody};
+use presage::libsignal_service::content::{AttachmentPointerFlags, Content, ContentBody};
 use presage::libsignal_service::groups_v2::Role as GroupRole;
 use presage::libsignal_service::prelude::{
     AttachmentPointer, GroupMasterKey, GroupSecretParams, MessageSenderError, ProtobufMessage,
@@ -155,6 +155,14 @@ static FEATURES: Features = Features {
     ..Features::NONE
 };
 
+/// The waits before what could not be sent, for nothing answered, is tried
+/// again.
+const AGAIN: [Duration; 3] = [
+    Duration::from_secs(1),
+    Duration::from_secs(3),
+    Duration::from_secs(9),
+];
+
 type SignalError = presage::Error<StoreError>;
 type SignalManager = Manager<SignalStore, Registered>;
 
@@ -239,6 +247,58 @@ fn unlinked(error: &SignalError) -> bool {
         error,
         SignalError::ServiceError(ServiceError::Unauthorized) | SignalError::NotYetRegisteredError
     )
+}
+
+/// Whether nothing answered, as where there is no network; an answer that
+/// refuses, or asks to wait, is something else.
+fn unreached(error: &SignalError) -> bool {
+    /// A system's error (no route, no such name, refused) below it all.
+    fn below(error: &(dyn std::error::Error + 'static)) -> bool {
+        std::iter::successors(Some(error), |error| error.source())
+            .any(|error| error.is::<std::io::Error>())
+    }
+    let error = match error {
+        SignalError::ServiceError(error) => error,
+        SignalError::MessageSenderError(error) => match error.as_ref() {
+            MessageSenderError::ServiceError(error) => error,
+            _ => return false,
+        },
+        _ => return false,
+    };
+    match error {
+        ServiceError::IO(_) | ServiceError::Timeout { .. } => true,
+        ServiceError::WsError(error) => below(&**error),
+        ServiceError::Http(error) => below(error),
+        ServiceError::Grpc(error) => below(&**error),
+        _ => false,
+    }
+}
+
+/// The type a file goes out with. Signal has no mark for "as a file": its
+/// apps show by the type alone, so a picture or video sent as a file has to
+/// be of none they know.
+fn sent_type(kind: MediaKind, mime: String) -> String {
+    let shown = mime.starts_with("image/") || mime.starts_with("video/");
+    if kind == MediaKind::Document && shown {
+        return "application/octet-stream".to_owned();
+    }
+    mime
+}
+
+/// Runs `attempt` until something answers, after each of `waits` once more.
+// The size of the library's own error.
+#[allow(clippy::result_large_err)]
+async fn again<T>(
+    waits: &[Duration],
+    mut attempt: impl AsyncFnMut() -> Result<T, SignalError>,
+) -> Result<T, SignalError> {
+    for wait in waits {
+        match attempt().await {
+            Err(error) if unreached(&error) => tokio::time::sleep(*wait).await,
+            over => return over,
+        }
+    }
+    attempt().await
 }
 
 /// Starts a thread presage can run on, and `main` on it.
@@ -1131,6 +1191,8 @@ impl Worker {
         let failed = |error: SignalError| {
             if unlinked(&error) {
                 End::LoggedOut
+            } else if unreached(&error) {
+                End::Unreached(error.to_string())
             } else {
                 End::Lost(error.to_string())
             }
@@ -1771,11 +1833,24 @@ impl Worker {
         time: u64,
     ) -> Result<Content> {
         let mut manager = self.manager().await.map_err(|e| say(&e))?;
-        let sent = match thread {
-            Thread::Contact(id) => Box::pin(manager.send_message(*id, body, time)).await,
-            Thread::Group(key) => Box::pin(manager.send_message_to_group(key, body, time)).await,
+        let body: ContentBody = body.into();
+        // Typing told late would be untrue, and for a read mark the kit asks
+        // first whether it may still go.
+        let waits: &[Duration] = match &body {
+            ContentBody::DataMessage(_) | ContentBody::EditMessage(_) => &AGAIN,
+            ContentBody::SynchronizeMessage(sync) if sync.read.is_empty() => &AGAIN,
+            _ => &[],
         };
-        sent.map_err(|error| say(&error))
+        // Sending has a connection of its own, which breaks now and then
+        // while the other stands. The time names the message: one that did
+        // arrive is not shown twice.
+        let sent = again(waits, async || match thread {
+            Thread::Contact(id) => Box::pin(manager.send_message(*id, body.clone(), time)).await,
+            Thread::Group(key) => {
+                Box::pin(manager.send_message_to_group(key, body.clone(), time)).await
+            }
+        });
+        sent.await.map_err(|error| say(&error))
     }
 
     pub(crate) async fn post(&self, chat: &str, body: impl Into<ContentBody>) -> Result<Content> {
@@ -1791,7 +1866,7 @@ impl Worker {
     async fn upload(&self, file: OutFile) -> Result<AttachmentPointer> {
         let size = |value: i32| u32::try_from(value).ok().filter(|value| *value > 0);
         let spec = AttachmentSpec {
-            content_type: file.mime,
+            content_type: sent_type(file.kind, file.mime),
             length: file.bytes.len(),
             file_name: (file.kind != MediaKind::Voice).then_some(file.name),
             preview: None,
@@ -1802,11 +1877,18 @@ impl Worker {
             caption: None,
             blur_hash: None,
         };
+        let gif = file.kind == MediaKind::Animation;
         let manager = self.manager().await.map_err(|e| say(&e))?;
-        Box::pin(manager.upload_attachment(spec, file.bytes))
+        let mut pointer = Box::pin(manager.upload_attachment(spec, file.bytes))
             .await
             .map_err(|error| say(&error))?
-            .map_err(|error| Error::new(format!("The file could not be sent: {error}")))
+            .map_err(|error| Error::new(format!("The file could not be sent: {error}")))?;
+        // The library has no word for it; else it is a plain video to others.
+        if gif {
+            let flags = pointer.flags.unwrap_or(0);
+            pointer.flags = Some(flags | AttachmentPointerFlags::Gif as u32);
+        }
+        Ok(pointer)
     }
 
     async fn send(&self, message: Outgoing) -> Result<Sent> {
@@ -1832,7 +1914,11 @@ impl Worker {
         if sticker.is_some() {
             attachments.clear();
         }
-        let time = self.now();
+        // Tried before, it may have arrived all the same: the same time then,
+        // so that nobody sees it twice.
+        let tried = format!("tried/{}", message.local);
+        let before = self.hub.kept(&tried).and_then(|time| time.parse().ok());
+        let time = before.unwrap_or_else(|| self.now());
         let (mut text, ranges) = ranges(&message.text, &message.entities);
         let poll = message.poll.as_ref();
         let poll = poll.map(|poll| polls::made(&message.text, poll));
@@ -1862,9 +1948,14 @@ impl Worker {
             timestamp: Some(time),
             ..Default::default()
         };
-        let sent = self
-            .post_at(&self.thread(&message.chat)?, data, time)
-            .await?;
+        let thread = self.thread(&message.chat)?;
+        let sent = match self.post_at(&thread, data, time).await {
+            Ok(sent) => sent,
+            Err(error) => {
+                self.hub.keep(&tried, &time.to_string())?;
+                return Err(error);
+            }
+        };
         // presage added the chat's timer, and the card of the first link where
         // the person's phone has link previews on.
         let (timer, link) = match &sent.body {
@@ -1900,6 +1991,8 @@ impl Worker {
             at,
             pending: false,
             link,
+            // One's own runs from when it was sent.
+            expires: timer.map(|seconds| at + i64::from(seconds) * 1000),
             extra,
         })
     }
@@ -2139,6 +2232,80 @@ fn encode(bytes: &[u8]) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_where_nothing_answered_it_is_tried_soon_again() {
+        let dns = std::io::Error::other("no such name");
+        assert!(unreached(&ServiceError::IO(dns).into()));
+        let limit = ServiceError::RateLimitExceeded { retry_after: None };
+        for answered in [limit, ServiceError::ServerRejected] {
+            assert!(!unreached(&answered.into()));
+        }
+    }
+
+    #[tokio::test]
+    async fn what_arrived_though_no_answer_came_is_one_message_there() {
+        let dir = std::env::temp_dir().join(format!(
+            "crm-chat-signal-again-{}",
+            crm_chat_account_kit::files::random_hex(8)
+        ));
+        let theirs = Hub::for_test("s", &dir, "me").expect("a hub");
+        let (time, me) = (5, Uuid::from_u128(7));
+        let arrive = || {
+            let message = Message {
+                id: message_id(time, me),
+                chat: me.to_string(),
+                at: 5,
+                sender: me.to_string(),
+                text: "once".to_owned(),
+                ..Message::default()
+            };
+            theirs.message(message, None).expect("kept");
+        };
+        let mut tries = 0;
+        let waits = [Duration::from_millis(1); 3];
+        let sent = again(&waits, async || {
+            tries += 1;
+            arrive();
+            if tries < 3 {
+                return Err(ServiceError::IO(std::io::Error::other("reset")).into());
+            }
+            Ok(())
+        });
+        sent.await.expect("answered in the end");
+        assert_eq!(tries, 3);
+        assert_eq!(theirs.chats().expect("chats").len(), 1);
+        let last = theirs.last_message(&me.to_string()).expect("read");
+        assert_eq!(last.expect("there").text, "once");
+        assert_eq!(theirs.count_for_test(&me.to_string()), 1);
+        // An answer that refuses is not asked again.
+        let mut tries = 0;
+        let refused = again(&AGAIN, async || {
+            tries += 1;
+            Err::<(), _>(ServiceError::RateLimitExceeded { retry_after: None }.into())
+        });
+        assert!(refused.await.is_err());
+        assert_eq!(tries, 1);
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn a_picture_sent_as_a_file_comes_as_one() {
+        for (kind, mime, wanted) in [
+            (MediaKind::Document, "image/jpeg", MediaKind::Document),
+            (MediaKind::Document, "video/mp4", MediaKind::Document),
+            (MediaKind::Photo, "image/jpeg", MediaKind::Photo),
+            (MediaKind::Video, "video/mp4", MediaKind::Video),
+        ] {
+            let sent = AttachmentPointer {
+                content_type: Some(sent_type(kind, mime.to_owned())),
+                ..Default::default()
+            };
+            assert_eq!(convert::kind(&sent), wanted);
+        }
+        let pdf = sent_type(MediaKind::Document, "application/pdf".to_owned());
+        assert_eq!(pdf, "application/pdf");
+    }
 
     #[test]
     fn only_a_code_that_ran_out_is_followed_by_another() {
