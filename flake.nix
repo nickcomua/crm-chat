@@ -256,6 +256,7 @@
             doCheck = false;
             buildPhaseCargoCommand = ''
               cargo test --no-run -p crm-chat-core -p crm-chat-telegram --locked
+              cargo test --no-run -p tdlib-rs --no-default-features --features pkg-config --lib --locked
               cargo test --no-run -p crm-chat-integration-desktop --locked
               cargo build -p crm-chat-integration-desktop --locked
               cargo test --no-run -p crm-chat-network -p crm-chat-webpush -p crm-chat-chrome-net -p crm-chat-integration-networks --locked
@@ -813,6 +814,7 @@
             buildPhaseCargoCommand = ''
               export LD_LIBRARY_PATH=${tdlib}/lib:${pkgs.lib.makeLibraryPath [pkgs.zlib pkgs.stdenv.cc.cc.lib]}
               cargo test -p crm-chat-core -p crm-chat-telegram --locked
+              cargo test -p tdlib-rs --no-default-features --features pkg-config --lib --locked
               # Offline half of the desktop integration test. Credentials and
               # saved accounts stay in the integration-test app (network, BWS).
               cargo test -p crm-chat-integration-desktop --locked
