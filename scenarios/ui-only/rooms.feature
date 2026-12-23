@@ -32,3 +32,9 @@ Feature: Badges, head counts and many chats at once
     And B sends "unread two" in the group "Test group"
     And A marks all chats read
     Then no chat is unread
+
+  @needs:topicRules @needs:members @needs:slowMode
+  Scenario: What may be written in one topic is set from the topic list
+    Given A has the forum "Own forum" of its own
+    When A sets slow mode of "30 seconds" in the topic "General" of the forum "Own forum"
+    Then the forum "Own forum" has slow mode of 30 seconds

@@ -15,6 +15,7 @@
 //! network contract (`crm-chat-network`).
 
 pub mod account;
+pub mod audit;
 pub mod bots;
 pub mod client;
 pub mod embeds;
@@ -23,6 +24,7 @@ pub mod gateway;
 pub mod gifs;
 pub mod inbox;
 pub mod joining;
+pub mod members;
 pub mod model;
 pub mod network;
 pub mod page;

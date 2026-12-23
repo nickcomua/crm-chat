@@ -88,6 +88,8 @@
 //! | `writeRules` | [`WriteRules`](crate::WriteRules) | yes |
 //! | `moderation` | [`Moderation`](crate::Moderation) | yes |
 //! | `groupRules` | [`Moderation::rules`](crate::Moderation::rules) | yes |
+//! | `groupModeration` | [`Moderation::moderates_groups`](crate::Moderation::moderates_groups) | no |
+//! | `topicRules` | [`Moderation::rules_of_topics`](crate::Moderation::rules_of_topics) | yes |
 //! | `slowMode` | [`Moderation::slows`](crate::Moderation::slows) | yes |
 //! | `kindRights` | [`Moderation::refuses_kinds`](crate::Moderation::refuses_kinds) | |
 //! | `limitMembers` | [`Moderation::limits_members`](crate::Moderation::limits_members) | yes |
@@ -301,6 +303,8 @@ pub const SPEECH_TO_TEXT: &str = "speechToText";
 pub const WRITE_RULES: &str = "writeRules";
 pub const MODERATION: &str = "moderation";
 pub const GROUP_RULES: &str = "groupRules";
+pub const TOPIC_RULES: &str = "topicRules";
+pub const GROUP_MODERATION: &str = "groupModeration";
 pub const SLOW_MODE: &str = "slowMode";
 pub const KIND_RIGHTS: &str = "kindRights";
 pub const LIMIT_MEMBERS: &str = "limitMembers";
@@ -616,6 +620,8 @@ pub const ALL: &[&str] = &[
     MEMBER_TAGS,
     ADMIN_LOG,
     MANY_LINKS,
+    TOPIC_RULES,
+    GROUP_MODERATION,
     GHOST,
     HIDE_ONLINE,
     PHOTOS,
@@ -778,6 +784,7 @@ pub const PAGE_FEATURES: &[&str] = &[
     MEMBER_TAGS,
     ADMIN_LOG,
     MANY_LINKS,
+    TOPIC_RULES,
 ];
 
 /// The capabilities a network has, by name.
@@ -1095,6 +1102,8 @@ impl Capabilities {
             (ADMIN_RIGHTS, runs(&|r| r.chooses_rights())),
             (MEMBER_TAGS, runs(&|r| r.tags_members())),
             (ADMIN_LOG, runs(&|r| r.logs_admins())),
+            (TOPIC_RULES, runs(&|r| r.rules_of_topics())),
+            (GROUP_MODERATION, runs(&|r| r.moderates_groups())),
             (
                 MANY_LINKS,
                 network.invites().is_some_and(|links| links.many_links()),

@@ -24,7 +24,6 @@ pub trait WriteRules: MaybeSendSync {
 #[cfg_attr(not(target_os = "emscripten"), async_trait)]
 #[cfg_attr(target_os = "emscripten", async_trait(?Send))]
 pub trait Moderation: MaybeSendSync {
-
     /// Makes `user` an admin, a plain member again, limited or banned;
     /// `Role::Left` removes someone who may come back.
     async fn set_role(&self, id: &str, chat_id: &str, user: &str, role: Role) -> Result<()>;
@@ -44,6 +43,20 @@ pub trait Moderation: MaybeSendSync {
     /// [`group_rules`](Self::group_rules) and
     /// [`set_refused`](Self::set_refused). By default they do.
     fn rules(&self) -> bool {
+        true
+    }
+
+    /// Whether these rules and slow mode are of each topic of a forum, and
+    /// not of the forum (`topicRules`): they are asked and set with the
+    /// topic's chat id. By default they are the group's.
+    fn rules_of_topics(&self) -> bool {
+        false
+    }
+
+    /// Whether this holds for the groups the app itself makes
+    /// (`groupModeration`), and not only for those met elsewhere. By default
+    /// it does.
+    fn moderates_groups(&self) -> bool {
         true
     }
 

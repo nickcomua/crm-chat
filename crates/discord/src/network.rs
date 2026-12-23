@@ -287,6 +287,10 @@ impl Network for Accounts {
         Some(self)
     }
 
+    fn members_of(&self) -> Option<&dyn crm_chat_network::Members> {
+        Some(self)
+    }
+
     fn own_names(&self) -> Option<&dyn crm_chat_network::OwnNames> {
         Some(self)
     }
@@ -645,6 +649,11 @@ impl GroupAdmin for Accounts {
 #[cfg_attr(not(target_os = "emscripten"), crm_chat_network::async_trait)]
 #[cfg_attr(target_os = "emscripten", crm_chat_network::async_trait(?Send))]
 impl Edits for Accounts {
+    /// The words of a message with files are its text.
+    fn captions(&self) -> bool {
+        true
+    }
+
     async fn edit_message(
         &self,
         id: &str,
@@ -848,6 +857,7 @@ mod tests {
                 "writeRules",
                 "moderation",
                 "groupRules",
+                "members",
                 "suggestMentions",
                 "whoReacted",
                 "anyReaction",
@@ -862,6 +872,7 @@ mod tests {
                 "keepMessages",
                 "personNotes",
                 "groupEvents",
+                "makeEvents",
                 "ownNames",
                 "devices",
                 "ownDetails",
@@ -870,6 +881,8 @@ mod tests {
                 "runCommands",
                 "slowMode",
                 "limitMembers",
+                "adminLog",
+                "topicRules",
             ]
         );
         for name in [

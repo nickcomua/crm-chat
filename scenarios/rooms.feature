@@ -14,7 +14,7 @@ Feature: Looking after groups, channels and folders
     Then the group "Own group" has 2 members
     And B is a member of the group "Own group"
 
-  @needs:groupAdmin @needs:members @needs:moderation
+  @needs:groupAdmin @needs:members @needs:moderation @needs:groupModeration
   Scenario: B becomes an admin, a member again, and is removed
     Given A has the group "Own group" of its own with B in it
     When A makes B an admin of the group "Own group"
@@ -25,7 +25,7 @@ Feature: Looking after groups, channels and folders
     Then B is not in the group "Own group"
 
 
-  @needs:groupAdmin @needs:members @needs:moderation @needs:memberTags @needs:adminLog
+  @needs:groupAdmin @needs:members @needs:moderation @needs:groupModeration @needs:memberTags @needs:adminLog
   Scenario: An admin has words beside the name, and what admins do is told
     Given A has the group "Own group" of its own with B in it
     When A makes B an admin of the group "Own group" called "cook"
@@ -42,7 +42,7 @@ Feature: Looking after groups, channels and folders
     When A takes "Renamed" off the name of the group "Own group"
     Then B sees the group "Own group" by its old name
 
-  @needs:groupAdmin @needs:members @needs:moderation @needs:inviteLinks @needs:invites
+  @needs:groupAdmin @needs:members @needs:moderation @needs:groupModeration @needs:inviteLinks @needs:invites
   Scenario: An admin lets in who came by an invite link
     Given A has the group "Own group" of its own with B in it
     When A removes B from the group "Own group"
@@ -54,7 +54,7 @@ Feature: Looking after groups, channels and folders
     When A ends that invite link of the group "Own group"
     Then that invite link of the group "Own group" has ended
 
-  @needs:groupAdmin @needs:members @needs:moderation @needs:inviteMembers
+  @needs:groupAdmin @needs:members @needs:moderation @needs:groupModeration @needs:inviteMembers
   Scenario: Who lets nobody add them is sent an invite
     Given A has the group "Own group" of its own with B in it
     When A removes B from the group "Own group"
