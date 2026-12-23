@@ -352,7 +352,7 @@ impl Fake {
 
     /// The login kept in `dir` is due for a renewal.
     pub fn expire_tokens(&self, dir: &std::path::Path) {
-        let mut session = crate::session::Session::load(dir).unwrap().unwrap();
+        let mut session = crate::session::Session::load(dir).unwrap();
         session.token_until = crate::session::now() + 1000;
         session.save(dir).unwrap();
     }
@@ -779,7 +779,8 @@ impl Fake {
                     world.pushes = (!address.is_empty()).then_some(address);
                 }
                 world.tokens += 1;
-                world.before = std::mem::replace(&mut world.token, vec![world.tokens; 8]);
+                let next = vec![world.tokens; 8];
+                world.before = std::mem::replace(&mut world.token, next);
                 world.life = 86_400_000_000;
                 let token = json!([pblite::bytes(&world.token), world.life.to_string()]);
                 let answer = message([(2, token)]);

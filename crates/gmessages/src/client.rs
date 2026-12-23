@@ -45,7 +45,7 @@ pub(crate) const SILENCE: Duration = Duration::from_secs(60);
 /// Messages asked for at a time.
 const PAGE: i64 = 30;
 /// Conversations asked for at a time, and at most.
-const CHATS: i64 = 50;
+pub(crate) const CHATS: i64 = 50;
 const CHATS_MOST: usize = 200;
 /// Chats whose latest messages are fetched as the app connects; the others'
 /// are when they are opened.

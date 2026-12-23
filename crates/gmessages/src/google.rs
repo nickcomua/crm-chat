@@ -297,6 +297,7 @@ impl Drop for Attempt {
             session: self.session.clone(),
             id: self.id.clone(),
             begun: self.begun,
+            beside: self.beside,
             open: AtomicBool::new(false),
         };
         runtime.spawn(async move {

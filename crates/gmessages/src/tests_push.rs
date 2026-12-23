@@ -1,10 +1,9 @@
 //! Where the account's pushes go, as the relay is told it.
 
-use crm_chat_core::{PushAddress, WebPushAddress};
-use crm_chat_network::Connection;
+use crm_chat_core::{Connection, PushAddress, WebPushAddress};
 
-use crate::fake::Fake;
-use crate::tests::{network, until, with_ann, Setup};
+use crate::fake::{with_ann, Fake};
+use crate::tests::{network, until, Setup};
 
 fn address(endpoint: &str) -> Option<PushAddress> {
     Some(PushAddress::WebPush(WebPushAddress {

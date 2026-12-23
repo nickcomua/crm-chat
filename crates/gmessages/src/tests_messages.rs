@@ -2,7 +2,6 @@
 //! changed, what it shares.
 
 use crm_chat_core::{Contact, Message, SendOptions, Sending};
-use crm_chat_network::Network;
 
 use crate::crypto;
 use crate::fake::{contact, text, with_ann, Fake};
