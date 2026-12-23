@@ -40,6 +40,7 @@ import {
 } from './pictureEdit'
 import type { SendItem } from './sendPreview'
 import { DropPictures } from './sendPreviewView'
+import { SIDE_SCROLL } from './sideScroll'
 import { silent } from './webKitGtk'
 
 type Step = Component.Step<Model, Message, never>
@@ -855,7 +856,7 @@ const pictureTools = (what: PictureEditor, h: Html.H<Message>) => {
       ? [
           h.div
             .key('shapes')
-            .class('flex max-w-full gap-1 overflow-x-auto')
+            .class(`flex max-w-full gap-1 overflow-x-auto ${SIDE_SCROLL}`)
             .attrs({ role: 'group', 'aria-label': 'Shape' })
             .children(
               ...SHAPES.map(({ name }) =>
