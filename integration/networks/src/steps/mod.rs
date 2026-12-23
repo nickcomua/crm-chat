@@ -617,6 +617,15 @@ fn table() -> Vec<Binding> {
             login::begin,
             login::How::Window
         ),
+        bind!(
+            "A begins logging in with a code for its phone",
+            login::begin,
+            login::How::PairCode
+        ),
+        bind!(
+            "A is shown a code to type on its phone",
+            login::shown_pair_code
+        ),
         bind!("A is shown a QR code", login::shown_qr, false),
         bind!("A is shown a different QR code", login::shown_qr, true),
         bind!("A elsewhere approves the QR code", login::approves),

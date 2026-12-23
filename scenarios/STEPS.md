@@ -235,6 +235,8 @@ Given, where it waits for that state.
 |---|---|---|
 | `A begins logging in by QR code` | `begin_login(id, Qr)` | the login page, the network the mock poses as in the list, QR |
 | `A begins logging in with its phone number` | `begin_login(id, Phone(number))` | the login page, Telegram in the networks' list, phone, the number |
+| `A begins logging in with a code for its phone` | `begin_login(id, Phone(number))` | the network's login page, "Link with a phone number instead", the number |
+| `A is shown a code to type on its phone within {s} seconds` | the answer is `AuthStep::PairCode(code)`; the code is not logged | the code on the login page |
 | `A begins logging in through the network's web page` | `begin_login(id, Web)` | the network's Log in |
 | `A is shown a QR code within {s} seconds` | the answer is `AuthStep::Qr(link)` | a QR that decodes to a login link |
 | `A is shown a different QR code within {s} seconds` | a later `AuthStep::Qr` with another link | the QR changes |
@@ -848,7 +850,7 @@ Also in the vocabulary, for behaviour and for the test environment:
 | Tag | The network can |
 |---|---|
 | `secondSession` | hold a second session of A at the same time ("A elsewhere") |
-| `loginQr`, `loginCode`, `loginPassword`, `loginWindow`, `loginKeys` | log in that way (`LoginMethod::Qr`, `Phone` then a code, a password after it, `Window`, `Keys`: a pasted session or Slack's keys) |
+| `loginQr`, `loginCode`, `loginPairCode`, `loginPassword`, `loginWindow`, `loginKeys` | log in that way (`LoginMethod::Qr`, `Phone` then a code, `Phone` and a code of the network's to type on the phone, a password after it, `Window`, `Keys`: a pasted session or Slack's keys) |
 | `news` | say that something happened in an account, so an app that stays connected while closed can notify by itself (`Network::news`; WhatsApp, which sends no pushes) |
 | `nativePush` | take an FCM token minted for the network's own sender (`fcm_sender()`), so pushes come through Google's connection instead of a UnifiedPush distributor |
 | `pushContent` | push the message itself, so `pushed()` shows it without connecting |

@@ -307,7 +307,8 @@
   },
   "whatsapp": {
     "logins": [
-      "Qr"
+      "Qr",
+      "PairCode"
     ],
     "capabilities": [
       "albums",
@@ -343,6 +344,7 @@
       "linkCard",
       "listened",
       "locations",
+      "loginPairCode",
       "loginQr",
       "makeEvents",
       "manyPins",

@@ -564,7 +564,8 @@ These decisions are settled. They bring `crates/network` in line with
    marks.
 3. **New vocabulary names.** Each comes from an accessor or a behaviour
    flag:
-   - `loginQr`, `loginCode`, `loginPassword`, `loginWindow` and `loginKeys`
+   - `loginQr`, `loginCode`, `loginPairCode` (a code to type on the phone:
+     WhatsApp), `loginPassword`, `loginWindow` and `loginKeys`
      (keys the network's site gave the person: Slack; or a session the person
      pasted, `paste-login.md`) come from
      `Network::login_kinds() -> &[LoginKind]`. It is required, so every

@@ -339,6 +339,7 @@ impl Network for Everything {
         &[
             LoginKind::Qr,
             LoginKind::Code,
+            LoginKind::PairCode,
             LoginKind::Password,
             LoginKind::Window,
             LoginKind::Keys,

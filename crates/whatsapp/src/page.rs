@@ -82,10 +82,38 @@ pub(crate) struct Live {
 struct Login {
     /// The current QR code's text.
     link: Option<String>,
+    /// Linked by a code typed on the phone, not by the QR code, which
+    /// WhatsApp sends all the same.
+    by_code: bool,
+    /// That code, once WhatsApp gave it.
+    code: Option<String>,
     /// WhatsApp gave out its last QR code: new ones need a reconnect.
     expired: bool,
     linked: bool,
     failed: Option<String>,
+}
+
+impl Login {
+    /// The code the person needs now, the one to scan or the one to type.
+    fn shown(&self, id: &str) -> Option<core::AuthStep> {
+        let id = id.to_owned();
+        if self.by_code {
+            let code = self.code.clone()?;
+            return Some(core::AuthStep::PairCode { id, code });
+        }
+        let link = self.link.clone()?;
+        Some(core::AuthStep::Qr { id, link })
+    }
+}
+
+/// A phone number as WhatsApp links by it: its digits alone, the country's
+/// code first.
+fn whole_number(phone: &str) -> Result<String, String> {
+    let digits: String = phone.chars().filter(char::is_ascii_digit).collect();
+    if !(8..=15).contains(&digits.len()) || digits.starts_with('0') {
+        return Err("Enter the whole phone number, with the country's code".into());
+    }
+    Ok(digits)
 }
 
 fn lock<T>(mutex: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
@@ -489,7 +517,7 @@ impl Live {
                     LoginStep::QrExpired => login.expired = true,
                     LoginStep::LoggedIn { .. } => login.linked = true,
                     LoginStep::Failed { error } => login.failed = Some(error),
-                    LoginStep::PairCode { .. } => {}
+                    LoginStep::PairCode { code, .. } => login.code = Some(code),
                 }
                 Vec::new()
             }
@@ -806,12 +834,16 @@ impl Accounts {
     /// Opens an account's client (connecting it) and starts passing its
     /// updates on.
     pub(crate) async fn start(&self, id: &str) -> Result<Arc<Live>, String> {
+        self.start_with(id, Options::default()).await
+    }
+
+    async fn start_with(&self, id: &str, options: Options) -> Result<Arc<Live>, String> {
         valid_id(id)?;
         let mut open = self.open.lock().await;
         if let Some(live) = open.get(id) {
             return Ok(live.clone());
         }
-        let (whatsapp, updates) = WhatsApp::open(self.dir(id), Options::default())
+        let (whatsapp, updates) = WhatsApp::open(self.dir(id), options)
             .await
             .map_err(|error| error.to_string())?;
         whatsapp
@@ -875,13 +907,34 @@ impl Accounts {
     /// with the phone (Settings → Linked devices → Link a device).
     pub async fn begin_login(&self, id: &str) -> Result<core::AuthStep, String> {
         let live = self.start(id).await?;
+        self.first_step(&live).await
+    }
+
+    /// The same with a code the person types on the phone with the number
+    /// `phone` (Linked devices → Link with phone number instead): WhatsApp
+    /// tells that phone to ask for it.
+    pub async fn begin_login_by_code(
+        &self,
+        id: &str,
+        phone: &str,
+    ) -> Result<core::AuthStep, String> {
+        let options = Options {
+            pair_phone: Some(whole_number(phone)?),
+            ..Options::default()
+        };
+        let live = self.start_with(id, options).await?;
+        lock(&live.login).by_code = true;
+        self.first_step(&live).await
+    }
+
+    async fn first_step(&self, live: &Live) -> Result<core::AuthStep, String> {
         let deadline = tokio::time::Instant::now() + FIRST_QR_WAIT;
         loop {
-            if let Some(step) = self.login_step(&live)? {
+            if let Some(step) = self.login_step(live)? {
                 return Ok(step);
             }
             if tokio::time::Instant::now() >= deadline {
-                return Err("WhatsApp sent no QR code".into());
+                return Err("WhatsApp sent no code".into());
             }
             tokio::time::sleep(Duration::from_millis(100)).await;
         }
@@ -905,11 +958,11 @@ impl Accounts {
                 renewed.insert(id.to_owned(), account);
                 return crate::renewal::authorized(&live);
             }
-            let link = lock(&live.login).link.clone().unwrap_or_default();
-            return Ok(core::AuthStep::Qr {
+            let login = lock(&live.login);
+            return Ok(login.shown(id).unwrap_or_else(|| core::AuthStep::Qr {
                 id: id.to_owned(),
-                link,
-            });
+                link: String::new(),
+            }));
         }
         drop(renewed);
         let expired = std::mem::take(&mut lock(&live.login).expired);
@@ -924,7 +977,7 @@ impl Accounts {
             });
         }
         self.login_step(&live)?
-            .ok_or_else(|| "WhatsApp sent no QR code".to_owned())
+            .ok_or_else(|| "WhatsApp sent no code".to_owned())
     }
 
     fn login_step(&self, live: &Live) -> Result<Option<core::AuthStep>, String> {
@@ -937,10 +990,7 @@ impl Accounts {
             return Ok(account_of(&live.id, &live.whatsapp)
                 .map(|account| core::AuthStep::Authorized { account }));
         }
-        Ok(login.link.as_ref().map(|link| core::AuthStep::Qr {
-            id: live.id.clone(),
-            link: link.clone(),
-        }))
+        Ok(login.shown(&live.id))
     }
 
     /// Unlinks the account from the phone (or gives up linking it) and
@@ -1956,6 +2006,30 @@ impl Accounts {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_login_shows_the_code_it_was_begun_with() {
+        assert_eq!(whole_number("+1 (555) 000-1111"), Ok("15550001111".into()));
+        for wrong in ["", "+", "0555 000 1111", "5551", "+1234567890123456"] {
+            assert!(whole_number(wrong).is_err(), "{wrong}");
+        }
+        let mut login = Login {
+            link: Some("2@ref".into()),
+            ..Login::default()
+        };
+        assert!(matches!(
+            login.shown("n"),
+            Some(core::AuthStep::Qr { link, .. }) if link == "2@ref"
+        ));
+        // WhatsApp's QR codes come all the same, and are not shown.
+        login.by_code = true;
+        assert_eq!(login.shown("n"), None);
+        login.code = Some("ABCD2345".into());
+        assert!(matches!(
+            login.shown("n"),
+            Some(core::AuthStep::PairCode { code, .. }) if code == "ABCD2345"
+        ));
+    }
 
     #[test]
     fn ids_and_chat_names() {

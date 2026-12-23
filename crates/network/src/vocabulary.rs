@@ -176,6 +176,7 @@
 //! | `largeFiles` | [`Network::upload_limit`] at least [`LARGE_FILE`] | |
 //! | `loginQr` | `LoginKind::Qr` in [`Network::login_kinds`] | |
 //! | `loginCode` | `LoginKind::Code` in [`Network::login_kinds`] | |
+//! | `loginPairCode` | `LoginKind::PairCode` in [`Network::login_kinds`] | |
 //! | `loginPassword` | `LoginKind::Password` in [`Network::login_kinds`] | |
 //! | `loginWindow` | `LoginKind::Window` in [`Network::login_kinds`] | |
 //! | `loginKeys` | `LoginKind::Keys` in [`Network::login_kinds`] | |
@@ -380,6 +381,7 @@ pub const DRAFT_SYNC: &str = "draftSync";
 pub const LARGE_FILES: &str = "largeFiles";
 pub const LOGIN_QR: &str = "loginQr";
 pub const LOGIN_CODE: &str = "loginCode";
+pub const LOGIN_PAIR_CODE: &str = "loginPairCode";
 pub const LOGIN_PASSWORD: &str = "loginPassword";
 pub const LOGIN_WINDOW: &str = "loginWindow";
 pub const LOGIN_KEYS: &str = "loginKeys";
@@ -601,6 +603,7 @@ pub const ALL: &[&str] = &[
     LARGE_FILES,
     LOGIN_QR,
     LOGIN_CODE,
+    LOGIN_PAIR_CODE,
     LOGIN_PASSWORD,
     LOGIN_WINDOW,
     LOGIN_KEYS,
@@ -1041,6 +1044,7 @@ impl Capabilities {
             ),
             (LOGIN_QR, logins.contains(&LoginKind::Qr)),
             (LOGIN_CODE, logins.contains(&LoginKind::Code)),
+            (LOGIN_PAIR_CODE, logins.contains(&LoginKind::PairCode)),
             (LOGIN_PASSWORD, logins.contains(&LoginKind::Password)),
             (LOGIN_WINDOW, logins.contains(&LoginKind::Window)),
             (LOGIN_KEYS, logins.contains(&LoginKind::Keys)),

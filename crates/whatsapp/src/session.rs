@@ -554,7 +554,10 @@ impl Inner {
             }
             Event::PairingCodeError(error) => {
                 self.emit(Update::Login(LoginStep::Failed {
-                    error: error.error.clone(),
+                    error: format!(
+                        "WhatsApp gave no code for this number. Check it, or use the QR code. ({})",
+                        error.error
+                    ),
                 }));
                 Ok(())
             }

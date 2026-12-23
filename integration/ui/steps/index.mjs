@@ -14,7 +14,7 @@ import { chatListSteps } from './chat-list.mjs'
 import { chatViewSteps } from './chat-view.mjs'
 import { contactSteps } from './contacts.mjs'
 import { extrasSteps } from './extras.mjs'
-import { firstLogin } from './first-login.mjs'
+import { firstLogin, pairCodeSteps } from './first-login.mjs'
 import { googleMessages } from './google-messages.mjs'
 import { foundSteps } from './found.mjs'
 import { heavySteps } from './heavy.mjs'
@@ -92,7 +92,7 @@ const make = (sentence, run, origin) => ({
 
 /** Every binding, shared first. */
 export const bindings = [
-  ...[...shared, ...stories, ...ownStories, ...ownPhotoSteps, ...bioSteps, ...settingsSteps, ...rightsSteps, ...chatViewSteps, ...foundSteps, ...roomSteps, ...sendingSteps, ...serviceLineSteps, ...speechSteps].map(([sentence, run]) => make(sentence, run, 'shared')),
+  ...[...shared, ...stories, ...ownStories, ...ownPhotoSteps, ...bioSteps, ...settingsSteps, ...rightsSteps, ...chatViewSteps, ...foundSteps, ...roomSteps, ...sendingSteps, ...serviceLineSteps, ...speechSteps, ...pairCodeSteps].map(([sentence, run]) => make(sentence, run, 'shared')),
   ...[...uiOnly, ...ownStoriesUi, ...bioUiSteps, ...serviceLineUiSteps, ...roomUiSteps, ...settingsUiSteps, ...ownAppSteps, ...laterSteps, ...extrasSteps, ...offersSteps, ...contactSteps, ...sharing, ...googleMessages, ...carrier, ...sims, ...firstLogin, ...pasting, ...heavySteps, ...chatListSteps, ...shortcutSteps, ...noticeSteps, ...speechUi, ...editorSteps].map(([sentence, run]) => make(sentence, run, 'ui-only')),
 ]
 

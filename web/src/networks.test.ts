@@ -1,5 +1,6 @@
 import * as Effect from 'effect/Effect'
 import * as Option from 'effect/Option'
+import * as Redacted from 'effect/Redacted'
 import { UiStruct } from 'effect/ui'
 import { HtmlLocator, HtmlScene } from 'effect/ui/html/testing'
 import { Locator, Story } from 'effect/ui/testing'
@@ -38,7 +39,7 @@ import { byOrder } from './overlays'
 import { phoneLabel } from './profileView'
 import { RecordButton } from './recordButton'
 import { SLACK_APP_PAGE } from './slackLogin'
-import type { Account } from './telegram'
+import type { Account, AuthResult } from './telegram'
 import { isRead } from './threadView'
 
 const nth = (locator: Locator.Locator, index: number): Locator.Locator =>
@@ -541,6 +542,44 @@ describe('Add account', () => {
         .toHaveAttribute('src', 'data:image/png;base64,AA')
         .expect(HtmlLocator.role('region', { name: 'WhatsApp login' }))
         .toHaveText(/Linked devices/)
+    }).pipe(Effect.scoped, Effect.runSync)
+  })
+
+  test('WhatsApp gives a code to type on the phone, for a number', () => {
+    const answer = (result: AuthResult) =>
+      Message.SucceededAuthenticate({ result, sourceId: '' })
+    Effect.gen(function* () {
+      const s = yield* Story.make(App, {})
+      const qr = { _tag: 'Qr', id: 'wa-1', image: 'data:,' } as const
+      s.given(UiStruct.evolve(withWhatsApp, { login: () => Login.Choosing() }))
+        .send(Message.ClickedNetwork({ network: 'whatsapp' }))
+        .resolve(BeginNetworkLogin, answer(qr))
+        // The QR code's login goes, and nothing begins without a number.
+        .send(Message.ClickedNetwork({ network: 'whatsapp', method: 'Phone' }))
+        .resolve(Disconnect, Message.CompletedDisconnect())
+        .send(Message.ClickedPhoneLogin())
+      expect(s.model.error).toBe('Enter your phone number')
+      const code = { _tag: 'PairCode', id: 'wa-2', code: 'ABCD2345' } as const
+      s.send(Message.UpdatedPhone({ value: Redacted.make('+1 555 000 1111') }))
+        .send(Message.ClickedPhoneLogin())
+        .resolve(BeginNetworkLogin, answer(code))
+      expect(s.model.login).toEqual(
+        Login.Network({
+          network: 'whatsapp',
+          method: 'Phone',
+          id: 'wa-2',
+          code: 'ABCD2345',
+        }),
+      )
+      const shown = yield* HtmlScene.make(App, {})
+      shown
+        .given(s.model)
+        .expect(HtmlLocator.role('status'))
+        .toHaveText('ABCD-2345')
+        .expect(HtmlLocator.role('region', { name: 'WhatsApp login' }))
+        .toHaveText(/Link with phone number instead/)
+        .expect(HtmlLocator.role('button', { name: 'Use a QR code instead' }))
+        .toExist()
     }).pipe(Effect.scoped, Effect.runSync)
   })
 

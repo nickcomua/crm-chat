@@ -38,11 +38,13 @@ const PHONE_ONLY: &[&str] = &[
     vocabulary::PHONE_BOOK,
 ];
 /// What Telegram does another way: it has Saved Messages for stars.
-/// Stories of one's own are not built for it yet.
+/// Stories of one's own are not built for it yet. The code it sends is typed
+/// here, not on the phone.
 const NOT_TELEGRAMS: &[&str] = &[
     vocabulary::SEARCH_ON_ENTER,
     vocabulary::STAR_MESSAGES,
     vocabulary::POST_STORIES,
+    vocabulary::LOGIN_PAIR_CODE,
 ];
 
 /// Whether the network has the capability, by its vocabulary name.

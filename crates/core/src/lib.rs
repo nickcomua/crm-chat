@@ -257,6 +257,12 @@ pub enum AuthStep {
         id: String,
         emoji: String,
     },
+    /// A code to type in the network's app on the person's phone, in place
+    /// of scanning one (WhatsApp).
+    PairCode {
+        id: String,
+        code: String,
+    },
     Authorized {
         account: Account,
     },

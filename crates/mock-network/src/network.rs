@@ -760,6 +760,9 @@ impl Network for MockNetwork {
         self.write(|state| {
             Ok(match method {
                 LoginMethod::Qr => state.begin_login(id, "qr"),
+                LoginMethod::Phone { .. } if self.has(v::LOGIN_PAIR_CODE) => {
+                    state.begin_login(id, "pair")
+                }
                 LoginMethod::Phone { .. } if state.world.settings.email => {
                     state.begin_login(id, "email")
                 }

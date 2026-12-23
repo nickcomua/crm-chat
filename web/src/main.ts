@@ -1119,9 +1119,10 @@ export const BeginNetworkLogin = Command.make(
       method: Schema.optional(LoginMethod),
       keys: Schema.optional(LoginKeys),
       again: Schema.optional(Schema.String),
+      phone: Schema.optional(Secret),
     },
   },
-  ({ network, method, keys, again }) =>
+  ({ network, method, keys, again, phone }) =>
     Effect.gen(function* () {
       const random = yield* SecureRandom.SecureRandom
       const id = yield* random.uuidV4()
@@ -1140,6 +1141,7 @@ export const BeginNetworkLogin = Command.make(
                   ]
                 : keys?.map(Redacted.value),
               again,
+              phone === undefined ? undefined : Redacted.value(phone),
             ),
       )
     }).pipe(
@@ -3661,10 +3663,12 @@ const startLogin = (
   qr: boolean,
 ): Component.Step<Model, Message, never> => {
   const { model } = $
+  const { login } = model
+  const byNumber = !qr && login._tag === 'Network' && login.method === 'Phone'
   if (
     model.fixturePreview ||
     model.status === 'Busy' ||
-    model.login._tag !== 'Editing'
+    (login._tag !== 'Editing' && !byNumber)
   ) {
     return $
   }
@@ -3672,9 +3676,17 @@ const startLogin = (
   if (!qr && !/\d/.test(Redacted.value(model.phone))) {
     return $.evolve({ error: 'Enter your phone number' })
   }
-  return $.evolve({ status: 'Busy', error: '' }).run(
-    BeginLogin.make({ phone: phoneForLogin(model), qr }),
-  )
+  const begun = $.evolve({ status: 'Busy', error: '' })
+  const phone = phoneForLogin(model)
+  return byNumber
+    ? begun.run(
+        BeginNetworkLogin.make({
+          network: login.network,
+          ...wayIn(login),
+          phone,
+        }),
+      )
+    : begun.run(BeginLogin.make({ phone, qr }))
 }
 const isNumberId = (id: string): boolean => /^\d+$/.test(id)
 
@@ -4088,14 +4100,16 @@ const chooseNetwork = (
       login: Login.Network({ network, ...way }),
       error: '',
     })
-    // Slack's login begins once the person has given its keys, and a pasted
-    // session's once it is pasted; the window left for it closes.
+    // Slack's login begins once the person has given its keys, a pasted
+    // session's once it is pasted, and one by a phone number once that is
+    // typed; the window or code left for it goes.
     const begun = networkLoginId(model.login)
     if (
       model.fixturePreview ||
       !canLogIn(model, network) ||
       takesKeys(network) ||
-      method === 'Keys'
+      method === 'Keys' ||
+      method === 'Phone'
     ) {
       return begun === undefined || model.fixturePreview
         ? next
@@ -6185,9 +6199,13 @@ export const update = AppDef.update({
         .run(Refresh.make({ id: account.id }))
         .pipe(step => registerPush(step, [account]))
     }
-    if (result._tag === 'Window' || result._tag === 'Emoji') {
-      // Only a network's login view has a window, or an emoji to pick on
-      // the phone; given up meanwhile, the account it began goes.
+    if (
+      result._tag === 'Window' ||
+      result._tag === 'Emoji' ||
+      result._tag === 'PairCode'
+    ) {
+      // Only a network's login view has a window, or an emoji to pick or a
+      // code to type on the phone; given up meanwhile, the account it began goes.
       if (model.login._tag !== 'Network') {
         return sourceId === '' ? $.run(Disconnect.make({ id: result.id })) : $
       }
@@ -6197,6 +6215,7 @@ export const update = AppDef.update({
           ...wayIn(model.login),
           id: result.id,
           ...(result._tag === 'Emoji' ? { emoji: result.emoji } : {}),
+          ...(result._tag === 'PairCode' ? { code: result.code } : {}),
         }),
         status: 'Ready',
         error: '',

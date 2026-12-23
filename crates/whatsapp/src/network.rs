@@ -84,15 +84,18 @@ impl Network for Accounts {
     }
 
     fn login_kinds(&self) -> &'static [LoginKind] {
-        &[LoginKind::Qr]
+        &[LoginKind::Qr, LoginKind::PairCode]
     }
 
     async fn begin_login(&self, id: &str, method: LoginMethod) -> Result<AuthStep> {
         match method {
             LoginMethod::Qr => Ok(Accounts::begin_login(self, id).await?),
-            LoginMethod::Phone { .. } | LoginMethod::Window | LoginMethod::Keys { .. } => Err(
-                Error::new("WhatsApp links a device with a QR code scanned on the phone"),
-            ),
+            LoginMethod::Phone { phone } => {
+                Ok(Accounts::begin_login_by_code(self, id, &phone).await?)
+            }
+            LoginMethod::Window | LoginMethod::Keys { .. } => Err(Error::new(
+                "WhatsApp links a device with a QR code, or a code typed on the phone",
+            )),
         }
     }
 
@@ -1554,7 +1557,7 @@ mod tests {
         let (accounts, _) = accounts();
         let network: &dyn Network = &accounts;
         assert_eq!(network.network(), crm_chat_core::Network::WhatsApp);
-        assert_eq!(network.login_kinds(), [LoginKind::Qr]);
+        assert_eq!(network.login_kinds(), [LoginKind::Qr, LoginKind::PairCode]);
         assert_eq!(network.catch_up_grace(), Duration::from_millis(2_500));
         let capabilities = network.capabilities();
         // The page's row for WhatsApp (`web/src/networks.ts`).
@@ -1618,6 +1621,7 @@ mod tests {
         );
         for name in [
             "loginQr",
+            "loginPairCode",
             "news",
             "readReceipts",
             "deliveryReceipts",
