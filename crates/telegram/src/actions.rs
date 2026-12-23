@@ -338,6 +338,7 @@ impl Client {
     /// even when texts go out at once.
     pub async fn network_changed(&self, id: &str) -> Result<(), String> {
         let client_id = self.ready_client(id)?;
+        self.goes_by_proxy(client_id).await?;
         crate::diag!("network changed: client {client_id} reconnects");
         functions::set_network_type(None, client_id)
             .await
