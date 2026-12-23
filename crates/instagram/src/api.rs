@@ -386,6 +386,27 @@ pub struct SensitiveString<'a> {
     pub sensitive_string_value: &'a str,
 }
 
+/// A name in a text that is sent: its place in UTF-16 units, "@" and all.
+#[derive(Debug, Clone, Serialize)]
+pub struct MentionRange {
+    pub offset: i32,
+    pub length: i32,
+    /// The person's interop id.
+    pub fbid: String,
+}
+
+/// A name in a received text.
+#[derive(Debug, Clone, Deserialize)]
+pub struct MessageMention {
+    pub offset: i32,
+    pub length: i32,
+    /// `PROFILE` for a person; `THREAD` for everybody in the chat.
+    #[serde(default)]
+    pub profile_range_type: Option<String>,
+    #[serde(default)]
+    pub user_fbid: Option<String>,
+}
+
 #[derive(Serialize)]
 pub struct SendTextVariables<'a> {
     /// The thread's `thread_fbid`; `None` for a first message to
@@ -400,8 +421,9 @@ pub struct SendTextVariables<'a> {
     pub reply_to_message_id: Option<&'a str>,
     pub sampled: Option<bool>,
     pub text: SensitiveString<'a>,
-    pub mentions: Vec<String>,
-    pub mentioned_user_ids: Vec<String>,
+    pub mentions: &'a [MentionRange],
+    /// The same people's interop ids.
+    pub mentioned_user_ids: Vec<&'a str>,
     pub commands: Option<Vec<String>>,
     pub forwarded_from_thread_id: Option<&'a str>,
     pub is_forwarded_from_own_message: Option<bool>,
@@ -641,6 +663,9 @@ pub struct SlideMessage {
     /// Sent on from another chat. Whose it was is not said.
     #[serde(default)]
     pub igd_is_forwarded: Option<bool>,
+    /// Who is named in the text.
+    #[serde(default, deserialize_with = "lenient")]
+    pub mentions: Option<Vec<MessageMention>>,
 }
 
 impl SlideMessage {
@@ -1167,7 +1192,7 @@ pub(crate) mod tests {
             text: SensitiveString {
                 sensitive_string_value: "hi",
             },
-            mentions: vec![],
+            mentions: &[],
             mentioned_user_ids: vec![],
             commands: None,
             forwarded_from_thread_id: None,

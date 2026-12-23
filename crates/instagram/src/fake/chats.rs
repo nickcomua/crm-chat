@@ -36,9 +36,16 @@ pub fn sender(pk: &str) -> Value {
     json!({"id": interop(pk), "igid": pk, "user_dict": user(pk)})
 }
 
-/// What a sent message has beyond its text: that it was sent on.
+/// What a sent message has beyond its text: that it was sent on, and whom
+/// it names.
 pub(super) fn sent_with(variables: &Value) -> Value {
-    json!({"igd_is_forwarded": !variables["forwarded_from_thread_id"].is_null()})
+    let named = variables["mentions"].as_array().into_iter().flatten();
+    let named = named.map(|named| {
+        json!({"offset": named["offset"], "length": named["length"],
+            "profile_range_type": "PROFILE", "user_fbid": named["fbid"]})
+    });
+    json!({"igd_is_forwarded": !variables["forwarded_from_thread_id"].is_null(),
+        "mentions": named.collect::<Vec<_>>()})
 }
 
 /// A message's fields for a photo.

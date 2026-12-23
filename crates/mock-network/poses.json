@@ -152,6 +152,7 @@
       "loginWindow",
       "manyPins",
       "markUnread",
+      "mentions",
       "mute",
       "people",
       "photos",
@@ -166,6 +167,7 @@
       "search",
       "serviceLines",
       "stories",
+      "suggestMentions",
       "voice"
     ]
   },

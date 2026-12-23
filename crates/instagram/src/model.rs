@@ -17,7 +17,7 @@ pub enum ChatKind {
 }
 
 /// A person on Instagram.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct User {
     /// Instagram's user id.
     pub id: String,
@@ -26,6 +26,9 @@ pub struct User {
     pub name: String,
     /// The profile picture, a signed CDN URL.
     pub picture: Option<String>,
+    /// The id messages know them by; "" when Instagram did not say.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub interop: String,
 }
 
 impl User {
@@ -81,6 +84,10 @@ pub struct Chat {
     /// says it ("" when unknown, or when it is a reaction's line).
     #[serde(default)]
     pub last_by: String,
+    /// How many of its unread messages name this account, of those this
+    /// device was told of. Only while it is unread.
+    #[serde(default)]
+    pub mentions: i32,
     /// The thread's long legacy id (`thread_id`), which pushes name it by;
     /// "" when Instagram did not say.
     #[serde(default, skip_serializing_if = "String::is_empty")]
@@ -245,6 +252,19 @@ pub struct Message {
     /// Sent on from another chat.
     #[serde(default)]
     pub forwarded: bool,
+    /// The people the text names.
+    #[serde(default)]
+    pub mentions: Vec<Named>,
+}
+
+/// A name in a message's text.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Named {
+    /// In UTF-16 units, with the "@".
+    pub offset: i32,
+    pub length: i32,
+    /// By user id; "" for everybody in the chat.
+    pub user: String,
 }
 
 /// A page of a chat's history, newest first; `cursor` fetches older

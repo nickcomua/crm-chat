@@ -269,3 +269,60 @@ async fn a_text_and_a_photo_are_sent_on_marked_and_a_sticker_is_not() {
     assert!(own.unwrap().forward.is_none());
     over(root, accounts).await;
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn members_are_named_and_a_message_naming_this_account_is_counted() {
+    let (root, server, accounts) = with_a_group().await;
+    let suggested = accounts.mentionable("acc", "acc:1000", "da").await.unwrap();
+    assert_eq!(suggested.len(), 1);
+    assert_eq!(suggested[0].insert, "@dan_test");
+    let nobody = accounts.mentionable("acc", "acc:1001", "").await.unwrap();
+    assert!(nobody.is_empty(), "not in a chat of two");
+
+    let sent = accounts
+        .send_message("acc", "acc:1000", "ask @dan_test, or @nobody", None)
+        .await
+        .unwrap();
+    let named = core::EntityKind::MentionName {
+        user_id: "5001".into(),
+    };
+    assert_eq!(sent.entities.len(), 1);
+    assert_eq!(sent.entities[0].kind, named);
+    let calls = server.calls();
+    assert_eq!(calls.len(), 1, "their id came with the list");
+    assert_eq!(
+        calls[0].1["mentions"],
+        json!([{"offset": 4, "length": 9, "fbid": chats::interop("5001")}])
+    );
+    assert_eq!(
+        calls[0].1["mentioned_user_ids"],
+        json!([chats::interop("5001")])
+    );
+    let page = accounts.messages("acc", "acc:1000", None).await.unwrap();
+    assert_eq!(page.last().unwrap().entities[0].kind, named);
+
+    // One naming this account, one that does not, one naming everybody.
+    let names = [
+        json!([{"offset": 0, "length": 4, "profile_range_type": "PROFILE",
+            "user_fbid": chats::interop(ME)}]),
+        json!([]),
+        json!([{"offset": 0, "length": 9, "profile_range_type": "THREAD", "user_fbid": "1000"}]),
+    ];
+    for mentions in names {
+        let more = json!({"text_body": "@ann @everyone", "mentions": mentions});
+        let message = server.message("1000", "5000", more);
+        server.tell("SlideUQPPNewMessage", "1000", json!({"message": message}));
+    }
+    until("all three", async || {
+        row(&accounts, "1000").await.unwrap().unread == 3
+    })
+    .await;
+    assert_eq!(row(&accounts, "1000").await.unwrap().mentions, 2);
+    server.read("1000");
+    until("read", async || {
+        row(&accounts, "1000").await.unwrap().unread == 0
+    })
+    .await;
+    assert_eq!(row(&accounts, "1000").await.unwrap().mentions, 0);
+    over(root, accounts).await;
+}

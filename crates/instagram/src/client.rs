@@ -198,6 +198,8 @@ pub(crate) struct Outgoing<'a> {
     pub reply_to: Option<&'a str>,
     /// Where it is sent on from.
     pub from: Option<Origin<'a>>,
+    /// Who is named in it, and where.
+    pub mentions: &'a [api::MentionRange],
 }
 
 impl<'a> Outgoing<'a> {
@@ -332,6 +334,24 @@ impl Client {
                 .entry(chat.to_owned())
                 .or_insert_with(|| legacy.to_owned());
         }
+    }
+
+    /// The people a kept chat list has.
+    pub(crate) fn recall<'a>(&self, users: impl Iterator<Item = &'a crate::model::User>) {
+        if let Some(people) = self.people.lock().expect("people lock").as_mut() {
+            users.for_each(|user| people.recall(user));
+        }
+    }
+
+    /// The id messages know someone of `chat_id` by, read from the chat
+    /// when not known yet; "" when Instagram does not say.
+    pub(crate) async fn interop_of(&self, chat_id: &str, user_id: &str) -> Result<String, Error> {
+        let known = |people: &People| people.interop_of(user_id).map(str::to_owned);
+        if let Some(interop) = known(&self.people()?) {
+            return Ok(interop);
+        }
+        self.history(chat_id, None, 1).await?;
+        Ok(known(&self.people()?).unwrap_or_default())
     }
 
     /// Who this account is in messages, and its mailbox, as the chat list
@@ -1058,8 +1078,8 @@ impl Client {
                     text: api::SensitiveString {
                         sensitive_string_value: text.text,
                     },
-                    mentions: Vec::new(),
-                    mentioned_user_ids: Vec::new(),
+                    mentions: text.mentions,
+                    mentioned_user_ids: text.mentions.iter().map(|m| m.fbid.as_str()).collect(),
                     commands: None,
                     forwarded_from_thread_id: text.from.map(|from| from.thread),
                     is_forwarded_from_own_message: text.from.map(|from| from.own),

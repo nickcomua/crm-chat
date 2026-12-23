@@ -47,7 +47,7 @@ fn relation(me: bool, friendship: Option<Friendship>) -> (core::Relation, Vec<co
 
 impl Live {
     /// A picture's file, by its address without the signature.
-    fn picture(&self, url: Option<&str>) -> Option<i32> {
+    pub(super) fn picture(&self, url: Option<&str>) -> Option<i32> {
         let url = url.filter(|url| !url.is_empty())?;
         let key = picture_key(url)?;
         lock(&self.files)
@@ -340,7 +340,7 @@ impl Accounts {
                 id: overview.user_id.clone(),
                 username: overview.username.clone(),
                 name: overview.name.clone(),
-                picture: None,
+                ..crate::model::User::default()
             }
         };
         people.push(me);

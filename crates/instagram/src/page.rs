@@ -23,6 +23,7 @@
 mod chats;
 mod keep;
 mod list;
+mod mentions;
 mod people;
 
 #[cfg(test)]
@@ -49,7 +50,7 @@ use crm_chat_network::kept_texts::KeptTexts;
 use crm_chat_network::outbox::{Attempt, Outbox};
 use crm_chat_network::pace::{self, Clock, Pacer};
 
-use crate::client::{offline_threading_id, Outgoing};
+use crate::client::offline_threading_id;
 use crate::model::{self, Chat, ChatKind, Media, MediaKind, Message, Reaction, Share};
 use crate::resume::{Older, Position};
 use crate::store::write_private;
@@ -230,7 +231,10 @@ impl Overview {
 
     /// Takes a fresh chat list: Instagram's rows, with the counts of unread
     /// messages this device has seen.
-    fn replace_chats(&mut self, chats: Vec<Chat>) {
+    fn replace_chats(&mut self, mut chats: Vec<Chat>) {
+        for chat in &mut chats {
+            chat.mentions = self.mentions_of(&chat.id);
+        }
         let unread = chats
             .iter()
             .map(|chat| {
@@ -240,6 +244,12 @@ impl Overview {
             .collect();
         self.unread = unread;
         self.chats = chats;
+    }
+
+    /// How often a kept chat's messages named this account.
+    fn mentions_of(&self, chat_id: &str) -> i32 {
+        let kept = self.chats.iter().find(|chat| chat.id == chat_id);
+        kept.map_or(0, |chat| chat.mentions)
     }
 
     /// Whether a chat older than `date` is kept as unread.
@@ -254,7 +264,8 @@ impl Overview {
     /// Puts chats Instagram listed again in place of what was kept, newest
     /// first, keeping the others.
     fn merge_chats(&mut self, chats: Vec<Chat>) {
-        for chat in chats {
+        for mut chat in chats {
+            chat.mentions = self.mentions_of(&chat.id);
             let seen = self.unread.get(&chat.id).copied().unwrap_or(0);
             self.unread
                 .insert(chat.id.clone(), if chat.unread { seen.max(1) } else { 0 });
@@ -289,12 +300,20 @@ impl Overview {
             Some(writer) => writer.shown_name().to_owned(),
             None => String::new(),
         };
+        if message.outgoing || !chat.unread {
+            chat.mentions = 0;
+        }
         if message.outgoing {
             *count = 0;
             chat.unread = false;
         } else {
             *count = count.saturating_add(1);
             chat.unread = true;
+            let me = &self.user_id;
+            let mut named = message.mentions.iter();
+            if named.any(|named| named.user.is_empty() || named.user == *me) {
+                chat.mentions = chat.mentions.saturating_add(1);
+            }
         }
         self.chats.insert(0, chat);
         true
@@ -734,7 +753,7 @@ fn preview(account: &str, chat: &Chat, unread: i32, photo: Option<i32>) -> core:
         forum: false,
         thread: None,
         scheduled: false,
-        mentions: 0,
+        mentions: if chat.unread { chat.mentions } else { 0 },
         carriage: None,
         closed: None,
         read_inbox: String::new(),
@@ -1184,6 +1203,11 @@ impl Live {
             service: message.service.clone(),
             // Instagram says that it was sent on, and not whose it was.
             forward: message.forwarded.then(core::Forward::default),
+            entities: if message.service.is_none() {
+                mentions::entities(&message.mentions)
+            } else {
+                Vec::new()
+            },
             ..core::Message::default()
         };
         if message.media.is_empty() {
@@ -1417,11 +1441,12 @@ impl Live {
             } => {
                 self.pin_edited(&chat_id, &message_id);
                 self.body_edited(&message_id, &text);
+                let entities = self.names_in(&chat_id, &text);
                 vec![core::LiveEvent::Edited {
                     chat_id: namespaced(&id, &chat_id),
                     message_id,
                     text,
-                    entities: Vec::new(),
+                    entities,
                     media: None,
                     poll: None,
                     link_preview: None,
@@ -2089,12 +2114,15 @@ impl Accounts {
                 Err(error) => return Err(error),
             };
             if let Some(client) = client {
-                let written = Outgoing {
-                    reply_to: reply_to.map(base_id),
-                    ..Outgoing::text(text)
-                };
-                match client.send_text_as(&otid, chat, &written).await {
-                    Ok(message_id) => return Ok(live.sent(&message_id, text, reply_to)),
+                let answers = reply_to.map(base_id);
+                let sent = live.send_written(&client, &otid, chat, text, answers);
+                match sent.await {
+                    Ok(message_id) => {
+                        return Ok(core::Message {
+                            entities: live.names_in(chat, text),
+                            ..live.sent(&message_id, text, reply_to)
+                        })
+                    }
                     Err(Error::Http(_)) => {}
                     Err(error) => return Err(shown(error)),
                 }
@@ -2795,11 +2823,9 @@ impl Live {
                     }
                     Err(_) => return Attempt::Unreached,
                 };
-                let written = Outgoing {
-                    reply_to: reply_to.as_deref().map(base_id),
-                    ..Outgoing::text(&text)
-                };
-                match client.send_text_as(&otid, &chat, &written).await {
+                let answers = reply_to.as_deref().map(base_id);
+                let sent = live.send_written(&client, &otid, &chat, &text, answers);
+                match sent.await {
                     Ok(message_id) => {
                         Attempt::Sent(Box::new(live.sent(&message_id, &text, reply_to.as_deref())))
                     }
@@ -2909,6 +2935,7 @@ mod tests {
                 username: "bob".into(),
                 name: "Bob".into(),
                 picture: Some("https://scontent.example/v/pic_n.jpg?sig=1".into()),
+                ..User::default()
             }],
             text: "hi".into(),
             date,
@@ -2920,6 +2947,7 @@ mod tests {
             read_at_ms: 0,
             last_outgoing: false,
             last_by: String::new(),
+            mentions: 0,
             legacy_id: String::new(),
         }
     }

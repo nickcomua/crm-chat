@@ -39,8 +39,8 @@ use crm_chat_network::paste::{self, Wanted};
 use crm_chat_network::{
     chats_named, notices, DeleteChats, Deletes, Edits, Error, Forwards, GroupAdmin, GroupMembers,
     LinkDownloads, LinkSlot, LoginInput, LoginKind, LoginMethod, LoginPage, MarkUnread,
-    MessagePins, Mute, Network, People, PinChats, Posts, ProfilePhotos, Requests, Result, Search,
-    Stories, WindowLogin,
+    MessagePins, Mute, NamePeople, Network, People, PinChats, Posts, ProfilePhotos, Requests,
+    Result, Search, Stories, WindowLogin,
 };
 
 mod chats;
@@ -145,6 +145,10 @@ impl Network for Accounts {
     }
 
     fn tells_service(&self) -> bool {
+        true
+    }
+
+    fn mentions(&self) -> bool {
         true
     }
 
@@ -417,6 +421,10 @@ impl Network for Accounts {
     }
 
     fn mute(&self) -> Option<&dyn Mute> {
+        Some(self)
+    }
+
+    fn name_people(&self) -> Option<&dyn NamePeople> {
         Some(self)
     }
 
@@ -842,6 +850,7 @@ mod tests {
                 "groupMembers",
                 "stories",
                 "posts",
+                "suggestMentions",
                 "anyReaction",
                 "manyPins"
             ]
@@ -859,6 +868,7 @@ mod tests {
             "pinMessages",
             "blocking",
             "forward",
+            "mentions",
         ] {
             assert!(capabilities.has(name), "{name}");
         }

@@ -425,6 +425,7 @@ const ownFeatures: Readonly<Record<Network, ReadonlyArray<Feature>>> = {
     'groupMembers',
     'stories',
     'posts',
+    'suggestMentions',
     'anyReaction',
     'manyPins',
   ],

@@ -1,8 +1,8 @@
 //! What Instagram offers in a chat, behind the network contract: pinned
-//! messages, and messages sent on.
+//! messages, messages sent on, and people to name.
 
-use crm_chat_core::{Forward, ForwardTarget, Message, SharedPage};
-use crm_chat_network::{Error, Forwards, MessagePins, Result};
+use crm_chat_core::{Forward, ForwardTarget, Mentionable, Message, SharedPage};
+use crm_chat_network::{Error, Forwards, MessagePins, NamePeople, Result};
 
 use crate::page::Accounts;
 
@@ -42,6 +42,15 @@ impl MessagePins for Accounts {
 
     fn many_pins(&self) -> bool {
         true
+    }
+}
+
+/// A group's members, from the chat list: nobody is asked.
+#[cfg_attr(not(target_os = "emscripten"), crm_chat_network::async_trait)]
+#[cfg_attr(target_os = "emscripten", crm_chat_network::async_trait(?Send))]
+impl NamePeople for Accounts {
+    async fn mentionable(&self, id: &str, chat_id: &str, query: &str) -> Result<Vec<Mentionable>> {
+        Ok(Accounts::mentionable(self, id, chat_id, query).await?)
     }
 }
 

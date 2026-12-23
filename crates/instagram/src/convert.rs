@@ -10,7 +10,9 @@ use std::collections::HashMap;
 use crm_chat_core::ServiceEvent;
 
 use crate::api;
-use crate::model::{Chat, ChatKind, Media, MediaKind, Message, Reaction, Reply, Share, User};
+use crate::model::{
+    Chat, ChatKind, Media, MediaKind, Message, Named, Reaction, Reply, Share, User,
+};
 
 /// Who is who, by interop id: the account itself and everyone seen in
 /// threads.
@@ -36,6 +38,21 @@ impl People {
         if let Some(interop) = &user.interop_messaging_user_fbid {
             self.users.insert(interop.clone(), user_from(user));
         }
+    }
+
+    /// Someone a kept chat list has, unless Instagram told of them since.
+    pub fn recall(&mut self, user: &User) {
+        if !user.interop.is_empty() {
+            self.users
+                .entry(user.interop.clone())
+                .or_insert_with(|| user.clone());
+        }
+    }
+
+    /// The interop id of a user id, once known.
+    pub fn interop_of(&self, user_id: &str) -> Option<&str> {
+        let known = self.users.iter().find(|(_, user)| user.id == user_id);
+        known.map(|(interop, _)| interop.as_str())
     }
 
     /// What a line about the chat calls the person of an interop id: "You"
@@ -67,6 +84,7 @@ pub fn user_from(user: &api::User) -> User {
         username: user.username.clone().unwrap_or_default(),
         name: user.full_name.clone().unwrap_or_default(),
         picture: user.profile_pic_url.clone(),
+        interop: user.interop_messaging_user_fbid.clone().unwrap_or_default(),
     }
 }
 
@@ -179,6 +197,7 @@ pub fn chat_from(thread: &api::Thread, people: &mut People) -> Chat {
                 Some(user.shown_name().to_owned())
             })
             .unwrap_or_default(),
+        mentions: 0,
         legacy_id: thread.thread_id.clone().unwrap_or_default(),
     }
 }
@@ -478,6 +497,22 @@ pub fn message_from(message: &api::SlideMessage, chat_id: &str, people: &mut Peo
             _ => None,
         })
         .unwrap_or_default();
+    let mentions = message.mentions.iter().flatten();
+    let mentions = mentions
+        .filter_map(|mention| {
+            let everybody = mention.profile_range_type.as_deref() == Some("THREAD");
+            let user = match &mention.user_fbid {
+                _ if everybody => String::new(),
+                Some(user) => people.user_id(user),
+                None => return None,
+            };
+            Some(Named {
+                offset: mention.offset,
+                length: mention.length,
+                user,
+            })
+        })
+        .collect();
     let told = service_words(message, people);
     let text = told.clone().unwrap_or(text);
     let share = message.content.as_ref().and_then(share_from);
@@ -533,6 +568,7 @@ pub fn message_from(message: &api::SlideMessage, chat_id: &str, people: &mut Peo
         unsupported: unsupported(message),
         service: told.map(|text| ServiceEvent::Note { text }),
         forwarded: message.igd_is_forwarded == Some(true),
+        mentions,
     }
 }
 
