@@ -269,7 +269,7 @@ pub const TEST_ONLY: [&str; 10] = [
 ];
 
 /// Every name, in the table's order.
-pub const ALL: [&str; 92] = [
+pub const ALL: [&str; 93] = [
     EDIT,
     DELETE,
     DELETE_FOR_ALL,
@@ -431,7 +431,7 @@ impl Capabilities {
     pub fn of<N: Network + ?Sized>(network: &N) -> Self {
         let sendable = network.sendable();
         let logins = network.login_kinds();
-        let pairs: [(&'static str, bool); 92] = [
+        let pairs: [(&'static str, bool); 93] = [
             (EDIT, network.edits().is_some()),
             (DELETE, network.deletes().is_some()),
             (
