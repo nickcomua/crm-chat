@@ -93,6 +93,7 @@ pub mod speech;
 pub mod testing;
 pub mod typed;
 pub mod vocabulary;
+pub mod whole;
 
 pub use capabilities::*;
 pub use chat_view::*;
