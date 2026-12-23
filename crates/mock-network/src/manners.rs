@@ -299,6 +299,15 @@ pub fn dressed(pose: Network, event: LiveEvent) -> LiveEvent {
             chat_id,
             message_id: shown(message_id),
         },
+        LiveEvent::Views {
+            chat_id,
+            message_id,
+            views,
+        } => LiveEvent::Views {
+            chat_id,
+            message_id: shown(message_id),
+            views,
+        },
         other => other,
     }
 }
@@ -331,6 +340,21 @@ mod tests {
                     assert_eq!(known_id(&waiting).expect("an id") - id, 1, "{waiting}");
                 }
             }
+        }
+    }
+
+    #[test]
+    fn a_view_count_names_the_post_as_the_page_knows_it() {
+        for pose in POSES {
+            let views = LiveEvent::Views {
+                chat_id: "a:c".into(),
+                message_id: ID_STEP.to_string(),
+                views: 7,
+            };
+            let LiveEvent::Views { message_id, .. } = dressed(pose, views) else {
+                panic!("another event");
+            };
+            assert_eq!(message_id, shown_id(pose, ID_STEP), "{pose:?}");
         }
     }
 
