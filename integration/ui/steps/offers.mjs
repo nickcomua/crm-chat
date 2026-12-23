@@ -94,7 +94,7 @@ export const offersSteps = [
       }, `the chat's search reads ${wanted}`)
       if (can.includes('searchOnEnter')) {
         await reads('Press Enter')
-        await field.press('Enter')
+        await w.page.press('Enter')
       }
       await reads(can.includes('wholeSearch') ? 'No results' : 'No results on this device')
     },

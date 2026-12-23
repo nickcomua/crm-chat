@@ -1,7 +1,7 @@
 //! Real-time updates the page applies, and the account's connection,
 //! folders and presence they carry.
 
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 
 use crate::{ChatPreview, Media, Message, Reaction};
 

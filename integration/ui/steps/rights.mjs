@@ -41,7 +41,7 @@ export const rightsSteps = [
         a.bound(),
         async () => {
           // Dropped before the page knew what the group refuses.
-          if ((await w.page.getByRole('dialog').count()) > 0) await w.page.keyboard.press('Escape')
+          if ((await w.page.getByRole('dialog').count()) > 0) await w.page.press('Escape')
           await w.page.evaluate(
             ([data, called]) => {
               const bytes = Uint8Array.from(atob(data), c => c.charCodeAt(0))

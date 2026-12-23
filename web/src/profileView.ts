@@ -36,12 +36,13 @@ import { chatPhotosOn } from './ownPhotos'
 import { profilePerson } from './peopleView'
 import { personStatus } from './presence'
 import { bioOf, bioRow } from './profileBio'
-import { emojiText, veiled } from './richText'
+import { emojiText, richText, veiled } from './richText'
 import { headcount } from './rooms'
 import { nameBadge, personFacts, profileRooms } from './roomsView'
 import { shortcutButton } from './shareIn'
 import { SIDE_SCROLL } from './sideScroll'
 import { PRESS_WHOLE, postsGrid } from './storiesView'
+import { withLinks } from './textLinks'
 
 /** Each tab's name, as Telegram's profile says it. */
 const TAB_LABELS: Readonly<Record<SharedTab, string>> = {
@@ -483,7 +484,14 @@ export const profilePanel = (model: Model, h: Html.H<Message>) => {
           .children(
             h.div
               .class('text-[15px] break-words whitespace-pre-wrap text-tg-text')
-              .children(...emojiText(value, h)),
+              .children(
+                ...richText(
+                  value,
+                  withLinks(value, undefined),
+                  () => undefined,
+                  h,
+                ),
+              ),
             h.div.class('text-[13px] text-tg-muted').children(label),
           )
   return h.aside

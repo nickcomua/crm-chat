@@ -284,7 +284,18 @@ export const Birthday = Schema.Struct({
 })
 export type Birthday = typeof Birthday.Type
 
-/** Who or what a chat is (crates/telegram's `ChatProfile`). */
+/** What a business says of itself (crates/core's `Shop`). */
+export const Shop = Schema.Struct({
+  about: Schema.String,
+  address: Schema.String,
+  hours: Schema.Array(Schema.String),
+  email: Schema.String,
+  websites: Schema.Array(Schema.String),
+  catalogue: Schema.String,
+})
+export type Shop = typeof Shop.Type
+
+/** Who or what a chat is (crates/core's `ChatProfile`). */
 export const ProfileInfo = Schema.Struct({
   username: Schema.String,
   phone: Schema.String,
@@ -296,6 +307,7 @@ export const ProfileInfo = Schema.Struct({
   birthday: Schema.optional(Birthday),
   // How many groups both are in.
   common: Schema.optional(Schema.Number),
+  shop: Schema.optional(Shop),
 })
 export type ProfileInfo = typeof ProfileInfo.Type
 

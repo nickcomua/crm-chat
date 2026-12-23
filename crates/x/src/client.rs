@@ -887,6 +887,7 @@ impl Online {
                 time => time,
             },
             pending: false,
+            link: None,
             extra: Value::Null,
         })
     }

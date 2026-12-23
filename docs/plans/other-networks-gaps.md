@@ -74,7 +74,7 @@ Library: whatsapp-rust 0.8.0 (MIT). It can do much more than we use.
 | W25 | Sticker packs | Packs and a shop | **Built** (`crates/whatsapp/src/packs.rs`): a sticker of one of WhatsApp's own packs opens its pack once its file is here, and so does a pack someone sends; a pack is added and removed on this device only, as WhatsApp does it. Packs in WhatsApp's Lottie format are not shown: nothing here draws it. No shop: the library knows no list of the packs, only one by its id. Not built: sending a whole pack, and links to one. Not seen live. | library: `sticker_pack.rs` | `Stickers` | M | none | C |
 | W26 | Quiz | In channels and groups | In groups and chats: made, answered and marked. In channels too, see W21. No explanation: WhatsApp has none. Not seen live. | library: `create_quiz` | `Polls` (has quizzes) | S | none | D |
 | W27 | Live location | Share for a time | **WhatsApp has none for a linked device**: its help says that sharing and seeing one there "aren't currently supported" (faq.whatsapp.com/647349420360876). The moves go to phones over a way of their own that no public client reads, and WhatsApp's switch for showing them on linked devices is off (`live_location_companion_viewing_enabled`). One that comes in shows where it started, and says so. Sending the first point alone would look like sharing that never moves, so it is not offered | nothing to call | `LiveLocations` | M | none | D |
-| W28 | Business labels, quick replies, catalogue | Business app; lists in the usual app | **Labels built** (`crates/whatsapp/src/lists.rs`): WhatsApp's lists, which are a shop's labels, are the page's folders: made, renamed, filled, ordered and deleted, both ways with the phone. A list has chosen chats, no kinds of chat, and no link. WhatsApp's own lists (Unread, Groups, Favourites) and labels on one message are not shown. Not seen live: a new list goes out as one the user made, in the first colour, and the order as each list's own number. **Quick replies built** (`crates/whatsapp/src/quick.rs`): "Quick replies" in the menu keeps them, "/" in an empty message puts one in. WhatsApp shares them between a shop's devices; an account that is no shop keeps them in this app only, for the usual WhatsApp has none. Their pictures are not in what WhatsApp shares here. Not seen live with a shop's account: we have none | library, in part | new | M | none | D |
+| W28 | Business labels, quick replies, catalogue | Business app; lists in the usual app | **Labels built** (`crates/whatsapp/src/lists.rs`): WhatsApp's lists, which are a shop's labels, are the page's folders: made, renamed, filled, ordered and deleted, both ways with the phone. A list has chosen chats, no kinds of chat, and no link. WhatsApp's own lists (Unread, Groups, Favourites) and labels on one message are not shown. Not seen live: a new list goes out as one the user made, in the first colour, and the order as each list's own number. **Quick replies built** (`crates/whatsapp/src/quick.rs`): "Quick replies" in the menu keeps them, "/" in an empty message puts one in. WhatsApp shares them between a shop's devices; an account that is no shop keeps them in this app only, for the usual WhatsApp has none. Their pictures are not in what WhatsApp shares here. Not seen live with a shop's account: we have none. **A business's profile built** (`crates/whatsapp/src/shop.rs`): what it says of itself, its address, hours, email and websites, and a link to its catalogue on WhatsApp's own page (`wa.me/c/…`). The catalogue is not shown inside the app: WhatsApp gives another's catalogue only for a token of its own apps, the library has none, and no public source tells how a linked device gets one. The link stands for every business, for the library does not say who has a catalogue | library, in part | new | M | none | D |
 
 In progress: push messages while the app is closed ([K]).
 
@@ -107,6 +107,27 @@ must keep our own changed copy.
 | S19 | Older messages when linking | The phone offers to pass them on | Starts empty | protocol: the encrypted archive | `Backfill` | L | none | B |
 | S20 | Voice and video calls | One to one and groups | None | Signal's RingRTC (AGPL), a large library to build | new: calls | L | untried | B |
 | S21 | Chat folders, nicknames, notes on people | Yes | None from Signal | same storage as S1 | Telegram's folders [L] | M after S1 | as S1 | D |
+
+State on 23 December 2026: S1 to S19 and S21 are written, not tried live. A note on
+a person is `PersonNotes` (`personNotes`), as on the other networks.
+S20 is left for later, as all calls are. A person's nickname is shown as the
+phone gives it; nothing in the app changes it. Beyond the table, and as
+untried: a group's people with their part in it and the banned ones, its name,
+its one link and those who ask to come in.
+
+Two parts of them cannot be done:
+
+- Posting a story (S13): Signal's server takes one only with `?story=true` on
+  the address it is sent to, which the library cannot add. Seeing, answering
+  and reacting are written. In a group's story only a reaction can be given.
+- Finding a person by number (S10): the lookup needs the library's feature
+  `cdsi`, which brings a second copy of BoringSSL into the app. By username it
+  is written.
+
+Older messages (S19) come only if the person agrees on the phone while
+linking. A file that the phone sent or got long ago may be gone from Signal's
+server: the message then says that it is on the phone only, or its download
+fails.
 
 Signal gives a linked app no push that we know how to use: messages come when
 the app runs.

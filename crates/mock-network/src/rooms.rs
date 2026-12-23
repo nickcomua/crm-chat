@@ -11,6 +11,7 @@
 //! | `badge` | `{chat, badge?}` | `{}`: `Verified`, `Premium`, `Scam`, `Fake`, none |
 //! | `headcount` | `{chat, online}` | `{}`: that many more are online |
 //! | `birthday` | `{chat, birthday?}` | `{}`: of the person in a private chat |
+//! | `shop` | `{chat, shop?}` | `{}`: the same, a business from now on |
 //! | `add_member` | `{chat, user}` | `{}`: the owner adds someone |
 //! | `shy` | `{chat, user}` | `{}`: someone nobody may add to it, only invite |
 //! | `take_invite` | `{chat, user}` | `{}`: they come in by the invite they were sent |
@@ -24,7 +25,7 @@ use async_trait::async_trait;
 use crm_chat_core::{
     AdminAction, AdminLog, AdminRight, Badge, Birthday, Card, CardKind, ChatKind, ClearRule,
     EditRule, Folder, FolderRules, InviteLink, JoinAsk, LinkRules, LiveEvent, Member, MemberFilter,
-    NamedChat, NamedChats, Role, Roster, Sender, ServiceEvent, TopicIcon,
+    NamedChat, NamedChats, Role, Roster, Sender, ServiceEvent, Shop, TopicIcon,
 };
 use crm_chat_network::{
     user_id, ClearHistory, EditChat, EditFolders, Error, InviteLinks, Joining, Members, Related,
@@ -53,6 +54,7 @@ pub struct Room {
     pub online: i32,
     pub badge: Option<Badge>,
     pub birthday: Option<Birthday>,
+    pub shop: Option<Shop>,
     /// Those who let nobody add them, and those sent an invite.
     pub shy: BTreeSet<String>,
     pub invited: BTreeSet<String>,
@@ -790,18 +792,19 @@ impl ClearHistory for MockNetwork {
             if theirs {
                 let chat = state.chat_mut(&key)?;
                 chat.messages.retain(|m| !gone.contains(&m.id));
-                state.tell_a(|_, account| {
-                    let who = Who::device(account);
-                    Some(LiveEvent::Deleted {
-                        chat_id: State::chat_id(who, &key, None),
-                        message_ids: gone.iter().map(ToString::to_string).collect(),
-                        kept: Vec::new(),
-                        expired: Vec::new(),
-                    })
-                });
             } else {
                 state.delete(who, &key, &gone, everyone)?;
             }
+            // `delete` tells the other devices, as a page takes off itself the
+            // messages it picked. Which ones a cleared chat had, it is told.
+            state.tell_a(|_, account| {
+                (theirs || account == id).then(|| LiveEvent::Deleted {
+                    chat_id: State::chat_id(Who::device(account), &key, None),
+                    message_ids: gone.iter().map(ToString::to_string).collect(),
+                    kept: Vec::new(),
+                    expired: Vec::new(),
+                })
+            });
             state.refresh(&key);
             Ok(())
         })
@@ -995,6 +998,7 @@ pub(crate) fn world_op(network: &MockNetwork, op: &str, body: &Value) -> Option<
         "badge",
         "headcount",
         "birthday",
+        "shop",
         "add_member",
         "room",
     ];
@@ -1083,6 +1087,7 @@ fn change(network: &MockNetwork, op: &str, body: &Value) -> Result<Value> {
                 state.headcount(&key);
             }
             "birthday" => state.chat_mut(&key)?.room.birthday = arg_or(body, "birthday", None)?,
+            "shop" => state.chat_mut(&key)?.room.shop = arg_or(body, "shop", None)?,
             "add_member" => {
                 let user: String = arg(body, "user")?;
                 let owner = state.chat(&key)?.owner.clone();
@@ -1309,11 +1314,19 @@ mod tests {
             .await
             .expect("no such day");
         assert_eq!(kept(&network), before);
+        let _ = network.updates(A, true).await.expect("drained");
         network
-            .clear_history(A, &direct, 0, 0, true)
+            .clear_history(A, &direct, 0, 0, false)
             .await
             .expect("cleared");
         assert_eq!(kept(&network), 0);
+        // The device that cleared it hears which messages went.
+        let events = network.updates(A, false).await.expect("events");
+        let told = events.iter().find_map(|event| match event {
+            LiveEvent::Deleted { message_ids, .. } => Some(message_ids.len()),
+            _ => None,
+        });
+        assert_eq!(told, Some(before));
     }
 
     #[tokio::test]

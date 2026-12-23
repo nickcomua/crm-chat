@@ -117,8 +117,8 @@ import { emojiText } from './richText'
 import {
   channelAccounts,
   folderAccounts,
-  replyAccounts,
   headcount,
+  replyAccounts,
   unreadChats,
 } from './rooms'
 import { chosenBar, nameBadge } from './roomsView'

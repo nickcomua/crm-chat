@@ -799,7 +799,7 @@ impl WhatsApp {
         client: &Client,
         chat: &ChatRow,
         jid: Jid,
-    ) -> Result<(u64, bool), Error> {
+    ) -> Result<(u32, bool), Error> {
         let oldest = self.inner.store.read(|db| db.oldest_number(&chat.id));
         let before = oldest
             .map_err(store_error)?

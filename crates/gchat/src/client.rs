@@ -10,7 +10,7 @@ use crm_chat_account_kit::{
     async_trait, Accounts, Client, DeleteScope, End, Features, Hub, Identity, Outgoing, Protocol,
     Sent,
 };
-use crm_chat_core::{Activity, MediaKind, Person, PhotoPage, Relation};
+use crm_chat_core::{Activity, Entity, MediaKind, Person, PhotoPage, Relation};
 use crm_chat_network::paste::Wanted;
 use crm_chat_network::{Error, LoginKind, LoginPage, Result, WindowLogin};
 use serde_json::{json, Value};
@@ -790,6 +790,7 @@ impl Online {
             id,
             at: made.at / 1000,
             pending: false,
+            link: None,
             extra: convert::extra(&topic, made.at),
         })
     }
@@ -912,7 +913,7 @@ impl Client for Online {
         self.reaction(message, emoji, add).await
     }
 
-    async fn edit(&self, message: &Message, text: &str) -> Result<()> {
+    async fn edit(&self, message: &Message, text: &str, _entities: &[Entity]) -> Result<()> {
         let request = wire::EditMessage {
             id: Some(id_of(message)?),
             text: text.to_owned(),
