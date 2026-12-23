@@ -2323,33 +2323,54 @@ fn message_from_td(message: types::Message) -> Message {
         },
     });
     let reply = match &message.reply_to {
-        Some(enums::MessageReplyTo::Message(reply)) if reply.message_id != 0 => Some(Reply {
-            message_id: reply.message_id.to_string(),
-            chat_id: if reply.chat_id == message.chat_id {
-                String::new()
-            } else {
-                reply.chat_id.to_string()
-            },
-            sender: reply.origin.as_ref().map(origin_name).unwrap_or_default(),
-            // A reply to another chat carries that message's content.
-            text: reply
-                .quote
-                .as_ref()
-                .map(|quote| rich::veiled(&quote.text.text, &rich::entities(&quote.text)))
-                .filter(|text| !text.trim().is_empty())
-                .or_else(|| reply.content.clone().map(rich::preview_text))
-                .unwrap_or_default(),
-            quoted: reply
-                .quote
-                .as_ref()
-                .is_some_and(|quote| !quote.text.text.trim().is_empty()),
-        }),
+        // Of a message in a chat others cannot see (a private one, answered
+        // in a group) Telegram gives no id, only whose it is and its text.
+        Some(enums::MessageReplyTo::Message(reply))
+            if reply.message_id != 0
+                || reply.quote.is_some()
+                || reply.origin.is_some()
+                || reply.content.is_some() =>
+        {
+            let known = reply.message_id != 0;
+            Some(Reply {
+                message_id: if known {
+                    reply.message_id.to_string()
+                } else {
+                    String::new()
+                },
+                chat_id: if !known || reply.chat_id == message.chat_id {
+                    String::new()
+                } else {
+                    reply.chat_id.to_string()
+                },
+                sender: reply
+                    .origin
+                    .as_ref()
+                    .map(|origin| match origin_name(origin) {
+                        // `enrich` finds the name: by the message, or by this.
+                        name if name.is_empty() && !known => origin_source(origin),
+                        name => name,
+                    })
+                    .unwrap_or_default(),
+                // A reply to another chat carries that message's content.
+                text: reply
+                    .quote
+                    .as_ref()
+                    .map(|quote| rich::veiled(&quote.text.text, &rich::entities(&quote.text)))
+                    .filter(|text| !text.trim().is_empty())
+                    .or_else(|| reply.content.clone().map(rich::preview_text))
+                    .unwrap_or_default(),
+                // Telegram itself quotes the whole of a message from elsewhere.
+                quoted: reply
+                    .quote
+                    .as_ref()
+                    .is_some_and(|quote| quote.is_manual && !quote.text.text.trim().is_empty()),
+            })
+        }
         // The message replied to is gone (deleted for everyone): TDLib keeps
         // the reply but no id. Telegram's apps still quote it, as deleted.
         Some(enums::MessageReplyTo::Message(reply))
-            if reply.origin.is_none()
-                && reply.content.is_none()
-                && (reply.chat_id == 0 || reply.chat_id == message.chat_id) =>
+            if reply.chat_id == 0 || reply.chat_id == message.chat_id =>
         {
             Some(Reply {
                 message_id: String::new(),
@@ -3019,6 +3040,57 @@ mod tests {
                 "autoDelete": 86_400, "canDeleteForAll": true
             })
         );
+    }
+
+    #[test]
+    fn an_answer_to_a_message_of_a_private_chat_shows_whose_and_what() {
+        let answer = |reply: serde_json::Value| {
+            let message: types::Message = serde_json::from_value(serde_json::json!({
+                "@type": "message", "id": 3_145_728, "chat_id": 7,
+                "sender_id": {"@type": "messageSenderUser", "user_id": 42},
+                "is_outgoing": false, "is_pinned": false, "is_from_offline": false,
+                "can_be_saved": true, "has_timestamped_media": false,
+                "is_channel_post": false, "is_paid_star_suggested_post": false,
+                "is_paid_gram_suggested_post": false, "contains_unread_mention": false,
+                "contains_unread_poll_votes": false,
+                "date": 1_700_000_000, "edit_date": 0, "unread_reactions": [],
+                "reply_to": reply,
+                "self_destruct_in": 0.0, "auto_delete_in": 0.0, "via_bot_user_id": 0,
+                "sender_business_bot_user_id": 0, "sender_boost_count": 0,
+                "sender_tag": "", "paid_message_star_count": 0, "author_signature": "",
+                "media_album_id": "0", "effect_id": "0", "summary_language_code": "",
+                "content": {"@type": "messageText",
+                    "text": {"@type": "formattedText", "text": "hi", "entities": []}},
+                "ephemeral_message_id": 0, "chat_instance": "0"
+            }))
+            .expect("TDLib message");
+            super::message_from_td(message).reply.expect("a reply")
+        };
+        let unknown = |manual: bool| {
+            serde_json::json!({"@type": "messageReplyToMessage",
+                "chat_id": 0, "message_id": 0, "checklist_task_id": 0,
+                "poll_option_id": "", "origin_send_date": 1_700_000_000,
+                "origin": {"@type": "messageOriginUser", "sender_user_id": 5},
+                "quote": {"@type": "textQuote", "position": 0, "is_manual": manual,
+                    "rich_texts": [],
+                    "text": {"@type": "formattedText", "text": "asked", "entities": []}}})
+        };
+        let whole = answer(unknown(false));
+        // No message to go to; `enrich` turns the sender into a name.
+        assert_eq!(
+            (whole.message_id.as_str(), whole.chat_id.as_str()),
+            ("", "")
+        );
+        assert_eq!(
+            (whole.sender.as_str(), whole.text.as_str()),
+            ("user:5", "asked")
+        );
+        assert!(!whole.quoted);
+        assert!(answer(unknown(true)).quoted);
+        let gone = answer(serde_json::json!({"@type": "messageReplyToMessage",
+            "chat_id": 7, "message_id": 0, "checklist_task_id": 0,
+            "poll_option_id": "", "origin_send_date": 0}));
+        assert_eq!(gone.text, super::DELETED_REPLY);
     }
 
     #[test]

@@ -134,3 +134,11 @@ test('a message is answered in another chat, which opens', () => {
     expect(replyArgs(s.model, 'a:1')).toEqual({ replyTo: '7' })
   }).pipe(Effect.scoped, Effect.runSync)
 })
+
+test('a quote of a message that is not to be seen from here says so', () => {
+  Effect.gen(function* () {
+    const s = yield* Story.make(App, {})
+    s.given(open).send(Message.ClickedQuote({ chatId: 'a:1', messageId: '' }))
+    expect(s.model.notice).toBe('This message cannot be opened from here')
+  }).pipe(Effect.scoped, Effect.runSync)
+})
