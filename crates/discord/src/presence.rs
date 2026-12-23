@@ -229,7 +229,7 @@ mod tests {
         assert_eq!(cache.hear_presence(&gone).as_deref(), Some("7"));
         assert_eq!(cache.hear_presence(&gone), None);
         assert!(cache.there["7"].left.is_some());
-        let mut ann = json!({"user": {"id": "7", "username": "ann", "discriminator": "0",
+        let mut ann = json!({"user": {"id": "7", "username": "ann",
             "global_name": "Ann", "avatar": "0123456789abcdef0123456789abcdef"}, "status": "offline"});
         assert_eq!(cache.hear_presence(&ann), None);
         let picture = |cache: &ClientStateCache| cache.users["7"].avatar_url.clone();

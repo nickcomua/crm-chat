@@ -750,7 +750,15 @@ impl ClientStateCache {
         if user.is_null() {
             return;
         }
-        let Ok(wire) = serde_json::from_value::<WireUser>(user.clone()) else {
+        // Only what is kept of someone is read: a field Discord leaves out or
+        // changes elsewhere does not hide who it is.
+        let mut plain = serde_json::json!({"discriminator": "0"});
+        for field in ["id", "username", "global_name", "avatar"] {
+            if let Some(value) = user.get(field) {
+                plain[field] = value.clone();
+            }
+        }
+        let Ok(wire) = serde_json::from_value::<WireUser>(plain) else {
             return;
         };
         let mut person = sender_from_wire(&wire);
