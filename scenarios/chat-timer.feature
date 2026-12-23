@@ -19,7 +19,7 @@ Feature: A chat with disappearing messages
     And A sends "kept" to the chat with B
     Then B's copy of "kept" stays
 
-  @needs:edits
+  @needs:edit
   Scenario: An edited message keeps its timer
     Given B sets the chat with A to delete new messages after 1 day
     And A sends "first words" to the chat with B

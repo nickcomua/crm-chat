@@ -33,6 +33,8 @@ pub const COMMANDS: &[&str] = &[
     "unsave_gif",
     "search_gifs",
     "send_gif",
+    "transcribe",
+    "speech_allowance",
 ];
 
 /// The page's arguments.
@@ -195,6 +197,16 @@ async fn call(n: &dyn Network, command: &str, a: &Args<'_>) -> Result<Value> {
                     a.opt::<String>("replyTo")?.as_deref(),
                     &a.opt("options")?.unwrap_or_default(),
                 )
+                .await?,
+        ),
+        "transcribe" => json(
+            has(n.speech(), v::SPEECH_TO_TEXT)?
+                .transcribe(id, &chat()?, &a.text("messageId")?)
+                .await?,
+        ),
+        "speech_allowance" => json(
+            has(n.speech(), v::SPEECH_TO_TEXT)?
+                .speech_allowance(id)
                 .await?,
         ),
         _ => Err(Error::new(format!("no such network command: {command}"))),

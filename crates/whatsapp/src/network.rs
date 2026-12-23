@@ -901,7 +901,8 @@ mod tests {
                 "profilePhotos",
                 "ownPhotos",
                 "ownBio",
-                "stories"
+                "stories",
+                "anyReaction"
             ]
         );
         for name in [

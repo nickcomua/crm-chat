@@ -32,8 +32,10 @@ const LISTED: Duration = Duration::from_secs(60);
 #[derive(Debug, Clone)]
 pub struct Made {
     pub title: String,
-    /// A's id of it.
+    /// A's id of it; empty for one B made.
     pub a_chat: String,
+    /// B made it, so A is a plain member.
+    pub of_b: bool,
 }
 
 /// The groups a network's runs made, by alias; shared by its runs (one per
@@ -154,8 +156,46 @@ impl Groups {
         let made = Made {
             title: title.clone(),
             a_chat: chat.id.clone(),
+            of_b: false,
         };
         // Noted at once, so it is taken down even if it never lists.
+        self.lock().insert(alias.to_owned(), made.clone());
+        eventually!(LISTED, {
+            listed(run.a.as_ref(), &run.a_id, &title).await?;
+            listed(run.b.network.as_ref(), &run.b.id, &title).await
+        })
+        .with_context(|| format!("the made group {title:?} is not listed by both"))?;
+        Ok(made)
+    }
+
+    /// Makes a group of B's with A in it, unless made already; waits until
+    /// both list it.
+    pub async fn ensure_of_b(&self, run: &Run, alias: &str) -> Result<Made> {
+        if let Some(made) = self.lock().get(alias).cloned() {
+            return Ok(made);
+        }
+        let missing = || anyhow!("the network has no groupAdmin");
+        let a_user = run
+            .a
+            .group_admin()
+            .ok_or_else(missing)?
+            .own_user_id(&run.a_id)
+            .await
+            .context("A's user id")?;
+        let title = title_for(alias, &run.nonce);
+        println!("  B makes the group {title:?} for {alias:?}");
+        run.b
+            .network
+            .group_admin()
+            .ok_or_else(missing)?
+            .create_group(&run.b.id, &title, &[a_user])
+            .await
+            .with_context(|| format!("B making the group {title:?}"))?;
+        let made = Made {
+            title: title.clone(),
+            a_chat: String::new(),
+            of_b: true,
+        };
         self.lock().insert(alias.to_owned(), made.clone());
         eventually!(LISTED, {
             listed(run.a.as_ref(), &run.a_id, &title).await?;
@@ -181,7 +221,12 @@ impl Groups {
         }
         for group in made {
             println!("  taking down the made group {:?}", group.title);
-            if let Err(error) = take_down(run, &group.title, Some(&group.a_chat)).await {
+            let taken = if group.of_b {
+                take_down_of_b(run, &group.title).await
+            } else {
+                take_down(run, &group.title, Some(&group.a_chat)).await
+            };
+            if let Err(error) = taken {
                 failed.push((group.title, format!("{error:#}")));
             }
         }
@@ -232,6 +277,27 @@ async fn take_down(run: &Run, title: &str, a_chat: Option<&str>) -> Result<()> {
     } else {
         Err(anyhow!(problems.join("; ")))
     }
+}
+
+/// B deletes the group it made, titled `title`, or both leave it.
+async fn take_down_of_b(run: &Run, title: &str) -> Result<()> {
+    let b = &run.b;
+    let admin = b
+        .network
+        .group_admin()
+        .ok_or_else(|| anyhow!("the network has no groupAdmin"))?;
+    // Under its newest id: slow mode makes a small group another chat.
+    let chat = listed(b.network.as_ref(), &b.id, title).await?;
+    if admin.deletes_groups() {
+        return Ok(admin.delete_group(&b.id, &chat).await?);
+    }
+    if let (Some(admin), Ok(chat)) = (
+        run.a.group_admin(),
+        listed(run.a.as_ref(), &run.a_id, title).await,
+    ) {
+        admin.leave_group(&run.a_id, &chat).await?;
+    }
+    Ok(admin.leave_group(&b.id, &chat).await?)
 }
 
 /// Another account leaves the group titled `title`, if it lists it.

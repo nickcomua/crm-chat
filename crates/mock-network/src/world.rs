@@ -479,6 +479,9 @@ pub struct World {
     /// Saved GIFs and the quick reaction (`crate::chat_view`).
     #[serde(default)]
     pub kept: crate::chat_view::Kept,
+    /// The network's own speech recogniser (`crate::speech`).
+    #[serde(default)]
+    pub speech: crate::speech::Speech,
     /// Made by `crate::heavy`: written to disk only when asked.
     #[serde(default)]
     pub heavy: bool,

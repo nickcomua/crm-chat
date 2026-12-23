@@ -642,6 +642,8 @@ export const LiveEvent = UiSchema.TaggedEnum({
     expired: Schema.optional(Schema.Array(Schema.String)),
   },
   WasEdited: { chatId: Schema.String, messageId: Schema.String },
+  // What the account may write in the chat changed (writing.ts).
+  Rules: { chatId: Schema.String },
   Reactions: {
     chatId: Schema.String,
     messageId: Schema.String,

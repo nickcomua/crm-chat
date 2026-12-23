@@ -32,6 +32,7 @@ import {
   lineFrom,
   messageOrFail,
 } from './telegram'
+import { mustWait, refusal, takes } from './writing'
 
 type Step = Component.Step<Model, Message, never>
 type Of<T extends Message['_tag']> = Extract<Message, { readonly _tag: T }>
@@ -292,6 +293,13 @@ export const gifUpdates = {
       model.fixturePreview ||
       model.selectedAccountId === ''
     ) {
+      return $
+    }
+    // The networks refuse GIFs with stickers, as one.
+    if (!takes(model, chatId, 'Stickers')) {
+      return $.evolve({ notice: refusal('Stickers') })
+    }
+    if (mustWait(model, chatId)) {
       return $
     }
     const sent = $.evolve({

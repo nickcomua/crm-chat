@@ -159,6 +159,8 @@ export const FEATURES = [
   'ownBio',
   // Messages through the phone's carrier (SMS, MMS), allowed by the person.
   'carrierTexts',
+  // The network's own speech recogniser; the app's own works everywhere.
+  'speechToText',
   // What may be written in a chat: only admins, no photos, slow mode.
   'writeRules',
   // Running a group or channel: admins, limits, bans, slow mode.
@@ -261,6 +263,7 @@ const ownFeatures: Readonly<Record<Network, ReadonlyArray<Feature>>> = {
     'ownPhotos',
     'ownBio',
     'stories',
+    'anyReaction',
   ],
   // Instagram: voice messages, pinning, muting, marking chats unread, message
   // requests, deleting (hiding) chats, its groups, people and follows, profile
@@ -279,6 +282,7 @@ const ownFeatures: Readonly<Record<Network, ReadonlyArray<Feature>>> = {
     'profilePhotos',
     'stories',
     'posts',
+    'anyReaction',
   ],
   // Messenger: voice messages, archiving, muting, marking chats unread,
   // message requests, deleting chats, people (search, cards, friend
@@ -294,6 +298,7 @@ const ownFeatures: Readonly<Record<Network, ReadonlyArray<Feature>>> = {
     'deleteChat',
     'people',
     'profilePhotos',
+    'anyReaction',
   ],
   // Discord: voice messages (the page's Opus in Ogg, sent as Discord's
   // voice message), its servers' stickers, muting, closing a DM, marking
@@ -312,10 +317,20 @@ const ownFeatures: Readonly<Record<Network, ReadonlyArray<Feature>>> = {
     'people',
     'profilePhotos',
     'ownBio',
+    'anyReaction',
   ],
   // Signal: voice messages, and this account's own bio (its "about").
   // Muting, pinning and archiving stay on the phone.
-  signal: ['photos', 'files', 'voice', 'search', 'profile', 'ownBio', 'resend'],
+  signal: [
+    'photos',
+    'files',
+    'voice',
+    'search',
+    'profile',
+    'ownBio',
+    'anyReaction',
+    'resend',
+  ],
   // Google Messages: SMS, MMS and RCS through the phone.
   googlemessages: [
     'photos',

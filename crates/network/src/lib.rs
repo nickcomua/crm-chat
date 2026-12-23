@@ -80,6 +80,7 @@ pub mod peer;
 pub mod people;
 mod recent;
 pub mod renewal;
+pub mod speech;
 #[cfg(any(test, feature = "testing"))]
 pub mod testing;
 pub mod vocabulary;
@@ -94,6 +95,7 @@ pub use login::{
 pub use markup::Markup;
 pub use people::*;
 pub use recent::Recent;
+pub use speech::*;
 pub use vocabulary::Capabilities;
 
 /// `Send + Sync` on native targets, nothing on the Telegram browser build
@@ -791,6 +793,10 @@ pub trait Network: MaybeSendSync {
     }
     /// [`Gifs`] (`gifs`).
     fn gifs(&self) -> Option<&dyn Gifs> {
+        None
+    }
+    /// [`SpeechToText`] (`speechToText`): the network's own recogniser.
+    fn speech(&self) -> Option<&dyn SpeechToText> {
         None
     }
     /// [`WriteRules`] (`writeRules`).

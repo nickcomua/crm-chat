@@ -1939,6 +1939,8 @@ const liveEvent = (value: unknown): Array<LiveEvent> => {
         typeof value['messageId'] === 'string'
         ? [LiveEvent.Opened({ chatId, messageId: value['messageId'] })]
         : []
+    case 'Rules':
+      return typeof chatId === 'string' ? [LiveEvent.Rules({ chatId })] : []
     case 'Preview':
       return decodeFace(value['preview']).map(face =>
         LiveEvent.Preview({ face }),

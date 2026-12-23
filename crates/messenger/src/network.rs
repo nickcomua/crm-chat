@@ -629,7 +629,8 @@ mod tests {
                 "requests",
                 "deleteChat",
                 "people",
-                "profilePhotos"
+                "profilePhotos",
+                "anyReaction"
             ]
         );
         for name in [

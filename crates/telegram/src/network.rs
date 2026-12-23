@@ -34,21 +34,10 @@ use std::sync::{Arc, Mutex};
 use crm_chat_core::{
     Account, Activity, AuthStep, BioText, Chat, ChatPreview, ChatProfile, CommentThread,
     Connection, Contact, ContactMatch, CustomEmoji, ForumTopic, Forward, ForwardTarget, FoundChat,
-    FoundMessage, GifItem, GifPage, Joined, LinkTarget, LiveEvent, LivePoint, LiveShare, MediaKind,
-    Membership, Mentionable, Message, MessageActions, MessageDetails, NewLocation, NewPoll,
-    NoticeGroup, Person, PersonAction, PhotoPage, PostPage, Presence, PushAddress, ReactorPage,
-    SavedTopic, Schedule, SendOptions, Sender, SharedCount, SharedKind, SharedPage, StickerItem,
-    StickerPack, Story, StoryAuthor, TopicInfo, TopicPage, Translation, UnseenKind, Upload,
-    VideoQuality,
+    FoundMessage, GifItem, GifPage, Joined, LinkTarget, LiveEvent, LivePoint, LiveShare, MediaKind, MemberRight, Membership, Mentionable, Message, MessageActions, MessageDetails, NewLocation, NewPoll, NoticeGroup, Person, PersonAction, PhotoPage, PostPage, Presence, PushAddress, ReactorPage, Role, SavedTopic, Schedule, SendOptions, Sender, SharedCount, SharedKind, SharedPage, SpeechAllowance, StickerItem, StickerPack, Story, StoryAuthor, TopicInfo, TopicPage, Transcript, Translation, UnseenKind, Upload, VideoQuality, WriteRule,
 };
 use crm_chat_network::{
-    Albums, ApproveLogin, Archive, AutoDelete, Backfill, CloneLogin, Comments, Contacts,
-    CustomEmojis, DeleteChats, DeletedMessages, Deletes, Details, Edits, Error, FilePiece, Forums,
-    Forwards, Gifs, GroupAdmin, Hashtags, Joining, Jump, Listened, LiveLocations, Locations,
-    LoginInput, LoginKind, LoginMethod, MarkUnread, MatchContacts, MessagePins, Mute, NamePeople,
-    Network, OnlineStatus, OwnBio, OwnPhotos, People, PinChats, Polls, Posts, ProfilePhotos,
-    Profiles, QuickReaction, Resend, Result, SavedMessages, SavedTopics, Scheduling, Search,
-    SecretMedia, Stickers, Stories, Streaming, Translate, Typing, Unseen, WhoReacted,
+    Albums, ApproveLogin, Archive, AutoDelete, Backfill, CloneLogin, Comments, Contacts, CustomEmojis, DeleteChats, DeletedMessages, Deletes, Details, Edits, Error, FilePiece, Forums, Forwards, Gifs, GroupAdmin, Hashtags, Joining, Jump, Listened, LiveLocations, Locations, LoginInput, LoginKind, LoginMethod, MarkUnread, MatchContacts, MessagePins, Moderation, Mute, NamePeople, Network, OnlineStatus, OwnBio, OwnPhotos, People, PinChats, Polls, Posts, ProfilePhotos, Profiles, QuickReaction, Resend, Result, SavedMessages, SavedTopics, Scheduling, Search, SecretMedia, SpeechToText, Stickers, Stories, Streaming, Translate, Typing, Unseen, WhoReacted, WriteRules,
 };
 
 use crate::Client;
@@ -650,6 +639,15 @@ impl Network for Telegram {
     fn replies_elsewhere(&self) -> bool {
         true
     }
+    fn speech(&self) -> Option<&dyn SpeechToText> {
+        Some(self)
+    }
+    fn write_rules(&self) -> Option<&dyn WriteRules> {
+        Some(self)
+    }
+    fn moderation(&self) -> Option<&dyn Moderation> {
+        Some(self)
+    }
     fn bio(&self) -> Option<&dyn OwnBio> {
         Some(self)
     }
@@ -679,6 +677,16 @@ macro_rules! capability {
 
 capability!(Edits {
     fn edit_message(&self, id: &str, chat_id: &str, message: &str, text: &str) -> Message;
+});
+
+capability!(WriteRules {
+    fn write_rule(&self, id: &str, chat_id: &str) -> WriteRule;
+});
+
+capability!(Moderation {
+    fn set_role(&self, id: &str, chat_id: &str, user: &str, role: Role) -> ();
+    fn set_refused(&self, id: &str, chat_id: &str, refused: &[MemberRight]) -> ();
+    fn set_slow_mode(&self, id: &str, chat_id: &str, seconds: i32) -> ();
 });
 
 capability!(Deletes {
@@ -1055,6 +1063,11 @@ capability!(Backfill {
 
 capability!(Translate {
     fn translate(&self, id: &str, chat_id: &str, message: &str, language: &str) -> Translation;
+});
+
+capability!(SpeechToText {
+    fn transcribe(&self, id: &str, chat_id: &str, message_id: &str) -> Transcript;
+    fn speech_allowance(&self, id: &str) -> SpeechAllowance;
 });
 
 capability!(Details {

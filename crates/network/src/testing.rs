@@ -13,18 +13,14 @@ use async_trait::async_trait;
 use crm_chat_core::{
     Account, Activity, AuthStep, BackupCheck, BackupMethod, BackupState, BioText, Chat, ChatKind,
     ChatPreview, ChatProfile, CommentThread, Connection, Contact, ContactMatch, CustomEmoji,
-    ForumTopic, Forward, ForwardTarget, FoundChat, FoundMessage, GifItem, GifPage, Joined,
-    LinkTarget, LiveEvent, LivePoint, LiveShare, MediaKind, MemberRight, Membership, Mentionable,
-    Message, MessageDetails, NewLocation, NewPoll, Person, PersonAction, PhotoPage, PostPage,
-    Presence, PushAddress, ReactorPage, Receipt, Reply, Role, SavedTopic, Schedule, SendOptions,
-    Sender, SharedCount, SharedKind, SharedPage, StickerItem, StickerPack, Story, StoryAuthor,
-    TopicInfo, TopicPage, Translation, UnseenKind, Upload, WriteRule,
+    ForumTopic, Forward, ForwardTarget, FoundChat, FoundMessage, GifItem, GifPage, Joined, LinkTarget, LiveEvent, LivePoint, LiveShare, MediaKind, MemberRight, Membership, Mentionable, Message, MessageDetails, NewLocation, NewPoll, Person, PersonAction, PhotoPage, PostPage, Presence, PushAddress, ReactorPage, Receipt, Reply, Role, SavedTopic, Schedule, SendOptions, Sender, SharedCount, SharedKind, SharedPage, SpeechAllowance, StickerItem, StickerPack, Story, StoryAuthor, TopicInfo, TopicPage, Transcript, Translation, UnseenKind, Upload, WriteRule,
 };
 
 use crate::capabilities::*;
 use crate::chat_view::*;
 use crate::groups::*;
 use crate::people::*;
+use crate::speech::SpeechToText;
 use crate::{Error, LoginInput, LoginKind, LoginMethod, Network, Result};
 
 /// A chat row with a title, a line and an unread count.
@@ -372,6 +368,9 @@ impl Network for Everything {
         Some(self)
     }
     fn carrier_text(&self) -> Option<&dyn CarrierTexts> {
+        Some(self)
+    }
+    fn speech(&self) -> Option<&dyn SpeechToText> {
         Some(self)
     }
     fn write_rules(&self) -> Option<&dyn WriteRules> {
@@ -1148,6 +1147,16 @@ impl CarrierTexts for Everything {
         Err(no())
     }
     async fn set_carrier_texts(&self, _: &str, _: bool) -> Result<()> {
+        Err(no())
+    }
+}
+
+#[async_trait]
+impl SpeechToText for Everything {
+    async fn transcribe(&self, _: &str, _: &str, _: &str) -> Result<Transcript> {
+        Err(no())
+    }
+    async fn speech_allowance(&self, _: &str) -> Result<SpeechAllowance> {
         Err(no())
     }
 }

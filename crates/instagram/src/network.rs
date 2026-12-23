@@ -761,7 +761,8 @@ mod tests {
                 "people",
                 "profilePhotos",
                 "stories",
-                "posts"
+                "posts",
+                "anyReaction"
             ]
         );
         for name in [
