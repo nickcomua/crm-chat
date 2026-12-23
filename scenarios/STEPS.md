@@ -788,6 +788,13 @@ channel of its own.
 | `{chat} has the network's first theme` / `{chat} has its usual look` | `ChatThemes::chat_theme` |
 | `B reads A's note {text}` | `OnlineStatus::status_text` of the chat with A, in B's app |
 
+`scenarios/live-only/files.feature` (`steps/live_files.rs`):
+
+| Step | Network half |
+|---|---|
+| `A sends a {kind}, a {kind} and a {kind} with the caption {text} to {chat}` | `Albums::send_album` of the three, the words with the first |
+| `A and B have the {kind}, the {kind} and the {kind} of {text}` / `A and B have the {kind} and the {kind} of {text}` / `A and B have only the {kind} of {text}` | on both sides the message with those words, and those with its `album` id, are of exactly these kinds in this order |
+
 ## Capability tags
 
 The network half runs a scenario or feature tagged `@late` after the others,
