@@ -881,6 +881,13 @@ impl Client {
         Ok(())
     }
 
+    /// Leaves Discord: the account shows as offline when this is over.
+    pub(crate) async fn left(&self) {
+        if let Some(gateway) = &self.gateway {
+            gateway.left().await;
+        }
+    }
+
     /// Cleanly disconnects the Gateway background task.
     pub fn disconnect(mut self) {
         if let Some(gw) = self.gateway.take() {

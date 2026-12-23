@@ -28,6 +28,7 @@ pub mod communities;
 pub mod contacts;
 pub mod features;
 pub mod found;
+pub mod live_looks;
 pub mod live_rooms;
 pub mod login;
 pub mod own_photos;
@@ -1983,6 +1984,11 @@ fn table() -> Vec<Binding> {
         bind!("A moves {chat} above {chat}", rooms::moves_above),
         bind!("{chat} is above {chat}", rooms::is_above),
         // Only on the network itself (steps/live_rooms.rs).
+        live!("A gives {chat} its usual look", live_looks::usual),
+        live!("A gives {chat} the network's first theme", live_looks::first_theme),
+        live!("{chat} has the network's first theme", live_looks::has_theme, true),
+        live!("{chat} has its usual look", live_looks::has_theme, false),
+        live!("B reads A's note {text}", live_looks::b_reads_note),
         live!("A has the posts in the channel {text} signed", live_rooms::signs_posts),
         live!("the post {text} in the channel {text} says that A wrote it", live_rooms::a_wrote),
         live!("the folder {text} is before the folder {text}", live_rooms::is_before),

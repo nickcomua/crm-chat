@@ -40,6 +40,8 @@ struct Gateway {
     changed: Arc<Mutex<Vec<String>>>,
     /// The searches asked for: their request lines and bodies.
     searched: Arc<Mutex<Vec<String>>>,
+    /// The codes the client closed its connections with.
+    closed: Arc<Mutex<Vec<Option<u16>>>>,
     port: u16,
 }
 
@@ -58,6 +60,7 @@ impl Gateway {
             filed: Arc::default(),
             changed: Arc::default(),
             searched: Arc::default(),
+            closed: Arc::default(),
             port: listener.local_addr().expect("an address").port(),
         };
         let serving = gateway.clone();
@@ -204,6 +207,10 @@ impl Gateway {
                 },
                 frame = ws.next() => {
                     let Some(Ok(frame)) = frame else { return };
+                    if let WsMessage::Close(close) = &frame {
+                        let code = close.as_ref().map(|close| u16::from(close.code));
+                        self.closed.lock().unwrap().push(code);
+                    }
                     let Ok(frame) = serde_json::from_slice::<Value>(&frame.into_data()) else {
                         continue;
                     };
@@ -300,6 +307,22 @@ fn a_note_changed_on_another_device_is_told() {
             assert!(heard(), "{note:?}");
         }
         accounts.close().await;
+        let _ = tokio::fs::remove_dir_all(&root).await;
+    });
+}
+
+/// Discord shows an account as offline at once only when its client closes
+/// with code 1000.
+#[test]
+fn an_app_that_ends_says_goodbye() {
+    block_on(async {
+        let root = saved_account("goodbye").await;
+        let (gateway, now) = (Gateway::new().await, Arc::new(AtomicI64::new(1_000)));
+        let accounts = gateway.accounts(&root, &now);
+        let rt = open(&accounts).await;
+        until(&rt, Connection::Ready).await;
+        accounts.close().await;
+        assert_eq!(*gateway.closed.lock().unwrap(), [Some(1_000)]);
         let _ = tokio::fs::remove_dir_all(&root).await;
     });
 }

@@ -618,13 +618,11 @@ impl ProfilePhotos for Accounts {
         Ok(Accounts::profile_photos(self, id, user).await?)
     }
 
-    async fn chat_photos(
-        &self,
-        _id: &str,
-        _chat_id: &str,
-        _from: Option<&str>,
-    ) -> Result<PhotoPage> {
-        Ok(PhotoPage::default())
+    async fn chat_photos(&self, id: &str, chat_id: &str, from: Option<&str>) -> Result<PhotoPage> {
+        if from.is_some() {
+            return Ok(PhotoPage::default());
+        }
+        Ok(Accounts::chat_photos(self, id, chat_id).await?)
     }
 }
 
