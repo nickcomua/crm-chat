@@ -7,7 +7,7 @@
 //! | `unshown` | `{chat, name, text?}` | `{}`: B sent a message of the kind `name` |
 
 use crm_chat_core::{Sender, ServiceEvent};
-use crm_chat_network::{vocabulary, Network as _, Result};
+use crm_chat_network::{vocabulary, Result};
 use serde_json::{json, Value};
 
 use crate::control::{arg, arg_or, place};
