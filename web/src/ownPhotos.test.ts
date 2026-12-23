@@ -8,7 +8,7 @@ import { Story } from 'effect/ui/testing'
 import { expect, test } from 'vitest'
 
 import type { ChatLine } from './chatFace'
-import { App, Message, type Model, initialModel } from './main'
+import { App, Message, type Model, backMessage, initialModel } from './main'
 import { ChangeOwnPhotos, LoadOwnPhotos } from './ownPhotos'
 
 const photo = (id: string): ChatLine => ({
@@ -88,8 +88,13 @@ test('A’s own photos: one made current, one deleted, one change at a time', ()
       Message.LoadedOwnPhotos({ accountId: 'a', photos: [photo('p1')] }),
     )
     expect(panel().photos.map(line => line.id)).toEqual(['p1'])
-    s.send(Message.ClosedOwnPhotos())
+    // Opened from the settings: Escape and Back close it, not them.
+    s.given(UiStruct.evolve(s.model, { settingsOpen: true }))
+    const back = Option.getOrThrow(backMessage(s.model))
+    expect(back).toEqual(Message.ClosedOwnPhotos())
+    s.send(back)
     expect(Option.isNone(s.model.ownPhotos)).toBe(true)
+    expect(s.model.settingsOpen).toBe(true)
   }).pipe(Effect.scoped, Effect.runSync)
 })
 
