@@ -1989,6 +1989,7 @@ fn table() -> Vec<Binding> {
         live!("{chat} has the network's first theme", live_looks::has_theme, true),
         live!("{chat} has its usual look", live_looks::has_theme, false),
         live!("B reads A's note {text}", live_looks::b_reads_note),
+        live!("A translates B's words {text} into English", live_looks::translates_plain),
         live!("A has the posts in the channel {text} signed", live_rooms::signs_posts),
         live!("the post {text} in the channel {text} says that A wrote it", live_rooms::a_wrote),
         live!("the folder {text} is before the folder {text}", live_rooms::is_before),
