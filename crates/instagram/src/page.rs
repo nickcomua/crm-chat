@@ -25,6 +25,7 @@ mod groups;
 mod keep;
 mod list;
 mod mentions;
+mod notes;
 mod people;
 mod presence;
 mod stickers;
@@ -424,6 +425,8 @@ struct Live {
     /// Who is active now, and whether this account shows as it.
     activity: Arc<presence::Activity>,
     looks: themes::Looks,
+    /// Everybody's notes, under "".
+    notes: crm_chat_network::Recent<Vec<crate::notes::Note>>,
     /// Held while a chat's newest messages are read, so that its pins,
     /// asked for at the same time, come with them.
     reading: tokio::sync::Mutex<()>,
@@ -853,6 +856,7 @@ impl Live {
             typists: Mutex::default(),
             activity: Arc::default(),
             looks: themes::Looks::default(),
+            notes: crm_chat_network::Recent::new(notes::GOOD_FOR),
             reading: tokio::sync::Mutex::default(),
             shares: Mutex::new(HashMap::new()),
             usernames: Mutex::new(HashMap::new()),

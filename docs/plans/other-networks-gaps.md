@@ -114,10 +114,12 @@ the app runs.
 ## Instagram
 
 Our own client of Instagram's website. Its calls have changing numbers that
-come from the website. For the calls below public sources show the call; its
-current number would still have to be read from the owner's own web page.
-**This table is less certain than the others**: the website's message pages
-were not looked at.
+come from the website. Those of I8 (GIFs), I13 and I15 are from the website's
+own public page code, read on 2026-12-23 without a login; that code has the
+same numbers for the calls of I7, the stickers of I8 and others in use. The
+rest (I2, I9, I10 among them) are as public sources show them. **None of the
+items built that day was tried on a real account yet**: they pass against a
+stand-in only.
 
 | # | Feature | In the real app | Ours now | How | Trait | Size | Risk | Use |
 |---|---|---|---|---|---|---|---|---|
@@ -132,10 +134,10 @@ were not looked at.
 | I9 | Groups: rename, picture, people, admins | All | **Built** (`page/groups.rs`): renamed, people added (those one has a chat with) and put out, admins made and unmade, and the profile says who is one. Not the picture: the only known call is the phone app's own, on another server with the phone app's headers; sent beside a website's session it would stand out | protocol: all calls seen | `GroupAdmin`, [L] | M | adding strangers | B |
 | I10 | Block a person | Yes | **Built** (`page/people.rs`): blocked and unblocked from their card. No list of who is blocked: the website's call for it is not known | protocol: block and unblock calls | `People` | S | none | B |
 | I11 | Forward a message | Yes | **Built** (`page/chats.rs`): a text or a file is sent on as Instagram's own forward, and marked; what it has no file id for (stickers, cards) goes as a new message | sending again: ours. A real forward: the field is known | `Forwards` | S | many forwards look like spam | B |
-| I12 | Several photos in one message | Yes | Shown when received; sent one by one | unknown for the website | `Albums` | M | none | B |
+| I12 | Several photos in one message | Yes | Shown when received; sent one by one. **Not built**: the website's own call for sending a file takes one file (`attachment_fbid`), and its page code has no other that sends several together | not on the website | `Albums` | M | none | B |
 | I13 | "Active now" | Yes | **Built** (`presence.rs`, `page/presence.rs`): who is active and when they last were, and this account while the app is in front, over the website's own stream. An account whose activity status is off sees and shows nothing, as on the website; in ghost mode the stream is opened without a word about this account | unknown; public clients do not have it either | `OnlineStatus` | M | guessing | B |
-| I14 | Post a story | Photo, video, text | Seeing (unseen), answering, liking | unknown | `Stories`, extended | L | posting by unofficial apps is watched closely | C |
-| I15 | Notes, themes, translation, scheduling | All in the phone app | None | unknown on the website | `Translate`, `Scheduling` | M each | guessing | C |
+| I14 | Post a story | Photo, video, text | Seeing (unseen), answering, liking. **Not built**: the website's public page code has where a picture is uploaded and how a post or a reel is made of it, but no call that makes a story; the module named for it is not given out without a login | the call is not known | `Stories`, extended | L | posting by unofficial apps is watched closely | C |
+| I15 | Notes, themes, translation, scheduling | All in the phone app | **Translation built** (`page/chats.rs`): Instagram's own translator. **Themes built** (`page/themes.rs`): a private chat has the colours of its theme, and can be given another for everyone in it; the pictures some themes have are not shown. **Notes built** (`page/notes.rs`): a person's note is in their profile, one's own is written, for those who follow each other, and taken away (`ownNote`); no songs, no answers to a note. **Scheduling not built**: the website's page code has nothing for messages | the website's calls | `Translate`, `ChatThemes`, `OnlineStatus`, `Scheduling` | M each | none known | C |
 
 ## Google Messages
 

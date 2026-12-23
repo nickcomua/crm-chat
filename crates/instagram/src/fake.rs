@@ -4,6 +4,7 @@
 //! how many requests a connect costs.
 
 pub mod chats;
+mod notes;
 mod themes;
 mod typing;
 
@@ -186,6 +187,8 @@ struct World {
     typed: Vec<Value>,
     /// The account's activity status is off.
     activity_off: bool,
+    /// The notes of today, by user id.
+    notes: std::collections::BTreeMap<String, String>,
     /// The chats' themes, by chat; the usual one for any other.
     themes: std::collections::HashMap<String, String>,
     /// What the stream of who is active was asked for: its first request,
@@ -299,6 +302,7 @@ impl Instagram {
                 calls: Vec::new(),
                 typed: Vec::new(),
                 activity_off: false,
+                notes: std::collections::BTreeMap::new(),
                 themes: std::collections::HashMap::new(),
                 activity: Vec::new(),
                 follows: std::collections::BTreeSet::new(),
@@ -614,7 +618,8 @@ impl Instagram {
             json!({"fetch__SlideMailbox": {"threads_by_folder": list(after)}})
         } else if name != crate::api::THREAD.name {
             world.calls.push((name.clone(), variables.clone()));
-            if let Some(data) = world.theme_call(&name, &variables) {
+            let answer = world.theme_call(&name, &variables);
+            if let Some(data) = answer.or_else(|| world.note_call(&name, &variables)) {
                 return (200, String::new(), json!({ "data": data }).to_string());
             }
             let thread = |key: &str| variables[key].as_str().unwrap_or_default().to_owned();

@@ -157,6 +157,23 @@ pub async fn has_status(w: &mut World, a: Args) -> Result<()> {
     })
 }
 
+pub async fn sets_own_note(w: &mut World, a: Args) -> Result<()> {
+    let wanted = OwnStatus {
+        text: a.text(0).to_owned(),
+        ..OwnStatus::default()
+    };
+    status(w)?.set_own_status(&w.aid, &wanted).await?;
+    Ok(())
+}
+
+pub async fn has_own_note(w: &mut World, a: Args) -> Result<()> {
+    eventually!(a.bound(), {
+        let own = status(w)?.own_status(&w.aid).await?;
+        ensure!(own.text == a.text(0), "A's note is {:?}", own.text);
+        Ok(())
+    })
+}
+
 pub async fn writes_note(w: &mut World, a: Args) -> Result<()> {
     let b = known_b(w).await?;
     notes(w)?

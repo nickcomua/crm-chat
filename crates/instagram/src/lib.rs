@@ -36,6 +36,7 @@ mod chats;
 mod client;
 mod convert;
 mod groups;
+mod notes;
 mod presence;
 mod push;
 pub mod resume;

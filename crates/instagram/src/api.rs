@@ -9,6 +9,7 @@ use crate::meta::graphql::Operation;
 
 pub mod chats;
 pub mod groups;
+pub mod notes;
 pub mod stickers;
 pub mod themes;
 

@@ -237,6 +237,8 @@ export const FEATURES = [
   'emojiPacks',
   // Being shown as away, busy or not there, with a few words.
   'ownStatus',
+  // A few words only, for a day.
+  'ownNote',
   // Threads anyone may start in a forum's topic.
   'startThreads',
   // What the account finds again: mentions of it, messages it kept, its
@@ -385,6 +387,8 @@ const ownFeatures: Readonly<Record<Network, ReadonlyArray<Feature>>> = {
         'noticeLevels',
         'emojiPacks',
         'ownStatus',
+        // And only Instagram.
+        'ownNote',
         'startThreads',
         'mentionsInbox',
         'keepMessages',
@@ -451,8 +455,8 @@ const ownFeatures: Readonly<Record<Network, ReadonlyArray<Feature>>> = {
   // Instagram: voice messages, pinning, muting, marking chats unread, message
   // requests, deleting (hiding) chats, its groups, people and follows, profile
   // photos, stories (seen unseen), posts, up to three pinned messages,
-  // Instagram's own stickers, its groups' names, people and admins, and its
-  // chat themes' colours.
+  // Instagram's own stickers, its groups' names, people and admins, its chat
+  // themes' colours, and notes.
   instagram: [
     'photos',
     'files',
@@ -478,6 +482,7 @@ const ownFeatures: Readonly<Record<Network, ReadonlyArray<Feature>>> = {
     'suggestMentions',
     'anyReaction',
     'gifs',
+    'ownNote',
     'chatThemes',
     'manyPins',
   ],

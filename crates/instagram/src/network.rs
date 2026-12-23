@@ -906,6 +906,7 @@ mod tests {
                 "suggestMentions",
                 "anyReaction",
                 "gifs",
+                "ownNote",
                 "chatThemes",
                 "manyPins"
             ]

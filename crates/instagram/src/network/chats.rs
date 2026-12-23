@@ -2,7 +2,8 @@
 //! messages, messages sent on, people to name, and typing.
 
 use crm_chat_core::{
-    Activity, Forward, ForwardTarget, Mentionable, Message, Presence, SharedPage, Translation,
+    Activity, Forward, ForwardTarget, Mentionable, Message, OwnStatus, Presence, SharedPage,
+    Translation,
 };
 use crm_chat_network::{
     Error, Forwards, MessagePins, NamePeople, OnlineStatus, Result, Translate, Typing,
@@ -125,5 +126,25 @@ impl OnlineStatus for Accounts {
 
     async fn set_online(&self, id: &str, online: bool) -> Result<()> {
         Ok(Accounts::set_online(self, id, online).await?)
+    }
+
+    /// Their note of today.
+    async fn status_text(&self, id: &str, chat_id: &str) -> Result<String> {
+        Ok(Accounts::note_of(self, id, chat_id).await?)
+    }
+
+    fn notes(&self) -> bool {
+        true
+    }
+
+    async fn own_status(&self, id: &str) -> Result<OwnStatus> {
+        Ok(OwnStatus {
+            text: Accounts::own_note(self, id).await?,
+            ..OwnStatus::default()
+        })
+    }
+
+    async fn set_own_status(&self, id: &str, status: &OwnStatus) -> Result<()> {
+        Ok(Accounts::set_own_note(self, id, &status.text).await?)
     }
 }

@@ -654,6 +654,7 @@ too.
 | `{chat} tells A only of mentions` / `{chat} tells A of everything` | `Mute::notice_level` | the same panel's choice |
 | `A mutes {chat} for an hour` | `Mute::mute_for`, 3600 seconds | the same panel's "For 1 hour" |
 | `A is to be shown as {text} with the words {text}` / `A's own status is {text} with the words {text}` | `OnlineStatus::set_own_status` / `own_status`; the words are online, away, busy, hidden | Settings → Accounts → Status |
+| `A gives itself the note {text}` / `A's own note is {text}` | the same two, by their words only; "" takes it away | Settings → Accounts → Status |
 | `A notes {text} on B` / `A's note on B reads {text}` | `PersonNotes` | B's profile → Note |
 | `A goes by {text} in the group {text}` / `A's name in the group {text} is {text}` | `OwnNames`, in a server | the group's profile → Your name here |
 | `A starts the thread {text} in {chat} with {text}` / `the forum {text} has the thread {text}` | `Forums::start_thread`, its name marked for the run / `forum_topics` | the topic's menu → New thread / the topic's row opens |
@@ -774,6 +775,7 @@ From the vocabulary:
 | `muteFor` | mute a chat for a time | `Mute::for_a_time` |
 | `noticeLevels` | choose which messages a chat tells of | `Mute::levels` |
 | `ownStatus` | be shown as away, busy or not there, with a few words | `OnlineStatus::statuses` |
+| `ownNote` | say a line of one's own for a while, and nothing else | `OnlineStatus::notes` |
 | `emojiPacks` | custom emoji to write with, by where they are from | `CustomEmojis::has_packs` |
 | `startThreads` | start a thread in a forum's topic, from a message or on its own | `Forums::starts_threads` |
 | `mentionsInbox` | the messages that mention A, from all its chats | `MentionsInbox` |

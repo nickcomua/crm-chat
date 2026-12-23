@@ -593,6 +593,44 @@ async fn a_gif_is_searched_for_and_sent() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn notes_are_read_together_and_ones_own_is_written() {
+    let (root, server, accounts) = with_a_group().await;
+    let person = {
+        let live = accounts.live("acc").await.unwrap();
+        let overview = lock(&live.overview);
+        let chat = overview.chats.iter().find(|chat| chat.id == "1001");
+        chat.unwrap().members[0].id.clone()
+    };
+    server.note(&person, "By the sea");
+    let theirs = async |chat: &str| accounts.note_of("acc", chat).await.unwrap();
+    assert_eq!(theirs("acc:1001").await, "By the sea");
+    assert_eq!(theirs("acc:1002").await, "");
+    assert_eq!(theirs("acc:1000").await, "", "a group has none");
+    let own = async || accounts.own_note("acc").await.unwrap();
+    assert_eq!(own().await, "");
+    let calls = server.calls();
+    assert_eq!(calls.len(), 1, "{calls:?}");
+
+    let write = async |text: &str| accounts.set_own_note("acc", text).await;
+    write(" Back soon ").await.unwrap();
+    let calls = server.calls();
+    assert_eq!(
+        calls[0].1,
+        json!({"input": {
+            "additional_params": {"note_create_params": {
+                "note_create_info": null, "note_style": 0, "text": "Back soon"}},
+            "audience": "mutual_followers", "inbox_tray_item_type": "note"}})
+    );
+    assert_eq!(own().await, "Back soon");
+    server.calls();
+    assert!(write(&"x".repeat(81)).await.is_err());
+    assert!(server.calls().is_empty());
+    write("").await.unwrap();
+    assert_eq!(own().await, "");
+    over(root, accounts).await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn a_chat_has_a_theme_of_instagrams() {
     let (root, server, accounts) = with_a_group().await;
     let theirs = async || accounts.chat_theme("acc", "acc:1001").await.unwrap();

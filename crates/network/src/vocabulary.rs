@@ -21,6 +21,7 @@
 //! | `typing` | [`Typing`](crate::Typing) | |
 //! | `presence` | [`OnlineStatus`](crate::OnlineStatus) | |
 //! | `ownStatus` | [`OnlineStatus::statuses`](crate::OnlineStatus::statuses) not empty | yes |
+//! | `ownNote` | [`OnlineStatus::notes`](crate::OnlineStatus::notes) | yes |
 //! | `pinMessages` | [`MessagePins`](crate::MessagePins) | |
 //! | `pinChats` | [`PinChats`](crate::PinChats) | yes |
 //! | `archive` | [`Archive`](crate::Archive) | yes |
@@ -218,6 +219,7 @@ pub const ALBUMS: &str = "albums";
 pub const TYPING: &str = "typing";
 pub const PRESENCE: &str = "presence";
 pub const OWN_STATUS: &str = "ownStatus";
+pub const OWN_NOTE: &str = "ownNote";
 pub const PIN_MESSAGES: &str = "pinMessages";
 pub const PIN_CHATS: &str = "pinChats";
 pub const ARCHIVE: &str = "archive";
@@ -439,6 +441,7 @@ pub const ALL: &[&str] = &[
     TYPING,
     PRESENCE,
     OWN_STATUS,
+    OWN_NOTE,
     PIN_MESSAGES,
     PIN_CHATS,
     ARCHIVE,
@@ -673,6 +676,7 @@ pub const PAGE_FEATURES: &[&str] = &[
     NOTICE_LEVELS,
     EMOJI_PACKS,
     OWN_STATUS,
+    OWN_NOTE,
     START_THREADS,
     MENTIONS_INBOX,
     KEEP_MESSAGES,
@@ -757,6 +761,10 @@ impl Capabilities {
                 network
                     .online_status()
                     .is_some_and(|status| !status.statuses().is_empty()),
+            ),
+            (
+                OWN_NOTE,
+                network.online_status().is_some_and(|status| status.notes()),
             ),
             (PIN_MESSAGES, network.message_pins().is_some()),
             (PIN_CHATS, network.pin_chats().is_some()),

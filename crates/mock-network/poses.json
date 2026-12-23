@@ -161,6 +161,7 @@
       "mentions",
       "moderation",
       "mute",
+      "ownNote",
       "people",
       "photos",
       "pinChats",

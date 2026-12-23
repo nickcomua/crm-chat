@@ -266,6 +266,34 @@ test('a post needs a title and a text, a thread only its name', () => {
   })
 })
 
+test('where an account has a note only, nothing is offered to be shown as', () => {
+  Effect.gen(function* () {
+    const s = yield* HtmlScene.make(App, {})
+    s.given(
+      UiStruct.evolve(seeded, {
+        accounts: accounts =>
+          accounts.map(account => ({
+            ...account,
+            network: 'instagram' as const,
+          })),
+        aside: Option.some({
+          _tag: 'Status' as const,
+          accountId: 'a',
+          status: 'Loaded' as const,
+          error: '',
+          title: 'Me',
+          kind: 'online' as const,
+          text: 'Tea',
+        }),
+      }),
+    )
+      .expect(HtmlLocator.role('radio', { name: 'Away' }))
+      .toBeAbsent()
+      .expect(HtmlLocator.role('textbox', { name: 'Status text' }))
+      .toHaveValue('Tea')
+  }).pipe(Effect.scoped, Effect.runSync)
+})
+
 test('Back closes the panel, and the dialog says what it is', () => {
   Effect.gen(function* () {
     const s = yield* HtmlScene.make(App, {})

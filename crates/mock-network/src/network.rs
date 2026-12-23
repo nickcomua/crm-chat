@@ -2075,6 +2075,10 @@ impl OnlineStatus for MockNetwork {
         }
     }
 
+    fn notes(&self) -> bool {
+        self.has(v::OWN_NOTE)
+    }
+
     async fn own_status(&self, id: &str) -> Result<OwnStatus> {
         self.read(|state| {
             Self::signed_in(state, id)?;

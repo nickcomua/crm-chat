@@ -623,6 +623,7 @@ async fn call(n: &dyn Network, command: &str, a: &Args<'_>) -> Result<Value> {
                 .await?,
         ),
         "own_status" => json(
+            // Or a line only (`ownNote`), which has no kind.
             has(n.online_status(), v::OWN_STATUS)?
                 .own_status(&a.id()?)
                 .await?,

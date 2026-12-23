@@ -215,6 +215,14 @@ pub trait OnlineStatus: MaybeSendSync {
         &[]
     }
 
+    /// The account can say a line of its own for a while, without being
+    /// shown as anything else (`ownNote`): [`own_status`](Self::own_status)
+    /// with its words only. What others say so is their
+    /// [`status_text`](Self::status_text).
+    fn notes(&self) -> bool {
+        false
+    }
+
     async fn own_status(&self, id: &str) -> Result<OwnStatus> {
         let _ = id;
         Err(Error::unsupported("a status of one's own"))
