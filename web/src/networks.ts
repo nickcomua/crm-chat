@@ -440,6 +440,7 @@ const ownFeatures: Readonly<Record<Network, ReadonlyArray<Feature>>> = {
     'blockedList',
     'newChatTimer',
     'manyPins',
+    'bots',
     'readBy',
     'starMessages',
     'linkCard',

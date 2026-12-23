@@ -766,6 +766,15 @@ impl Db<'_> {
         )? > 0)
     }
 
+    /// Another content for a message, which does not count as an edit.
+    /// Whether the message is here.
+    pub fn set_body(&self, chat: &str, id: &str, body: &[u8]) -> rusqlite::Result<bool> {
+        Ok(self.0.execute(
+            "UPDATE message SET body = ?3 WHERE chat = ?1 AND id = ?2",
+            params![chat, id, body],
+        )? > 0)
+    }
+
     /// Marks messages deleted, keeping what was received. Returns the ids
     /// that were here.
     pub fn mark_deleted(&self, chat: &str, ids: &[String]) -> rusqlite::Result<Vec<String>> {

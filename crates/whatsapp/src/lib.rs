@@ -19,8 +19,10 @@
 
 mod albums;
 mod bio;
+mod buttons;
 mod cards;
 mod content;
+mod events;
 mod history;
 mod ids;
 mod limits;
@@ -1284,8 +1286,9 @@ impl WhatsApp {
             self.message_row(chat_id, message_id)?.body
         };
         let message = codec::message_decode(&body).map_err(wa_error)?;
-        let base = message.get_base_message();
         let media = content::media_of(&message).ok_or(Error::NoMedia)?;
+        let message = buttons::pictured(&message);
+        let base = message.get_base_message();
         let downloadable: &dyn Downloadable = if let Some(image) = base.image_message.as_option() {
             image
         } else if let Some(video) = base.video_message.as_option() {

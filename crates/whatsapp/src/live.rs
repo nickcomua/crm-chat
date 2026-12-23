@@ -20,7 +20,7 @@ use crate::model::{Activity, ChatKind, Receipt, Update};
 use crate::session::{store_error, Inner};
 use crate::store::{ChatRow, Db, MessageRow};
 use crate::view::{self, ME};
-use crate::{pins, polls, service, Error};
+use crate::{events, pins, polls, service, Error};
 
 /// Where one message came from, as the store keeps it.
 pub struct Incoming<'a> {
@@ -43,6 +43,9 @@ pub enum Effect {
     Pinned(String, bool),
     /// The votes of the poll with this id changed.
     Voted(String),
+    /// What the message with this id shows besides its text changed: an
+    /// event was answered, or is another one now.
+    Extras(String),
     /// The message with this id got this text.
     Edited(String, String),
     /// Someone else deleted these messages for everyone: kept, marked
@@ -102,6 +105,13 @@ pub fn apply_content(
             let Some(target) = key.id.as_deref() else {
                 return Ok(Effect::Nothing);
             };
+            if events::of(message).is_some() {
+                return Ok(if events::change(db, chat_id, target, message)? {
+                    Effect::Extras(target.to_owned())
+                } else {
+                    Effect::Nothing
+                });
+            }
             let text = content::text_of(message);
             if db.edit_message(chat_id, target, &text)? {
                 Effect::Edited(target.to_owned(), text)
@@ -125,6 +135,15 @@ pub fn apply_content(
             update,
         )?
         .map_or(Effect::Nothing, Effect::Voted),
+        Content::Answer { answer } => events::apply(
+            db,
+            chat_id,
+            incoming.from_me,
+            incoming.sender,
+            incoming.ts,
+            answer,
+        )?
+        .map_or(Effect::Nothing, Effect::Extras),
         Content::Revoke { key } => {
             let Some(target) = key.id.as_deref() else {
                 return Ok(Effect::Nothing);
@@ -712,7 +731,9 @@ fn on_message(
             let mut changed = false;
             match effect {
                 Effect::Inserted(row) => {
-                    if from_me && polls::creation(message).is_some() {
+                    if from_me
+                        && (polls::creation(message).is_some() || events::of(message).is_some())
+                    {
                         polls::remember_author(db, &chat_id, &row.id, &info.source.sender)?;
                     }
                     updates.push(Update::Message {
@@ -765,6 +786,13 @@ fn on_message(
                         message_id,
                         poll: Box::new(poll),
                     }));
+                }
+                Effect::Extras(message_id) => {
+                    if let Some(row) = db.message(&chat_id, &message_id)? {
+                        updates.push(Update::Extras {
+                            message: Box::new(view::message(db, &row, kind)?),
+                        });
+                    }
                 }
                 Effect::Edited(message_id, text) => {
                     let (text, entities) = crate::mentions::shown(db, &text, None)?;

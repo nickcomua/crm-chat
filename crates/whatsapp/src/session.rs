@@ -362,6 +362,26 @@ impl Inner {
         lock
     }
 
+    /// Tells the page what a message shows besides its text now, if the
+    /// message is here.
+    pub(crate) fn tell_extras(&self, chat: &str, message: &str) -> Result<(), Error> {
+        let shown = self
+            .store
+            .read(|db| {
+                let (Some(chat), Some(row)) = (db.chat(chat)?, db.message(chat, message)?) else {
+                    return Ok(None);
+                };
+                crate::view::message(db, &row, chat.kind).map(Some)
+            })
+            .map_err(store_error)?;
+        if let Some(message) = shown {
+            self.emit(Update::Extras {
+                message: Box::new(message),
+            });
+        }
+        Ok(())
+    }
+
     pub fn emit(&self, update: Update) {
         // A dropped receiver means the caller stopped listening; the store
         // still has everything.

@@ -315,6 +315,7 @@
       "autoDelete",
       "blockedList",
       "blocking",
+      "bots",
       "clearHistory",
       "contacts",
       "delete",

@@ -571,6 +571,40 @@ impl WhatsApp {
         Ok((info, member.then_some(found.id)))
     }
 
+    /// Takes the invite a group's admin sent in a message. Whether this
+    /// account is in the group now; else an admin has to let it in.
+    pub(crate) async fn join_invited(
+        &self,
+        group: &str,
+        code: &str,
+        ends: i64,
+        admin: &str,
+        title: &str,
+    ) -> Result<bool, Error> {
+        let broken = || Error::Unsupported("This invite is broken".into());
+        let group = ids::parse(group).filter(ids::is_group).ok_or_else(broken)?;
+        let admin = ids::parse(admin).ok_or_else(broken)?;
+        let client = self.ready_client().await?;
+        let joined = client
+            .groups()
+            .join_with_invite_v4(&group, code, ends, ids::bare(&admin))
+            .await;
+        match joined {
+            Ok(JoinGroupResult::Joined(group)) => {
+                self.inner.asked_for.forget(&group);
+                self.list_group(&group, title)?;
+                self.inner
+                    .place_room(&group, |(quiet, _)| (quiet, Place::Member))?;
+                Ok(true)
+            }
+            Ok(JoinGroupResult::PendingApproval(_)) => Ok(false),
+            Err(error) if code_of(&error) == Some(409) => {
+                Err(Error::Unsupported("You are in this group already".into()))
+            }
+            Err(error) => Err(link_error(&error)),
+        }
+    }
+
     async fn join(&self, link: &str) -> Result<Option<crate::Chat>, Error> {
         let code = invite_code(link).ok_or_else(|| {
             Error::Unsupported("This invite link is broken or has expired.".into())

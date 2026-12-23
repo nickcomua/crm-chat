@@ -30,22 +30,22 @@
 use std::time::Duration;
 
 use crm_chat_core::{
-    Account, Activity, AuthStep, BioText, BlockedPage, Chat, ChatPreview, ChatProfile, ClearRule,
-    Connection, Contact, ContactMatch, EditRule, Forward, ForwardTarget, FoundChat, FoundMessage,
-    GroupRules, InviteLink, JoinAsk, Joined, LinkRules, LinkTarget, LiveEvent, MediaKind,
-    MemberFilter, MemberPage, MemberRight, Membership, Mentionable, Message, MessageActions,
-    NewLocation, NewPoll, NoticeGroup, Person, PersonAction, PhotoPage, Presence, PrivacyKey,
-    PrivacyRule, PrivacySetting, PushAddress, ReadBy, Role, Roster, SendOptions, Sender,
-    SharedCount, SharedKind, SharedPage, StickerItem, StickerPack, StickerSpec, Story, StoryAuthor,
-    Upload, WriteRule,
+    Account, Activity, AuthStep, BioText, BlockedPage, BotMenu, ButtonAnswer, Chat, ChatKeyboard,
+    ChatPreview, ChatProfile, ClearRule, Connection, Contact, ContactMatch, EditRule, Forward,
+    ForwardTarget, FoundChat, FoundMessage, GroupRules, InviteLink, JoinAsk, Joined, LinkRules,
+    LinkTarget, LiveEvent, MediaKind, MemberFilter, MemberPage, MemberRight, Membership,
+    Mentionable, Message, MessageActions, NewLocation, NewPoll, NoticeGroup, Person, PersonAction,
+    PhotoPage, Presence, PrivacyKey, PrivacyRule, PrivacySetting, PushAddress, ReadBy, Role,
+    Roster, SendOptions, Sender, SharedCount, SharedKind, SharedPage, StickerItem, StickerPack,
+    StickerSpec, Story, StoryAuthor, Upload, WriteRule,
 };
 use crm_chat_network::{
-    Albums, Archive, AutoDelete, BlockedList, ClearHistory, Contacts, DeleteChats, DeletedMessages,
-    Deletes, EditChat, Edits, Error, Forwards, GroupAdmin, GroupMembers, InviteLinks, Joining,
-    Jump, LinkCards, Listened, Locations, LoginInput, LoginKind, LoginMethod, MarkUnread, Markup,
-    MatchContacts, Members, MessagePins, Moderation, Mute, NamePeople, Network, OnlineStatus,
-    OwnBio, OwnPhotos, People, PinChats, Polls, Privacy, ProfilePhotos, Profiles, Readers, Result,
-    SavedMessages, Search, Stars, Stickers, Stories, Typing, WriteRules,
+    Albums, Archive, AutoDelete, BlockedList, Bots, ClearHistory, Contacts, DeleteChats,
+    DeletedMessages, Deletes, EditChat, Edits, Error, Forwards, GroupAdmin, GroupMembers,
+    InviteLinks, Joining, Jump, LinkCards, Listened, Locations, LoginInput, LoginKind, LoginMethod,
+    MarkUnread, Markup, MatchContacts, Members, MessagePins, Moderation, Mute, NamePeople, Network,
+    OnlineStatus, OwnBio, OwnPhotos, People, PinChats, Polls, Privacy, ProfilePhotos, Profiles,
+    Readers, Result, SavedMessages, Search, Stars, Stickers, Stories, Typing, WriteRules,
 };
 
 use crate::page::{Accounts, MAX_UPLOAD_BYTES};
@@ -393,6 +393,10 @@ impl Network for Accounts {
     }
 
     fn blocked_list(&self) -> Option<&dyn BlockedList> {
+        Some(self)
+    }
+
+    fn bots(&self) -> Option<&dyn Bots> {
         Some(self)
     }
 
@@ -1180,6 +1184,35 @@ impl Readers for Accounts {
     }
 }
 
+// `buttons.rs`. A business has no commands, no keyboard and nothing to
+// start.
+
+#[cfg_attr(not(target_os = "emscripten"), crm_chat_network::async_trait)]
+#[cfg_attr(target_os = "emscripten", crm_chat_network::async_trait(?Send))]
+impl Bots for Accounts {
+    async fn press_button(
+        &self,
+        id: &str,
+        chat_id: &str,
+        message: &str,
+        button: &str,
+    ) -> Result<ButtonAnswer> {
+        Ok(Accounts::press_button(self, id, chat_id, message, button).await?)
+    }
+
+    async fn bot_menu(&self, _id: &str, _chat_id: &str) -> Result<BotMenu> {
+        Ok(BotMenu::default())
+    }
+
+    async fn chat_keyboard(&self, _id: &str, _chat_id: &str) -> Result<Option<ChatKeyboard>> {
+        Ok(None)
+    }
+
+    async fn start_bot(&self, _id: &str, _chat_id: &str, _start: &str) -> Result<Message> {
+        Err(Error::unsupported("starting a bot"))
+    }
+}
+
 // `albums.rs`.
 
 #[cfg_attr(not(target_os = "emscripten"), crm_chat_network::async_trait)]
@@ -1499,6 +1532,7 @@ mod tests {
                 "blockedList",
                 "newChatTimer",
                 "manyPins",
+                "bots",
                 "readBy",
                 "starMessages",
                 "linkCard",

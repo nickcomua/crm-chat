@@ -356,11 +356,13 @@ fn print_update(update: &Update) {
             message_id,
             pinned,
         } => println!("[{chat_id}] {message_id} pinned: {pinned}"),
-        Update::Starred {
-            chat_id,
-            message_id,
-            starred,
-        } => println!("[{chat_id}] {message_id} starred: {starred}"),
+        Update::Extras { message } => println!(
+            "[{}] {} starred: {}, {} rows of buttons",
+            message.chat_id,
+            message.id,
+            message.starred,
+            message.buttons.len()
+        ),
         Update::Poll {
             chat_id,
             message_id,

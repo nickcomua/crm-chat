@@ -83,6 +83,17 @@ export const extrasSteps = [
       await sendExtras(w, { extras: { card: { kind: 'PaidMedia', title: a.text(2), locked: '50 Stars to unlock' } } })
     },
   ],
+  [
+    'B sends the event {text} at {text} with the answers {text}',
+    async (w, a) =>
+      sendExtras(w, {
+        text: a.text(0),
+        extras: {
+          card: { kind: 'Event', title: a.text(0), facts: [{ label: 'Where', value: a.text(1) }] },
+          buttons: [a.text(2).split(', ').map(text => ({ id: text, text, does: { _tag: 'Answer' } }))],
+        },
+      }),
+  ],
   ['A sees the card {text}', async (w, a) => w.page.getByRole('group', { name: a.text(0), exact: true }).waitFor({ timeout: a.bound() })],
   ['A sees the card {text} that says {text}', async (w, a) => says(w, w.page.getByRole('group', { name: a.text(0), exact: true }), a.text(1), a.bound())],
   [

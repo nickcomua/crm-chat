@@ -50,7 +50,7 @@ pub fn question(message: &wa::Message) -> Option<String> {
     creation(message).map(|poll| poll.name.clone().unwrap_or_default())
 }
 
-fn secret(message: &wa::Message) -> Option<&[u8]> {
+pub(crate) fn secret(message: &wa::Message) -> Option<&[u8]> {
     [message, message.get_base_message()]
         .into_iter()
         .find_map(|message| {
@@ -165,7 +165,8 @@ fn own(db: &Db<'_>) -> rusqlite::Result<Vec<String>> {
         .collect())
 }
 
-fn authors(db: &Db<'_>, row: &MessageRow) -> rusqlite::Result<Vec<String>> {
+/// Every id the message's author may have written it under.
+pub(crate) fn authors(db: &Db<'_>, row: &MessageRow) -> rusqlite::Result<Vec<String>> {
     if row.from_me {
         own(db)
     } else if row.sender.is_empty() {
@@ -173,6 +174,35 @@ fn authors(db: &Db<'_>, row: &MessageRow) -> rusqlite::Result<Vec<String>> {
     } else {
         aliases(db, &row.sender)
     }
+}
+
+/// Every id the person who votes or answers may have done it under.
+pub(crate) fn voters(
+    db: &Db<'_>,
+    chat: &str,
+    from_me: bool,
+    sender: &str,
+) -> rusqlite::Result<Vec<String>> {
+    if from_me {
+        own(db)
+    } else {
+        aliases(db, if sender.is_empty() { chat } else { sender })
+    }
+}
+
+/// The id a poll or an event went out under, which an answer names.
+pub(crate) fn author(db: &Db<'_>, row: &MessageRow) -> rusqlite::Result<Option<String>> {
+    if row.from_me {
+        if let Some(author) = db.meta(&author_key(&row.chat, &row.id))? {
+            return Ok(Some(author));
+        }
+        return Ok(own(db)?.into_iter().next());
+    }
+    Ok(Some(if row.sender.is_empty() {
+        row.chat.clone()
+    } else {
+        row.sender.clone()
+    }))
 }
 
 /// Keeps the vote a message carries. The poll's id when it changed what the
@@ -202,11 +232,7 @@ pub fn apply_vote(
     let Some(secret) = secret(&body) else {
         return Ok(None);
     };
-    let voters = if from_me {
-        own(db)?
-    } else {
-        aliases(db, if sender.is_empty() { chat } else { sender })?
-    };
+    let voters = voters(db, chat, from_me, sender)?;
     let mut chosen = None;
     'found: for author in authors(db, &row)? {
         for voter in &voters {
@@ -439,19 +465,7 @@ impl WhatsApp {
         let author = self
             .inner
             .store
-            .read(|db| {
-                if row.from_me {
-                    if let Some(author) = db.meta(&author_key(chat_id, poll))? {
-                        return Ok(Some(author));
-                    }
-                    return Ok(own(db)?.into_iter().next());
-                }
-                Ok(Some(if row.sender.is_empty() {
-                    row.chat.clone()
-                } else {
-                    row.sender.clone()
-                }))
-            })
+            .read(|db| author(db, &row))
             .map_err(store_error)?
             .and_then(|author| ids::parse(&author))
             .ok_or_else(not_a_poll)?;

@@ -306,8 +306,14 @@ pub struct Message {
     pub card: Option<Card>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub contacts: Vec<crm_chat_core::Contact>,
-    /// Something this client does not show yet (an event, a group
-    /// invite…): its WhatsApp name, so the page can say so.
+    /// An event or an invite to a group, as a card.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub about: Option<crm_chat_core::Card>,
+    /// The buttons under it, in rows (`WhatsApp::press_button`).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub buttons: Vec<Vec<crm_chat_core::MessageButton>>,
+    /// Something this client does not show yet (a call, a shop…): its
+    /// WhatsApp name, so the page can say so.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub unsupported: Option<String>,
 }
@@ -404,11 +410,10 @@ pub enum Update {
         message_id: String,
         pinned: bool,
     },
-    /// This account starred a message, or took its star off.
-    Starred {
-        chat_id: String,
-        message_id: String,
-        starred: bool,
+    /// A message is as before but for its star, its card or its buttons:
+    /// this account starred it, or someone answered the event it is.
+    Extras {
+        message: Box<Message>,
     },
     /// A poll's votes changed.
     Poll {

@@ -175,6 +175,10 @@ pub enum CardKind {
     Bill,
     PaidMedia,
     Game,
+    /// Something that happens at a time, to say whether one comes.
+    Event,
+    /// An invite to a group.
+    Invite,
     Other,
 }
 

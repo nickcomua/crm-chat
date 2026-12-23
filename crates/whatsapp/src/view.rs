@@ -9,7 +9,7 @@ use crate::ids;
 use crate::mentions;
 use crate::model::{Chat, ChatKind, Message, Reaction, Reply, Sender, SAVED_MESSAGES};
 use crate::store::{ChatRow, Db, MessageRow};
-use crate::{places, polls, service};
+use crate::{buttons, places, polls, service};
 
 /// Who a stored reaction or message is from when it is this account: one
 /// key, whichever of the account's JIDs WhatsApp used.
@@ -261,6 +261,8 @@ pub fn message(db: &Db<'_>, row: &MessageRow, kind: ChatKind) -> rusqlite::Resul
             _ => None,
         },
         contacts: places::contacts_of(&body),
+        about: buttons::card_of(db, row, &body)?,
+        buttons: buttons::under(db, row, kind, &body)?,
         unsupported: unsupported(&body),
     })
 }
