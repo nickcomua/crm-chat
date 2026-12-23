@@ -123,6 +123,8 @@ export const FEATURES = [
   // Sending photos and videos, and any other file.
   'photos',
   'files',
+  // A photo or a video as a file, which is not shown as a picture.
+  'pictureFiles',
   // Recording a voice message.
   'voice',
   // Recording a round video message.
@@ -438,6 +440,7 @@ const ownFeatures: Readonly<Record<Network, ReadonlyArray<Feature>>> = {
     'autoDelete',
     'photos',
     'files',
+    'pictureFiles',
     'polls',
     'albums',
     'locations',
@@ -502,6 +505,7 @@ const ownFeatures: Readonly<Record<Network, ReadonlyArray<Feature>>> = {
   instagram: [
     'photos',
     'files',
+    'pictureFiles',
     'stickers',
     'pinChats',
     'mute',
@@ -534,6 +538,7 @@ const ownFeatures: Readonly<Record<Network, ReadonlyArray<Feature>>> = {
   messenger: [
     'photos',
     'files',
+    'pictureFiles',
     'archive',
     'mute',
     'markUnread',
@@ -611,6 +616,7 @@ const ownFeatures: Readonly<Record<Network, ReadonlyArray<Feature>>> = {
   signal: [
     'photos',
     'files',
+    'pictureFiles',
     'voice',
     'ghost',
     'search',
@@ -628,6 +634,7 @@ const ownFeatures: Readonly<Record<Network, ReadonlyArray<Feature>>> = {
     'markUnread',
     'photos',
     'files',
+    'pictureFiles',
     'voice',
     'ghost',
     'search',
@@ -652,12 +659,21 @@ const ownFeatures: Readonly<Record<Network, ReadonlyArray<Feature>>> = {
     'readBy',
   ],
   // Google Chat: text, files, reactions, edits and deletes.
-  googlechat: ['photos', 'files', 'ghost', 'search', 'profile', 'resend'],
+  googlechat: [
+    'photos',
+    'files',
+    'pictureFiles',
+    'ghost',
+    'search',
+    'profile',
+    'resend',
+  ],
   // Slack: files and voice messages; muting is this device's own.
   // Its bio is the title in the profile.
   slack: [
     'photos',
     'files',
+    'pictureFiles',
     'voice',
     'mute',
     'ghost',
@@ -672,6 +688,7 @@ const ownFeatures: Readonly<Record<Network, ReadonlyArray<Feature>>> = {
   linkedin: [
     'photos',
     'files',
+    'pictureFiles',
     'mute',
     'ghost',
     'search',

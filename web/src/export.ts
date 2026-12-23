@@ -18,6 +18,7 @@ import { Message } from './message'
 import { Network, accountOfChat } from './networks'
 import { panelButton, panelHint, panelNote } from './panelParts'
 import { desktopFailure, invoke } from './telegram'
+import { t, tCount } from './words'
 
 type H = Html.H<Message>
 type Step = Component.Step<Model, Message, never>
@@ -99,12 +100,12 @@ export const SaveChat = Command.make(
         ))
       ) {
         return Message.FailedExport({
-          error: 'The files could not be written to that folder.',
+          error: t('The files could not be written to that folder.'),
         })
       }
       return Message.FinishedExport({
-        folder:
-          phone === undefined ? done.value.folder : 'the folder you picked',
+        // A phone does not say where the picked folder is.
+        folder: phone === undefined ? done.value.folder : '',
         progress: Option.some(done.value),
       })
     }).pipe(
@@ -231,8 +232,8 @@ export const exportSubscriptions = (model: Model) =>
 
 // The view.
 
-const counted = ({ messages, files }: ExportProgress): string =>
-  `${messages.toLocaleString('en')} messages, ${files.toLocaleString('en')} files`
+const whatOf = ({ messages, files }: ExportProgress): string =>
+  `${tCount(messages, '{count} message', '{count} messages')}, ${tCount(files, '{count} file', '{count} files')}`
 
 const body = (panel: ExportPanel, h: H): ReadonlyArray<View.Input<Message>> => {
   switch (panel.status) {
@@ -241,7 +242,10 @@ const body = (panel: ExportPanel, h: H): ReadonlyArray<View.Input<Message>> => {
         h.p
           .class('m-0 text-[15px]')
           .children(
-            `All messages of “${panel.title}” go to a new folder in the one you pick. No other chat is saved.`,
+            t(
+              'All messages of “{title}” go to a new folder in the one you pick. No other chat is saved.',
+              { title: panel.title },
+            ),
           ),
         h.label
           .class('flex cursor-pointer items-center gap-3 text-[15px]')
@@ -251,17 +255,24 @@ const body = (panel: ExportPanel, h: H): ReadonlyArray<View.Input<Message>> => {
               .attrs({ type: 'checkbox' })
               .prop('checked', panel.media)
               .on('change', Message.ToggledExportMedia()),
-            'With photos, videos and files',
+            t('With photos, videos and files'),
           ),
         panelHint(
-          'The files are not encrypted: anyone who opens the folder can read them. A long chat takes a while, as it is loaded page by page. Self-destructing media you did not open is left out.',
+          t(
+            'The files are not encrypted: anyone who opens the folder can read them. A long chat takes a while, as it is loaded page by page. Self-destructing media you did not open is left out.',
+          ),
           h,
         ),
         h.div
           .class('flex justify-end gap-1')
           .children(
-            panelButton('Cancel', Message.ClosedExport(), false, h),
-            panelButton('Choose a folder', Message.StartedExport(), false, h),
+            panelButton(t('Cancel'), Message.ClosedExport(), false, h),
+            panelButton(
+              t('Choose a folder'),
+              Message.StartedExport(),
+              false,
+              h,
+            ),
           ),
       ]
     case 'Running':
@@ -269,22 +280,35 @@ const body = (panel: ExportPanel, h: H): ReadonlyArray<View.Input<Message>> => {
         h.p
           .class('m-0 text-[15px]')
           .attr('role', 'status')
-          .children(`Saving: ${counted(panel.progress)}…`),
-        panelButton('Stop', Message.ClosedExport(), false, h),
+          .children(t('Saving: {what}…', { what: whatOf(panel.progress) })),
+        panelButton(t('Stop'), Message.ClosedExport(), false, h),
       ]
     case 'Done':
       return [
         h.p
           .class('m-0 text-[15px] break-words select-text')
           .attr('role', 'status')
-          .children(`Saved ${counted(panel.progress)} to ${panel.folder}.`),
+          .children(
+            panel.folder === ''
+              ? t('Saved {what} to the folder you picked.', {
+                  what: whatOf(panel.progress),
+                })
+              : t('Saved {what} to {folder}.', {
+                  what: whatOf(panel.progress),
+                  folder: panel.folder,
+                }),
+          ),
         panel.progress.missing > 0
           ? panelHint(
-              `${panel.progress.missing} files could not be loaded; the messages say which.`,
+              tCount(
+                panel.progress.missing,
+                '{count} file could not be loaded; its message says so.',
+                '{count} files could not be loaded; the messages say which.',
+              ),
               h,
             )
           : null,
-        panelButton('Close', Message.ClosedExport(), false, h),
+        panelButton(t('Close'), Message.ClosedExport(), false, h),
       ]
   }
 }
@@ -305,13 +329,13 @@ export const exportDialog = (model: Model, h: H): View.Input<Message> => {
             .attrs({
               role: 'dialog',
               'aria-modal': 'true',
-              'aria-label': 'Save chat to files',
+              'aria-label': t('Save chat to files'),
             })
             .children(
               h.div.class('flex items-center gap-2').children(
                 h.h2
                   .class('m-0 min-w-0 flex-1 text-[18px] font-semibold')
-                  .children('Save chat to files'),
+                  .children(t('Save chat to files')),
                 h.button
                   .class(
                     'flex size-9 cursor-pointer items-center justify-center rounded-full border-0 bg-transparent text-tg-muted hover:bg-tg-hover',
@@ -320,8 +344,8 @@ export const exportDialog = (model: Model, h: H): View.Input<Message> => {
                     type: 'button',
                     'aria-label':
                       panel.status === 'Running'
-                        ? 'Stop saving'
-                        : 'Close saving',
+                        ? t('Stop saving')
+                        : t('Close saving'),
                   })
                   .on('click', Message.ClosedExport())
                   .children(closeIcon(h)),
@@ -340,7 +364,7 @@ export const exportButton = (model: Model, chatId: string, h: H) =>
         .class('border-t border-tg-border px-2 py-2')
         .children(
           panelButton(
-            'Save chat to files',
+            t('Save chat to files'),
             Message.ClickedExport({ chatId }),
             false,
             h,

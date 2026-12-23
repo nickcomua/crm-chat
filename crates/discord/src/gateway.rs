@@ -13,6 +13,8 @@ use rand::Rng;
 use tokio::sync::{broadcast, mpsc, oneshot, RwLock};
 use tokio::time::Instant;
 use tokio_tungstenite::tungstenite::client::IntoClientRequest;
+use tokio_tungstenite::tungstenite::protocol::frame::coding::CloseCode;
+use tokio_tungstenite::tungstenite::protocol::CloseFrame;
 use tokio_tungstenite::tungstenite::Message as WsMessage;
 use twilight_model::channel::Message as WireMessage;
 
@@ -37,6 +39,8 @@ use crate::tls;
 
 pub const DEFAULT_GATEWAY_URL: &str = "wss://gateway.discord.gg";
 const GATEWAY_QUERY: &str = "?v=9&encoding=json&compress=zlib-stream";
+/// How long a connection may take to say goodbye before it is cut.
+const GOODBYE: Duration = Duration::from_millis(1_500);
 const ZLIB_SUFFIX: [u8; 4] = [0x00, 0x00, 0xff, 0xff];
 
 /// Commands sent from [`crate::Client`] to the background Gateway task.
@@ -69,9 +73,27 @@ pub struct GatewayHandle {
 }
 
 impl GatewayHandle {
+    /// Says goodbye and ends the task, within [`GOODBYE`]. Cut without a
+    /// word, Discord keeps the session to be resumed, and shows the account
+    /// as online for more than a minute.
     pub fn shutdown(&self) {
         let _ = self.commands.send(GatewayCommand::Shutdown);
-        self.task.abort();
+        let task = self.task.abort_handle();
+        match tokio::runtime::Handle::try_current() {
+            Ok(runtime) => drop(runtime.spawn(async move {
+                tokio::time::sleep(GOODBYE).await;
+                task.abort();
+            })),
+            Err(_) => task.abort(),
+        }
+    }
+
+    /// [`Self::shutdown`], waited for.
+    pub async fn left(&self) {
+        self.shutdown();
+        while !self.task.is_finished() {
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
     }
 }
 
@@ -359,6 +381,22 @@ async fn run_gateway_loop(
     }
 }
 
+/// Closes for good: with this code Discord ends the session and shows the
+/// account as offline at once. Its answer is waited for, so that what still
+/// comes in does not cut the goodbye off.
+async fn say_goodbye(mut ws: tls::WsStream) {
+    let frame = CloseFrame {
+        code: CloseCode::Normal,
+        reason: "".into(),
+    };
+    let _ = tokio::time::timeout(GOODBYE / 2, async {
+        if ws.close(Some(frame)).await.is_ok() {
+            while let Some(Ok(_)) = ws.next().await {}
+        }
+    })
+    .await;
+}
+
 enum ConnectionOutcome {
     Shutdown,
     Reconnect {
@@ -398,6 +436,8 @@ async fn run_single_connection(
         };
 
         tokio::select! {
+            // A goodbye is not to wait behind what Discord sends.
+            biased;
             _ = hb_sleep => {
                 if waiting_ack {
                     // Zombie connection; reconnect and resume.
@@ -413,7 +453,7 @@ async fn run_single_connection(
             cmd = cmd_rx.recv() => {
                 match cmd {
                     Some(GatewayCommand::Shutdown) | None => {
-                        let _ = ws.close(None).await;
+                        say_goodbye(ws).await;
                         return ConnectionOutcome::Shutdown;
                     }
                     Some(GatewayCommand::Look) => {

@@ -211,6 +211,7 @@ pub const COMMANDS: &[&str] = &[
     "set_topic_closed",
     "set_topic_pinned",
     "set_topic_muted",
+    "count_online",
     // Ghost mode with one person.
     "hide_online",
     "own_bio",
