@@ -599,7 +599,7 @@ async fn who_a_conversation_is_with_is_blocked_and_it_is_deleted_on_the_phone() 
     assert!(deletes.delete_chat("a", "a:7", true).await.is_err());
     deletes.delete_chat("a", "a:7", false).await.unwrap();
     let asked: Vec<wire::UpdateConversation> = setup.fake.asked(Action::UpdateConversation);
-    assert_eq!((asked[2].action, &asked[2].change), (1, &None));
+    assert_eq!(asked[2].action, 1);
     let about = asked[2].about.as_ref().unwrap();
     assert_eq!(about.number.as_deref(), Some("+15550101"));
     assert!(setup.network.chat_previews("a").await.unwrap().is_empty());

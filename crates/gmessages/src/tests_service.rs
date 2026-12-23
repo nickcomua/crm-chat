@@ -13,7 +13,7 @@ fn told(id: &str, at: i64, status: i32, words: &str, by: &str, who: &[&str]) -> 
         line.parts.clear();
     }
     if !by.is_empty() {
-        line.about = Some(wire::About {
+        line.about = Some(wire::Concerns {
             who: who.iter().map(|id| (*id).to_owned()).collect(),
             by: by.to_owned(),
         });

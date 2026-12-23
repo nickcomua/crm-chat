@@ -213,6 +213,7 @@ pub enum Action {
     /// Sends a message that failed again.
     Resend = 25,
     /// Fetches an MMS that waits at the carrier.
+    #[cfg_attr(not(test), expect(dead_code, reason = "waits for a button on a message"))]
     FetchMessage = 27,
     /// Pictures of contacts, by the contact's id.
     ContactFaces = 29,
@@ -514,6 +515,7 @@ pub struct Resend {
 }
 
 #[derive(Clone, PartialEq, Message)]
+#[cfg_attr(not(test), expect(dead_code, reason = "waits for a button on a message"))]
 pub struct FetchMessage {
     #[prost(string, tag = "2")]
     pub message: String,
@@ -847,7 +849,7 @@ pub struct Reacted {
 /// Whom a line such as "Ann added Bob" is about: ids of the conversation's
 /// people.
 #[derive(Clone, PartialEq, Message)]
-pub struct About {
+pub struct Concerns {
     #[prost(string, repeated, tag = "1")]
     pub who: Vec<String>,
     #[prost(string, tag = "2")]
@@ -884,7 +886,7 @@ pub struct Text {
     #[prost(message, optional, tag = "21")]
     pub reply: Option<ReplyTo>,
     #[prost(message, optional, tag = "22")]
-    pub about: Option<About>,
+    pub about: Option<Concerns>,
     #[prost(message, optional, tag = "23")]
     pub other_conversation: Option<OtherId>,
     #[prost(message, optional, tag = "24")]
