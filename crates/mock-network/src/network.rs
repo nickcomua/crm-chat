@@ -3464,6 +3464,7 @@ impl Profiles for MockNetwork {
                 birthday: chat.room.birthday,
                 note: chat.room.note.clone(),
                 common: crate::rooms::common_count(state, id, chat),
+                shop: chat.room.shop.clone(),
             })
         })
     }

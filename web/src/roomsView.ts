@@ -8,7 +8,14 @@ import type { View } from 'effect/ui'
 import type { Html } from 'effect/ui/html'
 
 import { accountName } from './accountManager'
-import { type Badge, clockTime, dayLabel, markFor, tintFor } from './chatFace'
+import {
+  type Badge,
+  type Shop,
+  clockTime,
+  dayLabel,
+  markFor,
+  tintFor,
+} from './chatFace'
 import type { Chat } from './generated/core'
 import { backIcon, closeIcon } from './icons'
 import type { Model } from './main'
@@ -1323,7 +1330,24 @@ export const profileRooms = (model: Model, chat: Chat, h: H) => {
         )
 }
 
-/** A person's birthday and this account's note, for the profile's facts. */
+/** What a business says of itself, under its about. */
+export const shopFacts = (
+  shop: Shop | undefined,
+  bio: string,
+): ReadonlyArray<readonly [string, string]> =>
+  shop === undefined
+    ? []
+    : [
+        ['About the business', shop.about === bio.trim() ? '' : shop.about],
+        ['Address', shop.address],
+        ['Opening hours', shop.hours.join('\n')],
+        ['Email', shop.email],
+        ['Website', shop.websites.join('\n')],
+        ['Catalogue', shop.catalogue],
+      ]
+
+/** A person's birthday, this account's note and their business, for the
+ *  profile's facts. */
 export const personFacts = (
   model: Model,
   chatId: string,
@@ -1332,6 +1356,7 @@ export const personFacts = (
   return [
     ['Birthday', birthdayLabel(info?.birthday)],
     ['Note, only you see it', info?.note ?? ''],
+    ...shopFacts(info?.shop, info?.bio ?? ''),
   ]
 }
 

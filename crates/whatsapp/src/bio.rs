@@ -61,6 +61,8 @@ pub(crate) struct Asked {
     abouts: Recent<String>,
     /// A group's description and who is in it.
     groups: Recent<Group>,
+    /// What a business says of itself (`shop.rs`).
+    pub(crate) shops: Recent<Option<crm_chat_core::Shop>>,
 }
 
 /// What WhatsApp said of a group.
@@ -121,6 +123,7 @@ impl Default for Asked {
         Self {
             abouts: Recent::new(FRESH),
             groups: Recent::new(FRESH),
+            shops: Recent::new(FRESH),
         }
     }
 }
@@ -356,9 +359,15 @@ impl Accounts {
         match kind {
             Some(ChatKind::Dialog) => {
                 let someone = live.whatsapp.someone(&jid).map_err(|e| e.to_string())?;
-                let about = live.whatsapp.about(&jid).await;
+                let client = live.whatsapp.ready_client().await;
+                let client = client.map_err(|error| error.to_string())?;
+                let (about, shop) = tokio::join!(
+                    live.whatsapp.about(&jid),
+                    live.whatsapp.shop(&client, &jid, &someone.phone)
+                );
                 profile.phone = someone.phone;
                 profile.bio = about.map_err(|error| error.to_string())?;
+                profile.shop = shop;
             }
             Some(ChatKind::Group) => {
                 let found = live.whatsapp.group(&jid).await;

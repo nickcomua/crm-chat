@@ -11,6 +11,7 @@
 //! | `badge` | `{chat, badge?}` | `{}`: `Verified`, `Premium`, `Scam`, `Fake`, none |
 //! | `headcount` | `{chat, online}` | `{}`: that many more are online |
 //! | `birthday` | `{chat, birthday?}` | `{}`: of the person in a private chat |
+//! | `shop` | `{chat, shop?}` | `{}`: the same, a business from now on |
 //! | `add_member` | `{chat, user}` | `{}`: the owner adds someone |
 //! | `shy` | `{chat, user}` | `{}`: someone nobody may add to it, only invite |
 //! | `take_invite` | `{chat, user}` | `{}`: they come in by the invite they were sent |
@@ -24,7 +25,7 @@ use async_trait::async_trait;
 use crm_chat_core::{
     AdminAction, AdminLog, AdminRight, Badge, Birthday, Card, CardKind, ChatKind, ClearRule,
     EditRule, Folder, FolderRules, InviteLink, JoinAsk, LinkRules, LiveEvent, Member, MemberFilter,
-    NamedChat, NamedChats, Role, Roster, Sender, ServiceEvent, TopicIcon,
+    NamedChat, NamedChats, Role, Roster, Sender, ServiceEvent, Shop, TopicIcon,
 };
 use crm_chat_network::{
     user_id, ClearHistory, EditChat, EditFolders, Error, InviteLinks, Joining, Members, Related,
@@ -53,6 +54,7 @@ pub struct Room {
     pub online: i32,
     pub badge: Option<Badge>,
     pub birthday: Option<Birthday>,
+    pub shop: Option<Shop>,
     pub note: String,
     /// Those who let nobody add them, and those sent an invite.
     pub shy: BTreeSet<String>,
@@ -1005,6 +1007,7 @@ pub(crate) fn world_op(network: &MockNetwork, op: &str, body: &Value) -> Option<
         "badge",
         "headcount",
         "birthday",
+        "shop",
         "add_member",
         "room",
     ];
@@ -1093,6 +1096,7 @@ fn change(network: &MockNetwork, op: &str, body: &Value) -> Result<Value> {
                 state.headcount(&key);
             }
             "birthday" => state.chat_mut(&key)?.room.birthday = arg_or(body, "birthday", None)?,
+            "shop" => state.chat_mut(&key)?.room.shop = arg_or(body, "shop", None)?,
             "add_member" => {
                 let user: String = arg(body, "user")?;
                 let owner = state.chat(&key)?.owner.clone();

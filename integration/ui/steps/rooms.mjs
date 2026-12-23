@@ -485,6 +485,8 @@ export const roomSteps = [
 
 const chosenBar = w => w.page.getByRole('toolbar', { name: 'Chosen chats', exact: true })
 
+const CATALOGUE = 'https://wa.me/c/99966000002'
+
 export const roomUiSteps = [
   [
     'the network says that B is {text}',
@@ -499,6 +501,18 @@ export const roomUiSteps = [
       await w.page.locator(place).getByRole('img', { name: a.text(0), exact: true }).first().waitFor({ timeout: DEFAULT })
     }
   }],
+  [
+    'B is a business at {text}, open {text}',
+    async (w, a) => w.world('shop', { chat: 'direct', shop: { address: a.text(0), hours: [a.text(1)], catalogue: CATALOGUE } }),
+  ],
+  [
+    'the profile of B says {text}',
+    async (w, a) => {
+      await openProfile(w, { kind: 'direct' })
+      await profile(w).getByText(a.text(0), { exact: true }).waitFor({ timeout: DEFAULT })
+    },
+  ],
+  ['the profile of B leads to its catalogue', async w => profile(w).locator(`a[href="${CATALOGUE}"]`).waitFor({ timeout: DEFAULT })],
   ['{n} more people are online in the group {text}', async (w, a) => w.world('headcount', { chat: { group: a.text(1) }, online: a.n(0) })],
   [
     'the group {text} says {text}',

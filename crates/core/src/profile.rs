@@ -78,6 +78,21 @@ pub struct SavedTopic {
     pub order: String,
 }
 
+/// What a business says of itself. What it leaves out is empty.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct Shop {
+    pub about: String,
+    pub address: String,
+    /// In words, a line for each day.
+    pub hours: Vec<String>,
+    pub email: String,
+    pub websites: Vec<String>,
+    /// The network's own page of what it sells. It may be there for a
+    /// business that sells nothing by it.
+    pub catalogue: String,
+}
+
 /// Who or what a chat is, beyond its title.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -101,6 +116,9 @@ pub struct ChatProfile {
     /// The groups this account and the person are both in.
     #[serde(skip_serializing_if = "none")]
     pub common: i32,
+    /// For a business.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub shop: Option<Shop>,
 }
 
 fn none(count: &i32) -> bool {
