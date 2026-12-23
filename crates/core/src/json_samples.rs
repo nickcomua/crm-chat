@@ -231,6 +231,12 @@ fn sample_preview() -> crate::ChatPreview {
         carriage: Some(crate::Carriage::Sms),
         closed: Some(crate::Closed::CarrierOff),
         badge: None,
+        sim: Some(crate::SimCard {
+            id: "1".to_owned(),
+            name: "Carrier".to_owned(),
+            number: "+1 555 0100".to_owned(),
+            rcs: Some(true),
+        }),
     }
 }
 
@@ -308,7 +314,7 @@ pub(crate) fn samples() -> Vec<(&'static str, String)> {
         ),
         (
             "members",
-            json(&crate::MemberPage {
+            json(&crate::Roster {
                 members: vec![crate::Member {
                     user: crate::Sender {
                         id: "user:43".to_owned(),

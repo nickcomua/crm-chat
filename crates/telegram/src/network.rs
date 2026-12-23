@@ -38,14 +38,14 @@ use crm_chat_core::{
     Joined, LinkRules, LinkTarget, LiveEvent, LivePoint, LiveShare, MediaKind, MemberFilter,
     MemberPage, MemberRight, Membership, Message, MessageActions, MessageDetails, NamedChats,
     NewLocation, NewPoll, NoticeGroup, Person, PersonAction, PhotoPage, PostPage, Presence,
-    PushAddress, Role, SavedTopic, Schedule, SendOptions, Sender, SharedCount, SharedKind,
+    PushAddress, Role, Roster, SavedTopic, Schedule, SendOptions, Sender, SharedCount, SharedKind,
     SharedPage, SpeechAllowance, StickerItem, StickerPack, Story, StoryAuthor, TopicIcon,
     TopicInfo, TopicPage, Transcript, Translation, Upload, WriteRule,
 };
 use crm_chat_network::{
     Albums, ApproveLogin, Archive, AutoDelete, Backfill, ClearHistory, CloneLogin, Comments,
     Contacts, CustomEmojis, DeleteChats, DeletedMessages, Deletes, Details, EditChat, EditFolders,
-    Edits, Error, Forums, Forwards, GroupAdmin, InviteLinks, Joining, Jump, Listened,
+    Edits, Error, Forums, Forwards, GroupAdmin, GroupMembers, InviteLinks, Joining, Jump, Listened,
     LiveLocations, Locations, LoginInput, LoginKind, LoginMethod, MarkUnread, MatchContacts,
     Members, MessagePins, Moderation, Mute, Network, OnlineStatus, OwnBio, OwnPhotos, People,
     PinChats, Polls, Posts, ProfilePhotos, Profiles, Related, Resend, Result, SavedMessages,
@@ -659,6 +659,9 @@ impl Network for Telegram {
     fn bio(&self) -> Option<&dyn OwnBio> {
         Some(self)
     }
+    fn member_lists(&self) -> Option<&dyn GroupMembers> {
+        Some(self)
+    }
     // The settings: network/settings.rs.
     fn device_list(&self) -> Option<&dyn crm_chat_network::Devices> {
         Some(self)
@@ -749,7 +752,7 @@ capability!(Moderation {
 });
 
 capability!(Members {
-    fn members(&self, id: &str, chat_id: &str, filter: MemberFilter, query: &str, next: Option<&str>) -> MemberPage;
+    fn members(&self, id: &str, chat_id: &str, filter: MemberFilter, query: &str, next: Option<&str>) -> Roster;
     fn own_role(&self, id: &str, chat_id: &str) -> Role;
 });
 
@@ -912,6 +915,10 @@ capability!(OwnPhotos {
     fn delete_own_photo(&self, id: &str, photo: &str) -> PhotoPage;
     fn add_chat_photo(&self, id: &str, chat_id: &str, photo: Upload) -> PhotoPage;
     fn delete_chat_photo(&self, id: &str, chat_id: &str, photo: &str) -> PhotoPage;
+});
+
+capability!(GroupMembers {
+    fn group_members(&self, id: &str, chat_id: &str, from: Option<&str>) -> MemberPage;
 });
 
 capability!(OwnBio {
@@ -1152,6 +1159,14 @@ impl OnlineStatus for Telegram {
     async fn set_online(&self, id: &str, online: bool) -> Result<()> {
         let online = online && !self.ghost_on(id);
         Ok(self.client.set_online(id, online).await?)
+    }
+
+    fn hides_online(&self) -> bool {
+        true
+    }
+
+    async fn hide_online(&self, id: &str, chat_id: &str, hidden: bool) -> Result<bool> {
+        Ok(self.client.hide_online(id, chat_id, hidden).await?)
     }
 }
 

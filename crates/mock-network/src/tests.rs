@@ -464,6 +464,29 @@ async fn a_message_whose_timer_ran_out_stays_marked_expired() {
 }
 
 #[tokio::test]
+async fn online_for_all_but_one_person() {
+    let network = online("hide-online").await;
+    let b = network.peer_b();
+    let status = network.online_status().expect("online");
+    status.set_online(A, true).await.expect("online");
+    let seen = || async {
+        let view = b.view(&Conversation::Direct).await.expect("view");
+        view.presence
+    };
+    assert_eq!(seen().await, Some(crm_chat_core::Presence::Online));
+    assert!(status.hides_online());
+    assert!(status.hide_online(A, DIRECT, true).await.expect("hidden"));
+    assert!(!status.hide_online(A, DIRECT, true).await.expect("already"));
+    assert_eq!(seen().await, Some(crm_chat_core::Presence::Hidden));
+    assert_eq!(
+        status.presence(A, DIRECT).await.expect("presence"),
+        crm_chat_core::Presence::Hidden
+    );
+    assert!(status.hide_online(A, DIRECT, false).await.expect("shown"));
+    assert_eq!(seen().await, Some(crm_chat_core::Presence::Online));
+}
+
+#[tokio::test]
 async fn ghost_mode_reads_here_only() {
     let network = online("ghost").await;
     network.set_ghost(A, true).await.expect("ghost");
@@ -866,9 +889,19 @@ async fn a_world_can_start_with_a_logged_in_twice() {
 async fn the_mock_has_every_capability() {
     let network = mock("capabilities");
     let names = network.capabilities();
-    for name in vocabulary::ALL {
-        // Pasted keys are Slack's alone, tested against its own fake server.
-        if name == vocabulary::LOGIN_KEYS {
+    for name in vocabulary::ALL.iter().copied() {
+        // Pasted keys are Slack's alone, tested against its own fake server;
+        // Telegram, which it poses as here, is searched as one types.
+        if [vocabulary::LOGIN_KEYS, vocabulary::SEARCH_ON_ENTER].contains(&name) {
+            continue;
+        }
+        // A phone's own texts have these, and Telegram does not.
+        if [vocabulary::CARRIER_TEXTS, vocabulary::SIM_CARDS].contains(&name) {
+            assert!(!names.has(name));
+            assert!(crate::poses::has(
+                crm_chat_core::Network::GoogleMessages,
+                name
+            ));
             continue;
         }
         assert!(names.has(name), "the mock lacks {name}");

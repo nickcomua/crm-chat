@@ -61,6 +61,29 @@ object TelegramPush {
   @JvmStatic external fun wake(dataDir: String, network: String, account: String): String
 
   /**
+   * Waits up to `waitSeconds` for something to happen in an account of
+   * `network` since `seen`, an earlier answer (0: answers at once), and
+   * says what to pass next.
+   */
+  @JvmStatic external fun news(dataDir: String, network: String, seen: Long, waitSeconds: Int): Long
+
+  /**
+   * The account's unread chats: as [process], the groups of those with a
+   * message at `since` (Unix seconds) or later, whose newest is `newest`,
+   * and the group of every one in `unread`. `catchUp` connects first.
+   */
+  @JvmStatic external fun unread(
+    dataDir: String,
+    network: String,
+    account: String,
+    since: Long,
+    catchUp: Boolean,
+  ): String
+
+  /** The phone moved to another network: the account connects again at once. */
+  @JvmStatic external fun networkBack(dataDir: String, network: String, account: String)
+
+  /**
    * The push's message as a notification, from the push and the chat list
    * the app keeps, without connecting: as [process], with no groups when
    * the push cannot be shown so.

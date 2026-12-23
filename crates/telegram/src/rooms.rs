@@ -7,7 +7,7 @@ use std::sync::Mutex;
 
 use crm_chat_core::{
     AdminAction, AdminLog, AdminRight, Badge, Birthday, ClearRule, EditRule, FolderRules,
-    InviteLink, JoinAsk, LinkRules, Member, MemberFilter, MemberPage, NamedChat, NamedChats, Role,
+    InviteLink, JoinAsk, LinkRules, Member, MemberFilter, NamedChat, NamedChats, Role, Roster,
     Sender, TopicIcon,
 };
 use tdlib_rs::enums::{self, ChatEventAction, ChatMemberStatus, ChatType, Update};
@@ -463,7 +463,7 @@ impl Client {
         filter: MemberFilter,
         query: &str,
         next: Option<&str>,
-    ) -> Result<MemberPage, String> {
+    ) -> Result<Roster, String> {
         let (client_id, chat) = self.chat_of(id, chat_id).await?;
         let me = self.me_id(client_id).await;
         let from = offset(next)?;
@@ -507,7 +507,7 @@ impl Client {
                     let query = query.to_lowercase();
                     members.retain(|member| wanted(member, filter, &query));
                 }
-                Ok(MemberPage {
+                Ok(Roster {
                     members,
                     total,
                     next: (got > 0 && from + got < total).then(|| (from + got).to_string()),
@@ -523,7 +523,7 @@ impl Client {
                 }
                 let query = query.to_lowercase();
                 members.retain(|member| wanted(member, filter, &query));
-                Ok(MemberPage {
+                Ok(Roster {
                     total: members.len() as i32,
                     members,
                     next: None,

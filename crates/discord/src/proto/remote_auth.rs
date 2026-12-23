@@ -95,9 +95,10 @@ mod tests {
 
     #[test]
     fn deserializes_remote_auth_server_messages() {
-        let hello: RemoteAuthServerMessage =
-            serde_json::from_str(r#"{"op":"hello","timeout_ms":120000,"heartbeat_interval":41250}"#)
-                .unwrap();
+        let hello: RemoteAuthServerMessage = serde_json::from_str(
+            r#"{"op":"hello","timeout_ms":120000,"heartbeat_interval":41250}"#,
+        )
+        .unwrap();
         assert_eq!(
             hello,
             RemoteAuthServerMessage::Hello {

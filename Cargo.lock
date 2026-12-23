@@ -1469,6 +1469,7 @@ dependencies = [
  "async-trait",
  "base64 0.23.1",
  "crm-chat-core",
+ "rusqlite",
  "serde",
  "serde_json",
  "tokio",

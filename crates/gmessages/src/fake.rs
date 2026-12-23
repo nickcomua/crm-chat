@@ -46,6 +46,8 @@ struct World {
     refuse: bool,
     /// Answers a sent message only after its copy went out.
     copy_first: bool,
+    /// Sends no copy on its own: it is in the history only.
+    no_copy: bool,
     contacts: Vec<wire::Contact>,
     /// Pictures, by the id of a person or a contact.
     faces: HashMap<String, Vec<u8>>,
@@ -54,6 +56,10 @@ struct World {
     account: Account,
     /// RCS does not work, though conversations are of that kind.
     no_rcs: bool,
+    /// The phone's cards, once it tells of them.
+    sims: Vec<wire::SimCard>,
+    /// Whether RCS is on, once it says so.
+    rcs: Option<bool>,
     /// What went through the carrier, and cost money.
     carried: Vec<String>,
 }
@@ -141,6 +147,32 @@ pub fn person(id: &str, name: &str, number: &str, is_me: bool) -> wire::Person {
         is_me,
         sim: is_me.then_some(wire::Sim { kind: 2, number: 1 }),
         ..Default::default()
+    }
+}
+
+/// A card this account is `person` with.
+pub fn sim(
+    person: &str,
+    slot: i32,
+    carrier: &str,
+    number: &str,
+    rcs: Option<bool>,
+) -> wire::SimCard {
+    wire::SimCard {
+        rcs: rcs.map(|enabled| wire::SimRcs { enabled }),
+        data: Some(wire::SimData {
+            sim: Some(wire::Sim {
+                kind: 2,
+                number: slot,
+            }),
+            carrier: carrier.to_owned(),
+            subscription: slot.into(),
+            shown_number: number.to_owned(),
+            ..Default::default()
+        }),
+        person: Some(wire::OtherId {
+            id: person.to_owned(),
+        }),
     }
 }
 
@@ -335,6 +367,25 @@ impl Fake {
         }
     }
 
+    /// The phone has these cards, and says so now and at each connection.
+    pub fn sims(&self, sims: Vec<wire::SimCard>) {
+        let mut world = self.world();
+        world.sims = sims;
+        if world.keys.is_some() && !world.updates.is_empty() {
+            world.tell_settings();
+        }
+    }
+
+    /// RCS is turned on or off on the phone, which says so.
+    pub fn turn_rcs(&self, on: bool) {
+        let mut world = self.world();
+        world.rcs = Some(on);
+        world.no_rcs = !on;
+        if world.keys.is_some() && !world.updates.is_empty() {
+            world.tell_settings();
+        }
+    }
+
     pub fn no_rcs(&self) {
         self.world().no_rcs = true;
     }
@@ -342,6 +393,10 @@ impl Fake {
     /// What went as SMS or MMS.
     pub fn carried(&self) -> Vec<String> {
         self.world().carried.clone()
+    }
+
+    pub fn no_copy(&self) {
+        self.world().no_copy = true;
     }
 
     pub fn copy_first(&self) {
@@ -794,6 +849,27 @@ impl World {
         self.respond(&id, Action::Updates as i32, &update.encode_to_vec());
     }
 
+    fn tell_settings(&mut self) {
+        let sims = self.sims.clone();
+        self.update(&wire::Update {
+            settings: Some(wire::Settings {
+                sims,
+                rcs: self.rcs.map(|enabled| wire::SimRcs { enabled }),
+            }),
+            ..Default::default()
+        });
+    }
+
+    /// The card a message or a reaction goes by. A real phone takes only its
+    /// own.
+    fn goes_by(&self, sim: Option<&wire::Sim>) -> Option<&wire::SimCard> {
+        let of =
+            |card: &&wire::SimCard| card.data.as_ref().and_then(|data| data.sim.as_ref()) == sim;
+        let card = self.sims.iter().find(of);
+        assert!(self.sims.is_empty() || card.is_some(), "no card {sim:?}");
+        card
+    }
+
     /// The phone says something unsealed.
     fn say(&mut self, id: &str, action: i32, plain: Vec<u8>) {
         let response = wire::Response {
@@ -991,6 +1067,7 @@ impl World {
             16 => {
                 assert_eq!(request.id, request.session);
                 self.updates.clone_from(&request.id);
+                self.tell_settings();
                 return;
             }
             46 => {
@@ -1030,7 +1107,11 @@ impl World {
                     wire::SendAnswer { status: 4 }.encode_to_vec()
                 } else {
                     let payload = ask.payload.unwrap();
-                    assert_eq!(payload.sender, "1");
+                    let card = self.goes_by(ask.sim.as_ref());
+                    let own = card.and_then(|card| card.person.as_ref());
+                    assert_eq!(payload.sender, own.map_or("1", |own| &own.id));
+                    let without =
+                        card.is_some_and(|card| card.rcs.as_ref().is_some_and(|rcs| !rcs.enabled));
                     let to = self
                         .conversations
                         .iter()
@@ -1038,15 +1119,11 @@ impl World {
                     let to = to.expect("a conversation of the phone's");
                     if to.read_only && !to.group {
                         let answer = wire::SendAnswer { status: 2 };
-                        return self.respond(
-                            &request.id,
-                            request.action,
-                            &answer.encode_to_vec(),
-                        );
+                        return self.respond(&request.id, request.action, &answer.encode_to_vec());
                     }
                     // What a real phone does without RCS: SMS, unless told
                     // not to.
-                    let rcs = to.kind == 2 && to.send_mode == 0 && !self.no_rcs;
+                    let rcs = to.kind == 2 && to.send_mode == 0 && !self.no_rcs && !without;
                     let failed = !rcs && ask.force_rcs;
                     if !rcs && !failed {
                         let words = payload.parts.iter().find_map(|part| part.words.clone());
@@ -1071,6 +1148,7 @@ impl World {
                         copy.status.as_mut().unwrap().status = 8;
                     }
                     copy.parts = payload.parts;
+                    copy.sender = payload.sender;
                     copy.temporary = ask.temporary;
                     copy.reply = ask.reply;
                     self.texts.push(copy.clone());
@@ -1081,7 +1159,9 @@ impl World {
                         ..Default::default()
                     };
                     let answer = wire::SendAnswer { status: 1 }.encode_to_vec();
-                    if self.copy_first {
+                    if self.no_copy {
+                        self.respond(&request.id, request.action, &answer);
+                    } else if self.copy_first {
                         self.update(&update);
                         self.respond(&request.id, request.action, &answer);
                     } else {

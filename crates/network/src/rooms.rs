@@ -7,8 +7,8 @@
 
 use async_trait::async_trait;
 use crm_chat_core::{
-    ClearRule, EditRule, FolderRules, InviteLink, JoinAsk, LinkRules, MemberFilter, MemberPage,
-    NamedChats, Role,
+    ClearRule, EditRule, FolderRules, InviteLink, JoinAsk, LinkRules, MemberFilter, NamedChats,
+    Role, Roster,
 };
 
 use crate::{MaybeSendSync, Result};
@@ -18,7 +18,9 @@ pub fn user_id(user: &str) -> &str {
     user.strip_prefix("user:").unwrap_or(user)
 }
 
-/// Who is in a group or channel (`members`). Adding someone is
+/// A group's or channel's people for those who look after it (`members`):
+/// by name, by what they may do, the banned ones too. The plain list any
+/// network can tell is [`GroupMembers`](crate::GroupMembers). Adding someone is
 /// [`Joining::add_member`](crate::Joining::add_member), changing what they
 /// are is [`Moderation`](crate::Moderation).
 #[cfg_attr(not(target_os = "emscripten"), async_trait)]
@@ -33,7 +35,7 @@ pub trait Members: MaybeSendSync {
         filter: MemberFilter,
         query: &str,
         next: Option<&str>,
-    ) -> Result<MemberPage>;
+    ) -> Result<Roster>;
 
     /// What this account is in the chat: which of the changes to offer.
     async fn own_role(&self, id: &str, chat_id: &str) -> Result<Role>;

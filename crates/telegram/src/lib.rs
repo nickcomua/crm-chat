@@ -2244,6 +2244,7 @@ fn chat_row(account_id: &str, chat: types::Chat, me: i64) -> ChatPreview {
         carriage: None,
         closed: None,
         badge: None,
+        sim: None,
     }
 }
 
@@ -2955,6 +2956,7 @@ mod tests {
             carriage: None,
             closed: None,
             badge: None,
+            sim: None,
         };
         assert_eq!(
             serde_json::to_value(&preview).unwrap(),

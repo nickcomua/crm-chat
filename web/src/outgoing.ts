@@ -27,6 +27,7 @@ import { SendAlbum, isVisual } from './commands'
 import { type Model, SendMedia, lineIn } from './main'
 import { factsOf, urlOf } from './mediaFacts'
 import { Message } from './message'
+import { movedRow } from './messageRows'
 import * as Kept from './outgoingKept'
 import { Outgoing } from './outgoingSchema'
 import { kindForFile } from './telegram'
@@ -41,6 +42,10 @@ let made = 0
 
 /** Whether a file is one the page is still handing over: no client has it. */
 export const isPicked = (fileId: number): boolean => fileId <= FIRST_FILE
+
+/** A message's name among those of all chats: some networks number each chat anew. */
+export const inChat = (chatId: string, messageId: string): string =>
+  `${chatId} ${messageId}`
 
 export const isOutgoing = (messageId: string): boolean =>
   messageId.startsWith('sending-')
@@ -338,8 +343,7 @@ export const hasAddress = (url: string | undefined): boolean =>
  * address, and not the MP4 Telegram makes of a GIF, which plays as a video.
  */
 export const takesPicked = (url: string | undefined, media: Media): boolean =>
-  !hasAddress(url) &&
-  (media.kind !== 'animation' || media.mime === 'image/gif')
+  !hasAddress(url) && (media.kind !== 'animation' || media.mime === 'image/gif')
 
 /** What the page's own message shows goes on showing in the network's. */
 const withPictures = (
@@ -402,7 +406,7 @@ export const cameIn = (
   }
   const ids = [id, ...(oldId === undefined ? [] : [oldId])]
   const known =
-    ids.some(item => model.replacedIds.includes(item)) ||
+    ids.some(item => model.replacedIds.includes(inChat(chatId, item))) ||
     model.faces.some(
       face =>
         face.id === chatId &&
@@ -422,6 +426,7 @@ export const cameIn = (
   return ownId === undefined
     ? $
     : withPictures($, accountId, own?.media, media).evolve({
+        messageRows: rows => movedRow(rows, ownId, id),
         outgoing: outgoing =>
           outgoing.map(item =>
             item.lines.some(known => known.id === ownId)

@@ -206,6 +206,8 @@ pub enum Presence {
     Recently,
     LastWeek,
     LastMonth,
-    /// Never shared, a bot, or a deleted account.
+    /// Longer ago than the network keeps.
+    LongAgo,
+    /// Not told: the network or the user does not say.
     Hidden,
 }

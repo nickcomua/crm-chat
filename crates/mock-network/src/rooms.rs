@@ -20,8 +20,8 @@ use std::collections::BTreeMap;
 use async_trait::async_trait;
 use crm_chat_core::{
     AdminAction, AdminLog, AdminRight, Badge, Birthday, ChatKind, ClearRule, EditRule, Folder,
-    FolderRules, InviteLink, JoinAsk, LinkRules, LiveEvent, Member, MemberFilter, MemberPage,
-    NamedChat, NamedChats, Role, Sender, ServiceEvent, TopicIcon,
+    FolderRules, InviteLink, JoinAsk, LinkRules, LiveEvent, Member, MemberFilter, NamedChat,
+    NamedChats, Role, Roster, Sender, ServiceEvent, TopicIcon,
 };
 use crm_chat_network::{
     user_id, ClearHistory, EditChat, EditFolders, Error, InviteLinks, Members, Related, Result,
@@ -491,7 +491,7 @@ impl Members for MockNetwork {
         filter: MemberFilter,
         query: &str,
         next: Option<&str>,
-    ) -> Result<MemberPage> {
+    ) -> Result<Roster> {
         let (key, _) = self.chat(id, chat_id)?;
         let query = query.trim().to_lowercase();
         self.read(|state| {
@@ -528,7 +528,7 @@ impl Members for MockNetwork {
             });
             let total = members.len() as i32;
             let (members, next) = page(members, next, 50)?;
-            Ok(MemberPage {
+            Ok(Roster {
                 members,
                 total,
                 next,

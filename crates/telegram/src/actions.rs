@@ -331,6 +331,40 @@ impl Client {
         .map_err(public_error)
     }
 
+    /// Puts the person of a private chat on the account's own list of who
+    /// never sees its last seen and online status (Telegram's Privacy and
+    /// Security), or takes them off it; what else the list says stays.
+    /// Telegram then hides theirs from this account too. Answers whether the
+    /// list changed.
+    pub async fn hide_online(&self, id: &str, chat_id: &str, hidden: bool) -> Result<bool, String> {
+        let client_id = self.ready_client(id)?;
+        let td_chat_id = chat_tdlib_id(id, chat_id)?;
+        let enums::Chat::Chat(chat) = functions::get_chat(td_chat_id, client_id)
+            .await
+            .map_err(public_error)?;
+        let user_id = match chat.r#type {
+            enums::ChatType::Private(with) => with.user_id,
+            enums::ChatType::Secret(with) => with.user_id,
+            _ => return Err("This is no chat with one person".into()),
+        };
+        let status = enums::UserPrivacySetting::ShowStatus;
+        let enums::UserPrivacySettingRules::UserPrivacySettingRules(kept) =
+            functions::get_user_privacy_setting_rules(status.clone(), client_id)
+                .await
+                .map_err(public_error)?;
+        let Some(rules) = hidden_from(kept.rules, user_id, hidden) else {
+            return Ok(false);
+        };
+        functions::set_user_privacy_setting_rules(
+            status,
+            types::UserPrivacySettingRules { rules },
+            client_id,
+        )
+        .await
+        .map_err(public_error)?;
+        Ok(true)
+    }
+
     /// Tells TDLib the device's network may have changed: it reopens every
     /// connection at once. A phone's connection can die without a word (the
     /// network changed, the carrier dropped it while idle, Android froze the
@@ -526,6 +560,44 @@ impl Client {
     }
 }
 
+/// The privacy rules with `user_id` among the people refused, or no longer;
+/// `None` when they are so already.
+fn hidden_from(
+    mut rules: Vec<enums::UserPrivacySettingRule>,
+    user_id: i64,
+    hidden: bool,
+) -> Option<Vec<enums::UserPrivacySettingRule>> {
+    use enums::UserPrivacySettingRule::RestrictUsers;
+    let refused = rules
+        .iter()
+        .any(|rule| matches!(rule, RestrictUsers(of) if of.user_ids.contains(&user_id)));
+    if refused == hidden {
+        return None;
+    }
+    if !hidden {
+        for rule in &mut rules {
+            if let RestrictUsers(of) = rule {
+                of.user_ids.retain(|id| *id != user_id);
+            }
+        }
+        rules.retain(|rule| !matches!(rule, RestrictUsers(of) if of.user_ids.is_empty()));
+        return Some(rules);
+    }
+    // The first rule that fits someone counts.
+    let user_ids = rules
+        .iter()
+        .find_map(|rule| match rule {
+            RestrictUsers(of) => Some(of.user_ids.clone()),
+            _ => None,
+        })
+        .unwrap_or_default();
+    rules.retain(|rule| !matches!(rule, RestrictUsers(of) if of.user_ids == user_ids));
+    let user_ids = user_ids.into_iter().chain([user_id]).collect();
+    let refused = RestrictUsers(types::UserPrivacySettingRuleRestrictUsers { user_ids });
+    rules.insert(0, refused);
+    Some(rules)
+}
+
 #[cfg(test)]
 mod tests {
     use super::{emoji_of, reaction_emoji, MessageActions};
@@ -571,5 +643,25 @@ mod tests {
                 "canTranslate": false, "canPin": true,
                 "reactions": ["👍"]})
         );
+    }
+
+    #[test]
+    fn a_person_goes_on_the_list_and_off_it_and_the_rest_stays() {
+        use tdlib_rs::enums::UserPrivacySettingRule::{AllowContacts, RestrictUsers};
+        let refused = |ids: &[i64]| {
+            RestrictUsers(tdlib_rs::types::UserPrivacySettingRuleRestrictUsers {
+                user_ids: ids.to_vec(),
+            })
+        };
+        let contacts = vec![AllowContacts];
+        let one = super::hidden_from(contacts.clone(), 7, true).expect("changed");
+        assert_eq!(one, [refused(&[7]), AllowContacts]);
+        assert_eq!(super::hidden_from(one.clone(), 7, true), None);
+        let two = super::hidden_from(one, 8, true).expect("changed");
+        assert_eq!(two, [refused(&[7, 8]), AllowContacts]);
+        let eight = super::hidden_from(two, 7, false).expect("changed");
+        assert_eq!(eight, [refused(&[8]), AllowContacts]);
+        assert_eq!(super::hidden_from(eight, 8, false), Some(contacts.clone()));
+        assert_eq!(super::hidden_from(contacts, 8, false), None);
     }
 }

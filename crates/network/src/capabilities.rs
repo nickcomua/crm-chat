@@ -21,8 +21,8 @@ use crm_chat_core::{
     CommentThread, Contact, CustomEmoji, ForumTopic, Forward, ForwardTarget, FoundChat,
     FoundMessage, Joined, LinkTarget, LivePoint, LiveShare, Membership, Message, MessageDetails,
     NewLocation, NewPoll, Presence, SavedTopic, Schedule, SendOptions, Sender, SharedCount,
-    SharedKind, SharedPage, StickerItem, StickerPack, TopicIcon, TopicInfo, TopicPage, Translation,
-    Upload,
+    SharedKind, SharedPage, SimCard, StickerItem, StickerPack, TopicIcon, TopicInfo, TopicPage,
+    Translation, Upload,
 };
 
 use crate::{Error, MaybeSendSync, Result};
@@ -138,6 +138,21 @@ pub trait OnlineStatus: MaybeSendSync {
     /// Whether the account shows as online, as an app in the foreground
     /// does.
     async fn set_online(&self, id: &str, online: bool) -> Result<()>;
+
+    /// The network keeps a list of people who never see this account online
+    /// ([`hide_online`](Self::hide_online), `hideOnline`). By default its
+    /// online status is one for everybody.
+    fn hides_online(&self) -> bool {
+        false
+    }
+
+    /// Puts the person of a private chat on that list, or takes them off
+    /// it. Answers whether that changed anything: someone the person had put
+    /// there themselves is not the app's to take off again.
+    async fn hide_online(&self, id: &str, chat_id: &str, hidden: bool) -> Result<bool> {
+        let _ = (id, chat_id, hidden);
+        Err(crate::Error::unsupported(crate::vocabulary::HIDE_ONLINE))
+    }
 }
 
 /// Pinned messages in a chat (`pinMessages`).
@@ -209,10 +224,45 @@ pub trait AutoDelete: MaybeSendSync {
     async fn set_auto_delete(&self, id: &str, chat_id: &str, seconds: i32) -> Result<()>;
 }
 
+/// Whether `text` holds `wanted`, whatever the case of either: for search
+/// in what this device keeps. SQLite's `LIKE` knows only the case of Latin
+/// letters.
+pub fn holds(text: &str, wanted: &str) -> bool {
+    text.to_lowercase().contains(&wanted.trim().to_lowercase())
+}
+
+/// The chats among `rows` whose name holds `query`, the newest first: for
+/// [`Search::search_chats`] where this device has every chat.
+pub fn chats_named(mut rows: Vec<ChatPreview>, query: &str) -> Vec<FoundChat> {
+    if query.trim().is_empty() {
+        return Vec::new();
+    }
+    rows.retain(|row| holds(&row.title, query));
+    rows.sort_by_key(|row| std::cmp::Reverse(row.date));
+    rows.truncate(100);
+    rows.into_iter()
+        .map(|row| FoundChat { row, global: false })
+        .collect()
+}
+
 /// Searching chats and messages (`search`).
 #[cfg_attr(not(target_os = "emscripten"), async_trait)]
 #[cfg_attr(target_os = "emscripten", async_trait(?Send))]
 pub trait Search: MaybeSendSync {
+    /// The network itself is asked (`wholeSearch`), so every message of the
+    /// account can be found. A client that looks only through the messages
+    /// this device has says no, and the page tells the person.
+    fn whole(&self) -> bool {
+        true
+    }
+
+    /// The network is to be asked seldom (`searchOnEnter`): once as the
+    /// person presses Enter, never while they type; and a forum's messages
+    /// only from inside it, not with every chat's.
+    fn on_enter(&self) -> bool {
+        false
+    }
+
     async fn search_chats(&self, id: &str, query: &str) -> Result<Vec<FoundChat>>;
 
     async fn search_messages(&self, id: &str, query: &str) -> Result<Vec<FoundMessage>>;
@@ -865,4 +915,17 @@ pub trait CarrierTexts: MaybeSendSync {
     async fn carrier_texts(&self, id: &str) -> Result<bool>;
 
     async fn set_carrier_texts(&self, id: &str, on: bool) -> Result<()>;
+}
+
+/// The SIM cards of the phone an account is on (`simCards`). A chat goes by
+/// one of them; `ChatPreview::sim` says which, where there is a choice.
+#[cfg_attr(not(target_os = "emscripten"), async_trait)]
+#[cfg_attr(target_os = "emscripten", async_trait(?Send))]
+pub trait SimCards: MaybeSendSync {
+    /// The ones the chat could go by. Fewer than two: nothing to choose.
+    async fn sim_cards(&self, id: &str, chat_id: &str) -> Result<Vec<SimCard>>;
+
+    /// What is written in the chat goes by this one from now on. Answers the
+    /// chat's row, for the card may change how the chat goes.
+    async fn set_sim_card(&self, id: &str, chat_id: &str, sim: &str) -> Result<ChatPreview>;
 }

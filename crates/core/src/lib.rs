@@ -39,7 +39,7 @@ mod typing;
 
 pub use actions::{MessageActions, Translation};
 pub use bio::{BioRule, BioText};
-pub use carriage::{Carriage, Closed};
+pub use carriage::{Carriage, Closed, SimCard};
 pub use details::{DetailsFile, DetailsForward, DetailsPeer, MessageDetails};
 pub use groups::{AdminRight, GroupRules, MemberRight, Role, WriteRule};
 pub use join::{InviteInfo, Joined, LinkTarget, Membership};
@@ -50,7 +50,8 @@ pub use media::{waveform_samples, Destruct, Media, MediaKind, Upload, UploadThum
 pub use message::{Forward, Message, Reaction, Reply, Sender, Sending};
 pub use origin::{ForwardOrigin, ForwardTarget};
 pub use people::{
-    ContactMatch, Person, PersonAction, PhotoPage, Post, PostPage, Relation, Story, StoryAuthor,
+    ContactMatch, GroupMember, MemberPage, MemberRole, Person, PersonAction, PhotoPage, Post,
+    PostPage, Relation, Story, StoryAuthor,
 };
 pub use places::{
     map_link, Contact, Degrees, LiveLocation, LivePoint, LiveShare, Location, NewLocation,
@@ -62,7 +63,7 @@ pub use push::{FcmToken, Notice, NoticeGroup, PushAddress, WebPushAddress};
 pub use rich::{BigEmoji, CustomEmoji, Entity, EntityKind};
 pub use rooms::{
     AdminAction, AdminLog, Badge, ClearRule, EditRule, FolderRules, InviteLink, JoinAsk, LinkRules,
-    Member, MemberFilter, MemberPage, NamedChat, NamedChats, TopicIcon,
+    Member, MemberFilter, NamedChat, NamedChats, Roster, TopicIcon,
 };
 pub use schedule::{Schedule, SendOptions};
 pub use search::{FoundChat, FoundMessage};

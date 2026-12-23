@@ -145,6 +145,7 @@ mod tests {
             mentions: 0,
             carriage: None,
             closed: None,
+            sim: None,
             receipt: Receipt::None,
             draft: String::new(),
             photo: None,

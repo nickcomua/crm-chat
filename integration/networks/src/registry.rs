@@ -13,7 +13,9 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use anyhow::Result;
-use crm_chat_network::vocabulary::{CHAT_TIMER, DELETE_FOR_BOTH, MEDIA_CAPTIONS};
+use crm_chat_network::vocabulary::{
+    ALBUM_MESSAGES, CHAT_TIMER, DELETE_FOR_BOTH, MEDIA_CAPTIONS, MIXED_FILES,
+};
 use crm_chat_network::Network;
 use futures::future::BoxFuture;
 
@@ -34,7 +36,7 @@ pub struct Entry {
     pub peer_offline: bool,
     /// What the network's scenarios may need that no capability tells
     /// (`vocabulary::TEST_ONLY`): `deleteForBoth`, `mediaCaptions`,
-    /// `chatTimer`.
+    /// `chatTimer`, `albumMessages`, `mixedFiles`.
     pub also: &'static [&'static str],
     /// B's account with what the trait has no call for ([`crate::hands`]).
     pub hands: Option<OpenHands>,
@@ -123,7 +125,7 @@ pub fn registry() -> Vec<Entry> {
             open: |dir| Box::pin(async move { Ok(discord(&dir)) }),
             self_test: false,
             peer_offline: true,
-            also: &[MEDIA_CAPTIONS],
+            also: &[MEDIA_CAPTIONS, MIXED_FILES],
             hands: None,
         },
         Entry {
@@ -133,7 +135,7 @@ pub fn registry() -> Vec<Entry> {
             open: |dir| Box::pin(async move { telegram(&dir) }),
             self_test: false,
             peer_offline: true,
-            also: &[DELETE_FOR_BOTH, MEDIA_CAPTIONS],
+            also: &[DELETE_FOR_BOTH, MEDIA_CAPTIONS, ALBUM_MESSAGES],
             hands: Some(crate::hands::telegram),
         },
         #[cfg(feature = "agpl-signal")]

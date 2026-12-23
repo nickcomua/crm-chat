@@ -1,13 +1,15 @@
 //! What the app does across networks, on the network trait alone: sending a
 //! message again in any chat ([`forward`]), and stickers of one network on
 //! another ([`stickers`]), and the person's contacts and the people they
-//! joined across networks ([`people`]). The desktop and Android shells and
+//! joined across networks ([`people`]), and where ghost mode is on
+//! ([`ghost`]). The desktop and Android shells and
 //! the browser build run the same commands ([`run`]); a [`Hub`] hands over
 //! the networks.
 
 mod carry;
 mod files;
 pub mod forward;
+pub mod ghost;
 pub mod people;
 mod song;
 pub mod stickers;
@@ -32,6 +34,11 @@ pub trait Hub: crm_chat_network::MaybeSendSync {
     /// beside the stickers' folder.
     fn people(&self) -> Result<PathBuf> {
         Ok(self.stickers()?.with_file_name(".people.json"))
+    }
+
+    /// The file of where ghost mode is on ([`ghost`]), beside it.
+    fn ghost(&self) -> Result<PathBuf> {
+        Ok(self.stickers()?.with_file_name(ghost::FILE))
     }
 }
 
@@ -63,6 +70,7 @@ pub const COMMANDS: &[&str] = &[
     "people_join",
     "people_split",
     "people_dismiss",
+    "ghost_rules",
 ];
 
 /// Runs one of [`COMMANDS`] with the page's arguments; answers its JSON.
@@ -76,6 +84,7 @@ pub async fn run(hub: &dyn Hub, command: &str, args: Value, now: i64) -> Result<
         "sticker_remove" => json(stickers::remove(hub, read::<Key>(args)?.key).await?),
         "sticker_file" => json(stickers::file(hub, read::<Key>(args)?.key).await?),
         "sticker_send" => json(stickers::send(hub, read(args)?, now).await?),
+        "ghost_rules" => json(ghost::set(hub, read(args)?).await?),
         command if people::COMMANDS.contains(&command) => {
             json(people::run(hub, command, read(args)?, now).await?)
         }

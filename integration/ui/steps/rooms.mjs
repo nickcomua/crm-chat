@@ -67,7 +67,7 @@ const owned = extra => async (w, a) => w.world('own_group', { title: a.text(0), 
 // Members.
 
 const memberB = async (w, title) => {
-  const dialog = await openPanel(w, group(title), 'Members')
+  const dialog = await openPanel(w, group(title), 'Manage members', 'Members')
   return dialog.getByRole('list', { name: 'Members', exact: true }).getByRole('listitem', { name: 'B', exact: true })
 }
 
@@ -131,7 +131,7 @@ export const roomSteps = [
   [
     'the group {text} has {n} members',
     async (w, a) => {
-      const dialog = await openPanel(w, group(a.text(0)), 'Members')
+      const dialog = await openPanel(w, group(a.text(0)), 'Manage members', 'Members')
       const rows = dialog.getByRole('list', { name: 'Members', exact: true }).locator('.tg-room-row')
       await eventually(DEFAULT, async () => (await rows.count()) === a.n(1), `${a.n(1)} are listed`)
       await leave(w)

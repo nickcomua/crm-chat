@@ -1110,7 +1110,12 @@ export const profileRooms = (model: Model, chat: Chat, h: H) => {
   const rows: ReadonlyArray<readonly [RoomView, string, boolean]> = [
     [
       'members',
-      chat.kind === 'Channel' ? 'Subscribers' : 'Members',
+      // A group's plain list is its Members tab (membersView.ts).
+      chat.kind === 'Channel'
+        ? 'Subscribers'
+        : runs(model, chatId)
+          ? 'Manage members'
+          : 'Search members',
       group &&
         offers('members') &&
         (chat.kind === 'Group' || runs(model, chatId)),

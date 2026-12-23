@@ -141,9 +141,10 @@ fn apply_conversation(
         chat.history_complete = true;
     }
     db.put_chat(&chat)?;
-    if let (Some(seconds), ChatKind::Dialog | ChatKind::Saved | ChatKind::Group) =
-        (conversation.ephemeral_expiration.filter(|_| !on_demand), kind)
-    {
+    if let (Some(seconds), ChatKind::Dialog | ChatKind::Saved | ChatKind::Group) = (
+        conversation.ephemeral_expiration.filter(|_| !on_demand),
+        kind,
+    ) {
         let at = conversation.ephemeral_setting_timestamp.unwrap_or(0);
         db.learn_chat_timer(&chat_id, seconds, timers::seconds(at))?;
     }

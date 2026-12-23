@@ -292,11 +292,11 @@ impl Forwards for Accounts {
         to_chat_id: &str,
     ) -> Result<Vec<Message>> {
         let mut sent = Vec::with_capacity(message_ids.len());
-        for (at, message) in message_ids.iter().enumerate() {
+        for (at, message) in crate::page::whole(message_ids).into_iter().enumerate() {
             if at > 0 {
                 paced_pause().await;
             }
-            sent.push(
+            sent.extend(
                 self.forward_message(id, from_chat_id, message, to_chat_id)
                     .await?,
             );
@@ -330,7 +330,10 @@ mod tests {
             assert_eq!(id_in(&url), Some("749054660769218631"), "{url}");
             assert!(url.contains(&format!(".{extension}")));
         }
-        assert_eq!(id_in("https://cdn.discordapp.com/attachments/1/2/a.png"), None);
+        assert_eq!(
+            id_in("https://cdn.discordapp.com/attachments/1/2/a.png"),
+            None
+        );
         assert_eq!(id_in("https://discord.com/stickers/../x.json"), None);
     }
 

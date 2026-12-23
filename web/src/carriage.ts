@@ -191,6 +191,9 @@ export const carrierSwitch = (
   }
   const state = model.carrierTexts[account.id]
   const on = state?.on === true
+  const rcsOff = model.faces.some(
+    face => face.closed === 'RcsOff' && face.id.startsWith(`${account.id}:`),
+  )
   return h.div
     .key('carrier')
     .children(
@@ -199,7 +202,9 @@ export const carrierSwitch = (
         'Allow SMS and MMS',
         on
           ? 'Your carrier may charge for each one. Turned off, no new one is sent from here; one that already waits for your phone still goes.'
-          : 'Off: this app sends by RCS only. Your carrier may charge for SMS and MMS. If your phone is set to resend failed RCS messages as text, turn that off there too.',
+          : rcsOff
+            ? 'Off, and RCS is off on your phone or not connected yet: this app sends nothing for now. Turn RCS on in Google Messages on the phone. Your carrier may charge for SMS and MMS.'
+            : 'Off: this app sends by RCS only. Your carrier may charge for SMS and MMS. If your phone is set to resend failed RCS messages as text, turn that off there too.',
         on,
         Message.ClickedCarrierTexts({ accountId: account.id, on: !on }),
         h,
@@ -228,7 +233,9 @@ export const closedBar = (model: Model, chatId: string, h: Html.H<Message>) => {
       closed === 'NoReplies'
         ? 'This sender takes no answers'
         : h.span.children(
-            'This chat goes by SMS or MMS, which is off. Your carrier may charge for each message.',
+            closed === 'RcsOff'
+              ? 'RCS is off on your phone or not connected yet, so this chat would go by SMS or MMS. Your carrier may charge for each message. Turn RCS on in Google Messages on the phone, or allow SMS and MMS here.'
+              : 'This chat goes by SMS or MMS, which is off. Your carrier may charge for each message.',
           ),
       closed === 'NoReplies'
         ? null

@@ -38,10 +38,12 @@ pub struct Member {
     pub own: bool,
 }
 
-/// A page of a chat's people.
+/// A page of a chat's people as its admins see them: what each may do,
+/// their tag, who is banned. Who is in a group, for anyone on any network, is
+/// [`MemberPage`](crate::MemberPage).
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
-pub struct MemberPage {
+pub struct Roster {
     pub members: Vec<Member>,
     pub total: i32,
     /// Where the next page starts; absent after the last.

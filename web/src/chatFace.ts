@@ -7,6 +7,7 @@ import type { ChatKind } from './generated/core'
 import { Contact, Location } from './places'
 import { Poll } from './poll'
 import { Schedule } from './sendOptions'
+import { SimCard } from './simsSchema'
 
 export const MediaKind = Schema.Literals([
   'photo',
@@ -241,6 +242,8 @@ export type ChatLine = typeof ChatLine.Type
 
 /** A tab of a chat's profile: Saved Messages' chats, or shared media. */
 export const SharedTab = Schema.Literals([
+  // Who is in a group (people.ts).
+  'members',
   'chats',
   'messages',
   'media',
@@ -449,6 +452,8 @@ export const StoredFace = Schema.Struct({
   closed: Schema.optional(Closed),
   // What stands after its name.
   badge: Schema.optional(Badge),
+  // The SIM card it goes by, where the phone has several (sims.ts).
+  sim: Schema.optional(SimCard),
 })
 export type StoredFace = typeof StoredFace.Type
 
@@ -484,6 +489,7 @@ export type ChatFace = {
   readonly carriage?: Carriage | undefined
   readonly closed?: Closed | undefined
   readonly badge?: Badge | undefined
+  readonly sim?: SimCard | undefined
 }
 
 /** Whether older messages may exist before the loaded ones. */
@@ -537,6 +543,7 @@ export const Presence = UiSchema.TaggedEnum({
   Recently: {},
   LastWeek: {},
   LastMonth: {},
+  LongAgo: {},
   Hidden: {},
 })
 export type Presence = typeof Presence.Type
@@ -574,8 +581,10 @@ export const presenceLabel = (
       return 'last seen within a week'
     case 'LastMonth':
       return 'last seen within a month'
-    case 'Hidden':
+    case 'LongAgo':
       return 'last seen a long time ago'
+    case 'Hidden':
+      return ''
   }
 }
 

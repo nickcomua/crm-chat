@@ -1,0 +1,28 @@
+import { expect, it } from 'vitest'
+
+import { Presence } from './chatFace'
+import type { Network } from './networks'
+import { personStatus } from './presence'
+
+const model = (network: Network, presence: Record<string, Presence> = {}) => ({
+  accounts: [{ id: 'a', network, chats: [{ id: 'a:1' }] }],
+  selectedAccountId: 'a',
+  presence,
+})
+
+it('says when someone was last online only where their network tells', () => {
+  expect(personStatus(model('telegram'), 'a:1')).toBe('last seen recently')
+  expect(personStatus(model('linkedin'), 'a:1')).toBe('LinkedIn')
+  expect(personStatus(model('googlemessages'), 'a:1')).toBe('Google Messages')
+})
+
+it('claims nothing about someone who does not share it', () => {
+  const hidden = { 'a:1': Presence.Hidden() }
+  expect(personStatus(model('whatsapp', hidden), 'a:1')).toBe('WhatsApp')
+  const online = { 'a:1': Presence.Online() }
+  expect(personStatus(model('whatsapp', online), 'a:1')).toBe('online')
+  const long = { 'a:1': Presence.LongAgo() }
+  expect(personStatus(model('telegram', long), 'a:1')).toBe(
+    'last seen a long time ago',
+  )
+})

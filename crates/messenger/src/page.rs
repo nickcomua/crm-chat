@@ -20,6 +20,8 @@ use std::time::Duration;
 
 use base64::Engine;
 use crm_chat_core as core;
+use crm_chat_network::holds;
+use crm_chat_network::kept_texts::{KeptTexts, FOUND};
 use crm_chat_network::outbox::{Attempt, Outbox};
 use crm_chat_network::pace::{self, Clock, Pace, Pacer};
 use crm_chat_network::renewal;
@@ -32,6 +34,7 @@ const READ_WAITS: Duration = Duration::from_secs(60);
 use crate::backup::{self, Backup, Secret, Standing};
 use crate::client::{forget_page, Base};
 use crate::diag::diag;
+use crate::e2ee::history::History;
 use crate::kept::Kept;
 use crate::store::write_private;
 use crate::{
@@ -114,6 +117,14 @@ impl Source {
         match self {
             Self::Kept(kept) => kept.chats(),
             Self::Client(client) => client.chats(),
+        }
+    }
+
+    /// Asks the encrypted chats' messages something.
+    fn encrypted<T>(&self, ask: impl FnOnce(&History) -> T) -> T {
+        match self {
+            Self::Kept(kept) => ask(kept.encrypted()),
+            Self::Client(client) => ask(&lock(client.encrypted())),
         }
     }
 
@@ -216,6 +227,9 @@ struct Live {
     retry_now: Arc<Notify>,
     /// How often the messages page may be loaded.
     pacer: Arc<Pacer>,
+    /// The texts of the mailbox's messages this device was given, for
+    /// search. The encrypted chats' are kept whole (`e2ee/history.rs`).
+    texts: KeptTexts,
 }
 
 fn lock<T>(mutex: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
@@ -429,6 +443,7 @@ fn preview(account: &str, chat: &Chat, read_outbox: i64) -> core::ChatPreview {
         carriage: None,
         closed: (chat.kind == ChatKind::Channel).then_some(core::Closed::AdminsOnly),
         badge: None,
+        sim: None,
     }
 }
 
@@ -455,8 +470,15 @@ fn account_of(id: &str, live: &Live, dir: &Path) -> core::Account {
 }
 
 impl Live {
-    fn new(id: &str, source: Source, connection: core::Connection, pacer: Arc<Pacer>) -> Self {
+    fn new(
+        id: &str,
+        source: Source,
+        connection: core::Connection,
+        pacer: Arc<Pacer>,
+        dir: &Path,
+    ) -> Self {
         Self {
+            texts: KeptTexts::of(dir),
             pacer,
             id: id.to_owned(),
             source: RwLock::new(Arc::new(source)),
@@ -546,12 +568,31 @@ impl Live {
     }
 
     fn push(&self, events: impl IntoIterator<Item = core::LiveEvent>) {
+        let events: Vec<core::LiveEvent> = events.into_iter().collect();
+        self.keep(&events);
         let mut queue = lock(&self.events);
         let before = queue.len();
         queue.extend(events);
         if queue.len() > before {
             drop(queue);
             self.notify.notify_one();
+        }
+    }
+
+    /// Keeps the texts of what happened in the mailbox's chats.
+    fn keep(&self, events: &[core::LiveEvent]) {
+        let mailbox = events.iter().filter(|event| {
+            let (core::LiveEvent::Message { chat_id, .. }
+            | core::LiveEvent::Sent { chat_id, .. }
+            | core::LiveEvent::Edited { chat_id, .. }
+            | core::LiveEvent::Deleted { chat_id, .. }) = event
+            else {
+                return false;
+            };
+            local(&self.id, chat_id).is_ok_and(|chat| chat.transport() == Transport::Mailbox)
+        });
+        if let Err(error) = self.texts.apply(mailbox) {
+            tracing::warn!("messenger: {error}");
         }
     }
 
@@ -1254,7 +1295,7 @@ impl Accounts {
         };
         let (base, source, events) = opened.await?;
         push_on_connect(&dir, &source);
-        let live = Arc::new(Live::new(id, source, core::Connection::Ready, pacer));
+        let live = Arc::new(Live::new(id, source, core::Connection::Ready, pacer, &dir));
         self.run(&live, Some((base, events)));
         open.insert(id.to_owned(), live.clone());
         Ok(live)
@@ -1274,9 +1315,21 @@ impl Accounts {
         let kept = Source::Kept(Box::new(Kept::open(&dir, &session.user_id).map_err(text)?));
         let pacer = Arc::new(Pacer::open(&dir, self.clock.clone()));
         let live = if dir.join(LOGGED_OUT).is_file() {
-            Arc::new(Live::new(id, kept, core::Connection::LoggedOut, pacer))
+            Arc::new(Live::new(
+                id,
+                kept,
+                core::Connection::LoggedOut,
+                pacer,
+                &dir,
+            ))
         } else {
-            let live = Arc::new(Live::new(id, kept, core::Connection::Connecting, pacer));
+            let live = Arc::new(Live::new(
+                id,
+                kept,
+                core::Connection::Connecting,
+                pacer,
+                &dir,
+            ));
             self.run(&live, None);
             live
         };
@@ -1561,10 +1614,70 @@ impl Accounts {
             .iter()
             .map(|message| live.message(message))
             .collect::<Result<Vec<_>, _>>()?;
+        if chat.transport() == Transport::Mailbox {
+            if let Err(error) = live.texts.keep_page(chat_id, &page) {
+                tracing::warn!("messenger: {error}");
+            }
+        }
         if before.is_none() {
             page.extend(live.outbox.of(&namespaced(id, &chat)));
         }
         Ok(page)
+    }
+
+    /// The messages this device has that hold `query`, newest first; in one
+    /// chat, from one person, when given.
+    pub(crate) async fn search_texts(
+        &self,
+        id: &str,
+        chat_id: Option<&str>,
+        query: &str,
+        sender: Option<&str>,
+    ) -> crm_chat_network::Result<Vec<core::FoundMessage>> {
+        if query.trim().is_empty() && sender.is_none() {
+            return Ok(Vec::new());
+        }
+        let live = self.live(id).await?;
+        let chat = chat_id.map(|chat_id| local(id, chat_id)).transpose()?;
+        let source = live.source();
+        let sender = sender.map(|sender| match sender {
+            "me" => source.user_id(),
+            sender => sender,
+        });
+        let mut found = live.texts.search(query, chat_id, sender)?;
+        for message in source.encrypted(|kept| kept.holding(query, chat.as_ref(), sender, FOUND)) {
+            found.push(core::FoundMessage {
+                chat_id: namespaced(id, &message.chat_id),
+                message: live.message(&message)?,
+            });
+        }
+        found.sort_by_key(|found| std::cmp::Reverse(found.message.date));
+        found.truncate(FOUND);
+        Ok(found)
+    }
+
+    /// Those who wrote in a chat and have `query` in their name.
+    pub(crate) async fn writers(
+        &self,
+        id: &str,
+        chat_id: &str,
+        query: &str,
+    ) -> crm_chat_network::Result<Vec<core::Sender>> {
+        let live = self.live(id).await?;
+        let chat = local(id, chat_id)?;
+        if chat.transport() == Transport::Mailbox {
+            return live.texts.senders(chat_id, query);
+        }
+        let source = live.source();
+        let writers = source.encrypted(|kept| kept.writers(&chat));
+        Ok(writers
+            .into_iter()
+            .map(|id| core::Sender {
+                name: source.person_name(&id).unwrap_or_default(),
+                id,
+            })
+            .filter(|writer| !writer.name.is_empty() && holds(&writer.name, query))
+            .collect())
     }
 
     /// Whether this chat's earlier messages can come from the account's
@@ -1734,7 +1847,8 @@ impl Accounts {
         live.client()?
             .delete_chat(&chat)
             .await
-            .map_err(|error| error.to_string())
+            .map_err(|error| error.to_string())?;
+        Ok(live.texts.forget_chat(chat_id)?)
     }
 
     /// A chat's row changed here: the page hears it.
@@ -2527,7 +2641,13 @@ mod tests {
         let kept = saved_account("a");
         let source = Source::Kept(Box::new(Kept::open(&kept.join("a"), "9").expect("opens")));
         let pacer = Arc::new(Pacer::open(&kept.join("a"), pace::wall_clock()));
-        let live = Arc::new(Live::new("a", source, core::Connection::Ready, pacer));
+        let live = Arc::new(Live::new(
+            "a",
+            source,
+            core::Connection::Ready,
+            pacer,
+            &kept.join("a"),
+        ));
         let stopped = Arc::new(AtomicU64::new(0));
         let work = tokio::spawn({
             let (live, stopped) = (live.clone(), stopped.clone());

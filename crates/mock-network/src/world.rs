@@ -264,6 +264,9 @@ pub struct ChatData {
     pub carriage: Option<crm_chat_core::Carriage>,
     #[serde(default)]
     pub one_way: bool,
+    /// The SIM card taken for it (`crate::sims`).
+    #[serde(default)]
+    pub sim: Option<String>,
     /// Who may do what in it (`crate::groups`).
     #[serde(default)]
     pub rights: crate::groups::Rights,
@@ -316,6 +319,7 @@ impl ChatData {
             protected: false,
             carriage: None,
             one_way: false,
+            sim: None,
             rights: Default::default(),
             room: crate::rooms::Room::default(),
             last_seq: 0,
@@ -391,6 +395,10 @@ pub struct PackData {
 pub struct SessionData {
     pub account: String,
     pub ghost: bool,
+    /// The app has the account stay hidden (`Network::stay_hidden`): it
+    /// does not show online. What the app asks for is told all the same.
+    #[serde(default)]
+    pub hidden: bool,
     pub push: Option<PushAddress>,
     /// Reads this device made without telling the network (ghost mode).
     pub local_read: BTreeMap<String, u64>,
@@ -457,6 +465,9 @@ pub struct World {
     /// Whether B and C are online (A's is its sessions').
     pub online: BTreeMap<String, bool>,
     /// When A was last online.
+    /// Who never sees A online (`OnlineStatus::hide_online`).
+    #[serde(default)]
+    pub a_hidden_from: BTreeSet<String>,
     pub a_seen: i32,
     pub files: BTreeMap<i32, FileData>,
     pub packs: Vec<PackData>,
@@ -486,6 +497,12 @@ pub struct World {
     /// A's accounts that may send SMS and MMS (`crate::carriage`).
     #[serde(default)]
     pub carrier_texts: BTreeSet<String>,
+    /// The phone has no RCS now (`crate::carriage`).
+    #[serde(default)]
+    pub rcs_off: bool,
+    /// The phone's SIM cards (`crate::sims`).
+    #[serde(default)]
+    pub sims: Vec<crm_chat_core::SimCard>,
     /// Devices, privacy, password, proxies and the like (`crate::settings`).
     #[serde(default)]
     pub account_settings: crate::settings::AccountSettings,
@@ -655,6 +672,9 @@ pub struct Runtime {
     pub refusals: VecDeque<String>,
     /// It says so at once, whichever network it is: an error of the send.
     pub refuses_at_once: bool,
+    /// How long the next sends from A's device take to reach the network: an
+    /// app that closes meanwhile never sent them.
+    pub slow_sends: VecDeque<std::time::Duration>,
     /// What else of A's device the network refuses next (`edit`, `delete`,
     /// `pin`, `react`, `bio`), and why.
     pub refused: VecDeque<(String, String)>,
@@ -1026,7 +1046,7 @@ impl State {
                     .world
                     .sessions
                     .get(account)
-                    .is_some_and(|s| !s.ghost && !s.logged_out)
+                    .is_some_and(|s| !s.ghost && !s.hidden && !s.logged_out)
         })
     }
 
@@ -1245,6 +1265,7 @@ impl State {
                 .any(|m| m.scheduled.is_some() && m.from == who.user),
             carriage: self.carriage_of(chat),
             closed: self.closed_for(chat, who),
+            sim: self.sim_of(chat).cloned(),
             // "@a" is A's; no other mention is made here.
             mentions: if who.user == A
                 && crate::poses::has(self.pose, crm_chat_network::vocabulary::MENTIONS)
@@ -1560,6 +1581,14 @@ impl State {
                 preview: state.preview(chat, Who::device(account)),
             })
         });
+    }
+
+    /// Tells the page of every chat anew.
+    pub(crate) fn refresh_all(&mut self) {
+        let keys: Vec<String> = self.world.chats.keys().cloned().collect();
+        for key in keys {
+            self.refresh(&key);
+        }
     }
 
     /// A's chat-list row of the chat changed: tell A's open sessions.
