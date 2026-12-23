@@ -34,7 +34,7 @@ use crm_chat_core::{
 };
 use crm_chat_network::outbox::{Attempt, Outbox};
 use crm_chat_network::pace::{self, wall_clock, Clock, Pacer};
-use crm_chat_network::renewal;
+use crm_chat_network::{renewal, whole};
 use sha2::{Digest, Sha256};
 use tokio::sync::{Notify, RwLock};
 use twilight_model::channel::message::Embed;
@@ -805,6 +805,13 @@ impl AccountRuntime {
     async fn open(id: String, dir: PathBuf, clock: Clock) -> Result<Arc<Self>, String> {
         let _ = tokio::fs::remove_dir_all(dir.join(PARTS_DIR)).await;
         let _ = tokio::fs::remove_dir_all(dir.join(OLD_CACHE_DIR)).await;
+        // The name every save of the login had before `whole`.
+        let _ = tokio::fs::remove_file(dir.join(format!("{SESSION_FILE}.tmp"))).await;
+        let folder = dir.clone();
+        let cleared = tokio::task::spawn_blocking(move || whole::clear_leftovers(&folder)).await;
+        if let Ok(Err(err)) = cleared {
+            eprintln!("discord: what a killed save left could not be removed: {err}");
+        }
         let session = SessionStore::new(&dir)
             .load()
             .await
@@ -4970,6 +4977,25 @@ mod tests {
             owner_id: None,
             topics: Vec::new(),
         }
+    }
+
+    #[test]
+    fn an_opened_account_has_no_login_a_killed_save_left() {
+        block_on(async {
+            let root = saved_account("leftovers").await;
+            let dir = root.join("dc-1");
+            for left in ["session.json.tmp", "session.json.12.tmp"] {
+                std::fs::write(dir.join(left), b"old login").expect("written");
+            }
+            AccountRuntime::open("dc-1".into(), dir.clone(), Arc::new(|| 1_000))
+                .await
+                .expect("opens");
+            assert!(!dir.join("session.json.tmp").exists());
+            assert!(!dir.join("session.json.12.tmp").exists());
+            let kept = SessionStore::new(&dir).load().await.expect("reads");
+            assert_eq!(kept.expect("the login").token, "not-a-token");
+            let _ = tokio::fs::remove_dir_all(&root).await;
+        });
     }
 
     #[test]
