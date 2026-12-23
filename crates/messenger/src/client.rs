@@ -774,11 +774,13 @@ impl Client {
         self.mailbox.mark_all_read(key).await
     }
 
-    /// Tells a chat this account is typing, or stopped. An encrypted chat
-    /// hears nothing: Messenger says it there over the encrypted socket,
-    /// which this client does not.
+    /// Tells a chat this account is typing, or stopped: an encrypted dialog
+    /// over the encrypted chats' socket, as Messenger does.
     pub fn typing(&self, chat: &ChatId, typing: bool) -> Result<(), Error> {
         if chat.transport() == Transport::Encrypted {
+            if let Some(peer) = chat.encrypted_user() {
+                self.e2ee.typing(peer, typing);
+            }
             return Ok(());
         }
         let key = self.thread(chat)?;

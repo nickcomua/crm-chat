@@ -292,8 +292,9 @@ async fn the_person_does_not_wait_for_the_slow_reading() {
     let (root, server) = (root(), Instagram::with_chats(300).await);
     logged_in(&root);
     let mut accounts = accounts(&root, &server);
-    // The slow pace is some seconds here, the person's a few milliseconds.
-    accounts.haste = 20;
+    // The slow pace is eight seconds and more here, the person's under half
+    // a second: a busy machine does not take one for the other.
+    accounts.haste = 4;
     accounts.restore().await.unwrap();
     ready(&accounts).await;
     accounts.more_chats("acc", false).await.unwrap();

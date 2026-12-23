@@ -231,6 +231,12 @@ pub enum Event {
         reader_id: String,
         up_to_ms: i64,
     },
+    /// Someone types in the chat, or stopped.
+    Typing {
+        chat_id: ChatId,
+        sender_id: String,
+        typing: bool,
+    },
     /// A chat appeared or its row changed.
     Chat {
         chat: Chat,

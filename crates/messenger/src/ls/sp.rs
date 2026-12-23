@@ -171,6 +171,12 @@ pub enum Row {
         contact_id: i64,
         watermark_ms: i64,
     },
+    /// Someone in the thread types, or stopped.
+    Typing {
+        thread_key: i64,
+        contact_id: i64,
+        typing: bool,
+    },
     /// This account read the thread up to a time (on any device).
     ThreadRead {
         thread_key: i64,
@@ -355,6 +361,11 @@ fn row(call: &Call) -> Option<Row> {
             watermark_ms: a.i64(0)?,
             thread_key: a.i64(1)?,
             contact_id: a.i64(2)?,
+        },
+        "updateTypingIndicator" => Row::Typing {
+            thread_key: a.i64(0)?,
+            contact_id: a.i64(1)?,
+            typing: a.bool(2),
         },
         "markThreadRead" | "markThreadReadV2" => Row::ThreadRead {
             watermark_ms: a.i64(0)?,

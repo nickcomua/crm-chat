@@ -827,6 +827,30 @@ impl Live {
                 }
                 self.preview_of(&chat_id).into_iter().collect()
             }
+            Event::Typing {
+                chat_id,
+                sender_id,
+                typing,
+            } => {
+                let source = self.source();
+                let group = source
+                    .chats()
+                    .iter()
+                    .any(|chat| chat.id == chat_id && chat.kind == ChatKind::Group);
+                vec![core::LiveEvent::Activity(core::ChatActivity {
+                    chat_id: namespaced(id, &chat_id),
+                    name: group
+                        .then(|| source.person_name(&sender_id))
+                        .flatten()
+                        .unwrap_or_default(),
+                    sender_id,
+                    action: if typing {
+                        core::Activity::Typing
+                    } else {
+                        core::Activity::Cancel
+                    },
+                })]
+            }
             Event::Chat { chat } => {
                 // As the list has it: with what this device keeps of it.
                 if let Some(row) = self.preview_of(&chat.id) {

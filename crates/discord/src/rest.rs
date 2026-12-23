@@ -1663,7 +1663,8 @@ mod people_tests {
                         name.eq_ignore_ascii_case("x-context-properties")
                             .then(|| value.to_owned())
                     });
-                    let profile = line.contains("/profile");
+                    let profile = line.contains("/profile")
+                        || line.starts_with("PATCH /api/v9/users/@me HTTP");
                     keep.lock().unwrap().push(Heard {
                         line,
                         context,
