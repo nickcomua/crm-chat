@@ -164,7 +164,7 @@ Given, where it waits for that state.
 | `A forwards {msg} to {chat} with the comment {text}` | the comment as a message, then the forward | the picker's Comment first |
 | `A sends {text} to {chat} without a link card` | `send_text` with `link.off` | type it, then the card's "Send without link preview" |
 | `A sends {text} to {chat} with the link card above` | `send_text` with `link.above` | type it, then the card's "Above the text" |
-| `A sends {text} to {chat} with a big link card` / `with a small link card` | `send_text` with `link.large` true / false | type it, then the card's "Larger" (and "Smaller") |
+| `A sends {text} to {chat} with a big link card` / `with a small link card` | `send_text` with `link.large` true / false, for a link whose card is of the other size by itself | type it, then the card's "Larger" / "Smaller" |
 | `A sends {text} to {chat} with an effect` | `send_text` with the first effect of `Effects::message_effects` | the first effect of Send's menu |
 | `A throws a die in {chat}` | `send_text` of 🎲 alone | send 🎲 |
 | `A puts another picture in place of {msg}` | `Edits::replace_media` with other bytes | the message's "Replace the file" |

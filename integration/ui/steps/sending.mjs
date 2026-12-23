@@ -163,8 +163,6 @@ export const sendingSteps = [
     'A sends {text} to {chat} with a small link card',
     async (w, a) => {
       const card = await typed(w, a.chat(1), a.text(0))
-      // Small is the mock's usual: chosen all the same.
-      await card.getByRole('button', { name: 'Larger' }).click()
       await card.getByRole('button', { name: 'Smaller' }).click()
       await card.getByRole('button', { name: 'Larger' }).waitFor({ timeout: DEFAULT })
       await send(w)
