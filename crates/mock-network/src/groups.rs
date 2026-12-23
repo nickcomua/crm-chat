@@ -227,6 +227,10 @@ impl MockNetwork {
 
 #[async_trait]
 impl Moderation for MockNetwork {
+    fn rules(&self) -> bool {
+        self.has(v::GROUP_RULES)
+    }
+
     fn slows(&self) -> bool {
         self.has(v::SLOW_MODE)
     }

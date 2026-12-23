@@ -348,6 +348,10 @@ fn table() -> Vec<Binding> {
             "A sends a sticker from the pack {text} to {chat}",
             a::sends_sticker
         ),
+        bind!(
+            "A sends the first sticker of A's own packs to {chat}",
+            a::sends_own_sticker
+        ),
         bind!("A replies to {msg} with {text}", a::replies),
         bind!("A edits {msg} to {text}", a::edits),
         bind!("A deletes {msg} for everyone", a::deletes),
@@ -1803,6 +1807,8 @@ fn table() -> Vec<Binding> {
             "A's own status is {text} with the words {text}",
             found::has_status
         ),
+        bind!("A gives itself the note {text}", found::sets_own_note),
+        bind!("A's own note is {text}", found::has_own_note),
         bind!("A notes {text} on B", found::writes_note),
         bind!("A's note on B reads {text}", found::note_reads),
         bind!(

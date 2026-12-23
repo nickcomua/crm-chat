@@ -44,6 +44,13 @@ Feature: What A finds again, and sets for itself
     When A is to be shown as "online" with the words ""
     Then A's own status is "online" with the words ""
 
+  @needs:ownNote
+  Scenario: A says a line of its own
+    When A gives itself the note "by the sea"
+    Then A's own note is "by the sea"
+    When A gives itself the note ""
+    Then A's own note is ""
+
   @needs:personNotes
   Scenario: A note on B stays with B
     Given A has a chat with B

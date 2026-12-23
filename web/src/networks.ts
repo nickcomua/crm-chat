@@ -183,8 +183,10 @@ export const FEATURES = [
   'speechToText',
   // What may be written in a chat: only admins, no photos, slow mode.
   'writeRules',
-  // Running a group or channel: admins, limits, bans, slow mode.
+  // Running a group or channel: who is an admin and who is in it.
   'moderation',
+  // Its admins say what plain members may do.
+  'groupRules',
   // New channel.
   'newChannel',
   // Who is in a group or channel, with each one's part in it.
@@ -229,8 +231,9 @@ export const FEATURES = [
   'anyReaction',
   // Videos that play while they are coming.
   'streaming',
-  // Saved GIFs, and searching for others.
+  // Searching for GIFs, and GIFs saved with the account.
   'gifs',
+  'saveGifs',
   // Answering a part of a message, and answering in another chat.
   'quoteReplies',
   'replyElsewhere',
@@ -241,6 +244,8 @@ export const FEATURES = [
   'emojiPacks',
   // Being shown as away, busy or not there, with a few words.
   'ownStatus',
+  // A few words only, for a day.
+  'ownNote',
   // Threads anyone may start in a forum's topic.
   'startThreads',
   // What the account finds again: mentions of it, messages it kept, its
@@ -396,6 +401,8 @@ const ownFeatures: Readonly<Record<Network, ReadonlyArray<Feature>>> = {
         'noticeLevels',
         'emojiPacks',
         'ownStatus',
+        // And only Instagram.
+        'ownNote',
         'startThreads',
         'mentionsInbox',
         'keepMessages',
@@ -448,6 +455,7 @@ const ownFeatures: Readonly<Record<Network, ReadonlyArray<Feature>>> = {
     'writeRules',
     'moderation',
     'newChannel',
+    'groupRules',
     'members',
     'editChat',
     'inviteLinks',
@@ -475,15 +483,19 @@ const ownFeatures: Readonly<Record<Network, ReadonlyArray<Feature>>> = {
   ],
   // Instagram: voice messages, pinning, muting, marking chats unread, message
   // requests, deleting (hiding) chats, its groups, people and follows, profile
-  // photos, stories (seen unseen) and posts. Next: stickers.
+  // photos, stories (seen unseen), posts, up to three pinned messages,
+  // Instagram's own stickers, its groups' names, people and admins, its chat
+  // themes' colours, and notes.
   instagram: [
     'photos',
     'files',
+    'stickers',
     'pinChats',
     'mute',
     'markUnread',
     'voice',
     'ghost',
+    'presence',
     'search',
     'requests',
     'deleteChat',
@@ -491,9 +503,17 @@ const ownFeatures: Readonly<Record<Network, ReadonlyArray<Feature>>> = {
     'people',
     'profilePhotos',
     'groupMembers',
+    'moderation',
+    'members',
+    'editChat',
     'stories',
     'posts',
+    'suggestMentions',
     'anyReaction',
+    'gifs',
+    'ownNote',
+    'chatThemes',
+    'manyPins',
   ],
   // Messenger: voice messages, archiving, muting, marking chats unread,
   // message requests, deleting chats, people (search, cards, friend
@@ -545,12 +565,14 @@ const ownFeatures: Readonly<Record<Network, ReadonlyArray<Feature>>> = {
     'moderation',
     'slowMode',
     'limitMembers',
+    'groupRules',
     'silent',
     'requests',
     'suggestMentions',
     'whoReacted',
     'anyReaction',
     'gifs',
+    'saveGifs',
     'muteFor',
     'noticeLevels',
     'emojiPacks',

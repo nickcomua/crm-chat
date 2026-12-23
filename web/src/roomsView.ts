@@ -372,6 +372,7 @@ const memberView = (
   }
   const channel = kindIn(model, chatId) === 'Channel'
   const role = field(panel, 'role')
+
   const roles: ReadonlyArray<readonly [string, string]> = [
     ['Member', channel ? 'Subscriber' : 'Member'],
     ...(may(model, chatId, 'AddAdmins') ? [['Admin', 'Admin'] as const] : []),
@@ -418,6 +419,7 @@ const memberView = (
     role === 'Restricted' || role === 'Banned'
       ? select(panel, 'span', 'For how long', SPANS, h)
       : null,
+
     channel ||
     role === 'Banned' ||
     !canInChat(model, chatId, 'memberTags') ||
@@ -1260,7 +1262,7 @@ export const profileRooms = (model: Model, chat: Chat, h: H) => {
       'permissions',
       viewTitle.permissions,
       chat.kind === 'Group' &&
-        offers('moderation') &&
+        offers('groupRules') &&
         may(model, chatId, 'Ban'),
     ],
     [

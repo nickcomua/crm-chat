@@ -19,7 +19,7 @@ Feature: What may be written where
     When B makes A a plain member of the channel "Test channel"
     Then A cannot write in the channel "Test channel"
 
-  @needs:groupAdmin @needs:moderation
+  @needs:groupAdmin @needs:moderation @needs:groupRules
   Scenario: A group whose members may not write says so
     Given A is a plain member of B's group "Quiet group"
     When B lets only admins write in the group "Quiet group"

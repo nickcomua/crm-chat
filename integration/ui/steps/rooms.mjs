@@ -153,6 +153,7 @@ export const roomSteps = [
   ['B is a member of the group {text}', async (w, a) => bIs(w, a.text(0), [])],
   ['B is an admin of the group {text}', async (w, a) => bIs(w, a.text(0), ['admin'])],
   ['B is an admin of the group {text} called {text}', async (w, a) => bIs(w, a.text(0), ['admin', a.text(1)])],
+
   [
     'B is not in the group {text}',
     async (w, a) => {

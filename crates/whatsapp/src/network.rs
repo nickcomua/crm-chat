@@ -1709,6 +1709,7 @@ mod tests {
                 "groupMembers",
                 "writeRules",
                 "moderation",
+                "groupRules",
                 "newChannel",
                 "members",
                 "editChat",

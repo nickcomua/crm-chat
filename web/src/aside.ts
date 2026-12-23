@@ -5,7 +5,8 @@
  * - what a chat tells of, and a mute that ends (`noticeLevels`, `muteFor`);
  * - the messages that mention the account, and those it kept
  *   (`mentionsInbox`, `keepMessages`);
- * - as what the account is shown, with a few words (`ownStatus`);
+ * - as what the account is shown, with a few words (`ownStatus`), or the
+ *   words alone (`ownNote`);
  * - the account's own note on a person (`personNotes`);
  * - the account's own name in a group (`ownNames`);
  * - what a group plans (`groupEvents`), and planning something
@@ -774,7 +775,10 @@ export const askStatusText = ($: Step, chatId: string): Step => {
   )
   return model.fixturePreview ||
     !dialog ||
-    !canInChat(model, chatId, 'ownStatus')
+    !(
+      canInChat(model, chatId, 'ownStatus') ||
+      canInChat(model, chatId, 'ownNote')
+    )
     ? $
     : $.run(
         LoadStatusText.make({ accountId: accountIdOf(model, chatId), chatId }),
@@ -1272,7 +1276,18 @@ export const asideBack = (model: Model): Option.Option<Message> =>
 export const ownStatusOn = (
   model: Model,
   account: { readonly network: Model['accounts'][number]['network'] },
-): boolean => can(account.network, 'ownStatus', model.reportedFeatures)
+): boolean =>
+  can(account.network, 'ownStatus', model.reportedFeatures) ||
+  can(account.network, 'ownNote', model.reportedFeatures)
+
+/** Whether it is a few words only, and nothing it is shown as. */
+export const onlyNote = (model: Model, accountId: string): boolean => {
+  const account = model.accounts.find(({ id }) => id === accountId)
+  return (
+    account !== undefined &&
+    !can(account.network, 'ownStatus', model.reportedFeatures)
+  )
+}
 
 /** Where the main menu's "Mentions and kept messages" goes, if anywhere. */
 export const foundFrom = (

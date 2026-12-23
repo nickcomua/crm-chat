@@ -2087,6 +2087,10 @@ impl OnlineStatus for MockNetwork {
         }
     }
 
+    fn notes(&self) -> bool {
+        self.has(v::OWN_NOTE)
+    }
+
     async fn own_status(&self, id: &str) -> Result<OwnStatus> {
         self.read(|state| {
             Self::signed_in(state, id)?;
@@ -2753,7 +2757,8 @@ impl Stickers for MockNetwork {
                 .world
                 .packs
                 .iter()
-                .filter(|p| state.world.installed.contains(&p.id))
+                // Where nothing is added, the packs are the network's own.
+                .filter(|p| !self.public_packs() || state.world.installed.contains(&p.id))
                 .map(|p| Self::pack(state, p, false))
                 .collect())
         })
@@ -3339,6 +3344,10 @@ impl GroupAdmin for MockNetwork {
     async fn own_user_id(&self, id: &str) -> Result<String> {
         self.read(|state| Self::signed_in(state, id))?;
         Ok(format!("user:{A}"))
+    }
+
+    async fn add_to_group(&self, id: &str, chat_id: &str, user: &str) -> Result<()> {
+        self.add_member(id, chat_id, user).await
     }
 
     async fn create_group(&self, id: &str, title: &str, members: &[String]) -> Result<Chat> {

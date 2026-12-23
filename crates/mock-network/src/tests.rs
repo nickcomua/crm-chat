@@ -1465,6 +1465,7 @@ async fn a_forward_names_its_origin_only_where_the_posed_network_does() {
         (N::Telegram, true),
         (N::WhatsApp, false),
         (N::Discord, false),
+        (N::Instagram, false),
     ] {
         let network = posed("forwards", pose).await;
         let sent = sent_as(&network, "pass it on").await;

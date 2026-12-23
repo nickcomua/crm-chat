@@ -117,9 +117,10 @@ describe('the network table', () => {
     for (const network of NETWORKS.filter(known => known !== 'telegram')) {
       // Only Telegram's client shares live locations.
       expect(can(network, 'liveLocations')).toBe(false)
-      // Their own lists: WhatsApp's favourites, Discord's servers'.
+      // Their own lists: WhatsApp's favourites, Discord's servers',
+      // Instagram's panel.
       expect(can(network, 'stickers')).toBe(
-        network === 'discord' || network === 'whatsapp',
+        ['discord', 'whatsapp', 'instagram'].includes(network),
       )
     }
   })

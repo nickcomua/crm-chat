@@ -24,6 +24,7 @@ Feature: Looking after groups, channels and folders
     When A removes B from the group "Own group"
     Then B is not in the group "Own group"
 
+
   @needs:groupAdmin @needs:members @needs:moderation @needs:memberTags @needs:adminLog
   Scenario: An admin has words beside the name, and what admins do is told
     Given A has the group "Own group" of its own with B in it

@@ -69,6 +69,7 @@ impl Live {
                 .iter()
                 .map(|chat| (chat.id.as_str(), chat.legacy_id.as_str())),
         );
+        client.recall(overview.chats.iter().flat_map(|chat| &chat.members));
     }
 
     /// Reads the newest chats: the first page, and further back only until
@@ -184,7 +185,7 @@ impl Live {
 }
 
 /// Reading the older chats, for as long as this is held.
-pub(super) struct Reading(tokio::task::JoinHandle<()>);
+pub(super) struct Reading(pub(super) tokio::task::JoinHandle<()>);
 
 impl Drop for Reading {
     fn drop(&mut self) {
