@@ -21,6 +21,16 @@ Feature: Proxies and encrypted chats
     Then no proxy is in use
 
   @needs:proxy
+  Scenario: Nothing goes past a proxy that does not answer
+    Given A adds the proxy "192.0.2.1" with the port "1080"
+    And the proxy "192.0.2.1" answers no more
+    And A closes the proxies
+    When A sends "Through or not at all" to the chat with B
+    Then B does not have "Through or not at all"
+    Given the proxy "192.0.2.1" answers again
+    Then B receives "Through or not at all"
+
+  @needs:proxy
   Scenario: A name is looked up only once A says so
     When A writes the proxy "proxy.example.org" with the port "1080"
     And A looks its address up

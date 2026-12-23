@@ -170,6 +170,20 @@ export const TryLock = Command.make(
     }),
 )
 
+/** A video in a window of its own would show past the lock. */
+const LeaveSmallWindow = Command.make('LeaveSmallWindow', {}, () =>
+  Effect.promise(async () => {
+    try {
+      if (document.pictureInPictureElement) {
+        await document.exitPictureInPicture()
+      }
+    } catch {
+      // It was closed meanwhile.
+    }
+    return Message.CompletedQuietly()
+  }),
+)
+
 const AskFingerprint = Command.make('AskFingerprint', {}, () =>
   Effect.sync(() => {
     asks('askFingerprint')
@@ -214,7 +228,7 @@ const shut = ($: Step): Step => {
     pin: none,
     again: none,
     code: Option.none(),
-  })
+  }).run(LeaveSmallWindow.make())
   return canFingerprint &&
     Option.exists(stored, ({ fingerprint }) => fingerprint)
     ? next.run(AskFingerprint.make())

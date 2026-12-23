@@ -58,6 +58,19 @@ Feature: The media viewer
     When A lets go
     Then it plays on from there
 
+  Scenario: A video fills the screen, and the next one is as loud
+    Given B sends a long video with sound
+    When A opens B's last video
+    Then the viewer video plays, with Play or Pause and a Seek bar
+    When A sets the viewer's volume to 40 percent
+    And A clicks the viewer's "Full screen"
+    Then the viewer's video fills the screen
+    When A clicks the viewer's "Leave full screen"
+    Then the viewer's video no longer fills the screen
+    When A closes the viewer
+    And A opens B's last video
+    Then the viewer's volume is 40 percent
+
   # Not the mock's tiny sample: files of the size and make that people post.
   Scenario Outline: A video as people post them plays and seeks, on and back: <video>
     Given B sends <video>

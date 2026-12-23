@@ -104,7 +104,34 @@ const encryption = async w => {
   return dialog(w, 'Encryption')
 }
 
+// The viewer's window (web/src/viewerWindow.ts).
+
+const videoControls = w => dialog(w, 'Media viewer').getByRole('group', { name: 'Video controls' })
+const fillsScreen = async (w, full) => eventually(DEFAULT, async () => {
+  const [seen] = await w.page.locator('body').evaluateAll(() => {
+    const video = document.querySelector('[role=dialog][aria-label="Media viewer"] video')
+    const box = video?.getBoundingClientRect()
+    return [{ full: document.fullscreenElement?.contains(video) === true, box: box === undefined ? null : [box.width, box.height], window: [innerWidth, innerHeight] }]
+  })
+  return seen.full === full || { seen }
+}, full ? 'the video fills the screen' : 'the video left the full screen')
+
 export const ownAppSteps = [
+  [/^A sets the viewer's volume to (\d+) percent$/u, async (w, a) => {
+    const volume = videoControls(w).getByRole('slider', { name: 'Volume' })
+    await volume.evaluateAll(([bar], value) => {
+      bar.value = value
+      bar.dispatchEvent(new Event('input', { bubbles: true }))
+      bar.dispatchEvent(new Event('change', { bubbles: true }))
+    }, String(Number(a.text(0)) / 100))
+  }],
+  [/^the viewer's volume is (\d+) percent$/u, async (w, a) => eventually(DEFAULT, async () => {
+    const seen = await videoControls(w).getByRole('slider', { name: 'Volume' }).inputValue()
+    return Math.abs(Number(seen) - Number(a.text(0)) / 100) < 0.01 || { seen }
+  }, "the viewer's volume")],
+  [/^A clicks the viewer's "([^"]*)"$/u, async (w, a) => press(videoControls(w), a.text(0))],
+  [/^the viewer's video fills the screen$/u, async w => fillsScreen(w, true)],
+  [/^the viewer's video no longer fills the screen$/u, async w => fillsScreen(w, false)],
   [/^A locks the app with the PIN "([^"]*)"$/u, async (w, a) => {
     const part = lockPart(await general(w))
     await press(part, 'Set a PIN')
@@ -232,6 +259,12 @@ export const ownAppSteps = [
   [/^the proxies say it answers$/u, async w => proxiesSay(w, 'status', /\d+ ms/u)],
   [/^the proxies say "([^"]*)"$/u, async (w, a) => proxiesSay(w, 'alert', new RegExp(a.text(0), 'u'))],
   [/^the proxy "([^"]*)" answers no more$/u, async (w, a) => w.world('proxy_dead', { server: a.text(0) })],
+  [/^the proxy "([^"]*)" answers again$/u, async (w, a) => w.world('proxy_dead', { server: a.text(0), dead: false })],
+  [/^A closes the proxies$/u, async w => {
+    await press(proxies(w), 'Close proxies')
+    await proxies(w).waitFor({ state: 'detached', timeout: DEFAULT })
+    if ((await dialog(w, 'Settings').count()) > 0) await closeSettings(w)
+  }],
   [/^A chooses no proxy, and says (yes|no)$/u, async (w, a) => {
     await openProxies(w)
     await proxies(w).getByRole('radio', { name: 'No proxy', exact: true }).click()

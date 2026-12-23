@@ -18,6 +18,17 @@ Feature: The app's own lock, look and files
     When A reloads the locked page
     Then the app is locked, and no chat can be seen or read
 
+  Scenario: What comes while the app is locked is not read until it opens
+    Given A has the chat with B open
+    And A locks the app with the PIN "2468"
+    And A locks the app now
+    When B sends "Are you there?"
+    Then B sees "Are you there?" unread
+    And the app is locked, and no chat can be seen or read
+    When A enters the PIN "2468"
+    Then the app is open
+    And B sees "Are you there?" read
+
   Scenario: A forgotten PIN loses nothing
     Given A locks the app with the PIN "2468"
     And A locks the app now
