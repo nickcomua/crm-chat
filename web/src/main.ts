@@ -177,6 +177,7 @@ import {
   beginNetworkLogin,
   desktopFailure,
   fileUrl,
+  savableUrl,
   inApp,
   kindForFile,
   lineFrom,
@@ -1296,7 +1297,11 @@ export const SaveFile = Command.make(
   'SaveFile',
   { args: { url: Schema.String, name: Schema.String } },
   ({ url, name }) =>
-    Effect.tryPromise(() => fetch(url).then(response => response.blob())).pipe(
+    Effect.tryPromise(() =>
+      savableUrl(url)
+        .then(fetch)
+        .then(response => response.blob()),
+    ).pipe(
       Effect.flatMap(blob =>
         HtmlFiles.download(new File([blob], name, { type: blob.type })),
       ),

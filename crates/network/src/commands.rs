@@ -3,6 +3,7 @@
 //! worker (`crates/telegram-web`) both ask here, with the page's camelCase
 //! arguments.
 
+use base64::Engine as _;
 use serde::de::DeserializeOwned;
 use serde::Serialize;
 use serde_json::{Map, Value};
@@ -15,7 +16,8 @@ pub const COMMANDS: &[&str] = &[
     "write_rule",
     "set_role",
     "set_refused",
-    "set_slow_mode", // The chat view.
+    "set_slow_mode",
+    // The chat view.
     "unseen",
     "see_all",
     "mentionable",
@@ -23,6 +25,7 @@ pub const COMMANDS: &[&str] = &[
     "who_reacted",
     "quick_reaction",
     "set_quick_reaction",
+    "file_piece",
     "stop_streaming",
     "video_qualities",
     "saved_gifs",
@@ -148,6 +151,15 @@ async fn call(n: &dyn Network, command: &str, a: &Args<'_>) -> Result<Value> {
                 .set_quick_reaction(id, &a.text("emoji")?)
                 .await?,
         ),
+        // For a page that plays by itself what comes (the website's media
+        // worker). The apps' own servers ask the trait.
+        "file_piece" => {
+            let piece = has(n.streaming(), v::STREAMING)?
+                .file_piece(id, a.req("fileId")?, a.req("offset")?, a.req("length")?)
+                .await?;
+            let data = base64::engine::general_purpose::STANDARD.encode(&piece.bytes);
+            Ok(serde_json::json!({ "data": data, "total": piece.total }))
+        }
         "stop_streaming" => json(
             has(n.streaming(), v::STREAMING)?
                 .stop_streaming(id, a.req("fileId")?)

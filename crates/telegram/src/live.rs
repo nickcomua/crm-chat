@@ -464,7 +464,7 @@ pub fn record(shared: &Shared, client_id: i32, update: Update) {
             None
         }
         Update::DefaultReactionType(update) => {
-            if let ReactionType::Emoji(emoji) = update.reaction_type {
+            if let enums::ReactionType::Emoji(emoji) = update.reaction_type {
                 let mut quick = shared.quick.lock().expect("quick");
                 quick.insert(client_id, emoji.emoji);
             }

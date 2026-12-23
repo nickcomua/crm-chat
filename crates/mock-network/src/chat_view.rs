@@ -379,10 +379,13 @@ impl Streaming for MockNetwork {
         offset: u64,
         length: u64,
     ) -> Result<FilePiece> {
-        let path = self.read(|state| {
+        let (path, wait) = self.read(|state| {
             Self::signed_in(state, id)?;
-            state.file_path(file_id)
+            Result::Ok((state.file_path(file_id)?, state.world.settings.piece_ms))
         })?;
+        if wait > 0 {
+            tokio::time::sleep(std::time::Duration::from_millis(wait)).await;
+        }
         let mut file = std::fs::File::open(path).map_err(|e| bad(e.to_string()))?;
         let total = file.metadata().map_err(|e| bad(e.to_string()))?.len();
         let mut bytes = Vec::new();

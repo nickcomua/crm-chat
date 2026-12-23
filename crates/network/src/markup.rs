@@ -37,7 +37,7 @@ impl Markup {
 }
 
 /// What closes a run opened with this mark.
-fn closing(mark: &'static str) -> &'static str {
+fn end_of(mark: &'static str) -> &'static str {
     if mark == "<u>" {
         "</u>"
     } else {
@@ -134,7 +134,7 @@ pub fn write(text: &str, entities: &[Entity], to: Markup) -> String {
             at += line.len();
             if start < end {
                 starts.push((start, end - start, mark.into()));
-                ends.push((end, end - start, closing(mark).into()));
+                ends.push((end, end - start, end_of(mark).into()));
             }
         }
     }

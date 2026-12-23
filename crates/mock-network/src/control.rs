@@ -249,6 +249,7 @@ async fn route(network: &MockNetwork, path: &str, body: Value) -> Option<Result<
 #[serde(rename_all = "camelCase", default)]
 struct SettingsChange {
     poll_ms: Option<u64>,
+    piece_ms: Option<u64>,
     connect_ms: Option<u64>,
     qr_seconds: Option<i64>,
     page: Option<usize>,
@@ -286,6 +287,9 @@ async fn world(network: &MockNetwork, op: &str, body: Value) -> Result<Value> {
                 let settings = &mut state.world.settings;
                 if let Some(v) = change.poll_ms {
                     settings.poll_ms = v;
+                }
+                if let Some(v) = change.piece_ms {
+                    settings.piece_ms = v;
                 }
                 if let Some(v) = change.connect_ms {
                     settings.connect_ms = v;

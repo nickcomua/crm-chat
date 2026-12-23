@@ -25,6 +25,8 @@ const video = {
   height: 1080,
   duration: 60,
   size: 1000,
+  secret: false,
+  spoiler: false,
 }
 
 const model = (network: 'telegram' | 'instagram'): Model =>

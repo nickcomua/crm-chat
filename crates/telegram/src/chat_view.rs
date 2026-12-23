@@ -636,7 +636,7 @@ impl Client {
                             width: gif.width,
                             height: gif.height,
                         },
-                        caption: media::no_caption(),
+                        caption: Some(media::no_caption()),
                         show_caption_above_media: false,
                         has_spoiler: false,
                     },

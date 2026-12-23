@@ -102,10 +102,6 @@ struct Door {
     secret: String,
 }
 
-/// Where the page plays a file from that is still to download: the address
-/// of any other, with this before the file's name.
-pub(crate) const STREAMED: &str = "play";
-
 /// Where the bytes of a file are.
 enum Found {
     /// In this file.
@@ -162,7 +158,7 @@ impl Door {
             _ => return Err("405 Method Not Allowed"),
         };
         let streamed = file
-            .strip_prefix(STREAMED)
+            .strip_prefix(files::STREAMED)
             .and_then(|file| file.strip_prefix('/'));
         Ok(Asked {
             streamed: streamed.is_some(),

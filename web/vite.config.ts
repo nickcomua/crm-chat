@@ -49,12 +49,16 @@ const devTdlibPlugin = (): Plugin => ({
 
 // The dev server serves the push service worker (src/pushWorker.ts) from
 // /src/, where its scopes (/push/<account>/) would lie outside it; a build
-// writes it to the root (push-sw.js, see `worker` below).
+// writes it to the root (push-sw.js, see `worker` below). The media worker
+// (src/mediaWorker.ts) is served so too: its scope is the site.
 const devPushWorkerPlugin = (): Plugin => ({
   name: 'dev-push-worker',
   configureServer(server) {
     server.middlewares.use((request, response, next) => {
-      if (request.url?.includes('/src/pushWorker.ts') === true) {
+      if (
+        request.url?.includes('/src/pushWorker.ts') === true ||
+        request.url?.includes('/src/mediaWorker.ts') === true
+      ) {
         response.setHeader('Service-Worker-Allowed', '/')
       }
       next()
@@ -286,7 +290,10 @@ export default defineConfig(async () => ({
         entryFileNames: chunk =>
           chunk.name === 'pushWorker'
             ? 'push-sw.js'
-            : 'assets/[name]-[hash].js',
+            : // The media worker (src/mediaWorker.ts) serves the page itself.
+              chunk.name === 'mediaWorker'
+              ? 'media-sw.js'
+              : 'assets/[name]-[hash].js',
       },
     },
   },

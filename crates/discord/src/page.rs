@@ -1915,6 +1915,8 @@ fn convert_preview(
         folders: Vec::new(),
         marked_unread: inner.marked.contains(&chat.id),
         read_outbox: String::new(),
+        read_inbox: String::new(),
+        reactions: 0,
         auto_delete: 0,
         can_delete_for_all: false,
         forum: chat.kind == dmodel::ChatKind::Forum,

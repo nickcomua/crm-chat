@@ -80,6 +80,8 @@ pub struct Settings {
     pub poll_ms: u64,
     /// How long a (re)connecting account says `Connecting` before `Ready`.
     pub connect_ms: u64,
+    /// How long a piece of a file takes to come (`Streaming::file_piece`).
+    pub piece_ms: u64,
     /// How long a QR code lives before `poll` shows a new one, in seconds.
     pub qr_seconds: i64,
     /// Messages per history page.
@@ -98,6 +100,7 @@ impl Default for Settings {
         Self {
             poll_ms: 25_000,
             connect_ms: 300,
+            piece_ms: 0,
             qr_seconds: 10,
             page: 30,
             code: "12345".into(),

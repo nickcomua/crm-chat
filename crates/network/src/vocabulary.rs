@@ -246,7 +246,7 @@ pub const MEDIA_CAPTIONS: &str = "mediaCaptions";
 pub const CHAT_TIMER: &str = "chatTimer";
 
 /// The names a test run adds, never a network.
-pub const TEST_ONLY: [&str; 9] = [
+pub const TEST_ONLY: [&str; 10] = [
     SECOND_SESSION,
     THIRD_ACCOUNT,
     PEER_OFFLINE,

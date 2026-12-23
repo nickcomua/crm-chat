@@ -53,6 +53,7 @@ import {
   withinAfter,
 } from './upload'
 import { onWebKitGtk } from './webKitGtk'
+import { type GetPiece, fileOfStream, webStreamUrl } from './webStream'
 
 const isRecord = (value: unknown): value is Record<string, unknown> =>
   typeof value === 'object' && value !== null
@@ -1433,10 +1434,23 @@ const servedMediaUrl = async (
     : undefined
 }
 
+/** A piece of a file as it downloads, for the website's player. */
+const filePiece: GetPiece = async (id, fileId, offset, length) => {
+  const piece = await accountCall(id, 'file_piece', { fileId, offset, length })
+  const data = isRecord(piece) ? piece['data'] : undefined
+  const total = isRecord(piece) ? piece['total'] : undefined
+  if (typeof data !== 'string' || typeof total !== 'number') {
+    throw failed()
+  }
+  const bytes = Uint8Array.from(atob(data), char => char.charCodeAt(0))
+  return { bytes: bytes.buffer, total }
+}
+
 /**
- * Where the Linux app's page plays a video from while it downloads
- * (desktop/src/media_stream.rs), on the networks with `streaming`; the
- * whole file's address elsewhere.
+ * Where a video plays from while it downloads, on the networks with
+ * `streaming`: the Linux app's own server (desktop/src/media_stream.rs), the
+ * Android app's `tdfile:` protocol (files.rs), the website's media worker
+ * (webStream.ts). The whole file's address where none of them can.
  */
 export const playableUrl = async (
   id: string,
@@ -1448,7 +1462,20 @@ export const playableUrl = async (
   )
   return typeof base === 'string'
     ? `${base}/${encodeURIComponent(`${id}/${fileId}/${mime}`)}`
-    : fileUrl(id, fileId, mime)
+    : ((tauriInvoke() === undefined
+        ? await webStreamUrl(id, fileId, mime, filePiece)
+        : undefined) ?? fileUrl(id, fileId, mime))
+}
+
+/**
+ * The address to save a file from: a video that plays while it downloads
+ * is saved whole.
+ */
+export const savableUrl = async (url: string): Promise<string> => {
+  const file = fileOfStream(url)
+  return file === undefined
+    ? url
+    : fileBytesUrl(file.account, file.fileId, file.mime)
 }
 
 /** An address the page can show or play a file from. */

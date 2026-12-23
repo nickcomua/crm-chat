@@ -1,4 +1,5 @@
 import { onWebKitGtk } from './webKitGtk'
+import { fileOfStream } from './webStream'
 
 /*
  * Opening, playing and closing media files in the Linux app. WebKitGTK
@@ -53,7 +54,8 @@ const FUTURE_DATA = 3
 
 /** Whether a file plays while it downloads (`playableUrl`). */
 export const isStream = (src: string): boolean =>
-  /^http:\/\/127\.0\.0\.1:\d+\/[^/]+\/play\//.test(src)
+  /^http:\/\/(?:127\.0\.0\.1:\d+\/[^/]+|tdfile\.localhost)\/play\//.test(src) ||
+  fileOfStream(src) !== undefined
 
 /** Whether nothing of the file has come in yet. */
 const isOpening = (media: HTMLMediaElement) =>

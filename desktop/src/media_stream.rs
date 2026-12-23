@@ -14,14 +14,11 @@ use std::io;
 use crm_chat_network::FilePiece;
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
 
-use crate::files;
+use crate::files::{self, PAST_THE_END};
 
 /// The bytes asked for at once: few enough that a slow network brings the
 /// first ones soon.
 const PIECE: u64 = 128 * 1024;
-
-/// No file has a byte here: asked for it, the network only tells the size.
-const PAST_THE_END: u64 = i64::MAX as u64;
 
 /// Sends a file, or the range of it asked for, as its pieces come.
 pub(crate) async fn send<S, F, P>(

@@ -153,6 +153,7 @@ pub(crate) const TELEGRAM_ON_TRAIT: &[&str] = &[
     "who_reacted",
     "quick_reaction",
     "set_quick_reaction",
+    "file_piece",
     "stop_streaming",
     "video_qualities",
     "saved_gifs",
