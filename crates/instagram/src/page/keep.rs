@@ -355,6 +355,7 @@ async fn session(live: &Weak<Live>, open: &Opener, kept: &mut Option<Arc<Client>
     }
     let (failed, mut failures) = mpsc::unbounded_channel();
     let _older = read_older(live.clone(), client.clone(), failed);
+    let _typing = super::typing::listen(live.clone(), client.clone());
     let caught_up = tokio::time::sleep(CATCH_UP);
     tokio::pin!(caught_up);
     let mut ready = false;

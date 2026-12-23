@@ -38,6 +38,8 @@ mod convert;
 mod push;
 pub mod resume;
 mod store;
+mod thrift;
+mod typing;
 
 #[cfg(test)]
 mod fake;

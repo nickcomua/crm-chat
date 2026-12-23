@@ -4,6 +4,7 @@
 //! how many requests a connect costs.
 
 pub mod chats;
+mod typing;
 
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
@@ -180,6 +181,8 @@ struct World {
     requests: Vec<Thread>,
     /// Every other query and mutation, with its variables.
     calls: Vec<(String, Value)>,
+    /// What this account told of its typing.
+    typed: Vec<Value>,
 }
 
 /// The stand-in. Dropping it leaves its tasks to the test's runtime.
@@ -187,6 +190,8 @@ struct World {
 pub struct Instagram {
     world: Arc<Mutex<World>>,
     wake: broadcast::Sender<Option<(i64, Value)>>,
+    /// Others' typing, for those who listen: chat, user id and whether.
+    typing: broadcast::Sender<(String, String, bool)>,
     /// While true, every answer over HTTP stays on its way.
     pub slow: watch::Sender<bool>,
     port: u16,
@@ -282,10 +287,12 @@ impl Instagram {
                 asked: Vec::new(),
                 requests: Vec::new(),
                 calls: Vec::new(),
+                typed: Vec::new(),
                 follows: std::collections::BTreeSet::new(),
                 blocked: std::collections::BTreeSet::new(),
             })),
             wake: broadcast::channel(256).0,
+            typing: broadcast::channel(256).0,
             slow: watch::Sender::new(false),
             port,
         };
@@ -507,13 +514,15 @@ impl Instagram {
     }
 
     async fn serve(&self, mut stream: TcpStream) {
-        let mut start = [0u8; 8];
+        let mut start = [0u8; 16];
         while stream.peek(&mut start).await.unwrap_or(0) < start.len() {
             tokio::time::sleep(Duration::from_millis(1)).await;
         }
-        if &start == b"GET /ws/" {
-            self.gateway(stream).await;
-            return;
+        match &start[..] {
+            b"GET /ws/streamco" => return self.typing_out(stream).await,
+            b"GET /ws/mqttbypa" => return self.typing_in(stream).await,
+            start if start.starts_with(b"GET /ws/") => return self.gateway(stream).await,
+            _ => {}
         }
         let (head, body) = request(&mut stream).await;
         let (status, extra, body) = self.answer(&head, &body);

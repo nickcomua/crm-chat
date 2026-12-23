@@ -935,6 +935,7 @@ async fn in_ghost_mode_nothing_is_told() {
             .all(|(name, _)| name != crate::api::MARK_READ.name),
         "{told:?}"
     );
+    assert!(server.typed().is_empty());
     accounts.close().await;
     std::fs::remove_dir_all(root).unwrap();
 }

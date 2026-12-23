@@ -25,6 +25,7 @@ mod keep;
 mod list;
 mod mentions;
 mod people;
+mod typing;
 
 #[cfg(test)]
 mod against_server;
@@ -414,6 +415,8 @@ struct Live {
     bodies: Mutex<HashMap<String, chats::Body>>,
     /// Each chat's pinned messages, once the chat was read.
     pins: Mutex<HashMap<String, Vec<chats::Pin>>>,
+    /// Who types now.
+    typists: typing::Typists,
     /// Held while a chat's newest messages are read, so that its pins,
     /// asked for at the same time, come with them.
     reading: tokio::sync::Mutex<()>,
@@ -838,6 +841,7 @@ impl Live {
             lines: Mutex::default(),
             bodies: Mutex::default(),
             pins: Mutex::default(),
+            typists: Mutex::default(),
             reading: tokio::sync::Mutex::default(),
             shares: Mutex::new(HashMap::new()),
             usernames: Mutex::new(HashMap::new()),
@@ -1431,6 +1435,7 @@ impl Live {
                     }
                 }
                 let mut events = self.message_events(&message);
+                events.extend(self.wrote(&message.chat_id, &message.sender));
                 events.extend(self.preview_of(&message.chat_id));
                 events
             }

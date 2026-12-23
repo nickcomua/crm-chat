@@ -24,9 +24,10 @@
 //!   downloaded ([`LinkDownloads`]).
 //! - Chat actions as the web inbox's menus do them: "Delete chat" hides
 //!   the chat for this account alone, mute, pin, mark unread, edit (15
-//!   minutes) and unsend, and the message requests. No typing (the web
-//!   sends it over MQTT, which this crate does not speak), drafts or
-//!   Archive.
+//!   minutes) and unsend, and the message requests. No drafts or Archive.
+//! - In a chat (`network/chats.rs`): up to three pinned messages, forwards,
+//!   people named in groups, and typing both ways, over two gateway sockets
+//!   beside the one for changes (`typing.rs`).
 
 use std::path::PathBuf;
 
@@ -421,6 +422,10 @@ impl Network for Accounts {
     }
 
     fn mute(&self) -> Option<&dyn Mute> {
+        Some(self)
+    }
+
+    fn typing(&self) -> Option<&dyn Typing> {
         Some(self)
     }
 
@@ -869,10 +874,11 @@ mod tests {
             "blocking",
             "forward",
             "mentions",
+            "typing",
         ] {
             assert!(capabilities.has(name), "{name}");
         }
-        for name in ["typing", "silent", "readPush", "wholeSearch"] {
+        for name in ["recordingStatus", "silent", "readPush", "wholeSearch"] {
             assert!(!capabilities.has(name), "{name}");
         }
         let page = network.login_page().expect("a login window");

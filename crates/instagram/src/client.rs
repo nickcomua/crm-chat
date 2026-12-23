@@ -101,6 +101,8 @@ pub struct Client {
     /// The page where Instagram wants the person to do something, once it
     /// said so. This client asks for nothing more then.
     asks: tokio::sync::watch::Sender<Option<String>>,
+    /// The socket this account's typing is told over.
+    teller: crate::typing::Teller,
 }
 
 #[derive(Debug, Clone, Default)]
@@ -270,11 +272,12 @@ impl Client {
             live: Mutex::new(LiveConfig::default()),
             shown: Mutex::new(HashSet::new()),
             asks: tokio::sync::watch::Sender::new(None),
+            teller: crate::typing::Teller::default(),
         })
     }
 
     /// Instagram wants the person first: nothing goes out any more.
-    fn stopped(&self) -> Result<(), Error> {
+    pub(crate) fn stopped(&self) -> Result<(), Error> {
         match &*self.asks.borrow() {
             Some(page) => Err(Error::Checkpoint(page.clone())),
             None => Ok(()),
@@ -382,6 +385,21 @@ impl Client {
     /// The account's HTTP client, for development tools.
     pub fn http(&self) -> &Http {
         &self.http
+    }
+
+    pub(crate) fn gateway(&self) -> &Url {
+        &self.gateway
+    }
+
+    pub(crate) fn teller(&self) -> &crate::typing::Teller {
+        &self.teller
+    }
+
+    /// The gateway's app id and the page's device id, "" before the page
+    /// was loaded.
+    pub(crate) fn gateway_ids(&self) -> (String, String) {
+        let live = self.live.lock().expect("live lock");
+        (live.app_id.clone(), live.device_id.clone())
     }
 
     /// Instagram's user id of this account.

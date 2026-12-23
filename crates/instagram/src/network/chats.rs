@@ -1,8 +1,8 @@
 //! What Instagram offers in a chat, behind the network contract: pinned
-//! messages, messages sent on, and people to name.
+//! messages, messages sent on, people to name, and typing.
 
-use crm_chat_core::{Forward, ForwardTarget, Mentionable, Message, SharedPage};
-use crm_chat_network::{Error, Forwards, MessagePins, NamePeople, Result};
+use crm_chat_core::{Activity, Forward, ForwardTarget, Mentionable, Message, SharedPage};
+use crm_chat_network::{Error, Forwards, MessagePins, NamePeople, Result, Typing};
 
 use crate::page::Accounts;
 
@@ -42,6 +42,19 @@ impl MessagePins for Accounts {
 
     fn many_pins(&self) -> bool {
         true
+    }
+}
+
+/// Only typing: the web client tells nothing else one does.
+#[cfg_attr(not(target_os = "emscripten"), crm_chat_network::async_trait)]
+#[cfg_attr(target_os = "emscripten", crm_chat_network::async_trait(?Send))]
+impl Typing for Accounts {
+    async fn chat_action(&self, id: &str, chat_id: &str, action: Activity) -> Result<()> {
+        match action {
+            Activity::Typing => Ok(Accounts::chat_action(self, id, chat_id, true).await?),
+            Activity::Cancel => Ok(Accounts::chat_action(self, id, chat_id, false).await?),
+            _ => Ok(()),
+        }
     }
 }
 

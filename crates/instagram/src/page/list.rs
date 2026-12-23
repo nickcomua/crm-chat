@@ -185,7 +185,7 @@ impl Live {
 }
 
 /// Reading the older chats, for as long as this is held.
-pub(super) struct Reading(tokio::task::JoinHandle<()>);
+pub(super) struct Reading(pub(super) tokio::task::JoinHandle<()>);
 
 impl Drop for Reading {
     fn drop(&mut self) {

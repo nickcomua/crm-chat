@@ -326,3 +326,61 @@ async fn members_are_named_and_a_message_naming_this_account_is_counted() {
     assert_eq!(row(&accounts, "1000").await.unwrap().mentions, 0);
     over(root, accounts).await;
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn typing_shows_both_ways_and_ends_with_the_message() {
+    let (root, server, accounts) = with_a_group().await;
+    until("somebody listens", async || {
+        server.types("1000", "5000", true)
+    })
+    .await;
+    let mut told = Vec::new();
+    let activity = |events: &[core::LiveEvent], action: core::Activity| {
+        events.iter().any(|event| {
+            matches!(event, core::LiveEvent::Activity(of) if of.action == action
+                && of.chat_id == "acc:1000" && of.sender_id == "5000" && of.name == "Carol")
+        })
+    };
+    until("Carol types", async || {
+        told.extend(accounts.updates("acc", true).await.unwrap());
+        activity(&told, core::Activity::Typing)
+    })
+    .await;
+    assert!(!activity(&told, core::Activity::Cancel));
+    // Her message ends it, though nothing said that she stopped.
+    let message = server.message("1000", "5000", json!({"text_body": "here"}));
+    server.tell("SlideUQPPNewMessage", "1000", json!({"message": message}));
+    until("it ends", async || {
+        told.extend(accounts.updates("acc", true).await.unwrap());
+        activity(&told, core::Activity::Cancel)
+    })
+    .await;
+    // This account's own, from another device, is not shown.
+    server.types("1000", ME, true);
+
+    // Stopped before anything was told: nothing is.
+    accounts
+        .chat_action("acc", "acc:1000", false)
+        .await
+        .unwrap();
+    for typing in [true, true, false] {
+        let told = accounts.chat_action("acc", "acc:1000", typing);
+        told.await.unwrap();
+    }
+    let mut typed = Vec::new();
+    until("all told", async || {
+        typed.extend(server.typed());
+        typed.len() == 3
+    })
+    .await;
+    let status: Vec<i64> = typed
+        .iter()
+        .map(|told| told["activity_status"].as_i64().unwrap())
+        .collect();
+    assert_eq!(status, [1, 1, 0]);
+    assert!(typed.iter().all(|told| told["thread_id"] == "legacy-1000"));
+    let events = accounts.updates("acc", true).await.unwrap();
+    assert!(!events.iter().any(|event| matches!(event,
+        core::LiveEvent::Activity(of) if of.sender_id == ME)));
+    over(root, accounts).await;
+}
