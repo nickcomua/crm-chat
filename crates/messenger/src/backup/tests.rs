@@ -541,6 +541,7 @@ impl Drop for World {
 impl World {
     async fn new() -> Self {
         let dir = std::env::temp_dir().join(format!("crm-chat-backup-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&dir).expect("a folder");
         let listener = TcpListener::bind("127.0.0.1:0").await.expect("binds");
         let address = listener.local_addr().expect("an address");
         let identity = StoredKeyPair::generate();
