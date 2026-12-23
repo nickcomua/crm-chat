@@ -30,6 +30,7 @@ import { Snooze, laterMessages } from './laterState'
 import { libraryMessages } from './library'
 import { linkMediaMessages } from './linkMedia'
 import { LoginMethod } from './login'
+import { lookMessages } from './lookSchema'
 import { messageInfoMessages } from './messageInfo'
 import { Network, ReportedFeatures } from './networks'
 import { outgoingKey } from './outgoingSchema'
@@ -128,6 +129,8 @@ export const Message = UiSchema.TaggedEnum({
   ...ownBioMessages,
   // An account's settings on its network (accountPanelSchema.ts).
   ...accountPanelMessages,
+  // How the app looks (look.ts).
+  ...lookMessages,
   // What loads by itself (autoLoad.ts).
   ...autoLoadMessages,
   // A chat's encryption (chatKeySchema.ts).

@@ -103,6 +103,15 @@ import * as LinkMedia from './linkMediaUpdates'
 import { makeLivePolls } from './livePolls'
 import { Login, LoginAnswer, LoginKeys, LoginMethod, asksAnswer } from './login'
 import { loginCancels, loginScreen } from './loginView'
+import {
+  byHand,
+  lookStyle,
+  lookSubscriptions,
+  lookUpdates,
+  startTheme,
+  storedPicture,
+} from './look'
+import { ChatLooks, Look } from './lookSchema'
 import { isLottie } from './lottie'
 import { urlOf } from './mediaFacts'
 import { mediaViewer, viewerItems } from './mediaView'
@@ -235,6 +244,8 @@ export const Settings = Schema.Struct({
   onePerPerson: Schema.optional(Schema.Boolean),
   // The phone's address book was imported: read again while allowed.
   phoneContacts: Schema.optional(Schema.Boolean),
+  // Colours, background, text size, night by itself (look.ts).
+  look: Schema.optional(Look),
   // What a chat loads before a tap (autoLoad.ts).
   autoLoad: Schema.optional(AutoLoad),
 })
@@ -381,6 +392,10 @@ export const Model = Schema.Struct({
   ownBio: Schema.Option(OwnBioPanel),
   // An account's settings on its network (accountPanel.ts).
   accountPanel: Schema.Option(AccountPanel),
+  // The person's own background picture, and the looks networks keep for
+  // chats (look.ts).
+  wallpaper: Schema.String,
+  chatLooks: ChatLooks,
   // The device is on mobile data (autoLoad.ts).
   mobileData: Schema.Boolean,
   // A chat's encryption (chatKey.ts).
@@ -3856,6 +3871,7 @@ export const update = AppDef.update({
   ...Accounts.accountPanelUpdates,
   ...Proxies.proxyUpdates,
   ...ChatKeys.chatKeyUpdates,
+  ...lookUpdates({ storeSettings }),
   // What goes through the phone's carrier (carriage.ts).
   ...Carriage.carriageUpdates,
   // The composer's attach menu (attachMenu.ts).
@@ -3953,7 +3969,9 @@ export const update = AppDef.update({
     } catch {
       // The toggle still applies to this view when storage is blocked.
     }
-    return $.evolve({ theme })
+    const settings = byHand($.model.settings)
+    const next = $.evolve({ theme })
+    return settings === $.model.settings ? next : storeSettings(next, settings)
   },
   // The open chat stays open: a folder only changes the list beside it.
   ClickedFolder: ($, { folder }) => $.evolve({ folder }),
@@ -6796,6 +6814,8 @@ export const initialModel: Model = {
   accountPanel: Option.none(),
   proxyPanel: Option.none(),
   mobileData: false,
+  wallpaper: '',
+  chatLooks: { themes: {}, ofChat: {} },
   chatKey: Option.none(),
   chatInfos: {},
   profile: Option.none(),
@@ -7140,6 +7160,7 @@ export const view = (h: Html.H<Message>, model: Model) =>
     .class(
       `app-wallpaper relative min-h-dvh ${model.theme === 'Night' ? 'theme-night' : 'theme-day'}`,
     )
+    .attrs({ style: lookStyle(model) })
     .children(
       !model.starting && showLogin(model) ? themeToggle(model, h) : null,
       model.error === ''
@@ -7595,6 +7616,7 @@ export const subscriptions = ({ model }: { readonly model: Model }) => {
         ]),
     ...networkChanges(model),
     mobileDataSubscription,
+    ...lookSubscriptions(model),
     ...backgroundDownloads(model),
     ...firstLoadPopup(model),
     ...Later.laterSubscriptions(model),
@@ -7645,8 +7667,9 @@ export const App = AppDef.make({
   init: $ =>
     $.set(
       UiStruct.evolve(initialModel, {
-        theme: () => storedTheme(),
+        theme: () => startTheme(storedSettings(), storedTheme()),
         settings: () => storedSettings(),
+        wallpaper: () => storedPicture(),
         recentEmoji: () => storedRecentEmoji(),
         stories: () => initialStories(storedSeen()),
         outgoing: () => Outgoing.restored(),

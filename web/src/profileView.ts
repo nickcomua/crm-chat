@@ -23,6 +23,7 @@ import {
 import { chatKeyButton } from './chatKey'
 import type { Chat } from './generated/core'
 import { closeIcon, showInChatIcon } from './icons'
+import { chatThemeRow } from './look'
 import { type Model, loadedFile } from './main'
 import { avatar, file, listen, stillOf } from './mediaView'
 import { Message } from './message'
@@ -561,6 +562,7 @@ export const profilePanel = (model: Model, h: Html.H<Message>) => {
         // their buttons (peopleView.ts).
         chat.kind === 'Dialog' ? profilePerson(model, chat.id, h) : null,
         chat.kind === 'Dialog' ? chatKeyButton(model, chat.id, h) : null,
+        chat.kind === 'Dialog' ? chatThemeRow(model, chat.id, h) : null,
         // Their other accounts, once joined (addressBookView.ts).
         alsoOn(model, chat.id, h),
         topic === undefined

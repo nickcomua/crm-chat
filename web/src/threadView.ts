@@ -38,6 +38,7 @@ import {
 } from './icons'
 import { linkMediaBlock } from './linkMediaView'
 import { linkPreviewCard } from './linkPreviewView'
+import { chatStyle } from './look'
 import { type Model, customEmojiShown, isServerId, loadedFile } from './main'
 import { albumCell, mediaBubble, mediaLayout } from './mediaView'
 import { Message } from './message'
@@ -1117,7 +1118,10 @@ export const threadView = (
       ? undefined
       : rows.find(row => row.lines.some(line => line.id === jump.messageId))
   const detached = face.newer !== undefined
-  return h.div.class('relative flex min-h-0 flex-1 flex-col').children(
+  const thread = h.div
+    .class('relative flex min-h-0 flex-1 flex-col')
+    .attrs({ style: chatStyle(model, chat.id) })
+  return thread.children(
     VirtualList(h, {
       key: `thread:${chat.id}`,
       props: {
