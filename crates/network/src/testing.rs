@@ -17,13 +17,14 @@ use crm_chat_core::{
     LivePoint, LiveShare, MediaKind, MemberRight, Membership, Message, MessageDetails, NewLocation,
     NewPoll, Person, PersonAction, PhotoPage, PostPage, Presence, PushAddress, Receipt, Reply,
     Role, SavedTopic, Schedule, SendOptions, Sender, SharedCount, SharedKind, SharedPage,
-    StickerItem, StickerPack, Story, StoryAuthor, TopicInfo, TopicPage, Translation, Upload,
-    WriteRule,
+    SpeechAllowance, StickerItem, StickerPack, Story, StoryAuthor, TopicInfo, TopicPage,
+    Transcript, Translation, Upload, WriteRule,
 };
 
 use crate::capabilities::*;
 use crate::groups::*;
 use crate::people::*;
+use crate::speech::SpeechToText;
 use crate::{Error, LoginInput, LoginKind, LoginMethod, Network, Result};
 
 /// A chat row with a title, a line and an unread count.
@@ -368,6 +369,9 @@ impl Network for Everything {
         Some(self)
     }
     fn carrier_text(&self) -> Option<&dyn CarrierTexts> {
+        Some(self)
+    }
+    fn speech(&self) -> Option<&dyn SpeechToText> {
         Some(self)
     }
     fn write_rules(&self) -> Option<&dyn WriteRules> {
@@ -1114,6 +1118,16 @@ impl CarrierTexts for Everything {
         Err(no())
     }
     async fn set_carrier_texts(&self, _: &str, _: bool) -> Result<()> {
+        Err(no())
+    }
+}
+
+#[async_trait]
+impl SpeechToText for Everything {
+    async fn transcribe(&self, _: &str, _: &str, _: &str) -> Result<Transcript> {
+        Err(no())
+    }
+    async fn speech_allowance(&self, _: &str) -> Result<SpeechAllowance> {
         Err(no())
     }
 }

@@ -109,6 +109,23 @@ impl Queue {
 
 pub type Queues = HashMap<i32, Queue>;
 
+/// Queues the row of a chat whose rights changed, and that the page asks for
+/// them again (`rights.rs`).
+pub(crate) fn rights_changed(shared: &Shared, client_id: i32, chat_id: i64) {
+    let Some(account) = account_for(shared, client_id) else {
+        return;
+    };
+    {
+        let mut queues = shared.live.lock().expect("live");
+        let queue = queues.entry(client_id).or_default();
+        queue.push(crate::rights::event(&account, chat_id));
+        queue.dirty.insert(chat_id);
+    }
+    shared
+        .live_tick
+        .send_modify(|tick| *tick = tick.wrapping_add(1));
+}
+
 /// Queues how far a history download is (`HistoryProgress`, `Backfill`).
 /// Only the newest of each reaches the page, however many came meanwhile.
 pub(crate) fn report(shared: &Shared, client_id: i32, event: LiveEvent) {
@@ -739,7 +756,7 @@ pub async fn poll(
     for chat_id in dirty {
         if let Ok(enums::Chat::Chat(chat)) = functions::get_chat(chat_id, client_id).await {
             let chat = crate::mute::with_default(chat, me, client_id).await;
-            if let Some(preview) = chat_preview(account, chat, me) {
+            if let Some(preview) = chat_preview(shared, client_id, account, chat, me) {
                 events.push(LiveEvent::Preview { preview });
             }
         }

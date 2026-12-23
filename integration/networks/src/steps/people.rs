@@ -381,6 +381,7 @@ pub async fn makes_group(w: &mut World, a: Args) -> Result<()> {
         crate::groups::Made {
             title,
             a_chat: chat.id,
+            of_b: false,
         },
     );
     w.made_groups.push(alias);
