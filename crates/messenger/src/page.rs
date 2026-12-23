@@ -25,6 +25,7 @@ use crm_chat_network::kept_texts::{KeptTexts, FOUND};
 use crm_chat_network::outbox::{Attempt, Outbox};
 use crm_chat_network::pace::{self, Clock, Pace, Pacer};
 use crm_chat_network::renewal;
+use crm_chat_network::Ghosts;
 use tokio::sync::{mpsc, watch, Notify};
 use tokio::time::Instant;
 
@@ -81,6 +82,8 @@ pub struct Accounts {
     /// The app is in the background (`set_hidden`), whatever the page last
     /// said of an account.
     hidden: Arc<AtomicBool>,
+    /// Where ghost mode is on (`Network::ghosts`).
+    pub(crate) ghosts: Ghosts,
 }
 
 /// Where an account's chats come from: the client once Messenger has been
@@ -1383,6 +1386,7 @@ impl Accounts {
             opener: Opener::messenger(),
             clock: pace::wall_clock(),
             hidden: Arc::default(),
+            ghosts: Ghosts::default(),
         }
     }
 
@@ -2000,6 +2004,19 @@ impl Accounts {
         chat_id: &str,
         message_ids: &[String],
     ) -> Result<(), String> {
+        let telling = self.read_now(id, chat_id, message_ids);
+        self.ghosts
+            .during(id, chat_id, telling)
+            .await
+            .unwrap_or(Ok(()))
+    }
+
+    async fn read_now(
+        &self,
+        id: &str,
+        chat_id: &str,
+        message_ids: &[String],
+    ) -> Result<(), String> {
         let live = self.live(id).await?;
         let chat = local(id, chat_id)?;
         if chat.encrypted_user().is_none() && chat.thread_key().is_none() {
@@ -2074,6 +2091,14 @@ impl Accounts {
     }
 
     pub async fn set_chat_read(&self, id: &str, chat_id: &str, read: bool) -> Result<(), String> {
+        let telling = self.chat_read_now(id, chat_id, read);
+        self.ghosts
+            .during(id, chat_id, telling)
+            .await
+            .unwrap_or(Ok(()))
+    }
+
+    async fn chat_read_now(&self, id: &str, chat_id: &str, read: bool) -> Result<(), String> {
         let live = self.live(id).await?;
         let chat = local(id, chat_id)?;
         live.client()?
@@ -2937,6 +2962,25 @@ mod tests {
         let late = live.until_removed(async { Ok(()) }).await;
         assert!(late.is_err(), "nothing starts after");
         std::fs::remove_dir_all(kept).expect("cleans up");
+    }
+
+    #[tokio::test]
+    async fn a_read_that_waits_for_the_connection_goes_by_ghost_mode() {
+        let root = saved_account("a");
+        let accounts = Messenger::new(&[offline()]).accounts(&root);
+        accounts.restore().await.expect("restores");
+        let read = ["m1".to_owned()];
+        let turned_on = async {
+            tokio::time::sleep(Duration::from_millis(200)).await;
+            accounts
+                .ghosts
+                .set("a", Arc::new(|chat: &str| chat == "a:m:3"));
+        };
+        let both = async { tokio::join!(accounts.mark_read("a", "a:m:3", &read), turned_on) };
+        // Not waiting any more, let alone sent once connected.
+        let both = tokio::time::timeout(Duration::from_secs(5), both).await;
+        assert_eq!(both.expect("over at once").0, Ok(()));
+        let _ = std::fs::remove_dir_all(root);
     }
 
     #[tokio::test(start_paused = true)]
