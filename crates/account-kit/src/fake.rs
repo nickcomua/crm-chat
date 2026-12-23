@@ -7,7 +7,8 @@ use std::path::Path;
 use std::sync::{Arc, Mutex};
 
 use crm_chat_core::{
-    Activity, Contact, Entity, MediaKind, Network, Person, Sender, Story, StoryAuthor,
+    Activity, Contact, Entity, MediaKind, Network, Person, Sender, StickerItem, StickerPack,
+    StickerSpec, Story, StoryAuthor,
 };
 use crm_chat_network::{Error, LoginKind, LoginMethod, LoginPage, Markup, Result, WindowLogin};
 use serde_json::json;
@@ -22,7 +23,12 @@ use crate::{files, Hub};
 
 const FEATURES: Features = Features {
     login: &[LoginKind::Qr],
-    sendable: &[MediaKind::Photo, MediaKind::Voice, MediaKind::Document],
+    sendable: &[
+        MediaKind::Photo,
+        MediaKind::Voice,
+        MediaKind::Document,
+        MediaKind::Sticker,
+    ],
     upload_limit: Some(1_000_000),
     markup: Markup::Signal,
     mentions: true,
@@ -30,6 +36,7 @@ const FEATURES: Features = Features {
     view_once: true,
     contacts: true,
     polls: true,
+    stickers: Some(StickerSpec::PICTURE),
     forward: true,
     edit: true,
     delete: Some(DeleteScope::Everyone),
@@ -87,6 +94,8 @@ struct World {
     seen: BTreeMap<String, usize>,
     files: BTreeMap<String, Vec<u8>>,
     history: Vec<Message>,
+    /// Who added the network's one sticker pack.
+    packs: std::collections::BTreeSet<String>,
     refuse: bool,
     approved: bool,
     /// The phone's answer to the emoji: the right one, or another.
@@ -553,6 +562,57 @@ impl Client for FakeClient {
         Ok(())
     }
 
+    async fn sticker_packs(&self) -> Result<Vec<StickerPack>> {
+        let mut pack = self.sticker_pack("pack").await?;
+        pack.stickers.clear();
+        Ok(Some(pack)
+            .filter(|pack| pack.installed)
+            .into_iter()
+            .collect())
+    }
+
+    async fn sticker_pack(&self, set: &str) -> Result<StickerPack> {
+        let source = json!({ "set": set, "sticker": 1 });
+        let sticker = StickerItem {
+            file_id: self.hub.file("sticker/1", "sticker.webp", &source)?,
+            thumb_file_id: None,
+            emoji: "🐧".into(),
+            name: String::new(),
+            mime: "image/webp".into(),
+            width: 512,
+            height: 512,
+            set_id: set.to_owned(),
+        };
+        Ok(StickerPack {
+            id: set.to_owned(),
+            title: "Test pack".into(),
+            name: "Test pack".into(),
+            installed: self.server.world().packs.contains(self.hub.me()),
+            archived: false,
+            official: false,
+            count: 1,
+            cover: Some(sticker.clone()),
+            stickers: vec![sticker],
+        })
+    }
+
+    async fn sticker_pack_named(&self, name: &str) -> Result<StickerPack> {
+        if name != "Test pack" {
+            return Err(Error::new("There is no such pack"));
+        }
+        self.sticker_pack("pack").await
+    }
+
+    async fn set_sticker_pack_installed(&self, _: &str, installed: bool) -> Result<()> {
+        let packs = &mut self.server.world().packs;
+        if installed {
+            packs.insert(self.hub.me().to_owned());
+        } else {
+            packs.remove(self.hub.me());
+        }
+        Ok(())
+    }
+
     async fn set_timer(&self, chat: &str, after: u32) -> Result<()> {
         let after = i32::try_from(after).unwrap_or(i32::MAX);
         self.server
@@ -648,6 +708,9 @@ impl Client for FakeClient {
     }
 
     async fn download(&self, source: &serde_json::Value) -> Result<Vec<u8>> {
+        if source.get("set").is_some() {
+            return Ok(b"a sticker".to_vec());
+        }
         source
             .as_str()
             .and_then(|id| self.server.world().files.get(id).cloned())

@@ -39,6 +39,7 @@ pub mod polls;
 mod protocol;
 mod renewal;
 mod settings;
+mod stickers;
 mod store;
 
 pub use accounts::{Accounts, ACCOUNT_FILE};

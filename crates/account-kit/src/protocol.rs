@@ -6,7 +6,7 @@ use std::sync::Arc;
 use crm_chat_core::{
     Activity, BioRule, ChatProfile, Contact, ContactMatch, DetailChange, DeviceList, Entity,
     LinkPreview, MediaKind, Named, Network, OwnDetails, Person, PersonAction, PhotoPage, PostPage,
-    Sender, SimCard, Story, StoryAuthor,
+    Sender, SimCard, StickerPack, StickerSpec, Story, StoryAuthor,
 };
 pub use crm_chat_network::async_trait;
 use crm_chat_network::paste::Wanted;
@@ -58,6 +58,9 @@ pub struct Features {
     pub contacts: bool,
     /// Polls can be sent, voted in and closed ([`crate::polls`]).
     pub polls: bool,
+    /// Stickers can be sent, and the account has packs of them; what a
+    /// sticker of another network is made into.
+    pub stickers: Option<StickerSpec>,
     /// Messages can be sent on to other chats.
     pub forward: bool,
     /// The account has a chat with itself ([`Client::saved_chat`]).
@@ -124,6 +127,7 @@ impl Features {
         view_once: false,
         contacts: false,
         polls: false,
+        stickers: None,
         forward: false,
         saved: false,
         edit: false,
@@ -284,6 +288,9 @@ pub struct OutFile {
     pub waveform: Vec<u8>,
     /// A JPEG still, and its size.
     pub thumb: Option<(Vec<u8>, i32, i32)>,
+    /// What the client named the file with ([`Hub::file`]) when it is a
+    /// sticker of the network's own; null for any other file.
+    pub source: serde_json::Value,
 }
 
 /// A message going out.
@@ -433,6 +440,29 @@ pub trait Client: Send + Sync {
     async fn close_poll(&self, message: &Message) -> Result<()> {
         let _ = message;
         Err(Error::unsupported(v::POLLS))
+    }
+
+    /// The account's packs, without their stickers. A sticker's file is
+    /// named ([`Hub::file`]) with the pack's id as `set` in its source.
+    async fn sticker_packs(&self) -> Result<Vec<StickerPack>> {
+        Err(Error::unsupported(v::STICKERS))
+    }
+
+    /// A pack with its stickers, whether the account has it or not.
+    async fn sticker_pack(&self, set: &str) -> Result<StickerPack> {
+        let _ = set;
+        Err(Error::unsupported(v::STICKERS))
+    }
+
+    /// The same by the pack's public name.
+    async fn sticker_pack_named(&self, name: &str) -> Result<StickerPack> {
+        let _ = name;
+        Err(Error::unsupported(v::STICKERS))
+    }
+
+    async fn set_sticker_pack_installed(&self, set: &str, installed: bool) -> Result<()> {
+        let _ = (set, installed);
+        Err(Error::unsupported(v::STICKERS))
     }
 
     /// Sets after how many seconds the chat's new messages go, 0 for never;

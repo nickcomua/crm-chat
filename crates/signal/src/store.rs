@@ -37,8 +37,8 @@ use presage::model::groups::Group;
 use presage::model::settings::Settings;
 use presage::model::stories::Story;
 use presage::store::{
-    ContentsStore, MessageIterationOrder, MessagesQueryParams, StateStore, StickerPack, Store,
-    StoreError, StoriesStore, Thread,
+    ContentsStore, MessageIterationOrder, MessagesQueryParams, StateStore, Sticker, StickerPack,
+    StickerPackManifest, Store, StoreError, StoriesStore, Thread,
 };
 use presage::AvatarBytes;
 use rusqlite::{params, Connection, OptionalExtension};
@@ -640,7 +640,25 @@ impl ContentsStore for SignalStore {
     }
 
     async fn add_sticker_pack(&mut self, pack: &StickerPack) -> Result<()> {
-        self.0.put_json(STICKERS, &pack.id, pack)
+        // Without the pictures: each is fetched when it is first seen.
+        let plain = |sticker: &Sticker| Sticker {
+            id: sticker.id,
+            emoji: sticker.emoji.clone(),
+            content_type: sticker.content_type.clone(),
+            bytes: None,
+        };
+        let manifest = StickerPackManifest {
+            title: pack.manifest.title.clone(),
+            author: pack.manifest.author.clone(),
+            cover: pack.manifest.cover.as_ref().map(plain),
+            stickers: pack.manifest.stickers.iter().map(plain).collect(),
+        };
+        let kept = StickerPack {
+            id: pack.id.clone(),
+            key: pack.key.clone(),
+            manifest,
+        };
+        self.0.put_json(STICKERS, &pack.id, &kept)
     }
 
     async fn sticker_pack(&self, id: &[u8]) -> Result<Option<StickerPack>> {

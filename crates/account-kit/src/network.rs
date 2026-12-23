@@ -3,14 +3,14 @@
 
 use crm_chat_core::{
     Account, Activity, AuthStep, ChatPreview, Connection, FoundChat, FoundMessage, LiveEvent,
-    MediaKind, Message, MessageActions, PushAddress, SendOptions, Sender, Upload,
+    MediaKind, Message, MessageActions, PushAddress, SendOptions, Sender, StickerSpec, Upload,
 };
 use crm_chat_network::{
     async_trait, Albums, Archive, AutoDelete, BlockedList, CarrierTexts, Contacts, DeleteChats,
     Deletes, Devices, Edits, Error, Forwards, GroupAdmin, Jump, LoginInput, LoginKind, LoginMethod,
     LoginPage, MarkUnread, Markup, MatchContacts, MessagePins, Mute, Network, OwnBio, OwnPhotos,
     OwnProfile, People, PinChats, Polls, Posts, ProfilePhotos, Profiles, Requests, Resend, Result,
-    SavedMessages, Search, SimCards, Stories, Typing, WindowLogin,
+    SavedMessages, Search, SimCards, Stickers, Stories, Typing, WindowLogin,
 };
 
 use crate::accounts::{local, valid_id, Accounts};
@@ -296,6 +296,14 @@ impl<P: Protocol> Network for Accounts<P> {
 
     fn polls(&self) -> Option<&dyn Polls> {
         self.protocol.features().polls.then_some(self as _)
+    }
+
+    fn stickers(&self) -> Option<&dyn Stickers> {
+        self.protocol.features().stickers.map(|_| self as _)
+    }
+
+    fn sticker_spec(&self) -> Option<StickerSpec> {
+        self.protocol.features().stickers
     }
 
     fn tells_service(&self) -> bool {

@@ -990,7 +990,12 @@ impl<P: Protocol> Accounts<P> {
             Some(0) if features.view_once => true,
             Some(_) => return Err(Error::new("Files cannot be sent to be seen once here")),
         };
-        let caption = upload.caption.clone();
+        // A sticker's is its emoji, which nobody wrote.
+        let caption = if upload.kind == core::MediaKind::Sticker {
+            String::new()
+        } else {
+            upload.caption.clone()
+        };
         let reply_to = upload.reply_to.clone();
         let files = vec![self.out_file(&live, upload)?];
         let (text, entities) = self.typed(&live, chat, caption.trim()).await?;
@@ -1082,6 +1087,7 @@ impl<P: Protocol> Accounts<P> {
             duration: upload.duration,
             waveform: unpack_waveform(&upload.waveform),
             thumb,
+            source: serde_json::Value::Null,
         };
         Ok(file)
     }
@@ -1096,6 +1102,8 @@ impl<P: Protocol> Accounts<P> {
         let mut files = Vec::new();
         for media in messages.iter().filter_map(|message| message.media.as_ref()) {
             let path = self.path_of(live, media.file).await?;
+            let source = live.hub.file_source(media.file)?;
+            let sticker = media.kind == core::MediaKind::Sticker;
             files.push(OutFile {
                 kind: media.kind,
                 name: media.name.clone(),
@@ -1107,6 +1115,7 @@ impl<P: Protocol> Accounts<P> {
                 duration: media.duration,
                 waveform: media.waveform.clone(),
                 thumb: None,
+                source: source.filter(|_| sticker).unwrap_or_default(),
             });
         }
         Ok(files)
@@ -1273,7 +1282,7 @@ impl<P: Protocol> Accounts<P> {
     // Files.
 
     /// A file's path on this device, fetched first when it is not here.
-    async fn path_of(&self, live: &Live, file_id: i32) -> Result<PathBuf> {
+    pub(crate) async fn path_of(&self, live: &Live, file_id: i32) -> Result<PathBuf> {
         let row = live
             .hub
             .state()
@@ -1406,7 +1415,7 @@ pub(crate) fn first(rows: Vec<core::Message>) -> Result<core::Message> {
 
 /// Keeps a file being sent, so it shows at once and can be sent again.
 fn keep_sent(hub: &Hub, local: &str, file: &OutFile) -> Result<Media> {
-    let number = hub.file(local, &file.name, &serde_json::Value::Null)?;
+    let number = hub.file(local, &file.name, &file.source)?;
     write_file(
         &hub.file_path(number, &files::safe_name(&file.name)),
         &file.bytes,

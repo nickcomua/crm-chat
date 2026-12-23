@@ -364,6 +364,59 @@ async fn a_contact_is_sent_and_sent_on() {
 }
 
 #[tokio::test]
+async fn a_pack_is_added_and_its_sticker_sent() {
+    let pair = pair().await;
+    let stickers = pair.a.stickers().expect("stickers");
+    pair.b
+        .send_sticker(&DIRECT, "Test pack")
+        .await
+        .expect("sent");
+    let came = |all: &[Message]| {
+        let media = all.first().and_then(|message| message.media.as_ref());
+        media.is_some_and(|media| media.kind == MediaKind::Sticker)
+    };
+    pair.until(came).await;
+    assert!(stickers.sticker_packs("a").await.expect("asked").is_empty());
+    let pack = stickers
+        .sticker_pack_named("a", "Test pack")
+        .await
+        .expect("found");
+    let install = |on| stickers.set_sticker_pack_installed("a", &pack.id, on);
+    install(true).await.expect("added");
+    let packs = stickers.sticker_packs("a").await.expect("asked");
+    assert_eq!((packs.len(), packs[0].stickers.len()), (1, 0));
+
+    let sticker = pack.stickers[0].clone();
+    let sent = stickers
+        .send_sticker("a", "a:b", sticker.clone(), None)
+        .await
+        .expect("sent");
+    assert_eq!(sent.text, "");
+    assert_eq!(sent.media.expect("a sticker").set_id, Some(pack.id.clone()));
+    let recent = stickers.recent_stickers("a").await.expect("asked");
+    assert_eq!(recent, vec![sticker.clone()]);
+    // Sent on, it is still a sticker of the pack.
+    let forwards = pair.a.forwards().expect("forwards");
+    let again = forwards
+        .forward_messages("a", "a:b", &[sent.id], "a:g")
+        .await
+        .expect("sent on");
+    let again = again[0].media.as_ref().expect("a sticker");
+    assert_eq!(again.set_id, Some(pack.id.clone()));
+
+    install(false).await.expect("removed");
+    assert!(stickers.sticker_packs("a").await.expect("asked").is_empty());
+    let made_up = crm_chat_core::StickerItem {
+        file_id: 9999,
+        ..sticker
+    };
+    assert!(stickers
+        .send_sticker("a", "a:b", made_up, None)
+        .await
+        .is_err());
+}
+
+#[tokio::test]
 async fn a_poll_is_voted_in_by_both_and_closed() {
     let pair = pair().await;
     let polls = pair.a.polls().expect("polls");

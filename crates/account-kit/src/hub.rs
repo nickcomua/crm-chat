@@ -808,6 +808,12 @@ impl Hub {
             unshown: message.unshown.clone(),
             ..core::Message::default()
         };
+        if let Some(media) = &mut shown.media {
+            if media.kind == core::MediaKind::Sticker {
+                let file = state.store.file_row(media.file_id)?;
+                media.set_id = file.and_then(|file| crate::stickers::set_of(&file.source));
+            }
+        }
         if let (true, Some(kind)) = (shown.text.is_empty(), &shown.unshown) {
             shown.text = kind.clone();
         }

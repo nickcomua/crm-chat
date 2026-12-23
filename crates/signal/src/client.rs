@@ -21,6 +21,7 @@ use crm_chat_account_kit::{
 use crm_chat_core::{
     Activity, BioRule, ChatProfile, Contact, ContactMatch, DetailChange, DeviceList, Entity,
     MediaKind, Named, OwnDetails, Person, PersonAction, PhotoPage, Sender, ServiceEvent,
+    StickerPack, StickerSpec,
 };
 use crm_chat_network::{Error, LoginKind, LoginMethod, Markup, Result};
 use futures::future::LocalBoxFuture;
@@ -60,6 +61,7 @@ use crate::phone::{self, Change};
 use crate::pins;
 use crate::polls;
 use crate::profile::Change as ProfileChange;
+use crate::stickers;
 use crate::store::{Error as StoreError, SignalStore};
 use crate::timer;
 use crate::usernames;
@@ -95,6 +97,7 @@ static FEATURES: Features = Features {
         MediaKind::Voice,
         MediaKind::Audio,
         MediaKind::Document,
+        MediaKind::Sticker,
     ],
     upload_limit: Some(UPLOAD_LIMIT),
     markup: Markup::Signal,
@@ -109,6 +112,7 @@ static FEATURES: Features = Features {
     delete_chat: true,
     contacts: true,
     polls: true,
+    stickers: Some(StickerSpec::SIGNAL),
     view_once: true,
     delete: Some(DeleteScope::Everyone),
     typing: true,
@@ -544,6 +548,28 @@ impl Client for SignalClient {
     async fn download(&self, source: &serde_json::Value) -> Result<Vec<u8>> {
         let source = source.clone();
         self.on(move |worker| async move { worker.download(&source).await })
+            .await
+    }
+
+    async fn sticker_packs(&self) -> Result<Vec<StickerPack>> {
+        self.on(move |worker| async move { worker.sticker_packs().await })
+            .await
+    }
+
+    async fn sticker_pack(&self, set: &str) -> Result<StickerPack> {
+        let set = set.to_owned();
+        self.on(move |worker| async move { worker.sticker_pack(&set).await })
+            .await
+    }
+
+    /// Packs have no names of their own to be found by: it is their link.
+    async fn sticker_pack_named(&self, name: &str) -> Result<StickerPack> {
+        self.sticker_pack(name).await
+    }
+
+    async fn set_sticker_pack_installed(&self, set: &str, installed: bool) -> Result<()> {
+        let set = set.to_owned();
+        self.on(move |worker| async move { worker.keep_pack(&set, installed).await })
             .await
     }
 
@@ -1500,7 +1526,7 @@ impl Worker {
             file_name: (file.kind != MediaKind::Voice).then_some(file.name),
             preview: None,
             voice_note: Some(file.kind == MediaKind::Voice),
-            borderless: None,
+            borderless: (file.kind == MediaKind::Sticker).then_some(true),
             width: size(file.width),
             height: size(file.height),
             caption: None,
@@ -1521,6 +1547,7 @@ impl Worker {
         if message.once && !message.text.is_empty() {
             return Err(Error::new("What is seen once has no caption on Signal"));
         }
+        let source = message.file.as_ref().map(|file| file.source.clone());
         let mut attachments = Vec::new();
         for file in message.file.into_iter().chain(message.more) {
             attachments.push(self.upload(file).await?);
@@ -1529,6 +1556,11 @@ impl Worker {
             .iter()
             .map(|pointer| encode(&pointer.encode_to_vec()))
             .collect();
+        let sticker = source.as_ref().zip(attachments.first());
+        let sticker = sticker.and_then(|(source, file)| stickers::made(source, file));
+        if sticker.is_some() {
+            attachments.clear();
+        }
         let time = self.now();
         let (mut text, ranges) = ranges(&message.text, &message.entities);
         let poll = message.poll.as_ref();
@@ -1547,6 +1579,7 @@ impl Worker {
                 needs(&ranges)
             },
             poll_create: poll,
+            sticker,
             is_view_once: message.once.then_some(true),
             contact: message.contacts.iter().map(contacts::made).collect(),
             body_ranges: ranges,
@@ -1786,9 +1819,14 @@ impl Worker {
         let missing = || Error::new("Signal has no picture for them any more");
         let mut manager = self.manager().await.map_err(|e| say(&e))?;
         if let Some(pointer) = pointer(source) {
-            return Box::pin(manager.get_attachment(&pointer))
-                .await
-                .map_err(|error| say(&error));
+            return match Box::pin(manager.get_attachment(&pointer)).await {
+                Ok(bytes) => Ok(bytes),
+                // A sticker is in its pack when the message's copy is gone.
+                Err(error) => self.sticker(source).await?.ok_or_else(|| say(&error)),
+            };
+        }
+        if let Some(bytes) = self.sticker(source).await? {
+            return Ok(bytes);
         }
         let text = |name: &str| source.get(name).and_then(|value| value.as_str());
         let avatar = if let Some(uuid) = text("avatar").and_then(|id| id.parse::<Uuid>().ok()) {

@@ -29,6 +29,7 @@ use crate::erase::{self, Erased};
 use crate::lines;
 use crate::pins::{self, Pinning};
 use crate::polls::{self, Polling};
+use crate::stickers;
 
 pub const BASE64: base64::engine::GeneralPurpose = base64::engine::general_purpose::STANDARD;
 
@@ -162,6 +163,9 @@ pub enum Place {
 pub struct Attached {
     pub pointer: AttachmentPointer,
     pub kind: MediaKind,
+    /// Which sticker it is ([`stickers::source`]); null when it is none, or
+    /// of no pack.
+    pub sticker: serde_json::Value,
 }
 
 fn millis(value: Option<u64>) -> u64 {
@@ -389,12 +393,15 @@ fn data_facts(
             .map(|pointer| Attached {
                 kind: kind(pointer),
                 pointer: pointer.clone(),
+                sticker: serde_json::Value::Null,
             }),
     );
-    if let Some(pointer) = data.sticker.as_ref().and_then(|s| s.data.as_ref()) {
+    let sticker = data.sticker.as_ref();
+    if let Some((sticker, pointer)) = sticker.and_then(|s| Some((s, s.data.as_ref()?))) {
         files.push(Attached {
             kind: MediaKind::Sticker,
             pointer: pointer.clone(),
+            sticker: stickers::source(sticker).unwrap_or_default(),
         });
     }
     // One sent from the phone comes here without its file.
@@ -464,6 +471,9 @@ fn kind(pointer: &AttachmentPointer) -> MediaKind {
         MediaKind::Voice
     } else if flags & AttachmentPointerFlags::Gif as u32 != 0 {
         MediaKind::Animation
+    } else if flags & AttachmentPointerFlags::Borderless as u32 != 0 {
+        // One of a keyboard's, or of another network: of no pack.
+        MediaKind::Sticker
     } else {
         files::kind_of(pointer.content_type())
     }
@@ -625,7 +635,10 @@ pub fn card(hub: &Hub, preview: &Preview, text: &str) -> Result<Option<LinkPrevi
         return Ok(None);
     };
     let picture = match &preview.image {
-        Some(pointer) => Some(media(hub, pointer, MediaKind::Photo)?),
+        Some(pointer) => {
+            let none = serde_json::Value::Null;
+            Some(media(hub, pointer, MediaKind::Photo, &none)?)
+        }
         None => None,
     };
     let host = address
@@ -655,11 +668,11 @@ pub fn with_files(hub: &Hub, message: Message, files: &[Attached]) -> Result<Vec
         return Ok(vec![message]);
     };
     let mut message = message;
-    message.media = Some(media(hub, &first.pointer, first.kind)?);
+    message.media = Some(media(hub, &first.pointer, first.kind, &first.sticker)?);
     message.album = (!rest.is_empty()).then(|| message.id.clone());
     let mut messages = vec![message];
     for (index, file) in rest.iter().enumerate() {
-        let media = media(hub, &file.pointer, file.kind)?;
+        let media = media(hub, &file.pointer, file.kind, &file.sticker)?;
         messages.push(messages[0].part(index + 1, Some(media)));
     }
     Ok(messages)
@@ -670,7 +683,12 @@ pub fn whole(id: &str) -> &str {
     id.split_once('/').map_or(id, |(whole, _)| whole)
 }
 
-fn media(hub: &Hub, pointer: &AttachmentPointer, kind: MediaKind) -> Result<Media> {
+fn media(
+    hub: &Hub,
+    pointer: &AttachmentPointer,
+    kind: MediaKind,
+    sticker: &serde_json::Value,
+) -> Result<Media> {
     let mime = pointer
         .content_type
         .clone()
@@ -684,7 +702,10 @@ fn media(hub: &Hub, pointer: &AttachmentPointer, kind: MediaKind) -> Result<Medi
         Some(AttachmentIdentifier::CdnKey(key)) => format!("cdn/{key}"),
         None => format!("digest/{}", hex(pointer.digest())),
     };
-    let source = json!({ "pointer": BASE64.encode(pointer.encode_to_vec()) });
+    let mut source = json!({ "pointer": BASE64.encode(pointer.encode_to_vec()) });
+    if let (Some(source), Some(sticker)) = (source.as_object_mut(), sticker.as_object()) {
+        source.extend(sticker.clone());
+    }
     let number = |value: Option<u32>| i32::try_from(value.unwrap_or(0)).unwrap_or(0);
     Ok(Media {
         kind,

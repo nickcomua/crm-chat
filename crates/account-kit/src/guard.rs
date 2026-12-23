@@ -6,7 +6,8 @@ use std::sync::Arc;
 
 use crm_chat_core::{
     Activity, ChatProfile, Contact, ContactMatch, DetailChange, DeviceList, Entity, Named,
-    OwnDetails, Person, PersonAction, PhotoPage, PostPage, Sender, SimCard, Story, StoryAuthor,
+    OwnDetails, Person, PersonAction, PhotoPage, PostPage, Sender, SimCard, StickerPack, Story,
+    StoryAuthor,
 };
 use crm_chat_network::pace::{paused_text, Pacer};
 use crm_chat_network::{Error, Result};
@@ -91,6 +92,24 @@ impl Client for Guard {
 
     async fn close_poll(&self, message: &Message) -> Result<()> {
         self.client()?.close_poll(message).await
+    }
+
+    async fn sticker_packs(&self) -> Result<Vec<StickerPack>> {
+        self.client()?.sticker_packs().await
+    }
+
+    async fn sticker_pack(&self, set: &str) -> Result<StickerPack> {
+        self.client()?.sticker_pack(set).await
+    }
+
+    async fn sticker_pack_named(&self, name: &str) -> Result<StickerPack> {
+        self.client()?.sticker_pack_named(name).await
+    }
+
+    async fn set_sticker_pack_installed(&self, set: &str, installed: bool) -> Result<()> {
+        self.client()?
+            .set_sticker_pack_installed(set, installed)
+            .await
     }
 
     async fn set_timer(&self, chat: &str, after: u32) -> Result<()> {
