@@ -891,6 +891,8 @@ export const shared = [
   ['A removes B from friends', async w => personAction(w, 'Remove')],
   ['A blocks B', async w => personAction(w, 'Block')],
   ['A unblocks B', async w => personAction(w, 'Unblock')],
+  ['B sets the chat with A to delete new messages after 1 day', async w => w.peer('b', 'set_timer', { chat: 'direct', seconds: 86400 })],
+  ['B sets the chat with A to keep new messages', async w => w.peer('b', 'set_timer', { chat: 'direct', seconds: 0 })],
   ['B asks A to be friends', async w => w.peer('b', 'relate', { action: 'add' })],
   ["B accepts A's request", async w => w.peer('b', 'relate', { action: 'accept' })],
   // Delete chat, and groups A makes.
@@ -1752,6 +1754,8 @@ export const shared = [
   ['B does not see A online', async (w, a) => bActivity(w, a.bound(), v => !isOnline(v.presence), 'B does not see A online', true)],
   ['B sees the chat with A delete new messages after {n} seconds', async (w, a) => bAutoDelete(w, a.bound(), a.n(0))],
   ['B sees the chat with A keep new messages', async (w, a) => bAutoDelete(w, a.bound(), 0)],
+  ['B\'s copy of {msg} goes after {n} seconds', async (w, a) => bCopyGoes(w, a.text(0), a.bound(), a.n(1))],
+  ['B\'s copy of {msg} stays', async (w, a) => bCopyGoes(w, a.text(0), a.bound(), undefined)],
 
   // Checks: typing, presence, connection.
   ['A sees B typing in {chat}', async (w, a) => aSeesActivity(w, a.chat(0), a.bound(), text => /typing/.test(text))],
@@ -2403,6 +2407,23 @@ const bAutoDelete = async (w, bound, seconds) => {
       return (preview.autoDelete ?? 0) === seconds ? true : { seen: preview.autoDelete }
     },
     `B sees auto-delete ${seconds}`,
+  )
+}
+
+/** The timer A's message came to B with: seconds from its date, or none. */
+const bCopyGoes = async (w, msgText, bound, seconds) => {
+  const msg = parseMsg(msgText)
+  await eventually(
+    bound,
+    async () => {
+      const { mark } = await markOf(w, msg, 'b')
+      const { messages } = await w.view(msg.chat ?? { kind: 'direct' }, 'b')
+      const message = messages.find(m => m.id === mark.pageId || m.id === mark.id)
+      if (message === undefined) return { seen: 'no such message at B' }
+      const after = message.expires === undefined ? undefined : message.expires - message.date
+      return after === seconds ? true : { seen: after }
+    },
+    `B's copy of ${showMsg(msg)} goes after ${seconds}`,
   )
 }
 

@@ -225,7 +225,7 @@ pub(crate) fn preview(account: &str, chat: &model::Chat) -> core::ChatPreview {
         folders: Vec::new(),
         marked_unread: chat.marked_unread,
         read_outbox: chat.read_outbox.to_string(),
-        auto_delete: 0,
+        auto_delete: i32::try_from(chat.auto_delete).unwrap_or(i32::MAX),
         can_delete_for_all: false,
         forum: false,
         thread: None,
@@ -398,6 +398,7 @@ impl Live {
             contacts: message.contacts.clone(),
             deleted: message.deleted,
             expired: message.expired,
+            expires: message.expires.map(clamp),
             sending: (message.receipt == model::Receipt::Pending).then_some(core::Sending::Pending),
             ..core::Message::default()
         })
@@ -1749,6 +1750,7 @@ mod tests {
     #[test]
     fn a_chat_row() {
         let chat = model::Chat {
+            auto_delete: 0,
             id: "15552223333@s.whatsapp.net".into(),
             title: "Sam".into(),
             kind: ChatKind::Dialog,

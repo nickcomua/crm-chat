@@ -505,6 +505,18 @@ pub async fn b_sees_auto_delete(w: &mut World, a: Args, on: bool) -> Result<()> 
     })
 }
 
+/// When B's copy of a message goes: the timer it was sent with.
+pub async fn b_copy_goes(w: &mut World, a: Args, on: bool) -> Result<()> {
+    let message = a.msg(0)?;
+    let want = if on { Some(a.n(1)? as i32) } else { None };
+    eventually!(a.bound(), {
+        let found = w.b_find(&message).await?;
+        let after = found.expires.map(|at| at - found.date);
+        ensure!(after == want, "B's copy goes after {after:?} s");
+        Ok(())
+    })
+}
+
 pub async fn pinned_message(w: &mut World, a: Args, present: bool) -> Result<()> {
     let chat = a.chat(0)?;
     let pins =
@@ -801,9 +813,16 @@ pub async fn invite_broken(w: &mut World, _: Args) -> Result<()> {
 }
 
 pub async fn cannot_write(w: &mut World, a: Args) -> Result<()> {
-    // The trait has no send permission: a channel A does not own is
-    // read-only, and A is not its owner in the test setup.
     let chat = super::a::channel_id(w, a.text(0)).await?;
+    if let Some(rules) = w.a.write_rules() {
+        return eventually!(a.bound(), {
+            let rule = rules.write_rule(&w.aid, &chat).await?;
+            ensure!(rule.closed.is_some(), "A may write: {rule:?}");
+            Ok(())
+        });
+    }
+    // A network that does not tell: a channel A does not own is read-only,
+    // and A is not its owner in the test setup.
     let joining =
         w.a.joining()
             .ok_or_else(|| anyhow!("the network has no join"))?;

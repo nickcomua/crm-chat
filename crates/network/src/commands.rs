@@ -11,7 +11,14 @@ use crate::{vocabulary as v, Error, Network, Result};
 
 /// The commands [`answer`] knows, without a network's prefix. The desktop's
 /// `contract.rs` lists them too, as its `build.rs` cannot read this.
-pub const COMMANDS: &[&str] = &["write_rule", "set_role", "set_refused", "set_slow_mode"];
+pub const COMMANDS: &[&str] = &[
+    "write_rule",
+    "set_role",
+    "set_refused",
+    "set_slow_mode",
+    "transcribe",
+    "speech_allowance",
+];
 
 /// The page's arguments.
 pub struct Args<'a>(pub &'a Map<String, Value>);
@@ -73,6 +80,16 @@ async fn call(n: &dyn Network, command: &str, a: &Args<'_>) -> Result<Value> {
         "set_slow_mode" => json(
             has(n.moderation(), v::MODERATION)?
                 .set_slow_mode(id, &chat()?, a.req("seconds")?)
+                .await?,
+        ),
+        "transcribe" => json(
+            has(n.speech(), v::SPEECH_TO_TEXT)?
+                .transcribe(id, &chat()?, &a.text("messageId")?)
+                .await?,
+        ),
+        "speech_allowance" => json(
+            has(n.speech(), v::SPEECH_TO_TEXT)?
+                .speech_allowance(id)
                 .await?,
         ),
         _ => Err(Error::new(format!("no such network command: {command}"))),

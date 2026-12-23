@@ -93,7 +93,7 @@ if (!existsSync(process.env.CRM_CHAT_MOCK_HOST ?? '')) {
 }
 const mock = await mockCapabilities()
 const names = Array.isArray(mock) ? mock : (mock.names ?? mock.capabilities ?? [])
-const has = new Set([...names, 'secondSession', 'thirdAccount', 'peerOffline', 'deleteForBoth', 'spareLogin', 'loginPhone', 'loginEmail', 'mediaCaptions'])
+const has = new Set([...names, 'secondSession', 'thirdAccount', 'peerOffline', 'deleteForBoth', 'spareLogin', 'loginPhone', 'loginEmail', 'mediaCaptions', 'chatTimer'])
 /** Why a capability is missing in this run, by name. */
 const missing = new Map()
 // No push service but Android's (decision 7): the desktop and web shells

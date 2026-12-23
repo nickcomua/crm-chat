@@ -15,7 +15,8 @@ use tdlib_rs::{functions, types};
 pub use crm_chat_core::{InviteInfo, Joined, LinkTarget, Membership};
 
 use super::chats::is_member;
-use super::{chat_row, chat_tdlib_id, public_error, ChatKind, ChatPreview, Client};
+use super::{chat_tdlib_id, public_error, ChatKind, ChatPreview, Client};
+use crate::rights::row;
 
 /// Telegram's words for an invite link that leads nowhere.
 pub const BROKEN_INVITE: &str = "This invite link is broken or has expired.";
@@ -335,7 +336,7 @@ impl Client {
                         }
                         LinkTarget::Invite {
                             invite,
-                            chat: chat.map(|chat| chat_row(id, chat, me)),
+                            chat: chat.map(|chat| row(&self.shared, client_id, id, chat, me)),
                         }
                     }
                     Err(error) => LinkTarget::Notice {
@@ -347,7 +348,7 @@ impl Client {
                 match functions::search_public_chat(name.clone(), client_id).await {
                     Ok(enums::Chat::Chat(chat)) => LinkTarget::Chat {
                         membership: membership_of(&chat, client_id).await,
-                        chat: chat_row(id, chat, me),
+                        chat: row(&self.shared, client_id, id, chat, me),
                     },
                     Err(_) => LinkTarget::Notice {
                         reason: format!("Username @{name} not found."),
@@ -359,7 +360,7 @@ impl Client {
                     match functions::get_chat(info.chat_id, client_id).await {
                         Ok(enums::Chat::Chat(chat)) => {
                             let membership = membership_of(&chat, client_id).await;
-                            let chat = chat_row(id, chat, me);
+                            let chat = row(&self.shared, client_id, id, chat, me);
                             match info.message {
                                 Some(message) => LinkTarget::Message {
                                     chat,
@@ -427,7 +428,7 @@ impl Client {
             .await
             .map_err(public_error)?;
         Ok(Joined::Joined {
-            chat: Box::new(chat_row(id, chat, me)),
+            chat: Box::new(row(&self.shared, client_id, id, chat, me)),
         })
     }
 
@@ -511,7 +512,7 @@ impl Client {
         )
         .await
         .map_err(public_error)?;
-        Ok(chat_row(id, chat, me))
+        Ok(row(&self.shared, client_id, id, chat, me))
     }
 }
 

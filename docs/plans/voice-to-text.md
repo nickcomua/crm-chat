@@ -1,0 +1,104 @@
+# Voice messages as text, on this device
+
+Item 36 of [telegram-gaps.md](telegram-gaps.md). The owner, 2026-12-22:
+"Voice to text is not premium anymore its on device; copy all their manager
+and settings for on device models."
+
+## What Telegram really has (read on 2026-12-22)
+
+**The owner is right.** Telegram's own source confirms it: the interface
+strings of Desktop, Android and iOS, and an integration guide in the iOS
+repository. The press reported the announcement on 2 December 2026. The one
+gap: Telegram's blog index showed no post on it (its newest was of 25
+August), so the facts below rest on the source, not on an announcement of
+Telegram's own.
+
+| | On the device | "Cloud-based" |
+|---|---|---|
+| Who | everyone: no Premium, no weekly number, no waiting | Premium (others have a few tries a week through the older call) |
+| Default | for accounts without Premium | for accounts with Premium |
+| The recording | stays on the device | goes to Telegram's servers |
+| Languages | 75, in 38 packs of 29 to 38 MiB | more, Telegram says |
+
+- **How it starts:** a tap on the button by a voice message. We found no
+  automatic mode and no choice by chat.
+- **Settings, "Transcription":** Auto-Detect (on at first); the languages, each
+  with its size, Download, progress, Update when a newer file is there, and
+  for a few a choice of script (Uzbek, Kurdish); "Delete all languages";
+  "Voice message transcription: On device / Cloud-based"; "Transcribe while
+  recording" (on at first), which sends text in place of a voice message; and
+  a page "Private by Design".
+- **Downloads:** by a tap, or by themselves when the automatic media download
+  allows it on this connection; updates on Wi-Fi.
+- **Rules:** which language a message is in is always detected, whatever is
+  picked in the settings, since it may be someone else's language. A language
+  no model has gives "No words recognized." About 82 minutes is the longest.
+  The text and the words' times are kept with the message. Secret chats are
+  never sent to the server.
+- **Also there:** dictation, captions for calls, stories and videos. Not part
+  of item 36.
+
+Sources:
+[lang.strings of Desktop](https://github.com/telegramdesktop/tdesktop/blob/dev/Telegram/Resources/langs/lang.strings) (`lng_dictation_…`),
+[Desktop's changelog](https://github.com/telegramdesktop/tdesktop/blob/dev/changelog.txt) (7.5, 3 December),
+[strings.xml of Android](https://github.com/DrKLO/Telegram/blob/master/TMessagesProj/src/main/res/values/strings.xml) (`SpeechToText…`),
+[the guide in the iOS repository](https://github.com/TelegramMessenger/Telegram-iOS/blob/master/docs/superpowers/specs/2026-11-24-speech-on-device-guide.md),
+[Lapaas Voice, 3 December](https://lapaasvoice.com/telegram-adds-on-device-speech-to-text-across-chats-plans-to-open-source-ai-models),
+[Unite.AI, 2 December](https://www.unite.ai/telegram-debuts-dictator-for-mac-and-an-algorithmic-news-feed/).
+Behaviour and settings were read; no code and no artwork is copied.
+
+## The models
+
+**TinyASR**, made by Telegram: the
+[models](https://huggingface.co/TelegramMessenger/TinyASR) (revision
+`66eb28e9aa05ea81270ea0d4d65a4e1676df85b7`) and the
+[library](https://github.com/dkaraush/tinyasr) (Rust, no dependencies, with a
+WebAssembly build). Besides the packs: language detection (4 MB), Silero VAD
+that finds the speech (2 MB, MIT), paragraphs (0.7 MB).
+
+**Licence: GPL-3.0-or-later, library and models.** This repository is public
+and has no licence, so a build given to anyone may not contain the library
+unless the whole app goes under the GPL: the same question as Signal's
+(`new-networks.md`, "Signal's licence"). Until the owner decides, the library
+is behind the cargo feature `gpl-speech`, off in every released build and on
+in personal ones.
+
+## The network's own recogniser
+
+`SpeechToText` in `crates/network/src/speech.rs` (`speechToText`), the second
+choice, off at first. Telegram implements it with `recognizeSpeech`: without
+Premium it has the tries Telegram allows and says how many are left. The mock
+has it too. The types fit WhatsApp and Messenger, should their clients learn
+theirs.
+
+## What is built
+
+`crates/speech` does it for every network: the page hands it a downloaded
+voice or round message, never a network. It keeps the settings, the models and
+the texts in the app's folder, and reads one message at a time on a thread of
+low priority. A reading can be stopped, and works offline. The models are let
+go from memory a minute after the last one. What recognises is behind the
+trait `Recogniser`, so another engine can take TinyASR's place.
+
+Settings, "Transcription", has Auto-Detect, the languages with their size,
+Download, Stop, Delete and script, "Delete all languages", and who reads: this
+device (at first) or the network's servers, where the network has that.
+
+Models come from Telegram's Hugging Face page, at the revision above. Each
+file's address and SHA-256 are in `crates/speech/src/catalog.rs`; one that does
+not match is thrown away. No recording leaves the device.
+
+**Other than in Telegram:**
+
+- With Auto-Detect off, only the languages picked are recognised.
+- Models are downloaded only when the person asks, never by themselves.
+- There is no "Transcribe while recording" and no dictation.
+
+**The website** has no recogniser of its own: the library's WebAssembly build
+would put GPL code into the released site. There the network's recogniser can
+still be chosen, where there is one. The same holds for released desktop and
+Android builds until the owner decides on the licence.
+
+**Tests** use a pretended recogniser (`posed.rs`), which serves its own models
+on the machine. They show the manager, the queue and the page, not how well
+speech is recognised.

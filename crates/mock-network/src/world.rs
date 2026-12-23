@@ -470,6 +470,9 @@ pub struct World {
     /// A's accounts that may send SMS and MMS (`crate::carriage`).
     #[serde(default)]
     pub carrier_texts: BTreeSet<String>,
+    /// The network's own speech recogniser (`crate::speech`).
+    #[serde(default)]
+    pub speech: crate::speech::Speech,
     /// Made by `crate::heavy`: written to disk only when asked.
     #[serde(default)]
     pub heavy: bool,
@@ -1425,7 +1428,7 @@ impl State {
             },
             deleted: m.deleted,
             expired: self.expired(m),
-            expires: None,
+            expires: m.expires,
             pinned: m.pinned,
             thread: m.thread.clone(),
             comments,
