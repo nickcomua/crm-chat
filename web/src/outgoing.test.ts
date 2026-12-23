@@ -748,3 +748,21 @@ test.each([
     }
   })
 })
+
+test("one chat's sent message hides no message of another with its number", () => {
+  story(s => {
+    s.given(on('googlemessages')).send(
+      news(LiveEvent.Sent({ chatId: 'me:2', oldId: '1', line: theirs('9') })),
+    )
+    s.send(
+      news(
+        LiveEvent.NewLine({
+          chatId: chat,
+          line: { ...theirs('1'), mine: false },
+        }),
+      ),
+    )
+    s.resolve(MarkRead, quiet)
+    expect(shown(s.model).map(line => line.id)).toEqual(['1'])
+  })
+})

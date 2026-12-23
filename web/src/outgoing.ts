@@ -43,6 +43,10 @@ let made = 0
 /** Whether a file is one the page is still handing over: no client has it. */
 export const isPicked = (fileId: number): boolean => fileId <= FIRST_FILE
 
+/** A message's name among those of all chats: some networks number each chat anew. */
+export const inChat = (chatId: string, messageId: string): string =>
+  `${chatId} ${messageId}`
+
 export const isOutgoing = (messageId: string): boolean =>
   messageId.startsWith('sending-')
 
@@ -402,7 +406,7 @@ export const cameIn = (
   }
   const ids = [id, ...(oldId === undefined ? [] : [oldId])]
   const known =
-    ids.some(item => model.replacedIds.includes(item)) ||
+    ids.some(item => model.replacedIds.includes(inChat(chatId, item))) ||
     model.faces.some(
       face =>
         face.id === chatId &&

@@ -402,7 +402,8 @@ export const Model = Schema.Struct({
   // People on the networks: found, asking, a chat's person, New group
   // (people.ts).
   people: PeopleState,
-  // Temporary ids of sent messages that already got their server id.
+  // Temporary ids of sent messages that already got their server id
+  // (`Outgoing.inChat`).
   replacedIds: Schema.Array(Schema.String),
   /** Messages that keep the row they had under an earlier id. */
   messageRows: Schema.Array(MessageRow),
@@ -2643,7 +2644,9 @@ const tookNewId = (
   line: ChatLine,
 ): Component.Step<Model, Message, never> => {
   const { id } = line
-  const next = $.evolve({ replacedIds: ids => [...ids, oldId].slice(-200) })
+  const next = $.evolve({
+    replacedIds: ids => [...ids, Outgoing.inChat(chatId, oldId)].slice(-200),
+  })
   if (id === undefined || id === oldId) {
     return next
   }
@@ -2726,7 +2729,8 @@ const applyLive = (
       )
       if (
         known ||
-        (line.id !== undefined && $.model.replacedIds.includes(line.id))
+        (line.id !== undefined &&
+          $.model.replacedIds.includes(Outgoing.inChat(chatId, line.id)))
       ) {
         return $
       }
@@ -3806,7 +3810,10 @@ const addSentLine = (
   localUrl: string | undefined,
 ): Component.Step<Model, Message, never> => {
   // The live update already swapped this temporary id for the server's.
-  if (line.id !== undefined && $.model.replacedIds.includes(line.id)) {
+  if (
+    line.id !== undefined &&
+    $.model.replacedIds.includes(Outgoing.inChat(id, line.id))
+  ) {
     return $
   }
   const local =
