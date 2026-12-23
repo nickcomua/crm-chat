@@ -126,7 +126,8 @@ impl Client {
             Relate::Block => {
                 let asked = api::BlockVariables {
                     target_user_id: user,
-                    surface: "direct_thread_info",
+                    surface: None,
+                    is_auto_block_enabled: false,
                 };
                 let _: serde_json::Value = self.graphql(api::BLOCK, &asked).await?;
                 Ok(())

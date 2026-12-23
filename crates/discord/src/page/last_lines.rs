@@ -82,6 +82,7 @@ mod tests {
             title: String::new(),
             kind: dmodel::ChatKind::Dialog,
             last_message_id: Some(last.into()),
+            last_read_message_id: None,
             date: 0,
             unread: false,
             mentions: 0,

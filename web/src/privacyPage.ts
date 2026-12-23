@@ -12,6 +12,7 @@ import type {
   PrivacyKey,
   PrivacySetting,
 } from './accountPanelSchema'
+import { eyeIcon } from './icons'
 import { Message } from './message'
 import {
   panelButton,
@@ -21,6 +22,7 @@ import {
   panelLoading,
   panelSelect,
 } from './panelParts'
+import { switchRow } from './switchRow'
 import { english, t } from './words'
 
 type H = Html.H<Message>
@@ -40,6 +42,7 @@ const settingName: Readonly<Record<PrivacyKey, string>> = {
   voice: english('Voice and video messages'),
   readReceipts: english('Read receipts'),
   stories: english('Stories'),
+  activityStatus: english('Show when you’re online'),
 }
 
 const audienceName: Readonly<Record<Audience, string>> = {
@@ -50,8 +53,19 @@ const audienceName: Readonly<Record<Audience, string>> = {
 
 const list = (people: ReadonlyArray<Named> | undefined) => people ?? []
 
+/** What Instagram's core says of its switch, word for word. */
+const activityNote = english(
+  'People you follow and anyone you message see when you are online or last were. Turned off, you do not see it of others either.',
+)
+
+/** The settings that are on or off, off for nobody. */
+const isSwitch = (setting: PrivacySetting) => setting.key === 'activityStatus'
+
 /** "Contacts, but for 2". */
 const summary = (setting: PrivacySetting): string => {
+  if (isSwitch(setting)) {
+    return setting.audience === 'nobody' ? t('Off##switch') : t('On##switch')
+  }
   const { length: always } = list(setting.always)
   const { length: never } = list(setting.never)
   return [
@@ -195,6 +209,33 @@ const finder = (setting: PrivacySetting, panel: AccountPanel, h: H) => {
     )
 }
 
+/** It shows what the network last said: a change it refuses leaves it. */
+const switchPage = (setting: PrivacySetting, ghost: boolean, h: H) => {
+  const on = setting.audience !== 'nobody'
+  const audience = setting.choices.find(choice => (choice === 'nobody') === on)
+  return h.div
+    .key(setting.key)
+    .class('flex flex-col gap-3')
+    .children(
+      switchRow(
+        eyeIcon(h),
+        t(settingName[setting.key]),
+        setting.note === activityNote ? t(activityNote) : (setting.note ?? ''),
+        on,
+        set(setting, audience === undefined ? {} : { audience }),
+        h,
+      ),
+      on && ghost
+        ? panelHint(
+            t(
+              'Ghost mode is on in this app, so it does not show you as online.',
+            ),
+            h,
+          )
+        : null,
+    )
+}
+
 const settingPage = (setting: PrivacySetting, panel: AccountPanel, h: H) =>
   h.div
     .key(setting.key)
@@ -234,14 +275,18 @@ const settingPage = (setting: PrivacySetting, panel: AccountPanel, h: H) =>
         : null,
     )
 
-export const privacyPage = (panel: AccountPanel, h: H) => {
+export const privacyPage = (panel: AccountPanel, ghost: boolean, h: H) => {
   const all = Option.getOrUndefined(panel.privacy)
   if (all === undefined) {
     return panel.busy ? panelLoading(h) : null
   }
-  const open = all.find(setting => setting.key === panel.part)
+  // One setting needs no list.
+  const open =
+    all.length === 1 ? all[0] : all.find(setting => setting.key === panel.part)
   return open !== undefined
-    ? settingPage(open, panel, h)
+    ? isSwitch(open)
+      ? switchPage(open, ghost, h)
+      : settingPage(open, panel, h)
     : h.div.key('privacy').children(
         all.map(setting =>
           h.button

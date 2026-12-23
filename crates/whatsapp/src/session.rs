@@ -546,6 +546,15 @@ impl Inner {
             .insert(group.to_owned())
     }
 
+    /// A group's subject may be asked for once more: this account was
+    /// brought into it, and may have been in it before under another name.
+    pub fn ask_again(&self, group: &str) {
+        self.asked
+            .lock()
+            .unwrap_or_else(|poison| poison.into_inner())
+            .remove(group);
+    }
+
     async fn on_event(self: &Arc<Self>, client: &Arc<Client>, event: Arc<Event>) {
         let result = match &*event {
             Event::PairingQrCode(code) => self.on_qr(&code.code, code.timeout),

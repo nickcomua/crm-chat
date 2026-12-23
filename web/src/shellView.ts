@@ -114,7 +114,7 @@ import { pinnedBar } from './pins'
 import { sharingBar, sharingList } from './placesView'
 import { playerSlot } from './player'
 import { canCreatePoll, pollIcon } from './pollView'
-import { personStatus } from './presence'
+import { personStatus, statusOffAt } from './presence'
 import { profilePanel } from './profileView'
 import { swiped } from './reactions'
 import { RecordButton, type RecordGesture, recordHint } from './recordButton'
@@ -1661,6 +1661,14 @@ export const chatShell = (model: Model, h: Html.H<Message>) => {
                 Option.isNone(model.recording)
               const wait = waitIn(model, chat.id)
               const selecting = selectionHeader(model, chat, h)
+              // Its header says that the account's own online status is off.
+              const offAt =
+                chat.kind === 'Dialog' &&
+                !muted &&
+                doingIn(model, chat) === '' &&
+                carriageStatus(face.carriage) === ''
+                  ? statusOffAt(model, chat.id)
+                  : undefined
               return (
                 h.div
                   .class('tg-open-chat flex h-full w-full touch-pan-y flex-col')
@@ -1703,72 +1711,106 @@ export const chatShell = (model: Model, h: Html.H<Message>) => {
                               .children(backIcon(h)),
                             // The avatar and name open the chat's profile,
                             // as in Telegram.
-                            h.button
+                            h.div
                               .class(
-                                'tg-chat-info flex min-w-0 flex-1 cursor-pointer items-center gap-2 border-0 bg-transparent p-0 text-left text-inherit',
-                              )
-                              .attrs({
-                                type: 'button',
-                                'aria-label': 'Chat info',
-                              })
-                              .on(
-                                'click',
-                                // A topic's or comments' chat's profile.
-                                Message.ClickedChatInfo({
-                                  chatId: baseChatId(chat.id),
-                                }),
+                                'relative flex min-w-0 flex-1 items-center',
                               )
                               .children(
-                                avatar(model, chat, 'size-10 text-sm', h),
-                                h.div.class('min-w-0 flex-1').children(
-                                  h.div
-                                    .class('truncate text-[15px] font-semibold')
-                                    .children(
-                                      ...emojiText(chat.title, h),
-                                      nameBadge(face.badge, h),
-                                    ),
-                                  // Saved Messages has no status line, as in Telegram.
-                                  chat.kind === 'Saved' && !muted
-                                    ? null
-                                    : h.div
+                                h.button
+                                  .class(
+                                    'tg-chat-info flex min-w-0 flex-1 cursor-pointer items-center gap-2 border-0 bg-transparent p-0 text-left text-inherit',
+                                  )
+                                  .attrs({
+                                    type: 'button',
+                                    'aria-label': 'Chat info',
+                                  })
+                                  .on(
+                                    'click',
+                                    // A topic's or comments' chat's profile.
+                                    Message.ClickedChatInfo({
+                                      chatId: baseChatId(chat.id),
+                                    }),
+                                  )
+                                  .children(
+                                    avatar(model, chat, 'size-10 text-sm', h),
+                                    h.div.class('min-w-0 flex-1').children(
+                                      h.div
                                         .class(
-                                          doingIn(model, chat) === ''
-                                            ? 'truncate text-[13px] text-[var(--tg-muted)]'
-                                            : 'tg-activity truncate text-[13px] text-tg-primary',
+                                          'truncate text-[15px] font-semibold',
                                         )
                                         .children(
-                                          // "typing…" while someone is, as in Telegram.
-                                          doingIn(model, chat) !== ''
-                                            ? doingIn(model, chat)
-                                            : muted
-                                              ? 'muted'
-                                              : carriageStatus(
-                                                    face.carriage,
-                                                  ) !== ''
-                                                ? goesEncrypted(face)
-                                                  ? h.span
-                                                      .class(
-                                                        'tg-encrypted inline-flex items-center gap-1',
-                                                      )
-                                                      .children(
-                                                        lockIcon(h),
-                                                        `${carriageStatus(face.carriage)}, end-to-end encrypted now`,
-                                                      )
-                                                  : carriageStatus(
-                                                      face.carriage,
-                                                    )
-                                                : chat.kind === 'Dialog'
-                                                  ? personStatus(model, chat.id)
-                                                  : // A topic's forum, or how many comments.
-                                                    threadStatus(
-                                                      model,
-                                                      allChats(model),
-                                                      chat.id,
-                                                    ) ||
-                                                    headcount(model, chat.id) ||
-                                                    kindStatus[chat.kind],
+                                          ...emojiText(chat.title, h),
+                                          nameBadge(face.badge, h),
                                         ),
-                                ),
+                                      // Saved Messages has no status line, as in Telegram.
+                                      chat.kind === 'Saved' && !muted
+                                        ? null
+                                        : h.div
+                                            .class(
+                                              offAt !== undefined
+                                                ? 'invisible truncate text-[13px]'
+                                                : doingIn(model, chat) === ''
+                                                  ? 'truncate text-[13px] text-[var(--tg-muted)]'
+                                                  : 'tg-activity truncate text-[13px] text-tg-primary',
+                                            )
+                                            .children(
+                                              // "typing…" while someone is, as in Telegram.
+                                              doingIn(model, chat) !== ''
+                                                ? doingIn(model, chat)
+                                                : muted
+                                                  ? 'muted'
+                                                  : carriageStatus(
+                                                        face.carriage,
+                                                      ) !== ''
+                                                    ? goesEncrypted(face)
+                                                      ? h.span
+                                                          .class(
+                                                            'tg-encrypted inline-flex items-center gap-1',
+                                                          )
+                                                          .children(
+                                                            lockIcon(h),
+                                                            `${carriageStatus(face.carriage)}, end-to-end encrypted now`,
+                                                          )
+                                                      : carriageStatus(
+                                                          face.carriage,
+                                                        )
+                                                    : chat.kind === 'Dialog'
+                                                      ? personStatus(
+                                                          model,
+                                                          chat.id,
+                                                        )
+                                                      : // A topic's forum, or how many comments.
+                                                        threadStatus(
+                                                          model,
+                                                          allChats(model),
+                                                          chat.id,
+                                                        ) ||
+                                                        headcount(
+                                                          model,
+                                                          chat.id,
+                                                        ) ||
+                                                        kindStatus[chat.kind],
+                                            ),
+                                    ),
+                                  ),
+                                // Why nothing is told of them, over the same
+                                // words above: it leads to the setting.
+                                offAt === undefined
+                                  ? null
+                                  : h.button
+                                      .key('status-off')
+                                      .class(
+                                        'absolute bottom-0 left-12 max-w-[calc(100%-3rem)] cursor-pointer truncate border-0 bg-transparent p-0 text-left text-[13px] text-tg-muted hover:underline',
+                                      )
+                                      .attrs({ type: 'button' })
+                                      .on(
+                                        'click',
+                                        Message.ClickedAccountSettings({
+                                          accountId: offAt,
+                                          page: 'Privacy',
+                                        }),
+                                      )
+                                      .children(personStatus(model, chat.id)),
                               ),
                             // A joined person's networks (peopleView.ts).
                             networkSwitch(model, chat.id, h),

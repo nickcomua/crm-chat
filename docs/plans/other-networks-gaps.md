@@ -138,9 +138,9 @@ Our own client of Instagram's website. Its calls have changing numbers that
 come from the website. Those of I8 (GIFs), I13 and I15 are from the website's
 own public page code, read on 2026-12-23 without a login; that code has the
 same numbers for the calls of I7, the stickers of I8 and others in use. The
-rest (I2, I9, I10 among them) are as public sources show them. **None of the
-items built that day was tried on a real account yet**: they pass against a
-stand-in only.
+rest (I2, I9, I10 among them) are as public sources show them. They pass
+against a stand-in; which of them were tried on a real account is below the
+table.
 
 | # | Feature | In the real app | Ours now | How | Trait | Size | Risk | Use |
 |---|---|---|---|---|---|---|---|---|
@@ -154,11 +154,37 @@ stand-in only.
 | I8 | Send stickers and GIFs | A panel | **Built** (`page/stickers.rs`): Instagram's own stickers, by the headings of the website's panel, and its GIF search (those in fashion before anything is typed), as Instagram's own public page code asks for them. The website saves no GIFs, so saving is not offered (`saveGifs`) | protocol: sticker call; GIF search unknown | `Stickers`, [T1] | M | none | B |
 | I9 | Groups: rename, picture, people, admins | All | **Built** (`page/groups.rs`): renamed, people added (those one has a chat with) and put out, admins made and unmade, and the profile says who is one. Not the picture: the only known call is the phone app's own, on another server with the phone app's headers; sent beside a website's session it would stand out | protocol: all calls seen | `GroupAdmin`, [L] | M | adding strangers | B |
 | I10 | Block a person | Yes | **Built** (`page/people.rs`): blocked and unblocked from their card. No list of who is blocked: the website's call for it is not known | protocol: block and unblock calls | `People` | S | none | B |
-| I11 | Forward a message | Yes | **Built** (`page/chats.rs`): a text or a file is sent on as Instagram's own forward, and marked; what it has no file id for (stickers, cards) goes as a new message | sending again: ours. A real forward: the field is known | `Forwards` | S | many forwards look like spam | B |
+| I11 | Forward a message | Yes | **Built** (`page/chats.rs`): a text, or a photo or video that is alone in its message, is sent on as Instagram's own forward, and marked, by the calls of the website; it forwards no voice message, other file or message with several files either, and those go as new messages, like stickers and cards | sending again: ours. A real forward: the field is known | `Forwards` | S | many forwards look like spam | B |
 | I12 | Several photos in one message | Yes | Shown when received; sent one by one. **Not built**: the website's own call for sending a file takes one file (`attachment_fbid`), and its page code has no other that sends several together | not on the website | `Albums` | M | none | B |
-| I13 | "Active now" | Yes | **Built** (`presence.rs`, `page/presence.rs`): who is active and when they last were, and this account while the app is in front, over the website's own stream. An account whose activity status is off sees and shows nothing, as on the website; in ghost mode the stream is opened without a word about this account | unknown; public clients do not have it either | `OnlineStatus` | M | guessing | B |
+| I13 | "Active now" | Yes | **Built** (`presence.rs`, `page/presence.rs`): who is active and when they last were, and this account while the app is in front, over the website's own stream. An account whose activity status is off sees and shows nothing, as on the website; the words in the header say so and lead to the switch, "Show when you're online" (`privacy`, `network/settings.rs`), which is read and written by the calls of the website's settings page. In ghost mode the stream is opened without a word about this account, and the setting stays as it is | unknown; public clients do not have it either | `OnlineStatus` | M | guessing | B |
 | I14 | Post a story | Photo, video, text | Seeing (unseen), answering, liking. **Not built**: the website's public page code has where a picture is uploaded and how a post or a reel is made of it, but no call that makes a story; the module named for it is not given out without a login | the call is not known | `Stories`, extended | L | posting by unofficial apps is watched closely | C |
 | I15 | Notes, themes, translation, scheduling | All in the phone app | **Translation built** (`page/chats.rs`): Instagram's own translator. **Themes built** (`page/themes.rs`): a private chat has the colours of its theme, and can be given another for everyone in it; the pictures some themes have are not shown. **Notes built** (`page/notes.rs`): a person's note is in their profile, one's own is written, for those who follow each other, and taken away (`ownNote`); no songs, no answers to a note. **Scheduling not built**: the website's page code has nothing for messages | the website's calls | `Translate`, `ChatThemes`, `OnlineStatus`, `Scheduling` | M each | none known | C |
+
+### Instagram: what the live runs showed
+
+On 2026-12-23, between the two test accounts. "Passed" means that both sides
+were looked at.
+
+| # | Tried | Result |
+|---|---|---|
+| I2 | Typing, both ways; it goes with the message | Passed. A typing can come after the message it led to; the app now drops it |
+| I7 | Two pins, unpinned at once | Passed, the newest first |
+| I8 | Search a GIF and send it | Sent; our app misread the answer. Mended (a73b4cd0), not run again |
+| I8 | The sticker panel | Refused: a variable was missing in our call. Mended (7b44b41e), not run again |
+| I11 | Forward a text | Passed, marked as forwarded |
+| I11 | Forward the other side's photo | **Refused** (`field_exception`). Open |
+| I13 | Active now, both ways | **Not testable with A and B**: both accounts' activity status is off, so nothing is told or shown. The app now says so. Whether Instagram names accounts that do not follow each other is not known |
+| I13 | Ghost mode hides that A is active | Not tried: it would pass without proving anything while the above is so |
+| I15 | Translate a message | **Failed** twice: no text; the second time code 10, for a German text into `en`. What 10 means is not known. Open |
+
+Not tried, and why:
+
+- **I10, blocking; I15, a chat's theme and B's note:** the runs had stopped for
+  the day after two refused calls.
+- **I15, a note of A's:** strangers who follow A could see it.
+- **I3, I6, I9:** lines, names and changes in a group need a group of test
+  accounts only, and there is none.
+- **I1:** nobody looked at a received GIF or sticker on the page.
 
 ## Google Messages
 
@@ -211,8 +237,8 @@ Our own client with a normal user's login. See the section on risk below.
 | D17 | Server members, roles, own nickname | A side list | Done [N]: own nickname; members with their highest role, silence, remove, ban, the audit log; slow mode and what a channel refuses, from the channel's row. The whole list only for who may manage the server, others see those this app has seen write. Giving roles: no (not checked live: no shared server) | site and connection | [L] | M | middle: member lists are what scrapers read | C |
 | D18 | Join and leave a server | By invite | Done [N]. Not: servers with questions or rules to accept first, friends' invites, making a server (live only that a broken invite says so) | site: `invites` | `Joining` | S | **high to join** (often asks for a captcha), low to leave | C |
 | D19 | Message requests | A separate folder | Done [N] (mock only, see below) | site: message requests | `Requests` | S | low | C |
-| D20 | Inbox of mentions, saved messages | Both | Done [N]: both (kept messages checked live; mentions in a group DM mended in 6d28f748, not run live since) | site: `mentions`, `saved-messages` | `SavedMessages`, new | S | low | C |
-| D21 | Own name and picture, devices, blocked people | Yes | Done [N]. Changing the username: no. A login can be ended only where Discord said which one is this one (devices, name and pictures checked live; the list of the blocked not yet) | site: `auth/sessions` and others | `OwnPhotos`, [T3] | M | middle: changes to an account may ask for the password | C |
+| D20 | Inbox of mentions, saved messages | Both | Done [N]: both (both checked live, mentions in a group DM) | site: `mentions`, `saved-messages` | `SavedMessages`, new | S | low | C |
+| D21 | Own name and picture, devices, blocked people | Yes | Done [N]. Changing the username: no. A login can be ended only where Discord said which one is this one (devices, name, pictures and the list of the blocked checked live; ending a login not) | site: `auth/sessions` and others | `OwnPhotos`, [T3] | M | middle: changes to an account may ask for the password | C |
 | D22 | Scheduled messages | In the site's scripts, listed as a Nitro extra | The app's own Send later [N], which needs the app running. Discord's own: no, its form is unknown and it is a Nitro extra (not checked live) | site: `scheduled-messages` | `Scheduling` | S | low | C |
 | D23 | Notes on people, server events | Yes | Done [N]: both; events are listed, marked and planned, at a place outside Discord only (not checked live) | site | new | S each | low | D |
 

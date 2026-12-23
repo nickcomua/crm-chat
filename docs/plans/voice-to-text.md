@@ -139,4 +139,26 @@ that load, the fourth much less.
   of it, ten words were found, though the same eleven seconds alone gave 31.
 - A second language in one recording is lost, since the language is decided
   from the start.
-- Not measured: a phone, an x86 machine, a noisy room, and the other packs.
+- Not measured: a phone, a noisy room, and the other packs.
+
+The same recordings on a desktop computer: x86_64, AMD Ryzen 7 5800H (8 cores,
+16 threads), four threads used, load 1.5 to 3.5, the program held to six
+processors and a low priority. Done twice: the times
+differ by about 1 %, and the memory is the higher of the two. Times are of the
+whole program, its start included.
+
+| Language (pack) | Words wrong | Seconds of waiting per second of speech | Seconds of processor per second of speech | Most memory |
+|---|---|---|---|---|
+| English (en-ru-uk) | 7.8 % | 0.033 | 0.075 | 142 MB |
+| Russian (en-ru-uk) | 9.7 % | 0.037 | 0.084 | 186 MB |
+| Ukrainian (en-ru-uk) | 7.8 % | 0.034 | 0.077 | 137 MB |
+| German | 10.7 % | 0.036 | 0.083 | 191 MB |
+| Spanish | 4.5 % | 0.030 | 0.070 | 147 MB |
+| French | 10.3 % | 0.043 | 0.100 | 159 MB |
+
+- So half a minute of speech takes about a second there.
+- The 14 and a half minutes of English: 10.2 % of the words wrong, 19 s,
+  212 MB, the first words after 1.6 s.
+- The waiting cannot be compared with the server's, which was busy; the
+  processor time can, roughly: this computer needs a little over half of it.
+- The program has 5 MB before anything here.

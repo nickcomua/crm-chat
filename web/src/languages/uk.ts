@@ -456,4 +456,13 @@ export const words: Words = {
   'It will not open the account any more, and cannot be put back from here. Remove it?':
     'Він більше не відкриватиме обліковий запис, і повернути його звідси не можна. Прибрати?',
   'Remove the passkey {name}': 'Прибрати ключ доступу {name}',
+
+  // The switch for being seen online.
+  'Show when you’re online': 'Показувати, коли ви онлайн',
+  'On##switch': 'Увімкнено',
+  'Off##switch': 'Вимкнено',
+  'People you follow and anyone you message see when you are online or last were. Turned off, you do not see it of others either.':
+    'Люди, на яких ви підписані, і всі, кому ви пишете, бачать, коли ви онлайн або були востаннє. Якщо вимкнути, ви теж не бачитимете цього в інших.',
+  'Ghost mode is on in this app, so it does not show you as online.':
+    'У цій програмі ввімкнено режим привида, тож вона не показує, що ви онлайн.',
 }

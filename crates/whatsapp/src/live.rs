@@ -339,7 +339,10 @@ pub fn apply(inner: &Arc<Inner>, client: &Arc<Client>, event: &Event) -> Result<
         },
         Event::GroupUpdate(update) => {
             inner.asked_for.forget(&update.group_jid);
-            service::on_group(inner, update)?;
+            if service::on_group(inner, update)? {
+                inner.ask_again(&ids::bare(&update.group_jid).to_string());
+                ask_group_title(inner, client, &update.group_jid);
+            }
             match &*update.action {
                 GroupNotificationAction::Subject { subject, .. } => {
                     let subject = subject.clone();
@@ -375,10 +378,6 @@ pub fn apply(inner: &Arc<Inner>, client: &Arc<Client>, event: &Event) -> Result<
                     if let Some(update) = updates {
                         inner.emit(update);
                     }
-                    Ok(())
-                }
-                GroupNotificationAction::Create { .. } => {
-                    ask_group_title(inner, client, &update.group_jid);
                     Ok(())
                 }
                 _ => Ok(()),

@@ -23,7 +23,8 @@ pub const DELETE_NOTE: Operation = Operation {
 /// What the tray's items are that are notes; anything else in it is left.
 pub const NOTE: &str = "note";
 /// Who sees a note: those who follow this account and whom it follows.
-pub const MUTUAL: &str = "mutual_followers";
+/// The page sends the number, though its own logs say `mutual_followers`.
+const MUTUAL: u8 = 0;
 /// The style of a note of words only.
 const WORDS: u8 = 0;
 
@@ -83,7 +84,7 @@ pub struct WriteVariables<'a> {
 #[derive(Serialize)]
 pub struct NewItem<'a> {
     pub additional_params: NewParams<'a>,
-    pub audience: &'a str,
+    pub audience: u8,
     pub inbox_tray_item_type: &'a str,
 }
 

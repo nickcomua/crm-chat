@@ -459,4 +459,13 @@ export const words: Words = {
   'It will not open the account any more, and cannot be put back from here. Remove it?':
     'Он больше не будет открывать аккаунт, и вернуть его отсюда нельзя. Убрать?',
   'Remove the passkey {name}': 'Убрать ключ доступа {name}',
+
+  // The switch for being seen online.
+  'Show when you’re online': 'Показывать, когда вы онлайн',
+  'On##switch': 'Включено',
+  'Off##switch': 'Выключено',
+  'People you follow and anyone you message see when you are online or last were. Turned off, you do not see it of others either.':
+    'Люди, на которых вы подписаны, и все, кому вы пишете, видят, когда вы онлайн или были в последний раз. Если выключить, вы тоже не увидите этого у других.',
+  'Ghost mode is on in this app, so it does not show you as online.':
+    'В этом приложении включён режим призрака, поэтому оно не показывает, что вы онлайн.',
 }

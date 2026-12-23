@@ -1042,6 +1042,7 @@ mod tests {
             "keep": true,
             "event": "1",
             "come": true,
+            "on": true,
             "thread": {"name": "Lunch"},
             "status": {"kind": "away", "text": ""},
             "device": "d",

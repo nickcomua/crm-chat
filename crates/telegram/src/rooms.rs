@@ -947,16 +947,26 @@ impl Client {
         if chats.chat_ids.is_empty() {
             return Err("There is no chat in this folder you can invite others to".into());
         }
-        let enums::ChatFolderInviteLink::ChatFolderInviteLink(link) =
-            functions::create_chat_folder_invite_link(
+        let mut tries = 1;
+        loop {
+            let made = functions::create_chat_folder_invite_link(
                 folder,
                 String::new(),
-                chats.chat_ids,
+                chats.chat_ids.clone(),
                 client_id,
             )
-            .await
-            .map_err(public_error)?;
-        Ok(link.invite_link)
+            .await;
+            match made {
+                Ok(enums::ChatFolderInviteLink::ChatFolderInviteLink(link)) => {
+                    return Ok(link.invite_link)
+                }
+                Err(error) if folder_on_its_way(&error, tries) => {
+                    tries += 1;
+                    crate::rt::sleep(FOLDER_PAUSE).await;
+                }
+                Err(error) => return Err(public_error(error)),
+            }
+        }
     }
 
     async fn named_chats(&self, id: &str, chats: &[i64], client_id: i32) -> Vec<NamedChat> {
@@ -1199,9 +1209,37 @@ fn other_in(chat: &types::Chat) -> Result<i64, String> {
     }
 }
 
+/// How often a new folder's link is asked for, and the pause between.
+const FOLDER_TRIES: u32 = 10;
+const FOLDER_PAUSE: std::time::Duration = std::time::Duration::from_secs(1);
+
+/// TDLib says a folder is made before it tells Telegram, which knows no such
+/// folder for a moment. Any other error, a wait above all, is final.
+fn folder_on_its_way(error: &types::Error, tries: u32) -> bool {
+    error.message == "FILTER_ID_INVALID" && tries < FOLDER_TRIES
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_a_folder_not_known_yet_is_asked_for_again() {
+        let error = |message: &str| types::Error {
+            code: 400,
+            message: message.to_owned(),
+        };
+        assert!(folder_on_its_way(&error("FILTER_ID_INVALID"), 1));
+        assert!(!folder_on_its_way(
+            &error("FILTER_ID_INVALID"),
+            FOLDER_TRIES
+        ));
+        assert!(!folder_on_its_way(
+            &error("Too Many Requests: retry after 3"),
+            1
+        ));
+        assert!(!folder_on_its_way(&error("CHATLISTS_TOO_MUCH"), 1));
+    }
 
     /// TDLib answers from what it kept and asks Telegram behind it.
     #[test]

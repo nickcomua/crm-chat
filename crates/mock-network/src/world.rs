@@ -1159,7 +1159,9 @@ impl State {
 
     /// A user's presence as others see it.
     pub fn presence(&self, user: &str) -> Presence {
-        if self.online(user) {
+        if user == A && !self.a_shows_activity() {
+            Presence::Hidden
+        } else if self.online(user) {
             Presence::Online
         } else if user == A {
             Presence::Offline {
@@ -2632,20 +2634,33 @@ impl State {
         for key in &touched {
             self.refresh(key);
         }
-        let status = self.presence(user);
-        let dialogs: Vec<String> = self
+        self.tell_statuses(Some(user));
+        self.tick();
+    }
+
+    /// A user's presence as A sees it: nobody's while A's own is off.
+    pub fn presence_for_a(&self, user: &str) -> Presence {
+        if self.a_shows_activity() {
+            self.presence(user)
+        } else {
+            Presence::Off
+        }
+    }
+
+    /// Tells A's devices the presence of `user`, or of all A has chats with.
+    pub fn tell_statuses(&mut self, user: Option<&str>) {
+        let dialogs: Vec<(String, Presence)> = self
             .world
             .chats
             .values()
-            .filter(|c| {
-                c.kind == ChatKind::Dialog
-                    && c.members.iter().any(|m| m == user)
-                    && c.members.iter().any(|m| m == A)
+            .filter(|c| c.kind == ChatKind::Dialog && c.members.iter().any(|m| m == A))
+            .filter_map(|c| {
+                let other = c.members.iter().find(|m| m.as_str() != A)?;
+                user.is_none_or(|user| user == other)
+                    .then(|| (c.key.clone(), self.presence_for_a(other)))
             })
-            .map(|c| c.key.clone())
             .collect();
-        for key in dialogs {
-            let status = status.clone();
+        for (key, status) in dialogs {
             self.tell_a(|_, account| {
                 Some(LiveEvent::Status {
                     chat_id: Self::chat_id(Who::device(account), &key, None),
@@ -2653,7 +2668,6 @@ impl State {
                 })
             });
         }
-        self.tick();
     }
 
     /// Plays (voice, round video) a message; nothing in ghost mode.
