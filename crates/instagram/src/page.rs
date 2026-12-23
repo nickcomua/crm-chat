@@ -48,6 +48,7 @@ use std::time::Duration;
 use base64::Engine;
 use crm_chat_core as core;
 use crm_chat_network::renewal;
+use crm_chat_network::Ghosts;
 use serde::{Deserialize, Serialize};
 use tokio::sync::Notify;
 use tokio::time::Instant;
@@ -117,6 +118,8 @@ pub struct Accounts {
     /// against a stand-in server.
     haste: u32,
     clock: Clock,
+    /// Where ghost mode is on (`Network::ghosts`).
+    pub(crate) ghosts: Ghosts,
 }
 
 type Connected = (Arc<Client>, Viewer);
@@ -1722,6 +1725,7 @@ impl Accounts {
             adopting: tokio::sync::Mutex::new(()),
             haste: 1,
             clock: pace::wall_clock(),
+            ghosts: Ghosts::default(),
         }
     }
 
@@ -2249,6 +2253,19 @@ impl Accounts {
         chat_id: &str,
         message_ids: &[String],
     ) -> Result<(), String> {
+        let telling = self.read_now(id, chat_id, message_ids);
+        self.ghosts
+            .during(id, chat_id, telling)
+            .await
+            .unwrap_or(Ok(()))
+    }
+
+    async fn read_now(
+        &self,
+        id: &str,
+        chat_id: &str,
+        message_ids: &[String],
+    ) -> Result<(), String> {
         // Every way out says why in the log, without ids: the phone's log
         // is where a chat that stays unread is told apart.
         let live = self
@@ -2480,6 +2497,14 @@ impl Accounts {
     /// Marks a whole chat unread as the list's "Mark as unread" does, or
     /// read: the mark goes, and the newest message is marked seen.
     pub async fn set_chat_read(&self, id: &str, chat_id: &str, read: bool) -> Result<(), String> {
+        let telling = self.chat_read_now(id, chat_id, read);
+        self.ghosts
+            .during(id, chat_id, telling)
+            .await
+            .unwrap_or(Ok(()))
+    }
+
+    async fn chat_read_now(&self, id: &str, chat_id: &str, read: bool) -> Result<(), String> {
         let live = self.live(id).await?;
         let thread = local(id, chat_id)?;
         let client = live.client()?;
@@ -3465,6 +3490,27 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn a_read_that_waits_for_the_connection_goes_by_ghost_mode() {
+        let root = temp_root();
+        let accounts = Accounts::new(&root);
+        let account = live(&root);
+        *lock(&account.connection) = core::Connection::Connecting;
+        let mut open = accounts.open.lock().await;
+        open.insert("acc".to_owned(), Arc::new(account));
+        drop(open);
+        let read = ids(&["m1"]);
+        let turned_on = async {
+            tokio::time::sleep(Duration::from_millis(200)).await;
+            let rules = Arc::new(|chat: &str| chat == "acc:901");
+            accounts.ghosts.set("acc", rules);
+        };
+        let both = async { tokio::join!(accounts.mark_read("acc", "acc:901", &read), turned_on) };
+        // Not waiting any more, let alone sent once connected.
+        let both = tokio::time::timeout(Duration::from_secs(5), both).await;
+        assert_eq!(both.expect("over at once").0, Ok(()));
+    }
+
+    #[tokio::test]
     async fn marking_read_with_kept_lines_goes_to_instagram() {
         // An account opened as after a restart: the page sends the ids of
         // the lines it kept, which this run has never seen. It gets past
@@ -3536,6 +3582,7 @@ mod tests {
             adopting: tokio::sync::Mutex::new(()),
             haste: 1,
             clock: tokio_clock(),
+            ghosts: Ghosts::default(),
         };
         (accounts, asked)
     }
