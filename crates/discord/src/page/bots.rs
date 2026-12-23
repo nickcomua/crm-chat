@@ -12,7 +12,7 @@ fn said(error: crate::Error) -> Error {
 }
 
 impl AccountRuntime {
-    fn place(target: &ResolvedTarget) -> Place {
+    fn bot_place(target: &ResolvedTarget) -> Place {
         match &target.forum_topic {
             Some((server, channel)) => Place {
                 channel: channel.clone(),
@@ -45,7 +45,7 @@ impl Bots for Accounts {
             meta.and_then(|meta| meta.app.clone())
         };
         let app = app.ok_or_else(|| Error::new("The button is gone"))?;
-        let place = AccountRuntime::place(&target);
+        let place = AccountRuntime::bot_place(&target);
         let client = rt.client()?;
         client
             .press(&place, message, &app, button)
@@ -56,7 +56,7 @@ impl Bots for Accounts {
 
     async fn bot_menu(&self, id: &str, chat_id: &str) -> Result<BotMenu> {
         let rt = self.active(id).await?;
-        let place = AccountRuntime::place(&rt.resolve_target(chat_id)?);
+        let place = AccountRuntime::bot_place(&rt.resolve_target(chat_id)?);
         let commands = rt.client()?.commands(&place).await.map_err(said)?;
         Ok(menu_of(&commands))
     }
@@ -80,7 +80,7 @@ impl Bots for Accounts {
 
     async fn run_command(&self, id: &str, chat_id: &str, text: &str) -> Result<ButtonAnswer> {
         let rt = self.active(id).await?;
-        let place = AccountRuntime::place(&rt.resolve_target(chat_id)?);
+        let place = AccountRuntime::bot_place(&rt.resolve_target(chat_id)?);
         let text = rt.spelled(text.trim());
         let client = rt.client()?;
         client.run_command(&place, &text).await.map_err(said)?;

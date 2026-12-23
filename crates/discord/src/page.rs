@@ -391,6 +391,8 @@ impl AccountInner {
                 gif: None,
                 told: false,
                 whole: true,
+                extras: None,
+                app: None,
             },
         );
     }
