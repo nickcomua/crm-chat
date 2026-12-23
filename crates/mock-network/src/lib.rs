@@ -132,7 +132,7 @@
 //! | `membership` | `{chat, user?: "a", member: bool}` | `{}` |
 //! | `refuse_send` | `{times?: 1, error?, atOnce?: false}` | `{}`: the network says no to A's next `times` sends; `atOnce`: as an error of the send, whichever network it is |
 //! | `slow_send` | `{seconds, times?: 1}` | `{}`: A's next `times` sends take that long to reach the network; an app that closes meanwhile never sent them |
-//! | `refuse` | `{what: "edit"\|"delete"\|"pin"\|"react"\|"bio"\|"speech"\|…, error?}` | `{}`: the same for A's next edit, deletion, pin, reaction or own bio, or a setting (`settings.rs`) |
+//! | `refuse` | `{what: "edit"\|"delete"\|"pin"\|"react"\|"bio"\|"button"\|"task"\|"speech"\|"media"\|"search"\|…, error?}` | `{}`: the same for A's next edit, deletion, pin, reaction or own bio, or a setting (`settings.rs`) |
 //! | `protect` | `{chat, on?: true}` | `{}`: the chat's messages may not be forwarded |
 //! | `carriage` | `{chat, carriage?: "Rcs"\|"Sms"\|"Mms", noReplies?}` | `{}`: the way the chat's messages go, and whether its sender takes answers (`carriage.rs`) |
 //! | `rcs` | `{on}` | `{}`: RCS is on on the phone, or off (`carriage.rs`) |
@@ -184,6 +184,7 @@
 //! | `change_chat` | `{chat, pinned?, archived?, muted?, markedUnread?, draft?}` | `{}` (A elsewhere's marks) |
 //! | `approve_qr` | `{link?}` | `{}` |
 //! | `end_session` | `{account?}` | `{}` |
+//! | `send_extras`, `set_extras`, `keyboard`, `be_bot`, `mark_task`, `extras` | | a bot's buttons and keyboard, cards, checklists, dice, articles (`extras.rs`) |
 //! | `set_bio` / `set_description` | `{text}` / `{chat, text}` | the text before: the peer's own bio, or what a group or channel says about itself |
 //! | `relate` / `person` / `people_asking` | see [`people`](crate::people): friend requests, follows and blocks, the peer's side |
 //! | `post_story` | `{kind?: "photo"\|"video"\|"text", text?}` | `{id}`: a story for a day |
@@ -214,6 +215,7 @@ mod carriage;
 mod chat_view;
 mod contacts;
 mod control;
+mod extras;
 pub mod format;
 mod groups;
 mod heavy;
@@ -224,6 +226,7 @@ mod peer;
 pub mod people;
 mod places;
 pub mod poses;
+mod rooms;
 pub mod samples;
 mod service;
 mod settings;
@@ -245,8 +248,8 @@ pub const PROTOCOL: &str = "\
 crm-chat mock network: control port (test only)
 POST /world/<op> or /peer/<b|elsewhere|c>/<op> with a JSON body; answers {\"ok\": ...} or {\"error\": ...}.
 chat: \"direct\" | {\"group\": t} | {\"channel\": t} | \"notes\" | {\"topic\": {\"forum\": f, \"topic\": t}} | {\"comments\": {\"channel\": c, \"post\": p}}
-world: reset settings state seed_history seed_heavy traffic protect clock offline lose_network network_back require_action action_done push pushes file sample link membership refuse_send slow_send refuse carriage rcs carrier_texts sims sim speech role refused slow_mode rights account_settings add_device proxy_dead login approve_qr login_page_done tap_emoji end_session notices capabilities save shutdown
-peer: send send_mentioning_a send_media send_album send_sticker send_poll send_location send_contact start_live move_live stop_live vote retract_vote close_poll forward reply edit delete react pin open_content read typing go_offline go_online push_to_a view chats change_chat set_timer approve_qr end_session relate person people_asking set_bio set_description post_story add_post add_photo story_views
+world: reset settings state seed_history seed_heavy traffic protect clock offline lose_network network_back require_action action_done push pushes file sample link membership refuse_send refuse carriage carrier_texts role refused slow_mode rights account_settings add_device proxy_dead login approve_qr login_page_done tap_emoji end_session notices capabilities save speech slow_send rcs sims sim shutdown
+peer: send send_mentioning_a send_media send_album send_sticker send_poll send_location send_contact start_live move_live stop_live vote retract_vote close_poll forward reply edit delete react pin open_content read typing go_offline go_online push_to_a view chats change_chat approve_qr end_session relate person people_asking set_bio set_description post_story add_post add_photo set_timer send_extras set_extras keyboard be_bot mark_task extras story_views
 login window: GET /login, GET /logged-in
 Full description: crates/mock-network/src/lib.rs and docs/plans/network-contract.md, \"The mock network\".
 ";

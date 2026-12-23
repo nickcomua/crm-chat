@@ -94,7 +94,10 @@ pub fn write(text: &str, entities: &[Entity], to: Markup) -> String {
         let until = byte_at(text, entity.offset.saturating_add(entity.length));
         if let EntityKind::TextUrl { url } = &entity.kind {
             let shown = text[from..until].trim();
-            if shown.is_empty() || shown == url || shown.trim_end_matches('/') == url.trim_end_matches('/') {
+            if shown.is_empty()
+                || shown == url
+                || shown.trim_end_matches('/') == url.trim_end_matches('/')
+            {
                 continue;
             }
             if matches!(to, Markup::Telegram | Markup::Discord) {
@@ -227,7 +230,12 @@ fn lines(text: &str, from: Markup, plain: &mut String, entities: &mut Vec<Entity
 }
 
 fn end_quote(entities: &mut Vec<Entity>, start: i32, plain: &str) {
-    push(entities, start, plain.trim_end_matches('\n'), EntityKind::Quote);
+    push(
+        entities,
+        start,
+        plain.trim_end_matches('\n'),
+        EntityKind::Quote,
+    );
 }
 
 fn inline(text: &str, from: Markup, plain: &mut String, entities: &mut Vec<Entity>) {
@@ -280,7 +288,12 @@ fn inline(text: &str, from: Markup, plain: &mut String, entities: &mut Vec<Entit
             if let Some((shown, url, length)) = link(rest) {
                 let start = units(plain);
                 inline(shown, from, plain, entities);
-                push(entities, start, plain, EntityKind::TextUrl { url: url.into() });
+                push(
+                    entities,
+                    start,
+                    plain,
+                    EntityKind::TextUrl { url: url.into() },
+                );
                 at += length;
                 before = Some(')');
                 continue;
@@ -382,8 +395,14 @@ mod tests {
     #[test]
     fn marks_hug_their_words_and_stay_on_their_line() {
         let entities = [entity(0, 9, EntityKind::Bold)];
-        assert_eq!(write("one \ntwo ", &entities, Markup::WhatsApp), "*one* \n*two* ");
-        assert_eq!(write("one \ntwo ", &entities, Markup::Telegram), "**one \ntwo** ");
+        assert_eq!(
+            write("one \ntwo ", &entities, Markup::WhatsApp),
+            "*one* \n*two* "
+        );
+        assert_eq!(
+            write("one \ntwo ", &entities, Markup::Telegram),
+            "**one \ntwo** "
+        );
         let quote = [entity(0, 7, EntityKind::Quote)];
         assert_eq!(write("one\ntwo\nx", &quote, Markup::WhatsApp), "> one\n> two\nx");
         assert_eq!(write("one\ntwo\nx", &quote, Markup::Telegram), "> one\n> two\nx");
@@ -395,7 +414,10 @@ mod tests {
             url: "https://example.org/".into(),
         };
         let link = [entity(0, 19, url)];
-        assert_eq!(write("https://example.org", &link, Markup::Plain), "https://example.org");
+        assert_eq!(
+            write("https://example.org", &link, Markup::Plain),
+            "https://example.org"
+        );
     }
 
     #[test]
@@ -452,7 +474,7 @@ mod tests {
             "2*3*4 = 24",
             "* one\n* two",
             "a * b * c",
-            "__init__.py" ,
+            "__init__.py",
             "*open",
             "~",
             "```",
@@ -463,6 +485,9 @@ mod tests {
         for text in ["snake_case_name", "2*3*4", "* one\n* two", "[x](y)", "**"] {
             assert_eq!(read(text, Markup::Discord).0, text, "{text}");
         }
-        assert_eq!(read("**raw**", Markup::Telegram), ("**raw**".into(), vec![]));
+        assert_eq!(
+            read("**raw**", Markup::Telegram),
+            ("**raw**".into(), vec![])
+        );
     }
 }

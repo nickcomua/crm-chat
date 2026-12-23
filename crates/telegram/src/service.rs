@@ -247,6 +247,8 @@ pub(crate) fn row_words(shared: &Shared, chat: &types::Chat, me: i64) -> Option<
     let sender = super::sender_ref(&last.sender_id);
     event_of(&last.content, &sender)?;
     let mut message: Message = message_from_td(last.clone());
+    // What is a card has the card's words.
+    message.service.as_ref()?;
     let names = shared.people.0.lock().expect("people");
     let name = |person: &mut Sender| {
         let known = match person.id.split_once(':') {

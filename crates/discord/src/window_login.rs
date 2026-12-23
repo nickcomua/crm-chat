@@ -211,7 +211,12 @@ mod tests {
         assert_eq!(session.identity.user_agent, "Real/1.0");
         assert!(session.identity.captured);
         assert_eq!(session.locale, "uk-UA");
-        for text in ["", "aaa.bbb", "my password", "curl 'https://example.com/' -H 'authorization: a.b.c'"] {
+        for text in [
+            "",
+            "aaa.bbb",
+            "my password",
+            "curl 'https://example.com/' -H 'authorization: a.b.c'",
+        ] {
             assert!(read(text).is_none(), "{text}");
         }
     }

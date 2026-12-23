@@ -76,7 +76,7 @@ export const short = value => {
 
 /** The chat list's rows. */
 const readRows = () => {
-  const skip = el => el.matches?.('.bubble-time, [aria-hidden=true]:not(img)')
+  const skip = el => el.matches?.('.tg-name-badge, .bubble-time, [aria-hidden=true]:not(img)')
   const textOf = el => {
     let out = ''
     for (const node of el.childNodes) {
@@ -104,6 +104,7 @@ const readRows = () => {
       marks,
       selected: row.classList.contains('chat-row-selected'),
       archive: row.classList.contains('tg-archive-row'),
+      photo: (row.querySelector('.tg-avatar img')?.naturalWidth ?? 0) > 0,
     }
   })
 }
@@ -120,7 +121,7 @@ const absent = value =>
         : value
 
 const readThread = () => {
-  const skip = el => el.matches?.('.bubble-time, .tg-delivery, .tg-edited-mark, [aria-hidden=true]:not(img)')
+  const skip = el => el.matches?.('.tg-name-badge, .tg-views, .bubble-time, .tg-delivery, .tg-edited-mark, [aria-hidden=true]:not(img)')
   const textOf = el => {
     let out = ''
     for (const node of el.childNodes) {

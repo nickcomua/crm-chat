@@ -3,6 +3,7 @@ import { UiStruct } from 'effect/ui'
 import { Story } from 'effect/ui/testing'
 import { describe, expect, test } from 'vitest'
 
+import { LoadBots } from './botCalls'
 import { type ChatLine, LiveEvent, type StoredFace } from './chatFace'
 import {
   App,
@@ -177,7 +178,10 @@ describe('an Instagram chat left unread says why', () => {
       ).send(Message.ClickedChat({ id: 'tg:1' }))
       expect(pendingArgs(s, 'MarkRead')).toEqual([])
       expect(pendingArgs(s, 'NoteReadSkipped')).toEqual([])
-      s.resolve(LoadPresence, quiet)
+      s.resolve(LoadPresence, quiet).resolve(
+        LoadBots,
+        Message.CompletedQuietly(),
+      )
     }).pipe(Effect.scoped, Effect.runSync)
   })
 })

@@ -87,6 +87,9 @@ pub struct Chat {
     /// messages. 0 when off or not known.
     #[serde(default)]
     pub auto_delete: u32,
+    /// The file number of its picture; `None` when it has none.
+    #[serde(default)]
+    pub photo: Option<i64>,
 }
 
 fn no_receipt() -> Receipt {

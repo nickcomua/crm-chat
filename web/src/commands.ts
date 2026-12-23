@@ -857,6 +857,7 @@ export const SendAlbum = Command.make(
     caption,
     replyTo,
     options,
+    covered,
     batch,
     sending,
     alone,
@@ -875,8 +876,7 @@ export const SendAlbum = Command.make(
         files,
         caption,
         replyTo,
-        batch,
-        options,
+        { batch, covered, options },
       )
       forget(sending === undefined ? [] : [sending])
       return messages

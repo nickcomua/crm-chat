@@ -49,7 +49,10 @@ impl Wanted {
     pub fn login(&self, keys: &Keys) -> Result<WindowLogin> {
         let text = keys.0.first().map(|text| clean(text)).unwrap_or_default();
         if text.is_empty() {
-            return Err(Error::new(format!("Paste your {} session first.", self.name)));
+            return Err(Error::new(format!(
+                "Paste your {} session first.",
+                self.name
+            )));
         }
         let page = Url::parse(&self.page).map_err(|error| Error::new(error.to_string()))?;
         let host = page.host_str().unwrap_or_default().to_owned();
@@ -166,10 +169,17 @@ pub fn token(keys: &Keys, site: &str) -> Option<(String, Option<BrowserIdentity>
     let text = clean(keys.0.first()?);
     let (text, identity) = match Request::read(text) {
         Some(request) => {
-            if !request.host.as_deref().is_some_and(|host| under(host, site)) {
+            if !request
+                .host
+                .as_deref()
+                .is_some_and(|host| under(host, site))
+            {
                 return None;
             }
-            (request.header("authorization")?.to_owned(), request.identity())
+            (
+                request.header("authorization")?.to_owned(),
+                request.identity(),
+            )
         }
         None => (text.to_owned(), None),
     };
@@ -519,7 +529,10 @@ mod tests {
         .expect("a session");
         assert_eq!(
             got(&login),
-            [("sid", "s", ".example.com"), ("token", "t", "chat.example.com")]
+            [
+                ("sid", "s", ".example.com"),
+                ("token", "t", "chat.example.com")
+            ]
         );
         assert_eq!(login.cookies[0].expires, Some(4_102_444_800));
         assert!(login.cookies[0].http_only && login.cookies[0].secure);
@@ -531,7 +544,10 @@ mod tests {
 
     #[test]
     fn a_map_a_list_under_a_name_and_a_header_are_read() {
-        let want = [("sid", "a=b", ".example.com"), ("token", "\"t\"", ".example.com")];
+        let want = [
+            ("sid", "a=b", ".example.com"),
+            ("token", "\"t\"", ".example.com"),
+        ];
         for text in [
             r#"{"sid":"a=b","token":"\"t\"","more":{"x":1}}"#,
             r#"{"cookies":[{"name":"sid","value":"a=b","domain":"example.com"},{"name":"token","value":"\"t\""}]}"#,
@@ -562,8 +578,14 @@ mod tests {
         // A one-line field drops the ends of lines.
         for spaces in [" ", "  "] {
             let line = unix.replace("\n  ", spaces);
-            assert_eq!(got(&read(&line).expect("a session")), got(&read(unix).expect("a session")));
-            assert_eq!(read(&line).expect("a session").identity.user_agent, "Real/1.0");
+            assert_eq!(
+                got(&read(&line).expect("a session")),
+                got(&read(unix).expect("a session"))
+            );
+            assert_eq!(
+                read(&line).expect("a session").identity.user_agent,
+                "Real/1.0"
+            );
         }
         let windows = "curl ^\"https://chat.example.com/^\" ^\r\n  -H ^\"cookie: sid=s^%^20; token=^\\^\"t^\\^\"^\" ^\r\n  -H ^\"User-Agent: Real/2.0^\"";
         let login = read(windows).expect("a session");
@@ -588,8 +610,14 @@ mod tests {
             error("sid=secret; other=secret"),
             "Missing or expired: token. Copy all cookies of example.com while you are logged in there."
         );
-        assert!(error(r#"[{"name":"sid","value":"secret","domain":"example.org"}]"#).starts_with("This is another site's."));
-        assert!(error("curl 'https://example.org/' -b 'sid=secret; token=secret'").starts_with("This is another site's."));
+        assert!(
+            error(r#"[{"name":"sid","value":"secret","domain":"example.org"}]"#)
+                .starts_with("This is another site's.")
+        );
+        assert!(
+            error("curl 'https://example.org/' -b 'sid=secret; token=secret'")
+                .starts_with("This is another site's.")
+        );
         assert!(error("curl 'https://chat.example.com/'").contains("no cookies"));
         assert!(error("  ").contains("first"));
         for text in ["secret", "[secret", "{\"secret\":", "[]", "curl"] {
@@ -601,7 +629,11 @@ mod tests {
     #[test]
     fn a_token_is_read_bare_quoted_or_from_a_request() {
         let read = |text: &str| token(&Keys(vec![text.into()]), "example.com");
-        for text in ["abc.d-e.f_g", " \"abc.d-e.f_g\"\n", "Authorization: abc.d-e.f_g"] {
+        for text in [
+            "abc.d-e.f_g",
+            " \"abc.d-e.f_g\"\n",
+            "Authorization: abc.d-e.f_g",
+        ] {
             assert_eq!(read(text), Some(("abc.d-e.f_g".to_owned(), None)), "{text}");
         }
         let (token, identity) = read(
@@ -610,7 +642,10 @@ mod tests {
         .expect("a token");
         assert_eq!(token, "abc.d.e");
         assert_eq!(identity.expect("a browser").user_agent, "Real/1.0");
-        assert_eq!(read("curl 'https://example.org/' -H 'authorization: abc.d.e'"), None);
+        assert_eq!(
+            read("curl 'https://example.org/' -H 'authorization: abc.d.e'"),
+            None
+        );
         assert_eq!(read("sid=1; token=2"), None);
         assert_eq!(read(""), None);
     }

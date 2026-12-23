@@ -18,8 +18,9 @@ use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use crm_chat_core::{
-    Account, Activity, AuthStep, BigEmoji, Chat, ChatActivity, ChatKind, ChatPreview, Connection,
-    Contact, Entity, Forward, ForwardOrigin, LinkMedia, LiveEvent, Location, Media, MediaKind,
+    Account, Activity, Article, AuthStep, BigEmoji, BotMenu, ButtonAnswer, Chat, ChatActivity,
+    ChatKeyboard, ChatKind, ChatPreview, Connection, Contact, Entity, Extras, Forward,
+    ForwardOrigin, LinkCard, LinkMedia, LinkPreview, LiveEvent, Location, Media, MediaKind,
     Message, Notice, NoticeGroup, Poll, PollOption, Presence, PushAddress, Reaction, Receipt,
     Reply, Schedule, Sender, Sending,
 };
@@ -148,6 +149,10 @@ pub struct Member {
     pub activity: Option<Activity>,
     /// How many activity reports (including stops) the user sent here.
     pub activity_reports: u32,
+    /// Up to which message the user had read at which time, in order
+    /// (`crate::extras`).
+    #[serde(default)]
+    pub reads: Vec<(u64, i32)>,
     /// Out of the user's list until the chat's next message: a private
     /// chat it deleted, or one the other side opened and has not written
     /// in yet.
@@ -168,6 +173,20 @@ pub struct PollData {
     /// Closes by itself at this time; 0 never.
     #[serde(default)]
     pub close_date: i32,
+    /// More about it, and its pictures (`crate::extras`).
+    #[serde(default)]
+    pub about: String,
+    #[serde(default)]
+    pub photo: Option<Media>,
+    #[serde(default)]
+    pub option_photos: Vec<Option<Media>>,
+    /// Others may add options; who added which, by its place.
+    #[serde(default)]
+    pub open: bool,
+    #[serde(default)]
+    pub added: BTreeMap<i32, String>,
+    #[serde(default)]
+    pub voted_at: BTreeMap<String, i32>,
     /// Each voter's chosen options.
     pub votes: BTreeMap<String, Vec<i32>>,
 }
@@ -228,6 +247,24 @@ pub struct Msg {
     pub saved_from: Option<String>,
     pub pinned: bool,
     pub link_media: Option<LinkMedia>,
+    /// The link's card, and what was asked for it (`crate::extras`).
+    #[serde(default)]
+    pub link_preview: Option<LinkPreview>,
+    #[serde(default)]
+    pub link_card: Option<LinkCard>,
+    #[serde(default)]
+    pub extras: Extras,
+    /// All of an article that came cut short.
+    #[serde(default)]
+    pub whole: Option<Article>,
+    /// What the bot answers to its buttons, and those A pressed.
+    #[serde(default)]
+    pub answers: BTreeMap<String, ButtonAnswer>,
+    #[serde(default)]
+    pub pressed: Vec<String>,
+    /// Its pin told the members.
+    #[serde(default)]
+    pub pin_notice: bool,
     /// Deleted by the chat's auto-delete timer at this time.
     pub expires: Option<i32>,
     /// `crate::chat_view`.
@@ -276,6 +313,17 @@ pub struct ChatData {
     /// Who may do what in it (`crate::groups`).
     #[serde(default)]
     pub rights: crate::groups::Rights,
+    /// Its links, tags, topics' states and the like (`crate::rooms`).
+    #[serde(default)]
+    pub room: crate::rooms::Room,
+    /// The other side is a bot: what it offers, the word A started it with,
+    /// and the keyboard it shows (`crate::extras`).
+    #[serde(default)]
+    pub bot: Option<BotMenu>,
+    #[serde(default)]
+    pub started: Option<String>,
+    #[serde(default)]
+    pub keyboard: Option<ChatKeyboard>,
     pub last_seq: u64,
     /// The one of A's accounts whose chat it is; all of them otherwise
     /// (`crate::heavy`).
@@ -324,6 +372,10 @@ impl ChatData {
             one_way: false,
             sim: None,
             rights: Default::default(),
+            room: crate::rooms::Room::default(),
+            bot: None,
+            started: None,
+            keyboard: None,
             last_seq: 0,
             account: None,
             photo: None,
@@ -336,7 +388,7 @@ impl ChatData {
         self.messages.iter().find(|m| m.id == id)
     }
 
-    fn msg_mut(&mut self, id: u64) -> Result<&mut Msg> {
+    pub(crate) fn msg_mut(&mut self, id: u64) -> Result<&mut Msg> {
         self.messages
             .iter_mut()
             .find(|m| m.id == id)
@@ -348,7 +400,7 @@ impl ChatData {
     }
 
     /// The other members.
-    fn others<'a>(&'a self, user: &'a str) -> impl Iterator<Item = &'a String> + 'a {
+    pub(crate) fn others<'a>(&'a self, user: &'a str) -> impl Iterator<Item = &'a String> + 'a {
         self.members.iter().filter(move |m| m.as_str() != user)
     }
 
@@ -427,6 +479,12 @@ pub struct SessionData {
     pub title: String,
     #[serde(default)]
     pub folders: Vec<String>,
+    /// What the folders made here hold, and the order of all of them
+    /// (`crate::rooms`).
+    #[serde(default)]
+    pub folder_rules: BTreeMap<i32, crm_chat_core::FolderRules>,
+    #[serde(default)]
+    pub folder_order: Vec<i32>,
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
@@ -721,6 +779,11 @@ pub struct Content {
     pub service: Option<crm_chat_core::ServiceEvent>,
     pub unshown: Option<String>,
     pub saved_from: Option<String>,
+    pub link_preview: Option<LinkPreview>,
+    pub link_card: Option<LinkCard>,
+    pub extras: Extras,
+    pub whole: Option<Article>,
+    pub answers: BTreeMap<String, ButtonAnswer>,
     /// A big file whose upload takes a while: the message stays pending
     /// (only A has it, marked sending) until `State::finish_upload`.
     pub uploading: bool,
@@ -989,7 +1052,7 @@ impl State {
             .ok_or_else(|| bad(format!("No account {account}")))
     }
 
-    fn session_mut(&mut self, account: &str) -> Result<&mut SessionData> {
+    pub(crate) fn session_mut(&mut self, account: &str) -> Result<&mut SessionData> {
         self.world
             .sessions
             .get_mut(account)
@@ -1127,7 +1190,7 @@ impl State {
         !m.deleted || self.kept_for(chat, m, who)
     }
 
-    fn unread(&self, chat: &ChatData, who: Who, thread: Option<&str>) -> i32 {
+    pub(crate) fn unread(&self, chat: &ChatData, who: Who, thread: Option<&str>) -> i32 {
         self.unread_messages(chat, who, thread).count() as i32
     }
 
@@ -1249,7 +1312,7 @@ impl State {
                 _ => Receipt::None,
             },
             draft: member.draft.clone(),
-            photo: chat.photo,
+            photo: chat.photo.or_else(|| self.photo_on_row(chat, who)),
             mini: chat.mini.clone(),
             title: chat.title_for(who.user),
             kind: chat.kind,
@@ -1283,6 +1346,7 @@ impl State {
             },
             read_inbox: self.mark_of(chat, self.read_mark(chat, who)),
             reactions: self.unseen_reactions(chat, who),
+            badge: chat.room.badge,
         }
     }
 
@@ -1330,6 +1394,11 @@ impl State {
                     percent: if total == 0 { 0 } else { voters * 100 / total },
                     chosen: mine.contains(&index),
                     pending: false,
+                    media: poll.option_photos.get(index as usize).cloned().flatten(),
+                    by: poll.added.get(&index).map(|user| Sender {
+                        id: format!("user:{user}"),
+                        name: name_of(user).into(),
+                    }),
                 }
             })
             .collect();
@@ -1360,6 +1429,9 @@ impl State {
             hidden_results: false,
             restricted: String::new(),
             close_date: poll.close_date,
+            about: poll.about.clone(),
+            media: poll.photo.clone(),
+            can_add: crate::extras::takes_options(poll, closed),
         }
     }
 
@@ -1489,11 +1561,14 @@ impl State {
             location: m.location.clone(),
             contacts: m.contacts.clone(),
             scheduled: m.scheduled,
-            link_preview: None,
+            link_preview: m.link_preview.clone(),
             link_media: m.link_media.clone(),
             carriage: m.carriage,
+            extras: self.extras_of(chat, m, who),
             service: m.service.clone(),
             unshown: m.unshown.clone(),
+            views: chat.room.views.get(&m.id).copied(),
+            author: chat.room.signs.then(|| name_of(&m.from).to_owned()),
         };
         message.tell(&format!("user:{}", who.user));
         message
@@ -1856,6 +1931,11 @@ impl State {
             pending,
             uploading,
             saved_from: content.saved_from,
+            link_preview: content.link_preview,
+            link_card: content.link_card,
+            extras: content.extras,
+            whole: content.whole,
+            answers: content.answers,
             expires,
             carriage,
             extra: content.extra,
@@ -2228,6 +2308,7 @@ impl State {
             .and_then(|a| self.world.sessions.get(a))
             .is_some_and(|s| s.ghost);
         let user = who.user.to_owned();
+        let now = self.now();
         if ghost {
             let account = who.account.unwrap_or_default().to_owned();
             let session = self.session_mut(&account)?;
@@ -2237,6 +2318,9 @@ impl State {
         } else {
             let chat = self.chat_mut(key)?;
             let member = chat.member(&user);
+            if upto > member.read {
+                member.reads.push((upto, now));
+            }
             member.read = member.read.max(upto);
             member.delivered = member.delivered.max(upto);
             member.marked_unread = false;
@@ -2286,7 +2370,7 @@ impl State {
     }
 
     /// Tells A's sessions (but the one that made it) that a message changed.
-    fn message_changed(&mut self, who: Who, key: &str, id: u64) {
+    pub(crate) fn message_changed(&mut self, who: Who, key: &str, id: u64) {
         let from_device = who.account.map(str::to_owned);
         self.tell_a(|state, account| {
             if from_device.as_deref() == Some(account) {
@@ -2303,7 +2387,7 @@ impl State {
                 entities: message.entities,
                 media: message.media,
                 poll: message.poll,
-                link_preview: None,
+                link_preview: message.link_preview,
             })
         });
         self.refresh(key);

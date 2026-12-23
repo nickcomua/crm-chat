@@ -715,6 +715,7 @@ fn preview(account: &str, chat: &Chat, unread: i32, photo: Option<i32>) -> core:
         closed: None,
         read_inbox: String::new(),
         reactions: 0,
+        badge: None,
         sim: None,
     }
 }
@@ -2688,6 +2689,8 @@ impl Live {
             can_translate: false,
             can_pin: false,
             reactions: crm_chat_network::usual_reactions(),
+            can_replace: false,
+            can_see_readers: false,
         }
     }
 

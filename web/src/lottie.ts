@@ -1,4 +1,5 @@
 import * as Effect from 'effect/Effect'
+import * as Queue from 'effect/Queue'
 import * as Schema from 'effect/Schema'
 import * as Stream from 'effect/Stream'
 import { Mount } from 'effect/ui'
@@ -78,10 +79,11 @@ const animationData = (src: string): Promise<unknown> => {
  */
 export const PlayLottie = Mount.makeStream(
   'PlayLottie',
-  { args: { src: Schema.String } },
-  (node: HTMLElement, { src }) =>
-    Stream.callback<never>(
-      Effect.fnUntraced(function* () {
+  // `once`: it stops on its last picture, and says so.
+  { args: { src: Schema.String, once: Schema.optional(Schema.Boolean) } },
+  (node: HTMLElement, { src, once }) =>
+    Stream.callback<'ended'>(
+      Effect.fnUntraced(function* (queue) {
         let stopped = false
         let animation:
           | {
@@ -102,12 +104,15 @@ export const PlayLottie = Mount.makeStream(
           const item = lottie.loadAnimation({
             container: node,
             renderer: 'svg',
-            loop: true,
+            loop: once !== true,
             autoplay: true,
             animationData: data,
             rendererSettings: { className: 'tg-lottie' },
           })
           animation = item
+          item.addEventListener('complete', () => {
+            Queue.offerUnsafe(queue, 'ended')
+          })
           node.dataset['lottie'] = 'playing'
           observer = new IntersectionObserver(entries => {
             for (const entry of entries) {
@@ -123,7 +128,8 @@ export const PlayLottie = Mount.makeStream(
         yield* Effect.acquireRelease(
           Effect.sync(() => {
             start().catch(() => {
-              // The still picture stays.
+              // The still picture stays; nothing is waited for.
+              Queue.offerUnsafe(queue, 'ended')
             })
           }),
           () =>

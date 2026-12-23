@@ -18,7 +18,7 @@ use crate::kept::kept_path;
 use crate::media::{self, Staged, UPLOADS};
 use crate::outbox;
 use crate::rt::blocking;
-use crm_chat_core::{LinkMedia, Media, MediaKind, Message, SharedKind};
+use crm_chat_core::{ForwardHow, LinkMedia, Media, MediaKind, Message, SharedKind};
 
 /// Telegram's longest caption for an account without Premium.
 const CAPTION_LIMIT: usize = 1024;
@@ -202,6 +202,7 @@ pub(crate) async fn send_copies(
     message_id: i64,
     link: &LinkMedia,
     to: i64,
+    how: &ForwardHow,
     client_id: i32,
 ) -> Result<Vec<Message>, String> {
     let text = match functions::get_message(from, message_id, client_id).await {
@@ -213,8 +214,11 @@ pub(crate) async fn send_copies(
     };
     let mut sent = Vec::new();
     let mut caption = text.trim().to_owned();
+    if how.hide_caption {
+        caption.clear();
+    }
     if caption.encode_utf16().count() > CAPTION_LIMIT {
-        sent.extend(crate::actions::forward(from, vec![message_id], to, client_id).await?);
+        sent.extend(crate::actions::forward(from, vec![message_id], to, how, client_id).await?);
         caption.clear();
     }
     let (visual, other): (Vec<&Media>, Vec<&Media>) = link
@@ -313,6 +317,7 @@ async fn stage_copy(
         height: item.height,
         duration: item.duration,
         self_destruct: None,
+        spoiler: false,
         waveform: String::new(),
         thumbnail: None,
         dir,

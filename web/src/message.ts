@@ -27,11 +27,14 @@ import {
 import { chatKeyMessages } from './chatKeySchema'
 import { cloneMessages } from './cloneLoginSchema'
 import { exportMessages } from './exportSchema'
+import { extrasMessages } from './extrasSchema'
+import { finderMessages } from './finderSchema'
 import { formattingMessages } from './formattingSchema'
 import { gifMessages } from './gifsSchema'
 import { joinMessages } from './joinLink'
 import { Snooze, laterMessages } from './laterState'
 import { libraryMessages } from './library'
+import { linkCardMessages } from './linkCardSchema'
 import { linkMediaMessages } from './linkMedia'
 import { LoginMethod } from './login'
 import { lookMessages } from './lookSchema'
@@ -42,11 +45,15 @@ import { outgoingKey } from './outgoingSchema'
 import { ownBioMessages } from './ownBioSchema'
 import { ownPhotoMessages } from './ownPhotosSchema'
 import { peopleMessages } from './people'
+import { pinMessages } from './pinsSchema'
 import { contactMessages, placesMessages } from './places'
 import { pollMessages } from './poll'
 import { proxyMessages } from './proxySchema'
 import { reactionMessages } from './reactionsSchema'
+import { replaceMediaMessages } from './replaceMediaSchema'
 import { replyMessages } from './replySchema'
+import { roomMessages } from './roomsSchema'
+import { rosterMessages } from './rosterSchema'
 import { scheduleMessages } from './scheduled'
 import { SendOptions } from './sendOptions'
 import { sendPreviewMessages } from './sendPreview'
@@ -148,6 +155,13 @@ export const Message = UiSchema.TaggedEnum({
   ...ownPhotoMessages,
   // The account's own bio (ownBioSchema.ts).
   ...ownBioMessages,
+  // Bots, checklists, effects and long posts (extrasSchema.ts).
+  ...extrasMessages,
+  ...linkCardMessages,
+  ...pinMessages,
+  ...rosterMessages,
+  ...finderMessages,
+  ...replaceMediaMessages,
   // An account's settings on its network (accountPanelSchema.ts).
   ...accountPanelMessages,
   // Shared in from another app, and home-screen icons (shareIn.ts).
@@ -187,6 +201,8 @@ export const Message = UiSchema.TaggedEnum({
   ...simMessages,
   // What may be written in the open chat (writingSchema.ts).
   ...writingMessages,
+  // Looking after groups, channels, folders and people (roomsSchema.ts).
+  ...roomMessages,
   // A long bio in a chat's profile: all of it, or its first lines.
   ToggledProfileBio: {},
   UpdatedPhone: { value: Secret },

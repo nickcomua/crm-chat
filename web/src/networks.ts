@@ -179,6 +179,24 @@ export const FEATURES = [
   'writeRules',
   // Running a group or channel: admins, limits, bans, slow mode.
   'moderation',
+  // New channel.
+  'newChannel',
+  // Who is in a group or channel, with each one's part in it.
+  'members',
+  // The name, description and address of a group or channel.
+  'editChat',
+  // A chat's invite links, and the people asking to come in.
+  'inviteLinks',
+  // Emptying a chat: all of it, or a range of days.
+  'clearHistory',
+  // Making folders and changing them.
+  'editFolders',
+  // Groups in common, similar channels and a note on a person.
+  'related',
+  // The order of the pinned chats.
+  'orderPins',
+  // A forum's topics: making them, and changing each.
+  'manageTopics',
   // Stories, always seen unseen.
   'stories',
   // The posts on someone's profile.
@@ -229,6 +247,48 @@ export const FEATURES = [
   'passkeys',
   // A look both people of a chat see.
   'chatThemes',
+  // Putting another picture or file in a sent message.
+  'replaceMedia',
+  // Forwarding without the name of who wrote it.
+  'hideForwardSender',
+  // And without the words under a picture.
+  'hideForwardCaption',
+  // Several pinned messages in a chat, and all of them in a list.
+  'manyPins',
+  // Pinning with a notification to everyone.
+  'pinNotice',
+  // Searching by kind, sender and date, to the last message.
+  'searchFilters',
+  // Posts of public channels the account is not in.
+  'publicPosts',
+  // A chat's calendar: jump to a day.
+  'jumpToDate',
+  // Polls that take options from those who vote.
+  'openPolls',
+  // Pictures in polls.
+  'pollPhotos',
+  // Bots' buttons, keyboards and commands.
+  'bots',
+  // Who has read a message, and when.
+  'readBy',
+  // The card of a link before sending, and sending without it.
+  'linkCard',
+  // That card big or small, over the text or under it.
+  'linkCardLayout',
+  // Ticking and adding to checklists.
+  'checklists',
+  // Messages with an effect.
+  'messageEffects',
+  // Long posts and pages read in the app.
+  'articles',
+  // A covered photo or video.
+  'mediaCover',
+  // A photo or video to be seen once.
+  'viewOnce',
+  // One that goes some seconds after it is opened.
+  'mediaTimer',
+  // A die, dart or ball thrown by sending its emoji.
+  'dice',
 ] as const
 export const Feature = Schema.Literals(FEATURES)
 export type Feature = typeof Feature.Type

@@ -214,7 +214,7 @@ pub(crate) fn preview(account: &str, chat: &model::Chat) -> core::ChatPreview {
         unread: i32::try_from(chat.unread).unwrap_or(i32::MAX),
         receipt: receipt(chat.receipt),
         draft: chat.draft.clone(),
-        photo: None,
+        photo: chat.photo.and_then(|file| i32::try_from(file).ok()),
         mini: None,
         title: chat.title.clone(),
         kind: kind(chat.kind),
@@ -235,6 +235,7 @@ pub(crate) fn preview(account: &str, chat: &model::Chat) -> core::ChatPreview {
         read_inbox: String::new(),
         reactions: 0,
         closed: (chat.kind == model::ChatKind::Channel).then_some(core::Closed::AdminsOnly),
+        badge: None,
         sim: None,
     }
 }
@@ -1521,7 +1522,7 @@ impl Accounts {
             .read(|db| db.file(i64::from(file_id)))
             .map_err(|error| error.to_string())?
             .ok_or("FILE_NOT_FOUND")?;
-        if let Some(key) = chat.strip_prefix(crate::people::PHOTO) {
+        if let Some(key) = chat.strip_prefix(crate::pictures::PHOTO) {
             return self.picture_path(id, key, &message).await;
         }
         // The page shows how far it is, under the file's id.
@@ -1754,6 +1755,7 @@ mod tests {
     #[test]
     fn a_chat_row() {
         let chat = model::Chat {
+            photo: Some(7),
             auto_delete: 0,
             id: "15552223333@s.whatsapp.net".into(),
             title: "Sam".into(),
@@ -1775,6 +1777,7 @@ mod tests {
         assert_eq!(row.receipt, core::Receipt::Delivered);
         assert_eq!(row.id, "acc:15552223333@s.whatsapp.net");
         assert_eq!((row.unread, row.date), (2, 1_700_000_000));
+        assert_eq!(row.photo, Some(7));
         assert_eq!(row.read_outbox, "1699999000");
         assert_eq!(row.draft, "soon");
         assert_eq!(row.order, "1700000000");

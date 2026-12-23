@@ -23,7 +23,8 @@ use crate::model::Update;
 use crate::store::{Db, MessageRow};
 use crate::view::{self, ME};
 use crate::{
-    ids, parse_chat, store_error, timers, wa_error, ChatKind, Error, Message, Receipt, WhatsApp, ACK_WAIT,
+    ids, parse_chat, store_error, timers, wa_error, ChatKind, Error, Message, Receipt, WhatsApp,
+    ACK_WAIT,
 };
 
 /// WhatsApp's limits, as its apps have them.

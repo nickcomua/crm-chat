@@ -91,6 +91,7 @@ impl MockNetwork {
                 None => A.to_owned(),
             };
             change(state, &owner)?;
+            state.photos_changed(&owner);
             Ok(state.photo_page(&owner))
         })
     }
@@ -161,6 +162,12 @@ mod tests {
             "data": "aGk=",
         }))
         .expect("an upload")
+    }
+
+    /// The photo's file on a chat's row.
+    async fn row_photo(network: &MockNetwork, chat: &str) -> Option<i32> {
+        let rows = network.chat_previews("a").await.expect("rows");
+        rows.into_iter().find(|row| row.id == chat)?.photo
     }
 
     fn photo(id: &str) -> PhotoData {
@@ -242,6 +249,9 @@ mod tests {
             .await
             .expect("set");
         assert_eq!(set.photos.len(), 1);
+        // The chat list shows it.
+        let shown = set.photos[0].media.as_ref().map(|media| media.file_id);
+        assert_eq!(row_photo(&network, &made.id).await, shown);
         assert_eq!(
             network
                 .chat_photos("a", &made.id, None)
@@ -254,6 +264,7 @@ mod tests {
             .await
             .expect("deleted");
         assert!(gone.photos.is_empty());
+        assert_eq!(row_photo(&network, &made.id).await, None);
         let _ = std::fs::remove_dir_all(root);
     }
 }

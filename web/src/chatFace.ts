@@ -3,11 +3,17 @@ import { UiSchema } from 'effect/ui'
 
 import { ChatActivity } from './activity'
 import { Carriage, Closed } from './carriageSchema'
+import { ChatKeyboard, Extras } from './extrasSchema'
 import type { ChatKind } from './generated/core'
 import { Contact, Location } from './places'
 import { Poll } from './poll'
 import { Schedule } from './sendOptions'
 import { SimCard } from './simsSchema'
+
+// `extrasSchema.ts` imports this module: whichever comes first, these are made
+// when they are used.
+const extras = Schema.suspend((): typeof Extras => Extras)
+const keyboard = Schema.suspend((): typeof ChatKeyboard => ChatKeyboard)
 
 export const MediaKind = Schema.Literals([
   'photo',
@@ -72,6 +78,8 @@ export const LinkPreview = Schema.Struct({
   large: Schema.optional(Schema.Boolean),
   mediaAbove: Schema.optional(Schema.Boolean),
   aboveText: Schema.optional(Schema.Boolean),
+  // The page can be read in the app (articleView.ts).
+  article: Schema.optional(Schema.Boolean),
 })
 export type LinkPreview = typeof LinkPreview.Type
 
@@ -231,12 +239,18 @@ export const ChatLine = Schema.Struct({
   linkMedia: Schema.optional(LinkMedia),
   // The way it went, where the network has more than one (carriage.ts).
   carriage: Schema.optional(Carriage),
+  // A bot's buttons, a card, a checklist, a die, an effect, a long post
+  // (extrasSchema.ts).
+  extras: Schema.optional(extras),
   // What happened in the chat rather than what somebody wrote: a grey line
   // with `text` as its words (crates/core's `ServiceEvent`).
   service: Schema.optional(ServiceEvent),
   // The name of a kind of message the client cannot show yet; `text` is
   // what it says besides, or the name again.
   unshown: Schema.optional(Schema.String),
+  // How many saw a channel's post, and who wrote it where the channel says.
+  views: Schema.optional(Schema.Number),
+  author: Schema.optional(Schema.String),
 })
 export type ChatLine = typeof ChatLine.Type
 
@@ -257,12 +271,31 @@ export const SharedTab = Schema.Literals([
 ])
 export type SharedTab = typeof SharedTab.Type
 
+/** What stands after a name: checked, paying, or a warning. */
+export const Badge = Schema.Literals(['Verified', 'Premium', 'Scam', 'Fake'])
+export type Badge = typeof Badge.Type
+
+export const Birthday = Schema.Struct({
+  day: Schema.Number,
+  month: Schema.Number,
+  year: Schema.optional(Schema.Number),
+})
+export type Birthday = typeof Birthday.Type
+
 /** Who or what a chat is (crates/telegram's `ChatProfile`). */
 export const ProfileInfo = Schema.Struct({
   username: Schema.String,
   phone: Schema.String,
   bio: Schema.String,
   members: Schema.Number,
+  // How many of them are online now, where the network says.
+  online: Schema.optional(Schema.Number),
+  badge: Schema.optional(Badge),
+  birthday: Schema.optional(Birthday),
+  // This account's own words on the person (rooms.ts).
+  note: Schema.optional(Schema.String),
+  // How many groups both are in.
+  common: Schema.optional(Schema.Number),
 })
 export type ProfileInfo = typeof ProfileInfo.Type
 
@@ -435,6 +468,8 @@ export const StoredFace = Schema.Struct({
   // (carriage.ts).
   carriage: Schema.optional(Carriage),
   closed: Schema.optional(Closed),
+  // What stands after its name.
+  badge: Schema.optional(Badge),
   // The SIM card it goes by, where the phone has several (sims.ts).
   sim: Schema.optional(SimCard),
 })
@@ -473,6 +508,7 @@ export type ChatFace = {
   readonly thread?: string | undefined
   readonly carriage?: Carriage | undefined
   readonly closed?: Closed | undefined
+  readonly badge?: Badge | undefined
   readonly sim?: SimCard | undefined
 }
 
@@ -648,6 +684,17 @@ export const LiveEvent = UiSchema.TaggedEnum({
     // Telegram often adds a link's preview after the message arrives.
     linkPreview: Schema.optional(LinkPreview),
   },
+  // A message's extras changed: all of them, or none left.
+  Extras: {
+    chatId: Schema.String,
+    messageId: Schema.String,
+    extras: Schema.optional(extras),
+  },
+  // The keyboard a bot shows in a chat; none takes it away.
+  Keyboard: {
+    chatId: Schema.String,
+    keyboard: Schema.optional(keyboard),
+  },
   // A live location moved or ended (places.ts).
   Location: {
     chatId: Schema.String,
@@ -665,6 +712,18 @@ export const LiveEvent = UiSchema.TaggedEnum({
   WasEdited: { chatId: Schema.String, messageId: Schema.String },
   // What the account may write in the chat changed (writing.ts).
   Rules: { chatId: Schema.String },
+  // How many of a group are online now, and are in it (rooms.ts).
+  Headcount: {
+    chatId: Schema.String,
+    online: Schema.Number,
+    members: Schema.optional(Schema.Number),
+  },
+  // How many saw a channel's post.
+  Views: {
+    chatId: Schema.String,
+    messageId: Schema.String,
+    views: Schema.Number,
+  },
   Reactions: {
     chatId: Schema.String,
     messageId: Schema.String,
@@ -749,6 +808,17 @@ export const kindStatus: Record<ChatKind, string> = {
   Group: 'group',
   Channel: 'channel',
   Saved: '',
+}
+
+/** "950", "1.2K", "3M": a count where there is little room. */
+export const shortCount = (count: number): string => {
+  const short = (value: number, unit: string) =>
+    `${String(Math.floor(value * 10) / 10)}${unit}`
+  return count < 1000
+    ? String(count)
+    : count < 1_000_000
+      ? short(count / 1000, 'K')
+      : short(count / 1_000_000, 'M')
 }
 
 /** HH:MM in local time for a Unix timestamp, '' when there is none. */

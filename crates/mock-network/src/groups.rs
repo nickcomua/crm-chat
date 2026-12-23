@@ -10,14 +10,15 @@
 //! | `role` | `{chat, user?: "a", role: Role}` | `{}`: the owner makes `user` that (`{"_tag": "Admin", "rights": ["Post"]}`) |
 //! | `refused` | `{chat, refused: [MemberRight]}` | `{}`: what plain members may not do from now on |
 //! | `slow_mode` | `{chat, seconds}` | `{}` |
-//! | `own_group` | `{title}` | `{}`: a group of B's with A in it, unless there is one |
+//! | `own_group` | `{title, owner?: "b", forum?}` | `{}`: a group of B's with A in it (or of A's with B in it), unless there is one |
 //! | `rights` | `{chat}` | `{owner, admins, limited, refused, slow}` |
 
 use std::collections::BTreeMap;
 
 use async_trait::async_trait;
 use crm_chat_core::{
-    AdminRight, ChatKind, Closed, LiveEvent, MediaKind, MemberRight, Role, WriteRule,
+    AdminLog, AdminRight, ChatKind, Closed, GroupRules, LiveEvent, MediaKind, MemberRight, Role,
+    ServiceEvent, WriteRule,
 };
 use crm_chat_network::{Error, Moderation, Result, WriteRules};
 use serde::{Deserialize, Serialize};
@@ -25,7 +26,7 @@ use serde_json::{json, Value};
 
 use crate::control::{arg, arg_or, place};
 use crate::network::new_chat;
-use crate::world::{ChatData, Content, State, Who, A, B};
+use crate::world::{name_of, ChatData, Content, State, Who, A, B};
 use crate::MockNetwork;
 
 /// A chat's rights beside its owner, who may do everything.
@@ -210,8 +211,36 @@ impl Moderation for MockNetwork {
             Role::Owner | Role::Admin { .. } => AdminRight::AddAdmins,
             _ => AdminRight::Ban,
         };
+        let name = name_of(user_of(user));
+        let text = match &role {
+            Role::Owner | Role::Admin { .. } => format!("made {name} an admin"),
+            Role::Member => format!("gave {name} a plain member's rights"),
+            Role::Restricted { .. } => format!("restricted {name}"),
+            Role::Banned { .. } => format!("banned {name}"),
+            Role::Left => format!("removed {name}"),
+        };
         self.as_admin(id, chat_id, right, |state, key| {
+            let removed = matches!(role, Role::Left | Role::Banned { .. });
+            if removed && state.chat(key)?.members.iter().any(|m| m == user_of(user)) {
+                let who = vec![crm_chat_core::Sender {
+                    id: format!("user:{}", user_of(user)),
+                    name: name.into(),
+                }];
+                state.tell_line(Who::device(id), key, ServiceEvent::Removed { who })?;
+            }
             state.set_role(key, user_of(user), role)
+        })?;
+        self.note_done(id, chat_id, text)
+    }
+
+    async fn group_rules(&self, id: &str, chat_id: &str) -> Result<GroupRules> {
+        let (key, _) = self.chat(id, chat_id)?;
+        self.read(|state| {
+            let rights = &state.chat(&key)?.rights;
+            Ok(GroupRules {
+                refused: rights.refused.clone(),
+                slow: rights.slow,
+            })
         })
     }
 
@@ -220,7 +249,8 @@ impl Moderation for MockNetwork {
             state.chat_mut(key)?.rights.refused = refused.to_vec();
             state.rights_changed(key);
             Ok(())
-        })
+        })?;
+        self.note_done(id, chat_id, "changed what members may do".into())
     }
 
     async fn set_slow_mode(&self, id: &str, chat_id: &str, seconds: i32) -> Result<()> {
@@ -228,7 +258,16 @@ impl Moderation for MockNetwork {
             state.chat_mut(key)?.rights.slow = seconds.max(0);
             state.rights_changed(key);
             Ok(())
-        })
+        })?;
+        self.note_done(id, chat_id, "changed slow mode".into())
+    }
+
+    async fn set_tag(&self, id: &str, chat_id: &str, user: &str, tag: &str) -> Result<()> {
+        self.tag(id, chat_id, user, tag)
+    }
+
+    async fn admin_log(&self, id: &str, chat_id: &str, next: Option<&str>) -> Result<AdminLog> {
+        self.done_lately(id, chat_id, next)
     }
 }
 
@@ -243,14 +282,21 @@ pub(crate) fn world_op(network: &MockNetwork, op: &str, body: &Value) -> Option<
 
 fn own_group(network: &MockNetwork, body: &Value) -> Result<Value> {
     let title: String = arg(body, "title")?;
+    let owner: String = arg_or(body, "owner", B.to_owned())?;
+    let forum: bool = arg_or(body, "forum", false)?;
+    let other = if owner == A { B } else { A };
     network.write(|state| {
         if state.world.chats.values().any(|chat| chat.title == title) {
             return Ok(json!({}));
         }
         let key = format!("own-{}", title.to_lowercase().replace(' ', "-"));
-        let mut chat = new_chat(&key, ChatKind::Group, &title, B);
-        chat.members.push(A.to_owned());
-        chat.users.insert(A.to_owned(), Default::default());
+        let mut chat = new_chat(&key, ChatKind::Group, &title, &owner);
+        chat.members.push(other.to_owned());
+        chat.users.insert(other.to_owned(), Default::default());
+        if forum {
+            chat.forum = true;
+            chat.topics.insert(1, "General".into());
+        }
         state.world.seq += 1;
         chat.last_seq = state.world.seq;
         state.world.chats.insert(key.clone(), chat);

@@ -2031,8 +2031,11 @@ fn convert_message(
         link_preview: None,
         link_media: None,
         carriage: None,
+        extras: None,
         service: None,
         unshown: None,
+        views: None,
+        author: None,
     };
     let mut parts = Vec::with_capacity(msg.media.len().max(1));
     for (at, file) in msg.media.iter().enumerate().skip(1) {
@@ -2111,6 +2114,7 @@ fn convert_preview(
         },
         carriage: None,
         closed: None,
+        badge: None,
         sim: None,
     }
 }
@@ -3373,6 +3377,8 @@ impl Accounts {
                 .into_iter()
                 .map(ToOwned::to_owned)
                 .collect(),
+                can_replace: false,
+                can_see_readers: false,
         })
     }
 
@@ -4723,7 +4729,11 @@ mod tests {
         assert_eq!(inner.part_ids("unseen").len(), MAX_FILES);
 
         // One file, or none, is no album.
-        let one = convert_message(&with_files("", vec![three_files().remove(0)]), None, &mut inner);
+        let one = convert_message(
+            &with_files("", vec![three_files().remove(0)]),
+            None,
+            &mut inner,
+        );
         assert_eq!((one.len(), &one[0].album), (1, &None));
         let none = convert_message(&with_files("hi", Vec::new()), None, &mut inner);
         assert_eq!((none.len(), none[0].text.as_str()), (1, "hi"));

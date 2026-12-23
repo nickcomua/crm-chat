@@ -6,13 +6,13 @@
 use std::sync::{Arc, OnceLock};
 
 use crm_chat_messenger::page::Accounts;
-use crm_chat_network::LoginMethod;
 use crm_chat_messenger::ReceiptPolicy;
+use crm_chat_network::LoginMethod;
 use tauri::Manager;
 
 use crate::networks::Handler;
-use crate::paste_login::{self, Again};
 use crate::on_heap;
+use crate::paste_login::{self, Again};
 
 static ACCOUNTS: OnceLock<Arc<Accounts>> = OnceLock::new();
 
@@ -79,7 +79,10 @@ pub(crate) async fn messenger_begin_login(
             Some(again) => accounts.device(again)?.map(|(user, _)| user),
             None => None,
         };
-        let again = Again { cookie: "c_user", user };
+        let again = Again {
+            cookie: "c_user",
+            user,
+        };
         let page = &crate::messenger_login::LOGIN;
         let wanted = crm_chat_messenger::network::pasted();
         paste_login::begin(&app, &*accounts, page, &id, keys, Some((wanted, again))).await

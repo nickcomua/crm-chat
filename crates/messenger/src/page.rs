@@ -444,6 +444,7 @@ fn preview(account: &str, chat: &Chat, read_outbox: i64) -> core::ChatPreview {
         read_inbox: String::new(),
         reactions: 0,
         closed: (chat.kind == ChatKind::Channel).then_some(core::Closed::AdminsOnly),
+        badge: None,
         sim: None,
     }
 }
@@ -471,7 +472,13 @@ fn account_of(id: &str, live: &Live, dir: &Path) -> core::Account {
 }
 
 impl Live {
-    fn new(id: &str, source: Source, connection: core::Connection, pacer: Arc<Pacer>, dir: &Path) -> Self {
+    fn new(
+        id: &str,
+        source: Source,
+        connection: core::Connection,
+        pacer: Arc<Pacer>,
+        dir: &Path,
+    ) -> Self {
         Self {
             texts: KeptTexts::of(dir),
             pacer,
@@ -1311,9 +1318,21 @@ impl Accounts {
         let kept = Source::Kept(Box::new(Kept::open(&dir, &session.user_id).map_err(text)?));
         let pacer = Arc::new(Pacer::open(&dir, self.clock.clone()));
         let live = if dir.join(LOGGED_OUT).is_file() {
-            Arc::new(Live::new(id, kept, core::Connection::LoggedOut, pacer, &dir))
+            Arc::new(Live::new(
+                id,
+                kept,
+                core::Connection::LoggedOut,
+                pacer,
+                &dir,
+            ))
         } else {
-            let live = Arc::new(Live::new(id, kept, core::Connection::Connecting, pacer, &dir));
+            let live = Arc::new(Live::new(
+                id,
+                kept,
+                core::Connection::Connecting,
+                pacer,
+                &dir,
+            ));
             self.run(&live, None);
             live
         };
@@ -2625,7 +2644,13 @@ mod tests {
         let kept = saved_account("a");
         let source = Source::Kept(Box::new(Kept::open(&kept.join("a"), "9").expect("opens")));
         let pacer = Arc::new(Pacer::open(&kept.join("a"), pace::wall_clock()));
-        let live = Arc::new(Live::new("a", source, core::Connection::Ready, pacer, &kept.join("a")));
+        let live = Arc::new(Live::new(
+            "a",
+            source,
+            core::Connection::Ready,
+            pacer,
+            &kept.join("a"),
+        ));
         let stopped = Arc::new(AtomicU64::new(0));
         let work = tokio::spawn({
             let (live, stopped) = (live.clone(), stopped.clone());

@@ -7,6 +7,7 @@ import { expect, test } from 'vitest'
 // First, as in the app: reactions.ts and main.ts import each other.
 import './main'
 import { React, StoreSettings } from './commands'
+import { FindReactionEffect } from './effects'
 import { App, Message, type Model, initialModel } from './main'
 import {
   LoadQuickReaction,
@@ -67,7 +68,11 @@ test("the double tap gives the account's own reaction, asked for once", () => {
       '👍',
       '🔥',
     ])
-    expect(s.pending.map(({ command }) => command.name)).toEqual(['React'])
+    expect(s.pending.map(({ command }) => command.name)).toEqual([
+      'FindReactionEffect',
+      'React',
+    ])
+    s.resolve(FindReactionEffect, quiet)
     s.resolve(React, quiet)
     // Another one chosen, and refused by the network.
     s.send(Message.ChoseQuickReaction({ emoji: '👏' }))

@@ -60,6 +60,23 @@ pub async fn shows_unread(w: &mut World, a: Args) -> Result<()> {
     })
 }
 
+/// The row names a photo, and its file comes: a network may find out only
+/// then that there is none (WhatsApp).
+pub async fn row_has_photo(w: &mut World, a: Args) -> Result<()> {
+    let chat = a.chat(0)?;
+    eventually!(a.bound(), {
+        let photo = w
+            .row(&chat)
+            .await?
+            .photo
+            .ok_or_else(|| anyhow!("{chat} has no photo in the chat list"))?;
+        let path = w.a.file_path(&w.aid, photo).await?;
+        let size = tokio::fs::metadata(&path).await?.len();
+        ensure!(size > 0, "the photo of {chat} is an empty file");
+        Ok(())
+    })
+}
+
 pub async fn is_state(w: &mut World, a: Args, elsewhere: bool) -> Result<()> {
     let chat = a.chat(0)?;
     let state = State::parse(a.text(1))?;

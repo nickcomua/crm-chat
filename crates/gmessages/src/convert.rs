@@ -185,8 +185,7 @@ fn known(person: &wire::Person) -> Value {
 pub fn sender_in(chat: &Chat) -> String {
     let chosen = chat.extra.get("chosen").and_then(|one| one.get("id"));
     let id = chosen.or_else(|| chat.extra.get("me"));
-    id.and_then(Value::as_str)
-        .unwrap_or_default().to_owned()
+    id.and_then(Value::as_str).unwrap_or_default().to_owned()
 }
 
 /// The SIM a chat goes through.

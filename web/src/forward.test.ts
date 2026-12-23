@@ -7,6 +7,7 @@ import { HtmlLocator, HtmlScene } from 'effect/ui/html/testing'
 import { Locator, Story } from 'effect/ui/testing'
 import { expect, test } from 'vitest'
 
+import { plainForward } from './across'
 import type { ChatLine, StoredFace } from './chatFace'
 import { EmojiField } from './emojiField'
 import { ForwardAcross, WatchForward } from './forward'
@@ -65,6 +66,7 @@ const picking: Model = UiStruct.evolve(initialModel, {
     messageIds: ['1048576', '2097152'],
     query: '',
     picked: [],
+    how: plainForward,
   }),
 })
 
@@ -111,6 +113,78 @@ test('messages go to several chats of several networks, each on its own', () => 
     ).resolve(WatchForward, Message.GotForwardStage({ job: 'f2' }))
     expect(s.model.forwards).toEqual([])
     expect(s.model.notice).toBe('Forwarded to 2 chats')
+  }).pipe(Effect.scoped, Effect.runSync)
+})
+
+/** A photo with words under it, which hides its sender and them. */
+const captioned: Model = UiStruct.evolve(picking, {
+  faces: [
+    face('a:1', [
+      {
+        ...line('3145728', 'words'),
+        media: {
+          kind: 'photo',
+          fileId: 3,
+          width: 1,
+          height: 1,
+          duration: 0,
+          name: '',
+          mime: 'image/jpeg',
+          size: 1,
+          caption: 'words',
+          secret: false,
+          spoiler: false,
+        },
+      },
+    ]),
+    face('a:2', []),
+    face('w:1', []),
+  ],
+  forward: Option.some({
+    fromChatId: 'a:1',
+    messageIds: ['3145728'],
+    query: '',
+    picked: [],
+    how: plainForward,
+  }),
+})
+
+test('the picker offers to hide the sender and captions, and a comment', () => {
+  Effect.gen(function* () {
+    const s = yield* HtmlScene.make(App, {})
+    const box = (name: string) => HtmlLocator.role('checkbox', { name })
+    s.given(captioned)
+      // Captions go only with the sender.
+      .click(box('Leave out captions'))
+      .expect(box('Hide the sender'))
+      .toBeChecked()
+      .type(HtmlLocator.role('textbox', { name: 'Comment' }), 'look')
+      .expect(HtmlLocator.role('textbox', { name: 'Comment' }))
+      .toHaveValue('look')
+  }).pipe(Effect.scoped, Effect.runSync)
+})
+
+test('a comment and what is hidden go along, the comment only once', () => {
+  Effect.gen(function* () {
+    const s = yield* Story.make(App, {})
+    const how = { hideSender: true, hideCaption: true, comment: 'look' }
+    s.given(captioned)
+      .send(Message.ChoseForwardHow({ how }))
+      .send(Message.ToggledForwardChat({ chatId: 'w:1' }))
+      .send(Message.ClickedForwardPicked())
+    expect(s.model.forwards.map(run => run.how)).toEqual([how])
+    // The comment went, the photo did not: only the photo goes again.
+    s.resolve(
+      ForwardAcross,
+      Message.FinishedForward({
+        job: 'f1',
+        sent: [line('9', 'look')],
+        failed: [{ message: '3145728', error: 'Too large.' }],
+      }),
+    ).resolve(WatchForward, Message.GotForwardStage({ job: 'f1' }))
+    expect(s.model.forwards.map(run => run.how)).toEqual([
+      { ...how, comment: '' },
+    ])
   }).pipe(Effect.scoped, Effect.runSync)
 })
 
@@ -161,6 +235,7 @@ test('the tray says what is on its way, and what did not go and why', () => {
             to: { accountId: 'w', chatId: 'w:1' },
             title: 'Bob',
             lines,
+            how: plainForward,
             state: 'Sending',
             stage: { done: 1, of: 2, step: 'fetch', file: 7 },
             failed: [],
@@ -171,6 +246,7 @@ test('the tray says what is on its way, and what did not go and why', () => {
             to: { accountId: 'a', chatId: 'a:2' },
             title: 'Team',
             lines,
+            how: plainForward,
             state: 'Failed',
             failed: [{ message: '1048576', error: 'Protected.' }],
           },

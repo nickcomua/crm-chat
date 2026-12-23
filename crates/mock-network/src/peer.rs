@@ -610,10 +610,10 @@ impl Peer for MockPeer {
     }
 
     async fn send_poll(&self, chat: &Conversation, poll: &NewPoll) -> Result<String> {
-        self.post(
-            &Place::from(chat),
-            poll_content(poll, &SendOptions::default()),
-        )
+        let content = self
+            .network
+            .write(|state| poll_content(state, poll, &SendOptions::default()))?;
+        self.post(&Place::from(chat), content)
     }
 
     async fn vote(&self, chat: &Conversation, question: &str, option: &str) -> Result<()> {

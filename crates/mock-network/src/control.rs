@@ -261,6 +261,7 @@ async fn world(network: &MockNetwork, op: &str, body: Value) -> Result<Value> {
     if let Some(answer) = crate::carriage::world_op(network, op, &body)
         .or_else(|| crate::groups::world_op(network, op, &body))
         .or_else(|| crate::service::world_op(network, op, &body))
+        .or_else(|| crate::rooms::world_op(network, op, &body))
     {
         return answer;
     }
@@ -499,8 +500,8 @@ async fn world(network: &MockNetwork, op: &str, body: Value) -> Result<Value> {
         "refuse" => {
             let what: String = arg(&body, "what")?;
             if ![
-                "edit", "delete", "pin", "react", "bio", "device", "details", "privacy",
-                "password", "email", "proxy", "storage", "speech",
+                "edit", "delete", "pin", "react", "bio", "speech", "device", "details", "privacy",
+                "password", "email", "proxy", "storage", "button", "task", "media", "search",
             ]
             .contains(&what.as_str()) {
                 return Err(Error::new(format!("Cannot refuse {what:?}")));
@@ -600,6 +601,9 @@ async fn peer_op(
         return Some(answer);
     }
     if let Some(answer) = crate::bio::peer_op(peer, op, &body) {
+        return Some(answer);
+    }
+    if let Some(answer) = crate::extras::peer_op(peer, op, &body) {
         return Some(answer);
     }
     if let Some(answer) = crate::stories::peer_op(peer, op, &body) {
