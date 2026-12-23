@@ -9,7 +9,7 @@ import { watchFocus } from './pageFocus'
 import { listenForNotifiedChats } from './push'
 import { sideScrollOnWheel } from './sideScroll'
 import { watchRemovedVideos } from './videoTeardown'
-import { watchLoops } from './webKitGtk'
+import { markWebKitGtk, watchLoops } from './webKitGtk'
 import { keptLanguage, loadLanguage } from './words'
 
 /**
@@ -22,6 +22,7 @@ export const start = (around: Layer.Layer<never> = Layer.empty): void => {
   watchOpenings(document)
   watchFocus(document)
   forgetChosenFiles(document)
+  markWebKitGtk(document.documentElement)
   watchLoops(document)
   // The desktop app asks for this before it quits.
   Reflect.set(globalThis, 'crmLetGoOfAll', () => letGoOfAll(document))

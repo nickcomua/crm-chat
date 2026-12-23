@@ -702,6 +702,13 @@ app) gives a short row's hidden overlay scrollbar the clicks on its lower
 half, so a tab there could not be clicked once the row could scroll;
 `scrollbar-width: none` removes it.
 
+What scrolls up and down keeps its scrollbar, but not GTK's: that one lies
+over the right edge of the panel, seen or not, and takes the clicks on the
+switches, boxes and buttons there. In WebKitGTK `<html>` has the class
+`webkitgtk` (`web/src/webKitGtk.ts`), and `web/src/styles.css` gives every
+scrollbar there 8px of its own beside the content, kept free while
+everything fits, so nothing moves aside when it no longer does.
+
 ## Videos that leave the page
 
 A video leaving the page (a GIF or video sticker scrolled out of the
