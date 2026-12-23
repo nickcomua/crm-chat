@@ -12,7 +12,7 @@ import type { FormatKind } from './formattingSchema'
 import { App, Message, type Model, initialModel } from './main'
 import type { Markup } from './networks'
 
-const having = (network: 'telegram' | 'whatsapp' | 'signal'): Model =>
+const having = (network: 'telegram' | 'whatsapp' | 'linkedin'): Model =>
   UiStruct.evolve(initialModel, {
     starting: false,
     login: { _tag: 'Closed' },
