@@ -807,6 +807,9 @@ export const shared = [
       }
       const multiple = dialog.getByRole('checkbox', { name: /Multiple answers/ }).or(dialog.getByRole('switch', { name: /Multiple answers/ }))
       await multiple.click()
+      // As the network half's: who voted can be seen.
+      const secret = dialog.getByRole('checkbox', { name: 'Anonymous voting' }).or(dialog.getByRole('switch', { name: 'Anonymous voting' }))
+      await secret.click()
       await dialog.getByRole('button', { name: 'Create', exact: true }).click()
     },
   ],
@@ -2147,10 +2150,12 @@ export const pollBubble = async (w, question) => {
 const vote = async (w, question, options) => {
   const bubble = await pollBubble(w, question)
   const at = w.bubbleLocator(bubble.id)
+  // Several answers are ticked and sent together, one answer votes at once.
+  const several = (await at.getByRole('button', { name: 'Vote', exact: true }).count()) > 0
   for (const option of options) {
-    await at.getByRole(options.length > 1 ? 'checkbox' : 'radio', { name: new RegExp(`^${escapeRe(option)}`) }).or(at.getByRole('button', { name: new RegExp(`^${escapeRe(option)}`) })).first().click()
+    await at.getByRole(several ? 'checkbox' : 'radio', { name: new RegExp(`^${escapeRe(option)}`) }).or(at.getByRole('button', { name: new RegExp(`^${escapeRe(option)}`) })).first().click()
   }
-  if (options.length > 1) await at.getByRole('button', { name: 'Vote', exact: true }).click()
+  if (several) await at.getByRole('button', { name: 'Vote', exact: true }).click()
 }
 
 const pollAction = async (w, question, name, confirm = false) => {
@@ -2170,7 +2175,9 @@ const pollShows = async (w, question, bound, test) => {
     async () => {
       const bubble = await pollBubble(w, question)
       const labels = await w.bubbleLocator(bubble.id).locator('[role=listitem]').evaluateAll(els => els.map(el => el.getAttribute('aria-label') ?? el.textContent))
-      return test(bubble.all, labels ?? []) ? true : { seen: { text: bubble.all, labels } }
+      // Its lines apart: an option's count and the total stand side by side.
+      const [lines] = await w.bubbleLocator(bubble.id).evaluateAll(els => els.map(el => el.innerText))
+      return test(lines ?? bubble.all, labels ?? []) ? true : { seen: { text: bubble.all, labels } }
     },
     `the poll ${question}`,
   )

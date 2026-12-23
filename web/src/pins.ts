@@ -92,7 +92,7 @@ export const PinWithNotice = Command.make(
       accountCall(accountId, 'pin_with_notice', { chatId, messageId }),
     ).pipe(
       Effect.match({
-        onSuccess: () => Message.CompletedQuietly(),
+        onSuccess: () => Message.ChangedPin({ chatId }),
         onFailure: error =>
           Message.FailedPinMessage({
             chatId,
@@ -166,7 +166,13 @@ export const pinUpdates = (steps: PinSteps) => ({
     if (!Option.contains($.model.maybeOpenChatId, chatId)) {
       return $
     }
-    return evolvePins($, state => {
+    const [newest] = lines
+    // The newest one unpinned here leaves the bar to the one before it.
+    const bar =
+      from === undefined && newest !== undefined
+        ? $.evolve({ pinnedBar: known => ({ ...known, [chatId]: newest }) })
+        : $
+    return evolvePins(bar, state => {
       const mine = state.chatId === chatId ? state : initialPins
       const all = from === undefined ? lines : [...mine.lines, ...lines]
       return {
@@ -239,6 +245,10 @@ export const pinUpdates = (steps: PinSteps) => ({
           UnpinAll.make({ accountId: accountIdOf($.model, chatId), chatId }),
         )
   },
+  // Pinned or unpinned from here: a network need not say so to the device
+  // that did it, and the bar steps through all of them.
+  ChangedPin: ($: Step, { chatId }: Of<'ChangedPin'>): Step =>
+    Option.contains($.model.maybeOpenChatId, chatId) ? loadPins($, chatId) : $,
   UnpinnedAll: ($: Step, { chatId, error }: Of<'UnpinnedAll'>): Step => {
     if (error !== undefined) {
       return $.evolve({ notice: error })

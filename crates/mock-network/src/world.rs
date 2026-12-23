@@ -1880,10 +1880,14 @@ impl State {
         who: Who,
         key: &str,
         thread: Option<String>,
-        content: Content,
+        mut content: Content,
     ) -> Result<u64> {
         let user = who.user.to_owned();
         let told = content.service.is_some();
+        // The others' links have their cards too; A's are dressed as A chose.
+        if who.account.is_none() && content.link_preview.is_none() {
+            content.link_preview = crate::extras::card_of(&content.text, None);
+        }
         if self.world.chats.contains_key(key) && !told {
             self.open_for(key, who)?;
         }

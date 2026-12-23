@@ -12,6 +12,7 @@ import { LoadArticle, titleOf } from './articleView'
 import { PressBotButton } from './bots'
 import { MarkTask } from './cardsView'
 import type { ChatLine, StoredFace } from './chatFace'
+import { SetMessagePinned } from './commands'
 import type { Extras } from './extrasSchema'
 import { FindDay, FindMessages, dayStart, queryOf } from './finder'
 import type { FinderAsk } from './finderSchema'
@@ -138,12 +139,34 @@ test('pinning asks whether to tell everyone', () => {
       .send(Message.AskedPin({ chatId: 'a:1', messageId: '1' }))
       .send(Message.ToggledPinNotice())
       .send(Message.ConfirmedPin())
-      .resolve(PinWithNotice, Message.CompletedQuietly())
+      .resolve(PinWithNotice, Message.ChangedPin({ chatId: 'a:1' }))
+      // What is pinned now is asked for: nothing else says so here.
+      .resolve(
+        LoadPins,
+        Message.LoadedPins({
+          chatId: 'a:1',
+          lines: [line('2', 'later'), line('1', 'first')],
+        }),
+      )
+    expect(s.model.pins.lines.map(({ id }) => id)).toEqual(['2', '1'])
+    expect(s.model.pinnedBar['a:1']?.id).toBe('2')
+    // The newest unpinned from here: the one left is in the bar.
+    s.send(
+      Message.ClickedPinMessage({
+        chatId: 'a:1',
+        messageId: '2',
+        pinned: false,
+      }),
+    )
+      .resolve(SetMessagePinned, Message.ChangedPin({ chatId: 'a:1' }))
+      .resolve(
+        LoadPins,
+        Message.LoadedPins({ chatId: 'a:1', lines: [line('1', 'first')] }),
+      )
     expect(s.model.pinnedBar['a:1']?.id).toBe('1')
     // A page of pins of a chat left since changes nothing.
     s.send(Message.LoadedPins({ chatId: 'a:9', lines: [line('8', 'x')] }))
-    expect(s.model.pins.lines).toEqual([])
-    expect(LoadPins).toBeDefined()
+    expect(s.model.pins.chatId).toBe('a:1')
   }).pipe(Effect.scoped, Effect.runSync)
 })
 
