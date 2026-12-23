@@ -275,7 +275,7 @@ mod tests {
             "key": "photo", "rule": {"audience": "nobody"}, "clear": {},
             "list": {"proxies": []}, "url": "", "password": "", "email": "",
             "proxy": {"kind": "http", "server": "192.0.2.1", "port": 1},
-            "code": "", "passkey": "p", "server": "proxy.example.org",
+            "code": "", "passkey": "p", "server": "proxy.example.org", "hidden": true,
         }));
         for command in COMMANDS {
             let answer = answer(&network, command, &given).await.expect(command);
