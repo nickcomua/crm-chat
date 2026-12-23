@@ -506,9 +506,11 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
             println!("Sent typing indicator to {target_id}");
         }
         Command::SetPicture { path } => {
-            let client = Client::open_rest(&session_dir).await?;
+            // Discord takes it from a connected session only ("Unknown Session").
+            let client = Client::open(&session_dir).await?;
             client.set_avatar(Some(&std::fs::read(&path)?)).await?;
             println!("The picture is set");
+            client.disconnect();
         }
     }
 

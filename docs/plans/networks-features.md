@@ -436,9 +436,8 @@ security check came.
 - Instagram makes files of its own: photos and videos are encoded anew, a
   voice message is packed anew with the same sound, and a GIF (an MP4) is a
   video. Other files keep their bytes.
-- Not settled: a chat read right after a restart (fixed, not
-  run again), a photo opened after a restart (compared byte for byte then; not
-  run again since), and a message sent while the network was lost (the
-  harness cannot cut Instagram's sending).
+- Settled on 2026-12-23, each passed live: a chat read right after a restart
+  is read on Instagram too, a photo opened after a restart is the same
+  picture, and a message sent while the network was lost goes out once.
 - Not checked: posts (B has none) and a bio with words in it (both accounts'
   are empty, and Instagram's cannot be set here).
