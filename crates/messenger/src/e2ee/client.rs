@@ -684,6 +684,18 @@ impl E2ee {
         self.inner.socket.send(receipt);
     }
 
+    /// Tells the server that this device is in use, or not.
+    pub fn set_available(&self, available: bool) {
+        self.inner.socket.send(Stanza::new("presence").attr(
+            "type",
+            if available {
+                "available"
+            } else {
+                "unavailable"
+            },
+        ));
+    }
+
     /// Tells `peer` that this account types in their dialog, or stopped.
     pub fn typing(&self, peer: &str, typing: bool) {
         self.inner.socket.send(typing_stanza(peer, typing));

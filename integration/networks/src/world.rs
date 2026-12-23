@@ -235,6 +235,8 @@ pub struct World {
     pub sent_bytes: HashMap<(Side, Kind), Vec<u8>>,
     /// A's media sends in flight.
     pub uploads: Vec<JoinHandle<()>>,
+    /// When A began sending its last big file.
+    pub upload_at: Instant,
     /// When the last action started.
     pub action_at: Instant,
     /// When the last action returned (a push is counted from it).
@@ -372,9 +374,7 @@ impl World {
             ready(other.network.as_ref(), &other.id, run.connect).await;
             // A device in the background: it does not keep A online, which
             // the presence and ghost scenarios check.
-            if let Some(status) = other.network.online_status() {
-                let _ = status.set_online(&other.id, false).await;
-            }
+            let _ = other.network.set_in_use(&other.id, false).await;
         }
         let elsewhere = run
             .elsewhere
@@ -406,6 +406,7 @@ impl World {
             kept: Mutex::default(),
             sent_bytes: HashMap::new(),
             uploads: Vec::new(),
+            upload_at: Instant::now(),
             action_at: Instant::now(),
             action_done: Instant::now(),
             woken: false,

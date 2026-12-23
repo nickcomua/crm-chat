@@ -578,11 +578,7 @@ pub(crate) async fn call(network: &dyn Network, command: &str, a: &Args) -> Resu
                 .presence(&a.id()?, &a.chat()?)
                 .await?,
         ),
-        "set_online" => json(
-            has(n.online_status(), v::PRESENCE)?
-                .set_online(&a.id()?, a.req("online")?)
-                .await?,
-        ),
+        "set_online" => json(n.set_in_use(&a.id()?, a.req("online")?).await?),
         "pinned_message" => json(
             has(n.message_pins(), v::PIN_MESSAGES)?
                 .pinned_message(&a.id()?, &a.chat()?)

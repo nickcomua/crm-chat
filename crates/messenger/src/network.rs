@@ -138,6 +138,11 @@ impl Network for Accounts {
         Ok(Accounts::logout(self, id).await?)
     }
 
+    /// It shows nobody online here, but its server must know (typing).
+    async fn set_in_use(&self, id: &str, in_use: bool) -> Result<()> {
+        Ok(Accounts::set_in_use(self, id, in_use).await?)
+    }
+
     async fn load_account(&self, id: &str) -> Result<Account> {
         Ok(Accounts::load_account(self, id).await?)
     }

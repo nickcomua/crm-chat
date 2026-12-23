@@ -787,6 +787,11 @@ impl Client {
         self.mailbox.typing(key, typing)
     }
 
+    /// Tells the encrypted chats' server that this device is in use, or not.
+    pub fn set_available(&self, available: bool) {
+        self.e2ee.set_available(available);
+    }
+
     /// A message kept here, in either kind of chat.
     pub fn message(&self, chat: &ChatId, message_id: &str) -> Option<Message> {
         match chat.thread_key() {

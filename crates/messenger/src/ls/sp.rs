@@ -381,7 +381,10 @@ fn row(call: &Call) -> Option<Row> {
             thread_key: a.i64(0)?,
             has_more_before: a.bool(7),
         },
-        _ => return None,
+        other => {
+            tracing::debug!(call = other, "lightspeed: not read");
+            return None;
+        }
     })
 }
 

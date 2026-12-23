@@ -14,7 +14,7 @@ use std::collections::{HashMap, HashSet};
 use std::future::Future;
 use std::path::{Path, PathBuf};
 use std::pin::Pin;
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, RwLock};
 use std::time::Duration;
 
@@ -73,6 +73,9 @@ pub struct Accounts {
     /// Logins are taken in one at a time (`finish_login`).
     adopting: tokio::sync::Mutex<()>,
     clock: Clock,
+    /// The app is in the background (`set_hidden`), whatever the page last
+    /// said of an account.
+    hidden: Arc<AtomicBool>,
 }
 
 /// Where an account's chats come from: the client once Messenger has been
@@ -220,6 +223,10 @@ struct Live {
     retry_now: Arc<Notify>,
     /// How often the messages page may be loaded.
     pacer: Arc<Pacer>,
+    /// The person has the app in front of them (`set_in_use`).
+    in_use: AtomicBool,
+    /// [`Accounts::hidden`].
+    hidden: Arc<AtomicBool>,
 }
 
 fn lock<T>(mutex: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
@@ -458,9 +465,17 @@ fn account_of(id: &str, live: &Live, dir: &Path) -> core::Account {
 }
 
 impl Live {
-    fn new(id: &str, source: Source, connection: core::Connection, pacer: Arc<Pacer>) -> Self {
+    fn new(
+        id: &str,
+        source: Source,
+        connection: core::Connection,
+        pacer: Arc<Pacer>,
+        hidden: Arc<AtomicBool>,
+    ) -> Self {
         Self {
             pacer,
+            in_use: AtomicBool::new(false),
+            hidden,
             id: id.to_owned(),
             source: RwLock::new(Arc::new(source)),
             events: Mutex::new(Vec::new()),
@@ -522,12 +537,28 @@ impl Live {
         }
     }
 
+    /// The person has this account in front of them now.
+    fn used_now(&self) -> bool {
+        self.in_use.load(Ordering::SeqCst) && !self.hidden.load(Ordering::SeqCst)
+    }
+
+    /// Tells the encrypted chats' server whether this device is in use.
+    fn tell_in_use(&self) {
+        if let Source::Client(client) = &*self.source() {
+            client.set_available(self.used_now());
+        }
+    }
+
     /// A new connection stands: its chats replace what was shown.
     fn connected(&self, source: Source) {
         *self
             .source
             .write()
             .unwrap_or_else(|poison| poison.into_inner()) = Arc::new(source);
+        // One it was told nothing of counts as not in use.
+        if self.used_now() {
+            self.tell_in_use();
+        }
         self.trouble(String::new(), None);
         self.connection(core::Connection::Ready);
         let previews = self.previews();
@@ -1258,6 +1289,7 @@ impl Accounts {
             adopting: tokio::sync::Mutex::new(()),
             opener: Opener::messenger(),
             clock: pace::wall_clock(),
+            hidden: Arc::default(),
         }
     }
 
@@ -1337,7 +1369,13 @@ impl Accounts {
         };
         let (base, source, events) = opened.await?;
         push_on_connect(&dir, &source);
-        let live = Arc::new(Live::new(id, source, core::Connection::Ready, pacer));
+        let live = Arc::new(Live::new(
+            id,
+            source,
+            core::Connection::Ready,
+            pacer,
+            self.hidden.clone(),
+        ));
         self.run(&live, Some((base, events)));
         open.insert(id.to_owned(), live.clone());
         Ok(live)
@@ -1357,9 +1395,21 @@ impl Accounts {
         let kept = Source::Kept(Box::new(Kept::open(&dir, &session.user_id).map_err(text)?));
         let pacer = Arc::new(Pacer::open(&dir, self.clock.clone()));
         let live = if dir.join(LOGGED_OUT).is_file() {
-            Arc::new(Live::new(id, kept, core::Connection::LoggedOut, pacer))
+            Arc::new(Live::new(
+                id,
+                kept,
+                core::Connection::LoggedOut,
+                pacer,
+                self.hidden.clone(),
+            ))
         } else {
-            let live = Arc::new(Live::new(id, kept, core::Connection::Connecting, pacer));
+            let live = Arc::new(Live::new(
+                id,
+                kept,
+                core::Connection::Connecting,
+                pacer,
+                self.hidden.clone(),
+            ));
             self.run(&live, None);
             live
         };
@@ -1874,6 +1924,32 @@ impl Accounts {
             .map_err(|error| error.to_string())?;
         Self::changed(&live, &chat);
         Ok(())
+    }
+
+    /// Whether the person has the app in front of them. Messenger tells a
+    /// device who is typing in its encrypted chats only while it is; and one
+    /// that always says so may keep their phone from notifying. Kept, and
+    /// said again on every connect.
+    pub async fn set_in_use(&self, id: &str, in_use: bool) -> Result<(), String> {
+        let live = self.live(id).await?;
+        live.in_use.store(in_use, Ordering::SeqCst);
+        live.tell_in_use();
+        Ok(())
+    }
+
+    /// The app went to the background, or came back: while it is there no
+    /// account is in use, whatever the page last said. For a shell whose
+    /// page may not hear of it (Android's). Messenger hears it from
+    /// [`tell_hidden`](Self::tell_hidden).
+    pub fn set_hidden(&self, hidden: bool) {
+        self.hidden.store(hidden, Ordering::SeqCst);
+    }
+
+    /// Tells Messenger what [`set_hidden`](Self::set_hidden) changed.
+    pub async fn tell_hidden(&self) {
+        for live in self.open.lock().await.values() {
+            live.tell_in_use();
+        }
     }
 
     /// Typing or not in a chat; recording and the rest say nothing.
@@ -2636,11 +2712,48 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn an_account_is_in_use_only_while_the_app_is_on_screen() {
+        let root = saved_account("a");
+        let accounts = Accounts::new(&root, ReceiptPolicy::All);
+        let source = Source::Kept(Box::new(Kept::open(&root.join("a"), "9").expect("opens")));
+        let pacer = Arc::new(Pacer::open(&root.join("a"), pace::wall_clock()));
+        let live = Arc::new(Live::new(
+            "a",
+            source,
+            core::Connection::Ready,
+            pacer,
+            accounts.hidden.clone(),
+        ));
+        accounts
+            .open
+            .lock()
+            .await
+            .insert("a".to_owned(), live.clone());
+        assert!(!live.used_now(), "until the page says so");
+        accounts.set_in_use("a", true).await.expect("kept");
+        assert!(live.used_now());
+        // The app left the screen, and its page did not hear of it.
+        accounts.set_hidden(true);
+        assert!(!live.used_now());
+        accounts.set_hidden(false);
+        assert!(live.used_now());
+        accounts.set_in_use("a", false).await.expect("kept");
+        assert!(!live.used_now());
+        std::fs::remove_dir_all(root).expect("cleans up");
+    }
+
+    #[tokio::test]
     async fn removing_an_account_stops_its_work_first() {
         let kept = saved_account("a");
         let source = Source::Kept(Box::new(Kept::open(&kept.join("a"), "9").expect("opens")));
         let pacer = Arc::new(Pacer::open(&kept.join("a"), pace::wall_clock()));
-        let live = Arc::new(Live::new("a", source, core::Connection::Ready, pacer));
+        let live = Arc::new(Live::new(
+            "a",
+            source,
+            core::Connection::Ready,
+            pacer,
+            Arc::default(),
+        ));
         let stopped = Arc::new(AtomicU64::new(0));
         let work = tokio::spawn({
             let (live, stopped) = (live.clone(), stopped.clone());
