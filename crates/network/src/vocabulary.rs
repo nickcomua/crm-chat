@@ -1255,7 +1255,10 @@ mod tests {
             ["files", "ghost", "loginQr", "photos", "pictureFiles"]
         );
         // The trait's own: a network that takes neither says so.
-        assert_eq!(capabilities.page_features(), ["photos", "files", "pictureFiles", "ghost"]);
+        assert_eq!(
+            capabilities.page_features(),
+            ["photos", "files", "pictureFiles", "ghost"]
+        );
     }
 
     #[test]
