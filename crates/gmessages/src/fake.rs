@@ -25,6 +25,8 @@ use crate::wire::{self, Action};
 #[derive(Default)]
 struct World {
     token: Vec<u8>,
+    /// The one a renewal replaced: a request under way may still have it.
+    before: Vec<u8>,
     tokens: u8,
     /// How long a token is given for, in microseconds.
     life: i64,
@@ -54,6 +56,10 @@ struct World {
     /// New groups are RCS ones, once asked for as such.
     rcs_groups: bool,
     account: Account,
+    /// Where pushes go: the kind, the endpoint and the two keys.
+    pushes: Option<Vec<String>>,
+    /// The relay takes no push address.
+    no_pushes: bool,
     /// RCS does not work, though conversations are of that kind.
     no_rcs: bool,
     /// The phone's cards, once it tells of them.
@@ -333,6 +339,26 @@ impl Fake {
 
     pub fn short_tokens(&self) {
         self.world().life = 1_000_000;
+    }
+
+    /// Where the relay sends the login's pushes.
+    pub fn pushes(&self) -> Option<Vec<String>> {
+        self.world().pushes.clone()
+    }
+
+    pub fn forgets_pushes(&self) {
+        self.world().pushes = None;
+    }
+
+    /// The login kept in `dir` is due for a renewal.
+    pub fn expire_tokens(&self, dir: &std::path::Path) {
+        let mut session = crate::session::Session::load(dir).unwrap().unwrap();
+        session.token_until = crate::session::now() + 1000;
+        session.save(dir).unwrap();
+    }
+
+    pub fn takes_no_pushes(&self) {
+        self.world().no_pushes = true;
     }
 
     pub fn tokens_given(&self) -> u8 {
@@ -725,7 +751,10 @@ impl Fake {
         if !world.paired || world.account.replaced.contains(&token) {
             return (401, Vec::new());
         }
-        assert_eq!(token, world.token, "{method} with the current token");
+        assert!(
+            token == world.token || token == world.before,
+            "{method} with the current token"
+        );
         if method != "SendMessage" {
             assert_eq!(at(&ask, &[1, 3]), "GDitto");
         }
@@ -738,8 +767,19 @@ impl Fake {
                 let key = world.renewal.unwrap();
                 key.verify(format!("{id}:{time}").as_bytes(), &signature)
                     .unwrap();
+                let said = at(&ask, &[13, 23]);
+                assert_eq!(said.is_null(), at(&ask, &[13, 9]).is_array());
+                if !said.is_null() {
+                    assert_eq!(at(said, &[1]), 3);
+                    let address = at(said, &[102]).as_array().unwrap();
+                    if world.no_pushes {
+                        return (400, b"[3]".to_vec());
+                    }
+                    let address: Vec<String> = address.iter().map(pblite::read_text).collect();
+                    world.pushes = (!address.is_empty()).then_some(address);
+                }
                 world.tokens += 1;
-                world.token = vec![world.tokens; 8];
+                world.before = std::mem::replace(&mut world.token, vec![world.tokens; 8]);
                 world.life = 86_400_000_000;
                 let token = json!([pblite::bytes(&world.token), world.life.to_string()]);
                 let answer = message([(2, token)]);

@@ -53,6 +53,8 @@ pub(crate) struct Live {
     pub hub: Hub,
     pub client: Arc<dyn Client>,
     kick: Arc<Notify>,
+    /// The account's push address is another now ([`crate::push`]).
+    pub(crate) push_changed: Arc<Notify>,
     pacer: Arc<Pacer>,
     task: JoinHandle<()>,
     /// Chats whose newest messages were fetched on this connection.
@@ -150,6 +152,7 @@ async fn drive(
     client: Arc<dyn Client>,
     hub: Hub,
     kick: Arc<Notify>,
+    push_changed: Arc<Notify>,
     fresh: Arc<Mutex<HashSet<String>>>,
     pacer: Arc<Pacer>,
     network: &'static str,
@@ -163,6 +166,7 @@ async fn drive(
         let end = tokio::select! {
             end = client.run() => Some(end),
             () = kick.notified() => None,
+            () = crate::push::register(client.as_ref(), hub.dir(), &push_changed) => None,
         };
         match end {
             None => {
@@ -216,7 +220,7 @@ impl<P: Protocol> Accounts<P> {
         }
     }
 
-    fn dir(&self, id: &str) -> Result<PathBuf> {
+    pub(crate) fn dir(&self, id: &str) -> Result<PathBuf> {
         valid_id(id)?;
         Ok(self.root.join(id))
     }
@@ -255,6 +259,7 @@ impl<P: Protocol> Accounts<P> {
         let _ = std::fs::remove_dir_all(dir.join("parts"));
         let client = self.protocol.open(&dir, hub.clone()).await?;
         let kick = Arc::new(Notify::new());
+        let push_changed = Arc::new(Notify::new());
         let fresh = Arc::default();
         let pacer = Arc::new(Pacer::open(&dir, pace::wall_clock()));
         hub.watch_action(Arc::clone(&pacer));
@@ -263,6 +268,7 @@ impl<P: Protocol> Accounts<P> {
             client.clone(),
             hub.clone(),
             kick.clone(),
+            Arc::clone(&push_changed),
             Arc::clone(&fresh),
             Arc::clone(&pacer),
             network,
@@ -276,6 +282,7 @@ impl<P: Protocol> Accounts<P> {
             hub,
             client,
             kick,
+            push_changed,
             pacer,
             task,
             fresh,
@@ -408,8 +415,12 @@ impl<P: Protocol> Accounts<P> {
         if let Some(old) = old {
             Self::stop(&old).await;
         }
+        let pushes_to = crate::push::push_address(&dir);
         let opened = match crate::renewal::swap(&dir, &from) {
-            Ok(()) => self.start(id).await,
+            Ok(()) => {
+                crate::push::carry(&dir, pushes_to);
+                self.start(id).await
+            }
             Err(error) => Err(failed("The new login could not be saved", error)),
         };
         let live = match opened {

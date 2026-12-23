@@ -16,7 +16,7 @@ use crm_chat_network::{
     Stickers, Stories, Typing, WhoReacted, WindowLogin, WriteRules,
 };
 
-use crate::accounts::{local, valid_id, Accounts};
+use crate::accounts::{local, Accounts};
 use crate::protocol::{DeleteScope, Protocol};
 
 const FOUND: usize = 50;
@@ -223,9 +223,16 @@ impl<P: Protocol> Network for Accounts<P> {
         self.protocol.features().sendable
     }
 
-    /// None of these networks pushes to this app yet: nothing is kept.
-    async fn set_push_address(&self, id: &str, _address: Option<PushAddress>) -> Result<()> {
-        valid_id(id)
+    async fn set_push_address(&self, id: &str, address: Option<PushAddress>) -> Result<()> {
+        Accounts::set_push_address(self, id, address).await
+    }
+
+    fn pushes(&self) -> bool {
+        self.protocol.features().push_key.is_some()
+    }
+
+    fn push_key(&self) -> Option<&'static str> {
+        self.protocol.features().push_key
     }
 
     fn read_receipts(&self) -> bool {

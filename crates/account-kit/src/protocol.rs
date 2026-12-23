@@ -7,7 +7,8 @@ use crm_chat_core::{
     Activity, BioRule, ButtonAnswer, ChatProfile, Contact, ContactMatch, DetailChange, DeviceList,
     EditRule, Entity, FolderRules, GroupRules, InviteLink, LinkPreview, MediaKind, MemberFilter,
     MemberPage, MemberRight, Named, Network, OwnDetails, Person, PersonAction, PhotoPage, PostPage,
-    ReadBy, Role, Sender, SimCard, StickerPack, StickerSpec, Story, StoryAuthor, WriteRule,
+    ReadBy, Role, Sender, SimCard, StickerPack, StickerSpec, Story, StoryAuthor, WebPushAddress,
+    WriteRule,
 };
 pub use crm_chat_network::async_trait;
 use crm_chat_network::paste::Wanted;
@@ -155,6 +156,9 @@ pub struct Features {
     pub buttons: bool,
     /// Chats can be reported as spam, and are held apart then.
     pub report_spam: bool,
+    /// The network sends pushes to a Web Push address made for this key,
+    /// its server's public one ([`Client::set_push`]).
+    pub push_key: Option<&'static str>,
 }
 
 impl Features {
@@ -218,6 +222,7 @@ impl Features {
         top_people: false,
         buttons: false,
         report_spam: false,
+        push_key: None,
     };
 }
 
@@ -766,6 +771,13 @@ pub trait Client: Send + Sync {
     async fn find_chats(&self, query: &str) -> Result<Vec<String>> {
         let _ = query;
         Ok(Vec::new())
+    }
+
+    /// The account's pushes go to `address` from now on; `None`: nowhere
+    /// ([`Features::push_key`]).
+    async fn set_push(&self, address: Option<&WebPushAddress>) -> Result<()> {
+        let _ = address;
+        Err(Error::unsupported(v::PUSH))
     }
 
     /// Whom the account writes to most ([`Features::top_people`]).

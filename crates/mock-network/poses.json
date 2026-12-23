@@ -135,6 +135,7 @@
       "photos",
       "profile",
       "profilePhotos",
+      "push",
       "readBy",
       "readReceipts",
       "reportSpam",

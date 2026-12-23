@@ -52,6 +52,8 @@ mod tests_groups;
 #[cfg(test)]
 mod tests_messages;
 #[cfg(test)]
+mod tests_push;
+#[cfg(test)]
 mod tests_rich;
 #[cfg(test)]
 mod tests_service;

@@ -10,13 +10,13 @@ use base64::engine::general_purpose::STANDARD as BASE64;
 use base64::Engine;
 use crm_chat_account_kit::model::{Chat, Message};
 use crm_chat_account_kit::{
-    async_trait, Accounts, Client, DeleteScope, End, Features, Hub, Identity, LoginDesk, OutFile,
-    Outgoing, Protocol, Sent,
+    async_trait, push_address, Accounts, Client, DeleteScope, End, Features, Hub, Identity,
+    LoginDesk, OutFile, Outgoing, Protocol, Sent,
 };
 use crm_chat_core::{
     Activity, ButtonAnswer, Carriage, Closed, Contact, ContactMatch, EditRule, MediaKind,
     MemberFilter, MemberPage, Named, Person, PersonAction, PhotoPage, ReadBy, Role,
-    Sending as Fate, SimCard,
+    Sending as Fate, SimCard, WebPushAddress,
 };
 use crm_chat_network::{Error, LoginKind, LoginPage, Result, WindowLogin};
 use crm_chat_web_session::Browser;
@@ -32,7 +32,7 @@ use crate::google;
 use crate::pblite::{self, at, Items};
 use crate::people::Book;
 use crate::profile;
-use crate::relay::{new_id, uuid_of, Failed, Hosts, Relay};
+use crate::relay::{new_id, uuid_of, Failed, Hosts, Pushes, Relay};
 use crate::rich;
 use crate::session::{now, Session};
 use crate::sims::{self, Rules};
@@ -66,6 +66,10 @@ const CARRIER_OFF: &str = "This would go as SMS or MMS, which your carrier may c
 const RCS_OFF: &str = "RCS is off on your phone or not connected yet, so this would go as SMS or MMS, which your carrier may charge for. Turn RCS on in Google Messages on the phone, or allow SMS and MMS for this account";
 const NO_REPLIES: &str = "This sender takes no answers";
 const NOT_ASKED: &str = "Your phone does not answer, so nothing was sent: while SMS and MMS are not allowed, the app first asks it whether the chat goes by RCS";
+
+/// What Google's page subscribes to pushes with; public, as every such key.
+const PUSH_KEY: &str =
+    "BKXiqRFb-3xiLFDOB8MjGiShfSfD2mf5TEeOtL9FLiI3gGxxm5LDb4pOmrsv4cY_6n4TD_GQ67uCtblfErqu9d0";
 
 static FEATURES: Features = Features {
     login: &[LoginKind::Window],
@@ -115,6 +119,7 @@ static FEATURES: Features = Features {
     // "Spam & blocked" of the phone.
     blocked_list: true,
     report_spam: true,
+    push_key: Some(PUSH_KEY),
     ..Features::NONE
 };
 
@@ -393,34 +398,48 @@ impl Phone {
         if let Some(why) = lock(&self.unproven).clone() {
             return Err(Failed::Proof(why));
         }
-        let relay = self.relay().await;
-        let mut answer = relay.renew(&session, None).await;
-        if matches!(answer, Err(Failed::Proof(_))) {
-            // Asked for once, with the result of a check run for this.
-            answer = self.renew_with_proof(&relay, &session).await;
+        // Google's page tells the relay of its subscription each time it
+        // loads, so a renewal here says it again.
+        let pushes = push_address(&self.dir).map_or(Pushes::Same, Pushes::To);
+        let mut answer = self.renew(&session, &pushes).await;
+        if pushes != Pushes::Same && matches!(answer, Err(Failed::Other(_))) {
+            // The login must not end over the address.
+            answer = self.renew(&session, &Pushes::Same).await;
         }
         if let Err(Failed::Proof(why)) = &answer {
             *lock(&self.unproven) = Some(why.clone());
         }
         match answer {
-            Ok((token, life)) => {
-                let mut kept = lock(&self.session);
-                kept.set_token(token, life);
-                if let Err(error) = kept.save(&self.dir) {
-                    tracing::warn!("the renewed login was not saved: {error}");
-                }
-                Ok(kept.clone())
-            }
+            Ok(session) => Ok(session),
             // It still has some time: tried again later.
             Err(Failed::Other(_)) if session.token_until > now() => Ok(session),
             Err(failed) => Err(failed),
         }
     }
 
+    /// Renews the login, which is also how the relay is told where the
+    /// account's pushes go. The caller holds `renewing`.
+    async fn renew(&self, session: &Session, pushes: &Pushes) -> Result<Session, Failed> {
+        let relay = self.relay().await;
+        let mut answer = relay.renew(session, None, pushes).await;
+        if matches!(answer, Err(Failed::Proof(_))) {
+            // Asked for once, with the result of a check run for this.
+            answer = self.renew_with_proof(&relay, session, pushes).await;
+        }
+        let (token, life) = answer?;
+        let mut kept = lock(&self.session);
+        kept.set_token(token, life);
+        if let Err(error) = kept.save(&self.dir) {
+            tracing::warn!("the renewed login was not saved: {error}");
+        }
+        Ok(kept.clone())
+    }
+
     async fn renew_with_proof(
         &self,
         relay: &Relay,
         session: &Session,
+        pushes: &Pushes,
     ) -> Result<(Vec<u8>, i64), Failed> {
         let what = check::For::Renewal(&session.account.device);
         let web = profile::of_account(&self.dir);
@@ -428,7 +447,7 @@ impl Phone {
         // way, with nobody asked to click.
         let window = self.window.as_ref();
         let why = match check::prove(window, &self.google, web, what, false).await {
-            Ok(proof) => match relay.renew(session, Some(&proof)).await {
+            Ok(proof) => match relay.renew(session, Some(&proof), pushes).await {
                 Err(Failed::Proof(_)) => {
                     "its check ran here, but Google did not accept the result".to_owned()
                 }
@@ -1387,6 +1406,20 @@ impl Client for Phone {
 
     async fn contact_chat(&self, contact: &Contact) -> Result<Option<String>> {
         self.chat_of(contact).await.map(Some)
+    }
+
+    /// As Google's page tells the relay of its browser's subscription: with a
+    /// renewal of the login.
+    async fn set_push(&self, address: Option<&WebPushAddress>) -> Result<()> {
+        let _one = self.renewing.lock().await;
+        if let Some(why) = lock(&self.unproven).clone() {
+            return Err(Failed::Proof(why).into());
+        }
+        let pushes = address.map_or(Pushes::Off, |address| Pushes::To(address.clone()));
+        self.renew(&self.session(), &pushes)
+            .await
+            .map(drop)
+            .map_err(Error::from)
     }
 
     async fn top_people(&self) -> Result<Vec<Person>> {

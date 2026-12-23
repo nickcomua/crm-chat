@@ -8,7 +8,7 @@ use crm_chat_core::{
     Activity, ButtonAnswer, ChatProfile, Contact, ContactMatch, DetailChange, DeviceList, EditRule,
     Entity, FolderRules, GroupRules, InviteLink, MemberFilter, MemberPage, MemberRight, Named,
     OwnDetails, Person, PersonAction, PhotoPage, PostPage, ReadBy, Role, Sender, SimCard,
-    StickerPack, Story, StoryAuthor, WriteRule,
+    StickerPack, Story, StoryAuthor, WebPushAddress, WriteRule,
 };
 use crm_chat_network::pace::{paused_text, Pacer};
 use crm_chat_network::{Error, Result};
@@ -354,6 +354,10 @@ impl Client for Guard {
 
     async fn find_chats(&self, query: &str) -> Result<Vec<String>> {
         self.client()?.find_chats(query).await
+    }
+
+    async fn set_push(&self, address: Option<&WebPushAddress>) -> Result<()> {
+        self.client()?.set_push(address).await
     }
 
     async fn top_people(&self) -> Result<Vec<Person>> {

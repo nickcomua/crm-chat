@@ -489,6 +489,14 @@ pub trait Network: MaybeSendSync {
         false
     }
 
+    /// The key a Web Push address for this network is made for, its server's
+    /// public one (VAPID's `applicationServerKey`, base64url): a push
+    /// service then takes the network's pushes only. `None`, the default:
+    /// the network has none, or does without.
+    fn push_key(&self) -> Option<&'static str> {
+        None
+    }
+
     /// The FCM sender (Firebase project number) the network sends from when
     /// it is given an FCM token: the app mints a token for this sender and
     /// hands it to [`set_push_address`](Self::set_push_address) as

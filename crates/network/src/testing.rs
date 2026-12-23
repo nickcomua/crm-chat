@@ -621,6 +621,9 @@ impl Network for Everything {
     fn pushes(&self) -> bool {
         true
     }
+    fn push_key(&self) -> Option<&'static str> {
+        Some("key")
+    }
     fn fcm_sender(&self) -> Option<String> {
         Some("0".to_owned())
     }
