@@ -1554,12 +1554,8 @@ mod tests {
         assert_eq!(run(&*discord, "forum_topic", topics), not_in);
         let pinned = json!({ "id": "a", "chatId": "a:1" });
         assert_eq!(run(&*discord, "pinned_message", pinned.clone()), not_in);
-        // Online status and played marks are not Discord's: the page asks
-        // for them quietly.
-        assert_eq!(
-            run(&*discord, "presence", pinned),
-            Err("not on this network: presence".into())
-        );
+        // Who is online is asked of an account that is logged in.
+        assert_eq!(run(&*discord, "presence", pinned), not_in);
         assert_eq!(
             run(&*discord, "network_changed", json!({ "id": "a" })),
             Ok(Value::Null)
