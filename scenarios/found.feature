@@ -81,7 +81,7 @@ Feature: What A finds again, and sets for itself
     When A goes by "" in the group "Test forum"
     Then A's name in the group "Test forum" is ""
 
-  @needs:groupEvents @needs:makeEvents
+  @needs:groupEvents @needs:makeEvents @needs:groupModeration
   Scenario: A plans something with a group, and says whether it comes
     When A plans the event "Test supper" at "The old mill" in the group "Test group"
     Then the group "Test group" plans "Test supper" at "The old mill"

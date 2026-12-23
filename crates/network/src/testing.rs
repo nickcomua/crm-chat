@@ -1626,6 +1626,9 @@ impl WriteRules for Everything {
 
 #[async_trait]
 impl Moderation for Everything {
+    fn rules_of_topics(&self) -> bool {
+        true
+    }
     async fn set_role(&self, _: &str, _: &str, _: &str, _: Role) -> Result<()> {
         Err(no())
     }

@@ -100,6 +100,9 @@ const pickRole = (dialog, role) => dialog.getByRole('combobox', { name: 'What th
 
 // Topics.
 
+/** The panel of what the members may do. */
+const RULES = 'What members may do'
+
 const topicNamed = async (w, forum, name) => {
   await leave(w)
   if ((await w.page.getByRole('button', { name: `Change topic ${name}`, exact: true }).count()) === 0) await w.open(group(forum))
@@ -511,4 +514,20 @@ export const roomUiSteps = [
     },
   ],
   ['no chat is unread', async w => eventually(DEFAULT, async () => (await w.rows()).every(row => row.badge === 0), 'no row counts unread messages')],
+  [
+    'A sets slow mode of {text} in the topic {text} of the forum {text}',
+    async (w, a) => {
+      const change = w.page.getByRole('button', { name: `Change topic ${a.text(1)}`, exact: true })
+      await w.open(group(a.text(2)))
+      await change.click()
+      const dialog = await settled(w, RULES)
+      await dialog.getByText(a.text(1), { exact: true }).waitFor({ timeout: DEFAULT })
+      await dialog.getByRole('combobox', { name: 'Slow mode: between two messages of one', exact: true }).selectOption({ label: a.text(0) })
+      await saved(w, RULES)
+    },
+  ],
+  [
+    'the forum {text} has slow mode of {n} seconds',
+    async (w, a) => eventually(DEFAULT, async () => (await w.world('rights', { chat: { group: a.text(0) } })).slow === a.n(1), 'slow mode is set'),
+  ],
 ]

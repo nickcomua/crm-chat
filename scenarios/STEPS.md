@@ -864,6 +864,8 @@ From the vocabulary:
 | `limitMembers` | limit one member, or keep them out for good | `Moderation::limits_members` |
 | `adminRights` | choose what each admin may do | `Moderation::chooses_rights` |
 | `memberTags` | put words beside a member's name | `Moderation::tags_members` |
+| `groupModeration` | a group the app makes has what the network's bigger ones have: roles, rules, plans (Discord has them in servers only) | `Moderation::moderates_groups` |
+| `topicRules` | what members may write, and slow mode, are each topic's of a forum | `Moderation::rules_of_topics` |
 | `adminLog` | tell what the chat's admins did lately | `Moderation::logs_admins` |
 | `manyLinks` | several invite links to a chat, each with a name, an end and a limit | `InviteLinks::many_links` |
 | `members` | list who is in a group or channel and what they are there | `Members` |
