@@ -1,3 +1,7 @@
+import * as Option from 'effect/Option'
+import * as Schema from 'effect/Schema'
+
+import { ChatLine } from './chatFace'
 /**
  * What reaches over networks (crates/share), as the page asks for it:
  * messages sent on to chats of any account, and the app's own stickers. Also
@@ -7,10 +11,7 @@
  * Both shells answer one command, `across`, with the name of what is wanted
  * and its arguments (desktop/src/share.rs, crates/telegram-web).
  */
-import * as Option from 'effect/Option'
-import * as Schema from 'effect/Schema'
-
-import { ChatLine } from './chatFace'
+import { type SendOptions, sendOptionsArg } from './sendOptions'
 import {
   StickerItem,
   StickerPack,
@@ -35,10 +36,7 @@ const unreadable = () => new Error('REQUEST_FAILED')
 
 /** `value` as `schema`, or a failed request. */
 const readAs = <A>(schema: Schema.Codec<A, unknown>, value: unknown): A =>
-  Option.getOrThrowWith(
-    Schema.decodeUnknownOption(schema)(value),
-    unreadable,
-  )
+  Option.getOrThrowWith(Schema.decodeUnknownOption(schema)(value), unreadable)
 
 // Sending messages on.
 
@@ -61,6 +59,20 @@ const messageOf = (line: ChatLine) => ({
   ...(line.linkMedia === undefined ? {} : { linkMedia: line.linkMedia }),
 })
 
+/** How messages go on (crates/core `ForwardHow`), and words ahead of them. */
+export const ForwardHow = Schema.Struct({
+  hideSender: Schema.Boolean,
+  hideCaption: Schema.Boolean,
+  comment: Schema.String,
+})
+export type ForwardHow = typeof ForwardHow.Type
+
+export const plainForward: ForwardHow = {
+  hideSender: false,
+  hideCaption: false,
+  comment: '',
+}
+
 const Failure = Schema.Struct({ message: Schema.String, error: Schema.String })
 export type Failure = typeof Failure.Type
 
@@ -70,6 +82,7 @@ export const forwardAcross = async (
   from: { readonly accountId: string; readonly chatId: string },
   to: { readonly accountId: string; readonly chatId: string },
   lines: ReadonlyArray<ChatLine>,
+  { hideSender, hideCaption, comment }: ForwardHow = plainForward,
 ): Promise<{
   readonly sent: ReadonlyArray<TdMessage>
   readonly failed: ReadonlyArray<Failure>
@@ -84,6 +97,8 @@ export const forwardAcross = async (
       from: at(from.accountId, from.chatId),
       to: at(to.accountId, to.chatId),
       messages: lines.map(messageOf),
+      how: { hideSender, hideCaption },
+      comment,
     }),
   )
   return { sent: messagesFrom(outcome.sent), failed: outcome.failed }
@@ -118,6 +133,7 @@ export const ForwardRun = Schema.Struct({
   to: Schema.Struct({ accountId: Schema.String, chatId: Schema.String }),
   title: Schema.String,
   lines: Schema.Array(ChatLine),
+  how: ForwardHow,
   state: Schema.Literals(['Sending', 'Sent', 'Failed']),
   stage: Schema.optional(ForwardStage),
   // The messages that did not go (their ids), and why.
@@ -132,6 +148,7 @@ export const ForwardPicker = Schema.Struct({
   query: Schema.String,
   // The chats picked, when they are to be several.
   picked: Schema.Array(Schema.String),
+  how: ForwardHow,
   // A link to send rather than messages: a post's (stories.ts).
   text: Schema.optional(Schema.String),
 })
@@ -191,11 +208,13 @@ export const sendAnySticker = async (
   chatId: string,
   choice: StickerChoice,
   replyTo?: string,
+  options?: SendOptions,
 ): Promise<TdMessage> => {
   const sent = messagesFrom([
     await across('sticker_send', {
       to: at(accountId, chatId),
       ...(replyTo === undefined ? {} : { replyTo }),
+      ...(options === undefined ? {} : { options: sendOptionsArg(options) }),
       ...('key' in choice
         ? { key: choice.key }
         : { from: at(choice.accountId), sticker: choice.sticker }),
@@ -256,6 +275,7 @@ export const acrossMessages = {
   // The forward picker: a chat picked among several, and off it goes.
   ToggledForwardChat: { chatId: Schema.String },
   ClickedForwardPicked: {},
+  ChoseForwardHow: { how: ForwardHow },
   GotForwardStage: {
     job: Schema.String,
     stage: Schema.optional(ForwardStage),

@@ -6,10 +6,20 @@ import { Command, type Component } from 'effect/ui'
 import type { Html } from 'effect/ui/html'
 
 import { sizeLabel } from './chatFace'
-import { closeIcon, fileIcon, musicIcon } from './icons'
+import { closeIcon, fileIcon, musicIcon, pencilIcon } from './icons'
 import type { Model } from './main'
 import { Message } from './message'
-import type { SendItem } from './sendPreview'
+import { canInChat } from './networks'
+import {
+  type HowOffered,
+  type SendHow,
+  offeredFor,
+  plainHow,
+  settledHow,
+  timerFrom,
+  timersOf,
+} from './sendHow'
+import { type SendItem, canEdit } from './sendPreview'
 import { readTags, smallCover } from './songTags'
 import { kindForFile } from './telegram'
 import { silent } from './webKitGtk'
@@ -108,6 +118,7 @@ export const sendPreviewUpdates = (
     chatId: string,
     files: ReadonlyArray<File>,
     caption: string,
+    how: SendHow,
   ) => Step,
 ) => ({
   // Files picked while the preview is open join it.
@@ -129,6 +140,7 @@ export const sendPreviewUpdates = (
         items: open?.chatId === chatId ? [...open.items, ...items] : items,
         // The composer's text goes along as the caption, as in Telegram.
         caption: open?.chatId === chatId ? open.caption : $.model.draft,
+        how: open?.chatId === chatId ? open.how : plainHow,
       }),
     })
   },
@@ -136,6 +148,10 @@ export const sendPreviewUpdates = (
     $.evolve({
       sendPreview: open =>
         Option.map(open, preview => ({ ...preview, caption: value })),
+    }),
+  ChoseSendHow: ($: Step, { how }: { readonly how: SendHow }): Step =>
+    $.evolve({
+      sendPreview: open => Option.map(open, preview => ({ ...preview, how })),
     }),
   ClickedRemoveSendItem: ($: Step, { key }: { readonly key: number }): Step =>
     Option.match($.model.sendPreview, {
@@ -175,9 +191,34 @@ export const sendPreviewUpdates = (
           preview.chatId,
           preview.items.map(item => item.file),
           preview.caption.trim(),
+          settledHow(preview.how, offeredIn($.model, preview)),
         ),
     }),
 })
+
+/** What may be chosen for the files of a preview. */
+const offeredIn = (
+  model: Model,
+  preview: {
+    readonly chatId: string
+    readonly items: ReadonlyArray<{ readonly kind: SendItem['kind'] }>
+  },
+): HowOffered =>
+  offeredFor(
+    preview.items.map(item => item.kind),
+    {
+      asFile: canInChat(model, preview.chatId, 'files'),
+      covered: canInChat(model, preview.chatId, 'mediaCover'),
+      once: canInChat(model, preview.chatId, 'viewOnce'),
+      timer: canInChat(model, preview.chatId, 'mediaTimer'),
+    },
+    model.faces.find(face => face.id === preview.chatId)?.kind === 'Dialog' ||
+      model.accounts.some(account =>
+        account.chats.some(
+          chat => chat.id === preview.chatId && chat.kind === 'Dialog',
+        ),
+      ),
+  )
 
 /** What Android's Back closes: the preview. */
 export const sendPreviewBack = (model: Model): Option.Option<Message> =>
@@ -241,6 +282,15 @@ const picture = (item: SendItem, alone: boolean, h: Html.H<Message>) =>
                 : 'size-full object-cover',
             )
             .attrs({ src: item.url, alt: item.file.name }),
+      canEdit(item)
+        ? h.button
+            .class(
+              'absolute top-1 right-9 flex size-7 cursor-pointer items-center justify-center rounded-full border-0 bg-black/55 p-0 text-white hover:bg-black/75',
+            )
+            .attrs({ type: 'button', 'aria-label': `Edit ${item.file.name}` })
+            .on('click', Message.ClickedEditItem({ key: item.key }))
+            .children(pencilIcon(h))
+        : null,
       remove(
         item,
         h,
@@ -278,6 +328,72 @@ const row = (item: SendItem, h: Html.H<Message>) =>
         ),
       remove(item, h, 'bg-transparent text-tg-muted hover:bg-tg-hover'),
     )
+
+const check = (label: string, on: boolean, how: SendHow, h: Html.H<Message>) =>
+  h.label
+    .key(label)
+    .class('flex cursor-pointer items-center gap-2 py-1 text-[15px]')
+    .children(
+      h.input
+        .attrs({ type: 'checkbox' })
+        .class('size-[1.1rem] accent-[var(--tg-primary)]')
+        .prop('checked', on)
+        .on('change', Message.ChoseSendHow({ how })),
+      label,
+    )
+
+/** How photos and videos go: as files, covered, or for a moment only. */
+const choices = (how: SendHow, offered: HowOffered, h: Html.H<Message>) => {
+  const timers = timersOf(offered)
+  const asFile = how.asFile && offered.asFile
+  const rows = [
+    offered.asFile
+      ? check(
+          'Send as a file, nothing made smaller',
+          asFile,
+          { ...how, asFile: !asFile },
+          h,
+        )
+      : null,
+    offered.covered && !asFile
+      ? check(
+          'Covered until a tap',
+          how.covered,
+          { ...how, covered: !how.covered },
+          h,
+        )
+      : null,
+    timers.length > 0 && !asFile
+      ? h.label
+          .key('timer')
+          .class('flex items-center gap-2 py-1 text-[15px]')
+          .children(
+            h.span.class('flex-1').children('Once it is opened'),
+            h.select
+              .class(
+                'min-w-0 cursor-pointer rounded-lg border-2 border-tg-border bg-tg-panel px-2 py-1 text-[15px] text-tg-text outline-none focus:border-tg-primary',
+              )
+              .attrs({ 'aria-label': 'Once it is opened' })
+              .on('change', ({ value }) =>
+                Message.ChoseSendHow({
+                  how: { ...how, timer: timerFrom(value) },
+                }),
+              )
+              .children(
+                ...timers.map(timer =>
+                  h.option
+                    .attrs({ value: String(timer.value) })
+                    .prop('selected', timer.value === how.timer)
+                    .children(timer.label),
+                ),
+              ),
+          )
+      : null,
+  ].filter(row => row !== null)
+  return rows.length === 0
+    ? null
+    : h.div.class('mt-2 flex shrink-0 flex-col').children(...rows)
+}
 
 /** The dialog over the chat: the files, a caption, Cancel and Send. */
 export const sendPreviewDialog = (model: Model, h: Html.H<Message>) => {
@@ -327,6 +443,7 @@ export const sendPreviewDialog = (model: Model, h: Html.H<Message>) => {
             })
             .value(preview.caption)
             .on('input', ({ value }) => Message.UpdatedSendCaption({ value })),
+          choices(preview.how, offeredIn(model, preview), h),
           h.div
             .class('mt-3 flex shrink-0 justify-end gap-1')
             .children(

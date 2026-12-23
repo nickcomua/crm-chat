@@ -62,6 +62,9 @@ pub struct Chat {
     pub date: i64,
     /// Unread incoming messages, as WhatsApp counts them.
     pub unread: u32,
+    /// How many of the unread messages name this account.
+    #[serde(default)]
+    pub mentions: u32,
     /// Marked unread by hand.
     pub marked_unread: bool,
     /// Pinned to the top of the chat list.
@@ -93,6 +96,9 @@ pub struct Chat {
     /// messages. 0 when off or not known.
     #[serde(default)]
     pub auto_delete: u32,
+    /// The file number of its picture; `None` when it has none.
+    #[serde(default)]
+    pub photo: Option<i64>,
 }
 
 fn no_receipt() -> Receipt {
@@ -216,13 +222,43 @@ pub struct Media {
     pub view_once: bool,
 }
 
-/// One message. `text` is the text or the media's caption.
+/// A link's card in a message (`cards.rs`).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Card {
+    pub url: String,
+    pub title: String,
+    pub description: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub picture: Option<CardPicture>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CardPicture {
+    pub width: u32,
+    pub height: u32,
+    /// The small JPEG within the message.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub thumbnail: Option<Vec<u8>>,
+}
+
+/// One message. `text` is the text or the media's caption, its marks
+/// (`*bold*`) taken off and said in `entities`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Message {
     pub id: String,
     pub chat_id: String,
     pub text: String,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub entities: Vec<crm_chat_core::Entity>,
+    /// A grey line, not a message: what happened, `text` in words.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub service: Option<crm_chat_core::ServiceEvent>,
+    /// On top of the chat.
+    #[serde(default)]
+    pub pinned: bool,
     pub outgoing: bool,
     /// Unix seconds.
     pub date: i64,
@@ -259,6 +295,8 @@ pub struct Message {
     pub poll: Option<crm_chat_core::Poll>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub location: Option<crm_chat_core::Location>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub card: Option<Card>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub contacts: Vec<crm_chat_core::Contact>,
     /// Something this client does not show yet (an event, a group
@@ -339,11 +377,20 @@ pub enum Update {
     Sent {
         message: Box<Message>,
     },
-    /// A message's text or caption changed.
+    /// A message's text or caption changed: `text` without its marks, as
+    /// in [`Message`].
     Edited {
         chat_id: String,
         message_id: String,
         text: String,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        entities: Vec<crm_chat_core::Entity>,
+    },
+    /// A message was pinned in its chat, or its pin taken off.
+    Pinned {
+        chat_id: String,
+        message_id: String,
+        pinned: bool,
     },
     /// A poll's votes changed.
     Poll {

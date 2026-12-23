@@ -5,7 +5,7 @@
 //! a year of 0 is no year; `setAccentColor` wants Telegram Premium for a
 //! user, so without it the colours are shown and cannot be chosen.
 
-use crm_chat_core::{Birthday, DetailChange, DetailKey, NameColour, OwnDetails};
+use crm_chat_core::{DetailChange, DetailKey, NameColour, OwnDetails};
 use tdlib_rs::{enums, functions, types};
 
 use crate::refusals::refusal;
@@ -65,13 +65,7 @@ fn details(user: types::User, birthdate: Option<types::Birthdate>) -> OwnDetails
         } else {
             format!("+{}", user.phone_number.trim_start_matches('+'))
         },
-        birthday: birthdate.and_then(|date| {
-            Some(Birthday {
-                day: u32::try_from(date.day).ok()?,
-                month: u32::try_from(date.month).ok()?,
-                year: (date.year > 0).then_some(date.year),
-            })
-        }),
+        birthday: birthdate.as_ref().and_then(crate::rooms::birthday_of),
         colour: user.accent_color_id.to_string(),
         colours: colours(),
         can,

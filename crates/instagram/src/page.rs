@@ -723,6 +723,9 @@ fn preview(account: &str, chat: &Chat, unread: i32, photo: Option<i32>) -> core:
         mentions: 0,
         carriage: None,
         closed: None,
+        read_inbox: String::new(),
+        reactions: 0,
+        badge: None,
         sim: None,
     }
 }
@@ -1140,6 +1143,7 @@ impl Live {
                 chat_id: String::new(),
                 sender: overview.name_of(&reply.sender),
                 text: reply.text.clone(),
+                quoted: false,
             });
             (sender, reply)
         };
@@ -2695,6 +2699,8 @@ impl Live {
             can_translate: false,
             can_pin: false,
             reactions: crm_chat_network::usual_reactions(),
+            can_replace: false,
+            can_see_readers: false,
         }
     }
 
@@ -2769,6 +2775,7 @@ impl Live {
                 chat_id: String::new(),
                 sender: String::new(),
                 text: String::new(),
+                quoted: false,
             }),
             ..core::Message::default()
         }

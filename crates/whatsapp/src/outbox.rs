@@ -79,8 +79,9 @@ async fn timed(
 ) -> Result<wa::Message, Error> {
     let message = codec::message_decode(&row.body).map_err(wa_error)?;
     let jid = ids::parse(&row.chat).ok_or_else(|| Error::NoChat(row.chat.clone()))?;
-    let kind = ids::chat_kind(&jid, &inner.own().jids())
-        .ok_or_else(|| Error::NoChat(row.chat.clone()))?;
+    let kind =
+        ids::chat_kind(&jid, &inner.own().jids()).ok_or_else(|| Error::NoChat(row.chat.clone()))?;
+    let message = inner.name_people(client, &row.chat, kind, message).await;
     timers::put(message, inner.timer_of(client, &row.chat, kind).await?)
 }
 

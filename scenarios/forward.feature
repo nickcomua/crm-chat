@@ -11,6 +11,24 @@ Feature: Forwarding
     When A forwards "forward this" to the chat with B
     Then B receives "forward this" marked forwarded
 
+  @needs:hideForwardSender
+  Scenario: A forwards B's message without saying whose it was
+    Given B sends "whose was this"
+    When A forwards "whose was this" to the chat with B without its sender
+    Then B receives "whose was this" not marked forwarded
+
+  @needs:hideForwardCaption
+  Scenario: A forwards B's photo without its caption
+    Given B sends a photo with the caption "leave this out"
+    When A forwards B's last photo to the chat with B without its caption
+    Then B receives a photo without a caption within 60 seconds
+
+  Scenario: A forwards B's message with a comment
+    Given B sends "worth a comment"
+    When A forwards "worth a comment" to the chat with B with the comment "my own words"
+    Then B receives "my own words"
+    And B receives "worth a comment" marked forwarded
+
   @needs:savedMessages
   Scenario: A forwards B's message to A's own notes
     Given B sends "keep this"

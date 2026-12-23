@@ -90,7 +90,11 @@ test('the next start finds what went and brings back what did not', async () => 
       kept('2', 'ok', { before: 1 }),
       kept('3', 'ok', { before: 1 }),
       kept('4', 'waits', at),
-      kept('5', 'lost', { ...at, replyTo: '7' }),
+      kept('5', 'lost', {
+        ...at,
+        replyTo: '7',
+        answers: { quote: { text: 'part', position: 2 } },
+      }),
       { ...kept('6', 'elsewhere'), accountId: 'b' },
     ]),
   )
@@ -123,6 +127,7 @@ test('the next start finds what went and brings back what did not', async () => 
             chatId: 'a:1',
             text: 'lost',
             replyTo: '7',
+            answers: { quote: { text: 'part', position: 2 } },
             scheduled: true,
             sure: true,
           },

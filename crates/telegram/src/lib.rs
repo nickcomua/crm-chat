@@ -26,19 +26,24 @@ macro_rules! diag {
 pub(crate) use diag;
 
 mod actions;
+mod article;
 mod backfill;
 mod bio;
+mod bots;
+mod chat_view;
 mod chats;
 mod clone;
 mod details;
 mod devices;
 mod enrich;
+mod extras;
 mod history;
 mod join;
 mod kept;
 mod link_preview;
 pub mod linked;
 mod live;
+mod marks;
 mod media;
 mod mute;
 pub mod network;
@@ -54,19 +59,23 @@ mod polls;
 mod privacy;
 mod profile;
 mod proxy;
+#[cfg(test)]
+mod proxy_trace;
 mod push;
 #[cfg(not(target_os = "emscripten"))]
 mod quit;
+mod readers;
 mod refusals;
 mod renewal;
 mod rich;
 mod rights;
+mod rooms;
 mod rt;
 mod schedule;
 mod search;
 mod secrets;
-mod speech;
 mod service;
+mod speech;
 mod stickers;
 mod storage;
 mod themes;
@@ -159,7 +168,15 @@ enum Phase {
     Failed(String),
 }
 
+/// TDLib's types are large: with this, decoding them seldom needs a stack of
+/// its own (third_party/tdlib-rs, payload.rs).
+#[cfg(not(target_os = "emscripten"))]
+const STACK: usize = 8 * 1024 * 1024;
+
 struct Slot {
+    /// Where the proxies are kept. Not the directory's parent: that one is
+    /// resolved, and an account's folder may be a link to another place.
+    root: PathBuf,
     directory: PathBuf,
     api_id: i32,
     api_hash: String,
@@ -195,6 +212,8 @@ struct Shared {
     standings: Mutex<rights::Standings>,
     /// The names of the people TDLib told of.
     people: service::People,
+    /// Badges, headcounts (`rooms.rs`).
+    told: rooms::Told,
     /// Saved Messages topics TDLib sent, per client (`profile.rs`).
     saved_topics: Mutex<std::collections::HashMap<i32, profile::Topics>>,
     /// Each client's active stories by the chat that posted them, as TDLib
@@ -226,6 +245,9 @@ struct Shared {
     live: Mutex<live::Queues>,
     /// Bumped whenever `live` gains an update, to wake pollers.
     live_tick: watch::Sender<u64>,
+    /// The effects a message can be sent with, as TDLib last listed them,
+    /// per client (`extras.rs`).
+    effects: Mutex<std::collections::HashMap<i32, Vec<i64>>>,
     /// Notification groups per TDLib client (`push.rs`), kept only with
     /// `push`.
     notifications: Mutex<push::Notifications>,
@@ -233,6 +255,8 @@ struct Shared {
     /// process: it keeps a session's address, so the same one is not sent
     /// again (Telegram limits `registerDevice`).
     registered: Mutex<std::collections::HashMap<String, PushAddress>>,
+    /// The reaction each client's double tap gives (`chat_view.rs`).
+    quick: Mutex<std::collections::HashMap<i32, String>>,
     /// The FCM token Telegram refused for good for each account's session
     /// in this process (`push::REFUSED`): it is not asked again.
     refused: Mutex<std::collections::HashMap<String, PushAddress>>,
@@ -256,9 +280,11 @@ impl Shared {
             slots: Mutex::new(std::collections::HashMap::new()),
             standings: Mutex::default(),
             people: service::People::default(),
+            told: rooms::Told::default(),
             ids: Mutex::new(std::collections::HashMap::new()),
             me: Mutex::new(std::collections::HashMap::new()),
             live_shares: Mutex::default(),
+            effects: Mutex::default(),
             connection: Mutex::new(std::collections::HashMap::new()),
             folders: Mutex::new(std::collections::HashMap::new()),
             saved_topics: Mutex::new(std::collections::HashMap::new()),
@@ -266,6 +292,7 @@ impl Shared {
             chat_themes: Mutex::default(),
             speech_trials: Mutex::default(),
             phones: Mutex::default(),
+            quick: Mutex::default(),
             history: Mutex::new(history::Seen::default()),
             backfill: Mutex::new(backfill::Registry::default()),
             sends: Mutex::new(std::collections::HashMap::new()),
@@ -311,6 +338,7 @@ async fn handle_update(shared: &Shared, client_id: i32, update: Update) {
         }
         update => {
             service::record(shared, &update);
+            rooms::record(shared, client_id, &update);
             if let Some(chat_id) = rights::record(shared, client_id, &update) {
                 live::rights_changed(shared, client_id, chat_id);
             }
@@ -595,6 +623,7 @@ impl Client {
             .map_err(|_| "could not create the TDLib directory".to_owned())?;
         let runtime = tokio::runtime::Builder::new_multi_thread()
             .worker_threads(2)
+            .thread_stack_size(STACK)
             .enable_time()
             .build()
             .map_err(|_| "could not start the Telegram runtime".to_owned())?;
@@ -609,6 +638,7 @@ impl Client {
         quit::prepare();
         let receiver = std::thread::Builder::new()
             .name("tdlib-receive".into())
+            .stack_size(STACK)
             .spawn(move || {
                 let mut open = quit::Open::default();
                 while !quit::quitting() {
@@ -941,8 +971,8 @@ impl Client {
         if text.is_empty() {
             return Err("message is empty".into());
         }
-        self.send_text(id, chat_id, text, reply_target(reply_to)?, options)
-            .await
+        let reply = self.reply_target(id, chat_id, reply_to, options).await?;
+        self.send_text(id, chat_id, text, reply, options).await
     }
 
     /// Sends `text` (already trimmed, not empty) as a reply to `reply_to`:
@@ -961,11 +991,17 @@ impl Client {
         functions::get_chat(td_chat_id, client_id)
             .await
             .map_err(public_error)?;
-        let content = enums::InputMessageContent::InputMessageText(types::InputMessageText {
-            text: rich::typed(text, client_id).await,
-            link_preview_options: None,
-            clear_draft: true,
-        });
+        let content = match extras::thrown(text) {
+            Some(emoji) => enums::InputMessageContent::InputMessageDice(types::InputMessageDice {
+                emoji: emoji.to_owned(),
+                clear_draft: true,
+            }),
+            None => enums::InputMessageContent::InputMessageText(types::InputMessageText {
+                text: rich::typed(text, client_id).await,
+                link_preview_options: options.link.as_ref().map(link_preview::options_of),
+                clear_draft: true,
+            }),
+        };
         let enums::Message::Message(sent) = functions::send_message(
             td_chat_id,
             threads::topic_of(chat_id),
@@ -1205,7 +1241,9 @@ impl Client {
         // Staged in the account's own directory (OPFS in the browser), not a
         // temporary one, and noted in the outbox: after a reload the client
         // sends it again from there (see `outbox.rs`).
-        let reply = reply_target(upload.reply_to.as_deref())?;
+        let reply = self
+            .reply_target(id, chat_id, upload.reply_to.as_deref(), &upload.options)
+            .await?;
         let options = schedule::send_options(&upload.options);
         let started = std::time::Instant::now();
         let kind = upload.kind;
@@ -1283,11 +1321,13 @@ impl Client {
         functions::get_chat(td_chat_id, client_id)
             .await
             .map_err(public_error)?;
-        let reply = reply_target(
-            uploads
-                .first()
-                .and_then(|upload| upload.reply_to.as_deref()),
-        )?;
+        let reply = match uploads.first() {
+            Some(first) => {
+                self.reply_target(id, chat_id, first.reply_to.as_deref(), &first.options)
+                    .await?
+            }
+            None => None,
+        };
         let options = uploads
             .first()
             .and_then(|upload| schedule::send_options(&upload.options));
@@ -1775,6 +1815,7 @@ impl Client {
         self.shared.slots.lock().expect("slots").insert(
             client_id,
             Slot {
+                root: self.root.clone(),
                 directory,
                 api_id,
                 api_hash: api_hash.to_owned(),
@@ -2015,7 +2056,7 @@ fn apply_parameter_response(shared: &Shared, client_id: i32, response: Result<()
 }
 
 async fn send_parameters(shared: &Shared, client_id: i32) {
-    let (directory, api_id, api_hash) = {
+    let (root, directory, api_id, api_hash) = {
         let mut slots = shared.slots.lock().expect("slots");
         let Some(slot) = slots.get_mut(&client_id) else {
             return;
@@ -2024,14 +2065,18 @@ async fn send_parameters(shared: &Shared, client_id: i32) {
             return;
         }
         slot.parameters_sent = true;
-        (slot.directory.clone(), slot.api_id, slot.api_hash.clone())
+        (
+            slot.root.clone(),
+            slot.directory.clone(),
+            slot.api_id,
+            slot.api_hash.clone(),
+        )
     };
     // The proxy goes first: TDLib takes requests made before its parameters
     // while it starts (`proxy.rs`).
-    let root = directory.parent().unwrap_or(&directory);
     let through = async {
         if !cfg!(target_os = "emscripten") {
-            proxy::at_start(shared, root, client_id).await;
+            proxy::at_start(shared, &root, client_id).await;
         }
     };
     let ((), response) = tokio::join!(through, start(&directory, api_id, api_hash, client_id));
@@ -2079,25 +2124,6 @@ async fn apply_authorization(shared: &Shared, client_id: i32, state: Authorizati
         slot.closed |= closed;
         publish_authorization(slot, phase);
     }
-}
-
-/// A reply's target for `sendMessage`: a message id in the same chat.
-fn reply_target(reply_to: Option<&str>) -> Result<Option<enums::InputMessageReplyTo>, String> {
-    reply_to
-        .filter(|id| !id.is_empty())
-        .map(|id| {
-            id.parse::<i64>()
-                .map(|message_id| {
-                    enums::InputMessageReplyTo::Message(types::InputMessageReplyToMessage {
-                        message_id,
-                        quote: None,
-                        checklist_task_id: 0,
-                        poll_option_id: String::new(),
-                    })
-                })
-                .map_err(|_| "message id is not a Telegram id".to_owned())
-        })
-        .transpose()
 }
 
 fn chat_tdlib_id(account_id: &str, chat_id: &str) -> Result<i64, String> {
@@ -2239,6 +2265,9 @@ fn chat_row(account_id: &str, chat: types::Chat, me: i64) -> ChatPreview {
         mentions: chat.unread_mention_count.max(0),
         carriage: None,
         closed: None,
+        read_inbox: chat.last_read_inbox_message_id.to_string(),
+        reactions: chat.unread_reaction_count.max(0),
+        badge: None,
         sim: None,
     }
 }
@@ -2253,9 +2282,15 @@ fn draft_text(draft: types::DraftMessage) -> String {
 }
 
 fn message_from_td(message: types::Message) -> Message {
-    let service = service::event_of(&message.content, &sender_ref(&message.sender_id));
-    let unshown = service::unshown(&message.content).map(str::to_owned);
     let comments = comments_of(&message);
+    let extras = extras::extras_of(&message);
+    // What is drawn as a card, a checklist or a post needs no line.
+    let drawn = extras.as_deref().is_some_and(extras::are_it);
+    let service =
+        service::event_of(&message.content, &sender_ref(&message.sender_id)).filter(|_| !drawn);
+    let unshown = service::unshown(&message.content)
+        .filter(|_| !drawn)
+        .map(str::to_owned);
     let destruct = message
         .self_destruct_type
         .as_ref()
@@ -2300,6 +2335,10 @@ fn message_from_td(message: types::Message) -> Message {
                 .filter(|text| !text.trim().is_empty())
                 .or_else(|| reply.content.clone().map(rich::preview_text))
                 .unwrap_or_default(),
+            quoted: reply
+                .quote
+                .as_ref()
+                .is_some_and(|quote| !quote.text.text.trim().is_empty()),
         }),
         // The message replied to is gone (deleted for everyone): TDLib keeps
         // the reply but no id. Telegram's apps still quote it, as deleted.
@@ -2313,6 +2352,7 @@ fn message_from_td(message: types::Message) -> Message {
                 chat_id: String::new(),
                 sender: String::new(),
                 text: DELETED_REPLY.to_owned(),
+                quoted: false,
             })
         }
         // An answer to a story: the story is no message to go to.
@@ -2321,6 +2361,7 @@ fn message_from_td(message: types::Message) -> Message {
             chat_id: String::new(),
             sender: String::new(),
             text: STORY_REPLY.to_owned(),
+            quoted: false,
         }),
         _ => None,
     };
@@ -2362,12 +2403,20 @@ fn message_from_td(message: types::Message) -> Message {
         carriage: None,
         service,
         unshown,
+        views: message
+            .interaction_info
+            .as_ref()
+            .filter(|_| message.is_channel_post)
+            .map(|info| info.view_count)
+            .filter(|views| *views > 0),
+        author: Some(message.author_signature.clone()).filter(|name| !name.is_empty()),
         scheduled: schedule::scheduled_of(message.scheduling_state.as_ref()),
         entities: rich::content_entities(&message.content),
         big_emoji: rich::big_emoji(&message.content),
         text: content_text(message.content),
         outgoing: message.is_outgoing,
         date: message.date,
+        extras,
     };
     // Again with the names, once `enrich` knows them.
     told.tell("");
@@ -2494,10 +2543,13 @@ fn content_text(content: MessageContent) -> String {
         // A kind this client cannot show: what it says, else its name. A
         // service message has no text of its own: `Message::tell` gives it
         // words, once names are known.
-        content => service::said(&content)
-            .or(service::unshown(&content))
-            .unwrap_or_default()
-            .to_owned(),
+        content => match extras::label(&content) {
+            label if label.is_empty() => service::said(&content)
+                .or(service::unshown(&content))
+                .unwrap_or_default()
+                .to_owned(),
+            label => label,
+        },
     }
 }
 
@@ -2526,6 +2578,7 @@ mod tests {
         shared.slots.lock().expect("slots").insert(
             client_id,
             Slot {
+                root: Path::new("/tmp").to_path_buf(),
                 directory: Path::new("/tmp/crm-chat-tdlib-test").to_path_buf(),
                 api_id: 1,
                 api_hash: "0123456789abcdef0123456789abcdef".into(),
@@ -2920,6 +2973,7 @@ mod tests {
         let preview = ChatPreview {
             id: "acct:7".into(),
             text: "see you".into(),
+            by: None,
             date: 1_700_000_000,
             unread: 2,
             receipt: Receipt::Read,
@@ -2943,6 +2997,9 @@ mod tests {
             mentions: 1,
             carriage: None,
             closed: None,
+            read_inbox: String::new(),
+            reactions: 0,
+            badge: None,
             sim: None,
         };
         assert_eq!(

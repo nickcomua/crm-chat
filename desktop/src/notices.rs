@@ -165,6 +165,9 @@ mod tests {
             forum: false,
             thread: None,
             scheduled: false,
+            read_inbox: String::new(),
+            reactions: 0,
+            badge: None,
         }
     }
 

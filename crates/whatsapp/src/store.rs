@@ -10,7 +10,9 @@
 use std::path::Path;
 use std::sync::{Mutex, MutexGuard};
 
+use crm_chat_core::ServiceEvent;
 use rusqlite::{params, Connection, OptionalExtension};
+use whatsapp_rust::serde_json;
 
 use crate::model::{ChatKind, Receipt};
 
@@ -115,6 +117,38 @@ CREATE TABLE IF NOT EXISTS chat_timer (
     seconds INTEGER NOT NULL,
     at INTEGER NOT NULL
 );
+-- Chats' pictures: WhatsApp's id of the current one ('' for none, NULL when
+-- not known), as of when, and how often it changed (`pictures.rs`).
+CREATE TABLE IF NOT EXISTS picture (
+    chat TEXT PRIMARY KEY,
+    id TEXT,
+    at INTEGER NOT NULL,
+    change INTEGER NOT NULL DEFAULT 0
+);
+-- Messages that name this account (`mentions.rs`).
+CREATE TABLE IF NOT EXISTS mention (
+    chat TEXT NOT NULL,
+    message TEXT NOT NULL,
+    PRIMARY KEY (chat, message)
+) WITHOUT ROWID;
+-- The last pin of each message that had one: until when it stands (Unix
+-- seconds, 0: taken off), and when that was said (milliseconds).
+CREATE TABLE IF NOT EXISTS pin (
+    chat TEXT NOT NULL,
+    message TEXT NOT NULL,
+    until INTEGER NOT NULL,
+    at INTEGER NOT NULL,
+    PRIMARY KEY (chat, message)
+) WITHOUT ROWID;
+-- What happened, for the messages without a body (`service.rs`), as JSON;
+-- `loud` where it is the chat's last message.
+CREATE TABLE IF NOT EXISTS service (
+    chat TEXT NOT NULL,
+    message TEXT NOT NULL,
+    event TEXT NOT NULL,
+    loud INTEGER NOT NULL,
+    PRIMARY KEY (chat, message)
+) WITHOUT ROWID;
 CREATE TABLE IF NOT EXISTS sticker (
     hash TEXT PRIMARY KEY,
     ts INTEGER NOT NULL,
@@ -234,6 +268,18 @@ impl Store {
         let conn = self.lock();
         work(&Db(&conn))
     }
+}
+
+/// A chat's picture as this device knows it.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Picture {
+    /// WhatsApp's id of it; empty when the chat has none, `None` when not
+    /// known.
+    pub id: Option<String>,
+    /// As of when (Unix seconds).
+    pub at: i64,
+    /// How often it became another one.
+    pub change: i64,
 }
 
 /// The store's operations, inside one lock (and, for writes, one
@@ -365,6 +411,11 @@ impl Db<'_> {
         self.0.execute("DELETE FROM draft WHERE chat = ?1", [id])?;
         self.0.execute("DELETE FROM timer WHERE chat = ?1", [id])?;
         self.0
+            .execute("DELETE FROM mention WHERE chat = ?1", [id])?;
+        self.0
+            .execute("DELETE FROM service WHERE chat = ?1", [id])?;
+        self.0.execute("DELETE FROM pin WHERE chat = ?1", [id])?;
+        self.0
             .execute("DELETE FROM reaction WHERE chat = ?1", [id])?;
         self.0
             .execute("DELETE FROM message WHERE chat = ?1", [id])?;
@@ -387,7 +438,9 @@ impl Db<'_> {
             "UPDATE OR IGNORE reaction SET chat = ?2 WHERE chat = ?1",
             params![from, into],
         )?;
-        for table in ["draft", "file", "vote", "timer"] {
+        for table in [
+            "draft", "file", "vote", "timer", "picture", "mention", "service", "pin",
+        ] {
             self.0.execute(
                 &format!("UPDATE OR IGNORE {table} SET chat = ?2 WHERE chat = ?1"),
                 params![from, into],
@@ -436,6 +489,7 @@ impl Db<'_> {
         )?;
         if changed > 0 {
             crate::timers::note(self, message)?;
+            crate::mentions::note(self, message)?;
             self.0.execute(
                 "UPDATE chat SET last_ts = max(last_ts, ?2) WHERE id = ?1",
                 params![message.chat, message.ts],
@@ -540,7 +594,7 @@ impl Db<'_> {
         let of = chat.map_or("?1 IS NULL", |_| "chat = ?1");
         let mut statement = self.0.prepare(&format!(
             "SELECT {MESSAGE_COLUMNS}, rowid FROM message \
-             WHERE {of} AND deleted = 0 AND (ts, rowid) < (?2, ?3) \
+             WHERE {of} AND deleted = 0 AND length(body) > 0 AND (ts, rowid) < (?2, ?3) \
              ORDER BY ts DESC, rowid DESC LIMIT ?4"
         ))?;
         let rows = statement.query_map(params![chat, ts, rowid, limit], |row| {
@@ -572,11 +626,91 @@ impl Db<'_> {
         Ok(self.page(chat, None, 1)?.pop())
     }
 
+    /// The message the chat list shows: the newest that is no quiet line
+    /// ([`put_service`](Self::put_service)).
+    pub fn last_shown(&self, chat: &str) -> rusqlite::Result<Option<MessageRow>> {
+        self.0
+            .query_row(
+                &format!(
+                    "SELECT {MESSAGE_COLUMNS} FROM message WHERE chat = ?1 AND (length(body) > 0 \
+                     OR EXISTS (SELECT 1 FROM service WHERE service.chat = message.chat \
+                         AND service.message = message.id AND loud)) \
+                     ORDER BY ts DESC, rowid DESC LIMIT 1"
+                ),
+                [chat],
+                message_row,
+            )
+            .optional()
+    }
+
+    /// Keeps a grey line, or what it says now; a `loud` one moves the chat
+    /// up.
+    pub fn put_service(
+        &self,
+        row: &MessageRow,
+        event: &ServiceEvent,
+        loud: bool,
+    ) -> rusqlite::Result<()> {
+        self.0.execute(
+            "INSERT OR IGNORE INTO message (chat, id, sender, from_me, ts, receipt, deleted, body) \
+             VALUES (?1, ?2, ?3, ?4, ?5, 0, 0, x'')",
+            params![row.chat, row.id, row.sender, row.from_me, row.ts],
+        )?;
+        let event = serde_json::to_string(event)
+            .map_err(|error| rusqlite::Error::ToSqlConversionFailure(Box::new(error)))?;
+        self.0.execute(
+            "INSERT OR REPLACE INTO service (chat, message, event, loud) VALUES (?1, ?2, ?3, ?4)",
+            params![row.chat, row.id, event, loud],
+        )?;
+        if loud {
+            self.0.execute(
+                "UPDATE chat SET last_ts = max(last_ts, ?2) WHERE id = ?1",
+                params![row.chat, row.ts],
+            )?;
+        }
+        Ok(())
+    }
+
+    /// What a grey line says; `None` when this version cannot read it.
+    pub fn service(&self, chat: &str, message: &str) -> rusqlite::Result<Option<ServiceEvent>> {
+        let event: Option<String> = self
+            .0
+            .prepare_cached("SELECT event FROM service WHERE chat = ?1 AND message = ?2")?
+            .query_row([chat, message], |row| row.get(0))
+            .optional()?;
+        Ok(event.and_then(|event| serde_json::from_str(&event).ok()))
+    }
+
+    /// The grey lines within `span` seconds of `ts`, by message id.
+    pub fn services_near(
+        &self,
+        chat: &str,
+        ts: i64,
+        span: i64,
+    ) -> rusqlite::Result<Vec<(String, ServiceEvent)>> {
+        let mut statement = self.0.prepare_cached(
+            "SELECT service.message, event FROM message JOIN service \
+             ON service.chat = message.chat AND service.message = message.id \
+             WHERE message.chat = ?1 AND ts BETWEEN ?2 AND ?3",
+        )?;
+        let rows = statement.query_map(params![chat, ts - span, ts + span], |row| {
+            Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
+        })?;
+        let mut found = Vec::new();
+        for row in rows {
+            let (id, event) = row?;
+            if let Ok(event) = serde_json::from_str(&event) {
+                found.push((id, event));
+            }
+        }
+        Ok(found)
+    }
+
     pub fn oldest_message(&self, chat: &str) -> rusqlite::Result<Option<MessageRow>> {
         self.0
             .query_row(
                 &format!(
-                    "SELECT {MESSAGE_COLUMNS} FROM message WHERE chat = ?1 \
+                    "SELECT {MESSAGE_COLUMNS} FROM message WHERE chat = ?1 AND length(body) > 0 \
                      ORDER BY ts ASC, rowid ASC LIMIT 1"
                 ),
                 [chat],
@@ -660,6 +794,14 @@ impl Db<'_> {
                 "DELETE FROM vote WHERE chat = ?1 AND message = ?2",
                 params![chat, id],
             )?;
+            self.0.execute(
+                "DELETE FROM service WHERE chat = ?1 AND message = ?2",
+                params![chat, id],
+            )?;
+            self.0.execute(
+                "DELETE FROM pin WHERE chat = ?1 AND message = ?2",
+                params![chat, id],
+            )?;
             if self.0.execute(
                 "DELETE FROM message WHERE chat = ?1 AND id = ?2",
                 params![chat, id],
@@ -685,18 +827,44 @@ impl Db<'_> {
     /// first.
     pub fn newest_incoming(&self, chat: &str, limit: i64) -> rusqlite::Result<Vec<String>> {
         let mut statement = self.0.prepare(
-            "SELECT id FROM message WHERE chat = ?1 AND from_me = 0 \
+            "SELECT id FROM message WHERE chat = ?1 AND from_me = 0 AND length(body) > 0 \
              ORDER BY ts DESC, rowid DESC LIMIT ?2",
         )?;
         let ids = statement.query_map(params![chat, limit], |row| row.get(0))?;
         ids.collect()
     }
 
+    /// Notes a message that names this account.
+    pub fn note_mention(&self, chat: &str, message: &str) -> rusqlite::Result<()> {
+        self.0.execute(
+            "INSERT OR IGNORE INTO mention (chat, message) VALUES (?1, ?2)",
+            [chat, message],
+        )?;
+        Ok(())
+    }
+
+    /// How many of a chat's `unread` newest messages from others name this
+    /// account.
+    pub fn unread_mentions(&self, chat: &str, unread: u32) -> rusqlite::Result<u32> {
+        if unread == 0 {
+            return Ok(0);
+        }
+        self.0.query_row(
+            "SELECT count(*) FROM (SELECT id, deleted FROM message \
+             WHERE chat = ?1 AND from_me = 0 AND length(body) > 0 \
+             ORDER BY ts DESC, rowid DESC LIMIT ?2) AS new \
+             JOIN mention ON mention.chat = ?1 AND mention.message = new.id \
+             WHERE new.deleted = 0",
+            params![chat, unread],
+            |row| row.get(0),
+        )
+    }
+
     /// Whether the other side wrote in a chat, or nothing of it is kept here.
     pub fn answered(&self, chat: &str) -> rusqlite::Result<bool> {
         self.0.query_row(
-            "SELECT NOT EXISTS (SELECT 1 FROM message WHERE chat = ?1) \
-             OR EXISTS (SELECT 1 FROM message WHERE chat = ?1 AND from_me = 0)",
+            "SELECT NOT EXISTS (SELECT 1 FROM message WHERE chat = ?1 AND length(body) > 0) \
+             OR EXISTS (SELECT 1 FROM message WHERE chat = ?1 AND from_me = 0 AND length(body) > 0)",
             [chat],
             |row| row.get(0),
         )
@@ -735,6 +903,35 @@ impl Db<'_> {
             }
         }
         Ok(changed)
+    }
+
+    // --- Pins ---
+
+    /// A message was pinned until then, or its pin taken off (`None`). False
+    /// when what is kept is as new.
+    pub fn set_pin(
+        &self,
+        chat: &str,
+        message: &str,
+        until: Option<i64>,
+        at: i64,
+    ) -> rusqlite::Result<bool> {
+        Ok(self.0.execute(
+            "INSERT INTO pin (chat, message, until, at) VALUES (?1, ?2, ?3, ?4) \
+             ON CONFLICT (chat, message) DO UPDATE SET until = ?3, at = ?4 WHERE at < ?4",
+            params![chat, message, until.unwrap_or(0), at],
+        )? > 0)
+    }
+
+    /// The messages pinned in a chat now, the newest pin first.
+    pub fn pins(&self, chat: &str, now: i64) -> rusqlite::Result<Vec<String>> {
+        let mut statement = self.0.prepare_cached(
+            "SELECT message FROM pin WHERE chat = ?1 AND until > ?2 \
+             AND NOT EXISTS (SELECT 1 FROM message WHERE message.chat = pin.chat \
+                 AND message.id = pin.message AND deleted = 1) ORDER BY at DESC",
+        )?;
+        let rows = statement.query_map(params![chat, now], |row| row.get(0))?;
+        rows.collect()
     }
 
     // --- Reactions ---
@@ -986,7 +1183,9 @@ impl Db<'_> {
             "INSERT OR IGNORE INTO chat_timer (chat, seconds, at) VALUES (?1, ?2, ?3)",
             params![chat, seconds, at],
         )?;
-        Ok(self.chat_timer(chat)?.map_or(seconds, |(seconds, _)| seconds))
+        Ok(self
+            .chat_timer(chat)?
+            .map_or(seconds, |(seconds, _)| seconds))
     }
 
     /// Marks the messages whose timer ended by `now` deleted by it. Answers
@@ -1080,15 +1279,64 @@ impl Db<'_> {
 
     /// The number of a message's media, made the first time it is asked.
     pub fn file_id(&self, chat: &str, message: &str) -> rusqlite::Result<i64> {
+        let known = self
+            .0
+            .prepare_cached("SELECT id FROM file WHERE chat = ?1 AND message = ?2")?
+            .query_row(params![chat, message], |row| row.get(0))
+            .optional()?;
+        if let Some(id) = known {
+            return Ok(id);
+        }
         self.0.execute(
-            "INSERT OR IGNORE INTO file (chat, message) VALUES (?1, ?2)",
+            "INSERT INTO file (chat, message) VALUES (?1, ?2)",
             params![chat, message],
         )?;
-        self.0.query_row(
-            "SELECT id FROM file WHERE chat = ?1 AND message = ?2",
-            params![chat, message],
-            |row| row.get(0),
-        )
+        Ok(self.0.last_insert_rowid())
+    }
+
+    // --- Pictures (`pictures.rs`) ---
+
+    pub fn picture(&self, chat: &str) -> rusqlite::Result<Option<Picture>> {
+        self.0
+            .prepare_cached("SELECT id, at, change FROM picture WHERE chat = ?1")?
+            .query_row([chat], |row| {
+                Ok(Picture {
+                    id: row.get(0)?,
+                    at: row.get(1)?,
+                    change: row.get(2)?,
+                })
+            })
+            .optional()
+    }
+
+    /// Keeps a chat's picture as of `at` (`id` '' for none). True when its
+    /// row shows another one now. `heard`: told by WhatsApp, not asked.
+    pub fn keep_picture(
+        &self,
+        chat: &str,
+        id: &str,
+        at: i64,
+        heard: bool,
+    ) -> rusqlite::Result<bool> {
+        let old = self.picture(chat)?.unwrap_or_default();
+        let another = old.id.as_deref() != Some(id) && (heard || old.id.is_some());
+        self.0.execute(
+            "INSERT INTO picture (chat, id, at, change) VALUES (?1, ?2, ?3, ?4) \
+             ON CONFLICT (chat) DO UPDATE SET id = ?2, at = ?3, change = ?4",
+            params![chat, id, at, old.change + i64::from(another)],
+        )?;
+        // The row that asked was shown as one with a picture.
+        Ok(another || (id.is_empty() && !heard))
+    }
+
+    /// Gives a chat's picture a new file number.
+    pub fn renumber_picture(&self, chat: &str) -> rusqlite::Result<()> {
+        self.0.execute(
+            "INSERT INTO picture (chat, at, change) VALUES (?1, 0, 1) \
+             ON CONFLICT (chat) DO UPDATE SET change = change + 1",
+            [chat],
+        )?;
+        Ok(())
     }
 
     /// The message whose media has this number.
@@ -1187,7 +1435,8 @@ impl Db<'_> {
             "DELETE FROM reaction; DELETE FROM vote; DELETE FROM message; DELETE FROM chat; \
              DELETE FROM name; DELETE FROM alias; DELETE FROM meta; DELETE FROM draft; \
              DELETE FROM file; DELETE FROM sticker; DELETE FROM timer; \
-             DELETE FROM chat_timer;",
+             DELETE FROM chat_timer; DELETE FROM picture; DELETE FROM mention; \
+             DELETE FROM service; DELETE FROM pin;",
         )
     }
 }

@@ -100,6 +100,10 @@ async fn poll(pair: &Pair, b_chat: &str, marker: &str, quiz: bool) -> Result<(),
             String::new()
         },
         duration: 0,
+        open: false,
+        about: String::new(),
+        photo: None,
+        option_photos: Vec::new(),
     };
     let sent = pair
         .client

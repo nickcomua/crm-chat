@@ -64,8 +64,10 @@ use crm_chat_core::{
 
 pub mod browser;
 pub mod capabilities;
+pub mod chat_view;
 pub mod commands;
 pub mod error;
+pub mod extras;
 mod groups;
 #[cfg(feature = "kept-texts")]
 pub mod kept_texts;
@@ -81,6 +83,7 @@ pub mod peer;
 pub mod people;
 mod recent;
 pub mod renewal;
+mod rooms;
 pub mod settings;
 pub mod speech;
 #[cfg(any(test, feature = "testing"))]
@@ -88,7 +91,9 @@ pub mod testing;
 pub mod vocabulary;
 
 pub use capabilities::*;
+pub use chat_view::*;
 pub use error::{Error, Result};
+pub use extras::*;
 pub use groups::*;
 pub use login::{
     BrowserIdentity, Keys, LoginInput, LoginKind, LoginMethod, LoginPage, WindowCookie, WindowLogin,
@@ -96,6 +101,7 @@ pub use login::{
 pub use markup::Markup;
 pub use people::*;
 pub use recent::Recent;
+pub use rooms::*;
 pub use settings::{
     AccountPassword, BlockedList, ChatKeys, ChatThemes, Devices, OwnProfile, Passkeys, Privacy,
     Proxies, SecretChats, Storage,
@@ -328,6 +334,8 @@ pub trait Network: MaybeSendSync {
             can_reply: true,
             can_translate: self.translation().is_some(),
             can_pin: self.message_pins().is_some(),
+            can_replace: false,
+            can_see_readers: false,
             reactions: usual_reactions(),
         })
     }
@@ -509,6 +517,30 @@ pub trait Network: MaybeSendSync {
         false
     }
 
+    /// A photo, video or GIF can be sent covered, `Upload::spoiler`
+    /// (`mediaCover`).
+    fn covers_media(&self) -> bool {
+        false
+    }
+
+    /// A photo or video can be sent to be seen once, `Upload::self_destruct`
+    /// 0, in a private chat (`viewOnce`).
+    fn view_once(&self) -> bool {
+        false
+    }
+
+    /// It can be sent to go some seconds after it is opened,
+    /// `Upload::self_destruct` 1 to 60, in a private chat (`mediaTimer`).
+    fn media_timer(&self) -> bool {
+        false
+    }
+
+    /// One of these emoji sent alone is thrown as a die
+    /// ([`Extras::dice`](crm_chat_core::Extras)) (`dice`).
+    fn dice(&self) -> &'static [&'static str] {
+        &[]
+    }
+
     /// What happens in a chat (who joined, what was pinned, a missed call)
     /// is among its messages, as [`Message::service`] (`serviceLines`).
     fn tells_service(&self) -> bool {
@@ -571,10 +603,35 @@ pub trait Network: MaybeSendSync {
         false
     }
 
-    /// Bold, spoilers and other formatting in text, both ways
+    /// Any emoji is a reaction (`anyReaction`), and
+    /// `MessageActions::reactions` only the ones offered first. Otherwise
+    /// that list is all of them.
+    fn any_reaction(&self) -> bool {
+        false
+    }
+
+    /// `SendOptions::quote` is honoured: a reply answers part of a message
+    /// (`quoteReplies`).
+    fn quotes_parts(&self) -> bool {
+        false
+    }
+
+    /// `SendOptions::reply_chat` is honoured: a message is answered in
+    /// another chat (`replyElsewhere`).
+    fn replies_elsewhere(&self) -> bool {
+        false
+    }
+
+    /// Bold and other formatting in text, both ways
     /// (`formatting`).
     fn formatting(&self) -> bool {
         false
+    }
+
+    /// Text hidden until it is tapped, both ways (`spoilers`): with
+    /// formatting, where the network has a mark for it.
+    fn spoilers(&self) -> bool {
+        self.formatting() && matches!(self.markup(), Markup::Telegram | Markup::Discord)
     }
 
     /// The marks for formatting in the texts it sends. A network whose
@@ -787,6 +844,34 @@ pub trait Network: MaybeSendSync {
         None
     }
 
+    /// [`Unseen`] (`unseenMentions`, `unseenReactions`).
+    fn unseen_marks(&self) -> Option<&dyn Unseen> {
+        None
+    }
+    /// [`NamePeople`] (`suggestMentions`).
+    fn name_people(&self) -> Option<&dyn NamePeople> {
+        None
+    }
+    /// [`Hashtags`] (`hashtags`).
+    fn known_hashtags(&self) -> Option<&dyn Hashtags> {
+        None
+    }
+    /// [`WhoReacted`] (`whoReacted`).
+    fn reactors(&self) -> Option<&dyn WhoReacted> {
+        None
+    }
+    /// [`QuickReaction`] (`quickReaction`).
+    fn quick_react(&self) -> Option<&dyn QuickReaction> {
+        None
+    }
+    /// [`Streaming`] (`streaming`).
+    fn streaming(&self) -> Option<&dyn Streaming> {
+        None
+    }
+    /// [`Gifs`] (`gifs`).
+    fn gifs(&self) -> Option<&dyn Gifs> {
+        None
+    }
     /// [`GroupMembers`] (`groupMembers`); named apart from its
     /// `group_members` method.
     fn member_lists(&self) -> Option<&dyn GroupMembers> {
@@ -809,6 +894,31 @@ pub trait Network: MaybeSendSync {
 
     /// [`Moderation`] (`moderation`).
     fn moderation(&self) -> Option<&dyn Moderation> {
+        None
+    }
+    /// [`Members`] (`members`); named apart from its `members` method.
+    fn members_of(&self) -> Option<&dyn Members> {
+        None
+    }
+    /// [`EditChat`] (`editChat`).
+    fn edit_chat(&self) -> Option<&dyn EditChat> {
+        None
+    }
+    /// [`InviteLinks`] (`inviteLinks`); named apart from its
+    /// `invite_links` method.
+    fn invites(&self) -> Option<&dyn InviteLinks> {
+        None
+    }
+    /// [`ClearHistory`] (`clearHistory`).
+    fn clears_history(&self) -> Option<&dyn ClearHistory> {
+        None
+    }
+    /// [`EditFolders`] (`editFolders`).
+    fn edit_folders(&self) -> Option<&dyn EditFolders> {
+        None
+    }
+    /// [`Related`] (`related`).
+    fn related(&self) -> Option<&dyn Related> {
         None
     }
 
@@ -869,6 +979,30 @@ pub trait Network: MaybeSendSync {
     }
     /// [`ChatThemes`] (`chatThemes`).
     fn chat_looks(&self) -> Option<&dyn ChatThemes> {
+        None
+    }
+    /// [`Bots`] (`bots`).
+    fn bots(&self) -> Option<&dyn Bots> {
+        None
+    }
+    /// [`Readers`] (`readBy`).
+    fn readers(&self) -> Option<&dyn Readers> {
+        None
+    }
+    /// [`LinkCards`] (`linkCard`).
+    fn link_cards(&self) -> Option<&dyn LinkCards> {
+        None
+    }
+    /// [`Checklists`] (`checklists`).
+    fn checklists(&self) -> Option<&dyn Checklists> {
+        None
+    }
+    /// [`Effects`] (`messageEffects`).
+    fn effects(&self) -> Option<&dyn Effects> {
+        None
+    }
+    /// [`Articles`] (`articles`).
+    fn articles(&self) -> Option<&dyn Articles> {
         None
     }
 }

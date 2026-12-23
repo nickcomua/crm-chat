@@ -22,6 +22,7 @@ import {
 } from './main'
 import { LookAtOutgoing } from './outgoing'
 import { RecordButton } from './recordButton'
+import { type SendHow, plainHow } from './sendHow'
 import { batchesOf } from './sendPreview'
 import { DropPictures, OpenSendPreview, sendHeading } from './sendPreviewView'
 
@@ -156,6 +157,37 @@ test('picked files wait for Send, with the composer text as their caption', () =
     s.resolve(DropPictures, Message.CompletedQuietly())
       .resolve(SendAlbum, failed)
       .resolve(LookAtOutgoing, Message.SawOutgoing({ id: '' }))
+      .resolve(LookAtOutgoing, Message.SawOutgoing({ id: '' }))
+      .resolve(SendMedia, failed)
+  }).pipe(Effect.scoped, Effect.runSync)
+})
+
+test('photos picked to go as files, covered or with a timer are sent so', () => {
+  Effect.gen(function* () {
+    const s = yield* Story.make(App, {})
+    const failed = Message.FailedSend({ id: 'a:1', text: '', error: 'test' })
+    const pick = (how: Partial<SendHow>) =>
+      s
+        .send(
+          Message.OpenedSendPreview({ chatId: 'a:1', items: items([photo]) }),
+        )
+        .send(Message.ChoseSendHow({ how: { ...plainHow, ...how } }))
+        .send(Message.ClickedSendFiles())
+    s.given(openOn('telegram'))
+    pick({ asFile: true, covered: true, timer: 10 })
+    const [asFile] = argsOf(s, 'SendMedia')
+    expect(asFile).toMatchObject({ kind: 'document', file: photo })
+    expect(asFile).not.toHaveProperty('covered')
+    expect(asFile).not.toHaveProperty('timer')
+    s.resolve(DropPictures, Message.CompletedQuietly()).resolve(
+      SendMedia,
+      failed,
+    )
+    pick({ covered: true, timer: 0 })
+    expect(argsOf(s, 'SendMedia')).toMatchObject([
+      { kind: 'photo', covered: true, timer: 0 },
+    ])
+    s.resolve(DropPictures, Message.CompletedQuietly())
       .resolve(LookAtOutgoing, Message.SawOutgoing({ id: '' }))
       .resolve(SendMedia, failed)
   }).pipe(Effect.scoped, Effect.runSync)

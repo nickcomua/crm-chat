@@ -23,7 +23,9 @@ impl State {
         if cards.len() < 2 || !crate::poses::has(self.pose, vocabulary::SIM_CARDS) {
             return None;
         }
-        let taken = cards.iter().find(|card| Some(&card.id) == chat.sim.as_ref());
+        let taken = cards
+            .iter()
+            .find(|card| Some(&card.id) == chat.sim.as_ref());
         taken.or_else(|| cards.first())
     }
 

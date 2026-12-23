@@ -864,11 +864,12 @@ pub(crate) async fn call(network: &dyn Network, command: &str, a: &Args) -> Resu
         ),
         "send_sticker" => json(
             has(n.stickers(), v::STICKERS)?
-                .send_sticker(
+                .send_sticker_as(
                     &a.id()?,
                     &a.chat()?,
                     a.req::<StickerItem>("sticker")?,
                     a.opt::<String>("replyTo")?.as_deref(),
+                    &a.opt::<SendOptions>("options")?.unwrap_or_default(),
                 )
                 .await?,
         ),
@@ -895,11 +896,6 @@ pub(crate) async fn call(network: &dyn Network, command: &str, a: &Args) -> Resu
         "make_forum" => json(
             has(n.forums(), v::FORUMS)?
                 .make_forum(&a.id()?, &a.chat()?)
-                .await?,
-        ),
-        "create_topic" => json(
-            has(n.forums(), v::FORUMS)?
-                .create_topic(&a.id()?, &a.chat()?, &a.req::<String>("name")?)
                 .await?,
         ),
         "comment_thread" => json(
@@ -944,21 +940,6 @@ pub(crate) async fn call(network: &dyn Network, command: &str, a: &Args) -> Resu
         "invite_link" => json(
             has(n.joining(), v::JOIN)?
                 .invite_link(&a.id()?, &a.chat()?)
-                .await?,
-        ),
-        "create_chat" => json(
-            has(n.joining(), v::JOIN)?
-                .create_chat(
-                    &a.id()?,
-                    &a.req::<String>("title")?,
-                    &a.opt::<String>("description")?.unwrap_or_default(),
-                    a.opt::<bool>("channel")? == Some(true),
-                )
-                .await?,
-        ),
-        "add_member" => json(
-            has(n.joining(), v::JOIN)?
-                .add_member(&a.id()?, &a.chat()?, &a.req::<String>("userId")?)
                 .await?,
         ),
         "chat_profile" => json(
@@ -1292,6 +1273,8 @@ pub(crate) struct NetworkFeatures {
     pub(crate) network: &'static str,
     pub(crate) features: Vec<&'static str>,
     pub(crate) capabilities: Vec<&'static str>,
+    /// The marks its texts take (`Markup::name`).
+    pub(crate) markup: &'static str,
 }
 
 /// What a network can do, read off the trait.
@@ -1301,6 +1284,7 @@ pub(crate) fn features_of(network: &dyn Network) -> NetworkFeatures {
         network: network.network().as_str(),
         features: capabilities.page_features(),
         capabilities: capabilities.names().collect(),
+        markup: network.markup().name(),
     }
 }
 

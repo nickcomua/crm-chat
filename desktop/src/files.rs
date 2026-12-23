@@ -152,8 +152,19 @@ pub const SCHEME: &str = "tdfile";
 /// The most bytes one response carries; the player asks for the rest.
 const MAX_CHUNK: u64 = 1024 * 1024;
 
+/// Before a file's name in its address: it plays while it downloads.
+pub const STREAMED: &str = "play";
+
+/// No file has a byte here: asked for it, the network only tells the size.
+pub const PAST_THE_END: u64 = i64::MAX as u64;
+
+/// The most bytes one answer has of a file that is still to come: the
+/// player shows nothing before the answer is whole.
+#[cfg_attr(not(target_os = "android"), allow(dead_code))]
+const COMING_CHUNK: u64 = 512 * 1024;
+
 /// What a `tdfile:` URL asks for.
-#[derive(Debug, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Wanted {
     pub account: String,
     pub file_id: i32,
@@ -239,6 +250,56 @@ pub fn asked_range(header: Option<&str>, len: u64) -> Result<Option<(u64, u64)>,
     Ok(Some((first, wanted_last)))
 }
 
+/// The file of an address that is to play while it downloads.
+#[cfg_attr(not(target_os = "android"), allow(dead_code))]
+pub fn streamed(path: &str) -> Option<Wanted> {
+    let file = path.trim_start_matches('/').strip_prefix(STREAMED)?;
+    wanted(file.strip_prefix('/')?)
+}
+
+/// The answer to a player's request for a part of a file that is still to
+/// come: the start of that part, as soon as `piece` brings it (its offset
+/// and length to the bytes and the file's size). The player asks on from
+/// there.
+#[cfg_attr(not(target_os = "android"), allow(dead_code))]
+pub async fn coming<F, P>(range: &str, mime: &str, piece: F) -> Response<Vec<u8>>
+where
+    F: Fn(u64, u64) -> P,
+    P: std::future::Future<Output = Option<(Vec<u8>, u64)>>,
+{
+    let Some((_, total)) = piece(PAST_THE_END, 1).await else {
+        return status(StatusCode::NOT_FOUND);
+    };
+    let Ok(Some((first, last))) = asked_range(Some(range), total) else {
+        let mut refused = status(StatusCode::RANGE_NOT_SATISFIABLE);
+        if let Ok(size) = format!("bytes */{total}").parse() {
+            refused.headers_mut().insert(CONTENT_RANGE, size);
+        }
+        return refused;
+    };
+    let length = COMING_CHUNK.min(last - first + 1);
+    let Some((bytes, _)) = piece(first, length).await.filter(|(b, _)| !b.is_empty()) else {
+        return status(StatusCode::NOT_FOUND);
+    };
+    let last = first + bytes.len() as u64 - 1;
+    player_bytes(mime)
+        .status(StatusCode::PARTIAL_CONTENT)
+        .header(CONTENT_RANGE, format!("bytes {first}-{last}/{total}"))
+        .header(CONTENT_LENGTH, bytes.len())
+        .body(bytes)
+        .unwrap_or_else(|_| status(StatusCode::INTERNAL_SERVER_ERROR))
+}
+
+/// Bytes to show or play, never a page: no type guessing, and nothing in
+/// one may run script.
+fn player_bytes(mime: &str) -> tauri::http::response::Builder {
+    Response::builder()
+        .header(CONTENT_TYPE, mime)
+        .header(ACCEPT_RANGES, "bytes")
+        .header(X_CONTENT_TYPE_OPTIONS, "nosniff")
+        .header(CONTENT_SECURITY_POLICY, "sandbox")
+}
+
 /// A response with no body.
 pub fn status(code: StatusCode) -> Response<Vec<u8>> {
     let mut response = Response::new(Vec::new());
@@ -255,13 +316,7 @@ pub fn response(path: &Path, range: Option<&str>, mime: &str) -> Response<Vec<u8
 fn read(path: &Path, range: Option<&str>, mime: &str) -> io::Result<Response<Vec<u8>>> {
     let mut file = fs::File::open(path)?;
     let len = file.metadata()?.len();
-    // Bytes to show or play, never a page: no type guessing, and nothing
-    // in one may run script.
-    let builder = Response::builder()
-        .header(CONTENT_TYPE, mime)
-        .header(ACCEPT_RANGES, "bytes")
-        .header(X_CONTENT_TYPE_OPTIONS, "nosniff")
-        .header(CONTENT_SECURITY_POLICY, "sandbox");
+    let builder = player_bytes(mime);
     let mut body = Vec::new();
     let built = match byte_range(range, len) {
         Err(()) => builder
@@ -319,6 +374,47 @@ mod tests {
             .collect();
         names.sort();
         names
+    }
+
+    #[test]
+    fn a_part_still_to_come_starts_the_answer() {
+        const FILE: &[u8] = b"0123456789";
+        let ask = |range: &'static str| {
+            tauri::async_runtime::block_on(coming(
+                range,
+                "video/mp4",
+                |offset, length| async move {
+                    let from = usize::try_from(offset)
+                        .unwrap_or(FILE.len())
+                        .min(FILE.len());
+                    // Fewer than asked for, as a slow network brings them.
+                    let count = usize::try_from(length.min(4)).expect("length");
+                    let until = (from + count).min(FILE.len());
+                    Some((FILE[from..until].to_vec(), FILE.len() as u64))
+                },
+            ))
+        };
+        let first = ask("bytes=0-");
+        assert_eq!(first.status(), StatusCode::PARTIAL_CONTENT);
+        assert_eq!(first.headers()[CONTENT_RANGE], "bytes 0-3/10");
+        assert_eq!(first.body(), b"0123");
+        let end = ask("bytes=8-");
+        assert_eq!(end.headers()[CONTENT_RANGE], "bytes 8-9/10");
+        let past = ask("bytes=20-");
+        assert_eq!(past.status(), StatusCode::RANGE_NOT_SATISFIABLE);
+        assert_eq!(past.headers()[CONTENT_RANGE], "bytes */10");
+        let none =
+            tauri::async_runtime::block_on(coming("bytes=0-", "video/mp4", |_, _| async { None }));
+        assert_eq!(none.status(), StatusCode::NOT_FOUND);
+    }
+
+    #[test]
+    fn a_streamed_address_is_told_from_the_others() {
+        let file = streamed("/play/acct%2F7%2Fvideo%2Fmp4").expect("streamed");
+        assert_eq!((file.account.as_str(), file.file_id), ("acct", 7));
+        assert_eq!(streamed("/acct%2F7%2Fvideo%2Fmp4"), None);
+        // An account of that name is no such address.
+        assert_eq!(streamed("/play%2F7%2Fvideo%2Fmp4"), None);
     }
 
     #[test]

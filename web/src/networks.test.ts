@@ -5,6 +5,7 @@ import { HtmlLocator, HtmlScene } from 'effect/ui/html/testing'
 import { Locator, Story } from 'effect/ui/testing'
 import { describe, expect, test } from 'vitest'
 
+import { LoadBots } from './botCalls'
 import type { StoredFace } from './chatFace'
 import { EmojiField } from './emojiField'
 import { SwipeGestures } from './gestures'
@@ -388,6 +389,7 @@ describe('one chat list for every network', () => {
         .expectMount(EmojiField({ text: '' }))
         .expectMount(RecordButton({}))
         .resolve(LoadPresence, Message.CompletedQuietly())
+        .resolve(LoadBots, Message.CompletedQuietly())
         .resolve(MarkRead, Message.CompletedQuietly())
         .click(HtmlLocator.role('button', { name: 'Chat menu' }))
         .expect(HtmlLocator.role('button', { name: 'Auto-delete' }))

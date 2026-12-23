@@ -4,7 +4,7 @@ import * as Schema from 'effect/Schema'
 import * as Stream from 'effect/Stream'
 import { Mount } from 'effect/ui'
 
-import { letGo } from './mediaOpening'
+import { isStream, letGo } from './mediaOpening'
 import {
   fullScreenOf,
   setVolume,
@@ -30,6 +30,8 @@ export type ViewerVideoEvent =
 export type ViewerVideoArgs = {
   readonly src: string
   readonly rate?: number | undefined
+  /** Where it starts, in seconds: another size of one that played. */
+  readonly from?: number | undefined
 }
 
 // The seek bar holds where the video is as a share of it, in this many
@@ -45,6 +47,8 @@ export const HIDE_AFTER_MS = 2500
 export const FAILED_AFTER_MS = 500
 // A video that should play and has not moved for this long is said not to.
 export const STUCK_AFTER_MS = 10_000
+// One that plays while it downloads may wait this long for the network.
+export const STREAM_STUCK_AFTER_MS = 40_000
 // Less than this, in seconds, is not moving: the page nudges a video that
 // stands still (`keepMoving`).
 const MOVES_BY = 0.5
@@ -508,7 +512,10 @@ export const attachViewerVideo = (
       if (video.error === null) {
         setFailed(false)
       }
-    } else if (now - movedAt >= STUCK_AFTER_MS) {
+    } else if (
+      now - movedAt >=
+      (isStream(args.src) ? STREAM_STUCK_AFTER_MS : STUCK_AFTER_MS)
+    ) {
       setFailed(true)
     }
   }
@@ -793,7 +800,10 @@ export const attachViewerVideo = (
     video.playbackRate = rate
     renderRate()
   }
-  const load = (src: string) => {
+  // Where a file just opened goes to once its length is known.
+  let startAt = 0
+  const load = (src: string, from = 0) => {
+    startAt = from
     pending = undefined
     resumeOnSeeked = false
     target = 0
@@ -814,6 +824,22 @@ export const attachViewerVideo = (
     render()
   }
 
+  // Paused for the seek, as for the arrow keys.
+  const onLength = () => {
+    const from = startAt
+    startAt = 0
+    if (from <= 0) {
+      return
+    }
+    if (playing()) {
+      quietPause = true
+      resumeOnSeeked = true
+      video.pause()
+    }
+    seekTo(clamp(from, 0, known(video.duration)))
+  }
+
+  video.addEventListener('loadedmetadata', onLength)
   video.addEventListener('play', onPlay)
   video.addEventListener('pause', onPause)
   video.addEventListener('ended', onEnded)
@@ -867,13 +893,13 @@ export const attachViewerVideo = (
 
   setVolume(video, storedVolume())
   applyRate(first.rate ?? 1)
-  load(first.src)
+  load(first.src, first.from)
   watchTimer = view.setInterval(watch, WATCH_EVERY_MS)
 
   return {
     update: next => {
       if (next.src !== args.src) {
-        load(next.src)
+        load(next.src, next.from)
       }
       if (next.rate !== undefined && next.rate !== args.rate) {
         applyRate(next.rate)
@@ -909,7 +935,13 @@ export const attachViewerVideo = (
  */
 export const ViewerVideo = Mount.makeStream(
   'ViewerVideo',
-  { args: { src: Schema.String, rate: Schema.optional(Schema.Number) } },
+  {
+    args: {
+      src: Schema.String,
+      rate: Schema.optional(Schema.Number),
+      from: Schema.optional(Schema.Number),
+    },
+  },
   (node: HTMLElement, first, changes) =>
     Stream.callback<ViewerVideoEvent>(
       Effect.fnUntraced(function* (queue) {

@@ -988,7 +988,7 @@ async fn peer_do(action: &str, first: &str, second: &str) -> Result<(), String> 
                 .ok_or("the pack has no stickers")?;
             let sent = pair
                 .client
-                .send_sticker(&pair.b, &b_chat, sticker, None)
+                .send_sticker(&pair.b, &b_chat, sticker, None, &Default::default())
                 .await?;
             wait_sent(&pair, &[sent.id], "sticker").await?;
             println!("peer-do: pack {} stickers={}", pack.id, pack.stickers.len());

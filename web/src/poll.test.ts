@@ -188,8 +188,16 @@ test('the new-poll dialog keeps an empty option to type into, up to ten', () => 
   const nine = Array.from({ length: 9 }, (_, at) => String(at))
   expect(typedOption([...nine, ''], 9, 'x', 10)).toHaveLength(10)
   const draft = { ...newDraft('a:2'), options: ['a', 'b', 'c'], correct: 2 }
-  expect(removedOption(draft, 0)).toEqual({ options: ['b', 'c'], correct: 1 })
-  expect(removedOption(draft, 2)).toEqual({ options: ['a', 'b'], correct: -1 })
+  expect(removedOption(draft, 0)).toEqual({
+    options: ['b', 'c'],
+    photos: [],
+    correct: 1,
+  })
+  expect(removedOption(draft, 2)).toEqual({
+    options: ['a', 'b'],
+    photos: [],
+    correct: -1,
+  })
   expect(removedOption({ ...draft, options: ['a', 'b'] }, 0).options).toEqual([
     'b',
     '',
@@ -228,6 +236,29 @@ test('the new-poll dialog says what Telegram would refuse', () => {
     duration: 0,
     correct: 1,
     explanation: 'why',
+  })
+})
+
+test('an open poll names who adds to it, and is no quiz', () => {
+  const open = toggledSetting(newDraft('a:2'), 'open')
+  expect([open.open, open.anonymous]).toEqual([true, false])
+  expect(toggledSetting(open, 'anonymous').open).toBe(false)
+  const asQuiz = toggledSetting(open, 'quiz')
+  expect(asQuiz.open).toBe(false)
+  expect(toggledSetting(asQuiz, 'open').open).toBe(false)
+  const picture = new File(['x'], 'b.jpg')
+  expect(
+    newPollOf({
+      ...open,
+      question: 'Q',
+      options: ['a', 'b', ''],
+      about: ' more ',
+      photos: [null, picture],
+    }),
+  ).toMatchObject({
+    open: true,
+    about: 'more',
+    optionPhotos: [null, picture, null],
   })
 })
 

@@ -6,9 +6,10 @@ use whatsapp_rust::waproto::whatsapp as wa;
 
 use crate::content;
 use crate::ids;
+use crate::mentions;
 use crate::model::{Chat, ChatKind, Message, Reaction, Reply, Sender, SAVED_MESSAGES};
 use crate::store::{ChatRow, Db, MessageRow};
-use crate::{places, polls};
+use crate::{places, polls, service};
 
 /// Who a stored reaction or message is from when it is this account: one
 /// key, whichever of the account's JIDs WhatsApp used.
@@ -104,16 +105,24 @@ fn chat_title(db: &Db<'_>, row: &ChatRow) -> rusqlite::Result<String> {
 }
 
 pub fn chat(db: &Db<'_>, row: &ChatRow) -> rusqlite::Result<Chat> {
-    let last = db.last_message(&row.id)?;
+    let last = db.last_shown(&row.id)?;
     let text = match &last {
         Some(message) if message.deleted && !db.expired(&message.chat, &message.id)? => {
             "Deleted message".to_owned()
         }
+        Some(message) if message.body.is_empty() => match service::event_of(db, message)? {
+            Some(event) => service::words(db, message, row.kind, &event)?,
+            None => String::new(),
+        },
         Some(message) => match &message.edited_text {
-            Some(text) if !text.is_empty() => text.clone(),
-            _ => codec::message_decode(&message.body)
-                .map(|body| content::summary(&body))
-                .unwrap_or_default(),
+            Some(text) if !text.is_empty() => mentions::shown(db, text, None)?.0,
+            _ => match codec::message_decode(&message.body) {
+                Ok(body) => match content::text_of(&body) {
+                    text if text.is_empty() => content::summary(&body),
+                    text => mentions::shown(db, &text, Some(&mentions::listed(&body)))?.0,
+                },
+                Err(_) => String::new(),
+            },
         },
         None => String::new(),
     };
@@ -137,6 +146,7 @@ pub fn chat(db: &Db<'_>, row: &ChatRow) -> rusqlite::Result<Chat> {
             .as_ref()
             .map_or(row.last_ts, |message| message.ts.max(row.last_ts)),
         unread: row.unread,
+        mentions: db.unread_mentions(&row.id, row.unread)?,
         marked_unread: row.marked_unread,
         pinned: row.pinned > 0,
         archived: row.archived,
@@ -150,6 +160,7 @@ pub fn chat(db: &Db<'_>, row: &ChatRow) -> rusqlite::Result<Chat> {
             _ => crate::model::Receipt::None,
         },
         auto_delete: db.chat_timer(&row.id)?.map_or(0, |(seconds, _)| seconds),
+        photo: crate::pictures::on_row(db, &row.id, now())?,
     })
 }
 
@@ -179,10 +190,18 @@ pub fn message(db: &Db<'_>, row: &MessageRow, kind: ChatKind) -> rusqlite::Resul
         .edited_text
         .clone()
         .unwrap_or_else(|| content::text_of(&body));
-    let text = if text.is_empty() {
-        content::line_of(&body).unwrap_or_default()
+    let (text, entities) = if text.is_empty() {
+        (content::line_of(&body).unwrap_or_default(), Vec::new())
     } else {
-        text
+        let listed = mentions::listed(&body);
+        // An edit may name others, and does not keep whom.
+        let listed = row.edited_text.is_none().then_some(listed.as_slice());
+        mentions::shown(db, &text, listed)?
+    };
+    let service = service::event_of(db, row)?;
+    let text = match &service {
+        Some(event) => service::words(db, row, kind, event)?,
+        None => text,
     };
     let sender = if kind == ChatKind::Group && !row.from_me && !row.sender.is_empty() {
         Some(Sender {
@@ -196,7 +215,7 @@ pub fn message(db: &Db<'_>, row: &MessageRow, kind: ChatKind) -> rusqlite::Resul
         Some((message_id, author, text)) => Some(Reply {
             message_id,
             sender: quoted_author(db, row, kind, &author)?,
-            text,
+            text: mentions::shown(db, &text, None)?.0,
         }),
         None => None,
     };
@@ -204,6 +223,13 @@ pub fn message(db: &Db<'_>, row: &MessageRow, kind: ChatKind) -> rusqlite::Resul
         id: row.id.clone(),
         chat_id: row.chat.clone(),
         text,
+        service,
+        pinned: db
+            .pins(&row.chat, now())?
+            .iter()
+            .take(crate::pins::MOST)
+            .any(|id| *id == row.id),
+        entities,
         outgoing: row.from_me,
         date: row.ts,
         sender,
@@ -213,7 +239,7 @@ pub fn message(db: &Db<'_>, row: &MessageRow, kind: ChatKind) -> rusqlite::Resul
         album: content::album(&body),
         edited: row.edited_text.is_some(),
         earlier: if row.edited_text.is_some() {
-            vec![content::text_of(&body)]
+            vec![mentions::shown(db, &content::text_of(&body), Some(&mentions::listed(&body)))?.0]
         } else {
             Vec::new()
         },
@@ -224,6 +250,11 @@ pub fn message(db: &Db<'_>, row: &MessageRow, kind: ChatKind) -> rusqlite::Resul
         receipt: row.receipt,
         poll: polls::poll_of(db, row, &body)?,
         location: places::location_of(&body, row.ts),
+        // An edited text is sent without a card.
+        card: match row.edited_text {
+            None if !row.deleted => crate::cards::of(&body),
+            _ => None,
+        },
         contacts: places::contacts_of(&body),
         unsupported: unsupported(&body),
     })
@@ -312,6 +343,32 @@ mod tests {
                 let lid_only = "4242@lid";
                 db.ensure_chat(lid_only, ChatKind::Dialog)?;
                 assert_eq!(chat(db, &db.chat(lid_only)?.unwrap())?.title, "4242");
+                Ok(())
+            })
+            .unwrap();
+    }
+
+    #[test]
+    fn marks_are_shown_as_formatting() {
+        let store = Store::memory();
+        store
+            .write(|db| {
+                let pn = "15552223333@s.whatsapp.net";
+                db.ensure_chat(pn, ChatKind::Dialog)?;
+                db.insert_message(&row(pn, "a", 5, &wa::Message::text("*first* one")))?;
+                db.edit_message(pn, "a", "*bold* and _this_")?;
+                let shown = super::message(db, &db.message(pn, "a")?.unwrap(), ChatKind::Dialog)?;
+                assert_eq!(shown.text, "bold and this");
+                assert_eq!(shown.earlier, ["first one"]);
+                let kinds: Vec<_> = shown.entities.iter().map(|e| e.kind.clone()).collect();
+                assert_eq!(
+                    kinds,
+                    [
+                        crm_chat_core::EntityKind::Bold,
+                        crm_chat_core::EntityKind::Italic
+                    ]
+                );
+                assert_eq!(chat(db, &db.chat(pn)?.unwrap())?.text, "bold and this");
                 Ok(())
             })
             .unwrap();

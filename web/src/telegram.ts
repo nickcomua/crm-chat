@@ -7,6 +7,7 @@ import { type ActivityKind, ChatActivity } from './activity'
 import { Carriage, Closed } from './carriageSchema'
 import {
   BackfillStatus,
+  Badge,
   BigEmoji,
   type ChatLine,
   Connection,
@@ -33,6 +34,7 @@ import {
   clockTime,
 } from './chatFace'
 import { diag, since } from './diag'
+import { ChatKeyboard, Extras, extrasAreIt } from './extrasSchema'
 import type { Chat } from './generated/core'
 import { type LinkAnswer, LinkSite } from './linkMedia'
 import type { LoginMethod } from './login'
@@ -41,6 +43,7 @@ import { MessageDetails } from './messageInfo'
 import { Network, ReportedFeatures } from './networks'
 import { Contact, Location } from './places'
 import { Poll } from './poll'
+import { howFields } from './sendHow'
 import { Schedule, type SendOptions, sendOptionsArg } from './sendOptions'
 import { SimCard } from './simsSchema'
 import { musicType, readTags, smallCover } from './songTags'
@@ -55,6 +58,7 @@ import {
   withinAfter,
 } from './upload'
 import { onWebKitGtk } from './webKitGtk'
+import { type GetPiece, fileOfStream, webStreamUrl } from './webStream'
 
 const isRecord = (value: unknown): value is Record<string, unknown> =>
   typeof value === 'object' && value !== null
@@ -365,8 +369,11 @@ export const TdMessage = Schema.Struct({
   linkPreview: Schema.optional(LinkPreview),
   linkMedia: Schema.optional(LinkMedia),
   carriage: Schema.optional(Carriage),
+  extras: Schema.optional(Extras),
   service: Schema.optional(ServiceEvent),
   unshown: Schema.optional(Schema.String),
+  views: Schema.optional(Schema.Number),
+  author: Schema.optional(Schema.String),
 })
 export type TdMessage = typeof TdMessage.Type
 
@@ -424,8 +431,11 @@ export const lineFrom = (message: TdMessage): ChatLine => ({
     : { linkPreview: message.linkPreview }),
   ...(message.linkMedia === undefined ? {} : { linkMedia: message.linkMedia }),
   ...(message.carriage === undefined ? {} : { carriage: message.carriage }),
+  ...(message.extras === undefined ? {} : { extras: message.extras }),
   ...(message.service === undefined ? {} : { service: message.service }),
   ...(message.unshown === undefined ? {} : { unshown: message.unshown }),
+  ...(message.views === undefined ? {} : { views: message.views }),
+  ...(message.author === undefined ? {} : { author: message.author }),
 })
 
 /**
@@ -439,7 +449,8 @@ export const showable = (line: ChatLine): boolean =>
     line.poll !== undefined ||
     line.location !== undefined ||
     line.contacts !== undefined ||
-    line.linkPreview !== undefined)
+    line.linkPreview !== undefined ||
+    extrasAreIt(line.extras))
 
 export const loadMessages = async (
   id: string,
@@ -508,9 +519,30 @@ export const sendPoll = async (
     readonly duration: number
     readonly correct?: number | undefined
     readonly explanation?: string | undefined
+    // Others may add options; more about it; a picture for it, and one for
+    // each option.
+    readonly open?: boolean | undefined
+    readonly about?: string | undefined
+    readonly photo?: File | undefined
+    readonly optionPhotos?: ReadonlyArray<File | null> | undefined
   },
-): Promise<TdMessage> =>
-  messageOrFail(await accountCall(id, 'send_poll', { chatId, poll }))
+): Promise<TdMessage> => {
+  const { photo, optionPhotos = [], ...words } = poll
+  const picture = (file: File | null) =>
+    file === null ? Promise.resolve(null) : pictureUpload(id, file)
+  return messageOrFail(
+    await accountCall(id, 'send_poll', {
+      chatId,
+      poll: {
+        ...words,
+        ...(photo === undefined ? {} : { photo: await picture(photo) }),
+        ...(optionPhotos.some(file => file !== null)
+          ? { optionPhotos: await Promise.all(optionPhotos.map(picture)) }
+          : {}),
+      },
+    }),
+  )
+}
 
 /** A chat's scheduled messages, in the order they go out (schedule.rs). */
 export const scheduledMessages = async (
@@ -570,6 +602,9 @@ export const MessageActions = Schema.Struct({
   canReply: Schema.Boolean,
   canTranslate: Schema.Boolean,
   canPin: Schema.Boolean,
+  // Its picture or file can become another; who read it can be asked.
+  canReplace: Schema.optional(Schema.Boolean),
+  canSeeReaders: Schema.optional(Schema.Boolean),
   reactions: Schema.Array(Schema.String),
 })
 export type MessageActions = typeof MessageActions.Type
@@ -1207,8 +1242,12 @@ export type Known = {
   readonly waveform?: ReadonlyArray<number> | undefined
   readonly side?: number | undefined
   readonly still?: Blob | undefined
+  /** Covered until a tap; seconds it lasts once opened (sendHow.ts). */
+  readonly covered?: boolean | undefined
+  readonly timer?: number | undefined
   /** Files picked together: they go out in this order, one after another. */
   readonly batch?: string | undefined
+  readonly options?: SendOptions | undefined
 }
 
 /**
@@ -1283,10 +1322,14 @@ const upload = async (
     part,
     caption,
     ...size,
+    ...howFields(known),
     ...(waveform === '' ? {} : { waveform }),
     ...(thumbnail === undefined ? {} : { thumbnail }),
     ...song,
     ...(replyTo === undefined ? {} : { replyTo }),
+    ...(known.options === undefined
+      ? {}
+      : { options: sendOptionsArg(known.options) }),
   }
 }
 
@@ -1312,6 +1355,34 @@ export const sendMedia = async (
   return messageOrFail(sent)
 }
 
+/** A picked picture as one call carries it, for a poll. */
+const pictureUpload = async (id: string, file: File) =>
+  upload(id, 'photo', file, '', undefined)
+
+/**
+ * Puts another file in a sent message, keeping its words. A photo's place
+ * is taken by a photo or video, a file's by a file.
+ */
+export const replaceMedia = async (
+  id: string,
+  chatId: string,
+  before: ChatLine,
+  file: File,
+): Promise<TdMessage> =>
+  messageOrFail(
+    await accountCall(id, 'replace_media', {
+      chatId,
+      messageId: before.id ?? '',
+      upload: await upload(
+        id,
+        before.media?.kind === 'document' ? 'document' : kindForFile(file),
+        file,
+        before.media?.caption ?? before.text,
+        undefined,
+      ),
+    }),
+  )
+
 /**
  * Sends photos and videos together as one album, as Telegram groups them;
  * the caption goes on the first. Resolves to the messages as queued.
@@ -1322,11 +1393,13 @@ export const sendAlbum = async (
   files: ReadonlyArray<File>,
   caption: string,
   replyTo?: string,
-  batch?: string,
+  known: Pick<Known, 'batch' | 'covered' | 'options'> = {},
 ): Promise<Array<TdMessage>> =>
   messagesFrom(
-    await inOrder(batch, albumOf(id, files, caption, replyTo), uploads =>
-      accountCall(id, 'send_album', { chatId, uploads }),
+    await inOrder(
+      known.batch,
+      albumOf(id, files, caption, replyTo, known),
+      uploads => accountCall(id, 'send_album', { chatId, uploads }),
     ),
   )
 
@@ -1336,10 +1409,18 @@ const albumOf = async (
   files: ReadonlyArray<File>,
   caption: string,
   replyTo: string | undefined,
+  known: Known,
 ): Promise<ReadonlyArray<Prepared>> => {
   const settled = await Promise.allSettled(
     files.map((file, index) =>
-      upload(id, kindForFile(file), file, index === 0 ? caption : '', replyTo),
+      upload(
+        id,
+        kindForFile(file),
+        file,
+        index === 0 ? caption : '',
+        replyTo,
+        known,
+      ),
     ),
   )
   const uploads = settled.flatMap(result =>
@@ -1427,6 +1508,50 @@ const servedMediaUrl = async (
   return typeof base === 'string'
     ? `${base}/${encodeURIComponent(`${id}/${fileId}/${mime}`)}`
     : undefined
+}
+
+/** A piece of a file as it downloads, for the website's player. */
+const filePiece: GetPiece = async (id, fileId, offset, length) => {
+  const piece = await accountCall(id, 'file_piece', { fileId, offset, length })
+  const data = isRecord(piece) ? piece['data'] : undefined
+  const total = isRecord(piece) ? piece['total'] : undefined
+  if (typeof data !== 'string' || typeof total !== 'number') {
+    throw failed()
+  }
+  const bytes = Uint8Array.from(atob(data), char => char.charCodeAt(0))
+  return { bytes: bytes.buffer, total }
+}
+
+/**
+ * Where a video plays from while it downloads, on the networks with
+ * `streaming`: the Linux app's own server (desktop/src/media_stream.rs), the
+ * Android app's `tdfile:` protocol (files.rs), the website's media worker
+ * (webStream.ts). The whole file's address where none of them can.
+ */
+export const playableUrl = async (
+  id: string,
+  fileId: number,
+  mime: string,
+): Promise<string> => {
+  const base = await tauriInvoke()?.('media_stream', { id }).catch(
+    () => undefined,
+  )
+  return typeof base === 'string'
+    ? `${base}/${encodeURIComponent(`${id}/${fileId}/${mime}`)}`
+    : ((tauriInvoke() === undefined
+        ? await webStreamUrl(id, fileId, mime, filePiece)
+        : undefined) ?? fileUrl(id, fileId, mime))
+}
+
+/**
+ * The address to save a file from: a video that plays while it downloads
+ * is saved whole.
+ */
+export const savableUrl = async (url: string): Promise<string> => {
+  const file = fileOfStream(url)
+  return file === undefined
+    ? url
+    : fileBytesUrl(file.account, file.fileId, file.mime)
 }
 
 /** An address the page can show or play a file from. */
@@ -1767,6 +1892,32 @@ const liveEvent = (value: unknown): Array<LiveEvent> => {
           ]
         : []
     }
+    case 'Extras':
+      return typeof chatId === 'string' &&
+        typeof value['messageId'] === 'string'
+        ? [
+            LiveEvent.Extras({
+              chatId,
+              messageId: value['messageId'],
+              ...Option.match(
+                Schema.decodeUnknownOption(Extras)(value['extras']),
+                { onNone: () => ({}), onSome: extras => ({ extras }) },
+              ),
+            }),
+          ]
+        : []
+    case 'Keyboard':
+      return typeof chatId === 'string'
+        ? [
+            LiveEvent.Keyboard({
+              chatId,
+              ...Option.match(
+                Schema.decodeUnknownOption(ChatKeyboard)(value['keyboard']),
+                { onNone: () => ({}), onSome: keyboard => ({ keyboard }) },
+              ),
+            }),
+          ]
+        : []
     case 'Location':
       // A live location moved or ended (places.rs).
       return typeof chatId === 'string' &&
@@ -1804,6 +1955,30 @@ const liveEvent = (value: unknown): Array<LiveEvent> => {
       return typeof chatId === 'string' &&
         typeof value['messageId'] === 'string'
         ? [LiveEvent.WasEdited({ chatId, messageId: value['messageId'] })]
+        : []
+    case 'Headcount':
+      return typeof chatId === 'string' && typeof value['online'] === 'number'
+        ? [
+            LiveEvent.Headcount({
+              chatId,
+              online: value['online'],
+              ...(typeof value['members'] === 'number'
+                ? { members: value['members'] }
+                : {}),
+            }),
+          ]
+        : []
+    case 'Views':
+      return typeof chatId === 'string' &&
+        typeof value['messageId'] === 'string' &&
+        typeof value['views'] === 'number'
+        ? [
+            LiveEvent.Views({
+              chatId,
+              messageId: value['messageId'],
+              views: value['views'],
+            }),
+          ]
         : []
     case 'Reactions': {
       const reactions = Schema.decodeUnknownOption(Schema.Array(Reaction))(
@@ -2049,6 +2224,7 @@ const decodeActivity = Schema.decodeUnknownOption(ChatActivity)
 
 const isCarriage = Schema.is(Carriage)
 const isClosed = Schema.is(Closed)
+const isBadge = Schema.is(Badge)
 const isSimCard = Schema.is(SimCard)
 
 export const decodeFace = (value: unknown): Array<StoredFace> => {
@@ -2070,6 +2246,7 @@ export const decodeFace = (value: unknown): Array<StoredFace> => {
   const order = value['order']
   const carriage = value['carriage']
   const closed = value['closed']
+  const badge = value['badge']
   const sim = value['sim']
   return [
     {
@@ -2115,12 +2292,19 @@ export const decodeFace = (value: unknown): Array<StoredFace> => {
       ...(typeof value['mentions'] === 'number'
         ? { mentions: value['mentions'] }
         : {}),
+      ...(typeof value['reactions'] === 'number'
+        ? { reactions: value['reactions'] }
+        : {}),
+      ...(typeof value['readInbox'] === 'string'
+        ? { readInbox: value['readInbox'] }
+        : {}),
       ...(value['forum'] === true ? { forum: true } : {}),
       ...(typeof value['thread'] === 'string'
         ? { thread: value['thread'] }
         : {}),
       ...(isCarriage(carriage) ? { carriage } : {}),
       ...(isClosed(closed) ? { closed } : {}),
+      ...(isBadge(badge) ? { badge } : {}),
       ...(isSimCard(sim) ? { sim } : {}),
       ...(typeof value['readOutbox'] === 'string'
         ? { readOutbox: value['readOutbox'] }
