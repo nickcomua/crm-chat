@@ -101,14 +101,15 @@
 //! | `loginWindow` | `LoginKind::Window` in [`Network::login_kinds`] | |
 //! | `loginKeys` | `LoginKind::Keys` in [`Network::login_kinds`] | |
 //!
-//! Nine names are not the network's but the test run's ([`TEST_ONLY`]):
+//! Ten names are not the network's but the test run's ([`TEST_ONLY`]):
 //! `secondSession` (the run has a second session of A, "A elsewhere"),
 //! `thirdAccount` (the run has a third account, for strangers),
 //! `peerOffline` (B going offline takes all of B offline: no other device
 //! of B's stays online to receive for it, as a WhatsApp account's phone
 //! does), `customEmojiText` (the run is configured with a text B can
 //! send that carries a custom emoji, the alias `:test-custom-emoji:`; on
-//! Telegram only a Premium account can send one), `deleteForBoth` (the
+//! Telegram only a Premium account can send one), `chatTimer` (B can set the
+//! chat's timer for new messages), `deleteForBoth` (the
 //! network can delete a chat for B too, which only a chat's row says:
 //! `can_delete_for_all`), `spareLogin` (the run may lose a session of A: it
 //! can make a spare one, or `allow_logout`), `loginPhone` (the run knows a
@@ -241,13 +242,17 @@ pub const LOGIN_EMAIL: &str = "loginEmail";
 /// Test-only: words sent with a photo are its caption, not a message of
 /// their own.
 pub const MEDIA_CAPTIONS: &str = "mediaCaptions";
+/// Test-only: B can set the chat's timer for new messages, and a message's
+/// own timer shows (`Message::expires`).
+pub const CHAT_TIMER: &str = "chatTimer";
 
 /// The names a test run adds, never a network.
-pub const TEST_ONLY: [&str; 9] = [
+pub const TEST_ONLY: [&str; 10] = [
     SECOND_SESSION,
     THIRD_ACCOUNT,
     PEER_OFFLINE,
     CUSTOM_EMOJI_TEXT,
+    CHAT_TIMER,
     DELETE_FOR_BOTH,
     SPARE_LOGIN,
     LOGIN_PHONE,

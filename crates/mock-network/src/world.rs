@@ -1428,7 +1428,7 @@ impl State {
             },
             deleted: m.deleted,
             expired: self.expired(m),
-            expires: None,
+            expires: m.expires,
             pinned: m.pinned,
             thread: m.thread.clone(),
             comments,

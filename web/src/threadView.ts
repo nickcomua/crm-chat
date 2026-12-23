@@ -850,6 +850,8 @@ const rowView = (
   chat: Chat,
   rows: ReadonlyArray<Row>,
   index: number,
+  // The first unread message when the chat was opened: said above it.
+  unreadFrom: boolean,
   h: Html.H<Message>,
 ) => {
   const row = rows[index]
@@ -976,6 +978,14 @@ const rowView = (
             'mx-auto mt-2 mb-[0.625rem] w-fit rounded-full bg-tg-pill px-[0.625rem] py-1 text-[14px] font-medium text-white',
           )
           .children(dayLabel(line.date))
+      : null,
+    unreadFrom
+      ? h.div
+          .class(
+            'tg-unread-mark -mx-3 mt-1 mb-2 bg-tg-pill py-1 text-center text-[14px] font-medium text-white md:-mx-4',
+          )
+          .attrs({ role: 'separator', 'aria-label': 'Unread messages' })
+          .children('Unread messages')
       : null,
     turn === ''
       ? null
@@ -1117,6 +1127,14 @@ export const threadView = (
     jump === undefined
       ? undefined
       : rows.find(row => row.lines.some(line => line.id === jump.messageId))
+  const mark = Option.getOrUndefined(
+    Option.filter(model.unreadMark, current => current.chatId === chat.id),
+  )
+  // The row the unread messages begin at (unreadMark.ts).
+  const unreadRow =
+    mark?.messageId === undefined
+      ? undefined
+      : rows.find(row => row.lines.some(line => line.id === mark.messageId))
   const detached = face.newer !== undefined
   const thread = h.div
     .class('relative flex min-h-0 flex-1 flex-col')
@@ -1138,10 +1156,17 @@ export const threadView = (
         reserveStart: hasOlder(face) ? 240 : 0,
         scrollTo:
           jump === undefined || jumpRow === undefined
-            ? {
-                target: { _tag: 'End' },
-                id: `${chat.id}:end:${model.endNonce}`,
-              }
+            ? unreadRow === undefined || mark?.opensHere !== true
+              ? {
+                  target: { _tag: 'End' },
+                  id: `${chat.id}:end:${model.endNonce}`,
+                }
+              : // Its end, where the unread ones fit the screen.
+                {
+                  target: { _tag: 'Key', key: unreadRow.key },
+                  align: 'start',
+                  id: `${chat.id}:unread:${unreadRow.key}`,
+                }
             : {
                 target: { _tag: 'Key', key: jumpRow.key },
                 align: 'center',
@@ -1184,7 +1209,14 @@ export const threadView = (
                       index === 0
                         ? restoreOffer(model, chat.id, face, h)
                         : null,
-                      ...rowView(model, chat, rows, index, h),
+                      ...rowView(
+                        model,
+                        chat,
+                        rows,
+                        index,
+                        rows[index] === unreadRow,
+                        h,
+                      ),
                     ),
                 ),
               ),

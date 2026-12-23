@@ -185,7 +185,6 @@ export const Message = UiSchema.TaggedEnum({
   ClickedMenu: {},
   ClickedHeaderMenu: {},
   ClickedHeaderSearch: {},
-  ClickedCall: {},
   ClickedEmoji: {},
   // Recording a voice message: start, the recorder's ticks, and the end.
   ClickedRecordVoice: {},

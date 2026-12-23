@@ -734,6 +734,10 @@ async fn peer_op_inner(peer: &MockPeer, op: &str, body: Value) -> Result<Value> 
             peer.change_chat(&chat, &change)?;
             json!({})
         }
+        "set_timer" => {
+            peer.set_timer(&chat, arg(&body, "seconds")?)?;
+            json!({})
+        }
         "approve_qr" => {
             let link: Option<String> = arg_or(&body, "link", None)?;
             peer.approve_qr(link.as_deref())?;

@@ -556,6 +556,27 @@ impl Instagram {
             world.calls.push((name.clone(), variables.clone()));
             let thread = |key: &str| variables[key].as_str().unwrap_or_default().to_owned();
             match name.as_str() {
+                n if n == crate::api::SEND_TEXT.name => {
+                    // One text per id of the sender's, however often it asks.
+                    let id = format!("mid.{}", thread("offline_threading_id"));
+                    let chat = thread("ig_thread_igid");
+                    let text = variables["text"]["sensitive_string_value"].clone();
+                    world.clock_ms += 1_000;
+                    let line = Line {
+                        id: id.clone(),
+                        text: text.as_str().unwrap_or_default().to_owned(),
+                        at_ms: world.clock_ms,
+                        mine: true,
+                    };
+                    if let Some(kept) = world.threads.iter_mut().find(|t| t.id == chat) {
+                        if !kept.lines.iter().any(|kept| kept.id == id) {
+                            kept.lines.push(line);
+                        }
+                    }
+                    let data = json!({"xig_direct_text_send_with_slide_messaging_response":
+                        {"message_id": id, "timestamp_ms": world.clock_ms.to_string()}});
+                    return (200, String::new(), json!({ "data": data }).to_string());
+                }
                 n if n == crate::api::HIDE_THREAD.name => {
                     let gone = thread("thread_fbid");
                     world.threads.retain(|kept| kept.id != gone);
