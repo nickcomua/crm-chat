@@ -669,6 +669,24 @@ too.
 | `A goes by {text} in the group {text}` / `A's name in the group {text} is {text}` | `OwnNames`, in a server | the group's profile → Your name here |
 | `A starts the thread {text} in {chat} with {text}` / `the forum {text} has the thread {text}` | `Forums::start_thread`, its name marked for the run / `forum_topics` | the topic's menu → New thread / the topic's row opens |
 | `A opens B's invite to the forum {text}` / `the invite leads to the forum {text}` | B's `Joining::invite_link`, A's `open_link`: nobody joins | the link pressed in a message / the dialog names the forum |
+
+## Communities
+
+`scenarios/communities.feature`. The page's half works in the panel
+"Community", opened from the group's profile. A second run finds nothing left:
+each scenario ends its community, and the run takes down the groups.
+
+| Step | Network half | Page half |
+|---|---|---|
+| `A makes the community {text} of the group {text}` | `Communities::make_community` | New community with this group |
+| `the group {text} is in the community {text}` / `the group {text} is in no community` | `Communities::community_of`, with a group for announcements / with none | the panel's title and its announcements / "This group is in no community" |
+| `A makes the group {text} in the community of the group {text}` | `Communities::make_community_group` | New group; the new chat opens |
+| `the community of the group {text} has the group {text}` | the group is listed, and A is in it | the row opens it |
+| `A takes the group {text} out of its community` / `A puts the group {text} into the community {text}` | `take_out_of_community` / `put_in_community`, one of `own` | Take this group out / Put into … |
+| `A ends the community of the group {text}` / `B ends the community of the group {text}` | `Communities::end_community` of A / of B | End the community, asked once more / the mock's `end_community` |
+| `B has the community {text} with A in the group {text} and not in the group {text}` | B makes both groups and the community | the mock's `community` |
+| `A joins the group {text} from the community of the group {text}` | `Communities::join_community_group` | the row's Join; the chat opens |
+
 ## Looking after groups, channels and folders
 
 `scenarios/rooms.feature`, and `ui-only/rooms.feature` for what only the mock
@@ -798,6 +816,7 @@ From the vocabulary:
 | `ownNames` | another name for A in one group | `OwnNames` |
 | `groupEvents` | what a group plans, and saying one comes | `GroupEvents` |
 | `makeEvents` | planning something with a group | `GroupEvents::makes_events` |
+| `communities` | groups kept together under one name | `Communities` |
 | `inviteMembers` | an invite for someone who may not be added to a group | `Joining::invites_members` |
 | `simCards` | which of the phone's SIM cards a chat goes by | `SimCards` |
 | `phoneBook` | hand over the contacts of the phone the account is on | `PhoneBook` |

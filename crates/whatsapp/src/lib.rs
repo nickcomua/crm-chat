@@ -22,6 +22,7 @@ mod bio;
 mod buttons;
 mod cards;
 mod channels;
+mod communities;
 mod content;
 mod details;
 mod events;

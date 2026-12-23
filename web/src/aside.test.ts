@@ -8,7 +8,9 @@ import { expect, test } from 'vitest'
 import {
   Come,
   DropMention,
+  JoinCommunityGroup,
   KeepMessage,
+  LoadCommunity,
   LoadFound,
   LoadNote,
   LoadNoticeLevel,
@@ -16,6 +18,7 @@ import {
   LoadOwnStatus,
   LoadPlans,
   LoadPosts,
+  MakeCommunity,
   MakePlan,
   MuteFor,
   SetNote,
@@ -276,6 +279,61 @@ test('an event needs a name and a time, and an end only when it has one', () => 
     s.resolve(MakePlan, Message.MadePlan({ chatId: 'a:g' }))
     expect(panel()).toMatchObject({ _tag: 'Plans' })
     s.resolve(LoadPlans, Message.LoadedPlans({ chatId: 'a:g', events: [] }))
+  })
+})
+
+test('a community is made of a group, and another group of it is joined', () => {
+  story((s, panel) => {
+    const alone = { own: [], mayMake: true }
+    s.send(Message.OpenedCommunity({ chatId: 'a:g' }))
+    s.resolve(
+      LoadCommunity,
+      Message.LoadedCommunity({ chatId: 'a:g', place: alone }),
+    )
+    s.send(Message.ChoseCommunityForm({ form: 'Community' }))
+    s.send(Message.SubmittedAside())
+    expect(args(s, 'MakeCommunity')).toEqual([])
+    s.send(Message.UpdatedAsideName({ value: ' Roof ' }))
+    s.send(Message.UpdatedAsideText({ value: 'Up there' }))
+    s.send(Message.SubmittedAside())
+    expect(args(s, 'MakeCommunity')).toEqual([
+      {
+        accountId: 'a',
+        chatId: 'a:g',
+        title: 'Roof',
+        description: 'Up there',
+      },
+    ])
+    s.resolve(MakeCommunity, Message.ChangedCommunity({ chatId: 'a:g' }))
+    expect(panel()).toMatchObject({ form: 'None', status: 'Loading' })
+    const group = { members: 2, announcements: false }
+    s.resolve(
+      LoadCommunity,
+      Message.LoadedCommunity({
+        chatId: 'a:g',
+        place: {
+          community: {
+            id: 'a:r',
+            title: 'Roof',
+            runs: true,
+            groups: [
+              { ...group, id: 'a:g', title: 'Den', joined: true },
+              { ...group, id: 'a:h', title: 'Attic', joined: false },
+            ],
+          },
+          own: [],
+          mayMake: false,
+        },
+      }),
+    )
+    s.send(Message.ClickedCommunityGroup({ group: 'a:h' }))
+    expect(args(s, 'JoinCommunityGroup')).toEqual([
+      { accountId: 'a', chatId: 'a:g', group: 'a:h' },
+    ])
+    // Its admins have to let the account in.
+    s.resolve(JoinCommunityGroup, Message.EnteredGroup({}))
+    expect(Option.isNone(s.model.aside)).toBe(true)
+    expect(s.model.notice).toBe('Request sent')
   })
 })
 

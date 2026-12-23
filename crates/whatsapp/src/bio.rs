@@ -28,7 +28,8 @@ use crm_chat_network::Recent;
 use whatsapp_rust::prelude::{Client, Jid};
 use whatsapp_rust::serde_json::{json, Value};
 use whatsapp_rust::{
-    GroupDescription, MemberAddMode, MexDoc, MexOperation, PreviousDescription, TextStatusExpiry,
+    GroupDescription, GroupMetadata, MemberAddMode, MexDoc, MexOperation, PreviousDescription,
+    TextStatusExpiry,
 };
 
 use crate::ids;
@@ -65,6 +66,7 @@ pub(crate) struct Asked {
 /// What WhatsApp said of a group.
 #[derive(Debug, Clone, Default)]
 pub(crate) struct Group {
+    pub(crate) title: String,
     pub(crate) description: String,
     pub(crate) members: Vec<Member>,
     /// Only admins write.
@@ -75,6 +77,34 @@ pub(crate) struct Group {
     pub(crate) admins_add: bool,
     /// An admin lets in each one who comes by the link.
     pub(crate) asks: bool,
+    /// The community it is in.
+    pub(crate) community: Option<Jid>,
+}
+
+impl From<GroupMetadata> for Group {
+    fn from(found: GroupMetadata) -> Self {
+        let member = |one: whatsapp_rust::GroupParticipant| Member {
+            role: if one.is_super_admin() {
+                MemberRole::Owner
+            } else if one.is_admin() {
+                MemberRole::Admin
+            } else {
+                MemberRole::Member
+            },
+            jid: one.phone_number.unwrap_or_else(|| one.jid.clone()),
+            in_group: one.jid,
+        };
+        Self {
+            title: found.subject.unwrap_or_default(),
+            description: found.description.unwrap_or_default(),
+            members: found.participants.into_iter().map(member).collect(),
+            quiet: found.is_announcement,
+            locked: found.is_locked,
+            admins_add: found.member_add_mode != Some(MemberAddMode::AllMemberAdd),
+            asks: found.membership_approval,
+            community: found.parent_group_jid,
+        }
+    }
 }
 
 /// Someone in a group: by phone number where WhatsApp gives it, and by the
@@ -275,25 +305,7 @@ impl Inner {
                 return Err(wa_error(error));
             }
         };
-        let member = |one: whatsapp_rust::GroupParticipant| Member {
-            role: if one.is_super_admin() {
-                MemberRole::Owner
-            } else if one.is_admin() {
-                MemberRole::Admin
-            } else {
-                MemberRole::Member
-            },
-            jid: one.phone_number.unwrap_or_else(|| one.jid.clone()),
-            in_group: one.jid,
-        };
-        let found = Group {
-            description: found.description.unwrap_or_default(),
-            members: found.participants.into_iter().map(member).collect(),
-            quiet: found.is_announcement,
-            locked: found.is_locked,
-            admins_add: found.member_add_mode != Some(MemberAddMode::AllMemberAdd),
-            asks: found.membership_approval,
-        };
+        let found = Group::from(found);
         self.know_room(group, &found)?;
         self.asked_for.groups.keep(&key, found.clone());
         Ok(found)

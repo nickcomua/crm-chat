@@ -571,6 +571,9 @@ pub struct World {
     /// Mentions, kept messages, notes and plans (`crate::inbox`).
     #[serde(default)]
     pub found: crate::inbox::Found,
+    /// Groups kept together (`crate::communities`).
+    #[serde(default)]
+    pub communities: Vec<crate::communities::Roof>,
     /// The phone has no RCS now (`crate::carriage`).
     #[serde(default)]
     pub rcs_off: bool,

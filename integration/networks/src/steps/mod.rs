@@ -24,6 +24,7 @@ pub mod bio;
 pub mod chat_view;
 pub mod checks;
 pub mod closed;
+pub mod communities;
 pub mod contacts;
 pub mod features;
 pub mod found;
@@ -1727,6 +1728,50 @@ fn table() -> Vec<Binding> {
         bind!(
             "B finds {text} among the plans of the group {text}",
             found::b_finds_plan
+        ),
+        bind!(
+            "A makes the community {text} of the group {text}",
+            communities::makes
+        ),
+        bind!(
+            "the group {text} is in the community {text}",
+            communities::is_in
+        ),
+        bind!(
+            "the group {text} is in no community",
+            communities::is_alone
+        ),
+        bind!(
+            "A makes the group {text} in the community of the group {text}",
+            communities::makes_group
+        ),
+        bind!(
+            "the community of the group {text} has the group {text}",
+            communities::has_group
+        ),
+        bind!(
+            "A takes the group {text} out of its community",
+            communities::takes_out
+        ),
+        bind!(
+            "A puts the group {text} into the community {text}",
+            communities::puts_in
+        ),
+        bind!(
+            "A ends the community of the group {text}",
+            communities::ends
+        ),
+        bind!(
+            "B has the community {text} with A in the group {text} and not in the group {text}",
+            communities::b_has
+        ),
+        bind!(
+            "A joins the group {text} from the community of the group {text}",
+            communities::joins
+        ),
+        bind!(
+            "B ends the community of the group {text}",
+            communities::b_ends
         ),
         bind!("A comes to {text} in the group {text}", found::comes, true),
         bind!(

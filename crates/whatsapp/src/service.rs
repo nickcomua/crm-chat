@@ -250,6 +250,12 @@ fn of_notice(
         }),
         Action::Invite { .. } => ServiceEvent::Joined,
         Action::RevokeInvite => did("reset the invite link"),
+        Action::Link { link_type, .. } if link_type == "parent_group" => {
+            did("put this group into a community")
+        }
+        Action::Unlink { unlink_type, .. } if unlink_type == "parent_group" => {
+            did("took this group out of its community")
+        }
         Action::Create { .. } => ServiceEvent::Created {
             title: String::new(),
         },
@@ -281,6 +287,7 @@ pub(crate) fn on_group(inner: &Arc<Inner>, update: &GroupUpdate) -> Result<(), E
                 }
                 db.ensure_chat(&chat, ChatKind::Group)?;
             }
+            crate::communities::learn(db, &chat, &update.action)?;
             let ts = update.timestamp.as_secs();
             let notice = update
                 .notification_id

@@ -4648,7 +4648,10 @@ const toNewest = (
 
 // A forum topic or a post's comments opens and closes as a chat does
 // (topics.ts).
-const asideUpdates = AsidePanels.asideUpdates({ openMessage })
+const asideUpdates = AsidePanels.asideUpdates({
+  openMessage,
+  openFace: ($, face) => openForwardTarget($, face, undefined),
+})
 const threadSteps: Topics.Steps = {
   openChat: openChatStep,
   jumpTo,

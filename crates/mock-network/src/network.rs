@@ -691,7 +691,7 @@ impl MockNetwork {
         }
     }
 
-    fn new_chat_key(state: &mut State, prefix: &str) -> String {
+    pub(crate) fn new_chat_key(state: &mut State, prefix: &str) -> String {
         state.world.next_chat += 1;
         format!("{prefix}{}", state.world.next_chat)
     }
@@ -1504,6 +1504,9 @@ impl Network for MockNetwork {
     fn events(&self) -> Option<&dyn crm_chat_network::GroupEvents> {
         self.has(v::GROUP_EVENTS).then_some(self as _)
     }
+    fn communities(&self) -> Option<&dyn crm_chat_network::Communities> {
+        self.has(v::COMMUNITIES).then_some(self as _)
+    }
     fn gifs(&self) -> Option<&dyn crm_chat_network::Gifs> {
         self.has(v::GIFS).then_some(self as _)
     }
@@ -1830,7 +1833,7 @@ impl DeleteChats for MockNetwork {
 
 /// A left a chat: its row goes from the page's list (a preview with no
 /// place in any list).
-fn drop_member_event(state: &mut State, id: &str, key: &str) {
+pub(crate) fn drop_member_event(state: &mut State, id: &str, key: &str) {
     let mut preview = match state.chat(key) {
         Ok(chat) => state.preview(chat, Who::device(id)),
         Err(_) => return,
@@ -3401,7 +3404,7 @@ impl GroupAdmin for MockNetwork {
 }
 
 /// A joins a chat (or accepts its message request).
-fn join(state: &mut State, id: &str, key: &str) -> Result<Joined> {
+pub(crate) fn join(state: &mut State, id: &str, key: &str) -> Result<Joined> {
     {
         let chat = state.chat_mut(key)?;
         if chat.request_for.as_deref() == Some(A) {

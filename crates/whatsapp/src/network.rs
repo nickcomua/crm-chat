@@ -31,23 +31,23 @@ use std::time::Duration;
 
 use crm_chat_core::{
     Account, Activity, AuthStep, BioText, BlockedPage, BotMenu, ButtonAnswer, Chat, ChatKeyboard,
-    ChatPreview, ChatProfile, ClearRule, Connection, Contact, ContactMatch, DetailChange, EditRule,
-    Forward, ForwardTarget, FoundChat, FoundMessage, GroupRules, InviteLink, JoinAsk, Joined,
-    LinkRules, LinkTarget, LiveEvent, MediaKind, MemberFilter, MemberPage, MemberRight, Membership,
-    Mentionable, Message, MessageActions, NewEvent, NewLocation, NewPoll, NewStory, NoticeGroup,
-    OwnDetails, Person, PersonAction, PhotoPage, PlannedEvent, Presence, PrivacyKey, PrivacyRule,
-    PrivacySetting, PushAddress, ReadBy, Role, Roster, SendOptions, Sender, SharedCount,
-    SharedKind, SharedPage, StickerItem, StickerPack, StickerSpec, Story, StoryAudience,
-    StoryAuthor, Upload, WriteRule,
+    ChatPreview, ChatProfile, ClearRule, CommunityPlace, Connection, Contact, ContactMatch,
+    DetailChange, EditRule, Forward, ForwardTarget, FoundChat, FoundMessage, GroupRules,
+    InviteLink, JoinAsk, Joined, LinkRules, LinkTarget, LiveEvent, MediaKind, MemberFilter,
+    MemberPage, MemberRight, Membership, Mentionable, Message, MessageActions, NewEvent,
+    NewLocation, NewPoll, NewStory, NoticeGroup, OwnDetails, Person, PersonAction, PhotoPage,
+    PlannedEvent, Presence, PrivacyKey, PrivacyRule, PrivacySetting, PushAddress, ReadBy, Role,
+    Roster, SendOptions, Sender, SharedCount, SharedKind, SharedPage, StickerItem, StickerPack,
+    StickerSpec, Story, StoryAudience, StoryAuthor, Upload, WriteRule,
 };
 use crm_chat_network::{
-    Albums, Archive, AutoDelete, BlockedList, Bots, ClearHistory, Contacts, DeleteChats,
-    DeletedMessages, Deletes, EditChat, Edits, Error, Forwards, GroupAdmin, GroupEvents,
-    GroupMembers, InviteLinks, Joining, Jump, LinkCards, Listened, Locations, LoginInput,
-    LoginKind, LoginMethod, MarkUnread, Markup, MatchContacts, Members, MessagePins, Moderation,
-    Mute, NamePeople, Network, OnlineStatus, OwnBio, OwnPhotos, OwnProfile, OwnStories, People,
-    PinChats, Polls, Privacy, ProfilePhotos, Profiles, Readers, Result, SavedMessages, Search,
-    Stars, Stickers, Stories, Typing, WriteRules,
+    Albums, Archive, AutoDelete, BlockedList, Bots, ClearHistory, Communities, Contacts,
+    DeleteChats, DeletedMessages, Deletes, EditChat, Edits, Error, Forwards, GroupAdmin,
+    GroupEvents, GroupMembers, InviteLinks, Joining, Jump, LinkCards, Listened, Locations,
+    LoginInput, LoginKind, LoginMethod, MarkUnread, Markup, MatchContacts, Members, MessagePins,
+    Moderation, Mute, NamePeople, Network, OnlineStatus, OwnBio, OwnPhotos, OwnProfile, OwnStories,
+    People, PinChats, Polls, Privacy, ProfilePhotos, Profiles, Readers, Result, SavedMessages,
+    Search, Stars, Stickers, Stories, Typing, WriteRules,
 };
 
 use crate::page::{Accounts, MAX_UPLOAD_BYTES};
@@ -366,6 +366,10 @@ impl Network for Accounts {
     }
 
     fn events(&self) -> Option<&dyn GroupEvents> {
+        Some(self)
+    }
+
+    fn communities(&self) -> Option<&dyn Communities> {
         Some(self)
     }
 
@@ -801,6 +805,49 @@ impl GroupEvents for Accounts {
 
     async fn make_event(&self, id: &str, chat_id: &str, event: &NewEvent) -> Result<()> {
         Ok(Accounts::make_event(self, id, chat_id, event).await?)
+    }
+}
+
+#[cfg_attr(not(target_os = "emscripten"), crm_chat_network::async_trait)]
+#[cfg_attr(target_os = "emscripten", crm_chat_network::async_trait(?Send))]
+impl Communities for Accounts {
+    async fn community_of(&self, id: &str, chat_id: &str) -> Result<CommunityPlace> {
+        Ok(Accounts::community_of(self, id, chat_id).await?)
+    }
+
+    async fn make_community(
+        &self,
+        id: &str,
+        chat_id: &str,
+        title: &str,
+        description: &str,
+    ) -> Result<()> {
+        Ok(Accounts::make_community(self, id, chat_id, title, description).await?)
+    }
+
+    async fn put_in_community(&self, id: &str, chat_id: &str, community: &str) -> Result<()> {
+        Ok(Accounts::put_in_community(self, id, chat_id, community).await?)
+    }
+
+    async fn take_out_of_community(&self, id: &str, chat_id: &str) -> Result<()> {
+        Ok(Accounts::take_out_of_community(self, id, chat_id).await?)
+    }
+
+    async fn make_community_group(
+        &self,
+        id: &str,
+        chat_id: &str,
+        title: &str,
+    ) -> Result<ChatPreview> {
+        Ok(Accounts::make_community_group(self, id, chat_id, title).await?)
+    }
+
+    async fn join_community_group(&self, id: &str, chat_id: &str, group: &str) -> Result<Joined> {
+        Ok(Accounts::join_community_group(self, id, chat_id, group).await?)
+    }
+
+    async fn end_community(&self, id: &str, chat_id: &str) -> Result<()> {
+        Ok(Accounts::end_community(self, id, chat_id).await?)
     }
 }
 
@@ -1620,6 +1667,7 @@ mod tests {
                 "muteFor",
                 "groupEvents",
                 "makeEvents",
+                "communities",
                 "ownDetails",
                 "privacy",
                 "blockedList",

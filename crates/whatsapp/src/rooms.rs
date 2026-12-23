@@ -322,7 +322,7 @@ fn role_of(role: MemberRole) -> Role {
 }
 
 impl Inner {
-    fn own_place(&self, group: &Group) -> Option<MemberRole> {
+    pub(crate) fn own_place(&self, group: &Group) -> Option<MemberRole> {
         let own = self.own();
         let own: Vec<Jid> = own.jids().into_iter().map(ids::bare).collect();
         let is_own = |jid: &Jid| own.contains(&ids::bare(jid));
@@ -341,7 +341,7 @@ impl Inner {
         self.place_room(group, |_| (known.quiet, place))
     }
 
-    fn place_room(
+    pub(crate) fn place_room(
         &self,
         group: &Jid,
         change: impl FnOnce((bool, Place)) -> (bool, Place),
@@ -494,7 +494,7 @@ impl WhatsApp {
     }
 
     /// The group's row under its name, there from now on if it was not.
-    fn list_group(&self, group: &Jid, title: &str) -> Result<crate::Chat, Error> {
+    pub(crate) fn list_group(&self, group: &Jid, title: &str) -> Result<crate::Chat, Error> {
         let id = ids::bare(group).to_string();
         let chat = self
             .inner
@@ -724,7 +724,7 @@ impl WhatsApp {
 
 impl Accounts {
     /// The group a chat id names, on its account.
-    async fn room(
+    pub(crate) async fn room(
         &self,
         id: &str,
         chat_id: &str,

@@ -7,7 +7,7 @@
  */
 import * as Schema from 'effect/Schema'
 
-import { ChatLine } from './chatFace'
+import { ChatLine, StoredFace } from './chatFace'
 import { ForumTopic } from './topicSchema'
 
 /** Which messages a chat tells of (crates/core's `NoticeLevel`). */
@@ -42,6 +42,35 @@ export const PlannedEvent = Schema.Struct({
   mine: Schema.Boolean,
 })
 export type PlannedEvent = typeof PlannedEvent.Type
+
+/** A group of a community (crates/core's `CommunityGroup`). */
+export const CommunityGroup = Schema.Struct({
+  id: Schema.String,
+  title: Schema.String,
+  members: Schema.optional(Schema.Number),
+  joined: Schema.Boolean,
+  announcements: Schema.Boolean,
+})
+export type CommunityGroup = typeof CommunityGroup.Type
+
+/** Where a group stands (crates/core's `CommunityPlace`). */
+export const CommunityPlace = Schema.Struct({
+  community: Schema.optional(
+    Schema.Struct({
+      id: Schema.String,
+      title: Schema.String,
+      description: Schema.optional(Schema.String),
+      runs: Schema.Boolean,
+      groups: Schema.Array(CommunityGroup),
+    }),
+  ),
+  own: Schema.Array(Schema.Struct({ id: Schema.String, title: Schema.String })),
+  mayMake: Schema.Boolean,
+})
+export type CommunityPlace = typeof CommunityPlace.Type
+
+/** What the community's panel asks for before it does it. */
+const CommunityForm = Schema.Literals(['None', 'Community', 'Group', 'End'])
 
 /** A new event's fields as they are written; `end`: none is needed. */
 export const PlanFields = Schema.Struct({
@@ -114,6 +143,15 @@ export const Aside = Schema.Union([
     chatId: Schema.String,
     fields: PlanFields,
   }),
+  // The community of the group `chatId`: `name` and `text` are the form's.
+  Schema.TaggedStruct('Community', {
+    ...shared,
+    chatId: Schema.String,
+    place: CommunityPlace,
+    form: CommunityForm,
+    name: Schema.String,
+    text: Schema.String,
+  }),
   // A forum topic that holds posts: `topicId` is its number.
   Schema.TaggedStruct('Posts', {
     ...shared,
@@ -174,6 +212,17 @@ export const asideMessages = {
   OpenedNewPlan: { chatId: Schema.String },
   UpdatedPlanField: { field: PlanField, value: Schema.String },
   MadePlan: { chatId: Schema.String },
+  OpenedCommunity: { chatId: Schema.String },
+  LoadedCommunity: { chatId: Schema.String, place: CommunityPlace },
+  // Opens a group of the community, or joins it.
+  ClickedCommunityGroup: { group: Schema.String },
+  ChoseCommunityForm: { form: CommunityForm },
+  ClickedPutInCommunity: { community: Schema.String },
+  ClickedTakeOutOfCommunity: {},
+  // The community is another now: it is read again.
+  ChangedCommunity: { chatId: Schema.String },
+  // The account is in a group made or joined here; no face: it asked to be.
+  EnteredGroup: { face: Schema.optional(StoredFace) },
   OpenedPosts: { chatId: Schema.String, title: Schema.String },
   LoadedForumPosts: {
     chatId: Schema.String,

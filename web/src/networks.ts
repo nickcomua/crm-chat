@@ -247,6 +247,8 @@ export const FEATURES = [
   'personNotes',
   'groupEvents',
   'makeEvents',
+  // Groups kept together under one name.
+  'communities',
   // Another name for oneself in one group.
   'ownNames',
   // Letting a new device in by the QR code it shows.
@@ -394,6 +396,7 @@ const ownFeatures: Readonly<Record<Network, ReadonlyArray<Feature>>> = {
         'ownNames',
         'groupEvents',
         'makeEvents',
+        'communities',
         'inviteMembers',
         // Its reactions are a list of its own.
         'anyReaction',
@@ -448,6 +451,7 @@ const ownFeatures: Readonly<Record<Network, ReadonlyArray<Feature>>> = {
     'muteFor',
     'groupEvents',
     'makeEvents',
+    'communities',
     'ownDetails',
     'privacy',
     'blockedList',

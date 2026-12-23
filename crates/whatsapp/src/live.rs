@@ -905,10 +905,13 @@ fn ask_group_title(inner: &Arc<Inner>, client: &Arc<Client>, group: &Jid) {
         let Some(subject) = metadata.subject.filter(|subject| !subject.is_empty()) else {
             return;
         };
+        let community = metadata.parent_group_jid;
         let update = inner.store.write(|db| {
             let id = group.to_string();
             let (mut chat, _) = db.ensure_chat(&id, ChatKind::Group)?;
             chat.title = subject;
+            chat.is_community = metadata.is_parent_group;
+            chat.community = community.map(|community| ids::bare(&community).to_string());
             db.put_chat(&chat)?;
             chat_update(db, &id)
         });
@@ -949,7 +952,8 @@ pub async fn refresh_titles(inner: &Arc<Inner>, client: &Arc<Client>) -> Result<
                     GroupHierarchy::Subgroup { parent, .. } => {
                         chat.community = Some(ids::bare(parent).to_string());
                     }
-                    _ => {}
+                    // Taken out of one while this device was away.
+                    _ => chat.community = None,
                 }
                 if new || chat != before {
                     db.put_chat(&chat)?;

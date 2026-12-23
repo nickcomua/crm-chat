@@ -5,23 +5,23 @@ import { bubbleOf, messageAction, sendInvite } from './shared.mjs'
 import { DEFAULT, eventually } from '../world.mjs'
 import { accountsTab } from './ui-only.mjs'
 
-const dialog = (w, name) => w.page.getByRole('dialog', { name, exact: true })
+export const dialog = (w, name) => w.page.getByRole('dialog', { name, exact: true })
 const LISTS = 'Mentions and kept messages'
 
 /** Waits until the panel has what it asked for. */
-const ready = async panel => {
+export const ready = async panel => {
   await panel.waitFor({ timeout: DEFAULT })
   await eventually(DEFAULT, async () => (await panel.getAttribute('aria-busy')) === 'false', 'the panel is loaded')
 }
 
-const close = async panel => {
+export const close = async panel => {
   if ((await panel.count()) === 0) return
   await panel.getByRole('button', { name: 'Close', exact: true }).click()
   await panel.waitFor({ state: 'detached', timeout: DEFAULT })
 }
 
 /** Presses the form's button; the panel closes once the network took it. */
-const submit = async (panel, name) => {
+export const submit = async (panel, name) => {
   await panel.getByRole('button', { name, exact: true }).click()
   await panel.waitFor({ state: 'detached', timeout: DEFAULT })
 }
@@ -126,7 +126,7 @@ const openNote = async w => {
 
 const noteField = panel => panel.getByRole('textbox', { name: 'Note', exact: true })
 
-const closeProfile = async w => {
+export const closeProfile = async w => {
   const button = w.page.getByRole('button', { name: 'Close profile' })
   if ((await button.count()) > 0) await button.click()
 }

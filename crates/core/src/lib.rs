@@ -13,6 +13,7 @@ mod article;
 mod bio;
 mod carriage;
 mod chat_view;
+mod communities;
 mod details;
 mod extras;
 mod groups;
@@ -51,6 +52,7 @@ pub use carriage::{Carriage, Closed, SimCard};
 pub use chat_view::{
     GifItem, GifPage, Mentionable, Reactor, ReactorPage, UnseenKind, VideoQuality,
 };
+pub use communities::{Community, CommunityGroup, CommunityPlace, NamedCommunity};
 pub use details::{DetailsFile, DetailsForward, DetailsPeer, MessageDetails};
 pub use extras::{
     BotCommand, BotMenu, ButtonAnswer, ButtonDoes, Card, CardFact, CardKind, CardOpens,

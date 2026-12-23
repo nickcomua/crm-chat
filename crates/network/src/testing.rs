@@ -13,23 +13,24 @@ use async_trait::async_trait;
 use crm_chat_core::{
     Account, Activity, Article, AuthStep, BackupCheck, BackupMethod, BackupState, BioText,
     BlockedPage, BotMenu, ButtonAnswer, Chat, ChatKey, ChatKeyboard, ChatKind, ChatPreview,
-    ChatProfile, ChatTheme, ClearRule, CommentThread, Connection, Contact, ContactMatch,
-    CustomEmoji, DetailChange, DeviceList, EditRule, EmojiPack, FolderRules, ForumTopic, Forward,
-    ForwardTarget, FoundChat, FoundMessage, GifItem, GifPage, GroupRules, InviteLink, JoinAsk,
-    Joined, LinkCard, LinkPreview, LinkRules, LinkTarget, LiveEvent, LivePoint, LiveShare,
-    MediaKind, MemberFilter, MemberPage, MemberRight, Membership, Mentionable, Message,
-    MessageDetails, MessageEffect, NamedChats, NewEvent, NewLocation, NewPoll, NewStory, NewThread,
-    NotedPage, NoticeLevel, OwnDetails, OwnStatus, Passkey, PasswordChange, PasswordState, Person,
-    PersonAction, PhotoPage, PlannedEvent, PostPage, Presence, PrivacyKey, PrivacyRule,
-    PrivacySetting, Proxy, ProxyKind, ProxyList, PushAddress, ReactorPage, ReadBy, Receipt, Reply,
-    Role, Roster, SavedTopic, Schedule, SendOptions, Sender, SharedCount, SharedKind, SharedPage,
-    SpeechAllowance, StatusKind, StickerItem, StickerPack, StorageClear, StorageUse, Story,
-    StoryAudience, StoryAuthor, TopicInfo, TopicPage, Transcript, Translation, UnseenKind, Upload,
-    WriteRule,
+    ChatProfile, ChatTheme, ClearRule, CommentThread, CommunityPlace, Connection, Contact,
+    ContactMatch, CustomEmoji, DetailChange, DeviceList, EditRule, EmojiPack, FolderRules,
+    ForumTopic, Forward, ForwardTarget, FoundChat, FoundMessage, GifItem, GifPage, GroupRules,
+    InviteLink, JoinAsk, Joined, LinkCard, LinkPreview, LinkRules, LinkTarget, LiveEvent,
+    LivePoint, LiveShare, MediaKind, MemberFilter, MemberPage, MemberRight, Membership,
+    Mentionable, Message, MessageDetails, MessageEffect, NamedChats, NewEvent, NewLocation,
+    NewPoll, NewStory, NewThread, NotedPage, NoticeLevel, OwnDetails, OwnStatus, Passkey,
+    PasswordChange, PasswordState, Person, PersonAction, PhotoPage, PlannedEvent, PostPage,
+    Presence, PrivacyKey, PrivacyRule, PrivacySetting, Proxy, ProxyKind, ProxyList, PushAddress,
+    ReactorPage, ReadBy, Receipt, Reply, Role, Roster, SavedTopic, Schedule, SendOptions, Sender,
+    SharedCount, SharedKind, SharedPage, SpeechAllowance, StatusKind, StickerItem, StickerPack,
+    StorageClear, StorageUse, Story, StoryAudience, StoryAuthor, TopicInfo, TopicPage, Transcript,
+    Translation, UnseenKind, Upload, WriteRule,
 };
 
 use crate::capabilities::*;
 use crate::chat_view::*;
+use crate::communities::*;
 use crate::extras::*;
 use crate::groups::*;
 use crate::inbox::*;
@@ -460,6 +461,9 @@ impl Network for Everything {
         Some(self)
     }
     fn events(&self) -> Option<&dyn GroupEvents> {
+        Some(self)
+    }
+    fn communities(&self) -> Option<&dyn Communities> {
         Some(self)
     }
     fn gifs(&self) -> Option<&dyn Gifs> {
@@ -1266,6 +1270,31 @@ impl GroupEvents for Everything {
         true
     }
     async fn make_event(&self, _: &str, _: &str, _: &NewEvent) -> Result<()> {
+        Err(no())
+    }
+}
+
+#[async_trait]
+impl Communities for Everything {
+    async fn community_of(&self, _: &str, _: &str) -> Result<CommunityPlace> {
+        Err(no())
+    }
+    async fn make_community(&self, _: &str, _: &str, _: &str, _: &str) -> Result<()> {
+        Err(no())
+    }
+    async fn put_in_community(&self, _: &str, _: &str, _: &str) -> Result<()> {
+        Err(no())
+    }
+    async fn take_out_of_community(&self, _: &str, _: &str) -> Result<()> {
+        Err(no())
+    }
+    async fn make_community_group(&self, _: &str, _: &str, _: &str) -> Result<ChatPreview> {
+        Err(no())
+    }
+    async fn join_community_group(&self, _: &str, _: &str, _: &str) -> Result<Joined> {
+        Err(no())
+    }
+    async fn end_community(&self, _: &str, _: &str) -> Result<()> {
         Err(no())
     }
 }

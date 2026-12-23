@@ -66,6 +66,7 @@ pub mod browser;
 pub mod capabilities;
 pub mod chat_view;
 pub mod commands;
+pub mod communities;
 pub mod error;
 pub mod extras;
 mod groups;
@@ -93,6 +94,7 @@ pub mod vocabulary;
 
 pub use capabilities::*;
 pub use chat_view::*;
+pub use communities::*;
 pub use error::{Error, Result};
 pub use extras::*;
 pub use groups::*;
@@ -899,6 +901,10 @@ pub trait Network: MaybeSendSync {
     }
     /// [`GroupEvents`] (`groupEvents`).
     fn events(&self) -> Option<&dyn GroupEvents> {
+        None
+    }
+    /// [`Communities`] (`communities`).
+    fn communities(&self) -> Option<&dyn Communities> {
         None
     }
     /// [`GroupMembers`] (`groupMembers`); named apart from its

@@ -53,6 +53,7 @@
 //! | `ownNames` | [`OwnNames`](crate::OwnNames) | yes |
 //! | `groupEvents` | [`GroupEvents`](crate::GroupEvents) | yes |
 //! | `makeEvents` | [`GroupEvents::makes_events`](crate::GroupEvents::makes_events) | yes |
+//! | `communities` | [`Communities`](crate::Communities) | yes |
 //! | `comments` | [`Comments`](crate::Comments) | |
 //! | `join` | [`Joining::public_channels`](crate::Joining::public_channels) | |
 //! | `invites` | [`Joining`](crate::Joining) | yes |
@@ -257,6 +258,7 @@ pub const PERSON_NOTES: &str = "personNotes";
 pub const OWN_NAMES: &str = "ownNames";
 pub const GROUP_EVENTS: &str = "groupEvents";
 pub const MAKE_EVENTS: &str = "makeEvents";
+pub const COMMUNITIES: &str = "communities";
 pub const COMMENTS: &str = "comments";
 pub const JOIN: &str = "join";
 pub const INVITES: &str = "invites";
@@ -484,6 +486,7 @@ pub const ALL: &[&str] = &[
     PERSON_NOTES,
     GROUP_EVENTS,
     MAKE_EVENTS,
+    COMMUNITIES,
     OWN_NAMES,
     COMMENTS,
     JOIN,
@@ -700,6 +703,7 @@ pub const PAGE_FEATURES: &[&str] = &[
     PERSON_NOTES,
     GROUP_EVENTS,
     MAKE_EVENTS,
+    COMMUNITIES,
     OWN_NAMES,
     APPROVE_LOGIN,
     DEVICES,
@@ -843,6 +847,7 @@ impl Capabilities {
                 MAKE_EVENTS,
                 network.events().is_some_and(|events| events.makes_events()),
             ),
+            (COMMUNITIES, network.communities().is_some()),
             (COMMENTS, network.comments().is_some()),
             (
                 JOIN,

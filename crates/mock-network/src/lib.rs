@@ -216,6 +216,7 @@
 mod bio;
 mod carriage;
 mod chat_view;
+mod communities;
 mod contacts;
 mod control;
 mod extras;
