@@ -119,6 +119,9 @@ test('the menu reports only where the network takes reports', () => {
       headerMenuOpen: true,
       accounts: [account('whatsapp')],
     })
+      .expectMount(SwipeGestures({ back: true, reply: true }))
+      .expectMount(EmojiField({ text: '' }))
+      .expectMount(RecordButton({}))
       .expect(line)
       .toBeAbsent()
   }).pipe(Effect.scoped, Effect.runSync)
