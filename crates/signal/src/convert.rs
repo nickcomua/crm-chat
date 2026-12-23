@@ -296,12 +296,16 @@ fn data_facts(
             events,
         }];
     }
-    if lines::made_group(data) {
-        return vec![Fact::Made {
-            thread,
-            who: author,
-            time,
-        }];
+    match lines::only_group(data) {
+        Some(0) => {
+            return vec![Fact::Made {
+                thread,
+                who: author,
+                time,
+            }];
+        }
+        Some(_) => return vec![Fact::People],
+        None => {}
     }
     if let Some(era) = data
         .group_call_update

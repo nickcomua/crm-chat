@@ -678,7 +678,7 @@ impl Hub {
             folders: Vec::new(),
             marked_unread: chat.marked_unread,
             read_outbox: ReadMark::until(chat.read_out / 1000),
-            auto_delete: 0,
+            auto_delete: chat.timer,
             can_delete_for_all: chat.delete_both,
             forum: false,
             thread: None,

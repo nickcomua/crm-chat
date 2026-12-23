@@ -25,6 +25,8 @@ mod client;
 #[cfg(feature = "agpl-signal")]
 mod convert;
 #[cfg(feature = "agpl-signal")]
+mod groups;
+#[cfg(feature = "agpl-signal")]
 mod lines;
 #[cfg(feature = "agpl-signal")]
 mod people;

@@ -6,7 +6,7 @@ use crm_chat_core::{
     MediaKind, Message, MessageActions, PushAddress, SendOptions, Sender, Upload,
 };
 use crm_chat_network::{
-    async_trait, Albums, Archive, CarrierTexts, DeleteChats, Deletes, Edits, Error, Forwards,
+    async_trait, Albums, Archive, AutoDelete, CarrierTexts, DeleteChats, Deletes, Edits, Error, Forwards,
     GroupAdmin, Jump, LoginInput, LoginKind, LoginMethod, LoginPage, MarkUnread, Markup,
     MatchContacts, MessagePins, Mute, Network, OwnBio, OwnPhotos, People, PinChats, Posts,
     ProfilePhotos, Profiles, Requests, Resend, Result, SavedMessages, Search, SimCards, Stories,
@@ -285,6 +285,10 @@ impl<P: Protocol> Network for Accounts<P> {
         self.protocol.features().pin_messages.then_some(self as _)
     }
 
+    fn auto_delete(&self) -> Option<&dyn AutoDelete> {
+        self.protocol.features().auto_delete.then_some(self as _)
+    }
+
     fn tells_service(&self) -> bool {
         self.protocol.features().service_lines
     }
@@ -436,6 +440,15 @@ impl<P: Protocol> MessagePins for Accounts<P> {
         let live = self.live(id)?;
         let message = Self::sent(&live, local(id, chat_id)?, message)?;
         live.client.pin_message(&message, pinned).await
+    }
+}
+
+#[async_trait]
+impl<P: Protocol> AutoDelete for Accounts<P> {
+    async fn set_auto_delete(&self, id: &str, chat_id: &str, seconds: i32) -> Result<()> {
+        let live = self.live(id)?;
+        let after = u32::try_from(seconds).unwrap_or(0);
+        live.client.set_timer(local(id, chat_id)?, after).await
     }
 }
 

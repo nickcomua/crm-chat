@@ -1,0 +1,143 @@
+//! Changing a group.
+//!
+//! The group is on Signal's server, locked with its key. A change is made
+//! there, to the version this device has just read; the members are told by
+//! an empty message with the new version, and fetch the group themselves.
+//! presage has no call for a change and keeps its own manager of groups to
+//! itself, so this has one of its own, with the same login.
+
+use crm_chat_network::{Error, Result};
+use presage::libsignal_service::groups_v2::{
+    decrypt_group, Group, GroupOperations, GroupsManager, InMemoryCredentialsCache,
+};
+use presage::libsignal_service::prelude::{GroupMasterKey, GroupSecretParams, ServiceError};
+use presage::libsignal_service::configuration::{
+    ServiceConfiguration, ServiceCredentials, SignalServers,
+};
+use presage::libsignal_service::proto::group_change::Actions;
+use presage::libsignal_service::proto::DataMessage;
+use presage::libsignal_service::push_service::PushService;
+use presage::libsignal_service::utils::TryIntoE164;
+use presage::libsignal_service::USER_AGENT as AGENT;
+use presage::store::{ContentsStore, StateStore, Thread};
+
+use crate::client::Worker;
+use crate::convert::chat_id;
+use crate::lines;
+
+pub(crate) type Groups = GroupsManager<InMemoryCredentialsCache>;
+
+/// How often a change is made anew when somebody else's came first.
+const TRIES: usize = 3;
+
+fn refused(error: ServiceError) -> Error {
+    match error {
+        // What the group server says to those who are not in the group, and
+        // to a member who may not do this.
+        ServiceError::Unauthorized => Error::new("You may not change this group"),
+        ServiceError::RateLimitExceeded { .. } => {
+            Error::new("Too many changes for now. Wait a while")
+        }
+        error => Error::new(format!("Signal did not change the group: {error}")),
+    }
+}
+
+fn came_second(error: &ServiceError) -> bool {
+    matches!(error, ServiceError::UnhandledResponseCode { status, .. } if status.as_u16() == 409)
+}
+
+pub(crate) fn operations(key: &[u8; 32]) -> GroupOperations {
+    GroupOperations::new(GroupSecretParams::derive_from_master_key(
+        GroupMasterKey::new(*key),
+    ))
+}
+
+impl Worker {
+    async fn open_groups(&self) -> Result<Groups> {
+        let not_read = || Error::new("The saved account cannot be read");
+        let data = self.store.load_registration_data().await;
+        let data = data.ok().flatten().ok_or_else(not_read)?;
+        // presage shows the password only where it saves it.
+        let saved = serde_json::to_value(&data).map_err(|_| not_read())?;
+        let password = saved.get("password").and_then(|value| value.as_str());
+        let credentials = ServiceCredentials {
+            aci: Some(data.service_ids.aci),
+            pni: Some(data.service_ids.pni),
+            phonenumber: (&data.phone_number)
+                .try_into_e164()
+                .map_err(|_| not_read())?,
+            password: Some(password.ok_or_else(not_read)?.to_owned()),
+            device_id: data.device_id.and_then(|id| id.try_into().ok()),
+        };
+        let servers = SignalServers::Production;
+        let config = ServiceConfiguration::from(servers);
+        let socket = PushService::new(servers, None, AGENT)
+            .ws("/v1/websocket/", "/v1/keepalive", &[], None)
+            .await
+            .map_err(refused)?;
+        Ok(GroupsManager::new(
+            data.service_ids.clone(),
+            PushService::new(servers, Some(credentials), AGENT),
+            socket,
+            InMemoryCredentialsCache::default(),
+            config.zkgroup_server_public_params,
+        ))
+    }
+
+    /// Changes a group as `make` says from how it is now, tells the members,
+    /// and puts what happened in the chat.
+    pub(crate) async fn change_group(
+        &self,
+        key: [u8; 32],
+        make: impl Fn(&Group, &GroupOperations) -> Result<Actions>,
+    ) -> Result<()> {
+        let mut kept = self.groups.lock().await;
+        let groups = match kept.as_mut() {
+            Some(groups) => groups,
+            None => kept.insert(self.open_groups().await?),
+        };
+        let operations = operations(&key);
+        let mut tries = 0;
+        let change = loop {
+            tries += 1;
+            let group = Box::pin(groups.fetch_encrypted_group(&mut rand::rng(), &key)).await;
+            let group = decrypt_group(&key, group.map_err(refused)?)
+                .map_err(|error| Error::new(format!("The group cannot be read: {error}")))?;
+            let mut actions = make(&group, &operations)?;
+            actions.version = group.version + 1;
+            let made = Box::pin(groups.modify_group(&mut rand::rng(), &key, actions)).await;
+            match made {
+                Ok(change) => break change,
+                Err(error) if came_second(&error) && tries < TRIES => {}
+                Err(error) => return Err(refused(error)),
+            }
+        };
+        // How it is now; the message takes its version from the store.
+        let group = Box::pin(groups.fetch_encrypted_group(&mut rand::rng(), &key)).await;
+        drop(kept);
+        let group = group
+            .ok()
+            .and_then(|group| decrypt_group(&key, group).ok())
+            .ok_or_else(|| {
+                Error::new("The group was changed, but could not be read again. Try again")
+            })?;
+        let saved = self.store.save_group(key, group).await;
+        saved.map_err(|error| Error::new(error.to_string()))?;
+        let thread = Thread::Group(key);
+        let time = self.now();
+        let word = DataMessage {
+            timestamp: Some(time),
+            ..Default::default()
+        };
+        // The change stands even where nobody could be told: they see it
+        // with the next message.
+        if let Err(error) = self.post_at(&thread, word, time).await {
+            tracing::warn!("a change to a group was not announced: {error}");
+        }
+        let name = |who| self.name(who);
+        if let Some((who, events)) = lines::of(&key, change, &name) {
+            lines::tell_all(&self.hub, &chat_id(&thread), time, who, events)?;
+        }
+        self.people().await
+    }
+}

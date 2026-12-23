@@ -66,6 +66,9 @@ pub struct Features {
     pub pin_messages: bool,
     /// What happened in a chat comes as [`Message::service`].
     pub service_lines: bool,
+    /// A chat's new messages can be set to go after a while
+    /// ([`Client::set_timer`]).
+    pub auto_delete: bool,
     /// Chats can be pinned to the top of the list.
     pub pin: bool,
     /// A chat can be marked unread.
@@ -115,6 +118,7 @@ impl Features {
         delivery_receipts: false,
         pin_messages: false,
         service_lines: false,
+        auto_delete: false,
         pin: false,
         mark_unread: false,
         delete_chat: false,
@@ -383,6 +387,13 @@ pub trait Client: Send + Sync {
     async fn may_pin(&self, chat: &str) -> Result<bool> {
         let _ = chat;
         Ok(true)
+    }
+
+    /// Sets after how many seconds the chat's new messages go, 0 for never;
+    /// the hub is told ([`Chat::timer`](crate::model::Chat)).
+    async fn set_timer(&self, chat: &str, after: u32) -> Result<()> {
+        let _ = (chat, after);
+        Err(Error::unsupported(v::AUTO_DELETE))
     }
 
     /// The chat with oneself, which the hub has when this answers.

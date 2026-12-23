@@ -62,6 +62,9 @@ pub struct Chat {
     /// The SIM card it goes by, where the phone has more than one.
     #[serde(default)]
     pub sim: Option<SimCard>,
+    /// After how many seconds a new message goes for everyone; 0: never.
+    #[serde(default)]
+    pub timer: i32,
     /// Its pinned messages, the last pinned at the end.
     #[serde(default)]
     pub pins: Vec<String>,
@@ -94,6 +97,7 @@ impl Chat {
             carriage: None,
             closed: None,
             sim: None,
+            timer: 0,
             pins: Vec::new(),
             extra: serde_json::Value::Null,
         }

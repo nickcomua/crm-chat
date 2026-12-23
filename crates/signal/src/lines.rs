@@ -17,7 +17,7 @@ use presage::libsignal_service::groups_v2::{
 use presage::libsignal_service::prelude::{
     GroupMasterKey, GroupSecretParams, ProtobufMessage, Uuid,
 };
-use presage::libsignal_service::proto::{self, data_message, DataMessage, GroupContextV2};
+use presage::libsignal_service::proto::{self, data_message, DataMessage};
 
 use crate::convert::message_id;
 
@@ -67,19 +67,32 @@ pub fn read(
         .group_change
         .as_ref()
         .filter(|bytes| !bytes.is_empty())?;
-    let Some(changes) = changes(group, bytes) else {
-        return Some((author, Vec::new()));
-    };
+    let told = group
+        .master_key
+        .as_deref()
+        .and_then(|key| key.try_into().ok())
+        .zip(proto::GroupChange::decode(bytes).ok())
+        .and_then(|(key, change)| of(&key, change, name));
+    Some(told.unwrap_or((author, Vec::new())))
+}
+
+/// The lines for a change to the group with this key, and who made it.
+/// `None` if Signal's server did not sign it: anyone in the group could have
+/// made one up.
+pub fn of(
+    key: &[u8; 32],
+    change: proto::GroupChange,
+    name: &dyn Fn(Uuid) -> String,
+) -> Option<(Uuid, Vec<ServiceEvent>)> {
+    let changes = changes(key, change)?;
     // The change says who made it; whoever sent it only passes it on.
     Some((changes.editor.into(), events(&changes, name)))
 }
 
-/// Whether a message is the first a new group sends.
-pub fn made_group(data: &DataMessage) -> bool {
-    let first = data
-        .group_v2
-        .as_ref()
-        .is_some_and(|group| group.revision() == 0 && group.group_change().is_empty());
+/// Whether a message only says which version of the group is the newest; a
+/// new group's first message has version 0.
+pub fn only_group(data: &DataMessage) -> Option<u32> {
+    let group = data.group_v2.as_ref()?;
     // Nothing but what every message has.
     let empty = DataMessage {
         group_v2: data.group_v2.clone(),
@@ -91,15 +104,13 @@ pub fn made_group(data: &DataMessage) -> bool {
         flags: data.flags,
         ..DataMessage::default()
     };
-    first && data.flags() == 0 && empty == *data
+    (data.flags() == 0 && group.group_change().is_empty() && empty == *data)
+        .then(|| group.revision())
 }
 
-/// The change, if Signal's server signed it: anyone in the group could have
-/// made one up.
-fn changes(group: &GroupContextV2, bytes: &[u8]) -> Option<GroupChanges> {
+fn changes(key: &[u8; 32], change: proto::GroupChange) -> Option<GroupChanges> {
     static SIGNAL: OnceLock<ServiceConfiguration> = OnceLock::new();
     let signal = SIGNAL.get_or_init(|| SignalServers::Production.into());
-    let change = proto::GroupChange::decode(bytes).ok()?;
     let signature = change.server_signature.as_slice().try_into().ok()?;
     let signed = signal
         .zkgroup_server_public_params
@@ -108,8 +119,7 @@ fn changes(group: &GroupContextV2, bytes: &[u8]) -> Option<GroupChanges> {
         tracing::warn!("a change to a group was not signed by Signal: not shown");
         return None;
     }
-    let key = group.master_key.as_deref()?.try_into().ok()?;
-    let secret = GroupSecretParams::derive_from_master_key(GroupMasterKey::new(key));
+    let secret = GroupSecretParams::derive_from_master_key(GroupMasterKey::new(*key));
     match GroupOperations::new(secret).decrypt_group_change(change) {
         Ok(changes) => Some(changes),
         Err(error) => {
@@ -242,6 +252,7 @@ fn allowed(access: AccessRequired) -> &'static str {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use presage::libsignal_service::proto::GroupContextV2;
     use presage::libsignal_service::protocol::Aci;
 
     const ANN: Uuid = Uuid::from_u128(2);
@@ -326,7 +337,7 @@ mod tests {
     }
 
     #[test]
-    fn only_a_new_groups_first_message_makes_it() {
+    fn a_message_that_only_tells_of_the_group_is_known() {
         let first = |revision| DataMessage {
             group_v2: Some(GroupContextV2 {
                 master_key: Some(vec![7; 32]),
@@ -336,19 +347,19 @@ mod tests {
             timestamp: Some(1),
             ..Default::default()
         };
-        assert!(made_group(&first(0)));
-        assert!(!made_group(&first(1)));
+        assert_eq!(only_group(&first(0)), Some(0));
+        assert_eq!(only_group(&first(1)), Some(1));
         let text = DataMessage {
             body: Some("hi".into()),
             ..first(0)
         };
-        assert!(!made_group(&text));
+        assert_eq!(only_group(&text), None);
         let key = DataMessage {
             flags: Some(data_message::Flags::ProfileKeyUpdate as u32),
             ..first(0)
         };
-        assert!(!made_group(&key));
-        assert!(!made_group(&DataMessage::default()));
+        assert_eq!(only_group(&key), None);
+        assert_eq!(only_group(&DataMessage::default()), None);
     }
 
     #[test]

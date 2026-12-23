@@ -273,6 +273,27 @@ async fn the_last_pin_that_is_still_there_is_shown() {
 }
 
 #[tokio::test]
+async fn a_chats_timer_shows_on_both_sides() {
+    let pair = pair().await;
+    let timer = pair.a.auto_delete().expect("a timer");
+    for after in [86_400, 0] {
+        timer.set_auto_delete("a", "a:b", after).await.expect("set");
+        for (network, id, chat) in [(pair.a.as_ref(), "a", "a:b"), (pair.b.network(), "b", "b:a")] {
+            let mut tries = 0;
+            loop {
+                let rows = network.chat_previews(id).await.expect("rows");
+                if rows.iter().any(|row| row.id == chat && row.auto_delete == after) {
+                    break;
+                }
+                tries += 1;
+                assert!(tries < 400, "{chat} did not get {after}");
+                tokio::time::sleep(Duration::from_millis(5)).await;
+            }
+        }
+    }
+}
+
+#[tokio::test]
 async fn a_forwarded_message_keeps_its_text_and_says_so() {
     let pair = pair().await;
     pair.b.send(&DIRECT, "**keep** `**this**`").await.expect("sent");

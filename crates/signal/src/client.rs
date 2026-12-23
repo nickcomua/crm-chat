@@ -29,6 +29,7 @@ use presage::libsignal_service::prelude::{
     AttachmentPointer, GroupMasterKey, GroupSecretParams, MessageSenderError, ProtobufMessage,
     ServiceError, Uuid,
 };
+use presage::libsignal_service::proto::group_change::Actions;
 use presage::libsignal_service::proto::{
     addressable_message, conversation_identifier, data_message, receipt_message, sync_message,
     typing_message, AddressableMessage, BodyRange, ConversationIdentifier, DataMessage,
@@ -49,6 +50,7 @@ use crate::convert::{
     self, chat_extra, chat_id, message_id, parse_id, pointer, quote, ranges, read, thread_of,
     whole, with_files, Fact, Place, BASE64,
 };
+use crate::groups::Groups;
 use crate::lines;
 use crate::people;
 use crate::pins;
@@ -94,6 +96,7 @@ static FEATURES: Features = Features {
     forward: true,
     saved: true,
     edit: true,
+    auto_delete: true,
     delete: Some(DeleteScope::Everyone),
     typing: true,
     mute: false,
@@ -312,6 +315,7 @@ impl Protocol for Signal {
                 hub,
                 me,
                 manager: RefCell::new(None),
+                groups: tokio::sync::Mutex::new(None),
                 clock: Cell::new(0),
             });
             while let Some(job) = waiting.recv().await {
@@ -430,6 +434,12 @@ impl Client for SignalClient {
     async fn pin_message(&self, message: &Message, pinned: bool) -> Result<()> {
         let message = message.clone();
         self.on(move |worker| async move { worker.pin(&message, pinned).await })
+            .await
+    }
+
+    async fn set_timer(&self, chat: &str, after: u32) -> Result<()> {
+        let chat = chat.to_owned();
+        self.on(move |worker| async move { worker.set_timer(&chat, after).await })
             .await
     }
 
@@ -619,6 +629,11 @@ fn sent_files(id: &str) -> String {
     format!("files/{id}")
 }
 
+/// As the page counts them.
+fn seconds(after: u32) -> i32 {
+    i32::try_from(after).unwrap_or(i32::MAX)
+}
+
 fn group_id(key: &[u8; 32]) -> Vec<u8> {
     GroupSecretParams::derive_from_master_key(GroupMasterKey::new(*key))
         .get_group_identifier()
@@ -631,6 +646,8 @@ pub(crate) struct Worker {
     pub(crate) hub: Hub,
     pub(crate) me: Uuid,
     manager: RefCell<Option<SignalManager>>,
+    /// For changes to groups; opened with the first.
+    pub(crate) groups: tokio::sync::Mutex<Option<Groups>>,
     /// The last time given to a message: they are named by it, so no two
     /// may share one.
     clock: Cell<u64>,
@@ -738,14 +755,20 @@ impl Worker {
         })
     }
 
+    /// Someone's name, for words about them.
+    pub(crate) fn name(&self, who: Uuid) -> String {
+        self.hub
+            .name_of(&who.to_string())
+            .unwrap_or_else(|| "someone".to_owned())
+    }
+
     async fn take(&self, content: &Content) -> Result<()> {
-        let hub = &self.hub;
-        let name = |who: Uuid| {
-            hub.name_of(&who.to_string())
-                .unwrap_or_else(|| "someone".to_owned())
-        };
-        for fact in read(self.me, content, &name) {
+        for fact in read(self.me, content, &|who| self.name(who)) {
             self.apply(fact).await?;
+        }
+        // Any message may bring the chat's new timer; presage keeps the newest.
+        if let Ok(thread @ Thread::Contact(_)) = Thread::try_from(content) {
+            self.note_timer(&thread).await?;
         }
         let sender = content.metadata.sender.raw_uuid().to_string();
         if self.hub.name_of(&sender).is_none() || self.nameless_group(content) {
@@ -1023,7 +1046,7 @@ impl Worker {
     }
 
     /// Names and groups as the store has them now.
-    async fn people(&self) -> Result<()> {
+    pub(crate) async fn people(&self) -> Result<()> {
         let failed = |error: StoreError| Error::new(error.to_string());
         let mut contacts = Vec::new();
         for contact in self.store.contacts().await.map_err(failed)?.flatten() {
@@ -1055,16 +1078,23 @@ impl Worker {
             ]
             .into_iter()
             .find(|name| !name.trim().is_empty());
-            contacts.push((contact.uuid, title, profile.and_then(|p| p.avatar)));
+            contacts.push((
+                contact.uuid,
+                title,
+                profile.and_then(|p| p.avatar),
+                seconds(contact.expire_timer),
+            ));
         }
         let mut groups = Vec::new();
         for (key, group) in self.store.groups().await.map_err(failed)?.flatten() {
             let left = self.store.is_group_left(key).await.map_err(failed)?;
             let member = group.is_member(&Aci::from(self.me));
-            groups.push((key, group.title, group.avatar, left || !member));
+            let timer = group.disappearing_messages_timer;
+            let timer = seconds(timer.map_or(0, |timer| timer.duration));
+            groups.push((key, group.title, group.avatar, left || !member, timer));
         }
         self.hub.batch(|batch| {
-            for (uuid, title, avatar) in contacts {
+            for (uuid, title, avatar, timer) in contacts {
                 let id = uuid.to_string();
                 let title = match title {
                     _ if uuid == self.me => Some("Note to Self".to_owned()),
@@ -1088,9 +1118,10 @@ impl Worker {
                     chat.quiet |= chat.title.is_empty();
                     chat.title = title.unwrap_or_else(|| "Signal user".to_owned());
                     chat.photo = photo.or(chat.photo);
+                    chat.timer = timer;
                 })?;
             }
-            for (key, title, avatar, left) in groups {
+            for (key, title, avatar, left, timer) in groups {
                 let thread = Thread::Group(key);
                 let photo = if avatar.is_empty() {
                     None
@@ -1107,6 +1138,7 @@ impl Worker {
                     chat.title = title;
                     chat.photo = photo;
                     chat.left = left;
+                    chat.timer = timer;
                 })?;
             }
             Ok(())
@@ -1114,6 +1146,50 @@ impl Worker {
     }
 
     // Disappearing messages (`timer.rs`).
+
+    /// After how long new messages of the chat go, as presage has it.
+    async fn note_timer(&self, thread: &Thread) -> Result<()> {
+        let chat = chat_id(thread);
+        if self.hub.find_chat(&chat)?.is_none() {
+            return Ok(());
+        }
+        let timer = self.store.expire_timer(thread).await;
+        let timer = timer.map_err(|error| Error::new(error.to_string()))?;
+        self.hub.chat(&chat, |chat| {
+            chat.timer = seconds(timer.map_or(0, |(seconds, _)| seconds));
+        })
+    }
+
+    async fn set_timer(&self, chat: &str, after: u32) -> Result<()> {
+        let thread = self.thread(chat)?;
+        if let Thread::Group(key) = thread {
+            return self
+                .change_group(key, |_, operations| {
+                    let action = operations.build_modify_disappearing_messages_timer_action(
+                        after,
+                        &mut rand::rng(),
+                    );
+                    Ok(Actions {
+                        modify_disappearing_message_timer: Some(action),
+                        ..Default::default()
+                    })
+                })
+                .await;
+        }
+        let time = self.now();
+        let data = DataMessage {
+            flags: Some(data_message::Flags::ExpirationTimerUpdate as u32),
+            expire_timer: Some(after),
+            timestamp: Some(time),
+            ..Default::default()
+        };
+        self.post_at(&thread, data, time).await?;
+        let event = ServiceEvent::Timer {
+            seconds: seconds(after),
+        };
+        lines::tell(&self.hub, chat, time, self.me, event)?;
+        self.note_timer(&thread).await
+    }
 
     /// Fetches the files of messages with a timer, one after another, for as
     /// long as the account is connected.
