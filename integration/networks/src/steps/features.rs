@@ -838,3 +838,24 @@ pub async fn cannot_write(w: &mut World, a: Args) -> Result<()> {
     );
     Ok(())
 }
+
+/// `{chat} tells that B {text}`: a service line with those words is among
+/// the chat's newest messages.
+pub async fn tells(w: &mut World, a: Args, own: bool) -> Result<()> {
+    let chat = w.a_chat(&a.chat(0)?).await?;
+    let actor = if own { "You" } else { w.b_name() };
+    let line = format!("{actor} {}", a.text(1));
+    eventually!(a.bound(), {
+        let history = w.history(&chat).await?;
+        let told: Vec<_> = history
+            .iter()
+            .filter(|message| message.service.is_some())
+            .map(|message| message.text.as_str())
+            .collect();
+        ensure!(
+            told.contains(&line.as_str()),
+            "no line says {line:?}, only {told:?}"
+        );
+        Ok(())
+    })
+}

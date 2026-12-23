@@ -219,6 +219,7 @@ mod places;
 pub mod poses;
 pub mod samples;
 mod speech;
+mod service;
 mod stories;
 mod world;
 

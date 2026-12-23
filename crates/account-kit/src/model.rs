@@ -2,7 +2,7 @@
 //! ids. Times are Unix milliseconds. [`crate::Hub`] turns these into the
 //! page's model.
 
-use crm_chat_core::{Carriage, ChatKind, Closed, Entity, MediaKind, Sending};
+use crm_chat_core::{Carriage, ChatKind, Closed, Entity, MediaKind, Sending, ServiceEvent};
 use serde::{Deserialize, Serialize};
 
 /// A chat as kept.
@@ -138,6 +138,14 @@ pub struct Message {
     /// The way it went, on a network with more than one.
     #[serde(default)]
     pub carriage: Option<Carriage>,
+    /// What happened in the chat, for a grey line: `sender` did it. The
+    /// people in it need only their id, as `sender` has it; the hub adds
+    /// names and words.
+    #[serde(default)]
+    pub service: Option<ServiceEvent>,
+    /// The name of a kind of message the client cannot show ("Story").
+    #[serde(default)]
+    pub unshown: Option<String>,
     /// What the protocol needs to act on it later (a thread id, …).
     #[serde(default)]
     pub extra: serde_json::Value,
@@ -214,7 +222,11 @@ impl Message {
                 media.name.clone()
             }
             Some(media) => media_label(media.kind).to_owned(),
-            None => String::new(),
+            None => match (&self.service, &self.unshown) {
+                (Some(service), _) => service.words(None, self.outgoing, ""),
+                (None, Some(name)) => name.clone(),
+                (None, None) => String::new(),
+            },
         }
     }
 
