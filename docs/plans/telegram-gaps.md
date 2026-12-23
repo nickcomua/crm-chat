@@ -160,17 +160,24 @@ somebody else's bot or channel.
   test account can send one with it.
 - A bot's buttons that pay, open a page or start its small app (44).
 
-**On real test accounts too**: 28, 31, 32, 35, a link's card left out or above
-the text (30), who read a message in a private chat (33), the search by kind
-and day and the calendar (34), adding an option and who voted (39), a
-message's effect and a die (49).
+- A bot's buttons at all (44): @BotFather shows none to an account without
+  bots, and no bot was made or asked for this.
+- A long post read whole (40): none was found among some 600 newest posts of
+  four public channels.
+- Public posts by words (34): Telegram answers `PREMIUM_ACCOUNT_REQUIRED` to
+  an account without Premium, on the first search. The app says so and points
+  to hashtags.
 
-**Written, and to be run there next**: a card big or small (30), who read it
-in a group (33), public posts by words and hashtag (34), a poll with pictures
-(39), a page read in the app and a long post read whole (40), Telegram's own
-@BotFather without changing any bot (44), a reaction's animation (49). The bot
-and the long post have no scenario, as no test account can make them:
-`integration/networks/examples/look_only.rs` looks at real ones.
+**On real test accounts too**: 28, 31, 32, 35, a link's card left out or above
+the text (30), who read a message in a private chat and in a group (33), the
+search by kind and day and the calendar (34), adding an option, who voted and
+a poll with pictures (39), a page read in the app (40), @BotFather's Start,
+command menu and answer to `/help` (44), a message's effect, a die and a
+reaction's animation (49).
+
+**Not proven there yet**: a card made small (30) came big on 23 December, as
+Telegram heeds a size only for a link that is named; mended since, to be tried
+again. Public posts by a hashtag (34) were not searched for.
 
 ## If the owner has no preference
 
