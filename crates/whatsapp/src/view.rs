@@ -166,6 +166,7 @@ pub fn chat(db: &Db<'_>, row: &ChatRow) -> rusqlite::Result<Chat> {
             let (quiet, place) = db.room(&row.id)?;
             crate::rooms::closed_in(&row.id, quiet, place)
         },
+        folders: crate::lists::of_chat(db, &row.id)?,
     })
 }
 

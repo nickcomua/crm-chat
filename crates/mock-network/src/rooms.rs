@@ -811,6 +811,14 @@ impl ClearHistory for MockNetwork {
 
 #[async_trait]
 impl EditFolders for MockNetwork {
+    fn takes_kinds(&self) -> bool {
+        self.has(crm_chat_network::vocabulary::FOLDER_KINDS)
+    }
+
+    fn shares(&self) -> bool {
+        self.has(crm_chat_network::vocabulary::SHARE_FOLDERS)
+    }
+
     async fn folder_rules(&self, id: &str, folder: i32) -> Result<FolderRules> {
         self.read(|state| {
             let session = state.session(id)?;
@@ -844,6 +852,9 @@ impl EditFolders for MockNetwork {
             return Err(Error::new("FILTER_TITLE_EMPTY"));
         }
         let kinds = rules.contacts || rules.others || rules.groups || rules.channels || rules.bots;
+        if kinds && !self.has(crm_chat_network::vocabulary::FOLDER_KINDS) {
+            return Err(Error::new("A folder has chosen chats here, not kinds"));
+        }
         if rules.chats.is_empty() && !kinds {
             return Err(Error::new("FILTER_INCLUDE_EMPTY"));
         }

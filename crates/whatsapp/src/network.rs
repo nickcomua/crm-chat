@@ -32,22 +32,22 @@ use std::time::Duration;
 use crm_chat_core::{
     Account, Activity, AuthStep, BioText, BlockedPage, BotMenu, ButtonAnswer, Chat, ChatKeyboard,
     ChatPreview, ChatProfile, ClearRule, CommunityPlace, Connection, Contact, ContactMatch,
-    DetailChange, EditRule, Forward, ForwardTarget, FoundChat, FoundMessage, GroupRules,
-    InviteLink, JoinAsk, Joined, LinkRules, LinkTarget, LiveEvent, MediaKind, MemberFilter,
-    MemberPage, MemberRight, Membership, Mentionable, Message, MessageActions, NewEvent,
-    NewLocation, NewPoll, NewStory, NoticeGroup, OwnDetails, Person, PersonAction, PhotoPage,
-    PlannedEvent, Presence, PrivacyKey, PrivacyRule, PrivacySetting, PushAddress, ReadBy, Role,
-    Roster, SendOptions, Sender, SharedCount, SharedKind, SharedPage, StickerItem, StickerPack,
-    StickerSpec, Story, StoryAudience, StoryAuthor, Upload, WriteRule,
+    DetailChange, EditRule, FolderRules, Forward, ForwardTarget, FoundChat, FoundMessage,
+    GroupRules, InviteLink, JoinAsk, Joined, LinkRules, LinkTarget, LiveEvent, MediaKind,
+    MemberFilter, MemberPage, MemberRight, Membership, Mentionable, Message, MessageActions,
+    NewEvent, NewLocation, NewPoll, NewStory, NoticeGroup, OwnDetails, Person, PersonAction,
+    PhotoPage, PlannedEvent, Presence, PrivacyKey, PrivacyRule, PrivacySetting, PushAddress,
+    ReadBy, Role, Roster, SendOptions, Sender, SharedCount, SharedKind, SharedPage, StickerItem,
+    StickerPack, StickerSpec, Story, StoryAudience, StoryAuthor, Upload, WriteRule,
 };
 use crm_chat_network::{
     Albums, Archive, AutoDelete, BlockedList, Bots, ClearHistory, Communities, Contacts,
-    DeleteChats, DeletedMessages, Deletes, EditChat, Edits, Error, Forwards, GroupAdmin,
-    GroupEvents, GroupMembers, InviteLinks, Joining, Jump, LinkCards, Listened, Locations,
-    LoginInput, LoginKind, LoginMethod, MarkUnread, Markup, MatchContacts, Members, MessagePins,
-    Moderation, Mute, NamePeople, Network, OnlineStatus, OwnBio, OwnPhotos, OwnProfile, OwnStories,
-    People, PinChats, Polls, Privacy, ProfilePhotos, Profiles, Readers, Result, SavedMessages,
-    Search, Stars, Stickers, Stories, Typing, WriteRules,
+    DeleteChats, DeletedMessages, Deletes, EditChat, EditFolders, Edits, Error, Forwards,
+    GroupAdmin, GroupEvents, GroupMembers, InviteLinks, Joining, Jump, LinkCards, Listened,
+    Locations, LoginInput, LoginKind, LoginMethod, MarkUnread, Markup, MatchContacts, Members,
+    MessagePins, Moderation, Mute, NamePeople, Network, OnlineStatus, OwnBio, OwnPhotos,
+    OwnProfile, OwnStories, People, PinChats, Polls, Privacy, ProfilePhotos, Profiles, Readers,
+    Result, SavedMessages, Search, Stars, Stickers, Stories, Typing, WriteRules,
 };
 
 use crate::page::{Accounts, MAX_UPLOAD_BYTES};
@@ -370,6 +370,10 @@ impl Network for Accounts {
     }
 
     fn communities(&self) -> Option<&dyn Communities> {
+        Some(self)
+    }
+
+    fn edit_folders(&self) -> Option<&dyn EditFolders> {
         Some(self)
     }
 
@@ -805,6 +809,35 @@ impl GroupEvents for Accounts {
 
     async fn make_event(&self, id: &str, chat_id: &str, event: &NewEvent) -> Result<()> {
         Ok(Accounts::make_event(self, id, chat_id, event).await?)
+    }
+}
+
+/// The account's lists, or a shop's labels (`lists.rs`).
+#[cfg_attr(not(target_os = "emscripten"), crm_chat_network::async_trait)]
+#[cfg_attr(target_os = "emscripten", crm_chat_network::async_trait(?Send))]
+impl EditFolders for Accounts {
+    fn takes_kinds(&self) -> bool {
+        false
+    }
+
+    fn shares(&self) -> bool {
+        false
+    }
+
+    async fn folder_rules(&self, id: &str, folder: i32) -> Result<FolderRules> {
+        Ok(Accounts::folder_rules(self, id, folder).await?)
+    }
+
+    async fn save_folder(&self, id: &str, folder: Option<i32>, rules: &FolderRules) -> Result<i32> {
+        Ok(Accounts::save_folder(self, id, folder, rules).await?)
+    }
+
+    async fn delete_folder(&self, id: &str, folder: i32) -> Result<()> {
+        Ok(Accounts::delete_folder(self, id, folder).await?)
+    }
+
+    async fn order_folders(&self, id: &str, folders: &[i32]) -> Result<()> {
+        Ok(Accounts::order_folders(self, id, folders).await?)
     }
 }
 
@@ -1660,6 +1693,7 @@ mod tests {
                 "editChat",
                 "inviteLinks",
                 "clearHistory",
+                "editFolders",
                 "stories",
                 "postStories",
                 "suggestMentions",

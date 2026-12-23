@@ -1460,6 +1460,14 @@ export const channelAccounts = (model: Model) =>
 export const folderAccounts = (model: Model) =>
   accountsWith(model, 'editFolders')
 
+/** Whether an account's folders can do more than hold the chats chosen. */
+export const foldersCan = (
+  model: Model,
+  accountId: string,
+  feature: 'folderKinds' | 'shareFolders',
+): boolean =>
+  accountsWith(model, feature).some(account => account.id === accountId)
+
 /** What Back does to the panel, or to choosing chats. */
 export const roomsBack = (model: Model): Option.Option<Message> =>
   Option.isSome(model.rooms.panel)

@@ -103,6 +103,9 @@ pub struct Chat {
     /// or one it is no longer in.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub closed: Option<crm_chat_core::Closed>,
+    /// The account's lists it is in, by their numbers here (`lists.rs`).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub folders: Vec<i32>,
 }
 
 impl Chat {
@@ -432,6 +435,10 @@ pub enum Update {
     /// is became known.
     Media {
         message: Box<Message>,
+    },
+    /// The account's lists changed: all of them, in their order.
+    Folders {
+        folders: Vec<crm_chat_core::Folder>,
     },
     /// A poll's votes changed.
     Poll {

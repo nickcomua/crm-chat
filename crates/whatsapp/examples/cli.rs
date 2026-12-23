@@ -414,6 +414,7 @@ fn print_update(update: &Update) {
             message_ids,
         } => println!("[{chat_id}] expired: {}", message_ids.join(", ")),
         Update::ChatRemoved { chat_id } => println!("chat removed: {chat_id}"),
+        Update::Folders { folders } => println!("lists: {}", folders.len()),
         Update::History {
             chats,
             messages,

@@ -855,7 +855,9 @@ From the vocabulary:
 | `editCaption` | change the words under a sent photo, video or file | `Edits::captions` |
 | `clearHistory` | empty a chat, for everyone where it may, or some of its days | `ClearHistory` |
 | `clearForAll` | empty a chat for everyone in it | `ClearHistory::for_everyone` |
-| `editFolders` | make, change, order, share and delete folders | `EditFolders` |
+| `editFolders` | make, change, order and delete folders | `EditFolders` |
+| `folderKinds` | a folder of whole kinds of chat, not only of chosen ones | `EditFolders::takes_kinds` |
+| `shareFolders` | a link that gives others a folder | `EditFolders::shares` |
 | `related` | name the groups shared with someone and channels like this one; keep a note about someone | `Related` |
 | `newChannel` | make a channel | `Joining::makes_channels` |
 | `channelInvites` | give a channel an invite link that says what it leads to before one joins (a WhatsApp channel has one link, which opens it) | `Joining::channel_invites` |

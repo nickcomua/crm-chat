@@ -28,6 +28,7 @@ import {
   clearRule,
   editRule,
   folderAccounts,
+  foldersCan,
   isRoom,
   may,
   placed,
@@ -863,15 +864,18 @@ const folderView = (
   const { folder } = panel
   const shared = field(panel, 'shared')
   const busy = panel.status !== 'Loaded'
+  const kinds = foldersCan(model, panel.accountId, 'folderKinds')
   const press = (command: string, then: 'Back' | 'Link') =>
     Message.PressedRoom({ calls: [{ command, args: { folder } }], then })
   return [
     text(panel, 'title', 'Folder name', h),
-    ticks(panel, 'Kinds of chat', [...FOLDER_KINDS, ...FOLDER_LESS], h),
+    kinds
+      ? ticks(panel, 'Kinds of chat', [...FOLDER_KINDS, ...FOLDER_LESS], h)
+      : null,
     h.h3
       .key('chats-title')
       .class('m-0 text-[14px] font-semibold text-tg-muted')
-      .children('Always in it'),
+      .children(kinds ? 'Always in it' : 'Chats in it'),
     h.ul
       .key('chats')
       .class(`${listClass} max-h-60 overflow-y-auto`)
@@ -905,7 +909,8 @@ const folderView = (
               danger,
               busy,
             ),
-        folder === undefined
+        folder === undefined ||
+          !foldersCan(model, panel.accountId, 'shareFolders')
           ? null
           : button(
               'Share folder',

@@ -103,6 +103,8 @@
 //! | `editCaption` | [`Edits::captions`](crate::Edits::captions) | no |
 //! | `clearForAll` | [`ClearHistory::for_everyone`](crate::ClearHistory::for_everyone) | no |
 //! | `editFolders` | [`EditFolders`](crate::EditFolders) | yes |
+//! | `folderKinds` | [`EditFolders::takes_kinds`](crate::EditFolders::takes_kinds) | yes |
+//! | `shareFolders` | [`EditFolders::shares`](crate::EditFolders::shares) | yes |
 //! | `related` | [`Related`](crate::Related) | yes |
 //! | `orderPins` | [`PinChats::orders`](crate::PinChats::orders) | yes |
 //! | `manageTopics` | [`Forums::manages`](crate::Forums::manages) | yes |
@@ -308,6 +310,8 @@ pub const CLEAR_HISTORY: &str = "clearHistory";
 pub const CLEAR_FOR_ALL: &str = "clearForAll";
 pub const EDIT_CAPTION: &str = "editCaption";
 pub const EDIT_FOLDERS: &str = "editFolders";
+pub const FOLDER_KINDS: &str = "folderKinds";
+pub const SHARE_FOLDERS: &str = "shareFolders";
 pub const RELATED: &str = "related";
 pub const ORDER_PINS: &str = "orderPins";
 pub const MANAGE_TOPICS: &str = "manageTopics";
@@ -528,6 +532,8 @@ pub const ALL: &[&str] = &[
     INVITE_LINKS,
     CLEAR_HISTORY,
     EDIT_FOLDERS,
+    FOLDER_KINDS,
+    SHARE_FOLDERS,
     RELATED,
     ORDER_PINS,
     MANAGE_TOPICS,
@@ -675,6 +681,8 @@ pub const PAGE_FEATURES: &[&str] = &[
     INVITE_LINKS,
     CLEAR_HISTORY,
     EDIT_FOLDERS,
+    FOLDER_KINDS,
+    SHARE_FOLDERS,
     RELATED,
     ORDER_PINS,
     MANAGE_TOPICS,
@@ -921,6 +929,18 @@ impl Capabilities {
             (INVITE_LINKS, network.invites().is_some()),
             (CLEAR_HISTORY, network.clears_history().is_some()),
             (EDIT_FOLDERS, network.edit_folders().is_some()),
+            (
+                FOLDER_KINDS,
+                network
+                    .edit_folders()
+                    .is_some_and(|folders| folders.takes_kinds()),
+            ),
+            (
+                SHARE_FOLDERS,
+                network
+                    .edit_folders()
+                    .is_some_and(|folders| folders.shares()),
+            ),
             (RELATED, network.related().is_some()),
             (
                 ORDER_PINS,

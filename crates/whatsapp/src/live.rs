@@ -449,6 +449,13 @@ pub fn apply(inner: &Arc<Inner>, client: &Arc<Client>, event: &Event) -> Result<
                 crate::stickers::favorite(db, &update.filehash, at, &update.action)
             })
             .map_err(store_error),
+        Event::LabelEditUpdate(update) => {
+            crate::lists::on_list(inner, &update.label_id, &update.action)
+        }
+        Event::LabelAssociationUpdate(update) => {
+            let inside = update.action.labeled.unwrap_or(false);
+            crate::lists::on_place(inner, &update.label_id, &update.chat_jid, inside)
+        }
         Event::StarUpdate(star) => {
             let starred = star.action.starred.unwrap_or(false);
             crate::stars::keep(inner, &star.chat_jid, &star.message_id, starred)

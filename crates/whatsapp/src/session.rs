@@ -792,6 +792,9 @@ impl Inner {
             if let Err(error) = live::refresh_titles(&inner, &client).await {
                 log::warn!("whatsapp: chat titles: {error}");
             }
+            if let Err(error) = inner.read_lists(&client).await {
+                log::warn!("whatsapp: lists: {error}");
+            }
         });
         Ok(())
     }

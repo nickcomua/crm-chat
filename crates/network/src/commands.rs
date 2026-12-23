@@ -894,7 +894,7 @@ async fn call(n: &dyn Network, command: &str, a: &Args<'_>) -> Result<Value> {
                 .await?,
         ),
         "folder_link" => json(
-            has(n.edit_folders(), v::EDIT_FOLDERS)?
+            has(n.edit_folders(), v::SHARE_FOLDERS)?
                 .folder_link(&a.id()?, a.req("folder")?)
                 .await?,
         ),

@@ -195,8 +195,11 @@ export const FEATURES = [
   'inviteLinks',
   // Emptying a chat: all of it, or a range of days.
   'clearHistory',
-  // Making folders and changing them.
+  // Making folders and changing them; whole kinds of chat in one, and a link
+  // that gives it to others.
   'editFolders',
+  'folderKinds',
+  'shareFolders',
   // Groups in common, similar channels and a note on a person.
   'related',
   // The order of the pinned chats.
@@ -444,6 +447,7 @@ const ownFeatures: Readonly<Record<Network, ReadonlyArray<Feature>>> = {
     'editChat',
     'inviteLinks',
     'clearHistory',
+    'editFolders',
     'stories',
     'postStories',
     'suggestMentions',

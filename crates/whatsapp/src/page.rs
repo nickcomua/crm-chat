@@ -279,7 +279,7 @@ pub(crate) fn preview(account: &str, chat: &model::Chat) -> core::ChatPreview {
         archived: chat.archived,
         order,
         muted: chat.muted,
-        folders: Vec::new(),
+        folders: chat.folders.clone(),
         marked_unread: chat.marked_unread,
         read_outbox: chat.read_outbox.to_string(),
         auto_delete: i32::try_from(chat.auto_delete).unwrap_or(i32::MAX),
@@ -742,6 +742,7 @@ impl Live {
                 }
             }
             Update::ChatRemoved { .. } => Vec::new(),
+            Update::Folders { folders } => vec![core::LiveEvent::Folders { folders }],
             // A history chunk may touch any chat: every row again.
             Update::Progress {
                 file_id,
@@ -1261,6 +1262,11 @@ impl Accounts {
             let text = live.whatsapp.notice();
             if !text.is_empty() {
                 events.push(core::LiveEvent::Trouble { text, page: None });
+            }
+            let folders = live.whatsapp.folders();
+            let folders = folders.map_err(|error| error.to_string())?;
+            if !folders.is_empty() {
+                events.push(core::LiveEvent::Folders { folders });
             }
             events.append(&mut lock(&live.events));
             return Ok(events);
@@ -2130,6 +2136,7 @@ mod tests {
         let chat = model::Chat {
             photo: Some(7),
             closed: None,
+            folders: Vec::new(),
             mentions: 0,
             auto_delete: 0,
             id: "15552223333@s.whatsapp.net".into(),

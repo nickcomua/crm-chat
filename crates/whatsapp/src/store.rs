@@ -217,6 +217,19 @@ CREATE TABLE IF NOT EXISTS sticker_from (
     hash TEXT PRIMARY KEY,
     pack TEXT NOT NULL
 ) WITHOUT ROWID;
+-- Every label WhatsApp told of (`lists.rs`), by its own id: a `LabelEditAction`.
+CREATE TABLE IF NOT EXISTS label (
+    number INTEGER PRIMARY KEY,
+    id TEXT NOT NULL UNIQUE,
+    body BLOB NOT NULL
+);
+-- The chats with a label, by the label's own id.
+CREATE TABLE IF NOT EXISTS labelled (
+    label TEXT NOT NULL,
+    chat TEXT NOT NULL,
+    PRIMARY KEY (label, chat)
+) WITHOUT ROWID;
+CREATE INDEX IF NOT EXISTS labelled_by_chat ON labelled (chat);
 "#;
 
 /// A sticker pack as stored.
@@ -503,6 +516,8 @@ impl Db<'_> {
         self.0.execute("DELETE FROM post WHERE chat = ?1", [id])?;
         self.0.execute("DELETE FROM tally WHERE chat = ?1", [id])?;
         self.0
+            .execute("DELETE FROM labelled WHERE chat = ?1", [id])?;
+        self.0
             .execute("DELETE FROM reaction WHERE chat = ?1", [id])?;
         self.0
             .execute("DELETE FROM message WHERE chat = ?1", [id])?;
@@ -527,7 +542,7 @@ impl Db<'_> {
         )?;
         for table in [
             "draft", "file", "vote", "timer", "picture", "mention", "service", "pin", "reader",
-            "star",
+            "star", "labelled",
         ] {
             self.0.execute(
                 &format!("UPDATE OR IGNORE {table} SET chat = ?2 WHERE chat = ?1"),
@@ -1879,6 +1894,68 @@ impl Db<'_> {
             .collect()
     }
 
+    // --- Labels ---
+
+    /// Keeps a label; answers its number here, which it has from now on.
+    pub fn put_label(&self, id: &str, body: &[u8]) -> rusqlite::Result<i32> {
+        self.0.query_row(
+            "INSERT INTO label (id, body) VALUES (?1, ?2) \
+             ON CONFLICT (id) DO UPDATE SET body = ?2 RETURNING number",
+            params![id, body],
+            |row| row.get(0),
+        )
+    }
+
+    /// Each label's number, id and body.
+    pub fn labels(&self) -> rusqlite::Result<Vec<(i32, String, Vec<u8>)>> {
+        let mut query = self
+            .0
+            .prepare_cached("SELECT number, id, body FROM label ORDER BY number")?;
+        let rows = query.query_map([], |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)))?;
+        rows.collect()
+    }
+
+    pub fn label_number(&self, id: &str) -> rusqlite::Result<Option<i32>> {
+        self.0
+            .query_row("SELECT number FROM label WHERE id = ?1", [id], |row| {
+                row.get(0)
+            })
+            .optional()
+    }
+
+    /// A label may be told of after its chats are.
+    pub fn set_labelled(&self, id: &str, chat: &str, has: bool) -> rusqlite::Result<()> {
+        self.0.execute(
+            if has {
+                "INSERT OR IGNORE INTO labelled (label, chat) VALUES (?1, ?2)"
+            } else {
+                "DELETE FROM labelled WHERE label = ?1 AND chat = ?2"
+            },
+            params![id, chat],
+        )?;
+        Ok(())
+    }
+
+    /// The chats with the label of this number.
+    pub fn labelled(&self, number: i32) -> rusqlite::Result<Vec<String>> {
+        let mut query = self.0.prepare_cached(
+            "SELECT chat FROM labelled JOIN label ON label.id = labelled.label \
+             WHERE number = ?1 ORDER BY chat",
+        )?;
+        let rows = query.query_map([number], |row| row.get(0))?;
+        rows.collect()
+    }
+
+    /// The numbers of a chat's labels.
+    pub fn labels_of(&self, chat: &str) -> rusqlite::Result<Vec<i32>> {
+        let mut query = self.0.prepare_cached(
+            "SELECT number FROM labelled JOIN label ON label.id = labelled.label \
+             WHERE chat = ?1",
+        )?;
+        let rows = query.query_map([chat], |row| row.get(0))?;
+        rows.collect()
+    }
+
     // --- This store's own facts ---
 
     pub fn meta(&self, key: &str) -> rusqlite::Result<Option<String>> {
@@ -1908,7 +1985,8 @@ impl Db<'_> {
              DELETE FROM chat_timer; DELETE FROM picture; DELETE FROM mention; \
              DELETE FROM service; DELETE FROM pin; DELETE FROM reader; \
              DELETE FROM star; DELETE FROM room; DELETE FROM post; DELETE FROM tally; \
-             DELETE FROM sticker_pack; DELETE FROM pack_sticker; DELETE FROM sticker_from;",
+             DELETE FROM sticker_pack; DELETE FROM pack_sticker; DELETE FROM sticker_from; \
+             DELETE FROM label; DELETE FROM labelled;",
         )
     }
 }

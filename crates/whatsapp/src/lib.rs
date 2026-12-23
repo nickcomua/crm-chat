@@ -29,6 +29,7 @@ mod events;
 mod history;
 mod ids;
 mod limits;
+mod lists;
 mod live;
 mod mentions;
 pub mod model;
