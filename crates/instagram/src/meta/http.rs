@@ -159,6 +159,9 @@ pub struct Http {
     identity: BrowserIdentity,
     origin: Url,
     changed: Arc<AtomicBool>,
+    /// The network half took the network away (`Network::lose_network`).
+    #[cfg(any(test, feature = "testing"))]
+    lost: Arc<AtomicBool>,
 }
 
 /// A WebSocket over the account's Chrome connection (`dgw.rs`).
@@ -195,7 +198,25 @@ impl Http {
             identity,
             origin,
             changed: Arc::new(AtomicBool::new(false)),
+            #[cfg(any(test, feature = "testing"))]
+            lost: Arc::default(),
         })
+    }
+
+    /// Takes the network away, or gives it back: meanwhile every request
+    /// and every new socket fails as unreachable.
+    #[cfg(any(test, feature = "testing"))]
+    pub(crate) fn lose_network(&self, lost: bool) {
+        self.lost.store(lost, Ordering::SeqCst);
+    }
+
+    /// Fails while the network is taken away (tests only).
+    pub(crate) fn reachable(&self) -> Result<(), Error> {
+        #[cfg(any(test, feature = "testing"))]
+        if self.lost.load(Ordering::SeqCst) {
+            return Err(Error::Http("the network is away".into()));
+        }
+        Ok(())
     }
 
     pub fn identity(&self) -> &BrowserIdentity {
@@ -294,6 +315,7 @@ impl Http {
         extra: &[(&str, String)],
         body: Option<Body>,
     ) -> Result<Response, Error> {
+        self.reachable()?;
         let mut url = url;
         let mut method = method;
         let mut body = body;

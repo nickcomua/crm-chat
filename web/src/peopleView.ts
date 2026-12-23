@@ -320,6 +320,56 @@ export const personQuestion = (model: Model, h: Html.H<Message>) =>
   })
 
 /**
+ * Deleting a message request asks first: the message is all there is of the
+ * person, and nothing brings it back.
+ */
+export const deleteRequestDialog = (model: Model, h: Html.H<Message>) => {
+  const chatId = Option.getOrUndefined(model.people.deletingRequest)
+  const face = model.requests.faces.find(item => item.id === chatId)
+  if (chatId === undefined || face === undefined) {
+    return null
+  }
+  const name = face.title ?? 'this person'
+  const network = networkName[networkOfChat(model, chatId)]
+  return h.div.class(dialogBackdrop).children(
+    h.div
+      .class(dialogClass)
+      .attrs({
+        role: 'dialog',
+        'aria-modal': 'true',
+        'aria-label': 'Delete the request?',
+      })
+      .children(
+        h.h2
+          .class('m-0 mb-2 text-[18px] font-semibold')
+          .children('Delete the request?'),
+        h.p
+          .class('m-0 mb-4 text-[15px] wrap-anywhere')
+          .children(
+            ...emojiText(
+              `The message from ${name} goes from ${network}, and they are not told.`,
+              h,
+            ),
+          ),
+        h.div
+          .class('flex justify-end gap-2')
+          .children(
+            h.button
+              .class(primaryButton)
+              .attrs({ type: 'button' })
+              .on('click', Message.ClosedDeleteRequest())
+              .children('Cancel'),
+            h.button
+              .class(`${primaryButton} text-tg-danger`)
+              .attrs({ type: 'button' })
+              .on('click', Message.ClickedDeleteRequest({ chatId }))
+              .children('Delete'),
+          ),
+      ),
+  )
+}
+
+/**
  * New group: which account (when several make groups), the title, and the
  * people of the account's private chats to tick.
  */

@@ -505,6 +505,18 @@ pub async fn b_sees_auto_delete(w: &mut World, a: Args, on: bool) -> Result<()> 
     })
 }
 
+/// When B's copy of a message goes: the timer it was sent with.
+pub async fn b_copy_goes(w: &mut World, a: Args, on: bool) -> Result<()> {
+    let message = a.msg(0)?;
+    let want = if on { Some(a.n(1)? as i32) } else { None };
+    eventually!(a.bound(), {
+        let found = w.b_find(&message).await?;
+        let after = found.expires.map(|at| at - found.date);
+        ensure!(after == want, "B's copy goes after {after:?} s");
+        Ok(())
+    })
+}
+
 pub async fn pinned_message(w: &mut World, a: Args, present: bool) -> Result<()> {
     let chat = a.chat(0)?;
     let pins =

@@ -45,6 +45,8 @@ pub enum Effect {
     Deleted(Vec<String>),
     /// This account deleted its own messages (on another device): gone.
     Removed(Vec<String>),
+    /// The chat's disappearing-messages setting is another one now.
+    Timer,
     Nothing,
 }
 
@@ -123,6 +125,17 @@ pub fn apply_content(
                 Effect::Removed(db.remove_messages(chat_id, &[row.id])?)
             } else {
                 Effect::Deleted(db.mark_deleted(chat_id, &[row.id])?)
+            }
+        }
+        // A group's setting comes as a notice of the group's.
+        Content::Timer { .. } if !matches!(kind, ChatKind::Dialog | ChatKind::Saved) => {
+            Effect::Nothing
+        }
+        Content::Timer { seconds } => {
+            if db.learn_chat_timer(chat_id, seconds, incoming.ts)? {
+                Effect::Timer
+            } else {
+                Effect::Nothing
             }
         }
         Content::Nothing => Effect::Nothing,
@@ -240,6 +253,25 @@ pub fn apply(inner: &Arc<Inner>, client: &Arc<Client>, event: &Event) -> Result<
                             chat.title = subject;
                             db.put_chat(&chat)?;
                             chat_update(db, &id)
+                        })
+                        .map_err(store_error)?;
+                    if let Some(update) = updates {
+                        inner.emit(update);
+                    }
+                    Ok(())
+                }
+                GroupNotificationAction::Ephemeral { expiration, .. } => {
+                    let seconds = *expiration;
+                    let updates = inner
+                        .store
+                        .write(|db| {
+                            let id = ids::bare(&update.group_jid).to_string();
+                            let at = update.timestamp.as_secs();
+                            if db.learn_chat_timer(&id, seconds, at)? {
+                                chat_update(db, &id)
+                            } else {
+                                Ok(None)
+                            }
                         })
                         .map_err(store_error)?;
                     if let Some(update) = updates {
@@ -523,6 +555,9 @@ fn on_message(
             };
             let effect = apply_content(db, &chat_id, kind, &incoming, &inbound.message)?;
             let inserted = matches!(effect, Effect::Inserted(_));
+            if inserted && matches!(kind, ChatKind::Dialog | ChatKind::Saved) {
+                crate::timers::learn_from(db, &chat_id, &inbound.message, ts)?;
+            }
             if inserted {
                 if from_me {
                     chat.unread = 0;
@@ -604,6 +639,7 @@ fn on_message(
                     });
                     changed = true;
                 }
+                Effect::Timer => changed = true,
                 Effect::Nothing => {}
             }
             if inserted || new || changed {
@@ -735,6 +771,42 @@ mod tests {
         let mut key = wa::MessageKey::default();
         key.id = Some(id.into());
         MessageField::some(key)
+    }
+
+    #[test]
+    fn a_dialogs_timer_is_set_and_turned_off_by_either_side() {
+        let setting = |seconds: Option<u32>| {
+            let mut message = wa::Message::default();
+            message.protocol_message = MessageField::some({
+                let mut p = wa::message::ProtocolMessage::default();
+                p.r#type = Some(wa::message::protocol_message::Type::EPHEMERAL_SETTING);
+                p.ephemeral_expiration = seconds;
+                p
+            });
+            message
+        };
+        let chat = "15552223333@s.whatsapp.net";
+        let group = "120363000000000001@g.us";
+        Store::memory()
+            .write(|db| {
+                let set = |id: &str, chat, kind, from_me, ts, seconds| {
+                    let incoming = incoming(id, "", from_me, ts);
+                    apply_content(db, chat, kind, &incoming, &setting(seconds))
+                        .map(|effect| matches!(effect, Effect::Timer))
+                };
+                assert!(set("T1", chat, ChatKind::Dialog, false, 10, Some(86_400))?);
+                assert_eq!(db.chat_timer(chat)?, Some((86_400, 10)));
+                let (row, _) = db.ensure_chat(chat, ChatKind::Dialog)?;
+                assert_eq!(view::chat(db, &row)?.auto_delete, 86_400);
+                assert!(set("T2", chat, ChatKind::Dialog, true, 20, None)?);
+                assert_eq!(db.chat_timer(chat)?, Some((0, 20)));
+                assert!(!set("T1", chat, ChatKind::Dialog, false, 10, Some(86_400))?);
+                // A group's comes from its server, not from a member.
+                assert!(!set("T3", group, ChatKind::Group, false, 10, Some(86_400))?);
+                assert_eq!(db.chat_timer(group)?, None);
+                Ok(())
+            })
+            .unwrap();
     }
 
     #[test]

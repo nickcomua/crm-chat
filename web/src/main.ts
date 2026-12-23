@@ -197,6 +197,7 @@ import { inAndroidApp, telegramApp } from './telegramApp'
 import { topicModel } from './topicSchema'
 import * as Topics from './topics'
 import { activityHandlers, activitySubscriptions } from './typing'
+import { UnreadMark, markOf, markPage } from './unreadMark'
 import { canRecordVideoNotes } from './videoRecorder'
 import * as WritingRules from './writing'
 import { Writing } from './writingSchema'
@@ -535,6 +536,8 @@ export const Model = Schema.Struct({
   // scroll it back to the newest.
   threadAtEnd: Schema.Boolean,
   endNonce: Schema.Number,
+  // The open chat's "Unread messages" line (unreadMark.ts).
+  unreadMark: Schema.Option(UnreadMark),
   // Where the open thread scrolls to: a message, highlighted.
   jump: Schema.Option(
     Schema.Struct({
@@ -680,6 +683,9 @@ const openChatStep = (
   if (Option.contains(model.maybeOpenChatId, id)) {
     return $.evolve(closedMenus)
   }
+  // Read here in ghost mode, a message is not new again.
+  const unread = (face?.unread ?? 0) - (model.ghostReads[id] ?? 0)
+  const mark = load ? markOf(id, unread) : Option.none()
   const opened = storeDraft($).evolve({
     maybeOpenChatId: Option.some(id),
     draft: draftFor(model, id),
@@ -689,6 +695,9 @@ const openChatStep = (
     writing: WritingRules.noWriting,
     ...leftChat,
     ...closedMenus,
+    unreadMark: known
+      ? Option.map(mark, found => markPage(found, face.lines))
+      : mark,
   })
   if (model.fixturePreview || model.selectedAccountId === '') {
     return opened
@@ -762,6 +771,7 @@ const noStickers = {
 /** What belongs to the open chat and goes when another one opens. */
 const leftChat = {
   threadAtEnd: true,
+  unreadMark: Option.none(),
   profile: Option.none(),
   // A round video plays in its thread: it stops when the chat is left.
   roundVideo: Option.none(),
@@ -3710,10 +3720,15 @@ const toSent = (
   $: Component.Step<Model, Message, never>,
   id: string,
 ): Component.Step<Model, Message, never> => {
+  if (!Option.contains($.model.maybeOpenChatId, id)) {
+    return $
+  }
   const left =
     !$.model.threadAtEnd ||
     $.model.faces.find(face => face.id === id)?.newer !== undefined
-  return left && Option.contains($.model.maybeOpenChatId, id) ? toNewest($) : $
+  // Having answered, nothing before the answer is unread.
+  const answered = $.evolve({ unreadMark: Option.none() })
+  return left ? toNewest(answered) : answered
 }
 
 const addSentLine = (
@@ -3798,6 +3813,7 @@ const toNewest = (
     jump: Option.none(),
     endNonce: nonce => nonce + 1,
     threadAtEnd: true,
+    unreadMark: Option.map(mark => ({ ...mark, opensHere: false })),
   })
   if (
     face?.newer === undefined ||
@@ -3932,16 +3948,24 @@ export const update = AppDef.update({
     if (model.status === 'Busy') {
       return $
     }
+    // From the QR code, or back from the code or the password to put the
+    // number right: the login under way is given up, and the number stays in
+    // its field.
+    const { login } = model
+    const begun =
+      login._tag === 'Qr' || login._tag === 'Code' || login._tag === 'Password'
+        ? login.id
+        : undefined
     const next = $.evolve({
       authEntry: 'Phone',
       passkeyNote: false,
       error: '',
-      login: model.login._tag === 'Qr' ? Login.Editing() : model.login,
+      answer: Redacted.make(''),
+      login: begun === undefined ? login : Login.Editing(),
     })
-    if (!model.fixturePreview && model.login._tag === 'Qr') {
-      return next.run(Disconnect.make({ id: model.login.id }))
-    }
-    return next
+    return begun === undefined || model.fixturePreview
+      ? next
+      : next.run(Disconnect.make({ id: begun }))
   },
   ClickedPasskey: $ => $.evolve({ passkeyNote: true }),
   ClickedTheme: $ => {
@@ -4187,13 +4211,6 @@ export const update = AppDef.update({
           ),
         )
   },
-  // Calls are not implemented: the button says so.
-  ClickedCall: $ =>
-    $.evolve({
-      notice: 'Calls are not supported in this app yet',
-      headerMenuOpen: false,
-      autoDeleteOpen: false,
-    }),
   ClickedEmoji: $ =>
     $.evolve({
       composerTool: tool => (tool === 'Closed' ? 'Emoji' : 'Closed'),
@@ -4810,17 +4827,28 @@ export const update = AppDef.update({
     // Downloaded link media shows as the tab's own items (linkMedia.ts).
     const lines = sharedItems(tab, page)
     const items = more ? [...current.items, ...lines] : lines
-    return loadLineAssets(
-      $.evolve({
-        profile: Option.some({
-          ...withoutNext(current),
-          items,
-          status: 'Loaded' as const,
-          ...(next === undefined ? {} : { next }),
+    const { selectedAccountId } = $.model
+    // A GIF plays in its bubble, so its still is not asked for there; the
+    // grid shows stills.
+    return loadFiles(
+      loadLineAssets(
+        $.evolve({
+          profile: Option.some({
+            ...withoutNext(current),
+            items,
+            status: 'Loaded' as const,
+            ...(next === undefined ? {} : { next }),
+          }),
         }),
-      }),
-      $.model.selectedAccountId,
-      lines,
+        selectedAccountId,
+        lines,
+      ),
+      selectedAccountId,
+      lines.map(({ media }) =>
+        media?.kind === 'animation' && media.thumbFileId !== undefined
+          ? { fileId: media.thumbFileId, mime: 'image/jpeg' }
+          : undefined,
+      ),
     )
   },
   FailedSharedMedia: ($, { chatId, tab }) =>
@@ -5338,6 +5366,9 @@ export const update = AppDef.update({
         $,
       )
     const next = Outgoing.turnedUp(claimed, id, lines).evolve({
+      unreadMark: Option.map(mark =>
+        mark.chatId === id ? markPage(mark, lines) : mark,
+      ),
       pinnedBar: bar =>
         older === true
           ? bar
@@ -5459,8 +5490,18 @@ export const update = AppDef.update({
   ScrolledThread: (step, { id, first, atEnd }) => {
     const { model } = step
     // Away from the newest, buttons to the first and newest message show.
+    // Its end once seen, the thread follows new messages, no longer kept
+    // where the unread ones begin.
     const $ =
-      model.threadAtEnd === atEnd ? step : step.evolve({ threadAtEnd: atEnd })
+      model.threadAtEnd === atEnd &&
+      !(atEnd && Option.exists(model.unreadMark, mark => mark.opensHere))
+        ? step
+        : step.evolve({
+            threadAtEnd: atEnd,
+            unreadMark: Option.map(mark =>
+              atEnd ? { ...mark, opensHere: false } : mark,
+            ),
+          })
     const face = model.faces.find(item => item.id === id)
     if (
       first > OLDER_THRESHOLD ||
@@ -5627,6 +5668,9 @@ export const update = AppDef.update({
             onSome: j => j.nonce + 1,
           }),
         }),
+      // Its place is counted back from the newest message, which the thread
+      // has left.
+      unreadMark: Option.filter(mark => mark.messageId !== undefined),
     })
     return markOpenRead(
       loadLineAssets(next, $.model.selectedAccountId, lines),
@@ -6846,6 +6890,7 @@ export const initialModel: Model = {
   shownEarlier: [],
   threadAtEnd: true,
   endNonce: 0,
+  unreadMark: Option.none(),
   jump: Option.none(),
   seeking: Option.none(),
   settings: { ghost: false, ghostChats: [], streamer: false },
@@ -7008,6 +7053,9 @@ export const backMessage = (model: Model): Option.Option<Message> => {
   if (Option.isSome(model.people.question)) {
     return Option.some(Message.ClosedPersonQuestion())
   }
+  if (Option.isSome(model.people.deletingRequest)) {
+    return Option.some(Message.ClosedDeleteRequest())
+  }
   if (Option.isSome(model.people.newGroup)) {
     return Option.some(Message.ClosedNewGroup())
   }
@@ -7148,6 +7196,7 @@ export const view = (h: Html.H<Message>, model: Model) =>
             Overlays.deleteChatDialog(model, h),
             PeopleView.newGroupDialog(model, h),
             PeopleView.personQuestion(model, h),
+            PeopleView.deleteRequestDialog(model, h),
             Forward.forwardPicker(model, h),
             Forward.forwardTray(model, h),
             Overlays.packDialog(model, h),
