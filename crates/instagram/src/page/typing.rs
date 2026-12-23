@@ -1,10 +1,11 @@
 //! "typing…" for the page, and this account's own to the others.
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, Mutex, Weak};
 use std::time::Duration;
 
 use crm_chat_core as core;
+use tokio::time::Instant;
 
 use super::list::Reading;
 use super::{local, lock, namespaced, shown, Accounts, ChatKind, Live};
@@ -16,8 +17,18 @@ use crate::{Client, Error};
 const SOON: Duration = Duration::from_secs(2);
 const LONGEST: Duration = Duration::from_secs(15 * 60);
 
-/// Who types now, as chat and user id.
-pub(super) type Typists = Mutex<HashSet<(String, String)>>;
+/// Typing and messages come over two sockets, so that a typing may be heard
+/// after the message it led to (live, by half a second). One that comes this
+/// soon after somebody's message is that one; whoever types on is told of
+/// again.
+const LATE: Duration = Duration::from_secs(2);
+
+/// Who types now, and when each last wrote, as chat and user id.
+#[derive(Default)]
+pub(super) struct Typists {
+    now: HashSet<(String, String)>,
+    wrote: HashMap<(String, String), Instant>,
+}
 
 /// Listens for others typing for as long as the answer is held. A chat
 /// client works without it: its failures end nothing else.
@@ -105,21 +116,28 @@ impl Live {
         } else {
             core::Activity::Cancel
         };
-        let event = self.activity(&who.0, &who.1, action);
+        let mut typists = lock(&self.typists);
         if typed.typing {
-            lock(&self.typists).insert(who);
+            let wrote = typists.wrote.get(&who);
+            if wrote.is_some_and(|at| at.elapsed() < LATE) {
+                return None;
+            }
+            typists.now.insert(who.clone());
         } else {
-            lock(&self.typists).remove(&who);
+            typists.now.remove(&who);
         }
-        Some(event)
+        drop(typists);
+        Some(self.activity(&who.0, &who.1, action))
     }
 
     /// What someone was typing is here: they stopped.
     pub(super) fn wrote(&self, chat: &str, user: &str) -> Option<core::LiveEvent> {
         let who = (chat.to_owned(), user.to_owned());
-        lock(&self.typists)
-            .remove(&who)
-            .then(|| self.activity(chat, user, core::Activity::Cancel))
+        let mut typists = lock(&self.typists);
+        let typed = typists.now.remove(&who);
+        typists.wrote.insert(who, Instant::now());
+        drop(typists);
+        typed.then(|| self.activity(chat, user, core::Activity::Cancel))
     }
 }
 

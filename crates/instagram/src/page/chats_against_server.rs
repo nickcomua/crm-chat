@@ -357,6 +357,20 @@ async fn typing_shows_both_ways_and_ends_with_the_message() {
         activity(&told, core::Activity::Cancel)
     })
     .await;
+    // Her typing that is heard only now is of the message that is here: not
+    // shown. Another's is.
+    told.clear();
+    server.types("1000", "5000", true);
+    server.types("1000", "5001", true);
+    until("another types", async || {
+        told.extend(accounts.updates("acc", true).await.unwrap());
+        told.iter().any(|event| {
+            matches!(event, core::LiveEvent::Activity(of) if of.sender_id == "5001"
+                && of.action == core::Activity::Typing)
+        })
+    })
+    .await;
+    assert!(!activity(&told, core::Activity::Typing));
     // This account's own, from another device, is not shown.
     server.types("1000", ME, true);
 
