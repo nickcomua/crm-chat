@@ -18,9 +18,8 @@ use crm_chat_network::{Network, OwnProfile, Privacy, Storage};
 
 use super::Args;
 use crate::hands::Up;
-use crate::run::Run;
 use crate::sentence::ChatRef;
-use crate::world::{World, POLL};
+use crate::world::{Run, World, POLL};
 
 fn details(network: &dyn Network) -> Result<&dyn OwnProfile> {
     network
