@@ -1,0 +1,124 @@
+//! The stand-in's groups: their people, admins and pins, the changes to
+//! them, and the lines that tell of those.
+
+use serde_json::{json, Value};
+
+use super::{made_up_user, Instagram, Thread, World, ME, MY_INTEROP};
+
+/// What a group has that a dialog has not.
+#[derive(Clone, Default)]
+pub struct Group {
+    pub title: String,
+    pub picture: Option<String>,
+    /// The others in it, by user id.
+    pub people: Vec<String>,
+    /// By user id, this account's too.
+    pub admins: Vec<String>,
+}
+
+/// The id messages know a made-up person by.
+pub fn interop(pk: &str) -> String {
+    if pk == ME {
+        MY_INTEROP.to_owned()
+    } else {
+        format!("8{pk}")
+    }
+}
+
+pub fn user(pk: &str) -> Value {
+    let mut user = made_up_user(pk, &World::nobody());
+    user["interop_messaging_user_fbid"] = json!(interop(pk));
+    user
+}
+
+/// The author of a message as it carries them.
+pub fn sender(pk: &str) -> Value {
+    json!({"id": interop(pk), "igid": pk, "user_dict": user(pk)})
+}
+
+impl Thread {
+    /// What the group and the pins add to the thread's node.
+    pub(super) fn enrich(&self, node: &mut Value) {
+        let thread = &mut node["as_ig_direct_thread"];
+        let pinned = self
+            .pinned
+            .iter()
+            .map(|id| json!({"id": id, "message_id": id}));
+        thread["pinned_messages"] = pinned.collect();
+        if let Some(group) = &self.group {
+            thread["is_group"] = json!(true);
+            thread["thread_title"] = json!(group.title);
+            thread["thread_image_url"] = json!(group.picture);
+            thread["admin_user_ids"] = json!(group.admins);
+            thread["users"] = group.people.iter().map(|pk| user(pk)).collect();
+        }
+    }
+}
+
+impl Instagram {
+    /// Makes chat `chat` a group of this account, its admin, and `people`.
+    pub fn group(&self, chat: &str, title: &str, people: &[&str]) {
+        let mut world = self.world();
+        let thread = world.thread(chat);
+        thread.group = Some(Group {
+            title: title.to_owned(),
+            picture: None,
+            people: people.iter().map(|pk| (*pk).to_owned()).collect(),
+            admins: vec![ME.to_owned()],
+        });
+    }
+
+    /// The group as it is now.
+    pub fn group_now(&self, chat: &str) -> Group {
+        self.world().thread(chat).group.clone().expect("a group")
+    }
+
+    /// Any change of `chat`, as the gateway sends it.
+    pub fn tell(&self, kind: &str, chat: &str, mut change: Value) {
+        change["__typename"] = json!(kind);
+        change["thread_fbid"] = json!(chat);
+        let change = Self::change(&mut self.world(), change);
+        let _ = self.wake.send(Some(change));
+    }
+
+    /// A line of `chat` by `pk` telling `words`; it is among the messages.
+    pub fn line(&self, chat: &str, pk: &str, words: &str) -> Value {
+        self.message(
+            chat,
+            pk,
+            json!({"content_type": "ADMIN_TEXT", "text_body": null, "content": {
+                "__typename": "SlideMessageAdminText", "is_reaction_action_log": false,
+                "text_fragments": [{"plaintext": words, "link_fragment": null}]}}),
+        )
+    }
+
+    /// A message of `chat` by `pk` with these fields; it is not sent live.
+    pub fn message(&self, chat: &str, pk: &str, more: Value) -> Value {
+        let mut world = self.world();
+        world.clock_ms += 1_000;
+        let mut more = more;
+        more["sender_fbid"] = json!(interop(pk));
+        more["sender"] = sender(pk);
+        let line = super::Line {
+            id: format!("mid.made.{}", world.clock_ms),
+            text: String::new(),
+            at_ms: world.clock_ms,
+            mine: pk == ME,
+            more,
+        };
+        let thread = world.thread(chat);
+        thread.lines.push(line.clone());
+        thread.message(&line)
+    }
+}
+
+impl World {
+    pub(super) fn nobody() -> std::collections::BTreeSet<String> {
+        std::collections::BTreeSet::new()
+    }
+
+    pub(super) fn thread(&mut self, chat: &str) -> &mut Thread {
+        let thread = self.threads.iter_mut().find(|thread| thread.id == chat);
+        thread.expect("the chat")
+    }
+}

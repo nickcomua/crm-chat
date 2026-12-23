@@ -1257,13 +1257,101 @@ impl Client {
                             continue;
                         }
                     };
-                    if let Some(event) = self.event_from(mutation, &mut read).await? {
-                        events.push(event);
-                    }
+                    events.extend(self.events_from(mutation, &mut read).await?);
                 }
             }
         }
         Ok(Some(events))
+    }
+
+    /// A message a change brings, unless it only repeats a reaction.
+    fn said(
+        &self,
+        thread_fbid: &str,
+        message: &api::SlideMessage,
+    ) -> Result<Option<crate::model::LiveEvent>, Error> {
+        if message.is_reaction_log() {
+            return Ok(None);
+        }
+        let mut people = self.people()?;
+        let message = convert::message_from(message, thread_fbid, &mut people);
+        self.keep_people(people);
+        Ok(Some(crate::model::LiveEvent::Message {
+            message: Box::new(message),
+        }))
+    }
+
+    /// A change as events: what changed of a chat comes before the line
+    /// that tells of it.
+    async fn events_from(
+        &self,
+        mutation: api::Mutation,
+        read: &mut HashMap<String, Vec<crate::model::Message>>,
+    ) -> Result<Vec<crate::model::LiveEvent>, Error> {
+        use crate::model::{ChatChange, LiveEvent};
+        let (chat_id, change, line) = match mutation {
+            api::Mutation::SlideUQPPThreadName {
+                thread_fbid,
+                thread_name,
+                message,
+            } => {
+                let name = thread_name.unwrap_or_default();
+                (thread_fbid, Some(ChatChange::Named(name)), message)
+            }
+            api::Mutation::SlideUQPPThreadImage {
+                thread_fbid,
+                thread_image,
+                message,
+            } => {
+                let picture = thread_image.and_then(|image| image.uri);
+                let picture = picture.filter(|uri| !uri.is_empty());
+                (thread_fbid, Some(ChatChange::Picture(picture)), message)
+            }
+            api::Mutation::SlideUQPPParticipantsAddedToGroupThread {
+                thread_fbid,
+                thread,
+                message,
+            } => {
+                let users = thread
+                    .and_then(|node| node.as_ig_direct_thread)
+                    .map(|thread| thread.users)
+                    .unwrap_or_default();
+                let mut people = self.people()?;
+                for user in &users {
+                    people.learn(user);
+                }
+                self.keep_people(people);
+                let me = self.user_id();
+                let came = users.iter().filter(|user| user.id != me);
+                let came: Vec<_> = came.map(convert::user_from).collect();
+                let change = (!came.is_empty()).then_some(ChatChange::Came(came));
+                (thread_fbid, change, message)
+            }
+            api::Mutation::SlideUQPPParticipantLeftGroupThread {
+                thread_fbid,
+                left_participant_fbid,
+                message,
+            } => {
+                let people = self.people()?;
+                let left = left_participant_fbid.map(|who| people.user_id(&who));
+                (thread_fbid, left.map(ChatChange::Left), message)
+            }
+            api::Mutation::SlideUQPPChangeMuteSettings {
+                thread_fbid,
+                is_muted_now,
+            } => (thread_fbid, Some(ChatChange::Muted(is_muted_now)), None),
+            api::Mutation::SlideUQPPPinnedThread {
+                thread_fbid,
+                is_pinned,
+            } => (thread_fbid, Some(ChatChange::Pinned(is_pinned)), None),
+            other => return Ok(self.event_from(other, read).await?.into_iter().collect()),
+        };
+        let line = match line {
+            Some(line) => self.said(&chat_id, &line)?,
+            None => None,
+        };
+        let change = change.map(|change| LiveEvent::Chat { chat_id, change });
+        Ok(change.into_iter().chain(line).collect())
     }
 
     async fn event_from(
@@ -1276,22 +1364,7 @@ impl Client {
             api::Mutation::SlideUQPPNewMessage {
                 thread_fbid,
                 message,
-            } => {
-                if message.is_reaction_log() {
-                    return Ok(None);
-                }
-                let mut people = self.people()?;
-                if let Some(sender) = &message.sender {
-                    if let Some(user) = &sender.user_dict {
-                        people.learn(user);
-                    }
-                }
-                let message = convert::message_from(&message, &thread_fbid, &mut people);
-                self.keep_people(people);
-                Some(LiveEvent::Message {
-                    message: Box::new(message),
-                })
-            }
+            } => self.said(&thread_fbid, &message)?,
             api::Mutation::SlideUQPPEditMessage {
                 thread_fbid,
                 message_id,
@@ -1383,7 +1456,8 @@ impl Client {
             } => marked_as_unread.then_some(LiveEvent::MarkedUnread {
                 chat_id: thread_fbid,
             }),
-            api::Mutation::Other => None,
+            // `events_from` has the changes of a chat itself.
+            _ => None,
         })
     }
 

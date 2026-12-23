@@ -47,6 +47,12 @@ pub struct Chat {
     pub kind: ChatKind,
     /// The group's name, or the other person's name for a dialog.
     pub title: String,
+    /// The title is made of the members' names: the group has none.
+    #[serde(default)]
+    pub untitled: bool,
+    /// A group's own picture, a signed address; a dialog's is the person's.
+    #[serde(default)]
+    pub picture: Option<String>,
     /// Everyone in it but this account.
     pub members: Vec<User>,
     /// The last message's text as the inbox shows it ("" when none).
@@ -79,6 +85,52 @@ pub struct Chat {
     /// "" when Instagram did not say.
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub legacy_id: String,
+}
+
+impl Chat {
+    /// What a chat without a name of its own is called.
+    pub fn named_by(members: &[User]) -> String {
+        let names: Vec<&str> = members.iter().map(User::shown_name).collect();
+        names.join(", ")
+    }
+
+    /// Changes the row as something of the chat changed.
+    pub fn change(&mut self, change: ChatChange) {
+        match change {
+            ChatChange::Named(name) => {
+                self.untitled = name.trim().is_empty();
+                self.title = name;
+            }
+            ChatChange::Picture(picture) => self.picture = picture,
+            ChatChange::Came(people) => {
+                for person in people {
+                    self.members.retain(|member| member.id != person.id);
+                    self.members.push(person);
+                }
+            }
+            ChatChange::Left(person) => self.members.retain(|member| member.id != person),
+            ChatChange::Muted(muted) => self.muted = muted,
+            ChatChange::Pinned(pinned) => self.pinned = pinned,
+        }
+        if self.untitled {
+            self.title = Self::named_by(&self.members);
+        }
+    }
+}
+
+/// What changed of a chat, by anyone or on another of the account's
+/// devices.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub enum ChatChange {
+    /// "" takes the name away.
+    Named(String),
+    Picture(Option<String>),
+    /// These people are in it now.
+    Came(Vec<User>),
+    /// This person, by user id, is not in it any more.
+    Left(String),
+    Muted(bool),
+    Pinned(bool),
 }
 
 /// A page of the chat list; `cursor` fetches the next one.
@@ -233,6 +285,10 @@ pub enum LiveEvent {
         user_id: String,
         /// Unix seconds.
         date: i64,
+    },
+    Chat {
+        chat_id: String,
+        change: ChatChange,
     },
     /// This account marked the chat as unread on another device.
     MarkedUnread {

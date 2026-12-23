@@ -124,7 +124,7 @@ were not looked at.
 | I1 | GIFs and stickers from others | Shown | **Built**: a GIF plays, a sticker is drawn, moving or not | protocol: addresses of the files are in the message | existing media | S | none | A |
 | I2 | "typing…" | Both ways | None | protocol: `indicate_activity`, and a subscription | `Typing` | M | one more steady connection | A |
 | I3 | Lines such as "Ann joined", "named the group" | Small grey lines | **Built** (`convert.rs`): grey lines in Instagram's words, also live; the person's name is put before a line that lacks it | ours: the text is read already | new: service lines, [L] | S | none | A |
-| I4 | Changes arrive at once: name, picture, people of a group | Yes | Dropped until the chat is loaded again (`Mutation::Other`) | protocol | existing updates | S | none | B |
+| I4 | Changes arrive at once: name, picture, people of a group | Yes | **Built**: name, picture and people of a group, and this account's mute and pin of a chat, as they change | protocol | existing updates | S | none | B |
 | I5 | Search in messages, jump far back | Search, yes | Search done [G2], in what this device was given; the page says so. No jump: the page pages back to the message | ours, in what is loaded; the site's search is unknown | `Search`, `Jump` | M | the site's own search: more calls | B |
 | I6 | Mentions | "@" in groups | Neither sent nor marked (`mentions: vec![]`) | protocol: a field of the text call | `mentions`, [T1] | S | none | B |
 | I7 | Pinned messages | Up to three | None | protocol: pin and unpin calls | `MessagePins` | S | none | B |

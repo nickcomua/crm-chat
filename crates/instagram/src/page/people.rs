@@ -227,6 +227,44 @@ impl Live {
         })
     }
 
+    /// The page of the one photo at `url`, whose file is named by `key`.
+    fn one_photo(
+        &self,
+        url: Option<String>,
+        of: &str,
+        key: &str,
+        sender: &core::Sender,
+    ) -> core::PhotoPage {
+        let Some(url) = url else {
+            return core::PhotoPage::default();
+        };
+        let item = MediaItem {
+            pk: format!("photo:{of}"),
+            code: None,
+            media_type: 1,
+            taken_at: 0,
+            expiring_at: None,
+            image_versions2: Some(crate::api::Candidates {
+                candidates: vec![crate::api::Candidate {
+                    url,
+                    width: 0,
+                    height: 0,
+                }],
+            }),
+            video_versions: None,
+            video_duration: None,
+            original_width: None,
+            original_height: None,
+            caption: None,
+            carousel_media: None,
+            can_reply: None,
+        };
+        core::PhotoPage {
+            photos: self.media_messages(key, &item, sender),
+            next: None,
+        }
+    }
+
     fn sender_of(&self, user: &IgUser) -> core::Sender {
         core::Sender {
             id: user.pk.clone(),
@@ -411,35 +449,35 @@ impl Accounts {
             .as_ref()
             .map(|info| info.url.clone())
             .or_else(|| found.profile_pic_url.clone());
-        let Some(url) = url else {
+        let sender = live.sender_of(&found);
+        Ok(live.one_photo(url, &found.pk, &format!("profile:{}", found.pk), &sender))
+    }
+
+    /// A group's own photo; none for a group without one.
+    pub async fn chat_photos(
+        &self,
+        id: &str,
+        chat_id: &str,
+        from: Option<&str>,
+    ) -> Result<core::PhotoPage, String> {
+        let live = self.live(id).await?;
+        let thread = super::local(id, chat_id)?;
+        let chat = lock(&live.overview)
+            .chats
+            .iter()
+            .find(|chat| chat.id == thread && chat.kind == ChatKind::Group)
+            .cloned();
+        let (Some(chat), None) = (chat, from) else {
             return Ok(core::PhotoPage::default());
         };
-        let item = MediaItem {
-            pk: format!("photo:{}", found.pk),
-            code: None,
-            media_type: 1,
-            taken_at: 0,
-            expiring_at: None,
-            image_versions2: Some(crate::api::Candidates {
-                candidates: vec![crate::api::Candidate {
-                    url,
-                    width: 0,
-                    height: 0,
-                }],
-            }),
-            video_versions: None,
-            video_duration: None,
-            original_width: None,
-            original_height: None,
-            caption: None,
-            carousel_media: None,
-            can_reply: None,
+        let Some(key) = chat.picture.as_deref().and_then(picture_key) else {
+            return Ok(core::PhotoPage::default());
         };
-        let sender = live.sender_of(&found);
-        Ok(core::PhotoPage {
-            photos: live.media_messages(&format!("profile:{}", found.pk), &item, &sender),
-            next: None,
-        })
+        let sender = core::Sender {
+            id: String::new(),
+            name: chat.title.clone(),
+        };
+        Ok(live.one_photo(chat.picture, thread, &key, &sender))
     }
 
     /// Everyone this account sees stories of, as the tray lists them.

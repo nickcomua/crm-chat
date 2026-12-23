@@ -529,6 +529,9 @@ pub struct Thread {
     pub thread_title: Option<String>,
     #[serde(default)]
     pub is_group: bool,
+    /// A group's own picture, a signed address.
+    #[serde(default)]
+    pub thread_image_url: Option<String>,
     #[serde(default)]
     pub is_muted: Option<bool>,
     #[serde(default)]
@@ -938,8 +941,66 @@ pub enum Mutation {
         thread_fbid: String,
         marked_as_unread: bool,
     },
+    /// A chat's name, picture, people, and this account's own settings of
+    /// it, changed by anyone or on another device. The first four bring the
+    /// line that tells of it.
+    SlideUQPPThreadName {
+        thread_fbid: String,
+        #[serde(default)]
+        thread_name: Option<String>,
+        #[serde(default, deserialize_with = "lenient")]
+        message: Option<Box<SlideMessage>>,
+    },
+    SlideUQPPThreadImage {
+        thread_fbid: String,
+        #[serde(default, deserialize_with = "lenient")]
+        thread_image: Option<ThreadImage>,
+        #[serde(default, deserialize_with = "lenient")]
+        message: Option<Box<SlideMessage>>,
+    },
+    SlideUQPPParticipantsAddedToGroupThread {
+        thread_fbid: String,
+        #[serde(default, deserialize_with = "lenient")]
+        thread: Option<PeopleNode>,
+        #[serde(default, deserialize_with = "lenient")]
+        message: Option<Box<SlideMessage>>,
+    },
+    SlideUQPPParticipantLeftGroupThread {
+        thread_fbid: String,
+        /// Who is out, by interop id: they left, or somebody removed them.
+        #[serde(default)]
+        left_participant_fbid: Option<String>,
+        #[serde(default, deserialize_with = "lenient")]
+        message: Option<Box<SlideMessage>>,
+    },
+    SlideUQPPChangeMuteSettings {
+        thread_fbid: String,
+        is_muted_now: bool,
+    },
+    SlideUQPPPinnedThread {
+        thread_fbid: String,
+        is_pinned: bool,
+    },
     #[serde(other)]
     Other,
+}
+
+#[derive(Debug, Clone, Default, Deserialize)]
+#[serde(default)]
+pub struct ThreadImage {
+    pub uri: Option<String>,
+}
+
+/// The people of a thread, as a change to them brings them.
+#[derive(Debug, Clone, Deserialize)]
+pub struct PeopleNode {
+    pub as_ig_direct_thread: Option<PeopleOfThread>,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+pub struct PeopleOfThread {
+    #[serde(default = "Vec::new")]
+    pub users: Vec<User>,
 }
 
 #[cfg(test)]
@@ -1016,8 +1077,21 @@ pub(crate) mod tests {
             Mutation::SlideUQPPNewMessage { .. }
         ));
         let other: Mutation =
-            serde_json::from_str(r#"{"__typename":"SlideUQPPThreadName","x":1}"#).unwrap();
+            serde_json::from_str(r#"{"__typename":"SlideUQPPNoOpMutation","x":1}"#).unwrap();
         assert!(matches!(other, Mutation::Other));
+    }
+
+    /// Of an odd shape, a change is still the change it can be.
+    #[test]
+    fn a_changed_chat_is_read_without_its_line() {
+        let name: Mutation = serde_json::from_str(
+            r#"{"__typename":"SlideUQPPThreadName","thread_fbid":"9","thread_name":"Trip","message":{"odd":1}}"#,
+        )
+        .unwrap();
+        assert!(matches!(
+            name,
+            Mutation::SlideUQPPThreadName { thread_name: Some(ref name), message: None, .. } if name == "Trip"
+        ));
     }
 
     /// A reel's link sent between the A/B accounts (URLs shortened).

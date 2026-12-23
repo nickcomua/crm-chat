@@ -17,11 +17,11 @@ use crate::Session;
 
 const HASTE: u32 = 400;
 
-fn root() -> PathBuf {
+pub(super) fn root() -> PathBuf {
     std::env::temp_dir().join(format!("crm-chat-ig-server-{}", uuid::Uuid::new_v4()))
 }
 
-fn accounts(root: &Path, server: &Instagram) -> Accounts {
+pub(super) fn accounts(root: &Path, server: &Instagram) -> Accounts {
     let server = server.clone();
     Accounts {
         root: root.to_owned(),
@@ -44,14 +44,14 @@ fn clock() -> Clock {
 }
 
 /// The account as a login leaves it, not connected yet.
-fn logged_in(root: &Path) {
+pub(super) fn logged_in(root: &Path) {
     Session::from_cookies(Instagram::cookies(), BrowserIdentity::default())
         .and_then(|session| session.save(&root.join("acc")))
         .expect("a session");
 }
 
 /// Waits until `check` holds.
-async fn until(what: &str, mut check: impl AsyncFnMut() -> bool) {
+pub(super) async fn until(what: &str, mut check: impl AsyncFnMut() -> bool) {
     for _ in 0..1_000 {
         if check().await {
             return;
@@ -65,7 +65,7 @@ async fn is(accounts: &Accounts, state: core::Connection) -> bool {
     accounts.connection("acc").await.unwrap() == state
 }
 
-async fn ready(accounts: &Accounts) {
+pub(super) async fn ready(accounts: &Accounts) {
     until("ready", async || {
         is(accounts, core::Connection::Ready).await
     })
@@ -470,7 +470,7 @@ async fn who_is_done_during_a_look_is_not_left_waiting() {
 
 /// The calls past the chat list and threads, by name, with their
 /// variables but the client-made ids.
-fn calls(server: &Instagram) -> Vec<(String, serde_json::Value)> {
+pub(super) fn calls(server: &Instagram) -> Vec<(String, serde_json::Value)> {
     server
         .calls()
         .into_iter()
@@ -483,14 +483,14 @@ fn calls(server: &Instagram) -> Vec<(String, serde_json::Value)> {
         .collect()
 }
 
-fn call(
+pub(super) fn call(
     operation: crate::meta::graphql::Operation,
     variables: serde_json::Value,
 ) -> (String, serde_json::Value) {
     (operation.name.to_owned(), variables)
 }
 
-async fn row(accounts: &Accounts, chat: &str) -> Option<core::ChatPreview> {
+pub(super) async fn row(accounts: &Accounts, chat: &str) -> Option<core::ChatPreview> {
     accounts
         .chat_previews("acc")
         .await

@@ -89,23 +89,9 @@ pub fn chat_from(thread: &api::Thread, people: &mut People) -> Chat {
         .filter(|u| u.id != people.me_user_id)
         .map(user_from)
         .collect();
-    let title = thread
-        .thread_title
-        .clone()
-        .filter(|t| !t.is_empty())
-        .unwrap_or_else(|| {
-            members
-                .iter()
-                .map(|m| {
-                    if m.name.is_empty() {
-                        m.username.clone()
-                    } else {
-                        m.name.clone()
-                    }
-                })
-                .collect::<Vec<_>>()
-                .join(", ")
-        });
+    let named = filled(&thread.thread_title);
+    let untitled = named.is_none();
+    let title = named.unwrap_or_else(|| Chat::named_by(&members));
     let last = thread
         .slide_messages
         .as_ref()
@@ -170,6 +156,8 @@ pub fn chat_from(thread: &api::Thread, people: &mut People) -> Chat {
             ChatKind::Dialog
         },
         title,
+        untitled,
+        picture: filled(&thread.thread_image_url),
         members,
         text,
         date,

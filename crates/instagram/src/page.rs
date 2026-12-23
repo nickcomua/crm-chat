@@ -26,6 +26,8 @@ mod people;
 
 #[cfg(test)]
 mod against_server;
+#[cfg(test)]
+mod chats_against_server;
 
 use std::collections::{HashMap, HashSet};
 use std::future::Future;
@@ -919,12 +921,12 @@ impl Live {
         }
     }
 
-    /// A dialog's picture: the other person's.
+    /// A dialog's picture, the other person's, or a group's own.
     fn photo(&self, chat: &Chat) -> Option<i32> {
-        if chat.kind != ChatKind::Dialog {
-            return None;
-        }
-        let url = chat.members.first()?.picture.clone()?;
+        let url = match chat.kind {
+            ChatKind::Dialog => chat.members.first()?.picture.clone()?,
+            ChatKind::Group => chat.picture.clone()?,
+        };
         let key = picture_key(&url)?;
         lock(&self.files)
             .id(File {
@@ -1449,6 +1451,12 @@ impl Live {
                     } else if let Some(chat) = overview.chat_mut(&chat_id) {
                         chat.read_outbox = chat.read_outbox.max(date);
                     }
+                }
+                self.preview_of(&chat_id).into_iter().collect()
+            }
+            model::LiveEvent::Chat { chat_id, change } => {
+                if let Some(chat) = lock(&self.overview).chat_mut(&chat_id) {
+                    chat.change(change);
                 }
                 self.preview_of(&chat_id).into_iter().collect()
             }
@@ -2851,6 +2859,8 @@ mod tests {
             id: id.into(),
             kind: ChatKind::Dialog,
             title: "Bob".into(),
+            untitled: true,
+            picture: None,
             members: vec![User {
                 id: "2002".into(),
                 username: "bob".into(),

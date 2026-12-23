@@ -450,6 +450,8 @@ mod tests {
             id: id.into(),
             kind,
             title: "Title".into(),
+            untitled: false,
+            picture: None,
             members,
             text: String::new(),
             date: 0,

@@ -717,11 +717,9 @@ impl ProfilePhotos for Accounts {
         Ok(Accounts::profile_photos(self, id, user, from).await?)
     }
 
-    /// Instagram's groups have no photo of their own here.
-    async fn chat_photos(&self, id: &str, chat_id: &str, _from: Option<&str>) -> Result<PhotoPage> {
-        crate::page::valid_id(id)?;
-        let _ = chat_id;
-        Ok(PhotoPage::default())
+    /// A group's own photo.
+    async fn chat_photos(&self, id: &str, chat_id: &str, from: Option<&str>) -> Result<PhotoPage> {
+        Ok(Accounts::chat_photos(self, id, chat_id, from).await?)
     }
 }
 

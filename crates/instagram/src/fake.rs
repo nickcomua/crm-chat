@@ -3,6 +3,8 @@
 //! HTTP and a plain WebSocket. It counts what it is asked, so the tests say
 //! how many requests a connect costs.
 
+pub mod chats;
+
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -66,11 +68,16 @@ struct Line {
     text: String,
     at_ms: i64,
     mine: bool,
+    /// Other fields of the message, or in place of the usual ones.
+    more: Value,
 }
 
 #[derive(Clone)]
 struct Thread {
     id: String,
+    group: Option<chats::Group>,
+    /// The pinned messages, the last one pinned first.
+    pinned: Vec<String>,
     /// Up to when this account has read, in milliseconds.
     read_ms: i64,
     lines: Vec<Line>,
@@ -91,14 +98,18 @@ impl Thread {
                 self.name(),
             )
         };
-        json!({
+        let mut message = json!({
             "message_id": line.id, "id": line.id, "thread_fbid": self.id,
             "sender_fbid": sender, "text_body": line.text,
             "timestamp_ms": line.at_ms.to_string(), "content_type": "TEXT",
             "sender": {"id": sender, "igid": igid, "user_dict": {
                 "id": igid, "username": name,
                 "interop_messaging_user_fbid": sender}},
-        })
+        });
+        for (name, value) in line.more.as_object().into_iter().flatten() {
+            message[name] = value.clone();
+        }
+        message
     }
 
     fn name(&self) -> String {
@@ -119,7 +130,7 @@ impl Thread {
             .take(lines)
             .map(|line| json!({"node": self.message(line)}))
             .collect();
-        json!({"as_ig_direct_thread": {
+        let mut node = json!({"as_ig_direct_thread": {
             "thread_fbid": self.id, "thread_id": format!("legacy-{}", self.id),
             "last_activity_timestamp_ms": self.at_ms().to_string(),
             "system_folder": folder,
@@ -130,7 +141,9 @@ impl Thread {
             "slide_messages": {"edges": edges, "page_info": null},
             "slide_read_receipts": [{"participant_fbid": MY_INTEROP,
                 "watermark_timestamp_ms": self.read_ms.to_string()}],
-        }})
+        }});
+        self.enrich(&mut node);
+        node
     }
 }
 
@@ -240,12 +253,15 @@ impl Instagram {
                 let at_ms = 1_700_000_000_000 + at as i64 * 60_000;
                 Thread {
                     id: (1000 + at).to_string(),
+                    group: None,
+                    pinned: Vec::new(),
                     read_ms: at_ms,
                     lines: vec![Line {
                         id: format!("mid.{at}"),
                         text: "hello".into(),
                         at_ms,
                         mine: false,
+                        more: Value::Null,
                     }],
                 }
             })
@@ -336,10 +352,13 @@ impl Instagram {
                 text: text.to_owned(),
                 at_ms,
                 mine,
+                more: Value::Null,
             };
             if !world.threads.iter().any(|thread| thread.id == chat) {
                 world.threads.push(Thread {
                     id: chat.to_owned(),
+                    group: None,
+                    pinned: Vec::new(),
                     read_ms: 1,
                     lines: Vec::new(),
                 });
@@ -429,12 +448,15 @@ impl Instagram {
         let at_ms = world.clock_ms;
         world.requests.push(Thread {
             id: chat.to_owned(),
+            group: None,
+            pinned: Vec::new(),
             read_ms: 0,
             lines: vec![Line {
                 id: format!("mid.request.{chat}"),
                 text: text.to_owned(),
                 at_ms,
                 mine: false,
+                more: Value::Null,
             }],
         });
     }
@@ -579,6 +601,7 @@ impl Instagram {
                         text: text.as_str().unwrap_or_default().to_owned(),
                         at_ms: world.clock_ms,
                         mine: true,
+                        more: Value::Null,
                     };
                     if let Some(kept) = world.threads.iter_mut().find(|t| t.id == chat) {
                         if !kept.lines.iter().any(|kept| kept.id == id) {
