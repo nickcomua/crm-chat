@@ -47,4 +47,29 @@ the one before. The ways there:
 
 ## Checked
 
-See the commit messages: mock, live, or neither.
+State on 2026-12-23. No item has run on Telegram itself: every one is **mock
+only, not live**. "Scenario" means it has one in `scenarios/rooms.feature`
+(both halves) or `scenarios/ui-only/rooms.feature` (the page on the mock);
+these have not passed yet, as their first run stopped part way. The unit tests
+of the mock, of Telegram's conversions and of the page pass.
+
+| Item | What | Scenario | State |
+|---|---|---|---|
+| 13 | members in a profile | A group says who is in it | mock only, not live |
+| 16 | views on channel posts | A post in a channel of one's own says how many saw it | mock only, not live |
+| 16 | a post's author | none | mock only, not live |
+| 17 | make and delete a folder | A folder is made and deleted | mock only, not live |
+| 17 | order of folders, a link to share one | none | mock only, not live |
+| 18 | badges, how many are online | A verified person has a badge after the name; A group says how many of its members are online | mock only, not live |
+| 19 | make a channel, change a name | A group gets another name; the channel of item 16's scenario | mock only, not live |
+| 19 | change a description or public address | none | mock only, not live |
+| 20 | make an admin, tag, remove, recent actions | B becomes an admin, a member again, and is removed | mock only, not live |
+| 20 | restrict, ban, what members may do, slow mode | none here (`rights.feature` has the writing side of the last two) | mock only, not live |
+| 21 | invite links, requests to join | An admin lets in who came by an invite link | mock only, not live |
+| 22 | clear history | A group's history is cleared for everyone | mock only, not live |
+| 22 | a range of days | none | mock only, not live |
+| 23 | choose many chats, mark all read, order pinned | Several chats are muted at once; All chats are marked read; Pinned chats are put in another order | mock only, not live |
+| 24 | make, rename, pin and close a topic | A forum's topic is made, renamed, pinned and closed | mock only, not live |
+| 24 | mute a topic, its icon | none | mock only, not live |
+| 25 | groups in common, a note | A person's profile names the groups A shares with them; A keeps a note about B | mock only, not live |
+| 25 | birthday, similar channels | none | mock only, not live |

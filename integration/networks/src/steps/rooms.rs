@@ -448,6 +448,15 @@ pub async fn shares(w: &mut World, a: Args) -> Result<()> {
 /// A's note about B: the step's first text, or none.
 pub async fn notes(w: &mut World, a: Args) -> Result<()> {
     let direct = w.a_chat(&ChatRef::Direct).await?;
+    if !a.text(0).is_empty() {
+        let profile = has(w.a.profiles(), "profile")?
+            .chat_profile(&w.aid, &direct)
+            .await?;
+        ensure!(
+            profile.note.is_empty(),
+            "A has a note about B already; the scenario would lose it"
+        );
+    }
     has(w.a.related(), "related")?
         .set_note(&w.aid, &direct, a.text(0))
         .await?;
