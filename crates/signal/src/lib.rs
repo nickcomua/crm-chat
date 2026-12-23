@@ -25,6 +25,7 @@
 //! - `store`: what presage keeps (keys, sessions, contacts, groups), in
 //!   `signal.db` in the account's directory.
 //! - `timer`: disappearing messages, which stay here marked expired.
+//! - `usernames`: finding someone by username.
 //! - `vault`: Signal's storage service, which holds what they share.
 //! - `wire`: one field of an encoded record changed, the rest left.
 
@@ -62,6 +63,8 @@ mod rights;
 mod store;
 #[cfg(feature = "agpl-signal")]
 mod timer;
+#[cfg(feature = "agpl-signal")]
+mod usernames;
 #[cfg(feature = "agpl-signal")]
 mod vault;
 #[cfg(feature = "agpl-signal")]

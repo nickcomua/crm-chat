@@ -19,8 +19,8 @@ use crm_chat_account_kit::{
     Outgoing, Protocol, Sent,
 };
 use crm_chat_core::{
-    Activity, BioRule, ChatProfile, Contact, DetailChange, DeviceList, Entity, MediaKind, Named,
-    OwnDetails, Person, PersonAction, PhotoPage, Sender, ServiceEvent,
+    Activity, BioRule, ChatProfile, Contact, ContactMatch, DetailChange, DeviceList, Entity,
+    MediaKind, Named, OwnDetails, Person, PersonAction, PhotoPage, Sender, ServiceEvent,
 };
 use crm_chat_network::{Error, LoginKind, LoginMethod, Markup, Result};
 use futures::future::LocalBoxFuture;
@@ -62,6 +62,7 @@ use crate::polls;
 use crate::profile::Change as ProfileChange;
 use crate::store::{Error as StoreError, SignalStore};
 use crate::timer;
+use crate::usernames;
 
 /// What presage keeps, in the account's directory.
 const STORE: &str = "signal.db";
@@ -119,6 +120,7 @@ static FEATURES: Features = Features {
     read_receipts: true,
     delivery_receipts: true,
     people: true,
+    match_contacts: true,
     photos: true,
     own_photos: true,
     devices: true,
@@ -547,7 +549,22 @@ impl Client for SignalClient {
 
     async fn find_people(&self, query: &str) -> Result<Vec<Person>> {
         let query = query.to_owned();
-        self.on(move |worker| async move { worker.find_people(&query) })
+        self.on(move |worker| async move {
+            let mut found = worker.find_people(&query)?;
+            if let Some(asked) = usernames::asked(&query) {
+                if let Some(person) = worker.by_username(asked).await? {
+                    found.retain(|known| known.user != person.user);
+                    found.insert(0, person);
+                }
+            }
+            Ok(found)
+        })
+        .await
+    }
+
+    async fn match_contacts(&self, contacts: &[Contact]) -> Result<Vec<ContactMatch>> {
+        let contacts = contacts.to_vec();
+        self.on(move |worker| async move { worker.match_contacts(&contacts) })
             .await
     }
 
@@ -1228,10 +1245,11 @@ impl Worker {
         }
     }
 
-    fn person_of(&self, row: &Chat) -> Person {
+    pub(crate) fn person_of(&self, row: &Chat) -> Person {
         let phone = self.hub.kept(&people::phone_key(&row.id));
         let blocked = phone::shared(&self.hub, &row.id).is_some_and(|shared| shared.blocked);
-        people::person(row, self.hub.me(), phone, blocked)
+        let username = self.hub.kept(&usernames::username_key(&row.id));
+        people::person(row, self.hub.me(), phone, username, blocked)
     }
 
     fn find_people(&self, query: &str) -> Result<Vec<Person>> {

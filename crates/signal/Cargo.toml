@@ -30,6 +30,7 @@ agpl-signal = [
     "dep:thiserror",
     "dep:tokio",
     "dep:tracing",
+    "dep:url",
 ]
 testing = ["crm-chat-account-kit?/testing"]
 
@@ -54,6 +55,7 @@ sha2 = { version = "0.11", optional = true }
 thiserror = { version = "2", optional = true }
 tokio = { version = "1", features = ["macros", "rt", "sync", "time"], optional = true }
 tracing = { version = "0.1", optional = true }
+url = { version = "2", optional = true }
 
 [dev-dependencies]
 crm-chat-account-kit = { path = "../account-kit", features = ["testing"] }

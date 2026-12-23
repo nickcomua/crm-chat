@@ -1,6 +1,6 @@
 //! Contacts sent in a message, and the ones the phone shared.
 
-use crm_chat_core::Contact;
+use crm_chat_core::{Contact, ContactMatch};
 use crm_chat_network::Result;
 use presage::libsignal_service::proto::data_message::contact::{Name, Phone};
 use presage::libsignal_service::proto::data_message::{self, contact::phone};
@@ -98,12 +98,37 @@ impl Worker {
         Ok(found)
     }
 
+    /// Those the phone found among its own contacts: it shares everyone it
+    /// knows on Signal. Asking Signal about other numbers takes its contact
+    /// discovery service, which this app does not have.
+    pub(crate) fn match_contacts(&self, contacts: &[Contact]) -> Result<Vec<ContactMatch>> {
+        let mut found = Vec::new();
+        for contact in contacts {
+            for by in &contact.phones {
+                let one = Contact {
+                    phones: vec![by.clone()],
+                    ..Contact::default()
+                };
+                let Some(user) = self.contact_chat(&one)? else {
+                    continue;
+                };
+                if let Some(row) = self.hub.find_chat(&user)? {
+                    let (by, person) = (by.clone(), self.person_of(&row));
+                    found.push(ContactMatch { by, person });
+                }
+            }
+        }
+        Ok(found)
+    }
+
     /// A contact's chat, among the people this device knows.
     pub(crate) fn contact_chat(&self, contact: &Contact) -> Result<Option<String>> {
         let numbers: Vec<String> = contact.phones.iter().map(|phone| digits(phone)).collect();
         let found = self.contacts()?.into_iter().find(|known| {
-            let same = |phone: &String| numbers.contains(&digits(phone));
-            known.user == contact.user || known.phones.iter().any(same)
+            let same =
+                |phone: &String| numbers.contains(&digits(phone)) && !digits(phone).is_empty();
+            (known.user == contact.user && !contact.user.is_empty())
+                || known.phones.iter().any(same)
         });
         Ok(found.map(|known| known.user))
     }

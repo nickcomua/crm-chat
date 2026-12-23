@@ -102,7 +102,7 @@ impl Shared {
         row.marked_unread = self.unread;
         row.muted = self.muted > now;
         row.pinned = self.pinned;
-        row.request = invited(row) || (self.stranger() && !row.quiet);
+        row.request = invited(row) || (row.request && self.stranger());
     }
 
     fn change(&mut self, change: Change) {
@@ -404,7 +404,12 @@ impl Worker {
         self.hub.keep(MUTED, &json!(ends).to_string())?;
         for (chat, shared) in &new.chats {
             if self.hub.find_chat(chat)?.is_some() {
-                self.hub.chat(chat, |row| shared.put(row, now))?;
+                // They wrote before this was known, and nobody answered.
+                let unasked = shared.stranger() && self.only_heard(chat)?;
+                self.hub.chat(chat, |row| {
+                    row.request |= unasked && !row.quiet;
+                    shared.put(row, now);
+                })?;
             }
         }
         Ok(new)
@@ -525,6 +530,13 @@ impl Worker {
             })?;
         }
         Ok(())
+    }
+
+    /// Whether a chat has messages, and none of this account's.
+    fn only_heard(&self, chat: &str) -> Result<bool> {
+        let rows = self.hub.newest(chat, usize::MAX)?;
+        let said = rows.iter().filter(|row| row.service.is_none());
+        Ok(said.clone().count() > 0 && said.clone().all(|row| !row.outgoing))
     }
 
     /// Whether nothing was said in a chat before its newest message.

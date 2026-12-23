@@ -18,6 +18,7 @@ use presage::libsignal_service::proto::group_change::Actions;
 use presage::libsignal_service::proto::{DataMessage, GroupChange};
 use presage::libsignal_service::push_service::PushService;
 use presage::libsignal_service::utils::TryIntoE164;
+use presage::libsignal_service::websocket::{SignalWebSocket, Unidentified};
 use presage::libsignal_service::USER_AGENT as AGENT;
 use presage::store::{ContentsStore, StateStore, Thread};
 
@@ -52,6 +53,23 @@ pub(crate) fn operations(key: &[u8; 32]) -> GroupOperations {
     ))
 }
 
+/// A connection of nobody's, for what Signal answers anyone.
+pub(crate) async fn open_socket() -> Result<SignalWebSocket<Unidentified>> {
+    PushService::new(SignalServers::Production, None, AGENT)
+        .ws("/v1/websocket/", "/v1/keepalive", &[], None)
+        .await
+        .map_err(refused_lookup)
+}
+
+pub(crate) fn refused_lookup(error: ServiceError) -> Error {
+    match error {
+        ServiceError::RateLimitExceeded { .. } => {
+            Error::new("Signal answers no more searches for now. Wait a while")
+        }
+        error => Error::new(format!("Signal did not answer: {error}")),
+    }
+}
+
 pub(crate) fn not_read() -> Error {
     Error::new("The saved account cannot be read")
 }
@@ -83,10 +101,7 @@ impl Worker {
         let data = data.ok().flatten().ok_or_else(not_read)?;
         let servers = SignalServers::Production;
         let config = ServiceConfiguration::from(servers);
-        let socket = PushService::new(servers, None, AGENT)
-            .ws("/v1/websocket/", "/v1/keepalive", &[], None)
-            .await
-            .map_err(refused)?;
+        let socket = open_socket().await?;
         Ok(GroupsManager::new(
             data.service_ids.clone(),
             self.service().await?,
