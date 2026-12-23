@@ -9,7 +9,7 @@ use crate::ids;
 use crate::mentions;
 use crate::model::{Chat, ChatKind, Message, Reaction, Reply, Sender, SAVED_MESSAGES};
 use crate::store::{ChatRow, Db, MessageRow};
-use crate::{places, polls};
+use crate::{places, polls, service};
 
 /// Who a stored reaction or message is from when it is this account: one
 /// key, whichever of the account's JIDs WhatsApp used.
@@ -105,11 +105,15 @@ fn chat_title(db: &Db<'_>, row: &ChatRow) -> rusqlite::Result<String> {
 }
 
 pub fn chat(db: &Db<'_>, row: &ChatRow) -> rusqlite::Result<Chat> {
-    let last = db.last_message(&row.id)?;
+    let last = db.last_shown(&row.id)?;
     let text = match &last {
         Some(message) if message.deleted && !db.expired(&message.chat, &message.id)? => {
             "Deleted message".to_owned()
         }
+        Some(message) if message.body.is_empty() => match service::event_of(db, message)? {
+            Some(event) => service::words(db, message, row.kind, &event)?,
+            None => String::new(),
+        },
         Some(message) => match &message.edited_text {
             Some(text) if !text.is_empty() => mentions::shown(db, text, None)?.0,
             _ => match codec::message_decode(&message.body) {
@@ -183,6 +187,11 @@ pub fn message(db: &Db<'_>, row: &MessageRow, kind: ChatKind) -> rusqlite::Resul
         let listed = row.edited_text.is_none().then_some(listed.as_slice());
         mentions::shown(db, &text, listed)?
     };
+    let service = service::event_of(db, row)?;
+    let text = match &service {
+        Some(event) => service::words(db, row, kind, event)?,
+        None => text,
+    };
     let sender = if kind == ChatKind::Group && !row.from_me && !row.sender.is_empty() {
         Some(Sender {
             id: person_key(db, &row.sender)?,
@@ -203,6 +212,7 @@ pub fn message(db: &Db<'_>, row: &MessageRow, kind: ChatKind) -> rusqlite::Resul
         id: row.id.clone(),
         chat_id: row.chat.clone(),
         text,
+        service,
         entities,
         outgoing: row.from_me,
         date: row.ts,

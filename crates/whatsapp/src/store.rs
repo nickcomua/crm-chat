@@ -10,7 +10,9 @@
 use std::path::Path;
 use std::sync::{Mutex, MutexGuard};
 
+use crm_chat_core::ServiceEvent;
 use rusqlite::{params, Connection, OptionalExtension};
+use whatsapp_rust::serde_json;
 
 use crate::model::{ChatKind, Receipt};
 
@@ -127,6 +129,15 @@ CREATE TABLE IF NOT EXISTS picture (
 CREATE TABLE IF NOT EXISTS mention (
     chat TEXT NOT NULL,
     message TEXT NOT NULL,
+    PRIMARY KEY (chat, message)
+) WITHOUT ROWID;
+-- What happened, for the messages without a body (`service.rs`), as JSON;
+-- `loud` where it is the chat's last message.
+CREATE TABLE IF NOT EXISTS service (
+    chat TEXT NOT NULL,
+    message TEXT NOT NULL,
+    event TEXT NOT NULL,
+    loud INTEGER NOT NULL,
     PRIMARY KEY (chat, message)
 ) WITHOUT ROWID;
 CREATE TABLE IF NOT EXISTS sticker (
@@ -393,6 +404,8 @@ impl Db<'_> {
         self.0
             .execute("DELETE FROM mention WHERE chat = ?1", [id])?;
         self.0
+            .execute("DELETE FROM service WHERE chat = ?1", [id])?;
+        self.0
             .execute("DELETE FROM reaction WHERE chat = ?1", [id])?;
         self.0
             .execute("DELETE FROM message WHERE chat = ?1", [id])?;
@@ -415,7 +428,9 @@ impl Db<'_> {
             "UPDATE OR IGNORE reaction SET chat = ?2 WHERE chat = ?1",
             params![from, into],
         )?;
-        for table in ["draft", "file", "vote", "timer", "picture", "mention"] {
+        for table in [
+            "draft", "file", "vote", "timer", "picture", "mention", "service",
+        ] {
             self.0.execute(
                 &format!("UPDATE OR IGNORE {table} SET chat = ?2 WHERE chat = ?1"),
                 params![from, into],
@@ -569,7 +584,7 @@ impl Db<'_> {
         let of = chat.map_or("?1 IS NULL", |_| "chat = ?1");
         let mut statement = self.0.prepare(&format!(
             "SELECT {MESSAGE_COLUMNS}, rowid FROM message \
-             WHERE {of} AND deleted = 0 AND (ts, rowid) < (?2, ?3) \
+             WHERE {of} AND deleted = 0 AND length(body) > 0 AND (ts, rowid) < (?2, ?3) \
              ORDER BY ts DESC, rowid DESC LIMIT ?4"
         ))?;
         let rows = statement.query_map(params![chat, ts, rowid, limit], |row| {
@@ -601,11 +616,91 @@ impl Db<'_> {
         Ok(self.page(chat, None, 1)?.pop())
     }
 
+    /// The message the chat list shows: the newest that is no quiet line
+    /// ([`put_service`](Self::put_service)).
+    pub fn last_shown(&self, chat: &str) -> rusqlite::Result<Option<MessageRow>> {
+        self.0
+            .query_row(
+                &format!(
+                    "SELECT {MESSAGE_COLUMNS} FROM message WHERE chat = ?1 AND (length(body) > 0 \
+                     OR EXISTS (SELECT 1 FROM service WHERE service.chat = message.chat \
+                         AND service.message = message.id AND loud)) \
+                     ORDER BY ts DESC, rowid DESC LIMIT 1"
+                ),
+                [chat],
+                message_row,
+            )
+            .optional()
+    }
+
+    /// Keeps a grey line, or what it says now; a `loud` one moves the chat
+    /// up.
+    pub fn put_service(
+        &self,
+        row: &MessageRow,
+        event: &ServiceEvent,
+        loud: bool,
+    ) -> rusqlite::Result<()> {
+        self.0.execute(
+            "INSERT OR IGNORE INTO message (chat, id, sender, from_me, ts, receipt, deleted, body) \
+             VALUES (?1, ?2, ?3, ?4, ?5, 0, 0, x'')",
+            params![row.chat, row.id, row.sender, row.from_me, row.ts],
+        )?;
+        let event = serde_json::to_string(event)
+            .map_err(|error| rusqlite::Error::ToSqlConversionFailure(Box::new(error)))?;
+        self.0.execute(
+            "INSERT OR REPLACE INTO service (chat, message, event, loud) VALUES (?1, ?2, ?3, ?4)",
+            params![row.chat, row.id, event, loud],
+        )?;
+        if loud {
+            self.0.execute(
+                "UPDATE chat SET last_ts = max(last_ts, ?2) WHERE id = ?1",
+                params![row.chat, row.ts],
+            )?;
+        }
+        Ok(())
+    }
+
+    /// What a grey line says; `None` when this version cannot read it.
+    pub fn service(&self, chat: &str, message: &str) -> rusqlite::Result<Option<ServiceEvent>> {
+        let event: Option<String> = self
+            .0
+            .prepare_cached("SELECT event FROM service WHERE chat = ?1 AND message = ?2")?
+            .query_row([chat, message], |row| row.get(0))
+            .optional()?;
+        Ok(event.and_then(|event| serde_json::from_str(&event).ok()))
+    }
+
+    /// The grey lines within `span` seconds of `ts`, by message id.
+    pub fn services_near(
+        &self,
+        chat: &str,
+        ts: i64,
+        span: i64,
+    ) -> rusqlite::Result<Vec<(String, ServiceEvent)>> {
+        let mut statement = self.0.prepare_cached(
+            "SELECT service.message, event FROM message JOIN service \
+             ON service.chat = message.chat AND service.message = message.id \
+             WHERE message.chat = ?1 AND ts BETWEEN ?2 AND ?3",
+        )?;
+        let rows = statement.query_map(params![chat, ts - span, ts + span], |row| {
+            Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
+        })?;
+        let mut found = Vec::new();
+        for row in rows {
+            let (id, event) = row?;
+            if let Ok(event) = serde_json::from_str(&event) {
+                found.push((id, event));
+            }
+        }
+        Ok(found)
+    }
+
     pub fn oldest_message(&self, chat: &str) -> rusqlite::Result<Option<MessageRow>> {
         self.0
             .query_row(
                 &format!(
-                    "SELECT {MESSAGE_COLUMNS} FROM message WHERE chat = ?1 \
+                    "SELECT {MESSAGE_COLUMNS} FROM message WHERE chat = ?1 AND length(body) > 0 \
                      ORDER BY ts ASC, rowid ASC LIMIT 1"
                 ),
                 [chat],
@@ -689,6 +784,10 @@ impl Db<'_> {
                 "DELETE FROM vote WHERE chat = ?1 AND message = ?2",
                 params![chat, id],
             )?;
+            self.0.execute(
+                "DELETE FROM service WHERE chat = ?1 AND message = ?2",
+                params![chat, id],
+            )?;
             if self.0.execute(
                 "DELETE FROM message WHERE chat = ?1 AND id = ?2",
                 params![chat, id],
@@ -714,7 +813,7 @@ impl Db<'_> {
     /// first.
     pub fn newest_incoming(&self, chat: &str, limit: i64) -> rusqlite::Result<Vec<String>> {
         let mut statement = self.0.prepare(
-            "SELECT id FROM message WHERE chat = ?1 AND from_me = 0 \
+            "SELECT id FROM message WHERE chat = ?1 AND from_me = 0 AND length(body) > 0 \
              ORDER BY ts DESC, rowid DESC LIMIT ?2",
         )?;
         let ids = statement.query_map(params![chat, limit], |row| row.get(0))?;
@@ -738,7 +837,8 @@ impl Db<'_> {
         }
         self.0.query_row(
             "SELECT count(*) FROM (SELECT id, deleted FROM message \
-             WHERE chat = ?1 AND from_me = 0 ORDER BY ts DESC, rowid DESC LIMIT ?2) AS new \
+             WHERE chat = ?1 AND from_me = 0 AND length(body) > 0 \
+             ORDER BY ts DESC, rowid DESC LIMIT ?2) AS new \
              JOIN mention ON mention.chat = ?1 AND mention.message = new.id \
              WHERE new.deleted = 0",
             params![chat, unread],
@@ -749,8 +849,8 @@ impl Db<'_> {
     /// Whether the other side wrote in a chat, or nothing of it is kept here.
     pub fn answered(&self, chat: &str) -> rusqlite::Result<bool> {
         self.0.query_row(
-            "SELECT NOT EXISTS (SELECT 1 FROM message WHERE chat = ?1) \
-             OR EXISTS (SELECT 1 FROM message WHERE chat = ?1 AND from_me = 0)",
+            "SELECT NOT EXISTS (SELECT 1 FROM message WHERE chat = ?1 AND length(body) > 0) \
+             OR EXISTS (SELECT 1 FROM message WHERE chat = ?1 AND from_me = 0 AND length(body) > 0)",
             [chat],
             |row| row.get(0),
         )
@@ -1292,7 +1392,8 @@ impl Db<'_> {
             "DELETE FROM reaction; DELETE FROM vote; DELETE FROM message; DELETE FROM chat; \
              DELETE FROM name; DELETE FROM alias; DELETE FROM meta; DELETE FROM draft; \
              DELETE FROM file; DELETE FROM sticker; DELETE FROM timer; \
-             DELETE FROM chat_timer; DELETE FROM picture; DELETE FROM mention;",
+             DELETE FROM chat_timer; DELETE FROM picture; DELETE FROM mention; \
+             DELETE FROM service;",
         )
     }
 }

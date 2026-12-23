@@ -247,6 +247,9 @@ pub struct Message {
     pub text: String,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub entities: Vec<crm_chat_core::Entity>,
+    /// A grey line, not a message: what happened, `text` in words.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub service: Option<crm_chat_core::ServiceEvent>,
     pub outgoing: bool,
     /// Unix seconds.
     pub date: i64,

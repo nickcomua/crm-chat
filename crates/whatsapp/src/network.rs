@@ -214,6 +214,10 @@ impl Network for Accounts {
         Some(StickerSpec::WHATSAPP)
     }
 
+    fn tells_service(&self) -> bool {
+        true
+    }
+
     fn mentions(&self) -> bool {
         true
     }

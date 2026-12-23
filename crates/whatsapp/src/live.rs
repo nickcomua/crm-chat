@@ -4,6 +4,7 @@
 
 use std::sync::Arc;
 
+use crm_chat_core::ServiceEvent;
 use whatsapp_rust::prelude::{Client, Event, InboundMessage, Jid};
 use whatsapp_rust::types::presence::{ChatActivity, PresenceStatus, ReceiptType};
 use whatsapp_rust::wacore::stanza::groups::GroupNotificationAction;
@@ -17,7 +18,7 @@ use crate::model::{Activity, ChatKind, Receipt, Update};
 use crate::session::{store_error, Inner};
 use crate::store::{ChatRow, Db, MessageRow};
 use crate::view::{self, ME};
-use crate::{polls, Error};
+use crate::{polls, service, Error};
 
 /// Where one message came from, as the store keeps it.
 pub struct Incoming<'a> {
@@ -248,10 +249,40 @@ pub fn apply(inner: &Arc<Inner>, client: &Arc<Client>, event: &Event) -> Result<
                     .clone()
                     .unwrap_or_else(|| format!("at{}", update.timestamp.as_secs()))
             });
-            inner.picture_changed(&update.jid, id.as_deref())
+            inner.picture_changed(&update.jid, id.as_deref())?;
+            service::on_picture(inner, update)
         }
+        Event::IncomingCall(call) => {
+            inner.calls.heard(&call.action);
+            Ok(())
+        }
+        Event::MissedCall(call) => {
+            service::on_missed(inner, &call.from, &call.call_id, call.timestamp.as_secs())
+        }
+        Event::CallEndedElsewhere(call) => service::on_elsewhere(
+            inner,
+            &call.from,
+            &call.call_id,
+            call.timestamp.as_secs(),
+            call.outcome,
+        ),
+        Event::CallLogSync(call) => service::on_logged(
+            inner,
+            &call.call_creator_jid,
+            &call.call_id,
+            call.from_me,
+            &call.record,
+        ),
+        Event::CallLogHistory(call) => match (&call.call_creator_jid, call.from_me) {
+            (Some(creator), Some(from_me)) => {
+                let id = call.record.call_id.clone().unwrap_or_default();
+                service::on_logged(inner, creator, &id, from_me, &call.record)
+            }
+            _ => Ok(()),
+        },
         Event::GroupUpdate(update) => {
             inner.asked_for.forget(&update.group_jid);
+            service::on_group(inner, update)?;
             match &*update.action {
                 GroupNotificationAction::Subject { subject, .. } => {
                     let subject = subject.clone();
@@ -653,7 +684,19 @@ fn on_message(
                     });
                     changed = true;
                 }
-                Effect::Timer => changed = true,
+                Effect::Timer => {
+                    let (seconds, _) = db.chat_timer(&chat_id)?.unwrap_or_default();
+                    let line = service::Line {
+                        id: format!("timer:{id}"),
+                        by: Some(info.source.sender.clone()),
+                        ts,
+                        event: ServiceEvent::Timer {
+                            seconds: i32::try_from(seconds).unwrap_or(i32::MAX),
+                        },
+                    };
+                    updates.extend(service::told(db, &chat_id, kind, &line)?);
+                    changed = true;
+                }
                 Effect::Nothing => {}
             }
             if inserted || new || changed {

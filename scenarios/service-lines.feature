@@ -19,3 +19,10 @@ Feature: What happened in a chat is told in a line
     Then the chat with B tells that A "set messages to disappear after 1 day" within 15 seconds
     When A turns auto-delete off in the chat with B
     Then the chat with B tells that A "turned off disappearing messages" within 15 seconds
+
+  @needs:groupAdmin
+  Scenario: Someone who leaves a group is told of in it
+    When A makes a group "Left by B" with B
+    Then the group "Left by B" is in the chat list
+    When B leaves the group "Left by B"
+    Then the group "Left by B" tells that B "left" within 15 seconds

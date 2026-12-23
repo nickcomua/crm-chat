@@ -41,6 +41,7 @@ mod push;
 pub mod qr;
 mod renewal;
 mod search;
+mod service;
 mod session;
 mod stickers;
 mod store;
@@ -774,6 +775,30 @@ impl WhatsApp {
         ))
     }
 
+    /// The grey lines among messages (`service.rs`), and the others.
+    fn apart(
+        &self,
+        chat_id: &str,
+        message_ids: &[String],
+    ) -> Result<(Vec<String>, Vec<String>), Error> {
+        let is_line = |id: &String| {
+            self.inner
+                .store
+                .read(|db| db.message(chat_id, id))
+                .map(|row| row.is_some_and(|row| row.body.is_empty()))
+                .map_err(store_error)
+        };
+        let (mut lines, mut others) = (Vec::new(), Vec::new());
+        for id in message_ids {
+            if is_line(id)? {
+                lines.push(id.clone());
+            } else {
+                others.push(id.clone());
+            }
+        }
+        Ok((lines, others))
+    }
+
     /// Deletes messages: for everyone with `revoke` (one's own, or anyone's
     /// in a group one runs), else only here. Either way they go from here.
     pub async fn delete_messages(
@@ -782,6 +807,24 @@ impl WhatsApp {
         message_ids: &[String],
         revoke: bool,
     ) -> Result<(), Error> {
+        // The grey lines are on this device only.
+        let (lines, message_ids) = self.apart(chat_id, message_ids)?;
+        if !lines.is_empty() {
+            let gone = self
+                .inner
+                .store
+                .write(|db| db.remove_messages(chat_id, &lines))
+                .map_err(store_error)?;
+            self.inner.emit(Update::Deleted {
+                chat_id: chat_id.to_owned(),
+                message_ids: gone,
+                kept: false,
+            });
+            if message_ids.is_empty() {
+                return Ok(());
+            }
+        }
+        let message_ids = message_ids.as_slice();
         if revoke {
             self.inner.may_send(Some(chat_id))?;
             let client = self.ready_client().await?;
@@ -889,7 +932,8 @@ impl WhatsApp {
                     let Some(message) = db.message(chat_id, id)? else {
                         continue;
                     };
-                    if message.from_me {
+                    // A line about the chat is no message of anyone's.
+                    if message.from_me || message.body.is_empty() {
                         continue;
                     }
                     match by_sender

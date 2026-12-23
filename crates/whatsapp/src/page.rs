@@ -397,6 +397,7 @@ impl Live {
             id: message.id.clone(),
             text,
             entities: message.entities.clone(),
+            service: message.service.clone(),
             outgoing: message.outgoing,
             date: clamp(message.date),
             media,

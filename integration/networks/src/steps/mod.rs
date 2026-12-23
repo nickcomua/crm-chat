@@ -575,6 +575,7 @@ fn table() -> Vec<Binding> {
         bind!("A deletes {chat} for both sides", people::deletes_chat, true),
         bind!("A makes a group {text} with B", people::makes_group),
         bind!("A leaves the group {text}", people::leaves_group),
+        bind!("B leaves the group {text}", people::b_leaves_group),
         bind!("A logs out", a::logs_out),
         // A: login.
         bind!(
