@@ -12,6 +12,7 @@ mod actions;
 mod article;
 mod bio;
 mod carriage;
+mod chat_view;
 mod details;
 mod extras;
 mod groups;
@@ -44,6 +45,9 @@ pub use actions::{MessageActions, Translation};
 pub use article::{Align, Article, ArticleLink, Block, Cell, ListItem, RichLine};
 pub use bio::{BioRule, BioText};
 pub use carriage::{Carriage, Closed, SimCard};
+pub use chat_view::{
+    GifItem, GifPage, Mentionable, Reactor, ReactorPage, UnseenKind, VideoQuality,
+};
 pub use details::{DetailsFile, DetailsForward, DetailsPeer, MessageDetails};
 pub use extras::{
     BotCommand, BotMenu, ButtonAnswer, ButtonDoes, Card, CardFact, CardKind, CardOpens,
@@ -74,7 +78,7 @@ pub use rooms::{
     AdminAction, AdminLog, Badge, ClearRule, EditRule, FolderRules, InviteLink, JoinAsk, LinkRules,
     Member, MemberFilter, NamedChat, NamedChats, Roster, TopicIcon,
 };
-pub use schedule::{Schedule, SendOptions};
+pub use schedule::{Quote, Schedule, SendOptions};
 pub use search::{FoundChat, FoundMessage};
 pub use sending::{ForwardHow, FoundPage, LinkCard, PeoplePage, PersonAt, ReadBy, SearchQuery};
 pub use service::ServiceEvent;

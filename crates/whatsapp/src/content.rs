@@ -6,7 +6,7 @@ use whatsapp_rust::proto_helpers::MessageExt;
 use whatsapp_rust::waproto::whatsapp as wa;
 
 use crate::model::{Media, MediaKind};
-use crate::{places, polls};
+use crate::{pins, places, polls};
 
 /// What one received message is.
 #[derive(Debug)]
@@ -23,6 +23,8 @@ pub enum Content<'a> {
         key: &'a wa::MessageKey,
         message: &'a wa::Message,
     },
+    /// A message was pinned, or its pin taken off.
+    Pin(pins::Pin<'a>),
     /// A vote in a poll.
     Vote {
         update: &'a wa::message::PollUpdateMessage,
@@ -70,6 +72,9 @@ pub fn classify(message: &wa::Message) -> Content<'_> {
     if let Some(update) = base.poll_update_message.as_option() {
         return Content::Vote { update };
     }
+    if let Some(pin) = pins::of(message) {
+        return Content::Pin(pin);
+    }
     if is_shown(base) {
         Content::Shown
     } else {
@@ -90,6 +95,12 @@ pub fn text_of(message: &wa::Message) -> String {
         return text.to_owned();
     }
     base.get_caption().unwrap_or_default().to_owned()
+}
+
+/// A text as a person reads it, and its formatting: WhatsApp sends
+/// formatting as marks in the text (`*bold*`).
+pub fn formatted(text: &str) -> (String, Vec<crm_chat_core::Entity>) {
+    crm_chat_network::markup::read(text, crm_chat_network::Markup::WhatsApp)
 }
 
 /// A message's media, as the page model describes it.
@@ -284,7 +295,7 @@ pub fn album(message: &wa::Message) -> Option<String> {
 pub fn summary(message: &wa::Message) -> String {
     let text = text_of(message);
     if !text.is_empty() {
-        return text;
+        return formatted(&text).0;
     }
     if let Some(media) = media_of(message) {
         return match media.kind {
@@ -319,6 +330,47 @@ mod tests {
     use super::*;
     use whatsapp_rust::proto_helpers::{build_quote_context, MessageBuilderExt};
     use whatsapp_rust::waproto::protobuf::MessageField;
+
+    /// A sender picks how deep quotes and wrappers nest. The library reads
+    /// 100 levels of protobuf and no more; that has to fit any thread.
+    #[test]
+    fn quotes_in_quotes_need_little_stack() {
+        use whatsapp_rust::waproto::protobuf::Message as _;
+        fn field(number: u32, inner: &[u8]) -> Vec<u8> {
+            let mut out = Vec::new();
+            for mut rest in [number << 3 | 2, u32::try_from(inner.len()).unwrap()] {
+                while rest > 127 {
+                    out.push((rest & 127) as u8 | 128);
+                    rest >>= 7;
+                }
+                out.push(rest as u8);
+            }
+            out.extend(inner);
+            out
+        }
+        let read_all = || {
+            // A text's context's quoted message; a disappearing one's.
+            for path in [&[6, 17, 3][..], &[40, 1]] {
+                for levels in [100 / path.len(), 2000] {
+                    let mut bytes = field(1, b"hi");
+                    for number in path.iter().rev().cycle().take(levels * path.len()) {
+                        bytes = field(*number, &bytes);
+                    }
+                    let read = wa::Message::decode_from_slice(&bytes);
+                    assert_eq!(read.is_ok(), levels < 2000);
+                    if let Ok(message) = read {
+                        let _ = (classify(&message), text_of(&message), message.clone());
+                    }
+                }
+            }
+        };
+        std::thread::Builder::new()
+            .stack_size(1024 * 1024)
+            .spawn(read_all)
+            .unwrap()
+            .join()
+            .unwrap();
+    }
 
     fn key(id: &str) -> wa::MessageKey {
         let mut key = wa::MessageKey::default();

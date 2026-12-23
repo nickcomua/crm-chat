@@ -133,15 +133,12 @@ impl Client {
 /// missing here until the next reconnect. One that Telegram still has comes
 /// back into the list; for one this client deleted TDLib asks nothing.
 pub(crate) fn look_again(client_id: i32, td_chat_id: i64, ids: &[i64]) {
-    let Ok(runtime) = tokio::runtime::Handle::try_current() else {
-        return;
-    };
     for id in ids
         .iter()
         .copied()
         .filter(|id| crate::live::is_scheduled_id(*id))
     {
-        runtime.spawn(async move {
+        crate::rt::detach(async move {
             if functions::get_message(td_chat_id, id, client_id)
                 .await
                 .is_ok()
@@ -234,7 +231,7 @@ mod tests {
             schedule: Some(Schedule::At {
                 date: 1_800_000_000,
             }),
-            ..SendOptions::default()
+            ..Default::default()
         })
         .expect("options");
         assert!(!at.disable_notification);
@@ -267,8 +264,7 @@ mod tests {
                 schedule: Some(Schedule::At {
                     date: 1_800_000_000
                 }),
-                link: None,
-                effect: None,
+                ..Default::default()
             }
         );
         let online: SendOptions = serde_json::from_value(serde_json::json!({

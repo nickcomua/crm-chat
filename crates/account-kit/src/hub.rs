@@ -686,6 +686,8 @@ impl Hub {
             mentions: 0,
             carriage: chat.carriage,
             closed: chat.closed,
+            read_inbox: String::new(),
+            reactions: 0,
             badge: None,
             sim: chat.sim.clone(),
         })
@@ -760,6 +762,7 @@ impl Hub {
                 state.store.name(sender)?.unwrap_or_default()
             },
             text,
+            quoted: false,
         })
     }
 }

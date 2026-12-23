@@ -9,7 +9,7 @@ use std::sync::LazyLock;
 use std::time::Duration;
 
 use anyhow::{anyhow, bail, Context as _, Result};
-use crm_chat_core::{Activity, MemberRight, PersonAction, Relation};
+use crm_chat_core::{Activity, MemberRight, PersonAction, Relation, UnseenKind};
 use futures::future::LocalBoxFuture;
 use regex::Regex;
 
@@ -21,6 +21,7 @@ use places::Sort;
 pub mod a;
 pub mod b;
 pub mod bio;
+pub mod chat_view;
 pub mod checks;
 pub mod closed;
 pub mod contacts;
@@ -575,6 +576,7 @@ fn table() -> Vec<Binding> {
         bind!("A deletes {chat} for both sides", people::deletes_chat, true),
         bind!("A makes a group {text} with B", people::makes_group),
         bind!("A leaves the group {text}", people::leaves_group),
+        bind!("B leaves the group {text}", people::b_leaves_group),
         bind!("A logs out", a::logs_out),
         // A: login.
         bind!(
@@ -740,6 +742,44 @@ fn table() -> Vec<Binding> {
         bind!(
             "A elsewhere sets the draft {text} in {chat}",
             b::elsewhere_draft
+        ),
+        bind!(
+            "A goes through the unseen mentions of {chat}, {text} the last",
+            chat_view::goes_through,
+            UnseenKind::Mention
+        ),
+        bind!(
+            "A goes through the unseen reactions of {chat}, {text} the last",
+            chat_view::goes_through,
+            UnseenKind::Reaction
+        ),
+        bind!("A's double tap reaction is {emoji}", chat_view::set_quick),
+        bind!("A double taps {msg}", chat_view::double_taps),
+        bind!(
+            "A plays {msg} from its middle, with the bytes B sent",
+            chat_view::plays_middle
+        ),
+        bind!("A saves the GIF from B", chat_view::saves_gif),
+        bind!(
+            "A sends the newest saved GIF to {chat}",
+            chat_view::sends_saved_gif
+        ),
+        bind!(
+            "A searches GIFs for {text} and sends the first to {chat}",
+            chat_view::sends_found_gif
+        ),
+        bind!(
+            "A answers only {text} of {msg} with {text}",
+            chat_view::answers_part
+        ),
+        bind!(
+            "A answers {text} in {chat} with {text}",
+            chat_view::answers_elsewhere
+        ),
+        bind!("A starts naming B in {chat}", chat_view::starts_naming),
+        bind!(
+            "A writes {text} to {chat}, with {text} made bold",
+            chat_view::sends_bold
         ),
         // B: actions (Peer).
         bind!("B sends {text}", b::sends, false),
@@ -917,11 +957,27 @@ fn table() -> Vec<Binding> {
             checks::unread_mention,
             false
         ),
+        bind!(
+            "{chat} has no unseen mention",
+            chat_view::none_unseen,
+            UnseenKind::Mention
+        ),
+        bind!(
+            "{chat} has no unseen reaction",
+            chat_view::none_unseen,
+            UnseenKind::Reaction
+        ),
+        bind!("A is offered B's name in {chat}", chat_view::offers_name),
+        bind!(
+            "B is among those who reacted to {msg}, with {emoji}",
+            chat_view::among_reactors
+        ),
         // Checks: messages.
         bind!("A sees {text} from B in {chat}", checks::sees, false),
         bind!("A sees {text} from A in {chat}", checks::sees, true),
         bind!("{msg} is from B", checks::is_from_b),
         bind!("{msg} quotes {text}", checks::quotes, false),
+        bind!("{msg} quotes only {text}", chat_view::quotes_only),
         bind!("{msg} quotes a deleted message", checks::quotes, true),
         bind!("{msg} now reads {text}, marked edited", checks::now_reads),
         bind!("{msg} keeps its earlier text {text}", checks::keeps_earlier),
@@ -1165,6 +1221,11 @@ fn table() -> Vec<Binding> {
             "B receives {text} not marked forwarded",
             sending::b_got_forward,
             false
+        ),
+        bind!(
+            "B receives {text} with a link card",
+            sending::b_receives_with,
+            sending::With::Card
         ),
         bind!(
             "B receives {text} without a link card",

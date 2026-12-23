@@ -27,6 +27,7 @@ import { cloneHint } from './cloneLogin'
 import { isExtra } from './duplicates'
 import { emojiSections } from './emoji'
 import type { Chat } from './generated/core'
+import { gifPanel } from './gifs'
 import {
   archiveIcon,
   bellIcon,
@@ -42,10 +43,12 @@ import {
   filterIcon,
   forwardIcon,
   ghostIcon,
+  heartIcon,
   infoIcon,
   moonIcon,
   musicIcon,
   pinIcon,
+  quoteIcon,
   readIcon,
   replyIcon,
   searchIcon,
@@ -70,6 +73,7 @@ import { Message } from './message'
 import { chatSearchKey } from './messageInfo'
 import {
   accountOfChat,
+  canHere,
   canInChat,
   networkName,
   networkOfChat,
@@ -77,6 +81,8 @@ import {
   takesStickers,
 } from './networks'
 import { canStopPoll, retractIcon, stopPollIcon } from './pollView'
+import { QUICK_REACTIONS, quickReactionSetting } from './reactions'
+import { hasReplyDialog } from './replying'
 import { emojiText, veiled } from './richText'
 import { pinnedBeside } from './rooms'
 import { rowKeys } from './rowKeys'
@@ -86,6 +92,7 @@ import {
   senderControl,
   senderOf,
 } from './senderSearch'
+import { shortcutsSettings } from './shortcutsView'
 import { SIDE_SCROLL } from './sideScroll'
 import { speechSettings } from './speechView'
 import { stickerPanel } from './stickerShelf'
@@ -136,8 +143,24 @@ const placed = (x: number, y: number, width: string, height: string) => ({
   top: `min(${Math.round(y)}px, calc(100dvh - ${height} - 0.5rem))`,
 })
 
-// Offered while Telegram's list for the chat loads.
-const QUICK_REACTIONS = ['👍', '❤', '🔥', '🥰', '👏', '😁', '🤔', '😢'] as const
+// With the arrow after them they fill the menu's width.
+const FIRST_REACTIONS = 8
+
+const reactionsShown = (
+  reactions: ReadonlyArray<string>,
+  every: boolean,
+  anyEmoji: boolean,
+): ReadonlyArray<string> =>
+  !every
+    ? reactions.slice(0, FIRST_REACTIONS)
+    : anyEmoji
+      ? [
+          ...new Set([
+            ...reactions,
+            ...emojiSections.flatMap(({ emoji }) => emoji),
+          ]),
+        ]
+      : reactions
 
 /**
  * A message's menu, as Telegram's: reactions on top, then Reply, Edit,
@@ -148,7 +171,8 @@ export const messageMenu = (model: Model, h: Html.H<Message>) => {
   if (Option.isNone(model.messageMenu)) {
     return null
   }
-  const { chatId, messageId, x, y, actions } = model.messageMenu.value
+  const { chatId, messageId, x, y, actions, everyReaction } =
+    model.messageMenu.value
   const line = lineIn(model, chatId, messageId)
   if (line === undefined) {
     return null
@@ -159,6 +183,10 @@ export const messageMenu = (model: Model, h: Html.H<Message>) => {
   const reactions = closedToReactions(closed)
     ? []
     : (loaded?.reactions ?? QUICK_REACTIONS)
+  // Behind the arrow: the rest of the list, or every emoji there is.
+  const anyEmoji = canInChat(model, chatId, 'anyReaction')
+  const every = everyReaction === true
+  const width = every ? '19rem' : '14.5rem'
   const canReply = closed === undefined && (loaded?.canReply ?? true)
   const canEdit =
     loaded?.canEdit ??
@@ -179,8 +207,8 @@ export const messageMenu = (model: Model, h: Html.H<Message>) => {
       .on('click', Message.ClosedMessageMenu())
       .on('contextmenu', Message.ClosedMessageMenu(), { preventDefault: true }),
     h.div
-      .class(`${menuClass} fixed z-100 w-[14.5rem]`)
-      .style(placed(x, y, '14.5rem', '30rem'))
+      .class(`${menuClass} fixed z-100 ${every ? 'w-[19rem]' : 'w-[14.5rem]'}`)
+      .style(placed(x, y, width, '30rem'))
       .attrs({
         role: 'menu',
         'aria-label': 'Message menu',
@@ -196,11 +224,29 @@ export const messageMenu = (model: Model, h: Html.H<Message>) => {
           ? null
           : h.div
               .class(
-                `flex gap-0.5 overflow-x-auto px-2 pt-0.5 pb-1.5 ${SIDE_SCROLL}`,
+                every
+                  ? 'flex max-h-[13rem] flex-wrap gap-0.5 overflow-y-auto px-2 pt-0.5 pb-1.5'
+                  : `flex gap-0.5 overflow-x-auto px-2 pt-0.5 pb-1.5 ${SIDE_SCROLL}`,
               )
               .attrs({ role: 'group', 'aria-label': 'React' })
               .children(
-                ...reactions.slice(0, 8).map(emoji =>
+                anyEmoji || reactions.length > FIRST_REACTIONS
+                  ? h.button
+                      .key('every')
+                      .class(
+                        'order-last flex size-[2.1rem] shrink-0 cursor-pointer items-center justify-center rounded-full border-0 bg-transparent text-tg-muted hover:bg-tg-hover',
+                      )
+                      .attrs({
+                        type: 'button',
+                        'aria-label': every
+                          ? 'Fewer reactions'
+                          : 'More reactions',
+                        'aria-expanded': every ? 'true' : 'false',
+                      })
+                      .on('click', Message.ToggledEveryReaction())
+                      .children(every ? upIcon(h) : downIcon(h))
+                  : null,
+                ...reactionsShown(reactions, every, anyEmoji).map(emoji =>
                   h.button
                     .key(emoji)
                     .class(
@@ -222,11 +268,32 @@ export const messageMenu = (model: Model, h: Html.H<Message>) => {
                     ),
                 ),
               ),
+        (line.reactions ?? []).length > 0 &&
+          line.deleted !== true &&
+          canInChat(model, chatId, 'whoReacted')
+          ? item(
+              heartIcon(h),
+              'Reactions',
+              Message.OpenedReactors({ chatId, messageId, emoji: '' }),
+              h,
+            )
+          : null,
         canReply && line.deleted !== true
           ? item(
               replyIcon(h),
               'Reply',
               Message.ClickedReply({ chatId, messageId }),
+              h,
+            )
+          : null,
+        canReply &&
+          line.deleted !== true &&
+          line.text !== '' &&
+          canInChat(model, chatId, 'quoteReplies')
+          ? item(
+              quoteIcon(h),
+              'Quote and reply',
+              Message.ClickedReplyPart({ chatId, messageId }),
               h,
             )
           : null,
@@ -320,6 +387,17 @@ export const messageMenu = (model: Model, h: Html.H<Message>) => {
               stickerIcon(h),
               'View sticker pack',
               Message.ClickedOpenPack({ setId: line.media.setId }),
+              h,
+            )
+          : null,
+        line.media?.kind === 'animation' &&
+          line.deleted !== true &&
+          line.sending !== true &&
+          canInChat(model, chatId, 'gifs')
+          ? item(
+              bookmarkIcon(h),
+              'Save GIF',
+              Message.ClickedSaveGif({ chatId, messageId }),
               h,
             )
           : null,
@@ -796,7 +874,7 @@ const playingSticker = (
     )
 
 /** A sticker's picture: its loaded file, or a soft placeholder. */
-const stickerImage = (
+export const stickerImage = (
   model: Model,
   sticker: StickerItem,
   h: Html.H<Message>,
@@ -966,10 +1044,24 @@ export const composerPanel = (model: Model, h: Html.H<Message>) => {
                 .on('click', Message.ClickedComposerTab({ tab: 'Stickers' }))
                 .children('Stickers')
             : null,
+          canHere(model, 'gifs')
+            ? h.button
+                .class(tabClass(model.composerTool === 'Gifs'))
+                .attrs({
+                  type: 'button',
+                  role: 'tab',
+                  'aria-selected':
+                    model.composerTool === 'Gifs' ? 'true' : 'false',
+                })
+                .on('click', Message.ClickedComposerTab({ tab: 'Gifs' }))
+                .children('GIFs')
+            : null,
         ),
       model.composerTool === 'Emoji'
         ? emojiPicker(model, h)
-        : stickerPanel(model, h),
+        : model.composerTool === 'Gifs'
+          ? gifPanel(model, h)
+          : stickerPanel(model, h),
     )
 }
 
@@ -1116,9 +1208,11 @@ export const settingsDialog = (model: Model, h: Html.H<Message>) =>
                   ? accountsPage(model, h)
                   : model.settingsTab === 'Contacts'
                     ? contactsSettings(model, h)
-                    : model.settingsTab === 'Transcription'
-                      ? speechSettings(model, h)
-                      : generalSettings(model, h),
+                    : model.settingsTab === 'Shortcuts'
+                      ? shortcutsSettings(model, h)
+                      : model.settingsTab === 'Transcription'
+                        ? speechSettings(model, h)
+                        : generalSettings(model, h),
               ),
           ),
       )
@@ -1151,6 +1245,7 @@ const generalSettings = (model: Model, h: Html.H<Message>) =>
           h,
         )
       : null,
+    quickReactionSetting(model, h),
     cloneHint(model, h),
     model.androidApp
       ? switchRow(
@@ -1344,6 +1439,13 @@ export const connectionStatus = (model: Model, h: Html.H<Message>) => {
     )
 }
 
+const titleOf = (model: Model, chatId: string | undefined): string =>
+  chatId === undefined
+    ? ''
+    : (model.accounts
+        .flatMap(account => account.chats)
+        .find(chat => chat.id === chatId)?.title ?? '')
+
 /** Who and what the composer answers, or the message it edits. */
 export const composerBar = (model: Model, chat: Chat, h: Html.H<Message>) => {
   const editing = Option.getOrUndefined(
@@ -1356,7 +1458,12 @@ export const composerBar = (model: Model, chat: Chat, h: Html.H<Message>) => {
   if (target === undefined) {
     return null
   }
-  const line = lineIn(model, chat.id, target.messageId)
+  const line = lineIn(
+    model,
+    (editing === undefined ? reply?.from : undefined) ?? chat.id,
+    target.messageId,
+  )
+  const quote = editing === undefined ? reply?.quote : undefined
   const name =
     editing !== undefined
       ? 'Edit message'
@@ -1364,7 +1471,7 @@ export const composerBar = (model: Model, chat: Chat, h: Html.H<Message>) => {
         ? 'Reply'
         : line.mine
           ? 'Reply to yourself'
-          : `Reply to ${line.sender?.name || chat.title}`
+          : `Reply to ${line.sender?.name || titleOf(model, reply?.from) || chat.title}`
   return h.div
     .class(
       'tg-composer-bar mx-auto flex w-[calc(100%-1.5rem)] max-w-[calc(var(--tg-column)+1rem)] items-center gap-2 rounded-t-xl bg-tg-panel px-3 pt-2 pb-1 md:w-[calc(100%-2rem)]',
@@ -1378,8 +1485,17 @@ export const composerBar = (model: Model, chat: Chat, h: Html.H<Message>) => {
       h.span
         .class('flex shrink-0 text-tg-primary')
         .children(editing === undefined ? replyIcon(h) : editIcon(h)),
-      h.div
-        .class('min-w-0 flex-1 border-l-2 border-tg-primary pl-2')
+      (editing === undefined &&
+      reply !== undefined &&
+      hasReplyDialog(model, reply)
+        ? h.button
+            .attrs({ type: 'button', 'aria-label': 'Reply options' })
+            .on('click', Message.OpenedReplyDialog())
+        : h.div
+      )
+        .class(
+          'min-w-0 flex-1 border-0 border-l-2 border-solid border-tg-primary bg-transparent p-0 pl-2 text-left',
+        )
         .children(
           h.div
             .class('truncate text-[14px] font-semibold text-tg-primary')
@@ -1387,7 +1503,11 @@ export const composerBar = (model: Model, chat: Chat, h: Html.H<Message>) => {
           h.div
             .class('truncate text-[14px] text-tg-muted')
             .children(
-              ...(line === undefined ? [] : emojiText(previewText(line), h)),
+              ...(quote !== undefined
+                ? emojiText(`“${quote.text}”`, h)
+                : line === undefined
+                  ? []
+                  : emojiText(previewText(line), h)),
             ),
         ),
       h.button

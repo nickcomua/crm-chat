@@ -64,6 +64,7 @@ use crm_chat_core::{
 
 pub mod browser;
 pub mod capabilities;
+pub mod chat_view;
 pub mod commands;
 pub mod error;
 pub mod extras;
@@ -90,6 +91,7 @@ pub mod testing;
 pub mod vocabulary;
 
 pub use capabilities::*;
+pub use chat_view::*;
 pub use error::{Error, Result};
 pub use extras::*;
 pub use groups::*;
@@ -601,10 +603,35 @@ pub trait Network: MaybeSendSync {
         false
     }
 
-    /// Bold, spoilers and other formatting in text, both ways
+    /// Any emoji is a reaction (`anyReaction`), and
+    /// `MessageActions::reactions` only the ones offered first. Otherwise
+    /// that list is all of them.
+    fn any_reaction(&self) -> bool {
+        false
+    }
+
+    /// `SendOptions::quote` is honoured: a reply answers part of a message
+    /// (`quoteReplies`).
+    fn quotes_parts(&self) -> bool {
+        false
+    }
+
+    /// `SendOptions::reply_chat` is honoured: a message is answered in
+    /// another chat (`replyElsewhere`).
+    fn replies_elsewhere(&self) -> bool {
+        false
+    }
+
+    /// Bold and other formatting in text, both ways
     /// (`formatting`).
     fn formatting(&self) -> bool {
         false
+    }
+
+    /// Text hidden until it is tapped, both ways (`spoilers`): with
+    /// formatting, where the network has a mark for it.
+    fn spoilers(&self) -> bool {
+        self.formatting() && matches!(self.markup(), Markup::Telegram | Markup::Discord)
     }
 
     /// The marks for formatting in the texts it sends. A network whose
@@ -817,6 +844,34 @@ pub trait Network: MaybeSendSync {
         None
     }
 
+    /// [`Unseen`] (`unseenMentions`, `unseenReactions`).
+    fn unseen_marks(&self) -> Option<&dyn Unseen> {
+        None
+    }
+    /// [`NamePeople`] (`suggestMentions`).
+    fn name_people(&self) -> Option<&dyn NamePeople> {
+        None
+    }
+    /// [`Hashtags`] (`hashtags`).
+    fn known_hashtags(&self) -> Option<&dyn Hashtags> {
+        None
+    }
+    /// [`WhoReacted`] (`whoReacted`).
+    fn reactors(&self) -> Option<&dyn WhoReacted> {
+        None
+    }
+    /// [`QuickReaction`] (`quickReaction`).
+    fn quick_react(&self) -> Option<&dyn QuickReaction> {
+        None
+    }
+    /// [`Streaming`] (`streaming`).
+    fn streaming(&self) -> Option<&dyn Streaming> {
+        None
+    }
+    /// [`Gifs`] (`gifs`).
+    fn gifs(&self) -> Option<&dyn Gifs> {
+        None
+    }
     /// [`GroupMembers`] (`groupMembers`); named apart from its
     /// `group_members` method.
     fn member_lists(&self) -> Option<&dyn GroupMembers> {

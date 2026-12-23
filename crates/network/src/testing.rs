@@ -15,18 +15,20 @@ use crm_chat_core::{
     BlockedPage, BotMenu, ButtonAnswer, Chat, ChatKey, ChatKeyboard, ChatKind, ChatPreview,
     ChatProfile, ChatTheme, ClearRule, CommentThread, Connection, Contact, ContactMatch,
     CustomEmoji, DetailChange, DeviceList, EditRule, FolderRules, ForumTopic, Forward,
-    ForwardTarget, FoundChat, FoundMessage, GroupRules, InviteLink, JoinAsk, Joined, LinkCard,
-    LinkPreview, LinkRules, LinkTarget, LiveEvent, LivePoint, LiveShare, MediaKind, MemberFilter,
-    MemberPage, MemberRight, Membership, Message, MessageDetails, MessageEffect, NamedChats,
-    NewLocation, NewPoll, OwnDetails, Passkey, PasswordChange, PasswordState, Person, PersonAction,
-    PhotoPage, PostPage, Presence, PrivacyKey, PrivacyRule, PrivacySetting, Proxy, ProxyKind,
-    ProxyList, PushAddress, ReadBy, Receipt, Reply, Role, Roster, SavedTopic, Schedule,
-    SendOptions, Sender, SharedCount, SharedKind, SharedPage, SpeechAllowance, StickerItem,
-    StickerPack, StorageClear, StorageUse, Story, StoryAuthor, TopicInfo, TopicPage, Transcript,
-    Translation, Upload, WriteRule,
+    ForwardTarget, FoundChat, FoundMessage, GifItem, GifPage, GroupRules, InviteLink, JoinAsk,
+    Joined, LinkCard, LinkPreview, LinkRules, LinkTarget, LiveEvent, LivePoint, LiveShare,
+    MediaKind, MemberFilter, MemberPage, MemberRight, Membership, Mentionable, Message,
+    MessageDetails, MessageEffect, NamedChats, NewLocation, NewPoll, OwnDetails, Passkey,
+    PasswordChange, PasswordState, Person, PersonAction, PhotoPage, PostPage, Presence, PrivacyKey,
+    PrivacyRule, PrivacySetting, Proxy, ProxyKind, ProxyList, PushAddress, ReactorPage, ReadBy,
+    Receipt, Reply, Role, Roster, SavedTopic, Schedule, SendOptions, Sender, SharedCount,
+    SharedKind, SharedPage, SpeechAllowance, StickerItem, StickerPack, StorageClear, StorageUse,
+    Story, StoryAuthor, TopicInfo, TopicPage, Transcript, Translation, UnseenKind, Upload,
+    WriteRule,
 };
 
 use crate::capabilities::*;
+use crate::chat_view::*;
 use crate::extras::*;
 use crate::groups::*;
 use crate::people::*;
@@ -67,6 +69,8 @@ pub fn preview(id: &str, unread: i32, muted: bool) -> ChatPreview {
         carriage: None,
         closed: None,
         badge: None,
+        read_inbox: String::new(),
+        reactions: 0,
         sim: None,
     }
 }
@@ -253,6 +257,7 @@ impl Network for Bare {
                 chat_id: String::new(),
                 sender: String::new(),
                 text: String::new(),
+                quoted: false,
             });
             thread.messages.push(sent.clone());
             sent
@@ -360,6 +365,9 @@ impl Network for Everything {
     fn formatting(&self) -> bool {
         true
     }
+    fn spoilers(&self) -> bool {
+        true
+    }
     fn draft_sync(&self) -> bool {
         true
     }
@@ -413,6 +421,36 @@ impl Network for Everything {
     }
     fn related(&self) -> Option<&dyn Related> {
         Some(self)
+    }
+    fn unseen_marks(&self) -> Option<&dyn Unseen> {
+        Some(self)
+    }
+    fn name_people(&self) -> Option<&dyn NamePeople> {
+        Some(self)
+    }
+    fn known_hashtags(&self) -> Option<&dyn Hashtags> {
+        Some(self)
+    }
+    fn reactors(&self) -> Option<&dyn WhoReacted> {
+        Some(self)
+    }
+    fn quick_react(&self) -> Option<&dyn QuickReaction> {
+        Some(self)
+    }
+    fn streaming(&self) -> Option<&dyn Streaming> {
+        Some(self)
+    }
+    fn gifs(&self) -> Option<&dyn Gifs> {
+        Some(self)
+    }
+    fn any_reaction(&self) -> bool {
+        true
+    }
+    fn quotes_parts(&self) -> bool {
+        true
+    }
+    fn replies_elsewhere(&self) -> bool {
+        true
     }
     fn bio(&self) -> Option<&dyn OwnBio> {
         Some(self)
@@ -1386,6 +1424,90 @@ impl Moderation for Everything {
         Err(no())
     }
     async fn set_slow_mode(&self, _: &str, _: &str, _: i32) -> Result<()> {
+        Err(no())
+    }
+}
+
+#[async_trait]
+impl Unseen for Everything {
+    fn unseen_kinds(&self) -> &'static [UnseenKind] {
+        &UnseenKind::ALL
+    }
+    async fn unseen(&self, _: &str, _: &str, _: UnseenKind) -> Result<Vec<String>> {
+        Err(no())
+    }
+    async fn see_all(&self, _: &str, _: &str, _: UnseenKind) -> Result<()> {
+        Err(no())
+    }
+}
+
+#[async_trait]
+impl NamePeople for Everything {
+    async fn mentionable(&self, _: &str, _: &str, _: &str) -> Result<Vec<Mentionable>> {
+        Err(no())
+    }
+}
+
+#[async_trait]
+impl Hashtags for Everything {
+    async fn hashtags(&self, _: &str, _: &str) -> Result<Vec<String>> {
+        Err(no())
+    }
+}
+
+#[async_trait]
+impl WhoReacted for Everything {
+    async fn who_reacted(
+        &self,
+        _: &str,
+        _: &str,
+        _: &str,
+        _: Option<&str>,
+        _: Option<&str>,
+    ) -> Result<ReactorPage> {
+        Err(no())
+    }
+}
+
+#[async_trait]
+impl QuickReaction for Everything {
+    async fn quick_reaction(&self, _: &str) -> Result<String> {
+        Err(no())
+    }
+    async fn set_quick_reaction(&self, _: &str, _: &str) -> Result<()> {
+        Err(no())
+    }
+}
+
+#[async_trait]
+impl Streaming for Everything {
+    async fn file_piece(&self, _: &str, _: i32, _: u64, _: u64) -> Result<FilePiece> {
+        Err(no())
+    }
+}
+
+#[async_trait]
+impl Gifs for Everything {
+    async fn saved_gifs(&self, _: &str) -> Result<Vec<GifItem>> {
+        Err(no())
+    }
+    async fn save_gif(&self, _: &str, _: &str, _: &str) -> Result<()> {
+        Err(no())
+    }
+    async fn unsave_gif(&self, _: &str, _: &GifItem) -> Result<()> {
+        Err(no())
+    }
+    async fn search_gifs(&self, _: &str, _: &str, _: Option<&str>) -> Result<GifPage> {
+        Err(no())
+    }
+    async fn send_gif(
+        &self,
+        _: &str,
+        _: &str,
+        _: &GifItem,
+        _: Option<&str>,
+        _: &SendOptions,
+    ) -> Result<Message> {
         Err(no())
     }
 }

@@ -178,6 +178,10 @@ export const ownAppSteps = [
     const reached = await w.page.locator('.chat-row').evaluateAll(rows => rows.filter(row => row.checkVisibility() || row.closest('[inert]') === null).length)
     if (reached > 0 || text.includes(w.titleOf({ kind: 'direct' }))) throw new Error(`behind the lock: ${reached} rows, ${JSON.stringify(text)}`)
   }],
+  [/^A lets notifications show names while the app is locked$/u, async w => {
+    await lockPart(await general(w)).getByLabel('Show names and text in notifications while locked', { exact: true }).check()
+    await closeSettings(w)
+  }],
   [/^A enters the PIN "([^"]*)"$/u, async (w, a) => unlockWith(w, 'PIN', a.text(0))],
   [/^the lock says "([^"]*)"$/u, async (w, a) => eventually(SLOW, async () => {
     const seen = await locked(w).textContent()

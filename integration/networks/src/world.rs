@@ -489,9 +489,9 @@ impl World {
         self.run.capabilities.has(capability)
     }
 
-    /// A text as sent in this scenario.
+    /// A text as sent in this scenario, its markers the network's own.
     pub fn tag(&self, text: &str) -> String {
-        self.nonce.tag(text)
+        self.nonce.tag(&crate::text::marked(text, self.a.markup()))
     }
 
     /// Whether a network text is the scenario's `name`.

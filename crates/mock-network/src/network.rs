@@ -432,8 +432,13 @@ impl MockNetwork {
         Ok(state.view_message(chat, m, Who::device(id)))
     }
 
-    fn content(text: &str, reply_to: Option<&str>, options: &SendOptions) -> Result<Content> {
-        let mut content = Content::text(text);
+    fn content(
+        &self,
+        text: &str,
+        reply_to: Option<&str>,
+        options: &SendOptions,
+    ) -> Result<Content> {
+        let mut content = Content::written(self.inner.pose, text);
         content.reply_to = reply_to.map(mid).transpose()?;
         content.silent = options.silent;
         content.schedule = options.schedule;
@@ -477,7 +482,7 @@ impl MockNetwork {
         media.destruct = upload
             .self_destruct
             .map(|after| Destruct { after, left: 0 });
-        let mut content = Content::text(&upload.caption);
+        let mut content = Content::written(state.pose, &upload.caption);
         media.caption = content.text.clone();
         content.media = Some(media);
         content.reply_to = upload.reply_to.as_deref().map(mid).transpose()?;
@@ -982,7 +987,8 @@ impl Network for MockNetwork {
         options: &SendOptions,
     ) -> Result<Message> {
         let (key, thread) = self.chat(id, chat_id)?;
-        let mut content = Self::content(text, reply_to, options)?;
+        let mut content = self.content(text, reply_to, options)?;
+        self.answer_in(id, &mut content, options)?;
         self.send(|state| {
             state.dress_content(&mut content, options);
             let message_id = state.post(Who::device(id), &key, thread, content)?;
@@ -1002,7 +1008,12 @@ impl Network for MockNetwork {
         let Some(upto) = upto else {
             return Ok(());
         };
-        self.write(|state| state.read(Who::device(id), &key, upto))
+        // A reaction is seen with its message, one read long before too.
+        let ids: Vec<u64> = message_ids.iter().filter_map(|m| mid(m).ok()).collect();
+        self.write(|state| {
+            state.see_reactions(&key, Some(&ids))?;
+            state.read(Who::device(id), &key, upto)
+        })
     }
 
     async fn react(
@@ -1060,10 +1071,13 @@ impl Network for MockNetwork {
                 can_reply: !reader,
                 can_translate: self.has(v::TRANSLATE) && !mine && !m.text.is_empty(),
                 can_pin: self.has(v::PIN_MESSAGES) && !reader,
-                reactions: ["👍", "❤", "🔥", "🥰", "👏", "😁", "🤔", "😢"]
-                    .into_iter()
-                    .map(String::from)
-                    .collect(),
+                reactions: [
+                    "👍", "❤", "🔥", "🥰", "👏", "😁", "🤔", "😢", "🎉", "🤩", "🙏", "👎", "😱",
+                    "💯", "🤣", "⚡", "🏆", "💔", "🤨", "😐",
+                ]
+                .into_iter()
+                .map(String::from)
+                .collect(),
                 can_replace: self.has(v::REPLACE_MEDIA) && Self::replaceable(m),
                 can_see_readers: self.has(v::READ_BY)
                     && mine
@@ -1136,9 +1150,18 @@ impl Network for MockNetwork {
 
     async fn send_media(&self, id: &str, chat_id: &str, upload: Upload) -> Result<Message> {
         let (key, thread) = self.chat(id, chat_id)?;
+        let extra = {
+            let mut answer = self.content("", upload.reply_to.as_deref(), &upload.options)?;
+            self.answer_in(id, &mut answer, &upload.options)?;
+            answer.extra
+        };
         if crate::manners::Sends::of(self.inner.pose).uploads_first() {
             let (content, file_id, big) = self.write(|state| {
-                let content = Self::upload_content(state, &upload)?;
+                let mut content = Self::upload_content(state, &upload)?;
+                if extra.reply_from.is_some() {
+                    content.reply_to = None;
+                }
+                content.extra = extra;
                 let file_id = content.media.as_ref().map_or(0, |m| m.file_id);
                 Ok((content, file_id, Self::big(state, file_id)))
             })?;
@@ -1155,6 +1178,10 @@ impl Network for MockNetwork {
         let (message, big) = self
             .send(|state| {
                 let mut content = Self::upload_content(state, &upload)?;
+                if extra.reply_from.is_some() {
+                    content.reply_to = None;
+                }
+                content.extra = extra;
                 let file_id = content.media.as_ref().map_or(0, |m| m.file_id);
                 let big = Self::big(state, file_id);
                 // A big file goes up over time: the message stays sending,
@@ -1199,12 +1226,7 @@ impl Network for MockNetwork {
     }
 
     fn markup(&self) -> crm_chat_network::Markup {
-        match self.inner.pose {
-            crm_chat_core::Network::Telegram => crm_chat_network::Markup::Telegram,
-            crm_chat_core::Network::WhatsApp => crm_chat_network::Markup::WhatsApp,
-            crm_chat_core::Network::Discord => crm_chat_network::Markup::Discord,
-            _ => crm_chat_network::Markup::Plain,
-        }
+        crate::format::markup_of(self.inner.pose)
     }
 
     async fn set_push_address(&self, id: &str, address: Option<PushAddress>) -> Result<()> {
@@ -1430,6 +1452,37 @@ impl Network for MockNetwork {
     /// `own_photos.rs`.
     fn own_photos(&self) -> Option<&dyn crm_chat_network::OwnPhotos> {
         self.has(v::OWN_PHOTOS).then_some(self as _)
+    }
+    /// `chat_view.rs`, as all of these.
+    fn unseen_marks(&self) -> Option<&dyn crm_chat_network::Unseen> {
+        (self.has(v::UNSEEN_MENTIONS) || self.has(v::UNSEEN_REACTIONS)).then_some(self as _)
+    }
+    fn name_people(&self) -> Option<&dyn crm_chat_network::NamePeople> {
+        self.has(v::SUGGEST_MENTIONS).then_some(self as _)
+    }
+    fn known_hashtags(&self) -> Option<&dyn crm_chat_network::Hashtags> {
+        self.has(v::HASHTAGS).then_some(self as _)
+    }
+    fn reactors(&self) -> Option<&dyn crm_chat_network::WhoReacted> {
+        self.has(v::WHO_REACTED).then_some(self as _)
+    }
+    fn quick_react(&self) -> Option<&dyn crm_chat_network::QuickReaction> {
+        self.has(v::QUICK_REACTION).then_some(self as _)
+    }
+    fn streaming(&self) -> Option<&dyn crm_chat_network::Streaming> {
+        self.has(v::STREAMING).then_some(self as _)
+    }
+    fn gifs(&self) -> Option<&dyn crm_chat_network::Gifs> {
+        self.has(v::GIFS).then_some(self as _)
+    }
+    fn any_reaction(&self) -> bool {
+        self.has(v::ANY_REACTION)
+    }
+    fn quotes_parts(&self) -> bool {
+        self.has(v::QUOTE_REPLIES)
+    }
+    fn replies_elsewhere(&self) -> bool {
+        self.has(v::REPLY_ELSEWHERE)
     }
     /// `people.rs`.
     fn member_lists(&self) -> Option<&dyn crm_chat_network::GroupMembers> {
@@ -2639,11 +2692,27 @@ impl Stickers for MockNetwork {
         sticker: StickerItem,
         reply_to: Option<&str>,
     ) -> Result<Message> {
+        let options = SendOptions::default();
+        self.send_sticker_as(id, chat_id, sticker, reply_to, &options)
+            .await
+    }
+
+    async fn send_sticker_as(
+        &self,
+        id: &str,
+        chat_id: &str,
+        sticker: StickerItem,
+        reply_to: Option<&str>,
+        options: &SendOptions,
+    ) -> Result<Message> {
         let (key, thread) = self.chat(id, chat_id)?;
-        let reply_to = reply_to.map(mid).transpose()?;
+        let mut answer = self.content("", reply_to, options)?;
+        self.answer_in(id, &mut answer, options)?;
         self.send(|state| {
-            let mut content = sticker_content(state, &sticker);
-            content.reply_to = reply_to;
+            let content = Content {
+                media: sticker_content(state, &sticker).media,
+                ..answer
+            };
             state
                 .world
                 .recent_stickers

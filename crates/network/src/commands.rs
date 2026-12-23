@@ -3,6 +3,7 @@
 //! worker (`crates/telegram-web`) both ask here, with the page's camelCase
 //! arguments.
 
+use base64::Engine as _;
 use crm_chat_core::{PasswordChange, Proxy, StorageClear};
 use serde::de::DeserializeOwned;
 use serde::Serialize;
@@ -18,6 +19,22 @@ pub const COMMANDS: &[&str] = &[
     "set_role",
     "set_refused",
     "set_slow_mode",
+    // The chat view.
+    "unseen",
+    "see_all",
+    "mentionable",
+    "hashtags",
+    "who_reacted",
+    "quick_reaction",
+    "set_quick_reaction",
+    "file_piece",
+    "stop_streaming",
+    "video_qualities",
+    "saved_gifs",
+    "save_gif",
+    "unsave_gif",
+    "search_gifs",
+    "send_gif",
     "hide_online",
     // The account's settings (`settings.rs`).
     "devices",
@@ -436,6 +453,102 @@ async fn call(n: &dyn Network, command: &str, a: &Args<'_>) -> Result<Value> {
                 .whole_message(&a.id()?, &a.chat()?, &a.message()?)
                 .await?,
         ),
+        "unseen" => json(
+            has(n.unseen_marks(), v::UNSEEN_MENTIONS)?
+                .unseen(&a.id()?, &a.chat()?, a.req("kind")?)
+                .await?,
+        ),
+        "see_all" => json(
+            has(n.unseen_marks(), v::UNSEEN_MENTIONS)?
+                .see_all(&a.id()?, &a.chat()?, a.req("kind")?)
+                .await?,
+        ),
+        "mentionable" => json(
+            has(n.name_people(), v::SUGGEST_MENTIONS)?
+                .mentionable(&a.id()?, &a.chat()?, &a.text("query")?)
+                .await?,
+        ),
+        "hashtags" => json(
+            has(n.known_hashtags(), v::HASHTAGS)?
+                .hashtags(&a.id()?, &a.text("prefix")?)
+                .await?,
+        ),
+        "who_reacted" => json(
+            has(n.reactors(), v::WHO_REACTED)?
+                .who_reacted(
+                    &a.id()?,
+                    &a.chat()?,
+                    &a.text("messageId")?,
+                    a.opt::<String>("emoji")?.as_deref(),
+                    a.opt::<String>("from")?.as_deref(),
+                )
+                .await?,
+        ),
+        "quick_reaction" => json(
+            has(n.quick_react(), v::QUICK_REACTION)?
+                .quick_reaction(&a.id()?)
+                .await?,
+        ),
+        "set_quick_reaction" => json(
+            has(n.quick_react(), v::QUICK_REACTION)?
+                .set_quick_reaction(&a.id()?, &a.text("emoji")?)
+                .await?,
+        ),
+        // For a page that plays by itself what comes (the website's media
+        // worker). The apps' own servers ask the trait.
+        "file_piece" => {
+            let piece = has(n.streaming(), v::STREAMING)?
+                .file_piece(
+                    &a.id()?,
+                    a.req("fileId")?,
+                    a.req("offset")?,
+                    a.req("length")?,
+                )
+                .await?;
+            let data = base64::engine::general_purpose::STANDARD.encode(&piece.bytes);
+            Ok(serde_json::json!({ "data": data, "total": piece.total }))
+        }
+        "stop_streaming" => json(
+            has(n.streaming(), v::STREAMING)?
+                .stop_streaming(&a.id()?, a.req("fileId")?)
+                .await?,
+        ),
+        "video_qualities" => json(
+            has(n.streaming(), v::STREAMING)?
+                .video_qualities(&a.id()?, &a.chat()?, &a.text("messageId")?)
+                .await?,
+        ),
+        "saved_gifs" => json(has(n.gifs(), v::GIFS)?.saved_gifs(&a.id()?).await?),
+        "save_gif" => json(
+            has(n.gifs(), v::GIFS)?
+                .save_gif(&a.id()?, &a.chat()?, &a.text("messageId")?)
+                .await?,
+        ),
+        "unsave_gif" => json(
+            has(n.gifs(), v::GIFS)?
+                .unsave_gif(&a.id()?, &a.req("gif")?)
+                .await?,
+        ),
+        "search_gifs" => json(
+            has(n.gifs(), v::GIFS)?
+                .search_gifs(
+                    &a.id()?,
+                    &a.text("query")?,
+                    a.opt::<String>("from")?.as_deref(),
+                )
+                .await?,
+        ),
+        "send_gif" => json(
+            has(n.gifs(), v::GIFS)?
+                .send_gif(
+                    &a.id()?,
+                    &a.chat()?,
+                    &a.req("gif")?,
+                    a.opt::<String>("replyTo")?.as_deref(),
+                    &a.opt("options")?.unwrap_or_default(),
+                )
+                .await?,
+        ),
         "hide_online" => json(
             has(n.online_status(), v::HIDE_ONLINE)?
                 .hide_online(&a.id()?, &a.chat()?, a.req("hidden")?)
@@ -704,7 +817,6 @@ mod tests {
             "toChatId": "a:c",
             "messageIds": ["1"],
             "how": {"hideSender": true},
-            "query": {"text": "x"},
             "date": 5,
             "optionId": 0,
             "button": "0.0",
@@ -712,7 +824,13 @@ mod tests {
             "done": true,
             "effect": "1",
             "emoji": "🎲",
-            "upload": {"kind": "photo", "name": "a.jpg", "data": ""}
+            "upload": {"kind": "photo", "name": "a.jpg", "data": ""},
+            "kind": "mention",
+            "prefix": "",
+            "fileId": 1,
+            "offset": 0,
+            "length": 1,
+            "gif": {"id": "1", "fileId": 1, "mime": "video/mp4", "width": 1, "height": 1}
         }"#,
             )
             .expect("arguments"),
@@ -724,6 +842,13 @@ mod tests {
             } else {
                 given.remove("from");
             }
+            // What is searched for in full, or a few letters.
+            let query = if *command == "find_messages" {
+                serde_json::json!({ "text": "x" })
+            } else {
+                "x".into()
+            };
+            given.insert("query".into(), query);
             let answer = answer(&network, command, &given).await.expect(command);
             if let Err(error) = answer {
                 let text = error.to_string();

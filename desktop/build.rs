@@ -21,6 +21,7 @@ fn permissions(listed: &[&str]) -> &'static str {
         &[
             "test_shown_notices",
             "test_shown_reminders",
+            "test_desktop_notices",
             "test_advance_clock",
         ],
     ]
@@ -84,6 +85,7 @@ fn main() {
             "telegram_file_path",
             "telegram_save_file",
             "media_server",
+            "media_stream",
             "telegram_file",
             "telegram_send_media",
             "telegram_upload_part",
@@ -132,6 +134,10 @@ fn main() {
             "take_notified_chat",
             "desktop_settings",
             "set_desktop_settings",
+            "desktop_notify",
+            "desktop_close_notice",
+            "desktop_waiting",
+            "desktop_window",
             "desktop_lock_state",
             "telegram_open_content",
             "telegram_shared_media",
