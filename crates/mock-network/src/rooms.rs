@@ -55,7 +55,6 @@ pub struct Room {
     pub badge: Option<Badge>,
     pub birthday: Option<Birthday>,
     pub shop: Option<Shop>,
-    pub note: String,
     /// Those who let nobody add them, and those sent an invite.
     pub shy: BTreeSet<String>,
     pub invited: BTreeSet<String>,
@@ -793,18 +792,19 @@ impl ClearHistory for MockNetwork {
             if theirs {
                 let chat = state.chat_mut(&key)?;
                 chat.messages.retain(|m| !gone.contains(&m.id));
-                state.tell_a(|_, account| {
-                    let who = Who::device(account);
-                    Some(LiveEvent::Deleted {
-                        chat_id: State::chat_id(who, &key, None),
-                        message_ids: gone.iter().map(ToString::to_string).collect(),
-                        kept: Vec::new(),
-                        expired: Vec::new(),
-                    })
-                });
             } else {
                 state.delete(who, &key, &gone, everyone)?;
             }
+            // `delete` tells the other devices, as a page takes off itself the
+            // messages it picked. Which ones a cleared chat had, it is told.
+            state.tell_a(|_, account| {
+                (theirs || account == id).then(|| LiveEvent::Deleted {
+                    chat_id: State::chat_id(Who::device(account), &key, None),
+                    message_ids: gone.iter().map(ToString::to_string).collect(),
+                    kept: Vec::new(),
+                    expired: Vec::new(),
+                })
+            });
             state.refresh(&key);
             Ok(())
         })
@@ -944,15 +944,6 @@ impl Related for MockNetwork {
                 chats,
                 next: None,
             })
-        })
-    }
-
-    async fn set_note(&self, id: &str, chat_id: &str, text: &str) -> Result<()> {
-        let (key, _) = self.chat(id, chat_id)?;
-        self.write(|state| {
-            other_in(state.chat(&key)?)?;
-            state.chat_mut(&key)?.room.note = text.trim().to_owned();
-            Ok(())
         })
     }
 }
@@ -1115,7 +1106,6 @@ fn change(network: &MockNetwork, op: &str, body: &Value) -> Result<Value> {
                     "log": chat.room.log,
                     "topics": chat.room.topics,
                     "topicNames": chat.topics,
-                    "note": chat.room.note,
                 }));
             }
         }
@@ -1324,11 +1314,19 @@ mod tests {
             .await
             .expect("no such day");
         assert_eq!(kept(&network), before);
+        let _ = network.updates(A, true).await.expect("drained");
         network
-            .clear_history(A, &direct, 0, 0, true)
+            .clear_history(A, &direct, 0, 0, false)
             .await
             .expect("cleared");
         assert_eq!(kept(&network), 0);
+        // The device that cleared it hears which messages went.
+        let events = network.updates(A, false).await.expect("events");
+        let told = events.iter().find_map(|event| match event {
+            LiveEvent::Deleted { message_ids, .. } => Some(message_ids.len()),
+            _ => None,
+        });
+        assert_eq!(told, Some(before));
     }
 
     #[tokio::test]
@@ -1371,18 +1369,13 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn a_profile_tells_of_common_groups_and_keeps_a_note() {
+    async fn a_profile_tells_of_common_groups() {
         let network = online("related").await;
         let direct = network.read(|_| {
             let who = Who::device(A);
             State::chat_id(who, crate::world::keys::DIRECT, None)
         });
-        network
-            .set_note(A, &direct, "met in May")
-            .await
-            .expect("kept");
         let profile = network.chat_profile(A, &direct).await.expect("profile");
-        assert_eq!(profile.note, "met in May");
         let groups = network.common_groups(A, &direct, None).await;
         let groups = groups.expect("groups");
         assert_eq!(groups.total, profile.common);

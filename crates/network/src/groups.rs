@@ -24,6 +24,7 @@ pub trait WriteRules: MaybeSendSync {
 #[cfg_attr(not(target_os = "emscripten"), async_trait)]
 #[cfg_attr(target_os = "emscripten", async_trait(?Send))]
 pub trait Moderation: MaybeSendSync {
+
     /// Makes `user` an admin, a plain member again, limited or banned;
     /// `Role::Left` removes someone who may come back.
     async fn set_role(&self, id: &str, chat_id: &str, user: &str, role: Role) -> Result<()>;
@@ -38,6 +39,13 @@ pub trait Moderation: MaybeSendSync {
     /// Seconds between two messages of a plain member; 0 turns it off. The
     /// network may take only some numbers.
     async fn set_slow_mode(&self, id: &str, chat_id: &str, seconds: i32) -> Result<()>;
+
+    /// Whether admins say what plain members may do (`groupRules`):
+    /// [`group_rules`](Self::group_rules) and
+    /// [`set_refused`](Self::set_refused). By default they do.
+    fn rules(&self) -> bool {
+        true
+    }
 
     /// Whether there is a slow mode (`slowMode`). By default there is.
     fn slows(&self) -> bool {

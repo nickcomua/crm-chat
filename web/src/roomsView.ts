@@ -379,6 +379,7 @@ const memberView = (
   }
   const channel = kindIn(model, chatId) === 'Channel'
   const role = field(panel, 'role')
+
   const roles: ReadonlyArray<readonly [string, string]> = [
     ['Member', channel ? 'Subscriber' : 'Member'],
     ...(may(model, chatId, 'AddAdmins') ? [['Admin', 'Admin'] as const] : []),
@@ -425,6 +426,7 @@ const memberView = (
     role === 'Restricted' || role === 'Banned'
       ? select(panel, 'span', 'For how long', SPANS, h)
       : null,
+
     channel ||
     role === 'Banned' ||
     !canInChat(model, chatId, 'memberTags') ||
@@ -784,11 +786,6 @@ const chatsView = (panel: RoomPanel, h: H): ReadonlyArray<Child> => [
       ),
     ),
   more(panel, h),
-]
-
-const noteView = (panel: RoomPanel, h: H): ReadonlyArray<Child> => [
-  longText(panel, 'text', 'Only you see this note', h),
-  submit(panel, 'Save', h),
 ]
 
 // Folders.
@@ -1158,8 +1155,6 @@ const body = (model: Model, panel: RoomPanel, h: H): ReadonlyArray<Child> => {
     case 'common':
     case 'similar':
       return chatsView(panel, h)
-    case 'note':
-      return noteView(panel, h)
     case 'folders':
       return foldersView(model, panel, h)
     case 'folder':
@@ -1274,7 +1269,7 @@ export const profileRooms = (model: Model, chat: Chat, h: H) => {
       'permissions',
       viewTitle.permissions,
       chat.kind === 'Group' &&
-        offers('moderation') &&
+        offers('groupRules') &&
         may(model, chatId, 'Ban'),
     ],
     [
@@ -1297,11 +1292,6 @@ export const profileRooms = (model: Model, chat: Chat, h: H) => {
       'similar',
       viewTitle.similar,
       chat.kind === 'Channel' && offers('related'),
-    ],
-    [
-      'note',
-      (info?.note ?? '') === '' ? 'Add a note' : 'Change the note',
-      chat.kind === 'Dialog' && offers('related'),
     ],
     [
       'clear',
@@ -1346,8 +1336,7 @@ export const shopFacts = (
         ['Catalogue', shop.catalogue],
       ]
 
-/** A person's birthday, this account's note and their business, for the
- *  profile's facts. */
+/** A person's birthday and business, for the profile's facts. */
 export const personFacts = (
   model: Model,
   chatId: string,
@@ -1355,7 +1344,6 @@ export const personFacts = (
   const info = model.chatInfos[chatId]
   return [
     ['Birthday', birthdayLabel(info?.birthday)],
-    ['Note, only you see it', info?.note ?? ''],
     ...shopFacts(info?.shop, info?.bio ?? ''),
   ]
 }

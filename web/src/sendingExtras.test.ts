@@ -9,10 +9,12 @@ import { expect, test } from 'vitest'
 
 import type { Article } from './articleSchema'
 import { LoadArticle, titleOf } from './articleView'
-import { PressBotButton } from './bots'
+import { LoadBots } from './botCalls'
+import { PressBotButton, RunBotCommand, commandIn } from './bots'
 import { MarkTask } from './cardsView'
 import type { ChatLine, StoredFace } from './chatFace'
-import type { Extras } from './extrasSchema'
+import { SetMessagePinned } from './commands'
+import type { Extras, ExtrasState } from './extrasSchema'
 import { FindDay, FindMessages, dayStart, queryOf } from './finder'
 import type { FinderAsk } from './finderSchema'
 import { LoadLinkCard, firstLink } from './linkCard'
@@ -138,12 +140,34 @@ test('pinning asks whether to tell everyone', () => {
       .send(Message.AskedPin({ chatId: 'a:1', messageId: '1' }))
       .send(Message.ToggledPinNotice())
       .send(Message.ConfirmedPin())
-      .resolve(PinWithNotice, Message.CompletedQuietly())
+      .resolve(PinWithNotice, Message.ChangedPin({ chatId: 'a:1' }))
+      // What is pinned now is asked for: nothing else says so here.
+      .resolve(
+        LoadPins,
+        Message.LoadedPins({
+          chatId: 'a:1',
+          lines: [line('2', 'later'), line('1', 'first')],
+        }),
+      )
+    expect(s.model.pins.lines.map(({ id }) => id)).toEqual(['2', '1'])
+    expect(s.model.pinnedBar['a:1']?.id).toBe('2')
+    // The newest unpinned from here: the one left is in the bar.
+    s.send(
+      Message.ClickedPinMessage({
+        chatId: 'a:1',
+        messageId: '2',
+        pinned: false,
+      }),
+    )
+      .resolve(SetMessagePinned, Message.ChangedPin({ chatId: 'a:1' }))
+      .resolve(
+        LoadPins,
+        Message.LoadedPins({ chatId: 'a:1', lines: [line('1', 'first')] }),
+      )
     expect(s.model.pinnedBar['a:1']?.id).toBe('1')
     // A page of pins of a chat left since changes nothing.
     s.send(Message.LoadedPins({ chatId: 'a:9', lines: [line('8', 'x')] }))
-    expect(s.model.pins.lines).toEqual([])
-    expect(LoadPins).toBeDefined()
+    expect(s.model.pins.chatId).toBe('a:1')
   }).pipe(Effect.scoped, Effect.runSync)
 })
 
@@ -373,4 +397,73 @@ test('a page is read in the app, its parts unfold', () => {
       .toBeAbsent()
     expect(LoadArticle).toBeDefined()
   }).pipe(Effect.scoped, Effect.runSync)
+})
+
+const server = (menus: ExtrasState['menus'] = {}): Model =>
+  UiStruct.evolve(open([line('1', 'hi')]), {
+    accounts: accounts =>
+      accounts.map(account => ({ ...account, network: 'discord' as const })),
+    extras: state => ({ ...state, menus }),
+  })
+
+const ban = {
+  command: '/ban',
+  about: 'Sends someone away',
+  options: [
+    { name: 'user', about: 'Who', required: true },
+    { name: 'reason', about: 'Why', required: false },
+  ],
+}
+
+test('a command begun asks which there are, and one picked is filled in', () => {
+  Effect.gen(function* () {
+    const s = yield* Story.make(App, {})
+    s.given(server())
+    s.send(Message.UpdatedDraft({ value: '/' })).resolve(
+      LoadBots,
+      Message.LoadedBots({
+        chatId: 'a:1',
+        menu: { commands: [ban], about: '', start: false },
+      }),
+    )
+    s.send(Message.ClickedCommand({ command: '/ban' }))
+    expect(s.model.draft).toBe('/ban user:')
+    s.send(Message.UpdatedDraft({ value: '/ban user:@ann' }))
+    s.send(Message.ClickedCommandOption({ name: 'reason' }))
+    expect(s.model.draft).toBe('/ban user:@ann reason:')
+  }).pipe(Effect.scoped, Effect.runSync)
+})
+
+test('a command is run, not sent, and a refused one is back in the field', () => {
+  Effect.gen(function* () {
+    const menu = { commands: [ban], about: '', start: false }
+    const s = yield* Story.make(App, {})
+    s.given({ ...server({ 'a:1': menu }), draft: '/ban' })
+    s.send(Message.SubmittedDraft({ value: '/ban' }))
+    expect(s.model.draft).toBe('')
+    s.resolve(
+      RunBotCommand,
+      Message.FailedSend({
+        id: 'a:1',
+        text: '/ban',
+        error: '/ban also needs user',
+      }),
+    )
+    expect(s.model.draft).toBe('/ban')
+    expect(s.model.error).toBe('/ban also needs user')
+  }).pipe(Effect.scoped, Effect.runSync)
+})
+
+test('the longest command that fits is meant', () => {
+  const menu = {
+    commands: [
+      { command: '/set', about: '' },
+      { command: '/set word', about: '' },
+    ],
+    about: '',
+    start: false,
+  }
+  expect(commandIn(menu, '/set word hello')?.command).toBe('/set word')
+  expect(commandIn(menu, '/set wording')?.command).toBe('/set')
+  expect(commandIn(menu, '/settings')).toBeUndefined()
 })

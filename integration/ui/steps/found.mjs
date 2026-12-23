@@ -281,6 +281,31 @@ export const foundSteps = [
     },
   ],
   [
+    'A gives itself the note {text}',
+    async (w, a) => {
+      const panel = await openStatus(w)
+      await panel.getByRole('textbox', { name: 'Status text', exact: true }).fill(a.text(0))
+      await submit(panel, 'Save')
+      await closeSettings(w)
+    },
+  ],
+  [
+    "A's own note is {text}",
+    async (w, a) => {
+      const panel = await openStatus(w)
+      await eventually(
+        a.bound(),
+        async () => {
+          const words = await panel.getByRole('textbox', { name: 'Status text', exact: true }).inputValue()
+          return words === a.text(0) || { seen: words }
+        },
+        `the note reads ${JSON.stringify(a.text(0))}`,
+      )
+      await close(panel)
+      await closeSettings(w)
+    },
+  ],
+  [
     'A notes {text} on B',
     async (w, a) => {
       const panel = await openNote(w)

@@ -101,6 +101,8 @@ pub struct Client {
     /// The page where Instagram wants the person to do something, once it
     /// said so. This client asks for nothing more then.
     asks: tokio::sync::watch::Sender<Option<String>>,
+    /// The socket this account's typing is told over.
+    teller: crate::typing::Teller,
 }
 
 #[derive(Debug, Clone, Default)]
@@ -181,6 +183,36 @@ impl Upload {
     }
 }
 
+/// The chat a message is sent on from.
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct Origin<'a> {
+    /// The thread's long legacy id.
+    pub thread: &'a str,
+    /// The message was this account's.
+    pub own: bool,
+}
+
+/// A text to send.
+#[derive(Debug, Clone, Default)]
+pub(crate) struct Outgoing<'a> {
+    pub text: &'a str,
+    /// The message it answers.
+    pub reply_to: Option<&'a str>,
+    /// Where it is sent on from.
+    pub from: Option<Origin<'a>>,
+    /// Who is named in it, and where.
+    pub mentions: &'a [api::MentionRange],
+}
+
+impl<'a> Outgoing<'a> {
+    pub fn text(text: &'a str) -> Self {
+        Self {
+            text,
+            ..Self::default()
+        }
+    }
+}
+
 fn empty_connection<T>() -> api::Connection<T> {
     api::Connection {
         edges: Vec::new(),
@@ -240,11 +272,12 @@ impl Client {
             live: Mutex::new(LiveConfig::default()),
             shown: Mutex::new(HashSet::new()),
             asks: tokio::sync::watch::Sender::new(None),
+            teller: crate::typing::Teller::default(),
         })
     }
 
     /// Instagram wants the person first: nothing goes out any more.
-    fn stopped(&self) -> Result<(), Error> {
+    pub(crate) fn stopped(&self) -> Result<(), Error> {
         match &*self.asks.borrow() {
             Some(page) => Err(Error::Checkpoint(page.clone())),
             None => Ok(()),
@@ -306,6 +339,24 @@ impl Client {
         }
     }
 
+    /// The people a kept chat list has.
+    pub(crate) fn recall<'a>(&self, users: impl Iterator<Item = &'a crate::model::User>) {
+        if let Some(people) = self.people.lock().expect("people lock").as_mut() {
+            users.for_each(|user| people.recall(user));
+        }
+    }
+
+    /// The id messages know someone of `chat_id` by, read from the chat
+    /// when not known yet; "" when Instagram does not say.
+    pub(crate) async fn interop_of(&self, chat_id: &str, user_id: &str) -> Result<String, Error> {
+        let known = |people: &People| people.interop_of(user_id).map(str::to_owned);
+        if let Some(interop) = known(&self.people()?) {
+            return Ok(interop);
+        }
+        self.history(chat_id, None, 1).await?;
+        Ok(known(&self.people()?).unwrap_or_default())
+    }
+
     /// Who this account is in messages, and its mailbox, as the chat list
     /// said ("" before it was read).
     pub(crate) fn learned(&self) -> (String, String) {
@@ -334,6 +385,21 @@ impl Client {
     /// The account's HTTP client, for development tools.
     pub fn http(&self) -> &Http {
         &self.http
+    }
+
+    pub(crate) fn gateway(&self) -> &Url {
+        &self.gateway
+    }
+
+    pub(crate) fn teller(&self) -> &crate::typing::Teller {
+        &self.teller
+    }
+
+    /// The gateway's app id and the page's device id, "" before the page
+    /// was loaded.
+    pub(crate) fn gateway_ids(&self) -> (String, String) {
+        let live = self.live.lock().expect("live lock");
+        (live.app_id.clone(), live.device_id.clone())
     }
 
     /// Instagram's user id of this account.
@@ -812,7 +878,7 @@ impl Client {
     }
 
     /// A thread's long legacy id, read from the thread when not known yet.
-    async fn legacy_id(&self, chat_id: &str) -> Result<String, Error> {
+    pub(crate) async fn legacy_id(&self, chat_id: &str) -> Result<String, Error> {
         let known = || {
             self.threads
                 .lock()
@@ -846,6 +912,7 @@ impl Client {
     ) -> Result<HistoryPage, Error> {
         self.show(chat_id);
         let mut people = self.people()?;
+        let (mut pinned, mut admins) = (None, None);
         let connection = match cursor {
             None => {
                 let data: api::ThreadData = self
@@ -872,6 +939,11 @@ impl Client {
                     thread.thread_fbid.clone(),
                     thread.thread_id.clone().unwrap_or_default(),
                 );
+                admins = thread.admin_user_ids;
+                pinned = thread.pinned_messages.map(|pins| {
+                    let ids = pins.iter().filter_map(api::chats::PinnedMessage::mid);
+                    ids.map(str::to_owned).collect()
+                });
                 thread.slide_messages.unwrap_or_else(empty_connection)
             }
             Some(cursor) => {
@@ -897,6 +969,14 @@ impl Client {
                     .unwrap_or_else(empty_connection)
             }
         };
+        if cursor.is_none() && pinned.is_none() {
+            // Then what the messages themselves say.
+            let marked = connection
+                .edges
+                .iter()
+                .filter(|edge| edge.node.is_pinned == Some(true));
+            pinned = Some(marked.map(|edge| edge.node.mid().to_owned()).collect());
+        }
         let messages = connection
             .edges
             .iter()
@@ -908,7 +988,12 @@ impl Client {
             .page_info
             .filter(|p| p.has_next_page)
             .and_then(|p| p.end_cursor);
-        Ok(HistoryPage { messages, cursor })
+        Ok(HistoryPage {
+            messages,
+            cursor,
+            pinned,
+            admins,
+        })
     }
 
     /// The id Direct's messaging knows this account by (its interop
@@ -936,27 +1021,25 @@ impl Client {
                 "Instagram makes a group of at least two other people".into(),
             ));
         }
+        // The page knows people by their user ids.
+        let people = self.people()?;
+        let members: Vec<String> = members
+            .iter()
+            .map(|member| people.interop_of(member).unwrap_or(member).to_owned())
+            .collect();
         let otid = offline_threading_id();
         let data: api::CreateGroupData = self
             .graphql(
                 api::CREATE_GROUP,
                 &api::CreateGroupVariables {
-                    recipient_eimu_fbids: members,
+                    recipient_eimu_fbids: &members,
                     offline_threading_id: &otid,
                     entry_point: None,
                 },
             )
             .await?;
         let thread = data.xig_ig_direct_create_thread.id;
-        let _: serde_json::Value = self
-            .graphql(
-                api::RENAME_THREAD,
-                &api::RenameThreadVariables {
-                    thread_fbid: &thread,
-                    new_title: title,
-                },
-            )
-            .await?;
+        self.rename(&thread, title).await?;
         Ok(thread)
     }
 
@@ -981,7 +1064,11 @@ impl Client {
         text: &str,
         reply_to: Option<&str>,
     ) -> Result<String, Error> {
-        self.send_text_as(&offline_threading_id(), chat_id, text, reply_to)
+        let text = Outgoing {
+            reply_to,
+            ..Outgoing::text(text)
+        };
+        self.send_text_as(&offline_threading_id(), chat_id, &text)
             .await
     }
 
@@ -992,8 +1079,7 @@ impl Client {
         &self,
         otid: &str,
         chat_id: &str,
-        text: &str,
-        reply_to: Option<&str>,
+        text: &Outgoing<'_>,
     ) -> Result<String, Error> {
         self.show(chat_id);
         let data: api::SendTextData = self
@@ -1005,16 +1091,16 @@ impl Client {
                     recipient_igids: None,
                     replied_to_client_context: None,
                     replied_to_item_id: None,
-                    reply_to_message_id: reply_to,
+                    reply_to_message_id: text.reply_to,
                     sampled: None,
                     text: api::SensitiveString {
-                        sensitive_string_value: text,
+                        sensitive_string_value: text.text,
                     },
-                    mentions: Vec::new(),
-                    mentioned_user_ids: Vec::new(),
+                    mentions: text.mentions,
+                    mentioned_user_ids: text.mentions.iter().map(|m| m.fbid.as_str()).collect(),
                     commands: None,
-                    forwarded_from_thread_id: None,
-                    is_forwarded_from_own_message: None,
+                    forwarded_from_thread_id: text.from.map(|from| from.thread),
+                    is_forwarded_from_own_message: text.from.map(|from| from.own),
                     send_attribution: "direct_thread",
                 },
             )
@@ -1163,17 +1249,29 @@ impl Client {
         reply_to: Option<&str>,
     ) -> Result<String, Error> {
         let media = self.upload(upload).await?;
+        self.send_attachment(chat_id, &media, reply_to, None).await
+    }
+
+    /// Sends a file Instagram has: one just uploaded, or one of a message
+    /// that is sent on (`from`).
+    pub(crate) async fn send_attachment(
+        &self,
+        chat_id: &str,
+        media: &str,
+        reply_to: Option<&str>,
+        from: Option<Origin<'_>>,
+    ) -> Result<String, Error> {
         let otid = offline_threading_id();
         let data: api::SendMediaData = self
             .graphql(
                 api::SEND_MEDIA,
                 &api::SendMediaVariables {
-                    attachment_fbid: &media,
+                    attachment_fbid: media,
                     thread_id: chat_id,
                     offline_threading_id: &otid,
                     reply_to_message_id: reply_to,
-                    forwarded_from_thread_id: None,
-                    is_forwarded_from_own_message: None,
+                    forwarded_from_thread_id: from.map(|from| from.thread),
+                    is_forwarded_from_own_message: from.map(|from| from.own),
                 },
             )
             .await?;
@@ -1257,13 +1355,112 @@ impl Client {
                             continue;
                         }
                     };
-                    if let Some(event) = self.event_from(mutation, &mut read).await? {
-                        events.push(event);
-                    }
+                    events.extend(self.events_from(mutation, &mut read).await?);
                 }
             }
         }
         Ok(Some(events))
+    }
+
+    /// A message a change brings, unless it only repeats a reaction.
+    fn said(
+        &self,
+        thread_fbid: &str,
+        message: &api::SlideMessage,
+    ) -> Result<Option<crate::model::LiveEvent>, Error> {
+        if message.is_reaction_log() {
+            return Ok(None);
+        }
+        let mut people = self.people()?;
+        let message = convert::message_from(message, thread_fbid, &mut people);
+        self.keep_people(people);
+        Ok(Some(crate::model::LiveEvent::Message {
+            message: Box::new(message),
+        }))
+    }
+
+    /// A change as events: what changed of a chat comes before the line
+    /// that tells of it.
+    async fn events_from(
+        &self,
+        mutation: api::Mutation,
+        read: &mut HashMap<String, Vec<crate::model::Message>>,
+    ) -> Result<Vec<crate::model::LiveEvent>, Error> {
+        use crate::model::{ChatChange, LiveEvent};
+        let (chat_id, change, line) = match mutation {
+            api::Mutation::SlideUQPPThreadName {
+                thread_fbid,
+                thread_name,
+                message,
+            } => {
+                let name = thread_name.unwrap_or_default();
+                (thread_fbid, Some(ChatChange::Named(name)), message)
+            }
+            api::Mutation::SlideUQPPThreadImage {
+                thread_fbid,
+                thread_image,
+                message,
+            } => {
+                let picture = thread_image.and_then(|image| image.uri);
+                let picture = picture.filter(|uri| !uri.is_empty());
+                (thread_fbid, Some(ChatChange::Picture(picture)), message)
+            }
+            api::Mutation::SlideUQPPParticipantsAddedToGroupThread {
+                thread_fbid,
+                thread,
+                message,
+            } => {
+                let users = thread
+                    .and_then(|node| node.as_ig_direct_thread)
+                    .map(|thread| thread.users)
+                    .unwrap_or_default();
+                let mut people = self.people()?;
+                for user in &users {
+                    people.learn(user);
+                }
+                self.keep_people(people);
+                let me = self.user_id();
+                let came = users.iter().filter(|user| user.id != me);
+                let came: Vec<_> = came.map(convert::user_from).collect();
+                let change = (!came.is_empty()).then_some(ChatChange::Came(came));
+                (thread_fbid, change, message)
+            }
+            api::Mutation::SlideUQPPParticipantLeftGroupThread {
+                thread_fbid,
+                left_participant_fbid,
+                message,
+            } => {
+                let people = self.people()?;
+                let left = left_participant_fbid.map(|who| people.user_id(&who));
+                (thread_fbid, left.map(ChatChange::Left), message)
+            }
+            api::Mutation::SlideUQPPChangeMuteSettings {
+                thread_fbid,
+                is_muted_now,
+            } => (thread_fbid, Some(ChatChange::Muted(is_muted_now)), None),
+            api::Mutation::SlideUQPPPinnedThread {
+                thread_fbid,
+                is_pinned,
+            } => (thread_fbid, Some(ChatChange::Pinned(is_pinned)), None),
+            api::Mutation::SlideUQPPUpdateThreadTheme {
+                thread_fbid,
+                theme_data,
+            } => {
+                let theme = theme_data.and_then(|theme| theme.theme_id);
+                (thread_fbid, Some(ChatChange::Themed(theme)), None)
+            }
+            api::Mutation::SlideUQPPGenericMapAdminsKeyMutation {
+                thread_fbid,
+                message,
+            } => (thread_fbid, Some(ChatChange::Admins), message),
+            other => return Ok(self.event_from(other, read).await?.into_iter().collect()),
+        };
+        let line = match line {
+            Some(line) => self.said(&chat_id, &line)?,
+            None => None,
+        };
+        let change = change.map(|change| LiveEvent::Chat { chat_id, change });
+        Ok(change.into_iter().chain(line).collect())
     }
 
     async fn event_from(
@@ -1276,22 +1473,7 @@ impl Client {
             api::Mutation::SlideUQPPNewMessage {
                 thread_fbid,
                 message,
-            } => {
-                if message.is_reaction_log() {
-                    return Ok(None);
-                }
-                let mut people = self.people()?;
-                if let Some(sender) = &message.sender {
-                    if let Some(user) = &sender.user_dict {
-                        people.learn(user);
-                    }
-                }
-                let message = convert::message_from(&message, &thread_fbid, &mut people);
-                self.keep_people(people);
-                Some(LiveEvent::Message {
-                    message: Box::new(message),
-                })
-            }
+            } => self.said(&thread_fbid, &message)?,
             api::Mutation::SlideUQPPEditMessage {
                 thread_fbid,
                 message_id,
@@ -1383,7 +1565,17 @@ impl Client {
             } => marked_as_unread.then_some(LiveEvent::MarkedUnread {
                 chat_id: thread_fbid,
             }),
-            api::Mutation::Other => None,
+            api::Mutation::SlideUQPPPinUnpinMessage {
+                thread_fbid,
+                pinned_messages,
+                unpinned_messages,
+            } => Some(LiveEvent::Pins {
+                chat_id: thread_fbid,
+                pinned: pinned_messages.unwrap_or_default(),
+                unpinned: unpinned_messages.unwrap_or_default(),
+            }),
+            // `events_from` has the changes of a chat itself.
+            _ => None,
         })
     }
 

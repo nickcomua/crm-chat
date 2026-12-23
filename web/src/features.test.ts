@@ -2873,7 +2873,10 @@ test('a pinned message shows in its bar and can be unpinned', () => {
     expect(pendingArgs(s, 'SetMessagePinned')).toEqual([
       { accountId: 'a', chatId: 'a:1', messageId: '1048576', pinned: true },
     ])
-    s.resolve(SetMessagePinned, quiet)
+    s.resolve(SetMessagePinned, Message.ChangedPin({ chatId: 'a:1' })).resolve(
+      LoadPins,
+      Message.LoadedPins({ chatId: 'a:1', lines: [] }),
+    )
     expect(s.model.pinnedBar['a:1']?.text).toBe('Hello there')
     expect(
       s.model.faces.find(item => item.id === 'a:1')?.lines[0]?.pinned,
@@ -2884,7 +2887,9 @@ test('a pinned message shows in its bar and can be unpinned', () => {
         messageId: '1048576',
         pinned: false,
       }),
-    ).resolve(SetMessagePinned, quiet)
+    )
+      .resolve(SetMessagePinned, Message.ChangedPin({ chatId: 'a:1' }))
+      .resolve(LoadPins, Message.LoadedPins({ chatId: 'a:1', lines: [] }))
     expect(s.model.pinnedBar['a:1']).toBeUndefined()
     // Pinned elsewhere: a message this page has goes in the bar at once.
     s.send(

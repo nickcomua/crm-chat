@@ -2060,6 +2060,11 @@ const liveEvent = (value: unknown): Array<LiveEvent> => {
         : []
     case 'Contacts':
       return [LiveEvent.Contacts()]
+    case 'PersonNote':
+      return typeof value['user'] === 'string' &&
+        typeof value['text'] === 'string'
+        ? [LiveEvent.PersonNote({ user: value['user'], text: value['text'] })]
+        : []
     case 'Trouble':
       return typeof value['text'] === 'string'
         ? [

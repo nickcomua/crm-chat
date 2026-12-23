@@ -151,9 +151,8 @@ pub trait EditFolders: MaybeSendSync {
     }
 }
 
-/// What a profile leads to (`related`): the groups both are in, channels
-/// like this one, and this account's own note on a person. A profile's
-/// birthday and note come with `ChatProfile`.
+/// What a profile leads to (`related`): the groups both are in, and
+/// channels like this one. A profile's birthday comes with `ChatProfile`.
 #[cfg_attr(not(target_os = "emscripten"), async_trait)]
 #[cfg_attr(target_os = "emscripten", async_trait(?Send))]
 pub trait Related: MaybeSendSync {
@@ -168,11 +167,5 @@ pub trait Related: MaybeSendSync {
     async fn similar_channels(&self, id: &str, chat_id: &str) -> Result<NamedChats> {
         let _ = (id, chat_id);
         Ok(NamedChats::default())
-    }
-
-    /// Only this account sees it; "" removes it. By default unsupported.
-    async fn set_note(&self, id: &str, chat_id: &str, text: &str) -> Result<()> {
-        let _ = (id, chat_id, text);
-        Err(crate::Error::unsupported("note"))
     }
 }

@@ -153,6 +153,7 @@ export const roomSteps = [
   ['B is a member of the group {text}', async (w, a) => bIs(w, a.text(0), [])],
   ['B is an admin of the group {text}', async (w, a) => bIs(w, a.text(0), ['admin'])],
   ['B is an admin of the group {text} called {text}', async (w, a) => bIs(w, a.text(0), ['admin', a.text(1)])],
+
   [
     'B is not in the group {text}',
     async (w, a) => {
@@ -436,22 +437,6 @@ export const roomSteps = [
       await leave(w)
     },
   ],
-  [
-    'A notes {text} about B',
-    async (w, a) => {
-      await fill(await openPanel(w, { kind: 'direct' }, 'Add a note', 'Note'), 'Only you see this note', a.text(0))
-      await saved(w, 'Note')
-    },
-  ],
-  [
-    'A deletes the note about B',
-    async w => {
-      await fill(await openPanel(w, { kind: 'direct' }, 'Change the note', 'Note'), 'Only you see this note', '')
-      await saved(w, 'Note')
-    },
-  ],
-  ['the profile of B has the note {text}', async (w, a) => profile(w).getByText(a.text(0), { exact: true }).waitFor({ timeout: DEFAULT })],
-  ['the profile of B has no note', async w => profile(w).getByRole('button', { name: 'Add a note', exact: true }).waitFor({ timeout: DEFAULT })],
   [
     'the post {text} in the channel {text} says how many saw it',
     async (w, a) => {

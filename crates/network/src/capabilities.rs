@@ -215,6 +215,14 @@ pub trait OnlineStatus: MaybeSendSync {
         &[]
     }
 
+    /// The account can say a line of its own for a while, without being
+    /// shown as anything else (`ownNote`): [`own_status`](Self::own_status)
+    /// with its words only. What others say so is their
+    /// [`status_text`](Self::status_text).
+    fn notes(&self) -> bool {
+        false
+    }
+
     async fn own_status(&self, id: &str) -> Result<OwnStatus> {
         let _ = id;
         Err(Error::unsupported("a status of one's own"))
@@ -1018,6 +1026,14 @@ pub trait GroupAdmin: MaybeSendSync {
     /// default it does.
     fn deletes_groups(&self) -> bool {
         true
+    }
+
+    /// Adds someone to a group, where people join groups in no other way:
+    /// a network with [`Joining`] has
+    /// [`add_member`](Joining::add_member) in place of it.
+    async fn add_to_group(&self, id: &str, chat_id: &str, user: &str) -> Result<()> {
+        let _ = (id, chat_id, user);
+        Err(Error::unsupported("addMember"))
     }
 }
 

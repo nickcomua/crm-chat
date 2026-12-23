@@ -21,6 +21,7 @@
 //! | `typing` | [`Typing`](crate::Typing) | |
 //! | `presence` | [`OnlineStatus`](crate::OnlineStatus) | |
 //! | `ownStatus` | [`OnlineStatus::statuses`](crate::OnlineStatus::statuses) not empty | yes |
+//! | `ownNote` | [`OnlineStatus::notes`](crate::OnlineStatus::notes) | yes |
 //! | `pinMessages` | [`MessagePins`](crate::MessagePins) | |
 //! | `pinChats` | [`PinChats`](crate::PinChats) | yes |
 //! | `archive` | [`Archive`](crate::Archive) | yes |
@@ -86,6 +87,7 @@
 //! | `speechToText` | [`SpeechToText`](crate::SpeechToText) | yes |
 //! | `writeRules` | [`WriteRules`](crate::WriteRules) | yes |
 //! | `moderation` | [`Moderation`](crate::Moderation) | yes |
+//! | `groupRules` | [`Moderation::rules`](crate::Moderation::rules) | yes |
 //! | `slowMode` | [`Moderation::slows`](crate::Moderation::slows) | yes |
 //! | `kindRights` | [`Moderation::refuses_kinds`](crate::Moderation::refuses_kinds) | |
 //! | `limitMembers` | [`Moderation::limits_members`](crate::Moderation::limits_members) | yes |
@@ -121,6 +123,7 @@
 //! | `anyReaction` | [`Network::any_reaction`] | yes |
 //! | `streaming` | [`Streaming`](crate::Streaming) | yes |
 //! | `gifs` | [`Gifs`](crate::Gifs) | yes |
+//! | `saveGifs` | [`Gifs::saves`](crate::Gifs::saves) | yes |
 //! | `quoteReplies` | [`Network::quotes_parts`] | yes |
 //! | `replyElsewhere` | [`Network::replies_elsewhere`] | yes |
 //! | `devices` | [`Devices`](crate::Devices) | yes |
@@ -148,6 +151,8 @@
 //! | `openPolls` | [`Polls::open_polls`](crate::Polls::open_polls) | yes |
 //! | `pollPhotos` | [`Polls::poll_photos`](crate::Polls::poll_photos) | yes |
 //! | `bots` | [`Bots`](crate::Bots) | yes |
+//! | `startBots` | [`Bots::starts`](crate::Bots::starts) | |
+//! | `runCommands` | [`Bots::runs_commands`](crate::Bots::runs_commands) | yes |
 //! | `readBy` | [`Readers`](crate::Readers) | yes |
 //! | `starMessages` | [`Stars`](crate::Stars) | yes |
 //! | `linkCard` | [`LinkCards`](crate::LinkCards) | yes |
@@ -229,6 +234,7 @@ pub const ALBUMS: &str = "albums";
 pub const TYPING: &str = "typing";
 pub const PRESENCE: &str = "presence";
 pub const OWN_STATUS: &str = "ownStatus";
+pub const OWN_NOTE: &str = "ownNote";
 pub const PIN_MESSAGES: &str = "pinMessages";
 pub const PIN_CHATS: &str = "pinChats";
 pub const ARCHIVE: &str = "archive";
@@ -294,6 +300,7 @@ pub const PHONE_BOOK: &str = "phoneBook";
 pub const SPEECH_TO_TEXT: &str = "speechToText";
 pub const WRITE_RULES: &str = "writeRules";
 pub const MODERATION: &str = "moderation";
+pub const GROUP_RULES: &str = "groupRules";
 pub const SLOW_MODE: &str = "slowMode";
 pub const KIND_RIGHTS: &str = "kindRights";
 pub const LIMIT_MEMBERS: &str = "limitMembers";
@@ -329,6 +336,7 @@ pub const QUICK_REACTION: &str = "quickReaction";
 pub const ANY_REACTION: &str = "anyReaction";
 pub const STREAMING: &str = "streaming";
 pub const GIFS: &str = "gifs";
+pub const SAVE_GIFS: &str = "saveGifs";
 pub const QUOTE_REPLIES: &str = "quoteReplies";
 pub const REPLY_ELSEWHERE: &str = "replyElsewhere";
 pub const DEVICES: &str = "devices";
@@ -356,6 +364,8 @@ pub const JUMP_TO_DATE: &str = "jumpToDate";
 pub const OPEN_POLLS: &str = "openPolls";
 pub const POLL_PHOTOS: &str = "pollPhotos";
 pub const BOTS: &str = "bots";
+pub const START_BOTS: &str = "startBots";
+pub const RUN_COMMANDS: &str = "runCommands";
 pub const READ_BY: &str = "readBy";
 pub const STAR_MESSAGES: &str = "starMessages";
 pub const LINK_CARD: &str = "linkCard";
@@ -461,6 +471,7 @@ pub const ALL: &[&str] = &[
     TYPING,
     PRESENCE,
     OWN_STATUS,
+    OWN_NOTE,
     PIN_MESSAGES,
     PIN_CHATS,
     ARCHIVE,
@@ -526,6 +537,7 @@ pub const ALL: &[&str] = &[
     SPEECH_TO_TEXT,
     WRITE_RULES,
     MODERATION,
+    GROUP_RULES,
     NEW_CHANNEL,
     CHANNEL_INVITES,
     CHANNEL_ADMINS,
@@ -552,6 +564,7 @@ pub const ALL: &[&str] = &[
     ANY_REACTION,
     STREAMING,
     GIFS,
+    SAVE_GIFS,
     QUOTE_REPLIES,
     REPLY_ELSEWHERE,
     DEVICES,
@@ -578,6 +591,8 @@ pub const ALL: &[&str] = &[
     OPEN_POLLS,
     POLL_PHOTOS,
     BOTS,
+    START_BOTS,
+    RUN_COMMANDS,
     READ_BY,
     STAR_MESSAGES,
     LINK_CARD,
@@ -678,6 +693,7 @@ pub const PAGE_FEATURES: &[&str] = &[
     SPEECH_TO_TEXT,
     WRITE_RULES,
     MODERATION,
+    GROUP_RULES,
     NEW_CHANNEL,
     MEMBERS,
     EDIT_CHAT,
@@ -702,12 +718,14 @@ pub const PAGE_FEATURES: &[&str] = &[
     ANY_REACTION,
     STREAMING,
     GIFS,
+    SAVE_GIFS,
     QUOTE_REPLIES,
     REPLY_ELSEWHERE,
     MUTE_FOR,
     NOTICE_LEVELS,
     EMOJI_PACKS,
     OWN_STATUS,
+    OWN_NOTE,
     START_THREADS,
     MENTIONS_INBOX,
     KEEP_MESSAGES,
@@ -741,6 +759,7 @@ pub const PAGE_FEATURES: &[&str] = &[
     OPEN_POLLS,
     POLL_PHOTOS,
     BOTS,
+    RUN_COMMANDS,
     READ_BY,
     STAR_MESSAGES,
     LINK_CARD,
@@ -793,6 +812,10 @@ impl Capabilities {
                 network
                     .online_status()
                     .is_some_and(|status| !status.statuses().is_empty()),
+            ),
+            (
+                OWN_NOTE,
+                network.online_status().is_some_and(|status| status.notes()),
             ),
             (PIN_MESSAGES, network.message_pins().is_some()),
             (PIN_CHATS, network.pin_chats().is_some()),
@@ -906,6 +929,10 @@ impl Capabilities {
             (WRITE_RULES, network.write_rules().is_some()),
             (MODERATION, network.moderation().is_some()),
             (
+                GROUP_RULES,
+                network.moderation().is_some_and(|groups| groups.rules()),
+            ),
+            (
                 NEW_CHANNEL,
                 network
                     .joining()
@@ -967,6 +994,7 @@ impl Capabilities {
             (ANY_REACTION, network.any_reaction()),
             (STREAMING, network.streaming().is_some()),
             (GIFS, network.gifs().is_some()),
+            (SAVE_GIFS, network.gifs().is_some_and(|gifs| gifs.saves())),
             (QUOTE_REPLIES, network.quotes_parts()),
             (REPLY_ELSEWHERE, network.replies_elsewhere()),
             (DEVICES, network.device_list().is_some()),
@@ -1029,6 +1057,11 @@ impl Capabilities {
                 network.polls().is_some_and(|p| p.poll_photos()),
             ),
             (BOTS, network.bots().is_some()),
+            (START_BOTS, network.bots().is_some_and(|bots| bots.starts())),
+            (
+                RUN_COMMANDS,
+                network.bots().is_some_and(|bots| bots.runs_commands()),
+            ),
             (READ_BY, network.readers().is_some()),
             (STAR_MESSAGES, network.stars().is_some()),
             (LINK_CARD, network.link_cards().is_some()),

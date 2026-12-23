@@ -192,7 +192,11 @@ impl State {
 #[async_trait]
 impl WriteRules for MockNetwork {
     async fn write_rule(&self, id: &str, chat_id: &str) -> Result<WriteRule> {
-        let (key, _) = self.chat(id, chat_id)?;
+        let (key, thread) = self.chat(id, chat_id)?;
+        // Readers of a channel comment under its posts.
+        if thread.is_some_and(|thread| thread.starts_with('c')) {
+            return Ok(WriteRule::default());
+        }
         self.read(|state| {
             let chat = state.chat(&key)?;
             let mut rule = chat.rule_for(A, state.now());
@@ -223,6 +227,10 @@ impl MockNetwork {
 
 #[async_trait]
 impl Moderation for MockNetwork {
+    fn rules(&self) -> bool {
+        self.has(v::GROUP_RULES)
+    }
+
     fn slows(&self) -> bool {
         self.has(v::SLOW_MODE)
     }
@@ -440,6 +448,9 @@ mod tests {
         let rule = network.write_rule(A, &channel).await.expect("rule");
         assert_eq!(rule.closed, Some(Closed::AdminsOnly));
         assert!(send(&network, &channel).await.is_err());
+        // Its readers write under its posts all the same.
+        let comments = network.write_rule(A, &format!("{channel}~c1")).await;
+        assert_eq!(comments.expect("rule").closed, None);
         // An admin who may not post is no writer either.
         for (rights, writes) in [(vec!["Pin"], false), (vec!["Pin", "Post"], true)] {
             let role = json!({ "_tag": "Admin", "rights": rights });

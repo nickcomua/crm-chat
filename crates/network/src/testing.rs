@@ -862,6 +862,9 @@ impl OnlineStatus for Everything {
     fn statuses(&self) -> &'static [StatusKind] {
         &StatusKind::ALL
     }
+    fn notes(&self) -> bool {
+        true
+    }
     async fn own_status(&self, _: &str) -> Result<OwnStatus> {
         Err(no())
     }
@@ -1033,6 +1036,12 @@ impl Bots for Everything {
         Err(no())
     }
     async fn start_bot(&self, _: &str, _: &str, _: &str) -> Result<Message> {
+        Err(no())
+    }
+    fn runs_commands(&self) -> bool {
+        true
+    }
+    async fn run_command(&self, _: &str, _: &str, _: &str) -> Result<ButtonAnswer> {
         Err(no())
     }
 }

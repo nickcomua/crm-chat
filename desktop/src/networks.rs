@@ -230,7 +230,6 @@ pub(crate) const TELEGRAM_ON_TRAIT: &[&str] = &[
     "folder_link",
     "common_groups",
     "similar_channels",
-    "set_note",
     "order_pinned",
     "topic_icons",
     "edit_topic",

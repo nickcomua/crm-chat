@@ -3,7 +3,7 @@ import * as Option from 'effect/Option'
 import type { View } from 'effect/ui'
 import type { Html } from 'effect/ui/html'
 
-import { canSubmit, foundTabs } from './aside'
+import { canSubmit, foundTabs, onlyNote } from './aside'
 import type {
   Aside,
   CommunityGroup,
@@ -343,24 +343,29 @@ const buttons = (panel: Aside, label: string, h: H) =>
         .children(panel.status === 'Busy' ? 'Saving…' : label),
     )
 
-const status = (panel: Panel<'Status'>, h: H) => {
+const status = (model: Model, panel: Panel<'Status'>, h: H) => {
   const waits = panel.status !== 'Loaded'
   return [
-    h.div
-      .key('kinds')
-      .attrs({ role: 'radiogroup', 'aria-label': 'Shown as' })
-      .children(
-        ...KINDS.map(([kind, label, detail]) =>
-          choice(
-            label,
-            detail,
-            panel.kind === kind && panel.status !== 'Loading',
-            waits,
-            Message.ChoseStatusKind({ kind }),
-            h,
+    onlyNote(model, panel.accountId)
+      ? h.p
+          .key('about')
+          .class('m-0 text-[13px] text-tg-muted')
+          .children('Others see it beside your name for a day.')
+      : h.div
+          .key('kinds')
+          .attrs({ role: 'radiogroup', 'aria-label': 'Shown as' })
+          .children(
+            ...KINDS.map(([kind, label, detail]) =>
+              choice(
+                label,
+                detail,
+                panel.kind === kind && panel.status !== 'Loading',
+                waits,
+                Message.ChoseStatusKind({ kind }),
+                h,
+              ),
+            ),
           ),
-        ),
-      ),
     h.input
       .key('words')
       .class(fieldClass)
@@ -811,7 +816,7 @@ const contents = (
     case 'Found':
       return found(model, panel, h)
     case 'Status':
-      return status(panel, h)
+      return status(model, panel, h)
     case 'Note':
       return note(panel, h)
     case 'OwnName':

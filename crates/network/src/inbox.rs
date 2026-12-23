@@ -41,9 +41,12 @@ pub trait KeptMessages: MaybeSendSync {
 #[cfg_attr(not(target_os = "emscripten"), async_trait)]
 #[cfg_attr(target_os = "emscripten", async_trait(?Send))]
 pub trait PersonNotes: MaybeSendSync {
-    /// The note on a user, "" for none.
+    /// The note on a user, "" for none. Where the client answers from what
+    /// it kept and the network says otherwise, `LiveEvent::PersonNote`
+    /// follows.
     async fn person_note(&self, id: &str, user: &str) -> Result<String>;
 
+    /// "" removes it.
     async fn set_person_note(&self, id: &str, user: &str, text: &str) -> Result<()>;
 }
 

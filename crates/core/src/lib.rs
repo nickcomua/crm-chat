@@ -57,8 +57,8 @@ pub use communities::{Community, CommunityGroup, CommunityPlace, NamedCommunity}
 pub use details::{DetailsFile, DetailsForward, DetailsPeer, MessageDetails};
 pub use extras::{
     BotCommand, BotMenu, ButtonAnswer, ButtonDoes, Card, CardFact, CardKind, CardOpens,
-    ChatKeyboard, Checklist, ChecklistTask, Dice, Extras, KeyDoes, KeyboardKey, MessageButton,
-    MessageEffect,
+    ChatKeyboard, Checklist, ChecklistTask, CommandOption, Dice, Extras, KeyDoes, KeyboardKey,
+    MessageButton, MessageEffect,
 };
 pub use groups::{AdminRight, GroupRules, MemberRight, Role, WriteRule};
 pub use inbox::{NewEvent, NewThread, NotedMessage, NotedPage, PlannedEvent};

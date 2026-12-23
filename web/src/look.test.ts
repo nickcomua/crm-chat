@@ -60,6 +60,21 @@ test('a chat’s look takes colours only from the network', () => {
   expect(chatStyle(model, 'a:2')).toBe('')
 })
 
+test('links and the time are seen on a bubble of the accent’s own colour', () => {
+  const styled = (accent: string, mine: string) => {
+    const colours = { accent, mine: [mine], background: [] }
+    const theme = { id: '1', name: 'Ocean', day: colours, night: colours }
+    return chatStyle(
+      UiStruct.evolve(initialModel, {
+        chatLooks: () => ({ themes: { a: [theme] }, ofChat: { 'a:1': '1' } }),
+      }),
+      'a:1',
+    )
+  }
+  expect(styled('#1b5560', '#1b5560')).toContain('--tg-link-out: #ffffff')
+  expect(styled('#1b5560', '#ffffff')).not.toContain('--tg-link-out: #ffffff')
+})
+
 test('the text on a bubble is the one that can be read', () => {
   expect(readableOn('#ffffff')).toBe('#222222')
   expect(readableOn('#1b5560')).toBe('#ffffff')

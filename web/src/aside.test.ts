@@ -29,6 +29,7 @@ import {
   asideBack,
   foundTabs,
 } from './aside'
+import { LiveEvent } from './chatFace'
 // main.ts first: the page's modules import each other.
 import { App, Message, type Model, initialModel } from './main'
 
@@ -204,6 +205,43 @@ test('a note is on the person of the chat', () => {
   })
 })
 
+test('an old note is set right in the open panel, but for what is written', () => {
+  story((s, panel) => {
+    const told = (accountId: string, user: string, text: string) =>
+      s.send(
+        Message.ReceivedLive({
+          accountId,
+          events: [LiveEvent.PersonNote({ user, text })],
+        }),
+      )
+    s.given(
+      UiStruct.evolve(seeded, {
+        people: {
+          ...seeded.people,
+          ofChat: { 'a:b': { user: '20', name: 'B', relation: 'friend' } },
+        },
+      }),
+    )
+    s.send(Message.OpenedNote({ chatId: 'a:b' }))
+    s.resolve(LoadNote, Message.LoadedNote({ user: '20', text: 'Old' }))
+    told('a', '21', 'Of someone else')
+    told('other', '20', 'Of another account')
+    expect(panel()).toMatchObject({ text: 'Old' })
+    told('a', '20', '')
+    expect(panel()).toMatchObject({ text: '' })
+    s.send(Message.UpdatedAsideText({ value: 'Mine' }))
+    told('a', '20', 'From the phone')
+    expect(panel()).toMatchObject({ text: 'Mine' })
+    s.send(Message.ClosedAside())
+    // Told before the answer, which is then the older one.
+    s.send(Message.OpenedNote({ chatId: 'a:b' }))
+    s.keepPending(LoadNote)
+    told('a', '20', 'New')
+    s.resolve(LoadNote, Message.LoadedNote({ user: '20', text: 'Old' }))
+    expect(panel()).toMatchObject({ text: 'New', status: 'Loaded' })
+  })
+})
+
 test('the own name in a group is read, changed and taken off', () => {
   story((s, panel) => {
     s.send(Message.OpenedOwnName({ chatId: 'a:g', title: 'Den' }))
@@ -362,6 +400,34 @@ test('a post needs a title and a text, a thread only its name', () => {
     s.resolve(StartThread, Message.FailedAside({ error: 'Not allowed here' }))
     expect(panel()).toMatchObject({ name: ' Tea ', error: 'Not allowed here' })
   })
+})
+
+test('where an account has a note only, nothing is offered to be shown as', () => {
+  Effect.gen(function* () {
+    const s = yield* HtmlScene.make(App, {})
+    s.given(
+      UiStruct.evolve(seeded, {
+        accounts: accounts =>
+          accounts.map(account => ({
+            ...account,
+            network: 'instagram' as const,
+          })),
+        aside: Option.some({
+          _tag: 'Status' as const,
+          accountId: 'a',
+          status: 'Loaded' as const,
+          error: '',
+          title: 'Me',
+          kind: 'online' as const,
+          text: 'Tea',
+        }),
+      }),
+    )
+      .expect(HtmlLocator.role('radio', { name: 'Away' }))
+      .toBeAbsent()
+      .expect(HtmlLocator.role('textbox', { name: 'Status text' }))
+      .toHaveValue('Tea')
+  }).pipe(Effect.scoped, Effect.runSync)
 })
 
 test('Back closes the panel, and the dialog says what it is', () => {

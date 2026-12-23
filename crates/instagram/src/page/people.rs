@@ -21,7 +21,7 @@ fn relation(me: bool, friendship: Option<Friendship>) -> (core::Relation, Vec<co
     }
     let friendship = friendship.unwrap_or_default();
     if friendship.blocking {
-        return (core::Relation::Blocked, Vec::new());
+        return (core::Relation::Blocked, vec![Do::Unblock]);
     }
     let mut actions = Vec::new();
     if friendship.incoming_request {
@@ -41,12 +41,13 @@ fn relation(me: bool, friendship: Option<Friendship>) -> (core::Relation, Vec<co
             core::Relation::None
         }
     };
+    actions.push(Do::Block);
     (relation, actions)
 }
 
 impl Live {
     /// A picture's file, by its address without the signature.
-    fn picture(&self, url: Option<&str>) -> Option<i32> {
+    pub(super) fn picture(&self, url: Option<&str>) -> Option<i32> {
         let url = url.filter(|url| !url.is_empty())?;
         let key = picture_key(url)?;
         lock(&self.files)
@@ -227,6 +228,44 @@ impl Live {
         })
     }
 
+    /// The page of the one photo at `url`, whose file is named by `key`.
+    fn one_photo(
+        &self,
+        url: Option<String>,
+        of: &str,
+        key: &str,
+        sender: &core::Sender,
+    ) -> core::PhotoPage {
+        let Some(url) = url else {
+            return core::PhotoPage::default();
+        };
+        let item = MediaItem {
+            pk: format!("photo:{of}"),
+            code: None,
+            media_type: 1,
+            taken_at: 0,
+            expiring_at: None,
+            image_versions2: Some(crate::api::Candidates {
+                candidates: vec![crate::api::Candidate {
+                    url,
+                    width: 0,
+                    height: 0,
+                }],
+            }),
+            video_versions: None,
+            video_duration: None,
+            original_width: None,
+            original_height: None,
+            caption: None,
+            carousel_media: None,
+            can_reply: None,
+        };
+        core::PhotoPage {
+            photos: self.media_messages(key, &item, sender),
+            next: None,
+        }
+    }
+
     fn sender_of(&self, user: &IgUser) -> core::Sender {
         core::Sender {
             id: user.pk.clone(),
@@ -283,29 +322,23 @@ impl Accounts {
         }
     }
 
-    /// Who is in a group, this account last. Instagram's inbox names no
-    /// admins.
+    /// Who is in a group, this account last.
     pub async fn group_members(&self, id: &str, chat_id: &str) -> Result<core::MemberPage, String> {
         let live = self.live(id).await?;
         let thread = super::local(id, chat_id)?;
-        let mut people = {
-            let overview = lock(&live.overview);
-            let chat = overview.chats.iter().find(|chat| chat.id == thread);
-            let chat = chat.filter(|chat| chat.kind == ChatKind::Group);
-            let chat = chat.ok_or("This group is not in the list any more")?;
-            chat.members.clone()
+        let mut people = live.group(thread)?.members;
+        people.push(live.myself());
+        // Offline the people are listed all the same.
+        let admins = match live.group_and_admins(thread).await {
+            Ok((_, admins)) => admins,
+            Err(_) => Vec::new(),
         };
-        let me = {
-            let overview = lock(&live.overview);
-            crate::model::User {
-                id: overview.user_id.clone(),
-                username: overview.username.clone(),
-                name: overview.name.clone(),
-                picture: None,
-            }
-        };
-        people.push(me);
         let member = |user: crate::model::User| core::GroupMember {
+            role: if admins.contains(&user.id) {
+                core::MemberRole::Admin
+            } else {
+                core::MemberRole::Member
+            },
             person: live.person(&IgUser {
                 pk: user.id,
                 username: user.username,
@@ -313,7 +346,6 @@ impl Accounts {
                 profile_pic_url: user.picture,
                 ..IgUser::default()
             }),
-            ..core::GroupMember::default()
         };
         let mut members: Vec<_> = people.into_iter().map(member).collect();
         for member in &mut members {
@@ -323,7 +355,8 @@ impl Accounts {
         Ok(core::MemberPage::whole(members))
     }
 
-    /// Follows, unfollows, takes a request back or answers one.
+    /// Follows, unfollows, takes a request back or answers one; blocks and
+    /// unblocks.
     pub async fn relate(
         &self,
         id: &str,
@@ -337,9 +370,8 @@ impl Accounts {
             Do::Unfollow | Do::Cancel | Do::Remove => Relate::Unfollow,
             Do::Accept => Relate::Approve,
             Do::Decline => Relate::Ignore,
-            Do::Block | Do::Unblock => {
-                return Err("Instagram's blocking is not offered here".into())
-            }
+            Do::Block => Relate::Block,
+            Do::Unblock => Relate::Unblock,
         };
         let client = live.client()?;
         client.relate(user, how).await.map_err(super::shown)?;
@@ -411,35 +443,35 @@ impl Accounts {
             .as_ref()
             .map(|info| info.url.clone())
             .or_else(|| found.profile_pic_url.clone());
-        let Some(url) = url else {
+        let sender = live.sender_of(&found);
+        Ok(live.one_photo(url, &found.pk, &format!("profile:{}", found.pk), &sender))
+    }
+
+    /// A group's own photo; none for a group without one.
+    pub async fn chat_photos(
+        &self,
+        id: &str,
+        chat_id: &str,
+        from: Option<&str>,
+    ) -> Result<core::PhotoPage, String> {
+        let live = self.live(id).await?;
+        let thread = super::local(id, chat_id)?;
+        let chat = lock(&live.overview)
+            .chats
+            .iter()
+            .find(|chat| chat.id == thread && chat.kind == ChatKind::Group)
+            .cloned();
+        let (Some(chat), None) = (chat, from) else {
             return Ok(core::PhotoPage::default());
         };
-        let item = MediaItem {
-            pk: format!("photo:{}", found.pk),
-            code: None,
-            media_type: 1,
-            taken_at: 0,
-            expiring_at: None,
-            image_versions2: Some(crate::api::Candidates {
-                candidates: vec![crate::api::Candidate {
-                    url,
-                    width: 0,
-                    height: 0,
-                }],
-            }),
-            video_versions: None,
-            video_duration: None,
-            original_width: None,
-            original_height: None,
-            caption: None,
-            carousel_media: None,
-            can_reply: None,
+        let Some(key) = chat.picture.as_deref().and_then(picture_key) else {
+            return Ok(core::PhotoPage::default());
         };
-        let sender = live.sender_of(&found);
-        Ok(core::PhotoPage {
-            photos: live.media_messages(&format!("profile:{}", found.pk), &item, &sender),
-            next: None,
-        })
+        let sender = core::Sender {
+            id: String::new(),
+            name: chat.title.clone(),
+        };
+        Ok(live.one_photo(chat.picture, thread, &key, &sender))
     }
 
     /// Everyone this account sees stories of, as the tray lists them.
@@ -589,22 +621,28 @@ mod tests {
         use crm_chat_core::PersonAction as Do;
         use crm_chat_core::Relation as R;
         assert_eq!(relation(true, None), (R::Me, vec![]));
-        assert_eq!(relation(false, None), (R::None, vec![Do::Follow]));
+        assert_eq!(
+            relation(false, None),
+            (R::None, vec![Do::Follow, Do::Block])
+        );
         assert_eq!(
             relation(false, friendship(|f| f.following = true)),
-            (R::Following, vec![Do::Unfollow])
+            (R::Following, vec![Do::Unfollow, Do::Block])
         );
         assert_eq!(
             relation(false, friendship(|f| f.outgoing_request = true)),
-            (R::Asked, vec![Do::Cancel])
+            (R::Asked, vec![Do::Cancel, Do::Block])
         );
         assert_eq!(
             relation(false, friendship(|f| f.incoming_request = true)),
-            (R::Asks, vec![Do::Accept, Do::Decline, Do::Follow])
+            (
+                R::Asks,
+                vec![Do::Accept, Do::Decline, Do::Follow, Do::Block]
+            )
         );
         assert_eq!(
             relation(false, friendship(|f| f.blocking = true)),
-            (R::Blocked, vec![])
+            (R::Blocked, vec![Do::Unblock])
         );
     }
 }

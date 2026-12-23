@@ -63,7 +63,7 @@ Feature: What waits for A in a chat
     And A answers "asked in private" in the group "Test group" with "said to all"
     Then "said to all" in the group "Test group" quotes "asked in private"
 
-  @needs:gifs
+  @needs:gifs @needs:saveGifs
   Scenario: A GIF of a chat is saved and sent again
     Given A has a chat with B
     When B sends a GIF

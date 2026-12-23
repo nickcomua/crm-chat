@@ -5,7 +5,8 @@
  * - what a chat tells of, and a mute that ends (`noticeLevels`, `muteFor`);
  * - the messages that mention the account, and those it kept
  *   (`mentionsInbox`, `keepMessages`);
- * - as what the account is shown, with a few words (`ownStatus`);
+ * - as what the account is shown, with a few words (`ownStatus`), or the
+ *   words alone (`ownNote`);
  * - the account's own note on a person (`personNotes`);
  * - the account's own name in a group (`ownNames`);
  * - what a group plans (`groupEvents`), and planning something
@@ -606,6 +607,27 @@ export const canSubmit = (panel: Aside): boolean => {
   }
 }
 
+/**
+ * The note on someone is another one than was read. The open panel shows
+ * it, but for what the person wrote there.
+ */
+export const noteChanged = (
+  $: Step,
+  accountId: string,
+  { user, text }: { readonly user: string; readonly text: string },
+): Step =>
+  change($, 'Note', panel =>
+    panel.accountId !== accountId || panel.user !== user
+      ? panel
+      : panel.status === 'Loading'
+        ? { ...panel, ...loaded, text, was: text }
+        : {
+            ...panel,
+            was: text,
+            text: panel.text === panel.was ? text : panel.text,
+          },
+  )
+
 const submit = ($: Step, panel: Aside): Step => {
   switch (panel._tag) {
     case 'Status':
@@ -753,7 +775,10 @@ export const askStatusText = ($: Step, chatId: string): Step => {
   )
   return model.fixturePreview ||
     !dialog ||
-    !canInChat(model, chatId, 'ownStatus')
+    !(
+      canInChat(model, chatId, 'ownStatus') ||
+      canInChat(model, chatId, 'ownNote')
+    )
     ? $
     : $.run(
         LoadStatusText.make({ accountId: accountIdOf(model, chatId), chatId }),
@@ -956,6 +981,7 @@ export const asideUpdates = (steps: Steps) => ({
       user,
       title: name,
       text: '',
+      was: '',
     })
     return $.model.fixturePreview
       ? next
@@ -964,7 +990,7 @@ export const asideUpdates = (steps: Steps) => ({
   LoadedNote: ($: Step, { user, text }: Of<'LoadedNote'>): Step =>
     change($, 'Note', panel =>
       panel.user === user && panel.status === 'Loading'
-        ? { ...panel, ...loaded, text }
+        ? { ...panel, ...loaded, text, was: text }
         : panel,
     ),
   OpenedOwnName: ($: Step, { chatId, title }: Of<'OpenedOwnName'>): Step => {
@@ -1250,7 +1276,18 @@ export const asideBack = (model: Model): Option.Option<Message> =>
 export const ownStatusOn = (
   model: Model,
   account: { readonly network: Model['accounts'][number]['network'] },
-): boolean => can(account.network, 'ownStatus', model.reportedFeatures)
+): boolean =>
+  can(account.network, 'ownStatus', model.reportedFeatures) ||
+  can(account.network, 'ownNote', model.reportedFeatures)
+
+/** Whether it is a few words only, and nothing it is shown as. */
+export const onlyNote = (model: Model, accountId: string): boolean => {
+  const account = model.accounts.find(({ id }) => id === accountId)
+  return (
+    account !== undefined &&
+    !can(account.network, 'ownStatus', model.reportedFeatures)
+  )
+}
 
 /** Where the main menu's "Mentions and kept messages" goes, if anywhere. */
 export const foundFrom = (

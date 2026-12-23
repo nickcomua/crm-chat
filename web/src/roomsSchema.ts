@@ -161,7 +161,6 @@ export const RoomView = Schema.Literals([
   'clear',
   'common',
   'similar',
-  'note',
   'folders',
   'folder',
   'channel',

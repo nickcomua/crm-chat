@@ -143,6 +143,22 @@ pub struct BotCommand {
     /// with several bots.
     pub command: String,
     pub about: String,
+    /// What is written after it, where the network has names for that:
+    /// `/ban user:… reason:…` (`Bots::run_command`).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub options: Vec<CommandOption>,
+}
+
+/// One thing a [`BotCommand`] takes.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CommandOption {
+    pub name: String,
+    pub about: String,
+    pub required: bool,
+    /// Only one of these fits; empty where anything does.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub choices: Vec<String>,
 }
 
 /// A message that is no text and no file of its own, shown as a card.

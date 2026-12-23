@@ -305,8 +305,6 @@ export const ProfileInfo = Schema.Struct({
   online: Schema.optional(Schema.Number),
   badge: Schema.optional(Badge),
   birthday: Schema.optional(Birthday),
-  // This account's own words on the person (rooms.ts).
-  note: Schema.optional(Schema.String),
   // How many groups both are in.
   common: Schema.optional(Schema.Number),
   shop: Schema.optional(Shop),
@@ -761,6 +759,8 @@ export const LiveEvent = UiSchema.TaggedEnum({
   },
   Connection: { state: Connection },
   Folders: { folders: Schema.Array(Folder) },
+  // The account's note on someone is another one than was read (aside.ts).
+  PersonNote: { user: Schema.String, text: Schema.String },
   Pinned: {
     chatId: Schema.String,
     messageId: Schema.String,
