@@ -30,6 +30,7 @@ pub mod people;
 pub mod places;
 pub mod push;
 pub mod rights;
+pub mod settings;
 pub mod stories;
 
 /// What a step's sentence gave its binding.
@@ -225,6 +226,17 @@ fn table() -> Vec<Binding> {
             "A deletes the new photo of {chat}",
             own_photos::deletes_from_chat
         ),
+        // The account's settings (settings.rs).
+        bind!("A changes A's last name to {text}", settings::last_name),
+        bind!("A's old name is put back", settings::details_back),
+        bind!("A changes A's birthday to 29 February", settings::birthday),
+        bind!("A's old birthday is put back", settings::details_back),
+        bind!("A lets nobody see A's bio", settings::nobody_sees_bio),
+        bind!("A always lets B see A's bio", settings::b_always_sees_bio),
+        bind!("A's old privacy is put back", settings::privacy_back),
+        bind!("A unblocks B from the list", settings::unblocks_from_list),
+        bind!("A clears the files of the chat with B", settings::clears_chat),
+        bind!("A clears all files", settings::clears_all),
         // Bios and descriptions (bio.rs).
         bind!("B's bio is {text}", bio::b_has),
         bind!("B's old bio is put back", bio::b_puts_back),
@@ -999,6 +1011,23 @@ fn table() -> Vec<Binding> {
         ),
         bind!("A sees B's profile photos", stories::sees_photos),
         bind!("A sees B's posts", stories::sees_posts),
+        bind!(
+            "A's devices list this app, and it cannot be ended",
+            settings::this_device
+        ),
+        bind!("B sees A by a name with {text}", settings::seen_name, true),
+        bind!("B sees A by a name without {text}", settings::seen_name, false),
+        bind!("A's birthday is 29 February", settings::birthday_is),
+        bind!("A's blocked people name B", settings::blocked_names_b, true),
+        bind!("A's blocked people do not name B", settings::blocked_names_b, false),
+        bind!(
+            "the chat with B takes no space on A's device",
+            settings::chat_takes_nothing
+        ),
+        bind!(
+            "A is told whether A's account has a password",
+            settings::told_password
+        ),
         bind!("the profile of {chat} says {text}", bio::profile_has),
         bind!("A is told the bio is too long", bio::a_told_too_long),
         bind!("A's bio is still {text}", bio::a_still_has),
@@ -1368,6 +1397,9 @@ fn table() -> Vec<Binding> {
             "A cannot write in the channel {text}",
             features::cannot_write
         ),
+        // Grey lines (steps/features.rs).
+        bind!("{chat} tells that A {text}", features::tells, true),
+        bind!("{chat} tells that B {text}", features::tells, false),
         // What may be written where (steps/rights.rs).
         bind!(
             "B makes A an admin of the channel {text} who may post",

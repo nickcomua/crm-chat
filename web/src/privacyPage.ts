@@ -1,0 +1,319 @@
+/**
+ * Who may see and reach an account (`privacy`), with the people each
+ * setting names, and the blocked ones (`blockedList`).
+ */
+import * as Option from 'effect/Option'
+import type { Html } from 'effect/ui/html'
+
+import type {
+  AccountPanel,
+  Audience,
+  Named,
+  PrivacyKey,
+  PrivacySetting,
+} from './accountPanelSchema'
+import { Message } from './message'
+import {
+  panelButton,
+  panelField,
+  panelHeading,
+  panelHint,
+  panelLoading,
+  panelSelect,
+} from './panelParts'
+
+type H = Html.H<Message>
+
+const settingName: Readonly<Record<PrivacyKey, string>> = {
+  lastSeen: 'Last seen',
+  online: 'Online now',
+  photo: 'Profile photo',
+  bio: 'Bio',
+  birthday: 'Birthday',
+  number: 'Phone number',
+  foundByNumber: 'Finding you by your number',
+  forwards: 'Your name on forwarded messages',
+  messages: 'Writing to you first',
+  calls: 'Calls',
+  groups: 'Adding you to groups',
+  voice: 'Voice and video messages',
+  readReceipts: 'Read receipts',
+  stories: 'Stories',
+}
+
+const audienceName: Readonly<Record<Audience, string>> = {
+  everyone: 'Everyone',
+  contacts: 'Contacts',
+  nobody: 'Nobody',
+}
+
+const list = (people: ReadonlyArray<Named> | undefined) => people ?? []
+
+/** "Contacts, but for 2". */
+const summary = (setting: PrivacySetting): string => {
+  const { length: always } = list(setting.always)
+  const { length: never } = list(setting.never)
+  return [
+    audienceName[setting.audience],
+    ...(always > 0 ? [`+${always}`] : []),
+    ...(never > 0 ? [`−${never}`] : []),
+  ].join(' ')
+}
+
+const set = (
+  setting: PrivacySetting,
+  change: {
+    readonly audience?: Audience
+    readonly always?: ReadonlyArray<Named>
+    readonly never?: ReadonlyArray<Named>
+  },
+): Message =>
+  Message.AskedAccountCall({
+    command: 'set_privacy',
+    args: {
+      key: setting.key,
+      rule: {
+        audience: change.audience ?? setting.audience,
+        always: list(change.always ?? setting.always).map(({ user }) => user),
+        never: list(change.never ?? setting.never).map(({ user }) => user),
+      },
+    },
+    questions: [],
+    act: '',
+  })
+
+const without = (people: ReadonlyArray<Named> | undefined, user: string) =>
+  list(people).filter(known => known.user !== user)
+
+const exceptions = (
+  setting: PrivacySetting,
+  which: 'always' | 'never',
+  panel: AccountPanel,
+  h: H,
+) => {
+  const people = list(setting[which])
+  const title = which === 'always' ? 'Always allowed' : 'Never allowed'
+  return h.section.key(which).children(
+    panelHeading(title, h),
+    people.length === 0 ? panelHint('No one is named.', h) : null,
+    h.ul
+      .class('m-0 list-none p-0')
+      .attrs({ 'aria-label': title })
+      .children(
+        people.map(person =>
+          h.li
+            .key(person.user)
+            .class('flex items-center gap-2')
+            .children(
+              h.span
+                .class('min-w-0 flex-1 truncate text-[15px]')
+                .children(person.name),
+              panelButton(
+                'Remove',
+                set(setting, { [which]: without(people, person.user) }),
+                panel.busy,
+                h,
+                `Remove ${person.name}`,
+              ),
+            ),
+        ),
+      ),
+  )
+}
+
+/** Finding someone to name in a setting. */
+const finder = (setting: PrivacySetting, panel: AccountPanel, h: H) => {
+  const query = panel.fields['who'] ?? ''
+  const add = (person: Named, which: 'always' | 'never') => {
+    const other = which === 'always' ? 'never' : 'always'
+    return set(setting, {
+      [which]: [...without(setting[which], person.user), person],
+      [other]: without(setting[other], person.user),
+    })
+  }
+  return h.section
+    .key('find')
+    .class('flex flex-col gap-2')
+    .children(
+      panelHeading('Name someone', h),
+      panelField(
+        {
+          label: 'Name, username or number',
+          value: query,
+          disabled: panel.busy,
+        },
+        value => Message.UpdatedAccountField({ field: 'who', value }),
+        h,
+      ),
+      h.div.class('flex justify-end').children(
+        panelButton(
+          'Find',
+          Message.AskedAccountCall({
+            command: 'find_people',
+            args: { query: query.trim() },
+            questions: [],
+            act: '',
+          }),
+          panel.busy || query.trim() === '',
+          h,
+        ),
+      ),
+      h.ul
+        .class('m-0 list-none p-0')
+        .attrs({ 'aria-label': 'Found' })
+        .children(
+          panel.found.map(person =>
+            h.li
+              .key(person.user)
+              .class('flex flex-wrap items-center gap-1')
+              .children(
+                h.span
+                  .class('min-w-0 flex-1 truncate text-[15px]')
+                  .children(person.name),
+                setting.namesAlways
+                  ? panelButton(
+                      'Always',
+                      add(person, 'always'),
+                      panel.busy,
+                      h,
+                      `Always allow ${person.name}`,
+                    )
+                  : null,
+                setting.namesNever
+                  ? panelButton(
+                      'Never',
+                      add(person, 'never'),
+                      panel.busy,
+                      h,
+                      `Never allow ${person.name}`,
+                    )
+                  : null,
+              ),
+          ),
+        ),
+    )
+}
+
+const settingPage = (setting: PrivacySetting, panel: AccountPanel, h: H) =>
+  h.div
+    .key(setting.key)
+    .class('flex flex-col gap-3')
+    .children(
+      setting.choices.length === 0
+        ? panelHint(
+            `${settingName[setting.key]}: ${audienceName[setting.audience]}`,
+            h,
+          )
+        : panelSelect(
+            {
+              label: settingName[setting.key],
+              value: setting.audience,
+              options: setting.choices.map(choice => [
+                choice,
+                audienceName[choice],
+              ]),
+              disabled: panel.busy,
+            },
+            value => {
+              const audience = setting.choices.find(known => known === value)
+              return set(setting, audience === undefined ? {} : { audience })
+            },
+            h,
+          ),
+      setting.also === undefined || setting.also === ''
+        ? null
+        : panelHint(setting.also, h),
+      setting.note === undefined || setting.note === ''
+        ? null
+        : panelHint(setting.note, h),
+      setting.namesAlways ? exceptions(setting, 'always', panel, h) : null,
+      setting.namesNever ? exceptions(setting, 'never', panel, h) : null,
+      setting.namesAlways || setting.namesNever
+        ? finder(setting, panel, h)
+        : null,
+    )
+
+export const privacyPage = (panel: AccountPanel, h: H) => {
+  const all = Option.getOrUndefined(panel.privacy)
+  if (all === undefined) {
+    return panel.busy ? panelLoading(h) : null
+  }
+  const open = all.find(setting => setting.key === panel.part)
+  return open !== undefined
+    ? settingPage(open, panel, h)
+    : h.div.key('privacy').children(
+        all.map(setting =>
+          h.button
+            .key(setting.key)
+            .class(
+              'flex w-full cursor-pointer items-center gap-3 rounded-xl border-0 bg-transparent px-3 py-2.5 text-left text-[15px] text-tg-text hover:bg-tg-hover',
+            )
+            .attrs({ type: 'button' })
+            .on('click', Message.OpenedAccountPart({ part: setting.key }))
+            .children(
+              h.span
+                .class('min-w-0 flex-1 font-medium')
+                .children(settingName[setting.key]),
+              h.span.class('text-tg-muted').children(summary(setting)),
+            ),
+        ),
+      )
+}
+
+export const blockedPage = (panel: AccountPanel, h: H) => {
+  const page = Option.getOrUndefined(panel.blocked)
+  if (page === undefined) {
+    return panel.busy ? panelLoading(h) : null
+  }
+  return h.div
+    .key('blocked')
+    .class('flex flex-col gap-2')
+    .children(
+      page.blocked.length === 0
+        ? panelHint('No one is blocked.', h)
+        : panelHint(
+            'They cannot write to you, call you or see when you were last here.',
+            h,
+          ),
+      h.ul
+        .class('m-0 list-none p-0')
+        .attrs({ 'aria-label': 'Blocked people' })
+        .children(
+          page.blocked.map(person =>
+            h.li
+              .key(person.user)
+              .class('flex items-center gap-2')
+              .children(
+                h.span
+                  .class('min-w-0 flex-1 truncate text-[15px]')
+                  .children(person.name),
+                panelButton(
+                  'Unblock',
+                  Message.AskedAccountCall({
+                    command: 'unblock',
+                    args: { user: person.user },
+                    questions: [],
+                    act: '',
+                  }),
+                  panel.busy,
+                  h,
+                  `Unblock ${person.name}`,
+                ),
+              ),
+          ),
+        ),
+      page.next === undefined
+        ? null
+        : panelButton(
+            'Show more',
+            Message.AskedAccountCall({
+              command: 'blocked',
+              args: { from: page.next },
+              questions: [],
+              act: '',
+            }),
+            panel.busy,
+            h,
+          ),
+    )
+}

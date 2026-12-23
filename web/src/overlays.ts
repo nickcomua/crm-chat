@@ -13,6 +13,8 @@ import { accountName, accountsPage } from './accountManager'
 import { SettingsTab } from './accountManagerSchema'
 import { connectionLine } from './accountTrouble'
 import { contactsSettings } from './addressBookView'
+import { appLockSettings } from './appLock'
+import { autoLoadSettings } from './autoLoad'
 import {
   type BackfillStatus,
   type ChatLine,
@@ -56,6 +58,7 @@ import {
 import { desktopSection, isSnoozed } from './later'
 import { musicLinkOf } from './library'
 import { isMusic } from './libraryUpdates'
+import { lookSettings } from './look'
 import { isLottie } from './lottie'
 import { type Model, isServerId, lineIn } from './main'
 import { animatedSticker } from './mediaView'
@@ -1095,6 +1098,9 @@ const generalSettings = (model: Model, h: Html.H<Message>) =>
           Message.ToggledNotifications(),
           h,
         ),
+    lookSettings(model, h),
+    appLockSettings(model, h),
+    autoLoadSettings(model, h),
     switchRow(
       downloadIcon(h),
       'Download all chats in the background',

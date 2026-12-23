@@ -10,6 +10,9 @@ pub use crm_chat_core::{MessageActions, Translation};
 
 use super::{chat_tdlib_id, enrich, message_from_td, public_error, Client, Message};
 
+/// How long a mute waits for Telegram to have it.
+const TAKEN_IN: std::time::Duration = std::time::Duration::from_secs(3);
+
 /// Reactions offered at most, as one row in Telegram's menu.
 const REACTION_ROW: usize = 8;
 
@@ -335,6 +338,7 @@ impl Client {
     /// even when texts go out at once.
     pub async fn network_changed(&self, id: &str) -> Result<(), String> {
         let client_id = self.ready_client(id)?;
+        self.goes_by_proxy(client_id).await?;
         crate::diag!("network changed: client {client_id} reconnects");
         functions::set_network_type(None, client_id)
             .await
@@ -465,6 +469,15 @@ impl Client {
     pub async fn set_muted(&self, id: &str, chat_id: &str, muted: bool) -> Result<(), String> {
         let client_id = self.ready_client(id)?;
         let td_chat_id = chat_tdlib_id(id, chat_id)?;
+        let one_at_a_time = std::sync::Arc::clone(
+            self.shared
+                .muting
+                .lock()
+                .expect("muting")
+                .entry((client_id, td_chat_id))
+                .or_default(),
+        );
+        let _turn = one_at_a_time.lock().await;
         let enums::Chat::Chat(chat) = functions::get_chat(td_chat_id, client_id)
             .await
             .map_err(public_error)?;
@@ -477,7 +490,15 @@ impl Client {
         };
         functions::set_chat_notification_settings(td_chat_id, settings, client_id)
             .await
-            .map_err(public_error)
+            .map_err(public_error)?;
+        // TDLib answers before Telegram has it, and sends a next change
+        // without waiting for this one: Telegram may take the two in the
+        // other order, and a chat unmuted here stays muted there. Something
+        // small asked after it comes back once Telegram is past it. Without
+        // a network nobody waits long: TDLib sends it later.
+        let asked = functions::get_account_ttl(client_id);
+        let _ = tokio::time::timeout(TAKEN_IN, asked).await;
+        Ok(())
     }
 
     /// Marks a whole chat read (`read`), or marks it unread as Telegram's
