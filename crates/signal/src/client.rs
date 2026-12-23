@@ -13,6 +13,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use crm_chat_account_kit::model::{Chat, Message};
+use crm_chat_account_kit::polls::Vote;
 use crm_chat_account_kit::{
     async_trait, Accounts, Client, DeleteScope, End, Features, Hub, Identity, LoginDesk, OutFile,
     Outgoing, Protocol, Sent,
@@ -57,6 +58,7 @@ use crate::lines;
 use crate::people;
 use crate::phone::{self, Change};
 use crate::pins;
+use crate::polls;
 use crate::store::{Error as StoreError, SignalStore};
 use crate::timer;
 
@@ -104,6 +106,7 @@ static FEATURES: Features = Features {
     auto_delete: true,
     delete_chat: true,
     contacts: true,
+    polls: true,
     view_once: true,
     delete: Some(DeleteScope::Everyone),
     typing: true,
@@ -498,6 +501,18 @@ impl Client for SignalClient {
     async fn pin_message(&self, message: &Message, pinned: bool) -> Result<()> {
         let message = message.clone();
         self.on(move |worker| async move { worker.pin(&message, pinned).await })
+            .await
+    }
+
+    async fn vote(&self, message: &Message, vote: &Vote) -> Result<()> {
+        let (message, vote) = (message.clone(), vote.clone());
+        self.on(move |worker| async move { worker.vote(&message, &vote).await })
+            .await
+    }
+
+    async fn close_poll(&self, message: &Message) -> Result<()> {
+        let message = message.clone();
+        self.on(move |worker| async move { worker.end_poll(&message).await })
             .await
     }
 
@@ -995,6 +1010,7 @@ impl Worker {
                 ),
                 None => Ok(()),
             },
+            Fact::Polled(polling) => self.polled(polling),
             Fact::Answered(answered) => self.answered(answered).await,
             Fact::ChatErased(erased) => self.erased(erased).await,
             Fact::Pinned(pinning) => {
@@ -1434,14 +1450,23 @@ impl Worker {
             .map(|pointer| encode(&pointer.encode_to_vec()))
             .collect();
         let time = self.now();
-        let (text, ranges) = ranges(&message.text, &message.entities);
+        let (mut text, ranges) = ranges(&message.text, &message.entities);
+        let poll = message.poll.as_ref();
+        let poll = poll.map(|poll| polls::made(&message.text, poll));
+        let poll = poll.transpose()?;
+        if poll.is_some() {
+            text.clear();
+        }
         let data = DataMessage {
             body: (!text.is_empty()).then_some(text),
             required_protocol_version: if message.once {
                 Some(data_message::ProtocolVersion::ViewOnceVideo as u32)
+            } else if poll.is_some() {
+                Some(data_message::ProtocolVersion::Polls as u32)
             } else {
                 needs(&ranges)
             },
+            poll_create: poll,
             is_view_once: message.once.then_some(true),
             contact: message.contacts.iter().map(contacts::made).collect(),
             body_ranges: ranges,

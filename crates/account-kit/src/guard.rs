@@ -85,6 +85,14 @@ impl Client for Guard {
         self.client()?.pin_message(message, pinned).await
     }
 
+    async fn vote(&self, message: &Message, vote: &crate::polls::Vote) -> Result<()> {
+        self.client()?.vote(message, vote).await
+    }
+
+    async fn close_poll(&self, message: &Message) -> Result<()> {
+        self.client()?.close_poll(message).await
+    }
+
     async fn set_timer(&self, chat: &str, after: u32) -> Result<()> {
         self.client()?.set_timer(chat, after).await
     }

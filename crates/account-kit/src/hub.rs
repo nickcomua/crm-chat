@@ -507,6 +507,43 @@ impl Hub {
         Ok(())
     }
 
+    /// Changes a poll: a vote came, or it was closed.
+    pub fn poll(
+        &self,
+        chat: &str,
+        id: &str,
+        change: impl FnOnce(&mut crate::polls::Ballot),
+    ) -> Result<()> {
+        let mut state = self.state();
+        let Some(mut message) = state.store.message(chat, id)? else {
+            return Ok(());
+        };
+        let before = message.poll.clone();
+        let Some(poll) = &mut message.poll else {
+            return Ok(());
+        };
+        change(poll);
+        if message.poll == before {
+            return Ok(());
+        }
+        state.store.put_message(&message)?;
+        let shown = message.poll.as_ref();
+        let shown = shown.map(|poll| poll.shown(&message.id, &message.text, self.me()));
+        self.emit(
+            &mut state,
+            LiveEvent::Edited {
+                chat_id: self.page_id(chat),
+                message_id: id.to_owned(),
+                text: message.text,
+                entities: message.entities,
+                media: None,
+                poll: shown,
+                link_preview: None,
+            },
+        );
+        Ok(())
+    }
+
     /// Changes a message's reactions.
     pub fn reactions(
         &self,
@@ -763,6 +800,10 @@ impl Hub {
             carriage: message.carriage,
             link_preview: message.link.clone(),
             contacts: message.contacts.clone(),
+            poll: message
+                .poll
+                .as_ref()
+                .map(|poll| poll.shown(&message.id, &message.text, self.me())),
             service,
             unshown: message.unshown.clone(),
             ..core::Message::default()

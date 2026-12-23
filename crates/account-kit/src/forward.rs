@@ -43,6 +43,7 @@ impl<P: Protocol> Forwards for Accounts<P> {
                 files,
                 forwarded: true,
                 contacts: first.contacts,
+                poll: None,
                 once: false,
             };
             sent.extend(self.send(&live, to, draft).await?);
@@ -75,6 +76,7 @@ impl<P: Protocol> Accounts<P> {
         let media = message.media.as_ref();
         message.service.is_none()
             && message.unshown.is_none()
+            && message.poll.is_none()
             && !message.once
             && media.is_none_or(|media| sendable.contains(&media.kind))
     }

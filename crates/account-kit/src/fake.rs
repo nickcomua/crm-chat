@@ -6,12 +6,15 @@ use std::collections::BTreeMap;
 use std::path::Path;
 use std::sync::{Arc, Mutex};
 
-use crm_chat_core::{Activity, Contact, Entity, MediaKind, Network, Person, Sender, Story, StoryAuthor};
+use crm_chat_core::{
+    Activity, Contact, Entity, MediaKind, Network, Person, Sender, Story, StoryAuthor,
+};
 use crm_chat_network::{Error, LoginKind, LoginMethod, LoginPage, Markup, Result, WindowLogin};
 use serde_json::json;
 use tokio::sync::{mpsc, watch};
 
 use crate::model::{Media, Message, Reaction, Reply};
+use crate::polls::Vote;
 use crate::protocol::{
     async_trait, Client, DeleteScope, End, Features, Identity, LoginDesk, Outgoing, Protocol, Sent,
 };
@@ -26,6 +29,7 @@ const FEATURES: Features = Features {
     album: 4,
     view_once: true,
     contacts: true,
+    polls: true,
     forward: true,
     edit: true,
     delete: Some(DeleteScope::Everyone),
@@ -58,6 +62,8 @@ enum Wire {
     Deleted(Vec<String>),
     Pinned(String, bool),
     Timer(i32),
+    Voted(String, Vote),
+    Closed(String),
     /// The messages' timers ran out.
     Expired(Vec<String>),
     Reacted(String, Option<String>),
@@ -357,6 +363,8 @@ impl FakeClient {
             Wire::Edited(id, text, entities) => hub.edited(&chat, &id, &text, entities),
             Wire::Pinned(id, pinned) => hub.set_pinned(&chat, &id, pinned),
             Wire::Timer(after) => hub.chat(&chat, |row| row.timer = after),
+            Wire::Voted(id, vote) => hub.poll(&chat, &id, |poll| poll.count(vote)),
+            Wire::Closed(id) => hub.poll(&chat, &id, |poll| poll.closed = true),
             Wire::Deleted(ids) => hub.deleted(&chat, &ids),
             Wire::Expired(ids) => hub.expired(&chat, &ids),
             Wire::Reacted(id, emoji) => hub.reaction(&chat, &id, who, emoji.as_deref()),
@@ -470,6 +478,7 @@ impl Client for FakeClient {
             entities: out.entities,
             forwarded: out.forwarded,
             contacts: out.contacts,
+            poll: out.poll,
             once: out.once,
             media,
             reply: out.reply.map(|to| Reply {
@@ -524,6 +533,24 @@ impl Client for FakeClient {
             Wire::Pinned(message.id.clone(), pinned),
         );
         self.hub.set_pinned(&message.chat, &message.id, pinned)
+    }
+
+    async fn vote(&self, message: &Message, vote: &Vote) -> Result<()> {
+        self.server.publish(
+            self.hub.me(),
+            &self.theirs(&message.chat),
+            Wire::Voted(message.id.clone(), vote.clone()),
+        );
+        Ok(())
+    }
+
+    async fn close_poll(&self, message: &Message) -> Result<()> {
+        self.server.publish(
+            self.hub.me(),
+            &self.theirs(&message.chat),
+            Wire::Closed(message.id.clone()),
+        );
+        Ok(())
     }
 
     async fn set_timer(&self, chat: &str, after: u32) -> Result<()> {

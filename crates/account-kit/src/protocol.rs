@@ -55,6 +55,8 @@ pub struct Features {
     pub view_once: bool,
     /// A contact can be sent, and the account has a list of them.
     pub contacts: bool,
+    /// Polls can be sent, voted in and closed ([`crate::polls`]).
+    pub polls: bool,
     /// Messages can be sent on to other chats.
     pub forward: bool,
     /// The account has a chat with itself ([`Client::saved_chat`]).
@@ -113,6 +115,7 @@ impl Features {
         album: 0,
         view_once: false,
         contacts: false,
+        polls: false,
         forward: false,
         saved: false,
         edit: false,
@@ -290,6 +293,8 @@ pub struct Outgoing {
     pub once: bool,
     /// Someone's name and numbers, instead of a text ([`Features::contacts`]).
     pub contacts: Vec<Contact>,
+    /// A poll, whose question is the text ([`Features::polls`]).
+    pub poll: Option<crate::polls::Ballot>,
     pub reply: Option<Message>,
     pub file: Option<OutFile>,
     /// An album's other files ([`Features::album`]).
@@ -405,6 +410,18 @@ pub trait Client: Send + Sync {
     async fn may_pin(&self, chat: &str) -> Result<bool> {
         let _ = chat;
         Ok(true)
+    }
+
+    /// Votes in a poll; the hub is told afterwards.
+    async fn vote(&self, message: &Message, vote: &crate::polls::Vote) -> Result<()> {
+        let _ = (message, vote);
+        Err(Error::unsupported(v::POLLS))
+    }
+
+    /// Closes the account's own poll; the hub is told afterwards.
+    async fn close_poll(&self, message: &Message) -> Result<()> {
+        let _ = message;
+        Err(Error::unsupported(v::POLLS))
     }
 
     /// Sets after how many seconds the chat's new messages go, 0 for never;

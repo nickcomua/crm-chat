@@ -3,8 +3,8 @@
 //! page's model.
 
 use crm_chat_core::{
-    Carriage, ChatKind, Closed, Contact, Entity, EntityKind, LinkPreview, MediaKind, Sending, ServiceEvent,
-    SimCard,
+    Carriage, ChatKind, Closed, Contact, Entity, EntityKind, LinkPreview, MediaKind, Sending,
+    ServiceEvent, SimCard,
 };
 use serde::{Deserialize, Serialize};
 
@@ -140,6 +140,9 @@ pub struct Message {
     /// The contacts it shares.
     #[serde(default)]
     pub contacts: Vec<Contact>,
+    /// The poll it is; `text` is the question.
+    #[serde(default)]
+    pub poll: Option<crate::polls::Ballot>,
     /// The message of several files this row is one of: the id of the first,
     /// which has the text; the others' are [`part_id`]s of it. Together they
     /// count as one message.

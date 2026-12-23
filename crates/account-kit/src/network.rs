@@ -6,11 +6,11 @@ use crm_chat_core::{
     MediaKind, Message, MessageActions, PushAddress, SendOptions, Sender, Upload,
 };
 use crm_chat_network::{
-    async_trait, Albums, Archive, AutoDelete, CarrierTexts, Contacts, DeleteChats, Deletes, Edits, Error, Forwards,
-    GroupAdmin, Jump, LoginInput, LoginKind, LoginMethod, LoginPage, MarkUnread, Markup,
-    MatchContacts, MessagePins, Mute, Network, OwnBio, OwnPhotos, People, PinChats, Posts,
-    ProfilePhotos, Profiles, Requests, Resend, Result, SavedMessages, Search, SimCards, Stories,
-    Typing, WindowLogin,
+    async_trait, Albums, Archive, AutoDelete, CarrierTexts, Contacts, DeleteChats, Deletes, Edits,
+    Error, Forwards, GroupAdmin, Jump, LoginInput, LoginKind, LoginMethod, LoginPage, MarkUnread,
+    Markup, MatchContacts, MessagePins, Mute, Network, OwnBio, OwnPhotos, People, PinChats, Polls,
+    Posts, ProfilePhotos, Profiles, Requests, Resend, Result, SavedMessages, Search, SimCards,
+    Stories, Typing, WindowLogin,
 };
 
 use crate::accounts::{local, valid_id, Accounts};
@@ -151,11 +151,12 @@ impl<P: Protocol> Network for Accounts<P> {
         // An expired one is with nobody else any more, and a grey line is no
         // message.
         let sent = message.sending.is_none() && !message.expired && message.service.is_none();
+        let words = message.poll.is_none() && message.contacts.is_empty();
         let can_pin = features.pin_messages && sent && live.client.may_pin(&message.chat).await?;
         let own_only = features.delete == Some(DeleteScope::Own);
         let for_all = features.delete.is_some_and(DeleteScope::for_all) && sent;
         Ok(MessageActions {
-            can_edit: features.edit && sent && message.outgoing,
+            can_edit: features.edit && sent && message.outgoing && words,
             can_delete_for_all: for_all
                 && (message.outgoing || live.client.may_delete_others(&message.chat).await?),
             can_delete_for_self: features.delete.is_some() && !(own_only && sent),
@@ -291,6 +292,10 @@ impl<P: Protocol> Network for Accounts<P> {
 
     fn contacts(&self) -> Option<&dyn Contacts> {
         self.protocol.features().contacts.then_some(self as _)
+    }
+
+    fn polls(&self) -> Option<&dyn Polls> {
+        self.protocol.features().polls.then_some(self as _)
     }
 
     fn tells_service(&self) -> bool {

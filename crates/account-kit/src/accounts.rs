@@ -886,6 +886,7 @@ impl<P: Protocol> Accounts<P> {
             files,
             forwarded,
             contacts,
+            poll,
             once,
         } = draft;
         let mut row = live
@@ -920,6 +921,7 @@ impl<P: Protocol> Accounts<P> {
             album: (files.len() > 1).then(|| local.clone()),
             forwarded,
             contacts,
+            poll,
             once,
             sending: Some(Sending::Pending),
             ..Message::default()
@@ -1373,6 +1375,7 @@ pub(crate) struct Draft {
     pub files: Vec<OutFile>,
     pub forwarded: bool,
     pub contacts: Vec<core::Contact>,
+    pub poll: Option<crate::polls::Ballot>,
     /// The file is to be seen once.
     pub once: bool,
 }
@@ -1388,6 +1391,7 @@ fn outgoing(first: &Message, reply: Option<Message>, files: Vec<OutFile>) -> Out
         forwarded: first.forwarded,
         once: first.once,
         contacts: first.contacts.clone(),
+        poll: first.poll.clone(),
         reply,
         file: files.next(),
         more: files.collect(),

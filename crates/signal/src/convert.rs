@@ -28,6 +28,7 @@ use crate::contacts;
 use crate::erase::{self, Erased};
 use crate::lines;
 use crate::pins::{self, Pinning};
+use crate::polls::{self, Polling};
 
 pub const BASE64: base64::engine::GeneralPurpose = base64::engine::general_purpose::STANDARD;
 
@@ -105,6 +106,7 @@ pub enum Fact {
         emoji: Option<String>,
     },
     Pinned(Pinning),
+    Polled(Polling),
     /// Another device of this account deleted a chat.
     ChatErased(Erased),
     /// Another device let someone in, turned them down or blocked them.
@@ -374,6 +376,9 @@ fn data_facts(
         let pinning = pins::read(&thread, author, time, data);
         return pinning.map(Fact::Pinned).into_iter().collect();
     }
+    if let Some(polling) = polls::read(&thread, author, time, data) {
+        return vec![Fact::Polled(polling)];
+    }
     let (mut text, entities) = styled(data.body(), &data.body_ranges, name);
     let mut files: Vec<Attached> = Vec::new();
     files.extend(
@@ -395,6 +400,11 @@ fn data_facts(
     // One sent from the phone comes here without its file.
     if data.is_view_once() && files.is_empty() && text.is_empty() {
         text = "A photo or video to view once: it is on your phone only".to_owned();
+    }
+    let mut poll = None;
+    if let Some((question, ballot)) = polls::asked(data) {
+        text = question;
+        poll = Some(ballot);
     }
     let shared: Vec<_> = data.contact.iter().map(contacts::read).collect();
     if text.is_empty() && files.is_empty() && shared.is_empty() {
@@ -428,6 +438,7 @@ fn data_facts(
             entities,
             reply,
             contacts: shared,
+            poll,
             once: data.is_view_once(),
             forwarded: data.flags() & data_message::Flags::Forward as u32 != 0,
             extra: timer.map_or(serde_json::Value::Null, |timer| json!({ "timer": timer })),
@@ -441,10 +452,6 @@ fn data_facts(
 
 /// Words for what this app does not draw; empty when there is nothing to say.
 fn other(data: &DataMessage) -> String {
-    if let Some(poll) = &data.poll_create {
-        let options: String = poll.options.iter().map(|o| format!("\n• {o}")).collect();
-        return format!("Poll: {}{options}", poll.question());
-    }
     if data.payment.is_some() || data.gift_badge.is_some() {
         return "This message can only be seen in Signal's own app".to_owned();
     }

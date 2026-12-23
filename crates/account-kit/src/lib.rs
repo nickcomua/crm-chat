@@ -35,6 +35,7 @@ mod hub;
 pub mod model;
 mod network;
 mod people;
+pub mod polls;
 mod protocol;
 mod renewal;
 mod store;

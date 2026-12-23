@@ -8,8 +8,8 @@ use std::time::Duration;
 
 use crm_chat_account_kit::fake::{Server, ACTION_PAGE};
 use crm_chat_core::{
-    Activity, AuthStep, ChatPreview, Connection, Contact, LiveEvent, MediaKind, Message, Receipt, Upload,
-    EntityKind, SendOptions, Sending, SharedKind,
+    Activity, AuthStep, ChatPreview, Connection, Contact, EntityKind, LiveEvent, MediaKind,
+    Message, NewPoll, Receipt, SendOptions, Sending, SharedKind, Upload,
 };
 use crm_chat_network::peer::{AccountPeer, Conversation, Peer, PeerMedia};
 use crm_chat_network::{vocabulary, BrowserIdentity, LoginMethod, Network, WindowLogin};
@@ -179,11 +179,19 @@ async fn formatting_goes_as_typed_and_stays_through_an_edit() {
         kinds.collect::<Vec<_>>()
     };
     let sent = pair.send("**bold** first").await;
-    assert_eq!((sent.text.as_str(), kinds(&sent)), ("bold first", vec![EntityKind::Bold]));
+    assert_eq!(
+        (sent.text.as_str(), kinds(&sent)),
+        ("bold first", vec![EntityKind::Bold])
+    );
     let seen = pair.b_until(|all| all.len() == 1).await;
-    assert_eq!((&seen[0].text, &seen[0].entities), (&sent.text, &sent.entities));
+    assert_eq!(
+        (&seen[0].text, &seen[0].entities),
+        (&sent.text, &sent.entities)
+    );
     let edits = pair.a.edits().expect("edits");
-    let edited = edits.edit_message("a", "a:b", &sent.id, "**bold** ||second||").await;
+    let edited = edits
+        .edit_message("a", "a:b", &sent.id, "**bold** ||second||")
+        .await;
     let both = vec![EntityKind::Bold, EntityKind::Spoiler];
     assert_eq!(kinds(&edited.expect("edited")), both);
     let seen = pair.b_until(|all| all[0].text == "bold second").await;
@@ -202,7 +210,10 @@ async fn a_mention_is_counted_until_the_group_is_read() {
     let who = EntityKind::MentionName {
         user_id: "a".into(),
     };
-    assert_eq!((all[1].text.as_str(), &all[1].entities[0].kind), ("@A look", &who));
+    assert_eq!(
+        (all[1].text.as_str(), &all[1].entities[0].kind),
+        ("@A look", &who)
+    );
     let ids: Vec<_> = all.into_iter().map(|message| message.id).collect();
     pair.a.mark_read("a", "a:g", &ids).await.expect("read");
     row_until(&pair, "a:g", |row| (row.unread, row.mentions) == (0, 0)).await;
@@ -215,11 +226,20 @@ async fn an_album_is_one_message_of_several_rows() {
         let upload = serde_json::json!({ "kind": "photo", "name": name, "data": "AQID", "caption": caption });
         serde_json::from_value(upload).expect("an upload")
     };
-    let album = || vec![upload("1.jpg", ""), upload("2.jpg", "**both**"), upload("3.jpg", "")];
+    let album = || {
+        vec![
+            upload("1.jpg", ""),
+            upload("2.jpg", "**both**"),
+            upload("3.jpg", ""),
+        ]
+    };
     let albums = pair.a.albums().expect("albums");
     let together = |rows: &[Message]| {
         let id = Some(rows[0].id.clone());
-        assert!(rows.len() == 3 && rows.iter().all(|row| row.album == id), "{rows:?}");
+        assert!(
+            rows.len() == 3 && rows.iter().all(|row| row.album == id),
+            "{rows:?}"
+        );
         let texts: Vec<_> = rows.iter().map(|row| row.text.clone()).collect();
         assert_eq!(texts, ["both", "", ""]);
     };
@@ -232,10 +252,15 @@ async fn an_album_is_one_message_of_several_rows() {
     // It fails whole, and goes again whole.
     pair.server.refuse(true);
     let failed = albums.send_album("a", "a:b", album()).await.expect("kept");
-    assert!(failed.iter().all(|row| matches!(row.sending, Some(Sending::Failed { .. }))));
+    assert!(failed
+        .iter()
+        .all(|row| matches!(row.sending, Some(Sending::Failed { .. }))));
     pair.server.refuse(false);
     let resend = pair.a.resending().expect("resends");
-    resend.resend("a", "a:b", &[failed[1].id.clone()]).await.expect("again");
+    resend
+        .resend("a", "a:b", &[failed[1].id.clone()])
+        .await
+        .expect("again");
     pair.b_until(|all| all.len() == 6).await;
     let all = pair.until(|all| all.len() == 6).await;
     assert!(all.iter().all(|row| row.sending.is_none()));
@@ -261,15 +286,19 @@ async fn the_last_pin_that_is_still_there_is_shown() {
         done.expect("pinned");
     }
     assert_eq!(shown().await, Some(("second".into(), true)));
-    pair.b_until(|all| all.iter().all(|message| message.pinned)).await;
+    pair.b_until(|all| all.iter().all(|message| message.pinned))
+        .await;
     let deletes = pair.a.deletes().expect("deletes");
-    let gone = deletes.delete_messages("a", "a:b", &[second.id], true).await;
+    let gone = deletes
+        .delete_messages("a", "a:b", &[second.id], true)
+        .await;
     gone.expect("deleted");
     assert_eq!(shown().await, Some(("first".into(), true)));
     let off = pins.set_message_pinned("a", "a:b", &first.id, false).await;
     off.expect("taken off");
     assert_eq!(shown().await, None);
-    pair.b_until(|all| all.iter().all(|message| !message.pinned)).await;
+    pair.b_until(|all| all.iter().all(|message| !message.pinned))
+        .await;
 }
 
 #[tokio::test]
@@ -278,11 +307,17 @@ async fn a_chats_timer_shows_on_both_sides() {
     let timer = pair.a.auto_delete().expect("a timer");
     for after in [86_400, 0] {
         timer.set_auto_delete("a", "a:b", after).await.expect("set");
-        for (network, id, chat) in [(pair.a.as_ref(), "a", "a:b"), (pair.b.network(), "b", "b:a")] {
+        for (network, id, chat) in [
+            (pair.a.as_ref(), "a", "a:b"),
+            (pair.b.network(), "b", "b:a"),
+        ] {
             let mut tries = 0;
             loop {
                 let rows = network.chat_previews(id).await.expect("rows");
-                if rows.iter().any(|row| row.id == chat && row.auto_delete == after) {
+                if rows
+                    .iter()
+                    .any(|row| row.id == chat && row.auto_delete == after)
+                {
                     break;
                 }
                 tries += 1;
@@ -302,18 +337,86 @@ async fn a_contact_is_sent_and_sent_on() {
     let row = contacts.contact_chat("a", &known[0]).await.expect("asked");
     assert_eq!(row.expect("a chat").id, "a:b");
     let options = SendOptions::default();
-    assert!(contacts.send_contact("a", "a:b", &known[0], &options).await.is_err());
+    assert!(contacts
+        .send_contact("a", "a:b", &known[0], &options)
+        .await
+        .is_err());
     let ada = Contact {
         name: "Ada".into(),
         phones: vec!["+15550100".into()],
         user: "secret".into(),
     };
-    let sent = contacts.send_contact("a", "a:b", &ada, &options).await.expect("sent");
-    assert_eq!((sent.text.as_str(), sent.contacts[0].user.as_str()), ("👤 Ada", ""));
-    pair.b_until(|all| all.len() == 1 && all[0].contacts == sent.contacts).await;
+    let sent = contacts
+        .send_contact("a", "a:b", &ada, &options)
+        .await
+        .expect("sent");
+    assert_eq!(
+        (sent.text.as_str(), sent.contacts[0].user.as_str()),
+        ("👤 Ada", "")
+    );
+    pair.b_until(|all| all.len() == 1 && all[0].contacts == sent.contacts)
+        .await;
     let forwards = pair.a.forwards().expect("forwards");
-    let again = forwards.forward_messages("a", "a:b", &[sent.id], "a:g").await;
+    let again = forwards
+        .forward_messages("a", "a:b", &[sent.id], "a:g")
+        .await;
     assert_eq!(again.expect("sent on")[0].contacts, sent.contacts);
+}
+
+#[tokio::test]
+async fn a_poll_is_voted_in_by_both_and_closed() {
+    let pair = pair().await;
+    let polls = pair.a.polls().expect("polls");
+    let new = NewPoll {
+        question: "Colour?".into(),
+        options: vec!["Red".into(), "Blue".into()],
+        ..NewPoll::default()
+    };
+    let options = SendOptions::default();
+    let sent = polls
+        .send_poll("a", "a:b", &new, &options)
+        .await
+        .expect("sent");
+    assert_eq!(sent.text, "Colour?");
+    assert!(polls.vote("a", "a:b", &sent.id, &[0, 1]).await.is_err());
+    assert!(polls.vote("a", "a:b", &sent.id, &[2]).await.is_err());
+    polls.vote("a", "a:b", &sent.id, &[1]).await.expect("voted");
+    let blue = |message: &Message, votes| {
+        let poll = message.poll.as_ref();
+        poll.is_some_and(|poll| poll.total == votes && poll.options[1].percent == 100)
+    };
+    pair.b_until(|all| all.len() == 1 && blue(&all[0], 1)).await;
+    pair.b
+        .vote(&DIRECT, "Colour?", "Blue")
+        .await
+        .expect("voted");
+    pair.until(|all| blue(&all[0], 2)).await;
+    let voters = polls
+        .poll_voters("a", "a:b", &sent.id, 1)
+        .await
+        .expect("asked");
+    assert_eq!((voters.len(), voters[0].as_str()), (2, "You"));
+    // Taken back, and closed.
+    polls
+        .vote("a", "a:b", &sent.id, &[])
+        .await
+        .expect("taken back");
+    polls.stop_poll("a", "a:b", &sent.id).await.expect("closed");
+    let closed = |message: &Message| message.poll.as_ref().is_some_and(|poll| poll.closed);
+    pair.b_until(|all| closed(&all[0]) && blue(&all[0], 1))
+        .await;
+    assert!(polls.vote("a", "a:b", &sent.id, &[0]).await.is_err());
+    let may = pair
+        .a
+        .message_actions("a", "a:b", &sent.id)
+        .await
+        .expect("asked");
+    assert!(!may.can_edit && may.can_delete_for_all);
+    let forwards = pair.a.forwards().expect("forwards");
+    assert!(!forwards
+        .forwards_itself("a", "a:b", &sent.id)
+        .await
+        .expect("asked"));
 }
 
 #[tokio::test]
@@ -330,10 +433,16 @@ async fn an_admin_deletes_what_others_wrote() {
         tokio::time::sleep(Duration::from_millis(5)).await;
         all = one().await;
     }
-    let may = pair.a.message_actions("a", "a:g", &all[0].id).await.expect("asked");
+    let may = pair
+        .a
+        .message_actions("a", "a:g", &all[0].id)
+        .await
+        .expect("asked");
     assert!(may.can_delete_for_all && !may.can_edit);
     let deletes = pair.a.deletes().expect("deletes");
-    let gone = deletes.delete_messages("a", "a:g", &[all[0].id.clone()], true).await;
+    let gone = deletes
+        .delete_messages("a", "a:g", &[all[0].id.clone()], true)
+        .await;
     gone.expect("deleted");
     for _ in 0..400 {
         if pair.b.view(&g).await.expect("history").messages.is_empty() {
@@ -347,19 +456,34 @@ async fn an_admin_deletes_what_others_wrote() {
 #[tokio::test]
 async fn a_forwarded_message_keeps_its_text_and_says_so() {
     let pair = pair().await;
-    pair.b.send(&DIRECT, "**keep** `**this**`").await.expect("sent");
+    pair.b
+        .send(&DIRECT, "**keep** `**this**`")
+        .await
+        .expect("sent");
     let all = pair.until(|all| all.len() == 1).await;
     let forwards = pair.a.forwards().expect("forwards");
-    assert!(forwards.forwards_itself("a", "a:b", &all[0].id).await.expect("asked"));
+    assert!(forwards
+        .forwards_itself("a", "a:b", &all[0].id)
+        .await
+        .expect("asked"));
     let ids = [all[0].id.clone()];
-    let sent = forwards.forward_messages("a", "a:b", &ids, "a:g").await.expect("sent");
-    assert_eq!((&sent[0].text, &sent[0].entities), (&all[0].text, &all[0].entities));
+    let sent = forwards
+        .forward_messages("a", "a:b", &ids, "a:g")
+        .await
+        .expect("sent");
+    assert_eq!(
+        (&sent[0].text, &sent[0].entities),
+        (&all[0].text, &all[0].entities)
+    );
     assert!(sent[0].outgoing && sent[0].forward.is_some());
     let g = Conversation::Group("Test group".into());
     for _ in 0..400 {
         let seen = pair.b.received(&g).await.expect("history");
         if let [message] = &seen[..] {
-            assert_eq!((message.text.as_str(), message.forward.is_some()), ("keep **this**", true));
+            assert_eq!(
+                (message.text.as_str(), message.forward.is_some()),
+                ("keep **this**", true)
+            );
             return;
         }
         tokio::time::sleep(Duration::from_millis(5)).await;
