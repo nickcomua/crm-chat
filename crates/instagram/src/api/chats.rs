@@ -43,6 +43,41 @@ impl PinnedMessage {
     }
 }
 
+/// Sends the photo or video of a message on to another chat. A file of a
+/// message is not this account's upload: sent by `SEND_MEDIA` it was refused
+/// live. From the page's public code (2026-12-23), *unverified* live.
+pub const FORWARD_MEDIA: Operation = Operation {
+    name: "IGDMediaForwardPublisherMutation",
+    doc_id: "29536362899300769",
+};
+
+#[derive(Serialize)]
+pub struct ForwardMediaVariables<'a> {
+    /// The file's id in the message it is in.
+    pub attachment_fbid: &'a str,
+    /// The long legacy id of the thread it is from.
+    pub forwarded_from_thread_id: &'a str,
+    /// The message it is in.
+    pub forwarded_from_thread_item_id: &'a str,
+    pub is_forwarded_from_own_message: bool,
+    pub offline_threading_id: &'a str,
+    /// People without a chat yet, instead of `thread_id`.
+    pub recipient_users: Option<&'a str>,
+    /// The `thread_fbid` of the thread it goes to.
+    pub thread_id: &'a str,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct ForwardMediaData {
+    #[serde(default)]
+    pub xig_direct_media_send_with_slide_messaging_response: Option<ForwardedMedia>,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct ForwardedMedia {
+    pub message_id: String,
+}
+
 /// Reads a text in another language, as the web client's "Translate" under a
 /// message does. Name, `doc_id` and variables are those of Instagram's own
 /// public page code (2026-12-23); *unverified* here until a live run.

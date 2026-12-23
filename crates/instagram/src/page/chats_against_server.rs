@@ -225,6 +225,12 @@ async fn someone_is_blocked_and_unblocked() {
 #[tokio::test(flavor = "multi_thread")]
 async fn a_text_and_a_photo_are_sent_on_marked_and_a_sticker_is_not() {
     let (root, server, accounts) = with_a_group().await;
+    // Two photos in one message: the website sends no such message on.
+    let mut two = chats::photo("70");
+    let other = two["content"]["attachments"][0].clone();
+    let photos = two["content"]["attachments"].as_array_mut();
+    photos.unwrap().push(other);
+    server.message("1000", "5000", two);
     server.say("1000", "pass it on", false);
     server.message("1000", "5000", chats::photo("77"));
     server.message(
@@ -235,10 +241,15 @@ async fn a_text_and_a_photo_are_sent_on_marked_and_a_sticker_is_not() {
     );
     let page = accounts.messages("acc", "acc:1000", None).await.unwrap();
     let ids: Vec<String> = page.iter().rev().map(|m| m.id.clone()).collect();
-    let [sticker, photo, text, ..] = &ids[..] else {
-        panic!("three messages");
+    let [sticker, photo, text, of_two, ..] = &ids[..] else {
+        panic!("four messages");
     };
-    for (message, itself) in [(sticker, false), (photo, true), (text, true)] {
+    for (message, itself) in [
+        (sticker, false),
+        (photo, true),
+        (text, true),
+        (of_two, false),
+    ] {
         let said = accounts.forwards_itself("acc", "acc:1000", message).await;
         assert_eq!(said, Ok(itself), "{message}");
     }
@@ -262,7 +273,9 @@ async fn a_text_and_a_photo_are_sent_on_marked_and_a_sticker_is_not() {
         assert_eq!(asked["forwarded_from_thread_id"], "legacy-1000");
         assert_eq!(asked["is_forwarded_from_own_message"], false);
     }
+    assert_eq!(calls[1].0, crate::api::chats::FORWARD_MEDIA.name);
     assert_eq!(calls[1].1["attachment_fbid"], "77");
+    assert_eq!(calls[1].1["forwarded_from_thread_item_id"], photo.as_str());
     let there = accounts.messages("acc", "acc:1001", None).await.unwrap();
     let marked = there.iter().filter(|message| message.forward.is_some());
     assert_eq!(marked.count(), 2);

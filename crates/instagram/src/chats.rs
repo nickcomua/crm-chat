@@ -4,7 +4,7 @@
 use std::collections::HashSet;
 
 use crate::api::{chats as api, stickers};
-use crate::client::offline_threading_id;
+use crate::client::{offline_threading_id, Origin};
 use crate::model::Message;
 use crate::{Client, Error};
 
@@ -62,6 +62,29 @@ impl Client {
             )
             .await?;
         Ok(())
+    }
+
+    /// Sends the photo or video of `message` on; answers the new message.
+    pub(crate) async fn forward_media(
+        &self,
+        chat_id: &str,
+        file: &str,
+        message: &str,
+        from: Origin<'_>,
+    ) -> Result<String, Error> {
+        let asked = api::ForwardMediaVariables {
+            attachment_fbid: file,
+            forwarded_from_thread_id: from.thread,
+            forwarded_from_thread_item_id: message,
+            is_forwarded_from_own_message: from.own,
+            offline_threading_id: &offline_threading_id(),
+            recipient_users: None,
+            thread_id: chat_id,
+        };
+        let data: api::ForwardMediaData = self.graphql(api::FORWARD_MEDIA, &asked).await?;
+        let sent = data.xig_direct_media_send_with_slide_messaging_response;
+        let sent = sent.ok_or_else(|| Error::Protocol("Instagram did not send it on".into()))?;
+        Ok(sent.message_id)
     }
 
     /// A message's text in another language (`en`, `pt-BR`).

@@ -649,6 +649,24 @@ impl Instagram {
                         {"message_id": id, "timestamp_ms": world.clock_ms.to_string()}});
                     return (200, String::new(), json!({ "data": data }).to_string());
                 }
+                n if n == crate::api::chats::FORWARD_MEDIA.name => {
+                    // It must be in the message that is named.
+                    let named = variables["forwarded_from_thread_item_id"].as_str();
+                    let file = &variables["attachment_fbid"];
+                    let mut lines = world.threads.iter().flat_map(|thread| &thread.lines);
+                    let there = lines.any(|line| {
+                        let content = &line.more["content"];
+                        let photo = &content["attachments"][0]["attachment_fbid"];
+                        named == Some(line.id.as_str()) && photo == file
+                    });
+                    let sent = if there {
+                        world.send_file(&variables)
+                    } else {
+                        Value::Null
+                    };
+                    let data = json!({"xig_direct_media_send_with_slide_messaging_response": sent});
+                    return (200, String::new(), json!({ "data": data }).to_string());
+                }
                 n if n == crate::api::SEND_MEDIA.name => {
                     let data = json!({"xig_direct_media_send_with_slide_messaging_response":
                         world.send_file(&variables)});
