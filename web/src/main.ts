@@ -111,7 +111,7 @@ import { GifPanel } from './gifsSchema'
 import { moonIcon, sunIcon } from './icons'
 import * as Join from './join'
 import { InviteDialog, Membership, Requests, noRequests } from './joinLink'
-import { Language } from './languageSchema'
+import { KeptLanguage } from './languageSchema'
 import { languageUpdates } from './languages'
 import * as Later from './later'
 import { readSnoozes } from './laterClient'
@@ -346,7 +346,7 @@ export const Settings = Schema.Struct({
   // A double tap's reaction where the network keeps none (reactions.ts).
   quickReaction: Schema.optional(Schema.String),
   // The app's own words (languages.ts); English unless chosen.
-  language: Schema.optional(Language),
+  language: Schema.optional(KeptLanguage),
   // Colours, background, text size, night by itself (look.ts).
   look: Schema.optional(Look),
   // What a chat loads before a tap (autoLoad.ts).
