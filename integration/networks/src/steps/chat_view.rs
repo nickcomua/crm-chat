@@ -18,13 +18,16 @@ fn marks(w: &World) -> Result<&dyn Unseen> {
 /// Goes to each unseen one, which sees it (`mark_read` names it).
 pub async fn goes_through(w: &mut World, a: Args, kind: UnseenKind) -> Result<()> {
     let chat = a.chat(0)?;
-    let message = MsgRef {
-        what: Named::Text(a.text(1).to_owned()),
-        chat: Some(chat.clone()),
-    };
     let id = w.a_chat(&chat).await?;
+    // A message that names A has A's name before the text (`Peer`).
+    let named = w.tag(a.text(1));
     eventually!(a.bound(), {
-        let (_, last) = w.find(&message).await?;
+        let history = w.history(&id).await?;
+        let last = history
+            .iter()
+            .rev()
+            .find(|m| w.is(&m.text, a.text(1)) || m.text.ends_with(&named))
+            .ok_or_else(|| anyhow!("no message {:?} in {chat}", a.text(1)))?;
         let unseen = marks(w)?.unseen(&w.aid, &id, kind).await?;
         ensure!(
             unseen.last() == Some(&last.id),
