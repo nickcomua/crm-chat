@@ -20,6 +20,7 @@ import {
   durationLabel,
   presenceLabel,
 } from './chatFace'
+import { chatKeyButton } from './chatKey'
 import type { Chat } from './generated/core'
 import { closeIcon, showInChatIcon } from './icons'
 import { type Model, loadedFile } from './main'
@@ -559,6 +560,7 @@ export const profilePanel = (model: Model, h: Html.H<Message>) => {
         // A private chat's person: what the account is to them, and
         // their buttons (peopleView.ts).
         chat.kind === 'Dialog' ? profilePerson(model, chat.id, h) : null,
+        chat.kind === 'Dialog' ? chatKeyButton(model, chat.id, h) : null,
         // Their other accounts, once joined (addressBookView.ts).
         alsoOn(model, chat.id, h),
         topic === undefined

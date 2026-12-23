@@ -23,6 +23,7 @@ import {
   SharedTab,
   StoredFace,
 } from './chatFace'
+import { chatKeyMessages } from './chatKeySchema'
 import { cloneMessages } from './cloneLoginSchema'
 import { joinMessages } from './joinLink'
 import { Snooze, laterMessages } from './laterState'
@@ -129,6 +130,8 @@ export const Message = UiSchema.TaggedEnum({
   ...accountPanelMessages,
   // What loads by itself (autoLoad.ts).
   ...autoLoadMessages,
+  // A chat's encryption (chatKeySchema.ts).
+  ...chatKeyMessages,
   // A network's proxies (proxySchema.ts).
   ...proxyMessages,
   // What goes through the phone's carrier (carriageSchema.ts).

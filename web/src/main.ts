@@ -70,6 +70,8 @@ import { CameraState } from './camera'
 import * as Camera from './cameraView'
 import * as Carriage from './carriage'
 import { CarrierStates } from './carriageSchema'
+import * as ChatKeys from './chatKey'
+import { ChatKeyPanel } from './chatKeySchema'
 import * as Clone from './cloneLogin'
 import { CloneDialog } from './cloneLoginSchema'
 import * as Commands from './commands'
@@ -381,6 +383,8 @@ export const Model = Schema.Struct({
   accountPanel: Schema.Option(AccountPanel),
   // The device is on mobile data (autoLoad.ts).
   mobileData: Schema.Boolean,
+  // A chat's encryption (chatKey.ts).
+  chatKey: Schema.Option(ChatKeyPanel),
   // A network's proxies (proxy.ts).
   proxyPanel: Schema.Option(ProxyPanel),
   // Who or what each chat is, as last heard: its profile opens with it, and
@@ -3851,6 +3855,7 @@ export const update = AppDef.update({
   ...OwnBio.ownBioUpdates,
   ...Accounts.accountPanelUpdates,
   ...Proxies.proxyUpdates,
+  ...ChatKeys.chatKeyUpdates,
   // What goes through the phone's carrier (carriage.ts).
   ...Carriage.carriageUpdates,
   // The composer's attach menu (attachMenu.ts).
@@ -6791,6 +6796,7 @@ export const initialModel: Model = {
   accountPanel: Option.none(),
   proxyPanel: Option.none(),
   mobileData: false,
+  chatKey: Option.none(),
   chatInfos: {},
   profile: Option.none(),
   roundVideo: Option.none(),
@@ -6976,6 +6982,9 @@ export const backMessage = (model: Model): Option.Option<Message> => {
   const bioBack = OwnBio.ownBioBack(model)
   if (Option.isSome(bioBack)) {
     return bioBack
+  }
+  if (Option.isSome(model.chatKey)) {
+    return Option.some(Message.ClosedChatKey())
   }
   const proxyBack = Proxies.proxyBack(model)
   if (Option.isSome(proxyBack)) {
@@ -7171,6 +7180,7 @@ export const view = (h: Html.H<Message>, model: Model) =>
             OwnPhotos.ownPhotosDialog(model, h),
             OwnBio.ownBioDialog(model, h),
             Accounts.accountPanelDialog(model, h),
+            ChatKeys.chatKeyDialog(model, h),
             Overlays.firstLoadDialog(model, h),
             Details.detailsDialog(model, h),
             deletedPanel(model, h),

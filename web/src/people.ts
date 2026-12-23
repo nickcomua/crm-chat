@@ -259,7 +259,12 @@ export const personChat = async (
   id: string,
   user: string,
 ): Promise<StoredFace> => {
-  const face = decodeFace(await accountCall(id, 'person_chat', { user }))[0]
+  return faceOf(await accountCall(id, 'person_chat', { user }))
+}
+
+/** The chat's row a call answered with. */
+export const faceOf = (answer: unknown): StoredFace => {
+  const [face] = decodeFace(answer)
   if (face === undefined) {
     throw failed()
   }
@@ -663,7 +668,11 @@ export const peopleHandlers = (steps: PeopleSteps) => ({
     }
     return face === undefined
       ? idle.evolve({ notice: error ?? 'Could not open the chat' })
-      : steps.openChat(idle.evolve({ query: '' }), face, undefined)
+      : steps.openChat(
+          idle.evolve({ query: '', chatKey: Option.none() }),
+          face,
+          undefined,
+        )
   },
   ClickedPersonAction: (
     $: Step,
