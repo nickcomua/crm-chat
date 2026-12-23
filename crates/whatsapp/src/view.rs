@@ -224,6 +224,11 @@ pub fn message(db: &Db<'_>, row: &MessageRow, kind: ChatKind) -> rusqlite::Resul
         receipt: row.receipt,
         poll: polls::poll_of(db, row, &body)?,
         location: places::location_of(&body, row.ts),
+        // An edited text is sent without a card.
+        card: match row.edited_text {
+            None if !row.deleted => crate::cards::of(&body),
+            _ => None,
+        },
         contacts: places::contacts_of(&body),
         unsupported: unsupported(&body),
     })

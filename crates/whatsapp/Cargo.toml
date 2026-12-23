@@ -40,6 +40,9 @@ chrono = { version = "0.4", default-features = false, features = ["clock"] }
 qrcode = { version = "0.15", default-features = false }
 png = "0.18"
 imagesize = "0.15"
+# A link's card: its page's address, and its picture made small.
+url = "2"
+image = { version = "0.25", default-features = false, features = ["jpeg", "png", "webp"] }
 # A new poll's secret.
 rand = "0.10"
 

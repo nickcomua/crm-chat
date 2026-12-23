@@ -18,6 +18,7 @@
 #![recursion_limit = "256"]
 
 mod bio;
+mod cards;
 mod content;
 mod history;
 mod ids;
@@ -476,12 +477,15 @@ impl WhatsApp {
         chat_id: &str,
         text: &str,
         reply_to: Option<&str>,
+        link: Option<&crm_chat_core::LinkCard>,
     ) -> Result<Message, Error> {
-        let message = match self.quote(chat_id, reply_to)? {
+        let mut message = match self.quote(chat_id, reply_to)? {
             Some(context) => wa::Message::text_with_context(text, context),
             None => wa::Message::text(text),
         };
-        let sent = self.send(chat_id, message).await?;
+        self.inner.may_send(Some(chat_id))?;
+        let id = self.put_card(chat_id, &mut message, link).await;
+        let sent = self.send_as(chat_id, message, id).await?;
         // What was typed is sent: the chat's draft goes, as on the phone.
         self.set_draft(chat_id, "")?;
         Ok(sent)
@@ -1466,23 +1470,25 @@ fn parse_chat(chat_id: &str) -> Result<Jid, Error> {
 
 /// A file name for downloaded media: a document's own name (made safe),
 /// else the message id with the type's extension.
+/// A name as part of a file's name.
+fn safe_name(name: &str) -> String {
+    name.chars()
+        .map(|c| {
+            if c == '/' || c == '\\' || c.is_control() {
+                '_'
+            } else {
+                c
+            }
+        })
+        .collect::<String>()
+        .trim_start_matches('.')
+        .to_owned()
+}
+
 fn file_name(message_id: &str, media: &Media) -> String {
-    let safe = |name: &str| -> String {
-        name.chars()
-            .map(|c| {
-                if c == '/' || c == '\\' || c.is_control() {
-                    '_'
-                } else {
-                    c
-                }
-            })
-            .collect::<String>()
-            .trim_start_matches('.')
-            .to_owned()
-    };
-    let id = safe(message_id);
+    let id = safe_name(message_id);
     if !media.name.is_empty() {
-        let name = safe(&media.name);
+        let name = safe_name(&media.name);
         if !name.is_empty() {
             return format!("{id}-{name}");
         }

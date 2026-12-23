@@ -136,6 +136,7 @@ pub struct Inner {
     pub(crate) limits: crate::limits::Limits,
     /// The questions about pictures on their way.
     pub(crate) pictures: crate::pictures::Pictures,
+    pub(crate) cards: crate::cards::Cards,
     /// Group subjects and channel names were fetched since the last start.
     titles_fetched: AtomicBool,
 }
@@ -285,6 +286,7 @@ impl Inner {
             presence: crate::presence::Presence::default(),
             limits: crate::limits::Limits::default(),
             pictures: crate::pictures::Pictures::default(),
+            cards: crate::cards::cards(),
         })
     }
 

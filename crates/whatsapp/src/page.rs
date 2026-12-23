@@ -119,7 +119,7 @@ pub(crate) fn local<'a>(account: &str, chat_id: &'a str) -> Result<&'a str, Stri
         .ok_or_else(|| "chat is not this account's".to_owned())
 }
 
-fn base64_encode(bytes: &[u8]) -> String {
+pub(crate) fn base64_encode(bytes: &[u8]) -> String {
     base64::engine::general_purpose::STANDARD.encode(bytes)
 }
 
@@ -368,6 +368,26 @@ impl Live {
             }
             None => None,
         };
+        let link_preview = match &message.card {
+            Some(card) => {
+                let file = match card.picture {
+                    Some(_) => Some(
+                        self.whatsapp
+                            .inner
+                            .store
+                            .write(|db| {
+                                let chat = format!("{}{}", crate::cards::CARD, message.chat_id);
+                                db.file_id(&chat, &message.id)
+                            })
+                            .map_err(|error| error.to_string())?,
+                    ),
+                    None => None,
+                };
+                let file = file.and_then(|file| i32::try_from(file).ok());
+                Some(crate::cards::shown(card, file))
+            }
+            None => None,
+        };
         // What this client cannot draw yet still says what it was.
         let text = match (&message.unsupported, message.text.is_empty(), &media) {
             (Some(kind), true, None) => format!("{}: not supported here yet", label(kind)),
@@ -398,6 +418,7 @@ impl Live {
             reactions: reactions(&message.reactions),
             poll: message.poll.clone(),
             location: message.location.clone(),
+            link_preview,
             contacts: message.contacts.clone(),
             deleted: message.deleted,
             expired: message.expired,
@@ -1080,12 +1101,13 @@ impl Accounts {
         chat_id: &str,
         text: &str,
         reply_to: Option<&str>,
+        link: Option<&core::LinkCard>,
     ) -> Result<core::Message, String> {
         let live = self.live(id).await?;
         let chat = local(id, chat_id)?;
         let sent = live
             .whatsapp
-            .send_text(chat, text, reply_to)
+            .send_text(chat, text, reply_to, link)
             .await
             .map_err(|error| error.to_string())?;
         live.message(&sent)
@@ -1523,6 +1545,11 @@ impl Accounts {
             .ok_or("FILE_NOT_FOUND")?;
         if let Some(key) = chat.strip_prefix(crate::pictures::PHOTO) {
             return self.picture_path(id, key, &message).await;
+        }
+        if let Some(chat) = chat.strip_prefix(crate::cards::CARD) {
+            return self
+                .card_path(id, chat, &message, &self.dir(id).join(FILES))
+                .await;
         }
         // The page shows how far it is, under the file's id.
         let reporting = live.clone();

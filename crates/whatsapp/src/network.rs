@@ -38,8 +38,8 @@ use crm_chat_core::{
 };
 use crm_chat_network::{
     Archive, Contacts, DeleteChats, DeletedMessages, Deletes, Edits, Error, Forwards, GroupAdmin,
-    GroupMembers, Jump, Locations, LoginInput, LoginKind, LoginMethod, MarkUnread, Markup,
-    MatchContacts, Mute, Network, OnlineStatus, OwnBio, OwnPhotos, People, PinChats, Polls,
+    GroupMembers, Jump, LinkCards, Locations, LoginInput, LoginKind, LoginMethod, MarkUnread,
+    Markup, MatchContacts, Mute, Network, OnlineStatus, OwnBio, OwnPhotos, People, PinChats, Polls,
     ProfilePhotos, Profiles, Result, SavedMessages, Search, Stickers, Stories, Typing,
 };
 
@@ -126,9 +126,10 @@ impl Network for Accounts {
         chat_id: &str,
         text: &str,
         reply_to: Option<&str>,
-        _options: &SendOptions,
+        options: &SendOptions,
     ) -> Result<Message> {
-        Ok(Accounts::send_message(self, id, chat_id, text, reply_to).await?)
+        let link = options.link.as_ref();
+        Ok(Accounts::send_message(self, id, chat_id, text, reply_to, link).await?)
     }
 
     async fn mark_read(&self, id: &str, chat_id: &str, message_ids: &[String]) -> Result<()> {
@@ -328,6 +329,10 @@ impl Network for Accounts {
     }
 
     fn mute(&self) -> Option<&dyn Mute> {
+        Some(self)
+    }
+
+    fn link_cards(&self) -> Option<&dyn LinkCards> {
         Some(self)
     }
 

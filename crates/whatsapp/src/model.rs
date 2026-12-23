@@ -216,6 +216,27 @@ pub struct Media {
     pub view_once: bool,
 }
 
+/// A link's card in a message (`cards.rs`).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Card {
+    pub url: String,
+    pub title: String,
+    pub description: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub picture: Option<CardPicture>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CardPicture {
+    pub width: u32,
+    pub height: u32,
+    /// The small JPEG within the message.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub thumbnail: Option<Vec<u8>>,
+}
+
 /// One message. `text` is the text or the media's caption, its marks
 /// (`*bold*`) taken off and said in `entities`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -262,6 +283,8 @@ pub struct Message {
     pub poll: Option<crm_chat_core::Poll>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub location: Option<crm_chat_core::Location>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub card: Option<Card>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub contacts: Vec<crm_chat_core::Contact>,
     /// Something this client does not show yet (an event, a group

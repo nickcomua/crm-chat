@@ -1167,6 +1167,11 @@ fn table() -> Vec<Binding> {
             false
         ),
         bind!(
+            "B receives {text} with a link card",
+            sending::b_receives_with,
+            sending::With::Card
+        ),
+        bind!(
             "B receives {text} without a link card",
             sending::b_receives_with,
             sending::With::NoCard
