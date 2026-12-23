@@ -495,6 +495,9 @@ pub struct World {
     /// Mentions, kept messages, notes and plans (`crate::inbox`).
     #[serde(default)]
     pub found: crate::inbox::Found,
+    /// Devices, privacy, password, proxies and the like (`crate::settings`).
+    #[serde(default)]
+    pub account_settings: crate::settings::AccountSettings,
     /// The network's own speech recogniser (`crate::speech`).
     #[serde(default)]
     pub speech: crate::speech::Speech,
@@ -1809,7 +1812,9 @@ impl State {
         let chat = self.chat_mut(key)?;
         let id = chat.next_id;
         chat.next_id += ID_STEP;
-        let expires = (chat.auto_delete > 0).then(|| now + chat.auto_delete);
+        // A grey line tells what happened to the chat; its timer is for messages.
+        let expires =
+            (chat.auto_delete > 0 && content.service.is_none()).then(|| now + chat.auto_delete);
         chat.messages.push(Msg {
             id,
             from: user.clone(),
@@ -2722,10 +2727,11 @@ impl State {
     /// Opens a session (restore, or a finished login): connecting, then
     /// ready; what reached A meanwhile is delivered.
     pub fn open_session(&mut self, account: &str) {
+        let cut = self.behind_dead_proxy();
         let rt = self.rt.sessions.entry(account.to_owned()).or_default();
         rt.open = true;
         rt.opened_at = Instant::now();
-        rt.dropped = false;
+        rt.dropped = cut;
         rt.queue.clear();
         rt.last_conn = None;
         for chat in self.world.chats.values_mut() {
@@ -2765,6 +2771,8 @@ impl State {
             Connection::Connecting
         } else if rt.action.is_some() {
             Connection::ActionRequired
+        } else if rt.dropped && self.behind_dead_proxy() {
+            Connection::ConnectingToProxy
         } else if rt.dropped {
             Connection::WaitingForNetwork
         } else if rt.opened_at.elapsed() < connect {

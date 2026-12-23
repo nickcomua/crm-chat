@@ -33,6 +33,7 @@ mod push;
 mod rich;
 mod schedule;
 mod search;
+mod settings;
 mod speech;
 mod service;
 mod stickers;
@@ -70,6 +71,12 @@ pub use push::{FcmToken, Notice, NoticeGroup, PushAddress, WebPushAddress};
 pub use rich::{BigEmoji, CustomEmoji, EmojiPack, Entity, EntityKind, PackEmoji};
 pub use schedule::{Quote, Schedule, SendOptions};
 pub use search::{FoundChat, FoundMessage};
+pub use settings::{
+    Audience, Birthday, BlockedPage, ChatKey, ChatTheme, DetailChange, DetailKey, Device,
+    DeviceList, EmailCode, KeyState, NameColour, Named, OwnDetails, Passkey, PasswordChange,
+    PasswordState, PrivacyKey, PrivacyRule, PrivacySetting, Proxy, ProxyKind, ProxyList,
+    StorageChat, StorageClear, StorageKind, StoragePart, StorageUse, ThemeColours,
+};
 pub use speech::{SpeechAllowance, SpokenWord, Transcript};
 pub use service::ServiceEvent;
 pub use stickers::{StickerFit, StickerFormat, StickerItem, StickerPack, StickerSpec};

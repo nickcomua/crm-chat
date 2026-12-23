@@ -81,6 +81,7 @@ pub mod peer;
 pub mod people;
 mod recent;
 pub mod renewal;
+pub mod settings;
 pub mod speech;
 #[cfg(any(test, feature = "testing"))]
 pub mod testing;
@@ -97,6 +98,10 @@ pub use login::{
 pub use markup::Markup;
 pub use people::*;
 pub use recent::Recent;
+pub use settings::{
+    AccountPassword, BlockedList, ChatKeys, ChatThemes, Devices, OwnProfile, Passkeys, Privacy,
+    Proxies, SecretChats, Storage,
+};
 pub use speech::*;
 pub use vocabulary::Capabilities;
 
@@ -846,6 +851,53 @@ pub trait Network: MaybeSendSync {
     }
     /// [`Posts`] (`posts`).
     fn posts_of(&self) -> Option<&dyn Posts> {
+        None
+    }
+
+    // The account's settings (`settings.rs`).
+
+    /// [`Devices`] (`devices`).
+    fn device_list(&self) -> Option<&dyn Devices> {
+        None
+    }
+    /// [`OwnProfile`] (`ownDetails`).
+    fn own_profile(&self) -> Option<&dyn OwnProfile> {
+        None
+    }
+    /// [`Privacy`] (`privacy`).
+    fn privacy_rules(&self) -> Option<&dyn Privacy> {
+        None
+    }
+    /// [`BlockedList`] (`blockedList`).
+    fn blocked_list(&self) -> Option<&dyn BlockedList> {
+        None
+    }
+    /// [`Storage`] (`storage`).
+    fn storage_use(&self) -> Option<&dyn Storage> {
+        None
+    }
+    /// [`SecretChats`] (`secretChats`).
+    fn secret_chats(&self) -> Option<&dyn SecretChats> {
+        None
+    }
+    /// [`ChatKeys`] (`chatKeys`).
+    fn chat_keys(&self) -> Option<&dyn ChatKeys> {
+        None
+    }
+    /// [`Proxies`] (`proxy`).
+    fn through_proxies(&self) -> Option<&dyn Proxies> {
+        None
+    }
+    /// [`AccountPassword`] (`accountPassword`).
+    fn account_password(&self) -> Option<&dyn AccountPassword> {
+        None
+    }
+    /// [`Passkeys`] (`passkeys`).
+    fn passkey_list(&self) -> Option<&dyn Passkeys> {
+        None
+    }
+    /// [`ChatThemes`] (`chatThemes`).
+    fn chat_looks(&self) -> Option<&dyn ChatThemes> {
         None
     }
 }

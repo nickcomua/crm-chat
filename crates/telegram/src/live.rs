@@ -690,6 +690,15 @@ fn progress(file: &tdlib_rs::types::File) -> Option<LiveEvent> {
     )
 }
 
+/// What others edited and deleted since it was last saved.
+pub fn take_kept(shared: &Shared, client_id: i32) -> Vec<crate::history::Change> {
+    let mut queues = shared.live.lock().expect("live");
+    queues
+        .get_mut(&client_id)
+        .map(Queue::take_kept)
+        .unwrap_or_default()
+}
+
 /// Waits up to `POLL_WAIT` for updates, then returns everything queued.
 pub async fn poll(
     shared: &Shared,

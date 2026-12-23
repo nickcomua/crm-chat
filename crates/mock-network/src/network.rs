@@ -342,6 +342,9 @@ impl MockNetwork {
     /// Lets account `id` (or every account) connect again.
     pub fn network_back(&self, id: Option<&str>) {
         let _ = self.write(|state| {
+            if state.behind_dead_proxy() {
+                return Ok(());
+            }
             let accounts: Vec<String> = state
                 .rt
                 .sessions
@@ -500,6 +503,10 @@ impl MockNetwork {
                 path.to_string_lossy().into_owned(),
                 Self::big(state, file_id).filter(|_| !here),
             ))
+        })?;
+        self.write(|state| {
+            state.comes_back(id, file_id);
+            Ok(())
         })?;
         if let Some(total) = big {
             self.transfer(id, file_id, total, false).await;
@@ -854,9 +861,10 @@ impl Network for MockNetwork {
     async fn network_changed(&self, id: &str) -> Result<()> {
         self.write(|state| {
             state.session(id)?;
+            let cut = state.behind_dead_proxy();
             if let Some(rt) = state.rt.sessions.get_mut(id) {
                 if rt.open {
-                    rt.dropped = false;
+                    rt.dropped = cut;
                     rt.opened_at = Instant::now();
                 }
             }
@@ -1469,6 +1477,40 @@ impl Network for MockNetwork {
     }
     fn moderation(&self) -> Option<&dyn crm_chat_network::Moderation> {
         self.has(v::MODERATION).then_some(self as _)
+    }
+    // `settings.rs`.
+    fn device_list(&self) -> Option<&dyn crm_chat_network::Devices> {
+        self.has(v::DEVICES).then_some(self as _)
+    }
+    fn own_profile(&self) -> Option<&dyn crm_chat_network::OwnProfile> {
+        self.has(v::OWN_DETAILS).then_some(self as _)
+    }
+    fn privacy_rules(&self) -> Option<&dyn crm_chat_network::Privacy> {
+        self.has(v::PRIVACY).then_some(self as _)
+    }
+    fn blocked_list(&self) -> Option<&dyn crm_chat_network::BlockedList> {
+        self.has(v::BLOCKED_LIST).then_some(self as _)
+    }
+    fn storage_use(&self) -> Option<&dyn crm_chat_network::Storage> {
+        self.has(v::STORAGE).then_some(self as _)
+    }
+    fn secret_chats(&self) -> Option<&dyn crm_chat_network::SecretChats> {
+        self.has(v::SECRET_CHATS).then_some(self as _)
+    }
+    fn chat_keys(&self) -> Option<&dyn crm_chat_network::ChatKeys> {
+        self.has(v::CHAT_KEYS).then_some(self as _)
+    }
+    fn through_proxies(&self) -> Option<&dyn crm_chat_network::Proxies> {
+        self.has(v::PROXY).then_some(self as _)
+    }
+    fn account_password(&self) -> Option<&dyn crm_chat_network::AccountPassword> {
+        self.has(v::ACCOUNT_PASSWORD).then_some(self as _)
+    }
+    fn passkey_list(&self) -> Option<&dyn crm_chat_network::Passkeys> {
+        self.has(v::PASSKEYS).then_some(self as _)
+    }
+    fn chat_looks(&self) -> Option<&dyn crm_chat_network::ChatThemes> {
+        self.has(v::CHAT_THEMES).then_some(self as _)
     }
     fn joining(&self) -> Option<&dyn Joining> {
         (self.has(v::JOIN) || self.has(v::INVITES)).then_some(self as _)

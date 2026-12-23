@@ -432,6 +432,30 @@ export class Locator {
     return this.driver.act(this.chain, 'fill', text, options.timeout ?? DEFAULT_TIMEOUT)
   }
 
+  /** What a field or a list holds. */
+  inputValue(options = {}) {
+    return this.evaluate(el => el.value, undefined, options)
+  }
+
+  /**
+   * Chooses in a drop-down list, by an option's value or `{ label }`. The
+   * system draws the open list, where no click of the driver's lands.
+   */
+  selectOption(wanted, options = {}) {
+    return this.evaluate(
+      (el, want) => {
+        const option = [...el.options].find(one => (typeof want === 'string' ? one.value === want : one.textContent.trim() === want.label))
+        if (option === undefined) throw new Error('no such option: ' + JSON.stringify(want) + ' in ' + [...el.options].map(one => one.textContent).join(', '))
+        if (el.disabled) throw new Error('the list is disabled')
+        el.value = option.value
+        el.dispatchEvent(new Event('input', { bubbles: true }))
+        el.dispatchEvent(new Event('change', { bubbles: true }))
+      },
+      wanted,
+      options,
+    )
+  }
+
   setInputFiles(path, options = {}) {
     return this.driver.act(this.chain, 'files', path, options.timeout ?? DEFAULT_TIMEOUT)
   }

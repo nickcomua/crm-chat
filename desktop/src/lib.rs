@@ -15,6 +15,7 @@ mod bus;
 mod contract;
 mod discord;
 mod dispatch;
+mod export;
 mod files;
 mod google_check;
 mod instagram;
@@ -1622,6 +1623,9 @@ pub fn run() {
             linkmedia::telegram_link_media,
             songs::song_link_details,
             songs::song_link_audio,
+            export::export_chat,
+            export::export_progress,
+            export::stop_export,
             songs::song_folder,
             songs::song_folder_file,
             telegram_open_secret,

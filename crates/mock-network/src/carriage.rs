@@ -61,6 +61,9 @@ impl State {
 
     /// Refuses what this device would write there, if it is closed.
     pub(crate) fn open_for(&self, key: &str, who: Who) -> Result<()> {
+        if self.secret_ended(key) {
+            return Err(Error::new("This secret chat has ended"));
+        }
         match self.closed_for(self.chat(key)?, who) {
             Some(Closed::NoReplies) => Err(Error::new(NO_REPLIES)),
             Some(Closed::CarrierOff) => Err(Error::new(CARRIER_OFF)),
