@@ -616,7 +616,7 @@ of message the client cannot show.
 | Step | Network half | UI half |
 |---|---|---|
 | `{chat} tells that A {text}` / `{chat} tells that B {text}` | a message with `Message::service` whose words are "You …" or B's name and the text | a grey line in the thread |
-| `B leaves the group {text}` | B's client leaves a group the scenario made | the mock tells that B left |
+| `B leaves the group {text}` | B's client leaves a group the run made | the mock tells that B left |
 
 ## The account's settings
 
@@ -754,7 +754,8 @@ one has no tags, log or links that ask.
 above too. `Strict group` and `Second group` are made as `Own group` is; the
 folders and links a failed scenario leaves are deleted at the run's end.
 `@only:<network>` marks what needs that network's test hooks (`hands.rs`) or a
-channel of its own.
+channel of its own. In the UI half it is what only that network has on its
+page: such a scenario runs only while the mock poses as it.
 
 | Step | Network half |
 |---|---|

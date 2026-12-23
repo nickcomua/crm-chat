@@ -16,6 +16,7 @@ use whatsapp_rust::prelude::Jid;
 use whatsapp_rust::types::call::{CallAction, ElsewhereOutcome};
 use whatsapp_rust::types::events::{GroupUpdate, PictureUpdate};
 use whatsapp_rust::wacore::stanza::groups::{GroupNotificationAction, GroupParticipantInfo};
+use whatsapp_rust::wacore_binary::Node;
 use whatsapp_rust::waproto::whatsapp as wa;
 
 use crate::live::chat_update;
@@ -57,6 +58,11 @@ fn person(jid: &Jid) -> Sender {
 pub(crate) fn is_own(db: &Db<'_>, jid: &Jid) -> rusqlite::Result<bool> {
     let id = ids::bare(jid).to_string();
     Ok(db.meta("account")?.as_deref() == Some(&id) || db.meta("lid")?.as_deref() == Some(&id))
+}
+
+/// This account's own number.
+fn own(db: &Db<'_>) -> rusqlite::Result<Option<Jid>> {
+    Ok(db.meta("account")?.as_deref().and_then(ids::parse))
 }
 
 /// Keeps a line; answers it when it is new, or says more than the one that
@@ -256,18 +262,64 @@ fn of_notice(
         Action::Unlink { unlink_type, .. } if unlink_type == "parent_group" => {
             did("took this group out of its community")
         }
-        Action::Create { .. } => ServiceEvent::Created {
-            title: String::new(),
-        },
+        // To someone added to a group that was there, WhatsApp says this and
+        // not `Add`; only a new group's is of the type "new".
+        Action::Create { raw, .. } => {
+            let is_new = raw.attrs().optional_string("type").as_deref() == Some("new");
+            let own = match by {
+                Some(by) if !is_new && !is_own(db, by)? => own(db)?,
+                _ => None,
+            };
+            if let Some(own) = own {
+                let by_link = raw.attrs().optional_string("reason").as_deref() == Some("invite");
+                return Ok(came(by, vec![own], by_link));
+            }
+            ServiceEvent::Created {
+                title: String::new(),
+            }
+        }
         _ => return Ok(Vec::new()),
     };
     Ok(vec![(by.cloned(), event)])
 }
 
-/// Tells a group's notice in its chat. One of a group that is not in the
-/// chat list (left, deleted) is nothing, unless it brings this account in.
-pub(crate) fn on_group(inner: &Arc<Inner>, update: &GroupUpdate) -> Result<(), Error> {
-    let updates = inner
+/// Whether a notice brings this account into the group: one just made, or
+/// one it was added to (told as `Create` too; `Add` is for those in it).
+fn brings(db: &Db<'_>, action: &GroupNotificationAction) -> rusqlite::Result<bool> {
+    match action {
+        GroupNotificationAction::Create { .. } => Ok(true),
+        GroupNotificationAction::Add { participants, .. } => {
+            for one in participants {
+                if is_own(db, &one.jid)? {
+                    return Ok(true);
+                }
+            }
+            Ok(false)
+        }
+        _ => Ok(false),
+    }
+}
+
+/// Keeps the name a group is brought with.
+fn name_group(db: &Db<'_>, chat: &str, raw: &Node) -> rusqlite::Result<()> {
+    let group = raw.get_optional_child("group");
+    let Some(title) = group.and_then(|group| group.attrs().optional_string("subject")) else {
+        return Ok(());
+    };
+    let (mut row, _) = db.ensure_chat(chat, ChatKind::Group)?;
+    if !title.is_empty() && row.title != title {
+        row.title = title.into_owned();
+        db.put_chat(&row)?;
+    }
+    Ok(())
+}
+
+/// Tells a group's notice in its chat; answers whether it brought this
+/// account in, as the group's name may not be in it then. One of a group that is
+/// not in the chat list (left, deleted) is nothing, unless it brings this
+/// account in.
+pub(crate) fn on_group(inner: &Arc<Inner>, update: &GroupUpdate) -> Result<bool, Error> {
+    let (updates, brought) = inner
         .store
         .write(|db| {
             let chat = ids::bare(&update.group_jid).to_string();
@@ -275,17 +327,15 @@ pub(crate) fn on_group(inner: &Arc<Inner>, update: &GroupUpdate) -> Result<(), E
             if let (Some(by), Some(number)) = (by, &update.participant_pn) {
                 crate::live::learn_alias(db, by, number)?;
             }
-            let mut brought = matches!(&*update.action, GroupNotificationAction::Create { .. });
-            if let GroupNotificationAction::Add { participants, .. } = &*update.action {
-                for one in participants {
-                    brought = brought || is_own(db, &one.jid)?;
-                }
-            }
+            let brought = brings(db, &update.action)?;
             if db.chat(&chat)?.is_none() {
                 if !brought {
-                    return Ok(Vec::new());
+                    return Ok((Vec::new(), false));
                 }
                 db.ensure_chat(&chat, ChatKind::Group)?;
+            }
+            if let GroupNotificationAction::Create { raw, .. } = &*update.action {
+                name_group(db, &chat, raw)?;
             }
             crate::communities::learn(db, &chat, &update.action)?;
             let ts = update.timestamp.as_secs();
@@ -304,13 +354,13 @@ pub(crate) fn on_group(inner: &Arc<Inner>, update: &GroupUpdate) -> Result<(), E
                 updates.extend(told(db, &chat, ChatKind::Group, &line)?);
             }
             updates.extend(crate::rooms::learn(db, &chat, &update.action)?);
-            Ok(updates)
+            Ok((updates, brought))
         })
         .map_err(store_error)?;
     for update in updates {
         inner.emit(update);
     }
-    Ok(())
+    Ok(brought)
 }
 
 /// A group's picture changed; a person's is not told.
@@ -650,6 +700,7 @@ pub(crate) fn of_stub(
 mod tests {
     use super::*;
     use crate::store::Store;
+    use whatsapp_rust::wacore_binary::builder::NodeBuilder;
 
     const GROUP: &str = "120363@g.us";
     const ANN: &str = "15550001111@s.whatsapp.net";
@@ -711,6 +762,53 @@ mod tests {
             );
             assert_eq!(told(line(Some(ANN), &[ANN], false)), "Ann left");
             assert_eq!(told(line(Some(ME), &[BOB], false)), "You removed Bob");
+            Ok(())
+        });
+    }
+
+    #[test]
+    fn a_group_one_is_added_to_has_its_name_and_says_who_added() {
+        with(|db| {
+            let create = |kind: Option<&'static str>| {
+                let group = NodeBuilder::new("group").attr("subject", "Supper").build();
+                let mut raw = NodeBuilder::new("create");
+                if let Some(kind) = kind {
+                    raw = raw.attr("type", kind);
+                }
+                raw.children([group]).build()
+            };
+            name_group(db, GROUP, &create(None))?;
+            assert_eq!(db.chat(GROUP)?.unwrap().title, "Supper");
+            let lines = |by: &str, kind| {
+                let action = GroupNotificationAction::create().raw(create(kind)).build();
+                of_notice(db, Some(&jid(by)), &action)
+            };
+            let one = |mut lines: Vec<(Option<Jid>, ServiceEvent)>| lines.remove(0).1;
+            assert!(matches!(one(lines(ANN, None)?), ServiceEvent::Added { .. }));
+            assert!(matches!(
+                one(lines(ANN, Some("new"))?),
+                ServiceEvent::Created { .. }
+            ));
+            assert!(matches!(
+                one(lines(ME, None)?),
+                ServiceEvent::Created { .. }
+            ));
+            Ok(())
+        });
+    }
+
+    #[test]
+    fn being_added_brings_this_account_in_and_others_do_not() {
+        with(|db| {
+            let add = |who: &str| {
+                let one = GroupParticipantInfo::builder().jid(jid(who)).build();
+                GroupNotificationAction::add()
+                    .participants(vec![one])
+                    .build()
+            };
+            assert!(brings(db, &add(ME))?);
+            assert!(!brings(db, &add(ANN))?);
+            assert!(!brings(db, &GroupNotificationAction::Announce)?);
             Ok(())
         });
     }

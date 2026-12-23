@@ -9,7 +9,7 @@ Feature: What waits for A in a chat
   Scenario: The mentions of A are gone through
     Given A and B are in the group "Test group"
     When B mentions A in the group "Test group" with "first for A"
-    And B sends 15 numbered messages "between" in the group "Test group"
+    And B sends 25 numbered messages "between" in the group "Test group"
     And B mentions A in the group "Test group" with "second for A"
     And A goes through the unseen mentions of the group "Test group", "second for A" the last
     Then the group "Test group" has no unseen mention
@@ -18,7 +18,7 @@ Feature: What waits for A in a chat
   Scenario: A reaction to an old message of A's is found
     Given A has a chat with B
     And A sends "to be liked" to the chat with B
-    And B sends 15 numbered messages "after it"
+    And B sends 25 numbered messages "after it"
     And A reads the chat with B
     When B reacts "👍" to "to be liked"
     And A goes through the unseen reactions of the chat with B, "to be liked" the last

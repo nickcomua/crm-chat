@@ -8,6 +8,7 @@ use std::path::Path;
 use serde::{Deserialize, Serialize};
 
 use super::{base_id, dmodel, AccountInner};
+use crate::files::write_whole;
 
 const FILE: &str = "last-lines.json";
 
@@ -32,9 +33,8 @@ pub(super) async fn load(dir: &Path) -> LastLines {
 }
 
 pub(super) async fn save(dir: &Path, lines: &LastLines) -> std::io::Result<()> {
-    let tmp = dir.join(format!("{FILE}.tmp"));
-    tokio::fs::write(&tmp, serde_json::to_vec(lines)?).await?;
-    tokio::fs::rename(&tmp, dir.join(FILE)).await
+    let data = serde_json::to_vec(lines)?;
+    write_whole(&dir.join(FILE), async { Some(data) }).await
 }
 
 impl AccountInner {

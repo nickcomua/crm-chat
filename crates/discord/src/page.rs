@@ -34,12 +34,14 @@ use crm_chat_core::{
 };
 use crm_chat_network::outbox::{Attempt, Outbox};
 use crm_chat_network::pace::{self, wall_clock, Clock, Pacer};
-use crm_chat_network::renewal;
+use crm_chat_network::{renewal, whole};
 use sha2::{Digest, Sha256};
 use tokio::sync::{Notify, RwLock};
 use twilight_model::channel::message::Embed;
 
+use crate::files::write_whole;
 use crate::model::{self as dmodel, guess_mime};
+use crate::refused::why_not_loaded;
 use crate::server::right;
 use crate::session::SESSION_FILE;
 use crate::stickers::{self, ServerStickers};
@@ -803,6 +805,13 @@ impl AccountRuntime {
     async fn open(id: String, dir: PathBuf, clock: Clock) -> Result<Arc<Self>, String> {
         let _ = tokio::fs::remove_dir_all(dir.join(PARTS_DIR)).await;
         let _ = tokio::fs::remove_dir_all(dir.join(OLD_CACHE_DIR)).await;
+        // The name every save of the login had before `whole`.
+        let _ = tokio::fs::remove_file(dir.join(format!("{SESSION_FILE}.tmp"))).await;
+        let folder = dir.clone();
+        let cleared = tokio::task::spawn_blocking(move || whole::clear_leftovers(&folder)).await;
+        if let Ok(Err(err)) = cleared {
+            eprintln!("discord: what a killed save left could not be removed: {err}");
+        }
         let session = SessionStore::new(&dir)
             .load()
             .await
@@ -1709,7 +1718,11 @@ impl AccountRuntime {
             }
             let page = match client.history(&chat_id, None, HISTORY_LIMIT).await {
                 Ok(page) => page,
-                Err(crate::Error::CaptchaRequired(_) | crate::Error::ActionRequired(_)) => break,
+                Err(
+                    crate::Error::CaptchaRequired(_)
+                    | crate::Error::ActionRequired(_)
+                    | crate::Error::EdgeRefused { .. },
+                ) => break,
                 Err(_) => continue,
             };
             let mut inner = self.inner.lock().expect("discord account lock");
@@ -1922,14 +1935,25 @@ impl AccountRuntime {
     }
 
     async fn clear_draft(&self, target: &ResolvedTarget) {
-        let drafts = {
+        let cleared = {
             let mut inner = self.inner.lock().expect("discord account lock");
-            let cleared = inner.drafts.remove(&target.draft_key).is_some();
-            cleared.then(|| inner.drafts.clone())
+            inner.drafts.remove(&target.draft_key).is_some()
         };
-        if let Some(drafts) = drafts {
-            let _ = save_drafts(&self.dir, &drafts).await;
+        if cleared {
+            let _ = self.save_drafts().await;
         }
+    }
+
+    /// Writes the drafts as they are once the writers before are done.
+    async fn save_drafts(&self) -> Result<(), String> {
+        let failed = |err: std::io::Error| format!("save drafts: {err}");
+        let drafts = async {
+            let inner = self.inner.lock().expect("discord account lock");
+            Some(serde_json::to_vec(&inner.drafts).expect("drafts serialize"))
+        };
+        write_whole(&self.dir.join(DRAFTS_FILE), drafts)
+            .await
+            .map_err(failed)
     }
 
     /// Keeps a text until Discord can be reached, and sends it then.
@@ -2723,13 +2747,9 @@ async fn load_chats(dir: &Path) -> Vec<dmodel::ChatPreview> {
 
 async fn save_chats(dir: &Path, chats: &[dmodel::ChatPreview]) -> Result<(), String> {
     let data = serde_json::to_vec(chats).map_err(|err| format!("encode chats: {err}"))?;
-    let tmp = dir.join(format!("{CHATS_FILE}.tmp"));
-    tokio::fs::write(&tmp, data)
+    write_whole(&dir.join(CHATS_FILE), async { Some(data) })
         .await
-        .map_err(|err| format!("write chats: {err}"))?;
-    tokio::fs::rename(&tmp, dir.join(CHATS_FILE))
-        .await
-        .map_err(|err| format!("rename chats: {err}"))
+        .map_err(|err| format!("write chats: {err}"))
 }
 
 async fn load_unread(dir: &Path) -> HashMap<String, UnreadCount> {
@@ -2741,13 +2761,9 @@ async fn load_unread(dir: &Path) -> HashMap<String, UnreadCount> {
 
 async fn save_unread(dir: &Path, unread: &HashMap<String, UnreadCount>) -> Result<(), String> {
     let data = serde_json::to_vec(unread).map_err(|err| format!("encode unread counts: {err}"))?;
-    let tmp = dir.join(format!("{UNREAD_FILE}.tmp"));
-    tokio::fs::write(&tmp, data)
+    write_whole(&dir.join(UNREAD_FILE), async { Some(data) })
         .await
-        .map_err(|err| format!("write unread counts: {err}"))?;
-    tokio::fs::rename(&tmp, dir.join(UNREAD_FILE))
-        .await
-        .map_err(|err| format!("rename unread counts: {err}"))
+        .map_err(|err| format!("write unread counts: {err}"))
 }
 
 async fn load_drafts(dir: &Path) -> BTreeMap<String, String> {
@@ -2756,22 +2772,6 @@ async fn load_drafts(dir: &Path) -> BTreeMap<String, String> {
         return BTreeMap::new();
     };
     serde_json::from_slice(&bytes).unwrap_or_default()
-}
-
-async fn save_drafts(dir: &Path, drafts: &BTreeMap<String, String>) -> Result<(), String> {
-    tokio::fs::create_dir_all(dir)
-        .await
-        .map_err(|err| format!("save drafts: {err}"))?;
-    let path = dir.join(DRAFTS_FILE);
-    let tmp = dir.join(format!("{DRAFTS_FILE}.tmp"));
-    let data = serde_json::to_vec(drafts).map_err(|err| format!("encode drafts: {err}"))?;
-    tokio::fs::write(&tmp, data)
-        .await
-        .map_err(|err| format!("write drafts: {err}"))?;
-    tokio::fs::rename(&tmp, &path)
-        .await
-        .map_err(|err| format!("rename drafts: {err}"))?;
-    Ok(())
 }
 
 /// Unpacks Telegram's 5-bit packed base64 voice waveform into Discord's
@@ -3368,6 +3368,16 @@ impl Accounts {
         Ok(())
     }
 
+    /// The device's network may have changed (a VPN taken off, Wi-Fi to mobile
+    /// data): a wait after a refusal ends. The Gateway finds a dead connection
+    /// by itself.
+    pub async fn network_changed(&self, id: &str) -> Result<(), String> {
+        if let Ok(client) = self.active(id).await?.client() {
+            client.network_changed();
+        }
+        Ok(())
+    }
+
     /// The person wants the account connected now, or did what Discord asked
     /// on its page: the app looks at once.
     pub async fn try_again(&self, id: &str) -> Result<(), String> {
@@ -3469,7 +3479,7 @@ impl Accounts {
         let page = client
             .history(&target.discord_target, before.map(base_id), HISTORY_LIMIT)
             .await
-            .map_err(|err| err.to_string())?;
+            .map_err(|err| why_not_loaded(&err))?;
 
         // `Client::history` returns newest first; the page contract expects
         // oldest first.
@@ -3553,7 +3563,7 @@ impl Accounts {
         let client = rt.connected().await?;
         let target = rt.resolve_target(chat_id)?;
         let found = client.around(&target.discord_target, message).await;
-        let shown = Self::shown(&rt, &target, &found.map_err(|err| err.to_string())?);
+        let shown = Self::shown(&rt, &target, &found.map_err(|err| why_not_loaded(&err))?);
         // The place read up to may be no message, or one deleted since: what
         // is around it shows where the unread ones begin.
         let read = client.last_read_message_id(&target.discord_target).await;
@@ -3579,7 +3589,7 @@ impl Accounts {
         Ok(Self::shown(
             &rt,
             &target,
-            &found.map_err(|err| err.to_string())?,
+            &found.map_err(|err| why_not_loaded(&err))?,
         ))
     }
 
@@ -4067,16 +4077,15 @@ impl Accounts {
     pub async fn set_draft(&self, id: &str, chat_id: &str, text: &str) -> Result<(), String> {
         let rt = self.active(id).await?;
         let target = rt.resolve_target(chat_id)?;
-        let snapshot = {
+        {
             let mut inner = rt.inner.lock().expect("discord account lock");
             if text.trim().is_empty() {
                 inner.drafts.remove(&target.draft_key);
             } else {
                 inner.drafts.insert(target.draft_key, text.to_owned());
             }
-            inner.drafts.clone()
-        };
-        save_drafts(&rt.dir, &snapshot).await
+        }
+        rt.save_drafts().await
     }
 
     /// Typing (and what Discord shows as typing: recording, uploading);
@@ -4995,6 +5004,25 @@ mod tests {
             owner_id: None,
             topics: Vec::new(),
         }
+    }
+
+    #[test]
+    fn an_opened_account_has_no_login_a_killed_save_left() {
+        block_on(async {
+            let root = saved_account("leftovers").await;
+            let dir = root.join("dc-1");
+            for left in ["session.json.tmp", "session.json.12.tmp"] {
+                std::fs::write(dir.join(left), b"old login").expect("written");
+            }
+            AccountRuntime::open("dc-1".into(), dir.clone(), Arc::new(|| 1_000))
+                .await
+                .expect("opens");
+            assert!(!dir.join("session.json.tmp").exists());
+            assert!(!dir.join("session.json.12.tmp").exists());
+            let kept = SessionStore::new(&dir).load().await.expect("reads");
+            assert_eq!(kept.expect("the login").token, "not-a-token");
+            let _ = tokio::fs::remove_dir_all(&root).await;
+        });
     }
 
     #[test]

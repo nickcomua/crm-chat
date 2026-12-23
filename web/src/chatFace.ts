@@ -476,6 +476,9 @@ export const StoredFace = Schema.Struct({
   readOutbox: Schema.optional(Schema.String),
   // The history: loading, loaded or failed. Absent before it was asked for.
   history: Schema.optional(HistoryState),
+  // Why it failed, in words for a person; empty when nobody can say
+  // (historyFailure.ts).
+  historyError: Schema.optional(Schema.String),
   // After a jump to an older message the newest ones are not loaded:
   // 'Idle' or 'Loading' a page after `lines`' last. Absent when they are.
   newer: Schema.optional(Schema.Literals(['Idle', 'Loading'])),
@@ -526,6 +529,7 @@ export type ChatFace = {
   readonly readInbox?: string | undefined
   readonly readOutbox?: string | undefined
   readonly history?: HistoryState | undefined
+  readonly historyError?: string | undefined
   readonly newer?: 'Idle' | 'Loading' | undefined
   readonly forum?: boolean | undefined
   readonly thread?: string | undefined

@@ -10,6 +10,7 @@ import {
   Reaction,
   SharedTab,
 } from './chatFace'
+import { historyFailed } from './historyFailure'
 import { desktopNotified } from './laterClient'
 import { Message } from './message'
 import {
@@ -184,7 +185,8 @@ export const LoadStart = Command.make(
             newest: false,
             start: true,
           }),
-        onFailure: () => Message.FailedHistory({ id: chatId }),
+        onFailure: error =>
+          Message.FailedHistory({ id: chatId, ...historyFailed(error.cause) }),
       }),
     ),
 )

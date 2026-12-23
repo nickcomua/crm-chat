@@ -707,17 +707,15 @@ async fn handle_dispatch(
                 // old one at once, for REST too, and is saved before anything
                 // else can use the old one: the web client does the same
                 // (`UPDATE_TOKEN`).
-                if let Some(updated) = rest
-                    .update_session(|session| apply_ready(session, &ready))
-                    .await
-                {
-                    let _ = store.save(&updated).await;
-                }
+                rest.update_session(|session| apply_ready(session, &ready))
+                    .await;
+                let _ = rest.keep_session(store).await;
 
                 {
                     let mut cache = state.write().await;
                     cache.apply_ready(&ready);
                 }
+                rest.connected_anew();
                 rest.set_asks(required_action(&ready.required_action));
 
                 let _ = event_tx.send(LiveEvent::Connection {
@@ -774,19 +772,17 @@ async fn handle_dispatch(
         }
         "AUTH_SESSION_CHANGE" => {
             if let Ok(change) = serde_json::from_value::<AuthSessionChangeEvent>(data) {
-                let updated = rest
-                    .update_session(|session| {
-                        if change.auth_session_id_hash.is_some() {
-                            session.auth_session_id_hash = change.auth_session_id_hash.clone();
-                        }
-                    })
-                    .await;
-                if let Some(updated) = updated {
-                    let _ = store.save(&updated).await;
-                }
+                rest.update_session(|session| {
+                    if change.auth_session_id_hash.is_some() {
+                        session.auth_session_id_hash = change.auth_session_id_hash.clone();
+                    }
+                })
+                .await;
+                let _ = rest.keep_session(store).await;
             }
         }
         "RESUMED" => {
+            rest.connected_anew();
             let _ = event_tx.send(LiveEvent::Connection {
                 state: ConnectionState::Ready,
             });

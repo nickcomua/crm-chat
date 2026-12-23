@@ -1961,12 +1961,26 @@ class DesktopShell extends Driver {
    * process handles them; on a loaded machine (the build sandbox) the
    * first press's handling can take longer, and the page gets two single
    * clicks. So the page is watched for its `dblclick`, and the double
-   * click is made again, twice at most, when none came.
+   * click is made again when none came. One that is only late is waited
+   * for: made twice, it would take back what the first did.
    */
   async dblclickAt(x, y) {
-    for (let attempt = 1; ; attempt += 1) {
-      await this.raw(`globalThis.__crmDoubleClicks ??= (addEventListener('dblclick', () => { globalThis.__crmDoubleClicks += 1 }, true), 0)
-        globalThis.__crmDoubleClicks = 0`)
+    // What the page got is told each time: a repeat is a finding.
+    await this.raw(`if (globalThis.__crmDoubleClicks === undefined) {
+        globalThis.__crmPresses = []
+        const rows = new Map()
+        for (const type of ['mousedown', 'mouseup', 'click', 'dblclick']) addEventListener(type, event => {
+          const row = event.target?.closest?.('[data-message-id]')
+          if (row && !rows.has(row)) rows.set(row, rows.size + 1)
+          globalThis.__crmPresses.push(type + ':' + event.detail + '@' + Math.round(event.timeStamp) + (row ? ' row' + rows.get(row) + '=' + row.dataset.messageId : ' ' + event.target?.nodeName))
+          if (type === 'dblclick') globalThis.__crmDoubleClicks += 1
+        }, true)
+      }
+      globalThis.__crmDoubleClicks = 0
+      globalThis.__crmPresses.length = 0`)
+    const got = async () => (await this.raw('return globalThis.__crmPresses.join(", ")').catch(() => undefined)) ?? 'the page is gone'
+    const deadline = Date.now() + 30_000
+    for (;;) {
       await this.call('POST', '/actions', {
         actions: [
           {
@@ -1984,9 +1998,17 @@ class DesktopShell extends Driver {
         ],
       })
       await this.call('DELETE', '/actions').catch(() => undefined)
-      const doubled = await this.raw('return globalThis.__crmDoubleClicks > 0').catch(() => true)
-      if (doubled || attempt >= 3) return
-      await delay(300)
+      // Past the double-click time too, or the next press would be this
+      // one's third.
+      for (let waited = 0; waited < 2_000; waited += 100) {
+        if (await this.raw('return !(globalThis.__crmDoubleClicks === 0)').catch(() => true)) {
+          console.error(`double click: ${await got()}`)
+          return
+        }
+        await delay(100)
+      }
+      console.error(`the double click at ${Math.round(x)}, ${Math.round(y)} came as single ones; once more. The page got: ${await got()}`)
+      if (Date.now() > deadline) throw new Error(`no double click came of those at ${Math.round(x)}, ${Math.round(y)}; the page got: ${await got()}`)
     }
   }
 

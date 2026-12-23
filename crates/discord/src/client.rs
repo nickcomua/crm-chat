@@ -159,9 +159,7 @@ impl Client {
             cache.account = Some(account);
             cache.know(crate::model::sender_from_wire(&wire_user));
         }
-        if let Some(updated) = rest.session_snapshot().await {
-            let _ = store.save(&updated).await;
-        }
+        let _ = rest.keep_session(&store).await;
 
         Ok(Self {
             store,
@@ -183,9 +181,7 @@ impl Client {
                 session.build_number_fetched_at = crate::session::now_unix_secs();
             }
         }
-        if let Some(current) = rest.session_snapshot().await {
-            let _ = store.save(&current).await;
-        }
+        let _ = rest.keep_session(store).await;
         Ok(rest)
     }
 
@@ -598,9 +594,7 @@ impl Client {
     /// Marks messages up to `message_id` as read (`ack`) and persists the updated ack token.
     pub async fn ack(&self, target_id: &str, message_id: &str) -> Result<()> {
         let _ = self.rest.ack(target_id, message_id).await?;
-        if let Some(updated) = self.rest.session_snapshot().await {
-            let _ = self.store.save(&updated).await;
-        }
+        let _ = self.rest.keep_session(&self.store).await;
         Ok(())
     }
 
@@ -618,7 +612,11 @@ impl Client {
     /// The newest message of a Dialog or Group, as far as Discord said.
     pub async fn last_message_id(&self, chat_id: &str) -> Option<String> {
         let state = self.state.read().await;
-        state.dialogs_and_groups.get(chat_id)?.last_message_id.clone()
+        state
+            .dialogs_and_groups
+            .get(chat_id)?
+            .last_message_id
+            .clone()
     }
 
     /// The pinned messages of a Dialog, Group, or Forum Topic, newest pinned
@@ -867,6 +865,12 @@ impl Client {
     /// Returns the logged-in user's snowflake ID (from cache or session).
     pub async fn current_user_id(&self) -> String {
         self.self_user_id().await
+    }
+
+    /// The device's network may be another one: Discord may be asked again
+    /// where it refused the one before.
+    pub fn network_changed(&self) {
+        self.rest.connected_anew();
     }
 
     /// Drops the Gateway connection without closing it, as a lost network

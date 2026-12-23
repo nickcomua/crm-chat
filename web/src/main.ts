@@ -108,10 +108,11 @@ import * as Ghost from './ghost'
 import { PersonGhost, isGhost } from './ghost'
 import * as Gifs from './gifs'
 import { GifPanel } from './gifsSchema'
+import { historyFailed, withoutHistory } from './historyFailure'
 import { moonIcon, sunIcon } from './icons'
 import * as Join from './join'
 import { InviteDialog, Membership, Requests, noRequests } from './joinLink'
-import { Language } from './languageSchema'
+import { KeptLanguage } from './languageSchema'
 import { languageUpdates } from './languages'
 import * as Later from './later'
 import { readSnoozes } from './laterClient'
@@ -299,7 +300,7 @@ import {
   readBefore,
 } from './unreadMark'
 import * as Unseen from './unseen'
-import { Unseen as UnseenState } from './unseenSchema'
+import { Shown, Unseen as UnseenState } from './unseenSchema'
 import * as Unsent from './unsentTexts'
 import { canRecordVideoNotes } from './videoRecorder'
 import * as VideoSizesOf from './videoSizes'
@@ -346,7 +347,7 @@ export const Settings = Schema.Struct({
   // A double tap's reaction where the network keeps none (reactions.ts).
   quickReaction: Schema.optional(Schema.String),
   // The app's own words (languages.ts); English unless chosen.
-  language: Schema.optional(Language),
+  language: Schema.optional(KeptLanguage),
   // Colours, background, text size, night by itself (look.ts).
   look: Schema.optional(Look),
   // What a chat loads before a tap (autoLoad.ts).
@@ -733,6 +734,8 @@ export const Model = Schema.Struct({
   threadAtEnd: Schema.Boolean,
   // The open chat's mentions and reactions not seen yet (unseen.ts).
   unseen: Schema.Option(UnseenState),
+  // What of the open chat was on the screen when it last came to rest.
+  onScreen: Schema.Option(Shown),
   endNonce: Schema.Number,
   // The message field's caret, or what is chosen in it (none: at the end),
   // what the page asks it to choose, and what is suggested for the word
@@ -1032,6 +1035,7 @@ const noStickers = {
 /** What belongs to the open chat and goes when another one opens. */
 const leftChat = {
   threadAtEnd: true,
+  onScreen: Option.none(),
   unseen: Option.none(),
   reactors: Option.none(),
   caret: Option.none(),
@@ -1311,7 +1315,10 @@ export const LoadHistory = Command.make(
       Effect.catch(error =>
         Effect.succeed(
           before === undefined
-            ? Message.FailedHistory({ id: chatId })
+            ? Message.FailedHistory({
+                id: chatId,
+                ...historyFailed(error.cause),
+              })
             : Message.FailedOlderHistory({
                 id: chatId,
                 error: desktopFailure(error.cause),
@@ -6361,8 +6368,11 @@ export const update = AppDef.update({
           error,
         })
   },
-  SucceededRefresh: ($, { account, faces }) =>
-    loadOwnPhoto(
+  SucceededRefresh: ($, { account, faces }) => {
+    const open = $.model.faces.find(face =>
+      Option.contains($.model.maybeOpenChatId, face.id),
+    )
+    const refreshed = loadOwnPhoto(
       Unsent.findUnsent(
         People.startAsking(
           Stories.startStories(
@@ -6381,7 +6391,12 @@ export const update = AppDef.update({
       ),
       account,
       faces ?? [],
-    ),
+    )
+    // The open chat's row may bring the count before its own event does.
+    return open === undefined
+      ? refreshed
+      : Unseen.moreUnseen(refreshed, open.id, open)
+  },
   LoadedHistory: (
     $,
     { id, lines, older, before, oldestId, complete, pinned },
@@ -6528,8 +6543,8 @@ export const update = AppDef.update({
         ),
     }),
   // Load the page before the oldest message once the top rows are on screen.
-  ScrolledThread: (scrolled, { id, first, atEnd, seen }) => {
-    const step = Unseen.seenUnseen(scrolled, id, seen ?? [])
+  ScrolledThread: (scrolled, { id, first, atEnd, shown, resting }) => {
+    const step = Unseen.showsMessages(scrolled, id, shown, resting)
     const { model } = step
     // Away from the newest, buttons to the first and newest message show.
     // Its end once seen, the thread follows new messages, no longer kept
@@ -6574,12 +6589,12 @@ export const update = AppDef.update({
       error: 'Could not load chats. Try refreshing again.',
     }),
   CompletedDisconnect: $ => $,
-  FailedHistory: ($, { id }) =>
+  FailedHistory: ($, { id, error }) =>
     $.evolve({
       seeking: seeking => Option.filter(seeking, at => at.chatId !== id),
       faces: faces =>
         faces.map(face =>
-          face.id === id ? { ...face, history: 'Failed' as const } : face,
+          face.id === id ? withoutHistory(face, error) : face,
         ),
     }),
   FailedAround: ($, { id, messageId }) => {
@@ -6599,7 +6614,7 @@ export const update = AppDef.update({
         ? $.evolve({
             faces: faces =>
               faces.map(item =>
-                item.id === id ? { ...item, history: 'Failed' as const } : item,
+                item.id === id ? withoutHistory(item, undefined) : item,
               ),
           })
         : $.evolve({ error: MESSAGE_NOT_FOUND })
@@ -6620,7 +6635,8 @@ export const update = AppDef.update({
         )
   },
   // After a jump, scrolling to the end loads the next newer page.
-  ScrolledThreadEnd: ($, { id }) => {
+  ScrolledThreadEnd: (scrolled, { id, shown, resting }) => {
+    const $ = Unseen.showsMessages(scrolled, id, shown, resting)
     const { model } = $
     const face = model.faces.find(item => item.id === id)
     const after = face?.lines.at(-1)?.id
@@ -7988,6 +8004,7 @@ export const initialModel: Model = {
   translations: {},
   shownEarlier: [],
   threadAtEnd: true,
+  onScreen: Option.none(),
   unseen: Option.none(),
   reactors: Option.none(),
   quickReactions: {},

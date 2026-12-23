@@ -21,6 +21,10 @@ export const Unseen = Schema.Struct({
 })
 export type Unseen = typeof Unseen.Type
 
+/** The first and the last message on the screen, by their ids. */
+export const Shown = Schema.Struct({ from: Schema.String, to: Schema.String })
+export type Shown = typeof Shown.Type
+
 export const unseenMessages = {
   LoadedUnseen: { chatId: Schema.String, kind: UnseenKind, ids: Ids },
   ClickedUnseen: { kind: UnseenKind },
