@@ -1051,7 +1051,7 @@ mod tests {
         let sent = sent.expect("a card");
         assert!(sent.large && sent.above_text);
         // B's link has its card too.
-        world.b("send", json!({"chat": "direct", "text": text}));
+        world.b("send_extras", json!({"text": text}));
         let theirs = world.last().await.link_preview;
         assert_eq!(theirs.expect("a card").title, "Card one");
     }
