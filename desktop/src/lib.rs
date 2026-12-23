@@ -32,6 +32,8 @@ mod login_browser;
 mod login_window;
 #[cfg(target_os = "linux")]
 mod media_server;
+#[cfg(target_os = "linux")]
+mod media_stream;
 mod messenger;
 mod messenger_login;
 #[cfg(feature = "mock-network")]
@@ -574,6 +576,51 @@ async fn media_server(
     {
         let _ = (app, id, file_id);
         Ok(None)
+    }
+}
+
+/// The network an account is on, if it brings files a piece at a time.
+#[cfg(target_os = "linux")]
+async fn streaming_network(
+    app: &tauri::AppHandle,
+    account: &str,
+) -> Option<std::sync::Arc<dyn crm_chat_network::Network>> {
+    if let Some(registry) = dispatch::registry(app) {
+        for network in registry.all() {
+            if network.connection(account).await.is_ok() {
+                return network
+                    .streaming()
+                    .is_some()
+                    .then(|| std::sync::Arc::clone(network));
+            }
+        }
+        if registry.get("telegram").is_some() {
+            return None;
+        }
+    }
+    let client = client(app).ok()?;
+    let telegram = crm_chat_telegram::Telegram::new(client, 0, "");
+    crm_chat_network::Network::connection(&telegram, account)
+        .await
+        .ok()?;
+    Some(std::sync::Arc::new(telegram))
+}
+
+/// Where the page plays a video from while it downloads, the file's name to
+/// be added: only in the Linux app, and only on a network that brings files
+/// a piece at a time (media_stream.rs). The rest play once they are here.
+#[tauri::command]
+async fn media_stream(app: tauri::AppHandle, id: String) -> Option<String> {
+    #[cfg(target_os = "linux")]
+    {
+        let address = tauri::Manager::try_state::<media_server::Address>(&app)?;
+        streaming_network(&app, &id).await?;
+        Some(format!("{}/{}", address.0, media_server::STREAMED))
+    }
+    #[cfg(not(target_os = "linux"))]
+    {
+        let _ = (app, id);
+        None
     }
 }
 
@@ -1556,6 +1603,7 @@ pub fn run() {
             telegram_file_path,
             telegram_save_file,
             media_server,
+            media_stream,
             telegram_send_album,
             telegram_edit_message,
             telegram_forward_messages,

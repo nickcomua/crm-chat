@@ -44,6 +44,13 @@ Feature: The media viewer
     Then the page is not zoomed
     And the chat has the same width and the composer is in place
 
+  Scenario: A video kept in two sizes goes on from the same place in the other
+    Given B sends a long video kept in two sizes
+    When A opens B's last video
+    Then the clip plays in the viewer, its picture moving on
+    When A picks the smaller video quality
+    Then the video goes on from where it was, in that quality
+
   # Long enough that it has not ended before Pause is tapped.
   Scenario: A video plays in the viewer, pauses, plays on and seeks while held
     Given B sends a long video with sound

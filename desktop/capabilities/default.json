@@ -38,6 +38,7 @@
     "allow-telegram-file-path",
     "allow-telegram-save-file",
     "allow-media-server",
+    "allow-media-stream",
     "allow-telegram-file",
     "allow-telegram-send-media",
     "allow-telegram-upload-part",

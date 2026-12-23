@@ -649,6 +649,19 @@ fn table() -> Vec<Binding> {
         bind!("A's double tap reaction is {emoji}", chat_view::set_quick),
         bind!("A double taps {msg}", chat_view::double_taps),
         bind!(
+            "A plays {msg} from its middle, with the bytes B sent",
+            chat_view::plays_middle
+        ),
+        bind!("A saves the GIF from B", chat_view::saves_gif),
+        bind!(
+            "A sends the newest saved GIF to {chat}",
+            chat_view::sends_saved_gif
+        ),
+        bind!(
+            "A searches GIFs for {text} and sends the first to {chat}",
+            chat_view::sends_found_gif
+        ),
+        bind!(
             "A answers only {text} of {msg} with {text}",
             chat_view::answers_part
         ),

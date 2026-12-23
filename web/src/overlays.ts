@@ -26,6 +26,7 @@ import { cloneHint } from './cloneLogin'
 import { isExtra } from './duplicates'
 import { emojiSections } from './emoji'
 import type { Chat } from './generated/core'
+import { gifPanel } from './gifs'
 import {
   archiveIcon,
   bellIcon,
@@ -65,6 +66,7 @@ import { animatedSticker } from './mediaView'
 import { Message } from './message'
 import {
   accountOfChat,
+  canHere,
   canInChat,
   networkName,
   networkOfChat,
@@ -376,6 +378,17 @@ export const messageMenu = (model: Model, h: Html.H<Message>) => {
               stickerIcon(h),
               'View sticker pack',
               Message.ClickedOpenPack({ setId: line.media.setId }),
+              h,
+            )
+          : null,
+        line.media?.kind === 'animation' &&
+          line.deleted !== true &&
+          line.sending !== true &&
+          canInChat(model, chatId, 'gifs')
+          ? item(
+              bookmarkIcon(h),
+              'Save GIF',
+              Message.ClickedSaveGif({ chatId, messageId }),
               h,
             )
           : null,
@@ -955,10 +968,24 @@ export const composerPanel = (model: Model, h: Html.H<Message>) => {
                 .on('click', Message.ClickedComposerTab({ tab: 'Stickers' }))
                 .children('Stickers')
             : null,
+          canHere(model, 'gifs')
+            ? h.button
+                .class(tabClass(model.composerTool === 'Gifs'))
+                .attrs({
+                  type: 'button',
+                  role: 'tab',
+                  'aria-selected':
+                    model.composerTool === 'Gifs' ? 'true' : 'false',
+                })
+                .on('click', Message.ClickedComposerTab({ tab: 'Gifs' }))
+                .children('GIFs')
+            : null,
         ),
       model.composerTool === 'Emoji'
         ? emojiPicker(model, h)
-        : stickerPanel(model, h),
+        : model.composerTool === 'Gifs'
+          ? gifPanel(model, h)
+          : stickerPanel(model, h),
     )
 }
 

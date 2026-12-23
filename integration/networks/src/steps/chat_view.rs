@@ -2,11 +2,11 @@
 //! capabilities of `crm_chat_network::chat_view`.
 
 use anyhow::{anyhow, ensure, Result};
-use crm_chat_core::{Entity, EntityKind, Quote, SendOptions, UnseenKind};
-use crm_chat_network::{markup, QuickReaction, Unseen};
+use crm_chat_core::{Entity, EntityKind, GifItem, MediaKind, Quote, SendOptions, UnseenKind};
+use crm_chat_network::{markup, Gifs, QuickReaction, Unseen};
 
 use super::Args;
-use crate::sentence::{MsgRef, Named};
+use crate::sentence::{ChatRef, MsgRef, Named};
 use crate::world::World;
 use crate::{check, eventually};
 
@@ -71,10 +71,8 @@ pub async fn among_reactors(w: &mut World, a: Args) -> Result<()> {
             .who_reacted(&w.aid, &chat, &found.id, None, None)
             .await?;
         ensure!(
-            page.people
-                .iter()
-                .any(|one| (b.is_empty() || one.name == b)
-                    && super::checks::same_emoji(&one.emoji, &emoji)),
+            page.people.iter().any(|one| (b.is_empty() || one.name == b)
+                && super::checks::same_emoji(&one.emoji, &emoji)),
             "B's {emoji} is not among the {} listed",
             page.people.len()
         );
@@ -191,5 +189,90 @@ pub async fn answers_elsewhere(w: &mut World, a: Args) -> Result<()> {
         ..SendOptions::default()
     };
     super::a::send_text(w, &a.chat(1)?, a.text(2), Some(&found.id), &options).await?;
+    Ok(())
+}
+
+fn gifs(w: &World) -> Result<&dyn Gifs> {
+    w.a.gifs().ok_or_else(|| anyhow!("the network has no GIFs"))
+}
+
+/// B's newest GIF is saved, and stands first among the saved ones.
+pub async fn saves_gif(w: &mut World, a: Args) -> Result<()> {
+    let chat = w.a_chat(&ChatRef::Direct).await?;
+    let id = eventually!(a.bound(), {
+        w.history(&chat)
+            .await?
+            .iter()
+            .rev()
+            .find(|message| {
+                !message.outgoing
+                    && message
+                        .media
+                        .as_ref()
+                        .is_some_and(|media| media.kind == MediaKind::Animation)
+            })
+            .map(|message| message.id.clone())
+            .ok_or_else(|| anyhow!("no GIF from B yet"))
+    })?;
+    gifs(w)?.save_gif(&w.aid, &chat, &id).await?;
+    Ok(())
+}
+
+pub async fn sends_saved_gif(w: &mut World, a: Args) -> Result<()> {
+    let first = gifs(w)?.saved_gifs(&w.aid).await?.into_iter().next();
+    let gif = first.ok_or_else(|| anyhow!("no GIF is saved"))?;
+    send_gif(w, &a.chat(0)?, &gif).await
+}
+
+pub async fn sends_found_gif(w: &mut World, a: Args) -> Result<()> {
+    let page = gifs(w)?.search_gifs(&w.aid, a.text(0), None).await?;
+    let gif = page
+        .gifs
+        .into_iter()
+        .next()
+        .ok_or_else(|| anyhow!("no GIF was found"))?;
+    send_gif(w, &a.chat(1)?, &gif).await
+}
+
+async fn send_gif(w: &mut World, chat: &ChatRef, gif: &GifItem) -> Result<()> {
+    let id = w.a_chat(chat).await?;
+    gifs(w)?
+        .send_gif(&w.aid, &id, gif, None, &SendOptions::default())
+        .await?;
+    Ok(())
+}
+
+/// How much of the video's middle is asked for.
+const PIECE: u64 = 64 * 1024;
+
+/// A piece of the file from its middle, before anything asked for the whole.
+pub async fn plays_middle(w: &mut World, a: Args) -> Result<()> {
+    let message = a.msg(0)?;
+    let (file, total, piece) = eventually!(a.bound(), {
+        let (_, found) = w.find(&message).await?;
+        let media = found.media.ok_or_else(|| anyhow!("it has no file"))?;
+        ensure!(media.kind == MediaKind::Video, "it is no video");
+        let streaming = w
+            .a
+            .streaming()
+            .ok_or_else(|| anyhow!("the network gives no pieces of a file"))?;
+        let total = streaming
+            .file_piece(&w.aid, media.file_id, 0, 1)
+            .await?
+            .total;
+        let middle = streaming
+            .file_piece(&w.aid, media.file_id, total / 2, PIECE)
+            .await?;
+        ensure!(!middle.bytes.is_empty(), "nothing at {} of {total}", total / 2);
+        Ok((media.file_id, total, middle.bytes))
+    })?;
+    let path = w.a.file_path(&w.aid, file).await?;
+    let whole = tokio::fs::read(&path).await?;
+    let from = usize::try_from(total / 2)?;
+    ensure!(whole.len() as u64 == total, "{} of {total} bytes", whole.len());
+    ensure!(
+        whole.get(from..from + piece.len()) == Some(&piece[..]),
+        "the piece is not that part of the file"
+    );
     Ok(())
 }

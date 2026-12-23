@@ -278,7 +278,7 @@ const chatsStep = (
         closedChat(model, chat.id) === undefined &&
         (needle === '' || chat.title.toLowerCase().includes(needle)),
     )
-    .toSorted(order)
+    .sort(order)
     .slice(0, MOST_CHATS)
   return [
     h.input

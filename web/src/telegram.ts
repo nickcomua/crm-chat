@@ -1433,6 +1433,24 @@ const servedMediaUrl = async (
     : undefined
 }
 
+/**
+ * Where the Linux app's page plays a video from while it downloads
+ * (desktop/src/media_stream.rs), on the networks with `streaming`; the
+ * whole file's address elsewhere.
+ */
+export const playableUrl = async (
+  id: string,
+  fileId: number,
+  mime: string,
+): Promise<string> => {
+  const base = await tauriInvoke()?.('media_stream', { id }).catch(
+    () => undefined,
+  )
+  return typeof base === 'string'
+    ? `${base}/${encodeURIComponent(`${id}/${fileId}/${mime}`)}`
+    : fileUrl(id, fileId, mime)
+}
+
 /** An address the page can show or play a file from. */
 export const fileUrl = async (
   id: string,

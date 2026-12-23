@@ -44,6 +44,10 @@ const PIECE_WAIT: Duration = Duration::from_secs(30);
 /// Before TDLib is asked again for a place it does not fetch.
 const ASK_AGAIN: Duration = Duration::from_secs(1);
 
+/// How far past the place played the file is fetched. Not to its end: a
+/// video closed after a minute is not downloaded whole.
+const AHEAD: i64 = 16 * 1024 * 1024;
+
 /// The most bytes one piece has.
 const PIECE: u64 = 4 * 1024 * 1024;
 
@@ -406,8 +410,8 @@ impl Client {
         Ok(())
     }
 
-    /// A piece of a file, fetched from where it starts and on from there:
-    /// what a player asks for next is on its way before it asks.
+    /// A piece of a file, fetched from where it starts and on from there
+    /// (`AHEAD`): what a player asks for next is on its way before it asks.
     pub async fn file_piece(
         &self,
         id: &str,
@@ -449,6 +453,16 @@ impl Client {
                 })
                 .await
                 .map_err(|_| "FILE_NOT_DOWNLOADED".to_owned())?;
+                let next = from + bytes.len() as i64;
+                if !file.local.is_downloading_completed
+                    && next - file.local.download_offset > AHEAD / 2
+                    && next < total
+                {
+                    // On from here, before the player comes to its end.
+                    functions::download_file(file_id, PLAYED_FIRST, next, AHEAD, false, client_id)
+                        .await
+                        .map_err(public_error)?;
+                }
                 return Ok(FilePiece {
                     bytes,
                     total: total as u64,
@@ -456,7 +470,7 @@ impl Client {
             }
             if !coming && asked.is_none_or(|at| at.elapsed() > ASK_AGAIN) {
                 asked = Some(Instant::now());
-                functions::download_file(file_id, PLAYED_FIRST, from, 0, false, client_id)
+                functions::download_file(file_id, PLAYED_FIRST, from, AHEAD, false, client_id)
                     .await
                     .map_err(public_error)?;
             }

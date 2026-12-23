@@ -119,6 +119,9 @@ const viewerAt = w =>
     }
   })
 
+const viewerSource = w =>
+  w.page.evaluate(() => document.querySelector('[role=dialog][aria-label="Media viewer"] video')?.currentSrc ?? null)
+
 /** The viewer's own video controls. */
 const viewerControls = w => w.page.getByRole('dialog', { name: 'Media viewer' }).getByRole('group', { name: 'Video controls' })
 
@@ -1308,6 +1311,23 @@ export const uiOnly = [
     const video = w.page.locator('.tg-open-chat .tg-album').last().locator('.tg-album-cell [aria-label="Play video"]')
     await video.waitFor({ timeout: DEFAULT })
     await video.click()
+  }],
+  [/^B sends a long video kept in two sizes$/u, async w => w.peer('b', 'send_media', { chat: 'direct', ...(await clipMedia('a long video with sound')), qualities: true })],
+  [/^A picks the smaller video quality$/u, async w => {
+    const sizes = w.page.getByRole('radiogroup', { name: 'Video quality' }).getByRole('radio')
+    await sizes.nth(1).waitFor({ timeout: DEFAULT })
+    w.notes.before = { at: await viewerAt(w), src: await viewerSource(w) }
+    await sizes.nth(1).click()
+  }],
+  [/^the video goes on from where it was, in that quality$/u, async w => {
+    const { at, src } = w.notes.before
+    await eventually(DEFAULT, async () => {
+      const now = await viewerSource(w)
+      return now !== null && now !== src ? true : { same: now === src }
+    }, 'the other size is in the player')
+    await clipPlays(w, Math.max(0, at.time - 0.5))
+    const chosen = w.page.getByRole('radiogroup', { name: 'Video quality' }).getByRole('radio', { checked: true })
+    if ((await chosen.count()) !== 1) throw new Error('not one quality is chosen')
   }],
   [/^the clip plays in the viewer, its picture moving on$/u, async w => clipPlays(w, 0, 60_000)],
   [/^the viewer's controls have room and leave the video's middle free$/u, async w => {

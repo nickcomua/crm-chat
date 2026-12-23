@@ -75,6 +75,8 @@ import { filesIn } from './filesIn'
 import * as Formatting from './formatting'
 import { LinkField } from './formattingSchema'
 import * as Forward from './forward'
+import * as Gifs from './gifs'
+import { GifPanel } from './gifsSchema'
 import { moonIcon, sunIcon } from './icons'
 import * as Join from './join'
 import { InviteDialog, Membership, Requests, noRequests } from './joinLink'
@@ -219,6 +221,8 @@ import {
 import * as Unseen from './unseen'
 import { Unseen as UnseenState } from './unseenSchema'
 import { canRecordVideoNotes } from './videoRecorder'
+import * as VideoSizesOf from './videoSizes'
+import { VideoSizes } from './videoSizesSchema'
 
 export { Message }
 
@@ -326,7 +330,11 @@ export const Model = Schema.Struct({
   menuOpen: Schema.Boolean,
   headerMenuOpen: Schema.Boolean,
   // The panel under the composer: emoji, or the sticker packs.
-  composerTool: Schema.Literals(['Closed', 'Emoji', 'Stickers']),
+  composerTool: Schema.Literals(['Closed', 'Emoji', 'Stickers', 'Gifs']),
+  // Its GIFs (gifs.ts).
+  gifs: GifPanel,
+  // The sizes of the video in the viewer (videoSizes.ts).
+  videoSizes: Schema.Option(VideoSizes),
   // What the record button records: a voice message or a round video
   // message (a click on it switches, as in Telegram).
   recordMode: Schema.Literals(['Voice', 'Video']),
@@ -1755,7 +1763,7 @@ const moreChatsStep = (
     )
 
 /** Starts downloads for files not loaded or loading yet. */
-const loadFiles = (
+export const loadFiles = (
   $: Component.Step<Model, Message, never>,
   accountId: string,
   wanted: ReadonlyArray<WantedFile | undefined>,
@@ -2636,23 +2644,31 @@ const viewMedia = (
     media.kind === 'videoNote'
       ? reportPlayed(quiet, { chatId, messageId })
       : quiet
-  return retryFiles(
-    watched.evolve({
-      viewer: Option.some({
-        chatId,
-        messageId,
-        ...(profile ? { profile: true } : {}),
-        ...(gallery ? { gallery: true } : {}),
-      }),
+  const opened = watched.evolve({
+    viewer: Option.some({
+      chatId,
+      messageId,
+      ...(profile ? { profile: true } : {}),
+      ...(gallery ? { gallery: true } : {}),
     }),
-    $.model.selectedAccountId,
-    [
-      {
-        fileId: media.fileId,
-        mime: media.kind === 'photo' ? 'image/jpeg' : media.mime,
-      },
-    ],
-  )
+  })
+  // It plays while it downloads, where the network can give it by pieces.
+  if (
+    media.kind === 'video' &&
+    !gallery &&
+    canInChat($.model, chatId, 'streaming')
+  ) {
+    return VideoSizesOf.openVideo(opened, chatId, messageId, {
+      fileId: media.fileId,
+      mime: media.mime,
+    })
+  }
+  return retryFiles(opened, $.model.selectedAccountId, [
+    {
+      fileId: media.fileId,
+      mime: media.kind === 'photo' ? 'image/jpeg' : media.mime,
+    },
+  ])
 }
 /** Replaces a line by id (a kept or opened secret message). */
 const replaceLine = (
@@ -3952,7 +3968,7 @@ const sentLine = (
 }
 
 /** Sent from further up: the thread goes to it, as in Telegram's apps. */
-const toSent = (
+export const toSent = (
   $: Component.Step<Model, Message, never>,
   id: string,
 ): Component.Step<Model, Message, never> => {
@@ -4115,6 +4131,8 @@ export const update = AppDef.update({
   ...Notices.noticeUpdates,
   ...Formatting.formattingUpdates,
   ...Replying.replyUpdates,
+  ...Gifs.gifUpdates,
+  ...VideoSizesOf.videoSizeUpdates,
   PressedChat: ($, { id }) =>
     openChatStep(
       $.evolve({ listScroll: ({ nonce }) => ({ id, nonce: nonce + 1 }) }),
@@ -6605,7 +6623,11 @@ export const update = AppDef.update({
   },
   ClickedComposerTab: ($, { tab }) => {
     const next = $.evolve({ composerTool: tab })
-    return tab === 'Stickers' ? loadStickerPanel(Shelf.openShelf(next)) : next
+    return tab === 'Stickers'
+      ? loadStickerPanel(Shelf.openShelf(next))
+      : tab === 'Gifs'
+        ? Gifs.openGifs(next)
+        : next
   },
   ClickedEmojiChoice: ($, { emoji }) => {
     const recentEmoji = [
@@ -7059,6 +7081,8 @@ export const initialModel: Model = {
   menuOpen: false,
   headerMenuOpen: false,
   composerTool: 'Closed',
+  gifs: Gifs.noGifs,
+  videoSizes: Option.none(),
   recordMode: 'Voice',
   recording: Option.none(),
   headerTool: 'Closed',

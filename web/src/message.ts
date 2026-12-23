@@ -23,6 +23,7 @@ import {
 } from './chatFace'
 import { cloneMessages } from './cloneLoginSchema'
 import { formattingMessages } from './formattingSchema'
+import { gifMessages } from './gifsSchema'
 import { joinMessages } from './joinLink'
 import { Snooze, laterMessages } from './laterState'
 import { libraryMessages } from './library'
@@ -55,6 +56,7 @@ import {
 } from './telegram'
 import { topicMessages } from './topicSchema'
 import { unseenMessages } from './unseenSchema'
+import { videoSizeMessages } from './videoSizesSchema'
 
 export const Secret = Schema.Redacted(Schema.String)
 
@@ -142,6 +144,8 @@ export const Message = UiSchema.TaggedEnum({
   // Suggestions while a message is written (suggest.ts).
   ...suggestMessages,
   ...replyMessages,
+  ...gifMessages,
+  ...videoSizeMessages,
   // Formatting what is chosen in it (formatting.ts).
   ...formattingMessages,
   // A chat chosen with the keyboard: the list shows its row.
@@ -545,7 +549,7 @@ export const Message = UiSchema.TaggedEnum({
   },
   SteppedChatResult: { step: Schema.Number },
   // Stickers: the panel's packs, a pack opened, sending one.
-  ClickedComposerTab: { tab: Schema.Literals(['Emoji', 'Stickers']) },
+  ClickedComposerTab: { tab: Schema.Literals(['Emoji', 'Stickers', 'Gifs']) },
   ClickedEmojiChoice: { emoji: Schema.String },
   LoadedStickers: {
     accountId: Schema.String,

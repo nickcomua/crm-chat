@@ -80,8 +80,14 @@ fn begin(app: &tauri::AppHandle) -> io::Result<()> {
             let door = door.clone();
             tauri::async_runtime::spawn(async move {
                 // A player that goes away mid-file ends its connection.
-                let _ = answer(stream, &door, |wanted| async move {
-                    crate::file_on_disk(&app, &wanted).await.ok()
+                let _ = answer(stream, &door, |asked| async move {
+                    if asked.streamed {
+                        let network = crate::streaming_network(&app, &asked.wanted.account).await;
+                        network.map(|network| Found::Coming(network, asked.wanted))
+                    } else {
+                        let path = crate::file_on_disk(&app, &asked.wanted).await.ok();
+                        path.map(Found::Here)
+                    }
                 })
                 .await;
             });
@@ -96,9 +102,23 @@ struct Door {
     secret: String,
 }
 
+/// Where the page plays a file from that is still to download: the address
+/// of any other, with this before the file's name.
+pub(crate) const STREAMED: &str = "play";
+
+/// Where the bytes of a file are.
+enum Found {
+    /// In this file.
+    Here(String),
+    /// With this network, which brings them as they are played.
+    Coming(Arc<dyn crm_chat_network::Network>, files::Wanted),
+}
+
 /// A request for a file.
-#[derive(Debug, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 struct Asked {
+    /// It plays while it downloads (media_stream.rs).
+    streamed: bool,
     wanted: files::Wanted,
     range: Option<String>,
     /// GET, not HEAD.
@@ -141,8 +161,12 @@ impl Door {
             "HEAD" => false,
             _ => return Err("405 Method Not Allowed"),
         };
+        let streamed = file
+            .strip_prefix(STREAMED)
+            .and_then(|file| file.strip_prefix('/'));
         Ok(Asked {
-            wanted: files::wanted(file).ok_or(BAD)?,
+            streamed: streamed.is_some(),
+            wanted: files::wanted(streamed.unwrap_or(file)).ok_or(BAD)?,
             range: header("range").map(str::to_owned),
             body,
         })
@@ -164,8 +188,8 @@ fn same(one: &str, other: &str) -> bool {
 async fn answer<S, F, P>(mut stream: S, door: &Door, find: F) -> io::Result<()>
 where
     S: AsyncRead + AsyncWrite + Unpin,
-    F: FnOnce(files::Wanted) -> P,
-    P: std::future::Future<Output = Option<String>>,
+    F: FnOnce(Asked) -> P,
+    P: std::future::Future<Output = Option<Found>>,
 {
     let Ok(head) = tokio::time::timeout(HEAD_WAIT, read_head(&mut stream)).await else {
         return Ok(());
@@ -175,8 +199,22 @@ where
         Err(status) => return refuse(&mut stream, status, "").await,
     };
     let mime = asked.wanted.mime.clone();
-    match find(asked.wanted).await {
-        Some(path) => {
+    match find(asked.clone()).await {
+        Some(Found::Coming(network, wanted)) => {
+            let piece = |offset, length| {
+                let (network, wanted) = (Arc::clone(&network), &wanted);
+                async move {
+                    let pieces = network.streaming()?;
+                    pieces
+                        .file_piece(&wanted.account, wanted.file_id, offset, length)
+                        .await
+                        .ok()
+                }
+            };
+            let range = asked.range.as_deref();
+            crate::media_stream::send(&mut stream, range, &mime, asked.body, piece).await
+        }
+        Some(Found::Here(path)) => {
             send(
                 &mut stream,
                 Path::new(&path),
@@ -207,7 +245,7 @@ async fn read_head(stream: &mut (impl AsyncRead + Unpin)) -> io::Result<String> 
     }
 }
 
-async fn refuse(
+pub(crate) async fn refuse(
     stream: &mut (impl AsyncWrite + Unpin),
     status: &str,
     headers: &str,
@@ -216,6 +254,16 @@ async fn refuse(
         format!("HTTP/1.1 {status}\r\n{headers}Content-Length: 0\r\nConnection: close\r\n\r\n");
     stream.write_all(head.as_bytes()).await?;
     stream.shutdown().await
+}
+
+/// The head of an answer with `count` bytes to play, never a page, as
+/// files.rs has it.
+pub(crate) fn head(status: &str, mime: &str, count: u64, content_range: &str) -> String {
+    format!(
+        "HTTP/1.1 {status}\r\nContent-Type: {mime}\r\nContent-Length: {count}\r\n{content_range}\
+         Accept-Ranges: bytes\r\nX-Content-Type-Options: nosniff\r\n\
+         Content-Security-Policy: sandbox\r\nCache-Control: no-store\r\nConnection: close\r\n\r\n"
+    )
 }
 
 /// Sends the file, or the range of it asked for, as it is read from disk.
@@ -247,12 +295,7 @@ async fn send(
             format!("Content-Range: bytes {first}-{last}/{len}\r\n"),
         ),
     };
-    // Bytes to play, never a page, as files.rs has it.
-    let head = format!(
-        "HTTP/1.1 {status}\r\nContent-Type: {mime}\r\nContent-Length: {count}\r\n{content_range}\
-         Accept-Ranges: bytes\r\nX-Content-Type-Options: nosniff\r\n\
-         Content-Security-Policy: sandbox\r\nCache-Control: no-store\r\nConnection: close\r\n\r\n"
-    );
+    let head = head(status, mime, count, &content_range);
     stream.write_all(head.as_bytes()).await?;
     if body {
         file.seek(SeekFrom::Start(first)).await?;
@@ -278,8 +321,8 @@ mod tests {
         tauri::async_runtime::block_on(async {
             let (mut page, app) = tokio::io::duplex(64 * 1024);
             page.write_all(request.as_bytes()).await.expect("request");
-            answer(app, &door(), |wanted| async move {
-                (wanted.file_id == 7).then_some(path)
+            answer(app, &door(), |asked| async move {
+                (asked.wanted.file_id == 7).then_some(Found::Here(path))
             })
             .await
             .expect("answer");

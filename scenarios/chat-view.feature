@@ -62,3 +62,23 @@ Feature: What waits for A in a chat
     When B sends "asked in private"
     And A answers "asked in private" in the group "Test group" with "said to all"
     Then "said to all" in the group "Test group" quotes "asked in private"
+
+  @needs:gifs
+  Scenario: A GIF of a chat is saved and sent again
+    Given A has a chat with B
+    When B sends a GIF
+    And A saves the GIF from B
+    And A sends the newest saved GIF to the chat with B
+    Then B receives a GIF
+
+  @needs:gifs
+  Scenario: A GIF is searched for and sent
+    Given A has a chat with B
+    When A searches GIFs for "cat" and sends the first to the chat with B
+    Then B receives a GIF
+
+  @needs:streaming
+  Scenario: A video plays before the whole of it is downloaded
+    Given A has a chat with B
+    When B sends a video of 20 MB
+    Then A plays B's last video from its middle, with the bytes B sent

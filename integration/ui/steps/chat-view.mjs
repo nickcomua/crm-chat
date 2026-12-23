@@ -135,7 +135,66 @@ const answersElsewhere = async (w, a) => {
   await w.send(a.text(2))
 }
 
+const savesGif = async w => {
+  await w.open({ kind: 'direct' })
+  const gif = w.page.locator('.tg-open-chat .tg-message:has([aria-label="Open GIF"])').last()
+  await gif.waitFor({ timeout: DEFAULT })
+  await w.messageMenu(await gif.getAttribute('data-message-id'))
+  await w.choose('Save GIF')
+  await w.page.getByText('GIF saved', { exact: true }).first().waitFor({ timeout: DEFAULT })
+}
+
+/** The middle is reached before the whole file is here: the player asks for it. */
+const playsMiddle = async (w, a) => {
+  const { id } = await bubbleOf(w, parseMsg(a.text(0)))
+  await w.bubbleLocator(id).locator('[aria-label="Play video"]').first().click()
+  const video = w.page.locator('[role=dialog][aria-label="Media viewer"] video')
+  await video.waitFor({ timeout: DEFAULT })
+  const at = () => video.evaluate(player => ({ time: player.currentTime, length: player.duration, src: player.currentSrc.replace(/^(\w+:\/\/[^/]+\/)[^/]+/u, '$1…'), error: player.error?.code ?? null }))
+  await eventually(DEFAULT, async () => {
+    const seen = await at()
+    return seen.length > 0 && seen.time > 0 ? true : { seen }
+  }, 'the video plays')
+  await video.evaluate(player => { player.currentTime = player.duration / 2 })
+  await eventually(DEFAULT, async () => {
+    const seen = await at()
+    return seen.time >= seen.length / 2 - 0.1 ? true : { seen }
+  }, 'the video is past its middle')
+  const seen = await at()
+  if (w.shell.name === 'desktop' && !seen.src.includes('/play/')) throw new Error(`it does not stream: ${seen.src}`)
+}
+
+const openGifs = async w => {
+  await w.page.getByRole('button', { name: 'Emoji', exact: true }).first().click()
+  await w.page.getByRole('tab', { name: 'GIFs', exact: true }).click()
+}
+
+const sendsFirst = async (w, list) => {
+  const first = w.page.getByRole('list', { name: list, exact: true }).getByRole('button', { name: 'Send GIF 1', exact: true })
+  await first.waitFor({ timeout: DEFAULT })
+  await first.click()
+}
+
 export const chatViewSteps = [
+  ['A plays {msg} from its middle, with the bytes B sent', playsMiddle],
+  ['A saves the GIF from B', savesGif],
+  [
+    'A sends the newest saved GIF to {chat}',
+    async (w, a) => {
+      await w.open(a.chat(0))
+      await openGifs(w)
+      await sendsFirst(w, 'Saved GIFs')
+    },
+  ],
+  [
+    'A searches GIFs for {text} and sends the first to {chat}',
+    async (w, a) => {
+      await w.open(a.chat(1))
+      await openGifs(w)
+      await w.page.getByRole('searchbox', { name: 'Search GIFs', exact: true }).fill(a.text(0))
+      await sendsFirst(w, 'GIFs found')
+    },
+  ],
   ['A answers only {text} of {msg} with {text}', answersPart],
   ['A answers {text} in {chat} with {text}', answersElsewhere],
   [

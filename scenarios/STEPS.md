@@ -150,6 +150,10 @@ Given, where it waits for that state.
 | `A writes {text} to {chat}, with {text} made bold` | sent with the network's marks around it (`markup::write`) | typed, the word chosen, Bold in the bar over the field, Send |
 | `A answers only {text} of {msg} with {text}` | sent with `SendOptions::quote`, that part and its place | the message's Quote and reply, the part chosen in the dialog, Quote, send |
 | `A answers {text} in {chat} with {text}` | sent to {chat} with `SendOptions::reply_chat`, B's chat | the message's Reply, Reply options, Reply in another chat, {chat}, send |
+| `A plays {msg} from its middle, with the bytes B sent` | `Streaming::file_piece` at half its size, the same as that part of the whole file | opened, plays from the app's streaming address (the desktop app), its position past the middle after a seek there |
+| `A saves the GIF from B` | `Gifs::save_gif` of B's newest GIF | the message's Save GIF, "GIF saved" |
+| `A sends the newest saved GIF to {chat}` | `saved_gifs`, the first to `send_gif` | the panel's GIFs tab, the first saved one |
+| `A searches GIFs for {text} and sends the first to {chat}` | `search_gifs`, the first to `send_gif` | the GIFs tab, the search box, the first found |
 | `A double taps {msg}` | `quick_reaction`, then `react` with it | a double click beside the bubble |
 | `A takes back the reaction {emoji} on {msg}` | `react(A, chat, msg, emoji, add: false)` | tap A's reaction on the message |
 | `A forwards {msg} to {chat}` | `Forwards` | the message's Forward, pick {chat} |

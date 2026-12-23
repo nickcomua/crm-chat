@@ -19,7 +19,7 @@ import { type Model, isGhost, jumpTo, markMessages, markOpenRead } from './main'
 import { Message } from './message'
 import { canInChat } from './networks'
 import { accountCall } from './telegram'
-import { UnseenKind, type Unseen } from './unseenSchema'
+import { type Unseen, UnseenKind } from './unseenSchema'
 
 type Step = Component.Step<Model, Message, never>
 type Of<T extends Message['_tag']> = Extract<Message, { readonly _tag: T }>
