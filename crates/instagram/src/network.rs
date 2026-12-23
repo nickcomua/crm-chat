@@ -43,8 +43,8 @@ use crm_chat_network::paste::{self, Wanted};
 use crm_chat_network::{
     chats_named, notices, DeleteChats, Deletes, EditChat, Edits, Error, Forwards, Gifs, GroupAdmin,
     GroupMembers, LinkDownloads, LinkSlot, LoginInput, LoginKind, LoginMethod, LoginPage,
-    MarkUnread, Members, MessagePins, Moderation, Mute, NamePeople, Network, People, PinChats,
-    Posts, ProfilePhotos, Requests, Result, Search, Stickers, Stories, Translate, Typing,
+    MarkUnread, Members, MessagePins, Moderation, Mute, NamePeople, Network, OnlineStatus, People,
+    PinChats, Posts, ProfilePhotos, Requests, Result, Search, Stickers, Stories, Translate, Typing,
     WindowLogin,
 };
 
@@ -452,6 +452,10 @@ impl Network for Accounts {
     }
 
     fn translation(&self) -> Option<&dyn Translate> {
+        Some(self)
+    }
+
+    fn online_status(&self) -> Option<&dyn OnlineStatus> {
         Some(self)
     }
 
@@ -881,6 +885,7 @@ mod tests {
                 "files",
                 "voice",
                 "ghost",
+                "presence",
                 "search",
                 "requests",
                 "deleteChat",

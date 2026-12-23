@@ -26,6 +26,7 @@ mod keep;
 mod list;
 mod mentions;
 mod people;
+mod presence;
 mod stickers;
 mod typing;
 
@@ -419,6 +420,8 @@ struct Live {
     pins: Mutex<HashMap<String, Vec<chats::Pin>>>,
     /// Who types now.
     typists: typing::Typists,
+    /// Who is active now, and whether this account shows as it.
+    activity: Arc<presence::Activity>,
     /// Held while a chat's newest messages are read, so that its pins,
     /// asked for at the same time, come with them.
     reading: tokio::sync::Mutex<()>,
@@ -846,6 +849,7 @@ impl Live {
             bodies: Mutex::default(),
             pins: Mutex::default(),
             typists: Mutex::default(),
+            activity: Arc::default(),
             reading: tokio::sync::Mutex::default(),
             shares: Mutex::new(HashMap::new()),
             usernames: Mutex::new(HashMap::new()),

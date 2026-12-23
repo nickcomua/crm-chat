@@ -133,7 +133,7 @@ were not looked at.
 | I10 | Block a person | Yes | **Built** (`page/people.rs`): blocked and unblocked from their card. No list of who is blocked: the website's call for it is not known | protocol: block and unblock calls | `People` | S | none | B |
 | I11 | Forward a message | Yes | **Built** (`page/chats.rs`): a text or a file is sent on as Instagram's own forward, and marked; what it has no file id for (stickers, cards) goes as a new message | sending again: ours. A real forward: the field is known | `Forwards` | S | many forwards look like spam | B |
 | I12 | Several photos in one message | Yes | Shown when received; sent one by one | unknown for the website | `Albums` | M | none | B |
-| I13 | "Active now" | Yes | None | unknown; public clients do not have it either | `OnlineStatus` | M | guessing | B |
+| I13 | "Active now" | Yes | **Built** (`presence.rs`, `page/presence.rs`): who is active and when they last were, and this account while the app is in front, over the website's own stream. An account whose activity status is off sees and shows nothing, as on the website; in ghost mode the stream is opened without a word about this account | unknown; public clients do not have it either | `OnlineStatus` | M | guessing | B |
 | I14 | Post a story | Photo, video, text | Seeing (unseen), answering, liking | unknown | `Stories`, extended | L | posting by unofficial apps is watched closely | C |
 | I15 | Notes, themes, translation, scheduling | All in the phone app | None | unknown on the website | `Translate`, `Scheduling` | M each | guessing | C |
 

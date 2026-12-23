@@ -36,9 +36,11 @@ mod chats;
 mod client;
 mod convert;
 mod groups;
+mod presence;
 mod push;
 pub mod resume;
 mod store;
+mod stream;
 mod thrift;
 mod typing;
 

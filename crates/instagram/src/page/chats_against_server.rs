@@ -386,6 +386,97 @@ async fn typing_shows_both_ways_and_ends_with_the_message() {
     over(root, accounts).await;
 }
 
+/// `1001` is a private chat with `51001`, whom messages know as `71001`.
+#[tokio::test(flavor = "multi_thread")]
+async fn who_is_active_shows_and_this_account_only_when_it_is() {
+    let (root, server, accounts) = with_a_group().await;
+    let chat = "acc:1001";
+    let known = async || accounts.presence("acc", chat).await.unwrap();
+    // Nobody asked: nothing was opened, nor asked about.
+    accounts.set_online("acc", false).await.unwrap();
+    assert_eq!(server.activity(), Vec::<serde_json::Value>::new());
+    assert!(server.calls().is_empty());
+    assert_eq!(known().await, core::Presence::Hidden);
+    let mut asked = Vec::new();
+    until("the person is asked for", async || {
+        asked.extend(server.activity());
+        asked.len() == 2
+    })
+    .await;
+    // As one looks on unseen: nothing of this account is told.
+    assert_eq!(asked[0]["presenceReportingRequest"], json!(null));
+    assert_eq!(asked[0]["appFamily"], 3);
+    let watched = &asked[1]["payload"]["additionalContacts"]["additionalContacts"];
+    assert_eq!(watched, &json!(["71001"]));
+
+    server.is_active(&[("71001", true, 0), ("9", true, 0)], true);
+    until("they are active", async || {
+        known().await == core::Presence::Online
+    })
+    .await;
+    let events = accounts.updates("acc", true).await.unwrap();
+    let told = |events: &[core::LiveEvent], wanted: core::Presence| {
+        events.iter().any(|event| {
+            matches!(event, core::LiveEvent::Status { chat_id, status }
+                if chat_id == chat && *status == wanted)
+        })
+    };
+    assert!(told(&events, core::Presence::Online));
+    server.is_active(&[("71001", false, 1_797_000_000)], false);
+    let gone = core::Presence::Offline {
+        was_online: 1_797_000_000,
+    };
+    until("they went", async || known().await == gone).await;
+    assert_eq!(
+        accounts.presence("acc", "acc:1000").await.unwrap(),
+        core::Presence::Hidden,
+        "a group has none"
+    );
+
+    // The person comes to the app: another stream, which says so.
+    accounts.set_online("acc", true).await.unwrap();
+    let mut said = Vec::new();
+    let availability = |said: &[serde_json::Value]| {
+        let changes = said.iter().map(|asked| {
+            let change = &asked["payload"]["presenceReportingAmendment"];
+            change["reportingArguments"]["availability"].as_i64()
+        });
+        changes.flatten().collect::<Vec<i64>>()
+    };
+    until("it shows as active", async || {
+        said.extend(server.activity());
+        availability(&said) == [1]
+    })
+    .await;
+    assert_eq!(said[0]["presenceReportingRequest"]["availability"], 2);
+    accounts.set_online("acc", false).await.unwrap();
+    until("it shows as gone", async || {
+        said.extend(server.activity());
+        availability(&said) == [1, 2]
+    })
+    .await;
+    over(root, accounts).await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn an_account_with_its_activity_off_says_and_sees_nothing() {
+    let (root, server, accounts) = with_a_group().await;
+    server.turn_activity_off();
+    accounts.set_online("acc", true).await.unwrap();
+    accounts.presence("acc", "acc:1001").await.unwrap();
+    until("it was asked", async || {
+        let calls = server.calls();
+        calls
+            .iter()
+            .any(|(name, _)| name == crate::presence::DISABLED.name)
+    })
+    .await;
+    tokio::time::sleep(std::time::Duration::from_millis(200)).await;
+    assert!(server.activity().is_empty());
+    assert!(!server.is_active(&[("71001", true, 0)], true));
+    over(root, accounts).await;
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn others_texts_are_read_in_another_language() {
     let (root, server, accounts) = with_a_group().await;

@@ -1,5 +1,5 @@
-//! The stand-in's two further gateway services: others' typing, and this
-//! account's.
+//! The stand-in's two further gateway services: others' typing and who is
+//! active, and this account's typing.
 
 use futures_util::{SinkExt, StreamExt};
 use serde_json::{json, Value as Json};
@@ -49,10 +49,16 @@ fn event(chat: &str, user: &str, typing: bool) -> Vec<u8> {
         "path": format!("/direct_v2/threads/legacy-{chat}/activity_indicator_id/1")});
     let event = json!({"data": {"xdt_direct_realtime_event": {"event": "patch",
         "data": [patch]}}});
-    let data = Struct(vec![(1, Value::Bytes(event.to_string().into_bytes()))]);
-    let delta = Struct(vec![(4, Value::Struct(data))]);
-    let response = Struct(vec![(2, Value::List(vec![Value::Struct(delta)]))]);
-    Struct(vec![(5, Value::Struct(response))]).encode()
+    crate::stream::message(&event.to_string())
+}
+
+fn stream_data(payload: Vec<u8>) -> Frame {
+    Frame::Data {
+        stream: 0,
+        seq: 0,
+        ack_wanted: false,
+        payload,
+    }
 }
 
 impl Instagram {
@@ -67,16 +73,74 @@ impl Instagram {
         std::mem::take(&mut self.world().typed)
     }
 
-    pub(super) async fn typing_out(&self, stream: TcpStream) {
-        let _ = self.serve_typing(stream).await;
+    /// The account's activity status is off from now on.
+    pub fn turn_activity_off(&self) {
+        self.world().activity_off = true;
     }
 
-    async fn serve_typing(&self, stream: TcpStream) -> Option<()> {
+    /// Tells those who listen who is active: id for messages, whether, and
+    /// when last. False while nobody listens.
+    pub fn is_active(&self, people: &[(&str, bool, i64)], all: bool) -> bool {
+        let updates = people.iter().map(|(user, active, last)| {
+            json!({"userId": user, "presenceStatus": if *active { 2 } else { 0 },
+                "lastActiveTimeSeconds": last.to_string()})
+        });
+        let updates: Vec<Json> = updates.collect();
+        let publish = json!({"publishType": if all { 1 } else { 2 }, "presenceUpdates": updates});
+        self.active.send(publish).is_ok()
+    }
+
+    /// What the stream of who is active was asked for since the last call.
+    pub fn activity(&self) -> Vec<Json> {
+        std::mem::take(&mut self.world().activity)
+    }
+
+    pub(super) async fn typing_out(&self, stream: TcpStream) {
+        let _ = self.serve_stream(stream).await;
+    }
+
+    /// A stream of `streamcontroller`, by the method its headers name.
+    async fn serve_stream(&self, stream: TcpStream) -> Option<()> {
         let mut ws = tokio_tungstenite::accept_async(stream).await.ok()?;
-        frames(&mut ws).await?;
+        let headers = frames(&mut ws).await?.into_iter().next()?;
+        let Frame::Open { payload: named, .. } = headers else {
+            return None;
+        };
+        let named: Json = serde_json::from_slice(&named).ok()?;
         send(&mut ws, &[opened()]).await?;
         let asked = payload(frames(&mut ws).await?)?;
         let asked: Json = serde_json::from_slice(asked.inner(2)?.bytes(1)?).ok()?;
+        match named["x-dgw-app-XRSS-method"].as_str()? {
+            "PresenceUnifiedJSON" => self.serve_activity(ws, asked).await,
+            _ => self.serve_typing(ws, &asked).await,
+        }
+    }
+
+    async fn serve_activity(&self, mut ws: Socket, asked: Json) -> Option<()> {
+        self.world().activity.push(asked);
+        let mut active = self.active.subscribe();
+        let started = Struct(vec![(1, Value::Int(2))]);
+        let response = Struct(vec![(2, Value::List(vec![Value::Struct(started)]))]);
+        let started = Struct(vec![(5, Value::Struct(response))]).encode();
+        send(&mut ws, &[stream_data(started)]).await?;
+        loop {
+            tokio::select! {
+                publish = active.recv() => {
+                    let publish = publish.ok()?.to_string();
+                    send(&mut ws, &[stream_data(crate::stream::message(&publish))]).await?;
+                }
+                heard = frames(&mut ws) => {
+                    let Some(change) = payload(heard?) else {
+                        continue;
+                    };
+                    let change = serde_json::from_slice(change.inner(3)?.bytes(2)?).ok()?;
+                    self.world().activity.push(change);
+                }
+            }
+        }
+    }
+
+    async fn serve_typing(&self, mut ws: Socket, asked: &Json) -> Option<()> {
         assert_eq!(asked["input_data"]["user_id"], super::ME);
         let mut typing = self.typing.subscribe();
         send(&mut ws, &[Frame::Ack { stream: 0, seq: 0 }]).await?;
@@ -84,13 +148,7 @@ impl Instagram {
             tokio::select! {
                 typed = typing.recv() => {
                     let (chat, user, typing) = typed.ok()?;
-                    let frame = Frame::Data {
-                        stream: 0,
-                        seq: 0,
-                        ack_wanted: false,
-                        payload: event(&chat, &user, typing),
-                    };
-                    send(&mut ws, &[frame]).await?;
+                    send(&mut ws, &[stream_data(event(&chat, &user, typing))]).await?;
                 }
                 heard = ws.next() => {
                     heard?.ok()?;

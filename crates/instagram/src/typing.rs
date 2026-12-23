@@ -17,19 +17,16 @@ use std::time::Duration;
 use tokio::sync::mpsc;
 use url::Url;
 
-use crate::live::{Link, AUTH_TYPE};
+use crate::live::Link;
 use crate::meta::dgw::Frame;
 use crate::meta::http::Http;
+use crate::stream::{address, data, wait_for, Stream, Who, PING, STREAM};
 use crate::thrift::{Struct, Value};
 use crate::{Client, Error};
 
-/// The subscription's query (`IGDTypingIndicatorClientSubscription`).
-const DOC_ID: &str = "27563068933278040";
-const STREAM: u16 = 0;
-/// How often the page pings the gateway.
-const PING: Duration = Duration::from_secs(10);
-/// How long the gateway may take to accept a stream.
-const PATIENCE: Duration = Duration::from_secs(5);
+/// The subscription's query (`IGDTypingIndicatorClientSubscription`), as
+/// Instagram's own public page code names it (2026-12-23).
+const DOC_ID: &str = "28367799366176340";
 /// How long the socket for telling stays open after the last thing told.
 const IDLE: Duration = Duration::from_secs(90);
 
@@ -43,135 +40,32 @@ pub struct Typed {
     pub typing: bool,
 }
 
-/// Who opens a socket.
-#[derive(Debug, Clone)]
-pub(crate) struct Who {
-    pub app_id: String,
-    pub user_id: String,
-    pub device_id: String,
-}
-
-/// The address of one of the gateway's other services.
-fn address(gateway: &Url, service: &str, who: &Who, last: (&str, &str)) -> Url {
-    let mut url = gateway.join(service).expect("a service's name");
-    url.query_pairs_mut()
-        .append_pair("x-dgw-appid", &who.app_id)
-        .append_pair("x-dgw-appversion", "0")
-        .append_pair("x-dgw-authtype", AUTH_TYPE)
-        .append_pair("x-dgw-version", "5")
-        .append_pair("x-dgw-uuid", &who.user_id)
-        .append_pair("x-dgw-tier", "prod")
-        .append_pair("x-dgw-deviceid", &who.device_id)
-        .append_pair(last.0, last.1);
-    // As the page leaves it.
-    Url::parse(&url.as_str().replace("%3A", ":")).unwrap_or(url)
-}
-
-fn data(seq: u16, ack_wanted: bool, message: &Struct) -> Frame {
-    Frame::Data {
-        stream: STREAM,
-        seq,
-        ack_wanted,
-        payload: message.encode(),
-    }
-}
-
-fn refused() -> Error {
-    Error::LoggedOut("the gateway refused the login".into())
-}
-
-/// Reads until `wanted` is there; what comes before it is of no use.
-async fn wait_for(link: &mut Link, wanted: impl Fn(&Frame) -> bool) -> Result<(), Error> {
-    let wait = async {
-        loop {
-            let frames = link.receive().await?;
-            let frames = frames.ok_or_else(|| Error::Http("the gateway hung up".into()))?;
-            for frame in &frames {
-                match frame {
-                    Frame::Ping => link.send(&[Frame::Pong]).await?,
-                    Frame::Other { kind: 4, .. } => return Err(refused()),
-                    _ => {}
-                }
-            }
-            if frames.iter().any(&wanted) {
-                return Ok(());
-            }
-        }
-    };
-    let waited = tokio::time::timeout(PATIENCE, wait).await;
-    waited.unwrap_or_else(|_| Err(Error::Http("the gateway does not answer".into())))
-}
-
 /// Who is typing, as it happens.
-pub(crate) struct Heard {
-    link: Link,
-}
+pub(crate) struct Heard(Stream);
 
 impl Heard {
-    pub async fn connect(http: &Http, gateway: &Url, who: &Who) -> Result<Self, Error> {
-        let last = ("x-dgw-app-stream-group", "group1");
-        let mut link =
-            Link::connect(&address(gateway, "streamcontroller", who, last), http).await?;
-        let asked = serde_json::json!({
-            "x-dgw-app-XRSS-method": "FBGQLS:XDT_DIRECT_REALTIME_EVENT",
-            "x-dgw-app-XRSS-doc_id": DOC_ID,
-            "x-dgw-app-XRSS-routing_hint": "IGDTypingIndicatorClientSubscription",
-            "x-dgw-app-xrs-body": "true",
-            "x-dgw-app-XRS-Accept-Ack": "RSAck",
-            "x-dgw-app-XRSS-http_referer": "https://www.instagram.com/direct/",
-        });
-        link.send(&[Frame::Open {
-            stream: STREAM,
-            payload: asked.to_string().into_bytes(),
-        }])
-        .await?;
-        wait_for(&mut link, |frame| matches!(frame, Frame::Open { .. })).await?;
+    async fn connect(http: &Http, gateway: &Url, who: &Who) -> Result<Self, Error> {
+        let headers = [
+            ("XRSS-method", "FBGQLS:XDT_DIRECT_REALTIME_EVENT"),
+            ("XRSS-doc_id", DOC_ID),
+            ("XRSS-routing_hint", "IGDTypingIndicatorClientSubscription"),
+        ];
         let input = serde_json::json!({
             "input_data": {"user_id": who.user_id},
             "%options": {"useOSSResponseFormat": true, "client_has_ods_usecase_counters": true},
         });
-        let body = Struct(vec![(1, Value::Bytes(input.to_string().into_bytes()))]);
-        let request = Struct(vec![(2, Value::Struct(body))]);
-        link.send(&[data(0, true, &request)]).await?;
-        Ok(Self { link })
+        let stream = Stream::open(http, gateway, who, &headers, &input).await?;
+        Ok(Self(stream))
     }
 
     /// Who typed or stopped; `None` once the gateway closed.
     pub async fn next(&mut self) -> Result<Option<Vec<Typed>>, Error> {
         loop {
-            let frames = match tokio::time::timeout(PING, self.link.receive()).await {
-                Err(_) => {
-                    self.link.send(&[Frame::Ping]).await?;
-                    continue;
-                }
-                Ok(frames) => frames?,
-            };
-            let Some(frames) = frames else {
+            let came = self.0.receive().await?;
+            let Some(told) = self.0.take(came).await? else {
                 return Ok(None);
             };
-            let mut typed = Vec::new();
-            for frame in frames {
-                match frame {
-                    Frame::Ping => self.link.send(&[Frame::Pong]).await?,
-                    Frame::Data {
-                        stream,
-                        seq,
-                        ack_wanted,
-                        payload,
-                    } => {
-                        if ack_wanted {
-                            self.link.send(&[Frame::Ack { stream, seq }]).await?;
-                        }
-                        typed.extend(read(&payload)?);
-                    }
-                    Frame::Other { kind: 4, .. } => return Err(refused()),
-                    // The gateway ends the stream, or asks to come again.
-                    Frame::Other {
-                        kind: 3 | 14 | 16, ..
-                    } => return Ok(None),
-                    _ => {}
-                }
-            }
+            let typed: Vec<Typed> = told.iter().flat_map(|json| read(json)).collect();
             if !typed.is_empty() {
                 return Ok(Some(typed));
             }
@@ -179,34 +73,14 @@ impl Heard {
     }
 }
 
-/// The typing a message of the subscription tells of.
-fn read(payload: &[u8]) -> Result<Vec<Typed>, Error> {
-    let message = Struct::decode(payload)?;
-    let mut typed = Vec::new();
-    let Some(response) = message.inner(5) else {
-        return Ok(typed);
+/// The typing an event of the subscription tells of. Its other events are
+/// not for this client.
+fn read(json: &[u8]) -> Vec<Typed> {
+    let Ok(event) = serde_json::from_slice::<Event>(json) else {
+        return Vec::new();
     };
-    for delta in response.list(2) {
-        let Value::Struct(delta) = delta else {
-            continue;
-        };
-        if let Some(ended) = delta.inner(5) {
-            let said = String::from_utf8_lossy(ended.bytes(2).unwrap_or_default());
-            return Err(Error::Protocol(format!(
-                "the typing stream ended: {} {said}",
-                ended.int(1).unwrap_or_default()
-            )));
-        }
-        let Some(json) = delta.inner(4).and_then(|data| data.bytes(1)) else {
-            continue;
-        };
-        // Other events of the same subscription are not for this client.
-        if let Ok(event) = serde_json::from_slice::<Event>(json) {
-            let patches = event.data.event.map(|event| event.data).unwrap_or_default();
-            typed.extend(patches.iter().filter_map(Patch::typed));
-        }
-    }
-    Ok(typed)
+    let patches = event.data.event.map(|event| event.data).unwrap_or_default();
+    patches.iter().filter_map(Patch::typed).collect()
 }
 
 #[derive(serde::Deserialize)]
@@ -396,7 +270,7 @@ async fn keep_telling(mut link: Link, mut told: mpsc::UnboundedReceiver<Vec<u8>>
 }
 
 impl Client {
-    fn who(&self) -> Result<Who, Error> {
+    pub(crate) fn who(&self) -> Result<Who, Error> {
         let (app_id, device_id) = self.gateway_ids();
         if app_id.is_empty() {
             return Err(Error::Protocol("the page names no gateway app id".into()));
@@ -430,15 +304,6 @@ impl Client {
 mod tests {
     use super::*;
 
-    fn event(json: &str) -> Vec<u8> {
-        let data = Struct(vec![(1, Value::Bytes(json.as_bytes().to_vec()))]);
-        let delta = Struct(vec![(4, Value::Struct(data))]);
-        let started = Struct(vec![(1, Value::Int(2))]);
-        let deltas = Value::List(vec![Value::Struct(started), Value::Struct(delta)]);
-        let response = Struct(vec![(2, deltas)]);
-        Struct(vec![(5, Value::Struct(response))]).encode()
-    }
-
     #[test]
     fn a_patch_says_who_types_where() {
         let patch = |value: &str| {
@@ -453,38 +318,10 @@ mod tests {
             user: "2002".into(),
             typing,
         };
-        assert_eq!(read(&event(&patch(text))).unwrap(), [typed(true)]);
+        assert_eq!(read(patch(text).as_bytes()), [typed(true)]);
         let object = r#"{"sender_id":"2002","activity_status":0}"#;
-        assert_eq!(read(&event(&patch(object))).unwrap(), [typed(false)]);
-        assert_eq!(read(&event(r#"{"data":{"other":1}}"#)).unwrap(), []);
-        assert_eq!(read(&event("not JSON")).unwrap(), []);
-    }
-
-    #[test]
-    fn a_stream_that_ends_says_so() {
-        let ended = Struct(vec![
-            (1, Value::Int(50)),
-            (2, Value::Bytes(b"gone".to_vec())),
-        ]);
-        let delta = Value::Struct(Struct(vec![(5, Value::Struct(ended))]));
-        let response = Struct(vec![(2, Value::List(vec![delta]))]);
-        let message = Struct(vec![(5, Value::Struct(response))]).encode();
-        assert!(read(&message).is_err());
-    }
-
-    #[test]
-    fn the_services_are_beside_the_changes() {
-        let gateway = Url::parse(crate::live::GATEWAY).unwrap();
-        let who = Who {
-            app_id: "9".into(),
-            user_id: "1001".into(),
-            device_id: "dev".into(),
-        };
-        let last = ("x-dgw-app-stream-group", "group1");
-        let url = address(&gateway, "streamcontroller", &who, last);
-        assert_eq!(
-            url.as_str(),
-            "wss://gateway.instagram.com/ws/streamcontroller?x-dgw-appid=9&x-dgw-appversion=0&x-dgw-authtype=6:0&x-dgw-version=5&x-dgw-uuid=1001&x-dgw-tier=prod&x-dgw-deviceid=dev&x-dgw-app-stream-group=group1"
-        );
+        assert_eq!(read(patch(object).as_bytes()), [typed(false)]);
+        assert_eq!(read(br#"{"data":{"other":1}}"#), []);
+        assert_eq!(read(b"not JSON"), []);
     }
 }

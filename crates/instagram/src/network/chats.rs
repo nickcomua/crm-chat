@@ -2,9 +2,11 @@
 //! messages, messages sent on, people to name, and typing.
 
 use crm_chat_core::{
-    Activity, Forward, ForwardTarget, Mentionable, Message, SharedPage, Translation,
+    Activity, Forward, ForwardTarget, Mentionable, Message, Presence, SharedPage, Translation,
 };
-use crm_chat_network::{Error, Forwards, MessagePins, NamePeople, Result, Translate, Typing};
+use crm_chat_network::{
+    Error, Forwards, MessagePins, NamePeople, OnlineStatus, Result, Translate, Typing,
+};
 
 use crate::page::Accounts;
 
@@ -109,5 +111,19 @@ impl Translate for Accounts {
         language: &str,
     ) -> Result<Translation> {
         Ok(Accounts::translate(self, id, chat_id, message, language).await?)
+    }
+}
+
+/// "Active now". An account whose activity status is off shows nobody's and
+/// has nobody's shown to it: all are `Hidden`.
+#[cfg_attr(not(target_os = "emscripten"), crm_chat_network::async_trait)]
+#[cfg_attr(target_os = "emscripten", crm_chat_network::async_trait(?Send))]
+impl OnlineStatus for Accounts {
+    async fn presence(&self, id: &str, chat_id: &str) -> Result<Presence> {
+        Ok(Accounts::presence(self, id, chat_id).await?)
+    }
+
+    async fn set_online(&self, id: &str, online: bool) -> Result<()> {
+        Ok(Accounts::set_online(self, id, online).await?)
     }
 }

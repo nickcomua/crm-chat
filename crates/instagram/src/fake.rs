@@ -183,6 +183,11 @@ struct World {
     calls: Vec<(String, Value)>,
     /// What this account told of its typing.
     typed: Vec<Value>,
+    /// The account's activity status is off.
+    activity_off: bool,
+    /// What the stream of who is active was asked for: its first request,
+    /// then each change.
+    activity: Vec<Value>,
 }
 
 /// The stand-in. Dropping it leaves its tasks to the test's runtime.
@@ -192,6 +197,8 @@ pub struct Instagram {
     wake: broadcast::Sender<Option<(i64, Value)>>,
     /// Others' typing, for those who listen: chat, user id and whether.
     typing: broadcast::Sender<(String, String, bool)>,
+    /// What those who listen are told of who is active.
+    active: broadcast::Sender<Value>,
     /// While true, every answer over HTTP stays on its way.
     pub slow: watch::Sender<bool>,
     port: u16,
@@ -288,11 +295,14 @@ impl Instagram {
                 requests: Vec::new(),
                 calls: Vec::new(),
                 typed: Vec::new(),
+                activity_off: false,
+                activity: Vec::new(),
                 follows: std::collections::BTreeSet::new(),
                 blocked: std::collections::BTreeSet::new(),
             })),
             wake: broadcast::channel(256).0,
             typing: broadcast::channel(256).0,
+            active: broadcast::channel(256).0,
             slow: watch::Sender::new(false),
             port,
         };
@@ -627,6 +637,11 @@ impl Instagram {
                 n if n == crate::api::SEND_MEDIA.name => {
                     let data = json!({"xig_direct_media_send_with_slide_messaging_response":
                         world.send_file(&variables)});
+                    return (200, String::new(), json!({ "data": data }).to_string());
+                }
+                n if n == crate::presence::DISABLED.name => {
+                    let data = json!({"xdt_api__v1__get__presence__disabled":
+                        {"disabled": world.activity_off}});
                     return (200, String::new(), json!({ "data": data }).to_string());
                 }
                 n if n == crate::api::chats::TRANSLATE.name => {
