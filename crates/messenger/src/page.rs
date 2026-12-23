@@ -10,7 +10,7 @@
 mod against_server;
 mod people;
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::future::Future;
 use std::path::{Path, PathBuf};
 use std::pin::Pin;
@@ -33,11 +33,12 @@ use crate::backup::{self, Backup, Secret, Standing};
 use crate::client::{forget_page, Base};
 use crate::diag::diag;
 use crate::kept::Kept;
+use crate::meta::http::Report;
 use crate::store::write_private;
 use crate::{
     BrowserIdentity, Chat, ChatId, ChatKind, Client, ClientOptions, ConnectionState, Cookie,
-    CookieJar, Error, Event, HistoryCursor, HistoryPage, Media, MediaKind, Message, ReceiptPolicy,
-    Session, Transport, Upload,
+    CookieJar, Error, Event, HistoryCursor, HistoryPage, Media, MediaKind, MediaSource, Message,
+    ReceiptPolicy, Session, Transport, Upload,
 };
 
 const POLL_WAIT: Duration = Duration::from_secs(25);
@@ -193,6 +194,9 @@ struct Live {
     /// With the page where Facebook wants them to do something.
     trouble: Mutex<(String, Option<String>)>,
     pump: Mutex<Option<tokio::task::JoinHandle<()>>>,
+    /// This account's own messages, by id: one it unsent goes, while what
+    /// others unsend stays, marked.
+    own: Mutex<HashSet<String>>,
     /// The media the page has seen, by file id (its index here).
     files: Mutex<Vec<(String, Media)>>,
     /// Each message's reactions, by sender, as last seen.
@@ -464,6 +468,7 @@ impl Live {
             connection: Mutex::new(connection),
             trouble: Mutex::default(),
             pump: Mutex::new(None),
+            own: Mutex::default(),
             files: Mutex::new(Vec::new()),
             reactions: Mutex::new(HashMap::new()),
             read: Mutex::new(HashMap::new()),
@@ -571,11 +576,57 @@ impl Live {
         i32::try_from(at).map_err(|_| "too many files".to_owned())
     }
 
+    /// Holds a file number for a message that has no id yet, under a name
+    /// for [`name_file`](Self::name_file).
+    fn next_file(&self, kind: MediaKind) -> Result<(i32, String), String> {
+        let name = fresh_part_name();
+        let nothing = Media {
+            kind,
+            source: MediaSource::Url { url: String::new() },
+            mime: String::new(),
+            name: String::new(),
+            size: 0,
+            width: 0,
+            height: 0,
+            duration_ms: 0,
+            preview_url: None,
+        };
+        Ok((self.file_id(&name, 0, &nothing)?, name))
+    }
+
+    /// The held file is the first one of this message.
+    fn name_file(&self, held: &str, message_id: &str) {
+        let (held, key) = (format!("{held}#0"), format!("{message_id}#0"));
+        let mut files = lock(&self.files);
+        if let Some(file) = files.iter_mut().find(|(known, _)| *known == held) {
+            file.0 = key;
+        }
+    }
+
+    /// Tells the page how far a file is, until it is whole.
+    fn reporting(self: &Arc<Self>, file_id: i32, upload: bool) -> Report {
+        let live = Arc::downgrade(self);
+        Arc::new(move |done, total| {
+            if let Some(live) = live.upgrade() {
+                live.push([core::LiveEvent::Progress {
+                    file_id,
+                    done: i64::try_from(done).unwrap_or(i64::MAX),
+                    total: i64::try_from(total).unwrap_or(i64::MAX),
+                    upload,
+                    complete: total > 0 && done >= total,
+                }]);
+            }
+        })
+    }
+
     /// A message as the page draws it. Messenger sends a caption as its
     /// own text; a second file of a message is not shown yet.
     fn message(&self, message: &Message) -> Result<core::Message, String> {
         lock(&self.reactions).insert(message.id.clone(), message.reactions.clone());
         lock(&self.times).insert(message.id.clone(), message.timestamp_ms);
+        if message.outgoing {
+            lock(&self.own).insert(message.id.clone());
+        }
         let media = match message.media.first() {
             Some(media) => Some(core::Media {
                 kind: media_kind(media.kind),
@@ -721,13 +772,22 @@ impl Live {
             Event::Deleted {
                 chat_id,
                 message_id,
-            } => vec![core::LiveEvent::Deleted {
-                chat_id: namespaced(id, &chat_id),
-                // This client keeps what it received, marked deleted.
-                kept: vec![message_id.clone()],
-                expired: Vec::new(),
-                message_ids: vec![message_id],
-            }],
+            } => {
+                let own = lock(&self.own).contains(&message_id);
+                let mut events = vec![core::LiveEvent::Deleted {
+                    chat_id: namespaced(id, &chat_id),
+                    // This client keeps what it received, marked deleted.
+                    kept: if own {
+                        Vec::new()
+                    } else {
+                        vec![message_id.clone()]
+                    },
+                    expired: Vec::new(),
+                    message_ids: vec![message_id],
+                }];
+                events.extend(self.preview_of(&chat_id));
+                events
+            }
             Event::Reaction {
                 chat_id,
                 message_id,
@@ -1520,7 +1580,7 @@ impl Accounts {
     ) -> Result<Vec<core::Message>, String> {
         let live = self.live(id).await?;
         let chat = local(id, chat_id)?;
-        let cursor = match before {
+        let mut cursor = match before {
             Some(before) => {
                 let sent = lock(&live.times).get(before).copied();
                 // Only a message this page was given names an older page.
@@ -1540,21 +1600,34 @@ impl Accounts {
             HISTORY_LIMIT
         };
         let source = live.source();
-        let mut page = live
-            .until_removed(async {
-                let page = source.history(&chat, cursor.as_ref(), limit).await;
-                page.map_err(|error| match error {
-                    // The encrypted chats' are sentences for the person.
-                    Error::Http(text) | Error::Protocol(text) | Error::Io(text)
-                        if chat.transport() == Transport::Encrypted =>
-                    {
-                        text
-                    }
-                    error => error.to_string(),
+        let mut page = loop {
+            let mut page = live
+                .until_removed(async {
+                    let page = source.history(&chat, cursor.as_ref(), limit).await;
+                    page.map_err(|error| match error {
+                        // The encrypted chats' are sentences for the person.
+                        Error::Http(text) | Error::Protocol(text) | Error::Io(text)
+                            if chat.transport() == Transport::Encrypted =>
+                        {
+                            text
+                        }
+                        error => error.to_string(),
+                    })
                 })
-            })
-            .await?
-            .messages;
+                .await?
+                .messages;
+            let oldest = page.last().map(|message| HistoryCursor {
+                timestamp_ms: message.timestamp_ms,
+                message_id: message.id.clone(),
+            });
+            // What this account unsent is gone.
+            page.retain(|message| !(message.outgoing && message.deleted));
+            // An empty page would be the chat's end.
+            if !page.is_empty() || oldest.is_none() {
+                break page;
+            }
+            cursor = oldest;
+        };
         page.reverse();
         let mut page = page
             .iter()
@@ -1838,7 +1911,14 @@ impl Accounts {
         live.client()?
             .unsend(&chat, message_ids)
             .await
-            .map_err(|error| error.to_string())
+            .map_err(|error| error.to_string())?;
+        for message_id in message_ids {
+            live.push(live.apply(Event::Deleted {
+                chat_id: chat.clone(),
+                message_id: message_id.clone(),
+            }));
+        }
+        Ok(())
     }
 
     /// The chats among the message requests.
@@ -1924,9 +2004,10 @@ impl Accounts {
         let dir = self.dir(id).join(FILES);
         let path = dir.join(file_name(&key));
         if !path.is_file() {
+            let report = live.reporting(file_id, false);
             let bytes = live
                 .client()?
-                .download(&media)
+                .download(&media, &report)
                 .await
                 .map_err(|error| error.to_string())?;
             tokio::fs::create_dir_all(&dir)
@@ -1940,6 +2021,8 @@ impl Accounts {
             tokio::fs::rename(&partial, &path)
                 .await
                 .map_err(|error| error.to_string())?;
+            let size = u64::try_from(media.size).unwrap_or(0).max(1);
+            report(size, size);
         }
         Ok(path.to_string_lossy().into_owned())
     }
@@ -2041,6 +2124,10 @@ impl Accounts {
             .unwrap_or_else(|| "file".to_owned());
         let kind = upload_kind(upload.kind);
         let dimension = |value: i32| u32::try_from(value).unwrap_or(0);
+        // The file's number is the one its message will have.
+        let (file_id, holding) = live.next_file(kind)?;
+        let report = live.reporting(file_id, true);
+        let size = (bytes.len() as u64).max(1);
         let sent = live
             .client()?
             .send_media(
@@ -2056,9 +2143,12 @@ impl Accounts {
                     caption: upload.caption.trim(),
                 },
                 upload.reply_to.as_deref(),
+                report.clone(),
             )
-            .await
-            .map_err(|error| error.to_string())?;
+            .await;
+        report(size, size);
+        let sent = sent.map_err(|error| error.to_string())?;
+        live.name_file(&holding, &sent.id);
         let caption = upload.caption.trim();
         if !caption.is_empty() && !crate::client::takes_caption(kind) {
             let text = live
@@ -2739,6 +2829,30 @@ mod tests {
             location: None,
             contacts: Vec::new(),
         }
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn what_this_account_unsent_is_gone_and_what_bob_unsent_stays() {
+        let root = saved_account("a");
+        {
+            let mut history = crate::e2ee::history::History::open(&root.join("a")).expect("opens");
+            for mut message in [
+                encrypted("m2", 6_000, "Bob took this back", false),
+                encrypted("m3", 7_000, "I took this back", true),
+            ] {
+                message.deleted = true;
+                history.insert(message);
+            }
+        }
+        let messenger = Messenger::new(&[offline()]);
+        let accounts = messenger.accounts(&root);
+        accounts.restore().await.expect("restores");
+        assert_eq!(texts(&accounts).await, ["kept", "Bob took this back"]);
+        let previews = accounts.chat_previews("a").await.expect("previews");
+        let row = previews.iter().find(|row| row.id == "a:e:7");
+        assert_ne!(row.expect("the dialog").text, "I took this back");
+        accounts.close().await;
+        std::fs::remove_dir_all(root).expect("cleans up");
     }
 
     #[tokio::test(start_paused = true)]

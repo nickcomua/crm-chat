@@ -17,7 +17,7 @@ use crate::e2ee::payload::{Outgoing, UploadedMedia};
 use crate::kept::{chat_list, readable, Overview, Undo};
 use crate::mailbox::{Mailbox, Remove, Shelf};
 use crate::meta::graphql::{GraphQl, PageTokens};
-use crate::meta::http::{Fetch, Http};
+use crate::meta::http::{Fetch, Http, Report};
 use crate::types::{
     Chat, ChatId, Event, HistoryCursor, HistoryPage, Media, MediaKind, MediaSource, Message,
     ReplyTo, Transport,
@@ -641,12 +641,14 @@ impl Client {
         Ok(())
     }
 
-    /// Sends a photo, video, voice message, audio or file.
+    /// Sends a photo, video, voice message, audio or file; a big one tells
+    /// `report` how far its upload is.
     pub async fn send_media(
         &self,
         chat: &ChatId,
         upload: Upload<'_>,
         reply_to: Option<&str>,
+        report: Report,
     ) -> Result<Message, Error> {
         let peer = Self::peer(chat)?;
         // A GIF file is a picture to Messenger, and moves there.
@@ -665,6 +667,7 @@ impl Client {
             &self.base.graphql,
             upload.bytes,
             media_type,
+            report,
         )
         .await?;
         let uploaded = UploadedMedia {
@@ -691,16 +694,20 @@ impl Client {
             .await
     }
 
-    /// The bytes of a message's file.
-    pub async fn download(&self, media: &Media) -> Result<Vec<u8>, Error> {
+    /// The bytes of a message's file; `report` is told how far they are.
+    pub async fn download(&self, media: &Media, report: &Report) -> Result<Vec<u8>, Error> {
         match &media.source {
             MediaSource::Encrypted(encrypted) => {
-                crate::e2ee::media::download(&self.base.http, encrypted).await
+                crate::e2ee::media::download(&self.base.http, encrypted, report).await
             }
             MediaSource::Url { url } => {
                 let url = url::Url::parse(url)
                     .map_err(|e| Error::Protocol(format!("bad media URL: {e}")))?;
-                let response = self.base.http.get(url, Fetch::Media).await?;
+                let response = self
+                    .base
+                    .http
+                    .get_reporting(url, Fetch::Media, report)
+                    .await?;
                 if response.status != 200 {
                     return Err(Error::Status {
                         what: "the file",

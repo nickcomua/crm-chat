@@ -258,6 +258,8 @@ pub struct World {
     pub people_found: Option<Vec<crm_chat_core::Person>>,
     /// B as A's account last showed them (people scenarios).
     pub b_person: Option<crm_chat_core::Person>,
+    /// A deleted a chat in this scenario.
+    pub chat_deleted: bool,
     /// A blocked B, their friend: whether the block ended the friendship,
     /// it is made again once B is unblocked (`steps::people::befriend_again`).
     pub was_friend: bool,
@@ -415,6 +417,7 @@ impl World {
             contact_matches: None,
             people_found: None,
             b_person: None,
+            chat_deleted: false,
             was_friend: false,
             made_groups: Vec::new(),
             translation: None,

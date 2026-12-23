@@ -329,6 +329,7 @@ pub async fn deletes_chat(w: &mut World, a: Args, revoke: bool) -> Result<()> {
         ensure!(row.can_delete_for_all, "{chat} cannot be deleted for B too");
     }
     delete.delete_chat(&w.aid, &id, revoke).await?;
+    w.chat_deleted = true;
     Ok(())
 }
 

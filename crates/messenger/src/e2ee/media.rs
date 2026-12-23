@@ -67,10 +67,13 @@ const DOWNLOAD_HOST: &str = "https://scontent.xx.fbcdn.net";
 pub async fn download(
     http: &crate::meta::http::Http,
     media: &EncryptedMedia,
+    report: &crate::meta::http::Report,
 ) -> Result<Vec<u8>, crate::Error> {
     let url = url::Url::parse(&format!("{DOWNLOAD_HOST}{}", media.direct_path))
         .map_err(|e| crate::Error::Protocol(format!("bad direct path: {e}")))?;
-    let response = http.get(url, crate::meta::http::Fetch::Media).await?;
+    let response = http
+        .get_reporting(url, crate::meta::http::Fetch::Media, report)
+        .await?;
     if response.status != 200 {
         return Err(crate::Error::Http(format!(
             "the file answered HTTP {}",
@@ -94,6 +97,9 @@ pub async fn download(
     Ok(plain)
 }
 
+/// From this many bytes on, an upload says how far it is.
+const REPORTED: usize = 1024 * 1024;
+
 /// What an upload returns.
 #[derive(Deserialize)]
 struct UploadAnswer {
@@ -104,12 +110,14 @@ struct UploadAnswer {
 
 /// Encrypts a file and uploads it as the web client does
 /// (`/uploads/messenger_eb/<encrypted file hash>`). Returns the encrypted
-/// file's description and its object id.
+/// file's description and its object id. A big one tells `report` how far it
+/// is.
 pub async fn upload(
     http: &crate::meta::http::Http,
     graphql: &crate::meta::graphql::GraphQl,
     plain: &[u8],
     media_type: MediaType,
+    report: crate::meta::http::Report,
 ) -> Result<(EncryptedMedia, Option<String>), crate::Error> {
     use base64::Engine;
     let encrypted = wacore::upload::encrypt_media(plain, media_type.wacore())
@@ -132,6 +140,17 @@ pub async fn upload(
         }
     }
     let length = encrypted.data_to_upload.len().to_string();
+    let content_type = "application/octet-stream".to_owned();
+    let data = encrypted.data_to_upload.clone();
+    let body = if data.len() < REPORTED {
+        crate::meta::http::Body::Bytes { content_type, data }
+    } else {
+        crate::meta::http::Body::Counted {
+            content_type,
+            data,
+            report,
+        }
+    };
     let response = http
         .send(
             wreq::Method::POST,
@@ -145,10 +164,7 @@ pub async fn upload(
                 ("desired_upload_handler", "encrypted_backups".to_owned()),
                 ("media_type", media_type.upload_name().to_owned()),
             ],
-            Some(crate::meta::http::Body::Bytes {
-                content_type: "application/octet-stream".to_owned(),
-                data: encrypted.data_to_upload.clone(),
-            }),
+            Some(body),
         )
         .await?;
     let answer: UploadAnswer = serde_json::from_slice(&response.body).map_err(|e| {

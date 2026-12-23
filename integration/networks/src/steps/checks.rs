@@ -772,6 +772,11 @@ pub async fn a_has_once(w: &mut World, a: Args) -> Result<()> {
 }
 
 pub async fn gone(w: &mut World, a: Args) -> Result<()> {
+    let forgets = w.a.delete_chats().is_none_or(|d| d.forgets_history());
+    if w.chat_deleted && !forgets {
+        println!("  the network keeps a deleted chat's messages: not checked");
+        return Ok(());
+    }
     let mut message = a.msg(0)?;
     message.chat = Some(a.chat(1)?);
     holds!(a.bound(), {

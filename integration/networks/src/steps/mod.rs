@@ -675,6 +675,10 @@ fn table() -> Vec<Binding> {
             b::sends_media,
             b::Media::Caption
         ),
+        bind!(
+            "B sends a {kind} and a {kind} with the caption {text}",
+            b::sends_two_files
+        ),
         bind!("B sends an album of {n} photos", b::sends_album),
         bind!("B sends a sticker from the pack {text}", b::sends_sticker),
         bind!(
