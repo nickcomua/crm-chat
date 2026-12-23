@@ -6,6 +6,7 @@ import { accountPanelMessages } from './accountPanelSchema'
 import { acrossMessages } from './across'
 import { activityMessages } from './activity'
 import { addressBookMessages } from './addressBookState'
+import { appLockMessages } from './appLockSchema'
 import { attachMessages } from './attach'
 import { autoLoadMessages } from './autoLoadSchema'
 import { backupMessages } from './backupSchema'
@@ -131,6 +132,8 @@ export const Message = UiSchema.TaggedEnum({
   ...accountPanelMessages,
   // How the app looks (look.ts).
   ...lookMessages,
+  // The PIN over the app (appLock.ts).
+  ...appLockMessages,
   // What loads by itself (autoLoad.ts).
   ...autoLoadMessages,
   // A chat's encryption (chatKeySchema.ts).

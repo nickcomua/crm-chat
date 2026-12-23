@@ -54,6 +54,8 @@ import {
 import { ActivityState, noActivity, received } from './activity'
 import { AddressBookState, initialAddressBook } from './addressBookState'
 import * as AddressBook from './addressBookView'
+import * as Lock from './appLock'
+import { AppLock } from './appLockSchema'
 import { AttachMenuState } from './attach'
 import * as Attach from './attachMenu'
 import { PlayAudio } from './audioPlayer'
@@ -396,6 +398,8 @@ export const Model = Schema.Struct({
   // chats (look.ts).
   wallpaper: Schema.String,
   chatLooks: ChatLooks,
+  // The PIN over the app (appLock.ts).
+  appLock: AppLock,
   // The device is on mobile data (autoLoad.ts).
   mobileData: Schema.Boolean,
   // A chat's encryption (chatKey.ts).
@@ -3871,6 +3875,7 @@ export const update = AppDef.update({
   ...Accounts.accountPanelUpdates,
   ...Proxies.proxyUpdates,
   ...ChatKeys.chatKeyUpdates,
+  ...Lock.appLockUpdates,
   ...lookUpdates({ storeSettings }),
   // What goes through the phone's carrier (carriage.ts).
   ...Carriage.carriageUpdates,
@@ -6816,6 +6821,7 @@ export const initialModel: Model = {
   mobileData: false,
   wallpaper: '',
   chatLooks: { themes: {}, ofChat: {} },
+  appLock: Lock.noLock,
   chatKey: Option.none(),
   chatInfos: {},
   profile: Option.none(),
@@ -6964,6 +6970,10 @@ export const NOTIFIED_CHAT_EVENT = 'crm:notified-chat'
  * thing open, as a tap on it would, or none when nothing is open.
  */
 export const backMessage = (model: Model): Option.Option<Message> => {
+  // Nothing behind the lock is closed; the shell does its own Back.
+  if (model.appLock.locked) {
+    return Option.none()
+  }
   if (model.starting) {
     return Option.none()
   }
@@ -7155,7 +7165,21 @@ const themeToggle = (model: Model, h: Html.H<Message>) =>
     .on('click', Message.ClickedTheme())
     .children(model.theme === 'Night' ? sunIcon(h) : moonIcon(h))
 
+/**
+ * The whole page. Behind the lock the app stays as it was, a recording or a
+ * song going on, but nothing of it is drawn, read out or reached by a key.
+ */
 export const view = (h: Html.H<Message>, model: Model) =>
+  h.div.class(model.theme === 'Night' ? 'theme-night' : 'theme-day').children(
+    h.div
+      .key('app')
+      .class(model.appLock.locked ? 'hidden' : 'contents')
+      .attrs(model.appLock.locked ? { inert: '' } : {})
+      .children(appView(h, model)),
+    model.appLock.locked ? Lock.lockScreen(model, h) : null,
+  )
+
+const appView = (h: Html.H<Message>, model: Model) =>
   h.div
     .class(
       `app-wallpaper relative min-h-dvh ${model.theme === 'Night' ? 'theme-night' : 'theme-day'}`,
@@ -7617,6 +7641,7 @@ export const subscriptions = ({ model }: { readonly model: Model }) => {
     ...networkChanges(model),
     mobileDataSubscription,
     ...lookSubscriptions(model),
+    ...Lock.appLockSubscriptions(model),
     ...backgroundDownloads(model),
     ...firstLoadPopup(model),
     ...Later.laterSubscriptions(model),
@@ -7677,9 +7702,11 @@ export const App = AppDef.make({
         status: () => 'Busy' as const,
         inApp: () => inApp(),
         androidApp: () => inAndroidApp(),
+        appLock: () => Lock.restoredLock(),
       }),
     ).pipe(next => {
       const shell = [
+        ...Lock.lockStarts(next.model.appLock),
         ...(next.model.settings.streamer
           ? [Commands.SetSecure.make({ secure: true })]
           : []),

@@ -13,6 +13,7 @@ import { accountName, accountsPage } from './accountManager'
 import { SettingsTab } from './accountManagerSchema'
 import { connectionLine } from './accountTrouble'
 import { contactsSettings } from './addressBookView'
+import { appLockSettings } from './appLock'
 import { autoLoadSettings } from './autoLoad'
 import { closedChat } from './carriage'
 import {
@@ -1089,6 +1090,7 @@ const generalSettings = (model: Model, h: Html.H<Message>) =>
           h,
         ),
     lookSettings(model, h),
+    appLockSettings(model, h),
     autoLoadSettings(model, h),
     switchRow(
       downloadIcon(h),
