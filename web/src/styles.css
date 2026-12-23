@@ -160,6 +160,37 @@
   }
 }
 
+/*
+ * Scrollbars beside the content in the desktop app (WebKitGTK), not over it:
+ * there they take the clicks on what is under them, seen or not
+ * (webKitGtk.ts). A scrollbar styled here takes room; one with a
+ * scrollbar-width or scrollbar-color of its own is GTK's again, so those are
+ * unset. Rows that scroll sideways have none at all (sideScroll.ts).
+ */
+.webkitgtk *:not(.tg-side-scroll) {
+  scrollbar-width: auto;
+  scrollbar-color: auto;
+}
+
+/*
+ * Their room is kept while everything fits, so nothing moves aside as it
+ * grows. WebKitGTK does not heed scrollbar-gutter; with no thumb and no
+ * track, the bar is not seen until it is needed.
+ */
+.webkitgtk .overflow-y-auto {
+  overflow-y: scroll;
+}
+
+.webkitgtk *::-webkit-scrollbar {
+  width: 8px;
+  height: 8px;
+}
+
+.webkitgtk *::-webkit-scrollbar-thumb {
+  border-radius: 4px;
+  background: color-mix(in srgb, var(--tg-muted) 45%, transparent);
+}
+
 /* A spoiler is veiled until tapped or focused, as Telegram veils it. */
 .tg-spoiler {
   border-radius: 4px;
