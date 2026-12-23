@@ -1187,6 +1187,7 @@ impl Client for Phone {
         words?;
         Ok(Sent {
             link: None,
+            expires: None,
             pending: own.is_none(),
             id: own.unwrap_or(id),
             at,

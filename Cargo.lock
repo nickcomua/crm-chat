@@ -1498,6 +1498,7 @@ version = "0.1.0"
 dependencies = [
  "async-trait",
  "base64 0.23.1",
+ "crm-chat-account-kit",
  "crm-chat-core",
  "crm-chat-mock-network",
  "crm-chat-network",

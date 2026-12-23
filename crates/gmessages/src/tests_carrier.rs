@@ -2,7 +2,9 @@
 //! begins, no path sends one. The phone in `fake` counts what it would have
 //! paid for, and falls back to SMS as a real one does.
 
-use crm_chat_core::{Carriage, Closed, Contact, MediaKind, NewLocation, SendOptions, Sending};
+use crm_chat_core::{
+    Carriage, Closed, Connection, Contact, MediaKind, NewLocation, SendOptions, Sending,
+};
 use crm_chat_network::Network;
 
 use crate::fake::{contact, person, text, with_ann, Fake};
@@ -237,6 +239,68 @@ async fn a_chat_that_turned_to_sms_unsaid_is_found_out_before_sending() {
         })
         .await;
     }
+}
+
+/// No network until `back`.
+async fn away(setup: &Setup) {
+    setup.network.lose_network("a", true).await.unwrap();
+    until("the lost network", || async {
+        let now = setup.network.connection("a").await.unwrap();
+        (now == Connection::WaitingForNetwork).then_some(())
+    })
+    .await;
+}
+
+async fn back(setup: &Setup) {
+    setup.network.lose_network("a", false).await.unwrap();
+    setup.ready().await;
+}
+
+#[tokio::test]
+async fn what_waited_for_a_connection_is_not_sent_as_sms_after_all() {
+    // The chat turned while there was no network, said by the phone or not.
+    for says in [false, true] {
+        let fake = Fake::start().await;
+        fake.have(with_ann("7"));
+        fake.had(text("m1", "7", "2", 1000, "hi"));
+        let setup = Setup::paired(fake).await;
+        setup.held("7", |all| all.len() == 1).await;
+        away(&setup).await;
+        for words in ["one", "two"] {
+            let held = setup.say("7", words, None).await;
+            assert_eq!(held.sending, Some(Sending::Pending));
+        }
+        setup.fake.becomes(by_sms("7"), says);
+        back(&setup).await;
+        let all = setup
+            .held("7", |all| {
+                all.iter().all(|one| one.sending != Some(Sending::Pending))
+            })
+            .await;
+        let own: Vec<_> = all.iter().filter(|one| one.outgoing).collect();
+        assert_eq!(own.len(), 2);
+        for message in own {
+            refused(message.sending.as_ref());
+        }
+        nothing_went(&setup);
+    }
+    // SMS was allowed when it was written, and is not any more.
+    let fake = Fake::start().await;
+    fake.have(by_sms("7"));
+    let setup = Setup::paired(fake).await;
+    allow(&setup, true).await;
+    away(&setup).await;
+    let held = setup.say("7", "one", None).await;
+    assert_eq!(held.sending, Some(Sending::Pending));
+    allow(&setup, false).await;
+    back(&setup).await;
+    let all = setup
+        .held("7", |all| {
+            all.iter().all(|one| one.sending != Some(Sending::Pending))
+        })
+        .await;
+    refused(all.last().unwrap().sending.as_ref());
+    nothing_went(&setup);
 }
 
 #[tokio::test]

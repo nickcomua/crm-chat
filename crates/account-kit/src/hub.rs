@@ -12,7 +12,7 @@ use crm_chat_core::{
     Receipt, Relation, Sending,
 };
 use crm_chat_network::pace::Pacer;
-use crm_chat_network::{Error, Result};
+use crm_chat_network::{Error, GhostRules, Result};
 use tokio::sync::{watch, Notify};
 
 use crate::files::{private_dir, safe_name};
@@ -42,6 +42,11 @@ struct Inner {
     pacer: OnceLock<Arc<Pacer>>,
     /// The account stays hidden ([`Hub::hidden`]).
     hidden: watch::Sender<bool>,
+    /// The connection, for who waits for it ([`Hub::connection`]).
+    connection: watch::Sender<Connection>,
+    ghost: Mutex<Option<GhostRules>>,
+    /// The network is taken away (`Network::lose_network`, for tests).
+    cut: watch::Sender<bool>,
 }
 
 /// What the store keeps [`Hub::folders`] under.
@@ -82,6 +87,9 @@ impl Hub {
             notify: Notify::new(),
             pacer: OnceLock::new(),
             hidden: watch::Sender::new(hidden),
+            connection: watch::Sender::new(Connection::Connecting),
+            ghost: Mutex::default(),
+            cut: watch::Sender::new(false),
         })))
     }
 
@@ -90,6 +98,13 @@ impl Hub {
     pub fn for_test(account: &str, dir: &Path, me: &str) -> Result<Self> {
         let (title, me) = (String::new(), me.to_owned());
         Self::open(account, dir, Identity { title, me })
+    }
+
+    /// How many messages of a chat are kept.
+    #[cfg(feature = "testing")]
+    pub fn count_for_test(&self, chat: &str) -> usize {
+        let page = self.state().store.page(chat, None, 100);
+        page.expect("read").len()
     }
 
     pub(crate) fn watch_action(&self, pacer: Arc<Pacer>) {
@@ -164,8 +179,28 @@ impl Hub {
         let mut state = self.state();
         if state.connection != connection {
             state.connection = connection;
+            self.0.connection.send_replace(connection);
             self.emit(&mut state, LiveEvent::Connection { state: connection });
         }
+    }
+
+    pub(crate) fn ghost_rules(&self, rules: GhostRules) {
+        *self.0.ghost.lock().unwrap_or_else(|e| e.into_inner()) = Some(rules);
+    }
+
+    /// Whether ghost mode is on in the chat now.
+    pub(crate) fn ghost_in(&self, chat: &str) -> bool {
+        let rules = self.0.ghost.lock().unwrap_or_else(|e| e.into_inner());
+        let rules = rules.clone();
+        rules.is_some_and(|rules| rules(&self.page_id(chat)))
+    }
+
+    pub(crate) fn cut(&self) -> &watch::Sender<bool> {
+        &self.0.cut
+    }
+
+    pub(crate) fn connection(&self) -> watch::Receiver<Connection> {
+        self.0.connection.subscribe()
     }
 
     /// Something the person should know, as a sentence; "" once it is over.
@@ -468,6 +503,33 @@ impl Hub {
             },
         );
         self.refresh(&mut state, chat)
+    }
+
+    /// The messages' disappearing timer runs, and ends at `at`. One that runs
+    /// already is left as it is.
+    pub fn expires(&self, chat: &str, ids: &[String], at: i64) -> Result<()> {
+        let mut state = self.state();
+        for id in ids {
+            let Some(mut message) = state.store.message(chat, id)? else {
+                continue;
+            };
+            if message.expires.is_some() || message.expired || message.service.is_some() {
+                continue;
+            }
+            message.expires = Some(at);
+            state.store.put_message(&message)?;
+            let shown = self.shown(&state, &message)?;
+            // Under its own id: the same message, changed.
+            self.emit(
+                &mut state,
+                LiveEvent::Sent {
+                    chat_id: self.page_id(chat),
+                    old_id: id.clone(),
+                    message: shown,
+                },
+            );
+        }
+        Ok(())
     }
 
     /// The messages' disappearing timers ran out: they are gone from the
@@ -922,6 +984,7 @@ impl Hub {
             forward: message.forwarded.then(core::Forward::default),
             deleted: message.expired,
             expired: message.expired,
+            expires: message.expires.and_then(|at| i32::try_from(at / 1000).ok()),
             reactions: shown_reactions(&message.reactions),
             carriage: message.carriage,
             link_preview: message.link.clone(),
@@ -1093,6 +1156,7 @@ impl Batch<'_> {
             *media = sent.clone();
         }
         message.expired |= known.as_ref().is_some_and(|known| known.expired);
+        message.expires = known.as_ref().and_then(|m| m.expires).or(message.expires);
         message.pinned |= known.as_ref().is_some_and(|known| known.pinned);
         if temporary.is_none() && known.as_ref() == Some(&message) {
             return Ok(());

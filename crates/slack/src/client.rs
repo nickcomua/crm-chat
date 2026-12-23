@@ -976,6 +976,7 @@ impl Online {
                 .map_or(0, |now| i64::try_from(now.as_millis()).unwrap_or(0)),
             pending: true,
             link: None,
+            expires: None,
             extra: Value::Null,
         })
     }
@@ -1158,6 +1159,7 @@ fn sent(ts: &str, thread: Option<&str>) -> Sent {
         at: convert::millis(ts),
         pending: false,
         link: None,
+        expires: None,
         extra: convert::extra(thread.unwrap_or_default(), ts),
     }
 }
