@@ -213,6 +213,9 @@ pub struct Message {
     pub reactions: Vec<Reaction>,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub forwarded: bool,
+    /// Sent without a notification ("@silent").
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub silent: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub poll: Option<crm_chat_core::Poll>,
     /// Its cards: what is behind its links, and what a bot wrote in one.
@@ -637,6 +640,9 @@ pub fn message_from_wire(
         media,
         reactions: wire.reactions.iter().map(reaction_from_wire).collect(),
         forwarded,
+        silent: wire
+            .flags
+            .is_some_and(|flags| flags.contains(MessageFlags::SUPPRESS_NOTIFICATIONS)),
         poll: wire.poll.as_ref().map(|poll| {
             let id = wire.id.get().to_string();
             polls::poll_of(&id, poll, now_unix_secs() as i64)
@@ -1386,7 +1392,7 @@ mod tests {
           ],
           "pinned": false,
           "type": 19,
-          "flags": 8192,
+          "flags": 12288,
           "message_reference": {
             "type": 0,
             "message_id": "899999999999999999",
@@ -1426,6 +1432,7 @@ mod tests {
         assert_eq!(msg.media[0].kind, MediaKind::Voice);
         assert_eq!(msg.media[0].duration_secs, Some(3.5));
         assert_eq!(msg.media[0].waveform, vec![0, 1, 2, 3]);
+        assert!(msg.silent);
         assert_eq!(msg.reactions.len(), 1);
         assert_eq!(msg.reactions[0].emoji, "🔥");
         assert!(msg.reactions[0].chosen);
@@ -1497,6 +1504,7 @@ mod tests {
             media: Vec::new(),
             reactions: Vec::new(),
             forwarded: false,
+            silent: false,
             poll: None,
             embeds: Vec::new(),
             named: Vec::new(),

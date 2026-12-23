@@ -78,8 +78,11 @@ pub async fn b_sees(w: &mut World, a: Args, got: Got) -> Result<()> {
         let media = found.media.clone().ok_or_else(|| anyhow!("no file"))?;
         let after = media.destruct.as_ref().map(|d| d.after);
         if let Got::File = got {
+            // Discord shows any picture as one, however it was sent: that no
+            // byte of it changed is what counts there.
+            let shown = w.run.network == "discord" && media.kind == MediaKind::Photo;
             ensure!(
-                media.kind == MediaKind::Document,
+                shown || media.kind == MediaKind::Document,
                 "it came as {:?}",
                 media.kind
             );

@@ -39,7 +39,7 @@ export const laterSteps = [
     async (w, a) => {
       await w.open(B_ROW)
       await w.type(a.text(0))
-      await w.page.getByRole('button', { name: 'Send', exact: true }).click({ button: 'right' })
+      await w.page.getByRole('button', { name: 'Send', exact: true }).rightClick()
       await w.choose('Send later')
       await pick(w, 'Send later', 'In 1 hour')
     },

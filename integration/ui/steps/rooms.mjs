@@ -4,7 +4,7 @@
 // the menu) opens (web/src/roomsView.ts); B's side and what the network was
 // told are the mock's `room` and `folder_rules`
 // (crates/mock-network/src/rooms.rs).
-import { DEFAULT, eventually } from '../world.mjs'
+import { COUNTS_NO_MEMBERS, DEFAULT, eventually } from '../world.mjs'
 
 const group = name => ({ kind: 'group', name })
 const panel = (w, name) => w.page.getByRole('dialog', { name, exact: true })
@@ -149,6 +149,7 @@ export const roomSteps = [
       const rows = dialog.getByRole('list', { name: 'Members', exact: true }).locator('.tg-room-row')
       await eventually(DEFAULT, async () => (await rows.count()) === a.n(1), `${a.n(1)} are listed`)
       await leave(w)
+      if (COUNTS_NO_MEMBERS.includes(w.pose)) return
       const says = `${a.n(1)} members`
       await eventually(DEFAULT, async () => (await w.page.locator('.tg-open-chat header').first().textContent()).includes(says), `the header says ${says}`)
     },

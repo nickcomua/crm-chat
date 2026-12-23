@@ -244,15 +244,14 @@ const body = (panel: ExportPanel, h: H): ReadonlyArray<View.Input<Message>> => {
             `All messages of “${panel.title}” go to a new folder in the one you pick. No other chat is saved.`,
           ),
         h.label
-          .class(
-            'flex cursor-pointer items-center justify-between gap-3 text-[15px]',
-          )
+          .class('flex cursor-pointer items-center gap-3 text-[15px]')
           .children(
-            'With photos, videos and files',
             h.input
+              .class('size-[1.1rem] shrink-0 accent-[var(--tg-primary)]')
               .attrs({ type: 'checkbox' })
               .prop('checked', panel.media)
               .on('change', Message.ToggledExportMedia()),
+            'With photos, videos and files',
           ),
         panelHint(
           'The files are not encrypted: anyone who opens the folder can read them. A long chat takes a while, as it is loaded page by page. Self-destructing media you did not open is left out.',

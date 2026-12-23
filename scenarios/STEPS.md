@@ -721,7 +721,7 @@ one has no tags, log or links that ask.
 |---|---|---|
 | `A has the group {text} of its own with B in it` / `A has the forum {text} of its own` | `Joining::create_chat` and `add_member` (else `GroupAdmin::create_group`) / `Forums::create_forum` | the mock's `own_group` with `owner: "a"` |
 | `A has the channel {text} of its own` | `Joining::create_chat` | Menu → New channel |
-| `the group {text} has {n} members` | `Members::members` | the Members panel, and the header's words |
+| `the group {text} has {n} members` | `Members::members` | the Members panel, and the header's words where the network has `profile` |
 | `B is a member of the group {text}` / `B is an admin of the group {text}` / `B is an admin of the group {text} called {text}` / `B is not in the group {text}` | B's `Member::role` and `tag` there | B's row in the Members panel |
 | `B lets nobody add them to the group {text}` | B's `Privacy::set_privacy` of `Groups`, nobody; it is put back once B came by the invite, or at the run's end | the mock's `shy` |
 | `A cannot add B to the group {text}` | `Joining::add_member` is refused, and B stays out | Add people, B ticked: the panel says why |
@@ -937,6 +937,8 @@ phone (`web-phone`, `chrome-android`) counts as `web`. What a phone has
 not is a need: `@needs:wideScreen` (the chat list beside an open chat) and
 `@needs:keyboard` (a field has the focus without a tap). `@needs:noSchedule`
 is for "Send later": an app, on a network that schedules nothing itself.
+`@needs:noStreaming` is for a video downloaded whole before it plays: a network
+without `streaming`.
 
 ## UI-only steps
 

@@ -1399,14 +1399,15 @@ export const uiOnly = [
       return now !== null && now !== src ? true : { same: now === src }
     }, 'the other size is in the player')
     await clipPlays(w, Math.max(0, at.time - 0.5))
-    const chosen = w.page.getByRole('radiogroup', { name: 'Video quality' }).getByRole('radio', { checked: true })
-    if ((await chosen.count()) !== 1) throw new Error('not one quality is chosen')
+    const chosen = await w.page.evaluate(() =>
+      [...document.querySelectorAll('[role=radiogroup][aria-label="Video quality"] [role=radio]')].map(size => size.getAttribute('aria-checked')))
+    if (chosen.join() !== 'false,true') throw new Error(`the smaller of two qualities is not the chosen one: ${chosen.join()}`)
   }],
   [/^the clip plays in the viewer, its picture moving on$/u, async w => clipPlays(w, 0, 60_000)],
   [/^the viewer's controls have room and leave the video's middle free$/u, async w => {
     const controls = viewerControls(w)
     const measured = await controls.evaluate(bar => {
-      const row = [...bar.querySelectorAll('button')].map(button => button.getBoundingClientRect())
+      const row = [...bar.lastElementChild.querySelectorAll('button, input')].map(control => control.getBoundingClientRect()).filter(box => box.width > 0)
       const outer = bar.getBoundingClientRect()
       const picture = bar.parentElement.querySelector('video').getBoundingClientRect()
       return {

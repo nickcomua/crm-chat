@@ -463,6 +463,7 @@ async fn world(network: &MockNetwork, op: &str, body: Value) -> Result<Value> {
             network.read(|state| {
                 let (key, _) = peer.resolve(state, &place)?;
                 let chat = state.chat(&key)?;
+                let at = crate::manners::channels_at(state.pose);
                 let newest = chat
                     .messages
                     .iter()
@@ -470,10 +471,10 @@ async fn world(network: &MockNetwork, op: &str, body: Value) -> Result<Value> {
                     .find(|m| !m.deleted && m.thread.is_none() && m.scheduled.is_none())
                     .map_or(0, |m| m.id);
                 Ok::<_, Error>(json!(match kind.as_str() {
-                    "post" => format!("https://t.me/{}/{newest}", chat.username),
+                    "post" => format!("https://{at}{}/{newest}", chat.username),
                     "invite" => network.invite_to(&key),
                     "broken" => network.invite_to("broken-link"),
-                    _ => format!("https://t.me/{}", chat.username),
+                    _ => format!("https://{at}{}", chat.username),
                 }))
             })?
         }
