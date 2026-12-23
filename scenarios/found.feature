@@ -8,6 +8,7 @@ Feature: What A finds again, and sets for itself
 
   @needs:mentions @needs:mentionsInbox
   Scenario: A finds who mentioned it, and takes the message off the list
+    Given A and B are in the group "Test group"
     When B mentions A in the group "Test group" with "a word for A"
     Then "a word for A" is among the mentions of A
     When A takes "a word for A" off the mentions
@@ -24,6 +25,7 @@ Feature: What A finds again, and sets for itself
 
   @needs:noticeLevels
   Scenario: A group tells only of mentions
+    Given A and B are in the group "Test group"
     When A wants to hear of the group "Test group" only when mentioned
     Then the group "Test group" tells A only of mentions
     When A wants to hear of everything in the group "Test group"
@@ -83,6 +85,7 @@ Feature: What A finds again, and sets for itself
 
   @needs:groupEvents @needs:makeEvents @needs:groupModeration
   Scenario: A plans something with a group, and says whether it comes
+    Given A and B are in the group "Test group"
     When A plans the event "Test supper" at "The old mill" in the group "Test group"
     Then the group "Test group" plans "Test supper" at "The old mill"
     And B finds "Test supper" among the plans of the group "Test group"

@@ -154,11 +154,14 @@ pub struct GraphQlError {
     pub description: Option<String>,
     #[serde(default)]
     pub severity: Option<String>,
+    /// Which part of the answer it is about.
+    #[serde(default)]
+    pub path: Option<serde_json::Value>,
 }
 
 impl GraphQlError {
     fn text(&self) -> String {
-        [
+        let mut text = [
             Some(self.message.as_str()),
             self.summary.as_deref(),
             self.description.as_deref(),
@@ -167,8 +170,65 @@ impl GraphQlError {
         .flatten()
         .filter(|s| !s.is_empty())
         .collect::<Vec<_>>()
-        .join(": ")
+        .join(": ");
+        if let Some(code) = self.code {
+            text.push_str(&format!(" ({code})"));
+        }
+        if let Some(path) = &self.path {
+            text.push_str(&format!(" at {path}"));
+        }
+        text
     }
+}
+
+/// Every error an answer reports, whole.
+fn errors_text(errors: &[GraphQlError]) -> String {
+    errors
+        .iter()
+        .map(GraphQlError::text)
+        .collect::<Vec<_>>()
+        .join("; ")
+}
+
+/// What an answer that was not understood is made of: its names and kinds
+/// of values, whole, without the values themselves, which may be somebody's
+/// messages.
+fn outline(value: &serde_json::Value) -> String {
+    use serde_json::Value;
+    match value {
+        Value::Null => "null".into(),
+        Value::Bool(_) => "bool".into(),
+        Value::Number(_) => "number".into(),
+        Value::String(_) => "text".into(),
+        Value::Array(items) => match items.first() {
+            Some(first) => format!("[{}; {}]", outline(first), items.len()),
+            None => "[]".into(),
+        },
+        Value::Object(fields) => {
+            let fields = fields
+                .iter()
+                .map(|(name, value)| format!("{name}: {}", outline(value)))
+                .collect::<Vec<_>>();
+            format!("{{{}}}", fields.join(", "))
+        }
+    }
+}
+
+/// Why an answer could not be read as what was asked for: the errors it
+/// reports itself, or else what it is made of.
+fn not_understood(name: &str, body: &[u8], e: &serde_json::Error) -> Error {
+    let body = strip_guard(body);
+    let errors = serde_json::from_slice::<Envelope<serde_json::Value>>(body)
+        .map(|envelope| errors_text(&envelope.errors))
+        .unwrap_or_default();
+    let said = if !errors.is_empty() {
+        errors
+    } else if let Ok(value) = serde_json::from_slice(body) {
+        outline(&value)
+    } else {
+        format!("no JSON, {} bytes", body.len())
+    };
+    Error::Protocol(format!("{name}: unexpected answer ({e}): {said}"))
 }
 
 #[derive(Deserialize)]
@@ -269,10 +329,8 @@ pub fn required_action(url: &Url, body: &[u8]) -> Option<String> {
 /// Turns a GraphQL response body into its `data`, or the error it
 /// reports.
 pub fn decode<T: DeserializeOwned>(name: &str, body: &[u8]) -> Result<T, Error> {
-    let envelope: Envelope<T> = serde_json::from_slice(strip_guard(body)).map_err(|e| {
-        let text = String::from_utf8_lossy(&body[..body.len().min(300)]).into_owned();
-        Error::Protocol(format!("{name}: unexpected answer ({e}): {text}"))
-    })?;
+    let envelope: Envelope<T> =
+        serde_json::from_slice(strip_guard(body)).map_err(|e| not_understood(name, body, &e))?;
     if envelope.require_login == Some(true) || envelope.error == Some(1_357_001) {
         return Err(Error::LoggedOut(format!(
             "{name}: {}",
@@ -287,12 +345,7 @@ pub fn decode<T: DeserializeOwned>(name: &str, body: &[u8]) -> Result<T, Error> 
             Ok(data)
         }
         None => {
-            let text = envelope
-                .errors
-                .iter()
-                .map(GraphQlError::text)
-                .collect::<Vec<_>>()
-                .join("; ");
+            let text = errors_text(&envelope.errors);
             let text = if text.is_empty() {
                 envelope
                     .error_summary
@@ -358,10 +411,17 @@ pub async fn call<V: Serialize, R: DeserializeOwned>(
                 )))
             })
         }
-        status => Err(Error::Status {
-            what: operation.name.to_owned(),
-            status,
-        }),
+        status => {
+            // What it said besides, if it said anything.
+            let said =
+                serde_json::from_slice::<Envelope<serde_json::Value>>(strip_guard(&response.body))
+                    .map(|envelope| errors_text(&envelope.errors))
+                    .unwrap_or_default();
+            Err(Error::Status {
+                what: [operation.name, &said].join(if said.is_empty() { "" } else { ": " }),
+                status,
+            })
+        }
     }
 }
 
@@ -403,6 +463,40 @@ mod tests {
             ),
             Err(Error::LoggedOut(_))
         ));
+    }
+
+    #[test]
+    fn an_answer_that_is_not_understood_is_told_whole() {
+        #[derive(Deserialize, Debug)]
+        struct Data {
+            #[serde(rename = "sent")]
+            _sent: Sent,
+        }
+        #[derive(Deserialize, Debug)]
+        struct Sent {
+            #[serde(rename = "message_id")]
+            _message_id: String,
+        }
+        let said = |body: &str| {
+            decode::<Data>("Send", body.as_bytes())
+                .unwrap_err()
+                .to_string()
+        };
+        let long = "x".repeat(900);
+        // The part asked for is missing and the errors say why.
+        let refused = said(&format!(
+            r#"{{"data":{{"sent":null}},"errors":[{{"message":"{long} field_exception","code":1675030,"path":["sent"]}},{{"message":"second"}}]}}"#
+        ));
+        assert!(refused.ends_with(&format!(
+            r#"{long} field_exception (1675030) at ["sent"]; second"#
+        )));
+        // No error: what came, without what people wrote.
+        let other = said(r#"{"data":{"sent":{"id":"mid.1","list":[{"text":"hello"},{}]}}}"#);
+        assert!(
+            other.ends_with("{data: {sent: {id: text, list: [{text: text}; 2]}}}"),
+            "{other}"
+        );
+        assert!(said("<html>hello</html>").ends_with("no JSON, 18 bytes"));
     }
 
     #[test]

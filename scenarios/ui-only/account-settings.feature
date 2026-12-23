@@ -59,6 +59,20 @@ Feature: Settings that can lock or log out an account
     When A changes the login e-mail to "new@example.org" with the code "246810"
     Then the login e-mail reads "n***@example.org"
 
+  @only:instagram @needs:privacy @needs:presence
+  Scenario: The words in the header lead to turning online status on
+    Given B comes online
+    When A turns online status off
+    Then the header says that online status is off
+    And B does not see A online
+    Given the network refuses A's next privacy
+    When A turns online status on from the header
+    Then the settings say the network said no
+    And online status is still off
+    When A turns online status on from the header
+    Then A sees B online within 10 seconds
+    And B sees A online within 10 seconds
+
   @needs:passkeys
   Scenario: A removes a passkey
     When A removes the passkey "Example Phone"

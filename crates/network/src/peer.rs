@@ -419,7 +419,7 @@ impl AccountPeer {
         })
     }
 
-    async fn send_text(&self, chat: &Conversation, text: &str) -> Result<String> {
+    pub async fn send_text(&self, chat: &Conversation, text: &str) -> Result<String> {
         let chat_id = self.chat_id(chat).await?;
         let sent = self
             .network

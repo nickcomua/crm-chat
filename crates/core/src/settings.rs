@@ -208,6 +208,10 @@ pub enum PrivacyKey {
     ReadReceipts,
     /// Who sees its stories.
     Stories,
+    /// Whether it shows when it is online and when it last was, all at once,
+    /// where a network has one switch for both: on for
+    /// [`Audience::Contacts`], off for [`Audience::Nobody`].
+    ActivityStatus,
 }
 
 /// Whom a setting lets.

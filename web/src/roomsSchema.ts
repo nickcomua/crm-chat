@@ -144,6 +144,7 @@ export const ClearRule = Schema.Struct({
   own: Schema.Boolean,
   everyone: Schema.Boolean,
   days: Schema.Boolean,
+  daysEveryone: Schema.Boolean,
 })
 export type ClearRule = typeof ClearRule.Type
 

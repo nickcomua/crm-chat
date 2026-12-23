@@ -49,6 +49,22 @@ the one before. The ways there:
   Telegram, and the panel says its reason.
 - Removing someone (`Role::Left`) lets them come back; banning does not.
 - Clearing a channel goes for everyone, as Telegram has no other way.
+- Some days can be cleared in a private chat (for both, too) and in a small
+  group (for oneself alone, `ClearRule::days_everyone`). Telegram refuses it in
+  a supergroup.
+- Telegram's client counts who is online only in a chat it has open. So while
+  a group's profile is open and the app is in front, the page has it counted
+  (`Profiles::count_online`): `openChat`, and `closeChat` when the profile
+  closes, the account goes, or the app goes to the back. Neither marks anything
+  read or shows the account online (`viewMessages` and the option `online` do),
+  so ghost mode stays whole. The client counts the openings: a chat open for
+  another reason stays open.
+
+## Not tried live, on purpose
+
+A public address (item 19) and a birthday (item 25) are seen by strangers: an
+address of a test group could be found by anyone, and a birthday shows on the
+account's own profile. Both stay checked on the mock only.
 
 ## Checked
 
@@ -56,25 +72,35 @@ State on 2026-12-23. "Live": its scenario passed on Telegram between the test
 accounts A and B, at c8c85b3d (`rooms.feature` 11 of 11, `rights.feature` 3 of
 4) or at 1a60d25b (slow mode, the note). That is the network half, which goes
 through the capability; the page was checked on the mock only, where all of
-these scenarios pass at 742b6b7d. "Mock only": not tried on Telegram.
+these scenarios pass at 742b6b7d. "Live, at 2e2072a8": the scenario of
+`scenarios/live-only/rooms.feature`, which only the network half runs, passed
+there (9 of its 11; the other two at ae9ca05c). "Mock only": not tried on Telegram.
+
+The public channel's lookup failed once, at 2e2072a8, with an error that was
+not kept, and took 20 s when it passed. The cause is not known. TDLib sits out
+a wait of up to 60 s by itself and tells nobody, so a slow lookup may be one.
 
 | Item | What | Scenario | State |
 |---|---|---|---|
 | 13 | members in a profile | A group says who is in it | live |
 | 16 | views on channel posts | A post in a channel of one's own says how many saw it | live |
-| 16 | a post's author | none | mock only, not live |
+| 16 | a post's author | A signed post says who wrote it (live-only) | live, at 2e2072a8 |
 | 17 | make and delete a folder | A folder is made and deleted | live |
-| 17 | order of folders, a link to share one | none | mock only, not live |
-| 18 | badges, how many are online | A verified person has a badge after the name; A group says how many of its members are online | mock only, not live |
+| 17 | order of folders | Folders are put in another order (live-only) | live, at 2e2072a8 |
+| 17 | a link to share a folder | A folder's link shows what is in it, until it is ended (live-only) | live, at ae9ca05c, after a mend: Telegram does not know a new folder at once, so its link is asked for again for some seconds |
+| 18 | how many are online | A group says how many are online in it (live-only) | live, at 2e2072a8 |
+| 18 | badges | A verified person has a badge after the name; A public channel has its badge, and channels like it are named (live-only) | Verified on a channel: live, at ae9ca05c; on a person, and Premium: mock only |
 | 19 | make a channel, change a name | A group gets another name; the channel of item 16's scenario | live |
-| 19 | change a description or public address | none | mock only, not live |
+| 19 | change a description | B reads the description A gives a group (live-only) | live, at 2e2072a8 |
+| 19 | a public address | none | mock only, on purpose (above) |
 | 20 | make an admin, tag, remove, recent actions | B becomes an admin, a member again, and is removed | live |
-| 20 | restrict, ban, what members may do, slow mode | none here (`rights.feature` has the writing side of the last two) | what members may do: live (`rights.feature`); slow mode live, at 1a60d25b; restrict and ban mock only |
+| 20 | restrict, ban, what members may do, slow mode | none here (`rights.feature` has the writing side of the last two) | what members may do: live (`rights.feature`); slow mode live, at 1a60d25b; restrict and ban live, at 2e2072a8 (live-only) |
 | 21 | invite links, requests to join | An admin lets in who came by an invite link | live |
 | 22 | clear history | A group's history is cleared for everyone | live |
-| 22 | a range of days | none | mock only, not live |
-| 23 | choose many chats, mark all read, order pinned | Several chats are muted at once; All chats are marked read; Pinned chats are put in another order | order of pinned chats: live; the rest mock only |
+| 22 | a range of days | a part of a group's history is cleared for A alone (live-only) | live, at 2e2072a8 |
+| 23 | choose many chats, mark all read, order pinned | Several chats are muted at once; All chats are marked read; Pinned chats are put in another order | order of pinned chats: live; several muted and marked read: live, at 2e2072a8, in groups of the run only (live-only) |
 | 24 | make, rename, pin and close a topic | A forum's topic is made, renamed, pinned and closed | live |
-| 24 | mute a topic, its icon | none | mock only, not live |
+| 24 | mute a topic, its icon | a topic is muted by itself and given an icon (live-only) | live, at 2e2072a8 |
 | 25 | groups in common, a note | A person's profile names the groups A shares with them; A note on B stays with B (`found.feature`) | groups in common: live; the note: live, after a restart too (742b6b7d); that an old one is corrected while the panel is open: unit and page tests only |
-| 25 | birthday, similar channels | none | mock only, not live |
+| 25 | similar channels | with the badge, item 18 (live-only) | live, at ae9ca05c |
+| 25 | birthday | none | mock only, on purpose (above) |

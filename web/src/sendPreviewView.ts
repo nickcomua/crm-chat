@@ -207,7 +207,7 @@ const offeredIn = (
   offeredFor(
     preview.items.map(item => item.kind),
     {
-      asFile: canInChat(model, preview.chatId, 'files'),
+      asFile: canInChat(model, preview.chatId, 'pictureFiles'),
       covered: canInChat(model, preview.chatId, 'mediaCover'),
       once: canInChat(model, preview.chatId, 'viewOnce'),
       timer: canInChat(model, preview.chatId, 'mediaTimer'),

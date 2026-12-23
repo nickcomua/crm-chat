@@ -1363,6 +1363,9 @@ impl Network for MockNetwork {
     fn mentions(&self) -> bool {
         self.has(v::MENTIONS)
     }
+    fn pictures_as_files(&self) -> bool {
+        self.has(v::PICTURE_FILES)
+    }
     fn formatting(&self) -> bool {
         self.has(v::FORMATTING)
     }
@@ -2065,7 +2068,7 @@ impl OnlineStatus for MockNetwork {
                     .find(|m| m.as_str() != A)
                     // Who is hidden from is hidden too, as on Telegram.
                     .filter(|other| !state.world.a_hidden_from.contains(*other))
-                    .map_or(Presence::Hidden, |other| state.presence(other)),
+                    .map_or(Presence::Hidden, |other| state.presence_for_a(other)),
                 _ => Presence::Hidden,
             })
         })
@@ -3184,7 +3187,7 @@ impl Joining for MockNetwork {
     }
 
     fn makes_channels(&self) -> bool {
-        true
+        self.has(v::NEW_CHANNEL)
     }
 
     async fn membership(&self, id: &str, chat_id: &str) -> Result<Membership> {

@@ -165,15 +165,15 @@ pub const IGNORE_FOLLOW: Operation = Operation {
     name: "PolarisFollowRequestButtonsIgnoreMutation",
     doc_id: "29685127434406711",
 };
-/// Blocks someone, as a chat's details do. This and the next are
-/// mautrix-meta's (2026-12), *unverified* here.
+/// Blocks someone, as a chat's details do. This and the next are those of
+/// Instagram's own public page code (2026-12-23), *unverified* here.
 pub const BLOCK: Operation = Operation {
     name: "IGDBlockUserDialogOffMsysMutation",
-    doc_id: "28875204315418002",
+    doc_id: "29727246870229861",
 };
 pub const UNBLOCK: Operation = Operation {
     name: "IGDBlockUserDialogOffMsysUnblockMutation",
-    doc_id: "28615617751365746",
+    doc_id: "41177910628474128",
 };
 /// The stories tray: whom this account sees stories of.
 pub const STORY_TRAY: Operation = Operation {
@@ -1299,7 +1299,11 @@ pub struct TargetUserVariables<'a> {
 #[derive(Serialize)]
 pub struct BlockVariables<'a> {
     pub target_user_id: &'a str,
-    pub surface: &'a str,
+    /// Named only where the page blocks from a safety notice; from a chat
+    /// it sends `null`.
+    pub surface: Option<&'a str>,
+    /// Whether the accounts they make later are blocked too.
+    pub is_auto_block_enabled: bool,
 }
 
 #[derive(Serialize)]

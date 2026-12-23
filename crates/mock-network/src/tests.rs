@@ -904,6 +904,13 @@ async fn the_mock_has_every_capability() {
         {
             continue;
         }
+        // A topic's rules are Discord's, and so are commands that are run:
+        // Telegram's are messages.
+        if [vocabulary::TOPIC_RULES, vocabulary::RUN_COMMANDS].contains(&name) {
+            assert!(!names.has(name));
+            assert!(crate::poses::has(crm_chat_core::Network::Discord, name));
+            continue;
+        }
         // A phone's own texts have these, and Telegram does not.
         let phone = [
             vocabulary::CARRIER_TEXTS,

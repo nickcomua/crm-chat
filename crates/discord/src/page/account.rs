@@ -131,7 +131,7 @@ impl OwnPhotos for Accounts {
         let bytes = read_upload_bytes(&rt.dir, &photo).await?;
         let set = rt.client()?.set_group_picture(&channel, Some(&bytes)).await;
         set.map_err(said)?;
-        Ok(PhotoPage::default())
+        Ok(Accounts::chat_photos(self, id, chat_id).await?)
     }
 
     async fn delete_chat_photo(&self, id: &str, chat_id: &str, _photo: &str) -> Result<PhotoPage> {
@@ -139,6 +139,6 @@ impl OwnPhotos for Accounts {
         let channel = self.group_channel(&rt, id, chat_id).await?;
         let set = rt.client()?.set_group_picture(&channel, None).await;
         set.map_err(said)?;
-        Ok(PhotoPage::default())
+        Ok(Accounts::chat_photos(self, id, chat_id).await?)
     }
 }

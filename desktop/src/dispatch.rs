@@ -1762,8 +1762,11 @@ mod tests {
         assert_eq!(bare.network, "whatsapp");
         // The trait's own: photos and files are taken unless a network says
         // otherwise.
-        assert_eq!(bare.features, ["photos", "files", "ghost"]);
-        assert_eq!(bare.capabilities, ["files", "ghost", "loginQr", "photos"]);
+        assert_eq!(bare.features, ["photos", "files", "pictureFiles", "ghost"]);
+        assert_eq!(
+            bare.capabilities,
+            ["files", "ghost", "loginQr", "photos", "pictureFiles"]
+        );
         let everything = features_of(&Everything::default());
         assert_eq!(
             everything.features,

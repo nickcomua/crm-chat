@@ -57,6 +57,10 @@ pub struct ChatPreview {
     pub kind: ChatKind,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub last_message_id: Option<String>,
+    /// How far this account has read a Dialog or Group. Not always a
+    /// message's id: "Mark Unread" puts it just before one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub last_read_message_id: Option<String>,
     /// Unix seconds of the newest known message (or 0 if none).
     pub date: i64,
     pub unread: bool,
@@ -236,6 +240,13 @@ pub struct Message {
     /// Whose the buttons are.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub app: Option<crate::bots::App>,
+}
+
+impl Message {
+    /// Whether it names someone (a user id), or answers them with a ping.
+    pub fn names(&self, user: &str) -> bool {
+        self.named.iter().any(|(id, _)| id == user)
+    }
 }
 
 /// A page of messages returned by [`crate::Client::history`], newest first.
@@ -737,14 +748,34 @@ impl ClientStateCache {
         self.users.insert(person.id.clone(), person);
     }
 
-    /// Keeps the name and picture of a user Discord sent along.
+    /// Keeps the name and picture of a user Discord sent along. A picture it
+    /// left out is the one known.
     pub fn learn_user(&mut self, user: &serde_json::Value) {
         if user.is_null() {
             return;
         }
-        if let Ok(user) = serde_json::from_value::<WireUser>(user.clone()) {
-            self.know(sender_from_wire(&user));
+        // Only what is kept of someone is read: a field Discord leaves out or
+        // changes elsewhere does not hide who it is.
+        let mut plain = serde_json::json!({"discriminator": "0"});
+        for field in ["id", "username", "global_name", "avatar"] {
+            if let Some(value) = user.get(field) {
+                plain[field] = value.clone();
+            }
         }
+        let Ok(wire) = serde_json::from_value::<WireUser>(plain) else {
+            return;
+        };
+        let mut person = sender_from_wire(&wire);
+        if user.get("avatar").is_none() {
+            let known = self.users.get(&person.id);
+            person.avatar_url = known.and_then(|known| known.avatar_url.clone());
+        }
+        for chat in self.dialogs_and_groups.values_mut() {
+            if chat.kind == ChatKind::Dialog && chat.recipient_ids.first() == Some(&person.id) {
+                chat.icon_url.clone_from(&person.avatar_url);
+            }
+        }
+        self.know(person);
     }
 
     /// Populates the state cache from a Gateway `READY` payload.
@@ -967,6 +998,7 @@ impl ClientStateCache {
             title,
             kind,
             last_message_id: ch.last_message_id.clone(),
+            last_read_message_id: rs.and_then(|r| r.last_read_message_id.clone()),
             date,
             unread,
             mentions,
@@ -1054,6 +1086,8 @@ impl ClientStateCache {
             title: guild.display_name(),
             kind: ChatKind::Forum,
             last_message_id: newest_msg,
+            // Its topics have their own.
+            last_read_message_id: None,
             date,
             unread,
             mentions,
@@ -1080,6 +1114,9 @@ impl ClientStateCache {
             chat.last_message_id = Some(msg.id.clone());
             chat.date = msg.date;
             chat.unread = !msg.outgoing;
+            if msg.outgoing {
+                chat.last_read_message_id = Some(msg.id.clone());
+            }
         } else if let Some(forum) = self.forums.get_mut(&msg.chat_id) {
             if let Some(topic_id) = &msg.topic_id {
                 if let Some(topic) = forum.topics.iter_mut().find(|t| t.id == *topic_id) {
@@ -1117,6 +1154,8 @@ impl ClientStateCache {
                 entry.last_read_message_id.as_deref(),
             );
             chat.mentions = entry.mention_count;
+            chat.last_read_message_id
+                .clone_from(&entry.last_read_message_id);
             return (chat.id.clone(), None);
         }
 

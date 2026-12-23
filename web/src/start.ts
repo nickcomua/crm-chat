@@ -9,7 +9,8 @@ import { watchFocus } from './pageFocus'
 import { listenForNotifiedChats } from './push'
 import { sideScrollOnWheel } from './sideScroll'
 import { watchRemovedVideos } from './videoTeardown'
-import { watchLoops } from './webKitGtk'
+import { markWebKitGtk, watchLoops } from './webKitGtk'
+import { keptLanguage, loadLanguage } from './words'
 
 /**
  * Starts the page. `around` is what a test build puts around the app
@@ -21,6 +22,7 @@ export const start = (around: Layer.Layer<never> = Layer.empty): void => {
   watchOpenings(document)
   watchFocus(document)
   forgetChosenFiles(document)
+  markWebKitGtk(document.documentElement)
   watchLoops(document)
   // The desktop app asks for this before it quits.
   Reflect.set(globalThis, 'crmLetGoOfAll', () => letGoOfAll(document))
@@ -29,11 +31,21 @@ export const start = (around: Layer.Layer<never> = Layer.empty): void => {
   listenForNotifiedChats(NOTIFIED_CHAT_EVENT)
 
   const root = document.getElementById('root')
-  if (root !== null) {
+  if (root === null) {
+    return
+  }
+  const mount = () => {
     BrowserHost.mount(App, {}, root).pipe(
       Layer.provide(around),
       Layer.launch,
       Effect.runFork,
     )
+  }
+  const language = keptLanguage()
+  if (language === 'en') {
+    mount()
+  } else {
+    // Without its words the app starts all the same, in English.
+    loadLanguage(language).then(mount, mount)
   }
 }

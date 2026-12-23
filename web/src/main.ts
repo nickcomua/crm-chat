@@ -111,6 +111,8 @@ import { GifPanel } from './gifsSchema'
 import { moonIcon, sunIcon } from './icons'
 import * as Join from './join'
 import { InviteDialog, Membership, Requests, noRequests } from './joinLink'
+import { Language } from './languageSchema'
+import { languageUpdates } from './languages'
 import * as Later from './later'
 import { readSnoozes } from './laterClient'
 import { LaterState, initialLater } from './laterState'
@@ -162,6 +164,7 @@ import { MessageRow, movedRow } from './messageRows'
 import { canLogIn, choosesNetwork } from './networkLogin'
 import {
   Network,
+  IDS_IN_ORDER,
   ReportedFeatures,
   markupOf,
   accountIdOf,
@@ -289,6 +292,7 @@ import * as Topics from './topics'
 import { activityHandlers, activitySubscriptions } from './typing'
 import {
   UnreadMark,
+  isPast,
   markAround,
   markOf,
   markPage,
@@ -300,6 +304,7 @@ import * as Unsent from './unsentTexts'
 import { canRecordVideoNotes } from './videoRecorder'
 import * as VideoSizesOf from './videoSizes'
 import { VideoSizes } from './videoSizesSchema'
+import { locale, speak } from './words'
 import * as WritingRules from './writing'
 import { Writing } from './writingSchema'
 
@@ -340,6 +345,8 @@ export const Settings = Schema.Struct({
   shortcuts: Schema.optional(ShortcutSettings),
   // A double tap's reaction where the network keeps none (reactions.ts).
   quickReaction: Schema.optional(Schema.String),
+  // The app's own words (languages.ts); English unless chosen.
+  language: Schema.optional(Language),
   // Colours, background, text size, night by itself (look.ts).
   look: Schema.optional(Look),
   // What a chat loads before a tap (autoLoad.ts).
@@ -891,7 +898,16 @@ export const openChatStep = (
   }
   // Read here in ghost mode, a message is not new again.
   const unread = (face?.unread ?? 0) - (model.ghostReads[id] ?? 0)
-  const mark = load ? markOf(id, unread) : Option.none()
+  const mark = load
+    ? markOf(
+        id,
+        unread,
+        // In ghost mode the network's stays where it was.
+        IDS_IN_ORDER.has(networkOfChat(model, id)) && !(id in model.ghostReads)
+          ? face?.readInbox
+          : undefined,
+      )
+    : Option.none()
   const opened = storeDraft($).evolve({
     maybeOpenChatId: Option.some(id),
     draft: draftFor(model, id),
@@ -3732,10 +3748,11 @@ const wayIn = (login: Login & { readonly _tag: 'Network' }) => ({
 })
 
 /**
- * Whether `line` comes after `other` in its thread: by id on Telegram, else
- * by time. Other networks' ids say nothing of order, even where they are
- * numbers (Messenger's encrypted chats have random ones); two messages of
- * the same second count as in order. Anything comes after nothing.
+ * Whether `line` comes after `other` in its thread: by id where ids are in
+ * order (`IDS_IN_ORDER`), else by time. Other networks' ids say nothing of
+ * order, even where they are numbers (Messenger's encrypted chats have random
+ * ones); two messages of the same second count as in order. Anything comes
+ * after nothing.
  */
 export const comesAfter = (
   line: ChatLine,
@@ -3745,13 +3762,17 @@ export const comesAfter = (
   if (other === undefined) {
     return true
   }
-  return network === 'telegram' &&
-    line.id !== undefined &&
-    other.id !== undefined &&
-    isNumberId(line.id) &&
-    isNumberId(other.id)
-    ? Number(line.id) > Number(other.id)
-    : (line.date ?? 0) >= (other.date ?? 0)
+  const past =
+    IDS_IN_ORDER.has(network) && line.id !== undefined && other.id !== undefined
+      ? isPast(line.id, other.id)
+      : undefined
+  // Two files of one message have neither past the other.
+  return past === undefined ||
+    (!past &&
+      line.id !== other.id &&
+      isPast(other.id ?? '', line.id ?? '') === false)
+    ? (line.date ?? 0) >= (other.date ?? 0)
+    : past
 }
 
 /**
@@ -4776,6 +4797,7 @@ export const update = AppDef.update({
   ...Export.exportUpdates,
   ...ShareIn.shareInUpdates({ openChat: openChatStep, previewFiles }),
   ...lookUpdates({ storeSettings }),
+  ...languageUpdates({ storeSettings }),
   // What goes through the phone's carrier (carriage.ts).
   ...Carriage.carriageUpdates,
   ...Sims.simUpdates,
@@ -8293,15 +8315,20 @@ const themeToggle = (model: Model, h: Html.H<Message>) =>
  * The whole page. Behind the lock the app stays as it was, a recording or a
  * song going on, but nothing of it is drawn, read out or reached by a key.
  */
-export const view = (h: Html.H<Message>, model: Model) =>
-  h.div.class(model.theme === 'Night' ? 'theme-night' : 'theme-day').children(
-    h.div
-      .key('app')
-      .class(model.appLock.locked ? 'hidden' : 'contents')
-      .attrs(model.appLock.locked ? { inert: '' } : {})
-      .children(appView(h, model)),
-    model.appLock.locked ? Lock.lockScreen(model, h) : null,
-  )
+export const view = (h: Html.H<Message>, model: Model) => {
+  speak(model.settings.language)
+  return h.div
+    .class(model.theme === 'Night' ? 'theme-night' : 'theme-day')
+    .attrs({ lang: locale() })
+    .children(
+      h.div
+        .key('app')
+        .class(model.appLock.locked ? 'hidden' : 'contents')
+        .attrs(model.appLock.locked ? { inert: '' } : {})
+        .children(appView(h, model)),
+      model.appLock.locked ? Lock.lockScreen(model, h) : null,
+    )
+}
 
 const appView = (h: Html.H<Message>, model: Model) =>
   h.div
@@ -8688,6 +8715,7 @@ export const subscriptions = ({ model }: { readonly model: Model }) => {
     ...tickSubscription(model),
     ...WritingRules.writingSubscriptions(model),
     ...Rooms.roomSubscriptions(model),
+    ...Rooms.countSubscriptions(model),
     ...searchSubscriptions(model),
     ...linkCardSubscriptions(model),
     ...SenderSearch.memberSearchSubscriptions(model),

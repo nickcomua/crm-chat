@@ -584,12 +584,16 @@ export const shared = [
   [
     "A sends the first sticker of A's own packs to {chat}",
     async (w, a) => {
+      // Where packs are added, the mock's A starts with none.
+      await w.world('add_pack', {})
       await w.open(a.chat(0))
       await w.page.getByRole('button', { name: 'Emoji', exact: true }).click()
       await w.page.getByRole('tab', { name: 'Stickers', exact: true }).first().click()
       // The first tabs are the app's own (recent, saved): a network's pack is
-      // the last one's.
-      await w.page.getByRole('tablist', { name: 'Sticker packs' }).getByRole('tab').last().click()
+      // the last one's, once the packs are here.
+      const tabs = w.page.getByRole('tablist', { name: 'Sticker packs' }).getByRole('tab')
+      await tabs.nth(2).waitFor({ timeout: DEFAULT })
+      await tabs.last().click()
       await w.page.locator('[role=tablist][aria-label="Sticker packs"] + div button[aria-label^="Sticker "]').first().click()
     },
   ],
@@ -633,7 +637,12 @@ export const shared = [
     async (w, a) => {
       const bubble = await bubbleOf(w, parseMsg(a.text(1)))
       await w.messageMenu(bubble.id)
-      await w.page.getByRole('button', { name: `React ${a.text(0)}`, exact: true }).click()
+      const button = w.page.getByRole('button', { name: `React ${a.text(0)}`, exact: true })
+      // One that is not among the first is behind the arrow.
+      const more = w.page.getByRole('button', { name: 'More reactions', exact: true })
+      await w.page.getByRole('group', { name: 'React', exact: true }).waitFor({ timeout: DEFAULT })
+      if ((await button.count()) === 0 && (await more.count()) > 0) await more.click()
+      await button.click()
     },
   ],
   [
@@ -2081,7 +2090,7 @@ export const sendKind = async (w, kind, chat, megabytes, { asFile = false, cover
 
 /** Within a second as long, but for what A's microphone did not make. */
 const isLong = (w, { kind, duration = 0 }, seconds) =>
-  duration <= seconds + 1 && duration >= seconds - 1 - (kind === 'voice' ? (w.notes.silent ?? 0) : 0)
+  duration <= seconds + 1 + (kind === 'voice' ? (w.notes.late ?? 0) : 0) && duration >= seconds - 1 - (kind === 'voice' ? (w.notes.silent ?? 0) : 0)
 
 /** A camera for A's page: the browser shells have Chromium's made-up one, the
  *  computer the desktop app is tested on has none. */
@@ -2158,8 +2167,11 @@ const recordVoice = async (w, chat, seconds) => {
   await watchMicrophone(w.page)
   await holdAndLock(w.page, w.page.getByRole('button', { name: 'Record voice message' }))
   await recordFor(w, seconds)
+  const read = Date.now()
   w.notes.silent = await silentSeconds(w.page)
   await w.page.getByRole('button', { name: 'Send voice message' }).click()
+  // It records on until the press, which a busy computer makes late.
+  w.notes.late = (Date.now() - read) / 1000
   w.notes.sent = undefined
   w.actionDone = Date.now()
 }
@@ -2191,6 +2203,8 @@ export const pollBubble = async (w, question) => {
 const vote = async (w, question, options) => {
   const bubble = await pollBubble(w, question)
   const at = w.bubbleLocator(bubble.id)
+  // A poll on its way takes no votes: its options come once it is sent.
+  await at.getByRole('checkbox').or(at.getByRole('radio')).first().waitFor({ timeout: DEFAULT })
   // Several answers are ticked and sent together, one answer votes at once.
   const several = (await at.getByRole('button', { name: 'Vote', exact: true }).count()) > 0
   for (const option of options) {

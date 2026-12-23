@@ -168,16 +168,18 @@ somebody else's bot or channel.
   an account without Premium, on the first search. The app says so and points
   to hashtags.
 
-**On real test accounts too**: 28, 31, 32, 35, a link's card left out or above
-the text (30), who read a message in a private chat and in a group (33), the
-search by kind and day and the calendar (34), adding an option, who voted and
-a poll with pictures (39), a page read in the app (40), @BotFather's Start,
-command menu and answer to `/help` (44), a message's effect, a die and a
-reaction's animation (49).
+**On real test accounts too**: 28, 31, 32, 35, a link's card left out, above
+the text, big or small (30), who read a message in a private chat and in a
+group (33), the search by kind and day, the calendar and public posts by a
+hashtag (34), adding an option, who voted and a poll with pictures (39), a
+page read in the app (40), @BotFather's Start, command menu and answer to
+`/help` (44), a message's effect, a die and a reaction's animation (49).
 
-**Not proven there yet**: a card made small (30) came big on 23 December, as
-Telegram heeds a size only for a link that is named; mended since, to be tried
-again. Public posts by a hashtag (34) were not searched for.
+**Not checked:**
+
+- Videos that start at once (9) in the Android app: written, but not tried on
+  a phone, which was out of reach. On the mock it passed in the Linux app and
+  in the website (Chromium, at desktop and phone size).
 
 ## If the owner has no preference
 

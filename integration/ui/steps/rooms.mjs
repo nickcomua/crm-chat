@@ -201,7 +201,7 @@ export const roomSteps = [
       await saved(w, 'Member', 'Remove from group')
     },
   ],
-  ['B lets nobody add them to the group {text}', async (w, a) => w.world('shy', { chat: group(a.text(0)), user: 'b' })],
+  ['B lets nobody add them to the group {text}', async (w, a) => w.world('shy', { chat: { group: a.text(0) }, user: 'b' })],
   [
     'A cannot add B to the group {text}',
     async (w, a) => {
@@ -210,7 +210,7 @@ export const roomSteps = [
       const dialog = await settled(w, 'Add people')
       await tick(dialog.getByRole('checkbox', { name: 'B', exact: true }))
       await press(dialog, 'Add')
-      await dialog.getByRole('alert').getByText(/choose who may add them/).waitFor({ timeout: DEFAULT })
+      await dialog.getByRole('alert').filter({ hasText: /choose who may add them/ }).waitFor({ timeout: DEFAULT })
       const { members: inside } = await groupRoom(w, a.text(0))
       if (inside.includes('b')) throw new Error('B was added')
     },
@@ -228,7 +228,7 @@ export const roomSteps = [
     async (w, a) => {
       const { messages } = await w.view({ kind: 'direct' })
       if (!messages.some(m => m.text === `Group invite: ${a.text(0)}`)) throw new Error('B has no invite')
-      await w.world('take_invite', { chat: group(a.text(0)), user: 'b' })
+      await w.world('take_invite', { chat: { group: a.text(0) }, user: 'b' })
     },
   ],
   [

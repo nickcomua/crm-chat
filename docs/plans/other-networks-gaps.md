@@ -138,9 +138,9 @@ Our own client of Instagram's website. Its calls have changing numbers that
 come from the website. Those of I8 (GIFs), I13 and I15 are from the website's
 own public page code, read on 2026-12-23 without a login; that code has the
 same numbers for the calls of I7, the stickers of I8 and others in use. The
-rest (I2, I9, I10 among them) are as public sources show them. **None of the
-items built that day was tried on a real account yet**: they pass against a
-stand-in only.
+rest (I2, I9, I10 among them) are as public sources show them. They pass
+against a stand-in; which of them were tried on a real account is below the
+table.
 
 | # | Feature | In the real app | Ours now | How | Trait | Size | Risk | Use |
 |---|---|---|---|---|---|---|---|---|
@@ -154,11 +154,37 @@ stand-in only.
 | I8 | Send stickers and GIFs | A panel | **Built** (`page/stickers.rs`): Instagram's own stickers, by the headings of the website's panel, and its GIF search (those in fashion before anything is typed), as Instagram's own public page code asks for them. The website saves no GIFs, so saving is not offered (`saveGifs`) | protocol: sticker call; GIF search unknown | `Stickers`, [T1] | M | none | B |
 | I9 | Groups: rename, picture, people, admins | All | **Built** (`page/groups.rs`): renamed, people added (those one has a chat with) and put out, admins made and unmade, and the profile says who is one. Not the picture: the only known call is the phone app's own, on another server with the phone app's headers; sent beside a website's session it would stand out | protocol: all calls seen | `GroupAdmin`, [L] | M | adding strangers | B |
 | I10 | Block a person | Yes | **Built** (`page/people.rs`): blocked and unblocked from their card. No list of who is blocked: the website's call for it is not known | protocol: block and unblock calls | `People` | S | none | B |
-| I11 | Forward a message | Yes | **Built** (`page/chats.rs`): a text or a file is sent on as Instagram's own forward, and marked; what it has no file id for (stickers, cards) goes as a new message | sending again: ours. A real forward: the field is known | `Forwards` | S | many forwards look like spam | B |
+| I11 | Forward a message | Yes | **Built** (`page/chats.rs`): a text, or a photo or video that is alone in its message, is sent on as Instagram's own forward, and marked, by the calls of the website; it forwards no voice message, other file or message with several files either, and those go as new messages, like stickers and cards | sending again: ours. A real forward: the field is known | `Forwards` | S | many forwards look like spam | B |
 | I12 | Several photos in one message | Yes | Shown when received; sent one by one. **Not built**: the website's own call for sending a file takes one file (`attachment_fbid`), and its page code has no other that sends several together | not on the website | `Albums` | M | none | B |
-| I13 | "Active now" | Yes | **Built** (`presence.rs`, `page/presence.rs`): who is active and when they last were, and this account while the app is in front, over the website's own stream. An account whose activity status is off sees and shows nothing, as on the website; in ghost mode the stream is opened without a word about this account | unknown; public clients do not have it either | `OnlineStatus` | M | guessing | B |
+| I13 | "Active now" | Yes | **Built** (`presence.rs`, `page/presence.rs`): who is active and when they last were, and this account while the app is in front, over the website's own stream. An account whose activity status is off sees and shows nothing, as on the website; the words in the header say so and lead to the switch, "Show when you're online" (`privacy`, `network/settings.rs`), which is read and written by the calls of the website's settings page. In ghost mode the stream is opened without a word about this account, and the setting stays as it is | unknown; public clients do not have it either | `OnlineStatus` | M | guessing | B |
 | I14 | Post a story | Photo, video, text | Seeing (unseen), answering, liking. **Not built**: the website's public page code has where a picture is uploaded and how a post or a reel is made of it, but no call that makes a story; the module named for it is not given out without a login | the call is not known | `Stories`, extended | L | posting by unofficial apps is watched closely | C |
 | I15 | Notes, themes, translation, scheduling | All in the phone app | **Translation built** (`page/chats.rs`): Instagram's own translator. **Themes built** (`page/themes.rs`): a private chat has the colours of its theme, and can be given another for everyone in it; the pictures some themes have are not shown. **Notes built** (`page/notes.rs`): a person's note is in their profile, one's own is written, for those who follow each other, and taken away (`ownNote`); no songs, no answers to a note. **Scheduling not built**: the website's page code has nothing for messages | the website's calls | `Translate`, `ChatThemes`, `OnlineStatus`, `Scheduling` | M each | none known | C |
+
+### Instagram: what the live runs showed
+
+On 2026-12-23, between the two test accounts. "Passed" means that both sides
+were looked at.
+
+| # | Tried | Result |
+|---|---|---|
+| I2 | Typing, both ways; it goes with the message | Passed. A typing can come after the message it led to; the app now drops it |
+| I7 | Two pins, unpinned at once | Passed, the newest first |
+| I8 | Search a GIF and send it | Sent; our app misread the answer. Mended (a73b4cd0), not run again |
+| I8 | The sticker panel | Refused: a variable was missing in our call. Mended (7b44b41e), not run again |
+| I11 | Forward a text | Passed, marked as forwarded |
+| I11 | Forward the other side's photo | **Refused** (`field_exception`). Open |
+| I13 | Active now, both ways | **Not testable with A and B**: both accounts' activity status is off, so nothing is told or shown. The app now says so. Whether Instagram names accounts that do not follow each other is not known |
+| I13 | Ghost mode hides that A is active | Not tried: it would pass without proving anything while the above is so |
+| I15 | Translate a message | **Failed** twice: no text; the second time code 10, for a German text into `en`. What 10 means is not known. Open |
+
+Not tried, and why:
+
+- **I10, blocking; I15, a chat's theme and B's note:** the runs had stopped for
+  the day after two refused calls.
+- **I15, a note of A's:** strangers who follow A could see it.
+- **I3, I6, I9:** lines, names and changes in a group need a group of test
+  accounts only, and there is none.
+- **I1:** nobody looked at a received GIF or sticker on the page.
 
 ## Google Messages
 
@@ -192,27 +218,27 @@ Our own client with a normal user's login. See the section on risk below.
 
 | # | Feature | In the real app | Ours now | How | Trait | Size | Risk | Use |
 |---|---|---|---|---|---|---|---|---|
-| D1 | Formatting, names and emoji in texts | **Bold**, @Ann, #channel, server emoji | Done [N]: formatting, names, channels, times, server emoji (not checked live) | ours; the names are in what we already receive | entities, `CustomEmojis` | M | none | A |
+| D1 | Formatting, names and emoji in texts | **Bold**, @Ann, #channel, server emoji | Done [N]: formatting, names, channels, times, server emoji (formatting both ways and names checked live; channels and server emoji not: no shared server) | ours; the names are in what we already receive | entities, `CustomEmojis` | M | none | A |
 | D2 | Link cards and bots' cards | Shown | Done [N]: both; a video plays on the site it is from (not checked live) | in the message already | existing preview; cards from [T2] | M | none | A |
-| D3 | Lines such as "Ann joined", "pinned a message", "missed call" | Grey lines | Done [N] (not checked live) | in the message already | new: service lines, [L] | S | none | A |
-| D4 | Who is online, own status | Dots, "playing…", custom text | Done [N]: dots and own status, custom text and what someone plays included (not checked live) | the connection sends it | `OnlineStatus` | M | low if only for what is on screen | A |
-| D5 | Search | In a chat or server, by person, kind, date | Done [G2] by words and by person, on Enter: a chat, a server from inside it, every DM at once. Not checked live. By kind and date: no | site: `messages/search` | `Search`, [T2] | M | one search per press of Enter, not per letter | A |
+| D3 | Lines such as "Ann joined", "pinned a message", "missed call" | Grey lines | Done [N] (someone leaving a group checked live; the other lines not) | in the message already | new: service lines, [L] | S | none | A |
+| D4 | Who is online, own status | Dots, "playing…", custom text | Done [N]: dots and own status, custom text and what someone plays included (checked live, but for what someone plays) | the connection sends it | `OnlineStatus` | M | low if only for what is on screen | A |
+| D5 | Search | In a chat or server, by person, kind, date | Done [G2] by words and by person, on Enter: a chat, a server from inside it, every DM at once. Checked live in the chat, in a group and across the DMs; not in a server. Discord indexes a new message late, by half a minute or more. By kind and date: no | site: `messages/search` | `Search`, [T2] | M | one search per press of Enter, not per letter | A |
 | D6 | Jump to an old message | Yes | Done [G2] with D5 (not checked live) | documented: messages around an id | `Jump` | S | low | A |
-| D7 | Mute a server or a channel, for a time | Yes, and "only mentions" | Done [N]: servers, channels and chats, for a time, only mentions (not checked live) | site | `Mute`, extended | M | low | A |
-| D8 | All server emoji, who reacted | Full picker, names | Done [N]: both; emoji of other servers only as Nitro allows (not checked live) | site: reactions list | `CustomEmojis`, [T1] | M | low | B |
-| D9 | "@" suggestions | Yes | Done [N]: those already seen (not checked live) | those already seen: ours; others: a search on the connection | [T1] | M | reading many members raises risk: seen ones only | B |
-| D10 | Bots: buttons and slash commands | Yes | Done [N]: buttons, menus with one choice, commands typed after `/`. Not: forms a bot opens, files or channels in a command, menus for several choices or for people (not checked live) | site: `interactions` | bot buttons from [T2]; commands new | M buttons, L commands | middle: exact form is checked | B |
+| D7 | Mute a server or a channel, for a time | Yes, and "only mentions" | Done [N]: servers, channels and chats, for a time, only mentions (checked live for a chat and a group DM; not for a server) | site | `Mute`, extended | M | low | A |
+| D8 | All server emoji, who reacted | Full picker, names | Done [N]: both; emoji of other servers only as Nitro allows (who reacted checked live; server emoji not: no shared server) | site: reactions list | `CustomEmojis`, [T1] | M | low | B |
+| D9 | "@" suggestions | Yes | Done [N]: those already seen (checked live in a group DM) | those already seen: ours; others: a search on the connection | [T1] | M | reading many members raises risk: seen ones only | B |
+| D10 | Bots: buttons and slash commands | Yes | Done [N]: buttons, menus with one choice, commands typed after `/`. Not: forms a bot opens, files or channels in a command, menus for several choices or for people (mock only, see below) | site: `interactions` | bot buttons from [T2]; commands new | M buttons, L commands | middle: exact form is checked | B |
 | D11 | Voice channels and calls | The heart of Discord | None | protocol, encrypted end to end; no library checked | new: calls | L | middle to high: one more thing that must match | A |
 | D12 | Notifications while the app is closed | Phone push | Not possible as far as found: the site's scripts name device endpoints only and no web push, and the phone's push needs Discord's own sender | site registers devices; the rest unknown | `pushes` | M | middle | A |
-| D13 | Pins in servers, moderators' delete | By right | Done [N], shown by right (not checked live) | same calls as now, with a check of rights | `MessagePins`, `Deletes` | S | low | C |
-| D14 | Silent message | `@silent` | Done [N] (not checked live) | documented flag | `silent` | S | low | C |
-| D15 | GIF panel | Search, favourites | Done [N]: search, trending and favourites (not checked live) | site: `gifs/search`, `gifs/trending` | [T1] | M | low | B |
-| D16 | Start a thread or a forum post | Yes | Done [N] (not checked live) | documented | `Forums` | S | low | B |
-| D17 | Server members, roles, own nickname | A side list | Done [N]: own nickname; members with their highest role, silence, remove, ban, the audit log; slow mode and what a channel refuses, from the channel's row. The whole list only for who may manage the server, others see those this app has seen write. Giving roles: no (not checked live) | site and connection | [L] | M | middle: member lists are what scrapers read | C |
-| D18 | Join and leave a server | By invite | Done [N]. Not: servers with questions or rules to accept first, friends' invites, making a server (not checked live) | site: `invites` | `Joining` | S | **high to join** (often asks for a captcha), low to leave | C |
-| D19 | Message requests | A separate folder | Done [N] (not checked live) | site: message requests | `Requests` | S | low | C |
-| D20 | Inbox of mentions, saved messages | Both | Done [N]: both (not checked live) | site: `mentions`, `saved-messages` | `SavedMessages`, new | S | low | C |
-| D21 | Own name and picture, devices, blocked people | Yes | Done [N]. Changing the username: no. A login can be ended only where Discord said which one is this one (not checked live) | site: `auth/sessions` and others | `OwnPhotos`, [T3] | M | middle: changes to an account may ask for the password | C |
+| D13 | Pins in servers, moderators' delete | By right | Done [N], shown by right (not checked live: no shared server) | same calls as now, with a check of rights | `MessagePins`, `Deletes` | S | low | C |
+| D14 | Silent message | `@silent` | Done [N] (checked live) | documented flag | `silent` | S | low | C |
+| D15 | GIF panel | Search, favourites | Done [N]: search, trending and favourites (search and sending checked live) | site: `gifs/search`, `gifs/trending` | [T1] | M | low | B |
+| D16 | Start a thread or a forum post | Yes | Done [N] (not checked live: no shared server) | documented | `Forums` | S | low | B |
+| D17 | Server members, roles, own nickname | A side list | Done [N]: own nickname; members with their highest role, silence, remove, ban, the audit log; slow mode and what a channel refuses, from the channel's row. The whole list only for who may manage the server, others see those this app has seen write. Giving roles: no (not checked live: no shared server) | site and connection | [L] | M | middle: member lists are what scrapers read | C |
+| D18 | Join and leave a server | By invite | Done [N]. Not: servers with questions or rules to accept first, friends' invites, making a server (live only that a broken invite says so) | site: `invites` | `Joining` | S | **high to join** (often asks for a captcha), low to leave | C |
+| D19 | Message requests | A separate folder | Done [N] (mock only, see below) | site: message requests | `Requests` | S | low | C |
+| D20 | Inbox of mentions, saved messages | Both | Done [N]: both (both checked live, mentions in a group DM) | site: `mentions`, `saved-messages` | `SavedMessages`, new | S | low | C |
+| D21 | Own name and picture, devices, blocked people | Yes | Done [N]. Changing the username: no. A login can be ended only where Discord said which one is this one (devices, name, pictures and the list of the blocked checked live; ending a login not) | site: `auth/sessions` and others | `OwnPhotos`, [T3] | M | middle: changes to an account may ask for the password | C |
 | D22 | Scheduled messages | In the site's scripts, listed as a Nitro extra | The app's own Send later [N], which needs the app running. Discord's own: no, its form is unknown and it is a Nitro extra (not checked live) | site: `scheduled-messages` | `Scheduling` | S | low | C |
 | D23 | Notes on people, server events | Yes | Done [N]: both; events are listed, marked and planned, at a place outside Discord only (not checked live) | site | new | S each | low | D |
 
@@ -282,6 +308,23 @@ progress there.
 
 The rows 56, 58 and 60 depend on how [T3] builds them: if they are made for
 Telegram's library alone, the other networks need their own part.
+
+### Discord: on the mock only
+
+These have unit tests and mock scenarios and no live one, because each would
+need strangers, a server or a bot of ours:
+
+- a bot's buttons, menus and slash commands (D10): a bot, and a server or a DM
+  with it;
+- message requests (D19): someone who is no friend and shares a server with A.
+
+The accounts share no server, and the app makes none, so what only a server
+has is not checked live either: rules and moderation, members, roles and the
+audit log, joining by an invite, a nickname per server, server emoji and
+stickers, threads and forum posts, events.
+
+Taking one file off a message with several has a live scenario
+(`scenarios/live-only/files.feature`), which has not run yet.
 
 ## Cannot be done, and why
 

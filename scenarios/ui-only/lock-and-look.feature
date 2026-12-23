@@ -79,6 +79,14 @@ Feature: The app's own lock, look and files
     And A has the chat with B open
     Then the text of B's last message is 26 pixels large
 
+  Scenario: The app speaks another language, and English again
+    When A chooses the app's language "Українська"
+    Then Settings has the parts "Вигляд" and "Блокування програми"
+    When A reloads the page
+    Then Settings has the parts "Вигляд" and "Блокування програми"
+    When A chooses the app's language "English"
+    Then Settings has the parts "Look" and "App lock"
+
   Scenario: Night by the clock
     When A sets "Night mode" to "At night"
     And A sets night to last all day

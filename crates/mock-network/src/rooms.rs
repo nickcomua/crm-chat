@@ -761,6 +761,7 @@ impl ClearHistory for MockNetwork {
                 own: chat.kind != ChatKind::Channel,
                 everyone: all && (dialog || (owner && chat.kind != ChatKind::Saved)),
                 days: all && (dialog || chat.kind == ChatKind::Saved),
+                days_everyone: all && dialog,
             })
         })
     }
