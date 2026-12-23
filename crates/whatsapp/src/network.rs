@@ -1695,6 +1695,7 @@ mod tests {
                 "savedMessages",
                 "photos",
                 "files",
+                "pictureFiles",
                 "voice",
                 "roundVideo",
                 "autoDelete",

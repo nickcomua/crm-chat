@@ -224,6 +224,12 @@ impl Network for Accounts {
         }
     }
 
+    /// Discord goes by what a file is: a picture is shown as one, however it
+    /// was sent, and its bytes are kept (seen 2026-12-23).
+    fn pictures_as_files(&self) -> bool {
+        false
+    }
+
     /// Discord blanks what an MP4 says of itself (its `meta` box becomes
     /// zeros), and keeps the picture and the sound (seen 2026-12-23).
     fn keeps_bytes(&self, kind: MediaKind) -> bool {

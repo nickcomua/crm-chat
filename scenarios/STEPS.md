@@ -897,6 +897,7 @@ From the vocabulary:
 | `serviceLines` | tell what happened in a chat among its messages | `Network::tells_service` |
 | `ghost` | read, play and type without telling the other side | `Network::ghost` |
 | `hideOnline` | the online status hidden from one person only | `OnlineStatus::hides_online` |
+| `pictureFiles` | send a photo or a video as a file, which is not shown as a picture there (Discord shows every picture as one) | `sendable` has `Document`, and `Network::pictures_as_files` |
 | `voice` | send voice messages (B sending one needs it too) | `sendable` has `Voice` |
 | `roundVideo` | send round video messages | `sendable` has `VideoNote` |
 | `push` | take a Web Push address and push to it | `Network::pushes` |

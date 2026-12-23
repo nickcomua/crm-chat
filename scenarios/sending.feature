@@ -6,7 +6,7 @@ Feature: How a picture is sent
     Given A has a chat with B
     And A is online
 
-  @needs:files
+  @needs:pictureFiles
   Scenario: A photo sent as a file keeps every byte
     When A sends a photo as a file to the chat with B
     Then B receives A's photo as a file, with the bytes A sent within 60 seconds
