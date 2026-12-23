@@ -1183,9 +1183,7 @@ export const personFacts = (
   chatId: string,
 ): ReadonlyArray<readonly [string, string]> => {
   const info = model.chatInfos[chatId]
-  return [
-    ['Birthday', birthdayLabel(info?.birthday)],
-  ]
+  return [['Birthday', birthdayLabel(info?.birthday)]]
 }
 
 const badgeLook: Readonly<Record<Badge, readonly [string, string, string]>> = {
