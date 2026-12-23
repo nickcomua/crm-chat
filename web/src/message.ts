@@ -45,6 +45,7 @@ import { proxyMessages } from './proxySchema'
 import { scheduleMessages } from './scheduled'
 import { sendPreviewMessages } from './sendPreview'
 import { shareInMessages } from './shareInSchema'
+import { simMessages } from './simsSchema'
 import { storyMessages } from './storySchema'
 import {
   Account,
@@ -149,6 +150,8 @@ export const Message = UiSchema.TaggedEnum({
   ...proxyMessages,
   // What goes through the phone's carrier (carriageSchema.ts).
   ...carriageMessages,
+  // The phone's SIM cards (simsSchema.ts).
+  ...simMessages,
   // What may be written in the open chat (writingSchema.ts).
   ...writingMessages,
   // A long bio in a chat's profile: all of it, or its first lines.

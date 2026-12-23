@@ -264,6 +264,9 @@ pub struct ChatData {
     pub carriage: Option<crm_chat_core::Carriage>,
     #[serde(default)]
     pub one_way: bool,
+    /// The SIM card taken for it (`crate::sims`).
+    #[serde(default)]
+    pub sim: Option<String>,
     /// Who may do what in it (`crate::groups`).
     #[serde(default)]
     pub rights: crate::groups::Rights,
@@ -313,6 +316,7 @@ impl ChatData {
             protected: false,
             carriage: None,
             one_way: false,
+            sim: None,
             rights: Default::default(),
             last_seq: 0,
             account: None,
@@ -476,6 +480,12 @@ pub struct World {
     /// A's accounts that may send SMS and MMS (`crate::carriage`).
     #[serde(default)]
     pub carrier_texts: BTreeSet<String>,
+    /// The phone has no RCS now (`crate::carriage`).
+    #[serde(default)]
+    pub rcs_off: bool,
+    /// The phone's SIM cards (`crate::sims`).
+    #[serde(default)]
+    pub sims: Vec<crm_chat_core::SimCard>,
     /// Devices, privacy, password, proxies and the like (`crate::settings`).
     #[serde(default)]
     pub account_settings: crate::settings::AccountSettings,
@@ -1235,6 +1245,7 @@ impl State {
                 .any(|m| m.scheduled.is_some() && m.from == who.user),
             carriage: self.carriage_of(chat),
             closed: self.closed_for(chat, who),
+            sim: self.sim_of(chat).cloned(),
             // "@a" is A's; no other mention is made here.
             mentions: if who.user == A
                 && crate::poses::has(self.pose, crm_chat_network::vocabulary::MENTIONS)
@@ -1547,6 +1558,14 @@ impl State {
                 preview: state.preview(chat, Who::device(account)),
             })
         });
+    }
+
+    /// Tells the page of every chat anew.
+    pub(crate) fn refresh_all(&mut self) {
+        let keys: Vec<String> = self.world.chats.keys().cloned().collect();
+        for key in keys {
+            self.refresh(&key);
+        }
     }
 
     /// A's chat-list row of the chat changed: tell A's open sessions.

@@ -176,6 +176,8 @@ import * as SenderSearch from './senderSearch'
 import * as ShareIn from './shareIn'
 import { Shared } from './shareInSchema'
 import { chatShell, folderTabs, loadingShell } from './shellView'
+import * as Sims from './sims'
+import { SimPick } from './simsSchema'
 import { LOGIN_KEYS, givesKeys, takesKeys } from './slackLogin'
 import * as Shelf from './stickerShelf'
 import * as Stories from './stories'
@@ -400,6 +402,8 @@ export const Model = Schema.Struct({
   ownPhotos: Schema.Option(OwnPhotosPanel),
   // Whether each account may send SMS and MMS (carriage.ts).
   carrierTexts: CarrierStates,
+  // The choice of a SIM card for a chat (sims.ts).
+  simPick: Schema.Option(SimPick),
   // What may be written in the open chat (writing.ts).
   writing: Writing,
   // The panel with the account's own bio (ownBio.ts).
@@ -3973,6 +3977,7 @@ export const update = AppDef.update({
   ...lookUpdates({ storeSettings }),
   // What goes through the phone's carrier (carriage.ts).
   ...Carriage.carriageUpdates,
+  ...Sims.simUpdates,
   // What may be written in the open chat (writing.ts).
   ...WritingRules.writingUpdates,
   // The composer's attach menu (attachMenu.ts).
@@ -6959,6 +6964,7 @@ export const initialModel: Model = {
   stories: initialStories(),
   ownPhotos: Option.none(),
   carrierTexts: {},
+  simPick: Option.none(),
   writing: WritingRules.noWriting,
   ownBio: Option.none(),
   accountPanel: Option.none(),

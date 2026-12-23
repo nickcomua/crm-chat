@@ -7,6 +7,7 @@ import type { ChatKind } from './generated/core'
 import { Contact, Location } from './places'
 import { Poll } from './poll'
 import { Schedule } from './sendOptions'
+import { SimCard } from './simsSchema'
 
 export const MediaKind = Schema.Literals([
   'photo',
@@ -425,6 +426,8 @@ export const StoredFace = Schema.Struct({
   // (carriage.ts).
   carriage: Schema.optional(Carriage),
   closed: Schema.optional(Closed),
+  // The SIM card it goes by, where the phone has several (sims.ts).
+  sim: Schema.optional(SimCard),
 })
 export type StoredFace = typeof StoredFace.Type
 
@@ -459,6 +462,7 @@ export type ChatFace = {
   readonly thread?: string | undefined
   readonly carriage?: Carriage | undefined
   readonly closed?: Closed | undefined
+  readonly sim?: SimCard | undefined
 }
 
 /** Whether older messages may exist before the loaded ones. */

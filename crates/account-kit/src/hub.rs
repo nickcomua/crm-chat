@@ -626,6 +626,7 @@ impl Hub {
             mentions: 0,
             carriage: chat.carriage,
             closed: chat.closed,
+            sim: chat.sim.clone(),
         })
     }
 
@@ -809,7 +810,7 @@ impl Batch<'_> {
             *media = sent.clone();
         }
         message.expired |= known.as_ref().is_some_and(|known| known.expired);
-        if known.as_ref() == Some(&message) {
+        if temporary.is_none() && known.as_ref() == Some(&message) {
             return Ok(());
         }
         state.store.put_message(&message)?;

@@ -774,6 +774,11 @@ pub trait Network: MaybeSendSync {
         None
     }
 
+    /// [`SimCards`] (`simCards`); named apart from its `sim_cards` method.
+    fn sims(&self) -> Option<&dyn SimCards> {
+        None
+    }
+
     /// [`SpeechToText`] (`speechToText`): the network's own recogniser.
     fn speech(&self) -> Option<&dyn SpeechToText> {
         None

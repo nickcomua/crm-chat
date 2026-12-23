@@ -38,7 +38,7 @@ mod typing;
 
 pub use actions::{MessageActions, Translation};
 pub use bio::{BioRule, BioText};
-pub use carriage::{Carriage, Closed};
+pub use carriage::{Carriage, Closed, SimCard};
 pub use details::{DetailsFile, DetailsForward, DetailsPeer, MessageDetails};
 pub use groups::{AdminRight, MemberRight, Role, WriteRule};
 pub use join::{InviteInfo, Joined, LinkTarget, Membership};

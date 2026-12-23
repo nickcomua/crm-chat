@@ -172,6 +172,8 @@ pub const COMMANDS: &[&str] = &[
     "speech_allowance",
     "carrier_texts",
     "set_carrier_texts",
+    "sim_cards",
+    "set_sim_card",
     // Groups and channels (`crm_chat_network::commands`).
     "write_rule",
     "set_role",
