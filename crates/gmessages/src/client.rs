@@ -13,7 +13,10 @@ use crm_chat_account_kit::{
     async_trait, Accounts, Client, DeleteScope, End, Features, Hub, Identity, LoginDesk, OutFile,
     Outgoing, Protocol, Sent,
 };
-use crm_chat_core::{Activity, Carriage, Closed, MediaKind, Person, PersonAction, PhotoPage, Sending as Fate, SimCard};
+use crm_chat_core::{
+    Activity, Carriage, Closed, MediaKind, Person, PersonAction, PhotoPage, Sending as Fate,
+    SimCard,
+};
 use crm_chat_network::{Error, LoginKind, LoginPage, Result, WindowLogin};
 use crm_chat_web_session::Browser;
 use futures::StreamExt;
@@ -1013,10 +1016,7 @@ impl Client for Phone {
         lock(&self.sent).insert(id.clone(), Sending::Handing(None));
         let answer = self.hand_over(&way, &id, parts, reply).await;
         // The phone's own copy says more than its answer.
-        let copied = matches!(
-            lock(&self.sent).get(&id),
-            Some(Sending::Handing(Some(_)))
-        );
+        let copied = matches!(lock(&self.sent).get(&id), Some(Sending::Handing(Some(_))));
         let taken = match answer {
             _ if copied => true,
             Ok(taken) => taken,
@@ -1042,6 +1042,7 @@ impl Client for Phone {
         };
         words?;
         Ok(Sent {
+            link: None,
             pending: own.is_none(),
             id: own.unwrap_or(id),
             at,
