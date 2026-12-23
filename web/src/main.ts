@@ -1700,6 +1700,7 @@ const mergeFaces = (
             lines: previous.lines,
             oldestId: previous.oldestId,
             older: previous.older,
+            olderFailed: previous.olderFailed,
             history: previous.history,
             newer: previous.newer,
           }
@@ -6382,6 +6383,7 @@ export const update = AppDef.update({
       faces: current => {
         const paging = {
           older: complete === true ? ('Complete' as const) : ('Idle' as const),
+          olderFailed: false,
         }
         const index = current.findIndex(face => face.id === id)
         if (index < 0) {
@@ -6443,6 +6445,7 @@ export const update = AppDef.update({
               : face.lines,
             oldestId: moved ? oldestId : face.oldestId,
             older: moved && complete !== true ? 'Idle' : 'Complete',
+            olderFailed: false,
           }
         })
       },
@@ -6487,7 +6490,9 @@ export const update = AppDef.update({
           : notice,
       faces: current =>
         current.map(face =>
-          face.id === id ? { ...face, older: 'Idle' as const } : face,
+          face.id === id
+            ? { ...face, older: 'Idle' as const, olderFailed: true }
+            : face,
         ),
     }),
   // Load the page before the oldest message once the top rows are on screen.

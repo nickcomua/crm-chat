@@ -1201,6 +1201,30 @@ const seenBetween = (
   return seen.length === 0 ? {} : { seen }
 }
 
+// Fewer rows than this may all be on the screen at once.
+const SCREENFUL = 20
+
+/**
+ * How many of the first rows are not drawn yet: the very first, while
+ * messages before it are still to load. Only they tell whether it begins a
+ * day, names its sender or belongs to an album, and what it draws changes its
+ * height. The list keeps the top of the row cut by the screen's top in place,
+ * so one that got shorter there took all below it up. It is drawn with the
+ * page before it, or once that page fails to load.
+ */
+export const heldRows = (
+  face: ChatFace,
+  rows: ReadonlyArray<Row>,
+  // Rows scrolled to: always drawn.
+  sought: ReadonlyArray<Row | undefined>,
+): 0 | 1 =>
+  hasOlder(face) &&
+  face.olderFailed !== true &&
+  rows.length > SCREENFUL &&
+  !sought.includes(rows[0])
+    ? 1
+    : 0
+
 export const threadView = (
   model: Model,
   chat: Chat,
@@ -1274,6 +1298,9 @@ export const threadView = (
     mark?.messageId === undefined
       ? undefined
       : rows.find(row => row.lines.some(line => line.id === mark.messageId))
+  const held = model.fixturePreview
+    ? 0
+    : heldRows(face, rows, [jumpRow, unreadRow])
   const detached = face.newer !== undefined
   const unseen = unseenIds(model, chat.id)
   const thread = h.div
@@ -1285,7 +1312,9 @@ export const threadView = (
       props: {
         // Keyed by message id: an older page added before the loaded rows
         // leaves the rows on screen in place.
-        keys: rows.map(row => row.key),
+        keys: rows.slice(held).map(row => row.key),
+        setSize: rows.length,
+        firstPosition: held + 1,
         itemSize: 48,
         dataset: chat.id,
         initialCount: 30,
@@ -1315,13 +1344,13 @@ export const threadView = (
       },
       onEmit: {
         Scrolled: ({ first, last, atEnd }) =>
-          detached && last >= rows.length - 3
+          detached && last + held >= rows.length - 3
             ? Message.ScrolledThreadEnd({ id: chat.id })
             : Message.ScrolledThread({
                 id: chat.id,
                 first,
                 atEnd,
-                ...seenBetween(rows, first, last, unseen),
+                ...seenBetween(rows, first + held, last + held, unseen),
               }),
       },
       view: virtualList =>
@@ -1335,13 +1364,14 @@ export const threadView = (
             virtualList
               .list(h.div.class('mx-auto w-full max-w-(--tg-column)'))
               .children(
-                virtualList.items.map(index =>
-                  virtualList
+                virtualList.items.map(place => {
+                  const index = place + held
+                  return virtualList
                     .item({
                       element: h.div.key(
                         rows[index]?.key ?? `${chat.id}:${index}`,
                       ),
-                      index,
+                      index: place,
                     })
                     .class(
                       index === rows.length - 1
@@ -1362,8 +1392,8 @@ export const threadView = (
                         rows[index] === unreadRow,
                         h,
                       ),
-                    ),
-                ),
+                    )
+                }),
               ),
           ),
     }),
