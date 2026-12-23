@@ -718,6 +718,7 @@ async fn handle_dispatch(
                     let mut cache = state.write().await;
                     cache.apply_ready(&ready);
                 }
+                rest.connected_anew();
                 rest.set_asks(required_action(&ready.required_action));
 
                 let _ = event_tx.send(LiveEvent::Connection {
@@ -787,6 +788,7 @@ async fn handle_dispatch(
             }
         }
         "RESUMED" => {
+            rest.connected_anew();
             let _ = event_tx.send(LiveEvent::Connection {
                 state: ConnectionState::Ready,
             });
@@ -985,8 +987,7 @@ async fn handle_dispatch(
         // Left, removed from, or ended: the DM or group DM goes; a server's
         // channel goes with its threads.
         "CHANNEL_DELETE" | "THREAD_DELETE" => {
-            if let (Some(server), Some(channel)) =
-                (data["guild_id"].as_str(), data["id"].as_str())
+            if let (Some(server), Some(channel)) = (data["guild_id"].as_str(), data["id"].as_str())
             {
                 let gone = state.write().await.forget_channel(server, channel);
                 for topic_id in gone {

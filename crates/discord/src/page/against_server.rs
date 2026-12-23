@@ -2,7 +2,7 @@
 //! over a plain WebSocket: what it does once Discord wants the person to do
 //! something first.
 
-use std::sync::atomic::AtomicI64;
+use std::sync::atomic::{AtomicBool, AtomicI64};
 
 use futures_util::{SinkExt, StreamExt};
 use serde_json::{json, Value};
@@ -44,6 +44,9 @@ struct Gateway {
     ready: Arc<Mutex<Value>>,
     /// The codes the client closed its connections with.
     closed: Arc<Mutex<Vec<Option<u16>>>>,
+    /// While true, REST is refused at the edge; how often it was asked so.
+    refuses: Arc<AtomicBool>,
+    refused: Arc<AtomicI64>,
     port: u16,
 }
 
@@ -64,6 +67,8 @@ impl Gateway {
             searched: Arc::default(),
             ready: Arc::new(Mutex::new(json!({}))),
             closed: Arc::default(),
+            refuses: Arc::default(),
+            refused: Arc::default(),
             port: listener.local_addr().expect("an address").port(),
         };
         let serving = gateway.clone();
@@ -128,7 +133,13 @@ impl Gateway {
             message
         };
         let theirs = |id: &str| from_ann("7", id);
-        let (status, answer) = if head.starts_with("GET /api/v9/channels/8/messages?") {
+        let (status, answer) = if self.refuses.load(Ordering::SeqCst) {
+            self.refused.fetch_add(1, Ordering::SeqCst);
+            (
+                "403 Forbidden",
+                json!({ "code": 40_333, "message": "internal network error" }),
+            )
+        } else if head.starts_with("GET /api/v9/channels/8/messages?") {
             // A full page, and not the end of them.
             let page = (1_001..=1_100).rev();
             let page: Vec<Value> = page.map(|id| from_ann("8", &id.to_string())).collect();
@@ -732,6 +743,48 @@ fn in_ghost_mode_nothing_is_told() {
 
 /// A chat opens where it was read to, also where that message is no more.
 #[test]
+fn refused_at_the_edge_nothing_more_is_asked_until_it_connects_again() {
+    block_on(async {
+        let root = saved_account("refused").await;
+        let (gateway, now) = (Gateway::new().await, Arc::new(AtomicI64::new(1_000)));
+        let accounts = gateway.accounts(&root, &now);
+        let rt = open(&accounts).await;
+        until(&rt, Connection::Ready).await;
+
+        gateway.refuses.store(true, Ordering::SeqCst);
+        for _ in 0..3 {
+            let why = accounts.messages("dc-1", "dc-1:7", None).await;
+            let why = why.expect_err("refused");
+            assert_eq!(
+                why,
+                "Discord refused this connection. A VPN or the network you are on can be the reason. Try again in a minute."
+            );
+        }
+        let sent = accounts.messages("dc-1", "dc-1:6", None).await;
+        assert!(sent.is_err(), "another chat waits too");
+        assert_eq!(gateway.refused.load(Ordering::SeqCst), 1);
+        assert_eq!(rt.connection(), Connection::Ready);
+
+        // Another network: the Gateway comes back, and so do the messages.
+        gateway.refuses.store(false, Ordering::SeqCst);
+        gateway.asked();
+        gateway.say.send(None).expect("connected");
+        hears(&gateway, &["resume"]).await;
+        let mut loaded = Err(String::new());
+        for _ in 0..1_000 {
+            loaded = accounts.messages("dc-1", "dc-1:7", None).await;
+            if loaded.is_ok() {
+                break;
+            }
+            tokio::time::sleep(SOON).await;
+        }
+        assert_eq!(loaded.expect("the messages").len(), 3);
+        accounts.close().await;
+        let _ = tokio::fs::remove_dir_all(&root).await;
+    });
+}
+
+#[test]
 fn a_chat_says_how_far_it_is_read() {
     block_on(async {
         let root = saved_account("read-to").await;
@@ -948,19 +1001,14 @@ fn a_server_changed_on_another_device_is_told() {
             }
             panic!("not told: {wanted}");
         };
-        told("GUILD_UPDATE", json!({ "id": "30", "name": "Den" }), "chat Den").await;
         told(
-            "CHANNEL_UPDATE",
-            channel("31", 0, "lobby"),
-            "topic lobby",
+            "GUILD_UPDATE",
+            json!({ "id": "30", "name": "Den" }),
+            "chat Den",
         )
         .await;
-        told(
-            "CHANNEL_CREATE",
-            channel("34", 0, "photos"),
-            "topic photos",
-        )
-        .await;
+        told("CHANNEL_UPDATE", channel("31", 0, "lobby"), "topic lobby").await;
+        told("CHANNEL_CREATE", channel("34", 0, "photos"), "topic photos").await;
         // The channel's thread goes with it.
         told("CHANNEL_DELETE", channel("32", 0, "plans"), "gone").await;
         let page = accounts.forum_topics("dc-1", "dc-1:30", None).await;

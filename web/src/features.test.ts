@@ -1610,6 +1610,20 @@ test('an open chat shows loading, failure with Retry, and no messages', () => {
       .expectMount(RecordButton({}))
       .expect(HtmlLocator.role('alert'))
       .toHaveText(/Could not load messages/)
+      .given(
+        UiStruct.evolve(opened('Failed'), {
+          faces: faces =>
+            faces.map(item => ({
+              ...item,
+              historyError: 'Discord refused this connection.',
+            })),
+        }),
+      )
+      .expectMount(SwipeGestures({ back: true, reply: true }))
+      .expectMount(EmojiField({ text: '' }))
+      .expectMount(RecordButton({}))
+      .expect(HtmlLocator.role('alert'))
+      .toHaveText(/Discord refused this connection\./)
       .click(HtmlLocator.role('button', { name: 'Retry' }))
       .resolve(LoadHistory, Message.LoadedHistory({ id: 'a:1', lines: [] }))
       .expect(HtmlLocator.role('region', { name: 'Open chat' }))

@@ -471,7 +471,7 @@ export const Message = UiSchema.TaggedEnum({
   FailedRefresh: {},
   CompletedDisconnect: {},
   // History: a page failed to load; Retry asks again.
-  FailedHistory: { id: Schema.String },
+  FailedHistory: { id: Schema.String, error: Schema.optional(Schema.String) },
   // The history around a message did not come.
   FailedAround: { id: Schema.String, messageId: Schema.String },
   ClickedRetryHistory: { id: Schema.String },

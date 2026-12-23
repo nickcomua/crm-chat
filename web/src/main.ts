@@ -108,6 +108,7 @@ import * as Ghost from './ghost'
 import { PersonGhost, isGhost } from './ghost'
 import * as Gifs from './gifs'
 import { GifPanel } from './gifsSchema'
+import { historyFailed, withoutHistory } from './historyFailure'
 import { moonIcon, sunIcon } from './icons'
 import * as Join from './join'
 import { InviteDialog, Membership, Requests, noRequests } from './joinLink'
@@ -1311,7 +1312,10 @@ export const LoadHistory = Command.make(
       Effect.catch(error =>
         Effect.succeed(
           before === undefined
-            ? Message.FailedHistory({ id: chatId })
+            ? Message.FailedHistory({
+                id: chatId,
+                ...historyFailed(error.cause),
+              })
             : Message.FailedOlderHistory({
                 id: chatId,
                 error: desktopFailure(error.cause),
@@ -6557,12 +6561,12 @@ export const update = AppDef.update({
       error: 'Could not load chats. Try refreshing again.',
     }),
   CompletedDisconnect: $ => $,
-  FailedHistory: ($, { id }) =>
+  FailedHistory: ($, { id, error }) =>
     $.evolve({
       seeking: seeking => Option.filter(seeking, at => at.chatId !== id),
       faces: faces =>
         faces.map(face =>
-          face.id === id ? { ...face, history: 'Failed' as const } : face,
+          face.id === id ? withoutHistory(face, error) : face,
         ),
     }),
   FailedAround: ($, { id, messageId }) => {
@@ -6582,7 +6586,7 @@ export const update = AppDef.update({
         ? $.evolve({
             faces: faces =>
               faces.map(item =>
-                item.id === id ? { ...item, history: 'Failed' as const } : item,
+                item.id === id ? withoutHistory(item, undefined) : item,
               ),
           })
         : $.evolve({ error: MESSAGE_NOT_FOUND })

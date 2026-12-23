@@ -34,6 +34,7 @@ pub mod properties;
 pub mod proto;
 pub mod qr;
 pub mod quiet;
+mod refused;
 pub mod remote_auth;
 pub mod requests;
 pub mod rest;

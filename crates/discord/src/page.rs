@@ -40,6 +40,7 @@ use tokio::sync::{Notify, RwLock};
 use twilight_model::channel::message::Embed;
 
 use crate::model::{self as dmodel, guess_mime};
+use crate::refused::why_not_loaded;
 use crate::server::right;
 use crate::session::SESSION_FILE;
 use crate::stickers::{self, ServerStickers};
@@ -1709,7 +1710,11 @@ impl AccountRuntime {
             }
             let page = match client.history(&chat_id, None, HISTORY_LIMIT).await {
                 Ok(page) => page,
-                Err(crate::Error::CaptchaRequired(_) | crate::Error::ActionRequired(_)) => break,
+                Err(
+                    crate::Error::CaptchaRequired(_)
+                    | crate::Error::ActionRequired(_)
+                    | crate::Error::EdgeRefused { .. },
+                ) => break,
                 Err(_) => continue,
             };
             let mut inner = self.inner.lock().expect("discord account lock");
@@ -3462,7 +3467,7 @@ impl Accounts {
         let page = client
             .history(&target.discord_target, before.map(base_id), HISTORY_LIMIT)
             .await
-            .map_err(|err| err.to_string())?;
+            .map_err(|err| why_not_loaded(&err))?;
 
         // `Client::history` returns newest first; the page contract expects
         // oldest first.
@@ -3546,7 +3551,7 @@ impl Accounts {
         let client = rt.connected().await?;
         let target = rt.resolve_target(chat_id)?;
         let found = client.around(&target.discord_target, message).await;
-        let shown = Self::shown(&rt, &target, &found.map_err(|err| err.to_string())?);
+        let shown = Self::shown(&rt, &target, &found.map_err(|err| why_not_loaded(&err))?);
         // The place read up to may be no message, or one deleted since: what
         // is around it shows where the unread ones begin.
         let read = client.last_read_message_id(&target.discord_target).await;
@@ -3572,7 +3577,7 @@ impl Accounts {
         Ok(Self::shown(
             &rt,
             &target,
-            &found.map_err(|err| err.to_string())?,
+            &found.map_err(|err| why_not_loaded(&err))?,
         ))
     }
 

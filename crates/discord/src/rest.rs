@@ -29,6 +29,7 @@ use crate::proto::rest::{
     MessageAttachmentRequest, MessageReferenceRequest, RefreshUrlsRequest, RefreshUrlsResponse,
     RemoteAuthLoginRequest, RemoteAuthLoginResponse, RenameChannelRequest,
 };
+use crate::refused::{self, Refusals};
 use crate::session::{now_unix_secs, Session, SessionStore};
 use crate::snowflake;
 use crate::tls;
@@ -73,6 +74,8 @@ pub struct RestClient {
     /// What Discord wants the person to do first, once it said so (the
     /// Gateway, or an answer here). Nothing is asked for the account then.
     asks: watch::Sender<Option<String>>,
+    /// While Discord's edge refuses this connection, nothing is asked.
+    refusals: Arc<std::sync::Mutex<Refusals>>,
     /// `API_BASE`; the tests have their own.
     pub(crate) api_base: String,
     /// The network half took the network away (`Network::lose_network`).
@@ -119,6 +122,7 @@ impl RestClient {
             timezone: "UTC".to_owned(),
             store: None,
             asks: watch::Sender::new(None),
+            refusals: Arc::default(),
             api_base: API_BASE.to_owned(),
             #[cfg(any(test, feature = "testing"))]
             lost: Arc::default(),
@@ -161,6 +165,7 @@ impl RestClient {
             timezone,
             store: None,
             asks: watch::Sender::new(None),
+            refusals: Arc::default(),
             api_base: API_BASE.to_owned(),
             #[cfg(any(test, feature = "testing"))]
             lost: Arc::default(),
@@ -199,6 +204,15 @@ impl RestClient {
     /// Discord says what it wants the person to do, or that it is nothing.
     pub(crate) fn set_asks(&self, action: Option<String>) {
         self.asks.send_replace(action);
+    }
+
+    /// The Gateway connected again: the network may be another one.
+    pub(crate) fn connected_anew(&self) {
+        self.refusals().connected_anew();
+    }
+
+    fn refusals(&self) -> std::sync::MutexGuard<'_, Refusals> {
+        self.refusals.lock().expect("discord refusals lock")
     }
 
     /// Changes the session in place (the token READY rotated, the auth
@@ -1204,6 +1218,10 @@ impl RestClient {
                 }
             }
 
+            if let Some(wait) = self.refusals().left(Instant::now()) {
+                return Err(Error::EdgeRefused { wait });
+            }
+
             let (headers, auth_token, cookie_header) = self.build_request_headers(auth).await?;
             let sent_token = auth_token.clone();
             let mut req = self.http.request(method.clone(), &url).headers(headers);
@@ -1226,6 +1244,7 @@ impl RestClient {
 
             let status = resp.status();
             if status.is_success() {
+                self.refusals().passed();
                 return Ok(resp);
             }
 
@@ -1241,6 +1260,17 @@ impl RestClient {
                 .and_then(|v| v.to_str().ok())
                 .and_then(|s| s.parse::<f64>().ok());
             let body_text = resp.text().await.unwrap_or_default();
+
+            if refused::is_refusal(status.as_u16(), &content_type, &body_text) {
+                let wait = self.refusals().refused(Instant::now());
+                eprintln!(
+                    "discord: {route_key} refused at the edge, nothing is asked for {} s: HTTP {status}: {}",
+                    wait.as_secs(),
+                    truncate(&body_text, 300)
+                );
+                return Err(Error::EdgeRefused { wait });
+            }
+            self.refusals().passed();
 
             if auth && wants_person(&body_text) {
                 let action = "verify".to_owned();
@@ -1289,7 +1319,7 @@ impl RestClient {
             }
 
             // Detect non-JSON Cloudflare / WAF / TLS blocks clearly.
-            if (status == StatusCode::FORBIDDEN || status == StatusCode::SERVICE_UNAVAILABLE)
+            if status == StatusCode::SERVICE_UNAVAILABLE
                 && !content_type.contains("application/json")
             {
                 return Err(Error::TlsOrCloudflareRejected {
