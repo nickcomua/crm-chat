@@ -5,9 +5,11 @@
 use std::path::PathBuf;
 use std::sync::Arc;
 
-use crm_chat_core::Network as Name;
+use crm_chat_core::{Network as Name, Presence};
 use crm_chat_mock_network::{MockNetwork, B_PHONE, C_PHONE};
+use crm_chat_network::peer::{Conversation, Peer};
 use crm_chat_network::{Error, Network, Result};
+use crm_chat_share::ghost::Rules;
 use crm_chat_share::{run, Hub};
 use serde_json::{json, Value};
 
@@ -202,4 +204,35 @@ async fn a_file_without_contacts_is_refused_and_a_network_that_cannot_says_so() 
         .as_str()
         .unwrap_or_default()
         .is_empty());
+}
+
+#[tokio::test]
+async fn ghost_mode_everywhere_hides_every_account_and_its_rules_are_kept() {
+    let hub = two("ghost").await;
+    let online = async |network: &MockNetwork| {
+        let view = network.peer_b().view(&Conversation::Direct).await;
+        view.expect("B's view").presence == Some(Presence::Online)
+    };
+    let told = |everywhere: bool| {
+        json!({
+            "everywhere": everywhere,
+            "on": ["w:7"],
+            "off": ["a:1"],
+            "accounts": [
+                { "network": "telegram", "account": "a" },
+                { "network": "whatsapp", "account": "w" },
+                // One this shell does not have is passed over.
+                { "network": "discord", "account": "d" },
+            ],
+        })
+    };
+    assert!(online(&hub.telegram).await && online(&hub.whatsapp).await);
+    hub.call("ghost_rules", told(true)).await;
+    assert!(!online(&hub.telegram).await && !online(&hub.whatsapp).await);
+    let rules = Rules::read(&hub.ghost().expect("file"));
+    assert!(rules.hold("a:2") && !rules.hold("a:1") && rules.hold("w:7"));
+    hub.call("ghost_rules", told(false)).await;
+    assert!(online(&hub.telegram).await && online(&hub.whatsapp).await);
+    let rules = Rules::read(&hub.ghost().expect("file"));
+    assert!(!rules.hold("a:2") && rules.hold("w:7"));
 }

@@ -291,6 +291,10 @@ export const translateIcon = <Message>(h: Html.H<Message>) =>
     'M4 5.5h9M8.5 4v1.5c0 4-2 7-5 8.5M6 9c1 2.4 3 4.2 5.5 5M13 20l3.8-9 3.7 9M14.3 17h5',
   )
 
+/** A voice message as text: an arrow into a letter. */
+export const speechIcon = <Message>(h: Html.H<Message>) =>
+  strokeIcon(h, 'M3 12h7M7.5 9l3 3-3 3M12.5 18.5l4.2-13 4.3 13M14 14.5h5.5')
+
 export const pinIcon = <Message>(h: Html.H<Message>) =>
   strokeIcon(h, 'M9 4h6l-1 5 3.5 3.5H6.5L10 9 9 4zM12 12.5V20')
 
@@ -539,3 +543,16 @@ export const networkIcon = <Message>(
       ),
     )
 }
+
+export const pencilIcon = <Message>(h: Html.H<Message>) =>
+  strokeIcon(h, 'M4 20l1-4.5L16 4.5l3.5 3.5L8.5 19 4 20zM13.5 7l3.5 3.5')
+
+/** A quarter turn clockwise. */
+export const turnIcon = <Message>(h: Html.H<Message>) =>
+  strokeIcon(h, 'M19.5 12a7.5 7.5 0 1 1-2.2-5.3L19.5 9M19.5 4v5h-5')
+
+export const mirrorIcon = <Message>(h: Html.H<Message>) =>
+  strokeIcon(h, 'M12 3v18M9 7v10H3.5zM15 7v10h5.5z')
+
+export const undoIcon = <Message>(h: Html.H<Message>) =>
+  strokeIcon(h, 'M8.5 5L4 9.5 8.5 14M4 9.5h10a5.5 5.5 0 0 1 0 11h-3')

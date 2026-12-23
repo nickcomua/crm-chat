@@ -61,6 +61,11 @@ impl Kept {
         })
     }
 
+    /// The encrypted chats' messages.
+    pub fn encrypted(&self) -> &History {
+        &self.history
+    }
+
     pub fn chats(&self) -> Vec<Chat> {
         chat_list(self.overview.chats.clone(), self.history.recent(), |id| {
             self.overview.names.get(id).cloned()

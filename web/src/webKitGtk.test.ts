@@ -47,7 +47,12 @@ test('what plays without sound is turned down in WebKitGTK, which freezes muted 
 test('a looping video is played again by the page in WebKitGTK, which freezes one that loops itself', () => {
   expect(looping(false)).toEqual({ loop: '' })
   expect(looping(true)).not.toHaveProperty('loop')
-  watchLoops(document, true)
+  // Without compositing, playing again can freeze the page: a GIF plays once.
+  const plain = document.implementation.createHTMLDocument()
+  const listens = vi.spyOn(plain, 'addEventListener')
+  watchLoops(plain, true, false)
+  expect(listens).not.toHaveBeenCalled()
+  watchLoops(document, true, true)
   const videos = [looping(true), {}].map(attributes => {
     const video = document.createElement('video')
     for (const [name, value] of Object.entries(attributes)) {

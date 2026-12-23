@@ -18,6 +18,7 @@ pub const COMMANDS: &[&str] = &[
     "set_role",
     "set_refused",
     "set_slow_mode",
+    "hide_online",
     // The account's settings (`settings.rs`).
     "devices",
     "end_device",
@@ -237,6 +238,11 @@ async fn call(n: &dyn Network, command: &str, a: &Args<'_>) -> Result<Value> {
                 .set_chat_theme(&a.id()?, &a.chat()?, a.opt::<String>("theme")?.as_deref())
                 .await?,
         ),
+        "hide_online" => json(
+            has(n.online_status(), v::HIDE_ONLINE)?
+                .hide_online(&a.id()?, &a.chat()?, a.req("hidden")?)
+                .await?,
+        ),
         "transcribe" => json(
             has(n.speech(), v::SPEECH_TO_TEXT)?
                 .transcribe(&a.id()?, &a.chat()?, &a.text("messageId")?)
@@ -269,7 +275,7 @@ mod tests {
             "key": "photo", "rule": {"audience": "nobody"}, "clear": {},
             "list": {"proxies": []}, "url": "", "password": "", "email": "",
             "proxy": {"kind": "http", "server": "192.0.2.1", "port": 1},
-            "code": "", "passkey": "p", "server": "proxy.example.org",
+            "code": "", "passkey": "p", "server": "proxy.example.org", "hidden": true,
         }));
         for command in COMMANDS {
             let answer = answer(&network, command, &given).await.expect(command);

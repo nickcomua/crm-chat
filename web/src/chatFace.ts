@@ -239,6 +239,8 @@ export type ChatLine = typeof ChatLine.Type
 
 /** A tab of a chat's profile: Saved Messages' chats, or shared media. */
 export const SharedTab = Schema.Literals([
+  // Who is in a group (people.ts).
+  'members',
   'chats',
   'messages',
   'media',
@@ -516,6 +518,7 @@ export const Presence = UiSchema.TaggedEnum({
   Recently: {},
   LastWeek: {},
   LastMonth: {},
+  LongAgo: {},
   Hidden: {},
 })
 export type Presence = typeof Presence.Type
@@ -553,8 +556,10 @@ export const presenceLabel = (
       return 'last seen within a week'
     case 'LastMonth':
       return 'last seen within a month'
-    case 'Hidden':
+    case 'LongAgo':
       return 'last seen a long time ago'
+    case 'Hidden':
+      return ''
   }
 }
 

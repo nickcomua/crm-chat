@@ -11,7 +11,7 @@ use crm_chat_account_kit::{
     async_trait, crowd, files, Accounts, Client, DeleteScope, End, Features, Hub, Identity,
     OutFile, Outgoing, Protocol, Sent,
 };
-use crm_chat_core::{Activity, Entity, MediaKind, Person, PhotoPage, Relation};
+use crm_chat_core::{Activity, Entity, MediaKind, MemberPage, Person, PhotoPage, Relation};
 use crm_chat_network::paste::Wanted;
 use crm_chat_network::{Error, LoginKind, LoginPage, Result, WindowLogin};
 use crm_chat_web_session::{now, Session};
@@ -23,7 +23,7 @@ use uuid::Uuid;
 use crate::convert::{self, list_of, text_of, time_of};
 use crate::stream::{Heard, Stream};
 use crate::urn;
-use crate::web::{self, quoted, Failed, Web, SITE};
+use crate::web::{self, quoted, Beat, Failed, Web, SITE};
 
 pub const LOGIN_PAGE: &str = "https://www.linkedin.com/login";
 /// Whose cookies are the session.
@@ -87,6 +87,7 @@ static FEATURES: Features = Features {
     people: true,
     // The picture someone has now: LinkedIn shows no earlier ones.
     photos: true,
+    group_members: true,
     ..Features::NONE
 };
 
@@ -332,17 +333,33 @@ impl Online {
         }
     }
 
+    /// The heartbeats show the account as active: an account that stays
+    /// hidden sends none, and ends those it was sending.
     async fn beat(&self, session: &str) -> Failed {
-        let mut first = true;
+        let mut hidden = self.hub.hidden();
+        let mut beating = false;
         loop {
-            match self.web.beat(session, &self.mailbox(), first).await {
-                Err(failed @ (Failed::LoggedOut | Failed::Action(_))) => return failed,
-                Err(failed) => {
-                    tracing::debug!("a heartbeat was not taken: {}", Error::from(failed));
+            let hide = *hidden.borrow_and_update();
+            let beat = match (hide, beating) {
+                (false, false) => Some(Beat::First),
+                (false, true) => Some(Beat::Further),
+                (true, true) => Some(Beat::Last),
+                (true, false) => None,
+            };
+            if let Some(beat) = beat {
+                match self.web.beat(session, &self.mailbox(), beat).await {
+                    Err(failed @ (Failed::LoggedOut | Failed::Action(_))) => return failed,
+                    Err(failed) => {
+                        tracing::debug!("a heartbeat was not taken: {}", Error::from(failed));
+                    }
+                    Ok(()) => beating = beat != Beat::Last,
                 }
-                Ok(()) => first = false,
             }
-            tokio::time::sleep(self.second * 60).await;
+            tokio::select! {
+                // One that was not taken is said again, the last one too.
+                () = tokio::time::sleep(self.second * 60) => {}
+                _ = hidden.changed() => {}
+            }
         }
     }
 
@@ -394,6 +411,7 @@ impl Online {
         }
         self.hub.chat(&chat, |row| {
             convert::chat(row, conversation, &others);
+            row.extra["people"] = people.iter().map(convert::person).collect();
             if !row.group {
                 row.photo = photo.or(row.photo);
                 if let [(with, _)] = &others[..] {
@@ -1021,6 +1039,34 @@ impl Client for Online {
             .member(user)
             .ok_or_else(|| Error::new("LinkedIn has not shown this person here yet"))?;
         self.someone(user, &member)
+    }
+
+    /// As LinkedIn last listed the conversation. A group listed before the
+    /// app kept who is in it is asked for again, with all the others.
+    async fn group_members(&self, chat: &str, _from: Option<&str>) -> Result<MemberPage> {
+        let people = || -> Result<Vec<String>> {
+            let row = self.hub.find_chat(chat)?;
+            let people = row.map(|mut row| row.extra["people"].take());
+            Ok(people
+                .and_then(|people| serde_json::from_value(people).ok())
+                .unwrap_or_default())
+        };
+        let mut found = people()?;
+        if found.is_empty() {
+            self.hub.keep(TOKEN, "")?;
+            self.sync().await?;
+            found = people()?;
+        }
+        if found.is_empty() {
+            return Err(Error::new("LinkedIn did not say who is in this group"));
+        }
+        let mut members = self.hub.members(&found)?;
+        for member in &mut members {
+            if let Some(known) = self.member(&member.person.user) {
+                member.person = self.someone(&member.person.user, &known)?;
+            }
+        }
+        Ok(MemberPage::whole(members))
     }
 
     async fn user_of_chat(&self, chat: &str) -> Result<Option<String>> {

@@ -349,6 +349,25 @@ impl Live {
         self.with(|state, viewer| state.previews(viewer))
     }
 
+    /// The messages here holding `query` (`State::search`).
+    pub fn search(&self, chat: Option<&str>, query: &str, sender: Option<&str>) -> Vec<core::FoundMessage> {
+        self.with(|state, viewer| {
+            let sender = match sender {
+                None => None,
+                Some("me") => Some(viewer.me),
+                Some(sender) => match sender.strip_prefix("user:").unwrap_or(sender).parse() {
+                    Ok(sender) => Some(sender),
+                    Err(_) => return Vec::new(),
+                },
+            };
+            state.search(viewer, chat, query, sender)
+        })
+    }
+
+    pub fn writers(&self, chat: &str, query: &str) -> Vec<core::Sender> {
+        self.with(|state, viewer| state.writers(viewer.me, chat, query))
+    }
+
     /// Someone from the chats, as TikTok named them.
     pub fn person(&self, user: i64) -> Option<core::Person> {
         self.with(|state, viewer| state.person(viewer, user))
@@ -357,6 +376,10 @@ impl Live {
     /// Who a private chat is with.
     pub fn person_of_chat(&self, chat: &str) -> Option<core::Person> {
         self.with(|state, viewer| state.peer_of(viewer.me, chat).and_then(|user| state.person(viewer, user)))
+    }
+
+    pub fn members(&self, chat: &str) -> Option<core::MemberPage> {
+        self.with(|state, viewer| state.members(viewer, chat))
     }
 
     /// The row of the private chat with `user`, when there is one.

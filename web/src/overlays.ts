@@ -63,6 +63,7 @@ import { isLottie } from './lottie'
 import { type Model, isServerId, lineIn } from './main'
 import { animatedSticker } from './mediaView'
 import { Message } from './message'
+import { chatSearchKey } from './messageInfo'
 import {
   accountOfChat,
   canInChat,
@@ -81,6 +82,7 @@ import {
   senderOf,
 } from './senderSearch'
 import { SIDE_SCROLL } from './sideScroll'
+import { speechSettings } from './speechView'
 import { stickerPanel } from './stickerShelf'
 import { switchRow } from './switchRow'
 import type { StickerItem } from './telegram'
@@ -983,7 +985,7 @@ export const packDialog = (model: Model, h: Html.H<Message>) => {
 
 const settingsTabs = (model: Model, h: Html.H<Message>) =>
   h.div
-    .class('mb-2 flex shrink-0 gap-1 border-b border-tg-border')
+    .class('mb-2 flex shrink-0 gap-1 overflow-x-auto border-b border-tg-border')
     .attrs({ role: 'tablist', 'aria-label': 'Settings' })
     .children(
       SettingsTab.literals.map(tab => {
@@ -1042,7 +1044,9 @@ export const settingsDialog = (model: Model, h: Html.H<Message>) =>
                   ? accountsPage(model, h)
                   : model.settingsTab === 'Contacts'
                     ? contactsSettings(model, h)
-                    : generalSettings(model, h),
+                    : model.settingsTab === 'Transcription'
+                      ? speechSettings(model, h)
+                      : generalSettings(model, h),
               ),
           ),
       )
@@ -1416,18 +1420,28 @@ export const chatSearchBar = (model: Model, chat: Chat, h: Html.H<Message>) => {
   // picker counts nothing.
   const picking = search.picking === true
   const firstMember = pickerMembers(model)[0]
+  const words = search.query.trim()
+  // What is typed has been searched for, here.
+  const current =
+    search.chatId === chat.id &&
+    search.searched === chatSearchKey(words, search.sender)
+  const whole = canInChat(model, chat.id, 'wholeSearch')
   const count =
-    picking || (search.query.trim() === '' && search.sender === undefined)
+    picking || (words === '' && search.sender === undefined)
       ? ''
-      : search.status === 'Loading'
-        ? 'Searching…'
-        : search.status === 'Failed'
-          ? 'Could not search'
-          : results.length === 0 && search.status === 'Done'
-            ? 'No results'
-            : results.length === 0
-              ? ''
-              : `${search.index + 1} of ${results.length}`
+      : !current && words !== '' && canInChat(model, chat.id, 'searchOnEnter')
+        ? 'Press Enter'
+        : search.status === 'Loading'
+          ? 'Searching…'
+          : search.status === 'Failed'
+            ? 'Could not search'
+            : results.length === 0 && search.status === 'Done'
+              ? whole
+                ? 'No results'
+                : 'No results on this device'
+              : results.length === 0
+                ? ''
+                : `${search.index + 1} of ${results.length}`
   // Keyed: the "from:" chip and the member picker come and go before and
   // after the field, which must keep its focus.
   return h.div
@@ -1450,7 +1464,11 @@ export const chatSearchBar = (model: Model, chat: Chat, h: Html.H<Message>) => {
         )
         .attrs({
           type: 'search',
-          placeholder: picking ? 'Search members' : 'Search this chat',
+          placeholder: picking
+            ? 'Search members'
+            : whole
+              ? 'Search this chat'
+              : 'Search on this device',
           'aria-label': picking ? 'Search members' : 'Search messages',
         })
         .value(search.query)
@@ -1462,7 +1480,13 @@ export const chatSearchBar = (model: Model, chat: Chat, h: Html.H<Message>) => {
               ? firstMember === undefined
                 ? undefined
                 : Message.ChoseSearchSender({ sender: firstMember })
-              : Message.SteppedChatResult({ step: shift ? -1 : 1 }),
+              : current && search.status !== 'Failed'
+                ? Message.SteppedChatResult({ step: shift ? -1 : 1 })
+                : Message.ChatSearchPaused({
+                    chatId: chat.id,
+                    query: search.query,
+                    entered: true,
+                  }),
         ),
       h.span
         .key('count')

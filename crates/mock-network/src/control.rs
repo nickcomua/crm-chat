@@ -479,6 +479,18 @@ async fn world(network: &MockNetwork, op: &str, body: Value) -> Result<Value> {
             })?;
             json!({})
         }
+        // A's next `times` sends take `seconds` to reach the network.
+        "slow_send" => {
+            let times: usize = arg_or(&body, "times", 1)?;
+            let seconds: f64 = arg(&body, "seconds")?;
+            let slow = Duration::try_from_secs_f64(seconds)
+                .map_err(|error| Error::new(error.to_string()))?;
+            network.write(|state| {
+                state.rt.slow_sends = std::iter::repeat_n(slow, times).collect();
+                Ok(())
+            })?;
+            json!({})
+        }
         // The same for A's next edit, deletion, pin, reaction, own bio or setting.
         "refuse" => {
             let what: String = arg(&body, "what")?;

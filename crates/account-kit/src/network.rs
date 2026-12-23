@@ -7,9 +7,9 @@ use crm_chat_core::{
 };
 use crm_chat_network::{
     async_trait, Albums, Archive, AutoDelete, BlockedList, CarrierTexts, Contacts, DeleteChats,
-    Deletes, Devices, Edits, Error, Forwards, GroupAdmin, Joining, Jump, LoginInput, LoginKind,
-    LoginMethod, LoginPage, MarkUnread, Markup, MatchContacts, MessagePins, Moderation, Mute,
-    Network, OwnBio, OwnPhotos, OwnProfile, People, PinChats, Polls, Posts, ProfilePhotos,
+    Deletes, Devices, Edits, Error, Forwards, GroupAdmin, GroupMembers, Joining, Jump, LoginInput,
+    LoginKind, LoginMethod, LoginPage, MarkUnread, Markup, MatchContacts, MessagePins, Moderation,
+    Mute, Network, OwnBio, OwnPhotos, OwnProfile, People, PinChats, Polls, Posts, ProfilePhotos,
     Profiles, Requests, Resend, Result, SavedMessages, Search, SimCards, Stickers, Stories, Typing,
     WindowLogin, WriteRules,
 };
@@ -82,6 +82,10 @@ impl<P: Protocol> Network for Accounts<P> {
 
     async fn try_again(&self, id: &str) -> Result<()> {
         Accounts::try_again(self, id).await
+    }
+
+    async fn stay_hidden(&self, id: &str, hidden: bool) -> Result<()> {
+        self.live(id)?.hub.hide(hidden)
     }
 
     async fn chat_previews(&self, id: &str) -> Result<Vec<ChatPreview>> {
@@ -371,6 +375,10 @@ impl<P: Protocol> Network for Accounts<P> {
         self.protocol.features().own_photos.then_some(self as _)
     }
 
+    fn member_lists(&self) -> Option<&dyn GroupMembers> {
+        self.protocol.features().group_members.then_some(self as _)
+    }
+
     fn bio(&self) -> Option<&dyn OwnBio> {
         self.protocol.features().own_bio.map(|_| self as _)
     }
@@ -541,6 +549,10 @@ impl<P: Protocol> Jump for Accounts<P> {
 /// Search in what this device holds; none of these networks is asked.
 #[async_trait]
 impl<P: Protocol> Search for Accounts<P> {
+    fn whole(&self) -> bool {
+        false
+    }
+
     async fn search_chats(&self, id: &str, query: &str) -> Result<Vec<FoundChat>> {
         let query = query.trim().to_lowercase();
         if query.is_empty() {

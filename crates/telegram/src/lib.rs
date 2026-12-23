@@ -54,6 +54,8 @@ mod polls;
 mod privacy;
 mod profile;
 mod proxy;
+#[cfg(test)]
+mod proxy_trace;
 mod push;
 #[cfg(not(target_os = "emscripten"))]
 mod quit;
@@ -160,6 +162,9 @@ enum Phase {
 }
 
 struct Slot {
+    /// Where the proxies are kept. Not the directory's parent: that one is
+    /// resolved, and an account's folder may be a link to another place.
+    root: PathBuf,
     directory: PathBuf,
     api_id: i32,
     api_hash: String,
@@ -1775,6 +1780,7 @@ impl Client {
         self.shared.slots.lock().expect("slots").insert(
             client_id,
             Slot {
+                root: self.root.clone(),
                 directory,
                 api_id,
                 api_hash: api_hash.to_owned(),
@@ -2015,7 +2021,7 @@ fn apply_parameter_response(shared: &Shared, client_id: i32, response: Result<()
 }
 
 async fn send_parameters(shared: &Shared, client_id: i32) {
-    let (directory, api_id, api_hash) = {
+    let (root, directory, api_id, api_hash) = {
         let mut slots = shared.slots.lock().expect("slots");
         let Some(slot) = slots.get_mut(&client_id) else {
             return;
@@ -2024,14 +2030,18 @@ async fn send_parameters(shared: &Shared, client_id: i32) {
             return;
         }
         slot.parameters_sent = true;
-        (slot.directory.clone(), slot.api_id, slot.api_hash.clone())
+        (
+            slot.root.clone(),
+            slot.directory.clone(),
+            slot.api_id,
+            slot.api_hash.clone(),
+        )
     };
     // The proxy goes first: TDLib takes requests made before its parameters
     // while it starts (`proxy.rs`).
-    let root = directory.parent().unwrap_or(&directory);
     let through = async {
         if !cfg!(target_os = "emscripten") {
-            proxy::at_start(shared, root, client_id).await;
+            proxy::at_start(shared, &root, client_id).await;
         }
     };
     let ((), response) = tokio::join!(through, start(&directory, api_id, api_hash, client_id));
@@ -2525,6 +2535,7 @@ mod tests {
         shared.slots.lock().expect("slots").insert(
             client_id,
             Slot {
+                root: Path::new("/tmp").to_path_buf(),
                 directory: Path::new("/tmp/crm-chat-tdlib-test").to_path_buf(),
                 api_id: 1,
                 api_hash: "0123456789abcdef0123456789abcdef".into(),

@@ -21,14 +21,16 @@ use crm_chat_account_kit::{
 };
 use crm_chat_core::{
     Activity, BioRule, ChatProfile, Contact, ContactMatch, DetailChange, DeviceList, Entity,
-    InviteInfo, MediaKind, MemberRight, Named, OwnDetails, Person, PersonAction, PhotoPage, Role,
-    Sender, ServiceEvent, StickerPack, StickerSpec, Story, StoryAuthor, WriteRule,
+    InviteInfo, MediaKind, MemberPage, MemberRight, MemberRole, Named, OwnDetails, Person,
+    PersonAction, PhotoPage, Role, Sender, ServiceEvent, StickerPack, StickerSpec, Story,
+    StoryAuthor, WriteRule,
 };
 use crm_chat_network::{Error, LoginKind, LoginMethod, Markup, Result};
 use futures::future::LocalBoxFuture;
 use futures::StreamExt;
 use presage::libsignal_service::configuration::SignalServers;
 use presage::libsignal_service::content::{Content, ContentBody};
+use presage::libsignal_service::groups_v2::Role as GroupRole;
 use presage::libsignal_service::prelude::{
     AttachmentPointer, GroupMasterKey, GroupSecretParams, MessageSenderError, ProtobufMessage,
     ServiceError, Uuid,
@@ -137,6 +139,7 @@ static FEATURES: Features = Features {
     devices: true,
     own_details: true,
     blocked_list: true,
+    group_members: true,
     // "About"; the limit as Signal's apps have it (from memory).
     own_bio: Some(BioRule::line(140)),
     ..Features::NONE
@@ -760,6 +763,38 @@ impl Client for SignalClient {
                     ..ChatProfile::default()
                 }),
             )
+        })
+        .await
+    }
+
+    /// Who is in a group, from what this device keeps of it.
+    async fn group_members(&self, chat: &str, _from: Option<&str>) -> Result<MemberPage> {
+        let chat = chat.to_owned();
+        self.on(move |worker| async move {
+            let Thread::Group(key) = worker.thread(&chat)? else {
+                return Err(Error::new("This is not a group"));
+            };
+            let group = worker.store.group(key).await;
+            let group = group.map_err(|error| Error::new(error.to_string()))?;
+            let group =
+                group.ok_or_else(|| Error::new("This device does not have the group yet"))?;
+            let ids: Vec<String> = group
+                .members
+                .iter()
+                .map(|member| member.aci.service_id_string())
+                .collect();
+            let mut members = worker.hub.members(&ids)?;
+            for (member, of) in members.iter_mut().zip(&group.members) {
+                if of.role == GroupRole::Administrator {
+                    member.role = MemberRole::Admin;
+                }
+                // Those in this device's contacts can be opened and blocked
+                // as anywhere else.
+                if let Ok(row) = worker.contact(&member.person.user) {
+                    member.person = worker.person_of(&row);
+                }
+            }
+            Ok(MemberPage::whole(members))
         })
         .await
     }

@@ -1999,6 +1999,79 @@ mod tests {
         let _ = std::fs::remove_dir_all(&root);
     }
 
+    /// Search looks through what this device has, and opens the chat there.
+    #[tokio::test]
+    async fn a_message_is_found_on_this_device_and_opened() {
+        use whatsapp_rust::proto_helpers::MessageBuilderExt;
+        use whatsapp_rust::waproto::{codec, whatsapp as wa};
+        const TEAM: &str = "120363000000000001@g.us";
+        let root = root();
+        let (accounts, live) = open(&root).await;
+        let put = |chat: &str, id: &str, sender: &str, ts: i64, text: &str| MessageRow {
+            chat: chat.into(),
+            id: id.into(),
+            sender: sender.into(),
+            from_me: sender.is_empty() && chat == TEAM,
+            ts,
+            receipt: model::Receipt::None,
+            edited_text: None,
+            deleted: false,
+            server_id: None,
+            body: codec::message_to_vec(&wa::Message::text(text)),
+        };
+        live.whatsapp
+            .inner
+            .store
+            .write(|db| {
+                db.ensure_chat(TEAM, ChatKind::Group)?;
+                for n in 0..2_500 {
+                    let ts = 1_700_000_100 + n;
+                    db.insert_message(&put(SAM, &format!("n{n}"), "", ts, "noise"))?;
+                }
+                db.insert_message(&put(SAM, "s1", "", 1_700_000_050, "Рахунок за каву"))?;
+                db.insert_message(&put(TEAM, "t1", SAM, 1_700_000_060, "РАХУНОК?"))?;
+                db.insert_message(&put(TEAM, "t2", "", 1_700_000_070, "рахунок тут"))?;
+                db.insert_message(&put(TEAM, "t3", SAM, 1_700_000_080, "рахунок назад"))?;
+                db.edit_message(SAM, "n9", "a new bill")?;
+                db.mark_deleted(TEAM, &["t3".to_owned()])?;
+                Ok(())
+            })
+            .expect("messages");
+        let ids = |found: &[core::FoundMessage]| {
+            let ids = found.iter().map(|found| found.message.id.clone());
+            ids.collect::<Vec<_>>()
+        };
+        let (sam, team) = (format!("a:{SAM}"), format!("a:{TEAM}"));
+        let everywhere = accounts.search_messages("a", " рахунок ").await.unwrap();
+        assert_eq!(ids(&everywhere), ["t2", "t1", "s1"]);
+        assert_eq!(everywhere[2].chat_id, sam);
+        let edited = accounts.search_messages("a", "NEW bill").await.unwrap();
+        assert_eq!(ids(&edited), ["n9"]);
+        assert!(accounts.search_messages("a", " ").await.unwrap().is_empty());
+        let from = async |sender: &str| {
+            let found = accounts
+                .search_chat_from("a", &team, "", Some(sender))
+                .await
+                .unwrap();
+            found.into_iter().map(|m| m.id).collect::<Vec<_>>()
+        };
+        assert_eq!(from(SAM).await, ["t1"]);
+        assert_eq!(from("me").await, ["t2"]);
+        assert_eq!(from("15551112222@s.whatsapp.net").await, ["t2"]);
+
+        let around = accounts.messages_around("a", &sam, "s1").await.unwrap();
+        assert_eq!(around[0].id, "m1");
+        assert_eq!(around[1].id, "s1");
+        assert_eq!(around.len(), 42);
+        let next = accounts
+            .messages_after("a", &sam, &around[41].id)
+            .await
+            .unwrap();
+        assert_eq!(next[0].id, "n40");
+        assert!(accounts.messages_around("a", &sam, "x").await.is_err());
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
     #[tokio::test]
     async fn a_temporary_failure_is_not_a_logout() {
         let root = root();
