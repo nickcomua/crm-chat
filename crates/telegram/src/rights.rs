@@ -261,10 +261,20 @@ pub(crate) fn row(
         rule_in(&chat, standings.of(client_id, &chat.r#type)).closed
     };
     let words = crate::service::row_words(shared, &chat, me);
+    let by = match &chat.last_message {
+        Some(last) if words.is_none() => {
+            let kind = crate::chat_kind(&chat.r#type, me);
+            ChatPreview::by(&kind, last.is_outgoing, || {
+                crate::service::name_in(shared, &chat, &last.sender_id)
+            })
+        }
+        _ => None,
+    };
     let row = chat_row(account, chat, me);
     ChatPreview {
         closed,
         text: words.unwrap_or(row.text),
+        by,
         ..row
     }
 }

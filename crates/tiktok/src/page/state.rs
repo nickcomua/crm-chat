@@ -396,6 +396,7 @@ impl State {
         Some(core::ChatPreview {
             id: viewer.chat_id(&chat.info.id),
             text: short_text(last),
+            by: core::ChatPreview::by(&kind(&chat.info), mine, || self.name(last.sender).unwrap_or_default()),
             date: seconds(last.created),
             unread: i32::try_from(chat.info.unread).unwrap_or(i32::MAX),
             mentions: 0,

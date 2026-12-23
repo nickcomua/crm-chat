@@ -270,6 +270,23 @@ pub(crate) fn row_words(shared: &Shared, chat: &types::Chat, me: i64) -> Option<
     Some(message.text)
 }
 
+/// The name of who wrote a group's message, as far as it is known: a
+/// member's, or the group's for an anonymous admin.
+pub(crate) fn name_in(
+    shared: &Shared,
+    chat: &types::Chat,
+    sender: &enums::MessageSender,
+) -> String {
+    match sender {
+        enums::MessageSender::User(user) => {
+            let names = shared.people.0.lock().expect("people");
+            names.get(&user.user_id).cloned().unwrap_or_default()
+        }
+        enums::MessageSender::Chat(from) if from.chat_id == chat.id => chat.title.clone(),
+        enums::MessageSender::Chat(_) => String::new(),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

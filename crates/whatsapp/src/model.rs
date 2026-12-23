@@ -52,6 +52,12 @@ pub struct Chat {
     /// The last message's text, or what it carries ("Photo", "Voice
     /// message"); "" when the chat has no message here yet.
     pub text: String,
+    /// Who wrote it, in a group ("" for this account, and when unknown).
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub last_by: String,
+    /// It is this account's.
+    #[serde(default)]
+    pub last_outgoing: bool,
     /// The last message's time (Unix seconds), or the chat's own time.
     pub date: i64,
     /// Unread incoming messages, as WhatsApp counts them.

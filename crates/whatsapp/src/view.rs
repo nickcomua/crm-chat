@@ -122,6 +122,17 @@ pub fn chat(db: &Db<'_>, row: &ChatRow) -> rusqlite::Result<Chat> {
         title: chat_title(db, row)?,
         kind: row.kind,
         text,
+        last_by: match &last {
+            Some(message)
+                if row.kind == ChatKind::Group
+                    && !message.from_me
+                    && !message.sender.is_empty() =>
+            {
+                person_name(db, &message.sender)?
+            }
+            _ => String::new(),
+        },
+        last_outgoing: last.as_ref().is_some_and(|message| message.from_me),
         date: last
             .as_ref()
             .map_or(row.last_ts, |message| message.ts.max(row.last_ts)),
@@ -341,6 +352,11 @@ mod tests {
                 let view = super::message(db, &db.message(group, "m1")?.unwrap(), ChatKind::Group)?;
                 assert_eq!(view.sender.unwrap().name, "Pat");
                 assert_eq!(view.text, "hello group");
+                let listed = super::chat(db, &db.chat(group)?.unwrap())?;
+                assert_eq!(
+                    (listed.last_by.as_str(), listed.last_outgoing),
+                    ("Pat", false)
+                );
                 assert_eq!(
                     view.reactions,
                     [

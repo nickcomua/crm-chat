@@ -167,6 +167,16 @@ pub fn chat_from(thread: &api::Thread, people: &mut People) -> Chat {
         read_outbox,
         read_at_ms: my_watermark.unwrap_or_default(),
         last_outgoing: newest_shown.is_some_and(|m| m.sender_fbid == people.me),
+        last_by: last
+            .filter(|m| !m.is_reaction_log())
+            .and_then(|m| {
+                if m.sender_fbid == people.me {
+                    return Some(crm_chat_core::ChatPreview::ME.to_owned());
+                }
+                let user = people.users.get(&m.sender_fbid)?;
+                Some(user.shown_name().to_owned())
+            })
+            .unwrap_or_default(),
         legacy_id: thread.thread_id.clone().unwrap_or_default(),
     }
 }
@@ -583,6 +593,22 @@ mod tests {
         let new = r#"{"node":{"message_id":"mid.$n","sender_fbid":"17000000000000002","timestamp_ms":"2500","content_type":"TEXT","text_body":"new"}}"#;
         assert!(!chat_from(&thread(&format!("{reaction},{read}")), &mut people).unread);
         assert!(chat_from(&thread(&format!("{reaction},{new}")), &mut people).unread);
+    }
+
+    #[test]
+    fn a_groups_row_names_who_wrote_its_newest_message() {
+        let mut people = people();
+        let mut by = |sender: &str, kind: &str| {
+            let thread: api::Thread = serde_json::from_str(&format!(
+                r#"{{"thread_fbid":"9","is_group":true,"users":[{{"id":"2002","username":"bob","full_name":"Bob","interop_messaging_user_fbid":"17000000000000002"}}],"slide_read_receipts":[],"slide_messages":{{"edges":[{{"node":{{"message_id":"mid.$t","sender_fbid":"{sender}","timestamp_ms":"1999","content_type":"{kind}","text_body":"hi"}}}}]}}}}"#
+            ))
+            .unwrap();
+            chat_from(&thread, &mut people).last_by
+        };
+        assert_eq!(by("17000000000000002", "TEXT"), "Bob");
+        assert_eq!(by("18000000000000001", "TEXT"), "You");
+        // Somebody the thread does not list: nobody is named.
+        assert_eq!(by("17000000000000099", "TEXT"), "");
     }
 
     #[test]

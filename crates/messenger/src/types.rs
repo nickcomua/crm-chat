@@ -95,6 +95,9 @@ pub struct Chat {
     /// row).
     #[serde(default)]
     pub last_outgoing: bool,
+    /// Who else wrote it ("" when unknown).
+    #[serde(default)]
+    pub last_by: String,
     /// In the archive rather than the inbox.
     #[serde(default)]
     pub archived: bool,

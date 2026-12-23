@@ -374,6 +374,9 @@ export const StoredFace = Schema.Struct({
   id: Schema.String,
   time: Schema.String,
   preview: Schema.String,
+  // Who wrote what the preview says, in a group: "You" for this account.
+  // Absent where the row names nobody.
+  by: Schema.optional(Schema.String),
   unread: Schema.Number,
   receipt: Schema.Literals(['none', 'sent', 'delivered', 'read']),
   lines: Schema.Array(ChatLine),
@@ -436,6 +439,7 @@ export type StoredFace = typeof StoredFace.Type
 export type ChatFace = {
   readonly time: string
   readonly preview: string
+  readonly by?: string | undefined
   readonly unread: number
   readonly receipt: 'none' | 'sent' | 'delivered' | 'read'
   readonly lines: ReadonlyArray<ChatLine>
