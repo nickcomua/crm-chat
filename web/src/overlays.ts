@@ -13,7 +13,6 @@ import { accountName, accountsPage } from './accountManager'
 import { SettingsTab } from './accountManagerSchema'
 import { connectionLine } from './accountTrouble'
 import { contactsSettings } from './addressBookView'
-import { closedChat } from './carriage'
 import {
   type BackfillStatus,
   type ChatLine,
@@ -84,6 +83,7 @@ import { stickerPanel } from './stickerShelf'
 import { switchRow } from './switchRow'
 import type { StickerItem } from './telegram'
 import { looping, silent } from './webKitGtk'
+import { closedChat, closedToReactions } from './writing'
 
 const menuClass =
   'animate-menu-in rounded-xl bg-tg-menu py-1.5 text-tg-text shadow-[0_0.25rem_1rem_rgba(0,0,0,0.35)] backdrop-blur-[12px]'
@@ -145,13 +145,12 @@ export const messageMenu = (model: Model, h: Html.H<Message>) => {
     return null
   }
   const loaded = Option.getOrUndefined(actions)
-  const chat = model.accounts
-    .find(account => account.id === model.selectedAccountId)
-    ?.chats.find(known => known.id === chatId)
   // Nothing can be written there, and a reaction may go as a text of its own.
-  const closed = closedChat(model, chatId) !== undefined
-  const reactions = closed ? [] : (loaded?.reactions ?? QUICK_REACTIONS)
-  const canReply = !closed && (loaded?.canReply ?? chat?.kind !== 'Channel')
+  const closed = closedChat(model, chatId)
+  const reactions = closedToReactions(closed)
+    ? []
+    : (loaded?.reactions ?? QUICK_REACTIONS)
+  const canReply = closed === undefined && (loaded?.canReply ?? true)
   const canEdit =
     loaded?.canEdit ??
     (line.mine && (line.media === undefined || line.media.kind !== 'sticker'))

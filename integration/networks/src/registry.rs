@@ -136,6 +136,23 @@ pub fn registry() -> Vec<Entry> {
             also: &[DELETE_FOR_BOTH, MEDIA_CAPTIONS],
             hands: Some(crate::hands::telegram),
         },
+        #[cfg(feature = "agpl-signal")]
+        Entry {
+            // `a/`, `b/`: one linked device each (`account.json` in it, as
+            // the app links them). A login may run in one place at a time.
+            name: "signal",
+            open: |dir| {
+                Box::pin(async move {
+                    let root = accounts_root("signal", &dir, "account.json")?;
+                    Ok(Arc::new(crm_chat_signal::accounts(root)) as Arc<dyn Network>)
+                })
+            },
+            self_test: false,
+            // B's phone stays online and receives for it.
+            peer_offline: false,
+            also: &[MEDIA_CAPTIONS],
+            hands: None,
+        },
     ]
 }
 

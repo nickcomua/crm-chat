@@ -50,6 +50,7 @@ import {
   StickerPack,
 } from './telegram'
 import { topicMessages } from './topicSchema'
+import { writingMessages } from './writingSchema'
 
 export const Secret = Schema.Redacted(Schema.String)
 
@@ -130,6 +131,8 @@ export const Message = UiSchema.TaggedEnum({
   ...ownBioMessages,
   // What goes through the phone's carrier (carriageSchema.ts).
   ...carriageMessages,
+  // What may be written in the open chat (writingSchema.ts).
+  ...writingMessages,
   // A long bio in a chat's profile: all of it, or its first lines.
   ToggledProfileBio: {},
   UpdatedPhone: { value: Secret },

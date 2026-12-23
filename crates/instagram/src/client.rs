@@ -1367,6 +1367,22 @@ impl Client {
                         / 1000,
                 })
             }
+            api::Mutation::SlideUQPPMarkRead {
+                thread_fbid,
+                read_timestamp_ms,
+            } => Some(LiveEvent::Read {
+                chat_id: thread_fbid,
+                user_id: self.user_id(),
+                date: read_timestamp_ms.parse::<i64>().unwrap_or(0) / 1000,
+            }),
+            // `false` comes along with every read, also one that leaves
+            // newer messages unread: `SlideUQPPMarkRead` tells the two apart.
+            api::Mutation::SlideUQPPIGMarkThreadUnread {
+                thread_fbid,
+                marked_as_unread,
+            } => marked_as_unread.then_some(LiveEvent::MarkedUnread {
+                chat_id: thread_fbid,
+            }),
             api::Mutation::Other => None,
         })
     }

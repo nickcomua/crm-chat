@@ -17,6 +17,7 @@ import { editorSteps } from './media-editor.mjs'
 import { offersSteps } from './offers.mjs'
 import { ownPhotoSteps } from './own-photos.mjs'
 import { pasting } from './paste.mjs'
+import { rightsSteps } from './rights.mjs'
 import { shared } from './shared.mjs'
 import { sharing } from './sharing.mjs'
 import { speechSteps, speechUi } from './speech.mjs'
@@ -79,7 +80,7 @@ const make = (sentence, run, origin) => ({
 
 /** Every binding, shared first. */
 export const bindings = [
-  ...[...shared, ...stories, ...ownPhotoSteps, ...bioSteps, ...speechSteps].map(([sentence, run]) => make(sentence, run, 'shared')),
+  ...[...shared, ...stories, ...ownPhotoSteps, ...bioSteps, ...rightsSteps, ...speechSteps].map(([sentence, run]) => make(sentence, run, 'shared')),
   ...[...uiOnly, ...bioUiSteps, ...laterSteps, ...offersSteps, ...contactSteps, ...sharing, ...googleMessages, ...carrier, ...firstLogin, ...pasting, ...heavySteps, ...chatListSteps, ...speechUi, ...editorSteps].map(([sentence, run]) => make(sentence, run, 'ui-only')),
 ]
 
