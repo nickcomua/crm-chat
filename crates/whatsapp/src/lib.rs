@@ -33,6 +33,7 @@ mod own_photos;
 pub mod page;
 pub mod people;
 mod pictures;
+mod pins;
 mod places;
 mod polls;
 mod presence;
@@ -1591,6 +1592,20 @@ const EDIT_WINDOW: i64 = 15 * 60;
 /// others' messages back from a group too; who runs it is not known here, so
 /// that is not offered.
 fn actions_on(row: &MessageRow, now: i64) -> crm_chat_core::MessageActions {
+    if row.body.is_empty() {
+        // A grey line (`service.rs`): WhatsApp knows of no such message.
+        return crm_chat_core::MessageActions {
+            can_edit: false,
+            can_delete_for_all: false,
+            can_delete_for_self: true,
+            can_reply: false,
+            can_translate: false,
+            can_pin: false,
+            reactions: Vec::new(),
+            can_replace: false,
+            can_see_readers: false,
+        };
+    }
     let text =
         codec::message_decode(&row.body).is_ok_and(|body| content::media_of(&body).is_none());
     crm_chat_core::MessageActions {
@@ -1599,7 +1614,8 @@ fn actions_on(row: &MessageRow, now: i64) -> crm_chat_core::MessageActions {
         can_delete_for_self: true,
         can_reply: true,
         can_translate: false,
-        can_pin: false,
+        // Channels have no pins.
+        can_pin: !row.chat.ends_with("@newsletter"),
         reactions: crm_chat_network::usual_reactions(),
         can_replace: false,
         can_see_readers: false,

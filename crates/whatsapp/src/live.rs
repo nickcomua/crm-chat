@@ -18,7 +18,7 @@ use crate::model::{Activity, ChatKind, Receipt, Update};
 use crate::session::{store_error, Inner};
 use crate::store::{ChatRow, Db, MessageRow};
 use crate::view::{self, ME};
-use crate::{polls, service, Error};
+use crate::{pins, polls, service, Error};
 
 /// Where one message came from, as the store keeps it.
 pub struct Incoming<'a> {
@@ -37,6 +37,8 @@ pub enum Effect {
     Inserted(MessageRow),
     /// The reactions of the message with this id changed.
     Reacted(String),
+    /// The message with this id was pinned, or its pin taken off.
+    Pinned(String, bool),
     /// The votes of the poll with this id changed.
     Voted(String),
     /// The message with this id got this text.
@@ -101,6 +103,13 @@ pub fn apply_content(
             let text = content::text_of(message);
             if db.edit_message(chat_id, target, &text)? {
                 Effect::Edited(target.to_owned(), text)
+            } else {
+                Effect::Nothing
+            }
+        }
+        Content::Pin(pin) => {
+            if pins::keep(db, chat_id, &pin, incoming.ts)? {
+                Effect::Pinned(pin.message.to_owned(), pin.pinned)
             } else {
                 Effect::Nothing
             }
@@ -639,6 +648,22 @@ fn on_message(
                     chat_id: chat_id.clone(),
                     message_id,
                 }),
+                Effect::Pinned(message_id, pinned) => {
+                    updates.push(Update::Pinned {
+                        chat_id: chat_id.clone(),
+                        message_id: message_id.clone(),
+                        pinned,
+                    });
+                    if pinned {
+                        let line = service::Line {
+                            id: format!("pin:{id}"),
+                            by: Some(info.source.sender.clone()),
+                            ts,
+                            event: ServiceEvent::Pinned { message_id },
+                        };
+                        updates.extend(service::told(db, &chat_id, kind, &line)?);
+                    }
+                }
                 Effect::Voted(message_id) => {
                     let poll = match db.message(&chat_id, &message_id)? {
                         Some(row) => view::message(db, &row, kind)?.poll,

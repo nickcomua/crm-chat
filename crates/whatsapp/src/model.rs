@@ -250,6 +250,9 @@ pub struct Message {
     /// A grey line, not a message: what happened, `text` in words.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub service: Option<crm_chat_core::ServiceEvent>,
+    /// On top of the chat.
+    #[serde(default)]
+    pub pinned: bool,
     pub outgoing: bool,
     /// Unix seconds.
     pub date: i64,
@@ -376,6 +379,12 @@ pub enum Update {
         text: String,
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         entities: Vec<crm_chat_core::Entity>,
+    },
+    /// A message was pinned in its chat, or its pin taken off.
+    Pinned {
+        chat_id: String,
+        message_id: String,
+        pinned: bool,
     },
     /// A poll's votes changed.
     Poll {

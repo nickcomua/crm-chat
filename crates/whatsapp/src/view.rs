@@ -213,6 +213,11 @@ pub fn message(db: &Db<'_>, row: &MessageRow, kind: ChatKind) -> rusqlite::Resul
         chat_id: row.chat.clone(),
         text,
         service,
+        pinned: db
+            .pins(&row.chat, now())?
+            .iter()
+            .take(crate::pins::MOST)
+            .any(|id| *id == row.id),
         entities,
         outgoing: row.from_me,
         date: row.ts,

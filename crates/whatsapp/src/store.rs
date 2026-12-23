@@ -131,6 +131,15 @@ CREATE TABLE IF NOT EXISTS mention (
     message TEXT NOT NULL,
     PRIMARY KEY (chat, message)
 ) WITHOUT ROWID;
+-- The last pin of each message that had one: until when it stands (Unix
+-- seconds, 0: taken off), and when that was said (milliseconds).
+CREATE TABLE IF NOT EXISTS pin (
+    chat TEXT NOT NULL,
+    message TEXT NOT NULL,
+    until INTEGER NOT NULL,
+    at INTEGER NOT NULL,
+    PRIMARY KEY (chat, message)
+) WITHOUT ROWID;
 -- What happened, for the messages without a body (`service.rs`), as JSON;
 -- `loud` where it is the chat's last message.
 CREATE TABLE IF NOT EXISTS service (
@@ -405,6 +414,7 @@ impl Db<'_> {
             .execute("DELETE FROM mention WHERE chat = ?1", [id])?;
         self.0
             .execute("DELETE FROM service WHERE chat = ?1", [id])?;
+        self.0.execute("DELETE FROM pin WHERE chat = ?1", [id])?;
         self.0
             .execute("DELETE FROM reaction WHERE chat = ?1", [id])?;
         self.0
@@ -429,7 +439,7 @@ impl Db<'_> {
             params![from, into],
         )?;
         for table in [
-            "draft", "file", "vote", "timer", "picture", "mention", "service",
+            "draft", "file", "vote", "timer", "picture", "mention", "service", "pin",
         ] {
             self.0.execute(
                 &format!("UPDATE OR IGNORE {table} SET chat = ?2 WHERE chat = ?1"),
@@ -788,6 +798,10 @@ impl Db<'_> {
                 "DELETE FROM service WHERE chat = ?1 AND message = ?2",
                 params![chat, id],
             )?;
+            self.0.execute(
+                "DELETE FROM pin WHERE chat = ?1 AND message = ?2",
+                params![chat, id],
+            )?;
             if self.0.execute(
                 "DELETE FROM message WHERE chat = ?1 AND id = ?2",
                 params![chat, id],
@@ -889,6 +903,35 @@ impl Db<'_> {
             }
         }
         Ok(changed)
+    }
+
+    // --- Pins ---
+
+    /// A message was pinned until then, or its pin taken off (`None`). False
+    /// when what is kept is as new.
+    pub fn set_pin(
+        &self,
+        chat: &str,
+        message: &str,
+        until: Option<i64>,
+        at: i64,
+    ) -> rusqlite::Result<bool> {
+        Ok(self.0.execute(
+            "INSERT INTO pin (chat, message, until, at) VALUES (?1, ?2, ?3, ?4) \
+             ON CONFLICT (chat, message) DO UPDATE SET until = ?3, at = ?4 WHERE at < ?4",
+            params![chat, message, until.unwrap_or(0), at],
+        )? > 0)
+    }
+
+    /// The messages pinned in a chat now, the newest pin first.
+    pub fn pins(&self, chat: &str, now: i64) -> rusqlite::Result<Vec<String>> {
+        let mut statement = self.0.prepare_cached(
+            "SELECT message FROM pin WHERE chat = ?1 AND until > ?2 \
+             AND NOT EXISTS (SELECT 1 FROM message WHERE message.chat = pin.chat \
+                 AND message.id = pin.message AND deleted = 1) ORDER BY at DESC",
+        )?;
+        let rows = statement.query_map(params![chat, now], |row| row.get(0))?;
+        rows.collect()
     }
 
     // --- Reactions ---
@@ -1393,7 +1436,7 @@ impl Db<'_> {
              DELETE FROM name; DELETE FROM alias; DELETE FROM meta; DELETE FROM draft; \
              DELETE FROM file; DELETE FROM sticker; DELETE FROM timer; \
              DELETE FROM chat_timer; DELETE FROM picture; DELETE FROM mention; \
-             DELETE FROM service;",
+             DELETE FROM service; DELETE FROM pin;",
         )
     }
 }

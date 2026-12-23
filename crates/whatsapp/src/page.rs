@@ -398,6 +398,7 @@ impl Live {
             text,
             entities: message.entities.clone(),
             service: message.service.clone(),
+            pinned: message.pinned,
             outgoing: message.outgoing,
             date: clamp(message.date),
             media,
@@ -507,6 +508,15 @@ impl Live {
                 media: None,
                 poll: None,
                 link_preview: None,
+            }],
+            Update::Pinned {
+                chat_id,
+                message_id,
+                pinned,
+            } => vec![core::LiveEvent::Pinned {
+                chat_id: namespaced(id, &chat_id),
+                message_id,
+                pinned,
             }],
             Update::Poll {
                 chat_id,
@@ -1356,6 +1366,35 @@ impl Accounts {
         let live = self.live(id).await?;
         live.whatsapp
             .message_actions(local(id, chat_id)?, message_id)
+            .map_err(|error| error.to_string())
+    }
+
+    /// The chat's pinned messages, the newest pin first.
+    pub async fn pinned_messages(
+        &self,
+        id: &str,
+        chat_id: &str,
+    ) -> Result<Vec<core::Message>, String> {
+        let live = self.live(id).await?;
+        let pinned = live
+            .whatsapp
+            .pinned_messages(local(id, chat_id)?)
+            .map_err(|error| error.to_string())?;
+        pinned.iter().map(|message| live.message(message)).collect()
+    }
+
+    /// Pins a message for everyone in its chat, or takes its pin off.
+    pub async fn set_message_pinned(
+        &self,
+        id: &str,
+        chat_id: &str,
+        message_id: &str,
+        pinned: bool,
+    ) -> Result<(), String> {
+        let live = self.live(id).await?;
+        live.whatsapp
+            .set_message_pinned(local(id, chat_id)?, message_id, pinned)
+            .await
             .map_err(|error| error.to_string())
     }
 

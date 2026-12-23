@@ -11,7 +11,7 @@ use crate::model::{ChatKind, Receipt};
 use crate::session::{store_error, Own};
 use crate::store::{Db, Store};
 use crate::view::{self, ME};
-use crate::{polls, service, timers, Error};
+use crate::{pins, polls, service, timers, Error};
 
 /// What one chunk brought.
 #[derive(Debug, Default, PartialEq, Eq)]
@@ -285,6 +285,9 @@ fn apply_message(
         live::apply_content(db, chat_id, kind, &incoming, message)?,
         live::Effect::Inserted(_)
     );
+    if let Some(pin) = pins::beside(id, info) {
+        pins::keep(db, chat_id, &pin, ts)?;
+    }
     polls::apply_history(db, chat_id, id, &info.poll_updates)?;
     for reaction in &info.reactions {
         let Some(emoji) = reaction.text.as_deref() else {

@@ -39,8 +39,9 @@ use crm_chat_core::{
 use crm_chat_network::{
     Archive, Contacts, DeleteChats, DeletedMessages, Deletes, Edits, Error, Forwards, GroupAdmin,
     GroupMembers, Jump, LinkCards, Locations, LoginInput, LoginKind, LoginMethod, MarkUnread,
-    Markup, MatchContacts, Mute, Network, OnlineStatus, OwnBio, OwnPhotos, People, PinChats, Polls,
-    ProfilePhotos, Profiles, Result, SavedMessages, Search, Stickers, Stories, Typing,
+    Markup, MatchContacts, MessagePins, Mute, Network, OnlineStatus, OwnBio, OwnPhotos, People,
+    PinChats, Polls, ProfilePhotos, Profiles, Result, SavedMessages, Search, Stickers, Stories,
+    Typing,
 };
 
 use crate::page::{Accounts, MAX_UPLOAD_BYTES};
@@ -361,6 +362,10 @@ impl Network for Accounts {
     }
 
     fn online_status(&self) -> Option<&dyn OnlineStatus> {
+        Some(self)
+    }
+
+    fn message_pins(&self) -> Option<&dyn MessagePins> {
         Some(self)
     }
 
@@ -907,6 +912,45 @@ impl OnlineStatus for Accounts {
 impl Typing for Accounts {
     async fn chat_action(&self, id: &str, chat_id: &str, action: Activity) -> Result<()> {
         Ok(Accounts::chat_action(self, id, chat_id, action).await?)
+    }
+}
+
+/// Up to three on top of a chat, for thirty days (`pins.rs`).
+#[cfg_attr(not(target_os = "emscripten"), crm_chat_network::async_trait)]
+#[cfg_attr(target_os = "emscripten", crm_chat_network::async_trait(?Send))]
+impl MessagePins for Accounts {
+    async fn pinned_message(&self, id: &str, chat_id: &str) -> Result<Option<Message>> {
+        let pinned = Accounts::pinned_messages(self, id, chat_id).await?;
+        Ok(pinned.into_iter().next())
+    }
+
+    async fn set_message_pinned(
+        &self,
+        id: &str,
+        chat_id: &str,
+        message: &str,
+        pinned: bool,
+    ) -> Result<()> {
+        Ok(Accounts::set_message_pinned(self, id, chat_id, message, pinned).await?)
+    }
+
+    async fn pinned_messages(
+        &self,
+        id: &str,
+        chat_id: &str,
+        from: Option<&str>,
+    ) -> Result<SharedPage> {
+        Ok(SharedPage {
+            messages: match from {
+                Some(_) => Vec::new(),
+                None => Accounts::pinned_messages(self, id, chat_id).await?,
+            },
+            next: None,
+        })
+    }
+
+    fn many_pins(&self) -> bool {
+        true
     }
 }
 
