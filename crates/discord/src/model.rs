@@ -346,6 +346,12 @@ pub enum LiveEvent {
         nonce: String,
         outcome: crate::bots::Outcome,
     },
+    /// This account's note on someone is another, on whichever device it
+    /// was written.
+    Note {
+        user_id: String,
+        text: String,
+    },
     /// What this account may write in a server changed.
     Rules {
         chat_id: String,

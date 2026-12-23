@@ -274,6 +274,36 @@ async fn open(accounts: &Accounts) -> Arc<AccountRuntime> {
     accounts.active("dc-1").await.expect("open")
 }
 
+#[test]
+fn a_note_changed_on_another_device_is_told() {
+    block_on(async {
+        let root = saved_account("note").await;
+        let (gateway, now) = (Gateway::new().await, Arc::new(AtomicI64::new(1_000)));
+        let accounts = gateway.accounts(&root, &now);
+        let rt = open(&accounts).await;
+        until(&rt, Connection::Ready).await;
+        for note in ["met in May", ""] {
+            let update = json!({ "op": 0, "s": 3, "t": "USER_NOTE_UPDATE",
+                "d": { "id": "5", "note": note } });
+            gateway.say.send(Some(update)).expect("connected");
+            let told = LiveEvent::PersonNote {
+                user: "5".into(),
+                text: note.into(),
+            };
+            let heard = || rt.inner.lock().expect("lock").events.contains(&told);
+            for _ in 0..1_000 {
+                if heard() {
+                    break;
+                }
+                tokio::time::sleep(SOON).await;
+            }
+            assert!(heard(), "{note:?}");
+        }
+        accounts.close().await;
+        let _ = tokio::fs::remove_dir_all(&root).await;
+    });
+}
+
 /// Waits until the server was asked `what`, and nothing else.
 async fn hears(gateway: &Gateway, what: &[&str]) {
     for _ in 0..1_000 {

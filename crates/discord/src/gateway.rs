@@ -717,6 +717,14 @@ async fn handle_dispatch(
                 }
             }
         }
+        "USER_NOTE_UPDATE" => {
+            if let (Some(user), Some(note)) = (data["id"].as_str(), data["note"].as_str()) {
+                let _ = event_tx.send(LiveEvent::Note {
+                    user_id: user.to_owned(),
+                    text: note.to_owned(),
+                });
+            }
+        }
         "RELATIONSHIP_REMOVE" => {
             if let Ok(relationship) = serde_json::from_value::<WireRelationship>(data) {
                 let mut state = state.write().await;

@@ -1239,6 +1239,11 @@ impl AccountRuntime {
                     });
                 }
             }
+            dmodel::LiveEvent::Note { user_id, text } => emitted.push(LiveEvent::PersonNote {
+                // As `Person::user` has it, by which the page asked.
+                user: user_id,
+                text,
+            }),
             dmodel::LiveEvent::Rules { chat_id } => emitted.push(LiveEvent::Rules {
                 chat_id: format!("{}:{chat_id}", self.id),
             }),
