@@ -187,13 +187,13 @@ Our own client with a normal user's login. See the section on risk below.
 | D14 | Silent message | `@silent` | Done [N] (not checked live) | documented flag | `silent` | S | low | C |
 | D15 | GIF panel | Search, favourites | Done [N]: search, trending and favourites (not checked live) | site: `gifs/search`, `gifs/trending` | [T1] | M | low | B |
 | D16 | Start a thread or a forum post | Yes | Done [N] (not checked live) | documented | `Forums` | S | low | B |
-| D17 | Server members, roles, own nickname | A side list | Done: members [G2]; own nickname, silence, remove, ban, slow mode, what a channel refuses [N]. Giving roles: no (not checked live) | site and connection | [L] | M | middle: member lists are what scrapers read | C |
+| D17 | Server members, roles, own nickname | A side list | Done [N]: own nickname; members with their highest role, silence, remove, ban, the audit log; slow mode and what a channel refuses, from the channel's row. The whole list only for who may manage the server, others see those this app has seen write. Giving roles: no (not checked live) | site and connection | [L] | M | middle: member lists are what scrapers read | C |
 | D18 | Join and leave a server | By invite | Done [N]. Not: servers with questions or rules to accept first, friends' invites, making a server (not checked live) | site: `invites` | `Joining` | S | **high to join** (often asks for a captcha), low to leave | C |
 | D19 | Message requests | A separate folder | Done [N] (not checked live) | site: message requests | `Requests` | S | low | C |
 | D20 | Inbox of mentions, saved messages | Both | Done [N]: both (not checked live) | site: `mentions`, `saved-messages` | `SavedMessages`, new | S | low | C |
 | D21 | Own name and picture, devices, blocked people | Yes | Done [N]. Changing the username: no. A login can be ended only where Discord said which one is this one (not checked live) | site: `auth/sessions` and others | `OwnPhotos`, [T3] | M | middle: changes to an account may ask for the password | C |
 | D22 | Scheduled messages | In the site's scripts, listed as a Nitro extra | The app's own Send later [N], which needs the app running. Discord's own: no, its form is unknown and it is a Nitro extra (not checked live) | site: `scheduled-messages` | `Scheduling` | S | low | C |
-| D23 | Notes on people, server events | Yes | Done [N]: both; events are listed and marked, not made (not checked live) | site | new | S each | low | D |
+| D23 | Notes on people, server events | Yes | Done [N]: both; events are listed, marked and planned, at a place outside Discord only (not checked live) | site | new | S each | low | D |
 
 ### Discord: what could not be built
 
