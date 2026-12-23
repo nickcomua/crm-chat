@@ -1262,7 +1262,9 @@ export const packDialog = (model: Model, h: Html.H<Message>) => {
 
 const settingsTabs = (model: Model, h: Html.H<Message>) =>
   h.div
-    .class('mb-2 flex shrink-0 gap-1 overflow-x-auto border-b border-tg-border')
+    .class(
+      `mb-2 flex shrink-0 gap-1 overflow-x-auto border-b border-tg-border ${SIDE_SCROLL}`,
+    )
     .attrs({ role: 'tablist', 'aria-label': 'Settings' })
     .children(
       SettingsTab.literals.map(tab => {
