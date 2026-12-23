@@ -828,6 +828,8 @@ export const pollView = (
     (isServerId(messageId, networkOfChat(model, chatId)) &&
       line.sending !== true)
   const open = canVote(poll) && sent
+  // Its options take no press meanwhile, and the line under them says why.
+  const awaited = canVote(poll) && line.sending === true
   const results = showsResults(poll)
   const answered = voted(poll) || poll.closed
   const explanation = poll.explanation ?? ''
@@ -871,7 +873,7 @@ export const pollView = (
                 role: poll.multiple ? 'group' : 'radiogroup',
                 'aria-label': 'Options',
               }
-            : { role: 'list', 'aria-label': 'Results' },
+            : { role: 'list', 'aria-label': awaited ? 'Options' : 'Results' },
         )
         .children(
           ...poll.options.map(option => {
@@ -990,12 +992,14 @@ export const pollView = (
               'tg-poll-total mt-1 text-center text-[13px] text-tg-muted group-[.bubble-out]/bubble:text-tg-bubble-meta',
             )
             .children(
-              voted(poll) &&
-                !results &&
-                !poll.closed &&
-                poll.hiddenResults === true
-                ? `${votersLabel(poll)} · Results after the poll closes`
-                : votersLabel(poll),
+              awaited
+                ? 'You can vote once it is sent'
+                : voted(poll) &&
+                    !results &&
+                    !poll.closed &&
+                    poll.hiddenResults === true
+                  ? `${votersLabel(poll)} · Results after the poll closes`
+                  : votersLabel(poll),
             ),
     )
 }

@@ -25,11 +25,8 @@ const putUp = async (w, text, file) => {
   await dialog.getByRole('radio', { name: 'Only the people I pick', exact: true }).check()
   await dialog.getByRole('checkbox', { name: 'B', exact: true }).check()
   await dialog.getByRole('button', { name: 'Put up', exact: true }).click()
-  await eventually(
-    DEFAULT,
-    async () => (await dialog.count()) === 0 || { seen: await dialog.textContent() },
-    'the story is up',
-  )
+  // Its text is not read meanwhile: that would wait for a dialog that closed.
+  await dialog.waitFor({ state: 'detached', timeout: DEFAULT })
 }
 
 /** Opens A's own stories on the one with these words. */
