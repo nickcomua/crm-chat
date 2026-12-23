@@ -186,6 +186,9 @@ struct UnreadCount {
     /// The newest message counted (or read): one not newer is counted
     /// already.
     newest: u64,
+    /// How many of them name this account.
+    #[serde(default)]
+    mentions: u32,
 }
 
 struct AccountInner {
@@ -303,23 +306,38 @@ impl AccountInner {
     /// A new message in a DM or group DM: one more unread when it is from
     /// others and newer than what was counted; none once this account
     /// writes (Discord marks the chat read then).
-    fn count_message(&mut self, chat_id: &str, message_id: &str, outgoing: bool) {
-        let id = snowflake::parse_id(message_id).unwrap_or(0);
-        if outgoing {
+    fn count_message(&mut self, chat_id: &str, message: &dmodel::Message) {
+        let id = snowflake::parse_id(&message.id).unwrap_or(0);
+        if message.outgoing {
             self.unread.insert(
                 chat_id.to_owned(),
                 UnreadCount {
                     count: 0,
                     newest: id,
+                    mentions: 0,
                 },
             );
             return;
         }
+        let names_me = message.names(&self.me);
         if let Some(known) = self.unread.get_mut(chat_id) {
             if id > known.newest {
                 known.count = known.count.saturating_add(1);
+                known.mentions = known.mentions.saturating_add(names_me.into());
                 known.newest = id;
             }
+        }
+    }
+
+    /// The unread messages of a group DM that name this account. Discord's
+    /// own number has every message of it, and is a server's alone.
+    fn mentions_of(&self, chat: &dmodel::ChatPreview) -> u32 {
+        match chat.kind {
+            dmodel::ChatKind::Forum => chat.mentions,
+            dmodel::ChatKind::Group if chat.unread => {
+                self.unread.get(&chat.id).map_or(0, |known| known.mentions)
+            }
+            _ => 0,
         }
     }
 
@@ -337,11 +355,13 @@ impl AccountInner {
                 .as_deref()
                 .and_then(|id| snowflake::parse_id(id).ok())
                 .unwrap_or(0);
-            let read = self
-                .unread
-                .entry(chat.id.clone())
-                .or_insert(UnreadCount { count: 0, newest });
+            let read = self.unread.entry(chat.id.clone()).or_insert(UnreadCount {
+                count: 0,
+                newest,
+                mentions: 0,
+            });
             read.count = 0;
+            read.mentions = 0;
             read.newest = read.newest.max(newest);
             return 0;
         }
@@ -1113,9 +1133,11 @@ impl AccountRuntime {
                 return None;
             }
         };
+        let me = self.inner.lock().expect("discord account lock").me.clone();
         let mut counted = UnreadCount {
             count: 0,
             newest: 0,
+            mentions: 0,
         };
         // Newest first: up to the read marker, or this account's own
         // message (Discord reads the chat as it is sent).
@@ -1126,6 +1148,7 @@ impl AccountRuntime {
                 break;
             }
             counted.count = counted.count.saturating_add(1);
+            counted.mentions = counted.mentions.saturating_add(message.names(&me).into());
         }
         Some(counted)
     }
@@ -1158,7 +1181,7 @@ impl AccountRuntime {
                 let parts = convert_message(&message, thread, &mut inner);
                 let target_key = topic_id.as_deref().unwrap_or(&chat_id).to_owned();
                 match &topic_id {
-                    None => inner.count_message(&chat_id, &message.id, message.outgoing),
+                    None => inner.count_message(&chat_id, &message),
                     Some(channel) if message.outgoing => {
                         inner.wrote.insert(channel.clone(), message.date);
                     }
@@ -2477,12 +2500,7 @@ fn convert_preview(
         forum: chat.kind == dmodel::ChatKind::Forum,
         thread: None,
         scheduled: false,
-        // A direct message counts as a mention with Discord: not marked.
-        mentions: if chat.kind == dmodel::ChatKind::Forum {
-            i32::try_from(chat.mentions).unwrap_or(i32::MAX)
-        } else {
-            0
-        },
+        mentions: i32::try_from(inner.mentions_of(chat)).unwrap_or(i32::MAX),
         carriage: None,
         closed: None,
         badge: None,
@@ -4887,20 +4905,42 @@ mod tests {
 
     #[test]
     fn a_dms_unread_count_follows_its_messages() {
+        let numbered = |id: &str, outgoing: bool| dmodel::Message {
+            id: id.into(),
+            outgoing,
+            ..with_files("hi", Vec::new())
+        };
         let mut inner = AccountInner::new(BTreeMap::new());
         // Read: nothing unread, and counting starts from here.
         assert_eq!(inner.unread_of(&dm("100", "10", false)), 0);
-        inner.count_message("100", "11", false);
-        inner.count_message("100", "12", false);
+        inner.count_message("100", &numbered("11", false));
+        inner.count_message("100", &numbered("12", false));
         // The same message heard twice counts once.
-        inner.count_message("100", "12", false);
+        inner.count_message("100", &numbered("12", false));
         assert_eq!(inner.unread_of(&dm("100", "12", true)), 2);
         assert!(inner.to_count.is_empty());
         // This account writes: the chat is read.
-        inner.count_message("100", "13", true);
+        inner.count_message("100", &numbered("13", true));
         assert_eq!(inner.unread_of(&dm("100", "13", false)), 0);
-        inner.count_message("100", "14", false);
+        inner.count_message("100", &numbered("14", false));
         assert_eq!(inner.unread_of(&dm("100", "14", true)), 1);
+
+        // What names this account is marked in a group DM, until it is read.
+        inner.me = "1".into();
+        let group = |last: &str, unread: bool| dmodel::ChatPreview {
+            kind: dmodel::ChatKind::Group,
+            mentions: 2,
+            ..dm("300", last, unread)
+        };
+        inner.unread_of(&group("20", false));
+        let mut named = numbered("21", false);
+        named.named = vec![("1".into(), "Me".into())];
+        inner.count_message("300", &named);
+        inner.count_message("300", &numbered("22", false));
+        assert_eq!(inner.unread_of(&group("22", true)), 2);
+        assert_eq!(inner.mentions_of(&group("22", true)), 1);
+        inner.unread_of(&group("22", false));
+        assert_eq!(inner.mentions_of(&group("22", false)), 0);
 
         // Not counted yet: Discord's mentions (at least 1) until it is, and
         // queued to be counted once.

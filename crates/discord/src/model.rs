@@ -238,6 +238,13 @@ pub struct Message {
     pub app: Option<crate::bots::App>,
 }
 
+impl Message {
+    /// Whether it names someone (a user id), or answers them with a ping.
+    pub fn names(&self, user: &str) -> bool {
+        self.named.iter().any(|(id, _)| id == user)
+    }
+}
+
 /// A page of messages returned by [`crate::Client::history`], newest first.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct HistoryPage {
