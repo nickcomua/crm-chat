@@ -283,7 +283,9 @@ pub fn apply(inner: &Arc<Inner>, client: &Arc<Client>, event: &Event) -> Result<
                         db.read_by(&chat_id, &ids, &who, receipt.timestamp.as_secs())?;
                     }
                     let changed = db.raise_receipt(&chat_id, &ids, state)?;
-                    Ok((!changed.is_empty()).then_some(Update::Receipt {
+                    // A status is in no chat: who saw it is asked for.
+                    let shown = !changed.is_empty() && chat_id != crate::people::STATUS_CHAT;
+                    Ok(shown.then_some(Update::Receipt {
                         chat_id,
                         message_ids: changed,
                         receipt: state,

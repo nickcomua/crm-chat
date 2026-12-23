@@ -29,6 +29,7 @@ pub mod features;
 pub mod found;
 pub mod login;
 pub mod own_photos;
+pub mod own_stories;
 pub mod people;
 pub mod places;
 pub mod push;
@@ -224,6 +225,13 @@ fn table() -> Vec<Binding> {
         ),
         bind!("A opens B's posts", stories::opens_posts),
         bind!("A sends B's newest post to {chat}", stories::sends_post),
+        // A's own stories (own_stories.rs).
+        bind!("A puts up the story {text} for B", own_stories::puts_up),
+        bind!(
+            "A puts up a photo with {text} as a story for B",
+            own_stories::puts_up_photo
+        ),
+        bind!("A takes A's story {text} down", own_stories::takes_down),
         // A's own photos and a group's (own_photos.rs).
         bind!("A adds a profile photo", own_photos::adds_own),
         bind!("A deletes A's new profile photo", own_photos::deletes_own),
@@ -1163,6 +1171,11 @@ fn table() -> Vec<Binding> {
         bind!(
             "B is not told that A saw B's stories",
             stories::b_not_told
+        ),
+        bind!("B sees A's story {text}", own_stories::b_sees),
+        bind!(
+            "B does not see A's story {text}",
+            own_stories::b_does_not_see
         ),
         bind!("A sees B's profile photos", stories::sees_photos),
         bind!("A sees B's posts", stories::sees_posts),

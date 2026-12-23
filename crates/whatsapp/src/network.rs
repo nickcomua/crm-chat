@@ -34,18 +34,18 @@ use crm_chat_core::{
     ChatPreview, ChatProfile, ClearRule, Connection, Contact, ContactMatch, EditRule, Forward,
     ForwardTarget, FoundChat, FoundMessage, GroupRules, InviteLink, JoinAsk, Joined, LinkRules,
     LinkTarget, LiveEvent, MediaKind, MemberFilter, MemberPage, MemberRight, Membership,
-    Mentionable, Message, MessageActions, NewLocation, NewPoll, NoticeGroup, Person, PersonAction,
-    PhotoPage, Presence, PrivacyKey, PrivacyRule, PrivacySetting, PushAddress, ReadBy, Role,
-    Roster, SendOptions, Sender, SharedCount, SharedKind, SharedPage, StickerItem, StickerPack,
-    StickerSpec, Story, StoryAuthor, Upload, WriteRule,
+    Mentionable, Message, MessageActions, NewLocation, NewPoll, NewStory, NoticeGroup, Person,
+    PersonAction, PhotoPage, Presence, PrivacyKey, PrivacyRule, PrivacySetting, PushAddress,
+    ReadBy, Role, Roster, SendOptions, Sender, SharedCount, SharedKind, SharedPage, StickerItem,
+    StickerPack, StickerSpec, Story, StoryAudience, StoryAuthor, Upload, WriteRule,
 };
 use crm_chat_network::{
     Albums, Archive, AutoDelete, BlockedList, Bots, ClearHistory, Contacts, DeleteChats,
     DeletedMessages, Deletes, EditChat, Edits, Error, Forwards, GroupAdmin, GroupMembers,
     InviteLinks, Joining, Jump, LinkCards, Listened, Locations, LoginInput, LoginKind, LoginMethod,
     MarkUnread, Markup, MatchContacts, Members, MessagePins, Moderation, Mute, NamePeople, Network,
-    OnlineStatus, OwnBio, OwnPhotos, People, PinChats, Polls, Privacy, ProfilePhotos, Profiles,
-    Readers, Result, SavedMessages, Search, Stars, Stickers, Stories, Typing, WriteRules,
+    OnlineStatus, OwnBio, OwnPhotos, OwnStories, People, PinChats, Polls, Privacy, ProfilePhotos,
+    Profiles, Readers, Result, SavedMessages, Search, Stars, Stickers, Stories, Typing, WriteRules,
 };
 
 use crate::page::{Accounts, MAX_UPLOAD_BYTES};
@@ -491,6 +491,10 @@ impl Network for Accounts {
         Some(self)
     }
 
+    fn own_stories(&self) -> Option<&dyn OwnStories> {
+        Some(self)
+    }
+
     fn story_feed(&self) -> Option<&dyn Stories> {
         Some(self)
     }
@@ -705,7 +709,7 @@ impl ProfilePhotos for Accounts {
 }
 
 /// Status updates, seen without a read receipt; replies quote them in the
-/// dialog. Status likes are not sent from here.
+/// dialog.
 #[cfg_attr(not(target_os = "emscripten"), crm_chat_network::async_trait)]
 #[cfg_attr(target_os = "emscripten", crm_chat_network::async_trait(?Send))]
 impl Stories for Accounts {
@@ -727,14 +731,30 @@ impl Stories for Accounts {
         Ok(Accounts::reply_to_story(self, id, user, story, text).await?)
     }
 
-    async fn react_to_story(
-        &self,
-        _id: &str,
-        _user: &str,
-        _story: &str,
-        _emoji: &str,
-    ) -> Result<()> {
-        Err(Error::unsupported("storyReactions"))
+    async fn react_to_story(&self, id: &str, user: &str, story: &str, emoji: &str) -> Result<()> {
+        Ok(Accounts::like_story(self, id, user, story, emoji).await?)
+    }
+}
+
+// `statuses.rs`.
+
+#[cfg_attr(not(target_os = "emscripten"), crm_chat_network::async_trait)]
+#[cfg_attr(target_os = "emscripten", crm_chat_network::async_trait(?Send))]
+impl OwnStories for Accounts {
+    async fn story_audience(&self, id: &str) -> Result<StoryAudience> {
+        Ok(Accounts::story_audience(self, id).await?)
+    }
+
+    async fn post_story(&self, id: &str, story: NewStory) -> Result<Story> {
+        Ok(Accounts::post_story(self, id, story).await?)
+    }
+
+    async fn delete_story(&self, id: &str, story: &str) -> Result<()> {
+        Ok(Accounts::delete_story(self, id, story).await?)
+    }
+
+    async fn story_viewers(&self, id: &str, story: &str) -> Result<ReadBy> {
+        Ok(Accounts::story_viewers(self, id, story).await?)
     }
 }
 
@@ -1525,6 +1545,7 @@ mod tests {
                 "inviteLinks",
                 "clearHistory",
                 "stories",
+                "postStories",
                 "suggestMentions",
                 "anyReaction",
                 "muteFor",

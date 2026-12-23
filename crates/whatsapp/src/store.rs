@@ -554,6 +554,17 @@ impl Db<'_> {
             params![chat, ts],
         )?;
         self.0.execute(
+            "DELETE FROM reader WHERE chat = ?1 AND message IN \
+             (SELECT id FROM message WHERE chat = ?1 AND ts < ?2)",
+            params![chat, ts],
+        )?;
+        // Whom a status went to (`statuses.rs`).
+        self.0.execute(
+            "DELETE FROM meta WHERE key IN \
+             (SELECT 'status-to:' || id FROM message WHERE chat = ?1 AND ts < ?2)",
+            params![chat, ts],
+        )?;
+        self.0.execute(
             "DELETE FROM message WHERE chat = ?1 AND ts < ?2",
             params![chat, ts],
         )

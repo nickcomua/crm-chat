@@ -175,9 +175,53 @@ pub struct Story {
     /// account saw it.
     pub can_reply: bool,
     pub can_react: bool,
+    /// The only emoji it takes; empty where the network takes the usual
+    /// ones.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub reactions: Vec<String>,
+    /// This account's own, which it can take down from here.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub can_delete: bool,
     /// Its page on the network's site.
     #[serde(skip_serializing_if = "String::is_empty")]
     pub link: String,
+}
+
+/// Who a story of one's own can go to.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct StoryAudience {
+    pub choices: Vec<AudienceChoice>,
+    /// The choice in force on the account; "" when the network does not
+    /// say. Then the person picks one: "everyone" is never guessed.
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub chosen: String,
+    /// Who can be picked, for a choice that takes people.
+    pub people: Vec<Sender>,
+}
+
+/// One answer to "who sees it".
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AudienceChoice {
+    pub id: String,
+    /// In words, as the page shows it.
+    pub label: String,
+    /// It goes to the people picked with it ([`NewStory::people`]).
+    pub picks: bool,
+}
+
+/// A story to put up: words, or a photo or video with words under it.
+#[derive(Debug, Clone, Default, PartialEq, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct NewStory {
+    pub text: String,
+    /// The photo or video; its own caption is not used.
+    pub upload: Option<Upload>,
+    /// The [`AudienceChoice::id`] picked.
+    pub audience: String,
+    /// The people picked, by [`Sender::id`].
+    pub people: Vec<String>,
 }
 
 /// A post on someone's profile.

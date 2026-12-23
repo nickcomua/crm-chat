@@ -51,6 +51,7 @@ import {
   musicIcon,
   networkIcon,
   pinIcon,
+  plusIcon,
   refreshIcon,
   searchIcon,
   sendIcon,
@@ -99,6 +100,7 @@ import {
   previewText,
   selectionHeader,
 } from './overlays'
+import { storyAccounts } from './ownStories'
 import { groupAccounts } from './people'
 import { networkSearch } from './peopleView'
 import { pinnedBar } from './pins'
@@ -1308,6 +1310,14 @@ export const chatShell = (model: Model, h: Html.H<Message>) => {
                               usersIcon(h),
                               'New group',
                               Message.ClickedNewGroup(),
+                              h,
+                            )
+                          : null,
+                        storyAccounts(model).length > 0
+                          ? menuButton(
+                              plusIcon(h),
+                              'Add a story',
+                              Message.ClickedAddStory(),
                               h,
                             )
                           : null,

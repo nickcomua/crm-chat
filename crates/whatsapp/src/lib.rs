@@ -50,6 +50,7 @@ mod search;
 mod service;
 mod session;
 mod stars;
+mod statuses;
 mod stickers;
 mod store;
 mod timers;
@@ -511,6 +512,18 @@ impl WhatsApp {
         path: &Path,
         showing: &Showing<'_>,
     ) -> Result<Message, Error> {
+        let (id, message) = self.photo(chat_id, path, showing).await?;
+        self.send_as(chat_id, showing.dress(message), Some(id))
+            .await
+    }
+
+    /// A photo's message, its file uploaded.
+    async fn photo(
+        &self,
+        chat_id: &str,
+        path: &Path,
+        showing: &Showing<'_>,
+    ) -> Result<(MessageId, wa::Message), Error> {
         let data = tokio::fs::read(path)
             .await
             .map_err(|error| io_error(path, error))?;
@@ -538,8 +551,7 @@ impl WhatsApp {
             image.width = u32::try_from(size.width).ok();
             image.height = u32::try_from(size.height).ok();
         }
-        self.send_as(chat_id, showing.dress(message), Some(id))
-            .await
+        Ok((id, message))
     }
 
     /// Sends any file as a document, under its own file name.
@@ -610,6 +622,19 @@ impl WhatsApp {
         showing: &Showing<'_>,
         moving: Moving,
     ) -> Result<Message, Error> {
+        let (id, message) = self.video(chat_id, path, showing, moving).await?;
+        self.send_as(chat_id, showing.dress(message), Some(id))
+            .await
+    }
+
+    /// A video's message, its file uploaded.
+    async fn video(
+        &self,
+        chat_id: &str,
+        path: &Path,
+        showing: &Showing<'_>,
+        moving: Moving,
+    ) -> Result<(MessageId, wa::Message), Error> {
         let data = tokio::fs::read(path)
             .await
             .map_err(|error| io_error(path, error))?;
@@ -643,8 +668,7 @@ impl WhatsApp {
         if moving == Moving::Round {
             message.ptv_message = std::mem::take(&mut message.video_message);
         }
-        self.send_as(chat_id, showing.dress(message), Some(id))
-            .await
+        Ok((id, message))
     }
 
     /// Sends a music file (MP3, M4A, Ogg) as audio rather than a voice

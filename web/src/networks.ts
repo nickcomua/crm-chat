@@ -203,6 +203,8 @@ export const FEATURES = [
   'manageTopics',
   // Stories, always seen unseen.
   'stories',
+  // Putting up a story of one's own, and who saw it.
+  'postStories',
   // The posts on someone's profile.
   'posts',
   // Sending a refused message again.
@@ -433,6 +435,7 @@ const ownFeatures: Readonly<Record<Network, ReadonlyArray<Feature>>> = {
     'inviteLinks',
     'clearHistory',
     'stories',
+    'postStories',
     'suggestMentions',
     'anyReaction',
     'muteFor',

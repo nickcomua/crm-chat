@@ -32,6 +32,7 @@ import { sharing } from './sharing.mjs'
 import { noticeSteps } from './notices.mjs'
 import { shortcutSteps } from './shortcuts.mjs'
 import { speechSteps, speechUi } from './speech.mjs'
+import { ownStories, ownStoriesUi } from './own-stories.mjs'
 import { stories } from './stories.mjs'
 import { uiOnly } from './ui-only.mjs'
 
@@ -91,8 +92,8 @@ const make = (sentence, run, origin) => ({
 
 /** Every binding, shared first. */
 export const bindings = [
-  ...[...shared, ...stories, ...ownPhotoSteps, ...bioSteps, ...settingsSteps, ...rightsSteps, ...chatViewSteps, ...foundSteps, ...roomSteps, ...sendingSteps, ...serviceLineSteps, ...speechSteps].map(([sentence, run]) => make(sentence, run, 'shared')),
-  ...[...uiOnly, ...bioUiSteps, ...serviceLineUiSteps, ...roomUiSteps, ...settingsUiSteps, ...ownAppSteps, ...laterSteps, ...extrasSteps, ...offersSteps, ...contactSteps, ...sharing, ...googleMessages, ...carrier, ...sims, ...firstLogin, ...pasting, ...heavySteps, ...chatListSteps, ...shortcutSteps, ...noticeSteps, ...speechUi, ...editorSteps].map(([sentence, run]) => make(sentence, run, 'ui-only')),
+  ...[...shared, ...stories, ...ownStories, ...ownPhotoSteps, ...bioSteps, ...settingsSteps, ...rightsSteps, ...chatViewSteps, ...foundSteps, ...roomSteps, ...sendingSteps, ...serviceLineSteps, ...speechSteps].map(([sentence, run]) => make(sentence, run, 'shared')),
+  ...[...uiOnly, ...ownStoriesUi, ...bioUiSteps, ...serviceLineUiSteps, ...roomUiSteps, ...settingsUiSteps, ...ownAppSteps, ...laterSteps, ...extrasSteps, ...offersSteps, ...contactSteps, ...sharing, ...googleMessages, ...carrier, ...sims, ...firstLogin, ...pasting, ...heavySteps, ...chatListSteps, ...shortcutSteps, ...noticeSteps, ...speechUi, ...editorSteps].map(([sentence, run]) => make(sentence, run, 'ui-only')),
 ]
 
 /** The bindings a step's text matches. */

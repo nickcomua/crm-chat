@@ -1363,6 +1363,16 @@ export const sendMedia = async (
   return messageOrFail(sent)
 }
 
+/** A picked photo or video as one call carries it, for a story. */
+export const storyUpload = async (id: string, file: File) =>
+  upload(
+    id,
+    file.type.startsWith('video/') ? 'video' : 'photo',
+    file,
+    '',
+    undefined,
+  )
+
 /** A picked picture as one call carries it, for a poll. */
 const pictureUpload = async (id: string, file: File) =>
   upload(id, 'photo', file, '', undefined)

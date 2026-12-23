@@ -100,6 +100,7 @@
 //! | `orderPins` | [`PinChats::orders`](crate::PinChats::orders) | yes |
 //! | `manageTopics` | [`Forums::manages`](crate::Forums::manages) | yes |
 //! | `stories` | [`Stories`](crate::Stories) | yes |
+//! | `postStories` | [`OwnStories`](crate::OwnStories) | yes |
 //! | `posts` | [`Posts`](crate::Posts) | yes |
 //! | `unseenMentions` | `UnseenKind::Mention` in [`Unseen`](crate::Unseen) | yes |
 //! | `unseenReactions` | `UnseenKind::Reaction` in [`Unseen`](crate::Unseen) | yes |
@@ -295,6 +296,7 @@ pub const RELATED: &str = "related";
 pub const ORDER_PINS: &str = "orderPins";
 pub const MANAGE_TOPICS: &str = "manageTopics";
 pub const STORIES: &str = "stories";
+pub const POST_STORIES: &str = "postStories";
 pub const POSTS: &str = "posts";
 pub const UNSEEN_MENTIONS: &str = "unseenMentions";
 pub const UNSEEN_REACTIONS: &str = "unseenReactions";
@@ -505,6 +507,7 @@ pub const ALL: &[&str] = &[
     ORDER_PINS,
     MANAGE_TOPICS,
     STORIES,
+    POST_STORIES,
     POSTS,
     UNSEEN_MENTIONS,
     UNSEEN_REACTIONS,
@@ -648,6 +651,7 @@ pub const PAGE_FEATURES: &[&str] = &[
     ORDER_PINS,
     MANAGE_TOPICS,
     STORIES,
+    POST_STORIES,
     POSTS,
     RESEND,
     UNSEEN_MENTIONS,
@@ -728,9 +732,7 @@ impl Capabilities {
                 .unseen_marks()
                 .is_some_and(|marks| marks.unseen_kinds().contains(&kind))
         };
-        let runs = |ask: &dyn Fn(&dyn Moderation) -> bool| {
-            network.moderation().is_some_and(ask)
-        };
+        let runs = |ask: &dyn Fn(&dyn Moderation) -> bool| network.moderation().is_some_and(ask);
         let pairs = [
             (EDIT, network.edits().is_some()),
             (DELETE, network.deletes().is_some()),
@@ -866,6 +868,7 @@ impl Capabilities {
                 network.forums().is_some_and(|forums| forums.manages()),
             ),
             (STORIES, network.story_feed().is_some()),
+            (POST_STORIES, network.own_stories().is_some()),
             (POSTS, network.posts_of().is_some()),
             (UNSEEN_MENTIONS, unseen(UnseenKind::Mention)),
             (UNSEEN_REACTIONS, unseen(UnseenKind::Reaction)),

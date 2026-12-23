@@ -892,11 +892,12 @@ async fn the_mock_has_every_capability() {
     for name in vocabulary::ALL.iter().copied() {
         // Pasted keys are Slack's alone, tested against its own fake server;
         // Telegram, which it poses as here, is searched as one types.
-        // Its stars are Saved Messages.
+        // Its stars are Saved Messages; its own stories are not built yet.
         if [
             vocabulary::LOGIN_KEYS,
             vocabulary::SEARCH_ON_ENTER,
             vocabulary::STAR_MESSAGES,
+            vocabulary::POST_STORIES,
         ]
         .contains(&name)
         {

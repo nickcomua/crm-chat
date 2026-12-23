@@ -21,8 +21,8 @@
 //!   `mark_as_read`, never called for a status, does), so the poster's
 //!   viewer list does not show this account. A reply goes into the dialog
 //!   with the poster, quoting the status (`contextInfo.remoteJid` is
-//!   `status@broadcast`), as WhatsApp's own reply does. Status likes are
-//!   left off: they are a protocol of their own.
+//!   `status@broadcast`), as WhatsApp's own reply does. This account's own
+//!   status updates and likes: `statuses.rs`.
 
 use crm_chat_core as core;
 use whatsapp_rust::prelude::Jid;
@@ -77,31 +77,40 @@ fn number(text: &str) -> Option<String> {
     (only_number && digits.len() >= 7).then_some(digits)
 }
 
-/// Keeps a status update a contact posted. Nothing is shown or counted, and
-/// nothing is told to anybody.
+/// Keeps a status update a contact posted, or this account from another of
+/// its devices. Nothing is shown or counted, and nothing is told to anybody.
 pub(crate) fn on_status(
     inner: &Inner,
     info: &whatsapp_rust::types::message::MessageInfo,
     message: &wa::Message,
 ) -> Result<(), Error> {
     let ts = info.timestamp.as_secs();
-    if info.source.is_from_me || ts < now() - STATUS_LIFETIME {
+    if ts < now() - STATUS_LIFETIME {
         return Ok(());
     }
-    let sender = ids::bare(&info.source.sender).to_string();
+    let from_me = info.source.is_from_me;
+    let sender = if from_me {
+        String::new()
+    } else {
+        ids::bare(&info.source.sender).to_string()
+    };
     let id = info.id.as_str().to_owned();
     inner
         .store
         .write(|db| {
-            if !info.push_name.is_empty() {
+            if !from_me && !info.push_name.is_empty() {
                 db.set_push_name(&sender, &info.push_name)?;
             }
             let incoming = Incoming {
                 id: &id,
                 sender: &sender,
-                from_me: false,
+                from_me,
                 ts,
-                receipt: Receipt::None,
+                receipt: if from_me {
+                    Receipt::Sent
+                } else {
+                    Receipt::None
+                },
                 server_id: None,
             };
             live::apply_content(db, STATUS_CHAT, ChatKind::Group, &incoming, message)?;
@@ -358,6 +367,7 @@ impl WhatsApp {
     /// ones are dropped here.
     fn statuses(&self) -> Result<Vec<(String, Vec<MessageRow>)>, Error> {
         let since = now() - STATUS_LIFETIME;
+        let me = self.account().map(|account| account.id);
         let rows = self
             .inner
             .store
@@ -368,7 +378,11 @@ impl WhatsApp {
                     if row.deleted {
                         continue;
                     }
-                    let poster = view::person_key(db, &row.sender)?;
+                    let poster = match (row.from_me, &me) {
+                        (true, Some(me)) => me.clone(),
+                        (true, None) => continue,
+                        (false, _) => view::person_key(db, &row.sender)?,
+                    };
                     rows.push((poster, row));
                 }
                 Ok(rows)
@@ -378,7 +392,7 @@ impl WhatsApp {
     }
 
     /// A status update as a message.
-    fn status_message(&self, row: &MessageRow) -> Result<Message, Error> {
+    pub(crate) fn status_message(&self, row: &MessageRow) -> Result<Message, Error> {
         self.inner
             .store
             .read(|db| view::message(db, row, ChatKind::Dialog))
@@ -633,19 +647,7 @@ impl Accounts {
         };
         let mut stories = Vec::with_capacity(rows.len());
         for row in rows {
-            let message = live
-                .whatsapp
-                .status_message(&row)
-                .map_err(|error| error.to_string())?;
-            let mut message = live.message(&message)?;
-            message.outgoing = false;
-            stories.push(core::Story {
-                message,
-                until: i32::try_from(row.ts + STATUS_LIFETIME).unwrap_or(i32::MAX),
-                can_reply: true,
-                can_react: false,
-                link: String::new(),
-            });
+            stories.push(live.story(&row)?);
         }
         Ok(stories)
     }

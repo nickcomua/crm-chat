@@ -220,6 +220,10 @@ pub const COMMANDS: &[&str] = &[
     "stories",
     "reply_to_story",
     "react_to_story",
+    "story_audience",
+    "post_story",
+    "delete_story",
+    "story_viewers",
     "posts",
     "own_user_id",
     // `crm_chat_network::calls`.

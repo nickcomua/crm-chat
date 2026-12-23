@@ -190,6 +190,7 @@ import * as OwnBio from './ownBio'
 import { OwnBioPanel } from './ownBioSchema'
 import * as OwnPhotos from './ownPhotos'
 import { OwnPhotosPanel } from './ownPhotosSchema'
+import * as OwnStories from './ownStories'
 import { hasPaste, isPasting } from './pasteLogin'
 import * as People from './people'
 import { PeopleState, noPeople } from './people'
@@ -4664,6 +4665,8 @@ export const update = AppDef.update({
     viewGallery,
     loadFiles,
   }),
+  // Putting up a story of one's own (ownStories.ts).
+  ...OwnStories.ownStoryUpdates,
   // The account's own photos and a group's (ownPhotos.ts).
   ...OwnPhotos.ownPhotoUpdates({ loadFiles }),
   // The account's own bio (ownBio.ts).
@@ -8004,6 +8007,9 @@ export const backMessage = (model: Model): Option.Option<Message> => {
   if (Option.isSome(model.stories.viewer)) {
     return Option.some(Message.ClosedStories())
   }
+  if (Option.isSome(model.stories.draft)) {
+    return Option.some(Message.ClosedStoryDraft())
+  }
   const overAll = Library.libraryBack(model)
   if (Option.isSome(overAll)) {
     return overAll
@@ -8266,6 +8272,7 @@ const appView = (h: Html.H<Message>, model: Model) =>
             accountChooser(model, h),
             RoomsView.roomDialog(model, h),
             OwnPhotos.ownPhotosDialog(model, h),
+            OwnStories.storyDraftDialog(model, h),
             OwnBio.ownBioDialog(model, h),
             AsideView.asideDialog(model, h),
             Articles.articleReader(model, h),

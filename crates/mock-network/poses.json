@@ -359,6 +359,7 @@
       "pinChats",
       "pinMessages",
       "polls",
+      "postStories",
       "presence",
       "privacy",
       "profile",

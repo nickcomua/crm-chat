@@ -967,6 +967,10 @@ pub trait Network: MaybeSendSync {
     fn story_feed(&self) -> Option<&dyn Stories> {
         None
     }
+    /// [`OwnStories`] (`postStories`).
+    fn own_stories(&self) -> Option<&dyn OwnStories> {
+        None
+    }
     /// [`Posts`] (`posts`).
     fn posts_of(&self) -> Option<&dyn Posts> {
         None

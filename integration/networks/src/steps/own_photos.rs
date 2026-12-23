@@ -30,6 +30,20 @@ pub struct NewPhoto {
     before: BTreeSet<String>,
 }
 
+/// A's user on B's network, by the chat with A.
+pub(super) async fn a_user(w: &World) -> Result<String> {
+    let other = &w.b_other;
+    let direct = w.b_chat(&ChatRef::Direct).await?;
+    let people = other
+        .network
+        .people()
+        .ok_or_else(|| anyhow!("B's network has no people"))?;
+    let person = people.person_of_chat(&other.id, &direct).await?;
+    Ok(person
+        .ok_or_else(|| anyhow!("B's network does not say who A is"))?
+        .user)
+}
+
 /// The ids of the photos B sees: A's (`chat` none) or the group's.
 async fn b_sees(w: &World, chat: Option<&ChatRef>) -> Result<BTreeSet<String>> {
     let other = &w.b_other;
@@ -39,17 +53,9 @@ async fn b_sees(w: &World, chat: Option<&ChatRef>) -> Result<BTreeSet<String>> {
         .ok_or_else(|| anyhow!("B's network has no profile photos"))?;
     let page = match chat {
         None => {
-            let direct = w.b_chat(&ChatRef::Direct).await?;
-            let people = other
-                .network
-                .people()
-                .ok_or_else(|| anyhow!("B's network has no people"))?;
-            let a_user = people
-                .person_of_chat(&other.id, &direct)
+            photos
+                .profile_photos(&other.id, &a_user(w).await?, None)
                 .await?
-                .ok_or_else(|| anyhow!("B's network does not say who A is"))?
-                .user;
-            photos.profile_photos(&other.id, &a_user, None).await?
         }
         Some(chat) => {
             let id = w.b_chat(chat).await?;

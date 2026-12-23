@@ -550,6 +550,9 @@ put up by hand; the mock seeds them (crates/mock-network's `stories.rs`).
 | `A sends B's newest post to {chat}` | sends the newest post's link as a text there; a B with no public name, whose posts have no link, is given one first | the first post's "Send to chat" in the viewer, then the forward picker's row |
 | `B is among the people with stories` | among `story_authors`, by name or by the chat with B | the row's "Stories of B" button |
 | `B is not told that A saw B's stories` | negative: 15 s later B's account counts no more viewers of the story than before (through the hooks above), and nothing from A reached B's chat with A | negative: the mock's `story_views` names no viewer of B's stories |
+| `A puts up the story {text} for B` / `A puts up a photo with {text} as a story for B` | `OwnStories::post_story` with the choice that takes picked people, B alone | Menu → Add a story: the words, the sample photo, "Only the people I pick", B, Put up |
+| `A takes A's story {text} down` | `OwnStories::delete_story` of the one with those words; it is gone from A's own | the row's "Your stories", Delete |
+| `B sees A's story {text}` / `B does not see A's story {text}` | B's `Stories::stories` of A | the mock's `stories_of` for B |
 | `A sees B's profile photos` | at least one, each a photo with a file | the viewer shows "1 of N" and the photo large |
 | `A sees B's posts` | at least one, each with media or words | the grid has the photo, the album of 3, the video and the text; the album opens "1 of 3" in the viewer |
 | `B receives the link of B's newest post in {chat}` | B has a message from A with the link there | the mock's record: A's message there with B's post's link |
@@ -784,6 +787,7 @@ From the vocabulary:
 | `phoneBook` | hand over the contacts of the phone the account is on | `PhoneBook` |
 | `speechToText` | turn a voice or round video message into text on the network's own servers | `SpeechToText` |
 | `stories` | the stories of the people the account sees, watched unseen; reply and react | `Stories` |
+| `postStories` | A's own stories: put one up for chosen people, who saw it, take it down | `OwnStories` |
 | `posts` | the posts on someone's profile | `Posts` |
 | `savedMessages` | A's own notes (Saved Messages, "Message yourself") | `SavedMessages` |
 | `savedTopics` | A's own notes grouped by the chat they came from | `SavedTopics` |

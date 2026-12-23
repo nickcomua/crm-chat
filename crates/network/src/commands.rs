@@ -54,6 +54,11 @@ pub const COMMANDS: &[&str] = &[
     "join_event",
     "start_thread",
     "hide_online",
+    // Stories of one's own (`people.rs`).
+    "story_audience",
+    "post_story",
+    "delete_story",
+    "story_viewers",
     // The account's settings (`settings.rs`).
     "devices",
     "end_device",
@@ -881,6 +886,26 @@ async fn call(n: &dyn Network, command: &str, a: &Args<'_>) -> Result<Value> {
                 .set_topic_muted(&a.id()?, &a.chat()?, a.req("topicId")?, a.req("muted")?)
                 .await?,
         ),
+        "story_audience" => json(
+            has(n.own_stories(), v::POST_STORIES)?
+                .story_audience(&a.id()?)
+                .await?,
+        ),
+        "post_story" => json(
+            has(n.own_stories(), v::POST_STORIES)?
+                .post_story(&a.id()?, a.req("new")?)
+                .await?,
+        ),
+        "delete_story" => json(
+            has(n.own_stories(), v::POST_STORIES)?
+                .delete_story(&a.id()?, &a.text("story")?)
+                .await?,
+        ),
+        "story_viewers" => json(
+            has(n.own_stories(), v::POST_STORIES)?
+                .story_viewers(&a.id()?, &a.text("story")?)
+                .await?,
+        ),
         _ => Err(Error::new(format!("no such network command: {command}"))),
     }
 }
@@ -961,6 +986,8 @@ mod tests {
             "emoji": "🎲",
             "upload": {"kind": "photo", "name": "a.jpg", "data": ""},
             "kind": "mention",
+            "story": "1",
+            "new": {"text": "Hello", "audience": "contacts"},
             "prefix": "",
             "fileId": 1,
             "offset": 0,

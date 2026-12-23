@@ -484,6 +484,8 @@ impl Accounts {
                     until: clamp(item.expiring_at.unwrap_or(0)),
                     can_reply: item.can_reply != Some(false),
                     can_react: item.can_reply != Some(false),
+                    reactions: Vec::new(),
+                    can_delete: false,
                     link: match &username {
                         Some(name) => format!("{SITE}/stories/{name}/{}/", item.pk),
                         None => String::new(),

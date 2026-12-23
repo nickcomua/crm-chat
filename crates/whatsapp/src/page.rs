@@ -1814,38 +1814,9 @@ impl Accounts {
         };
         let live = self.live(id).await?;
         let chat = local(id, chat_id)?;
-        let staged = self
-            .dir(id)
-            .join(PARTS)
-            .join(format!("send-{}", fresh_part_name()));
-        tokio::fs::create_dir_all(&staged)
-            .await
-            .map_err(|error| error.to_string())?;
-        // The file under its own name, so a document keeps it.
-        let name = {
-            let name = std::path::Path::new(&upload.name)
-                .file_name()
-                .map(|name| name.to_string_lossy().into_owned())
-                .unwrap_or_default();
-            if name.is_empty() || name.starts_with('.') {
-                "file".to_owned()
-            } else {
-                name
-            }
-        };
-        let path = staged.join(&name);
+        let staged = self.staging(id);
         let result = async {
-            match &upload.part {
-                Some(part) => tokio::fs::rename(part_path(&self.dir(id), part)?, &path)
-                    .await
-                    .map_err(|error| error.to_string())?,
-                None => {
-                    let bytes = base64_decode(&upload.data).ok_or("FILE_INVALID")?;
-                    tokio::fs::write(&path, bytes)
-                        .await
-                        .map_err(|error| error.to_string())?;
-                }
-            }
+            let path = self.stage(id, &upload, &staged).await?;
             let reply = upload.reply_to.as_deref();
             let known = |number: i32| u32::try_from(number).unwrap_or(0);
             let still = upload.thumbnail.as_ref();
@@ -1922,15 +1893,63 @@ impl Accounts {
             live.message(&sent)
         }
         .await;
-        let _ = tokio::fs::remove_dir_all(&staged).await;
-        if result.is_err() {
-            if let Some(part) = &upload.part {
-                if let Ok(path) = part_path(&self.dir(id), part) {
-                    let _ = tokio::fs::remove_file(path).await;
-                }
+        self.unstage(id, &upload, &staged, result.is_err()).await;
+        result
+    }
+
+    /// A folder of its own for one file on its way out.
+    pub(crate) fn staging(&self, id: &str) -> std::path::PathBuf {
+        self.dir(id)
+            .join(PARTS)
+            .join(format!("send-{}", fresh_part_name()))
+    }
+
+    /// Puts an upload's file in `staged`, under its own name, so a document
+    /// keeps it.
+    pub(crate) async fn stage(
+        &self,
+        id: &str,
+        upload: &core::Upload,
+        staged: &std::path::Path,
+    ) -> Result<std::path::PathBuf, String> {
+        tokio::fs::create_dir_all(staged)
+            .await
+            .map_err(|error| error.to_string())?;
+        let name = std::path::Path::new(&upload.name)
+            .file_name()
+            .map(|name| name.to_string_lossy().into_owned())
+            .filter(|name| !name.is_empty() && !name.starts_with('.'))
+            .unwrap_or_else(|| "file".to_owned());
+        let path = staged.join(name);
+        match &upload.part {
+            Some(part) => tokio::fs::rename(part_path(&self.dir(id), part)?, &path)
+                .await
+                .map_err(|error| error.to_string())?,
+            None => {
+                let bytes = base64_decode(&upload.data).ok_or("FILE_INVALID")?;
+                tokio::fs::write(&path, bytes)
+                    .await
+                    .map_err(|error| error.to_string())?;
             }
         }
-        result
+        Ok(path)
+    }
+
+    /// Removes what [`stage`](Self::stage) made; the page's part too when
+    /// the send failed before it was taken.
+    pub(crate) async fn unstage(
+        &self,
+        id: &str,
+        upload: &core::Upload,
+        staged: &std::path::Path,
+        failed: bool,
+    ) {
+        let _ = tokio::fs::remove_dir_all(staged).await;
+        if let Some(part) = upload.part.as_ref().filter(|_| failed) {
+            if let Ok(path) = part_path(&self.dir(id), part) {
+                let _ = tokio::fs::remove_file(path).await;
+            }
+        }
     }
 }
 

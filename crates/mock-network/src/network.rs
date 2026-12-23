@@ -1691,6 +1691,9 @@ impl Network for MockNetwork {
     fn photos_of(&self) -> Option<&dyn crm_chat_network::ProfilePhotos> {
         self.has(v::PROFILE_PHOTOS).then_some(self as _)
     }
+    fn own_stories(&self) -> Option<&dyn crm_chat_network::OwnStories> {
+        self.has(v::POST_STORIES).then_some(self as _)
+    }
     fn story_feed(&self) -> Option<&dyn crm_chat_network::Stories> {
         self.has(v::STORIES).then_some(self as _)
     }

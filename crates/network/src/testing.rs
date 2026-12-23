@@ -18,13 +18,14 @@ use crm_chat_core::{
     ForwardTarget, FoundChat, FoundMessage, GifItem, GifPage, GroupRules, InviteLink, JoinAsk,
     Joined, LinkCard, LinkPreview, LinkRules, LinkTarget, LiveEvent, LivePoint, LiveShare,
     MediaKind, MemberFilter, MemberPage, MemberRight, Membership, Mentionable, Message,
-    MessageDetails, MessageEffect, NamedChats, NewLocation, NewPoll, NewThread, NotedPage,
-    NoticeLevel, OwnDetails, OwnStatus, Passkey, PasswordChange, PasswordState, Person,
+    MessageDetails, MessageEffect, NamedChats, NewLocation, NewPoll, NewStory, NewThread,
+    NotedPage, NoticeLevel, OwnDetails, OwnStatus, Passkey, PasswordChange, PasswordState, Person,
     PersonAction, PhotoPage, PlannedEvent, PostPage, Presence, PrivacyKey, PrivacyRule,
     PrivacySetting, Proxy, ProxyKind, ProxyList, PushAddress, ReactorPage, ReadBy, Receipt, Reply,
     Role, Roster, SavedTopic, Schedule, SendOptions, Sender, SharedCount, SharedKind, SharedPage,
     SpeechAllowance, StatusKind, StickerItem, StickerPack, StorageClear, StorageUse, Story,
-    StoryAuthor, TopicInfo, TopicPage, Transcript, Translation, UnseenKind, Upload, WriteRule,
+    StoryAudience, StoryAuthor, TopicInfo, TopicPage, Transcript, Translation, UnseenKind, Upload,
+    WriteRule,
 };
 
 use crate::capabilities::*;
@@ -509,6 +510,9 @@ impl Network for Everything {
         Some(self)
     }
     fn chat_looks(&self) -> Option<&dyn ChatThemes> {
+        Some(self)
+    }
+    fn own_stories(&self) -> Option<&dyn OwnStories> {
         Some(self)
     }
     fn story_feed(&self) -> Option<&dyn Stories> {
@@ -1875,6 +1879,22 @@ impl Stories for Everything {
         Err(no())
     }
     async fn react_to_story(&self, _: &str, _: &str, _: &str, _: &str) -> Result<()> {
+        Err(no())
+    }
+}
+
+#[async_trait]
+impl OwnStories for Everything {
+    async fn story_audience(&self, _: &str) -> Result<StoryAudience> {
+        Err(no())
+    }
+    async fn post_story(&self, _: &str, _: NewStory) -> Result<Story> {
+        Err(no())
+    }
+    async fn delete_story(&self, _: &str, _: &str) -> Result<()> {
+        Err(no())
+    }
+    async fn story_viewers(&self, _: &str, _: &str) -> Result<ReadBy> {
         Err(no())
     }
 }
