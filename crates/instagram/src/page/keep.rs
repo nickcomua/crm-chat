@@ -257,6 +257,9 @@ async fn reach(live: &Weak<Live>, open: &Opener) -> Result<Arc<Client>, Ended> {
         return Err(Ended::Dropped);
     };
     let dir = account.dir.clone();
+    // The next client starts from the login as saved now; one still in use by
+    // a command must not write an older one over what it saves.
+    account.retire_client();
     // Looking whether what Instagram asked for is done is a page load, and
     // has its own pauses.
     let looking = account.pacer.look(|pace, _| pace.action().is_some());

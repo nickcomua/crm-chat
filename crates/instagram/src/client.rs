@@ -3,6 +3,7 @@
 
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Mutex;
 
 use crm_chat_chrome_net::wreq;
@@ -19,7 +20,7 @@ use crate::meta::http::{Fetch, Http};
 use crate::meta::page::PageConfig;
 use crate::resume::Position;
 use crate::session::Session;
-use crate::store::{read_json, write_private};
+use crate::store::{read_json, write_newest};
 use crate::{Error, ORIGIN};
 
 /// Who is logged in, as the inbox page says.
@@ -103,6 +104,8 @@ pub struct Client {
     asks: tokio::sync::watch::Sender<Option<String>>,
     /// The socket this account's typing is told over.
     teller: crate::typing::Teller,
+    /// Another client, or another login, has taken this one's place.
+    retired: AtomicBool,
 }
 
 #[derive(Debug, Clone, Default)]
@@ -273,6 +276,7 @@ impl Client {
             shown: Mutex::new(HashSet::new()),
             asks: tokio::sync::watch::Sender::new(None),
             teller: crate::typing::Teller::default(),
+            retired: AtomicBool::new(false),
         })
     }
 
@@ -407,17 +411,31 @@ impl Client {
         self.http.cookie("ds_user_id").unwrap_or_default()
     }
 
-    /// Saves the cookies when a response changed them.
+    /// Saves the cookies when a response changed them. Requests run side by
+    /// side, so the cookies are read when it is this save's turn.
     pub(crate) fn save_cookies(&self) -> Result<(), Error> {
-        if self.http.take_changed() {
-            Session {
+        let saved = write_newest(&Session::path(&self.dir), || {
+            if self.retired.load(Ordering::SeqCst) || !self.http.take_changed() {
+                return None;
+            }
+            let session = Session {
                 user_id: self.user_id(),
                 cookies: self.http.cookies(),
                 identity: self.http.identity().clone(),
-            }
-            .save(&self.dir)?;
+            };
+            Some(session.bytes())
+        });
+        if saved.is_err() {
+            // The next answer tries again, whether it changes them or not.
+            self.http.put_changed();
         }
-        Ok(())
+        saved
+    }
+
+    /// The file of the login is another client's from here on: an answer
+    /// that is still on its way to this one must not put the old login back.
+    pub(crate) fn retire(&self) {
+        self.retired.store(true, Ordering::SeqCst);
     }
 
     /// Loads the inbox page, as the browser does when it opens Direct, and
@@ -537,14 +555,17 @@ impl Client {
 
     /// Keeps the page for a later run, with how far its requests are.
     pub(crate) fn keep_page(&self) {
-        let Some(mut open) = self.page.lock().expect("page lock").clone() else {
-            return;
-        };
-        if let Ok(requests) = self.requests() {
-            open.made = requests.made();
-        }
-        let bytes = serde_json::to_vec(&open).expect("a page serializes");
-        if let Err(error) = write_private(&self.dir.join(PAGE), &bytes) {
+        let kept = write_newest(&self.dir.join(PAGE), || {
+            if self.retired.load(Ordering::SeqCst) {
+                return None;
+            }
+            let mut open = self.page.lock().expect("page lock").clone()?;
+            if let Ok(requests) = self.requests() {
+                open.made = requests.made();
+            }
+            Some(serde_json::to_vec(&open).expect("a page serializes"))
+        });
+        if let Err(error) = kept {
             tracing::warn!("instagram: {error}");
         }
     }
