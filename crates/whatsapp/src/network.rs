@@ -37,11 +37,11 @@ use crm_chat_core::{
     StickerItem, StickerPack, StickerSpec, Story, StoryAuthor, Upload,
 };
 use crm_chat_network::{
-    Archive, Contacts, DeleteChats, DeletedMessages, Deletes, Edits, Error, Forwards, GroupAdmin,
-    GroupMembers, Jump, LinkCards, Locations, LoginInput, LoginKind, LoginMethod, MarkUnread,
-    Markup, MatchContacts, MessagePins, Mute, Network, OnlineStatus, OwnBio, OwnPhotos, People,
-    PinChats, Polls, ProfilePhotos, Profiles, Result, SavedMessages, Search, Stickers, Stories,
-    Typing,
+    Archive, AutoDelete, Contacts, DeleteChats, DeletedMessages, Deletes, Edits, Error, Forwards,
+    GroupAdmin, GroupMembers, Jump, LinkCards, Locations, LoginInput, LoginKind, LoginMethod,
+    MarkUnread, Markup, MatchContacts, MessagePins, Mute, Network, OnlineStatus, OwnBio, OwnPhotos,
+    People, PinChats, Polls, ProfilePhotos, Profiles, Result, SavedMessages, Search, Stickers,
+    Stories, Typing,
 };
 
 use crate::page::{Accounts, MAX_UPLOAD_BYTES};
@@ -362,6 +362,10 @@ impl Network for Accounts {
     }
 
     fn online_status(&self) -> Option<&dyn OnlineStatus> {
+        Some(self)
+    }
+
+    fn auto_delete(&self) -> Option<&dyn AutoDelete> {
         Some(self)
     }
 
@@ -912,6 +916,20 @@ impl OnlineStatus for Accounts {
 impl Typing for Accounts {
     async fn chat_action(&self, id: &str, chat_id: &str, action: Activity) -> Result<()> {
         Ok(Accounts::chat_action(self, id, chat_id, action).await?)
+    }
+}
+
+/// Disappearing messages: a chat's setting, by either side, or in a group by
+/// those who may change it (`timers.rs`).
+#[cfg_attr(not(target_os = "emscripten"), crm_chat_network::async_trait)]
+#[cfg_attr(target_os = "emscripten", crm_chat_network::async_trait(?Send))]
+impl AutoDelete for Accounts {
+    async fn set_auto_delete(&self, id: &str, chat_id: &str, seconds: i32) -> Result<()> {
+        Ok(Accounts::set_auto_delete(self, id, chat_id, seconds).await?)
+    }
+
+    fn auto_delete_times(&self) -> &'static [i32] {
+        &crate::timers::TIMES
     }
 }
 

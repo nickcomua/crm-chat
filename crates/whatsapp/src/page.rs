@@ -1369,6 +1369,20 @@ impl Accounts {
             .map_err(|error| error.to_string())
     }
 
+    /// How long new messages of a chat stay, in seconds; 0: for ever.
+    pub async fn set_auto_delete(
+        &self,
+        id: &str,
+        chat_id: &str,
+        seconds: i32,
+    ) -> Result<(), String> {
+        let live = self.live(id).await?;
+        live.whatsapp
+            .set_chat_timer(local(id, chat_id)?, seconds)
+            .await
+            .map_err(|error| error.to_string())
+    }
+
     /// The chat's pinned messages, the newest pin first.
     pub async fn pinned_messages(
         &self,

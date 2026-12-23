@@ -2096,6 +2096,13 @@ impl MarkUnread for MockNetwork {
 
 #[async_trait]
 impl AutoDelete for MockNetwork {
+    fn auto_delete_times(&self) -> &'static [i32] {
+        match self.inner.pose {
+            crm_chat_core::Network::WhatsApp => &[86_400, 604_800, 7_776_000],
+            _ => &[86_400, 604_800, 2_678_400],
+        }
+    }
+
     async fn set_auto_delete(&self, id: &str, chat_id: &str, seconds: i32) -> Result<()> {
         let (key, _) = self.chat(id, chat_id)?;
         self.write(|state| {

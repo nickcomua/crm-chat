@@ -1272,6 +1272,9 @@ pub(crate) struct NetworkFeatures {
     pub(crate) network: &'static str,
     pub(crate) features: Vec<&'static str>,
     pub(crate) capabilities: Vec<&'static str>,
+    /// The times `autoDelete` offers, in seconds.
+    #[serde(rename = "autoDeleteTimes", skip_serializing_if = "<[i32]>::is_empty")]
+    pub(crate) auto_delete_times: &'static [i32],
 }
 
 /// What a network can do, read off the trait.
@@ -1281,6 +1284,9 @@ pub(crate) fn features_of(network: &dyn Network) -> NetworkFeatures {
         network: network.network().as_str(),
         features: capabilities.page_features(),
         capabilities: capabilities.names().collect(),
+        auto_delete_times: network
+            .auto_delete()
+            .map_or(&[], |auto| auto.auto_delete_times()),
     }
 }
 

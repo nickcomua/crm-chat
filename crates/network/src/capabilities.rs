@@ -329,6 +329,12 @@ pub trait MarkUnread: MaybeSendSync {
 pub trait AutoDelete: MaybeSendSync {
     /// After how many seconds new messages go; 0 turns it off.
     async fn set_auto_delete(&self, id: &str, chat_id: &str, seconds: i32) -> Result<()>;
+
+    /// The times the person chooses among, in seconds, besides "off": by
+    /// default Telegram's day, week and month.
+    fn auto_delete_times(&self) -> &'static [i32] {
+        &[86_400, 604_800, 2_678_400]
+    }
 }
 
 /// Whether `text` holds `wanted`, whatever the case of either: for search

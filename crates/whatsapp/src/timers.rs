@@ -17,6 +17,7 @@ use std::path::Path;
 use std::sync::{Arc, Weak};
 use std::time::Duration;
 
+use crm_chat_core::ServiceEvent;
 use whatsapp_rust::prelude::Client;
 use whatsapp_rust::proto_helpers::MessageExt;
 use whatsapp_rust::usync::{
@@ -29,11 +30,13 @@ use whatsapp_rust::waproto::whatsapp as wa;
 use crate::model::{ChatKind, Receipt, Update};
 use crate::session::{store_error, Inner};
 use crate::store::{Db, MessageRow};
-use crate::{codec, content, ids, view, wa_error, Error, WhatsApp};
+use crate::{codec, content, ids, service, view, wa_error, Error, WhatsApp};
 
 /// Set in the store once the messages kept before timers were noted are
 /// gone through.
 const NOTED: &str = "timers_noted";
+/// The timers WhatsApp has: 24 hours, 7 days, 90 days.
+pub(crate) const TIMES: [i32; 3] = [86_400, 604_800, 7_776_000];
 /// Larger files wait for a tap.
 const FETCH_LIMIT: u64 = 100_000_000;
 /// A file is given up after this many failures while connected.
@@ -261,6 +264,68 @@ fn shortest(timers: impl Iterator<Item = u32>) -> u32 {
 }
 
 impl WhatsApp {
+    /// Sets how long new messages of a chat stay ([`TIMES`]; 0: for ever),
+    /// for everyone in it.
+    pub async fn set_chat_timer(&self, chat_id: &str, seconds: i32) -> Result<(), Error> {
+        self.inner.may_send(Some(chat_id))?;
+        let timer = u32::try_from(seconds)
+            .ok()
+            .filter(|_| seconds == 0 || TIMES.contains(&seconds))
+            .ok_or_else(|| {
+                Error::Unsupported("WhatsApp has 24 hours, 7 days and 90 days".into())
+            })?;
+        let client = self.ready_client().await?;
+        let chat = crate::parse_chat(chat_id)?;
+        let kind = ids::chat_kind(&chat, &self.inner.own().jids())
+            .ok_or_else(|| Error::Unsupported("this is not a chat".into()))?;
+        match kind {
+            ChatKind::Group => client
+                .groups()
+                .set_ephemeral(chat, timer)
+                .await
+                .map_err(wa_error)?,
+            ChatKind::Dialog | ChatKind::Saved => {
+                client
+                    .set_chat_disappearing_timer(chat, timer)
+                    .await
+                    .map_err(wa_error)?;
+            }
+            ChatKind::Channel => {
+                return Err(Error::Unsupported(
+                    "a channel has no disappearing messages".into(),
+                ))
+            }
+        }
+        // WhatsApp does not send one's own change back.
+        let updates = self
+            .inner
+            .store
+            .write(|db| {
+                let now = view::now();
+                // The newest there is, also where WhatsApp's clock is ahead.
+                let at = db
+                    .chat_timer(chat_id)?
+                    .map_or(now, |(_, known)| now.max(known + 1));
+                db.learn_chat_timer(chat_id, timer, at)?;
+                let line = service::Line {
+                    id: format!("timer:{at}"),
+                    by: db.meta("account")?.as_deref().and_then(ids::parse),
+                    ts: now,
+                    event: ServiceEvent::Timer { seconds },
+                };
+                let mut updates = service::told(db, chat_id, kind, &line)?;
+                if updates.is_empty() {
+                    updates.extend(crate::live::chat_update(db, chat_id)?);
+                }
+                Ok(updates)
+            })
+            .map_err(store_error)?;
+        for update in updates {
+            self.inner.emit(update);
+        }
+        Ok(())
+    }
+
     /// Fetches the files of messages with a timer into `dir`, where
     /// [`download`](Self::download) keeps them. Does nothing while the
     /// account is not connected.

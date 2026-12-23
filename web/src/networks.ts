@@ -283,6 +283,8 @@ const every: ReadonlyArray<Feature> = FEATURES
 export const ReportedFeatures = Schema.Struct({
   network: Network,
   features: Schema.Array(Feature),
+  /** The times Auto-delete offers, in seconds, besides "off". */
+  autoDeleteTimes: Schema.optional(Schema.Array(Schema.Number)),
 })
 export type ReportedFeatures = typeof ReportedFeatures.Type
 
@@ -305,8 +307,8 @@ const ownFeatures: Readonly<Record<Network, ReadonlyArray<Feature>>> = {
   // "Message yourself" as Saved Messages, muting, pinning, archiving and
   // marking chats unread, its sticker lists, deleting chats, groups, people by
   // number, pictures and abouts (its own too) and status updates (crates/whatsapp/src/people.rs).
-  // Next: autoDelete (disappearing messages).
   whatsapp: [
+    'autoDelete',
     'photos',
     'files',
     'polls',
@@ -509,6 +511,19 @@ export const can = (
   feature: Feature,
   reported: ReadonlyArray<ReportedFeatures> = [],
 ): boolean => featuresOf(network, reported).includes(feature)
+
+/** What Auto-delete offers without the shell's word: Telegram's times. */
+const AUTO_DELETE_TIMES = [86_400, 604_800, 2_678_400]
+
+/** The timers a network's Auto-delete offers, in seconds; 0 is off. */
+export const autoDeleteTimes = (
+  network: Network,
+  reported: ReadonlyArray<ReportedFeatures> = [],
+): ReadonlyArray<number> => [
+  0,
+  ...(reported.find(row => row.network === network)?.autoDeleteTimes ??
+    AUTO_DELETE_TIMES),
+]
 
 type Listed = {
   readonly id: string

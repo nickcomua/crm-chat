@@ -70,6 +70,7 @@ import {
   type Feature,
   type Network,
   accountOfChat,
+  autoDeleteTimes,
   can,
   canHere,
   canInChat,
@@ -78,6 +79,7 @@ import {
   networkOfChat,
   networkTab,
   networksOf,
+  selectedNetwork,
   showsBadges,
   tabFolder,
   tabNetwork,
@@ -445,9 +447,6 @@ const receipt = (
   }
   return null
 }
-
-/** Telegram's auto-delete choices, in seconds: off, a day, a week, a month. */
-const AUTO_DELETE_CHOICES = [0, 86_400, 604_800, 2_678_400]
 
 const TIME_UNITS: ReadonlyArray<readonly [number, string]> = [
   [365 * 86_400, 'year'],
@@ -1796,7 +1795,10 @@ export const chatShell = (model: Model, h: Html.H<Message>) => {
                                                     'Auto-delete menu',
                                                 })
                                                 .children(
-                                                  AUTO_DELETE_CHOICES.map(
+                                                  autoDeleteTimes(
+                                                    selectedNetwork(model),
+                                                    model.reportedFeatures,
+                                                  ).map(
                                                     seconds =>
                                                       h.button
                                                         .key(String(seconds))
