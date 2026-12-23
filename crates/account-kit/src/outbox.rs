@@ -146,7 +146,8 @@ async fn tell(client: Arc<dyn Client>, hub: Hub, one: Read, waits: [Duration; 3]
             return;
         }
         late = true;
-        let told = client.read(&one.chat, &one.newest, &one.read).await;
+        let telling = client.read(&one.chat, &one.newest, &one.read);
+        let told = hub.telling(&one.chat, telling).await;
         if let Some(done) = done.take() {
             let _ = done.send(());
         }
@@ -413,7 +414,7 @@ mod tests {
         ];
         for (rules, told) in rules {
             let before = server.read_marks();
-            accounts.ghost_rules("a", Arc::new(|_| false));
+            accounts.ghosts.set("a", Arc::new(|_| false));
             server.refuse(true);
             let (done, tried) = oneshot::channel();
             let one = Read {
@@ -426,7 +427,7 @@ mod tests {
             let telling = tell(live.client.clone(), live.hub.clone(), one, waits);
             let telling = tokio::spawn(telling);
             tried.await.expect("tried once");
-            accounts.ghost_rules("a", rules);
+            accounts.ghosts.set("a", rules);
             server.refuse(false);
             telling.await.expect("over");
             assert_eq!(server.read_marks() - before, told);

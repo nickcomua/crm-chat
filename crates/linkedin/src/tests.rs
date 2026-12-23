@@ -779,3 +779,17 @@ async fn in_ghost_mode_nothing_is_told() {
     .await;
     network.close().await;
 }
+
+/// A login made while ghost mode is on: the account is hidden from its first
+/// moment, before the page names it to the network.
+#[tokio::test]
+async fn a_new_account_is_hidden_where_ghost_mode_is_on_everywhere() {
+    let setup = Setup::new(with_ann().await);
+    let ghosts = setup.network.ghosts().expect("goes by ghost mode");
+    ghosts.keep(Arc::new(|_| true));
+    let step = setup.network.finish_window("a", logged_in(&setup.fake));
+    step.await.expect("logged in");
+    setup.is(Connection::Ready).await;
+    tokio::time::sleep(Duration::from_millis(700)).await;
+    assert!(setup.fake.calls("action=sendHeartbeat").is_empty());
+}
