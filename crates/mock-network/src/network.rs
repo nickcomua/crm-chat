@@ -181,6 +181,15 @@ impl MockNetwork {
         poses::has(self.inner.pose, name)
     }
 
+    /// The invite link of a chat, in the shape of the network it poses as.
+    pub(crate) fn invite_to(&self, key: &str) -> String {
+        if self.inner.pose == crm_chat_core::Network::Discord {
+            format!("https://discord.gg/mock-{key}")
+        } else {
+            format!("https://t.me/+mock-{key}")
+        }
+    }
+
     pub(crate) fn lock(&self) -> MutexGuard<'_, State> {
         self.inner
             .state
@@ -565,6 +574,10 @@ impl MockNetwork {
     /// The chat key behind a link (`https://t.me/<username>[/<post>]`,
     /// `https://t.me/+mock-<key>`).
     fn resolve_link(state: &State, url: &str) -> Option<(String, Option<u64>, bool)> {
+        if let Some(key) = url.strip_prefix("https://discord.gg/mock-") {
+            let known = state.world.chats.contains_key(key);
+            return known.then(|| (key.to_owned(), None, true));
+        }
         let rest = url
             .strip_prefix("https://t.me/")
             .or_else(|| url.strip_prefix("http://t.me/"))
@@ -1449,6 +1462,10 @@ impl Network for MockNetwork {
         self.has(v::CARRIER_TEXTS).then_some(self as _)
     }
     /// `groups.rs`.
+    /// `inbox.rs`.
+    fn own_names(&self) -> Option<&dyn crm_chat_network::OwnNames> {
+        self.has(v::OWN_NAMES).then_some(self as _)
+    }
     fn write_rules(&self) -> Option<&dyn crm_chat_network::WriteRules> {
         self.has(v::WRITE_RULES).then_some(self as _)
     }
@@ -1456,7 +1473,7 @@ impl Network for MockNetwork {
         self.has(v::MODERATION).then_some(self as _)
     }
     fn joining(&self) -> Option<&dyn Joining> {
-        self.has(v::JOIN).then_some(self as _)
+        (self.has(v::JOIN) || self.has(v::INVITES)).then_some(self as _)
     }
     fn profiles(&self) -> Option<&dyn Profiles> {
         self.has(v::PROFILE).then_some(self as _)
@@ -2683,6 +2700,10 @@ impl Comments for MockNetwork {
 
 #[async_trait]
 impl Joining for MockNetwork {
+    fn public_channels(&self) -> bool {
+        self.has(v::JOIN)
+    }
+
     async fn membership(&self, id: &str, chat_id: &str) -> Result<Membership> {
         let (key, _) = self.chat(id, chat_id)?;
         self.read(|state| Ok(Self::membership(state.chat(&key)?)))
@@ -2693,7 +2714,10 @@ impl Joining for MockNetwork {
             Self::signed_in(state, id)?;
             let who = Who::device(id);
             let Some((key, post, invite)) = Self::resolve_link(state, url) else {
-                if url.contains("t.me/+") || url.contains("joinchat") {
+                if url.contains("t.me/+")
+                    || url.contains("joinchat")
+                    || url.contains("discord.gg/")
+                 {
                     return Ok(LinkTarget::Notice {
                         reason: "This invite link is broken or has expired.".into(),
                     });
@@ -2748,7 +2772,7 @@ impl Joining for MockNetwork {
 
     async fn invite_link(&self, id: &str, chat_id: &str) -> Result<String> {
         let (key, _) = self.chat(id, chat_id)?;
-        Ok(format!("https://t.me/+mock-{key}"))
+        Ok(self.invite_to(&key))
     }
 
     async fn create_chat(

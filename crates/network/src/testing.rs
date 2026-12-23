@@ -374,6 +374,9 @@ impl Network for Everything {
     fn speech(&self) -> Option<&dyn SpeechToText> {
         Some(self)
     }
+    fn own_names(&self) -> Option<&dyn OwnNames> {
+        Some(self)
+    }
     fn write_rules(&self) -> Option<&dyn WriteRules> {
         Some(self)
     }
@@ -1253,6 +1256,16 @@ impl SpeechToText for Everything {
         Err(no())
     }
     async fn speech_allowance(&self, _: &str) -> Result<SpeechAllowance> {
+        Err(no())
+    }
+}
+
+#[async_trait]
+impl OwnNames for Everything {
+    async fn own_name_in(&self, _: &str, _: &str) -> Result<String> {
+        Err(no())
+    }
+    async fn set_own_name_in(&self, _: &str, _: &str, _: &str) -> Result<()> {
         Err(no())
     }
 }

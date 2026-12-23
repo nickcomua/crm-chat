@@ -74,6 +74,13 @@ export const Aside = Schema.Union([
     title: Schema.String,
     text: Schema.String,
   }),
+  // The account's own name in a group.
+  Schema.TaggedStruct('OwnName', {
+    ...shared,
+    chatId: Schema.String,
+    title: Schema.String,
+    text: Schema.String,
+  }),
   Schema.TaggedStruct('Plans', {
     ...shared,
     chatId: Schema.String,
@@ -128,6 +135,8 @@ export const asideMessages = {
   ChoseStatusKind: { kind: StatusKind },
   OpenedNote: { chatId: Schema.String },
   LoadedNote: { user: Schema.String, text: Schema.String },
+  OpenedOwnName: { chatId: Schema.String, title: Schema.String },
+  LoadedOwnName: { chatId: Schema.String, text: Schema.String },
   OpenedPlans: { chatId: Schema.String },
   LoadedPlans: {
     chatId: Schema.String,

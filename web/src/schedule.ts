@@ -19,6 +19,7 @@ import type { Html } from 'effect/ui/html'
 
 import type { ChatLine, LiveEvent, StoredFace } from './chatFace'
 import { dateField, dateTimeRow, timeField } from './dateTimeRow'
+import { sendsLater } from './later'
 import { type Model, mediaLabel, sendDraft } from './main'
 import { Message } from './message'
 import { canInChat } from './networks'
@@ -603,7 +604,8 @@ export const sendMenu = (model: Model, h: Html.H<Message>) => {
   // What the chat's network takes (networks.ts).
   const silent = canInChat(model, menu.chatId, 'silent')
   const scheduled = canInChat(model, menu.chatId, 'scheduled')
-  if (!silent && !scheduled) {
+  const later = sendsLater(model, menu.chatId)
+  if (!silent && !scheduled && !later) {
     return null
   }
   const online = scheduled && offersWhenOnline(model, menu.chatId)
@@ -634,6 +636,14 @@ export const sendMenu = (model: Model, h: Html.H<Message>) => {
               'Schedule message',
               calendarIcon(h),
               Message.ClickedScheduleMessage(),
+              h,
+            )
+          : null,
+        later
+          ? menuItem(
+              'Send later',
+              calendarIcon(h),
+              Message.ClickedSendLater(),
               h,
             )
           : null,

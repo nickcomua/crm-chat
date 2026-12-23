@@ -215,6 +215,8 @@ pub const COMMANDS: &[&str] = &[
     "keep_message",
     "person_note",
     "set_person_note",
+    "own_name_in",
+    "set_own_name_in",
     "group_events",
     "join_event",
     "start_thread",

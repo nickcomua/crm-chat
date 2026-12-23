@@ -48,7 +48,7 @@ Feature: Polls, scheduling and channels as the page shows them
     When A opens the link to the channel "Test channel"
     Then the page shows Join channel and no message field
     When A joins the channel "Test channel"
-    Then the page says "Replies are off"
+    Then the page says "Only admins can write here"
 
   @needs:forums
   Scenario: A forum opens to its topics, and Back leaves step by step

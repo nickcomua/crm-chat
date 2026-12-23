@@ -207,6 +207,8 @@ export const FEATURES = [
   'mentionsInbox',
   'keepMessages',
   'personNotes',
+  // Another name for oneself in one group.
+  'ownNames',
   'groupEvents',
 ] as const
 export const Feature = Schema.Literals(FEATURES)
@@ -258,6 +260,7 @@ const ownFeatures: Readonly<Record<Network, ReadonlyArray<Feature>>> = {
       feature !== 'mentionsInbox' &&
       feature !== 'keepMessages' &&
       feature !== 'personNotes' &&
+      feature !== 'ownNames' &&
       feature !== 'groupEvents' &&
       // Its reactions are a list of its own.
       feature !== 'anyReaction',
@@ -358,6 +361,7 @@ const ownFeatures: Readonly<Record<Network, ReadonlyArray<Feature>>> = {
     'mentionsInbox',
     'keepMessages',
     'personNotes',
+    'ownNames',
     'groupEvents',
   ],
   // Signal: voice messages, and this account's own bio (its "about").

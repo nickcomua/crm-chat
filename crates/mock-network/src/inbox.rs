@@ -10,7 +10,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use async_trait::async_trait;
 use crm_chat_core::{NotedMessage, NotedPage, PlannedEvent};
-use crm_chat_network::{Error, GroupEvents, KeptMessages, MentionsInbox, PersonNotes, Result};
+use crm_chat_network::{Error, GroupEvents, KeptMessages, MentionsInbox, OwnNames, PersonNotes, Result};
 use serde::{Deserialize, Serialize};
 
 use crate::world::{keys, ChatData, Msg, State, Who, A};
@@ -28,6 +28,9 @@ pub struct Found {
     pub dropped: BTreeSet<(String, u64)>,
     pub kept: Vec<(String, u64)>,
     pub notes: BTreeMap<String, String>,
+    /// A's own name in a group, by its key.
+    #[serde(default)]
+    pub names: BTreeMap<String, String>,
     /// Each group's plans, by its key.
     pub events: BTreeMap<String, Vec<PlannedEvent>>,
 }
@@ -197,6 +200,25 @@ impl PersonNotes for MockNetwork {
         self.write(|state| {
             Self::signed_in(state, id)?;
             state.world.found.notes.insert(user.into(), text.into());
+            Ok(())
+        })
+    }
+}
+
+#[async_trait]
+impl OwnNames for MockNetwork {
+    async fn own_name_in(&self, id: &str, chat_id: &str) -> Result<String> {
+        let (key, _) = self.chat(id, chat_id)?;
+        Ok(self.read(|state| {
+            let names = &state.world.found.names;
+            names.get(&key).cloned().unwrap_or_default()
+        }))
+    }
+
+    async fn set_own_name_in(&self, id: &str, chat_id: &str, name: &str) -> Result<()> {
+        let (key, _) = self.chat(id, chat_id)?;
+        self.write(|state| {
+            state.world.found.names.insert(key, name.into());
             Ok(())
         })
     }

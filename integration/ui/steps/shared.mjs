@@ -2287,8 +2287,12 @@ const enter = async (w, kind, value) => {
   await w.page.getByRole('button', { name: 'Continue', exact: true }).click()
 }
 
-const openLink = async (w, channel, kind) => {
-  const url = await w.world('link', { chat: { channel }, kind })
+const openLink = async (w, channel, kind) => pressLink(w, await w.world('link', { chat: { channel }, kind }))
+
+/** B's invite to a group or forum, pressed by A. */
+export const sendInvite = async (w, group) => pressLink(w, await w.world('link', { chat: { group }, kind: 'invite' }))
+
+const pressLink = async (w, url) => {
   // The link reaches A in a message (B sends it), and A opens it there.
   await w.peer('b', 'send', { chat: 'direct', text: url })
   await w.open({ kind: 'direct' })

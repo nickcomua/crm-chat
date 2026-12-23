@@ -913,8 +913,10 @@ async fn handle_dispatch(
                 }
             }
             if let Ok(gch) = serde_json::from_value::<WireGuildChannel>(data) {
-                let mut cache = state.write().await;
-                cache.upsert_guild_topic(&gch);
+                state.write().await.upsert_guild_topic(&gch);
+                if let Some(chat_id) = gch.guild_id {
+                    let _ = event_tx.send(LiveEvent::Rules { chat_id });
+                }
             }
         }
         "USER_GUILD_SETTINGS_UPDATE" => {
@@ -955,7 +957,21 @@ async fn handle_dispatch(
         | "GUILD_ROLE_DELETE"
         | "GUILD_MEMBER_UPDATE"
         | "GUILD_EMOJIS_UPDATE" => {
-            state.write().await.hear_server_change(event_name, &data);
+            let me = {
+                let mut state = state.write().await;
+                state.hear_server_change(event_name, &data);
+                state.account.as_ref().map(|own| own.id.clone())
+            };
+            let ours = match event_name {
+                "GUILD_EMOJIS_UPDATE" => false,
+                "GUILD_MEMBER_UPDATE" => data["user"]["id"].as_str() == me.as_deref(),
+                _ => true,
+            };
+            if let (true, Some(server)) = (ours, data["guild_id"].as_str()) {
+                let _ = event_tx.send(LiveEvent::Rules {
+                    chat_id: server.to_owned(),
+                });
+            }
         }
         _ => {}
     }

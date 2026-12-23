@@ -130,6 +130,13 @@ if (['messenger', 'instagram', 'discord'].includes(pose)) {
 // Its client sends again only what never reached the phone; the scenarios'
 // message is one the phone refused (crates/gmessages convert.rs).
 if (pose === 'googlemessages') missing.set('resend', 'what the phone refused is not sent again')
+// "Send later" (web/src/later.ts) is for the networks that schedule nothing,
+// in the apps: a browser's page sends nothing once it is closed.
+if (has.has('scheduled') || shell.startsWith('web') || shell.startsWith('chrome')) {
+  missing.set('noSchedule', 'the network schedules messages itself, or the shell is a browser')
+} else {
+  has.add('noSchedule')
+}
 // A phone shows the chat list or a chat, and its login does not bring up the
 // keyboard by itself (web/src/pageFocus.ts).
 if (['web-phone', 'chrome-android', 'android'].includes(shell)) {

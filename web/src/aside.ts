@@ -7,6 +7,7 @@
  *   (`mentionsInbox`, `keepMessages`);
  * - as what the account is shown, with a few words (`ownStatus`);
  * - the account's own note on a person (`personNotes`);
+ * - the account's own name in a group (`ownNames`);
  * - what a group plans (`groupEvents`);
  * - the posts of a forum's topic, and starting a thread (`startThreads`).
  *
@@ -247,6 +248,30 @@ export const SetNote = Command.make(
     ),
 )
 
+export const LoadOwnName = Command.make(
+  'LoadOwnName',
+  { args: ofChat },
+  ({ accountId, chatId }) =>
+    Effect.tryPromise(async () =>
+      words(await accountCall(accountId, 'own_name_in', { chatId })),
+    ).pipe(
+      Effect.match({
+        onSuccess: text => Message.LoadedOwnName({ chatId, text }),
+        onFailure: failed,
+      }),
+    ),
+)
+
+export const SetOwnName = Command.make(
+  'SetOwnName',
+  { args: { ...ofChat, name: Schema.String } },
+  ({ accountId, chatId, name }) =>
+    finishing(
+      () => accountCall(accountId, 'set_own_name_in', { chatId, name }),
+      true,
+    ),
+)
+
 const plans = orFail(Schema.Array(PlannedEvent))
 
 export const LoadPlans = Command.make(
@@ -423,6 +448,14 @@ const submit = ($: Step, panel: Aside): Step => {
           accountId: panel.accountId,
           user: panel.user,
           text: panel.text.trim(),
+        }),
+      )
+    case 'OwnName':
+      return $.run(
+        SetOwnName.make({
+          accountId: panel.accountId,
+          chatId: panel.chatId,
+          name: panel.text.trim(),
         }),
       )
     case 'Thread':
@@ -684,6 +717,25 @@ export const asideUpdates = (steps: Steps) => ({
         ? { ...panel, ...loaded, text }
         : panel,
     ),
+  OpenedOwnName: ($: Step, { chatId, title }: Of<'OpenedOwnName'>): Step => {
+    const accountId = accountIdOf($.model, chatId)
+    const next = open($, {
+      _tag: 'OwnName',
+      ...fresh(accountId),
+      chatId,
+      title,
+      text: '',
+    })
+    return $.model.fixturePreview
+      ? next
+      : next.run(LoadOwnName.make({ accountId, chatId }))
+  },
+  LoadedOwnName: ($: Step, { chatId, text }: Of<'LoadedOwnName'>): Step =>
+    change($, 'OwnName', panel =>
+      panel.chatId === chatId && panel.status === 'Loading'
+        ? { ...panel, ...loaded, text }
+        : panel,
+    ),
   OpenedPlans: ($: Step, { chatId }: Of<'OpenedPlans'>): Step => {
     const accountId = accountIdOf($.model, chatId)
     const next = open($, {
@@ -795,6 +847,7 @@ export const asideUpdates = (steps: Steps) => ({
       aside: Option.map((panel: Aside) =>
         panel._tag === 'Status' ||
         panel._tag === 'Note' ||
+        panel._tag === 'OwnName' ||
         panel._tag === 'Thread'
           ? { ...panel, text: value, error: '' }
           : panel,

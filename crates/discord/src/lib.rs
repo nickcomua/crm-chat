@@ -33,6 +33,7 @@ pub mod quiet;
 pub mod remote_auth;
 pub mod requests;
 pub mod rest;
+pub mod rules;
 pub mod server;
 pub mod session;
 pub mod settings;

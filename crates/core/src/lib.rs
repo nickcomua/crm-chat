@@ -48,7 +48,7 @@ pub use details::{DetailsFile, DetailsForward, DetailsPeer, MessageDetails};
 pub use inbox::{NewThread, NotedMessage, NotedPage, PlannedEvent};
 pub use groups::{AdminRight, MemberRight, Role, WriteRule};
 pub use join::{InviteInfo, Joined, LinkTarget, Membership};
-pub use later::{Later, LaterChange, LaterFile, Reminder, Snooze, LATER_FILE};
+pub use later::{Later, LaterChange, LaterFile, LaterSend, Reminder, Snooze, LATER_FILE};
 pub use link_preview::{LinkMedia, LinkPreview};
 pub use live::{Connection, Folder, LiveEvent, Presence};
 pub use media::{waveform_samples, Destruct, Media, MediaKind, Upload, UploadThumbnail};

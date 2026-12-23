@@ -3,13 +3,15 @@
 //! `later_change`). At a reminder's time the desktop shows a notification
 //! of its own (`watch`); Android's alarm asks for the due ones
 //! (`push.rs`, `dueReminders`; `Reminders.kt`). One that was missed while
-//! the app was closed shows at the next start.
+//! the app was closed shows at the next start. Texts to send later go from
+//! here too, while the app runs (`send_due`).
 
 use std::path::Path;
 use std::sync::Mutex;
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use crm_chat_core::{Later, LaterChange, LaterFile, Reminder};
+use crm_chat_core::{Later, LaterChange, LaterFile, LaterSend, Reminder, SendOptions};
+use crm_chat_share::Hub as _;
 use tauri::Manager;
 
 /// The clock, in Unix seconds. A test build can move it on
@@ -46,6 +48,7 @@ pub(crate) async fn later_change(
 ) -> Result<Later, String> {
     let later = file(&app)?.change(change, now())?;
     CHANGED.notify_one();
+    SENDS_CHANGED.notify_one();
     Ok(later)
 }
 
@@ -111,9 +114,70 @@ pub(crate) fn due_json(data: &Path) -> String {
     .to_string()
 }
 
+/// Wakes `send_due`.
+pub(crate) static SENDS_CHANGED: tokio::sync::Notify = tokio::sync::Notify::const_new();
+
+/// Sends each text at its time, for as long as the app runs, on every
+/// shell. A phone may stop an app that is not open: then the text is late,
+/// and the list says that it was not sent.
+pub(crate) async fn send_due(app: tauri::AppHandle) {
+    let Ok(file) = file(&app) else {
+        return;
+    };
+    if let Err(error) = file.stopped_sending() {
+        eprintln!("send later: {error}");
+    }
+    loop {
+        let next = match file.take_sends(now()) {
+            Ok((due, next)) => {
+                let any = !due.is_empty();
+                for send in due {
+                    let outcome = send_one(&app, &send).await;
+                    if let Err(error) = file.sent(&send.id, outcome) {
+                        eprintln!("send later: {error}");
+                    }
+                }
+                if any {
+                    look_again(&app);
+                }
+                next
+            }
+            Err(error) => {
+                eprintln!("send later: {error}");
+                None
+            }
+        };
+        let wait = sleep_for(next, now());
+        let _ = tokio::time::timeout(wait, SENDS_CHANGED.notified()).await;
+    }
+}
+
+async fn send_one(app: &tauri::AppHandle, send: &LaterSend) -> Result<(), String> {
+    let network = crate::share::Shell(app.clone())
+        .network(&send.network)
+        .map_err(String::from)?;
+    network
+        .send_message(
+            &send.account,
+            &send.chat_id,
+            &send.text,
+            None,
+            &SendOptions::default(),
+        )
+        .await
+        .map(|_| ())
+        .map_err(String::from)
+}
+
+/// The page reads the list again.
+fn look_again(app: &tauri::AppHandle) {
+    if let Some(window) = app.get_webview_window("main") {
+        let _ = window.eval("document.dispatchEvent(new CustomEvent('crm:later'))");
+    }
+}
+
 /// The longest `watch` sleeps: a computer that slept wakes with its
 /// monotonic clock behind, and a reminder then waits this long at most.
-#[cfg(desktop)]
 const LOOK_EVERY: i64 = 30;
 
 /// Shows each reminder at its time, for as long as the app runs.
@@ -130,9 +194,7 @@ pub(crate) async fn watch(app: tauri::AppHandle) {
                 }
                 if !due.is_empty() {
                     // The page lists them as due.
-                    if let Some(window) = app.get_webview_window("main") {
-                        let _ = window.eval("document.dispatchEvent(new CustomEvent('crm:later'))");
-                    }
+                    look_again(&app);
                 }
                 next
             }
@@ -147,7 +209,6 @@ pub(crate) async fn watch(app: tauri::AppHandle) {
 }
 
 /// How long to sleep until `next`: at least a moment, at most `LOOK_EVERY`.
-#[cfg(desktop)]
 fn sleep_for(next: Option<i64>, now: i64) -> std::time::Duration {
     let left = next.map_or(LOOK_EVERY, |at| (at - now).clamp(0, LOOK_EVERY));
     std::time::Duration::from_secs(u64::try_from(left).unwrap_or_default())

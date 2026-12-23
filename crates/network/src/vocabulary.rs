@@ -47,6 +47,7 @@
 //! | `mentionsInbox` | [`MentionsInbox`](crate::MentionsInbox) | yes |
 //! | `keepMessages` | [`KeptMessages`](crate::KeptMessages) | yes |
 //! | `personNotes` | [`PersonNotes`](crate::PersonNotes) | yes |
+//! | `ownNames` | [`OwnNames`](crate::OwnNames) | yes |
 //! | `groupEvents` | [`GroupEvents`](crate::GroupEvents) | yes |
 //! | `comments` | [`Comments`](crate::Comments) | |
 //! | `join` | [`Joining::public_channels`](crate::Joining::public_channels) | |
@@ -175,6 +176,7 @@ pub const START_THREADS: &str = "startThreads";
 pub const MENTIONS_INBOX: &str = "mentionsInbox";
 pub const KEEP_MESSAGES: &str = "keepMessages";
 pub const PERSON_NOTES: &str = "personNotes";
+pub const OWN_NAMES: &str = "ownNames";
 pub const GROUP_EVENTS: &str = "groupEvents";
 pub const COMMENTS: &str = "comments";
 pub const JOIN: &str = "join";
@@ -282,7 +284,7 @@ pub const TEST_ONLY: [&str; 10] = [
 ];
 
 /// Every name, in the table's order.
-pub const ALL: [&str; 100] = [
+pub const ALL: [&str; 101] = [
     EDIT,
     DELETE,
     DELETE_FOR_ALL,
@@ -320,6 +322,7 @@ pub const ALL: [&str; 100] = [
     KEEP_MESSAGES,
     PERSON_NOTES,
     GROUP_EVENTS,
+    OWN_NAMES,
     COMMENTS,
     JOIN,
     INVITES,
@@ -387,7 +390,7 @@ pub const ALL: [&str; 100] = [
 
 /// The page's `FEATURES` (`web/src/networks.ts`), in its order: the names
 /// the page's feature list is made of.
-pub const PAGE_FEATURES: [&str; 60] = [
+pub const PAGE_FEATURES: [&str; 61] = [
     POLLS,
     ALBUMS,
     LOCATIONS,
@@ -448,6 +451,7 @@ pub const PAGE_FEATURES: [&str; 60] = [
     KEEP_MESSAGES,
     PERSON_NOTES,
     GROUP_EVENTS,
+    OWN_NAMES,
 ];
 
 /// The capabilities a network has, by name.
@@ -464,7 +468,7 @@ impl Capabilities {
                 .unseen_marks()
                 .is_some_and(|marks| marks.unseen_kinds().contains(&kind))
         };
-        let pairs: [(&'static str, bool); 100] = [
+        let pairs: [(&'static str, bool); 101] = [
             (EDIT, network.edits().is_some()),
             (DELETE, network.deletes().is_some()),
             (
@@ -530,6 +534,7 @@ impl Capabilities {
             (MENTIONS_INBOX, network.mentions_inbox().is_some()),
             (KEEP_MESSAGES, network.kept().is_some()),
             (PERSON_NOTES, network.person_notes().is_some()),
+            (OWN_NAMES, network.own_names().is_some()),
             (GROUP_EVENTS, network.events().is_some()),
             (COMMENTS, network.comments().is_some()),
             (

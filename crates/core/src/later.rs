@@ -10,6 +10,12 @@
 //!   message from someone else arrives, whichever is first. A snooze
 //!   without a time waits for the message alone.
 //!
+//! - A **text to send later** is for a network that cannot schedule one:
+//!   the app sends it itself, so it has to be running then. One whose time
+//!   passed while the app was not (`LATE`) is not sent by itself any more:
+//!   it stays in the list, and the person decides. Nothing is ever tried
+//!   twice by itself.
+//!
 //! Times are Unix seconds. The clock is an argument everywhere.
 
 use std::path::{Path, PathBuf};
@@ -22,6 +28,12 @@ pub const LATER_FILE: &str = "later.json";
 
 /// A message's line is kept up to this many characters.
 const TEXT_KEPT: usize = 200;
+
+/// How long after its time a text still goes by itself.
+const LATE: i64 = 10 * 60;
+
+const NOT_RUNNING: &str = "Not sent: the app was not running then";
+const UNSURE: &str = "The app stopped while sending this: look in the chat whether it is there";
 
 /// How far ahead a time may be: ten years, against a mistyped year.
 const FARTHEST: i64 = 10 * 366 * 86_400;
@@ -59,6 +71,26 @@ pub struct Snooze {
     pub newest: i64,
 }
 
+/// A text this app sends at its time.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct LaterSend {
+    pub id: String,
+    /// The network's name, and the account's id.
+    pub network: String,
+    pub account: String,
+    pub chat_id: String,
+    pub title: String,
+    pub text: String,
+    pub at: i64,
+    /// It is on its way: taken once, never again by itself.
+    #[serde(default)]
+    pub tried: bool,
+    /// Why it did not go, for the person; empty while it still will.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub problem: String,
+}
+
 /// Everything put off, as the page shows it.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -68,6 +100,9 @@ pub struct Later {
     pub reminders: Vec<Reminder>,
     #[serde(default)]
     pub snoozes: Vec<Snooze>,
+    /// Soonest first.
+    #[serde(default)]
+    pub sends: Vec<LaterSend>,
     /// The number the next reminder's id is made of.
     #[serde(default)]
     pub next_id: u64,
@@ -86,6 +121,21 @@ pub enum LaterChange {
         #[serde(default)]
         text: String,
         at: i64,
+    },
+    SendAt {
+        network: String,
+        account: String,
+        chat_id: String,
+        title: String,
+        text: String,
+        at: i64,
+    },
+    /// Sends one now: also one that did not go.
+    SendNow {
+        id: String,
+    },
+    DropSend {
+        id: String,
     },
     /// Takes a reminder off the list, fired or not.
     Forget {
@@ -139,6 +189,41 @@ impl Later {
                 });
                 self.reminders.sort_by_key(|reminder| reminder.at);
             }
+            LaterChange::SendAt {
+                network,
+                account,
+                chat_id,
+                title,
+                text,
+                at,
+            } => {
+                ahead(at, now)?;
+                if text.trim().is_empty() {
+                    return Err("Write something first".into());
+                }
+                self.next_id += 1;
+                self.sends.push(LaterSend {
+                    id: format!("s{}", self.next_id),
+                    network,
+                    account,
+                    chat_id,
+                    title,
+                    text,
+                    at,
+                    tried: false,
+                    problem: String::new(),
+                });
+                self.sends.sort_by_key(|send| send.at);
+            }
+            LaterChange::SendNow { id } => {
+                let send = self.sends.iter_mut().find(|send| send.id == id);
+                let send = send.ok_or("It is no longer in the list")?;
+                if send.tried && send.problem.is_empty() {
+                    return Err("It is being sent".into());
+                }
+                (send.at, send.tried, send.problem) = (now, false, String::new());
+            }
+            LaterChange::DropSend { id } => self.sends.retain(|send| send.id != id),
             LaterChange::Forget { id } => self.reminders.retain(|reminder| reminder.id != id),
             LaterChange::Snooze {
                 account,
@@ -169,6 +254,7 @@ impl Later {
                 self.reminders
                     .retain(|reminder| reminder.account != account);
                 self.snoozes.retain(|snooze| snooze.account != account);
+                self.sends.retain(|send| send.account != account);
             }
         }
         Ok(())
@@ -192,6 +278,51 @@ impl Later {
                 reminder.clone()
             })
             .collect()
+    }
+
+    /// The texts to send now, each once. One whose time is long past stays,
+    /// and says so.
+    pub fn take_sends(&mut self, now: i64) -> Vec<LaterSend> {
+        let waiting = |send: &&mut LaterSend| !send.tried && send.problem.is_empty();
+        let mut due = Vec::new();
+        for send in self.sends.iter_mut().filter(waiting) {
+            if send.at + LATE < now {
+                send.problem = NOT_RUNNING.into();
+            } else if send.at <= now {
+                send.tried = true;
+                due.push(send.clone());
+            }
+        }
+        due
+    }
+
+    /// A text went, or did not and why.
+    pub fn sent(&mut self, id: &str, outcome: Result<(), String>) {
+        match outcome {
+            Ok(()) => self.sends.retain(|send| send.id != id),
+            Err(problem) => {
+                for send in self.sends.iter_mut().filter(|send| send.id == id) {
+                    send.problem.clone_from(&problem);
+                }
+            }
+        }
+    }
+
+    /// At the app's start: nothing is on its way any more.
+    pub fn stopped_sending(&mut self) {
+        let lost = |send: &&mut LaterSend| send.tried && send.problem.is_empty();
+        for send in self.sends.iter_mut().filter(lost) {
+            send.problem = UNSURE.into();
+        }
+    }
+
+    /// When the next text goes.
+    pub fn next_send(&self) -> Option<i64> {
+        self.sends
+            .iter()
+            .filter(|send| !send.tried && send.problem.is_empty())
+            .map(|send| send.at)
+            .min()
     }
 
     /// When the next reminder fires.
@@ -272,6 +403,32 @@ impl LaterFile {
         Ok((due, later.next_reminder()))
     }
 
+    /// The texts to send now, and when the next one goes.
+    pub fn take_sends(&self, now: i64) -> Result<(Vec<LaterSend>, Option<i64>), String> {
+        self.edit(|later| (later.take_sends(now), later.next_send()))
+    }
+
+    /// What became of a text ([`Later::sent`]).
+    pub fn sent(&self, id: &str, outcome: Result<(), String>) -> Result<(), String> {
+        self.edit(|later| later.sent(id, outcome))
+    }
+
+    /// See [`Later::stopped_sending`].
+    pub fn stopped_sending(&self) -> Result<(), String> {
+        self.edit(Later::stopped_sending)
+    }
+
+    fn edit<T>(&self, edit: impl FnOnce(&mut Later) -> T) -> Result<T, String> {
+        let _alone = alone();
+        let mut later = self.load()?;
+        let before = later.clone();
+        let answer = edit(&mut later);
+        if later != before {
+            self.save(&later)?;
+        }
+        Ok(answer)
+    }
+
     fn load(&self) -> Result<Later, String> {
         let text = match std::fs::read_to_string(&self.path) {
             Ok(text) => text,
@@ -316,6 +473,60 @@ mod tests {
             text: "call me".into(),
             at,
         }
+    }
+
+    fn send(at: i64) -> LaterChange {
+        LaterChange::SendAt {
+            network: "discord".into(),
+            account: "d".into(),
+            chat_id: "d:1".into(),
+            title: "Ann".into(),
+            text: "happy birthday".into(),
+            at,
+        }
+    }
+
+    #[test]
+    fn a_text_goes_once_at_its_time() {
+        let mut later = Later::default();
+        assert!(later.apply(send(NOW), NOW).is_err());
+        later.apply(send(NOW + 60), NOW).unwrap();
+        assert_eq!(later.next_send(), Some(NOW + 60));
+        assert!(later.take_sends(NOW + 59).is_empty());
+        let due = later.take_sends(NOW + 61);
+        assert_eq!(due.len(), 1);
+        // On its way: not again, by itself or by hand.
+        assert!(later.take_sends(NOW + 62).is_empty());
+        let again = LaterChange::SendNow {
+            id: due[0].id.clone(),
+        };
+        assert!(later.apply(again.clone(), NOW + 62).is_err());
+        later.sent(&due[0].id, Err("offline".into()));
+        assert_eq!(later.sends[0].problem, "offline");
+        assert!(later.take_sends(NOW + 63).is_empty());
+        later.apply(again, NOW + 64).unwrap();
+        assert_eq!(later.take_sends(NOW + 64).len(), 1);
+        later.sent(&due[0].id, Ok(()));
+        assert_eq!(later, Later { next_id: 1, ..Later::default() });
+    }
+
+    #[test]
+    fn a_text_is_not_sent_long_after_its_time_nor_twice_after_a_stop() {
+        let mut later = Later::default();
+        later.apply(send(NOW + 60), NOW).unwrap();
+        later.apply(send(NOW + 5000), NOW).unwrap();
+        assert!(later.take_sends(NOW + 60 + 601).is_empty());
+        assert_eq!(later.sends[0].problem, super::NOT_RUNNING);
+        assert_eq!(later.next_send(), Some(NOW + 5000));
+        assert_eq!(later.take_sends(NOW + 5000).len(), 1);
+        later.stopped_sending();
+        assert_eq!(later.sends[1].problem, super::UNSURE);
+        assert!(later.take_sends(NOW + 5001).is_empty());
+        let gone = LaterChange::LoggedOut {
+            account: "d".into(),
+        };
+        later.apply(gone, NOW).unwrap();
+        assert!(later.sends.is_empty());
     }
 
     fn snooze(chat: &str, until: Option<i64>) -> LaterChange {

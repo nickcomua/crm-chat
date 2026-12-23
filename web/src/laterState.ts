@@ -32,10 +32,26 @@ export const Snooze = Schema.Struct({
 })
 export type Snooze = typeof Snooze.Type
 
+/** A text the app sends at its time, where the network schedules none. */
+export const LaterSend = Schema.Struct({
+  id: Schema.String,
+  network: Schema.String,
+  account: Schema.String,
+  chatId: Schema.String,
+  title: Schema.String,
+  text: Schema.String,
+  at: Schema.Number,
+  tried: Schema.Boolean,
+  // Why it did not go.
+  problem: Schema.optional(Schema.String),
+})
+export type LaterSend = typeof LaterSend.Type
+
 /** Everything put off (`Later`). */
 export const Later = Schema.Struct({
   reminders: Schema.Array(Reminder),
   snoozes: Schema.Array(Snooze),
+  sends: Schema.optional(Schema.Array(LaterSend)),
 })
 export type Later = typeof Later.Type
 
@@ -49,6 +65,16 @@ export const LaterChange = Schema.Union([
     text: Schema.String,
     at: Schema.Number,
   }),
+  Schema.TaggedStruct('SendAt', {
+    network: Schema.String,
+    account: Schema.String,
+    chatId: Schema.String,
+    title: Schema.String,
+    text: Schema.String,
+    at: Schema.Number,
+  }),
+  Schema.TaggedStruct('SendNow', { id: Schema.String }),
+  Schema.TaggedStruct('DropSend', { id: Schema.String }),
   Schema.TaggedStruct('Forget', { id: Schema.String }),
   Schema.TaggedStruct('Snooze', {
     account: Schema.String,
@@ -77,12 +103,14 @@ export type DesktopSettings = typeof DesktopSettings.Type
 export const LaterState = Schema.Struct({
   reminders: Schema.Array(Reminder),
   snoozes: Schema.Array(Snooze),
+  sends: Schema.Array(LaterSend),
   // When the two above were read, in Unix seconds; 0 before.
   readAt: Schema.Number,
-  // Choosing a time: to be reminded, or for a chat to come back.
+  // Choosing a time: to be reminded, for a chat to come back, or for what
+  // is written to go.
   picker: Schema.Option(
     Schema.Struct({
-      kind: Schema.Literals(['Remind', 'Snooze']),
+      kind: Schema.Literals(['Remind', 'Snooze', 'Send']),
       chatId: Schema.String,
       messageId: Schema.optional(Schema.String),
       date: Schema.String,
@@ -101,6 +129,7 @@ export type LaterState = typeof LaterState.Type
 export const initialLater: LaterState = {
   reminders: [],
   snoozes: [],
+  sends: [],
   readAt: 0,
   picker: Option.none(),
   listOpen: false,
@@ -123,6 +152,9 @@ export const laterMessages = {
     chatId: Schema.String,
     messageId: Schema.optional(Schema.String),
   },
+  ClickedSendLater: {},
+  ClickedSendNow: { id: Schema.String },
+  ClickedDropSend: { id: Schema.String },
   ClickedSnooze: { chatId: Schema.String },
   ClickedUnsnooze: { chatId: Schema.String },
   // The picker: a ready choice (none: until a new message), or its fields.

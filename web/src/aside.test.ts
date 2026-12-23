@@ -12,12 +12,14 @@ import {
   LoadFound,
   LoadNote,
   LoadNoticeLevel,
+  LoadOwnName,
   LoadOwnStatus,
   LoadPlans,
   LoadPosts,
   MuteFor,
   SetNote,
   SetNoticeLevel,
+  SetOwnName,
   SetOwnStatus,
   StartThread,
   asideBack,
@@ -195,6 +197,21 @@ test('a note is on the person of the chat', () => {
       { accountId: 'a', user: '20', text: '' },
     ])
     s.resolve(SetNote, closed)
+  })
+})
+
+test('the own name in a group is read, changed and taken off', () => {
+  story((s, panel) => {
+    s.send(Message.OpenedOwnName({ chatId: 'a:g', title: 'Den' }))
+    s.resolve(LoadOwnName, Message.LoadedOwnName({ chatId: 'a:g', text: 'Me' }))
+    expect(panel()).toMatchObject({ text: 'Me', status: 'Loaded' })
+    s.send(Message.UpdatedAsideText({ value: ' ' }))
+    s.send(Message.SubmittedAside())
+    expect(args(s, 'SetOwnName')).toEqual([
+      { accountId: 'a', chatId: 'a:g', name: '' },
+    ])
+    s.resolve(SetOwnName, closed)
+    expect(Option.isNone(s.model.aside)).toBe(true)
   })
 })
 

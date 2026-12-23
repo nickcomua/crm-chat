@@ -13,6 +13,8 @@ use crate::{vocabulary as v, Error, Network, Result};
 /// The commands [`answer`] knows, without a network's prefix. The desktop's
 /// `contract.rs` lists them too, as its `build.rs` cannot read this.
 pub const COMMANDS: &[&str] = &[
+    "own_name_in",
+    "set_own_name_in",
     "write_rule",
     "set_role",
     "set_refused",
@@ -102,6 +104,16 @@ async fn call(n: &dyn Network, command: &str, a: &Args<'_>) -> Result<Value> {
     let chat = || a.text("chatId");
     let message = || a.text("messageId");
     match command {
+        "own_name_in" => json(
+            has(n.own_names(), v::OWN_NAMES)?
+                .own_name_in(id, &chat()?)
+                .await?,
+        ),
+        "set_own_name_in" => json(
+            has(n.own_names(), v::OWN_NAMES)?
+                .set_own_name_in(id, &chat()?, &a.text("name")?)
+                .await?,
+        ),
         "write_rule" => json(
             has(n.write_rules(), v::WRITE_RULES)?
                 .write_rule(id, &chat()?)

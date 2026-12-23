@@ -70,6 +70,7 @@ const channel: StoredFace = {
   lines: [],
   title: 'News',
   kind: 'Channel',
+  closed: 'AdminsOnly',
   order: '0',
 }
 
@@ -196,7 +197,7 @@ test('a Discord link asks a Discord account; without one it opens outside', () =
   expect(asked(discord, page)).toEqual([['OpenLink', { url: page }]])
 })
 
-test('a channel not joined has Join in place of "Replies are off"; joined, it is read-only and listed', () => {
+test('a channel not joined has Join in place of the composer; joined, it is read-only and listed', () => {
   Effect.gen(function* () {
     const s = yield* HtmlScene.make(App, {})
     s.given(
@@ -220,7 +221,7 @@ test('a channel not joined has Join in place of "Replies are off"; joined, it is
       .expectMount(SwipeGestures({ back: true, reply: false }))
       .expect(HtmlLocator.role('button', { name: 'Join channel' }))
       .toExist()
-      .expect(Locator.text('Replies are off'))
+      .expect(Locator.text('Only admins can write here'))
       .toBeAbsent()
       .expect(HtmlLocator.role('textbox', { name: 'Message' }))
       .toBeAbsent()
@@ -243,7 +244,7 @@ test('a channel not joined has Join in place of "Replies are off"; joined, it is
       .expect(HtmlLocator.role('button', { name: 'Join channel' }))
       .toBeAbsent()
       .expect(HtmlLocator.role('region', { name: 'Open chat' }))
-      .toHaveText(/Replies are off/)
+      .toHaveText(/Only admins can write here/)
   }).pipe(Effect.scoped, Effect.runSync)
 })
 
@@ -404,7 +405,7 @@ test('an invite link shows what it leads to; Join opens the chat in the list', (
       .expect(dialog)
       .toBeAbsent()
       .expect(HtmlLocator.role('region', { name: 'Open chat' }))
-      .toHaveText(/Replies are off/)
+      .toHaveText(/Only admins can write here/)
   }).pipe(Effect.scoped, Effect.runSync)
 })
 

@@ -817,6 +817,10 @@ pub trait Network: MaybeSendSync {
     fn speech(&self) -> Option<&dyn SpeechToText> {
         None
     }
+    /// [`OwnNames`] (`ownNames`).
+    fn own_names(&self) -> Option<&dyn OwnNames> {
+        None
+    }
     /// [`WriteRules`] (`writeRules`).
     fn write_rules(&self) -> Option<&dyn WriteRules> {
         None

@@ -194,6 +194,8 @@ struct AccountInner {
     names: Arc<std::sync::RwLock<Names>>,
     /// Who wrote in a chat or server, last first, by user id.
     spoke: HashMap<String, VecDeque<String>>,
+    /// When this account wrote last in a server's channel (slow mode).
+    wrote: HashMap<String, i64>,
     closed: bool,
 }
 
@@ -222,6 +224,7 @@ impl AccountInner {
             kept_unread: HashMap::new(),
             names: Arc::default(),
             spoke: HashMap::new(),
+            wrote: HashMap::new(),
             closed: false,
         }
     }
@@ -1053,8 +1056,12 @@ impl AccountRuntime {
                     .map(|tid| format!("t{}", inner.topic_num(tid)));
                 let parts = convert_message(&message, thread, &mut inner);
                 let target_key = topic_id.as_deref().unwrap_or(&chat_id).to_owned();
-                if topic_id.is_none() {
-                    inner.count_message(&chat_id, &message.id, message.outgoing);
+                match &topic_id {
+                    None => inner.count_message(&chat_id, &message.id, message.outgoing),
+                    Some(channel) if message.outgoing => {
+                        inner.wrote.insert(channel.clone(), message.date);
+                    }
+                    Some(_) => {}
                 }
                 inner.last_messages.insert(target_key, parts[0].clone());
                 if topic_id.is_some() {
@@ -1135,6 +1142,9 @@ impl AccountRuntime {
                     });
                 }
             }
+            dmodel::LiveEvent::Rules { chat_id } => emitted.push(LiveEvent::Rules {
+                chat_id: format!("{}:{chat_id}", self.id),
+            }),
             dmodel::LiveEvent::Row { chat_id } => needs_preview_chat = Some((chat_id, None)),
             dmodel::LiveEvent::Deleted {
                 chat_id,
@@ -4070,6 +4080,7 @@ impl Accounts {
 
 mod found;
 mod joining;
+mod rules;
 mod servers;
 
 #[cfg(test)]

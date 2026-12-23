@@ -326,6 +326,10 @@ pub enum LiveEvent {
     Row {
         chat_id: String,
     },
+    /// What this account may write in a server changed.
+    Rules {
+        chat_id: String,
+    },
     Typing {
         chat_id: String,
         #[serde(skip_serializing_if = "Option::is_none")]
@@ -1445,6 +1449,7 @@ mod tests {
             position: 1,
             parent_id: None,
             last_message_id: None,
+            rate_limit_per_user: 0,
             permission_overwrites: Vec::new(),
         });
         assert_eq!(cache.forum_topics("200").len(), 2);
@@ -1495,6 +1500,7 @@ mod tests {
             position: 3,
             parent_id: None,
             last_message_id: None,
+            rate_limit_per_user: 0,
             permission_overwrites: Vec::new(),
         });
         assert_eq!(cache.forum_topics("300").len(), 1);

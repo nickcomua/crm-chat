@@ -17,16 +17,26 @@ use crate::text::Names;
 /// The rights this client asks about, as bits of Discord's.
 pub mod right {
     pub const CREATE_INVITE: u64 = 1;
+    pub const KICK_MEMBERS: u64 = 1 << 1;
+    pub const BAN_MEMBERS: u64 = 1 << 2;
     pub const ADMINISTRATOR: u64 = 1 << 3;
+    pub const MANAGE_CHANNELS: u64 = 1 << 4;
     pub const VIEW_CHANNEL: u64 = 1 << 10;
     pub const SEND_MESSAGES: u64 = 1 << 11;
     pub const MANAGE_MESSAGES: u64 = 1 << 13;
+    pub const EMBED_LINKS: u64 = 1 << 14;
+    pub const ATTACH_FILES: u64 = 1 << 15;
     pub const USE_EXTERNAL_EMOJIS: u64 = 1 << 18;
     pub const CHANGE_NICKNAME: u64 = 1 << 26;
+    pub const MANAGE_ROLES: u64 = 1 << 28;
     pub const MANAGE_THREADS: u64 = 1 << 34;
     pub const CREATE_PUBLIC_THREADS: u64 = 1 << 35;
     pub const SEND_MESSAGES_IN_THREADS: u64 = 1 << 38;
+    pub const MODERATE_MEMBERS: u64 = 1 << 40;
+    pub const SEND_VOICE_MESSAGES: u64 = 1 << 46;
+    pub const SEND_POLLS: u64 = 1 << 49;
     pub const PIN_MESSAGES: u64 = 1 << 51;
+    pub const BYPASS_SLOWMODE: u64 = 1 << 52;
 }
 
 /// Rights come as a number in a string.
@@ -103,6 +113,7 @@ struct Exception {
 struct Place {
     parent: Option<String>,
     thread: bool,
+    slow: i32,
     exceptions: Vec<Exception>,
 }
 
@@ -119,6 +130,7 @@ fn place(channel: &WireGuildChannel) -> Place {
     Place {
         parent: channel.parent_id.clone(),
         thread: channel.is_thread(),
+        slow: channel.rate_limit_per_user,
         exceptions,
     }
 }
@@ -131,6 +143,10 @@ pub struct Server {
     pub roles: HashMap<String, Role>,
     /// This account's roles in it.
     pub mine: HashSet<String>,
+    /// This account's name in it; empty: its usual one.
+    pub nick: String,
+    /// A moderator silenced this account until then (Unix seconds).
+    pub silenced_until: Option<i64>,
     pub emoji: Vec<ServerEmoji>,
     places: HashMap<String, Place>,
 }
@@ -149,6 +165,8 @@ impl Server {
                 .unwrap_or_default(),
             roles: guild.roles.iter().filter_map(role).collect(),
             mine: HashSet::new(),
+            nick: String::new(),
+            silenced_until: None,
             emoji: emoji(&guild.emojis),
             places: HashMap::new(),
         };
@@ -165,7 +183,20 @@ impl Server {
         self.places.insert(channel.id.clone(), place(channel));
     }
 
-    /// A member's roles, kept when the member is this account.
+    /// Seconds between two messages of one person there.
+    pub fn slow(&self, channel: &str) -> i32 {
+        self.places.get(channel).map_or(0, |place| place.slow)
+    }
+
+    /// What a channel allows and denies everyone.
+    pub fn everyone_in(&self, channel: &str) -> (u64, u64) {
+        let place = self.places.get(channel);
+        let mut all = place.into_iter().flat_map(|place| &place.exceptions);
+        all.find(|one| one.whose == self.id)
+            .map_or((0, 0), |one| (one.allow, one.deny))
+    }
+
+    /// A member's roles, name and silence, kept when the member is this account.
     pub fn hear_member(&mut self, me: &str, member: &Value) {
         let user = match &member["user_id"] {
             Value::Null => text(&member["user"]["id"]),
@@ -173,6 +204,9 @@ impl Server {
         };
         if let (true, Some(roles)) = (user == me, member["roles"].as_array()) {
             self.mine = roles.iter().map(text).collect();
+            self.nick = text(&member["nick"]);
+            let until = member["communication_disabled_until"].as_str();
+            self.silenced_until = until.and_then(crate::proto::gateway::seconds_of);
         }
     }
 

@@ -255,6 +255,18 @@ impl Network for Accounts {
         Ok(Accounts::lose_network(self, id, lost).await?)
     }
 
+    fn write_rules(&self) -> Option<&dyn crm_chat_network::WriteRules> {
+        Some(self)
+    }
+
+    fn moderation(&self) -> Option<&dyn crm_chat_network::Moderation> {
+        Some(self)
+    }
+
+    fn own_names(&self) -> Option<&dyn crm_chat_network::OwnNames> {
+        Some(self)
+    }
+
     fn edits(&self) -> Option<&dyn Edits> {
         Some(self)
     }
@@ -700,6 +712,7 @@ mod tests {
                 "mentionsInbox",
                 "keepMessages",
                 "personNotes",
+                "ownNames",
                 "groupEvents",
             ]
         );

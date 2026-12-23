@@ -395,6 +395,9 @@ pub struct WireGuildChannel {
     pub parent_id: Option<String>,
     #[serde(default, deserialize_with = "de_opt_string_or_int")]
     pub last_message_id: Option<String>,
+    /// Slow mode: seconds between two messages of one person.
+    #[serde(default, deserialize_with = "de_i32_or_default")]
+    pub rate_limit_per_user: i32,
     /// Who may do more or less there (`server`).
     #[serde(default)]
     pub permission_overwrites: Vec<serde_json::Value>,
@@ -625,11 +628,15 @@ pub struct MuteConfig {
 impl MuteConfig {
     /// When it ends, in seconds since 1970.
     pub fn end(&self) -> Option<i64> {
-        let end = self.end_time.as_deref()?;
-        time::OffsetDateTime::parse(end, &time::format_description::well_known::Rfc3339)
-            .ok()
-            .map(time::OffsetDateTime::unix_timestamp)
+        self.end_time.as_deref().and_then(seconds_of)
     }
+}
+
+/// A time as Discord writes it, in seconds since 1970.
+pub fn seconds_of(time: &str) -> Option<i64> {
+    time::OffsetDateTime::parse(time, &time::format_description::well_known::Rfc3339)
+        .ok()
+        .map(time::OffsetDateTime::unix_timestamp)
 }
 
 /// The embeds that can be read: one odd card loses no message.

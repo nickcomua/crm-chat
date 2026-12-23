@@ -19,6 +19,7 @@ import { canInChat } from './networks'
 import { previewText } from './overlays'
 import { emojiText } from './richText'
 import { atLabel } from './sendOptions'
+import { baseChatId } from './topics'
 
 type H = Html.H<Message>
 type Panel<T extends Aside['_tag']> = Extract<Aside, { readonly _tag: T }>
@@ -388,6 +389,26 @@ const note = (panel: Panel<'Note'>, h: H) => [
   buttons(panel, 'Save', h),
 ]
 
+const ownName = (panel: Panel<'OwnName'>, h: H) => [
+  h.p
+    .key('about')
+    .class('m-0 text-[13px] text-tg-muted')
+    .children('Everyone there sees it. Empty: your usual name.'),
+  h.input
+    .key('name')
+    .class(fieldClass)
+    .attrs({
+      type: 'text',
+      maxlength: '32',
+      'aria-label': 'Your name here',
+      placeholder: 'Your usual name',
+    })
+    .disabled(panel.status !== 'Loaded')
+    .value(panel.text)
+    .on('input', ({ value }) => Message.UpdatedAsideText({ value })),
+  buttons(panel, 'Save', h),
+]
+
 const planned = (panel: Panel<'Plans'>, event: PlannedEvent, h: H) =>
   h.li
     .key(event.id)
@@ -515,6 +536,8 @@ const titleOf = (panel: Aside): string => {
       return `Status of ${panel.title}`
     case 'Note':
       return `Note on ${panel.title}`
+    case 'OwnName':
+      return `Your name in ${panel.title}`
     case 'Plans':
       return 'Events'
     case 'Posts':
@@ -538,6 +561,8 @@ const contents = (
       return status(panel, h)
     case 'Note':
       return note(panel, h)
+    case 'OwnName':
+      return ownName(panel, h)
     case 'Plans':
       return plans(panel, h)
     case 'Posts':
@@ -640,6 +665,15 @@ export const profileAside = (
     model.people.ofChat[chat.id] !== undefined &&
     canInChat(model, chat.id, 'personNotes')
       ? profileRow('Note', Message.OpenedNote({ chatId: chat.id }), h)
+      : null,
+    // In a server; a group DM has no names of its own.
+    faceFor(model.faces, baseChatId(chat.id)).forum === true &&
+    canInChat(model, chat.id, 'ownNames')
+      ? profileRow(
+          'Your name here',
+          Message.OpenedOwnName({ chatId: chat.id, title: chat.title }),
+          h,
+        )
       : null,
     chat.kind !== 'Dialog' && canInChat(model, chat.id, 'groupEvents')
       ? profileRow('Events', Message.OpenedPlans({ chatId: chat.id }), h)
