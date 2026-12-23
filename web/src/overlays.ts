@@ -26,6 +26,7 @@ import {
 import { cloneHint } from './cloneLogin'
 import { isExtra } from './duplicates'
 import { emojiSections } from './emoji'
+import { packTab } from './emojiPacksSchema'
 import type { Chat } from './generated/core'
 import { gifPanel } from './gifs'
 import {
@@ -67,7 +68,7 @@ import { musicLinkOf } from './library'
 import { isMusic } from './libraryUpdates'
 import { lookSettings } from './look'
 import { isLottie } from './lottie'
-import { type Model, isServerId, lineIn } from './main'
+import { type Model, isServerId, lineIn, loadedFile } from './main'
 import { animatedSticker } from './mediaView'
 import { Message } from './message'
 import { chatSearchKey } from './messageInfo'
@@ -83,7 +84,7 @@ import {
 import { canStopPoll, retractIcon, stopPollIcon } from './pollView'
 import { QUICK_REACTIONS, quickReactionSetting } from './reactions'
 import { hasReplyDialog } from './replying'
-import { emojiText, veiled } from './richText'
+import { customEmojiView, emojiText, veiled } from './richText'
 import { pinnedBeside } from './rooms'
 import { rowKeys } from './rowKeys'
 import {
@@ -98,6 +99,7 @@ import { speechSettings } from './speechView'
 import { stickerPanel } from './stickerShelf'
 import { switchRow } from './switchRow'
 import type { StickerItem } from './telegram'
+import { isTopic } from './topics'
 import { looping, silent } from './webKitGtk'
 import { closedChat, closedToReactions } from './writing'
 
@@ -479,6 +481,27 @@ export const messageMenu = (model: Model, h: Html.H<Message>) => {
               h,
             )
           : null,
+        canInChat(model, chatId, 'keepMessages') &&
+          isServerId(messageId, networkOfChat(model, chatId)) &&
+          line.deleted !== true
+          ? item(
+              bookmarkIcon(h),
+              'Keep',
+              Message.ClickedKeepMessage({ chatId, messageId }),
+              h,
+            )
+          : null,
+        canInChat(model, chatId, 'startThreads') &&
+          isTopic(chatId) &&
+          isServerId(messageId, networkOfChat(model, chatId)) &&
+          line.deleted !== true
+          ? item(
+              replyIcon(h),
+              'Start a thread',
+              Message.OpenedNewThread({ chatId, messageId, post: false }),
+              h,
+            )
+          : null,
         item(
           selectIcon(h),
           'Select',
@@ -521,8 +544,15 @@ export const deleteDialog = (model: Model, h: Html.H<Message>) => {
   if (Option.isNone(model.deleting)) {
     return null
   }
-  const { chatId, messageIds, forAll, canForAll, canForSelf, asking } =
-    model.deleting.value
+  const {
+    chatId,
+    messageIds,
+    forAll,
+    canForAll,
+    canForSelf,
+    goesWith,
+    asking,
+  } = model.deleting.value
   const chat = model.accounts
     .find(account => account.id === model.selectedAccountId)
     ?.chats.find(known => known.id === chatId)
@@ -553,6 +583,15 @@ export const deleteDialog = (model: Model, h: Html.H<Message>) => {
                 ? 'Are you sure you want to delete these messages?'
                 : 'Are you sure you want to delete this message?',
           ),
+        !refused && goesWith.length > 0
+          ? h.p
+              .class('m-0 mb-3 text-[14px] text-tg-muted')
+              .children(
+                goesWith.length === 1
+                  ? `It came with another file, and ${network} deletes only both together.`
+                  : `It came with ${goesWith.length} other files, and ${network} deletes only all of them together.`,
+              )
+          : null,
         canForAll && !canForSelf
           ? h.p
               .class('m-0 mb-3 text-[14px] text-tg-muted')
@@ -829,6 +868,15 @@ export const chatMenu = (model: Model, h: Html.H<Message>) => {
           h,
         )
       : null,
+    canInChat(model, chatId, 'noticeLevels') ||
+    canInChat(model, chatId, 'muteFor')
+      ? item(
+          bellIcon(h),
+          'Notifications…',
+          Message.OpenedNotices({ chatId }),
+          h,
+        )
+      : null,
     canInChat(model, chatId, 'markUnread')
       ? item(
           unreadIcon(h),
@@ -944,6 +992,11 @@ export const tabClass = (active: boolean) =>
  * Apple's by section, a tab for each section.
  */
 const emojiPicker = (model: Model, h: Html.H<Message>) => {
+  // The open chat's own, first; each has a tab (emojiPacks.ts).
+  const packs = Option.contains(model.maybeOpenChatId, model.emojiPacks.chatId)
+    ? model.emojiPacks.packs.filter(pack => pack.emoji.length > 0)
+    : []
+  const pack = packs.find(one => packTab(one.id) === model.emojiTab)
   const sections = [
     ...(model.recentEmoji.length === 0
       ? []
@@ -951,14 +1004,42 @@ const emojiPicker = (model: Model, h: Html.H<Message>) => {
     ...emojiSections,
   ]
   const shown =
-    sections.find(section => section.name === model.emojiTab) ?? sections[0]
+    pack === undefined
+      ? (sections.find(section => section.name === model.emojiTab) ??
+        sections[0])
+      : undefined
   return h.div.class('flex min-h-0 flex-1 flex-col').children(
     h.div
       .class(
         'tg-emoji-grid grid min-h-0 flex-1 grid-cols-[repeat(auto-fill,minmax(2.5rem,1fr))] content-start overflow-y-auto p-2',
       )
-      .attrs({ role: 'group', 'aria-label': shown?.name ?? 'Emoji' })
+      .attrs({
+        role: 'group',
+        'aria-label': pack?.title ?? shown?.name ?? 'Emoji',
+      })
       .children(
+        ...(pack?.emoji ?? []).map(({ emoji, name, insert }) => {
+          const src = loadedFile(model, emoji.fileId)
+          return h.button
+            .key(`pack:${emoji.id}`)
+            .class(
+              'flex aspect-square cursor-pointer items-center justify-center rounded-lg border-0 bg-transparent p-0 hover:bg-tg-hover',
+            )
+            .attrs({ type: 'button', 'aria-label': name, title: name })
+            .on('click', Message.ClickedPackEmoji({ insert }))
+            .children(
+              src === undefined
+                ? h.span
+                    .class('size-[1.75rem] rounded-full bg-tg-hover')
+                    .attr('aria-hidden', 'true')
+                : customEmojiView(
+                    { src, mime: emoji.mime },
+                    name,
+                    h,
+                    'size-[1.75rem] object-contain',
+                  ),
+            )
+        }),
         ...(shown?.emoji ?? []).map(emoji =>
           h.button
             .key(emoji)
@@ -976,6 +1057,23 @@ const emojiPicker = (model: Model, h: Html.H<Message>) => {
       )
       .attrs({ role: 'tablist', 'aria-label': 'Emoji sections' })
       .children(
+        ...packs.map(one =>
+          h.button
+            .key(packTab(one.id))
+            .class(
+              `h-[2.25rem] max-w-[8rem] shrink-0 cursor-pointer truncate rounded-lg border-0 px-2 text-[13px] text-tg-text ${
+                one === pack ? 'bg-tg-hover' : 'bg-transparent opacity-60'
+              }`,
+            )
+            .attrs({
+              type: 'button',
+              role: 'tab',
+              title: one.title,
+              'aria-selected': one === pack ? 'true' : 'false',
+            })
+            .on('click', Message.ClickedEmojiTab({ tab: packTab(one.id) }))
+            .children(one.title),
+        ),
         ...sections.map(section =>
           h.button
             .key(section.name)

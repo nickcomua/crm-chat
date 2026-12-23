@@ -157,9 +157,7 @@ export const shareInBackground = (network: string, accountId: string) =>
 export const sharesChanged = () => androidCall('sharesChanged')
 
 type ContactsManager = {
-  readonly select: (
-    properties: ReadonlyArray<string>,
-  ) => Promise<
+  readonly select: (properties: ReadonlyArray<string>) => Promise<
     ReadonlyArray<{
       readonly name?: ReadonlyArray<string>
       readonly tel?: ReadonlyArray<string>

@@ -188,6 +188,8 @@ export const ChatLine = Schema.Struct({
   // Telegram message id; absent in fixtures. Keys the thread's virtual list.
   id: Schema.optional(Schema.String),
   text: Schema.String,
+  // One's own, as it was typed, where `text` does not give that back.
+  typed: Schema.optional(Schema.String),
   // Telegram's formatting and custom emoji in `text`.
   entities: Schema.optional(Schema.Array(Entity)),
   // Telegram's animation, when the message is one emoji.
@@ -656,6 +658,8 @@ export const TopicInfo = Schema.Struct({
   general: Schema.optional(Schema.Boolean),
   closed: Schema.optional(Schema.Boolean),
   hidden: Schema.optional(Schema.Boolean),
+  // It holds posts and no messages of its own.
+  posts: Schema.optional(Schema.Boolean),
 })
 export type TopicInfo = typeof TopicInfo.Type
 

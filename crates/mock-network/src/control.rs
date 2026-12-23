@@ -469,8 +469,8 @@ async fn world(network: &MockNetwork, op: &str, body: Value) -> Result<Value> {
                     .map_or(0, |m| m.id);
                 Ok::<_, Error>(json!(match kind.as_str() {
                     "post" => format!("https://t.me/{}/{newest}", chat.username),
-                    "invite" => format!("https://t.me/+mock-{key}"),
-                    "broken" => "https://t.me/+mock-broken-link".to_owned(),
+                    "invite" => network.invite_to(&key),
+                    "broken" => network.invite_to("broken-link"),
                     _ => format!("https://t.me/{}", chat.username),
                 }))
             })?

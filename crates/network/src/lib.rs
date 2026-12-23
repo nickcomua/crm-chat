@@ -69,6 +69,7 @@ pub mod commands;
 pub mod error;
 pub mod extras;
 mod groups;
+pub mod inbox;
 #[cfg(feature = "kept-texts")]
 pub mod kept_texts;
 pub mod login;
@@ -95,6 +96,7 @@ pub use chat_view::*;
 pub use error::{Error, Result};
 pub use extras::*;
 pub use groups::*;
+pub use inbox::*;
 pub use login::{
     BrowserIdentity, Keys, LoginInput, LoginKind, LoginMethod, LoginPage, WindowCookie, WindowLogin,
 };
@@ -334,6 +336,7 @@ pub trait Network: MaybeSendSync {
             can_reply: true,
             can_translate: self.translation().is_some(),
             can_pin: self.message_pins().is_some(),
+            goes_with: Vec::new(),
             can_replace: false,
             can_see_readers: false,
             reactions: usual_reactions(),
@@ -882,6 +885,22 @@ pub trait Network: MaybeSendSync {
     fn gifs(&self) -> Option<&dyn Gifs> {
         None
     }
+    /// [`MentionsInbox`] (`mentionsInbox`).
+    fn mentions_inbox(&self) -> Option<&dyn MentionsInbox> {
+        None
+    }
+    /// [`KeptMessages`] (`keepMessages`).
+    fn kept(&self) -> Option<&dyn KeptMessages> {
+        None
+    }
+    /// [`PersonNotes`] (`personNotes`).
+    fn person_notes(&self) -> Option<&dyn PersonNotes> {
+        None
+    }
+    /// [`GroupEvents`] (`groupEvents`).
+    fn events(&self) -> Option<&dyn GroupEvents> {
+        None
+    }
     /// [`GroupMembers`] (`groupMembers`); named apart from its
     /// `group_members` method.
     fn member_lists(&self) -> Option<&dyn GroupMembers> {
@@ -899,6 +918,10 @@ pub trait Network: MaybeSendSync {
     }
     /// [`SpeechToText`] (`speechToText`): the network's own recogniser.
     fn speech(&self) -> Option<&dyn SpeechToText> {
+        None
+    }
+    /// [`OwnNames`] (`ownNames`).
+    fn own_names(&self) -> Option<&dyn OwnNames> {
         None
     }
     /// [`WriteRules`] (`writeRules`).

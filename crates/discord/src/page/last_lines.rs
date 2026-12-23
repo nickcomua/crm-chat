@@ -17,6 +17,9 @@ pub(super) struct LastLine {
     id: String,
     pub text: String,
     pub outgoing: bool,
+    /// Who wrote it; None for a line about the chat, which nobody wrote.
+    #[serde(default)]
+    pub sender: Option<String>,
 }
 
 pub(super) type LastLines = HashMap<String, LastLine>;
@@ -43,6 +46,10 @@ impl AccountInner {
                 id: base_id(&last.id).to_owned(),
                 text: last.text.clone(),
                 outgoing: last.outgoing,
+                sender: last.service.is_none().then(|| {
+                    let sender = last.sender.as_ref();
+                    sender.map(|sender| sender.name.clone()).unwrap_or_default()
+                }),
             });
         }
         let kept = self.kept_lines.get(&chat.id)?;

@@ -15,6 +15,8 @@ use crate::{vocabulary as v, Error, Network, Result};
 /// `contract.rs` lists them too, as its `build.rs` cannot read this.
 pub const COMMANDS: &[&str] = &[
     // Groups and channels (`groups.rs`).
+    "own_name_in",
+    "set_own_name_in",
     "write_rule",
     "set_role",
     "set_refused",
@@ -35,6 +37,22 @@ pub const COMMANDS: &[&str] = &[
     "unsave_gif",
     "search_gifs",
     "send_gif",
+    "mute_for",
+    "notice_level",
+    "set_notice_level",
+    "emoji_packs",
+    "status_text",
+    "own_status",
+    "set_own_status",
+    "mentions_of_me",
+    "drop_mention",
+    "kept_messages",
+    "keep_message",
+    "person_note",
+    "set_person_note",
+    "group_events",
+    "join_event",
+    "start_thread",
     "hide_online",
     // The account's settings (`settings.rs`).
     "devices",
@@ -202,6 +220,16 @@ async fn call(n: &dyn Network, command: &str, a: &Args<'_>) -> Result<Value> {
     let passkeys = || has(n.passkey_list(), v::PASSKEYS);
     let themes = || has(n.chat_looks(), v::CHAT_THEMES);
     match command {
+        "own_name_in" => json(
+            has(n.own_names(), v::OWN_NAMES)?
+                .own_name_in(&a.id()?, &a.chat()?)
+                .await?,
+        ),
+        "set_own_name_in" => json(
+            has(n.own_names(), v::OWN_NAMES)?
+                .set_own_name_in(&a.id()?, &a.chat()?, &a.text("name")?)
+                .await?,
+        ),
         "write_rule" => json(
             has(n.write_rules(), v::WRITE_RULES)?
                 .write_rule(&a.id()?, &a.chat()?)
@@ -549,6 +577,86 @@ async fn call(n: &dyn Network, command: &str, a: &Args<'_>) -> Result<Value> {
                 )
                 .await?,
         ),
+        "mute_for" => json(
+            has(n.mute(), v::MUTE_FOR)?
+                .mute_for(&a.id()?, &a.chat()?, a.req("seconds")?)
+                .await?,
+        ),
+        "notice_level" => json(
+            has(n.mute(), v::NOTICE_LEVELS)?
+                .notice_level(&a.id()?, &a.chat()?)
+                .await?,
+        ),
+        "set_notice_level" => json(
+            has(n.mute(), v::NOTICE_LEVELS)?
+                .set_notice_level(&a.id()?, &a.chat()?, a.req("level")?)
+                .await?,
+        ),
+        "emoji_packs" => json(
+            has(n.custom_emojis(), v::EMOJI_PACKS)?
+                .emoji_packs(&a.id()?, &a.chat()?)
+                .await?,
+        ),
+        "status_text" => json(
+            has(n.online_status(), v::PRESENCE)?
+                .status_text(&a.id()?, &a.chat()?)
+                .await?,
+        ),
+        "own_status" => json(
+            has(n.online_status(), v::OWN_STATUS)?
+                .own_status(&a.id()?)
+                .await?,
+        ),
+        "set_own_status" => json(
+            has(n.online_status(), v::OWN_STATUS)?
+                .set_own_status(&a.id()?, &a.req("status")?)
+                .await?,
+        ),
+        "mentions_of_me" => json(
+            has(n.mentions_inbox(), v::MENTIONS_INBOX)?
+                .mentions_of_me(&a.id()?, a.opt::<String>("from")?.as_deref())
+                .await?,
+        ),
+        "drop_mention" => json(
+            has(n.mentions_inbox(), v::MENTIONS_INBOX)?
+                .drop_mention(&a.id()?, &a.message()?)
+                .await?,
+        ),
+        "kept_messages" => json(
+            has(n.kept(), v::KEEP_MESSAGES)?
+                .kept_messages(&a.id()?, a.opt::<String>("from")?.as_deref())
+                .await?,
+        ),
+        "keep_message" => json(
+            has(n.kept(), v::KEEP_MESSAGES)?
+                .keep_message(&a.id()?, &a.chat()?, &a.message()?, a.req("keep")?)
+                .await?,
+        ),
+        "person_note" => json(
+            has(n.person_notes(), v::PERSON_NOTES)?
+                .person_note(&a.id()?, &a.text("user")?)
+                .await?,
+        ),
+        "set_person_note" => json(
+            has(n.person_notes(), v::PERSON_NOTES)?
+                .set_person_note(&a.id()?, &a.text("user")?, &a.text("text")?)
+                .await?,
+        ),
+        "group_events" => json(
+            has(n.events(), v::GROUP_EVENTS)?
+                .group_events(&a.id()?, &a.chat()?)
+                .await?,
+        ),
+        "join_event" => json(
+            has(n.events(), v::GROUP_EVENTS)?
+                .join_event(&a.id()?, &a.chat()?, &a.text("event")?, a.req("come")?)
+                .await?,
+        ),
+        "start_thread" => json(
+            has(n.forums(), v::START_THREADS)?
+                .start_thread(&a.id()?, &a.chat()?, &a.req("thread")?)
+                .await?,
+        ),
         "hide_online" => json(
             has(n.online_status(), v::HIDE_ONLINE)?
                 .hide_online(&a.id()?, &a.chat()?, a.req("hidden")?)
@@ -779,6 +887,12 @@ mod tests {
             "role": {"_tag": "Member"},
             "refused": [],
             "seconds": 0,
+            "level": "mentions",
+            "keep": true,
+            "event": "1",
+            "come": true,
+            "thread": {"name": "Lunch"},
+            "status": {"kind": "away", "text": ""},
             "device": "d",
             "days": 7,
             "user": "u",
@@ -873,6 +987,14 @@ mod tests {
                 "{command}: {error}"
             );
         }
+    }
+
+    #[tokio::test]
+    async fn a_missing_argument_is_named() {
+        let given = args(serde_json::json!({"id": "a", "chatId": "a:b"}));
+        let answer = answer(&Everything::default(), "mentionable", &given).await;
+        let error = answer.expect("a command").expect_err("missing");
+        assert!(error.to_string().contains("query"), "{error}");
     }
 
     #[tokio::test]

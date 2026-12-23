@@ -20,10 +20,13 @@
 //! | `albums` | [`Albums`](crate::Albums) | |
 //! | `typing` | [`Typing`](crate::Typing) | |
 //! | `presence` | [`OnlineStatus`](crate::OnlineStatus) | |
+//! | `ownStatus` | [`OnlineStatus::statuses`](crate::OnlineStatus::statuses) not empty | yes |
 //! | `pinMessages` | [`MessagePins`](crate::MessagePins) | |
 //! | `pinChats` | [`PinChats`](crate::PinChats) | yes |
 //! | `archive` | [`Archive`](crate::Archive) | yes |
 //! | `mute` | [`Mute`](crate::Mute) | yes |
+//! | `muteFor` | [`Mute::for_a_time`](crate::Mute::for_a_time) | yes |
+//! | `noticeLevels` | [`Mute::levels`](crate::Mute::levels) not empty | yes |
 //! | `markUnread` | [`MarkUnread`](crate::MarkUnread) | yes |
 //! | `autoDelete` | [`AutoDelete`](crate::AutoDelete) | yes |
 //! | `search` | [`Search`](crate::Search) | yes |
@@ -40,9 +43,17 @@
 //! | `stickers` | [`Stickers`](crate::Stickers) | yes |
 //! | `stickerPacks` | [`Stickers::public_packs`](crate::Stickers::public_packs) | |
 //! | `customEmoji` | [`CustomEmojis`](crate::CustomEmojis) | |
+//! | `emojiPacks` | [`CustomEmojis::has_packs`](crate::CustomEmojis::has_packs) | yes |
 //! | `forums` | [`Forums`](crate::Forums) | |
+//! | `startThreads` | [`Forums::starts_threads`](crate::Forums::starts_threads) | yes |
+//! | `mentionsInbox` | [`MentionsInbox`](crate::MentionsInbox) | yes |
+//! | `keepMessages` | [`KeptMessages`](crate::KeptMessages) | yes |
+//! | `personNotes` | [`PersonNotes`](crate::PersonNotes) | yes |
+//! | `ownNames` | [`OwnNames`](crate::OwnNames) | yes |
+//! | `groupEvents` | [`GroupEvents`](crate::GroupEvents) | yes |
 //! | `comments` | [`Comments`](crate::Comments) | |
-//! | `join` | [`Joining`](crate::Joining) | |
+//! | `join` | [`Joining::public_channels`](crate::Joining::public_channels) | |
+//! | `invites` | [`Joining`](crate::Joining) | yes |
 //! | `groupAdmin` | [`GroupAdmin`](crate::GroupAdmin) | yes |
 //! | `groupMembers` | [`GroupMembers`](crate::GroupMembers) | yes |
 //! | `profile` | [`Profiles`](crate::Profiles) | yes |
@@ -192,10 +203,13 @@ pub const RESEND: &str = "resend";
 pub const ALBUMS: &str = "albums";
 pub const TYPING: &str = "typing";
 pub const PRESENCE: &str = "presence";
+pub const OWN_STATUS: &str = "ownStatus";
 pub const PIN_MESSAGES: &str = "pinMessages";
 pub const PIN_CHATS: &str = "pinChats";
 pub const ARCHIVE: &str = "archive";
 pub const MUTE: &str = "mute";
+pub const MUTE_FOR: &str = "muteFor";
+pub const NOTICE_LEVELS: &str = "noticeLevels";
 pub const MARK_UNREAD: &str = "markUnread";
 pub const AUTO_DELETE: &str = "autoDelete";
 pub const SEARCH: &str = "search";
@@ -212,9 +226,17 @@ pub const SCHEDULED: &str = "scheduled";
 pub const STICKERS: &str = "stickers";
 pub const STICKER_PACKS: &str = "stickerPacks";
 pub const CUSTOM_EMOJI: &str = "customEmoji";
+pub const EMOJI_PACKS: &str = "emojiPacks";
 pub const FORUMS: &str = "forums";
+pub const START_THREADS: &str = "startThreads";
+pub const MENTIONS_INBOX: &str = "mentionsInbox";
+pub const KEEP_MESSAGES: &str = "keepMessages";
+pub const PERSON_NOTES: &str = "personNotes";
+pub const OWN_NAMES: &str = "ownNames";
+pub const GROUP_EVENTS: &str = "groupEvents";
 pub const COMMENTS: &str = "comments";
 pub const JOIN: &str = "join";
+pub const INVITES: &str = "invites";
 pub const GROUP_ADMIN: &str = "groupAdmin";
 pub const PROFILE: &str = "profile";
 pub const SAVED_MESSAGES: &str = "savedMessages";
@@ -385,10 +407,13 @@ pub const ALL: &[&str] = &[
     ALBUMS,
     TYPING,
     PRESENCE,
+    OWN_STATUS,
     PIN_MESSAGES,
     PIN_CHATS,
     ARCHIVE,
     MUTE,
+    MUTE_FOR,
+    NOTICE_LEVELS,
     MARK_UNREAD,
     AUTO_DELETE,
     SEARCH,
@@ -405,9 +430,17 @@ pub const ALL: &[&str] = &[
     STICKERS,
     STICKER_PACKS,
     CUSTOM_EMOJI,
+    EMOJI_PACKS,
     FORUMS,
+    START_THREADS,
+    MENTIONS_INBOX,
+    KEEP_MESSAGES,
+    PERSON_NOTES,
+    GROUP_EVENTS,
+    OWN_NAMES,
     COMMENTS,
     JOIN,
+    INVITES,
     GROUP_ADMIN,
     PROFILE,
     SAVED_MESSAGES,
@@ -558,6 +591,7 @@ pub const PAGE_FEATURES: &[&str] = &[
     PROFILE_PHOTOS,
     OWN_PHOTOS,
     OWN_BIO,
+    INVITES,
     GROUP_MEMBERS,
     CARRIER_TEXTS,
     SIM_CARDS,
@@ -588,6 +622,16 @@ pub const PAGE_FEATURES: &[&str] = &[
     GIFS,
     QUOTE_REPLIES,
     REPLY_ELSEWHERE,
+    MUTE_FOR,
+    NOTICE_LEVELS,
+    EMOJI_PACKS,
+    OWN_STATUS,
+    START_THREADS,
+    MENTIONS_INBOX,
+    KEEP_MESSAGES,
+    PERSON_NOTES,
+    GROUP_EVENTS,
+    OWN_NAMES,
     APPROVE_LOGIN,
     DEVICES,
     OWN_DETAILS,
@@ -650,10 +694,24 @@ impl Capabilities {
             (ALBUMS, network.albums().is_some()),
             (TYPING, network.typing().is_some()),
             (PRESENCE, network.online_status().is_some()),
+            (
+                OWN_STATUS,
+                network
+                    .online_status()
+                    .is_some_and(|status| !status.statuses().is_empty()),
+            ),
             (PIN_MESSAGES, network.message_pins().is_some()),
             (PIN_CHATS, network.pin_chats().is_some()),
             (ARCHIVE, network.archive().is_some()),
             (MUTE, network.mute().is_some()),
+            (
+                MUTE_FOR,
+                network.mute().is_some_and(|mute| mute.for_a_time()),
+            ),
+            (
+                NOTICE_LEVELS,
+                network.mute().is_some_and(|mute| !mute.levels().is_empty()),
+            ),
             (MARK_UNREAD, network.mark_unread().is_some()),
             (AUTO_DELETE, network.auto_delete().is_some()),
             (SEARCH, network.search().is_some()),
@@ -681,9 +739,32 @@ impl Capabilities {
                     .is_some_and(|stickers| stickers.public_packs()),
             ),
             (CUSTOM_EMOJI, network.custom_emojis().is_some()),
+            (
+                EMOJI_PACKS,
+                network
+                    .custom_emojis()
+                    .is_some_and(|emoji| emoji.has_packs()),
+            ),
             (FORUMS, network.forums().is_some()),
+            (
+                START_THREADS,
+                network
+                    .forums()
+                    .is_some_and(|forums| forums.starts_threads()),
+            ),
+            (MENTIONS_INBOX, network.mentions_inbox().is_some()),
+            (KEEP_MESSAGES, network.kept().is_some()),
+            (PERSON_NOTES, network.person_notes().is_some()),
+            (OWN_NAMES, network.own_names().is_some()),
+            (GROUP_EVENTS, network.events().is_some()),
             (COMMENTS, network.comments().is_some()),
-            (JOIN, network.joining().is_some()),
+            (
+                JOIN,
+                network
+                    .joining()
+                    .is_some_and(|joining| joining.public_channels()),
+            ),
+            (INVITES, network.joining().is_some()),
             (GROUP_ADMIN, network.group_admin().is_some()),
             (PROFILE, network.profiles().is_some()),
             (SAVED_MESSAGES, network.saved().is_some()),

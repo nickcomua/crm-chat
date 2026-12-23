@@ -14,11 +14,12 @@ use base64::Engine;
 use crm_chat_core::{
     Account, Activity, AuthStep, BackupCheck, BackupMethod, BackupState, Chat, ChatKind,
     ChatPreview, ChatProfile, CommentThread, Connection, CustomEmoji, Destruct, DetailsFile,
-    DetailsPeer, ForumTopic, Forward, ForwardHow, ForwardTarget, FoundChat, FoundMessage,
-    FoundPage, InviteInfo, Joined, LinkTarget, LiveEvent, Location, MediaKind, Membership, Message,
-    MessageActions, MessageDetails, NewPoll, NoticeGroup, PeoplePage, Presence, PushAddress,
-    SavedTopic, Schedule, SearchQuery, SendOptions, Sender, ServiceEvent, SharedCount, SharedKind,
-    SharedPage, StickerItem, StickerPack, StickerSpec, TopicInfo, TopicPage, Translation, Upload,
+    DetailsPeer, EmojiPack, ForumTopic, Forward, ForwardHow, ForwardTarget, FoundChat,
+    FoundMessage, FoundPage, InviteInfo, Joined, LinkTarget, LiveEvent, Location, MediaKind,
+    Membership, Message, MessageActions, MessageDetails, NewPoll, NoticeGroup, NoticeLevel,
+    OwnStatus, PackEmoji, PeoplePage, Presence, PushAddress, SavedTopic, Schedule, SearchQuery,
+    SendOptions, Sender, ServiceEvent, SharedCount, SharedKind, SharedPage, StatusKind,
+    StickerItem, StickerPack, StickerSpec, TopicInfo, TopicPage, Translation, Upload,
 };
 use crm_chat_network::capabilities::*;
 use crm_chat_network::paste::{self, Wanted};
@@ -181,6 +182,15 @@ impl MockNetwork {
     /// Whether the network it poses as has the capability (`poses`).
     pub(crate) fn has(&self, name: &str) -> bool {
         poses::has(self.inner.pose, name)
+    }
+
+    /// The invite link of a chat, in the shape of the network it poses as.
+    pub(crate) fn invite_to(&self, key: &str) -> String {
+        if self.inner.pose == crm_chat_core::Network::Discord {
+            format!("https://discord.gg/mock-{key}")
+        } else {
+            format!("https://t.me/+mock-{key}")
+        }
     }
 
     pub(crate) fn lock(&self) -> MutexGuard<'_, State> {
@@ -586,6 +596,10 @@ impl MockNetwork {
     /// The chat key behind a link (`https://t.me/<username>[/<post>]`,
     /// `https://t.me/+mock-<key>`).
     fn resolve_link(state: &State, url: &str) -> Option<(String, Option<u64>, bool)> {
+        if let Some(key) = url.strip_prefix("https://discord.gg/mock-") {
+            let known = state.world.chats.contains_key(key);
+            return known.then(|| (key.to_owned(), None, true));
+        }
         let rest = url
             .strip_prefix("https://t.me/")
             .or_else(|| url.strip_prefix("http://t.me/"))
@@ -652,6 +666,7 @@ impl MockNetwork {
                 general: topic == 1,
                 closed: kept.closed,
                 hidden: false,
+                posts: false,
             },
             pinned: kept.pinned,
             unread,
@@ -1071,6 +1086,7 @@ impl Network for MockNetwork {
                 can_reply: !reader,
                 can_translate: self.has(v::TRANSLATE) && !mine && !m.text.is_empty(),
                 can_pin: self.has(v::PIN_MESSAGES) && !reader,
+                goes_with: Vec::new(),
                 reactions: [
                     "👍", "❤", "🔥", "🥰", "👏", "😁", "🤔", "😢", "🎉", "🤩", "🙏", "👎", "😱",
                     "💯", "🤣", "⚡", "🏆", "💔", "🤨", "😐",
@@ -1472,6 +1488,19 @@ impl Network for MockNetwork {
     fn streaming(&self) -> Option<&dyn crm_chat_network::Streaming> {
         self.has(v::STREAMING).then_some(self as _)
     }
+    /// `inbox.rs`, as the next three.
+    fn mentions_inbox(&self) -> Option<&dyn crm_chat_network::MentionsInbox> {
+        self.has(v::MENTIONS_INBOX).then_some(self as _)
+    }
+    fn kept(&self) -> Option<&dyn crm_chat_network::KeptMessages> {
+        self.has(v::KEEP_MESSAGES).then_some(self as _)
+    }
+    fn person_notes(&self) -> Option<&dyn crm_chat_network::PersonNotes> {
+        self.has(v::PERSON_NOTES).then_some(self as _)
+    }
+    fn events(&self) -> Option<&dyn crm_chat_network::GroupEvents> {
+        self.has(v::GROUP_EVENTS).then_some(self as _)
+    }
     fn gifs(&self) -> Option<&dyn crm_chat_network::Gifs> {
         self.has(v::GIFS).then_some(self as _)
     }
@@ -1509,6 +1538,10 @@ impl Network for MockNetwork {
         self.has(v::SIM_CARDS).then_some(self as _)
     }
     /// `groups.rs`.
+    /// `inbox.rs`.
+    fn own_names(&self) -> Option<&dyn crm_chat_network::OwnNames> {
+        self.has(v::OWN_NAMES).then_some(self as _)
+    }
     fn write_rules(&self) -> Option<&dyn crm_chat_network::WriteRules> {
         self.has(v::WRITE_RULES).then_some(self as _)
     }
@@ -1568,7 +1601,7 @@ impl Network for MockNetwork {
         self.has(v::RELATED).then_some(self as _)
     }
     fn joining(&self) -> Option<&dyn Joining> {
-        self.has(v::JOIN).then_some(self as _)
+        (self.has(v::JOIN) || self.has(v::INVITES)).then_some(self as _)
     }
     fn profiles(&self) -> Option<&dyn Profiles> {
         self.has(v::PROFILE).then_some(self as _)
@@ -2027,6 +2060,29 @@ impl OnlineStatus for MockNetwork {
         })
     }
 
+    fn statuses(&self) -> &'static [StatusKind] {
+        if self.has(v::OWN_STATUS) {
+            &StatusKind::ALL
+        } else {
+            &[]
+        }
+    }
+
+    async fn own_status(&self, id: &str) -> Result<OwnStatus> {
+        self.read(|state| {
+            Self::signed_in(state, id)?;
+            Ok(state.world.own_status.clone())
+        })
+    }
+
+    async fn set_own_status(&self, id: &str, status: &OwnStatus) -> Result<()> {
+        self.write(|state| {
+            Self::signed_in(state, id)?;
+            state.world.own_status = status.clone();
+            Ok(())
+        })
+    }
+
     fn hides_online(&self) -> bool {
         self.has(v::HIDE_ONLINE)
     }
@@ -2132,8 +2188,34 @@ impl Archive for MockNetwork {
 #[async_trait]
 impl Mute for MockNetwork {
     async fn set_muted(&self, id: &str, chat_id: &str, muted: bool) -> Result<()> {
-        let (key, _) = self.chat(id, chat_id)?;
-        self.write(|state| state.set_member(A, &key, |m, _| m.muted = muted))
+        self.mute_until(id, chat_id, muted, 0)
+    }
+
+    /// `quiet.rs`, as the rest.
+    fn for_a_time(&self) -> bool {
+        self.has(v::MUTE_FOR)
+    }
+
+    async fn mute_for(&self, id: &str, chat_id: &str, seconds: u32) -> Result<()> {
+        let seconds = i32::try_from(seconds).unwrap_or(i32::MAX);
+        let until = self.read(|state| state.now().saturating_add(seconds));
+        self.mute_until(id, chat_id, true, until)
+    }
+
+    fn levels(&self) -> &'static [NoticeLevel] {
+        if self.has(v::NOTICE_LEVELS) {
+            &NoticeLevel::ALL
+        } else {
+            &[]
+        }
+    }
+
+    async fn notice_level(&self, id: &str, chat_id: &str) -> Result<NoticeLevel> {
+        self.level_of(id, chat_id)
+    }
+
+    async fn set_notice_level(&self, id: &str, chat_id: &str, level: NoticeLevel) -> Result<()> {
+        self.set_level(id, chat_id, level)
     }
 }
 
@@ -2768,6 +2850,28 @@ impl CustomEmojis for MockNetwork {
                 .collect())
         })
     }
+
+    fn has_packs(&self) -> bool {
+        self.has(v::EMOJI_PACKS)
+    }
+
+    async fn emoji_packs(&self, id: &str, chat_id: &str) -> Result<Vec<EmojiPack>> {
+        self.chat(id, chat_id)?;
+        let ids = [format::CUSTOM_EMOJI.1.to_owned()];
+        let emoji = self.custom_emoji(id, &ids).await?;
+        Ok(vec![EmojiPack {
+            id: format::CUSTOM_EMOJI.2.into(),
+            title: "Test pack".into(),
+            emoji: emoji
+                .into_iter()
+                .map(|emoji| PackEmoji {
+                    emoji,
+                    name: format::CUSTOM_EMOJI.0.trim_matches(':').into(),
+                    insert: format::CUSTOM_EMOJI.0.into(),
+                })
+                .collect(),
+        }])
+    }
 }
 
 #[async_trait]
@@ -2852,7 +2956,39 @@ impl Forums for MockNetwork {
                 general: false,
                 closed: false,
                 hidden: false,
+                posts: false,
             })
+        })
+    }
+
+    fn starts_threads(&self) -> bool {
+        self.has(v::START_THREADS)
+    }
+
+    /// A thread is a topic of its own here.
+    async fn start_thread(
+        &self,
+        id: &str,
+        chat_id: &str,
+        thread: &crm_chat_core::NewThread,
+    ) -> Result<ForumTopic> {
+        let (key, _) = self.chat(id, chat_id)?;
+        if thread.name.trim().is_empty() {
+            return Err(bad("Give the thread a name"));
+        }
+        let topic = self.create_topic(id, chat_id, thread.name.trim()).await?.id;
+        self.write(|state| {
+            if !thread.text.is_empty() {
+                let content = Content::text(&thread.text);
+                state.post(Who::device(id), &key, Some(format!("t{topic}")), content)?;
+            }
+            Ok(Self::topic(
+                state,
+                id,
+                state.chat(&key)?,
+                topic,
+                thread.name.trim(),
+            ))
         })
     }
 
@@ -2970,6 +3106,10 @@ impl Comments for MockNetwork {
 
 #[async_trait]
 impl Joining for MockNetwork {
+    fn public_channels(&self) -> bool {
+        self.has(v::JOIN)
+    }
+
     fn makes_channels(&self) -> bool {
         true
     }
@@ -2992,7 +3132,8 @@ impl Joining for MockNetwork {
                 return Ok(LinkTarget::Bot { chat, start });
             }
             let Some((key, post, invite)) = Self::resolve_link(state, url) else {
-                if url.contains("t.me/+") || url.contains("joinchat") {
+                if url.contains("t.me/+") || url.contains("joinchat") || url.contains("discord.gg/")
+                {
                     return Ok(LinkTarget::Notice {
                         reason: "This invite link is broken or has expired.".into(),
                     });
@@ -3047,6 +3188,9 @@ impl Joining for MockNetwork {
 
     async fn invite_link(&self, id: &str, chat_id: &str) -> Result<String> {
         let (key, _) = self.chat(id, chat_id)?;
+        if self.inner.pose == crm_chat_core::Network::Discord {
+            return Ok(self.invite_to(&key));
+        }
         self.write(|state| Ok(state.chat_mut(&key)?.main_link()))
     }
 

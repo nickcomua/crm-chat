@@ -143,6 +143,11 @@ pub struct Member {
     pub pin_seq: u64,
     pub archived: bool,
     pub muted: bool,
+    /// When `muted` ends by itself; 0 never.
+    #[serde(default)]
+    pub muted_until: i32,
+    #[serde(default)]
+    pub notices: crm_chat_core::NoticeLevel,
     pub marked_unread: bool,
     pub draft: String,
     /// What the user is doing in the chat, as the others see it.
@@ -523,6 +528,8 @@ pub struct World {
     #[serde(default)]
     pub a_hidden_from: BTreeSet<String>,
     pub a_seen: i32,
+    #[serde(default)]
+    pub own_status: crm_chat_core::OwnStatus,
     pub files: BTreeMap<i32, FileData>,
     pub packs: Vec<PackData>,
     /// A's installed packs.
@@ -557,6 +564,9 @@ pub struct World {
     /// Saved GIFs and the quick reaction (`crate::chat_view`).
     #[serde(default)]
     pub kept: crate::chat_view::Kept,
+    /// Mentions, kept messages, notes and plans (`crate::inbox`).
+    #[serde(default)]
+    pub found: crate::inbox::Found,
     /// The phone has no RCS now (`crate::carriage`).
     #[serde(default)]
     pub rcs_off: bool,
@@ -1338,7 +1348,7 @@ impl State {
             pinned: member.pinned,
             archived: member.archived,
             order: order.to_string(),
-            muted: member.muted,
+            muted: member.muted && !(1..=self.now()).contains(&member.muted_until),
             folders: chat.folders.clone(),
             marked_unread: member.marked_unread,
             read_outbox: self.mark_of(chat, read_outbox),
@@ -1523,6 +1533,7 @@ impl State {
                 shown(m.id)
             },
             text: m.text.clone(),
+            typed: None,
             entities: format::shown_on(self.pose, &m.entities),
             big_emoji: (self.world.emoji_animation != 0
                 && m.media.is_none()
@@ -1706,7 +1717,11 @@ impl State {
         let chat = self.world.chats.get(key)?;
         let who = Who::device(account);
         let preview = self.preview(chat, who);
-        if preview.unread > 0 && !preview.muted && chat.kind != ChatKind::Saved {
+        if preview.unread > 0
+            && !preview.muted
+            && chat.kind != ChatKind::Saved
+            && self.tells(chat, who)
+        {
             let messages = self.page(key, None, who, None).unwrap_or_default();
             Some(notices::group(account, &preview, &messages))
         } else {

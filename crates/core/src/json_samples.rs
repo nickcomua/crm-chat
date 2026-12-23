@@ -34,6 +34,7 @@ fn sample_message() -> crate::Message {
                 },
             },
         ],
+        typed: None,
         big_emoji: Some(crate::BigEmoji {
             file_id: 7,
             mime: "application/x-tgsticker".to_owned(),
@@ -262,6 +263,7 @@ fn sample_topic_info() -> crate::TopicInfo {
         general: false,
         closed: true,
         hidden: false,
+        posts: false,
     }
 }
 
@@ -565,6 +567,7 @@ pub(crate) fn samples() -> Vec<(&'static str, String)> {
                 can_reply: true,
                 can_translate: true,
                 can_pin: false,
+                goes_with: Vec::new(),
                 can_replace: false,
                 can_see_readers: true,
                 reactions: vec!["👍".to_owned()],

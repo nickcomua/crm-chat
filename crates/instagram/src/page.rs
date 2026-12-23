@@ -2698,6 +2698,7 @@ impl Live {
             can_reply: true,
             can_translate: false,
             can_pin: false,
+            goes_with: Vec::new(),
             reactions: crm_chat_network::usual_reactions(),
             can_replace: false,
             can_see_readers: false,
