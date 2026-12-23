@@ -453,22 +453,16 @@ async fn call(n: &dyn Network, command: &str, a: &Args<'_>) -> Result<Value> {
                 .whole_message(&a.id()?, &a.chat()?, &a.message()?)
                 .await?,
         ),
-        "unseen" => {
-            let kind = a.req("kind")?;
-            json(
-                has(n.unseen_marks(), v::UNSEEN_MENTIONS)?
-                    .unseen(&a.id()?, &a.chat()?, kind)
-                    .await?,
-            )
-        }
-        "see_all" => {
-            let kind = a.req("kind")?;
-            json(
-                has(n.unseen_marks(), v::UNSEEN_MENTIONS)?
-                    .see_all(&a.id()?, &a.chat()?, kind)
-                    .await?,
-            )
-        }
+        "unseen" => json(
+            has(n.unseen_marks(), v::UNSEEN_MENTIONS)?
+                .unseen(&a.id()?, &a.chat()?, a.req("kind")?)
+                .await?,
+        ),
+        "see_all" => json(
+            has(n.unseen_marks(), v::UNSEEN_MENTIONS)?
+                .see_all(&a.id()?, &a.chat()?, a.req("kind")?)
+                .await?,
+        ),
         "mentionable" => json(
             has(n.name_people(), v::SUGGEST_MENTIONS)?
                 .mentionable(&a.id()?, &a.chat()?, &a.text("query")?)
