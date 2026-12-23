@@ -460,6 +460,47 @@ async fn a_sticker_of_the_panel_is_sent_by_its_id() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn a_gif_is_searched_for_and_sent() {
+    let (root, server, accounts) = with_a_group().await;
+    let ids = async |words: &str| {
+        let page = accounts.search_gifs("acc", words).await.unwrap();
+        assert_eq!(page.next, None);
+        let gifs = page.gifs.into_iter().map(|gif| gif.id);
+        gifs.collect::<Vec<String>>()
+    };
+    // Those in fashion before anything is typed.
+    assert_eq!(ids("").await, ["80"]);
+    assert_eq!(ids("nothing").await, [""; 0]);
+    assert_eq!(ids(" cat ").await, ["81", "83"]);
+    let calls = server.calls();
+    assert_eq!(calls[2].1, json!({"search_query": "cat"}));
+
+    let gif = accounts.search_gifs("acc", "cat").await.unwrap().gifs;
+    server.calls();
+    let gif = gif.into_iter().next_back().unwrap();
+    assert_eq!((gif.width, gif.mime.as_str()), (320, "video/mp4"));
+    let sent = accounts.send_gif("acc", "acc:1000", &gif, Some("mid.1"));
+    let sent = sent.await.unwrap();
+    let media = sent.media.unwrap();
+    assert_eq!(media.kind, core::MediaKind::Animation);
+    assert_eq!(media.file_id, gif.file_id);
+    let calls = server.calls();
+    let (name, asked) = &calls[0];
+    assert_eq!(name, stickers::SEND_GIF.name);
+    assert_eq!(asked["data"]["sticker_id"], "83");
+    assert_eq!(asked["data"]["reply_to_message_id"], "mid.1");
+    assert_eq!(asked["send_data"]["thread_id"], "1000");
+    assert_eq!(asked["send_data"]["send_attribution"], "thread_view");
+    let page = accounts.messages("acc", "acc:1000", None).await.unwrap();
+    let kept = page.iter().find(|message| message.id == sent.id).unwrap();
+    assert_eq!(
+        kept.media.as_ref().unwrap().kind,
+        core::MediaKind::Animation
+    );
+    over(root, accounts).await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn a_groups_name_people_and_admins_are_changed() {
     let (root, server, accounts) = with_a_group().await;
     let all = async || {

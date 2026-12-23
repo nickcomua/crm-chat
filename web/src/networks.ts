@@ -224,8 +224,9 @@ export const FEATURES = [
   'anyReaction',
   // Videos that play while they are coming.
   'streaming',
-  // Saved GIFs, and searching for others.
+  // Searching for GIFs, and GIFs saved with the account.
   'gifs',
+  'saveGifs',
   // Answering a part of a message, and answering in another chat.
   'quoteReplies',
   'replyElsewhere',
@@ -474,6 +475,7 @@ const ownFeatures: Readonly<Record<Network, ReadonlyArray<Feature>>> = {
     'posts',
     'suggestMentions',
     'anyReaction',
+    'gifs',
     'manyPins',
   ],
   // Messenger: voice messages, archiving, muting, marking chats unread,
@@ -531,6 +533,7 @@ const ownFeatures: Readonly<Record<Network, ReadonlyArray<Feature>>> = {
     'whoReacted',
     'anyReaction',
     'gifs',
+    'saveGifs',
     'muteFor',
     'noticeLevels',
     'emojiPacks',

@@ -111,6 +111,7 @@
 //! | `anyReaction` | [`Network::any_reaction`] | yes |
 //! | `streaming` | [`Streaming`](crate::Streaming) | yes |
 //! | `gifs` | [`Gifs`](crate::Gifs) | yes |
+//! | `saveGifs` | [`Gifs::saves`](crate::Gifs::saves) | yes |
 //! | `quoteReplies` | [`Network::quotes_parts`] | yes |
 //! | `replyElsewhere` | [`Network::replies_elsewhere`] | yes |
 //! | `devices` | [`Devices`](crate::Devices) | yes |
@@ -307,6 +308,7 @@ pub const QUICK_REACTION: &str = "quickReaction";
 pub const ANY_REACTION: &str = "anyReaction";
 pub const STREAMING: &str = "streaming";
 pub const GIFS: &str = "gifs";
+pub const SAVE_GIFS: &str = "saveGifs";
 pub const QUOTE_REPLIES: &str = "quoteReplies";
 pub const REPLY_ELSEWHERE: &str = "replyElsewhere";
 pub const DEVICES: &str = "devices";
@@ -518,6 +520,7 @@ pub const ALL: &[&str] = &[
     ANY_REACTION,
     STREAMING,
     GIFS,
+    SAVE_GIFS,
     QUOTE_REPLIES,
     REPLY_ELSEWHERE,
     DEVICES,
@@ -663,6 +666,7 @@ pub const PAGE_FEATURES: &[&str] = &[
     ANY_REACTION,
     STREAMING,
     GIFS,
+    SAVE_GIFS,
     QUOTE_REPLIES,
     REPLY_ELSEWHERE,
     MUTE_FOR,
@@ -884,6 +888,7 @@ impl Capabilities {
             (ANY_REACTION, network.any_reaction()),
             (STREAMING, network.streaming().is_some()),
             (GIFS, network.gifs().is_some()),
+            (SAVE_GIFS, network.gifs().is_some_and(|gifs| gifs.saves())),
             (QUOTE_REPLIES, network.quotes_parts()),
             (REPLY_ELSEWHERE, network.replies_elsewhere()),
             (DEVICES, network.device_list().is_some()),

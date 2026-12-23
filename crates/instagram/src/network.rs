@@ -41,7 +41,7 @@ use crm_chat_core::{
 };
 use crm_chat_network::paste::{self, Wanted};
 use crm_chat_network::{
-    chats_named, notices, DeleteChats, Deletes, EditChat, Edits, Error, Forwards, GroupAdmin,
+    chats_named, notices, DeleteChats, Deletes, EditChat, Edits, Error, Forwards, Gifs, GroupAdmin,
     GroupMembers, LinkDownloads, LinkSlot, LoginInput, LoginKind, LoginMethod, LoginPage,
     MarkUnread, Members, MessagePins, Moderation, Mute, NamePeople, Network, People, PinChats,
     Posts, ProfilePhotos, Requests, Result, Search, Stickers, Stories, Translate, Typing,
@@ -432,6 +432,10 @@ impl Network for Accounts {
     }
 
     fn stickers(&self) -> Option<&dyn Stickers> {
+        Some(self)
+    }
+
+    fn gifs(&self) -> Option<&dyn Gifs> {
         Some(self)
     }
 
@@ -891,6 +895,7 @@ mod tests {
                 "posts",
                 "suggestMentions",
                 "anyReaction",
+                "gifs",
                 "manyPins"
             ]
         );
@@ -919,7 +924,7 @@ mod tests {
             "readPush",
             "wholeSearch",
             "stickerPacks",
-            "gifs",
+            "saveGifs",
             "groupRules",
             "invites",
         ] {

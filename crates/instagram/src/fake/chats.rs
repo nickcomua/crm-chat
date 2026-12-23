@@ -68,6 +68,22 @@ pub(super) fn translated(variables: &Value) -> Value {
     }
 }
 
+/// GIFs for some words, one of them without a film; none for "nothing".
+pub(super) fn gifs(variables: &Value) -> Value {
+    let words = variables["search_query"].as_str().unwrap_or("?");
+    let gif = |id: &str| {
+        json!({"node": {"id": id, "alt_text": words, "animated_info": {"mp4": {
+            "url": format!("https://cdn.example/g{id}.mp4"), "width": 320, "height": 180}}}})
+    };
+    let bare = json!({"node": {"id": "82", "alt_text": null, "animated_info": {"mp4": null}}});
+    let found = match words {
+        "nothing" => json!([]),
+        "" => json!([{"node": {"stickers": {"edges": [gif("80")]}}}]),
+        _ => json!([{"node": {"stickers": {"edges": [gif("81"), bare, gif("83")]}}}]),
+    };
+    json!({"sections": {"edges": found}})
+}
+
 /// The sticker panel: one section of stickers sent by id, with one that has
 /// no picture, one of avatars, and one of nothing.
 pub(super) fn tray() -> Value {
@@ -191,9 +207,31 @@ impl World {
 
     /// Sends a sticker of the panel; the answer names the message.
     pub(super) fn send_sticker(&mut self, variables: &Value) -> Value {
+        let sticker = variables["data"]["sticker_id"].as_str().unwrap_or_default();
+        self.send_moving(
+            variables,
+            json!({"content_type": "STICKER", "text_body": null, "content": {
+                "__typename": "SlideMessageStoreStickerContent", "alt_text": "a heart",
+                "preview_url": format!("https://cdn.example/s{sticker}.webp?sig=2"),
+                "preview_width": 240, "preview_height": 240}}),
+        )
+    }
+
+    /// Sends a GIF of the panel's search.
+    pub(super) fn send_gif(&mut self, variables: &Value) -> Value {
+        let gif = variables["data"]["sticker_id"].as_str().unwrap_or_default();
+        self.send_moving(
+            variables,
+            json!({"content_type": "ANIMATED_MEDIA", "text_body": null, "content": {
+                "__typename": "SlideMessageAnimatedMediaContent", "animated_media": [{
+                    "attachment_mp4_url": format!("https://cdn.example/g{gif}.mp4"),
+                    "preview_width": 320, "preview_height": 180, "is_sticker": false}]}}),
+        )
+    }
+
+    fn send_moving(&mut self, variables: &Value, more: Value) -> Value {
         let sent = &variables["send_data"];
         let text = |key: &str| sent[key].as_str().unwrap_or_default().to_owned();
-        let sticker = variables["data"]["sticker_id"].as_str().unwrap_or_default();
         self.clock_ms += 1_000;
         let id = format!("mid.{}", text("offline_threading_id"));
         let line = super::Line {
@@ -201,10 +239,7 @@ impl World {
             text: String::new(),
             at_ms: self.clock_ms,
             mine: true,
-            more: json!({"content_type": "STICKER", "text_body": null, "content": {
-                "__typename": "SlideMessageStoreStickerContent", "alt_text": "a heart",
-                "preview_url": format!("https://cdn.example/s{sticker}.webp?sig=2"),
-                "preview_width": 240, "preview_height": 240}}),
+            more,
         };
         self.thread(&text("thread_id")).lines.push(line);
         json!({"message_id": id, "timestamp_ms": self.clock_ms.to_string()})

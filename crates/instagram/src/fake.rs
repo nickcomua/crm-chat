@@ -638,6 +638,14 @@ impl Instagram {
                     let data = json!({ "xig_igd_stickers_query": chats::tray() });
                     return (200, String::new(), json!({ "data": data }).to_string());
                 }
+                n if n == crate::api::stickers::GIFS.name => {
+                    let data = json!({ "xig_igd_stickers_query": chats::gifs(&variables) });
+                    return (200, String::new(), json!({ "data": data }).to_string());
+                }
+                n if n == crate::api::stickers::SEND_GIF.name => {
+                    let data = json!({"direct_animated_media_send": world.send_gif(&variables)});
+                    return (200, String::new(), json!({ "data": data }).to_string());
+                }
                 n if n == crate::api::stickers::SEND.name => {
                     let data = json!({"direct_store_sticker_send_with_slide_response":
                         world.send_sticker(&variables)});

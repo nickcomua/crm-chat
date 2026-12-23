@@ -396,7 +396,7 @@ export const messageMenu = (model: Model, h: Html.H<Message>) => {
         line.media?.kind === 'animation' &&
           line.deleted !== true &&
           line.sending !== true &&
-          canInChat(model, chatId, 'gifs')
+          canInChat(model, chatId, 'saveGifs')
           ? item(
               bookmarkIcon(h),
               'Save GIF',

@@ -767,7 +767,8 @@ From the vocabulary:
 | `quickReaction` | the double tap's reaction, kept with the account | `QuickReaction` |
 | `anyReaction` | any emoji as a reaction | `any_reaction` |
 | `streaming` | give a file in pieces, for playing while it comes | `Streaming` |
-| `gifs` | saved GIFs and searching for others | `Gifs` |
+| `gifs` | searching for GIFs | `Gifs` |
+| `saveGifs` | GIFs kept with the account | `Gifs::saves` |
 | `quoteReplies` | answer a part of a message | `quotes_parts` |
 | `replyElsewhere` | answer in another chat | `replies_elsewhere` |
 | `muteFor` | mute a chat for a time | `Mute::for_a_time` |

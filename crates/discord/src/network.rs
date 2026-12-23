@@ -848,6 +848,7 @@ mod tests {
                 "whoReacted",
                 "anyReaction",
                 "gifs",
+                "saveGifs",
                 "muteFor",
                 "noticeLevels",
                 "emojiPacks",

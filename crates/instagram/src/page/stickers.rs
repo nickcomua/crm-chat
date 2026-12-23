@@ -1,5 +1,5 @@
 //! The sticker panel: Instagram's own stickers, by the headings of its web
-//! client's panel, and sending one.
+//! client's panel, its GIF search, and sending one of either.
 
 use std::time::Duration;
 
@@ -12,6 +12,7 @@ use crate::api::stickers::{Section, Sticker, Webp, OWN_STICKERS};
 pub(super) const TRAY_GOOD_FOR: Duration = Duration::from_secs(60 * 60);
 
 const MIME: &str = "image/webp";
+const GIF_MIME: &str = "video/mp4";
 
 /// A sticker's place in the files, by Instagram's id for it.
 fn file_key(sticker: &str) -> String {
@@ -122,27 +123,98 @@ impl Accounts {
             .map_err(shown)?;
         Ok(core::Message {
             media: Some(core::Media {
-                kind: core::MediaKind::Sticker,
-                file_id: sticker.file_id,
-                thumb_file_id: None,
-                mini: None,
-                width: sticker.width,
-                height: sticker.height,
-                duration: 0,
                 name: sticker.name,
-                mime: sticker.mime,
-                size: 0,
-                caption: String::new(),
-                secret: false,
-                spoiler: false,
-                destruct: None,
-                kept: false,
-                waveform: Vec::new(),
-                destroyed: false,
-                set_id: None,
-                listened: false,
+                ..moving(
+                    core::MediaKind::Sticker,
+                    sticker.file_id,
+                    (sticker.width, sticker.height),
+                    sticker.mime,
+                )
             }),
             ..live.sent(&sent, "", reply_to)
         })
+    }
+
+    /// GIFs for these words, or those in fashion for none: one page.
+    pub async fn search_gifs(&self, id: &str, words: &str) -> Result<core::GifPage, String> {
+        let live = self.live(id).await?;
+        let found = live.client()?.find_gifs(words.trim()).await;
+        let mut gifs = Vec::new();
+        for gif in found.map_err(shown)? {
+            let mp4 = gif.animated_info.and_then(|moving| moving.mp4);
+            let Some(mp4) = mp4.filter(|mp4| !gif.id.is_empty() && !mp4.url.trim().is_empty())
+            else {
+                continue;
+            };
+            gifs.push(core::GifItem {
+                file_id: lock(&live.files).id(File {
+                    key: format!("gif:{}", gif.id),
+                    url: mp4.url,
+                    from: None,
+                })?,
+                id: gif.id,
+                thumb_file_id: None,
+                mini: None,
+                mime: GIF_MIME.to_owned(),
+                width: side(mp4.width),
+                height: side(mp4.height),
+                duration: 0,
+                size: 0,
+            });
+        }
+        Ok(core::GifPage { gifs, next: None })
+    }
+
+    /// Sends one of them.
+    pub async fn send_gif(
+        &self,
+        id: &str,
+        chat_id: &str,
+        gif: &core::GifItem,
+        reply_to: Option<&str>,
+    ) -> Result<core::Message, String> {
+        let live = self.live(id).await?;
+        let chat = local(id, chat_id)?;
+        let client = live.client()?;
+        let sent = client.send_gif(chat, &gif.id, reply_to.map(base_id)).await;
+        Ok(core::Message {
+            media: Some(moving(
+                core::MediaKind::Animation,
+                gif.file_id,
+                (gif.width, gif.height),
+                gif.mime.clone(),
+            )),
+            ..live.sent(&sent.map_err(shown)?, "", reply_to)
+        })
+    }
+}
+
+/// The media of a message sent from the panel.
+fn moving(
+    kind: core::MediaKind,
+    file_id: i32,
+    (width, height): (i32, i32),
+    mime: String,
+) -> core::Media {
+    core::Media {
+        kind,
+        file_id,
+        thumb_file_id: None,
+        mini: None,
+        width,
+        height,
+        duration: 0,
+        name: String::new(),
+        mime,
+        size: 0,
+        caption: String::new(),
+        secret: false,
+        spoiler: false,
+        destruct: None,
+        kept: false,
+        waveform: Vec::new(),
+        destroyed: false,
+        set_id: None,
+        listened: false,
     }
 }

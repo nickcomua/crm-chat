@@ -99,6 +99,51 @@ impl Client {
         Ok(sections.filter_map(|edge| edge.node).collect())
     }
 
+    /// The GIFs the panel finds for these words; for none, those in fashion.
+    pub(crate) async fn find_gifs(&self, words: &str) -> Result<Vec<stickers::Gif>, Error> {
+        let asked = stickers::GifVariables {
+            search_query: words,
+        };
+        let data: stickers::GifData = self.graphql(stickers::GIFS, &asked).await?;
+        let tray = data.xig_igd_stickers_query;
+        let tray = tray.ok_or_else(|| Error::Protocol("Instagram sent no GIFs".into()))?;
+        let sections = tray.sections.edges.into_iter();
+        let stickers = sections.filter_map(|edge| edge.node?.stickers);
+        let gifs = stickers.flat_map(|stickers| stickers.edges);
+        Ok(gifs.filter_map(|edge| edge.node).collect())
+    }
+
+    /// Sends one of them by its id; answers the message's.
+    pub(crate) async fn send_gif(
+        &self,
+        chat_id: &str,
+        gif: &str,
+        reply_to: Option<&str>,
+    ) -> Result<String, Error> {
+        let otid = offline_threading_id();
+        let sent = stickers::SendGifVariables {
+            data: stickers::GifToSend {
+                is_random: false,
+                is_sticker: false,
+                reply_to_message_id: reply_to,
+                sticker_id: gif,
+            },
+            send_data: stickers::SendGifData {
+                common: stickers::SendData {
+                    thread_id: chat_id,
+                    offline_threading_id: &otid,
+                    reply_to_message_id: reply_to,
+                    recipient_users: None,
+                    forwarded_from_thread_id: None,
+                    is_forwarded_from_own_message: None,
+                },
+                send_attribution: "thread_view",
+            },
+        };
+        let data: stickers::SentGifData = self.graphql(stickers::SEND_GIF, &sent).await?;
+        Ok(data.direct_animated_media_send.message_id)
+    }
+
     /// Sends one of the panel's stickers by its id; answers the message's.
     pub(crate) async fn send_sticker(
         &self,

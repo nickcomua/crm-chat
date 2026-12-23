@@ -24,6 +24,7 @@ import { closeIcon } from './icons'
 import { type Model, loadFiles, toSent } from './main'
 import { loopVideo } from './mediaView'
 import { Message } from './message'
+import { canHere } from './networks'
 import { replyArgs } from './replying'
 import { SendOptions, sendOptionsArg } from './sendOptions'
 import {
@@ -184,15 +185,25 @@ const stills = ($: Step, accountId: string, gifs: ReadonlyArray<GifItem>) =>
     ),
   )
 
-/** The panel opens on the GIFs: the account's saved ones, loaded once. */
+/**
+ * The panel opens on the GIFs: the account's saved ones, loaded once; where
+ * the network saves none (`saveGifs`), those in fashion.
+ */
 export const openGifs = ($: Step): Step => {
   const accountId = $.model.selectedAccountId
-  return $.model.gifs.accountId === accountId &&
+  if (
+    $.model.gifs.accountId === accountId &&
     $.model.gifs.status !== 'Failed'
-    ? $
-    : $.evolve({ gifs: { ...noGifs, accountId } }).run(
+  ) {
+    return $
+  }
+  return canHere($.model, 'saveGifs')
+    ? $.evolve({ gifs: { ...noGifs, accountId } }).run(
         LoadGifs.make({ accountId }),
       )
+    : $.evolve({
+        gifs: { ...noGifs, accountId, status: 'Loaded', search: 'Loading' },
+      }).run(SearchGifs.make({ accountId, query: '' }))
 }
 
 /** An answer for the account and the words the panel still shows. */
@@ -222,15 +233,17 @@ export const gifUpdates = {
       : $,
   UpdatedGifQuery: ($: Step, { value }: Of<'UpdatedGifQuery'>): Step => {
     const query = value.trim()
+    // Without words the saved ones show, where there are any.
+    const idle = query === '' && canHere($.model, 'saveGifs')
     const next = $.evolve({
       gifs: ({ next: _next, ...panel }) => ({
         ...panel,
         query: value,
         found: [],
-        search: query === '' ? ('Idle' as const) : ('Loading' as const),
+        search: idle ? ('Idle' as const) : ('Loading' as const),
       }),
     })
-    return query === '' ? next : next.run(PauseGifQuery.make({ query }))
+    return idle ? next : next.run(PauseGifQuery.make({ query }))
   },
   PausedGifQuery: ($: Step, { query }: Of<'PausedGifQuery'>): Step => {
     const { accountId, search } = $.model.gifs
@@ -274,7 +287,12 @@ export const gifUpdates = {
   ): Step =>
     searches($.model, accountId, query)
       ? $.evolve({
-          gifs: panel => ({ ...panel, search: 'Failed' as const }),
+          gifs: panel => ({
+            ...panel,
+            search: 'Failed' as const,
+            // What the panel opens on is asked for again the next time.
+            ...(query === '' ? { status: 'Failed' as const } : {}),
+          }),
         })
       : $,
   PointedGif: ($: Step, { id }: Of<'PointedGif'>): Step => {
@@ -309,7 +327,9 @@ export const gifUpdates = {
         ...panel,
         playing: '',
         // The network puts one sent first among the saved ones.
-        saved: [gif, ...panel.saved.filter(known => known.id !== gif.id)],
+        saved: canHere(model, 'saveGifs')
+          ? [gif, ...panel.saved.filter(known => known.id !== gif.id)]
+          : [],
       }),
     }).run(
       SendGif.make({
@@ -429,11 +449,15 @@ const grid = (
 
 const body = (model: Model, h: Html.H<Message>) => {
   const { found, next, query, saved, search, status } = model.gifs
-  if (query.trim() !== '') {
+  if (query.trim() !== '' || !canHere(model, 'saveGifs')) {
     return [
       found.length === 0
         ? search === 'Loading'
-          ? said('Searching…', 'status', h)
+          ? said(
+              query.trim() === '' ? 'Loading GIFs…' : 'Searching…',
+              'status',
+              h,
+            )
           : search === 'Failed'
             ? said('Could not search GIFs', 'alert', h)
             : said('No GIFs found', 'status', h)

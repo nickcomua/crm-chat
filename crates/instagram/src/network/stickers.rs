@@ -1,7 +1,7 @@
-//! Instagram's stickers behind the network contract.
+//! Instagram's stickers and GIFs behind the network contract.
 
-use crm_chat_core::{Message, StickerItem, StickerPack};
-use crm_chat_network::{Error, Result, Stickers};
+use crm_chat_core::{GifItem, GifPage, Message, SendOptions, StickerItem, StickerPack};
+use crm_chat_network::{Error, Gifs, Result, Stickers};
 
 use crate::page::Accounts;
 
@@ -51,5 +51,30 @@ impl Stickers for Accounts {
         reply_to: Option<&str>,
     ) -> Result<Message> {
         Ok(Accounts::send_sticker(self, id, chat_id, sticker, reply_to).await?)
+    }
+}
+
+/// The panel's search. Instagram's web client keeps no GIFs for the
+/// account.
+#[cfg_attr(not(target_os = "emscripten"), crm_chat_network::async_trait)]
+#[cfg_attr(target_os = "emscripten", crm_chat_network::async_trait(?Send))]
+impl Gifs for Accounts {
+    fn saves(&self) -> bool {
+        false
+    }
+
+    async fn search_gifs(&self, id: &str, query: &str, _: Option<&str>) -> Result<GifPage> {
+        Ok(Accounts::search_gifs(self, id, query).await?)
+    }
+
+    async fn send_gif(
+        &self,
+        id: &str,
+        chat_id: &str,
+        gif: &GifItem,
+        reply_to: Option<&str>,
+        _: &SendOptions,
+    ) -> Result<Message> {
+        Ok(Accounts::send_gif(self, id, chat_id, gif, reply_to).await?)
     }
 }
