@@ -63,6 +63,8 @@ pub enum AdminRight {
     AddAdmins,
     Calls,
     Stories,
+    /// Changing the words beside members' names.
+    Tags,
     /// Being shown as the group rather than by name.
     Anonymous,
 }

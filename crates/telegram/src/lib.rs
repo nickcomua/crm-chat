@@ -61,12 +61,13 @@ mod refusals;
 mod renewal;
 mod rich;
 mod rights;
+mod rooms;
 mod rt;
 mod schedule;
 mod search;
 mod secrets;
-mod speech;
 mod service;
+mod speech;
 mod stickers;
 mod storage;
 mod themes;
@@ -195,6 +196,8 @@ struct Shared {
     standings: Mutex<rights::Standings>,
     /// The names of the people TDLib told of.
     people: service::People,
+    /// Badges, headcounts (`rooms.rs`).
+    told: rooms::Told,
     /// Saved Messages topics TDLib sent, per client (`profile.rs`).
     saved_topics: Mutex<std::collections::HashMap<i32, profile::Topics>>,
     /// Each client's active stories by the chat that posted them, as TDLib
@@ -256,6 +259,7 @@ impl Shared {
             slots: Mutex::new(std::collections::HashMap::new()),
             standings: Mutex::default(),
             people: service::People::default(),
+            told: rooms::Told::default(),
             ids: Mutex::new(std::collections::HashMap::new()),
             me: Mutex::new(std::collections::HashMap::new()),
             live_shares: Mutex::default(),
@@ -311,6 +315,7 @@ async fn handle_update(shared: &Shared, client_id: i32, update: Update) {
         }
         update => {
             service::record(shared, &update);
+            rooms::record(shared, client_id, &update);
             if let Some(chat_id) = rights::record(shared, client_id, &update) {
                 live::rights_changed(shared, client_id, chat_id);
             }
@@ -2361,8 +2366,13 @@ fn message_from_td(message: types::Message) -> Message {
         carriage: None,
         service,
         unshown,
-        views: None,
-        author: None,
+        views: message
+            .interaction_info
+            .as_ref()
+            .filter(|_| message.is_channel_post)
+            .map(|info| info.view_count)
+            .filter(|views| *views > 0),
+        author: Some(message.author_signature.clone()).filter(|name| !name.is_empty()),
         scheduled: schedule::scheduled_of(message.scheduling_state.as_ref()),
         entities: rich::content_entities(&message.content),
         big_emoji: rich::big_emoji(&message.content),

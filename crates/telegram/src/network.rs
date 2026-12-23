@@ -32,23 +32,25 @@ use std::collections::{BTreeSet, HashMap};
 use std::sync::{Arc, Mutex};
 
 use crm_chat_core::{
-    Account, Activity, AuthStep, BioText, Chat, ChatPreview, ChatProfile, CommentThread,
-    Connection, Contact, ContactMatch, CustomEmoji, ForumTopic, Forward, ForwardTarget, FoundChat,
-    FoundMessage, Joined, LinkTarget, LiveEvent, LivePoint, LiveShare, MediaKind, MemberRight,
-    Membership, Message, MessageActions, MessageDetails, NewLocation, NewPoll, NoticeGroup, Person,
-    PersonAction, PhotoPage, PostPage, Presence, PushAddress, Role, SavedTopic, Schedule,
-    SendOptions, Sender, SharedCount, SharedKind, SharedPage, SpeechAllowance, StickerItem,
-    StickerPack, Story, StoryAuthor, TopicInfo, TopicPage, Transcript, Translation, Upload,
-    WriteRule,
+    Account, Activity, AdminLog, AuthStep, BioText, Chat, ChatPreview, ChatProfile, ClearRule,
+    CommentThread, Connection, Contact, ContactMatch, CustomEmoji, EditRule, FolderRules,
+    ForumTopic, Forward, ForwardTarget, FoundChat, FoundMessage, GroupRules, InviteLink, JoinAsk,
+    Joined, LinkRules, LinkTarget, LiveEvent, LivePoint, LiveShare, MediaKind, MemberFilter,
+    MemberPage, MemberRight, Membership, Message, MessageActions, MessageDetails, NamedChats,
+    NewLocation, NewPoll, NoticeGroup, Person, PersonAction, PhotoPage, PostPage, Presence,
+    PushAddress, Role, SavedTopic, Schedule, SendOptions, Sender, SharedCount, SharedKind,
+    SharedPage, SpeechAllowance, StickerItem, StickerPack, Story, StoryAuthor, TopicIcon,
+    TopicInfo, TopicPage, Transcript, Translation, Upload, WriteRule,
 };
 use crm_chat_network::{
-    Albums, ApproveLogin, Archive, AutoDelete, Backfill, CloneLogin, Comments, Contacts,
-    CustomEmojis, DeleteChats, DeletedMessages, Deletes, Details, Edits, Error, Forums, Forwards,
-    GroupAdmin, Joining, Jump, Listened, LiveLocations, Locations, LoginInput, LoginKind,
-    LoginMethod, MarkUnread, MatchContacts, MessagePins, Moderation, Mute, Network, OnlineStatus,
-    OwnBio, OwnPhotos, People, PinChats, Polls, Posts, ProfilePhotos, Profiles, Resend, Result,
-    SavedMessages, SavedTopics, Scheduling, Search, SecretMedia, SpeechToText, Stickers, Stories,
-    Translate, Typing, WriteRules,
+    Albums, ApproveLogin, Archive, AutoDelete, Backfill, ClearHistory, CloneLogin, Comments,
+    Contacts, CustomEmojis, DeleteChats, DeletedMessages, Deletes, Details, EditChat, EditFolders,
+    Edits, Error, Forums, Forwards, GroupAdmin, InviteLinks, Joining, Jump, Listened,
+    LiveLocations, Locations, LoginInput, LoginKind, LoginMethod, MarkUnread, MatchContacts,
+    Members, MessagePins, Moderation, Mute, Network, OnlineStatus, OwnBio, OwnPhotos, People,
+    PinChats, Polls, Posts, ProfilePhotos, Profiles, Related, Resend, Result, SavedMessages,
+    SavedTopics, Scheduling, Search, SecretMedia, SpeechToText, Stickers, Stories, Translate,
+    Typing, WriteRules,
 };
 
 use crate::Client;
@@ -636,6 +638,24 @@ impl Network for Telegram {
     fn moderation(&self) -> Option<&dyn Moderation> {
         Some(self)
     }
+    fn members_of(&self) -> Option<&dyn Members> {
+        Some(self)
+    }
+    fn edit_chat(&self) -> Option<&dyn EditChat> {
+        Some(self)
+    }
+    fn invites(&self) -> Option<&dyn InviteLinks> {
+        Some(self)
+    }
+    fn clears_history(&self) -> Option<&dyn ClearHistory> {
+        Some(self)
+    }
+    fn edit_folders(&self) -> Option<&dyn EditFolders> {
+        Some(self)
+    }
+    fn related(&self) -> Option<&dyn Related> {
+        Some(self)
+    }
     fn bio(&self) -> Option<&dyn OwnBio> {
         Some(self)
     }
@@ -688,11 +708,18 @@ impl Network for Telegram {
 
 /// One capability trait for [`Telegram`]: each method calls the client's
 /// method of the same name with the same arguments.
+///
+/// A trait's yes-or-no questions this client answers with yes go in brackets.
 macro_rules! capability {
-    ($trait:ident { $(fn $name:ident(&self $(, $arg:ident: $ty:ty)*) -> $out:ty;)* }) => {
+    ($trait:ident $([$($yes:ident),*])? { $(fn $name:ident(&self $(, $arg:ident: $ty:ty)*) -> $out:ty;)* }) => {
         #[cfg_attr(not(target_os = "emscripten"), crm_chat_network::async_trait)]
         #[cfg_attr(target_os = "emscripten", crm_chat_network::async_trait(?Send))]
         impl $trait for Telegram {
+            $($(
+                fn $yes(&self) -> bool {
+                    true
+                }
+            )*)?
             $(
                 async fn $name(&self $(, $arg: $ty)*) -> Result<$out> {
                     Ok(self.client.$name($($arg),*).await?)
@@ -714,8 +741,49 @@ capability!(WriteRules {
 
 capability!(Moderation {
     fn set_role(&self, id: &str, chat_id: &str, user: &str, role: Role) -> ();
+    fn group_rules(&self, id: &str, chat_id: &str) -> GroupRules;
     fn set_refused(&self, id: &str, chat_id: &str, refused: &[MemberRight]) -> ();
     fn set_slow_mode(&self, id: &str, chat_id: &str, seconds: i32) -> ();
+    fn set_tag(&self, id: &str, chat_id: &str, user: &str, tag: &str) -> ();
+    fn admin_log(&self, id: &str, chat_id: &str, next: Option<&str>) -> AdminLog;
+});
+
+capability!(Members {
+    fn members(&self, id: &str, chat_id: &str, filter: MemberFilter, query: &str, next: Option<&str>) -> MemberPage;
+    fn own_role(&self, id: &str, chat_id: &str) -> Role;
+});
+
+capability!(EditChat {
+    fn edit_rule(&self, id: &str, chat_id: &str) -> EditRule;
+    fn set_title(&self, id: &str, chat_id: &str, title: &str) -> ();
+});
+
+capability!(InviteLinks {
+    fn invite_links(&self, id: &str, chat_id: &str) -> Vec<InviteLink>;
+    fn make_link(&self, id: &str, chat_id: &str, rules: &LinkRules) -> InviteLink;
+    fn change_link(&self, id: &str, chat_id: &str, link: &str, rules: &LinkRules) -> InviteLink;
+    fn end_link(&self, id: &str, chat_id: &str, link: &str) -> ();
+    fn join_asks(&self, id: &str, chat_id: &str) -> Vec<JoinAsk>;
+    fn answer_ask(&self, id: &str, chat_id: &str, user: &str, accept: bool) -> ();
+});
+
+capability!(ClearHistory {
+    fn clear_rule(&self, id: &str, chat_id: &str) -> ClearRule;
+    fn clear_history(&self, id: &str, chat_id: &str, from: i64, to: i64, everyone: bool) -> ();
+});
+
+capability!(EditFolders {
+    fn folder_rules(&self, id: &str, folder: i32) -> FolderRules;
+    fn save_folder(&self, id: &str, folder: Option<i32>, rules: &FolderRules) -> i32;
+    fn delete_folder(&self, id: &str, folder: i32) -> ();
+    fn order_folders(&self, id: &str, folders: &[i32]) -> ();
+    fn folder_link(&self, id: &str, folder: i32) -> String;
+});
+
+capability!(Related {
+    fn common_groups(&self, id: &str, chat_id: &str, next: Option<&str>) -> NamedChats;
+    fn similar_channels(&self, id: &str, chat_id: &str) -> NamedChats;
+    fn set_note(&self, id: &str, chat_id: &str, text: &str) -> ();
 });
 
 capability!(Deletes {
@@ -745,8 +813,9 @@ capability!(MessagePins {
     fn set_message_pinned(&self, id: &str, chat_id: &str, message: &str, pinned: bool) -> ();
 });
 
-capability!(PinChats {
+capability!(PinChats [orders] {
     fn set_pinned(&self, id: &str, chat_id: &str, pinned: bool, archived: bool) -> ();
+    fn order_pinned(&self, id: &str, chat_ids: &[String], archived: bool) -> ();
 });
 
 capability!(Archive {
@@ -899,12 +968,17 @@ impl People for Telegram {
     }
 }
 
-capability!(Forums {
+capability!(Forums [manages] {
     fn forum_topics(&self, id: &str, chat_id: &str, next: Option<&str>) -> TopicPage;
     fn forum_topic(&self, id: &str, chat_id: &str, topic_id: i32) -> ForumTopic;
     fn create_forum(&self, id: &str, title: &str) -> String;
     fn make_forum(&self, id: &str, chat_id: &str) -> ();
     fn create_topic(&self, id: &str, chat_id: &str, name: &str) -> TopicInfo;
+    fn topic_icons(&self, id: &str) -> Vec<TopicIcon>;
+    fn edit_topic(&self, id: &str, chat_id: &str, topic_id: i32, name: &str, icon: Option<&str>) -> ();
+    fn set_topic_closed(&self, id: &str, chat_id: &str, topic_id: i32, closed: bool) -> ();
+    fn set_topic_pinned(&self, id: &str, chat_id: &str, topic_id: i32, pinned: bool) -> ();
+    fn set_topic_muted(&self, id: &str, chat_id: &str, topic_id: i32, muted: bool) -> ();
 });
 
 #[cfg_attr(not(target_os = "emscripten"), crm_chat_network::async_trait)]
@@ -934,6 +1008,10 @@ impl Comments for Telegram {
 #[cfg_attr(not(target_os = "emscripten"), crm_chat_network::async_trait)]
 #[cfg_attr(target_os = "emscripten", crm_chat_network::async_trait(?Send))]
 impl Joining for Telegram {
+    fn makes_channels(&self) -> bool {
+        true
+    }
+
     async fn membership(&self, id: &str, chat_id: &str) -> Result<Membership> {
         Ok(self.client.membership(id, chat_id).await?)
     }

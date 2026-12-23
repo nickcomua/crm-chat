@@ -358,7 +358,7 @@ impl MockNetwork {
     pub(crate) fn tag(&self, id: &str, chat_id: &str, user: &str, tag: &str) -> Result<()> {
         let user = user_id(user).to_owned();
         let text = format!("changed the tag of {} to “{tag}”", name_of(&user));
-        self.keeping(id, chat_id, AdminRight::AddAdmins, text, |state, key| {
+        self.keeping(id, chat_id, AdminRight::Tags, text, |state, key| {
             let tags = &mut state.chat_mut(key)?.room.tags;
             if tag.is_empty() {
                 tags.remove(&user);
