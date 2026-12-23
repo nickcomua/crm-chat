@@ -2827,9 +2827,13 @@ impl Accounts {
     /// the accounts again.
     pub async fn close(&self) {
         self.logins.write().await.clear();
-        for (_, rt) in self.accounts.write().await.drain() {
+        let open: Vec<_> = self.accounts.write().await.drain().collect();
+        let mut leaving = Vec::new();
+        for (_, rt) in &open {
             rt.shutdown();
+            leaving.extend(rt.client.get().map(|client| client.left()));
         }
+        futures_util::future::join_all(leaving).await;
     }
 
     /// An open account.
