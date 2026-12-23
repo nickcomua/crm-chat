@@ -451,6 +451,8 @@ test("what may be written in one topic is that topic's own, where rules are the 
                 muted: false,
               },
             ],
+            total: 1,
+            more: 'Idle' as const,
           },
         },
       }),
