@@ -88,6 +88,35 @@ pub fn names_origin(pose: Network) -> bool {
     )
 }
 
+/// Where the network's own links lead (`Joining::link_hosts`). No two
+/// networks have one in common: the page finds the network by them.
+pub fn link_hosts(pose: Network) -> &'static [&'static str] {
+    match pose {
+        Network::Discord => &["discord.gg"],
+        Network::Signal => &["signal.group", "sgnl:"],
+        Network::WhatsApp => &["chat.whatsapp.com", "whatsapp.com/channel"],
+        _ => &["t.me", "telegram.me", "telegram.dog", "tg:"],
+    }
+}
+
+/// What its invite links begin with, after `https://`.
+pub fn invites_at(pose: Network) -> &'static str {
+    match pose {
+        Network::Discord => "discord.gg/",
+        Network::Signal => "signal.group/#",
+        Network::WhatsApp => "chat.whatsapp.com/",
+        _ => "t.me/+",
+    }
+}
+
+/// What the links to its public channels begin with, after `https://`.
+pub fn channels_at(pose: Network) -> &'static str {
+    match pose {
+        Network::WhatsApp => "whatsapp.com/channel/",
+        _ => "t.me/",
+    }
+}
+
 // An odd factor and its inverse modulo 2^63: ids in no order.
 const MIX: u64 = 0x1E37_79B9_7F4A_7C15;
 const LOW: u64 = (1 << 63) - 1;

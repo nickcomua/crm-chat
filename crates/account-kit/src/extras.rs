@@ -11,6 +11,11 @@ use crate::protocol::Protocol;
 
 #[async_trait]
 impl<P: Protocol> Bots for Accounts<P> {
+    /// Their bots are businesses and apps that write with buttons.
+    fn starts(&self) -> bool {
+        false
+    }
+
     async fn press_button(
         &self,
         id: &str,

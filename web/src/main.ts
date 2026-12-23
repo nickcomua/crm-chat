@@ -8101,6 +8101,9 @@ export const backMessage = (model: Model): Option.Option<Message> => {
     return botsBack
   }
   // Over the settings.
+  if (Option.isSome(model.ownPhotos)) {
+    return Option.some(Message.ClosedOwnPhotos())
+  }
   const bioBack = OwnBio.ownBioBack(model)
   if (Option.isSome(bioBack)) {
     return bioBack

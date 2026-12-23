@@ -85,6 +85,11 @@ const HISTORY_TICK: Duration = Duration::from_millis(400);
 /// How long a send takes to reach the network and be answered.
 const ANSWERS_AFTER: Duration = Duration::from_millis(60);
 
+fn without_scheme(url: &str) -> &str {
+    let rest = url.strip_prefix("https://");
+    rest.or_else(|| url.strip_prefix("http://")).unwrap_or(url)
+}
+
 fn bad(text: impl Into<String>) -> Error {
     Error::new(text)
 }
@@ -186,11 +191,8 @@ impl MockNetwork {
 
     /// The invite link of a chat, in the shape of the network it poses as.
     pub(crate) fn invite_to(&self, key: &str) -> String {
-        if self.inner.pose == crm_chat_core::Network::Discord {
-            format!("https://discord.gg/mock-{key}")
-        } else {
-            format!("https://t.me/+mock-{key}")
-        }
+        let at = crate::manners::invites_at(self.inner.pose);
+        format!("https://{at}mock-{key}")
     }
 
     pub(crate) fn lock(&self) -> MutexGuard<'_, State> {
@@ -594,19 +596,13 @@ impl MockNetwork {
     }
 
     /// The chat key behind a link (`https://t.me/<username>[/<post>]`,
-    /// `https://t.me/+mock-<key>`).
+    /// `https://t.me/+mock-<key>`, or as the posed network has them).
     fn resolve_link(state: &State, url: &str) -> Option<(String, Option<u64>, bool)> {
-        if let Some(key) = url.strip_prefix("https://discord.gg/mock-") {
-            let known = state.world.chats.contains_key(key);
-            return known.then(|| (key.to_owned(), None, true));
-        }
-        let rest = url
-            .strip_prefix("https://t.me/")
-            .or_else(|| url.strip_prefix("http://t.me/"))
-            .or_else(|| url.strip_prefix("t.me/"))?;
-        if let Some(invite) = rest.strip_prefix('+') {
+        let at = without_scheme(url);
+        if let Some(invite) = at.strip_prefix(crate::manners::invites_at(state.pose)) {
             return state.invited_to(invite).map(|key| (key, None, true));
         }
+        let rest = at.strip_prefix(crate::manners::channels_at(state.pose))?;
         let (name, post) = match rest.split_once('/') {
             Some((name, post)) => (name, post.parse().ok()),
             None => (rest, None),
@@ -3170,12 +3166,8 @@ impl Comments for MockNetwork {
 
 #[async_trait]
 impl Joining for MockNetwork {
-    /// The mock's own links: Discord's where it poses as that, else Telegram's.
     fn link_hosts(&self) -> &'static [&'static str] {
-        match self.inner.pose {
-            crm_chat_core::Network::Discord => &["discord.gg"],
-            _ => &["t.me", "telegram.me", "telegram.dog", "tg:"],
-        }
+        crate::manners::link_hosts(self.inner.pose)
     }
 
     fn public_channels(&self) -> bool {
@@ -3216,8 +3208,8 @@ impl Joining for MockNetwork {
                 return Ok(LinkTarget::Bot { chat, start });
             }
             let Some((key, post, invite)) = Self::resolve_link(state, url) else {
-                if url.contains("t.me/+") || url.contains("joinchat") || url.contains("discord.gg/")
-                {
+                let invites = crate::manners::invites_at(state.pose);
+                if without_scheme(url).starts_with(invites) || url.contains("joinchat") {
                     return Ok(LinkTarget::Notice {
                         reason: "This invite link is broken or has expired.".into(),
                     });
@@ -3272,10 +3264,10 @@ impl Joining for MockNetwork {
 
     async fn invite_link(&self, id: &str, chat_id: &str) -> Result<String> {
         let (key, _) = self.chat(id, chat_id)?;
-        if self.inner.pose == crm_chat_core::Network::Discord {
-            return Ok(self.invite_to(&key));
-        }
-        self.write(|state| Ok(state.chat_mut(&key)?.main_link()))
+        self.write(|state| {
+            let pose = state.pose;
+            Ok(state.chat_mut(&key)?.main_link(pose))
+        })
     }
 
     async fn set_public_name(&self, id: &str, chat_id: &str, name: &str) -> Result<String> {
@@ -3294,7 +3286,8 @@ impl Joining for MockNetwork {
             Ok(if name.is_empty() {
                 name
             } else {
-                format!("https://t.me/{name}")
+                let at = crate::manners::channels_at(self.inner.pose);
+                format!("https://{at}{name}")
             })
         })
     }
@@ -3907,7 +3900,8 @@ impl Details for MockNetwork {
                 // (getMessageLink): a dialog's other member's username
                 // gives none.
                 link: if linkable {
-                    format!("https://t.me/{}/{}", chat.username, m.id)
+                    let at = crate::manners::channels_at(state.pose);
+                    format!("https://{at}{}/{}", chat.username, m.id)
                 } else {
                     String::new()
                 },
