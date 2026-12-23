@@ -263,6 +263,18 @@ impl Store {
             .map_err(sql)
     }
 
+    /// How many received messages newer than `read` mention `me`.
+    pub fn mentions(&self, chat: &str, read: i64, me: &str) -> Result<i32> {
+        let unread = self.list(
+            "SELECT body FROM messages
+             WHERE chat = ?1 AND gone = 0 AND outgoing = 0 AND at > ?2
+               AND body LIKE '%mentionName%'",
+            params![chat, read],
+        )?;
+        let mine = unread.iter().filter(|message| message.mentions(me));
+        Ok(i32::try_from(mine.count()).unwrap_or(i32::MAX))
+    }
+
     /// The newest messages holding `text`, newest first; in one chat, from
     /// one sender, when given.
     pub fn search(

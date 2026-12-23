@@ -10,7 +10,7 @@ use crm_chat_account_kit::{
     async_trait, crowd, files, Accounts, Client, DeleteScope, End, Features, Hub, Identity,
     LoginDesk, OutFile, Outgoing, Protocol, Sent,
 };
-use crm_chat_core::{BioRule, ChatProfile, MediaKind, Person, PhotoPage, Relation};
+use crm_chat_core::{BioRule, ChatProfile, Entity, MediaKind, Person, PhotoPage, Relation};
 use crm_chat_network::{Error, LoginKind, LoginMethod, Recent, Result};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
@@ -1198,7 +1198,7 @@ impl Client for Online {
         self.reaction(message, emoji, add).await
     }
 
-    async fn edit(&self, message: &Message, text: &str) -> Result<()> {
+    async fn edit(&self, message: &Message, text: &str, _entities: &[Entity]) -> Result<()> {
         let words = Self::worded(text);
         let mut with = vec![
             ("channel", message.chat.as_str()),

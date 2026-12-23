@@ -4,13 +4,13 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use crm_chat_core::{
-    Activity, BioRule, ChatProfile, Contact, ContactMatch, MediaKind, Network, Person,
-    PersonAction, PhotoPage, PostPage, SimCard, Story, StoryAuthor,
+    Activity, BioRule, ChatProfile, Contact, ContactMatch, Entity, MediaKind, Network, Person,
+    PersonAction, PhotoPage, PostPage, Sender, SimCard, Story, StoryAuthor,
 };
 pub use crm_chat_network::async_trait;
 use crm_chat_network::paste::Wanted;
 use crm_chat_network::{
-    vocabulary as v, Error, LoginKind, LoginMethod, LoginPage, Result, WindowLogin,
+    vocabulary as v, Error, LoginKind, LoginMethod, LoginPage, Markup, Result, WindowLogin,
 };
 use serde::{Deserialize, Serialize};
 use tokio::sync::watch;
@@ -42,6 +42,13 @@ pub struct Features {
     pub login: &'static [LoginKind],
     pub sendable: &'static [MediaKind],
     pub upload_limit: Option<u64>,
+    /// How the texts given to [`Client::send`] and [`Client::edit`] are
+    /// formatted. With [`Markup::Signal`] the marks are out of the text and
+    /// in the entities.
+    pub markup: Markup,
+    /// People can be named in a group's message, and it is marked as
+    /// mentioning them.
+    pub mentions: bool,
     pub edit: bool,
     pub delete: Option<DeleteScope>,
     pub typing: bool,
@@ -84,6 +91,8 @@ impl Features {
         login: &[],
         sendable: &[],
         upload_limit: None,
+        markup: Markup::Plain,
+        mentions: false,
         edit: false,
         delete: None,
         typing: false,
@@ -247,6 +256,9 @@ pub struct Outgoing {
     pub local: String,
     /// The text, or the file's caption.
     pub text: String,
+    /// The text's formatting and mentions, where [`Features::markup`] takes
+    /// them out of it.
+    pub entities: Vec<Entity>,
     pub reply: Option<Message>,
     pub file: Option<OutFile>,
 }
@@ -294,8 +306,9 @@ pub trait Client: Send + Sync {
 
     async fn react(&self, message: &Message, emoji: &str, add: bool) -> Result<()>;
 
-    async fn edit(&self, message: &Message, text: &str) -> Result<()> {
-        let _ = (message, text);
+    /// `entities` as [`Outgoing::entities`].
+    async fn edit(&self, message: &Message, text: &str, entities: &[Entity]) -> Result<()> {
+        let _ = (message, text, entities);
         Err(Error::new("Messages cannot be edited here"))
     }
 
@@ -352,6 +365,13 @@ pub trait Client: Send + Sync {
     async fn leave_group(&self, chat: &str) -> Result<()> {
         let _ = chat;
         Err(Error::unsupported(v::GROUP_ADMIN))
+    }
+
+    /// The people in a group, as `user:<id>`, but for this account. `None`:
+    /// only those who wrote something this device holds are known.
+    async fn members(&self, chat: &str) -> Result<Option<Vec<Sender>>> {
+        let _ = chat;
+        Ok(None)
     }
 
     async fn profile(&self, chat: &str) -> Result<ChatProfile> {

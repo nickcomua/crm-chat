@@ -1190,6 +1190,7 @@ impl Network for MockNetwork {
             crm_chat_core::Network::Telegram => crm_chat_network::Markup::Telegram,
             crm_chat_core::Network::WhatsApp => crm_chat_network::Markup::WhatsApp,
             crm_chat_core::Network::Discord => crm_chat_network::Markup::Discord,
+            crm_chat_core::Network::Signal => crm_chat_network::Markup::Signal,
             _ => crm_chat_network::Markup::Plain,
         }
     }

@@ -439,6 +439,76 @@ pub fn styled(
     (String::from_utf16_lossy(&units), entities)
 }
 
+/// [`styled`] backwards: the text and ranges Signal takes for a text and
+/// its entities. A mention's name becomes one placeholder.
+pub fn ranges(text: &str, entities: &[Entity]) -> (String, Vec<BodyRange>) {
+    use body_range::{AssociatedValue, Style};
+    let units: Vec<u16> = text.encode_utf16().collect();
+    let span = |entity: &Entity| {
+        let from = usize::try_from(entity.offset).unwrap_or(0).min(units.len());
+        let length = usize::try_from(entity.length).unwrap_or(0);
+        (from, from.saturating_add(length).min(units.len()))
+    };
+    let mut mentions: Vec<(usize, usize, Uuid)> = entities
+        .iter()
+        .filter_map(|entity| {
+            let EntityKind::MentionName { user_id } = &entity.kind else {
+                return None;
+            };
+            let (from, to) = span(entity);
+            (from < to).then_some((from, to, user_id.parse().ok()?))
+        })
+        .collect();
+    mentions.sort_by_key(|(from, ..)| *from);
+    mentions.dedup_by(|next, before| next.0 < before.1);
+    // Where a place of the text is once the names are placeholders.
+    let moved = |place: usize| {
+        let mut now = place;
+        for (from, to, _) in &mentions {
+            if place >= *to {
+                now -= to - from - 1;
+            } else if place > *from {
+                now -= place - from - 1;
+            }
+        }
+        now
+    };
+    let range = |from: usize, to: usize, value| BodyRange {
+        start: u32::try_from(from).ok(),
+        length: u32::try_from(to - from).ok(),
+        associated_value: Some(value),
+    };
+    let mut made = Vec::new();
+    for (from, to, who) in &mentions {
+        let id = who.as_bytes().to_vec();
+        made.push(range(moved(*from), moved(*to), AssociatedValue::MentionAciBinary(id)));
+    }
+    for entity in entities {
+        let style = match entity.kind {
+            EntityKind::Bold => Style::Bold,
+            EntityKind::Italic => Style::Italic,
+            EntityKind::Strike => Style::Strikethrough,
+            EntityKind::Spoiler => Style::Spoiler,
+            EntityKind::Code | EntityKind::Pre => Style::Monospace,
+            _ => continue,
+        };
+        let (from, to) = span(entity);
+        let (from, to) = (moved(from), moved(to));
+        if from < to {
+            made.push(range(from, to, AssociatedValue::Style(style.into())));
+        }
+    }
+    let mut body = Vec::with_capacity(units.len());
+    let mut from = 0;
+    for (start, end, _) in &mentions {
+        body.extend_from_slice(&units[from..*start]);
+        body.push(0xfffc);
+        from = *end;
+    }
+    body.extend_from_slice(&units[from..]);
+    (String::from_utf16_lossy(&body), made)
+}
+
 /// Keeps a message's file for download. Signal can put several in one
 /// message; the page shows one a message, so the others follow as messages
 /// of their own (`…/2`, `…/3`).
@@ -512,11 +582,13 @@ pub fn pointer(source: &serde_json::Value) -> Option<AttachmentPointer> {
 /// The quote for an answer to `message`.
 pub fn quote(message: &Message) -> Option<data_message::Quote> {
     let (time, author) = parse_id(whole(&message.id))?;
+    let (text, body_ranges) = ranges(&message.text, &message.entities);
     Some(data_message::Quote {
         id: Some(time),
         author_aci: Some(author.to_string()),
         author_aci_binary: Some(author.as_bytes().to_vec()),
-        text: Some(message.text.clone()),
+        text: Some(text),
+        body_ranges,
         attachments: message
             .media
             .iter()
@@ -767,6 +839,36 @@ mod tests {
         assert!(styled("hi", &[range(1, 9, bold)], &|_| String::new())
             .1
             .is_empty());
+    }
+
+    #[test]
+    fn what_is_written_goes_out_as_it_would_come_in() {
+        let entity = |offset, length, kind| Entity {
+            offset,
+            length,
+            kind,
+        };
+        let ann = || EntityKind::MentionName {
+            user_id: ANN.to_string(),
+        };
+        let text = "🙂 @Ann is bold, @Ann";
+        let entities = [
+            entity(3, 12, EntityKind::Bold),
+            entity(3, 4, ann()),
+            entity(11, 4, EntityKind::Spoiler),
+            entity(17, 4, ann()),
+        ];
+        let (body, sent) = ranges(text, &entities);
+        assert_eq!(body, "🙂 \u{fffc} is bold, \u{fffc}");
+        let (back, read) = styled(&body, &sent, &|_| "Ann".to_owned());
+        assert_eq!((back.as_str(), read.as_slice()), (text, &entities[..]));
+        // What Signal has nothing for goes as plain text.
+        let odd = [
+            entity(0, 2, EntityKind::Underline),
+            entity(0, 2, EntityKind::MentionName { user_id: "x".into() }),
+            entity(40, 9, EntityKind::Bold),
+        ];
+        assert_eq!(ranges("hi", &odd), ("hi".to_owned(), Vec::new()));
     }
 
     #[test]

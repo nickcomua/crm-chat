@@ -11,7 +11,7 @@ use crm_chat_account_kit::{
     async_trait, crowd, files, Accounts, Client, DeleteScope, End, Features, Hub, Identity,
     OutFile, Outgoing, Protocol, Sent,
 };
-use crm_chat_core::{Activity, MediaKind, Person, PhotoPage, Relation};
+use crm_chat_core::{Activity, Entity, MediaKind, Person, PhotoPage, Relation};
 use crm_chat_network::paste::Wanted;
 use crm_chat_network::{Error, LoginKind, LoginPage, Result, WindowLogin};
 use crm_chat_web_session::{now, Session};
@@ -931,7 +931,7 @@ impl Client for Online {
         self.reaction(message, emoji, add).await
     }
 
-    async fn edit(&self, message: &Message, text: &str) -> Result<()> {
+    async fn edit(&self, message: &Message, text: &str, _entities: &[Entity]) -> Result<()> {
         let set = json!({ "body": { "text": text } });
         self.patch(SENT, &self.name_of(message), set).await?;
         Ok(())

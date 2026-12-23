@@ -83,6 +83,7 @@ pub mod settings;
 pub mod speech;
 #[cfg(any(test, feature = "testing"))]
 pub mod testing;
+pub mod typed;
 pub mod vocabulary;
 
 pub use capabilities::*;

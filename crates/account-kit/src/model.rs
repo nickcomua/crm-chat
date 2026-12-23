@@ -2,7 +2,7 @@
 //! ids. Times are Unix milliseconds. [`crate::Hub`] turns these into the
 //! page's model.
 
-use crm_chat_core::{Carriage, ChatKind, Closed, Entity, MediaKind, Sending, ServiceEvent, SimCard};
+use crm_chat_core::{Carriage, ChatKind, Closed, Entity, EntityKind, MediaKind, Sending, ServiceEvent, SimCard};
 use serde::{Deserialize, Serialize};
 
 /// A chat as kept.
@@ -216,6 +216,12 @@ pub fn media_label(kind: MediaKind) -> &'static str {
 }
 
 impl Message {
+    pub fn mentions(&self, person: &str) -> bool {
+        self.entities.iter().any(|entity| {
+            matches!(&entity.kind, EntityKind::MentionName { user_id } if user_id == person)
+        })
+    }
+
     /// Its line in the chat list and in a quote.
     pub fn summary(&self) -> String {
         if !self.text.is_empty() {

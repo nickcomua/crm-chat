@@ -7,7 +7,7 @@ use crm_chat_core::{
 };
 use crm_chat_network::{
     async_trait, Archive, CarrierTexts, DeleteChats, Deletes, Edits, Error, GroupAdmin, Jump, LoginInput,
-    LoginKind, LoginMethod, LoginPage, MarkUnread, MatchContacts, Mute, Network, OwnBio, OwnPhotos,
+    LoginKind, LoginMethod, LoginPage, MarkUnread, Markup, MatchContacts, Mute, Network, OwnBio, OwnPhotos,
     People, PinChats, Posts, ProfilePhotos, Profiles, Requests, Resend, Result, Search, SimCards, Stories,
     Typing, WindowLogin,
 };
@@ -215,6 +215,18 @@ impl<P: Protocol> Network for Accounts<P> {
 
     fn groups(&self) -> bool {
         true
+    }
+
+    fn markup(&self) -> Markup {
+        self.protocol.features().markup
+    }
+
+    fn formatting(&self) -> bool {
+        self.markup() != Markup::Plain
+    }
+
+    fn mentions(&self) -> bool {
+        self.protocol.features().mentions
     }
 
     fn upload_limit(&self) -> Option<u64> {
@@ -472,17 +484,8 @@ impl<P: Protocol> Search for Accounts<P> {
         let live = self.live(id)?;
         let chat = local(id, chat_id)?;
         let query = query.trim().to_lowercase();
-        let state = live.hub.state();
-        let mut members = Vec::new();
-        for person in state.store.senders(chat)? {
-            let name = state.store.name(&person)?.unwrap_or_default();
-            if !name.is_empty() && name.to_lowercase().contains(&query) {
-                members.push(Sender {
-                    id: format!("user:{person}"),
-                    name,
-                });
-            }
-        }
+        let mut members = Self::members(&live, chat).await?;
+        members.retain(|person| person.name.to_lowercase().contains(&query));
         Ok(members)
     }
 }

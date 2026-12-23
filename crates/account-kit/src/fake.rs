@@ -6,8 +6,8 @@ use std::collections::BTreeMap;
 use std::path::Path;
 use std::sync::{Arc, Mutex};
 
-use crm_chat_core::{Activity, MediaKind, Network, Person, Story, StoryAuthor};
-use crm_chat_network::{Error, LoginKind, LoginMethod, LoginPage, Result, WindowLogin};
+use crm_chat_core::{Activity, Entity, MediaKind, Network, Person, Sender, Story, StoryAuthor};
+use crm_chat_network::{Error, LoginKind, LoginMethod, LoginPage, Markup, Result, WindowLogin};
 use serde_json::json;
 use tokio::sync::{mpsc, watch};
 
@@ -21,6 +21,8 @@ const FEATURES: Features = Features {
     login: &[LoginKind::Qr],
     sendable: &[MediaKind::Photo, MediaKind::Voice, MediaKind::Document],
     upload_limit: Some(1_000_000),
+    markup: Markup::Signal,
+    mentions: true,
     edit: true,
     delete: Some(DeleteScope::Everyone),
     typing: true,
@@ -45,7 +47,7 @@ pub const ACTION_PAGE: &str = "https://fake.example/checkpoint";
 #[derive(Debug, Clone)]
 enum Wire {
     Message(Box<Message>, Option<Vec<u8>>),
-    Edited(String, String),
+    Edited(String, String, Vec<Entity>),
     Deleted(Vec<String>),
     /// The messages' timers ran out.
     Expired(Vec<String>),
@@ -343,7 +345,7 @@ impl FakeClient {
                     .publish(hub.me(), &self.theirs(&chat), Wire::Delivered(at));
                 Ok(())
             }
-            Wire::Edited(id, text) => hub.edited(&chat, &id, &text, Vec::new()),
+            Wire::Edited(id, text, entities) => hub.edited(&chat, &id, &text, entities),
             Wire::Deleted(ids) => hub.deleted(&chat, &ids),
             Wire::Expired(ids) => hub.expired(&chat, &ids),
             Wire::Reacted(id, emoji) => hub.reaction(&chat, &id, who, emoji.as_deref()),
@@ -453,6 +455,7 @@ impl Client for FakeClient {
             at,
             sender: self.hub.me().to_owned(),
             text: out.text,
+            entities: out.entities,
             media,
             reply: out.reply.map(|to| Reply {
                 id: to.id.clone(),
@@ -489,11 +492,23 @@ impl Client for FakeClient {
         Ok(())
     }
 
-    async fn edit(&self, message: &Message, text: &str) -> Result<()> {
+    async fn members(&self, chat: &str) -> Result<Option<Vec<Sender>>> {
+        let others = ["a", "b"].into_iter().filter(|who| *who != self.hub.me());
+        Ok((chat == "g").then(|| {
+            others
+                .map(|who| Sender {
+                    id: format!("user:{who}"),
+                    name: who.to_uppercase(),
+                })
+                .collect()
+        }))
+    }
+
+    async fn edit(&self, message: &Message, text: &str, entities: &[Entity]) -> Result<()> {
         self.server.publish(
             self.hub.me(),
             &self.theirs(&message.chat),
-            Wire::Edited(message.id.clone(), text.to_owned()),
+            Wire::Edited(message.id.clone(), text.to_owned(), entities.to_vec()),
         );
         Ok(())
     }

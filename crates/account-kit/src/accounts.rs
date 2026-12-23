@@ -9,7 +9,8 @@ use crm_chat_core as core;
 use crm_chat_core::{AuthStep, Connection, LiveEvent, Sending, Upload};
 use crm_chat_network::pace::{self, Pacer};
 use crm_chat_network::renewal;
-use crm_chat_network::{paste, Error, LoginMethod, Result, WindowLogin};
+use crm_chat_network::typed::{mention_names, typed};
+use crm_chat_network::{paste, Error, LoginMethod, Markup, Result, WindowLogin};
 use tokio::sync::{watch, Notify};
 use tokio::task::JoinHandle;
 
@@ -825,6 +826,47 @@ impl<P: Protocol> Accounts<P> {
         live.hub.shown(&state, &message)
     }
 
+    /// The people of a chat this device has names for.
+    pub(crate) async fn members(live: &Live, chat: &str) -> Result<Vec<core::Sender>> {
+        if let Some(mut members) = live.client.members(chat).await? {
+            members.retain(|person| !person.name.is_empty());
+            return Ok(members);
+        }
+        let state = live.hub.state();
+        let mut members = Vec::new();
+        for person in state.store.senders(chat)? {
+            let name = state.store.name(&person)?.unwrap_or_default();
+            if !name.is_empty() {
+                members.push(core::Sender {
+                    id: format!("user:{person}"),
+                    name,
+                });
+            }
+        }
+        Ok(members)
+    }
+
+    /// A typed text as [`Outgoing`] has it: the marks out of it where the
+    /// network takes them so, and the people it names in a group found.
+    async fn typed(
+        &self,
+        live: &Live,
+        chat: &str,
+        text: &str,
+    ) -> Result<(String, Vec<core::Entity>)> {
+        let features = self.protocol.features();
+        if features.markup != Markup::Signal {
+            return Ok((text.to_owned(), Vec::new()));
+        }
+        let (text, mut entities) = typed(text);
+        let group = live.hub.find_chat(chat)?.is_some_and(|row| row.group);
+        if features.mentions && group && text.contains('@') {
+            let people = Self::members(live, chat).await?;
+            mention_names(&text, &mut entities, &people);
+        }
+        Ok((text, entities))
+    }
+
     async fn send(
         &self,
         live: &Live,
@@ -844,6 +886,7 @@ impl<P: Protocol> Accounts<P> {
         if reply.as_ref().is_some_and(|m| m.sending.is_some()) {
             return Err(Error::new("That message has not been sent yet"));
         }
+        let (text, entities) = self.typed(live, chat, text).await?;
         let now = std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
             .map_or(0, |d| i64::try_from(d.as_millis()).unwrap_or(0));
@@ -859,7 +902,8 @@ impl<P: Protocol> Accounts<P> {
             at: now.max(row.date + 1),
             outgoing: true,
             sender: live.hub.me().to_owned(),
-            text: text.to_owned(),
+            text: text.clone(),
+            entities: entities.clone(),
             media,
             reply: reply.as_ref().map(|to| Reply {
                 id: to.id.clone(),
@@ -882,7 +926,8 @@ impl<P: Protocol> Accounts<P> {
         let outgoing = Outgoing {
             chat: chat.to_owned(),
             local,
-            text: text.to_owned(),
+            text,
+            entities,
             reply,
             file,
         };
@@ -1008,6 +1053,7 @@ impl<P: Protocol> Accounts<P> {
                 chat: chat.to_owned(),
                 local: message.id.clone(),
                 text: message.text.clone(),
+                entities: message.entities.clone(),
                 reply,
                 file,
             };
@@ -1086,8 +1132,9 @@ impl<P: Protocol> Accounts<P> {
         if text.is_empty() && message.media.is_none() {
             return Err(Error::new("There is nothing to send"));
         }
-        live.client.edit(&message, text).await?;
-        live.hub.edited(chat, message_id, text, Vec::new())?;
+        let (text, entities) = self.typed(&live, chat, text).await?;
+        live.client.edit(&message, &text, &entities).await?;
+        live.hub.edited(chat, message_id, &text, entities)?;
         let edited = Self::sent(&live, chat, message_id)?;
         let state = live.hub.state();
         live.hub.shown(&state, &edited)

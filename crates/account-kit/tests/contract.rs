@@ -9,7 +9,7 @@ use std::time::Duration;
 use crm_chat_account_kit::fake::{Server, ACTION_PAGE};
 use crm_chat_core::{
     Activity, AuthStep, ChatPreview, Connection, LiveEvent, MediaKind, Message, Receipt,
-    SendOptions, Sending, SharedKind,
+    EntityKind, SendOptions, Sending, SharedKind,
 };
 use crm_chat_network::peer::{AccountPeer, Conversation, Peer, PeerMedia};
 use crm_chat_network::{vocabulary, BrowserIdentity, LoginMethod, Network, WindowLogin};
@@ -169,6 +169,43 @@ async fn edits_deletes_and_reactions_reach_the_other_side() {
         .delete_messages("a", "a:b", &[all[0].id.clone()], true)
         .await;
     assert!(refused.is_err());
+}
+
+#[tokio::test]
+async fn formatting_goes_as_typed_and_stays_through_an_edit() {
+    let pair = pair().await;
+    let kinds = |message: &Message| {
+        let kinds = message.entities.iter().map(|entity| entity.kind.clone());
+        kinds.collect::<Vec<_>>()
+    };
+    let sent = pair.send("**bold** first").await;
+    assert_eq!((sent.text.as_str(), kinds(&sent)), ("bold first", vec![EntityKind::Bold]));
+    let seen = pair.b_until(|all| all.len() == 1).await;
+    assert_eq!((&seen[0].text, &seen[0].entities), (&sent.text, &sent.entities));
+    let edits = pair.a.edits().expect("edits");
+    let edited = edits.edit_message("a", "a:b", &sent.id, "**bold** ||second||").await;
+    let both = vec![EntityKind::Bold, EntityKind::Spoiler];
+    assert_eq!(kinds(&edited.expect("edited")), both);
+    let seen = pair.b_until(|all| all[0].text == "bold second").await;
+    assert_eq!(kinds(&seen[0]), both);
+}
+
+#[tokio::test]
+async fn a_mention_is_counted_until_the_group_is_read() {
+    let pair = pair().await;
+    let group = AccountPeer::new("B", pair.b.network().clone(), "b").with_mention("@A");
+    let g = Conversation::Group("Test group".into());
+    group.send(&g, "@AB is nobody").await.expect("sent");
+    group.send_mentioning_a(&g, "look").await.expect("sent");
+    row_until(&pair, "a:g", |row| (row.unread, row.mentions) == (2, 1)).await;
+    let all = pair.a.messages("a", "a:g", None).await.expect("history");
+    let who = EntityKind::MentionName {
+        user_id: "a".into(),
+    };
+    assert_eq!((all[1].text.as_str(), &all[1].entities[0].kind), ("@A look", &who));
+    let ids: Vec<_> = all.into_iter().map(|message| message.id).collect();
+    pair.a.mark_read("a", "a:g", &ids).await.expect("read");
+    row_until(&pair, "a:g", |row| (row.unread, row.mentions) == (0, 0)).await;
 }
 
 #[tokio::test]

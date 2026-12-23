@@ -209,8 +209,10 @@ impl Hub {
         self.batch(|batch| batch.person(id, name))
     }
 
+    /// The name of a person, this account's own user among them.
     pub fn name_of(&self, person: &str) -> Option<String> {
-        self.state().store.name(person).ok().flatten()
+        let known = self.state().store.name(person).ok().flatten();
+        known.or_else(|| (person == self.me()).then(|| self.title().to_owned()))
     }
 
     /// A message that has just come or been sent from another device.
@@ -624,7 +626,12 @@ impl Hub {
             forum: false,
             thread: None,
             scheduled: false,
-            mentions: 0,
+            // In a private chat every message is for the account.
+            mentions: if chat.group {
+                state.store.mentions(&chat.id, chat.read_in, self.me())?
+            } else {
+                0
+            },
             carriage: chat.carriage,
             closed: chat.closed,
             sim: chat.sim.clone(),

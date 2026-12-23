@@ -5,8 +5,8 @@
 use std::sync::Arc;
 
 use crm_chat_core::{
-    Activity, ChatProfile, Contact, ContactMatch, Person, PersonAction, PhotoPage, PostPage,
-    SimCard, Story, StoryAuthor,
+    Activity, ChatProfile, Contact, ContactMatch, Entity, Person, PersonAction, PhotoPage,
+    PostPage, Sender, SimCard, Story, StoryAuthor,
 };
 use crm_chat_network::pace::{paused_text, Pacer};
 use crm_chat_network::{Error, Result};
@@ -49,8 +49,8 @@ impl Client for Guard {
         self.client()?.react(message, emoji, add).await
     }
 
-    async fn edit(&self, message: &Message, text: &str) -> Result<()> {
-        self.client()?.edit(message, text).await
+    async fn edit(&self, message: &Message, text: &str, entities: &[Entity]) -> Result<()> {
+        self.client()?.edit(message, text, entities).await
     }
 
     async fn delete(&self, messages: &[Message], everyone: bool) -> Result<()> {
@@ -91,6 +91,11 @@ impl Client for Guard {
 
     async fn leave_group(&self, chat: &str) -> Result<()> {
         self.client()?.leave_group(chat).await
+    }
+
+    // From what this device keeps: no network is asked.
+    async fn members(&self, chat: &str) -> Result<Option<Vec<Sender>>> {
+        self.client.members(chat).await
     }
 
     async fn profile(&self, chat: &str) -> Result<ChatProfile> {

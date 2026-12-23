@@ -17,8 +17,8 @@ use crm_chat_account_kit::{
     async_trait, Accounts, Client, DeleteScope, End, Features, Hub, Identity, LoginDesk, OutFile,
     Outgoing, Protocol, Sent,
 };
-use crm_chat_core::{Activity, BioRule, ChatProfile, MediaKind, Person, PhotoPage};
-use crm_chat_network::{Error, LoginKind, LoginMethod, Result};
+use crm_chat_core::{Activity, BioRule, ChatProfile, Entity, MediaKind, Person, PhotoPage, Sender};
+use crm_chat_network::{Error, LoginKind, LoginMethod, Markup, Result};
 use futures::future::LocalBoxFuture;
 use futures::StreamExt;
 use presage::libsignal_service::configuration::SignalServers;
@@ -28,7 +28,7 @@ use presage::libsignal_service::prelude::{
 };
 use presage::libsignal_service::proto::{
     addressable_message, conversation_identifier, data_message, receipt_message, sync_message,
-    typing_message, AddressableMessage, ConversationIdentifier, DataMessage, EditMessage,
+    typing_message, AddressableMessage, BodyRange, ConversationIdentifier, DataMessage, EditMessage,
     GroupContextV2, ReceiptMessage, SyncMessage, TypingMessage,
 };
 use presage::libsignal_service::protocol::{Aci, ServiceId};
@@ -42,7 +42,7 @@ use serde_json::json;
 use tokio::sync::{mpsc, oneshot};
 
 use crate::convert::{
-    chat_extra, chat_id, message_id, parse_id, pointer, quote, read, thread_of, whole, with_files,
+    chat_extra, chat_id, message_id, parse_id, pointer, quote, ranges, read, thread_of, whole, with_files,
     Fact, Place, BASE64,
 };
 use crate::people;
@@ -80,6 +80,8 @@ static FEATURES: Features = Features {
         MediaKind::Document,
     ],
     upload_limit: Some(UPLOAD_LIMIT),
+    markup: Markup::Signal,
+    mentions: true,
     edit: true,
     delete: Some(DeleteScope::Everyone),
     typing: true,
@@ -388,9 +390,10 @@ impl Client for SignalClient {
         .await
     }
 
-    async fn edit(&self, message: &Message, text: &str) -> Result<()> {
-        let (message, text) = (message.clone(), text.to_owned());
-        self.on(move |worker| async move { worker.edit(&message, text).await })
+    async fn edit(&self, message: &Message, text: &str, entities: &[Entity]) -> Result<()> {
+        let message = message.clone();
+        let (text, ranges) = ranges(text, entities);
+        self.on(move |worker| async move { worker.edit(&message, text, ranges).await })
             .await
     }
 
@@ -425,6 +428,28 @@ impl Client for SignalClient {
             let mut person = worker.person_of(&row);
             person.bio = worker.about(&user).await;
             Ok(person)
+        })
+        .await
+    }
+
+    async fn members(&self, chat: &str) -> Result<Option<Vec<Sender>>> {
+        let chat = chat.to_owned();
+        self.on(move |worker| async move {
+            let Thread::Group(key) = worker.thread(&chat)? else {
+                return Ok(None);
+            };
+            let group = worker.store.group(key).await;
+            let group = group.map_err(|error| Error::new(error.to_string()))?;
+            let people = group.map(|group| {
+                let ids = group.members.iter().map(|member| Uuid::from(member.aci));
+                ids.filter(|id| *id != worker.me)
+                    .map(|id| Sender {
+                        id: format!("user:{id}"),
+                        name: worker.hub.name_of(&id.to_string()).unwrap_or_default(),
+                    })
+                    .collect()
+            });
+            Ok(people)
         })
         .await
     }
@@ -536,6 +561,21 @@ impl Client for SignalClient {
 /// When and by whom `message` was sent.
 fn named(message: &Message) -> Result<(u64, Uuid)> {
     parse_id(whole(&message.id)).ok_or_else(|| Error::new("Signal does not know this message"))
+}
+
+/// The version of Signal's apps that a message with mentions asks for, as
+/// theirs do: an older one says it cannot show it.
+fn needs(ranges: &[BodyRange]) -> Option<u32> {
+    use presage::libsignal_service::proto::body_range::AssociatedValue;
+    ranges
+        .iter()
+        .any(|range| {
+            matches!(
+                range.associated_value,
+                Some(AssociatedValue::MentionAci(_) | AssociatedValue::MentionAciBinary(_))
+            )
+        })
+        .then_some(data_message::ProtocolVersion::Mentions as u32)
 }
 
 fn group_id(key: &[u8; 32]) -> Vec<u8> {
@@ -1064,8 +1104,11 @@ impl Worker {
             None => Vec::new(),
         };
         let time = self.now();
+        let (text, ranges) = ranges(&message.text, &message.entities);
         let data = DataMessage {
-            body: (!message.text.is_empty()).then_some(message.text),
+            body: (!text.is_empty()).then_some(text),
+            required_protocol_version: needs(&ranges),
+            body_ranges: ranges,
             attachments,
             quote: message.reply.as_ref().and_then(quote),
             timestamp: Some(time),
@@ -1107,7 +1150,7 @@ impl Worker {
             .keep(&format!("edited/{}", message.id), &time.to_string())
     }
 
-    async fn edit(&self, message: &Message, text: String) -> Result<()> {
+    async fn edit(&self, message: &Message, text: String, ranges: Vec<BodyRange>) -> Result<()> {
         let (first, _) = named(message)?;
         // An edit replaces the version before it.
         let target = self
@@ -1118,6 +1161,8 @@ impl Worker {
         let time = self.now();
         let mut data = DataMessage {
             body: Some(text),
+            required_protocol_version: needs(&ranges),
+            body_ranges: ranges,
             timestamp: Some(time),
             ..Default::default()
         };
