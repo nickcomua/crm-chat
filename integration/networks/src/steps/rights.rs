@@ -119,9 +119,21 @@ pub async fn cannot_write(w: &mut World, a: Args) -> Result<()> {
     let row = w.row_of(&id).await?;
     ensure!(row.closed.is_some(), "the chat's row says A may write");
     let sent =
-        w.a.send_message(&w.aid, &id, "refused", None, &SendOptions::default())
-            .await;
+        w.a.send_message(
+            &w.aid,
+            &id,
+            &w.tag("refused"),
+            None,
+            &SendOptions::default(),
+        )
+        .await;
     ensure!(refused(sent), "the network took a message all the same");
+    tokio::time::sleep(Duration::from_secs(10)).await;
+    let came = w.b_messages(&chat).await?;
+    ensure!(
+        !came.iter().any(|message| w.is(&message.text, "refused")),
+        "B has the message A may not write"
+    );
     Ok(())
 }
 
