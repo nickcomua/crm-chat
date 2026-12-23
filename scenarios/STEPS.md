@@ -616,7 +616,7 @@ of message the client cannot show.
 | Step | Network half | UI half |
 |---|---|---|
 | `{chat} tells that A {text}` / `{chat} tells that B {text}` | a message with `Message::service` whose words are "You …" or B's name and the text | a grey line in the thread |
-| `B leaves the group {text}` | B's client leaves a group the scenario made | the mock tells that B left |
+| `B leaves the group {text}` | B's client leaves a group the run made | the mock tells that B left |
 
 ## The account's settings
 

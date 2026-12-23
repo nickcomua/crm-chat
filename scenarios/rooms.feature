@@ -45,7 +45,7 @@ Feature: Looking after groups, channels and folders
   @needs:groupAdmin @needs:members @needs:moderation @needs:groupModeration @needs:inviteLinks @needs:invites
   Scenario: An admin lets in who came by an invite link
     Given A has the group "Own group" of its own with B in it
-    When A removes B from the group "Own group"
+    When B leaves the group "Own group"
     And A makes an invite link to the group "Own group" that asks
     And B asks to join the group "Own group" by that link
     Then B is among those who ask to join the group "Own group"
