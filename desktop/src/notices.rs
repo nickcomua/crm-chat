@@ -140,6 +140,7 @@ mod tests {
         ChatPreview {
             id: id.into(),
             text: "last line".into(),
+            by: None,
             date: 100,
             unread,
             mentions: 0,

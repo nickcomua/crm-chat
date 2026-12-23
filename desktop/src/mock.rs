@@ -228,6 +228,17 @@ pub(crate) fn notified(chat_id: &str, title: &str, line: &str) {
     });
 }
 
+/// The app was locked: those up say no more than that something came.
+#[cfg_attr(not(desktop), allow(dead_code))]
+pub(crate) fn words_hidden() {
+    notices(|notices| {
+        for (chat, title, text) in &mut notices.up {
+            let (bare, line) = crate::app_lock::bare(chat);
+            (*title, *text) = (bare.into(), line.into());
+        }
+    });
+}
+
 #[cfg_attr(not(desktop), allow(dead_code))]
 pub(crate) fn notice_closed(chat_id: &str) {
     notices(|notices| notices.up.retain(|(chat, ..)| chat != chat_id));

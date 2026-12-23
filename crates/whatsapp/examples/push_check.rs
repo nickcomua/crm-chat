@@ -266,7 +266,7 @@ async fn send(b: &Side, kinds: &[String]) -> Result<()> {
             }
             text => {
                 b.accounts
-                    .send_message(b.name, &b.chat, &format!("push check {text}"), None)
+                    .send_message(b.name, &b.chat, &format!("push check {text}"), None, None)
                     .await
             }
         };
@@ -369,7 +369,7 @@ async fn background(a: &Side, b: &Side, minutes: u64, every: u64) -> Result<()> 
         let text = format!("background {} {number}", clock());
         let sent = Instant::now();
         let (went, shown) = tokio::join!(
-            b.accounts.send_message(b.name, &b.chat, &text, None),
+            b.accounts.send_message(b.name, &b.chat, &text, None, None),
             shows(a, &text, sent)
         );
         went?;

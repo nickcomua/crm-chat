@@ -70,12 +70,14 @@
 //! | `approveLogin` | [`ApproveLogin`](crate::ApproveLogin) | yes |
 //! | `cloneLogin` | [`CloneLogin`](crate::CloneLogin) | |
 //! | `people` | [`People`](crate::People) | yes |
+//! | `blocking` | [`People::blocks`](crate::People::blocks) | |
 //! | `matchContacts` | [`MatchContacts`](crate::MatchContacts) | yes |
 //! | `profilePhotos` | [`ProfilePhotos`](crate::ProfilePhotos) | yes |
 //! | `ownPhotos` | [`OwnPhotos`](crate::OwnPhotos) | yes |
 //! | `ownBio` | [`OwnBio`](crate::OwnBio) | yes |
 //! | `carrierTexts` | [`CarrierTexts`](crate::CarrierTexts) | yes |
 //! | `simCards` | [`SimCards`](crate::SimCards) | yes |
+//! | `phoneBook` | [`PhoneBook`](crate::PhoneBook) | yes |
 //! | `speechToText` | [`SpeechToText`](crate::SpeechToText) | yes |
 //! | `writeRules` | [`WriteRules`](crate::WriteRules) | yes |
 //! | `moderation` | [`Moderation`](crate::Moderation) | yes |
@@ -252,6 +254,7 @@ pub const LISTENED: &str = "listened";
 pub const APPROVE_LOGIN: &str = "approveLogin";
 pub const CLONE_LOGIN: &str = "cloneLogin";
 pub const PEOPLE: &str = "people";
+pub const BLOCKING: &str = "blocking";
 pub const MATCH_CONTACTS: &str = "matchContacts";
 pub const PROFILE_PHOTOS: &str = "profilePhotos";
 pub const OWN_PHOTOS: &str = "ownPhotos";
@@ -259,6 +262,7 @@ pub const OWN_BIO: &str = "ownBio";
 pub const GROUP_MEMBERS: &str = "groupMembers";
 pub const CARRIER_TEXTS: &str = "carrierTexts";
 pub const SIM_CARDS: &str = "simCards";
+pub const PHONE_BOOK: &str = "phoneBook";
 pub const SPEECH_TO_TEXT: &str = "speechToText";
 pub const WRITE_RULES: &str = "writeRules";
 pub const MODERATION: &str = "moderation";
@@ -456,6 +460,7 @@ pub const ALL: &[&str] = &[
     APPROVE_LOGIN,
     CLONE_LOGIN,
     PEOPLE,
+    BLOCKING,
     MATCH_CONTACTS,
     PROFILE_PHOTOS,
     OWN_PHOTOS,
@@ -463,6 +468,7 @@ pub const ALL: &[&str] = &[
     GROUP_MEMBERS,
     CARRIER_TEXTS,
     SIM_CARDS,
+    PHONE_BOOK,
     SPEECH_TO_TEXT,
     WRITE_RULES,
     MODERATION,
@@ -595,6 +601,7 @@ pub const PAGE_FEATURES: &[&str] = &[
     GROUP_MEMBERS,
     CARRIER_TEXTS,
     SIM_CARDS,
+    PHONE_BOOK,
     SPEECH_TO_TEXT,
     WRITE_RULES,
     MODERATION,
@@ -780,6 +787,10 @@ impl Capabilities {
             (APPROVE_LOGIN, network.approve_login().is_some()),
             (CLONE_LOGIN, network.clone_logins().is_some()),
             (PEOPLE, network.people().is_some()),
+            (
+                BLOCKING,
+                network.people().is_some_and(|people| people.blocks()),
+            ),
             (MATCH_CONTACTS, network.match_contact().is_some()),
             (PROFILE_PHOTOS, network.photos_of().is_some()),
             (OWN_PHOTOS, network.own_photos().is_some()),
@@ -787,6 +798,7 @@ impl Capabilities {
             (GROUP_MEMBERS, network.member_lists().is_some()),
             (CARRIER_TEXTS, network.carrier_text().is_some()),
             (SIM_CARDS, network.sims().is_some()),
+            (PHONE_BOOK, network.address_book().is_some()),
             (SPEECH_TO_TEXT, network.speech().is_some()),
             (WRITE_RULES, network.write_rules().is_some()),
             (MODERATION, network.moderation().is_some()),

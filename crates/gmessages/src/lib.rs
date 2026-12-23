@@ -35,6 +35,7 @@ mod people;
 mod profile;
 mod relay;
 mod self_test;
+mod service;
 mod session;
 mod sims;
 #[cfg(test)]
@@ -43,6 +44,10 @@ mod tests;
 mod tests_carrier;
 #[cfg(test)]
 mod tests_google;
+#[cfg(test)]
+mod tests_messages;
+#[cfg(test)]
+mod tests_service;
 #[cfg(test)]
 mod tests_sims;
 mod ukey2;

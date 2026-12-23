@@ -1529,6 +1529,10 @@ impl Network for MockNetwork {
     fn carrier_text(&self) -> Option<&dyn crm_chat_network::CarrierTexts> {
         self.has(v::CARRIER_TEXTS).then_some(self as _)
     }
+    /// `phone_book.rs`.
+    fn address_book(&self) -> Option<&dyn crm_chat_network::PhoneBook> {
+        self.has(v::PHONE_BOOK).then_some(self as _)
+    }
     /// `sims.rs`.
     fn sims(&self) -> Option<&dyn crm_chat_network::SimCards> {
         self.has(v::SIM_CARDS).then_some(self as _)
@@ -2942,6 +2946,8 @@ impl Forums for MockNetwork {
             }
             let topic = chat.topics.keys().max().copied().unwrap_or(1) + 1;
             chat.topics.insert(topic, name.to_owned());
+            // Telegram tells of a new topic too.
+            state.topic_changed(&key, topic, |_| ())?;
             Ok(TopicInfo {
                 id: topic,
                 name: name.into(),

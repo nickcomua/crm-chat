@@ -9,6 +9,7 @@
       "albums",
       "anyReaction",
       "blockedList",
+      "blocking",
       "closePolls",
       "customEmoji",
       "delete",
@@ -100,6 +101,7 @@
     ],
     "capabilities": [
       "archive",
+      "blocking",
       "carrierTexts",
       "delete",
       "deleteChat",
@@ -114,6 +116,7 @@
       "markUnread",
       "mute",
       "people",
+      "phoneBook",
       "photos",
       "profile",
       "profilePhotos",
@@ -229,6 +232,7 @@
       "Qr"
     ],
     "capabilities": [
+      "anyReaction",
       "delete",
       "deleteForAll",
       "deliveryReceipts",
@@ -307,6 +311,7 @@
     "capabilities": [
       "anyReaction",
       "archive",
+      "blocking",
       "contacts",
       "delete",
       "deleteChat",
@@ -359,6 +364,7 @@
       "Keys"
     ],
     "capabilities": [
+      "blocking",
       "delete",
       "deleteChat",
       "ghost",

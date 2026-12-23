@@ -1,3 +1,6 @@
+// The tests run natively only (clippy.toml).
+#![cfg_attr(test, allow(clippy::disallowed_methods))]
+
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
@@ -617,6 +620,7 @@ impl Client {
     }
 
     #[cfg(not(target_os = "emscripten"))]
+    #[allow(clippy::disallowed_methods)]
     fn open_receiver(root: PathBuf) -> Result<Self, String> {
         silence_tdlib_logs()?;
         std::fs::create_dir_all(&root)
@@ -2241,6 +2245,7 @@ fn chat_row(account_id: &str, chat: types::Chat, me: i64) -> ChatPreview {
     ChatPreview {
         id: format!("{account_id}:{}", chat.id),
         text,
+        by: None,
         date,
         unread: chat.unread_count.max(0),
         receipt,
@@ -2973,6 +2978,7 @@ mod tests {
         let preview = ChatPreview {
             id: "acct:7".into(),
             text: "see you".into(),
+            by: None,
             date: 1_700_000_000,
             unread: 2,
             receipt: Receipt::Read,

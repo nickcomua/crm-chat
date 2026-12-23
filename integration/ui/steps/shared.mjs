@@ -1318,6 +1318,8 @@ export const shared = [
       )
     },
   ],
+  ['the preview of {chat} names A', async (w, a) => withRow(w, a.chat(0), a.bound(), row => row?.line.startsWith('You: '), `the row of ${showChat(a.chat(0))} says "You: "`)],
+  ['the preview of {chat} names B', async (w, a) => withRow(w, a.chat(0), a.bound(), row => row?.line.startsWith('B: '), `the row of ${showChat(a.chat(0))} says "B: "`)],
   ['the preview of {chat} is marked read', async (w, a) => withRow(w, a.chat(0), a.bound(), row => row?.marks.includes('Read'), `the row of ${showChat(a.chat(0))} has the double check`)],
   [
     '{chat} has the draft {text}',

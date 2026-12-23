@@ -121,7 +121,7 @@ export const speechUi = [
     'A has {msg} read again as {text}',
     async (w, a) => {
       const at = await bubble(w, a.msg(0))
-      const choice = at.getByRole('combobox', { name: 'Transcribe again as', exact: true })
+      const choice = at.locator('select[aria-label="Transcribe again as"]')
       await choice.waitFor({ timeout: DEFAULT })
       await choice.evaluate((select, name) => {
         select.value = [...select.options].find(option => option.label === name).value
@@ -135,7 +135,7 @@ export const speechUi = [
     async (w, a) =>
       eventually(DEFAULT * 2, async () => {
         const at = await bubble(w, a.msg(0))
-        const seen = await at.getByRole('combobox', { name: 'Transcribe again as', exact: true }).locator('option').allTextContents()
+        const seen = await at.locator('select[aria-label="Transcribe again as"]').locator('option').allTextContents()
         return (seen.length === 3 && !seen.includes(a.text(1))) || { seen }
       }, `it was read in ${a.text(1)}`),
   ],

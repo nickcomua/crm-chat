@@ -1,6 +1,6 @@
 //! Who may do what in a server, and this account's own name in it.
 
-use crm_chat_core::{MemberRight, Role, WriteRule};
+use crm_chat_core::{GroupRules, MemberRight, Role, WriteRule};
 use crm_chat_network::{Error, Moderation, OwnNames, Result, WriteRules};
 
 use super::{AccountRuntime, Accounts, Arc};
@@ -94,6 +94,11 @@ impl Moderation for Accounts {
             .judge(&server, user, verdict, now())
             .await
             .map_err(said)
+    }
+
+    async fn group_rules(&self, id: &str, chat_id: &str) -> Result<GroupRules> {
+        let (rt, server, channel) = self.in_channel(id, chat_id).await?;
+        Ok(rt.client()?.group_rules(&server, &channel).await)
     }
 
     async fn set_refused(&self, id: &str, chat_id: &str, refused: &[MemberRight]) -> Result<()> {

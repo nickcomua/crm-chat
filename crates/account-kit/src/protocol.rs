@@ -80,6 +80,8 @@ pub struct Features {
     pub carrier_texts: bool,
     /// The phone may have several SIM cards, one for each chat.
     pub sim_cards: bool,
+    /// The phone the account is on hands over its contacts.
+    pub phone_book: bool,
 }
 
 impl Features {
@@ -111,6 +113,7 @@ impl Features {
         posts: false,
         carrier_texts: false,
         sim_cards: false,
+        phone_book: false,
     };
 }
 
@@ -165,6 +168,11 @@ pub trait Protocol: Send + Sync + 'static {
     fn network(&self) -> Network;
 
     fn features(&self) -> &'static Features;
+
+    /// Whether [`Client::relate`] can block someone and unblock them.
+    fn blocks(&self) -> bool {
+        true
+    }
 
     /// Logs in by QR code: shows it through `desk`, renews it while it runs
     /// out, and answers once the phone has approved and the session is in
@@ -293,6 +301,13 @@ pub trait Client: Send + Sync {
     async fn run(&self) -> End;
 
     async fn send(&self, message: Outgoing) -> Result<Sent>;
+
+    /// Has the network itself send a failed message again. `false`: it cannot,
+    /// and the kit sends what it kept of it as a new one.
+    async fn resend(&self, message: &Message) -> Result<bool> {
+        let _ = message;
+        Ok(false)
+    }
 
     /// Marks the chat read up to `newest`; `ids` are the messages newly
     /// read, oldest first.
@@ -495,6 +510,11 @@ pub trait Client: Send + Sync {
     async fn set_carrier_texts(&self, on: bool) -> Result<()> {
         let _ = on;
         Err(Error::unsupported(v::CARRIER_TEXTS))
+    }
+
+    /// The phone's contacts ([`crm_chat_network::PhoneBook`]).
+    async fn phone_book(&self) -> Result<Vec<ContactMatch>> {
+        Err(Error::unsupported(v::PHONE_BOOK))
     }
 
     /// The SIM cards the chat could go by; none or one: nothing to choose

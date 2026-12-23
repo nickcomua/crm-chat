@@ -90,6 +90,13 @@ pub trait DeleteChats: MaybeSendSync {
     /// Deletes the chat's history here (and for the other side with
     /// `revoke`), or leaves a group or channel.
     async fn delete_chat(&self, id: &str, chat_id: &str, revoke: bool) -> Result<()>;
+
+    /// The deleted messages are gone for this account. `false`: the network
+    /// only takes the chat off the list, and the next message brings it back
+    /// with all of them (Discord closes the DM).
+    fn forgets_history(&self) -> bool {
+        true
+    }
 }
 
 /// Forwarding messages, and opening a forward's origin (`forward`).

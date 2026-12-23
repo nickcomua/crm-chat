@@ -46,6 +46,7 @@ pub fn preview(id: &str, unread: i32, muted: bool) -> ChatPreview {
     ChatPreview {
         id: id.into(),
         text: "last line".into(),
+        by: None,
         date: 100,
         unread,
         receipt: Receipt::None,
@@ -394,6 +395,9 @@ impl Network for Everything {
         Some(self)
     }
     fn sims(&self) -> Option<&dyn SimCards> {
+        Some(self)
+    }
+    fn address_book(&self) -> Option<&dyn PhoneBook> {
         Some(self)
     }
     fn speech(&self) -> Option<&dyn SpeechToText> {
@@ -1469,6 +1473,13 @@ impl OwnPhotos for Everything {
         Err(no())
     }
     async fn delete_chat_photo(&self, _: &str, _: &str, _: &str) -> Result<PhotoPage> {
+        Err(no())
+    }
+}
+
+#[async_trait]
+impl PhoneBook for Everything {
+    async fn phone_book(&self, _: &str) -> Result<Vec<ContactMatch>> {
         Err(no())
     }
 }

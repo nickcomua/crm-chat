@@ -140,6 +140,8 @@ pub enum LiveEvent {
         #[serde(skip_serializing_if = "Option::is_none")]
         page: Option<String>,
     },
+    /// The contacts of the phone the account is on changed (`phoneBook`).
+    Contacts,
     /// How far a download or upload is: `done` of `total` bytes.
     Progress {
         file_id: i32,

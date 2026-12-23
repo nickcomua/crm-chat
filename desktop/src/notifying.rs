@@ -16,7 +16,11 @@ pub(crate) async fn desktop_notify(chat_id: String, title: String, line: String)
         return;
     }
     #[cfg(feature = "mock-network")]
-    crate::mock::notified(&chat_id, &title, &line);
+    {
+        // What the desktop gets: no words while the app is locked.
+        let (title, line) = crate::app_lock::words(&chat_id, &title, &line);
+        crate::mock::notified(&chat_id, title, line);
+    }
     #[cfg(target_os = "linux")]
     if let Err(error) = crate::bus::notify(&title, &line, &chat_id).await {
         // The chat list shows it.

@@ -43,6 +43,11 @@ const commandOf = (
         'people_matching',
         { network: request.network, account: request.account, on: request.on },
       ]
+    case 'Account':
+      return [
+        'people_account',
+        { network: request.network, account: request.account, on: request.on },
+      ]
     case 'Join':
       return ['people_join', { members: request.members }]
     case 'Split':

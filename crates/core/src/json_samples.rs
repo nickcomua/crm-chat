@@ -218,6 +218,7 @@ fn sample_preview() -> crate::ChatPreview {
     crate::ChatPreview {
         id: "-1001".to_owned(),
         text: "hello".to_owned(),
+        by: Some("Ann".to_owned()),
         date: 1_700_000_001,
         unread: 2,
         receipt: crate::Receipt::Read,
@@ -807,6 +808,7 @@ pub(crate) fn samples() -> Vec<(&'static str, String)> {
                     text: "Discord wants a phone number.".to_owned(),
                     page: Some("https://discord.com/channels/@me".to_owned()),
                 },
+                crate::LiveEvent::Contacts,
             ]),
         ),
         (

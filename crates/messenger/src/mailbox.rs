@@ -1083,6 +1083,10 @@ impl Inner {
             muted: thread.mute_expire_ms != 0,
             peer_id: (kind == ChatKind::Dialog).then(|| peer.to_string()),
             last_outgoing: thread.snippet_sender == Some(self.me),
+            last_by: thread
+                .snippet_sender
+                .and_then(|sender| self.contacts.get(&sender)?.name.clone())
+                .unwrap_or_default(),
             archived: thread.folder.as_deref() == Some("archived"),
             marked_unread: self.marked_unread.contains(&thread.thread_key),
         })
@@ -1382,6 +1386,19 @@ impl Inner {
                             chat_id: ChatId::mailbox(thread_key),
                             reader_id: contact_id.to_string(),
                             up_to_ms: watermark_ms,
+                        });
+                    }
+                }
+                Row::Typing {
+                    thread_key,
+                    contact_id,
+                    typing,
+                } => {
+                    if live && contact_id != self.me {
+                        events.push(Event::Typing {
+                            chat_id: ChatId::mailbox(thread_key),
+                            sender_id: contact_id.to_string(),
+                            typing,
                         });
                     }
                 }

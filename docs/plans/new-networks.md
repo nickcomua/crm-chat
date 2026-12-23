@@ -380,8 +380,11 @@ proves nothing about a real one. In particular:
   missing, and that Google takes the result from a request that this app sends
   rather than the page.
 - Whether a phone pairs with the statement. Without it one refused (code 32).
+- That the phone says when a contact changes: contacts are also read anew at
+  every start, so at worst a change shows late.
 - Contacts, new chats, groups, their pictures, and the numbers of the actions:
-  all from what mautrix-gmessages sends. Archiving is our own reading.
+  all from what mautrix-gmessages sends. Archiving is as the
+  code of Google's own web page has it.
 - The emoji: that both sides work out the same one, and that the phone takes
   the older list of emoji (revision 1) we ask for.
 - How long the cookies last. Google may renew them in the browser only, or
@@ -442,6 +445,10 @@ Nothing changes for anyone:
 1. The chat list, names and times match the phone. Open two chats: the older
    messages come, and a picture opens.
 2. Search a contact by name, then by number. Their picture shows.
+   Then Settings → Contacts → "Contacts of …": the phone's contacts are listed,
+   also those without a chat, each once. Change one's name on the phone and
+   look again here. Turn it off: they are gone from this device, and the phone
+   still has them.
 3. Close and open the app: the chats are there without a new login.
 
 Only on the person's own phone:

@@ -29,6 +29,19 @@ export const noticeSteps = [
     },
   ],
   [
+    /^the desktop says that (\d+) messages? came, and not from whom$/u,
+    async (w, a) =>
+      eventually(
+        DEFAULT,
+        async () => {
+          const { up } = await shown(w)
+          const bare = up.every(([, title, text]) => title === 'CRM Chat' && text === 'New message')
+          return (bare && up.length === Number(a.text(0))) || { seen: up }
+        },
+        'one bare notification a chat',
+      ),
+  ],
+  [
     /^the icon counts (\d+) messages?$/u,
     async (w, a) =>
       eventually(DEFAULT, async () => (await shown(w)).waiting === Number(a.text(0)) || { seen: await shown(w) }, 'the count'),

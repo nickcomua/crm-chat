@@ -328,6 +328,7 @@ and A's typing and online status.
 | `A's chat list lists {chat} before A is connected` | in `chat_previews(A)` read the moment `restore()` returns, when the connection read then was not yet Ready | the row shows while the Connection status still shows |
 | `the preview of {chat} reads {text}` | the row's `text` | the row's last-message line |
 | `the preview of {chat} is its newest message` | the row's text equals the newest message of `messages(A, chat)` | the row's line equals the newest bubble once opened |
+| `the preview of {chat} names A` / `names B` | the row's `by` is `ChatPreview::ME` / a name that is not | the row's line starts with "You: " / "B: " |
 | `the preview of {chat} is marked read` | the row's `receipt == Read` | the row's double check |
 | `{chat} has the draft {text}` / `{chat} has no draft` | the row's `draft` | the row's "Draft:" line, and the field when opened |
 | `A elsewhere sees the draft {text} in {chat}` | the second session's row `draft` | the mock's record |
@@ -775,6 +776,7 @@ From the vocabulary:
 | `ownNames` | another name for A in one group | `OwnNames` |
 | `groupEvents` | what a group plans, and saying one comes | `GroupEvents` |
 | `simCards` | which of the phone's SIM cards a chat goes by | `SimCards` |
+| `phoneBook` | hand over the contacts of the phone the account is on | `PhoneBook` |
 | `speechToText` | turn a voice or round video message into text on the network's own servers | `SpeechToText` |
 | `stories` | the stories of the people the account sees, watched unseen; reply and react | `Stories` |
 | `posts` | the posts on someone's profile | `Posts` |
@@ -806,7 +808,8 @@ From the vocabulary:
 | `orderPins` | put pinned chats in another order | `PinChats::orders` |
 | `manageTopics` | rename, close, pin and mute a forum's topics, with an icon | `Forums::manages` |
 | `groupAdmin` | make a group with chosen people, leave it, delete one A owns | `GroupAdmin` |
-| `people` | find people, ask to be friends, follow, block, answer those who ask, a chat with anyone | `People` |
+| `blocking` | block someone and unblock them (Instagram, Messenger and TikTok do it only in their own apps) | `People::blocks` |
+| `people` | find people, ask to be friends, follow, answer those who ask, a chat with anyone | `People` |
 
 Also in the vocabulary, for behaviour and for the test environment:
 

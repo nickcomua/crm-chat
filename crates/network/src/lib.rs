@@ -721,6 +721,16 @@ pub trait Network: MaybeSendSync {
     fn online_status(&self) -> Option<&dyn OnlineStatus> {
         None
     }
+
+    /// Whether the person has the app in front of them, not in ghost mode:
+    /// the account then shows as online ([`OnlineStatus::set_online`]). A
+    /// network that shows nobody online may still have to tell its server.
+    async fn set_in_use(&self, id: &str, in_use: bool) -> Result<()> {
+        match self.online_status() {
+            Some(status) => status.set_online(id, in_use).await,
+            None => Err(Error::unsupported(vocabulary::PRESENCE)),
+        }
+    }
     fn message_pins(&self) -> Option<&dyn MessagePins> {
         None
     }
@@ -902,6 +912,10 @@ pub trait Network: MaybeSendSync {
         None
     }
 
+    /// [`PhoneBook`] (`phoneBook`).
+    fn address_book(&self) -> Option<&dyn PhoneBook> {
+        None
+    }
     /// [`SpeechToText`] (`speechToText`): the network's own recogniser.
     fn speech(&self) -> Option<&dyn SpeechToText> {
         None

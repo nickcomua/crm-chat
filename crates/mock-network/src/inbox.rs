@@ -10,7 +10,9 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use async_trait::async_trait;
 use crm_chat_core::{NotedMessage, NotedPage, PlannedEvent};
-use crm_chat_network::{Error, GroupEvents, KeptMessages, MentionsInbox, OwnNames, PersonNotes, Result};
+use crm_chat_network::{
+    Error, GroupEvents, KeptMessages, MentionsInbox, OwnNames, PersonNotes, Result,
+};
 use serde::{Deserialize, Serialize};
 
 use crate::world::{keys, ChatData, Msg, State, Who, A};

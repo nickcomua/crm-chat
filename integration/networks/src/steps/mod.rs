@@ -897,6 +897,8 @@ fn table() -> Vec<Binding> {
             checks::preview_is_newest
         ),
         bind!("the preview of {chat} is marked read", checks::preview_read),
+        bind!("the preview of {chat} names A", checks::preview_by_a),
+        bind!("the preview of {chat} names B", checks::preview_by_b),
         bind!(
             "{chat} has the draft {text}",
             checks::draft,

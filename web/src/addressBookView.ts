@@ -39,6 +39,7 @@ import {
   cardDetails,
   chatsOf,
   foundFor,
+  hasBook,
   isMatching,
   knownNetwork,
   matchedOn,
@@ -161,6 +162,29 @@ const ask = ($: Step, request: PeopleRequest): Step =>
         CallPeople.make({ request, chats: privateChats($.model) }),
       )
 
+/**
+ * The contacts of an account's phone as they are now, where the person took
+ * them in: the account is connected, or its phone said they changed.
+ */
+export const readAccountBook = ($: Step, accountId: string): Step => {
+  const place = $.model.addressBook.book.books?.find(
+    ({ account }) => account === accountId,
+  )
+  return place === undefined
+    ? $
+    : ask($, PeopleRequest.Account({ ...place, on: true }))
+}
+
+/** An account that is logged out takes its phone's contacts with it. */
+export const forgetAccountBook = ($: Step, accountId: string): Step => {
+  const place = $.model.addressBook.book.books?.find(
+    ({ account }) => account === accountId,
+  )
+  return place === undefined
+    ? $
+    : ask($, PeopleRequest.Account({ ...place, on: false }))
+}
+
 const suggestionOf = (book: Book, key: string): Suggestion | undefined =>
   book.suggestions.find(suggestion => suggestion.key === key)
 
@@ -185,8 +209,8 @@ export const addressBookUpdates = ({ openFace }: PeopleSteps) => ({
     evolvePeople($, () => ({ query: value })),
   AskedPeople: ($: Step, { request }: Of<'AskedPeople'>): Step =>
     ask($, request),
-  GotBook: ($: Step, { book, request }: Of<'GotBook'>): Step =>
-    evolvePeople($, () => ({
+  GotBook: ($: Step, { book, request }: Of<'GotBook'>): Step => {
+    const next = evolvePeople($, () => ({
       book,
       loaded: true,
       busy: false,
@@ -194,7 +218,18 @@ export const addressBookUpdates = ({ openFace }: PeopleSteps) => ({
       ...(request._tag === 'Import'
         ? { notice: addedText(book.added ?? 0) }
         : {}),
-    })),
+    }))
+    // What changed on a phone while the page was away.
+    return $.model.addressBook.loaded
+      ? next
+      : (book.books ?? []).reduce(
+          (step, { account }) =>
+            step.model.connection[account] === 'Ready'
+              ? readAccountBook(step, account)
+              : step,
+          next,
+        )
+  },
   FailedPeople: ($: Step, { error }: Of<'FailedPeople'>): Step =>
     evolvePeople($, people => ({
       busy: false,
@@ -266,6 +301,18 @@ export const addressBookUpdates = ({ openFace }: PeopleSteps) => ({
         network,
         account,
         on: !isMatching($.model.addressBook.book, account),
+      }),
+    ),
+  ToggledAccountBook: (
+    $: Step,
+    { network, account }: Of<'ToggledAccountBook'>,
+  ): Step =>
+    ask(
+      $,
+      PeopleRequest.Account({
+        network,
+        account,
+        on: !hasBook($.model.addressBook.book, account),
       }),
     ),
   ClickedJoinPeople: ($: Step, { key }: Of<'ClickedJoinPeople'>): Step => {
@@ -636,7 +683,9 @@ export const contactsPanel = (model: Model, h: H) => {
                 .key('none')
                 .class('m-0 text-[14px] text-tg-muted')
                 .children(
-                  'None yet. Import your phone’s contacts or a .vcf file: they stay on this device. Settings → Contacts says which networks may look for them.',
+                  accountsWith(model, 'phoneBook').length > 0
+                    ? 'None yet. Turn on the contacts of an account’s phone in Settings → Contacts, or import a .vcf file: they stay on this device.'
+                    : 'None yet. Import your phone’s contacts or a .vcf file: they stay on this device. Settings → Contacts says which networks may look for them.',
                 )
             : h.div.key('list').children(
                 h.label
@@ -699,7 +748,9 @@ const matchingDetail = (model: Model, account: string, network: Network) => {
 export const contactsSettings = (model: Model, h: H) => {
   const { book } = model.addressBook
   const phone = book.contacts.filter(card => card.source === 'phone').length
-  const files = book.contacts.length - phone
+  const files = book.contacts.filter(card => card.source === 'file').length
+  const accounts = book.contacts.length - phone - files
+  const holders = accountsWith(model, 'phoneBook')
   const matchers = accountsWith(model, 'matchContacts')
   return h.div.key('contacts').children(
     h.div.class('px-3 py-2').children(
@@ -713,7 +764,7 @@ export const contactsSettings = (model: Model, h: H) => {
       h.div
         .class(lineClass)
         .children(
-          `From the phone: ${phone}. From files: ${files}. They are sent nowhere unless a switch below is on.`,
+          `From the phone: ${phone}. ${accounts === 0 && holders.length === 0 ? '' : `From accounts: ${accounts}. `}From files: ${files}. They are sent nowhere unless a switch below is on.`,
         ),
       importRow(model, h),
       ...statusLines(model, h),
@@ -743,6 +794,21 @@ export const contactsSettings = (model: Model, h: H) => {
                   )
                   .children('Forget imported files'),
           ),
+    ),
+    ...holders.map(account =>
+      switchRow(
+        networkIcon(h, account.network, 'size-6'),
+        `Contacts of ${accountName(model, account)}`,
+        hasBook(book, account.id)
+          ? 'The contacts of its phone are here too, and change as they change there.'
+          : 'Off. On, the contacts of its phone are kept on this device too.',
+        hasBook(book, account.id),
+        Message.ToggledAccountBook({
+          network: account.network,
+          account: account.id,
+        }),
+        h,
+      ),
     ),
     h.h3.class(`${headingClass} px-3`).children('Find contacts on networks'),
     matchers.length === 0

@@ -16,6 +16,7 @@ const pick = async (w, kind) => {
   const bytes = Buffer.from(sample.data, 'base64')
   await writeFile(path, bytes)
   w.notes.picked = { path, bytes }
+  await w.open({ kind: 'direct' })
   await attachFiles(w.page, [path], { send: false })
   await preview(w).locator(kind === 'video' ? 'video' : 'img').waitFor({ timeout: DEFAULT })
   if (kind === 'photo') w.notes.size = await shape(w, '.tg-send-preview .tg-send-item img')

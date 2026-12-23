@@ -731,6 +731,7 @@ A chat is `"direct"` (default), `{"group": title}`, `{"channel": title}`,
   go, RCS or the carrier), `rcs` (`on`: whether the phone has it at all),
   `carrier_texts`,
   `sims` (`cards`), `sim` (`chat`, `sim`: the phone's SIM cards, and the one a chat goes by),
+  `phone_book` (`cards`: the contacts on the account's phone, all of them),
   `speech` (`text`, `left`,
   `longest`: what the network's own recogniser hears and how often),
   `require_action` (`text`, `page`), `action_done`, `push`, `pushes`

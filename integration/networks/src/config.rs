@@ -47,7 +47,8 @@
 //!   "login": { "phone": "+31…", "password": "…", "code_chat": "Telegram",
 //!              "window": "window-login.json", "password_phone": "+31…" },
 //!   "allow_logout": false,
-//!   "phones": { "b": "+31…" }
+//!   "phones": { "b": "+31…" },
+//!   "cannot": { "forums": "the accounts share no server with a forum" }
 //! }
 //! ```
 //!
@@ -86,6 +87,9 @@
 //! - `phones.b`: B's phone number, for the contacts a network is asked
 //!   about (`matchContacts`) and for finding B by it; by default the one B's
 //!   own account shows.
+//! - `cannot`: capabilities the network has and these accounts cannot show,
+//!   each with the reason. Scenarios that need one are skipped, and the run
+//!   prints the reason.
 //! - `allow_logout`: the login scenarios log A out ("A logs out") and end
 //!   sessions; only set it for a session that may be lost.
 //! - `login.password_phone`: the number of an account with a two-step
@@ -107,7 +111,7 @@ use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
 use anyhow::{Context as _, Result};
-use crm_chat_network::DialogKind;
+use crm_chat_network::{vocabulary, DialogKind};
 use serde::Deserialize;
 
 /// The file in a network's directory.
@@ -140,6 +144,8 @@ pub struct Config {
     /// The accounts' phone numbers by role (`b`), for "B's number"
     /// (`scenarios/match-contacts.feature`).
     pub phones: BTreeMap<String, String>,
+    /// What the network can and these accounts cannot show, with the reason.
+    pub cannot: BTreeMap<String, String>,
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -214,6 +220,13 @@ impl Config {
 
     pub fn parse(text: &str) -> Result<Self> {
         let config: Self = serde_json::from_str(text)?;
+        for name in config.cannot.keys() {
+            anyhow::ensure!(
+                vocabulary::ALL.contains(&name.as_str())
+                    || vocabulary::TEST_ONLY.contains(&name.as_str()),
+                "cannot.{name} is not in the vocabulary"
+            );
+        }
         for (name, direct) in &config.direct {
             kind_of(name)?;
             anyhow::ensure!(
@@ -333,6 +346,8 @@ mod tests {
         assert!(Config::parse(r#"{"direct": {"secret": {"a": "x", "b": "y"}}}"#).is_err());
         assert!(Config::parse(r#"{"direct": {"plain": {"a": "x"}}}"#).is_err());
         assert!(Config::parse(r#"{"acounts": {}}"#).is_err());
+        assert!(Config::parse(r#"{"cannot": {"flying": "no wings"}}"#).is_err());
+        assert!(Config::parse(r#"{"cannot": {"forums": "no forum"}}"#).is_ok());
         let narrowed = Config::parse(
             r#"{"direct": {"plain": {"a": "x", "b": "y"}}, "dialog_kinds": ["encrypted"]}"#,
         )

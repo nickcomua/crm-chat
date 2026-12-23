@@ -2,9 +2,7 @@
 //! change there for others: silence, remove, ban, slow mode, and what
 //! everyone may send.
 
-
-
-use crm_chat_core::{Closed, MemberRight, WriteRule};
+use crm_chat_core::{Closed, GroupRules, MemberRight, WriteRule};
 use http::Method;
 use serde_json::{json, Value};
 
@@ -87,6 +85,17 @@ impl Server {
     }
 }
 
+/// What a channel's exception for everyone refuses. What the server's roles
+/// do not give anyway is not in it: a channel cannot give that back, and
+/// `set_refused` would write it into the channel.
+fn refused_by(deny: u64) -> Vec<MemberRight> {
+    [MemberRight::Text]
+        .into_iter()
+        .chain(ASKED)
+        .filter(|kind| bit(*kind).is_some_and(|bit| deny & bit != 0))
+        .collect()
+}
+
 /// The exception a channel has for everyone, with `refused` refused and the
 /// rest of what this client knows left to the server's roles. Other rights
 /// stay as they are.
@@ -114,7 +123,9 @@ fn exception(allow: u64, deny: u64, refused: &[MemberRight]) -> Option<(u64, u64
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Verdict {
     /// Nothing written until then (Unix seconds; 0: as long as can be).
-    Silenced { until: i64 },
+    Silenced {
+        until: i64,
+    },
     /// Free to write, and to come back.
     Free,
     /// Out, and may come back by an invite.
@@ -193,9 +204,7 @@ impl Client {
                     other => other,
                 }
             }
-            Verdict::Out => {
-                self.told(Method::DELETE, &route, &member, nothing).await
-            }
+            Verdict::Out => self.told(Method::DELETE, &route, &member, nothing).await,
             // Their messages stay: Discord's own form asks for that apart.
             Verdict::Banned => {
                 let body = json!({ "delete_message_seconds": 0 });
@@ -211,6 +220,16 @@ impl Client {
         let body = json!({ "rate_limit_per_user": seconds.clamp(0, SLOWEST) });
         let path = format!("/channels/{id}");
         self.told(Method::PATCH, &path, &path, Some(&body)).await
+    }
+
+    /// What a channel refuses everyone, and its slow mode.
+    pub async fn group_rules(&self, server: &str, channel: &str) -> GroupRules {
+        let state = self.state().read().await;
+        let known = state.servers.get(server);
+        known.map_or_else(GroupRules::default, |server| GroupRules {
+            refused: refused_by(server.everyone_in(channel).1),
+            slow: server.slow(channel),
+        })
     }
 
     /// What everyone may not do in a channel, all of it.
@@ -267,9 +286,6 @@ impl Client {
         Ok(())
     }
 }
-
-
-
 
 #[cfg(test)]
 mod tests {
@@ -342,12 +358,22 @@ mod tests {
     fn a_channels_exception_keeps_what_is_not_asked() {
         // CONNECT, and SPEAK after it: nothing the app asks about.
         let other = 1 << 20;
-        let changed = exception(other | right::ATTACH_FILES, other << 1, &[MemberRight::Photos]);
+        let changed = exception(
+            other | right::ATTACH_FILES,
+            other << 1,
+            &[MemberRight::Photos],
+        );
         assert_eq!(changed, Some((other, other << 1 | right::ATTACH_FILES)));
         // Text goes for threads too, and comes back with nothing refused.
         let both = right::SEND_MESSAGES | right::SEND_MESSAGES_IN_THREADS;
         assert_eq!(exception(0, 0, &[MemberRight::Text]), Some((0, both)));
         assert_eq!(exception(0, both, &[]), Some((0, 0)));
         assert_eq!(exception(0, 0, &[]), None);
+        // What is read back is what was refused; files are one right.
+        assert_eq!(refused_by(both), vec![MemberRight::Text]);
+        let read = refused_by(right::ATTACH_FILES | right::SEND_POLLS | other);
+        assert_eq!(read.len(), 6);
+        let again = exception(0, 0, &read);
+        assert_eq!(again, Some((0, right::ATTACH_FILES | right::SEND_POLLS)));
     }
 }
