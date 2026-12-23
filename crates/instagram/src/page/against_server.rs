@@ -220,6 +220,34 @@ async fn a_reconnect_brings_what_came_meanwhile_over_one_socket() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn reading_and_marking_on_another_device_shows_here_at_once() {
+    let (root, server) = (root(), Instagram::with_chats(3).await);
+    logged_in(&root);
+    let accounts = accounts(&root, &server);
+    accounts.restore().await.unwrap();
+    ready(&accounts).await;
+    server.asked();
+    server.say("1000", "one", false);
+    server.say("1000", "two", false);
+    until("the messages", async || {
+        unread(&accounts, "1000").await == 2
+    })
+    .await;
+    server.read("1000");
+    until("the read", async || unread(&accounts, "1000").await == 0).await;
+    server.mark_unread("1000", true);
+    until("the mark", async || unread(&accounts, "1000").await == 1).await;
+    server.read("1000");
+    until("the mark gone", async || {
+        unread(&accounts, "1000").await == 0
+    })
+    .await;
+    assert_eq!(server.counts(), asked(&[]), "told live, not read again");
+    accounts.close().await;
+    std::fs::remove_dir_all(root).unwrap();
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn a_position_instagram_forgot_reads_back_to_the_known_chats_only() {
     let (root, server) = (root(), Instagram::with_chats(400).await);
     logged_in(&root);

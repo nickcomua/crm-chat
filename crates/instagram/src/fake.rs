@@ -363,9 +363,10 @@ impl Instagram {
         let _ = self.wake.send(Some(change));
     }
 
-    /// This account reads `chat` on another device.
+    /// This account reads `chat` on another device: the two changes
+    /// Instagram then sends the others.
     pub fn read(&self, chat: &str) {
-        let change = {
+        let read = {
             let mut world = self.world();
             let thread = world
                 .threads
@@ -376,11 +377,22 @@ impl Instagram {
             let read_ms = thread.read_ms.to_string();
             Self::change(
                 &mut world,
-                json!({"__typename": "SlideUQPPReadReceipt", "thread_fbid": chat,
-                    "read_receipt": {"participant_fbid": MY_INTEROP,
-                        "watermark_timestamp_ms": read_ms}}),
+                json!({"__typename": "SlideUQPPMarkRead", "thread_fbid": chat,
+                    "read_timestamp_ms": read_ms}),
             )
         };
+        let _ = self.wake.send(Some(read));
+        self.mark_unread(chat, false);
+    }
+
+    /// This account marks `chat` unread on another device, or takes the
+    /// mark away.
+    pub fn mark_unread(&self, chat: &str, unread: bool) {
+        let change = Self::change(
+            &mut self.world(),
+            json!({"__typename": "SlideUQPPIGMarkThreadUnread", "thread_fbid": chat,
+                "marked_as_unread": unread}),
+        );
         let _ = self.wake.send(Some(change));
     }
 

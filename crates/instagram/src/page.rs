@@ -1406,14 +1406,33 @@ impl Live {
                 {
                     let mut overview = lock(&self.overview);
                     if user_id == me {
-                        // Read on another of the account's devices.
-                        overview.unread.insert(chat_id.clone(), 0);
-                        if let Some(chat) = overview.chat_mut(&chat_id) {
-                            chat.unread = false;
+                        // Read on another of the account's devices; up to
+                        // an older message leaves the chat unread.
+                        let all = match overview.chat_mut(&chat_id) {
+                            Some(chat) if date >= chat.date => {
+                                chat.unread = false;
+                                true
+                            }
+                            Some(_) => false,
+                            None => true,
+                        };
+                        if all {
+                            overview.unread.insert(chat_id.clone(), 0);
                         }
                     } else if let Some(chat) = overview.chat_mut(&chat_id) {
                         chat.read_outbox = chat.read_outbox.max(date);
                     }
+                }
+                self.preview_of(&chat_id).into_iter().collect()
+            }
+            model::LiveEvent::MarkedUnread { chat_id } => {
+                {
+                    let mut overview = lock(&self.overview);
+                    if let Some(chat) = overview.chat_mut(&chat_id) {
+                        chat.unread = true;
+                    }
+                    let count = overview.unread.entry(chat_id.clone()).or_default();
+                    *count = (*count).max(1);
                 }
                 self.preview_of(&chat_id).into_iter().collect()
             }

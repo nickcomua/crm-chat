@@ -876,6 +876,19 @@ pub enum Mutation {
         thread_fbid: String,
         read_receipt: ReadReceipt,
     },
+    /// This account read a chat on one of its devices, up to
+    /// `read_timestamp_ms`: the read message's own time, not the moment of
+    /// reading.
+    SlideUQPPMarkRead {
+        thread_fbid: String,
+        read_timestamp_ms: String,
+    },
+    /// The chat list's "Mark as unread", set or taken away on one of the
+    /// account's devices; every read sends it with `false` too.
+    SlideUQPPIGMarkThreadUnread {
+        thread_fbid: String,
+        marked_as_unread: bool,
+    },
     #[serde(other)]
     Other,
 }
@@ -929,6 +942,19 @@ pub(crate) mod tests {
         assert!(
             matches!(reaction, Mutation::SlideUQPPCreateReaction { ref message_id, .. } if message_id == "mid.$m")
         );
+        // As www.instagram.com sends them to the reader's other devices.
+        let read: Mutation = serde_json::from_str(r#"{"__isSlideUQPPMutationWithThreadKey":"SlideUQPPMarkRead","__typename":"SlideUQPPMarkRead","read_timestamp_ms":"4001","thread_fbid":"9","uq_seq_id":"745"}"#).unwrap();
+        assert!(
+            matches!(read, Mutation::SlideUQPPMarkRead { ref read_timestamp_ms, .. } if read_timestamp_ms == "4001")
+        );
+        let mark: Mutation = serde_json::from_str(r#"{"__isSlideUQPPMutationWithThreadKey":"SlideUQPPIGMarkThreadUnread","__typename":"SlideUQPPIGMarkThreadUnread","marked_as_unread":false,"thread_fbid":"9","uq_seq_id":"746"}"#).unwrap();
+        assert!(matches!(
+            mark,
+            Mutation::SlideUQPPIGMarkThreadUnread {
+                marked_as_unread: false,
+                ..
+            }
+        ));
         let read: Mutation = serde_json::from_str(r#"{"__typename":"SlideUQPPReadReceipt","read_receipt":{"participant_fbid":"1","read_action_timestamp_ms":"5","watermark_timestamp_ms":"4000"},"thread_fbid":"9","uq_seq_id":"34"}"#).unwrap();
         assert!(
             matches!(read, Mutation::SlideUQPPReadReceipt { ref read_receipt, .. } if read_receipt.watermark_timestamp_ms == "4000")
