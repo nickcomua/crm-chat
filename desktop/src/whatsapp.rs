@@ -138,8 +138,8 @@ pub(crate) async fn whatsapp_updates(
     on_heap(async move { accounts(&app)?.updates(&id, first == Some(true)).await }).await
 }
 
-/// Sends a text, as a reply when `reply_to` names a message. WhatsApp has
-/// no silent or scheduled sending: `options` is taken and left unused.
+/// Sends a text, as a reply when `reply_to` names a message. Of `options`,
+/// WhatsApp has only the link's card: no silent or scheduled sending.
 #[tauri::command]
 pub(crate) async fn whatsapp_send_message(
     app: tauri::AppHandle,
@@ -149,10 +149,10 @@ pub(crate) async fn whatsapp_send_message(
     reply_to: Option<String>,
     options: Option<crm_chat_core::SendOptions>,
 ) -> Result<crm_chat_core::Message, String> {
-    let _ = options;
+    let link = options.and_then(|options| options.link);
     on_heap(async move {
         accounts(&app)?
-            .send_message(&id, &chat_id, &text, reply_to.as_deref())
+            .send_message(&id, &chat_id, &text, reply_to.as_deref(), link.as_ref())
             .await
     })
     .await
