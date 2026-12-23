@@ -218,7 +218,10 @@ object Pushes {
   const val TELEGRAM = "telegram"
 
   /** The other networks with notifications, by their folder in the app's data. */
-  val WOKEN = listOf("whatsapp", "messenger", "instagram", "googlemessages")
+  // Not "googlemessages", though the rest of its pushes is built: with it here
+  // every account registers with Google by itself, which renews its login.
+  // That waits for the owner's word (docs/plans/other-networks-gaps.md, G1).
+  val WOKEN = listOf("whatsapp", "messenger", "instagram")
 
   /** A registration's network and account. */
   data class Instance(val network: String, val account: String) {
