@@ -1,10 +1,12 @@
 //! What a run may leave changed on an account besides messages: its name,
 //! bio, privacy, blocked people, the timer of new chats, its own stories,
 //! its chats (muted, pinned, archived, timer, folders) and the groups a run
-//! made. Noted before a run, compared after it. It only reads:
+//! made. Noted before a run, compared after it. `tidy` alone changes something:
+//! groups that came since and that the account is out of again go from its own
+//! list, as a taken down group stays there on some networks (WhatsApp).
 //!
 //! ```text
-//! cargo run -p crm-chat-integration-networks --example account_state -- NETWORK ACCOUNT (save | compare) FILE
+//! cargo run -p crm-chat-integration-networks --example account_state -- NETWORK ACCOUNT (save | compare | tidy) FILE
 //! ```
 //!
 //! What it read is written to `FILE` alone. Printed are the names of the
@@ -15,7 +17,7 @@ use std::io::Write as _;
 use std::time::Duration;
 
 use anyhow::{anyhow, bail, ensure, Context as _, Result};
-use crm_chat_core::{ChatPreview, Connection, LiveEvent};
+use crm_chat_core::{ChatKind, ChatPreview, Connection, LiveEvent};
 use crm_chat_integration_networks::config::default_root;
 use crm_chat_integration_networks::groups::is_made_title;
 use crm_chat_network::Network;
@@ -28,12 +30,12 @@ type State = BTreeMap<String, Value>;
 async fn main() -> Result<()> {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let [network, account, command, file] = args.as_slice() else {
-        bail!("NETWORK ACCOUNT (save | compare) FILE");
+        bail!("NETWORK ACCOUNT (save | compare | tidy) FILE");
     };
     let before: Option<State> = match command.as_str() {
         "save" => None,
-        "compare" => Some(serde_json::from_slice(&std::fs::read(file)?)?),
-        other => bail!("save or compare, not {other}"),
+        "compare" | "tidy" => Some(serde_json::from_slice(&std::fs::read(file)?)?),
+        other => bail!("save, compare or tidy, not {other}"),
     };
     let entry = crm_chat_integration_networks::registry::registry()
         .into_iter()
@@ -41,6 +43,11 @@ async fn main() -> Result<()> {
         .ok_or_else(|| anyhow!("no network {network}"))?;
     let net = (entry.open)(default_root().join(network).join(account)).await?;
     let read = state(net.as_ref()).await;
+    if let (Some(before), "tidy", Ok(now)) = (&before, command.as_str(), &read) {
+        let done = tidy(net.as_ref(), before, now).await;
+        net.close().await;
+        return done;
+    }
     net.close().await;
     let now = read?;
     for (part, value) in &now {
@@ -83,6 +90,28 @@ async fn main() -> Result<()> {
         });
     }
     println!("changed: {changed:?}");
+    Ok(())
+}
+
+/// Takes groups that came since `before` off the account's list, if it is
+/// not in them any more.
+async fn tidy(net: &dyn Network, before: &State, now: &State) -> Result<()> {
+    let joining = net.joining().ok_or_else(|| anyhow!("no join"))?;
+    let chats = net.delete_chats().ok_or_else(|| anyhow!("no deleteChat"))?;
+    let known = net.restore().await?;
+    let id = &known.first().ok_or_else(|| anyhow!("no account"))?.id;
+    let old = before["chats"].as_object().context("no chats noted")?;
+    for (chat, row) in now["chats"].as_object().into_iter().flatten() {
+        if old.contains_key(chat) || row["kind"] != json!(ChatKind::Group) {
+            continue;
+        }
+        if joining.membership(id, chat).await?.member {
+            println!("{}: still in it, left alone", row["title"]);
+            continue;
+        }
+        chats.delete_chat(id, chat, false).await?;
+        println!("{}: off the list", row["title"]);
+    }
     Ok(())
 }
 
@@ -152,7 +181,7 @@ async fn state(net: &dyn Network) -> Result<State> {
 /// What a person chose for each chat, by its id.
 fn chats(rows: &[ChatPreview]) -> Value {
     let row = |row: &ChatPreview| {
-        let chosen = json!({"title": row.title, "muted": row.muted, "pinned": row.pinned,
+        let chosen = json!({"title": row.title, "kind": row.kind, "muted": row.muted, "pinned": row.pinned,
             "archived": row.archived, "autoDelete": row.auto_delete, "folders": row.folders});
         (row.id.clone(), chosen)
     };
