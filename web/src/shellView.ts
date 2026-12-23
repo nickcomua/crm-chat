@@ -144,6 +144,7 @@ import {
   threadStatus,
 } from './topics'
 import { rowPreview, topicListPane } from './topicsView'
+import { unreadLabel, unreadSaid } from './unreadBadge'
 import { RecordVideo, VIDEO_NOTE_LIMIT_S } from './videoRecorder'
 import { type RecordEvent, RecordVoice } from './voiceRecorder'
 import { silent } from './webKitGtk'

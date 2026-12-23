@@ -309,6 +309,28 @@ progress there.
 The rows 56, 58 and 60 depend on how [T3] builds them: if they are made for
 Telegram's library alone, the other networks need their own part.
 
+### Discord: what its unread counts are
+
+Discord gives, for each chat and channel, the newest message, the last one
+read, and how many of the unread ones mention the account. It gives no number
+of unread messages; its own client shows a server or channel with a mark, and
+the mentions with a number. So here:
+
+- a DM or group DM is counted from one page of its history (100 messages), at
+  most ten chats in a run. More than a page is "100+"; one not counted has a
+  mark and no number;
+- a server and its channels have the mark. Nobody asks for a channel's history
+  to count it. A channel read to its end is counted from there on, as its
+  messages come;
+- a count that missed messages, as after a lost connection, is given up and
+  made again, not kept too low;
+- mentions in a server follow its settings for @everyone and roles. In a group
+  DM of more than 100 unread messages an older mention is not found.
+
+A channel opens at its first unread message, as a DM does. This is proven
+against the pretended server and on the mock; no server is shared for a live
+check.
+
 ### Discord: on the mock only
 
 These have unit tests and mock scenarios and no live one, because each would

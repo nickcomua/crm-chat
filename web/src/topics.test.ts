@@ -661,3 +661,65 @@ test("a topic's header names it under its forum, with Back to the topics", () =>
       .toExist()
   }).pipe(Effect.scoped, Effect.runSync)
 })
+
+test('a topic opens at its first unread message, told by the last one read', () => {
+  const read = { ...plans, unread: 1, unreadAtLeast: true, readInbox: '20' }
+  Effect.gen(function* () {
+    const s = yield* Story.make(App, {})
+    s.given(
+      UiStruct.evolve(topicsOpen, {
+        topics: {
+          'a:5': { status: 'Loaded', topics: [read], total: 1, more: 'Idle' },
+        },
+      }),
+    ).send(Message.ClickedTopic({ chatId: 'a:5', topicId: 3 }))
+    expect(s.model.unreadMark).toMatchObject(
+      Option.some({ chatId: 'a:5~t3', lastRead: '20' }),
+    )
+    expect(s.model.topics['a:5']?.topics[0]).toMatchObject({
+      unread: 0,
+      unreadAtLeast: false,
+    })
+    s.resolve(
+      LoadHistory,
+      Message.LoadedHistory({
+        id: 'a:5~t3',
+        lines: [line('19', 'read'), line('4194304', 'soon')],
+      }),
+    )
+    expect(s.model.unreadMark).toMatchObject(
+      Option.some({ messageId: '4194304' }),
+    )
+    s.resolve(MarkRead, quiet)
+  }).pipe(Effect.scoped, Effect.runSync)
+})
+
+test('the network’s own count of a topic is taken as it says it', () => {
+  const told = (state: {
+    readonly readInbox: string
+    readonly unread?: number
+    readonly unreadAtLeast?: boolean
+  }) =>
+    Effect.gen(function* () {
+      const s = yield* Story.make(App, {})
+      s.given(topicsOpen).send(
+        Message.ReceivedLive({
+          accountId: 'a',
+          events: [
+            LiveEvent.Topic({
+              chatId: 'a:5',
+              topicId: 3,
+              state: { pinned: false, mentions: 0, muted: false, ...state },
+            }),
+          ],
+        }),
+      )
+      return s.model.topics['a:5']?.topics.find(item => item.id === 3)
+    }).pipe(Effect.scoped, Effect.runSync)
+  expect(
+    told({ readInbox: '4194303', unread: 100, unreadAtLeast: true }),
+  ).toMatchObject({ unread: 100, unreadAtLeast: true, readInbox: '4194303' })
+  // Without one: none once it is read to its newest message.
+  expect(told({ readInbox: '4194303' })?.unread).toBe(2)
+  expect(told({ readInbox: '4194304' })?.unread).toBe(0)
+})

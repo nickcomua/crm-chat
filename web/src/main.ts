@@ -897,15 +897,17 @@ export const openChatStep = (
     return $.evolve(closedMenus)
   }
   // Read here in ghost mode, a message is not new again.
-  const unread = (face?.unread ?? 0) - (model.ghostReads[id] ?? 0)
+  const row = Topics.unreadRow(model, id) ?? face
+  const unread = (row?.unread ?? 0) - (model.ghostReads[id] ?? 0)
   const mark = load
     ? markOf(
         id,
         unread,
         // In ghost mode the network's stays where it was.
         IDS_IN_ORDER.has(networkOfChat(model, id)) && !(id in model.ghostReads)
-          ? face?.readInbox
+          ? row?.readInbox
           : undefined,
+        row?.unreadAtLeast,
       )
     : Option.none()
   const opened = storeDraft($).evolve({
@@ -988,7 +990,7 @@ const seekUnread = (
   const lastRead =
     mark === undefined || mark.chatId !== chatId || face?.newer !== undefined
       ? undefined
-      : readBefore(mark, face?.readInbox)
+      : readBefore(mark, (Topics.unreadRow(model, chatId) ?? face)?.readInbox)
   return mark === undefined || lastRead === undefined
     ? $
     : $.evolve({

@@ -35,6 +35,7 @@ import {
   type ThreadInfo,
   type TopicList,
 } from './topicSchema'
+import { isPast } from './unreadMark'
 
 type Step = Component.Step<Model, Message, never>
 type Of<T extends Message['_tag']> = Extract<Message, { readonly _tag: T }>
@@ -396,6 +397,19 @@ const mapTopics = (
             : { ...lists, [chatId]: { ...list, topics: [...f(list.topics)] } }
         },
       })
+
+/** What a forum's list says is unread of a topic, by its thread's chat id. */
+export const unreadRow = (
+  model: Model,
+  id: string,
+): Pick<ForumTopic, 'unread' | 'unreadAtLeast' | 'readInbox'> | undefined => {
+  const base = baseChatId(id)
+  return isTopic(id)
+    ? model.topics[base]?.topics.find(
+        topic => topicThreadId(base, topic.id) === id,
+      )
+    : undefined
+}
 
 /** A topic opened and read here: its unread count goes, as in Telegram. */
 const readTopic = (step: Step, chatId: string, topicId: number): Step =>

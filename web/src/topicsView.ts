@@ -19,6 +19,7 @@ import { customEmojiView, emojiText, richText } from './richText'
 import { may } from './rooms'
 import type { ForumTopic } from './topicSchema'
 import { baseChatId, commentsLabel, rowTopicName, topicRowKeys } from './topics'
+import { unreadLabel, unreadSaid } from './unreadBadge'
 
 const iconButtonClass =
   'flex size-10 shrink-0 items-center justify-center rounded-full text-tg-muted hover:bg-tg-hover'

@@ -931,7 +931,8 @@ mod tests {
             serde_json::json!({
                 "id": 4, "name": "Plans", "color": 7_322_096, "emoji": "5312536423851630001",
                 "closed": true, "pinned": true, "unread": 3, "mentions": 1,
-                "order": "9000000000000000001", "readOutbox": "5242880", "muted": false
+                "order": "9000000000000000001", "readInbox": "0",
+                "readOutbox": "5242880", "muted": false
             })
         );
     }

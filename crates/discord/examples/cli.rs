@@ -590,6 +590,7 @@ fn print_live_event(event: &LiveEvent) {
             chat_id,
             topic_id,
             message,
+            ..
         } => println!(
             "[message] chat={chat_id} topic={topic_id:?} id={} from={}: {} (media={})",
             message.id,

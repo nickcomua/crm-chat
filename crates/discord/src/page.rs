@@ -4985,13 +4985,16 @@ mod tests {
         });
     }
 
-    #[test]
-    fn a_dms_unread_count_follows_its_messages() {
-        let numbered = |id: &str, outgoing: bool| dmodel::Message {
+    fn numbered(id: &str, outgoing: bool) -> dmodel::Message {
+        dmodel::Message {
             id: id.into(),
             outgoing,
             ..with_files("hi", Vec::new())
-        };
+        }
+    }
+
+    #[test]
+    fn a_dms_unread_count_follows_its_messages() {
         let mut inner = AccountInner::new(BTreeMap::new());
         // Read: nothing unread, and counting starts from here.
         assert_eq!(inner.unread_of(&dm("100", "10", false)), Unread::NONE);
@@ -5174,7 +5177,10 @@ mod tests {
         unread.id = "202".into();
         unread.mentions = 2;
         let row = convert_topic(&unread, &mut inner);
-        assert_eq!((row.unread, row.unread_at_least, row.mentions), (2, true, 2));
+        assert_eq!(
+            (row.unread, row.unread_at_least, row.mentions),
+            (2, true, 2)
+        );
         assert_eq!(inner.to_count, ["100"]);
     }
 

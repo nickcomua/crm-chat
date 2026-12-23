@@ -274,6 +274,7 @@ export const oneRowEach = <C extends { readonly id: string }>(
 export const rowFace = <
   F extends {
     readonly unread: number
+    readonly unreadAtLeast?: boolean | undefined
     readonly muted?: boolean | undefined
     readonly markedUnread?: boolean | undefined
     readonly mentions?: number | undefined
