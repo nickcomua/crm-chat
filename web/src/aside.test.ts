@@ -121,7 +121,10 @@ test('a chat says what it tells of, and a mute for a time closes the panel', () 
 test('mentions come by pages, and one is taken off the list', () => {
   story((s, panel) => {
     const page = { accountId: 'a', tab: 'Mentions' as const }
+    s.send(Message.ClickedMenu())
     s.send(Message.OpenedFound(page))
+    // The main menu it was chosen from is gone, also once the list closes.
+    expect(s.model.menuOpen).toBe(false)
     s.resolve(
       LoadFound,
       Message.LoadedFound({

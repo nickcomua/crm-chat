@@ -819,9 +819,10 @@ export const shared = [
       }
       const multiple = dialog.getByRole('checkbox', { name: /Multiple answers/ }).or(dialog.getByRole('switch', { name: /Multiple answers/ }))
       await multiple.click()
-      // As the network half's: who voted can be seen.
+      // As the network half's: who voted can be seen. Where it always can
+      // (Discord), nothing asks.
       const secret = dialog.getByRole('checkbox', { name: 'Anonymous voting' }).or(dialog.getByRole('switch', { name: 'Anonymous voting' }))
-      await secret.click()
+      if ((await secret.count()) > 0) await secret.click()
       await dialog.getByRole('button', { name: 'Create', exact: true }).click()
     },
   ],
