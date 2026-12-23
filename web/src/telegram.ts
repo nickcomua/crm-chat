@@ -333,6 +333,7 @@ export const desktopFailure = (error: unknown): string => {
 export const TdMessage = Schema.Struct({
   id: Schema.String,
   text: Schema.String,
+  typed: Schema.optional(Schema.String),
   entities: Schema.optional(Schema.Array(Entity)),
   bigEmoji: Schema.optional(BigEmoji),
   outgoing: Schema.Boolean,
@@ -379,6 +380,7 @@ export const lineFrom = (message: TdMessage): ChatLine => ({
   id: message.id,
   date: message.date,
   text: message.media === undefined ? message.text : message.media.caption,
+  ...(message.typed === undefined ? {} : { typed: message.typed }),
   ...(message.entities === undefined || message.entities.length === 0
     ? {}
     : { entities: message.entities }),

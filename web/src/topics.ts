@@ -43,6 +43,7 @@ export type Steps = {
   readonly openChat: (step: Step, id: string, load?: boolean) => Step
   readonly jumpTo: (step: Step, chatId: string, messageId: string) => Step
   readonly backToList: (step: Step) => Step
+  readonly openPosts: (step: Step, chatId: string, title: string) => Step
 }
 
 const SEPARATOR = '~'
@@ -74,7 +75,8 @@ export const isThread = (id: string): boolean =>
   /^[tc]\d+$/.test(suffixOf(id) ?? '')
 
 /** A forum topic (not a post's comments). */
-const isTopic = (id: string): boolean => /^t\d+$/.test(suffixOf(id) ?? '')
+export const isTopic = (id: string): boolean =>
+  /^t\d+$/.test(suffixOf(id) ?? '')
 
 /** A forum topic's id from a message's `thread` ('t5'). */
 export const topicOfThread = (
@@ -139,7 +141,7 @@ const ghostIn = (model: Model, chatId: string): boolean =>
 // Telegram
 
 /** A forum topic as crates/telegram sends it. */
-const TdTopic = Schema.Struct({
+export const TdTopic = Schema.Struct({
   ...TopicInfo.fields,
   pinned: Schema.Boolean,
   unread: Schema.Number,
@@ -761,6 +763,9 @@ export const topicUpdates = (steps: Steps) => ({
       item => item.id === topicId,
     )
     const id = topicThreadId(chatId, topicId)
+    if (topic?.posts === true) {
+      return steps.openPosts($, id, topic.name)
+    }
     const named = $.evolve({
       threads: threads => ({
         ...threads,

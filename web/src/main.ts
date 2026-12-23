@@ -52,6 +52,9 @@ import {
 import { ActivityState, noActivity, received } from './activity'
 import { AddressBookState, initialAddressBook } from './addressBookState'
 import * as AddressBook from './addressBookView'
+import * as AsidePanels from './aside'
+import { Aside } from './asideSchema'
+import * as AsideView from './asideView'
 import { AttachMenuState } from './attach'
 import * as Attach from './attachMenu'
 import { PlayAudio } from './audioPlayer'
@@ -71,6 +74,8 @@ import { deletedPanel } from './deletedView'
 import * as Details from './details'
 import { diag } from './diag'
 import * as Duplicates from './duplicates'
+import * as Packs from './emojiPacks'
+import { EmojiPacks, NO_PACKS } from './emojiPacksSchema'
 import { filesIn } from './filesIn'
 import * as Forward from './forward'
 import { moonIcon, sunIcon } from './icons'
@@ -375,6 +380,12 @@ export const Model = Schema.Struct({
   carrierTexts: CarrierStates,
   // The panel with the account's own bio (ownBio.ts).
   ownBio: Schema.Option(OwnBioPanel),
+  // The custom emoji the open chat takes (emojiPacks.ts).
+  emojiPacks: EmojiPacks,
+  // The panel opened from a chat, a person or an account (aside.ts), and
+  // what people say about now, by chat.
+  aside: Schema.Option(Aside),
+  statusTexts: Schema.Record(Schema.String, Schema.String),
   // Who or what each chat is, as last heard: its profile opens with it, and
   // asks again.
   chatInfos: Schema.Record(Schema.String, ProfileInfo),
@@ -3572,6 +3583,7 @@ const changeChat = (
   const next = $.evolve({
     chatMenu: Option.none(),
     headerMenuOpen: false,
+    aside: Option.none(),
     faces: faces =>
       faces.some(face => face.id === chatId)
         ? faces.map(face => (face.id === chatId ? f(face) : face))
@@ -3776,7 +3788,7 @@ const startEdit = (
         editing: Option.some({ chatId, messageId }),
         composerFocus: asked => asked + 1,
         // Its formatting as markdown, so the edit keeps it.
-        draft: markdownOf(line.text, line.entities),
+        draft: line.typed ?? markdownOf(line.text, line.entities),
       })
 }
 
@@ -3930,10 +3942,17 @@ const toNewest = (
 
 // A forum topic or a post's comments opens and closes as a chat does
 // (topics.ts).
+const asideUpdates = AsidePanels.asideUpdates({ openMessage })
 const threadSteps: Topics.Steps = {
   openChat: openChatStep,
   jumpTo,
   backToList,
+  openPosts: ($, chatId, title) =>
+    asideUpdates.OpenedPosts($, {
+      _tag: 'OpenedPosts',
+      chatId,
+      title,
+    }),
 }
 
 export const AppDef = Html.component({
@@ -3958,6 +3977,8 @@ export const update = AppDef.update({
   ...OwnPhotos.ownPhotoUpdates({ loadFiles }),
   // The account's own bio (ownBio.ts).
   ...OwnBio.ownBioUpdates,
+  // The panels of aside.ts.
+  ...asideUpdates,
   // The keyboard shortcuts (shortcutActions.ts).
   ...Shortcuts.shortcutUpdates,
   ...Unseen.unseenUpdates,
@@ -4320,9 +4341,11 @@ export const update = AppDef.update({
         )
   },
   ClickedEmoji: $ =>
-    $.evolve({
-      composerTool: tool => (tool === 'Closed' ? 'Emoji' : 'Closed'),
-    }),
+    Packs.askEmojiPacks(
+      $.evolve({
+        composerTool: tool => (tool === 'Closed' ? 'Emoji' : 'Closed'),
+      }),
+    ),
   // The microphone starts recording; the recorder lives on the recording bar.
   ClickedRecordVoice: $ => startRecording($, 'Voice', false),
   // Removing the bar discards the recording.
@@ -4829,7 +4852,13 @@ export const update = AppDef.update({
       : viewMedia($, chatId, next.id, profile === true, gallery === true)
   },
   ClickedChatInfo: ($, { chatId }) =>
-    People.loadPersonOfChat(openProfile($.evolve(closedMenus), chatId), chatId),
+    AsidePanels.askStatusText(
+      People.loadPersonOfChat(
+        openProfile($.evolve(closedMenus), chatId),
+        chatId,
+      ),
+      chatId,
+    ),
   ClosedProfile: $ => $.evolve({ profile: Option.none() }),
   ClickedProfileTab: ($, { tab }) =>
     Option.match($.model.profile, {
@@ -6397,7 +6426,9 @@ export const update = AppDef.update({
   },
   ClickedComposerTab: ($, { tab }) => {
     const next = $.evolve({ composerTool: tab })
-    return tab === 'Stickers' ? loadStickerPanel(Shelf.openShelf(next)) : next
+    return tab === 'Stickers'
+      ? loadStickerPanel(Shelf.openShelf(next))
+      : Packs.askEmojiPacks(next)
   },
   ClickedEmojiChoice: ($, { emoji }) => {
     const recentEmoji = [
@@ -6411,7 +6442,9 @@ export const update = AppDef.update({
       Commands.StoreRecentEmoji.make({ json: JSON.stringify(recentEmoji) }),
     )
   },
-  ClickedEmojiTab: ($, { tab }) => $.evolve({ emojiTab: tab }),
+  ClickedEmojiTab: ($, { tab }) =>
+    Packs.showEmojiPack($.evolve({ emojiTab: tab }), { loadFiles }),
+  ...Packs.emojiPackUpdates({ loadFiles }),
   LoadedStickers: ($, { accountId, packs, recent }) => {
     if (accountId !== $.model.selectedAccountId) {
       return $
@@ -6891,6 +6924,9 @@ export const initialModel: Model = {
   ownPhotos: Option.none(),
   carrierTexts: {},
   ownBio: Option.none(),
+  emojiPacks: NO_PACKS,
+  aside: Option.none(),
+  statusTexts: {},
   shortcutCapture: Option.none(),
   listScroll: { id: '', nonce: 0 },
   chatInfos: {},
@@ -7077,6 +7113,10 @@ export const backMessage = (model: Model): Option.Option<Message> => {
   const overAll = Library.libraryBack(model)
   if (Option.isSome(overAll)) {
     return overAll
+  }
+  const asideBack = AsidePanels.asideBack(model)
+  if (Option.isSome(asideBack)) {
+    return asideBack
   }
   // Over the settings.
   const bioBack = OwnBio.ownBioBack(model)
@@ -7274,6 +7314,7 @@ export const view = (h: Html.H<Message>, model: Model) =>
             accountChooser(model, h),
             OwnPhotos.ownPhotosDialog(model, h),
             OwnBio.ownBioDialog(model, h),
+            AsideView.asideDialog(model, h),
             Overlays.firstLoadDialog(model, h),
             Details.detailsDialog(model, h),
             deletedPanel(model, h),

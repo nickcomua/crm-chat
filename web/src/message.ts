@@ -5,6 +5,7 @@ import { accountMessages } from './accountManagerSchema'
 import { acrossMessages } from './across'
 import { activityMessages } from './activity'
 import { addressBookMessages } from './addressBookState'
+import { asideMessages } from './asideSchema'
 import { attachMessages } from './attach'
 import { backupMessages } from './backupSchema'
 import { cameraMessages } from './camera'
@@ -22,6 +23,7 @@ import {
   StoredFace,
 } from './chatFace'
 import { cloneMessages } from './cloneLoginSchema'
+import { emojiPackMessages } from './emojiPacksSchema'
 import { joinMessages } from './joinLink'
 import { Snooze, laterMessages } from './laterState'
 import { libraryMessages } from './library'
@@ -125,6 +127,9 @@ export const Message = UiSchema.TaggedEnum({
   ...ownPhotoMessages,
   // The account's own bio (ownBioSchema.ts).
   ...ownBioMessages,
+  // The panels of aside.ts (asideSchema.ts).
+  ...asideMessages,
+  ...emojiPackMessages,
   // What goes through the phone's carrier (carriageSchema.ts).
   ...carriageMessages,
   // The keyboard shortcuts and their settings (shortcuts.ts).

@@ -9,6 +9,7 @@ import { accountTroubles, emptyListText } from './accountTrouble'
 import { activityLabel } from './activity'
 import { oneRowEach, rowFace, rowGhostReads, sameRow } from './addressBookState'
 import { mergedPeople, networkSwitch } from './addressBookView'
+import { foundFrom } from './aside'
 import { attachButton } from './attachMenu'
 import { buildLabel } from './build'
 import {
@@ -38,6 +39,7 @@ import {
   bookmarkIcon,
   checkIcon,
   checksIcon,
+  editIcon,
   emojiIcon,
   ghostIcon,
   hamburgerIcon,
@@ -108,6 +110,7 @@ import { threadView } from './threadView'
 import {
   baseChatId,
   isThread,
+  isTopic,
   isTopicList,
   openChatOf,
   threadStatus,
@@ -1118,6 +1121,7 @@ export const chatShell = (model: Model, h: Html.H<Message>) => {
   const opened = openChat(model)
   const isOpen = Option.isSome(opened)
   const chats = shownChats(model)
+  const found = foundFrom(model)
 
   return h.section
     .class(shellClass)
@@ -1194,6 +1198,14 @@ export const chatShell = (model: Model, h: Html.H<Message>) => {
                           Message.ClickedLibrary(),
                           h,
                         ),
+                        found === undefined
+                          ? null
+                          : menuButton(
+                              bookmarkIcon(h),
+                              'Mentions and kept messages',
+                              Message.OpenedFound(found),
+                              h,
+                            ),
                         menuButton(
                           timerIcon(h),
                           'Reminders and snoozed',
@@ -1687,6 +1699,43 @@ export const chatShell = (model: Model, h: Html.H<Message>) => {
                                               h,
                                             ),
                                           ),
+                                    canHere(model, 'noticeLevels') ||
+                                      canHere(model, 'muteFor')
+                                      ? h.button
+                                          .class(menuItemClass)
+                                          .on(
+                                            'click',
+                                            Message.OpenedNotices({
+                                              chatId: chat.id,
+                                            }),
+                                          )
+                                          .children(
+                                            ...menuLabel(
+                                              bellIcon(h),
+                                              'Notifications…',
+                                              h,
+                                            ),
+                                          )
+                                      : null,
+                                    canHere(model, 'startThreads') &&
+                                      isTopic(chat.id)
+                                      ? h.button
+                                          .class(menuItemClass)
+                                          .on(
+                                            'click',
+                                            Message.OpenedNewThread({
+                                              chatId: chat.id,
+                                              post: false,
+                                            }),
+                                          )
+                                          .children(
+                                            ...menuLabel(
+                                              editIcon(h),
+                                              'New thread',
+                                              h,
+                                            ),
+                                          )
+                                      : null,
                                     !canHere(model, 'firstMessage')
                                       ? null
                                       : h.button
