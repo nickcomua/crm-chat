@@ -733,6 +733,11 @@ pub trait Network: MaybeSendSync {
         None
     }
 
+    /// [`PhoneBook`] (`phoneBook`).
+    fn address_book(&self) -> Option<&dyn PhoneBook> {
+        None
+    }
+
     /// [`OwnBio`] (`ownBio`); named apart from its `own_bio` method.
     fn bio(&self) -> Option<&dyn OwnBio> {
         None

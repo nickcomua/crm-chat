@@ -24,7 +24,7 @@ profile	[{"messages":[{"id":"","text":"","outgoing":false,"date":0}]},[{"kind":"
 custom_emoji	{"id":"1","fileId":2,"mime":"video/webm","emoji":"😀"}
 send_options	{"silent":true,"schedule":{"_tag":"WhenOnline"}}
 trouble	{"_tag":"Trouble","text":"Messenger could not be reached."}
-action	[{"_tag":"Connection","state":"ActionRequired"},{"_tag":"Trouble","text":"Discord wants a phone number.","page":"https://discord.com/channels/@me"}]
+action	[{"_tag":"Connection","state":"ActionRequired"},{"_tag":"Trouble","text":"Discord wants a phone number.","page":"https://discord.com/channels/@me"},{"_tag":"Contacts"}]
 decoded_upload	Upload { kind: Voice, name: "v.ogg", data: "", part: Some("p1"), caption: "c", width: 0, height: 0, duration: 3, self_destruct: Some(5), waveform: "AAA", thumbnail: Some(UploadThumbnail { data: "jpg", width: 90, height: 90 }), title: "", performer: "", reply_to: Some("1048576"), options: SendOptions { silent: true, schedule: Some(WhenOnline) } }
 decoded_new_poll	NewPoll { question: "Q", options: ["a", "b"], anonymous: false, multiple: false, quiz: true, correct: Some(1), explanation: "e", duration: 0 }
 decoded_options	SendOptions { silent: false, schedule: Some(At { date: 5 }) }

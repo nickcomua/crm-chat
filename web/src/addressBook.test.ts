@@ -8,7 +8,26 @@ import { expect, test } from 'vitest'
 
 // First, as in the app: addressBookView.ts and main.ts import each other.
 import './main'
-import type { StoredFace } from './chatFace'
+import {
+  type Book,
+  type Joined,
+  type Member,
+  PeopleRequest,
+  emptyBook,
+  foundFor,
+  hasBook,
+  oneRowEach,
+  rowFace,
+  rowGhostReads,
+  sameRow,
+} from './addressBookState'
+import {
+  CallPeople,
+  FindMemberChat,
+  ImportPhoneContacts,
+  ReadVcfFiles,
+} from './addressBookView'
+import { LiveEvent, type StoredFace } from './chatFace'
 import { StoreSettings } from './commands'
 import { EmojiField } from './emojiField'
 import { SwipeGestures } from './gestures'
@@ -21,24 +40,6 @@ import {
   backMessage,
   initialModel,
 } from './main'
-import {
-  type Book,
-  type Joined,
-  type Member,
-  PeopleRequest,
-  emptyBook,
-  foundFor,
-  oneRowEach,
-  rowFace,
-  rowGhostReads,
-  sameRow,
-} from './addressBookState'
-import {
-  CallPeople,
-  FindMemberChat,
-  ImportPhoneContacts,
-  ReadVcfFiles,
-} from './addressBookView'
 import { RecordButton } from './recordButton'
 
 const face = (id: string, extra: Partial<StoredFace> = {}): StoredFace => ({
@@ -99,7 +100,10 @@ const base: Model = UiStruct.evolve(initialModel, {
   ],
 })
 
-const withPeople = (people: Partial<Model['addressBook']>, model = base): Model =>
+const withPeople = (
+  people: Partial<Model['addressBook']>,
+  model = base,
+): Model =>
   UiStruct.evolve(model, {
     addressBook: current => ({ ...current, loaded: true, ...people }),
   })
@@ -544,5 +548,50 @@ test("a joined person's profile lists their other accounts; one not listed opens
       LoadHistory,
       Message.FailedHistory({ id: 'gone' }),
     )
+  }).pipe(Effect.scoped, Effect.runSync)
+})
+
+test("an account's phone hands over its contacts, anew when they change", () => {
+  Effect.gen(function* () {
+    const place = { network: 'googlemessages', account: 'g' }
+    const s = yield* Story.make(App, {})
+    s.given(base).send(Message.ToggledAccountBook(place))
+    expect(pendingArgs(s, 'CallPeople')).toMatchObject([
+      { request: PeopleRequest.Account({ ...place, on: true }) },
+    ])
+    s.resolve(
+      CallPeople,
+      Message.GotBook({
+        book: book({ books: [place] }),
+        request: PeopleRequest.Account({ ...place, on: true }),
+      }),
+    )
+    expect(hasBook(s.model.addressBook.book, 'g')).toBe(true)
+    // Its phone says that they changed; of another account nothing is asked.
+    s.send(
+      Message.ReceivedLive({
+        accountId: 'g',
+        events: [LiveEvent.Contacts()],
+      }),
+    )
+    expect(pendingArgs(s, 'CallPeople')).toMatchObject([
+      { request: PeopleRequest.Account({ ...place, on: true }) },
+    ])
+    s.resolve(
+      CallPeople,
+      Message.GotBook({
+        book: book({ books: [] }),
+        request: PeopleRequest.Account({ ...place, on: true }),
+      }),
+    )
+    expect(hasBook(s.model.addressBook.book, 'g')).toBe(false)
+    // With the book gone, a later change is no reason to ask.
+    s.send(
+      Message.ReceivedLive({
+        accountId: 'g',
+        events: [LiveEvent.Contacts()],
+      }),
+    )
+    expect(pendingArgs(s, 'CallPeople')).toEqual([])
   }).pipe(Effect.scoped, Effect.runSync)
 })

@@ -461,6 +461,9 @@ pub struct World {
     /// A's accounts that may send SMS and MMS (`crate::carriage`).
     #[serde(default)]
     pub carrier_texts: BTreeSet<String>,
+    /// The contacts of A's phone (`crate::phone_book`).
+    #[serde(default)]
+    pub phone_book: Vec<crm_chat_core::Contact>,
     /// The phone has no RCS now (`crate::carriage`).
     #[serde(default)]
     pub rcs_off: bool,

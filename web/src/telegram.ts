@@ -1832,6 +1832,8 @@ const liveEvent = (value: unknown): Array<LiveEvent> => {
             }),
           ]
         : []
+    case 'Contacts':
+      return [LiveEvent.Contacts()]
     case 'Trouble':
       return typeof value['text'] === 'string'
         ? [

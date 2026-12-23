@@ -31,8 +31,12 @@ pub fn table() -> &'static BTreeMap<String, Pose> {
 }
 
 /// What only a phone's own texts have; Telegram, which is not in the table
-/// for having all the rest, has neither.
-const PHONE_ONLY: &[&str] = &[vocabulary::CARRIER_TEXTS, vocabulary::SIM_CARDS];
+/// for having all the rest, has none of it.
+const PHONE_ONLY: &[&str] = &[
+    vocabulary::CARRIER_TEXTS,
+    vocabulary::SIM_CARDS,
+    vocabulary::PHONE_BOOK,
+];
 
 /// Whether the network has the capability, by its vocabulary name.
 pub fn has(network: Network, name: &str) -> bool {

@@ -13,7 +13,7 @@ use crm_chat_account_kit::{
     async_trait, Accounts, Client, DeleteScope, End, Features, Hub, Identity, LoginDesk, OutFile,
     Outgoing, Protocol, Sent,
 };
-use crm_chat_core::{Activity, Carriage, Closed, MediaKind, Person, PersonAction, PhotoPage, Sending as Fate, SimCard};
+use crm_chat_core::{Activity, Carriage, Closed, ContactMatch, MediaKind, Person, PersonAction, PhotoPage, Sending as Fate, SimCard};
 use crm_chat_network::{Error, LoginKind, LoginPage, Result, WindowLogin};
 use crm_chat_web_session::Browser;
 use futures::StreamExt;
@@ -91,6 +91,7 @@ static FEATURES: Features = Features {
     // SMS and MMS, which the phone's carrier may charge for.
     carrier_texts: true,
     sim_cards: true,
+    phone_book: true,
     ..Features::NONE
 };
 
@@ -256,6 +257,7 @@ impl Protocol for GoogleMessages {
             elsewhere: AtomicBool::new(false),
             silent: AtomicBool::new(false),
             book: tokio::sync::Mutex::default(),
+            book_changed: tokio::sync::Notify::new(),
             held_faces: Mutex::default(),
         }))
     }
@@ -312,6 +314,8 @@ pub(crate) struct Phone {
     /// The page was told that the phone does not answer.
     silent: AtomicBool,
     pub(crate) book: tokio::sync::Mutex<Option<Book>>,
+    /// The phone said that its contacts changed.
+    pub(crate) book_changed: tokio::sync::Notify,
     /// Pictures of people that came and are not written to a file yet.
     pub(crate) held_faces: Mutex<HashMap<String, Vec<u8>>>,
 }
@@ -903,11 +907,17 @@ impl Phone {
             tracing::debug!("the chats were not fetched: {error}");
             tokio::time::sleep(self.pace.ping).await;
         }
-        if let Err(error) = self.chat_faces().await {
-            tracing::debug!("the contacts' pictures were not fetched: {error}");
-        }
+        self.contacts_and_faces(false).await;
         loop {
-            tokio::time::sleep(self.pace.ping).await;
+            tokio::select! {
+                () = tokio::time::sleep(self.pace.ping) => {}
+                () = self.book_changed.notified() => {
+                    // Several changes come as several words.
+                    tokio::time::sleep(self.pace.settle).await;
+                    self.contacts_and_faces(true).await;
+                    continue;
+                }
+            }
             let was_silent = self.silent.load(Ordering::Relaxed);
             let answer: Result<wire::Empty> =
                 self.ask(Action::Ping, &wire::Ping { active: true }).await;
@@ -920,6 +930,16 @@ impl Phone {
                     tracing::debug!("the chats were not fetched: {error}");
                 }
             }
+        }
+    }
+
+    /// `changed`: the phone says that something about them did.
+    async fn contacts_and_faces(&self, changed: bool) {
+        if let Err(error) = self.refresh_contacts().await {
+            tracing::debug!("the contacts were not fetched: {error}");
+        }
+        if let Err(error) = self.chat_faces(changed).await {
+            tracing::debug!("the contacts' pictures were not fetched: {error}");
         }
     }
 
@@ -1251,6 +1271,10 @@ impl Client for Phone {
 
     async fn set_carrier_texts(&self, on: bool) -> Result<()> {
         sims::allow_carrier(&self.hub, on)
+    }
+
+    async fn phone_book(&self) -> Result<Vec<ContactMatch>> {
+        self.phone_contacts().await
     }
 
     async fn sim_cards(&self, chat: &str) -> Result<Vec<SimCard>> {

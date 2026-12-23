@@ -68,6 +68,7 @@ only the next login shows. Every "yes" in its rows is *unverified* until then
 | Google Messages | people | yes, *unverified*: the phone's contacts by name or number, any typed number, who a conversation is with, their chat (nothing is sent by opening it), block (action 7) and unblock (action 2), from an existing conversation only |
 | Google Messages | carrierTexts | yes, *unverified*: "Allow SMS and MMS", off at first; until then RCS only, and an SMS chat shows why it has no message field ([new-networks.md](new-networks.md)) |
 | Google Messages | simCards | yes, *unverified*: where the phone has two or more SIM cards, a chat names its own above the message field and another can be taken for it; an RCS group stays with its number ([new-networks.md](new-networks.md)) |
+| Google Messages | phoneBook | yes, *unverified*: the phone's contacts (names, all numbers; their pictures come with their chats) are kept on this device once "Contacts of …" in Settings → Contacts is on; changes and deletes on the phone follow at once, and are also looked for at every start. Chats and groups use the names whether it is on or not. Nothing about them is sent to anyone unless "Find contacts on …" is on for a network |
 | Google Messages | matchContacts | no: every number can be written to |
 | Google Messages | profilePhotos | yes, *unverified*: the picture the phone's contact has (one) |
 | Google Messages | stories, posts, presence, polls | no: SMS/RCS through the phone have none |

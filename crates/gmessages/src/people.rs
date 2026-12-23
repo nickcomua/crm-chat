@@ -8,8 +8,9 @@ use std::collections::{HashMap, HashSet};
 use std::time::{Duration, Instant};
 
 use crm_chat_account_kit::model::Chat;
-use crm_chat_core::{Person, PersonAction, PhotoPage, Relation};
+use crm_chat_core::{ContactMatch, Person, PersonAction, PhotoPage, Relation};
 use crm_chat_network::{Error, Result};
+use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
 
@@ -19,13 +20,16 @@ use crate::wire::{self, Action};
 /// How long the phone's contacts are held before they are asked for again.
 const FRESH: Duration = Duration::from_secs(300);
 /// Pages of contacts asked for at most, of 50 or more each.
-const PAGES: usize = 50;
+const PAGES: usize = 200;
 /// People a search answers at most.
 const FOUND: usize = 50;
 /// Chats whose people's pictures are fetched after connecting, and how many
 /// the phone is asked for at a time.
 const FACES: usize = 50;
 const FACES_AT_ONCE: usize = 10;
+
+/// Kept with the account: the phone's contacts, for while it does not answer.
+const CONTACTS: &str = "contacts";
 
 const TYPED: &str = "tel:";
 /// The phone's answer that these people make an RCS group.
@@ -72,7 +76,7 @@ fn fit(name: &str, number: &str, query: &str) -> Option<u8> {
 }
 
 /// Someone the phone knows, or a number typed.
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 struct Someone {
     user: String,
     name: String,
@@ -124,13 +128,18 @@ impl Someone {
         Some(someone)
     }
 
+    /// The number as people read it.
+    fn readable(&self) -> &str {
+        if self.shown.is_empty() {
+            &self.number
+        } else {
+            &self.shown
+        }
+    }
+
     fn person(self, chat: Option<&Chat>) -> Person {
         let blocked = chat.is_some_and(|chat| chat.extra["blocked"] == true);
-        let number = if self.shown.is_empty() {
-            self.number
-        } else {
-            self.shown
-        };
+        let number = self.readable().to_owned();
         Person {
             user: self.user,
             name: self.name,
@@ -178,6 +187,14 @@ fn private(rows: Vec<Chat>) -> HashMap<String, Chat> {
     with
 }
 
+/// What a chat is called that has no name of its own.
+fn title_of(chat: &Chat) -> String {
+    let group = chat.extra["people"].as_array().into_iter().flatten();
+    let people = group.chain(chat.extra.get("with"));
+    let names: Vec<&str> = people.filter_map(|one| one["name"].as_str()).collect();
+    names.join(", ")
+}
+
 impl Phone {
     /// The one-to-one conversation with someone, also a blocked one.
     pub(crate) fn with(&self, user: &str) -> Result<Option<Chat>> {
@@ -223,6 +240,119 @@ impl Phone {
     /// The phone's contacts changed: asked for anew when next wanted.
     pub(crate) async fn contacts_changed(&self) {
         *self.book.lock().await = None;
+        self.book_changed.notify_one();
+    }
+
+    /// Keeps the phone's contacts, and gives people in chats and groups the
+    /// names they have now.
+    pub(crate) async fn refresh_contacts(&self) -> Result<()> {
+        let contacts = self.contacts().await?;
+        let mut people: Vec<Someone> = contacts.iter().filter_map(Someone::contact).collect();
+        people.sort_by(|a, b| (&a.contact, &a.number).cmp(&(&b.contact, &b.number)));
+        let text = json!(people).to_string();
+        if self.hub.kept(CONTACTS).as_deref() == Some(&text) {
+            return Ok(());
+        }
+        self.rename(&people)?;
+        self.hub.keep(CONTACTS, &text)?;
+        self.hub.contacts_changed();
+        Ok(())
+    }
+
+    fn rename(&self, people: &[Someone]) -> Result<()> {
+        let now: HashMap<&str, &Someone> =
+            people.iter().map(|one| (one.user.as_str(), one)).collect();
+        let mut named: Vec<Someone> = Vec::new();
+        let mut rename = |value: &mut Value| {
+            let kept = Someone::kept(value);
+            let mut new = kept.clone();
+            match now.get(kept.user.as_str()) {
+                Some(contact) => {
+                    new.name.clone_from(&contact.name);
+                    new.contact.clone_from(&contact.contact);
+                }
+                // No contact any more: the number is what is left.
+                None if !kept.contact.is_empty() => {
+                    new.contact.clear();
+                    new.name = kept.readable().to_owned();
+                }
+                None => {}
+            }
+            if new != kept {
+                value["name"] = json!(new.name);
+                value["contact"] = json!(new.contact);
+                named.push(new);
+            }
+        };
+        let mut rows = self.hub.chats()?;
+        rows.retain_mut(|row| {
+            let before = row.clone();
+            let old = title_of(row);
+            if let Some(with) = row.extra.get_mut("with") {
+                rename(with);
+            }
+            if let Some(group) = row.extra.get_mut("people").and_then(Value::as_array_mut) {
+                group.iter_mut().for_each(&mut rename);
+            }
+            // A group's own name stays.
+            if row.title == old {
+                row.title = title_of(row);
+            }
+            *row != before
+        });
+        self.hub.batch(|batch| {
+            for one in &named {
+                batch.person(&one.user, &one.name)?;
+                if !one.number.is_empty() {
+                    batch.person(&one.number, &one.name)?;
+                }
+            }
+            for new in &rows {
+                batch.chat(&new.id, |row| {
+                    row.title.clone_from(&new.title);
+                    for key in ["with", "people"] {
+                        if let Some(value) = new.extra.get(key) {
+                            row.extra[key] = value.clone();
+                        }
+                    }
+                })?;
+            }
+            Ok(())
+        })
+    }
+
+    /// The phone's contacts for the app's own, and those written to who are
+    /// none, by number. What is kept answers at once: `LiveEvent::Contacts`
+    /// follows where the phone has something newer.
+    pub(crate) async fn phone_contacts(&self) -> Result<Vec<ContactMatch>> {
+        if self.hub.kept(CONTACTS).is_none() {
+            self.refresh_contacts().await?;
+        }
+        let kept = self.hub.kept(CONTACTS).unwrap_or_default();
+        let people: Vec<Someone> = serde_json::from_str(&kept).unwrap_or_default();
+        let with = private(self.hub.chats()?);
+        let mut numbers: HashMap<String, Vec<String>> = HashMap::new();
+        for one in &people {
+            let phones = numbers.entry(one.contact.clone()).or_default();
+            phones.push(one.readable().to_owned());
+        }
+        let met = with.values().map(|row| Someone::kept(&row.extra["with"]));
+        let known: HashSet<&str> = people.iter().map(|one| one.user.as_str()).collect();
+        let met: Vec<Someone> = met
+            .filter(|one| !one.number.is_empty() && !known.contains(one.user.as_str()))
+            .collect();
+        let of = |one: &Someone, contact: bool| {
+            let by = one.readable().to_owned();
+            let mut person = one.clone().person(with.get(&one.user));
+            if contact {
+                person.relation = Relation::Friend;
+                let all = numbers.get(&one.contact).filter(|_| !one.contact.is_empty());
+                person.phones = all.cloned().unwrap_or_else(|| vec![by.clone()]);
+            }
+            ContactMatch { by, person }
+        };
+        let contacts = people.iter().map(|one| of(one, true));
+        Ok(contacts.chain(met.iter().map(|one| of(one, false))).collect())
     }
 
     /// Among the phone's contacts, and a number as it was typed.
@@ -492,12 +622,14 @@ impl Phone {
     }
 
     /// The pictures of those the latest private chats are with, where the
-    /// phone has a contact for them and none is held here.
-    pub(crate) async fn chat_faces(&self) -> Result<()> {
+    /// phone has a contact for them and none is held here; `all`: also those
+    /// that have one, which may be another by now or gone.
+    pub(crate) async fn chat_faces(&self, all: bool) -> Result<()> {
         let mut rows: Vec<Chat> = private(self.hub.chats()?).into_values().collect();
         rows.retain(|row| {
             let contact = row.extra["with"]["contact"].as_str().unwrap_or_default();
-            row.listed() && row.photo.is_none() && !contact.is_empty()
+            let wanted = row.photo.is_none() && !contact.is_empty();
+            row.listed() && (wanted || (all && (row.photo.is_some() || !contact.is_empty())))
         });
         rows.sort_by_key(|row| std::cmp::Reverse(row.date));
         rows.truncate(FACES);
@@ -507,7 +639,13 @@ impl Phone {
                 .map(|row| Someone::kept(&row.extra["with"]))
                 .collect();
             let ids = people.iter().map(|one| one.user.clone()).collect();
-            for face in self.faces(Action::Faces, ids).await? {
+            let faces = self.faces(Action::Faces, ids).await?;
+            for (row, one) in rows.iter().zip(&people) {
+                if row.photo.is_some() && !faces.iter().any(|face| face.id == one.user) {
+                    self.hub.chat(&row.id, |row| row.photo = None)?;
+                }
+            }
+            for face in faces {
                 let at = people.iter().position(|one| one.user == face.id);
                 let (Some(at), Some(data)) = (at, face.data) else {
                     continue;

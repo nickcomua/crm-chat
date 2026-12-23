@@ -189,6 +189,58 @@ async fn phone_contacts_are_replaced_and_files_are_forgotten_apart() {
 }
 
 #[tokio::test]
+async fn an_accounts_phone_hands_over_its_contacts_and_takes_them_along() {
+    let folder = std::env::temp_dir().join(format!("crm-chat-people-book-{}", std::process::id()));
+    let hub = Two {
+        telegram: MockNetwork::new(folder.join("telegram")),
+        whatsapp: MockNetwork::beside(folder.join("google"), Name::GoogleMessages, "g"),
+        folder,
+    };
+    for network in [&hub.telegram, &hub.whatsapp] {
+        network.restore().await.expect("restored");
+    }
+    hub.switch("telegram", "a", true).await;
+    let phone = |cards: Value| {
+        let cards = serde_json::from_value(cards).expect("contacts");
+        hub.whatsapp.put_phone_book(cards)
+    };
+    let book = |on: bool| {
+        let place = json!({ "network": "googlemessages", "account": "g", "on": on });
+        hub.call("people_account", place)
+    };
+    let names = |book: &Value| -> Vec<String> {
+        let kept = book["contacts"].as_array().expect("contacts").iter();
+        kept.map(|c| c["name"].as_str().unwrap_or_default().to_owned())
+            .collect()
+    };
+    phone(json!([
+        { "name": "Bee", "phones": [B_PHONE] },
+        { "name": "Nobody", "phones": ["+1 555 0199"] },
+    ]))
+    .expect("put in");
+    let first = book(true).await;
+    assert_eq!(names(&first), ["Bee", "Nobody"]);
+    assert_eq!(first["contacts"][0]["source"], "account");
+    assert_eq!(first["contacts"][0]["account"], "g");
+    // The other network was asked for them, and it is one person on both.
+    assert_eq!(found(&first, "telegram"), ["user:b"]);
+    let suggested = &first["suggestions"][0];
+    assert_eq!(suggested["reason"], "phone");
+    assert_eq!(suggested["members"].as_array().expect("members").len(), 2);
+
+    // Renamed and deleted on the phone.
+    phone(json!([{ "name": "Bee Two", "phones": [B_PHONE] }])).expect("changed");
+    assert_eq!(names(&book(true).await), ["Bee Two"]);
+    // The contacts of a file are no concern of its.
+    let file = json!({ "text": vcf(&[("From a file", "+1 555 0150")]) });
+    hub.call("people_import", file).await;
+    let off = book(false).await;
+    assert_eq!(names(&off), ["From a file"]);
+    assert!(off["books"].as_array().is_none_or(Vec::is_empty));
+    assert!(found(&off, "googlemessages").is_empty());
+}
+
+#[tokio::test]
 async fn a_file_without_contacts_is_refused_and_a_network_that_cannot_says_so() {
     let hub = two("refused").await;
     let error = run(&hub, "people_import", json!({ "text": "hello" }), 0)

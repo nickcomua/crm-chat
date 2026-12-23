@@ -62,6 +62,7 @@
 //! | `ownBio` | [`OwnBio`](crate::OwnBio) | yes |
 //! | `carrierTexts` | [`CarrierTexts`](crate::CarrierTexts) | yes |
 //! | `simCards` | [`SimCards`](crate::SimCards) | yes |
+//! | `phoneBook` | [`PhoneBook`](crate::PhoneBook) | yes |
 //! | `stories` | [`Stories`](crate::Stories) | yes |
 //! | `posts` | [`Posts`](crate::Posts) | yes |
 //! | `silent` | [`Network::sends_silently`] | yes |
@@ -166,6 +167,7 @@ pub const OWN_PHOTOS: &str = "ownPhotos";
 pub const OWN_BIO: &str = "ownBio";
 pub const CARRIER_TEXTS: &str = "carrierTexts";
 pub const SIM_CARDS: &str = "simCards";
+pub const PHONE_BOOK: &str = "phoneBook";
 pub const STORIES: &str = "stories";
 pub const POSTS: &str = "posts";
 pub const SILENT: &str = "silent";
@@ -227,7 +229,7 @@ pub const TEST_ONLY: [&str; 8] = [
 ];
 
 /// Every name, in the table's order.
-pub const ALL: [&str; 77] = [
+pub const ALL: [&str; 78] = [
     EDIT,
     DELETE,
     DELETE_FOR_ALL,
@@ -279,6 +281,7 @@ pub const ALL: [&str; 77] = [
     OWN_BIO,
     CARRIER_TEXTS,
     SIM_CARDS,
+    PHONE_BOOK,
     STORIES,
     POSTS,
     SILENT,
@@ -309,7 +312,7 @@ pub const ALL: [&str; 77] = [
 
 /// The page's `FEATURES` (`web/src/networks.ts`), in its order: the names
 /// the page's feature list is made of.
-pub const PAGE_FEATURES: [&str; 37] = [
+pub const PAGE_FEATURES: [&str; 38] = [
     POLLS,
     ALBUMS,
     LOCATIONS,
@@ -344,6 +347,7 @@ pub const PAGE_FEATURES: [&str; 37] = [
     OWN_BIO,
     CARRIER_TEXTS,
     SIM_CARDS,
+    PHONE_BOOK,
     STORIES,
     POSTS,
     RESEND,
@@ -358,7 +362,7 @@ impl Capabilities {
     pub fn of<N: Network + ?Sized>(network: &N) -> Self {
         let sendable = network.sendable();
         let logins = network.login_kinds();
-        let pairs: [(&'static str, bool); 77] = [
+        let pairs: [(&'static str, bool); 78] = [
             (EDIT, network.edits().is_some()),
             (DELETE, network.deletes().is_some()),
             (
@@ -418,6 +422,7 @@ impl Capabilities {
             (OWN_BIO, network.bio().is_some()),
             (CARRIER_TEXTS, network.carrier_text().is_some()),
             (SIM_CARDS, network.sims().is_some()),
+            (PHONE_BOOK, network.address_book().is_some()),
             (STORIES, network.story_feed().is_some()),
             (POSTS, network.posts_of().is_some()),
             (SILENT, network.sends_silently()),

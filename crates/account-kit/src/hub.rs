@@ -155,6 +155,11 @@ impl Hub {
         self.trouble_at(text, None);
     }
 
+    /// The phone's contacts are others now ([`crate::Features::phone_book`]).
+    pub fn contacts_changed(&self) {
+        self.emit(&mut self.state(), LiveEvent::Contacts);
+    }
+
     /// [`Hub::trouble`] with the network's own page to go to for it.
     pub(crate) fn trouble_at(&self, text: &str, page: Option<String>) {
         let mut state = self.state();

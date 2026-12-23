@@ -746,6 +746,57 @@ async fn contacts_are_found_by_name_and_number_and_written_to() {
 }
 
 #[tokio::test]
+async fn the_phones_contacts_are_handed_over_and_their_changes_follow() {
+    let setup = with_contacts().await;
+    let book = setup.network.address_book().expect("phoneBook");
+    let mut bob = contact("c3", "3b", "Bob Baker", "+15550103");
+    let found = book.phone_book("a").await.unwrap();
+    let ann = found.iter().find(|one| one.person.name == "Ann").unwrap();
+    assert_eq!(ann.by, "+15550101");
+    assert_eq!(ann.person.chat_id.as_deref(), Some("a:7"));
+    assert_eq!(ann.person.relation, crm_chat_core::Relation::Friend);
+    let told = || async {
+        until("the word on it", || async {
+            let events = setup.network.updates("a", false).await.ok()?;
+            let said = |event: &LiveEvent| matches!(event, LiveEvent::Contacts);
+            events.iter().any(said).then_some(())
+        })
+        .await;
+    };
+    told().await;
+
+    // Ann is named anew, Bob has a second number, Cora is gone.
+    setup.fake.knows(vec![
+        contact("c2", "2", "Ann Miller", "+15550101"),
+        contact("c3", "3", "Bob Baker", "+15550102"),
+        std::mem::take(&mut bob),
+    ]);
+    let changed = || wire::Update {
+        alert: Some(wire::Alert { kind: 17 }),
+        ..Default::default()
+    };
+    setup.fake.update(changed());
+    told().await;
+    let found = book.phone_book("a").await.unwrap();
+    let names: Vec<&str> = found.iter().map(|one| one.person.name.as_str()).collect();
+    assert_eq!(names, ["Ann Miller", "Bob Baker", "Bob Baker"]);
+    assert_eq!(found[1].person.phones, ["+15550102", "+15550103"]);
+    let rows = setup.network.chat_previews("a").await.unwrap();
+    assert_eq!(rows[0].title, "Ann Miller");
+
+    // Ann is no contact any more, but still someone with a chat.
+    setup.fake.knows(vec![contact("c3", "3", "Bob Baker", "+15550102")]);
+    setup.fake.update(changed());
+    told().await;
+    let rows = setup.network.chat_previews("a").await.unwrap();
+    assert_eq!(rows[0].title, "+15550101");
+    let found = book.phone_book("a").await.unwrap();
+    assert_eq!(found.len(), 2);
+    assert_eq!(found[1].by, "+15550101");
+    assert_eq!(found[1].person.relation, crm_chat_core::Relation::None);
+}
+
+#[tokio::test]
 async fn a_typed_number_is_written_to() {
     let setup = with_contacts().await;
     let people = setup.network.people().expect("people");
