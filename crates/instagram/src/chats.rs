@@ -12,8 +12,12 @@ use crate::{Client, Error};
 const LOOK_BACK: (usize, u32) = (3, 50);
 
 /// A language as the web client names it to Instagram: the region in
-/// capitals behind an underscore.
+/// capitals behind an underscore. English gets one, as browsers have it,
+/// and as the page falls back to: `en` alone was answered with an error.
 fn dialect(language: &str) -> String {
+    if language.eq_ignore_ascii_case("en") {
+        return "en_US".to_owned();
+    }
     match language.split_once(['-', '_']) {
         Some((language, region)) => {
             format!("{}_{}", language.to_lowercase(), region.to_uppercase())
@@ -25,7 +29,9 @@ fn dialect(language: &str) -> String {
 #[cfg(test)]
 #[test]
 fn a_dialect_is_written_as_the_page_does() {
-    assert_eq!(dialect("en"), "en");
+    assert_eq!(dialect("en"), "en_US");
+    assert_eq!(dialect("en-GB"), "en_GB");
+    assert_eq!(dialect("uk"), "uk");
     assert_eq!(dialect("pt-br"), "pt_BR");
     assert_eq!(dialect("en_US"), "en_US");
 }
@@ -85,10 +91,10 @@ impl Client {
             answer.translated_text.as_deref() == Some(text)
         );
         match (answer.error_code, answer.translated_text) {
-            (Some(code), _) if api::NOTHING_TO_TRANSLATE.contains(&code) => Ok(text.to_owned()),
+            (Some(api::NOTHING_TO_TRANSLATE), _) => Ok(text.to_owned()),
             (_, Some(translated)) => Ok(translated),
             (code, None) => Err(Error::Protocol(format!(
-                "no translation came ({})",
+                "Instagram could not translate this message ({})",
                 code.unwrap_or_default()
             ))),
         }

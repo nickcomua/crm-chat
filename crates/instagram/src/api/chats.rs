@@ -51,15 +51,17 @@ pub const TRANSLATE: Operation = Operation {
     doc_id: "27167970989506587",
 };
 
-/// The errors that say the text is in that language already, or that there
-/// is nothing in it to translate: the page then shows it as it is.
-pub const NOTHING_TO_TRANSLATE: [i64; 2] = [9, 10];
+/// The error taken to say that the text is in that language already. The
+/// page shows the text as it is for this one and for 10, and says of neither
+/// what it means; 10 came live for a German text to be read in English, so
+/// here it is a failure.
+pub const NOTHING_TO_TRANSLATE: i64 = 9;
 
 #[derive(Serialize)]
 pub struct TranslateVariables<'a> {
     pub content: &'a str,
     pub message_id: &'a str,
-    /// A browser's language with an underscore: `en`, `pt_BR`.
+    /// A browser's language with an underscore: `en_US`, `pt_BR`, `uk`.
     pub target_dialect_code: &'a str,
 }
 

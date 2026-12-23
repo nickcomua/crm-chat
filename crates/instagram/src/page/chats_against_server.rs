@@ -582,9 +582,11 @@ async fn others_texts_are_read_in_another_language() {
     };
     assert_eq!(read(0, "pt-br").await.unwrap(), "Добрий ранок in pt_BR");
     assert_eq!(read(1, "en").await.unwrap(), "hello");
+    // Not shown as if it were English already.
     assert!(read(2, "en").await.is_err());
     let calls = server.calls();
     assert_eq!(calls.len(), 3);
+    assert_eq!(calls[2].1["target_dialect_code"], "en_US");
     assert_eq!(calls[0].1["message_id"], ids[0].as_str());
     over(root, accounts).await;
 }
