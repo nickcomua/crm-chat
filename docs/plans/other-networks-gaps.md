@@ -127,7 +127,7 @@ were not looked at.
 | I4 | Changes arrive at once: name, picture, people of a group | Yes | **Built**: name, picture and people of a group, and this account's mute and pin of a chat, as they change | protocol | existing updates | S | none | B |
 | I5 | Search in messages, jump far back | Search, yes | Search done [G2], in what this device was given; the page says so. No jump: the page pages back to the message | ours, in what is loaded; the site's search is unknown | `Search`, `Jump` | M | the site's own search: more calls | B |
 | I6 | Mentions | "@" in groups | Neither sent nor marked (`mentions: vec![]`) | protocol: a field of the text call | `mentions`, [T1] | S | none | B |
-| I7 | Pinned messages | Up to three | None | protocol: pin and unpin calls | `MessagePins` | S | none | B |
+| I7 | Pinned messages | Up to three | **Built** (`page/chats.rs`): up to three, pinned and unpinned for everyone, also live; the oldest makes room | protocol: pin and unpin calls | `MessagePins` | S | none | B |
 | I8 | Send stickers and GIFs | A panel | None | protocol: sticker call; GIF search unknown | `Stickers`, [T1] | M | none | B |
 | I9 | Groups: rename, picture, people, admins | All | Make and leave. The rename call is in our client, without a button | protocol: all calls seen | `GroupAdmin`, [L] | M | adding strangers | B |
 | I10 | Block a person | Yes | None | protocol: block and unblock calls | `People` | S | none | B |

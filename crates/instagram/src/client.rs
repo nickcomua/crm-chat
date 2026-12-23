@@ -846,6 +846,7 @@ impl Client {
     ) -> Result<HistoryPage, Error> {
         self.show(chat_id);
         let mut people = self.people()?;
+        let mut pinned = None;
         let connection = match cursor {
             None => {
                 let data: api::ThreadData = self
@@ -872,6 +873,10 @@ impl Client {
                     thread.thread_fbid.clone(),
                     thread.thread_id.clone().unwrap_or_default(),
                 );
+                pinned = thread.pinned_messages.map(|pins| {
+                    let ids = pins.iter().filter_map(api::chats::PinnedMessage::mid);
+                    ids.map(str::to_owned).collect()
+                });
                 thread.slide_messages.unwrap_or_else(empty_connection)
             }
             Some(cursor) => {
@@ -897,6 +902,14 @@ impl Client {
                     .unwrap_or_else(empty_connection)
             }
         };
+        if cursor.is_none() && pinned.is_none() {
+            // Then what the messages themselves say.
+            let marked = connection
+                .edges
+                .iter()
+                .filter(|edge| edge.node.is_pinned == Some(true));
+            pinned = Some(marked.map(|edge| edge.node.mid().to_owned()).collect());
+        }
         let messages = connection
             .edges
             .iter()
@@ -908,7 +921,11 @@ impl Client {
             .page_info
             .filter(|p| p.has_next_page)
             .and_then(|p| p.end_cursor);
-        Ok(HistoryPage { messages, cursor })
+        Ok(HistoryPage {
+            messages,
+            cursor,
+            pinned,
+        })
     }
 
     /// The id Direct's messaging knows this account by (its interop
@@ -1455,6 +1472,15 @@ impl Client {
                 marked_as_unread,
             } => marked_as_unread.then_some(LiveEvent::MarkedUnread {
                 chat_id: thread_fbid,
+            }),
+            api::Mutation::SlideUQPPPinUnpinMessage {
+                thread_fbid,
+                pinned_messages,
+                unpinned_messages,
+            } => Some(LiveEvent::Pins {
+                chat_id: thread_fbid,
+                pinned: pinned_messages.unwrap_or_default(),
+                unpinned: unpinned_messages.unwrap_or_default(),
             }),
             // `events_from` has the changes of a chat itself.
             _ => None,

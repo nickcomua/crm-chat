@@ -20,6 +20,7 @@
 //! position, or Instagram cannot continue from it; the chats before its
 //! newest pages are read once, slowly.
 
+mod chats;
 mod keep;
 mod list;
 mod people;
@@ -388,6 +389,13 @@ struct Live {
     mine: Mutex<HashMap<String, bool>>,
     /// How many page messages each Instagram message became (an album).
     parts: Mutex<HashMap<String, usize>>,
+    /// The lines among them that tell what happened in the chat.
+    lines: Mutex<HashSet<String>>,
+    /// Each chat's pinned messages, once the chat was read.
+    pins: Mutex<HashMap<String, Vec<chats::Pin>>>,
+    /// Held while a chat's newest messages are read, so that its pins,
+    /// asked for at the same time, come with them.
+    reading: tokio::sync::Mutex<()>,
     /// The page messages that share a link, by message id: a link's
     /// downloaded media is answered with its message.
     shares: Mutex<HashMap<String, core::Message>>,
@@ -806,6 +814,9 @@ impl Live {
             times: Mutex::new(HashMap::new()),
             mine: Mutex::default(),
             parts: Mutex::new(HashMap::new()),
+            lines: Mutex::default(),
+            pins: Mutex::default(),
+            reading: tokio::sync::Mutex::default(),
             shares: Mutex::new(HashMap::new()),
             usernames: Mutex::new(HashMap::new()),
             bios: crm_chat_network::Recent::new(people::BIO_GOOD_FOR),
@@ -1134,6 +1145,9 @@ impl Live {
         if message.outgoing && message.service.is_none() {
             lock(&self.mine).insert(message.id.clone(), message.media.is_empty());
         }
+        if message.service.is_some() {
+            lock(&self.lines).insert(message.id.clone());
+        }
         let count = message.media.len().max(1);
         lock(&self.parts).insert(message.id.clone(), count);
         let (sender, reply) = {
@@ -1394,25 +1408,31 @@ impl Live {
                 chat_id,
                 message_id,
                 text,
-            } => vec![core::LiveEvent::Edited {
-                chat_id: namespaced(&id, &chat_id),
-                message_id,
-                text,
-                entities: Vec::new(),
-                media: None,
-                poll: None,
-                link_preview: None,
-            }],
+            } => {
+                self.pin_edited(&chat_id, &message_id);
+                vec![core::LiveEvent::Edited {
+                    chat_id: namespaced(&id, &chat_id),
+                    message_id,
+                    text,
+                    entities: Vec::new(),
+                    media: None,
+                    poll: None,
+                    link_preview: None,
+                }]
+            }
             model::LiveEvent::Deleted {
                 chat_id,
                 message_id,
-            } => vec![core::LiveEvent::Deleted {
-                chat_id: namespaced(&id, &chat_id),
-                message_ids: self.part_ids(&message_id),
-                // This client keeps no messages of its own.
-                kept: Vec::new(),
-                expired: Vec::new(),
-            }],
+            } => {
+                self.pin_gone(&chat_id, &message_id);
+                vec![core::LiveEvent::Deleted {
+                    chat_id: namespaced(&id, &chat_id),
+                    message_ids: self.part_ids(&message_id),
+                    // This client keeps no messages of its own.
+                    kept: Vec::new(),
+                    expired: Vec::new(),
+                }]
+            }
             model::LiveEvent::Reactions {
                 chat_id,
                 message_id,
@@ -1460,6 +1480,11 @@ impl Live {
                 }
                 self.preview_of(&chat_id).into_iter().collect()
             }
+            model::LiveEvent::Pins {
+                chat_id,
+                pinned,
+                unpinned,
+            } => self.pins_changed(&chat_id, &pinned, &unpinned),
             model::LiveEvent::MarkedUnread { chat_id } => {
                 {
                     let mut overview = lock(&self.overview);
@@ -1920,18 +1945,30 @@ impl Accounts {
         } else {
             HISTORY_LIMIT
         };
+        let _reading = match before {
+            Some(_) => None,
+            None => Some(live.reading.lock().await),
+        };
         let page = live
             .client()?
             .history(chat, cursor.as_deref(), limit)
             .await
             .map_err(shown)?;
+        if before.is_none() {
+            let pinned = page.pinned.as_deref().unwrap_or_default();
+            live.keep_pins(chat, pinned, &page.messages);
+        }
         lock(&live.opened).insert(chat.to_owned());
         if let (Some(oldest), Some(cursor)) = (page.messages.last(), page.cursor) {
             lock(&live.cursors).insert(format!("{chat}\n{}", oldest.id), cursor);
         }
         let mut out = Vec::new();
         for message in page.messages.iter().rev() {
-            out.extend(live.page_messages(message)?);
+            let mut parts = live.page_messages(message)?;
+            if let Some(first) = parts.first_mut() {
+                first.pinned = live.is_pinned(chat, &message.id);
+            }
+            out.extend(parts);
         }
         if let Err(error) = live.texts.keep_page(chat_id, &out) {
             tracing::warn!("instagram: {error}");
@@ -2409,6 +2446,7 @@ impl Accounts {
         }
         let client = live.client()?;
         client.edit(thread, message, text).await.map_err(shown)?;
+        live.pin_edited(thread, message);
         let page = client
             .history(thread, None, HISTORY_LIMIT)
             .await
@@ -2451,6 +2489,7 @@ impl Accounts {
                 continue;
             }
             client.unsend(thread, message).await.map_err(shown)?;
+            live.pin_gone(thread, message);
             done.push(message.to_owned());
         }
         let message_ids = done
@@ -2708,7 +2747,7 @@ impl Live {
             can_delete_for_self: false,
             can_reply: true,
             can_translate: false,
-            can_pin: false,
+            can_pin: !lock(&self.lines).contains(message),
             goes_with: Vec::new(),
             reactions: crm_chat_network::usual_reactions(),
             can_replace: false,

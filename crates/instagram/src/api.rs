@@ -7,6 +7,8 @@ use serde::{Deserialize, Serialize};
 
 use crate::meta::graphql::Operation;
 
+pub mod chats;
+
 /// The chat list's first page (the main folder) and the sync cursor.
 pub const INBOX: Operation = Operation {
     name: "PolarisDirectInboxQuery",
@@ -553,6 +555,9 @@ pub struct Thread {
     pub slide_messages: Option<Connection<SlideMessage>>,
     #[serde(default = "Vec::new")]
     pub slide_read_receipts: Vec<ReadReceipt>,
+    /// The messages pinned in it; absent from the chat list.
+    #[serde(default, deserialize_with = "lenient")]
+    pub pinned_messages: Option<Vec<chats::PinnedMessage>>,
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -621,6 +626,8 @@ pub struct SlideMessage {
     pub slide_edit_history: Option<Vec<serde::de::IgnoredAny>>,
     #[serde(default)]
     pub sender: Option<Sender>,
+    #[serde(default)]
+    pub is_pinned: Option<bool>,
 }
 
 impl SlideMessage {
@@ -980,6 +987,14 @@ pub enum Mutation {
     SlideUQPPPinnedThread {
         thread_fbid: String,
         is_pinned: bool,
+    },
+    /// Messages pinned in a chat, or their pins taken off, by anyone.
+    SlideUQPPPinUnpinMessage {
+        thread_fbid: String,
+        #[serde(default, deserialize_with = "lenient")]
+        pinned_messages: Option<Vec<String>>,
+        #[serde(default, deserialize_with = "lenient")]
+        unpinned_messages: Option<Vec<String>>,
     },
     #[serde(other)]
     Other,

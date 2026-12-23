@@ -113,6 +113,28 @@ impl Instagram {
 }
 
 impl World {
+    /// Does what a call of `api::chats` asks; false for any other call.
+    pub(super) fn chat_call(&mut self, name: &str, variables: &Value) -> bool {
+        use crate::api::chats as api;
+        let text = |key: &str| variables[key].as_str().unwrap_or_default().to_owned();
+        match name {
+            n if n == api::PIN_MESSAGE.name => {
+                let pins = &mut self.thread(&text("thread_fbid")).pinned;
+                pins.retain(|pin| *pin != text("message_id"));
+                pins.insert(0, text("message_id"));
+                if variables["should_replace_oldest_pin"] == true {
+                    pins.truncate(api::MOST_PINS);
+                }
+            }
+            n if n == api::UNPIN_MESSAGE.name => {
+                let pins = &mut self.thread(&text("thread_fbid")).pinned;
+                pins.retain(|pin| *pin != text("message_id"));
+            }
+            _ => return false,
+        }
+        true
+    }
+
     pub(super) fn nobody() -> std::collections::BTreeSet<String> {
         std::collections::BTreeSet::new()
     }

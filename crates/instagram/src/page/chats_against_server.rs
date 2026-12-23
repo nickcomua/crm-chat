@@ -131,3 +131,70 @@ async fn a_line_among_the_messages_is_no_message_of_ones_own() {
     assert!(!can.can_delete_for_all && !can.can_edit);
     over(root, accounts).await;
 }
+
+async fn pinned(accounts: &Accounts) -> Vec<String> {
+    let pinned = accounts.pinned_messages("acc", "acc:1000").await.unwrap();
+    assert!(pinned.iter().all(|message| message.pinned));
+    pinned.into_iter().map(|message| message.text).collect()
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn up_to_three_messages_are_pinned_and_the_oldest_makes_room() {
+    let (root, server, accounts) = with_a_group().await;
+    for text in ["one", "two", "three", "four"] {
+        server.say("1000", text, false);
+    }
+    let page = accounts.messages("acc", "acc:1000", None).await.unwrap();
+    let id = |text: &str| {
+        let message = page.iter().find(|message| message.text == text);
+        message.unwrap().id.clone()
+    };
+    server.asked();
+    assert!(pinned(&accounts).await.is_empty());
+    assert!(
+        server.asked().is_empty(),
+        "the chat's page brought its pins"
+    );
+
+    for text in ["one", "two", "three"] {
+        let pin = accounts.set_message_pinned("acc", "acc:1000", &id(text), true);
+        pin.await.unwrap();
+    }
+    assert_eq!(pinned(&accounts).await, ["three", "two", "one"]);
+    accounts
+        .set_message_pinned("acc", "acc:1000", &id("four"), true)
+        .await
+        .unwrap();
+    assert_eq!(pinned(&accounts).await, ["four", "three", "two"]);
+    let calls = server.calls();
+    let replaced: Vec<bool> = calls
+        .iter()
+        .map(|(_, asked)| asked["should_replace_oldest_pin"] == true)
+        .collect();
+    assert_eq!(replaced, [false, false, false, true]);
+
+    accounts
+        .set_message_pinned("acc", "acc:1000", &id("three"), false)
+        .await
+        .unwrap();
+    assert_eq!(pinned(&accounts).await, ["four", "two"]);
+
+    // By somebody else, live; read again, the thread says the same.
+    server.tell(
+        "SlideUQPPPinUnpinMessage",
+        "1000",
+        json!({"pinned_messages": [id("one")], "unpinned_messages": [id("two")]}),
+    );
+    until("their pin", async || {
+        pinned(&accounts).await == ["one", "four"]
+    })
+    .await;
+    let told = accounts.updates("acc", true).await.unwrap();
+    assert!(told.iter().any(|event| matches!(event,
+        core::LiveEvent::Pinned { message_id, pinned: true, .. } if *message_id == id("one"))));
+    let page = accounts.messages("acc", "acc:1000", None).await.unwrap();
+    let marked = page.iter().filter(|message| message.pinned);
+    let marked: Vec<_> = marked.map(|message| message.text.as_str()).collect();
+    assert_eq!(marked, ["two", "four"], "as the stand-in keeps them");
+    over(root, accounts).await;
+}

@@ -246,6 +246,9 @@ pub struct Message {
 pub struct HistoryPage {
     pub messages: Vec<Message>,
     pub cursor: Option<String>,
+    /// The chat's pinned messages, by id, on its newest page; `None` where
+    /// Instagram did not say.
+    pub pinned: Option<Vec<String>>,
 }
 
 /// The connection to Instagram's live updates.
@@ -289,6 +292,12 @@ pub enum LiveEvent {
     Chat {
         chat_id: String,
         change: ChatChange,
+    },
+    /// Messages were pinned in a chat, or their pins taken off.
+    Pins {
+        chat_id: String,
+        pinned: Vec<String>,
+        unpinned: Vec<String>,
     },
     /// This account marked the chat as unread on another device.
     MarkedUnread {

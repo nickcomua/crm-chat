@@ -612,6 +612,7 @@ impl Instagram {
                         {"message_id": id, "timestamp_ms": world.clock_ms.to_string()}});
                     return (200, String::new(), json!({ "data": data }).to_string());
                 }
+                _ if world.chat_call(&name, &variables) => {}
                 n if n == crate::api::HIDE_THREAD.name => {
                     let gone = thread("thread_fbid");
                     world.threads.retain(|kept| kept.id != gone);

@@ -32,6 +32,7 @@ pub mod page;
 pub mod people;
 pub mod session;
 
+mod chats;
 mod client;
 mod convert;
 mod push;

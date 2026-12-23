@@ -38,10 +38,12 @@ use crm_chat_core::{
 use crm_chat_network::paste::{self, Wanted};
 use crm_chat_network::{
     chats_named, notices, DeleteChats, Deletes, Edits, Error, GroupAdmin, GroupMembers,
-    LinkDownloads, LinkSlot, LoginInput, LoginKind, LoginMethod, LoginPage, MarkUnread, Mute,
-    Network, People, PinChats, Posts, ProfilePhotos, Requests, Result, Search, Stories,
-    WindowLogin,
+    LinkDownloads, LinkSlot, LoginInput, LoginKind, LoginMethod, LoginPage, MarkUnread,
+    MessagePins, Mute, Network, People, PinChats, Posts, ProfilePhotos, Requests, Result, Search,
+    Stories, WindowLogin,
 };
+
+mod chats;
 
 use crate::page::{valid_id, Accounts, LinkTarget};
 use crate::{BrowserIdentity, Cookie, CookieJar, REQUIRED_COOKIES};
@@ -415,6 +417,10 @@ impl Network for Accounts {
     }
 
     fn mute(&self) -> Option<&dyn Mute> {
+        Some(self)
+    }
+
+    fn message_pins(&self) -> Option<&dyn MessagePins> {
         Some(self)
     }
 
@@ -836,7 +842,8 @@ mod tests {
                 "groupMembers",
                 "stories",
                 "posts",
-                "anyReaction"
+                "anyReaction",
+                "manyPins"
             ]
         );
         for name in [
@@ -849,6 +856,7 @@ mod tests {
             "edit",
             "delete",
             "serviceLines",
+            "pinMessages",
         ] {
             assert!(capabilities.has(name), "{name}");
         }
