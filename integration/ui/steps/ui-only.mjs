@@ -1242,11 +1242,11 @@ export const uiOnly = [
   [/^the profile marks ghost mode with them "([^"]*)", and says what goes before what$/u, async (w, a) => {
     const choice = w.page.getByRole('radiogroup', { name: 'Ghost mode with them' })
     await eventually(DEFAULT, async () => {
-      const marked = await choice.getByRole('radio', { checked: true }).allTextContents()
+      const marked = await choice.locator('[role="radio"][aria-checked="true"]').allTextContents()
       return (marked.length === 1 && marked[0] === a.text(0)) || { seen: marked }
     }, `${a.text(0)} is marked`)
     const text = (await w.page.getByRole('complementary', { name: 'Profile' }).textContent()) ?? ''
-    for (const line of [/goes before this, and this before Settings/, /online status is one for everybody/]) {
+    for (const line of [/goes before this, and this before Settings/, /no longer see when the other is online|everybody sees it: only ghost mode in Settings/]) {
       if (!line.test(text)) throw new Error(`the profile does not say ${line}`)
     }
   }],
