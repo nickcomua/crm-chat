@@ -397,7 +397,8 @@ impl Hub {
             let Some(mut message) = state.store.message(chat, id)? else {
                 continue;
             };
-            if message.expired {
+            // A grey line stays as it was.
+            if message.expired || message.service.is_some() {
                 continue;
             }
             message.expired = true;

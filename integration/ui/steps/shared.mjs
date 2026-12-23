@@ -398,6 +398,9 @@ const noticeFor = async (w, chat) => {
 const noPush = () => {
   throw new Skip('the shell has no push service (Android only)')
 }
+const noClosedApp = async () => {
+  throw new Skip('the closed app is checked in the network half')
+}
 
 const pending = what => () => {
   throw new Error(`not bound in the UI half yet: ${what}`)
@@ -1821,6 +1824,13 @@ export const shared = [
   ['A gets a push', noPush],
   ['A gets a push at the new address', noPush],
   ['A is woken by a push', noPush],
+  // The closed app that stays connected: only Android's, and only the network
+  // half asks what its service asks (run.mjs leaves `news` out).
+  ['A closes the app, which stays connected', noClosedApp],
+  ['A comes back to the app', noClosedApp],
+  ['the closed app sleeps for {n} seconds', noClosedApp],
+  ['the closed app shows {text} in {chat}', noClosedApp],
+  ['the closed app shows nothing of {chat}', noClosedApp],
   ['the push alone shows a notification for {chat}', async (w, a) => (await noticeFor(w, a.chat(0))) !== undefined || noPush()],
   ['A has a notification for {chat}', async (w, a) => eventually(a.bound(), async () => (await noticeFor(w, a.chat(0))) !== undefined, `the notifier has one for ${showChat(a.chat(0))}`)],
   ['A has no notification for {chat}', async (w, a) => stays(a.bound(), async () => (await noticeFor(w, a.chat(0))) === undefined, `the notifier has none for ${showChat(a.chat(0))}`)],
