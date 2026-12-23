@@ -331,6 +331,21 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
                         media.kind, media.filename, media.mime, media.size, media.url
                     );
                 }
+                for embed in &msg.embeds {
+                    let video = embed.video.as_ref();
+                    println!(
+                        "     embed {} url={} site={} video={} proxied={}",
+                        embed.kind,
+                        embed.url.as_deref().unwrap_or("-"),
+                        embed
+                            .provider
+                            .as_ref()
+                            .and_then(|site| site.name.as_deref())
+                            .unwrap_or("-"),
+                        video.is_some(),
+                        video.is_some_and(|video| video.proxy_url.is_some()),
+                    );
+                }
                 if !msg.reactions.is_empty() {
                     let summary: Vec<String> = msg
                         .reactions
