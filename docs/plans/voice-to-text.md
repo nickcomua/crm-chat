@@ -102,3 +102,38 @@ Android builds until the owner decides on the licence.
 **Tests** use a pretended recogniser (`posed.rs`), which serves its own models
 on the machine. They show the manager, the queue and the page, not how well
 speech is recognised.
+
+## Measured (2026-12-23)
+
+Real people reading single sentences: the first 30 test recordings of each
+language in [FLEURS](https://huggingface.co/datasets/google/fleurs) (Google,
+CC BY 4.0), made into Opus of 32 kbit/s, as a voice message is, and compared
+with its transcripts. Auto-Detect was on, and only that language's pack was
+there. Case and punctuation do not count; a number written another way does.
+
+Machine: the project's server, ARM Neoverse-N1, 16 processors, four threads
+used, with other builds running (load 37 to 63). The third column depends on
+that load, the fourth much less.
+
+| Language (pack) | Words wrong | Seconds of waiting per second of speech | Seconds of processor per second of speech | Most memory |
+|---|---|---|---|---|
+| English (en-ru-uk) | 7.6 % | 0.34 | 0.14 | 177 MB |
+| Russian (en-ru-uk) | 9.7 % | 0.25 | 0.16 | 238 MB |
+| Ukrainian (en-ru-uk) | 8.0 % | 0.22 | 0.15 | 173 MB |
+| German | 10.7 % | 0.18 | 0.15 | 240 MB |
+| Spanish | 4.4 % | 0.15 | 0.12 | 180 MB |
+| French | 10.2 % | 0.17 | 0.19 | 197 MB |
+
+- Memory is of the whole test program, which has 11 MB before anything.
+- 14 and a half minutes of English in one recording: 10.2 % of the words
+  wrong, 148 s, 257 MB. Nothing is lost where a recording is cut into
+  sections.
+- Of 180 recordings, three were taken for a language whose pack was not there
+  (Ukrainian for Belarusian; German for Romanian and for Slovenian). The app
+  then offers to download it; with Auto-Detect off this cannot happen. Their
+  words count as wrong above. One Russian recording was written in Ukrainian.
+- Speech from a synthesizer (espeak-ng) is not a fair test: of eleven minutes
+  of it, ten words were found, though the same eleven seconds alone gave 31.
+- A second language in one recording is lost, since the language is decided
+  from the start.
+- Not measured: a phone, an x86 machine, a noisy room, and the other packs.

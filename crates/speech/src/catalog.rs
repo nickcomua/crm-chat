@@ -123,7 +123,6 @@ impl Catalog {
 
 #[cfg(test)]
 mod tests {
-    use super::*;
     use crate::files::CATALOG;
 
     #[test]
