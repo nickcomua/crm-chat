@@ -718,10 +718,23 @@ async fn handle_dispatch(
             }
         }
         "MESSAGE_UPDATE" => {
+            // All of the message, or only what changed (a link's preview).
+            let whole = data
+                .get("attachments")
+                .and_then(|_| serde_json::from_value::<WireMessage>(data.clone()).ok());
             if let Ok(ev) = serde_json::from_value::<MessageUpdateEvent>(data) {
                 let cache = state.read().await;
                 let (chat_id, topic_id) =
                     cache.resolve_route(&ev.channel_id, ev.guild_id.as_deref());
+                let message = whole.map(|wire| {
+                    let self_id = cache.account.as_ref().map(|a| a.id.as_str());
+                    let forum = cache.topic_to_forum.get(&ev.channel_id);
+                    Box::new(message_from_wire(
+                        &wire,
+                        self_id.unwrap_or_default(),
+                        forum.map(String::as_str),
+                    ))
+                });
                 let media = ev.attachments.map(|atts| {
                     atts.iter()
                         .map(|a| media_from_wire(a, a.waveform.is_some()))
@@ -735,6 +748,7 @@ async fn handle_dispatch(
                     edited_date: ev.edited_timestamp.map(|ts| ts.as_secs()),
                     media,
                     poll: ev.poll,
+                    message,
                 });
             }
         }

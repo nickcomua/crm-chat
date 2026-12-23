@@ -76,13 +76,30 @@ Feature: Photos, videos, voice messages and files
     When B sends a voice message of 10 seconds
     Then A receives a voice message of 10 seconds from B in the chat with B
 
-  # Each photo of an album is a message of its own, and Telegram (as WhatsApp)
-  # counts each unread.
   @needs:albums
   Scenario: An album arrives as one group
     When B sends an album of 3 photos
+    Then A receives an album of 3 photos from B in the chat with B
+
+  # Telegram: each photo of an album is a message of its own, counted unread.
+  # On Discord the album is one message.
+  @needs:albums @needs:albumMessages
+  Scenario: Each photo of an album counts as unread
+    When B sends an album of 3 photos
     Then the chat with B shows 3 unread
-    And A receives an album of 3 photos from B in the chat with B
+
+  @needs:mixedFiles @needs:edit
+  Scenario: A message with several files shows them all, also after an edit
+    When B sends a photo and a document with the caption "both files"
+    Then A receives a photo from B in the chat with B
+    And A receives a document from B in the chat with B
+    And B's last photo has the caption "both files"
+    And B's last photo downloads whole, with the bytes B sent
+    And B's last document downloads whole, with the bytes B sent
+    When B edits "both files" to "still both"
+    Then B's last photo has the caption "still both"
+    And B's last photo downloads whole, with the bytes B sent
+    And B's last document downloads whole, with the bytes B sent
 
   @needs:largeFiles
   Scenario: A big file downloads whole, with progress on the way

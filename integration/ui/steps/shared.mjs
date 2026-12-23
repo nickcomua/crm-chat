@@ -1058,6 +1058,14 @@ export const shared = [
   ['B sends a {kind} of {n} MB', async (w, a) => w.peer('b', 'send_media', { chat: 'direct', kind: parseKind(a.text(0)).media, size: a.n(1) * 1024 * 1024 })],
   ['B sends a voice message of {n} seconds', async (w, a) => w.peer('b', 'send_media', { chat: 'direct', kind: 'voice', duration: a.n(0) })],
   ['B sends a {kind} with the caption {text}', async (w, a) => w.peer('b', 'send_media', { chat: 'direct', kind: parseKind(a.text(0)).media, caption: a.text(1) })],
+  [
+    'B sends a {kind} and a {kind} with the caption {text}',
+    async (w, a) =>
+      w.peer('b', 'send_album', {
+        chat: 'direct',
+        items: [{ kind: parseKind(a.text(0)).media, caption: a.text(2) }, { kind: parseKind(a.text(1)).media }],
+      }),
+  ],
   ['B sends an album of {n} photos', async (w, a) => w.peer('b', 'send_album', { chat: 'direct', count: a.n(0) })],
   ['B sends a sticker from the pack {text}', async (w, a) => w.peer('b', 'send_sticker', { chat: 'direct', pack: a.text(0) })],
   [

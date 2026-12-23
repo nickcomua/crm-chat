@@ -384,12 +384,25 @@ impl Client {
         caption: Option<&str>,
         reply_to_message_id: Option<&str>,
     ) -> Result<Message> {
+        let uploads = std::slice::from_ref(upload);
+        self.send_files(target_id, uploads, caption, reply_to_message_id)
+            .await
+    }
+
+    /// Sends several files in one message, as Discord's own app does.
+    pub async fn send_files(
+        &self,
+        target_id: &str,
+        uploads: &[UploadMedia],
+        caption: Option<&str>,
+        reply_to_message_id: Option<&str>,
+    ) -> Result<Message> {
         let forum_id = self.resolve_forum_id(target_id).await?;
         let wire = self
             .rest
-            .send_media(
+            .send_files(
                 target_id,
-                upload,
+                uploads,
                 caption,
                 reply_to_message_id,
                 forum_id.as_deref(),

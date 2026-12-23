@@ -32,10 +32,11 @@ They are in things we already have, so they are not for picking:
    timer. We read the timer on received messages (`timers.rs`) and never set
    it on sent ones: no caller of the library's `with_ephemeral_expiration`,
    and `SendOptions::default()` in `lib.rs` and `outbox.rs`. The others
-   believe that the chat clears itself. Size S.
+   believe that the chat clears itself. Size S. **Fixed** (`timers.rs`).
 2. **Discord: of a message with several files only the first is shown.**
    `convert_message` in `page.rs` takes `msg.media.first()` and sets
-   `album: None`. The rest is lost without a word. Size S.
+   `album: None`. The rest is lost without a word. Size S. **Fixed**:
+   each file is a line of its own (`<id>`, then `<id>#1`, ...), in one album.
 
 Close to a fault: a bot's or a link's card on Discord is not read at all, so a
 message that is only a card has no text and no media for us (D2).
