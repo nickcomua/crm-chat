@@ -237,6 +237,12 @@ fn sample_preview() -> crate::ChatPreview {
         mentions: 0,
         carriage: Some(crate::Carriage::Sms),
         closed: Some(crate::Closed::CarrierOff),
+        sim: Some(crate::SimCard {
+            id: "1".to_owned(),
+            name: "Carrier".to_owned(),
+            number: "+1 555 0100".to_owned(),
+            rcs: Some(true),
+        }),
     }
 }
 

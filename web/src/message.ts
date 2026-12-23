@@ -26,9 +26,9 @@ import {
 } from './chatFace'
 import { chatKeyMessages } from './chatKeySchema'
 import { cloneMessages } from './cloneLoginSchema'
+import { exportMessages } from './exportSchema'
 import { extrasMessages } from './extrasSchema'
 import { finderMessages } from './finderSchema'
-import { exportMessages } from './exportSchema'
 import { joinMessages } from './joinLink'
 import { Snooze, laterMessages } from './laterState'
 import { libraryMessages } from './library'
@@ -45,12 +45,13 @@ import { peopleMessages } from './people'
 import { pinMessages } from './pinsSchema'
 import { contactMessages, placesMessages } from './places'
 import { pollMessages } from './poll'
+import { proxyMessages } from './proxySchema'
 import { replaceMediaMessages } from './replaceMediaSchema'
 import { rosterMessages } from './rosterSchema'
-import { proxyMessages } from './proxySchema'
 import { scheduleMessages } from './scheduled'
 import { sendPreviewMessages } from './sendPreview'
 import { shareInMessages } from './shareInSchema'
+import { simMessages } from './simsSchema'
 import { storyMessages } from './storySchema'
 import {
   Account,
@@ -62,6 +63,7 @@ import {
   StickerPack,
 } from './telegram'
 import { topicMessages } from './topicSchema'
+import { UnsentText } from './unsentSchema'
 import { writingMessages } from './writingSchema'
 
 export const Secret = Schema.Redacted(Schema.String)
@@ -162,6 +164,8 @@ export const Message = UiSchema.TaggedEnum({
   ...proxyMessages,
   // What goes through the phone's carrier (carriageSchema.ts).
   ...carriageMessages,
+  // The phone's SIM cards (simsSchema.ts).
+  ...simMessages,
   // What may be written in the open chat (writingSchema.ts).
   ...writingMessages,
   // A long bio in a chat's profile: all of it, or its first lines.
@@ -400,6 +404,9 @@ export const Message = UiSchema.TaggedEnum({
     replyTo: Schema.optional(Schema.String),
     sending: outgoingKey,
   },
+  // Texts that were on their way when the app closed, and are not in their
+  // chats (unsentTexts.ts).
+  FoundUnsent: { unsent: Schema.Array(UnsentText) },
   // The thread scrolled: its first row shown, and whether its end is in view.
   ScrolledThread: {
     id: Schema.String,
@@ -527,7 +534,11 @@ export const Message = UiSchema.TaggedEnum({
   ClickedMuteChat: { chatId: Schema.String, muted: Schema.Boolean },
   ClickedMarkRead: { chatId: Schema.String, read: Schema.Boolean },
   // Telegram's search: chats and messages, and within the open chat.
-  SearchPaused: { query: Schema.String },
+  // `entered`: Enter was pressed, so the networks that wait for it are asked.
+  SearchPaused: {
+    query: Schema.String,
+    entered: Schema.optional(Schema.Boolean),
+  },
   FoundChats: {
     accountId: Schema.String,
     query: Schema.String,
@@ -546,7 +557,11 @@ export const Message = UiSchema.TaggedEnum({
   ClickedForwardedFrom: { forward: ForwardInfo },
   FoundForwardTarget: { accountId: Schema.String, target: ForwardTarget },
   UpdatedChatQuery: { value: Schema.String },
-  ChatSearchPaused: { chatId: Schema.String, query: Schema.String },
+  ChatSearchPaused: {
+    chatId: Schema.String,
+    query: Schema.String,
+    entered: Schema.optional(Schema.Boolean),
+  },
   FoundInChat: {
     chatId: Schema.String,
     query: Schema.String,
@@ -615,9 +630,27 @@ export const Message = UiSchema.TaggedEnum({
   ClosedSettings: {},
   ToggledGhost: {},
   ToggledGhostChat: { chatId: Schema.String },
+  // The switch of the person a chat is with (ghost.ts).
+  ClickedGhostWith: {},
+  ChoseGhostWith: {
+    chatId: Schema.String,
+    choice: Schema.Literals(['General', 'Always', 'Never']),
+  },
+  // Someone the online status is to be hidden from, or shown again to.
+  FoundOnlineChange: {
+    accountId: Schema.String,
+    chatId: Schema.String,
+    hidden: Schema.Boolean,
+  },
+  HidOnline: {
+    chatId: Schema.String,
+    hidden: Schema.Boolean,
+    changed: Schema.Boolean,
+  },
   ToggledStreamer: {},
   ToggledBackgroundDownload: {},
   ToggledNativePush: {},
+  ToggledStayConnected: {},
   // Notifications in the browser (Web Push, docs/plans/web-push.md).
   ToggledNotifications: {},
   EnabledNotifications: {},

@@ -343,23 +343,26 @@ describe('one chat list for every network', () => {
         // Polls, in private chats too.
         .expect(HtmlLocator.role('button', { name: 'Create poll' }))
         .toExist()
-        .expect(HtmlLocator.role('switch'))
-        .toBeAbsent()
+        // Ghost mode is on every network.
+        .expect(HtmlLocator.role('switch', { name: 'Ghost mode here' }))
+        .toExist()
     }).pipe(Effect.scoped, Effect.runSync)
   })
 
   test('a chat’s menu shows only where it has an entry', () => {
-    // Mute alone on Slack; Google Chat has none of what the menu lists.
-    for (const [network, there] of [
-      ['slack', true],
-      ['googlechat', false],
+    // Google Chat has ghost mode alone, as every network has; a shell that
+    // reports nothing of it leaves the menu empty.
+    for (const [reported, there] of [
+      [[], true],
+      [[{ network: 'googlechat', features: ['photos'] }], false],
     ] as const) {
       Effect.gen(function* () {
         const s = yield* HtmlScene.make(App, {})
         const menu = s
           .given(
             UiStruct.evolve(both, {
-              accounts: () => [{ ...whatsapp, network }],
+              accounts: () => [{ ...whatsapp, network: 'googlechat' as const }],
+              reportedFeatures: () => reported,
               selectedAccountId: () => 'wa',
               maybeOpenChatId: () => Option.some('wa:1'),
               faces: all => all.filter(known => known.id === 'wa:1'),
@@ -369,8 +372,7 @@ describe('one chat list for every network', () => {
           .expectMount(EmojiField({ text: '' }))
           .expect(HtmlLocator.role('button', { name: 'Chat menu' }))
         if (there) {
-          // Slack has voice messages too.
-          menu.toExist().expectMount(RecordButton({}))
+          menu.toExist()
         } else {
           menu.toBeAbsent()
         }

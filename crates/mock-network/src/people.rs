@@ -20,13 +20,18 @@
 use std::collections::BTreeSet;
 
 use async_trait::async_trait;
-use crm_chat_core::{ChatKind, ChatPreview, Person, PersonAction, Relation};
-use crm_chat_network::{Error, People, Result};
+use crm_chat_core::{
+    ChatKind, ChatPreview, GroupMember, MemberPage, MemberRole, Person, PersonAction, Relation,
+};
+use crm_chat_network::{Error, GroupMembers, People, Result};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
 use crate::world::{keys, name_of, ChatData, State, Who, A, B, C};
 use crate::{MockNetwork, MockPeer};
+
+/// Members of a group per page: few, so that the page asks for more.
+const MEMBER_PAGE: usize = 50;
 
 /// Someone the network finds: B, C and the made-up people.
 pub(crate) struct Someone {
@@ -328,6 +333,50 @@ fn rank(found: &Someone, query: &str) -> Option<u8> {
         Some(3)
     } else {
         None
+    }
+}
+
+/// The first member made the group; the rest are ordinary ones.
+#[async_trait]
+impl GroupMembers for MockNetwork {
+    async fn group_members(
+        &self,
+        id: &str,
+        chat_id: &str,
+        from: Option<&str>,
+    ) -> Result<MemberPage> {
+        let (key, _) = self.chat(id, chat_id)?;
+        let from: usize = from.and_then(|from| from.parse().ok()).unwrap_or(0);
+        self.read(|state| {
+            let chat = state.chat(&key)?;
+            if chat.kind != ChatKind::Group {
+                return Err(Error::new("The mock lists the members of groups only"));
+            }
+            let members = chat
+                .members
+                .iter()
+                .enumerate()
+                .skip(from)
+                .take(MEMBER_PAGE)
+                .map(|(at, member)| {
+                    let mut person = person(state, Who::device(id), member);
+                    if member == A {
+                        person.relation = Relation::Me;
+                    }
+                    let role = if at == 0 {
+                        MemberRole::Owner
+                    } else {
+                        MemberRole::Member
+                    };
+                    GroupMember { person, role }
+                })
+                .collect();
+            let next = from + MEMBER_PAGE;
+            Ok(MemberPage {
+                members,
+                next: (next < chat.members.len()).then(|| next.to_string()),
+            })
+        })
     }
 }
 

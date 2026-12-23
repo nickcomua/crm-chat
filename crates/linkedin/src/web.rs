@@ -112,6 +112,14 @@ struct Page {
     instance: String,
 }
 
+/// Where a heartbeat stands among a connection's ([`Web::beat`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Beat {
+    First,
+    Further,
+    Last,
+}
+
 pub struct Web {
     browser: Browser,
     site: Url,
@@ -351,11 +359,11 @@ impl Web {
     }
 
     /// Tells LinkedIn once a minute that the connection is in use, as its
-    /// client does while it is open.
-    pub async fn beat(&self, session: &str, me: &str, first: bool) -> Result<(), Failed> {
+    /// client does while it is open; the last one says that it no longer is.
+    pub async fn beat(&self, session: &str, me: &str, beat: Beat) -> Result<(), Failed> {
         let body = json!({
-            "isFirstHeartbeat": first,
-            "isLastHeartbeat": false,
+            "isFirstHeartbeat": beat == Beat::First,
+            "isLastHeartbeat": beat == Beat::Last,
             "realtimeSessionId": session,
             "mpName": "voyager-web",
             "mpVersion": self.version(),

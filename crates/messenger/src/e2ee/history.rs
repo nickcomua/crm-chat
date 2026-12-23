@@ -401,6 +401,38 @@ impl History {
         }
     }
 
+    /// The newest messages holding `text`, newest first; in one chat, from
+    /// one person, when given.
+    pub fn holding(
+        &self,
+        text: &str,
+        chat: Option<&ChatId>,
+        sender: Option<&str>,
+        limit: usize,
+    ) -> Vec<Message> {
+        let mut found: Vec<&Message> = self
+            .chats
+            .iter()
+            .filter(|(id, _)| chat.is_none_or(|chat| chat == *id))
+            .flat_map(|(_, messages)| messages.values())
+            .filter(|m| !m.deleted && !m.service && !m.unreadable && !m.text.is_empty())
+            .filter(|m| sender.is_none_or(|sender| m.sender_id == sender))
+            .filter(|m| crm_chat_network::holds(&m.text, text))
+            .collect();
+        found.sort_by_key(|m| std::cmp::Reverse((m.timestamp_ms, &m.id)));
+        found.truncate(limit);
+        found.into_iter().map(|m| self.with_quote(m)).collect()
+    }
+
+    /// Everyone who wrote in a chat.
+    pub fn writers(&self, chat: &ChatId) -> std::collections::BTreeSet<String> {
+        let messages = self.chats.get(chat).into_iter().flat_map(BTreeMap::values);
+        messages
+            .filter(|m| !m.sender_id.is_empty())
+            .map(|m| m.sender_id.clone())
+            .collect()
+    }
+
     /// The message, with the text it answers when that came only later.
     fn with_quote(&self, message: &Message) -> Message {
         let mut message = message.clone();
@@ -471,6 +503,29 @@ mod tests {
             location: None,
             contacts: Vec::new(),
         }
+    }
+
+    #[test]
+    fn a_text_is_found_whatever_its_case_newest_first() {
+        let dir = temp();
+        let mut history = History::open(&dir).unwrap();
+        for (id, at, text) in [("a", 1, "Кава о 9"), ("b", 2, "чай"), ("c", 3, "КАВА?")]
+        {
+            history.insert(Message {
+                text: text.into(),
+                ..message(id, at)
+            });
+        }
+        let chat = message("a", 1).chat_id;
+        let found = |text: &str, chat: Option<&ChatId>, sender: Option<&str>| {
+            let found = history.holding(text, chat, sender, 9);
+            found.into_iter().map(|m| m.id).collect::<Vec<_>>()
+        };
+        assert_eq!(found("кава", None, None), ["c", "a"]);
+        assert_eq!(found("кава", Some(&chat), Some("nobody")).len(), 0);
+        let sender = history.writers(&chat).into_iter().next().unwrap();
+        assert_eq!(found("", Some(&chat), Some(&sender)), ["c", "b", "a"]);
+        std::fs::remove_dir_all(dir).unwrap();
     }
 
     #[test]

@@ -93,7 +93,7 @@ if (!existsSync(process.env.CRM_CHAT_MOCK_HOST ?? '')) {
 }
 const mock = await mockCapabilities()
 const names = Array.isArray(mock) ? mock : (mock.names ?? mock.capabilities ?? [])
-const has = new Set([...names, 'secondSession', 'thirdAccount', 'peerOffline', 'deleteForBoth', 'spareLogin', 'loginPhone', 'loginEmail', 'mediaCaptions', 'chatTimer'])
+const has = new Set([...names, 'secondSession', 'thirdAccount', 'peerOffline', 'deleteForBoth', 'spareLogin', 'loginPhone', 'loginEmail', 'mediaCaptions', 'chatTimer', 'albumMessages', 'mixedFiles'])
 /** Why a capability is missing in this run, by name. */
 const missing = new Map()
 // No push service but Android's (decision 7): the desktop and web shells
@@ -101,6 +101,9 @@ const missing = new Map()
 if (shell !== 'android') {
   for (const name of ['push', 'nativePush', 'pushContent', 'readPush']) missing.set(name, `the ${shell} shell has no push service`)
 }
+// Only Android's app stays connected with no page (StayConnected.kt), and
+// only the network half asks what its service asks.
+missing.set('news', 'the closed app is checked in the network half')
 // The page logs into the network the mock poses as the way that network
 // does: Telegram's page has no login window.
 if (pose === 'telegram') missing.set('loginWindow', "the page's Telegram login has no login window (the mock poses as Telegram)")

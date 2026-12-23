@@ -9,6 +9,7 @@ import { bioSteps, bioUiSteps } from './bio.mjs'
 import { ownAppSteps } from './own-app.mjs'
 import { settingsSteps, settingsUiSteps } from './settings.mjs'
 import { carrier } from './carrier.mjs'
+import { sims } from './sims.mjs'
 import { chatListSteps } from './chat-list.mjs'
 import { contactSteps } from './contacts.mjs'
 import { extrasSteps } from './extras.mjs'
@@ -84,7 +85,7 @@ const make = (sentence, run, origin) => ({
 /** Every binding, shared first. */
 export const bindings = [
   ...[...shared, ...stories, ...ownPhotoSteps, ...bioSteps, ...settingsSteps, ...rightsSteps, ...sendingSteps, ...serviceLineSteps].map(([sentence, run]) => make(sentence, run, 'shared')),
-  ...[...uiOnly, ...bioUiSteps, ...serviceLineUiSteps, ...settingsUiSteps, ...ownAppSteps, ...laterSteps, ...extrasSteps, ...offersSteps, ...contactSteps, ...sharing, ...googleMessages, ...carrier, ...firstLogin, ...pasting, ...heavySteps, ...chatListSteps].map(([sentence, run]) => make(sentence, run, 'ui-only')),
+  ...[...uiOnly, ...bioUiSteps, ...serviceLineUiSteps, ...settingsUiSteps, ...ownAppSteps, ...laterSteps, ...extrasSteps, ...offersSteps, ...contactSteps, ...sharing, ...googleMessages, ...carrier, ...sims, ...firstLogin, ...pasting, ...heavySteps, ...chatListSteps].map(([sentence, run]) => make(sentence, run, 'ui-only')),
 ]
 
 /** The bindings a step's text matches. */

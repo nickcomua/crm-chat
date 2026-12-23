@@ -7,7 +7,7 @@
 //! desktop shell's test `the_mock_poses_as_the_networks_are` (dispatch.rs)
 //! holds each row against the real client. Telegram has no row: posing as
 //! it, the mock has everything, for the scenarios of what only one other
-//! network has.
+//! network has; but it is searched as one types, as Telegram is.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::OnceLock;
@@ -30,11 +30,16 @@ pub fn table() -> &'static BTreeMap<String, Pose> {
     })
 }
 
+/// What only a phone's own texts have; Telegram, which is not in the table
+/// for having all the rest, has neither.
+const PHONE_ONLY: &[&str] = &[vocabulary::CARRIER_TEXTS, vocabulary::SIM_CARDS];
+
 /// Whether the network has the capability, by its vocabulary name.
 pub fn has(network: Network, name: &str) -> bool {
-    table()
-        .get(network.as_str())
-        .is_none_or(|pose| pose.capabilities.contains(name))
+    match table().get(network.as_str()) {
+        Some(pose) => pose.capabilities.contains(name),
+        None => !PHONE_ONLY.contains(&name) && name != vocabulary::SEARCH_ON_ENTER,
+    }
 }
 
 const LOGINS: &[LoginKind] = &[

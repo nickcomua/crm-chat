@@ -10,7 +10,9 @@ use crm_chat_account_kit::{
     async_trait, files, Accounts, Client, DeleteScope, End, Features, Hub, Identity, OutFile,
     Outgoing, Protocol, Sent,
 };
-use crm_chat_core::{Activity, BioRule, MediaKind, Person, PersonAction, PhotoPage, Relation};
+use crm_chat_core::{
+    Activity, BioRule, MediaKind, MemberPage, Person, PersonAction, PhotoPage, Relation,
+};
 use crm_chat_network::paste::Wanted;
 use crm_chat_network::{Error, LoginKind, LoginPage, Result, WindowLogin};
 use crm_chat_web_session::{now, Session};
@@ -107,6 +109,7 @@ static FEATURES: Features = Features {
     people: true,
     // The picture someone has now, large: X keeps no earlier ones.
     photos: true,
+    group_members: true,
     own_bio: Some(BioRule::lines(160)),
     ..Features::NONE
 };
@@ -474,8 +477,10 @@ impl Online {
             }
             let mut photo = None;
             let mut names = Vec::new();
+            let mut people = Vec::new();
             for (person, name, picture) in xchat::people(detail) {
                 self.hub.person(&person, &name)?;
+                people.push(person.clone());
                 if person == self.hub.me() {
                     continue;
                 }
@@ -510,6 +515,9 @@ impl Online {
                 }
                 row.date = row.date.max(last.at);
                 row.extra["locked"] = json!(locked);
+                if !people.is_empty() {
+                    row.extra["people"] = json!(people);
+                }
             })?;
             for note in notes {
                 if self.hub.find_message(&id, &note.id)?.is_some() {
@@ -674,9 +682,13 @@ impl Online {
         };
         self.hub.chat(id, |row| {
             let locked = row.extra["locked"].take();
+            let people = row.extra["people"].take();
             convert::chat(row, conversation, me, &names);
             if locked == true {
                 row.extra["locked"] = locked;
+            }
+            if row.extra["people"].is_null() {
+                row.extra["people"] = people;
             }
             if !row.group {
                 row.photo = photo.or(row.photo);
@@ -690,6 +702,12 @@ impl Online {
         if self.hub.find_chat(chat)?.is_some_and(|row| !row.left) {
             return Ok(true);
         }
+        self.ask_for(chat).await?;
+        Ok(self.hub.find_chat(chat)?.is_some_and(|row| !row.left))
+    }
+
+    /// Lists a chat as X has it now, with the people in it.
+    async fn ask_for(&self, chat: &str) -> Result<(), Failed> {
         let path = format!("conversation/{chat}");
         let asked = with(&[("context", "FETCH_DM_CONVERSATION")]);
         let mut answer = self.web.get(&path, &asked).await?;
@@ -702,7 +720,7 @@ impl Online {
         for (id, conversation) in page["conversations"].as_object().into_iter().flatten() {
             self.list(id, conversation)?;
         }
-        Ok(self.hub.find_chat(chat)?.is_some_and(|row| !row.left))
+        Ok(())
     }
 
     async fn happened(&self, kind: &str, entry: &Value, new: bool) -> Result<(), Failed> {
@@ -1015,6 +1033,26 @@ impl Client for Online {
             .known(user)
             .ok_or_else(|| Error::new("X has not shown this person here yet"))?;
         self.someone(&known)
+    }
+
+    /// As X has them now; of a chat only X Chat has, as it was last listed.
+    async fn group_members(&self, chat: &str, _from: Option<&str>) -> Result<MemberPage> {
+        if !self.told(chat, "only") {
+            self.done(self.ask_for(chat).await)?;
+        }
+        let row = self.hub.find_chat(chat)?;
+        let people = row.map(|mut row| row.extra["people"].take());
+        let people: Vec<String> = people
+            .and_then(|people| serde_json::from_value(people).ok())
+            .filter(|people: &Vec<String>| !people.is_empty())
+            .ok_or_else(|| Error::new("X did not say who is in this group"))?;
+        let mut members = self.hub.members(&people)?;
+        for member in &mut members {
+            if let Some(known) = self.known(&member.person.user) {
+                member.person = self.someone(&known)?;
+            }
+        }
+        Ok(MemberPage::whole(members))
     }
 
     /// As X last told of this account: it comes with every conversation.

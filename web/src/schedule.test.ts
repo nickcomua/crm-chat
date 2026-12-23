@@ -9,7 +9,14 @@ import { type ChatLine, LiveEvent, Presence, type StoredFace } from './chatFace'
 import { EmojiField } from './emojiField'
 import { initialExtras } from './extrasSchema'
 import { SwipeGestures } from './gestures'
-import { App, Message, type Model, SendMessage, initialModel } from './main'
+import {
+  App,
+  Message,
+  type Model,
+  SaveDraft,
+  SendMessage,
+  initialModel,
+} from './main'
 import { RecordButton } from './recordButton'
 import {
   DeleteScheduled,
@@ -315,12 +322,17 @@ test('Schedule message picks a time, and the message waits in the scheduled list
 test('Send when online schedules it for when the user is online', () => {
   Effect.gen(function* () {
     const s = yield* Story.make(App, {})
-    s.given(openAnn('ping'))
+    // The network has it as the draft: that goes at once (closing.feature).
+    s.given(openAnn('ping', { draft: 'ping' }))
       .send(Message.OpenedSendMenu({ x: 300, y: 500 }))
       .send(Message.ClickedSendWhenOnline())
     expect(pendingArgs(s, 'SendMessage')).toMatchObject([
       { text: 'ping', options: { schedule: { _tag: 'WhenOnline' } } },
     ])
+    expect(pendingArgs(s, 'SaveDraft')).toEqual([
+      { accountId: 'a', chatId: 'a:1', text: '' },
+    ])
+    s.resolve(SaveDraft, Message.CompletedSaveDraft())
     s.resolve(
       SendMessage,
       Message.SentMessage({

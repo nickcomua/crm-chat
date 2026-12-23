@@ -27,6 +27,8 @@
 //! | `markUnread` | [`MarkUnread`](crate::MarkUnread) | yes |
 //! | `autoDelete` | [`AutoDelete`](crate::AutoDelete) | yes |
 //! | `search` | [`Search`](crate::Search) | yes |
+//! | `wholeSearch` | [`Search::whole`](crate::Search::whole) | yes |
+//! | `searchOnEnter` | [`Search::on_enter`](crate::Search::on_enter) | yes |
 //! | `jump` | [`Jump`](crate::Jump) | |
 //! | `polls` | [`Polls`](crate::Polls) | yes |
 //! | `quizzes` | [`Polls::quizzes`](crate::Polls::quizzes) | |
@@ -42,6 +44,7 @@
 //! | `comments` | [`Comments`](crate::Comments) | |
 //! | `join` | [`Joining`](crate::Joining) | |
 //! | `groupAdmin` | [`GroupAdmin`](crate::GroupAdmin) | yes |
+//! | `groupMembers` | [`GroupMembers`](crate::GroupMembers) | yes |
 //! | `profile` | [`Profiles`](crate::Profiles) | yes |
 //! | `savedMessages` | [`SavedMessages`](crate::SavedMessages) | yes |
 //! | `savedTopics` | [`SavedTopics`](crate::SavedTopics) | yes |
@@ -61,6 +64,7 @@
 //! | `ownPhotos` | [`OwnPhotos`](crate::OwnPhotos) | yes |
 //! | `ownBio` | [`OwnBio`](crate::OwnBio) | yes |
 //! | `carrierTexts` | [`CarrierTexts`](crate::CarrierTexts) | yes |
+//! | `simCards` | [`SimCards`](crate::SimCards) | yes |
 //! | `speechToText` | [`SpeechToText`](crate::SpeechToText) | yes |
 //! | `writeRules` | [`WriteRules`](crate::WriteRules) | yes |
 //! | `moderation` | [`Moderation`](crate::Moderation) | yes |
@@ -106,6 +110,7 @@
 //! | `voice` | `MediaKind::Voice` in [`Network::sendable`] | yes |
 //! | `roundVideo` | `MediaKind::VideoNote` in [`Network::sendable`] | yes |
 //! | `push` | [`Network::pushes`] | |
+//! | `news` | [`Network::has_news`] | |
 //! | `nativePush` | [`Network::fcm_sender`] is `Some` | |
 //! | `pushContent` | [`Network::push_content`] | |
 //! | `readPush` | [`Network::read_push`] | |
@@ -124,7 +129,7 @@
 //! | `loginWindow` | `LoginKind::Window` in [`Network::login_kinds`] | |
 //! | `loginKeys` | `LoginKind::Keys` in [`Network::login_kinds`] | |
 //!
-//! Ten names are not the network's but the test run's ([`TEST_ONLY`]):
+//! Some names are not the network's but the test run's ([`TEST_ONLY`]):
 //! `secondSession` (the run has a second session of A, "A elsewhere"),
 //! `thirdAccount` (the run has a third account, for strangers),
 //! `peerOffline` (B going offline takes all of B offline: no other device
@@ -137,8 +142,11 @@
 //! `can_delete_for_all`), `spareLogin` (the run may lose a session of A: it
 //! can make a spare one, or `allow_logout`), `loginPhone` (the run knows a
 //! number to log in by), `loginEmail` (the account of that number, or another,
-//! logs in by a code sent to an e-mail address) and `mediaCaptions` (words sent with a photo stay with
-//! it; Instagram sends them as a message of their own). The network-half
+//! logs in by a code sent to an e-mail address), `mediaCaptions` (words sent
+//! with a photo stay with it; Instagram sends them as a message of their own),
+//! `chatTimer` (B can set the chat's timer in the test), `albumMessages` (each
+//! photo of an album is a message of its own) and `mixedFiles` (one message
+//! can hold files of different kinds). The network-half
 //! configuration adds them (`peer::NetworkRun`), never
 //! [`Capabilities::of`].
 //!
@@ -168,6 +176,8 @@ pub const MUTE: &str = "mute";
 pub const MARK_UNREAD: &str = "markUnread";
 pub const AUTO_DELETE: &str = "autoDelete";
 pub const SEARCH: &str = "search";
+pub const WHOLE_SEARCH: &str = "wholeSearch";
+pub const SEARCH_ON_ENTER: &str = "searchOnEnter";
 pub const JUMP: &str = "jump";
 pub const POLLS: &str = "polls";
 pub const QUIZZES: &str = "quizzes";
@@ -201,7 +211,9 @@ pub const MATCH_CONTACTS: &str = "matchContacts";
 pub const PROFILE_PHOTOS: &str = "profilePhotos";
 pub const OWN_PHOTOS: &str = "ownPhotos";
 pub const OWN_BIO: &str = "ownBio";
+pub const GROUP_MEMBERS: &str = "groupMembers";
 pub const CARRIER_TEXTS: &str = "carrierTexts";
+pub const SIM_CARDS: &str = "simCards";
 pub const SPEECH_TO_TEXT: &str = "speechToText";
 pub const WRITE_RULES: &str = "writeRules";
 pub const MODERATION: &str = "moderation";
@@ -242,11 +254,13 @@ pub const DICE: &str = "dice";
 pub const SILENT: &str = "silent";
 pub const SERVICE_LINES: &str = "serviceLines";
 pub const GHOST: &str = "ghost";
+pub const HIDE_ONLINE: &str = "hideOnline";
 pub const PHOTOS: &str = "photos";
 pub const FILES: &str = "files";
 pub const VOICE: &str = "voice";
 pub const ROUND_VIDEO: &str = "roundVideo";
 pub const PUSH: &str = "push";
+pub const NEWS: &str = "news";
 pub const NATIVE_PUSH: &str = "nativePush";
 pub const PUSH_CONTENT: &str = "pushContent";
 pub const READ_PUSH: &str = "readPush";
@@ -292,8 +306,14 @@ pub const MEDIA_CAPTIONS: &str = "mediaCaptions";
 /// own timer shows (`Message::expires`).
 pub const CHAT_TIMER: &str = "chatTimer";
 
+/// Test-only: each photo of an album is a message of its own, counted unread.
+/// On Discord an album is one message.
+pub const ALBUM_MESSAGES: &str = "albumMessages";
+/// Test-only: one message can hold files of different kinds.
+pub const MIXED_FILES: &str = "mixedFiles";
+
 /// The names a test run adds, never a network.
-pub const TEST_ONLY: [&str; 10] = [
+pub const TEST_ONLY: &[&str] = &[
     SECOND_SESSION,
     THIRD_ACCOUNT,
     PEER_OFFLINE,
@@ -304,10 +324,12 @@ pub const TEST_ONLY: [&str; 10] = [
     LOGIN_PHONE,
     LOGIN_EMAIL,
     MEDIA_CAPTIONS,
+    ALBUM_MESSAGES,
+    MIXED_FILES,
 ];
 
 /// Every name, in the table's order.
-pub const ALL: [&str; 112] = [
+pub const ALL: &[&str] = &[
     EDIT,
     DELETE,
     DELETE_FOR_ALL,
@@ -324,6 +346,8 @@ pub const ALL: [&str; 112] = [
     MARK_UNREAD,
     AUTO_DELETE,
     SEARCH,
+    WHOLE_SEARCH,
+    SEARCH_ON_ENTER,
     JUMP,
     POLLS,
     QUIZZES,
@@ -357,7 +381,9 @@ pub const ALL: [&str; 112] = [
     PROFILE_PHOTOS,
     OWN_PHOTOS,
     OWN_BIO,
+    GROUP_MEMBERS,
     CARRIER_TEXTS,
+    SIM_CARDS,
     SPEECH_TO_TEXT,
     WRITE_RULES,
     MODERATION,
@@ -398,11 +424,13 @@ pub const ALL: [&str; 112] = [
     SILENT,
     SERVICE_LINES,
     GHOST,
+    HIDE_ONLINE,
     PHOTOS,
     FILES,
     VOICE,
     ROUND_VIDEO,
     PUSH,
+    NEWS,
     NATIVE_PUSH,
     PUSH_CONTENT,
     READ_PUSH,
@@ -424,7 +452,7 @@ pub const ALL: [&str; 112] = [
 
 /// The page's `FEATURES` (`web/src/networks.ts`), in its order: the names
 /// the page's feature list is made of.
-pub const PAGE_FEATURES: [&str; 72] = [
+pub const PAGE_FEATURES: &[&str] = &[
     POLLS,
     ALBUMS,
     LOCATIONS,
@@ -445,8 +473,12 @@ pub const PAGE_FEATURES: [&str; 72] = [
     AUTO_DELETE,
     FIRST_MESSAGE,
     GHOST,
+    HIDE_ONLINE,
+    PRESENCE,
     KEPT,
     SEARCH,
+    WHOLE_SEARCH,
+    SEARCH_ON_ENTER,
     PROFILE,
     SAVED_TOPICS,
     REQUESTS,
@@ -457,7 +489,9 @@ pub const PAGE_FEATURES: [&str; 72] = [
     PROFILE_PHOTOS,
     OWN_PHOTOS,
     OWN_BIO,
+    GROUP_MEMBERS,
     CARRIER_TEXTS,
+    SIM_CARDS,
     SPEECH_TO_TEXT,
     WRITE_RULES,
     MODERATION,
@@ -508,7 +542,7 @@ impl Capabilities {
     pub fn of<N: Network + ?Sized>(network: &N) -> Self {
         let sendable = network.sendable();
         let logins = network.login_kinds();
-        let pairs: [(&'static str, bool); 112] = [
+        let pairs = [
             (EDIT, network.edits().is_some()),
             (DELETE, network.deletes().is_some()),
             (
@@ -528,6 +562,14 @@ impl Capabilities {
             (MARK_UNREAD, network.mark_unread().is_some()),
             (AUTO_DELETE, network.auto_delete().is_some()),
             (SEARCH, network.search().is_some()),
+            (
+                WHOLE_SEARCH,
+                network.search().is_some_and(|search| search.whole()),
+            ),
+            (
+                SEARCH_ON_ENTER,
+                network.search().is_some_and(|search| search.on_enter()),
+            ),
             (JUMP, network.jump().is_some()),
             (POLLS, network.polls().is_some()),
             (QUIZZES, network.polls().is_some_and(|p| p.quizzes())),
@@ -566,7 +608,9 @@ impl Capabilities {
             (PROFILE_PHOTOS, network.photos_of().is_some()),
             (OWN_PHOTOS, network.own_photos().is_some()),
             (OWN_BIO, network.bio().is_some()),
+            (GROUP_MEMBERS, network.member_lists().is_some()),
             (CARRIER_TEXTS, network.carrier_text().is_some()),
+            (SIM_CARDS, network.sims().is_some()),
             (SPEECH_TO_TEXT, network.speech().is_some()),
             (WRITE_RULES, network.write_rules().is_some()),
             (MODERATION, network.moderation().is_some()),
@@ -634,11 +678,18 @@ impl Capabilities {
             (SILENT, network.sends_silently()),
             (SERVICE_LINES, network.tells_service()),
             (GHOST, network.ghost()),
+            (
+                HIDE_ONLINE,
+                network
+                    .online_status()
+                    .is_some_and(|online| online.hides_online()),
+            ),
             (PHOTOS, sendable.contains(&MediaKind::Photo)),
             (FILES, sendable.contains(&MediaKind::Document)),
             (VOICE, sendable.contains(&MediaKind::Voice)),
             (ROUND_VIDEO, sendable.contains(&MediaKind::VideoNote)),
             (PUSH, network.pushes()),
+            (NEWS, network.has_news()),
             (NATIVE_PUSH, network.fcm_sender().is_some()),
             (PUSH_CONTENT, network.push_content()),
             (READ_PUSH, network.read_push()),
@@ -700,7 +751,8 @@ impl Capabilities {
     /// page's order.
     pub fn page_features(&self) -> Vec<&'static str> {
         PAGE_FEATURES
-            .into_iter()
+            .iter()
+            .copied()
             .filter(|name| self.has(name))
             .collect()
     }
@@ -716,7 +768,7 @@ mod tests {
     fn names_are_unique() {
         assert_eq!(ALL.iter().collect::<BTreeSet<_>>().len(), ALL.len());
         for name in PAGE_FEATURES {
-            assert!(ALL.contains(&name), "{name} is not in the vocabulary");
+            assert!(ALL.contains(name), "{name} is not in the vocabulary");
         }
     }
 
@@ -747,16 +799,16 @@ mod tests {
         let capabilities = Capabilities::of(&Bare::default());
         assert_eq!(
             capabilities.names().collect::<Vec<_>>(),
-            ["files", "loginQr", "photos"]
+            ["files", "ghost", "loginQr", "photos"]
         );
         // The trait's own: a network that takes neither says so.
-        assert_eq!(capabilities.page_features(), ["photos", "files"]);
+        assert_eq!(capabilities.page_features(), ["photos", "files", "ghost"]);
     }
 
     #[test]
     fn a_network_with_everything_has_every_name() {
         let capabilities = Capabilities::of(&Everything::default());
-        for name in ALL {
+        for name in ALL.iter().copied() {
             assert!(capabilities.has(name), "{name} missing");
         }
         assert_eq!(capabilities.page_features(), PAGE_FEATURES);
@@ -765,7 +817,7 @@ mod tests {
     #[test]
     fn test_only_names_come_from_the_run() {
         for name in TEST_ONLY {
-            assert!(!ALL.contains(&name), "{name} is a network's name");
+            assert!(!ALL.contains(name), "{name} is a network's name");
         }
         let network = Capabilities::of(&Everything::default());
         assert!(!network.has(SECOND_SESSION));

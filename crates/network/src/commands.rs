@@ -18,6 +18,7 @@ pub const COMMANDS: &[&str] = &[
     "set_role",
     "set_refused",
     "set_slow_mode",
+    "hide_online",
     // The account's settings (`settings.rs`).
     "devices",
     "end_device",
@@ -399,6 +400,11 @@ async fn call(n: &dyn Network, command: &str, a: &Args<'_>) -> Result<Value> {
         "whole_message" => json(
             has(n.articles(), v::ARTICLES)?
                 .whole_message(&a.id()?, &a.chat()?, &a.message()?)
+                .await?,
+        ),
+        "hide_online" => json(
+            has(n.online_status(), v::HIDE_ONLINE)?
+                .hide_online(&a.id()?, &a.chat()?, a.req("hidden")?)
                 .await?,
         ),
         "transcribe" => json(

@@ -65,7 +65,7 @@ fn presence_at(status: &enums::UserStatus, now: i32) -> Presence {
         enums::UserStatus::Recently(_) => Presence::Recently,
         enums::UserStatus::LastWeek(_) => Presence::LastWeek,
         enums::UserStatus::LastMonth(_) => Presence::LastMonth,
-        enums::UserStatus::Empty => Presence::Hidden,
+        enums::UserStatus::Empty => Presence::LongAgo,
     }
 }
 

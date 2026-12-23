@@ -15,13 +15,13 @@ use crm_chat_core::{
     BlockedPage, BotMenu, ButtonAnswer, Chat, ChatKey, ChatKeyboard, ChatKind, ChatPreview,
     ChatProfile, ChatTheme, CommentThread, Connection, Contact, ContactMatch, CustomEmoji,
     DetailChange, DeviceList, ForumTopic, Forward, ForwardTarget, FoundChat, FoundMessage, Joined,
-    LinkCard, LinkPreview, LinkTarget, LiveEvent, LivePoint, LiveShare, MediaKind, MemberRight,
-    Membership, Message, MessageDetails, MessageEffect, NewLocation, NewPoll, OwnDetails, Passkey,
-    PasswordChange, PasswordState, Person, PersonAction, PhotoPage, PostPage, Presence, PrivacyKey,
-    PrivacyRule, PrivacySetting, Proxy, ProxyKind, ProxyList, PushAddress, ReadBy, Receipt, Reply,
-    Role, SavedTopic, Schedule, SendOptions, Sender, SharedCount, SharedKind, SharedPage,
-    SpeechAllowance, StickerItem, StickerPack, StorageClear, StorageUse, Story, StoryAuthor,
-    TopicInfo, TopicPage, Transcript, Translation, Upload, WriteRule,
+    LinkCard, LinkPreview, LinkTarget, LiveEvent, LivePoint, LiveShare, MediaKind, MemberPage,
+    MemberRight, Membership, Message, MessageDetails, MessageEffect, NewLocation, NewPoll,
+    OwnDetails, Passkey, PasswordChange, PasswordState, Person, PersonAction, PhotoPage, PostPage,
+    Presence, PrivacyKey, PrivacyRule, PrivacySetting, Proxy, ProxyKind, ProxyList, PushAddress,
+    ReadBy, Receipt, Reply, Role, SavedTopic, Schedule, SendOptions, Sender, SharedCount,
+    SharedKind, SharedPage, SpeechAllowance, StickerItem, StickerPack, StorageClear, StorageUse,
+    Story, StoryAuthor, TopicInfo, TopicPage, Transcript, Translation, Upload, WriteRule,
 };
 
 use crate::capabilities::*;
@@ -63,6 +63,7 @@ pub fn preview(id: &str, unread: i32, muted: bool) -> ChatPreview {
         mentions: 0,
         carriage: None,
         closed: None,
+        sim: None,
     }
 }
 
@@ -379,6 +380,9 @@ impl Network for Everything {
     fn carrier_text(&self) -> Option<&dyn CarrierTexts> {
         Some(self)
     }
+    fn sims(&self) -> Option<&dyn SimCards> {
+        Some(self)
+    }
     fn speech(&self) -> Option<&dyn SpeechToText> {
         Some(self)
     }
@@ -389,6 +393,9 @@ impl Network for Everything {
         Some(self)
     }
     fn bio(&self) -> Option<&dyn OwnBio> {
+        Some(self)
+    }
+    fn member_lists(&self) -> Option<&dyn GroupMembers> {
         Some(self)
     }
     fn device_list(&self) -> Option<&dyn Devices> {
@@ -507,6 +514,9 @@ impl Network for Everything {
     }
     fn sendable(&self) -> &'static [MediaKind] {
         EVERYTHING_SENDS
+    }
+    fn has_news(&self) -> bool {
+        true
     }
     fn pushes(&self) -> bool {
         true
@@ -750,6 +760,9 @@ impl OnlineStatus for Everything {
     async fn set_online(&self, _: &str, _: bool) -> Result<()> {
         Err(no())
     }
+    fn hides_online(&self) -> bool {
+        true
+    }
 }
 
 #[async_trait]
@@ -805,6 +818,10 @@ impl AutoDelete for Everything {
 
 #[async_trait]
 impl Search for Everything {
+    fn on_enter(&self) -> bool {
+        true
+    }
+
     async fn search_chats(&self, _: &str, _: &str) -> Result<Vec<FoundChat>> {
         Err(no())
     }
@@ -1283,11 +1300,28 @@ impl OwnPhotos for Everything {
 }
 
 #[async_trait]
+impl SimCards for Everything {
+    async fn sim_cards(&self, _: &str, _: &str) -> Result<Vec<crm_chat_core::SimCard>> {
+        Err(no())
+    }
+    async fn set_sim_card(&self, _: &str, _: &str, _: &str) -> Result<ChatPreview> {
+        Err(no())
+    }
+}
+
+#[async_trait]
 impl CarrierTexts for Everything {
     async fn carrier_texts(&self, _: &str) -> Result<bool> {
         Err(no())
     }
     async fn set_carrier_texts(&self, _: &str, _: bool) -> Result<()> {
+        Err(no())
+    }
+}
+
+#[async_trait]
+impl GroupMembers for Everything {
+    async fn group_members(&self, _: &str, _: &str, _: Option<&str>) -> Result<MemberPage> {
         Err(no())
     }
 }
@@ -1588,11 +1622,10 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn ghost_and_dropping_connections_are_unsupported_by_default() {
+    async fn every_network_has_ghost_mode_and_drops_no_connection_by_itself() {
         let network = Bare::default();
-        assert!(!network.ghost());
-        let error = network.set_ghost("b", true).await.expect_err("no ghost");
-        assert!(error.text().contains("ghost"), "{error}");
+        assert!(network.ghost());
+        network.set_ghost("b", true).await.expect("ghost");
         assert!(network.drop_connections("b").await.is_err());
         assert!(network.network_changed("b").await.is_ok());
     }

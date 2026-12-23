@@ -36,16 +36,16 @@ use crm_chat_core::{
     ChatKeyboard, ChatPreview, ChatProfile, CommentThread, Connection, Contact, ContactMatch,
     CustomEmoji, ForumTopic, Forward, ForwardHow, ForwardTarget, FoundChat, FoundMessage,
     FoundPage, Joined, LinkCard, LinkPreview, LinkTarget, LiveEvent, LivePoint, LiveShare,
-    MediaKind, MemberRight, Membership, Message, MessageActions, MessageDetails, MessageEffect,
-    NewLocation, NewPoll, NoticeGroup, PeoplePage, Person, PersonAction, PhotoPage, PostPage,
-    Presence, PushAddress, ReadBy, Role, SavedTopic, Schedule, SearchQuery, SendOptions, Sender,
-    SharedCount, SharedKind, SharedPage, SpeechAllowance, StickerItem, StickerPack, Story,
+    MediaKind, MemberPage, MemberRight, Membership, Message, MessageActions, MessageDetails,
+    MessageEffect, NewLocation, NewPoll, NoticeGroup, PeoplePage, Person, PersonAction, PhotoPage,
+    PostPage, Presence, PushAddress, ReadBy, Role, SavedTopic, Schedule, SearchQuery, SendOptions,
+    Sender, SharedCount, SharedKind, SharedPage, SpeechAllowance, StickerItem, StickerPack, Story,
     StoryAuthor, TopicInfo, TopicPage, Transcript, Translation, Upload, WriteRule,
 };
 use crm_chat_network::{
     Albums, ApproveLogin, Archive, Articles, AutoDelete, Backfill, Bots, Checklists, CloneLogin,
     Comments, Contacts, CustomEmojis, DeleteChats, DeletedMessages, Deletes, Details, Edits,
-    Effects, Error, Forums, Forwards, GroupAdmin, Joining, Jump, LinkCards, Listened,
+    Effects, Error, Forums, Forwards, GroupAdmin, GroupMembers, Joining, Jump, LinkCards, Listened,
     LiveLocations, Locations, LoginInput, LoginKind, LoginMethod, MarkUnread, MatchContacts,
     MessagePins, Moderation, Mute, Network, OnlineStatus, OwnBio, OwnPhotos, People, PinChats,
     Polls, Posts, ProfilePhotos, Profiles, Readers, Resend, Result, SavedMessages, SavedTopics,
@@ -675,6 +675,9 @@ impl Network for Telegram {
     fn bio(&self) -> Option<&dyn OwnBio> {
         Some(self)
     }
+    fn member_lists(&self) -> Option<&dyn GroupMembers> {
+        Some(self)
+    }
     // The settings: network/settings.rs.
     fn device_list(&self) -> Option<&dyn crm_chat_network::Devices> {
         Some(self)
@@ -930,6 +933,10 @@ capability!(OwnPhotos {
     fn delete_chat_photo(&self, id: &str, chat_id: &str, photo: &str) -> PhotoPage;
 });
 
+capability!(GroupMembers {
+    fn group_members(&self, id: &str, chat_id: &str, from: Option<&str>) -> MemberPage;
+});
+
 capability!(OwnBio {
     fn own_bio(&self, id: &str) -> BioText;
     fn own_bio_now(&self, id: &str) -> BioText;
@@ -1159,6 +1166,14 @@ impl OnlineStatus for Telegram {
     async fn set_online(&self, id: &str, online: bool) -> Result<()> {
         let online = online && !self.ghost_on(id);
         Ok(self.client.set_online(id, online).await?)
+    }
+
+    fn hides_online(&self) -> bool {
+        true
+    }
+
+    async fn hide_online(&self, id: &str, chat_id: &str, hidden: bool) -> Result<bool> {
+        Ok(self.client.hide_online(id, chat_id, hidden).await?)
     }
 }
 

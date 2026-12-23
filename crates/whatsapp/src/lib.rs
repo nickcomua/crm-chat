@@ -37,6 +37,7 @@ mod progress;
 mod push;
 pub mod qr;
 mod renewal;
+mod search;
 mod session;
 mod stickers;
 mod store;

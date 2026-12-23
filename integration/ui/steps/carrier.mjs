@@ -51,6 +51,8 @@ const textOf = async (w, wanted, what) =>
 export const carrier = [
   ['the Google Messages chat with B goes by SMS', async w => goes(w, { carriage: 'Sms' })],
   ['the Google Messages chat with B goes by RCS', async w => goes(w, { carriage: 'Rcs' })],
+  ["RCS is turned off on A's phone", async w => w.second.world('rcs', { on: false })],
+  ["RCS is turned on on A's phone", async w => w.second.world('rcs', { on: true })],
   ['the Google Messages chat with B takes no answers', async w => goes(w, { carriage: 'Sms', noReplies: true })],
   [
     'A opens the Google Messages chat with B',

@@ -92,6 +92,55 @@ pub struct ContactMatch {
     pub person: Person,
 }
 
+/// What someone is in a group, above an ordinary member.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum MemberRole {
+    #[default]
+    Member,
+    Admin,
+    /// Who made the group, or has it now.
+    Owner,
+}
+
+impl MemberRole {
+    fn is_member(&self) -> bool {
+        *self == Self::Member
+    }
+}
+
+/// Someone in a group.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct GroupMember {
+    #[serde(flatten)]
+    pub person: Person,
+    #[serde(default, skip_serializing_if = "MemberRole::is_member")]
+    pub role: MemberRole,
+}
+
+/// The people in a group: its owner and admins first, then in the
+/// network's own order.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct MemberPage {
+    pub members: Vec<GroupMember>,
+    /// Where the next page starts; none after the last.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub next: Option<String>,
+}
+
+impl MemberPage {
+    /// Everyone at once, for a network that has its groups' members whole.
+    pub fn whole(mut members: Vec<GroupMember>) -> Self {
+        members.sort_by_key(|member| std::cmp::Reverse(member.role as u8));
+        Self {
+            members,
+            next: None,
+        }
+    }
+}
+
 /// Someone's profile photos, newest first.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]

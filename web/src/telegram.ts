@@ -44,6 +44,7 @@ import { Contact, Location } from './places'
 import { Poll } from './poll'
 import { howFields } from './sendHow'
 import { Schedule, type SendOptions, sendOptionsArg } from './sendOptions'
+import { SimCard } from './simsSchema'
 import { musicType, readTags, smallCover } from './songTags'
 import { wasmInvoke } from './telegramWasm'
 import {
@@ -2145,6 +2146,7 @@ const decodeActivity = Schema.decodeUnknownOption(ChatActivity)
 
 const isCarriage = Schema.is(Carriage)
 const isClosed = Schema.is(Closed)
+const isSimCard = Schema.is(SimCard)
 
 export const decodeFace = (value: unknown): Array<StoredFace> => {
   if (
@@ -2165,6 +2167,7 @@ export const decodeFace = (value: unknown): Array<StoredFace> => {
   const order = value['order']
   const carriage = value['carriage']
   const closed = value['closed']
+  const sim = value['sim']
   return [
     {
       id: value['id'],
@@ -2212,6 +2215,7 @@ export const decodeFace = (value: unknown): Array<StoredFace> => {
         : {}),
       ...(isCarriage(carriage) ? { carriage } : {}),
       ...(isClosed(closed) ? { closed } : {}),
+      ...(isSimCard(sim) ? { sim } : {}),
       ...(typeof value['readOutbox'] === 'string'
         ? { readOutbox: value['readOutbox'] }
         : {}),

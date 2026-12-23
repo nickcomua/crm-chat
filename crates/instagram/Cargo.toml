@@ -15,7 +15,7 @@ cookie = "0.18"
 # The page model the app's `instagram_*` commands answer with (`page.rs`).
 crm-chat-core = { path = "../core" }
 # The network contract (`network.rs`).
-crm-chat-network = { path = "../network" }
+crm-chat-network = { path = "../network", features = ["kept-texts"] }
 hex = "0.4"
 futures-util = { version = "0.3", default-features = false, features = ["sink", "std"] }
 # Connections as Chrome makes them: BoringSSL, Chrome's TLS and HTTP/2

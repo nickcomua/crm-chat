@@ -596,3 +596,20 @@ fn pictures_are_asked_for_large() {
         "https://x.example/p.png"
     );
 }
+
+/// Ghost mode asks for no read mark and no typing; what the client does by
+/// itself (it connects, hears, reads histories and sends) tells neither.
+#[tokio::test]
+async fn in_ghost_mode_nothing_is_told() {
+    let fake = with_ann().await;
+    fake.had(said("dm-1", "", "m1", "ann", 10, "one"));
+    let setup = Setup::online(fake).await;
+    setup.network.set_ghost("a", true).await.expect("ghost");
+    setup.fake.post(said("dm-1", "", "m2", "ann", 11, "seen?"));
+    setup.held("dm-1", |all| all.len() == 2).await;
+    setup.say("dm-1", "a word", None).await;
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    let read: Vec<wire::MarkRead> = setup.fake.asked("mark_group_readstate");
+    let typing: Vec<wire::SetTyping> = setup.fake.asked("set_typing_state");
+    assert!(read.is_empty() && typing.is_empty());
+}
