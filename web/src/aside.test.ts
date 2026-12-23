@@ -29,6 +29,7 @@ import {
   asideBack,
   foundTabs,
 } from './aside'
+import { PlanField } from './asideSchema'
 import { LiveEvent } from './chatFace'
 // main.ts first: the page's modules import each other.
 import { App, Message, type Model, initialModel } from './main'
@@ -284,14 +285,12 @@ test('coming to an event is counted at once', () => {
 test('an event needs a name and a time, and an end only when it has one', () => {
   story((s, panel) => {
     s.send(Message.OpenedNewPlan({ chatId: 'a:g' }))
-    const write = (fields: Readonly<Record<string, string>>) => {
-      for (const [field, value] of Object.entries(fields)) {
-        s.send(
-          Message.UpdatedPlanField({
-            field: field as 'name',
-            value,
-          }),
-        )
+    const write = (fields: Partial<Record<typeof PlanField.Type, string>>) => {
+      for (const field of PlanField.literals) {
+        const value = fields[field]
+        if (value !== undefined) {
+          s.send(Message.UpdatedPlanField({ field, value }))
+        }
       }
       s.send(Message.SubmittedAside())
     }
