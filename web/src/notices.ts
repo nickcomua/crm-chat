@@ -130,7 +130,10 @@ export const arrived = (
         NotifyNew.make({
           chatId,
           ...notice,
-          open: Option.contains($.model.maybeOpenChatId, chatId),
+          // Behind the lock nobody sees it.
+          open:
+            !$.model.appLock.locked &&
+            Option.contains($.model.maybeOpenChatId, chatId),
         }),
       )
 }

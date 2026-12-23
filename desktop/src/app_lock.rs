@@ -53,8 +53,10 @@ pub(crate) async fn desktop_lock_state(
                 .map_err(|error| format!("Could not keep the lock's setting: {error}"))?;
         }
     }
-    #[cfg(target_os = "linux")]
     if hides && locked {
+        #[cfg(feature = "mock-network")]
+        crate::mock::words_hidden();
+        #[cfg(target_os = "linux")]
         crate::bus::hide_words().await;
     }
     Ok(())
@@ -62,7 +64,10 @@ pub(crate) async fn desktop_lock_state(
 
 /// A notification's title and line: its own, or while the app is locked the
 /// bare ones.
-#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+#[cfg_attr(
+    not(any(target_os = "linux", feature = "mock-network")),
+    allow(dead_code)
+)]
 pub(crate) fn words<'a>(opens: &str, title: &'a str, line: &'a str) -> (&'a str, &'a str) {
     said(state(|state| *state), opens, title, line)
 }
