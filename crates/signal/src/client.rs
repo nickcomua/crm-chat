@@ -19,8 +19,8 @@ use crm_chat_account_kit::{
     Outgoing, Protocol, Sent,
 };
 use crm_chat_core::{
-    Activity, BioRule, ChatProfile, Contact, Entity, MediaKind, Person, PersonAction, PhotoPage,
-    Sender, ServiceEvent,
+    Activity, BioRule, ChatProfile, Contact, DetailChange, DeviceList, Entity, MediaKind, Named,
+    OwnDetails, Person, PersonAction, PhotoPage, Sender, ServiceEvent,
 };
 use crm_chat_network::{Error, LoginKind, LoginMethod, Markup, Result};
 use futures::future::LocalBoxFuture;
@@ -59,6 +59,7 @@ use crate::people;
 use crate::phone::{self, Change};
 use crate::pins;
 use crate::polls;
+use crate::profile::Change as ProfileChange;
 use crate::store::{Error as StoreError, SignalStore};
 use crate::timer;
 
@@ -119,6 +120,10 @@ static FEATURES: Features = Features {
     delivery_receipts: true,
     people: true,
     photos: true,
+    own_photos: true,
+    devices: true,
+    own_details: true,
+    blocked_list: true,
     // "About"; the limit as Signal's apps have it (from memory).
     own_bio: Some(BioRule::line(140)),
     ..Features::NONE
@@ -135,7 +140,7 @@ pub fn accounts(root: impl Into<PathBuf>) -> Accounts<Signal> {
 pub struct Signal;
 
 /// An error as the page shows it.
-fn say(error: &SignalError) -> Error {
+pub(crate) fn say(error: &SignalError) -> Error {
     let service =
         match error {
             SignalError::ServiceError(error) => Some(error),
@@ -629,16 +634,11 @@ impl Client for SignalClient {
         let text = text.to_owned();
         self.on(move |worker| async move {
             let mut manager = worker.manager().await.map_err(|e| say(&e))?;
-            // The profile goes out whole: its name and emoji stay.
             let own = Box::pin(manager.retrieve_profile()).await;
             let own = own.map_err(|error| say(&error))?;
-            let name = own
-                .name
-                .ok_or_else(|| Error::new("Signal did not say this account's name"))?;
             let (about, emoji) = people::apart(&text, own.about_emoji.as_deref());
-            Box::pin(manager.update_profile(name, about, emoji))
-                .await
-                .map_err(|error| say(&error))
+            let change = ProfileChange::About(about, emoji);
+            worker.change_profile(change).await
         })
         .await
     }
@@ -669,25 +669,66 @@ impl Client for SignalClient {
             return Ok(PhotoPage::default());
         }
         let user = user.to_owned();
+        self.on(move |worker| async move { worker.pictures(&worker.contact(&user)?.id) })
+            .await
+    }
+
+    async fn chat_photos(&self, chat: &str, from: Option<&str>) -> Result<PhotoPage> {
+        if from.is_some() {
+            return Ok(PhotoPage::default());
+        }
+        let chat = chat.to_owned();
+        self.on(move |worker| async move { worker.pictures(&chat) })
+            .await
+    }
+
+    async fn add_own_photo(&self, photo: OutFile) -> Result<PhotoPage> {
+        self.on(move |worker| async move { worker.change_picture(Some(photo.bytes)).await })
+            .await
+    }
+
+    /// There is only the one.
+    async fn delete_own_photo(&self, _photo: &str) -> Result<PhotoPage> {
+        self.on(|worker| async move { worker.change_picture(None).await })
+            .await
+    }
+
+    async fn add_chat_photo(&self, chat: &str, photo: OutFile) -> Result<PhotoPage> {
+        let chat = chat.to_owned();
         self.on(move |worker| async move {
-            let row = worker.contact(&user)?;
-            // Signal keeps one picture, the one the chat already shows.
-            if row.photo.is_none() {
-                return Ok(PhotoPage::default());
-            }
-            let source = json!({ "avatar": row.id });
-            let photo = worker.hub.photo_of(
-                &row.id,
-                &format!("photo/{}", row.id),
-                &source,
-                (AVATAR, AVATAR),
-            )?;
-            Ok(PhotoPage {
-                photos: vec![photo],
-                next: None,
-            })
+            let picture = Some(photo.bytes);
+            worker.change_group_picture(&chat, picture).await?;
+            worker.pictures(&chat)
         })
         .await
+    }
+
+    async fn delete_chat_photo(&self, chat: &str, _photo: &str) -> Result<PhotoPage> {
+        let chat = chat.to_owned();
+        self.on(move |worker| async move {
+            worker.change_group_picture(&chat, None).await?;
+            worker.pictures(&chat)
+        })
+        .await
+    }
+
+    async fn devices(&self) -> Result<DeviceList> {
+        self.on(|worker| async move { worker.devices().await })
+            .await
+    }
+
+    async fn own_details(&self) -> Result<OwnDetails> {
+        self.on(|worker| async move { worker.own_details().await })
+            .await
+    }
+
+    async fn change_details(&self, change: DetailChange) -> Result<OwnDetails> {
+        self.on(move |worker| async move { worker.change_details(change).await })
+            .await
+    }
+
+    async fn blocked(&self) -> Result<Vec<Named>> {
+        self.on(|worker| async move { worker.blocked() }).await
     }
 
     async fn logout(&self) -> Result<()> {
@@ -755,7 +796,7 @@ pub(crate) struct Worker {
 impl Worker {
     // The size of the library's own error.
     #[allow(clippy::result_large_err)]
-    async fn manager(&self) -> Result<SignalManager, SignalError> {
+    pub(crate) async fn manager(&self) -> Result<SignalManager, SignalError> {
         if let Some(manager) = self.manager.borrow().as_ref() {
             return Ok(manager.clone());
         }
@@ -1140,6 +1181,27 @@ impl Worker {
             .find_chat(user)?
             .filter(people::is_contact)
             .ok_or_else(|| Error::new("Signal on this device does not know them"))
+    }
+
+    /// The picture of a person or a group: Signal keeps one, which the chat
+    /// already shows.
+    pub(crate) fn pictures(&self, chat: &str) -> Result<PhotoPage> {
+        let row = self.hub.find_chat(chat)?;
+        let row = row.ok_or_else(|| Error::new("Not a chat of this account"))?;
+        let Some(small) = row.photo else {
+            return Ok(PhotoPage::default());
+        };
+        let source = match self.thread(chat)? {
+            Thread::Contact(_) => json!({ "avatar": row.id }),
+            Thread::Group(key) => json!({ "group_avatar": encode(&key) }),
+        };
+        // A new picture is another file.
+        let key = format!("photo/{}/{small}", row.id);
+        let size = (AVATAR, AVATAR);
+        Ok(PhotoPage {
+            photos: vec![self.hub.photo_of(&row.id, &key, &source, size)?],
+            next: None,
+        })
     }
 
     /// Someone's "about": presage asks Signal once a day, and keeps it. ""

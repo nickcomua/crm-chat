@@ -4,8 +4,9 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use crm_chat_core::{
-    Activity, BioRule, ChatProfile, Contact, ContactMatch, Entity, LinkPreview, MediaKind, Network,
-    Person, PersonAction, PhotoPage, PostPage, Sender, SimCard, Story, StoryAuthor,
+    Activity, BioRule, ChatProfile, Contact, ContactMatch, DetailChange, DeviceList, Entity,
+    LinkPreview, MediaKind, Named, Network, OwnDetails, Person, PersonAction, PhotoPage, PostPage,
+    Sender, SimCard, Story, StoryAuthor,
 };
 pub use crm_chat_network::async_trait;
 use crm_chat_network::paste::Wanted;
@@ -96,6 +97,13 @@ pub struct Features {
     pub own_photos: bool,
     /// The account's own bio can be changed, to one this rule takes.
     pub own_bio: Option<BioRule>,
+    /// Where the account is logged in can be seen.
+    pub devices: bool,
+    /// The account's own name can be changed.
+    pub own_details: bool,
+    /// Whom the account blocked can be seen, and let go with
+    /// [`Client::relate`].
+    pub blocked_list: bool,
     pub stories: bool,
     pub posts: bool,
     /// Some messages go through the carrier, once the person allows it.
@@ -138,6 +146,9 @@ impl Features {
         photos: false,
         own_photos: false,
         own_bio: None,
+        devices: false,
+        own_details: false,
+        blocked_list: false,
         stories: false,
         posts: false,
         carrier_texts: false,
@@ -565,6 +576,30 @@ pub trait Client: Send + Sync {
     async fn set_own_bio(&self, text: &str) -> Result<()> {
         let _ = text;
         Err(Error::unsupported(v::OWN_BIO))
+    }
+
+    /// Where the account is logged in, this device too.
+    async fn devices(&self) -> Result<DeviceList> {
+        Err(Error::unsupported(v::DEVICES))
+    }
+
+    /// Logs another device out.
+    async fn end_device(&self, device: &str) -> Result<()> {
+        let _ = device;
+        Err(Error::new("Other devices are logged out on your phone"))
+    }
+
+    async fn own_details(&self) -> Result<OwnDetails> {
+        Err(Error::unsupported(v::OWN_DETAILS))
+    }
+
+    async fn change_details(&self, change: DetailChange) -> Result<OwnDetails> {
+        let _ = change;
+        Err(Error::unsupported(v::OWN_DETAILS))
+    }
+
+    async fn blocked(&self) -> Result<Vec<Named>> {
+        Err(Error::unsupported(v::BLOCKED_LIST))
     }
 
     async fn story_authors(&self) -> Result<Vec<StoryAuthor>> {

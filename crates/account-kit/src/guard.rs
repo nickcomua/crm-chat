@@ -5,8 +5,8 @@
 use std::sync::Arc;
 
 use crm_chat_core::{
-    Activity, ChatProfile, Contact, ContactMatch, Entity, Person, PersonAction, PhotoPage,
-    PostPage, Sender, SimCard, Story, StoryAuthor,
+    Activity, ChatProfile, Contact, ContactMatch, DetailChange, DeviceList, Entity, Named,
+    OwnDetails, Person, PersonAction, PhotoPage, PostPage, Sender, SimCard, Story, StoryAuthor,
 };
 use crm_chat_network::pace::{paused_text, Pacer};
 use crm_chat_network::{Error, Result};
@@ -210,6 +210,27 @@ impl Client for Guard {
 
     async fn set_sim_card(&self, chat: &str, sim: &str) -> Result<()> {
         self.client.set_sim_card(chat, sim).await
+    }
+
+    async fn devices(&self) -> Result<DeviceList> {
+        self.client()?.devices().await
+    }
+
+    async fn end_device(&self, device: &str) -> Result<()> {
+        self.client()?.end_device(device).await
+    }
+
+    async fn own_details(&self) -> Result<OwnDetails> {
+        self.client()?.own_details().await
+    }
+
+    async fn change_details(&self, change: DetailChange) -> Result<OwnDetails> {
+        self.client()?.change_details(change).await
+    }
+
+    // From what this device keeps.
+    async fn blocked(&self) -> Result<Vec<Named>> {
+        self.client.blocked().await
     }
 
     async fn own_bio(&self) -> Result<String> {

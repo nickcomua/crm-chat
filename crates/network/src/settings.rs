@@ -57,6 +57,11 @@ pub trait OwnProfile: MaybeSendSync {
     /// What the network refuses (a username someone has) is an error in
     /// words, and nothing changed.
     async fn change_details(&self, id: &str, change: DetailChange) -> Result<OwnDetails>;
+
+    /// The profile has a birthday (`ownBirthday`).
+    fn birthdays(&self) -> bool {
+        true
+    }
 }
 
 /// Who may see and reach the account (`privacy`).

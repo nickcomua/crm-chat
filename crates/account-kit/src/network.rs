@@ -6,11 +6,11 @@ use crm_chat_core::{
     MediaKind, Message, MessageActions, PushAddress, SendOptions, Sender, Upload,
 };
 use crm_chat_network::{
-    async_trait, Albums, Archive, AutoDelete, CarrierTexts, Contacts, DeleteChats, Deletes, Edits,
-    Error, Forwards, GroupAdmin, Jump, LoginInput, LoginKind, LoginMethod, LoginPage, MarkUnread,
-    Markup, MatchContacts, MessagePins, Mute, Network, OwnBio, OwnPhotos, People, PinChats, Polls,
-    Posts, ProfilePhotos, Profiles, Requests, Resend, Result, SavedMessages, Search, SimCards,
-    Stories, Typing, WindowLogin,
+    async_trait, Albums, Archive, AutoDelete, BlockedList, CarrierTexts, Contacts, DeleteChats,
+    Deletes, Devices, Edits, Error, Forwards, GroupAdmin, Jump, LoginInput, LoginKind, LoginMethod,
+    LoginPage, MarkUnread, Markup, MatchContacts, MessagePins, Mute, Network, OwnBio, OwnPhotos,
+    OwnProfile, People, PinChats, Polls, Posts, ProfilePhotos, Profiles, Requests, Resend, Result,
+    SavedMessages, Search, SimCards, Stories, Typing, WindowLogin,
 };
 
 use crate::accounts::{local, valid_id, Accounts};
@@ -332,6 +332,18 @@ impl<P: Protocol> Network for Accounts<P> {
 
     fn photos_of(&self) -> Option<&dyn ProfilePhotos> {
         self.protocol.features().photos.then_some(self as _)
+    }
+
+    fn device_list(&self) -> Option<&dyn Devices> {
+        self.protocol.features().devices.then_some(self as _)
+    }
+
+    fn own_profile(&self) -> Option<&dyn OwnProfile> {
+        self.protocol.features().own_details.then_some(self as _)
+    }
+
+    fn blocked_list(&self) -> Option<&dyn BlockedList> {
+        self.protocol.features().blocked_list.then_some(self as _)
     }
 
     fn own_photos(&self) -> Option<&dyn OwnPhotos> {

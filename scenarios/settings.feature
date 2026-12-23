@@ -20,7 +20,7 @@ Feature: The account's settings on its network
     When A's old name is put back
     Then B sees A by a name without "Riverside" within 90 seconds
 
-  @needs:ownDetails
+  @needs:ownDetails @needs:ownBirthday
   Scenario: A changes A's birthday
     When A changes A's birthday to 29 February
     Then A's birthday is 29 February

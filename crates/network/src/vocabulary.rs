@@ -69,6 +69,7 @@
 //! | `posts` | [`Posts`](crate::Posts) | yes |
 //! | `devices` | [`Devices`](crate::Devices) | yes |
 //! | `ownDetails` | [`OwnProfile`](crate::OwnProfile) | yes |
+//! | `ownBirthday` | [`OwnProfile::birthdays`](crate::OwnProfile::birthdays) | |
 //! | `privacy` | [`Privacy`](crate::Privacy) | yes |
 //! | `blockedList` | [`BlockedList`](crate::BlockedList) | yes |
 //! | `storage` | [`Storage`](crate::Storage) | yes |
@@ -194,6 +195,7 @@ pub const STORIES: &str = "stories";
 pub const POSTS: &str = "posts";
 pub const DEVICES: &str = "devices";
 pub const OWN_DETAILS: &str = "ownDetails";
+pub const OWN_BIRTHDAY: &str = "ownBirthday";
 pub const PRIVACY: &str = "privacy";
 pub const BLOCKED_LIST: &str = "blockedList";
 pub const STORAGE: &str = "storage";
@@ -339,6 +341,7 @@ pub const ALL: &[&str] = &[
     POSTS,
     DEVICES,
     OWN_DETAILS,
+    OWN_BIRTHDAY,
     PRIVACY,
     BLOCKED_LIST,
     STORAGE,
@@ -509,6 +512,10 @@ impl Capabilities {
             (POSTS, network.posts_of().is_some()),
             (DEVICES, network.device_list().is_some()),
             (OWN_DETAILS, network.own_profile().is_some()),
+            (
+                OWN_BIRTHDAY,
+                network.own_profile().is_some_and(|p| p.birthdays()),
+            ),
             (PRIVACY, network.privacy_rules().is_some()),
             (BLOCKED_LIST, network.blocked_list().is_some()),
             (STORAGE, network.storage_use().is_some()),

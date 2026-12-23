@@ -529,6 +529,10 @@ impl OwnProfile for MockNetwork {
         })
     }
 
+    fn birthdays(&self) -> bool {
+        self.has(crm_chat_network::vocabulary::OWN_BIRTHDAY)
+    }
+
     async fn change_details(&self, id: &str, change: DetailChange) -> Result<OwnDetails> {
         self.write(|state| {
             Self::signed_in(state, id)?;

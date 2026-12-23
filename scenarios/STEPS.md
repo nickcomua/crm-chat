@@ -623,6 +623,7 @@ From the vocabulary:
 | `ownBio` | see and change A's own bio | `OwnBio` |
 | `devices` | see where A is logged in, and log a device out | `Devices` |
 | `ownDetails` | see and change A's own name, username, birthday and colour | `OwnProfile` |
+| `ownBirthday` | A's profile has a birthday | `OwnProfile::birthdays` |
 | `privacy` | who may see and reach A | `Privacy` |
 | `blockedList` | list the people A blocked | `BlockedList` |
 | `storage` | what A's files take on the device, and clear them | `Storage` |

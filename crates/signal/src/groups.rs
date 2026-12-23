@@ -153,6 +153,36 @@ impl Worker {
         self.people().await
     }
 
+    /// `None` takes the picture away.
+    pub(crate) async fn change_group_picture(
+        &self,
+        chat: &str,
+        picture: Option<Vec<u8>>,
+    ) -> Result<()> {
+        let Thread::Group(key) = self.thread(chat)? else {
+            return Err(Error::new("Only a group's picture can be changed"));
+        };
+        let path = match picture {
+            None => String::new(),
+            Some(picture) => {
+                let mut kept = self.groups.lock().await;
+                let groups = match kept.as_mut() {
+                    Some(groups) => groups,
+                    None => kept.insert(self.open_groups().await?),
+                };
+                let sent = groups.upload_avatar(&mut rand::rng(), &key, &picture);
+                Box::pin(sent).await.map_err(refused)?
+            }
+        };
+        self.change_group(key, |_, operations| {
+            Ok(Actions {
+                modify_avatar: Some(operations.build_modify_avatar_action(path.clone())),
+                ..Default::default()
+            })
+        })
+        .await
+    }
+
     /// Tells a group's members, as the store has them, that it changed, and
     /// puts it in the chat.
     pub(crate) async fn tell_change(&self, thread: &Thread, change: GroupChange) -> Result<()> {

@@ -20,6 +20,7 @@
 //! - `phone`: what the account's devices share of each chat.
 //! - `pins`: pinned messages.
 //! - `polls`: polls.
+//! - `profile`: the account's own name, "about" and picture; its devices.
 //! - `rights`: what this account may do in a group.
 //! - `store`: what presage keeps (keys, sessions, contacts, groups), in
 //!   `signal.db` in the account's directory.
@@ -53,6 +54,8 @@ mod phone;
 mod pins;
 #[cfg(feature = "agpl-signal")]
 mod polls;
+#[cfg(feature = "agpl-signal")]
+mod profile;
 #[cfg(feature = "agpl-signal")]
 mod rights;
 #[cfg(feature = "agpl-signal")]

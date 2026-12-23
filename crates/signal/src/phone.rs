@@ -8,6 +8,7 @@
 
 use std::collections::BTreeMap;
 
+use base64::Engine;
 use crm_chat_account_kit::model::Chat;
 use crm_chat_account_kit::Hub;
 use crm_chat_network::{Error, Result};
@@ -31,11 +32,13 @@ use crate::convert::{chat_id, hex};
 use crate::vault::{Manifest, Vault};
 use crate::wire;
 
+const BASE64URL: base64::engine::GeneralPurpose = base64::engine::general_purpose::URL_SAFE_NO_PAD;
+
 const KEPT: &str = "phone";
 /// The chats whose mute ends: chat, and when (milliseconds).
 const MUTED: &str = "muted";
 /// The account's own record among the others.
-const ACCOUNT: &str = "account";
+pub const ACCOUNT: &str = "account";
 /// Signal pins this many chats at most.
 const PINNED: usize = 4;
 /// How often a change is made anew when another device's came first.
@@ -63,6 +66,11 @@ struct Known {
     chats: BTreeMap<String, Shared>,
     /// A muted chat stays archived when something new is said there.
     keep_archived: bool,
+    /// The account's username, and its link.
+    #[serde(default)]
+    username: String,
+    #[serde(default)]
+    link: String,
 }
 
 fn known(hub: &Hub) -> Known {
@@ -80,6 +88,12 @@ pub fn shared(hub: &Hub, chat: &str) -> Option<Shared> {
     let mut known = known(hub);
     known.version?;
     Some(known.chats.remove(chat).unwrap_or_default())
+}
+
+/// The account's username and the link to it, as the phone shared them.
+pub fn username(hub: &Hub) -> (String, String) {
+    let known = known(hub);
+    (known.username, known.link)
 }
 
 impl Shared {
@@ -279,6 +293,11 @@ fn understood(me: Uuid, records: &[(Vec<u8>, Vec<u8>)]) -> Known {
                 pins.extend(one.pinned_conversations.iter().filter_map(pinned_chat));
                 known.keep_archived = one.keep_muted_chats_archived;
                 known.ids.insert(ACCOUNT.to_owned(), hex(id));
+                known.username.clone_from(&one.username);
+                known.link = one.username_link.as_ref().map_or_else(String::new, |link| {
+                    let both = [&link.entropy[..], &link.server_id[..]].concat();
+                    format!("https://signal.me/#eu/{}", BASE64URL.encode(both))
+                });
                 let shared = Shared {
                     archived: one.note_to_self_archived,
                     unread: one.note_to_self_marked_unread,
@@ -393,15 +412,28 @@ impl Worker {
 
     /// Changes what the devices share of a chat, on all of them.
     pub(crate) async fn share(&self, chat: &str, change: Change) -> Result<()> {
-        let _one = self.sharing.lock().await;
         let thread = self.thread(chat)?;
-        let vault = self.vault().await?;
-        let device = self.store.load_registration_data().await;
-        let device = device.ok().flatten().and_then(|data| data.device_id);
         let of = match change {
             Change::Pinned(_) => ACCOUNT,
             _ => chat,
         };
+        self.rewrite(of, &|record| changed(record, &thread, change))
+            .await?;
+        self.note(chat, change)
+    }
+
+    /// Changes one of the shared records, as `make` does with its bytes, and
+    /// tells the other devices. `of` is the chat it is about, or
+    /// [`ACCOUNT`].
+    pub(crate) async fn rewrite(
+        &self,
+        of: &str,
+        make: &dyn Fn(&[u8]) -> Result<Vec<u8>>,
+    ) -> Result<()> {
+        let _one = self.sharing.lock().await;
+        let vault = self.vault().await?;
+        let device = self.store.load_registration_data().await;
+        let device = device.ok().flatten().and_then(|data| data.device_id);
         let none = || Error::new("Your phone has not shared this chat yet. Try again later");
         for _ in 0..TRIES {
             let manifest = vault.manifest(None).await?.ok_or_else(none)?;
@@ -412,7 +444,7 @@ impl Worker {
             let id = unhex(known.ids.get(of).ok_or_else(none)?);
             let records = vault.records(&manifest, std::slice::from_ref(&id)).await?;
             let (_, old) = records.first().ok_or_else(none)?;
-            let new = changed(old, &thread, change)?;
+            let new = make(old)?;
             if new == *old {
                 return Ok(());
             }
@@ -428,7 +460,6 @@ impl Worker {
             }
             known.version = Some(version);
             keep(&self.hub, &known)?;
-            self.note(chat, change)?;
             let look = sync_message::FetchLatest {
                 r#type: Some(sync_message::fetch_latest::Type::StorageManifest.into()),
             };
