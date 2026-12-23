@@ -87,9 +87,13 @@ pub async fn main() -> Result<bool> {
             .first()
             .filter(|_| !entry.self_test)
             .map(|run| tokio::spawn(stop_when_stopped(run.clone())));
+        let before = outcomes.len();
         for run in &runs {
             outcomes.push(run_one(run.clone(), &dir, only.as_deref(), false).await);
         }
+        let failed = outcomes[before..]
+            .iter()
+            .any(|outcome| outcome.failed + outcome.errors > 0);
         if let Some(run) = runs.first() {
             // What the runs put up on the accounts goes, whatever the
             // scenarios did; first, as some of it is in the groups.
@@ -100,6 +104,10 @@ pub async fn main() -> Result<bool> {
             // So do the groups they made.
             for (title, error) in run.groups.take_down(run).await {
                 println!("  the made group {title:?} was not taken down: {error}");
+                left_up.push(format!("{}: {title:?}", entry.name));
+            }
+            for (title, error) in run.servers.take_down(run, failed).await {
+                println!("  the forum {title:?} was not taken down: {error}");
                 left_up.push(format!("{}: {title:?}", entry.name));
             }
             if let Some(watched) = &watched {
@@ -417,6 +425,7 @@ pub async fn prepare(entry: &Entry, root: &Path) -> Result<Vec<Arc<Run>>> {
         None => None,
     };
     let groups: Arc<crate::groups::Groups> = Arc::default();
+    let servers: Arc<crate::servers::Servers> = Arc::default();
     let mut runs = Vec::new();
     let mut also = entry.also.to_vec();
     // As `steps::login::disposable` decides.
@@ -479,6 +488,7 @@ pub async fn prepare(entry: &Entry, root: &Path) -> Result<Vec<Arc<Run>>> {
             connect: crate::world::CONNECT,
             scenarios: AtomicUsize::new(0),
             groups: groups.clone(),
+            servers: servers.clone(),
             hands: hands.clone(),
             up: up.clone(),
             push: std::sync::Mutex::new(None),
@@ -550,6 +560,7 @@ async fn self_test(entry: &Entry, root: &Path, nonce: String) -> Result<Vec<Arc<
                 nonce: nonce.clone(),
                 scenarios: AtomicUsize::new(0),
                 groups: Arc::default(),
+                servers: Arc::default(),
                 hands: None,
                 up: Arc::default(),
                 push: std::sync::Mutex::new(None),

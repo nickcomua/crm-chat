@@ -15,9 +15,9 @@ use crm_chat_core::{
     BlockedPage, BotMenu, ButtonAnswer, Chat, ChatKey, ChatKeyboard, ChatKind, ChatPreview,
     ChatProfile, ChatTheme, ClearRule, CommentThread, CommunityPlace, Connection, Contact,
     ContactMatch, CustomEmoji, DetailChange, DeviceList, EditRule, EmojiPack, FolderRules,
-    ForumRule, ForumTopic, Forward, ForwardTarget, FoundChat, FoundMessage, GifItem, GifPage, GroupRules,
-    InviteLink, JoinAsk, Joined, LinkCard, LinkPreview, LinkRules, LinkTarget, LiveEvent,
-    LivePoint, LiveShare, MediaKind, MemberFilter, MemberPage, MemberRight, Membership,
+    ForumRule, ForumTopic, Forward, ForwardTarget, FoundChat, FoundMessage, GifItem, GifPage,
+    GroupRules, InviteLink, JoinAsk, Joined, LinkCard, LinkPreview, LinkRules, LinkTarget,
+    LiveEvent, LivePoint, LiveShare, MediaKind, MemberFilter, MemberPage, MemberRight, Membership,
     Mentionable, Message, MessageDetails, MessageEffect, NamedChats, NewEvent, NewLocation,
     NewPoll, NewStory, NewThread, NewTopic, NotedPage, NoticeLevel, OwnDetails, OwnStatus, Passkey,
     PasswordChange, PasswordState, Person, PersonAction, PhotoPage, PlannedEvent, PostPage,
@@ -32,6 +32,7 @@ use crate::capabilities::*;
 use crate::chat_view::*;
 use crate::communities::*;
 use crate::extras::*;
+use crate::forums::RunForums;
 use crate::groups::*;
 use crate::inbox::*;
 use crate::people::*;

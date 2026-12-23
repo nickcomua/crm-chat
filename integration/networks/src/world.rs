@@ -11,7 +11,7 @@ use std::time::{Duration, Instant};
 
 use anyhow::{anyhow, bail, Context as _, Result};
 use crm_chat_core::{
-    AuthStep, ChatKind, ChatPreview, Connection, FoundChat, LinkTarget, LiveEvent, Message,
+    AuthStep, ChatKind, ChatPreview, Connection, ForumTopic, FoundChat, LinkTarget, LiveEvent, Message,
 };
 use crm_chat_network::notices::Shown;
 use crm_chat_network::peer::{AccountPeer, Conversation};
@@ -127,6 +127,8 @@ pub struct Run {
     /// The groups the run made for aliases no configuration names
     /// ([`crate::groups`]); shared by the network's runs.
     pub groups: Arc<crate::groups::Groups>,
+    /// The forum the run made through `RunForums`, shared likewise.
+    pub servers: Arc<crate::servers::Servers>,
     /// What B's account can do beyond the trait, and what the runs put up on
     /// it ([`crate::hands`]).
     pub hands: Option<Arc<dyn crate::hands::Hands>>,
@@ -531,6 +533,7 @@ impl World {
         self.run
             .groups
             .title(name)
+            .or_else(|| self.run.servers.title(name))
             .unwrap_or_else(|| name.to_owned())
     }
 
@@ -1007,14 +1010,28 @@ impl World {
 
 /// A forum topic's chat id: `<forum>~t<topic>` (`crates/telegram`'s
 /// threads).
+/// Whether a topic called `is` is the scenario's: Discord's channels have
+/// no capitals and no spaces.
+pub fn same_topic(is: &str, wanted: &str) -> bool {
+    let plain = |name: &str| {
+        let words: Vec<_> = name.split_whitespace().collect();
+        words.join("-").to_lowercase()
+    };
+    is == wanted || plain(is) == plain(wanted)
+}
+
+/// The topic of that very name, else one the network writes otherwise.
+pub fn named_topic<'a>(topics: &'a [ForumTopic], name: &str) -> Option<&'a ForumTopic> {
+    let exact = topics.iter().find(|topic| topic.info.name == name);
+    exact.or_else(|| topics.iter().find(|topic| same_topic(&topic.info.name, name)))
+}
+
 pub async fn topic_id(network: &dyn Network, id: &str, forum: &str, topic: &str) -> Result<String> {
     let forums = network
         .forums()
         .ok_or_else(|| anyhow!("the network has no forums"))?;
     let page = forums.forum_topics(id, forum, None).await?;
-    page.topics
-        .iter()
-        .find(|t| t.info.name == topic)
+    named_topic(&page.topics, topic)
         .map(|t| format!("{forum}~t{}", t.info.id))
         .ok_or_else(|| anyhow!("the forum {forum} has no topic {topic:?}"))
 }

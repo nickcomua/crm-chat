@@ -489,9 +489,11 @@ captcha and no refused login. What the live runs found in the app, all mended:
 - Discord finds a new message late, by half a minute or more, and refuses
   searches that come too often.
 
-Not tried, as the test accounts share no server and none is to be made: a
-server's rules, moderation, invites, nicknames, emoji and threads. No scenario
-covers bots' buttons and commands, message requests or server events.
+Not tried yet: a server's rules, moderation, invites, nicknames, emoji and threads. The owner has
+since allowed a server made through the app itself:
+`scenarios/run-forums.feature` and `scenarios/live-only/run-forums.feature`
+try them there, in one server the run makes and deletes. No scenario covers
+bots' buttons and commands, message requests or server events.
 
 Later that day the 41 scenarios that the new features made possible were
 started in blocks. No security check. What failed was mended and run again,

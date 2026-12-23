@@ -15,6 +15,7 @@
 //! | `add_member` | `{chat, user}` | `{}`: the owner adds someone |
 //! | `shy` | `{chat, user}` | `{}`: someone nobody may add to it, only invite |
 //! | `take_invite` | `{chat, user}` | `{}`: they come in by the invite they were sent |
+//! | `come_in` | `{chat, user, link}` | `{}`: they come in by an invite link |
 //! | `plans` | `{chat}` | the names of what it plans |
 //! | `room` | `{chat}` | `{title, description, username, members, tags, links, asks, log, topics, topicNames, note}` |
 //! | `folder_rules` | `{account?}` | `{folders: [{id, …FolderRules}]}`, in their order |
@@ -1035,6 +1036,7 @@ pub(crate) fn world_op(network: &MockNetwork, op: &str, body: &Value) -> Option<
         "plans",
         "shy",
         "take_invite",
+        "come_in",
         "views",
         "signs",
         "badge",
@@ -1092,6 +1094,16 @@ fn change(network: &MockNetwork, op: &str, body: &Value) -> Result<Value> {
                 if !state.chat_mut(&key)?.room.invited.remove(&user) {
                     return Err(Error::new("They were sent no invite"));
                 }
+                state.put_in(&key, Who::user(&user), &user)?;
+            }
+            "come_in" => {
+                let (user, link): (String, String) = (arg(body, "user")?, arg(body, "link")?);
+                let links = &mut state.chat_mut(&key)?.room.links;
+                let known = links.iter_mut().find(|known| known.link == link);
+                let Some(known) = known.filter(|known| !known.ended) else {
+                    return Err(Error::new("The link lets nobody in"));
+                };
+                known.used += 1;
                 state.put_in(&key, Who::user(&user), &user)?;
             }
             "ask_to_join" => {

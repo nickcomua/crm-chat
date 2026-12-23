@@ -742,6 +742,13 @@ one has no tags, log or links that ask.
 | `A clears the history of the group {text} for everyone` / `neither A nor B has {text} in the group {text}` | `ClearHistory::clear_history`; both accounts' messages | Clear history; the page and B's view |
 | `A makes the topic {text} in the forum {text}` / `A renames the topic {text} in the forum {text} to {text}` / `the forum {text} has the topic {text}` | `Forums::create_topic`, `edit_topic`, `forum_topics` | New topic, "Change topic …" |
 | `A pins the topic {text} in the forum {text}` / `A closes the topic {text} in the forum {text}` / `the topic {text} in the forum {text} is pinned` / `… is closed` | `Forums::set_topic_pinned`, `set_topic_closed` | the topic's panel; the mock's `room` |
+| `A has the forum {text} made in the app` | `RunForums::new_forum`: the run's one forum, `crate::servers` | Menu → New server |
+| `A makes the topic {text} for messages in the forum {text}` / `… for posts …` | `RunForums::new_topic`, after deleting one of that name | New topic, "What it is for" |
+| `A deletes the topic {text} of the forum {text}` / `the forum {text} has no topic {text}` | `RunForums::delete_topic`; `forum_topics` | the topic's panel, then its question |
+| `A makes the group of topics {text} in the forum {text}` / `A deletes the group of topics {text} of the forum {text}` / `the forum {text} has the group of topics {text}` / `… has no group of topics {text}` | `RunForums::new_topic_group`, `delete_topic_group`, `topic_groups` | New topic → Groups of topics |
+| `A makes an invite link to the forum {text}` | the run's one invite (`InviteLinks::make_link`: a day, one person) | Invite links → New link |
+| `B comes into the forum {text} by that link` / `B is in the forum {text}` | `Joining::join_by_invite`, unless B is in it; B's list | the mock's `come_in`; its `room` |
+| `A ends that invite link of the forum {text}` / `that invite link of the forum {text} has ended` | `InviteLinks::end_link`; `invite_links` | Invite links → End; the mock's `room` |
 | `A makes the folder {text} with {chat} in it` / `A deletes the folder {text}` | `EditFolders::save_folder`, `delete_folder` | Menu → Folders |
 | `{chat} is in the folder {text}` / `A has no folder {text}` | the row's `folders`, `EditFolders::folder_rules` | the folder's tab |
 | `the group {text} is among the groups A shares with B` | `Related::common_groups` | the Groups in common panel |
@@ -780,6 +787,22 @@ page: such a scenario runs only while the mock poses as it.
 | `the groups {text} and {text} have something unread` / `the groups {text} and {text} have nothing unread` | the rows' `unread` |
 | `A mutes the topic {text} in the forum {text}` / `the topic {text} in the forum {text} is muted, and the forum is not` | `Forums::set_topic_muted`; `ForumTopic::muted` and the forum's row |
 | `A gives the topic {text} in the forum {text} an icon` / `the topic {text} in the forum {text} has that icon` | `Forums::topic_icons`, `edit_topic`; `TopicInfo::emoji` |
+
+`scenarios/live-only/run-forums.feature` (`steps/run_forums.rs`), with the
+steps above. Where the network has `runForums`, `A and B are in the forum
+{text}` means the one forum the run makes (`src/servers.rs`), whatever it is
+called, with B in it by the run's one invite. A run with a failure leaves it up
+and the next one takes it over; a run that passes deletes it, but only if its
+title has the runs' mark and A owns it. `CRM_CHAT_SERVER=keep` or `=drop`
+decides otherwise.
+
+| Sentence | Means |
+|---|---|
+| `B has the forum {text} with the topic {text}` | `Forums::forum_topics` of B |
+| `B answers {text} in the post {text} of the topic {text} of the forum {text}` / `A reads {text} in the post …` | the post is a topic listed in its topic |
+| `the topic {text} of the forum {text} opens at {text}` | the first message past `ForumTopic::read_inbox` |
+| `A lets nobody write in the topic {text} of the forum {text}` / `A lets everyone write in …` / `B may write in …` / `B may not write in …` | `Moderation::set_refused`; B's `write_rule` |
+| `A lets one message in {n} seconds into the topic {text} of the forum {text}` | `Moderation::set_slow_mode`, 0: off; B's `write_rule` |
 
 `scenarios/live-only/looks.feature` (`steps/live_looks.rs`):
 
@@ -954,6 +977,8 @@ From the vocabulary:
 | `channelAdmins` | make a channel's follower an admin at once (on WhatsApp they have to accept it first) | `Joining::channel_admins` |
 | `channelMedia` | post photos, videos and files in a channel | `Joining::channel_media` |
 | `orderPins` | put pinned chats in another order | `PinChats::orders` |
+| `runForums` | make a forum, its topics and groups of topics, and delete them | `Network::run_forums` |
+| `changeLinks` | an invite link is changed after it was made | `InviteLinks::changes_links` |
 | `manageTopics` | rename, close, pin and mute a forum's topics, with an icon | `Forums::manages` |
 | `groupAdmin` | make a group with chosen people, leave it, delete one A owns | `GroupAdmin` |
 | `blocking` | block someone and unblock them (Instagram, Messenger and TikTok do it only in their own apps) | `People::blocks` |
