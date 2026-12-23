@@ -29,6 +29,9 @@ pub enum Content<'a> {
     },
     /// The message `key` names was deleted for everyone.
     Revoke { key: &'a wa::MessageKey },
+    /// The chat's disappearing-messages setting changed: how long new
+    /// messages stay, in seconds (0: for ever).
+    Timer { seconds: u32 },
     /// Nothing to show: key distribution, app-state keys, history-sync
     /// notices and other traffic between devices.
     Nothing,
@@ -48,6 +51,9 @@ pub fn classify(message: &wa::Message) -> Content<'_> {
                     message: edited,
                 },
                 None => Content::Nothing,
+            },
+            (Some(Type::EPHEMERAL_SETTING), _) => Content::Timer {
+                seconds: protocol.ephemeral_expiration.unwrap_or(0),
             },
             _ => Content::Nothing,
         };

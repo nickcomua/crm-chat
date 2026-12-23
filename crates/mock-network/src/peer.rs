@@ -330,6 +330,16 @@ impl MockPeer {
         })
     }
 
+    /// Sets how long new messages in a chat stay (seconds; 0: for ever).
+    pub fn set_timer(&self, place: &Place, seconds: i32) -> Result<()> {
+        self.network.write(|state| {
+            let (key, _) = self.resolve(state, place)?;
+            state.chat_mut(&key)?.auto_delete = seconds.max(0);
+            state.refresh(&key);
+            Ok(())
+        })
+    }
+
     /// Takes back the peer's vote, or closes its poll.
     pub fn retract_vote(&self, place: &Place, question: &str) -> Result<()> {
         self.network.write(|state| {

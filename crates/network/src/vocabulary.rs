@@ -241,6 +241,9 @@ pub const LOGIN_EMAIL: &str = "loginEmail";
 /// Test-only: words sent with a photo are its caption, not a message of
 /// their own.
 pub const MEDIA_CAPTIONS: &str = "mediaCaptions";
+/// Test-only: B can set the chat's timer for new messages, and a message's
+/// own timer shows (`Message::expires`).
+pub const CHAT_TIMER: &str = "chatTimer";
 
 /// The names a test run adds, never a network.
 pub const TEST_ONLY: [&str; 9] = [
@@ -248,6 +251,7 @@ pub const TEST_ONLY: [&str; 9] = [
     THIRD_ACCOUNT,
     PEER_OFFLINE,
     CUSTOM_EMOJI_TEXT,
+    CHAT_TIMER,
     DELETE_FOR_BOTH,
     SPARE_LOGIN,
     LOGIN_PHONE,

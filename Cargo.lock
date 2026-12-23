@@ -1648,6 +1648,7 @@ dependencies = [
  "log 0.4.34",
  "png",
  "qrcode 0.15.0",
+ "rand 0.10.5",
  "rusqlite",
  "serde",
  "thiserror 2.0.21",
