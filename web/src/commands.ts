@@ -1163,7 +1163,7 @@ export const SetMessagePinned = Command.make(
       setMessagePinned(accountId, chatId, messageId, pinned),
     ).pipe(
       Effect.match({
-        onSuccess: () => Message.CompletedQuietly(),
+        onSuccess: () => Message.ChangedPin({ chatId }),
         onFailure: error =>
           Message.FailedPinMessage({
             chatId,

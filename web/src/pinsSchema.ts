@@ -52,6 +52,8 @@ export const pinMessages = {
   ClickedUnpinAll: {},
   ConfirmedUnpinAll: {},
   ClosedUnpinAll: {},
+  /** A message was pinned or unpinned from here. */
+  ChangedPin: { chatId: Schema.String },
   UnpinnedAll: {
     chatId: Schema.String,
     error: Schema.optional(Schema.String),

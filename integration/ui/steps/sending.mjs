@@ -202,7 +202,7 @@ export const sendingSteps = [
     async (w, a) => {
       await messageAction(w, parseMsg(a.text(0)), 'Pin')
       const ask = dialog(w, 'Pin this message?')
-      await ask.getByRole('checkbox').check()
+      await ask.getByRole('checkbox').click()
       await ask.getByRole('button', { name: 'Pin', exact: true }).click()
     },
   ],

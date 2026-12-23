@@ -2167,7 +2167,9 @@ const pollShows = async (w, question, bound, test) => {
     async () => {
       const bubble = await pollBubble(w, question)
       const labels = await w.bubbleLocator(bubble.id).locator('[role=listitem]').evaluateAll(els => els.map(el => el.getAttribute('aria-label') ?? el.textContent))
-      return test(bubble.all, labels ?? []) ? true : { seen: { text: bubble.all, labels } }
+      // Its lines apart: an option's count and the total stand side by side.
+      const [lines] = await w.bubbleLocator(bubble.id).evaluateAll(els => els.map(el => el.innerText))
+      return test(lines ?? bubble.all, labels ?? []) ? true : { seen: { text: bubble.all, labels } }
     },
     `the poll ${question}`,
   )
