@@ -80,8 +80,8 @@ export const extrasSteps = [
   [
     'A ends the command with {text}',
     async (w, a) => {
-      await w.page.keyboard.type(a.text(0))
-      await w.page.keyboard.press('Enter')
+      for (const key of a.text(0)) await w.page.press(key)
+      await w.page.press('Enter')
     },
   ],
   ['A taps Start', async w => w.page.locator('.tg-start-bot').click()],
