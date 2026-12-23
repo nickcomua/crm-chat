@@ -76,5 +76,5 @@ these scenarios pass at 742b6b7d. "Mock only": not tried on Telegram.
 | 23 | choose many chats, mark all read, order pinned | Several chats are muted at once; All chats are marked read; Pinned chats are put in another order | order of pinned chats: live; the rest mock only |
 | 24 | make, rename, pin and close a topic | A forum's topic is made, renamed, pinned and closed | live |
 | 24 | mute a topic, its icon | none | mock only, not live |
-| 25 | groups in common, a note | A person's profile names the groups A shares with them; A note on B stays with B (`found.feature`) | groups in common: live; the note: live at 1a60d25b, not yet its look after a restart |
+| 25 | groups in common, a note | A person's profile names the groups A shares with them; A note on B stays with B (`found.feature`) | groups in common: live; the note: live, after a restart too (742b6b7d); that an old one is corrected while the panel is open: unit and page tests only |
 | 25 | birthday, similar channels | none | mock only, not live |
