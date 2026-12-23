@@ -111,7 +111,7 @@ pub use recent::Recent;
 pub use rooms::*;
 pub use settings::{
     AccountPassword, BlockedList, ChatKeys, ChatThemes, Devices, OwnProfile, Passkeys, Privacy,
-    Proxies, SecretChats, Storage,
+    Proxies, SecretChats, SpamReports, Storage,
 };
 pub use speech::*;
 pub use vocabulary::Capabilities;
@@ -210,6 +210,14 @@ pub trait Network: MaybeSendSync {
     /// default nothing.
     fn logs_in_again(&self, id: &str, account: &str) {
         let _ = (id, account);
+    }
+
+    /// Says, before [`Self::begin_login`], whether the login `id` is to be
+    /// one that works while the network's own website is open too, for a
+    /// network that has only one website at a time (Google Messages). By
+    /// default nothing: such networks need no other kind of login.
+    fn logs_in_beside(&self, id: &str, beside: bool) {
+        let _ = (id, beside);
     }
 
     /// Answers the step the network asked for (a code, a password); answers
@@ -479,6 +487,14 @@ pub trait Network: MaybeSendSync {
     /// closed comes as a push to its address (`push`).
     fn pushes(&self) -> bool {
         false
+    }
+
+    /// The key a Web Push address for this network is made for, its server's
+    /// public one (VAPID's `applicationServerKey`, base64url): a push
+    /// service then takes the network's pushes only. `None`, the default:
+    /// the network has none, or does without.
+    fn push_key(&self) -> Option<&'static str> {
+        None
     }
 
     /// The FCM sender (Firebase project number) the network sends from when
@@ -934,6 +950,11 @@ pub trait Network: MaybeSendSync {
     fn address_book(&self) -> Option<&dyn PhoneBook> {
         None
     }
+    /// [`TopPeople`] (`topPeople`); named apart from its `top_people`
+    /// method.
+    fn top_people_of(&self) -> Option<&dyn TopPeople> {
+        None
+    }
     /// [`SpeechToText`] (`speechToText`): the network's own recogniser.
     fn speech(&self) -> Option<&dyn SpeechToText> {
         None
@@ -1010,6 +1031,10 @@ pub trait Network: MaybeSendSync {
     }
     /// [`BlockedList`] (`blockedList`).
     fn blocked_list(&self) -> Option<&dyn BlockedList> {
+        None
+    }
+    /// [`SpamReports`] (`reportSpam`).
+    fn spam_reports(&self) -> Option<&dyn SpamReports> {
         None
     }
     /// [`Storage`] (`storage`).

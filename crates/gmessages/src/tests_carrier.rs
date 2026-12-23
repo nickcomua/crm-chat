@@ -65,8 +65,16 @@ async fn try_everything(setup: &Setup, chat: &str) {
         let sent = network.send_media("a", &to, upload).await.unwrap();
         refused(sent.sending.as_ref());
     }
-    // A place and a contact go as text on a network without them.
     let options = SendOptions::default();
+    let bob = Contact {
+        name: "Bob".into(),
+        phones: vec!["+15550102".into()],
+        ..Contact::default()
+    };
+    let contacts = network.contacts().expect("contacts");
+    let sent = contacts.send_contact("a", &to, &bob, &options).await;
+    refused(sent.unwrap().sending.as_ref());
+    // A place goes as text on a network without them.
     for text in [
         NewLocation {
             latitude: crm_chat_core::Degrees(1.0),
@@ -74,12 +82,7 @@ async fn try_everything(setup: &Setup, chat: &str) {
             ..NewLocation::default()
         }
         .as_text(),
-        Contact {
-            name: "Bob".into(),
-            phones: vec!["+15550102".into()],
-            ..Contact::default()
-        }
-        .as_text(),
+        bob.as_text(),
     ] {
         let sent = network.send_message("a", &to, &text, None, &options).await;
         refused(sent.unwrap().sending.as_ref());

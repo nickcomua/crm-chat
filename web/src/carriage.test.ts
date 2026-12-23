@@ -9,6 +9,7 @@ import {
   LoadCarrierTexts,
   SetCarrierTexts,
   composerHint,
+  goesEncrypted,
   turnOf,
 } from './carriage'
 import type { StoredFace } from './chatFace'
@@ -156,4 +157,10 @@ test('the ways are decoded and named', () => {
   expect(composerHint(undefined)).toBe('Message')
   expect(composerHint('Rcs')).toBe('RCS message')
   expect(composerHint('Mms')).toBe('Text message')
+})
+
+test('a chat is called encrypted only while it goes that way', () => {
+  expect(goesEncrypted({ carriage: 'Rcs', encrypted: true })).toBe(true)
+  expect(goesEncrypted({ carriage: 'Rcs' })).toBe(false)
+  expect(goesEncrypted({ carriage: 'Sms', encrypted: true })).toBe(false)
 })

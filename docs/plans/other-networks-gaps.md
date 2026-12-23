@@ -174,14 +174,14 @@ What is left outside that work (protocol facts from the public description):
 
 | # | Feature | In the real app | Ours now | How | Trait | Size | Risk | Use |
 |---|---|---|---|---|---|---|---|---|
-| G1 | Notifications while the app is closed | On the phone itself; the website while open | None | unknown: only an on/off setting is described | `pushes` | M | guessing at a Google account | A |
+| G1 | Notifications while the app is closed | On the phone itself; the website while open | **Built, never tried live** [H]: on Android the relay is given the app's push address; a push wakes the account, which asks the phone what is new. Proven against the fake relay only | Google's own page gives the relay its browser's subscription with the call that renews the login (kind `messages_web`, endpoint, two keys) | `pushes`, `push_key` | M | one more renewal of the login when the address changes; a wake counts as a website being used, so a login as a website may take the updates from an open Messages for web (G8 avoids that) | A |
 | G2 | Lines such as "Ann joined", "now RCS", "encrypted" | Grey lines | Not shown | protocol: a status on such messages | new: service lines, [L] | S | none | B |
-| G3 | Lock mark for encrypted chats | A small lock | None | to be found out: which field says it | existing carriage line | S | must never claim more than is known | B |
-| G4 | Forward a message | Yes | None | ours: send again | `Forwards` | S | as SMS it costs money: SMS switch applies | B |
-| G5 | Block and report spam, list of blocked | Yes | Block only | protocol: `BLOCK_AND_REPORT`, `FETCH_BLOCKED_CONTACTS` | `People`, [T3] | S | a report cannot be taken back | C |
-| G6 | Stickers and GIFs | A panel | GIF files only | protocol: sticker lists; GIF search unknown | `Stickers`, [T1] | M | by MMS it costs money | C |
-| G7 | People you write to most | On top of a new chat | None | protocol: `LIST_TOP_CONTACTS` | `People` | S | none | C |
-| G8 | Our app and Messages for Web side by side | One website at a time | Opening one stops the other | protocol: "tablet mode", used by one public client since December 2026 | none, the login only | M | new kind of session on a real Google account | B |
+| G3 | Lock mark for encrypted chats | A small lock | Done [H], against the fake phone: a lock and "RCS, end-to-end encrypted now" under the chat's name, only while the phone says so and the chat goes by RCS. Nothing is said of older messages. Not tried live | protocol: field 24 of a conversation, as Google's page reads it | `ChatPreview::encrypted` | S | must never claim more than is known | B |
+| G4 | Forward a message | Yes, as a new message without a mark | Done: the app sends it again in the other chat (`crates/share`), by the same way as anything written there, so "Allow SMS and MMS" holds for it (every send of `crates/gmessages` passes one gate, tests_carrier.rs) | ours: send again | none: `Forwards` is for networks that mark a forward | S | as SMS it costs money: SMS switch applies | B |
+| G5 | Block and report spam, list of blocked | Yes | Done [H], against the fake phone: a chat's menu, "Blocked people" and "Spam" in the account's settings. Not tried live | protocol: requests 7, 8 and 9 about a conversation, 53 for the blocked, folders 5 and 6 | `BlockedList`, `SpamReports` | S | a report cannot be taken back, and may go to the carrier | C |
+| G6 | Stickers and GIFs | A panel | The app's own sticker shelf (**Stickers** in the composer) sends pictures, and GIF files go as moving pictures. **Not built:** searching for GIFs, which Google's page does at Tenor with Google's own page key, not ours to use; and the packs kept on the phone, which need Google's own sticker service | page code of Messages for web | `crates/share` | S | by MMS it costs money: the SMS switch holds for them too | C |
+| G7 | People you write to most | On top of a new chat | Done [H], against the fake phone: on top of New group, those with a chat. Not tried live | protocol: request 28, eight of them as Google's page asks | `TopPeople` | S | none | C |
+| G8 | Our app and Messages for Web side by side | One website and two tablets at a time | **Built, never tried:** the login offers "log in as a tablet", which the phone keeps connected beside a website. An account logged in as a website stays one until it is logged in again | Google's own page says so of itself inside the tablet app (fields 5 and 6 of what the phone lists a device by), and names the limit of two; a public client has done the same since 2023 | `Network::logs_in_beside` | M | new kind of session on a real Google account | B |
 
 Wait with these until [H] is done: the same files.
 
@@ -297,9 +297,14 @@ Telegram's library alone, the other networks need their own part.
   risk. Own bio: no call is known. Archive: our client knows none. Vanish mode
   and calls: nothing public describes them for the website.
 - **Google Messages:** editing, deleting for everyone, scheduling, pinning a
-  chat from here, group invite links: the phone has some of these, but the
-  public description of the link to the phone has no action for them. Calls
-  are not part of this app.
+  chat from here, group pictures, group invite links: the phone has some of
+  these, but neither the public description of the link to the phone nor
+  Google's own page has an action for them. Whether a chat is muted on the
+  phone is not said. A message scheduled on the phone shows with the clock of
+  one that has not gone out, without its time, which the phone does not say
+  here; this app never sends it. The app's own Send later stands in, while the
+  app runs, and the SMS switch holds for it when its time comes. Calls are
+  not part of this app.
 - **Discord:** read and delivered marks do not exist there. Nitro things
   (emoji of other servers, big files, scheduled messages) need the
   subscription; going round it is the surest way to lose the account.

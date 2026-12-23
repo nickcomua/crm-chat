@@ -351,6 +351,7 @@ Accessor, then trait, then name. The names in **bold** are the page's
 | `readers` | `Readers` (who read a message, when) | **`readBy`** |
 | `privacy_rules` | `Privacy` (`privacy`, `set_privacy`) | **`privacy`**; `privacyNames` where `names_people` |
 | `blocked_list` | `BlockedList` (`blocked`, `unblock`) | **`blockedList`** |
+| `spam_reports` | `SpamReports` (`report_spam`, `spam_chats`, `not_spam`) | **`reportSpam`** |
 | `stars` | `Stars` (`set_starred`, `starred`) | **`starMessages`** |
 | `link_cards` | `LinkCards` (the card before sending) | **`linkCard`**; **`linkCardLayout`** where `layouts` |
 | `checklists` | `Checklists` (`mark_task`, `add_task`) | **`checklists`** |

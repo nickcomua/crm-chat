@@ -2,13 +2,14 @@
 
 use base64::engine::general_purpose::STANDARD as BASE64;
 use base64::Engine;
-use crm_chat_account_kit::files::{extension_of, kind_of, mime_of};
+use crm_chat_account_kit::files::{extension_of, kind_of, mime_of, safe_name};
 use crm_chat_account_kit::model::{Chat, Media, Message, Reaction, Reply};
-use crm_chat_account_kit::Hub;
-use crm_chat_core::{Carriage, Closed, LinkPreview, MediaKind, Sending};
+use crm_chat_account_kit::{Hub, OutFile};
+use crm_chat_core::{Carriage, Closed, Contact, LinkPreview, MediaKind, Sending};
 use crm_chat_network::Result;
 use serde_json::{json, Value};
 
+use crate::rich;
 use crate::sims::Rules;
 use crate::wire;
 
@@ -184,6 +185,8 @@ pub fn chat(hub_chat: &mut Chat, conversation: &wire::Conversation, rules: &Rule
         "sim": sim.map(|sim| [sim.kind, sim.number]),
         "rcs": conversation.kind == 2,
         "way": way(conversation),
+        "encrypted": conversation.encrypted,
+        "own": conversation.people.iter().find(|person| person.is_me).map(name),
     });
     if let Some(chosen) = chosen {
         hub_chat.extra["chosen"] = chosen;
@@ -195,7 +198,9 @@ pub fn chat(hub_chat: &mut Chat, conversation: &wire::Conversation, rules: &Rule
         hub_chat.extra["with"] = other.clone();
     }
     hub_chat.extra["blocked"] = json!(folder == 6);
+    hub_chat.extra["spam"] = json!(folder == 5);
     hub_chat.closed = takes_no_answers(conversation).then_some(Closed::NoReplies);
+    hub_chat.encrypted = conversation.encrypted;
     rules.settle(hub_chat);
 }
 
@@ -382,6 +387,26 @@ pub fn is_card(media: &Media) -> bool {
     matches!(media.mime.as_str(), "text/vcard" | "text/x-vcard")
 }
 
+/// Contacts as they go out: one vCard file.
+pub fn card_file(contacts: &[Contact]) -> Option<OutFile> {
+    let first = contacts.first()?;
+    let cards = contacts
+        .iter()
+        .map(|one| format!("{}\r\n", one.vcard(false)));
+    Some(OutFile {
+        kind: MediaKind::Document,
+        name: safe_name(&format!("{}.vcf", first.shown())),
+        mime: "text/vcard".to_owned(),
+        bytes: cards.collect::<String>().into_bytes(),
+        width: 0,
+        height: 0,
+        duration: 0,
+        waveform: Vec::new(),
+        thumb: None,
+        source: Value::Null,
+    })
+}
+
 pub fn complete_conversation(conversation: &mut wire::Conversation) {
     if conversation.id.is_empty() {
         conversation.id = conversation.other_id.take().unwrap_or_default().id;
@@ -416,6 +441,13 @@ pub fn message(hub: &Hub, chat: Option<&Chat>, text: &wire::Text) -> Result<Vec<
     if state == State::NotFetched && words.is_empty() && text.parts.iter().all(|p| p.file.is_none())
     {
         missing(status.status).clone_into(&mut words);
+    }
+    let mut found = rich::read(&text.parts);
+    if words.is_empty() {
+        words = std::mem::take(&mut found.words);
+    }
+    if state == State::NotFetched && rich::can_fetch(status.status) {
+        found.buttons.push(vec![rich::fetch_button()]);
     }
     let edited = text.edited.as_ref().filter(|edited| edited.edited);
     let newest = edited.and_then(|edited| edited.which.as_ref());
@@ -476,6 +508,8 @@ pub fn message(hub: &Hub, chat: Option<&Chat>, text: &wire::Text) -> Result<Vec<
         carriage: went(text.kind),
         edited: edited.is_some(),
         link: text.link.as_ref().and_then(link),
+        card: found.card,
+        buttons: found.buttons,
         extra,
         ..Message::default()
     }];
@@ -590,6 +624,8 @@ mod tests {
             (8, State::Failed),
             (11, State::Read),
             (14, State::Sending),
+            // Scheduled on the phone: it has not gone out yet.
+            (16, State::Sending),
             (100, State::Incoming),
             (101, State::NotFetched),
             (108, State::Incoming),

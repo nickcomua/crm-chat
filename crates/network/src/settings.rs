@@ -98,6 +98,24 @@ pub trait BlockedList: MaybeSendSync {
     async fn unblock(&self, id: &str, user: &str) -> Result<()>;
 }
 
+/// Chats that are spam (`reportSpam`): telling the network of one, and those
+/// held as spam, apart from the chat list.
+#[cfg_attr(not(target_os = "emscripten"), async_trait)]
+#[cfg_attr(target_os = "emscripten", async_trait(?Send))]
+pub trait SpamReports: MaybeSendSync {
+    /// Reports a chat, which cannot be taken back, and blocks whoever wrote
+    /// in it; a group is only reported. It leaves the chat list.
+    async fn report_spam(&self, id: &str, chat_id: &str) -> Result<()>;
+
+    /// The chats held as spam, reported or found so by the network, the
+    /// latest first.
+    async fn spam_chats(&self, id: &str) -> Result<Vec<ChatPreview>>;
+
+    /// Says one is no spam: it goes back to the chat list, and whoever is in
+    /// it may write again.
+    async fn not_spam(&self, id: &str, chat_id: &str) -> Result<()>;
+}
+
 /// What the account keeps on this device, and clearing it (`storage`).
 ///
 /// Clearing takes only what the network gives again. What exists nowhere

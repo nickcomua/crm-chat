@@ -2437,6 +2437,7 @@ fn convert_preview(
         closed: None,
         badge: None,
         sim: None,
+        encrypted: false,
     }
 }
 

@@ -47,6 +47,7 @@ page says what is to come of it, and who does what.
 | `blocking` | `People::blocks` | block and unblock; not Instagram, Messenger, TikTok |
 | `matchContacts` | `MatchContacts` | which contacts are on the network |
 | `phoneBook` | `PhoneBook` | the contacts of the phone the account is on (Google Messages); `LiveEvent::Contacts` when they change |
+| `topPeople` | `TopPeople` | whom the account writes to most, as the network counts it: first in New group |
 | `profilePhotos` | `ProfilePhotos` | photos, large |
 | `ownPhotos` | `OwnPhotos` | set, add, change and delete the account's own photos and a group's or channel's |
 | `ownBio` | `OwnBio` | see and change the account's own bio; the network's length limit comes with it |

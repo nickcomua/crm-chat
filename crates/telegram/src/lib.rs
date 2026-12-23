@@ -2280,6 +2280,7 @@ fn chat_row(account_id: &str, chat: types::Chat, me: i64) -> ChatPreview {
         reactions: chat.unread_reaction_count.max(0),
         badge: None,
         sim: None,
+        encrypted: false,
     }
 }
 
@@ -3034,6 +3035,7 @@ mod tests {
             reactions: 0,
             badge: None,
             sim: None,
+            encrypted: false,
         };
         assert_eq!(
             serde_json::to_value(&preview).unwrap(),

@@ -63,7 +63,8 @@ object Pushes {
     // replace the token with Telegram.
     val native = nativeInstances(context)
     for (account in now - native) {
-      UnifiedPush.register(context, account, label(instance(account).network), null, keys)
+      val network = instance(account).network
+      UnifiedPush.register(context, account, label(network), pushKey(context, network), keys)
     }
     for (gone in before - now) {
       UnifiedPush.unregister(context, gone, keys)
@@ -197,18 +198,27 @@ object Pushes {
   /** Whether `account` (its id) gets no pushes. */
   fun isSilent(context: Context, account: String): Boolean = account in silent(context)
 
+  /** The key only whose owner may push to the network's addresses, if it has one. */
+  private fun pushKey(context: Context, network: String): String? =
+    if (network == TELEGRAM) {
+      null
+    } else {
+      TelegramPush.pushKey(context.applicationInfo.dataDir, network).ifEmpty { null }
+    }
+
   /** What the distributor may show for a registration. */
   private fun label(network: String): String = when (network) {
     "whatsapp" -> "WhatsApp"
     "messenger" -> "Messenger"
     "instagram" -> "Instagram"
+    "googlemessages" -> "Google Messages"
     else -> "Telegram"
   }
 
   const val TELEGRAM = "telegram"
 
   /** The other networks with notifications, by their folder in the app's data. */
-  val WOKEN = listOf("whatsapp", "messenger", "instagram")
+  val WOKEN = listOf("whatsapp", "messenger", "instagram", "googlemessages")
 
   /** A registration's network and account. */
   data class Instance(val network: String, val account: String) {

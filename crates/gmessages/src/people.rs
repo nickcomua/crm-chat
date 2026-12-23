@@ -8,7 +8,7 @@ use std::collections::{HashMap, HashSet};
 use std::time::{Duration, Instant};
 
 use crm_chat_account_kit::model::Chat;
-use crm_chat_core::{ContactMatch, Person, PersonAction, PhotoPage, Relation};
+use crm_chat_core::{Contact, ContactMatch, Person, PersonAction, PhotoPage, Relation};
 use crm_chat_network::{Error, Result};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
@@ -23,6 +23,8 @@ const FRESH: Duration = Duration::from_secs(300);
 const PAGES: usize = 200;
 /// People a search answers at most.
 const FOUND: usize = 50;
+/// Of those written to most, as many as Messages for web asks for.
+const TOP: i32 = 8;
 /// Chats whose people's pictures are fetched after connecting, and how many
 /// the phone is asked for at a time.
 const FACES: usize = 50;
@@ -77,10 +79,10 @@ fn fit(name: &str, number: &str, query: &str) -> Option<u8> {
 
 /// Someone the phone knows, or a number typed.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
-struct Someone {
-    user: String,
-    name: String,
-    number: String,
+pub(crate) struct Someone {
+    pub user: String,
+    pub name: String,
+    pub number: String,
     /// The number as the phone shows it.
     shown: String,
     /// The phone's id of their contact; "" for one who is none.
@@ -98,7 +100,7 @@ impl Someone {
     }
 
     /// As [`crate::convert`] keeps them with a chat.
-    fn kept(value: &Value) -> Self {
+    pub(crate) fn kept(value: &Value) -> Self {
         let text = |key: &str| value[key].as_str().unwrap_or_default().to_owned();
         Self {
             user: text("id"),
@@ -109,7 +111,7 @@ impl Someone {
         }
     }
 
-    fn contact(contact: &wire::Contact) -> Option<Self> {
+    pub(crate) fn contact(contact: &wire::Contact) -> Option<Self> {
         let number = contact.number.clone().unwrap_or_default();
         let shown = number.shown.unwrap_or_default();
         let number = [number.number, number.again, shown.clone()]
@@ -137,7 +139,7 @@ impl Someone {
         }
     }
 
-    fn person(self, chat: Option<&Chat>) -> Person {
+    pub(crate) fn person(self, chat: Option<&Chat>) -> Person {
         let blocked = chat.is_some_and(|chat| chat.extra["blocked"] == true);
         let number = self.readable().to_owned();
         Person {
@@ -173,7 +175,7 @@ pub(crate) struct Book {
 /// The private chats by whom they are with. Of several with one person the
 /// one in the chat list counts, else the one they are blocked in, else the
 /// latest.
-fn private(rows: Vec<Chat>) -> HashMap<String, Chat> {
+pub(crate) fn private(rows: Vec<Chat>) -> HashMap<String, Chat> {
     let rank = |row: &Chat| (row.listed(), row.extra["blocked"] == true, row.date);
     let mut with: HashMap<String, Chat> = HashMap::new();
     for row in rows {
@@ -359,6 +361,64 @@ impl Phone {
             .collect())
     }
 
+    /// Whom the phone says one writes to most, as Messages for web asks
+    /// before a new conversation.
+    pub(crate) async fn top(&self) -> Result<Vec<Person>> {
+        self.awake().await?;
+        let answer: wire::TopContacts = self
+            .ask(
+                Action::ListTopContacts,
+                &wire::ListTopContacts { count: TOP },
+            )
+            .await?;
+        let with = private(self.hub.chats()?);
+        let mut seen = HashSet::new();
+        let people = answer.contacts.iter().filter_map(Someone::contact);
+        Ok(people
+            .filter(|one| seen.insert(one.user.clone()))
+            .map(|one| {
+                let chat = with.get(&one.user);
+                one.person(chat)
+            })
+            .collect())
+    }
+
+    /// The phone's contacts, each with all its numbers. Nothing of them is
+    /// kept here, unlike [`Self::phone_contacts`].
+    pub(crate) async fn contact_cards(&self) -> Result<Vec<Contact>> {
+        let contacts = self.contacts().await?;
+        let mut cards: Vec<(String, Contact)> = Vec::new();
+        for one in contacts.iter().filter_map(Someone::contact) {
+            let number = one.readable().to_owned();
+            let same = cards
+                .iter_mut()
+                .find(|(id, _)| !id.is_empty() && *id == one.contact);
+            match same {
+                Some((_, card)) if card.phones.contains(&number) => {}
+                Some((_, card)) => card.phones.push(number),
+                None => {
+                    let card = Contact {
+                        name: one.name,
+                        phones: vec![number],
+                        user: one.user,
+                    };
+                    cards.push((one.contact, card));
+                }
+            }
+        }
+        Ok(cards.into_iter().map(|(_, card)| card).collect())
+    }
+
+    /// The chat with a contact: any number can be written to.
+    pub(crate) async fn chat_of(&self, contact: &Contact) -> Result<String> {
+        if !contact.user.is_empty() {
+            return self.chat_with(&contact.user).await;
+        }
+        let number = contact.phones.iter().find_map(|phone| typed_number(phone));
+        let number = number.ok_or_else(|| Error::new("This contact has no number"))?;
+        self.chat_with(&format!("{TYPED}{number}")).await
+    }
+
     /// Among the phone's contacts, and a number as it was typed.
     pub(crate) async fn search(&self, query: &str) -> Result<Vec<Person>> {
         let typed = typed_number(query);
@@ -402,7 +462,7 @@ impl Phone {
     }
 
     /// By a chat, a group they are in, or the phone's contacts.
-    async fn someone(&self, user: &str) -> Result<Someone> {
+    pub(crate) async fn someone(&self, user: &str) -> Result<Someone> {
         let typed = user.strip_prefix(TYPED);
         let is = |one: &Someone| match typed {
             Some(number) => one.number == number,
@@ -500,6 +560,11 @@ impl Phone {
         if let Some(row) = self.with(&someone.user)? {
             if row.extra["blocked"] == true {
                 return Err(Error::new("You blocked them. Unblock them first"));
+            }
+            if row.extra["spam"] == true {
+                return Err(Error::new(
+                    "This chat is with the spam. Take it out of there first",
+                ));
             }
             if row.listed() {
                 return Ok(row.id);

@@ -63,18 +63,26 @@ only the next login shows. Every "yes" in its rows is *unverified* until then
 | Google Messages | archive, mute | yes, *unverified*. Archiving is sub-action 4 of action 15 and taking back 3, as in the code of Google's own web page |
 | Google Messages | markUnread | yes, *unverified*: action 14; read again by the read mark on the last message. A mark set on the phone shows here |
 | Google Messages | pinChats | later: a conversation pinned on the phone shows as pinned here, but no action to pin one is known |
-| Google Messages | requests | no: SMS has none (spam goes to the phone's spam folder) |
-| Google Messages | groupAdmin | yes, *unverified*: a group of two or more people, RCS where the phone says all of them have it, else MMS. Only an RCS group can be left; an MMS group can be muted or deleted here. Adding and removing people and renaming: later (the contract has no calls for them) |
+| Google Messages | requests | no: SMS has none (what the phone takes for spam is under `reportSpam`) |
+| Google Messages | blockedList, reportSpam | yes, *unverified*: whom the phone blocked (action 53 and its folder 6); a person's chat is blocked and reported at once (sub-action 8 of action 15), a group only reported (9), asked first, as the messages go to Google and may go to the carrier. The phone's spam (folder 5) is a list in the account's settings, with "Not spam" (sub-action 2) |
+| Google Messages | groupAdmin | yes, *unverified*: a group of two or more people, RCS where the phone says all of them have it, else MMS. Only an RCS group can be left; an MMS group can be muted or deleted here |
+| Google Messages | members, editChat, moderation | yes, *unverified*, RCS groups only: rename (sub-action 17), add (action 20, only someone the phone says has RCS, and in an encrypted group only one who can encrypt), remove (action 54). The phone does not say who made a group, so everyone in one is offered this, as on Google's own web page. No group pictures: that page has none either |
+| Google Messages | readBy | yes, *unverified*: only the names the phone puts in a message's own line ("Read by …") |
+| Google Messages | bots | yes, *unverified*: the replies and cards a business offers, and "Download" on an MMS that waits. Links, calls and places open here and the business is not told; an answer goes by RCS or not at all |
+| Google Messages | search | what is kept here, and chats the phone finds by name (action 49), 4 s at most |
 | Google Messages | people | yes, *unverified*: the phone's contacts by name or number, any typed number, who a conversation is with, their chat (nothing is sent by opening it), block (action 7) and unblock (action 2), from an existing conversation only |
 | Google Messages | carrierTexts | yes, *unverified*: "Allow SMS and MMS", off at first; until then RCS only, and an SMS chat shows why it has no message field ([new-networks.md](new-networks.md)) |
 | Google Messages | simCards | yes, *unverified*: where the phone has two or more SIM cards, a chat names its own above the message field and another can be taken for it; an RCS group stays with its number ([new-networks.md](new-networks.md)) |
 | Google Messages | phoneBook | yes, *unverified*: the phone's contacts (names, all numbers; their pictures come with their chats) are kept on this device once "Contacts of …" in Settings → Contacts is on; changes and deletes on the phone follow at once, and are also looked for at every start. Chats and groups use the names whether it is on or not. Nothing about them is sent to anyone unless "Find contacts on …" is on for a network |
+| Google Messages | topPeople | yes, *unverified*: the eight the phone counts (action 28), first in New group |
+| Google Messages | whoReacted | yes: from the reactions the phone hands over with a message |
+| Google Messages | contacts | yes, *unverified*: the phone's contacts are listed when one is to be sent, and it goes as a vCard file, by RCS or (with the switch on) MMS; one that comes shows as a contact. Opening a contact's chat sends nothing |
 | Google Messages | matchContacts | no: every number can be written to |
 | Google Messages | profilePhotos | yes, *unverified*: the picture the phone's contact has (one) |
 | Google Messages | stories, posts, presence, polls | no: SMS/RCS through the phone have none |
 | Google Messages | typing, delete | yes, *unverified* |
 | Google Messages | edit | no: the code of Google's own web page (read 2026-12-22, without a login) sends the phone no action that edits, deletes for everyone or schedules. Edits and deletions made on a phone are shown |
-| Google Messages | forward | later: the kit has no forward yet |
+| Google Messages | forward | no mark of a forward exists there: a message sent on is a new one, by the same way as anything written in that chat, so "Allow SMS and MMS" holds for it (`crates/share`) |
 | Google Chat | markUnread | yes, *unverified*: the read mark moved to just before the newest message |
 | Google Chat | deleteChat, archive, pinChats, mute | later: their requests are not known here |
 | Google Chat | requests | later: Google Chat's "message requests" are not listed yet |

@@ -63,3 +63,13 @@ Feature: Messages through the phone's carrier
     Then there is no message field, and the page says "RCS is off on your phone or not connected yet"
     When RCS is turned on on A's phone
     Then the message field offers "RCS message"
+
+  Scenario: A lock where the phone says that a chat is encrypted
+    When A opens the Google Messages chat with B
+    Then the chat is not called encrypted
+    When the Google Messages chat with B is encrypted from now on
+    Then the chat is called encrypted
+    When A allows SMS and MMS under Accounts
+    And the Google Messages chat with B goes by SMS
+    And A opens the Google Messages chat with B
+    Then the chat is not called encrypted

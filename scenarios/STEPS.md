@@ -806,6 +806,7 @@ From the vocabulary:
 | `moreDetails` | a last name, a username and a birthday among them | `OwnProfile::more_details` |
 | `privacy` | who may see and reach A | `Privacy` |
 | `blockedList` | list the people A blocked | `BlockedList` |
+| `reportSpam` | report a chat as spam, list those held as spam, let one go | `SpamReports` |
 | `storage` | what A's files take on the device, and clear them | `Storage` |
 | `secretChats` | start and end an end-to-end encrypted chat beside the usual one | `SecretChats` |
 | `chatKeys` | an encrypted chat's key, to compare | `ChatKeys` |
@@ -845,6 +846,7 @@ From the vocabulary:
 | `inviteMembers` | an invite for someone who may not be added to a group | `Joining::invites_members` |
 | `simCards` | which of the phone's SIM cards a chat goes by | `SimCards` |
 | `phoneBook` | hand over the contacts of the phone the account is on | `PhoneBook` |
+| `topPeople` | say whom A writes to most | `TopPeople` |
 | `speechToText` | turn a voice or round video message into text on the network's own servers | `SpeechToText` |
 | `stories` | the stories of the people the account sees, watched unseen; reply and react | `Stories` |
 | `postStories` | A's own stories: put one up for chosen people, who saw it, take it down | `OwnStories` |
@@ -875,6 +877,7 @@ From the vocabulary:
 | `groupModeration` | a group the app makes has what the network's bigger ones have: roles, rules, plans (Discord has them in servers only) | `Moderation::moderates_groups` |
 | `topicRules` | what members may write, and slow mode, are each topic's of a forum | `Moderation::rules_of_topics` |
 | `adminLog` | tell what the chat's admins did lately | `Moderation::logs_admins` |
+| `groupRules` | keep plain members from some of what they may do | `Moderation::rules` |
 | `manyLinks` | several invite links to a chat, each with a name, an end and a limit | `InviteLinks::many_links` |
 | `members` | list who is in a group or channel and what they are there | `Members` |
 | `editChat` | change a group's or channel's name | `EditChat` |

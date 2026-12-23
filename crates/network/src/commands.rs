@@ -81,6 +81,10 @@ pub const COMMANDS: &[&str] = &[
     "set_privacy",
     "blocked",
     "unblock",
+    "report_spam",
+    "top_people",
+    "spam_chats",
+    "not_spam",
     "new_chat_timer",
     "set_new_chat_timer",
     "storage",
@@ -234,6 +238,7 @@ async fn call(n: &dyn Network, command: &str, a: &Args<'_>) -> Result<Value> {
     let details = || has(n.own_profile(), v::OWN_DETAILS);
     let privacy = || has(n.privacy_rules(), v::PRIVACY);
     let blocked = || has(n.blocked_list(), v::BLOCKED_LIST);
+    let spam = || has(n.spam_reports(), v::REPORT_SPAM);
     let timers = || {
         let auto = n.auto_delete().filter(|auto| auto.new_chats());
         has(auto, v::NEW_CHAT_TIMER)
@@ -297,6 +302,13 @@ async fn call(n: &dyn Network, command: &str, a: &Args<'_>) -> Result<Value> {
                 .await?,
         ),
         "unblock" => json(blocked()?.unblock(&a.id()?, &a.text("user")?).await?),
+        "top_people" => {
+            let top = has(n.top_people_of(), v::TOP_PEOPLE)?;
+            json(top.top_people(&a.id()?).await?)
+        }
+        "report_spam" => json(spam()?.report_spam(&a.id()?, &a.text("chatId")?).await?),
+        "spam_chats" => json(spam()?.spam_chats(&a.id()?).await?),
+        "not_spam" => json(spam()?.not_spam(&a.id()?, &a.text("chatId")?).await?),
         "new_chat_timer" => json(timers()?.new_chat_timer(&a.id()?).await?),
         "set_new_chat_timer" => json(
             timers()?
