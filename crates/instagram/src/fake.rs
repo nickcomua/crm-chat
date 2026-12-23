@@ -4,6 +4,7 @@
 //! how many requests a connect costs.
 
 pub mod chats;
+mod needed;
 mod notes;
 mod themes;
 mod typing;
@@ -187,6 +188,8 @@ struct World {
     typed: Vec<Value>,
     /// The account's activity status is off.
     activity_off: bool,
+    /// The next change of that setting is not taken.
+    refuse_activity: bool,
     /// The notes of today, by user id.
     notes: std::collections::BTreeMap<String, String>,
     /// The chats' themes, by chat; the usual one for any other.
@@ -302,6 +305,7 @@ impl Instagram {
                 calls: Vec::new(),
                 typed: Vec::new(),
                 activity_off: false,
+                refuse_activity: false,
                 notes: std::collections::BTreeMap::new(),
                 themes: std::collections::HashMap::new(),
                 activity: Vec::new(),
@@ -583,6 +587,9 @@ impl Instagram {
         if let Some(other) = &world.query {
             return instead(other);
         }
+        if let Some(refused) = needed::refusal(&name, &form["doc_id"], &variables) {
+            return (200, String::new(), refused.to_string());
+        }
         let list = |after: Option<i64>| {
             let mut threads: Vec<&Thread> = world.threads.iter().collect();
             threads.sort_by_key(|thread| std::cmp::Reverse(thread.at_ms()));
@@ -646,6 +653,24 @@ impl Instagram {
                         {"message_id": id, "timestamp_ms": world.clock_ms.to_string()}});
                     return (200, String::new(), json!({ "data": data }).to_string());
                 }
+                n if n == crate::api::chats::FORWARD_MEDIA.name => {
+                    // It must be in the message that is named.
+                    let named = variables["forwarded_from_thread_item_id"].as_str();
+                    let file = &variables["attachment_fbid"];
+                    let mut lines = world.threads.iter().flat_map(|thread| &thread.lines);
+                    let there = lines.any(|line| {
+                        let content = &line.more["content"];
+                        let photo = &content["attachments"][0]["attachment_fbid"];
+                        named == Some(line.id.as_str()) && photo == file
+                    });
+                    let sent = if there {
+                        world.send_file(&variables)
+                    } else {
+                        Value::Null
+                    };
+                    let data = json!({"xig_direct_media_send_with_slide_messaging_response": sent});
+                    return (200, String::new(), json!({ "data": data }).to_string());
+                }
                 n if n == crate::api::SEND_MEDIA.name => {
                     let data = json!({"xig_direct_media_send_with_slide_messaging_response":
                         world.send_file(&variables)});
@@ -654,6 +679,11 @@ impl Instagram {
                 n if n == crate::presence::DISABLED.name => {
                     let data = json!({"xdt_api__v1__get__presence__disabled":
                         {"disabled": world.activity_off}});
+                    return (200, String::new(), json!({ "data": data }).to_string());
+                }
+                n if n == crate::presence::SET_DISABLED.name => {
+                    let data = json!({ "xig_set_presence_disabled":
+                        world.set_activity_off(&variables) });
                     return (200, String::new(), json!({ "data": data }).to_string());
                 }
                 n if n == crate::api::chats::TRANSLATE.name => {

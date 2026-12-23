@@ -1249,17 +1249,15 @@ impl Client {
         reply_to: Option<&str>,
     ) -> Result<String, Error> {
         let media = self.upload(upload).await?;
-        self.send_attachment(chat_id, &media, reply_to, None).await
+        self.send_attachment(chat_id, &media, reply_to).await
     }
 
-    /// Sends a file Instagram has: one just uploaded, or one of a message
-    /// that is sent on (`from`).
-    pub(crate) async fn send_attachment(
+    /// Sends a file just uploaded.
+    async fn send_attachment(
         &self,
         chat_id: &str,
         media: &str,
         reply_to: Option<&str>,
-        from: Option<Origin<'_>>,
     ) -> Result<String, Error> {
         let otid = offline_threading_id();
         let data: api::SendMediaData = self
@@ -1270,8 +1268,8 @@ impl Client {
                     thread_id: chat_id,
                     offline_threading_id: &otid,
                     reply_to_message_id: reply_to,
-                    forwarded_from_thread_id: from.map(|from| from.thread),
-                    is_forwarded_from_own_message: from.map(|from| from.own),
+                    forwarded_from_thread_id: None,
+                    is_forwarded_from_own_message: None,
                 },
             )
             .await?;

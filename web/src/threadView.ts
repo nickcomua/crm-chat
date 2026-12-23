@@ -60,6 +60,7 @@ import { customEmojiView, emojiText, richText } from './richText'
 import { withLinks } from './textLinks'
 import { commentsBar } from './topicsView'
 import { unseenButtons, unseenIds } from './unseen'
+import type { Shown } from './unseenSchema'
 
 /** One row of the thread: a message, or an album sent together. */
 export type Row = {
@@ -1184,21 +1185,20 @@ const loadingBubbles = (h: Html.H<Message>) =>
 const FLOAT_BUTTON =
   'flex size-12 cursor-pointer items-center justify-center rounded-full border-0 bg-tg-panel text-tg-muted shadow-tg-edge'
 
-/** Which of the unseen messages are among the rows on the screen. */
-const seenBetween = (
+/** The messages on the screen: those of the rows from `first` to `last`. */
+const shownBetween = (
   rows: ReadonlyArray<Row>,
   first: number,
   last: number,
-  unseen: ReadonlyArray<string>,
-): { readonly seen?: ReadonlyArray<string> } => {
-  if (unseen.length === 0) {
-    return {}
-  }
-  const seen = rows
+): { readonly shown?: Shown } => {
+  // One on its way has no id yet.
+  const ids = rows
     .slice(first, last + 1)
     .flatMap(row => row.lines)
-    .flatMap(({ id }) => (id !== undefined && unseen.includes(id) ? [id] : []))
-  return seen.length === 0 ? {} : { seen }
+    .flatMap(({ id }) => (id === undefined ? [] : [id]))
+  const [from] = ids
+  const to = ids.at(-1)
+  return from === undefined || to === undefined ? {} : { shown: { from, to } }
 }
 
 // Fewer rows than this may all be on the screen at once.
@@ -1343,26 +1343,33 @@ export const threadView = (
               },
       },
       onEmit: {
-        Scrolled: ({ first, last, atEnd }) =>
-          detached && last + held >= rows.length - 3
-            ? Message.ScrolledThreadEnd({ id: chat.id })
-            : Message.ScrolledThread({
-                id: chat.id,
-                first,
-                atEnd,
-                ...seenBetween(rows, first + held, last + held, unseen),
-              }),
+        Scrolled: ({ first, last, atEnd, scrolling }) => {
+          const place = {
+            id: chat.id,
+            resting: !scrolling,
+            ...shownBetween(rows, first + held, last + held),
+          }
+          return detached && last + held >= rows.length - 3
+            ? Message.ScrolledThreadEnd(place)
+            : Message.ScrolledThread({ ...place, first, atEnd })
+        },
       },
       view: virtualList =>
         virtualList
           .viewport(
             h.div.class(
-              `${scrollClass} min-h-0 flex-1 overflow-y-auto px-3 py-3 md:px-4`,
+              `${scrollClass} flex min-h-0 flex-1 flex-col overflow-y-auto px-3 py-3 md:px-4`,
             ),
           )
           .children(
             virtualList
-              .list(h.div.class('mx-auto w-full max-w-(--tg-column)'))
+              .list(
+                // Few messages are at the bottom from their first frame on:
+                // the list itself puts them there only once it is measured.
+                h.div.class(
+                  'mx-auto mt-auto w-full max-w-(--tg-column) shrink-0',
+                ),
+              )
               .children(
                 virtualList.items.map(place => {
                   const index = place + held

@@ -197,6 +197,7 @@
       "pinMessages",
       "posts",
       "presence",
+      "privacy",
       "profilePhotos",
       "push",
       "pushContent",
@@ -357,6 +358,7 @@
       "Keys"
     ],
     "capabilities": [
+      "anyReaction",
       "delete",
       "deleteForAll",
       "edit",

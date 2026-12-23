@@ -212,7 +212,7 @@ async fn someone_is_blocked_and_unblocked() {
     assert_eq!(name, crate::api::BLOCK.name);
     assert_eq!(
         asked,
-        json!({"target_user_id": "5000", "surface": "direct_thread_info"})
+        json!({"target_user_id": "5000", "surface": null, "is_auto_block_enabled": false})
     );
     let person = accounts.relate("acc", "5000", Do::Unblock).await.unwrap();
     assert_eq!(person.relation, Relation::None);
@@ -225,6 +225,12 @@ async fn someone_is_blocked_and_unblocked() {
 #[tokio::test(flavor = "multi_thread")]
 async fn a_text_and_a_photo_are_sent_on_marked_and_a_sticker_is_not() {
     let (root, server, accounts) = with_a_group().await;
+    // Two photos in one message: the website sends no such message on.
+    let mut two = chats::photo("70");
+    let other = two["content"]["attachments"][0].clone();
+    let photos = two["content"]["attachments"].as_array_mut();
+    photos.unwrap().push(other);
+    server.message("1000", "5000", two);
     server.say("1000", "pass it on", false);
     server.message("1000", "5000", chats::photo("77"));
     server.message(
@@ -235,10 +241,15 @@ async fn a_text_and_a_photo_are_sent_on_marked_and_a_sticker_is_not() {
     );
     let page = accounts.messages("acc", "acc:1000", None).await.unwrap();
     let ids: Vec<String> = page.iter().rev().map(|m| m.id.clone()).collect();
-    let [sticker, photo, text, ..] = &ids[..] else {
-        panic!("three messages");
+    let [sticker, photo, text, of_two, ..] = &ids[..] else {
+        panic!("four messages");
     };
-    for (message, itself) in [(sticker, false), (photo, true), (text, true)] {
+    for (message, itself) in [
+        (sticker, false),
+        (photo, true),
+        (text, true),
+        (of_two, false),
+    ] {
         let said = accounts.forwards_itself("acc", "acc:1000", message).await;
         assert_eq!(said, Ok(itself), "{message}");
     }
@@ -262,7 +273,9 @@ async fn a_text_and_a_photo_are_sent_on_marked_and_a_sticker_is_not() {
         assert_eq!(asked["forwarded_from_thread_id"], "legacy-1000");
         assert_eq!(asked["is_forwarded_from_own_message"], false);
     }
+    assert_eq!(calls[1].0, crate::api::chats::FORWARD_MEDIA.name);
     assert_eq!(calls[1].1["attachment_fbid"], "77");
+    assert_eq!(calls[1].1["forwarded_from_thread_item_id"], photo.as_str());
     let there = accounts.messages("acc", "acc:1001", None).await.unwrap();
     let marked = there.iter().filter(|message| message.forward.is_some());
     assert_eq!(marked.count(), 2);
@@ -555,6 +568,114 @@ async fn an_account_with_its_activity_off_says_and_sees_nothing() {
     over(root, accounts).await;
 }
 
+/// Whether the account shows when it is online, changed from the settings.
+#[tokio::test(flavor = "multi_thread")]
+async fn online_status_is_turned_on_and_off_in_the_settings() {
+    use core::{Audience, PrivacyKey, PrivacyRule};
+    let (root, server, accounts) = with_a_group().await;
+    server.turn_activity_off();
+    let settings = crm_chat_network::Network::privacy_rules(&accounts).unwrap();
+    let to = |audience| PrivacyRule {
+        audience,
+        always: vec![],
+        never: vec![],
+    };
+    let key = PrivacyKey::ActivityStatus;
+    let known = async || accounts.presence("acc", "acc:1001").await.unwrap();
+    let [read] = settings.privacy("acc").await.unwrap().try_into().unwrap();
+    assert_eq!((read.key, read.audience), (key, Audience::Nobody));
+    assert_eq!(known().await, core::Presence::Off);
+    accounts.set_online("acc", true).await.unwrap();
+
+    // One that is not taken changes nothing.
+    server.refuse_activity_setting();
+    let refused = settings.set_privacy("acc", key, to(Audience::Contacts));
+    assert!(refused.await.is_err());
+    assert_eq!(known().await, core::Presence::Off);
+    let [read] = settings.privacy("acc").await.unwrap().try_into().unwrap();
+    assert_eq!(read.audience, Audience::Nobody);
+    assert!(server.activity().is_empty());
+    for (key, rule) in [
+        (key, to(Audience::Everyone)),
+        (PrivacyKey::LastSeen, to(Audience::Nobody)),
+        (
+            key,
+            PrivacyRule {
+                never: vec!["51001".into()],
+                ..to(Audience::Contacts)
+            },
+        ),
+    ] {
+        assert!(settings.set_privacy("acc", key, rule).await.is_err());
+    }
+
+    // On: the stream is opened without anything else being asked for.
+    server.calls();
+    let set = settings.set_privacy("acc", key, to(Audience::Contacts));
+    assert_eq!(set.await.unwrap().audience, Audience::Contacts);
+    let calls = server.calls();
+    assert_eq!(calls[0].0, crate::presence::SET_DISABLED.name);
+    assert_eq!(calls[0].1, json!({"disabled": 0}));
+    let mut said = Vec::new();
+    until("it shows as active and asks for the person", async || {
+        said.extend(server.activity());
+        said.len() >= 3
+    })
+    .await;
+    assert_eq!(said[0]["presenceReportingRequest"]["availability"], 2);
+    server.is_active(&[("71001", true, 0)], true);
+    until("they are active", async || {
+        known().await == core::Presence::Online
+    })
+    .await;
+    accounts.updates("acc", true).await.unwrap();
+
+    // Off: what was known of others is not shown any longer.
+    let set = settings.set_privacy("acc", key, to(Audience::Nobody));
+    assert_eq!(set.await.unwrap().audience, Audience::Nobody);
+    assert_eq!(known().await, core::Presence::Off);
+    let events = accounts.updates("acc", true).await.unwrap();
+    assert!(
+        events.iter().any(|event| matches!(event,
+        core::LiveEvent::Status { status: core::Presence::Off, chat_id } if chat_id == "acc:1001"))
+    );
+    until("the stream is closed", async || {
+        !server.is_active(&[("71001", true, 0)], true)
+    })
+    .await;
+    over(root, accounts).await;
+}
+
+/// Ghost mode goes before the setting, and leaves it alone.
+#[tokio::test(flavor = "multi_thread")]
+async fn in_ghost_mode_online_status_that_is_on_shows_nothing() {
+    use core::{Audience, PrivacyKey, PrivacyRule};
+    let (root, server, accounts) = with_a_group().await;
+    server.turn_activity_off();
+    let network: &dyn crm_chat_network::Network = &accounts;
+    network.set_ghost("acc", true).await.unwrap();
+    accounts.presence("acc", "acc:1001").await.unwrap();
+    let rule = PrivacyRule {
+        audience: Audience::Contacts,
+        always: vec![],
+        never: vec![],
+    };
+    let settings = network.privacy_rules().unwrap();
+    let set = settings.set_privacy("acc", PrivacyKey::ActivityStatus, rule);
+    set.await.unwrap();
+    let mut said = Vec::new();
+    until("the person is asked for", async || {
+        said.extend(server.activity());
+        said.len() == 2
+    })
+    .await;
+    assert_eq!(said[0]["presenceReportingRequest"], json!(null));
+    let changes = server.calls();
+    let set = crate::presence::SET_DISABLED.name;
+    assert_eq!(changes.iter().filter(|(name, _)| name == set).count(), 1);
+    over(root, accounts).await;
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn others_texts_are_read_in_another_language() {
     let (root, server, accounts) = with_a_group().await;
@@ -582,9 +703,11 @@ async fn others_texts_are_read_in_another_language() {
     };
     assert_eq!(read(0, "pt-br").await.unwrap(), "Добрий ранок in pt_BR");
     assert_eq!(read(1, "en").await.unwrap(), "hello");
+    // Not shown as if it were English already.
     assert!(read(2, "en").await.is_err());
     let calls = server.calls();
     assert_eq!(calls.len(), 3);
+    assert_eq!(calls[2].1["target_dialect_code"], "en_US");
     assert_eq!(calls[0].1["message_id"], ids[0].as_str());
     over(root, accounts).await;
 }
@@ -702,7 +825,7 @@ async fn notes_are_read_together_and_ones_own_is_written() {
         json!({"input": {
             "additional_params": {"note_create_params": {
                 "note_create_info": null, "note_style": 0, "text": "Back soon"}},
-            "audience": "mutual_followers", "inbox_tray_item_type": "note"}})
+            "audience": 0, "inbox_tray_item_type": "note"}})
     );
     assert_eq!(own().await, "Back soon");
     server.calls();

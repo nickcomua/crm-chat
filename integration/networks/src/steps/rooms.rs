@@ -80,9 +80,9 @@ pub async fn own(w: &mut World, a: Args, own: Own) -> Result<()> {
     if own != Own::Group {
         return Ok(());
     }
-    // An earlier scenario may have removed B.
+    // An earlier scenario may have removed B, who may still have its chat.
     let chat = group(&a, 0);
-    if w.b_chat(&chat).await.is_err() {
+    if !b_is_in(w, &chat).await {
         let user = b_user(w).await?;
         let id = w.a_chat(&chat).await?;
         match w.a.joining() {
@@ -93,9 +93,29 @@ pub async fn own(w: &mut World, a: Args, own: Own) -> Result<()> {
                     .await?;
             }
         }
-        eventually!(HEARD, { w.b_chat(&chat).await })?;
+        eventually!(HEARD, {
+            ensure!(b_is_in(w, &chat).await, "B is not in the group");
+            Ok(())
+        })
+        .with_context(|| format!("B has no chat for {chat:?}, or is out of it"))?;
     }
     Ok(())
+}
+
+/// Whether B's account has the group, and is in it as far as it says.
+async fn b_is_in(w: &World, chat: &ChatRef) -> bool {
+    let Ok(id) = w.b_chat(chat).await else {
+        return false;
+    };
+    let b = &w.b_other;
+    match b.network.joining() {
+        // One that does not say is taken at its list.
+        Some(joining) => joining
+            .membership(&b.id, &id)
+            .await
+            .map_or(true, |there| there.member),
+        None => true,
+    }
 }
 
 /// Everyone in the group, as A's account lists them.

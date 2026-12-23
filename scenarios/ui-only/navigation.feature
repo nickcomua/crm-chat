@@ -19,6 +19,7 @@ Feature: Moving around
   Scenario: A line marks where the unread messages begin
     Given A has the chat with B open
     And B sends "read before"
+    And "read before" shows in the thread
     When A goes back to the chats
     And B sends 3 numbered messages "new"
     Then the chat with B shows 3 unread
@@ -31,6 +32,7 @@ Feature: Moving around
   Scenario: A chat with many unread messages opens where they begin
     Given A has the chat with B open
     And B sends "read before"
+    And "read before" shows in the thread
     When A goes back to the chats
     And B sends 40 numbered messages "many"
     Then the chat with B shows 40 unread
@@ -41,6 +43,7 @@ Feature: Moving around
   Scenario: A chat with more unread messages than a page opens where they begin
     Given A has the chat with B open
     And B sends "read before"
+    And "read before" shows in the thread
     When A goes back to the chats
     And B sends 130 numbered messages "lots"
     Then the chat with B shows 130 unread
@@ -159,6 +162,11 @@ Feature: Moving around
     And A forwards "go to the original" to A's own notes
     When A opens the Forwarded from of "go to the original" in A's own notes
     Then "go to the original" shows highlighted in the chat with B
+
+  Scenario: The first message of an empty chat does not jump as it comes
+    Given A has a chat with B
+    And A has the chat with B open
+    Then B sends "the very first", and it comes in at its place
 
   Scenario: A message sent from further up the chat shows at once
     Given the chat with B has at least 2 pages of history

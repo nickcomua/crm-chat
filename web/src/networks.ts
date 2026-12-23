@@ -529,6 +529,7 @@ const ownFeatures: Readonly<Record<Network, ReadonlyArray<Feature>>> = {
     'anyReaction',
     'gifs',
     'ownNote',
+    'privacy',
     'chatThemes',
     'manyPins',
   ],
@@ -674,6 +675,7 @@ const ownFeatures: Readonly<Record<Network, ReadonlyArray<Feature>>> = {
     'photos',
     'files',
     'pictureFiles',
+    'anyReaction',
     'voice',
     'mute',
     'ghost',
@@ -915,3 +917,10 @@ export const tabFolder = (
       }
     : undefined
 }
+
+/** The networks whose message ids are numbers in sending order (Discord's
+ *  are the time they were given out). */
+export const IDS_IN_ORDER: ReadonlySet<Network> = new Set<Network>([
+  'telegram',
+  'discord',
+])

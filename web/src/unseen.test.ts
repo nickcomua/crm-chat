@@ -47,6 +47,16 @@ const having = (extra: Partial<StoredFace>): Model =>
 
 const quiet = Message.CompletedQuietly()
 
+/** The thread shows its messages from `from` to `to`. */
+const shows = (from: number, to: number, resting = true) =>
+  Message.ScrolledThread({
+    id: 'a:1',
+    first: from,
+    atEnd: to === 20,
+    shown: { from: idOf(from), to: idOf(to) },
+    resting,
+  })
+
 const marked = (s: Steps.Steps<typeof App>): number =>
   s.pending.filter(({ command }) => command.name === 'MarkRead').length
 
@@ -63,6 +73,7 @@ test('the mentions are asked for before the chat is read, then gone through', ()
     s.given(having({ mentions: 2 })).send(Message.ClickedChat({ id: 'a:1' }))
     s.resolve(LoadBots, quiet)
     expect(marked(s)).toBe(0)
+    s.keepPending(LoadUnseen).send(shows(12, 20))
     s.resolve(
       LoadUnseen,
       Message.LoadedUnseen({
@@ -81,15 +92,61 @@ test('the mentions are asked for before the chat is read, then gone through', ()
     expect(Option.getOrThrow(s.model.jump).messageId).toBe(idOf(8))
     settle(s)
     // Scrolled to, it needs no button.
-    s.send(
-      Message.ScrolledThread({
-        id: 'a:1',
-        first: 9,
-        atEnd: false,
-        seen: [idOf(10)],
-      }),
-    )
+    s.send(shows(9, 17))
     expect(Option.getOrThrow(s.model.unseen).mention).toEqual([])
+    settle(s)
+  }).pipe(Effect.scoped, Effect.runSync)
+})
+
+test.each(['before', 'after'])(
+  'one in view as the chat opens is seen: told %s the thread says what it shows',
+  order => {
+    Effect.gen(function* () {
+      const s = yield* Story.make(App, {})
+      s.given(having({ unread: 0, reactions: 2 })).send(
+        Message.ClickedChat({ id: 'a:1' }),
+      )
+      s.resolve(LoadBots, quiet)
+      const answer = Message.LoadedUnseen({
+        chatId: 'a:1',
+        kind: 'reaction',
+        ids: [idOf(2), idOf(5)],
+      })
+      if (order === 'before') {
+        s.resolve(LoadUnseen, answer)
+        settle(s)
+        s.send(shows(4, 20))
+      } else {
+        s.keepPending(LoadUnseen).send(shows(4, 20))
+        s.resolve(LoadUnseen, answer)
+      }
+      expect(Option.getOrThrow(s.model.unseen).reaction).toEqual([idOf(2)])
+      settle(s)
+    }).pipe(Effect.scoped, Effect.runSync)
+  },
+)
+
+test('while it scrolls, what passes is seen and the page keeps no place', () => {
+  Effect.gen(function* () {
+    const s = yield* Story.make(App, {})
+    s.given(having({ unread: 0, reactions: 1 })).send(
+      Message.ClickedChat({ id: 'a:1' }),
+    )
+    s.resolve(LoadBots, quiet)
+    s.keepPending(LoadUnseen)
+      .send(shows(12, 20))
+      .resolve(
+        LoadUnseen,
+        Message.LoadedUnseen({
+          chatId: 'a:1',
+          kind: 'reaction',
+          ids: [idOf(5)],
+        }),
+      )
+    settle(s)
+    s.send(shows(4, 12, false))
+    expect(Option.getOrThrow(s.model.unseen).reaction).toEqual([])
+    expect(Option.getOrThrow(s.model.onScreen).from).toBe(idOf(12))
     settle(s)
   }).pipe(Effect.scoped, Effect.runSync)
 })

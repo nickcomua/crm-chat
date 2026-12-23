@@ -91,6 +91,10 @@ pub struct Up {
     pub a_privacy: Option<crm_chat_core::PrivacySetting>,
     /// Who could add B to groups, likewise (`steps/rooms.rs`).
     pub b_privacy: Option<crm_chat_core::PrivacySetting>,
+    /// Whether A and B showed when they were online, before a scenario
+    /// turned it on, likewise (`steps/live_online.rs`).
+    pub a_activity: Option<crm_chat_core::PrivacySetting>,
+    pub b_activity: Option<crm_chat_core::PrivacySetting>,
     /// The folders made on A, and the links to them, that no scenario has
     /// taken away again (`steps/live_rooms.rs`).
     pub a_folders: Vec<i32>,

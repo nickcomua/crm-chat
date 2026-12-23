@@ -89,6 +89,28 @@ test("the double tap gives the account's own reaction, asked for once", () => {
   }).pipe(Effect.scoped, Effect.runSync)
 })
 
+test('one chosen while the network is asked for its own stays', () => {
+  Effect.gen(function* () {
+    const s = yield* Story.make(App, {})
+    s.given(having('telegram')).send(Message.DoubleTapped(place))
+    s.keepPending(LoadQuickReaction).send(
+      Message.ChoseQuickReaction({ emoji: '👏' }),
+    )
+    s.resolve(
+      LoadQuickReaction,
+      Message.LoadedQuickReaction({ accountId: 'a', emoji: '🔥', on: place }),
+    )
+    expect(quickReactionOf(s.model)).toBe('👏')
+    expect(reactionsOf(s.model)?.map(({ emoji }) => emoji)).toEqual([
+      '👍',
+      '👏',
+    ])
+    s.resolve(SetQuickReaction, quiet)
+    s.resolve(FindReactionEffect, quiet)
+    s.resolve(React, quiet)
+  }).pipe(Effect.scoped, Effect.runSync)
+})
+
 test('where the network keeps none, this device does', () => {
   Effect.gen(function* () {
     const s = yield* Story.make(App, {})

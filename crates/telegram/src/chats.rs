@@ -206,9 +206,20 @@ impl Client {
     pub async fn delete_group(&self, id: &str, chat_id: &str) -> Result<(), String> {
         let client_id = self.ready_client(id)?;
         let td_chat_id = chat_tdlib_id(id, chat_id)?;
-        let enums::Chat::Chat(chat) = functions::get_chat(td_chat_id, client_id)
+        let enums::Chat::Chat(mut chat) = functions::get_chat(td_chat_id, client_id)
             .await
             .map_err(public_error)?;
+        if let (false, enums::ChatType::Supergroup(kind)) =
+            (chat.can_be_deleted_for_all_users, &chat.r#type)
+        {
+            // TDLib knows it of a channel or big group only once it has read
+            // all about it, and says no until then.
+            let _ = functions::get_supergroup_full_info(kind.supergroup_id, client_id).await;
+            let enums::Chat::Chat(now) = functions::get_chat(td_chat_id, client_id)
+                .await
+                .map_err(public_error)?;
+            chat = now;
+        }
         if !chat.can_be_deleted_for_all_users {
             return Err("Only the group's owner can delete it for everyone".into());
         }
