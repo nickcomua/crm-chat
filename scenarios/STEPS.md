@@ -745,6 +745,7 @@ From the vocabulary:
 | `members` | list who is in a group or channel and what they are there | `Members` |
 | `editChat` | change a group's or channel's name | `EditChat` |
 | `inviteLinks` | make, change and end invite links, answer those who ask to join | `InviteLinks` |
+| `editCaption` | change the words under a sent photo, video or file | `Edits::captions` |
 | `clearHistory` | empty a chat, for everyone where it may, or some of its days | `ClearHistory` |
 | `clearForAll` | empty a chat for everyone in it | `ClearHistory::for_everyone` |
 | `editFolders` | make, change, order, share and delete folders | `EditFolders` |

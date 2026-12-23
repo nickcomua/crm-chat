@@ -284,6 +284,7 @@
       "deleteForAll",
       "deliveryReceipts",
       "edit",
+      "editCaption",
       "files",
       "formatting",
       "forward",

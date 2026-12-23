@@ -56,6 +56,12 @@ pub trait Edits: MaybeSendSync {
         Err(Error::unsupported("replaceMedia"))
     }
 
+    /// Whether [`edit_message`](Self::edit_message) also takes a photo, a
+    /// video or a file, whose caption it changes (`editCaption`).
+    fn captions(&self) -> bool {
+        false
+    }
+
     /// Whether [`replace_media`](Self::replace_media) does (`replaceMedia`).
     fn replaces_media(&self) -> bool {
         false

@@ -775,7 +775,7 @@ mod settings;
 capability!(Edits {
     fn edit_message(&self, id: &str, chat_id: &str, message: &str, text: &str) -> Message;
     fn replace_media(&self, id: &str, chat_id: &str, message: &str, upload: Upload) -> Message;
-} says { replaces_media });
+} says { captions, replaces_media });
 
 capability!(WriteRules {
     fn write_rule(&self, id: &str, chat_id: &str) -> WriteRule;

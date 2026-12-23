@@ -1633,6 +1633,10 @@ impl Edits for MockNetwork {
         self.replaced(id, chat_id, message, &upload)
     }
 
+    fn captions(&self) -> bool {
+        self.has(v::EDIT_CAPTION)
+    }
+
     fn replaces_media(&self) -> bool {
         self.has(v::REPLACE_MEDIA)
     }

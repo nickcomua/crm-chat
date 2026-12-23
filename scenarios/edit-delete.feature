@@ -29,6 +29,13 @@ Feature: Editing and deleting messages
     And "bold first" shows "bold" as bold
     And B sees "bold" as bold in "bold second"
 
+  @needs:editCaption @needs:photos
+  Scenario: A photo gets a caption after it was sent
+    Given A sends a photo to the chat with B
+    When A edits A's last photo to "words for the photo"
+    Then A's last photo has the caption "words for the photo"
+    And B sees A's last photo edited to "words for the photo" within 15 seconds
+
   @needs:edit @needs:secondSession
   Scenario: An edit made on another device shows here
     Given A sends "edit elsewhere" to the chat with B

@@ -73,6 +73,7 @@
 //! | `editChat` | [`EditChat`](crate::EditChat) | yes |
 //! | `inviteLinks` | [`InviteLinks`](crate::InviteLinks) | yes |
 //! | `clearHistory` | [`ClearHistory`](crate::ClearHistory) | yes |
+//! | `editCaption` | [`Edits::captions`](crate::Edits::captions) | no |
 //! | `clearForAll` | [`ClearHistory::for_everyone`](crate::ClearHistory::for_everyone) | no |
 //! | `editFolders` | [`EditFolders`](crate::EditFolders) | yes |
 //! | `related` | [`Related`](crate::Related) | yes |
@@ -234,6 +235,7 @@ pub const EDIT_CHAT: &str = "editChat";
 pub const INVITE_LINKS: &str = "inviteLinks";
 pub const CLEAR_HISTORY: &str = "clearHistory";
 pub const CLEAR_FOR_ALL: &str = "clearForAll";
+pub const EDIT_CAPTION: &str = "editCaption";
 pub const EDIT_FOLDERS: &str = "editFolders";
 pub const RELATED: &str = "related";
 pub const ORDER_PINS: &str = "orderPins";
@@ -455,6 +457,7 @@ pub const ALL: &[&str] = &[
     SILENT,
     SERVICE_LINES,
     CLEAR_FOR_ALL,
+    EDIT_CAPTION,
     GHOST,
     HIDE_ONLINE,
     PHOTOS,
@@ -739,6 +742,10 @@ impl Capabilities {
             (DICE, !network.dice().is_empty()),
             (SILENT, network.sends_silently()),
             (SERVICE_LINES, network.tells_service()),
+            (
+                EDIT_CAPTION,
+                network.edits().is_some_and(|edits| edits.captions()),
+            ),
             (
                 CLEAR_FOR_ALL,
                 network

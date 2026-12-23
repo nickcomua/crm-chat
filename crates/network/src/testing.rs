@@ -712,6 +712,9 @@ impl Network for Everything {
 
 #[async_trait]
 impl Edits for Everything {
+    fn captions(&self) -> bool {
+        true
+    }
     async fn edit_message(&self, _: &str, _: &str, _: &str, _: &str) -> Result<Message> {
         Err(no())
     }

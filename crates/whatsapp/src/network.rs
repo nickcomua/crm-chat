@@ -745,7 +745,7 @@ impl Contacts for Accounts {
     }
 }
 
-/// Edits go to this account's text messages, for 15 minutes after the
+/// Edits go to this account's texts and captions, for 15 minutes after the
 /// send (WhatsApp's limit); the earlier text stays here.
 #[cfg_attr(not(target_os = "emscripten"), crm_chat_network::async_trait)]
 #[cfg_attr(target_os = "emscripten", crm_chat_network::async_trait(?Send))]
@@ -758,6 +758,10 @@ impl Edits for Accounts {
         text: &str,
     ) -> Result<Message> {
         Ok(Accounts::edit_message(self, id, chat_id, message, text).await?)
+    }
+
+    fn captions(&self) -> bool {
+        true
     }
 }
 

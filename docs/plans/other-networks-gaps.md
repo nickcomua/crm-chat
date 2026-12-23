@@ -70,7 +70,7 @@ Library: whatsapp-rust 0.8.0 (MIT). It can do much more than we use.
 | W21 | Channels: find, follow, react, make | A whole tab | Followed ones are listed and read | library: newsletter calls | `Joining`, Telegram's channel parts | M | none | C |
 | W22 | Communities | Groups under one roof | Hidden | library | `Forums` might fit; to be decided | M | none | C |
 | W23 | Own name, find by username | Both | Photo and "about" only | library: `set_push_name`, `find_by_username` | [T3], `People` | S | many lookups in a row | C |
-| W24 | Edit a caption | Yes | Text only | protocol; to be tried | `Edits` | S | none | C |
+| W24 | Edit a caption | Yes | **Built** (`content::rewritten`), not tried live | protocol; to be tried | `Edits` | S | none | C |
 | W25 | Sticker packs | Packs and a shop | Favourites and received ones | library: `sticker_pack.rs` | `Stickers` | M | none | C |
 | W26 | Quiz | In channels and groups | None | library: `create_quiz` | `Polls` (has quizzes) | S | none | D |
 | W27 | Live location | Share for a time | None | protocol only, no helper | `LiveLocations` | M | none | D |

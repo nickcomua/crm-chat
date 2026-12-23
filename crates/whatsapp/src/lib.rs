@@ -700,7 +700,8 @@ impl WhatsApp {
         Ok(())
     }
 
-    /// Replaces the text of one of this account's text messages (WhatsApp
+    /// Replaces the text of one of this account's messages, or the words
+    /// under its photo, video or file (WhatsApp
     /// takes edits for 15 minutes after the send). The earlier text stays
     /// here ([`Message::earlier`]).
     pub async fn edit_text(
@@ -718,11 +719,9 @@ impl WhatsApp {
             ));
         }
         let body = codec::message_decode(&row.body).map_err(wa_error)?;
-        if content::media_of(&body).is_some() {
-            return Err(Error::Unsupported(
-                "this client edits only text messages on WhatsApp".into(),
-            ));
-        }
+        let edited = content::rewritten(&body, text).ok_or_else(|| {
+            Error::Unsupported("WhatsApp edits only texts, and words under a file".into())
+        })?;
         let chat = parse_chat(chat_id)?;
         let kind = ids::chat_kind(&chat, &self.inner.own().jids())
             .ok_or_else(|| Error::NoChat(chat_id.to_owned()))?;
@@ -734,10 +733,7 @@ impl WhatsApp {
         )
         .map_err(wa_error)?;
         let seconds = self.inner.timer_of(&client, chat_id, kind).await?;
-        let edited = self
-            .inner
-            .name_people(&client, chat_id, kind, wa::Message::text(text))
-            .await;
+        let edited = self.inner.name_people(&client, chat_id, kind, edited).await;
         let text = content::text_of(&edited);
         let edited = timers::put(edited, seconds)?;
         client
@@ -1606,10 +1602,10 @@ fn actions_on(row: &MessageRow, now: i64) -> crm_chat_core::MessageActions {
             can_see_readers: false,
         };
     }
-    let text =
-        codec::message_decode(&row.body).is_ok_and(|body| content::media_of(&body).is_none());
+    let words =
+        codec::message_decode(&row.body).is_ok_and(|body| content::rewritten(&body, "").is_some());
     crm_chat_core::MessageActions {
-        can_edit: row.from_me && text && now <= row.ts + EDIT_WINDOW,
+        can_edit: row.from_me && words && now <= row.ts + EDIT_WINDOW,
         can_delete_for_all: row.from_me,
         can_delete_for_self: true,
         can_reply: true,
@@ -1654,7 +1650,7 @@ mod tests {
         photo.image_message = whatsapp_rust::waproto::protobuf::MessageField::some(
             wa::message::ImageMessage::default(),
         );
-        assert_eq!(of(&row(true, photo), 1_000), (false, true));
+        assert_eq!(of(&row(true, photo), 1_000), (true, true));
     }
 
     fn media(kind: MediaKind, mime: &str, name: &str) -> Media {
