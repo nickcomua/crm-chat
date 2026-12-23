@@ -483,7 +483,8 @@ impl Client for FakeClient {
             let media = message.media.clone().map(|media| Media { name, ..media });
             let part = message.part(index + 1, media);
             let wire = Wire::Message(Box::new(part), None);
-            self.server.publish(self.hub.me(), &self.theirs(&out.chat), wire);
+            self.server
+                .publish(self.hub.me(), &self.theirs(&out.chat), wire);
         }
         Ok(Sent {
             id,

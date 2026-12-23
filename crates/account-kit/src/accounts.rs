@@ -1016,7 +1016,10 @@ impl<P: Protocol> Accounts<P> {
         if uploads.is_empty() || uploads.len() > features.album {
             return Err(Error::new("This many files cannot be sent together here"));
         }
-        if uploads.iter().any(|one| !features.sendable.contains(&one.kind)) {
+        if uploads
+            .iter()
+            .any(|one| !features.sendable.contains(&one.kind))
+        {
             return Err(Error::new("This kind of file cannot be sent here"));
         }
         let captioned = uploads.iter().find(|one| !one.caption.trim().is_empty());
@@ -1083,7 +1086,11 @@ impl<P: Protocol> Accounts<P> {
 
     /// The files of `messages`, to send again: fetched where they are not
     /// here yet.
-    pub(crate) async fn out_files(&self, live: &Live, messages: &[Message]) -> Result<Vec<OutFile>> {
+    pub(crate) async fn out_files(
+        &self,
+        live: &Live,
+        messages: &[Message],
+    ) -> Result<Vec<OutFile>> {
         let mut files = Vec::new();
         for media in messages.iter().filter_map(|message| message.media.as_ref()) {
             let path = self.path_of(live, media.file).await?;

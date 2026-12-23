@@ -7,6 +7,7 @@
 //! See `docs/plans/new-networks.md`.
 //!
 //! - [`accounts`]: the network, on the shared account kit.
+//! - `calls`: the lines about calls.
 //! - `client`: a thread per account on which presage runs (its futures stay
 //!   on one thread).
 //! - `convert`: Signal's messages to and from the kit's.
@@ -17,6 +18,8 @@
 //!   `signal.db` in the account's directory.
 //! - `timer`: disappearing messages, which stay here marked expired.
 
+#[cfg(feature = "agpl-signal")]
+mod calls;
 #[cfg(feature = "agpl-signal")]
 mod client;
 #[cfg(feature = "agpl-signal")]

@@ -112,7 +112,13 @@ fn named(text: &str) -> Option<(&str, &str, usize)> {
     let user = &inner[middle + "](tg://user?id=".len()..];
     let user = &user[..user.find(')')?];
     let whole = !name.trim().is_empty() && !name.contains(['\n', '[', ']']) && !user.is_empty();
-    whole.then(|| (name, user, 1 + middle + "](tg://user?id=".len() + user.len() + 1))
+    whole.then(|| {
+        (
+            name,
+            user,
+            1 + middle + "](tg://user?id=".len() + user.len() + 1,
+        )
+    })
 }
 
 /// Marks "@Name" as a mention wherever it is the name of one of `people`:
@@ -245,14 +251,21 @@ mod tests {
             id: format!("user:{id}"),
             name: name.to_owned(),
         };
-        let people = [person("1", "Ann"), person("2", "Ann Bell"), person("3", "Örs")];
+        let people = [
+            person("1", "Ann"),
+            person("2", "Ann Bell"),
+            person("3", "Örs"),
+        ];
         let marked = |text: &str| {
             let mut entities = Vec::new();
             mention_names(text, &mut entities, &people);
             told(&entities)
         };
         assert_eq!(marked("🙂 @ann bell, look"), [(3, 9, who("2"))]);
-        assert_eq!(marked("@Ann and @örs"), [(0, 4, who("1")), (9, 4, who("3"))]);
+        assert_eq!(
+            marked("@Ann and @örs"),
+            [(0, 4, who("1")), (9, 4, who("3"))]
+        );
         assert!(marked("@Annabel, ann@Ann.org, @").is_empty());
         let mut code = vec![Entity {
             offset: 0,

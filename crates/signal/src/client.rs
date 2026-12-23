@@ -17,19 +17,22 @@ use crm_chat_account_kit::{
     async_trait, Accounts, Client, DeleteScope, End, Features, Hub, Identity, LoginDesk, OutFile,
     Outgoing, Protocol, Sent,
 };
-use crm_chat_core::{Activity, BioRule, ChatProfile, Entity, MediaKind, Person, PhotoPage, Sender};
+use crm_chat_core::{
+    Activity, BioRule, ChatProfile, Entity, MediaKind, Person, PhotoPage, Sender, ServiceEvent,
+};
 use crm_chat_network::{Error, LoginKind, LoginMethod, Markup, Result};
 use futures::future::LocalBoxFuture;
 use futures::StreamExt;
 use presage::libsignal_service::configuration::SignalServers;
 use presage::libsignal_service::content::{Content, ContentBody};
 use presage::libsignal_service::prelude::{
-    AttachmentPointer, ProtobufMessage, GroupMasterKey, GroupSecretParams, MessageSenderError, ServiceError, Uuid,
+    AttachmentPointer, GroupMasterKey, GroupSecretParams, MessageSenderError, ProtobufMessage,
+    ServiceError, Uuid,
 };
 use presage::libsignal_service::proto::{
     addressable_message, conversation_identifier, data_message, receipt_message, sync_message,
-    typing_message, AddressableMessage, BodyRange, ConversationIdentifier, DataMessage, EditMessage,
-    GroupContextV2, ReceiptMessage, SyncMessage, TypingMessage,
+    typing_message, AddressableMessage, BodyRange, ConversationIdentifier, DataMessage,
+    EditMessage, GroupContextV2, ReceiptMessage, SyncMessage, TypingMessage,
 };
 use presage::libsignal_service::protocol::{Aci, ServiceId};
 use presage::libsignal_service::provisioning::ProvisioningError;
@@ -41,11 +44,12 @@ use presage::Manager;
 use serde_json::json;
 use tokio::sync::{mpsc, oneshot};
 
+use crate::calls::{self, Call, Ring};
 use crate::convert::{
-    self,
-    chat_extra, chat_id, message_id, parse_id, pointer, quote, ranges, read, thread_of, whole, with_files,
-    Fact, Place, BASE64,
+    self, chat_extra, chat_id, message_id, parse_id, pointer, quote, ranges, read, thread_of,
+    whole, with_files, Fact, Place, BASE64,
 };
+use crate::lines;
 use crate::people;
 use crate::pins;
 use crate::store::{Error as StoreError, SignalStore};
@@ -851,6 +855,49 @@ impl Worker {
                 self.open_chat(&pinning.thread)?;
                 self.pinned(&pinning)
             }
+            Fact::Told {
+                thread,
+                who,
+                time,
+                events,
+            } => {
+                self.open_chat(&thread)?;
+                lines::tell_all(hub, &chat_id(&thread), time, who, events)?;
+                match thread {
+                    // presage has the changed group by now.
+                    Thread::Group(_) => self.people().await,
+                    Thread::Contact(_) => Ok(()),
+                }
+            }
+            Fact::Made { thread, who, time } => {
+                self.open_chat(&thread)?;
+                let chat = chat_id(&thread);
+                if hub.last_message(&chat)?.is_none() {
+                    let title = String::new();
+                    lines::tell(hub, &chat, time, who, ServiceEvent::Created { title })?;
+                }
+                self.people().await
+            }
+            Fact::Call(call) => {
+                if let Call::Rings(Ring { who, .. })
+                | Call::Known {
+                    ring: Ring { who, .. },
+                    ..
+                } = &call
+                {
+                    self.open_chat(&Thread::Contact(Aci::from(*who).into()))?;
+                }
+                calls::follow(hub, call)
+            }
+            Fact::GroupCall {
+                thread,
+                who,
+                time,
+                era,
+            } => {
+                self.open_chat(&thread)?;
+                calls::group(hub, &chat_id(&thread), who, time, &era)
+            }
             Fact::Received { times, read } => {
                 let mut newest: BTreeMap<String, i64> = BTreeMap::new();
                 for time in times {
@@ -1094,12 +1141,19 @@ impl Worker {
 
     fn sweep(&self) -> Result<()> {
         for who in self.store.changed() {
-            let name = self.hub.name_of(&who).unwrap_or(who);
-            self.hub.trouble(&format!(
-                "Your safety number with {name} changed: they may have a new phone"
-            ));
+            let name = self
+                .hub
+                .name_of(&who)
+                .unwrap_or_else(|| "someone".to_owned());
+            let text = format!("Your safety number with {name} changed: they may have a new phone");
+            self.hub.trouble(&text);
+            if let (Ok(who), Some(_)) = (who.parse(), self.hub.find_chat(&who)?) {
+                let event = ServiceEvent::Note { text };
+                lines::tell(&self.hub, &who.to_string(), self.now(), who, event)?;
+            }
         }
         let now = chrono::Utc::now().timestamp_millis();
+        calls::sweep(&self.hub, now)?;
         pins::sweep(&self.hub, now)?;
         timer::sweep(&self.hub, now)
     }
@@ -1192,7 +1246,8 @@ impl Worker {
         };
         let id = message_id(time, self.me);
         if !pointers.is_empty() {
-            self.hub.keep(&sent_files(&id), &json!(pointers).to_string())?;
+            self.hub
+                .keep(&sent_files(&id), &json!(pointers).to_string())?;
         }
         let at = i64::try_from(time).unwrap_or(i64::MAX);
         let extra = timer.map_or(serde_json::Value::Null, |timer| json!({ "timer": timer }));
@@ -1281,7 +1336,15 @@ impl Worker {
 
     async fn delete(&self, messages: &[Message], everyone: bool) -> Result<()> {
         let mut targets = Vec::new();
-        for message in messages {
+        // A grey line is only here.
+        let (lines, messages): (Vec<_>, Vec<_>) = messages
+            .iter()
+            .cloned()
+            .partition(|message| message.service.is_some());
+        for line in lines {
+            self.hub.deleted(&line.chat, &[line.id])?;
+        }
+        for message in &messages {
             let target = named(message)?;
             if !targets.contains(&target) {
                 targets.push(target);

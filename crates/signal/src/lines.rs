@@ -1,24 +1,366 @@
 //! Grey lines: what happened in a chat, among its messages.
+//!
+//! A change to a group comes with the message that tells of it, signed by
+//! Signal's server and locked with the group's key. The group itself is
+//! presage's to follow; only the lines are made here.
 
-use crm_chat_account_kit::model::Message;
+use std::sync::OnceLock;
+
+use crm_chat_account_kit::model::{part_id, Message};
 use crm_chat_account_kit::Hub;
-use crm_chat_core::ServiceEvent;
+use crm_chat_core::{Sender, ServiceEvent};
 use crm_chat_network::Result;
-use presage::libsignal_service::prelude::Uuid;
+use presage::libsignal_service::configuration::{ServiceConfiguration, SignalServers};
+use presage::libsignal_service::groups_v2::{
+    AccessRequired, GroupChange, GroupChanges, GroupOperations, Role,
+};
+use presage::libsignal_service::prelude::{
+    GroupMasterKey, GroupSecretParams, ProtobufMessage, Uuid,
+};
+use presage::libsignal_service::proto::{self, data_message, DataMessage, GroupContextV2};
 
 use crate::convert::message_id;
 
 /// Puts a line in `chat`: `who` did it at `time`.
 pub fn tell(hub: &Hub, chat: &str, time: u64, who: Uuid, event: ServiceEvent) -> Result<()> {
+    tell_all(hub, chat, time, who, vec![event])
+}
+
+/// A line for each of the things `who` did at once.
+pub fn tell_all(
+    hub: &Hub,
+    chat: &str,
+    time: u64,
+    who: Uuid,
+    events: Vec<ServiceEvent>,
+) -> Result<()> {
     let sender = who.to_string();
-    let message = Message {
-        id: message_id(time, who),
-        chat: chat.to_owned(),
-        at: i64::try_from(time).unwrap_or(i64::MAX),
-        outgoing: sender == hub.me(),
-        sender,
-        service: Some(event),
-        ..Message::default()
+    for (index, event) in events.into_iter().enumerate() {
+        let line = Message {
+            id: part_id(&message_id(time, who), index),
+            chat: chat.to_owned(),
+            at: i64::try_from(time).unwrap_or(i64::MAX),
+            outgoing: sender == hub.me(),
+            sender: sender.clone(),
+            service: Some(event),
+            ..Message::default()
+        };
+        hub.message(line, None)?;
+    }
+    Ok(())
+}
+
+/// What `author`'s message says happened in the chat. `None`: it is an
+/// ordinary message.
+pub fn read(
+    author: Uuid,
+    data: &DataMessage,
+    name: &dyn Fn(Uuid) -> String,
+) -> Option<(Uuid, Vec<ServiceEvent>)> {
+    let timer = data_message::Flags::ExpirationTimerUpdate as u32;
+    if data.flags() & timer != 0 {
+        let seconds = i32::try_from(data.expire_timer()).unwrap_or(i32::MAX);
+        return Some((author, vec![ServiceEvent::Timer { seconds }]));
+    }
+    let group = data.group_v2.as_ref()?;
+    let bytes = group
+        .group_change
+        .as_ref()
+        .filter(|bytes| !bytes.is_empty())?;
+    let Some(changes) = changes(group, bytes) else {
+        return Some((author, Vec::new()));
     };
-    hub.message(message, None)
+    // The change says who made it; whoever sent it only passes it on.
+    Some((changes.editor.into(), events(&changes, name)))
+}
+
+/// Whether a message is the first a new group sends.
+pub fn made_group(data: &DataMessage) -> bool {
+    let first = data
+        .group_v2
+        .as_ref()
+        .is_some_and(|group| group.revision() == 0 && group.group_change().is_empty());
+    // Nothing but what every message has.
+    let empty = DataMessage {
+        group_v2: data.group_v2.clone(),
+        timestamp: data.timestamp,
+        profile_key: data.profile_key.clone(),
+        expire_timer: data.expire_timer,
+        expire_timer_version: data.expire_timer_version,
+        required_protocol_version: data.required_protocol_version,
+        flags: data.flags,
+        ..DataMessage::default()
+    };
+    first && data.flags() == 0 && empty == *data
+}
+
+/// The change, if Signal's server signed it: anyone in the group could have
+/// made one up.
+fn changes(group: &GroupContextV2, bytes: &[u8]) -> Option<GroupChanges> {
+    static SIGNAL: OnceLock<ServiceConfiguration> = OnceLock::new();
+    let signal = SIGNAL.get_or_init(|| SignalServers::Production.into());
+    let change = proto::GroupChange::decode(bytes).ok()?;
+    let signature = change.server_signature.as_slice().try_into().ok()?;
+    let signed = signal
+        .zkgroup_server_public_params
+        .verify_signature(&change.actions, signature);
+    if signed.is_err() {
+        tracing::warn!("a change to a group was not signed by Signal: not shown");
+        return None;
+    }
+    let key = group.master_key.as_deref()?.try_into().ok()?;
+    let secret = GroupSecretParams::derive_from_master_key(GroupMasterKey::new(key));
+    match GroupOperations::new(secret).decrypt_group_change(change) {
+        Ok(changes) => Some(changes),
+        Err(error) => {
+            tracing::warn!("a change to a group could not be read: {error}");
+            None
+        }
+    }
+}
+
+/// The lines for a change; what shows nowhere (a profile key) has none.
+fn events(changes: &GroupChanges, name: &dyn Fn(Uuid) -> String) -> Vec<ServiceEvent> {
+    let editor = Uuid::from(changes.editor);
+    let person = |who: Uuid| Sender {
+        id: who.to_string(),
+        name: String::new(),
+    };
+    let did = |text: &str| ServiceEvent::Did {
+        text: text.to_owned(),
+    };
+    let (mut added, mut removed, mut events) = (Vec::new(), Vec::new(), Vec::new());
+    for change in &changes.changes {
+        match change {
+            GroupChange::NewMember(member) => {
+                let who = Uuid::from(member.aci);
+                if who == editor {
+                    events.push(ServiceEvent::Joined);
+                } else {
+                    added.push(person(who));
+                }
+            }
+            GroupChange::PromotePendingMember { .. }
+            | GroupChange::PromotePendingPniAciMemberProfileKey(_) => {
+                events.push(ServiceEvent::Joined);
+            }
+            GroupChange::PromoteRequestingMember { aci, .. } => added.push(person((*aci).into())),
+            GroupChange::DeleteMember(aci) => {
+                let who = Uuid::from(*aci);
+                if who == editor {
+                    events.push(ServiceEvent::Left);
+                } else {
+                    removed.push(person(who));
+                }
+            }
+            GroupChange::NewPendingMember(member) => {
+                let who = name(member.address.raw_uuid());
+                events.push(did(&format!("invited {who}")));
+            }
+            GroupChange::DeletePendingMember(who) if who.raw_uuid() == editor => {
+                events.push(did("declined the invitation"));
+            }
+            GroupChange::DeletePendingMember(_) => events.push(did("took back an invitation")),
+            GroupChange::NewRequestingMember(_) => events.push(did("asked to join")),
+            GroupChange::DeleteRequestingMember(aci) if Uuid::from(*aci) == editor => {
+                events.push(did("no longer asks to join"));
+            }
+            GroupChange::DeleteRequestingMember(aci) => {
+                let who = name((*aci).into());
+                events.push(did(&format!("turned down {who}, who asked to join")));
+            }
+            GroupChange::ModifyMemberRole { aci, role } => {
+                let who = name((*aci).into());
+                events.push(did(&match role {
+                    Role::Administrator => format!("made {who} an admin"),
+                    _ => format!("made {who} no longer an admin"),
+                }));
+            }
+            GroupChange::Title(title) => events.push(ServiceEvent::Renamed {
+                title: title.clone(),
+            }),
+            GroupChange::Avatar(path) if path.is_empty() => {
+                events.push(ServiceEvent::PhotoRemoved);
+            }
+            GroupChange::Avatar(_) => events.push(ServiceEvent::PhotoChanged),
+            GroupChange::Timer(timer) => events.push(ServiceEvent::Timer {
+                seconds: timer
+                    .as_ref()
+                    .map_or(0, |timer| i32::try_from(timer.duration).unwrap_or(i32::MAX)),
+            }),
+            GroupChange::Description(text) => {
+                let some = text.as_ref().is_some_and(|text| !text.is_empty());
+                let what = if some { "changed" } else { "removed" };
+                events.push(did(&format!("{what} the group's description")));
+            }
+            GroupChange::AnnouncementOnly(true) => events.push(did("let only admins write")),
+            GroupChange::AnnouncementOnly(false) => events.push(did("let everyone write")),
+            GroupChange::AttributeAccess(who) => {
+                let who = allowed(*who);
+                events.push(did(&format!("let {who} change what the group is called")));
+            }
+            GroupChange::MemberAccess(who) => {
+                events.push(did(&format!("let {} add people", allowed(*who))));
+            }
+            GroupChange::InviteLinkAccess(access) => events.push(did(match access {
+                AccessRequired::Any => "turned on the group's link",
+                AccessRequired::Administrator => {
+                    "turned on the group's link, with admins' approval"
+                }
+                _ => "turned off the group's link",
+            })),
+            GroupChange::InviteLinkPassword(_) => events.push(did("made a new link for the group")),
+            GroupChange::TerminateGroup => events.push(did("ended the group")),
+            GroupChange::ModifyMemberProfileKey { .. }
+            | GroupChange::AddBannedMember(_)
+            | GroupChange::DeleteBannedMember(_)
+            | GroupChange::MemberLabel { .. }
+            | GroupChange::MemberLabelAccess(_) => {}
+        }
+    }
+    // Turning the link on makes its password as well: one line.
+    let on = |event: &ServiceEvent| matches!(event, ServiceEvent::Did { text } if text.starts_with("turned on the group's link"));
+    if events.iter().any(on) {
+        events.retain(|event| *event != did("made a new link for the group"));
+    }
+    if !added.is_empty() {
+        events.push(ServiceEvent::Added { who: added });
+    }
+    if !removed.is_empty() {
+        events.push(ServiceEvent::Removed { who: removed });
+    }
+    events
+}
+
+fn allowed(access: AccessRequired) -> &'static str {
+    match access {
+        AccessRequired::Administrator => "only admins",
+        _ => "every member",
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use presage::libsignal_service::protocol::Aci;
+
+    const ANN: Uuid = Uuid::from_u128(2);
+    const BOB: Uuid = Uuid::from_u128(3);
+
+    fn told(changes: Vec<GroupChange>) -> Vec<String> {
+        let changes = GroupChanges {
+            group_id: [0; 32],
+            editor: Aci::from(ANN),
+            version: 4,
+            changes,
+            change_epoch: 0,
+        };
+        let ann = Sender {
+            id: ANN.to_string(),
+            name: "Ann".into(),
+        };
+        let mut events = events(&changes, &|who| {
+            if who == BOB { "Bob" } else { "someone" }.to_owned()
+        });
+        for event in &mut events {
+            if let ServiceEvent::Added { who } | ServiceEvent::Removed { who } = event {
+                // As the hub does.
+                who.iter_mut().for_each(|one| one.name = "Bob".into());
+            }
+        }
+        let words = events
+            .iter()
+            .map(|event| event.words(Some(&ann), false, ""));
+        words.collect()
+    }
+
+    #[test]
+    fn a_change_to_a_group_is_told_in_lines() {
+        let (ann, bob) = (Aci::from(ANN), Aci::from(BOB));
+        assert_eq!(
+            told(vec![
+                GroupChange::Title("Trip".into()),
+                GroupChange::Avatar(String::new()),
+                GroupChange::Timer(None),
+                GroupChange::ModifyMemberRole {
+                    aci: bob,
+                    role: Role::Administrator
+                },
+                GroupChange::DeleteMember(bob),
+            ]),
+            [
+                "Ann changed the name to “Trip”",
+                "Ann removed the photo",
+                "Ann turned off disappearing messages",
+                "Ann made Bob an admin",
+                "Ann removed Bob",
+            ]
+        );
+        assert_eq!(told(vec![GroupChange::DeleteMember(ann)]), ["Ann left"]);
+        assert_eq!(
+            told(vec![
+                GroupChange::InviteLinkPassword("x".into()),
+                GroupChange::InviteLinkAccess(AccessRequired::Any),
+            ]),
+            ["Ann turned on the group's link"]
+        );
+        assert!(told(vec![GroupChange::DeleteBannedMember(bob.into())]).is_empty());
+    }
+
+    #[test]
+    fn a_change_signal_did_not_sign_tells_nothing() {
+        let change = proto::GroupChange {
+            actions: Vec::new(),
+            server_signature: vec![1; 64],
+            change_epoch: 0,
+        };
+        let data = DataMessage {
+            group_v2: Some(GroupContextV2 {
+                master_key: Some(vec![7; 32]),
+                revision: Some(3),
+                group_change: Some(change.encode_to_vec()),
+            }),
+            ..Default::default()
+        };
+        assert_eq!(read(ANN, &data, &|_| String::new()), Some((ANN, vec![])));
+    }
+
+    #[test]
+    fn only_a_new_groups_first_message_makes_it() {
+        let first = |revision| DataMessage {
+            group_v2: Some(GroupContextV2 {
+                master_key: Some(vec![7; 32]),
+                revision: Some(revision),
+                group_change: None,
+            }),
+            timestamp: Some(1),
+            ..Default::default()
+        };
+        assert!(made_group(&first(0)));
+        assert!(!made_group(&first(1)));
+        let text = DataMessage {
+            body: Some("hi".into()),
+            ..first(0)
+        };
+        assert!(!made_group(&text));
+        let key = DataMessage {
+            flags: Some(data_message::Flags::ProfileKeyUpdate as u32),
+            ..first(0)
+        };
+        assert!(!made_group(&key));
+        assert!(!made_group(&DataMessage::default()));
+    }
+
+    #[test]
+    fn a_timer_set_in_a_private_chat_is_told() {
+        let data = |timer| DataMessage {
+            flags: Some(data_message::Flags::ExpirationTimerUpdate as u32),
+            expire_timer: timer,
+            ..Default::default()
+        };
+        let seconds = |timer| read(ANN, &data(timer), &|_| String::new()).expect("told").1;
+        assert_eq!(seconds(Some(60)), [ServiceEvent::Timer { seconds: 60 }]);
+        assert_eq!(seconds(None), [ServiceEvent::Timer { seconds: 0 }]);
+        assert_eq!(read(ANN, &DataMessage::default(), &|_| String::new()), None);
+    }
 }

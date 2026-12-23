@@ -4,8 +4,8 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use crm_chat_core::{
-    Activity, BioRule, ChatProfile, Contact, ContactMatch, Entity, LinkPreview, MediaKind, Network, Person,
-    PersonAction, PhotoPage, PostPage, Sender, SimCard, Story, StoryAuthor,
+    Activity, BioRule, ChatProfile, Contact, ContactMatch, Entity, LinkPreview, MediaKind, Network,
+    Person, PersonAction, PhotoPage, PostPage, Sender, SimCard, Story, StoryAuthor,
 };
 pub use crm_chat_network::async_trait;
 use crm_chat_network::paste::Wanted;

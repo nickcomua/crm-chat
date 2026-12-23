@@ -8,19 +8,22 @@
 use base64::Engine;
 use crm_chat_account_kit::model::{Media, Message, Reply};
 use crm_chat_account_kit::{files, Hub};
-use crm_chat_core::{Entity, EntityKind, LinkPreview, MediaKind};
+use crm_chat_core::{Entity, EntityKind, LinkPreview, MediaKind, ServiceEvent};
 use crm_chat_network::Result;
 use presage::libsignal_service::content::{AttachmentPointerFlags, Content, ContentBody};
 use presage::libsignal_service::prelude::{AttachmentIdentifier, ProtobufMessage, Uuid};
 use presage::libsignal_service::proto::{
     addressable_message, body_range, data_message, receipt_message, sync_message, typing_message,
-    AddressableMessage, AttachmentPointer, BodyRange, DataMessage, EditMessage, Preview, SyncMessage,
+    AddressableMessage, AttachmentPointer, BodyRange, DataMessage, EditMessage, Preview,
+    SyncMessage,
 };
 use presage::libsignal_service::protocol::ServiceId;
 use presage::store::Thread;
 use serde_json::json;
 use sha2::Digest;
 
+use crate::calls::{self, Call};
+use crate::lines;
 use crate::pins::{self, Pinning};
 
 pub const BASE64: base64::engine::GeneralPurpose = base64::engine::general_purpose::STANDARD;
@@ -92,6 +95,27 @@ pub enum Fact {
         emoji: Option<String>,
     },
     Pinned(Pinning),
+    /// `who` did this in the chat.
+    Told {
+        thread: Thread,
+        who: Uuid,
+        time: u64,
+        events: Vec<ServiceEvent>,
+    },
+    /// `who` made the group.
+    Made {
+        thread: Thread,
+        who: Uuid,
+        time: u64,
+    },
+    Call(Call),
+    /// Someone is in the group's call `era`.
+    GroupCall {
+        thread: Thread,
+        who: Uuid,
+        time: u64,
+        era: String,
+    },
     /// This account's messages of these times reached someone, or were read.
     Received {
         times: Vec<u64>,
@@ -162,6 +186,10 @@ pub fn read(me: Uuid, content: &Content, name: &dyn Fn(Uuid) -> String) -> Vec<F
                 on: typing.action() == typing_message::Action::Started,
             }]
         }
+        ContentBody::CallMessage(call) if sender != me => {
+            let call = calls::read(sender, time, call);
+            call.map(Fact::Call).into_iter().collect()
+        }
         // Only another device of this account sends these.
         ContentBody::SynchronizeMessage(sync) if sender == me => sync_facts(me, thread, sync, name),
         _ => Vec::new(),
@@ -205,6 +233,10 @@ fn sync_facts(
                 })
             })
             .collect(),
+        Some(Sync::CallEvent(event)) => {
+            let call = calls::read_sync(event);
+            call.map(Fact::Call).into_iter().collect()
+        }
         Some(Sync::Contacts(_) | Sync::FetchLatest(_) | Sync::Keys(_)) => vec![Fact::People],
         _ => Vec::new(),
     }
@@ -255,6 +287,33 @@ fn data_facts(
     // An answer to a group's story is not part of the group's chat.
     if data.has_story_context() && matches!(thread, Thread::Group(_)) {
         return Vec::new();
+    }
+    if let Some((who, events)) = lines::read(author, data, name) {
+        return vec![Fact::Told {
+            thread,
+            who,
+            time,
+            events,
+        }];
+    }
+    if lines::made_group(data) {
+        return vec![Fact::Made {
+            thread,
+            who: author,
+            time,
+        }];
+    }
+    if let Some(era) = data
+        .group_call_update
+        .as_ref()
+        .and_then(|call| call.era_id.clone())
+    {
+        return vec![Fact::GroupCall {
+            thread,
+            who: author,
+            time,
+            era,
+        }];
     }
     if let Some(delete) = &data.delete {
         return vec![Fact::Deleted {
@@ -493,7 +552,11 @@ pub fn ranges(text: &str, entities: &[Entity]) -> (String, Vec<BodyRange>) {
     let mut made = Vec::new();
     for (from, to, who) in &mentions {
         let id = who.as_bytes().to_vec();
-        made.push(range(moved(*from), moved(*to), AssociatedValue::MentionAciBinary(id)));
+        made.push(range(
+            moved(*from),
+            moved(*to),
+            AssociatedValue::MentionAciBinary(id),
+        ));
     }
     for entity in entities {
         let style = match entity.kind {
@@ -532,7 +595,10 @@ pub fn card(hub: &Hub, preview: &Preview, text: &str) -> Result<Option<LinkPrevi
         Some(pointer) => Some(media(hub, pointer, MediaKind::Photo)?),
         None => None,
     };
-    let host = address.split(['/', '?', '#', ':']).next().unwrap_or_default();
+    let host = address
+        .split(['/', '?', '#', ':'])
+        .next()
+        .unwrap_or_default();
     Ok(Some(LinkPreview {
         url: url.to_owned(),
         display_url: address.trim_end_matches('/').to_owned(),
@@ -898,7 +964,13 @@ mod tests {
         // What Signal has nothing for goes as plain text.
         let odd = [
             entity(0, 2, EntityKind::Underline),
-            entity(0, 2, EntityKind::MentionName { user_id: "x".into() }),
+            entity(
+                0,
+                2,
+                EntityKind::MentionName {
+                    user_id: "x".into(),
+                },
+            ),
             entity(40, 9, EntityKind::Bold),
         ];
         assert_eq!(ranges("hi", &odd), ("hi".to_owned(), Vec::new()));
@@ -922,7 +994,11 @@ mod tests {
         let shown = card(&hub, &preview("https://www.signal.org/blog/"), text);
         let shown = shown.expect("read").expect("a card");
         assert_eq!(
-            (shown.site.as_str(), shown.display_url.as_str(), shown.title.as_str()),
+            (
+                shown.site.as_str(),
+                shown.display_url.as_str(),
+                shown.title.as_str()
+            ),
             ("signal.org", "www.signal.org/blog", "A page")
         );
         assert!(shown.large && shown.media.len() == 1);

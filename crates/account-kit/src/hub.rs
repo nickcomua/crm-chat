@@ -7,7 +7,9 @@ use std::sync::{Arc, Mutex, MutexGuard, OnceLock};
 use std::time::Duration;
 
 use crm_chat_core as core;
-use crm_chat_core::{Activity, ChatActivity, Connection, LinkPreview, LiveEvent, ReadMark, Receipt, Sending};
+use crm_chat_core::{
+    Activity, ChatActivity, Connection, LinkPreview, LiveEvent, ReadMark, Receipt, Sending,
+};
 use crm_chat_network::pace::Pacer;
 use crm_chat_network::{Error, Result};
 use tokio::sync::Notify;
@@ -747,7 +749,7 @@ impl Hub {
         if let (true, Some(kind)) = (shown.text.is_empty(), &shown.unshown) {
             shown.text = kind.clone();
         }
-        shown.tell("");
+        shown.tell(&format!("user:{}", self.me()));
         Ok(shown)
     }
 

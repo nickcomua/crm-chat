@@ -214,7 +214,12 @@ mod tests {
         set(&hub, "ann", "2", 50, None).expect("taken off");
         sweep(&hub, i64::MAX).expect("swept");
         assert_eq!(pinned(), "4");
-        assert!(hub.find_message("ann", "4").expect("read").expect("kept").pinned);
+        assert!(
+            hub.find_message("ann", "4")
+                .expect("read")
+                .expect("kept")
+                .pinned
+        );
         let _ = std::fs::remove_dir_all(dir);
     }
 
