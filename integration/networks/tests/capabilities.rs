@@ -40,7 +40,8 @@ async fn signal_opens_without_an_account_and_says_what_it_has() {
     let network = (entry.open)(root.clone()).await.expect("opens");
     assert_eq!(network.restore().await.expect("no account"), []);
     let capabilities = Capabilities::of(network.as_ref());
-    assert!([EDIT, TYPING, DELETE_FOR_ALL].map(|word| capabilities.has(word)) == [true; 3]);
-    assert!([MUTE, SCHEDULED].map(|word| capabilities.has(word)) == [false; 2]);
+    let has = |words: &[&str]| words.iter().all(|word| capabilities.has(word));
+    assert!(has(&[EDIT, TYPING, DELETE_FOR_ALL, MUTE]));
+    assert!(!has(&[SCHEDULED]));
     let _ = std::fs::remove_dir_all(root);
 }
