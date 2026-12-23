@@ -26,6 +26,7 @@ import {
 } from './chatFace'
 import { chatKeyMessages } from './chatKeySchema'
 import { cloneMessages } from './cloneLoginSchema'
+import { exportMessages } from './exportSchema'
 import { joinMessages } from './joinLink'
 import { Snooze, laterMessages } from './laterState'
 import { libraryMessages } from './library'
@@ -130,6 +131,8 @@ export const Message = UiSchema.TaggedEnum({
   ...ownBioMessages,
   // An account's settings on its network (accountPanelSchema.ts).
   ...accountPanelMessages,
+  // Saving a chat to files (export.ts).
+  ...exportMessages,
   // How the app looks (look.ts).
   ...lookMessages,
   // The PIN over the app (appLock.ts).

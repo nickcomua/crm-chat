@@ -21,6 +21,7 @@ import {
   presenceLabel,
 } from './chatFace'
 import { chatKeyButton } from './chatKey'
+import { exportButton } from './export'
 import type { Chat } from './generated/core'
 import { closeIcon, showInChatIcon } from './icons'
 import { chatThemeRow } from './look'
@@ -563,6 +564,7 @@ export const profilePanel = (model: Model, h: Html.H<Message>) => {
         chat.kind === 'Dialog' ? profilePerson(model, chat.id, h) : null,
         chat.kind === 'Dialog' ? chatKeyButton(model, chat.id, h) : null,
         chat.kind === 'Dialog' ? chatThemeRow(model, chat.id, h) : null,
+        exportButton(model, chat.id, h),
         // Their other accounts, once joined (addressBookView.ts).
         alsoOn(model, chat.id, h),
         topic === undefined

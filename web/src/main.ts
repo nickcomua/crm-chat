@@ -84,6 +84,8 @@ import { deletedPanel } from './deletedView'
 import * as Details from './details'
 import { diag } from './diag'
 import * as Duplicates from './duplicates'
+import * as Export from './export'
+import { ExportPanel } from './exportSchema'
 import { filesIn } from './filesIn'
 import * as Forward from './forward'
 import { moonIcon, sunIcon } from './icons'
@@ -398,6 +400,8 @@ export const Model = Schema.Struct({
   // chats (look.ts).
   wallpaper: Schema.String,
   chatLooks: ChatLooks,
+  // The chat being saved to files (export.ts).
+  exporting: Schema.Option(ExportPanel),
   // The PIN over the app (appLock.ts).
   appLock: AppLock,
   // The device is on mobile data (autoLoad.ts).
@@ -3876,6 +3880,7 @@ export const update = AppDef.update({
   ...Proxies.proxyUpdates,
   ...ChatKeys.chatKeyUpdates,
   ...Lock.appLockUpdates,
+  ...Export.exportUpdates,
   ...lookUpdates({ storeSettings }),
   // What goes through the phone's carrier (carriage.ts).
   ...Carriage.carriageUpdates,
@@ -6819,6 +6824,7 @@ export const initialModel: Model = {
   accountPanel: Option.none(),
   proxyPanel: Option.none(),
   mobileData: false,
+  exporting: Option.none(),
   wallpaper: '',
   chatLooks: { themes: {}, ofChat: {} },
   appLock: Lock.noLock,
@@ -7012,6 +7018,9 @@ export const backMessage = (model: Model): Option.Option<Message> => {
   const bioBack = OwnBio.ownBioBack(model)
   if (Option.isSome(bioBack)) {
     return bioBack
+  }
+  if (Option.isSome(model.exporting)) {
+    return Option.some(Message.ClosedExport())
   }
   if (Option.isSome(model.chatKey)) {
     return Option.some(Message.ClosedChatKey())
@@ -7226,6 +7235,7 @@ const appView = (h: Html.H<Message>, model: Model) =>
             OwnBio.ownBioDialog(model, h),
             Accounts.accountPanelDialog(model, h),
             ChatKeys.chatKeyDialog(model, h),
+            Export.exportDialog(model, h),
             Overlays.firstLoadDialog(model, h),
             Details.detailsDialog(model, h),
             deletedPanel(model, h),
@@ -7641,6 +7651,7 @@ export const subscriptions = ({ model }: { readonly model: Model }) => {
     ...networkChanges(model),
     mobileDataSubscription,
     ...lookSubscriptions(model),
+    ...Export.exportSubscriptions(model),
     ...Lock.appLockSubscriptions(model),
     ...backgroundDownloads(model),
     ...firstLoadPopup(model),
