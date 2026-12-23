@@ -95,7 +95,10 @@ pub(crate) fn card_of(text: &str, choice: Option<&LinkCard>) -> Option<LinkPrevi
     } else {
         choice.url.as_str()
     };
-    let path = url.strip_prefix("https://cards.example/")?;
+    // The second is a page a real network has a card of too.
+    let path = url
+        .strip_prefix("https://cards.example/")
+        .or_else(|| url.strip_prefix("https://telegram.org/"))?;
     Some(LinkPreview {
         url: url.to_owned(),
         display_url: url.trim_start_matches("https://").to_owned(),

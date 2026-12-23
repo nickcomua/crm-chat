@@ -16,7 +16,7 @@ const SHARED_PAGE: i32 = 60;
 const TOPICS_PAGE: i32 = 100;
 
 /// The TDLib search filter of a shared media tab.
-fn shared_filter(kind: SharedKind) -> enums::SearchMessagesFilter {
+pub(crate) fn shared_filter(kind: SharedKind) -> enums::SearchMessagesFilter {
     match kind {
         SharedKind::Media => enums::SearchMessagesFilter::PhotoAndVideo,
         SharedKind::Files => enums::SearchMessagesFilter::Document,

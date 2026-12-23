@@ -26,12 +26,15 @@ macro_rules! diag {
 pub(crate) use diag;
 
 mod actions;
+mod article;
 mod backfill;
 mod bio;
+mod bots;
 mod chats;
 mod clone;
 mod details;
 mod enrich;
+mod extras;
 mod history;
 mod join;
 mod kept;
@@ -50,6 +53,7 @@ mod places;
 mod polls;
 mod profile;
 mod push;
+mod readers;
 #[cfg(not(target_os = "emscripten"))]
 mod quit;
 mod renewal;
@@ -195,6 +199,9 @@ struct Shared {
     live: Mutex<live::Queues>,
     /// Bumped whenever `live` gains an update, to wake pollers.
     live_tick: watch::Sender<u64>,
+    /// The effects a message can be sent with, as TDLib last listed them,
+    /// per client (`extras.rs`).
+    effects: Mutex<std::collections::HashMap<i32, Vec<i64>>>,
     /// Notification groups per TDLib client (`push.rs`), kept only with
     /// `push`.
     notifications: Mutex<push::Notifications>,
@@ -224,6 +231,7 @@ impl Shared {
             ids: Mutex::new(std::collections::HashMap::new()),
             me: Mutex::new(std::collections::HashMap::new()),
             live_shares: Mutex::default(),
+            effects: Mutex::default(),
             connection: Mutex::new(std::collections::HashMap::new()),
             folders: Mutex::new(std::collections::HashMap::new()),
             saved_topics: Mutex::new(std::collections::HashMap::new()),
@@ -876,11 +884,17 @@ impl Client {
         functions::get_chat(td_chat_id, client_id)
             .await
             .map_err(public_error)?;
-        let content = enums::InputMessageContent::InputMessageText(types::InputMessageText {
+        let content = match extras::thrown(text) {
+            Some(emoji) => enums::InputMessageContent::InputMessageDice(types::InputMessageDice {
+                emoji: emoji.to_owned(),
+                clear_draft: true,
+            }),
+            None => enums::InputMessageContent::InputMessageText(types::InputMessageText {
             text: rich::typed(text, client_id).await,
-            link_preview_options: None,
+            link_preview_options: options.link.as_ref().map(link_preview::options_of),
             clear_draft: true,
-        });
+        }),
+        };
         let enums::Message::Message(sent) = functions::send_message(
             td_chat_id,
             threads::topic_of(chat_id),
@@ -2133,6 +2147,7 @@ fn draft_text(draft: types::DraftMessage) -> String {
 
 fn message_from_td(message: types::Message) -> Message {
     let comments = comments_of(&message);
+    let extras = extras::extras_of(&message);
     let destruct = message
         .self_destruct_type
         .as_ref()
@@ -2243,7 +2258,7 @@ fn message_from_td(message: types::Message) -> Message {
         text: content_text(message.content),
         outgoing: message.is_outgoing,
         date: message.date,
-        extras: None,
+        extras,
     }
 }
 
@@ -2363,9 +2378,10 @@ fn content_text(content: MessageContent) -> String {
             _ => "Call".into(),
         },
         MessageContent::MessageUnsupported => "Unsupported message".into(),
+        // What is shown as a card, a checklist or a post says what it is.
         // Service messages and newer kinds: no preview text. The chat list
         // then shows the chat kind, and the web history skips the message.
-        _ => String::new(),
+        other => extras::label(&other),
     }
 }
 

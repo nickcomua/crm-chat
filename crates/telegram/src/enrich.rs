@@ -102,6 +102,13 @@ pub async fn enrich_with(
     }
 }
 
+/// Names those who added options to a poll.
+pub async fn name_poll(poll: &mut crm_chat_core::Poll, names: &mut Names, client_id: i32) {
+    for by in poll.options.iter_mut().filter_map(|option| option.by.as_mut()) {
+        by.name = names.of(&by.id, client_id).await;
+    }
+}
+
 async fn enrich_one(
     message: &mut Message,
     td_chat_id: i64,
@@ -118,6 +125,12 @@ async fn enrich_one(
         if forward.from.is_empty() && !forward.source.is_empty() {
             forward.from = names.of(&forward.source, client_id).await;
         }
+    }
+    if let Some(extras) = message.extras.as_mut() {
+        crate::extras::name(extras, names, client_id).await;
+    }
+    if let Some(poll) = message.poll.as_mut() {
+        name_poll(poll, names, client_id).await;
     }
     let Some(reply) = message.reply.as_mut() else {
         return;

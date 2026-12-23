@@ -8,8 +8,10 @@
 use tdlib_rs::enums::{self, MessageContent};
 use tdlib_rs::{functions, types};
 
+use crm_chat_core::{Media, PeoplePage, PersonAt, Sender, Upload};
 pub use crm_chat_core::{NewPoll, Poll, PollOption};
 
+use crate::actions::message_id;
 use crate::rich::entities;
 use crate::schedule::SendOptions;
 use crate::{chat_tdlib_id, enrich, message_from_td, public_error, Client, Message};
@@ -27,8 +29,30 @@ pub const EXPLANATION_MAX: usize = 200;
 /// The poll of a poll message.
 pub(crate) fn poll_of(content: &MessageContent) -> Option<Poll> {
     match content {
-        MessageContent::MessagePoll(message) => Some(poll_from(&message.poll)),
+        MessageContent::MessagePoll(message) => Some(Poll {
+            about: message.description.text.clone(),
+            media: message.media.as_ref().and_then(media_of),
+            can_add: message.can_add_option,
+            ..poll_from(&message.poll)
+        }),
         _ => None,
+    }
+}
+
+/// The picture, video or file of a poll or of one of its options. A place
+/// or a link there is named in words already.
+fn media_of(media: &enums::PollMedia) -> Option<Media> {
+    let none = crate::media::no_caption();
+    match media {
+        enums::PollMedia::Photo(photo) => crate::media::photo(&photo.photo, &none),
+        enums::PollMedia::Video(video) => Some(crate::media::video(&video.video, &none)),
+        enums::PollMedia::Animation(gif) => Some(crate::media::animation(&gif.animation, &none)),
+        enums::PollMedia::Sticker(sticker) => Some(crate::media::sticker(&sticker.sticker)),
+        enums::PollMedia::Audio(audio) => Some(crate::media::audio(&audio.audio, &none)),
+        enums::PollMedia::Document(file) => Some(crate::media::document(&file.document, &none)),
+        enums::PollMedia::Link(_) | enums::PollMedia::Location(_) | enums::PollMedia::Venue(_) => {
+            None
+        }
     }
 }
 
@@ -63,8 +87,11 @@ pub(crate) fn poll_from(poll: &types::Poll) -> Poll {
                 percent: option.vote_percentage.clamp(0, 100),
                 chosen: option.is_chosen,
                 pending: option.is_being_chosen,
-                media: None,
-                by: None,
+                media: option.media.as_ref().and_then(media_of),
+                by: option.author.as_ref().map(|author| Sender {
+                    id: crate::sender_ref(author),
+                    name: String::new(),
+                }),
             })
         })
         .collect::<Vec<_>>();
@@ -188,7 +215,7 @@ pub(crate) fn poll_content(poll: &NewPoll) -> Result<enums::InputMessageContent,
         })
     } else {
         enums::InputPollType::Regular(types::InputPollTypeRegular {
-            allow_adding_options: false,
+            allow_adding_options: poll.open,
         })
     };
     Ok(enums::InputMessageContent::InputMessagePoll(
@@ -201,7 +228,9 @@ pub(crate) fn poll_content(poll: &NewPoll) -> Result<enums::InputMessageContent,
                     media: None,
                 })
                 .collect(),
-            description: None,
+            description: Some(poll.about.trim())
+                .filter(|about| !about.is_empty())
+                .map(plain),
             media: None,
             is_anonymous: poll.anonymous,
             // A quiz has one right answer, as in Telegram's apps.
@@ -235,11 +264,8 @@ async fn within_longest(seconds: i32, client_id: i32) -> Result<(), String> {
     Ok(())
 }
 
-fn message_id(message_id: &str) -> Result<i64, String> {
-    message_id
-        .parse::<i64>()
-        .map_err(|_| "message id is not a Telegram id".to_owned())
-}
+/// Voters asked for at once: TDLib's most.
+const VOTERS_PAGE: i32 = 50;
 
 impl Client {
     /// Votes in a poll for the options with these ids (`PollOption::id`);
@@ -291,6 +317,133 @@ impl Client {
             .collect())
     }
 
+    /// Who chose an option and when, a page at a time.
+    pub async fn poll_voters_page(
+        &self,
+        id: &str,
+        chat_id: &str,
+        message: &str,
+        option_id: i32,
+        from: Option<&str>,
+    ) -> Result<PeoplePage, String> {
+        let client_id = self.ready_client(id)?;
+        let offset = from
+            .map(str::parse::<i32>)
+            .transpose()
+            .map_err(|_| "bad page of voters".to_owned())?
+            .unwrap_or(0);
+        let enums::PollVoters::PollVoters(found) = functions::get_poll_voters(
+            chat_tdlib_id(id, chat_id)?,
+            message_id(message)?,
+            option_id,
+            offset,
+            VOTERS_PAGE,
+            client_id,
+        )
+        .await
+        .map_err(public_error)?;
+        let mut names = enrich::Names::default();
+        let mut people = Vec::new();
+        for voter in &found.voters {
+            let who = crate::sender_ref(&voter.voter_id);
+            people.push(PersonAt {
+                who: Sender {
+                    name: names.of(&who, client_id).await,
+                    id: who,
+                },
+                at: voter.date,
+            });
+        }
+        let next = offset.saturating_add(i32::try_from(people.len()).unwrap_or(i32::MAX));
+        Ok(PeoplePage {
+            next: (!people.is_empty() && next < found.total_count).then(|| next.to_string()),
+            people,
+        })
+    }
+
+    /// Adds an option to a poll that takes them.
+    pub async fn add_poll_option(
+        &self,
+        id: &str,
+        chat_id: &str,
+        message: &str,
+        text: &str,
+    ) -> Result<(), String> {
+        let text = text.trim();
+        if text.is_empty() {
+            return Err("Enter the option".into());
+        }
+        if text.chars().count() > OPTION_MAX {
+            return Err(format!("An option is longer than {OPTION_MAX} characters"));
+        }
+        let client_id = self.ready_client(id)?;
+        functions::add_poll_option(
+            chat_tdlib_id(id, chat_id)?,
+            message_id(message)?,
+            types::InputPollOption {
+                text: plain(text),
+                media: None,
+            },
+            client_id,
+        )
+        .await
+        .map_err(public_error)
+    }
+
+    /// Stages a new poll's pictures and puts them in its content; answers
+    /// their directories, which stay until Telegram has the poll.
+    async fn add_photos(
+        &self,
+        id: &str,
+        poll: &NewPoll,
+        content: &mut enums::InputMessageContent,
+    ) -> Result<Vec<std::path::PathBuf>, String> {
+        let enums::InputMessageContent::InputMessagePoll(input) = content else {
+            return Ok(Vec::new());
+        };
+        // `poll_content` left out the empty options; their pictures go too.
+        let photos = poll
+            .options
+            .iter()
+            .enumerate()
+            .filter(|(_, option)| !option.trim().is_empty())
+            .map(|(place, _)| poll.option_photos.get(place).and_then(Option::as_ref));
+        let slots = input.options.iter_mut().map(|option| &mut option.media);
+        let mut wanted: Vec<(&Upload, &mut Option<enums::InputPollMedia>)> = slots
+            .zip(photos)
+            .filter_map(|(slot, photo)| Some((photo?, slot)))
+            .collect();
+        wanted.extend(poll.photo.as_ref().map(|photo| (photo, &mut input.media)));
+        let mut dirs = Vec::new();
+        for (photo, slot) in wanted {
+            let staged = match crate::media::stage(photo.clone(), &self.root.join(id)).await {
+                Ok(staged) => staged,
+                Err(error) => {
+                    for dir in dirs {
+                        crate::outbox::forget(dir).await;
+                    }
+                    return Err(error);
+                }
+            };
+            let content = crate::media::content(&staged, 0).await;
+            dirs.push(staged.dir);
+            match content {
+                enums::InputMessageContent::InputMessagePhoto(photo) => {
+                    *slot = Some(enums::InputPollMedia::Photo(types::InputPollMediaPhoto {
+                        photo: photo.photo,
+                    }));
+                }
+                _ => {
+                    for dir in dirs {
+                        crate::outbox::forget(dir).await;
+                    }
+                    return Err("A poll takes pictures only".into());
+                }
+            }
+        }
+        Ok(dirs)
+    }
+
     /// Closes a poll this account sent: no more votes, final results.
     pub async fn stop_poll(&self, id: &str, chat_id: &str, message: &str) -> Result<(), String> {
         let client_id = self.ready_client(id)?;
@@ -311,15 +464,16 @@ impl Client {
     ) -> Result<Message, String> {
         let client_id = self.ready_client(id)?;
         let td_chat_id = chat_tdlib_id(id, chat_id)?;
-        let content = poll_content(poll)?;
+        let mut content = poll_content(poll)?;
         if poll.duration > 0 {
             within_longest(poll.duration, client_id).await?;
         }
         functions::get_chat(td_chat_id, client_id)
             .await
             .map_err(public_error)?;
+        let pictures = self.add_photos(id, poll, &mut content).await?;
         // In a forum topic, the poll goes to that topic (`threads.rs`).
-        let enums::Message::Message(sent) = functions::send_message(
+        let sent = functions::send_message(
             td_chat_id,
             crate::threads::topic_of(chat_id),
             None,
@@ -327,8 +481,17 @@ impl Client {
             content,
             client_id,
         )
-        .await
-        .map_err(public_error)?;
+        .await;
+        let sent = match sent {
+            Ok(enums::Message::Message(sent)) => sent,
+            Err(error) => {
+                for dir in pictures {
+                    crate::outbox::forget(dir).await;
+                }
+                return Err(public_error(error));
+            }
+        };
+        crate::outbox::record_pictures(td_chat_id, sent.id, pictures).await;
         let mut sent = vec![message_from_td(sent)];
         enrich::enrich(&mut sent, td_chat_id, client_id).await;
         sent.pop().ok_or_else(|| "REQUEST_FAILED".to_owned())

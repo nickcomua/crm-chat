@@ -8,6 +8,7 @@
 
 use tdlib_rs::{enums, functions, types};
 
+use crm_chat_core::{FoundPage, SearchQuery};
 pub use crm_chat_core::{FoundChat, FoundMessage};
 
 use super::{
@@ -272,6 +273,256 @@ impl Client {
     }
 }
 
+/// A page of the search with filters.
+const FOUND_PAGE: i32 = 50;
+/// A day, in seconds.
+const DAY: i32 = 86_400;
+
+/// Whether a query for public posts is one word with its `#` or `$`, which
+/// Telegram finds by the tag itself.
+fn is_tag(text: &str) -> bool {
+    text.strip_prefix(['#', '$'])
+        .is_some_and(|word| !word.is_empty() && !word.contains([' ', '#', '$']))
+}
+
+/// Why no more public posts are found.
+fn posts_refusal(limits: Option<&types::PublicPostSearchLimits>) -> String {
+    let hours = limits.map_or(0, |limits| (limits.next_free_query_in + 3_599) / 3_600);
+    let when = match hours {
+        ..=0 => "later".to_owned(),
+        1 => "in an hour".to_owned(),
+        hours => format!("in {hours} hours"),
+    };
+    format!("Today's free searches of public posts are used up. Search again {when}, or for a #hashtag.")
+}
+
+impl Client {
+    /// Messages by words, kind, sender and date, a page at a time: of one
+    /// chat, of all, or of public channels.
+    pub async fn find_messages(&self, id: &str, query: &SearchQuery) -> Result<FoundPage, String> {
+        let client_id = self.ready_client(id)?;
+        let text = query.text.trim().to_owned();
+        let filter = query.kind.map(crate::profile::shared_filter);
+        let offset = query.from.clone().unwrap_or_default();
+        let mut page = FoundPage::default();
+        let (found, next) = if query.public {
+            if text.is_empty() {
+                return Ok(page);
+            }
+            if is_tag(&text) {
+                let enums::FoundMessages::FoundMessages(found) =
+                    functions::search_public_messages_by_tag(text, offset, FOUND_PAGE, client_id)
+                        .await
+                        .map_err(public_error)?;
+                (found.messages, found.next_offset)
+            } else {
+                // 0 Stars: a search that costs is never bought here.
+                let enums::FoundPublicPosts::FoundPublicPosts(found) =
+                    functions::search_public_posts(text, offset, FOUND_PAGE, 0, client_id)
+                        .await
+                        .map_err(public_error)?;
+                if found.are_limits_exceeded {
+                    page.refusal = posts_refusal(found.search_limits.as_ref());
+                }
+                (found.messages, found.next_offset)
+            }
+        } else if query.chat_id.is_empty() {
+            if text.is_empty() && filter.is_none() {
+                return Ok(page);
+            }
+            let enums::FoundMessages::FoundMessages(found) = functions::search_messages(
+                None,
+                text,
+                offset,
+                FOUND_PAGE,
+                filter,
+                None,
+                query.after,
+                query.before,
+                client_id,
+            )
+            .await
+            .map_err(public_error)?;
+            (found.messages, found.next_offset)
+        } else {
+            self.find_in_chat(id, client_id, query, text, filter)
+                .await?
+        };
+        page.next = (!next.is_empty()).then_some(next);
+        let me = self.me_id(client_id).await;
+        let mut names = enrich::Names::default();
+        let mut chats = std::collections::HashSet::new();
+        for message in found {
+            if (query.after > 0 && message.date < query.after)
+                || (query.before > 0 && message.date > query.before)
+            {
+                continue;
+            }
+            let td_chat_id = message.chat_id;
+            let mut parsed = vec![message_from_td(message)];
+            enrich::enrich_with(&mut parsed, td_chat_id, client_id, &mut names).await;
+            page.messages
+                .extend(parsed.into_iter().map(|message| FoundMessage {
+                    chat_id: format!("{id}:{td_chat_id}"),
+                    message,
+                }));
+            if query.chat_id.is_empty() && chats.insert(td_chat_id) {
+                if let Ok(enums::Chat::Chat(chat)) =
+                    functions::get_chat(td_chat_id, client_id).await
+                {
+                    let row = chat_row(id, chat, me);
+                    if row.order == "0" {
+                        page.chats.push(row);
+                    }
+                }
+            }
+        }
+        Ok(page)
+    }
+
+    /// [`find_messages`](Self::find_messages) in one chat or its topic.
+    /// Telegram takes no dates here: the search starts from the last
+    /// message before `before`, and stops at the first older than `after`.
+    async fn find_in_chat(
+        &self,
+        id: &str,
+        client_id: i32,
+        query: &SearchQuery,
+        text: String,
+        filter: Option<enums::SearchMessagesFilter>,
+    ) -> Result<(Vec<types::Message>, String), String> {
+        let td_chat_id = chat_tdlib_id(id, &query.chat_id)?;
+        let sender = match query.sender.as_deref().filter(|sender| !sender.is_empty()) {
+            Some("me") => Some(sender_of(&format!("user:{}", self.me_id(client_id).await))?),
+            Some(sender) => Some(sender_of(sender)?),
+            None => None,
+        };
+        let nothing = || (Vec::new(), String::new());
+        if text.is_empty()
+            && sender.is_none()
+            && filter.is_none()
+            && query.after == 0
+            && query.before == 0
+        {
+            return Ok(nothing());
+        }
+        functions::get_chat(td_chat_id, client_id)
+            .await
+            .map_err(public_error)?;
+        // The first page of a search up to a day has that day's last
+        // message in it too.
+        let (from, offset) = match &query.from {
+            Some(from) => (crate::actions::message_id(from)?, 0),
+            None if query.before > 0 => {
+                match functions::get_chat_message_by_date(td_chat_id, query.before, client_id).await
+                {
+                    Ok(enums::Message::Message(last)) => (last.id, -1),
+                    Err(error) if error.code == 404 => return Ok(nothing()),
+                    Err(error) => return Err(public_error(error)),
+                }
+            }
+            None => (0, 0),
+        };
+        let enums::FoundChatMessages::FoundChatMessages(found) = functions::search_chat_messages(
+            td_chat_id,
+            crate::threads::topic_of(&query.chat_id),
+            text,
+            sender,
+            from,
+            offset,
+            FOUND_PAGE,
+            filter,
+            client_id,
+        )
+        .await
+        .map_err(public_error)?;
+        let past = found
+            .messages
+            .last()
+            .is_some_and(|oldest| query.after > 0 && oldest.date < query.after);
+        let next = if found.next_from_message_id == 0 || past {
+            String::new()
+        } else {
+            found.next_from_message_id.to_string()
+        };
+        Ok((found.messages, next))
+    }
+
+    /// The first message at or after `date`, else the last before it.
+    pub async fn message_at(
+        &self,
+        id: &str,
+        chat_id: &str,
+        date: i32,
+    ) -> Result<Option<String>, String> {
+        let client_id = self.ready_client(id)?;
+        let td_chat_id = chat_tdlib_id(id, chat_id)?;
+        functions::get_chat(td_chat_id, client_id)
+            .await
+            .map_err(public_error)?;
+        let last_until = |date: i32| async move {
+            match functions::get_chat_message_by_date(td_chat_id, date, client_id).await {
+                Ok(enums::Message::Message(message)) => Ok(Some(message)),
+                Err(error) if error.code == 404 => Ok(None),
+                Err(error) => Err(public_error(error)),
+            }
+        };
+        let (from, offset) = match last_until(date.saturating_sub(1)).await? {
+            // The one after it, if there is one.
+            Some(before) => (before, -1),
+            // The chat began later: look further until something is there,
+            // then at what is before that.
+            None => {
+                let now = crate::places::now();
+                let mut step = DAY;
+                loop {
+                    let until = date.saturating_add(step);
+                    if let Some(found) = last_until(until).await? {
+                        break (found, 0);
+                    }
+                    if until >= now {
+                        return Ok(None);
+                    }
+                    step = step.saturating_mul(4);
+                }
+            }
+        };
+        let topic = crate::threads::topic_of(chat_id);
+        let limit = if offset < 0 { 2 } else { 100 };
+        let near = if topic.is_some() {
+            let enums::FoundChatMessages::FoundChatMessages(found) =
+                functions::search_chat_messages(
+                    td_chat_id,
+                    topic,
+                    String::new(),
+                    None,
+                    from.id,
+                    offset,
+                    limit,
+                    None,
+                    client_id,
+                )
+                .await
+                .map_err(public_error)?;
+            found.messages.into_iter().map(message_from_td).collect()
+        } else {
+            let mut near = history(td_chat_id, from.id, offset, limit, client_id).await?;
+            near.push(message_from_td(from));
+            near
+        };
+        Ok(first_at(&sorted(near), date))
+    }
+}
+
+/// Of messages oldest first, the first at or after `date`, else the last.
+fn first_at(messages: &[Message], date: i32) -> Option<String> {
+    messages
+        .iter()
+        .find(|message| message.date >= date)
+        .or(messages.last())
+        .map(|message| message.id.clone())
+}
+
 /// TDLib's sender for `user:<id>` or `chat:<id>`.
 fn sender_of(reference: &str) -> Result<enums::MessageSender, String> {
     let bad = || "sender is not a user or chat id".to_owned();
@@ -320,9 +571,35 @@ async fn history(
 
 #[cfg(test)]
 mod tests {
-    use super::{sender_of, sorted};
+    use super::{first_at, is_tag, posts_refusal, sender_of, sorted};
     use crate::Message;
     use tdlib_rs::{enums, types};
+
+    #[test]
+    fn a_day_starts_at_its_first_message() {
+        let at = |id: &str, date: i32| Message {
+            id: id.into(),
+            date,
+            ..Message::default()
+        };
+        let page = [at("1", 10), at("2", 20), at("3", 30)];
+        assert_eq!(first_at(&page, 20).as_deref(), Some("2"));
+        assert_eq!(first_at(&page, 21).as_deref(), Some("3"));
+        assert_eq!(first_at(&page, 99).as_deref(), Some("3"));
+        assert_eq!(first_at(&[], 1), None);
+    }
+
+    #[test]
+    fn a_tag_is_one_word_and_used_up_searches_say_when() {
+        assert!(is_tag("#news") && is_tag("$TON"));
+        assert!(!is_tag("#") && !is_tag("news") && !is_tag("#a b") && !is_tag("#a#b"));
+        let limits = types::PublicPostSearchLimits {
+            next_free_query_in: 7_000,
+            ..types::PublicPostSearchLimits::default()
+        };
+        assert!(posts_refusal(Some(&limits)).contains("in 2 hours"));
+        assert!(posts_refusal(None).contains("later"));
+    }
 
     #[test]
     fn a_sender_filter_names_a_user_or_a_chat() {

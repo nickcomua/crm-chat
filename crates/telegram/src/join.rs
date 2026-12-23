@@ -58,6 +58,8 @@ pub enum ChatLink {
     Invite(String),
     /// A public chat, by its username.
     Public(String),
+    /// A bot, by its username, and the word its link starts it with.
+    Bot(String, String),
     /// A message, as a `t.me` link TDLib resolves: a public post
     /// (`t.me/name/123`, in a forum topic `t.me/name/5/123`) or a private
     /// one (`t.me/c/1234/56`).
@@ -106,6 +108,21 @@ fn query_value<'a>(query: &'a str, key: &str) -> Option<&'a str> {
     })
 }
 
+/// A public chat, or a bot when the link has a word to start it with
+/// (Telegram allows up to 64 letters, digits, `_` and `-`).
+fn public(name: String, query: &str) -> ChatLink {
+    let start = query_value(query, "start").filter(|start| {
+        start.len() <= 64
+            && start
+                .chars()
+                .all(|character| character.is_ascii_alphanumeric() || matches!(character, '_' | '-'))
+    });
+    match start {
+        Some(start) => ChatLink::Bot(name, start.to_owned()),
+        None => ChatLink::Public(name),
+    }
+}
+
 /// A `tg:` link (after `tg://` or `tg:`).
 fn tg_link(rest: &str) -> Option<ChatLink> {
     let (action, query) = rest.split_once('?').unwrap_or((rest, ""));
@@ -117,7 +134,7 @@ fn tg_link(rest: &str) -> Option<ChatLink> {
             Some(
                 match query_value(query, "post").filter(|post| digits(post)) {
                     Some(post) => ChatLink::Post(format!("https://t.me/{name}/{post}")),
-                    None => ChatLink::Public(name),
+                    None => public(name, query),
                 },
             )
         }
@@ -157,7 +174,7 @@ pub fn parse_link(url: &str) -> Option<ChatLink> {
         }
         // A channel's web preview.
         [first, name] if *first == "s" => username(name).map(ChatLink::Public),
-        [name] => username(name).map(ChatLink::Public),
+        [name] => username(name).map(|name| public(name, query)),
         [name, post, rest @ ..] if digits(post) && rest.iter().all(|part| digits(part)) => {
             let name = username(name)?;
             let tail = if query.is_empty() {
@@ -349,6 +366,23 @@ impl Client {
                         membership: membership_of(&chat, client_id).await,
                         chat: chat_row(id, chat, me),
                     },
+                    Err(_) => LinkTarget::Notice {
+                        reason: format!("Username @{name} not found."),
+                    },
+                }
+            }
+            ChatLink::Bot(name, start) => {
+                match functions::search_public_chat(name.clone(), client_id).await {
+                    Ok(enums::Chat::Chat(chat)) => {
+                        let bot = crate::bots::bot_of(&chat, client_id).await.is_some();
+                        let membership = membership_of(&chat, client_id).await;
+                        let chat = chat_row(id, chat, me);
+                        if bot {
+                            LinkTarget::Bot { chat, start }
+                        } else {
+                            LinkTarget::Chat { chat, membership }
+                        }
+                    }
                     Err(_) => LinkTarget::Notice {
                         reason: format!("Username @{name} not found."),
                     },
