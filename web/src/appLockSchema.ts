@@ -15,6 +15,8 @@ export const StoredLock = Schema.Struct({
   // at the start only.
   idle: Schema.Number,
   fingerprint: Schema.Boolean,
+  // Notifications say names and text while the app is locked too.
+  showWords: Schema.optionalKey(Schema.Boolean),
   // Wrong tries in a row, and until when none is taken (ms).
   wrong: Schema.Number,
   waitUntil: Schema.Number,
@@ -56,6 +58,7 @@ export const appLockMessages = {
   WroteDownCode: {},
   ChoseLockIdle: { idle: Schema.Number },
   ToggledFingerprint: {},
+  ToggledLockWords: {},
   // The lock screen.
   LockedApp: {},
   TriedLock: {},

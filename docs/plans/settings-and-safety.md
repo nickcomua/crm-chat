@@ -46,6 +46,13 @@ harness for real accounts has no code for these calls at all.
   app and takes the lock away, and deletes nothing. A kept lock that cannot be
   read keeps the app shut. On Android a fingerprint can open it. It guards the
   window, not the files on the disk, and the settings say so.
+  While it is locked, a notification says only "New message": no name, text,
+  picture or reply field, and those already up lose theirs. A switch under the
+  lock shows them. The page tells how the lock stands (`lockTold.ts`) and each
+  shell keeps it, as without the page the app counts as locked:
+  `desktop/src/app_lock.rs`, Android's `AppLock.hidesWords` (asked by
+  `Notices.kt` alone), and a cache the site's push worker reads. Not covered:
+  what the phone shows of a song or a voice message being played.
 - **Look** (`look.ts`). Night by hand, as the device has it, or between two
   hours; text size; colour pairs; backgrounds, or an own picture. All colours
   and backgrounds were made for this app.

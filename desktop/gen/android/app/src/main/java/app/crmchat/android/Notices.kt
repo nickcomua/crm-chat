@@ -1,5 +1,6 @@
 package app.crmchat.android
 
+import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.PendingIntent
@@ -23,6 +24,8 @@ object Notices {
   const val CHANNEL = "messages"
   const val WORK_CHANNEL = "background"
   private const val REMINDERS_CHANNEL = "reminders"
+
+  private const val BARE = "New message"
 
   /** At most this many messages in a notification (as desktop/src/notices.rs). */
   private const val SHOWN = 5
@@ -154,13 +157,14 @@ object Notices {
       .setSemanticAction(NotificationCompat.Action.SEMANTIC_ACTION_MARK_AS_READ)
       .setShowsUserInterface(false)
       .build()
-    val notification = NotificationCompat.Builder(context, CHANNEL)
+    val opens = openChat(context, group.optString("chatId"), request)
+    val notification = if (AppLock.hidesWords(context)) bare(context, false, opens, !loud) else NotificationCompat.Builder(context, CHANNEL)
       .setSmallIcon(R.drawable.ic_notification)
       .setContentTitle(title)
       .setStyle(style)
       .setCategory(NotificationCompat.CATEGORY_MESSAGE)
       .setPriority(NotificationCompat.PRIORITY_HIGH)
-      .setContentIntent(openChat(context, group.optString("chatId"), request))
+      .setContentIntent(opens)
       .setAutoCancel(true)
       .setSilent(!loud)
       .addAction(reply)
@@ -170,6 +174,40 @@ object Notices {
       NotificationManagerCompat.from(context).notify(account, id, notification)
     } catch (error: SecurityException) {
       // Notifications are not allowed (Android 13's permission).
+    }
+  }
+
+  /**
+   * A notification while the app is locked (AppLock.kt): that something
+   * came, and no name, text, picture or answer. A tap opens the lock.
+   */
+  private fun bare(context: Context, reminder: Boolean, opens: PendingIntent?, silent: Boolean): Notification =
+    NotificationCompat.Builder(context, if (reminder) REMINDERS_CHANNEL else CHANNEL)
+      .setSmallIcon(R.drawable.ic_notification)
+      .setContentTitle(if (reminder) "Reminder" else BARE)
+      .setCategory(if (reminder) NotificationCompat.CATEGORY_REMINDER else NotificationCompat.CATEGORY_MESSAGE)
+      .setPriority(NotificationCompat.PRIORITY_HIGH)
+      .setContentIntent(opens)
+      .setAutoCancel(true)
+      .setSilent(silent)
+      .build()
+
+  /** Takes the words out of the notifications that are up: the app was locked. */
+  fun hideWords(context: Context) {
+    if (Build.VERSION.SDK_INT < Build.VERSION_CODES.M) {
+      return
+    }
+    val manager = context.getSystemService(NotificationManager::class.java)
+    for (active in manager.activeNotifications) {
+      val reminder = active.notification.category == NotificationCompat.CATEGORY_REMINDER
+      if (!reminder && active.notification.category != NotificationCompat.CATEGORY_MESSAGE) {
+        continue
+      }
+      try {
+        manager.notify(active.tag, active.id, bare(context, reminder, active.notification.contentIntent, true))
+      } catch (error: SecurityException) {
+        // Notifications are not allowed.
+      }
     }
   }
 
@@ -222,14 +260,15 @@ object Notices {
    */
   fun remind(context: Context, opens: String, title: String, line: String) {
     channels(context)
-    val notification = NotificationCompat.Builder(context, REMINDERS_CHANNEL)
+    val tap = openChat(context, opens, opens.hashCode())
+    val notification = if (AppLock.hidesWords(context)) bare(context, true, tap, false) else NotificationCompat.Builder(context, REMINDERS_CHANNEL)
       .setSmallIcon(R.drawable.ic_notification)
       .setContentTitle(title)
       .setContentText(line)
       .setStyle(NotificationCompat.BigTextStyle().bigText(line))
       .setCategory(NotificationCompat.CATEGORY_REMINDER)
       .setPriority(NotificationCompat.PRIORITY_HIGH)
-      .setContentIntent(openChat(context, opens, opens.hashCode()))
+      .setContentIntent(tap)
       .setAutoCancel(true)
       .build()
     try {

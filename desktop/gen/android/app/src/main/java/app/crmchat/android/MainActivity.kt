@@ -259,6 +259,7 @@ class MainActivity : TauriActivity() {
   override fun onStart() {
     super.onStart()
     TelegramPush.shown(true)
+    AppLock.back()
     if (reloadOnStart) {
       reloadOnStart = false
       reloadPage()
@@ -272,6 +273,7 @@ class MainActivity : TauriActivity() {
   override fun onStop() {
     tellPage(false)
     TelegramPush.shown(false)
+    AppLock.left(applicationContext)
     // Accounts added or logged out while the app was open.
     Pushes.sync(this)
     PushWork.refresh(this)
@@ -291,6 +293,7 @@ class MainActivity : TauriActivity() {
   }
 
   override fun onDestroy() {
+    AppLock.closed(applicationContext)
     // The page and its player go with the activity.
     if (isFinishing) {
       addressBook.close()
@@ -535,6 +538,12 @@ class MainActivity : TauriActivity() {
     @JavascriptInterface
     fun askFingerprint() {
       runOnUiThread { fingerprint.ask() }
+    }
+
+    /** How the app lock stands, for notifications (AppLock.kt). */
+    @JavascriptInterface
+    fun lockState(hides: Boolean, locked: Boolean, idle: Int) {
+      AppLock.told(applicationContext, hides, locked, idle)
     }
 
     /** With an app lock, the list of recent apps has no picture of the page. */
