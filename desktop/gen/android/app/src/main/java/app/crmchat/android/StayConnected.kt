@@ -80,6 +80,7 @@ class StayConnected : Service() {
       .setContentText("To show new messages at once")
       .setContentIntent(open)
       .setPriority(NotificationCompat.PRIORITY_MIN)
+      .setCategory(NotificationCompat.CATEGORY_SERVICE)
       .setOngoing(true)
       .setSilent(true)
       .build()
