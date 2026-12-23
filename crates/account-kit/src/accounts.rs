@@ -1350,6 +1350,9 @@ impl<P: Protocol> Accounts<P> {
         }
         let bytes = live.client.download(&row.source).await?;
         write_file(&path, &bytes)?;
+        if let Err(error) = live.hub.measured(file_id, &bytes) {
+            tracing::warn!("a voice message's length was not kept: {error}");
+        }
         Ok(path)
     }
 

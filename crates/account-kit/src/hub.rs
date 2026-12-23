@@ -8,11 +8,11 @@ use std::time::Duration;
 
 use crm_chat_core as core;
 use crm_chat_core::{
-    Activity, ChatActivity, Connection, GroupMember, LinkPreview, LiveEvent, Person, ReadMark,
-    Receipt, Relation, Sending,
+    Activity, ChatActivity, Connection, GroupMember, LinkPreview, LiveEvent, MediaKind, Person,
+    ReadMark, Receipt, Relation, Sending,
 };
 use crm_chat_network::pace::Pacer;
-use crm_chat_network::{Error, GhostRules, Result};
+use crm_chat_network::{sound, Error, GhostRules, Result};
 use tokio::sync::{watch, Notify};
 
 use crate::files::{private_dir, safe_name};
@@ -517,19 +517,47 @@ impl Hub {
                 continue;
             }
             message.expires = Some(at);
-            state.store.put_message(&message)?;
-            let shown = self.shown(&state, &message)?;
-            // Under its own id: the same message, changed.
-            self.emit(
-                &mut state,
-                LiveEvent::Sent {
-                    chat_id: self.page_id(chat),
-                    old_id: id.clone(),
-                    message: shown,
-                },
-            );
+            self.changed(&mut state, &message)?;
         }
         Ok(())
+    }
+
+    /// Keeps a message that is here already with what changed in it.
+    fn changed(&self, state: &mut State, message: &Message) -> Result<()> {
+        state.store.put_message(message)?;
+        let shown = self.shown(state, message)?;
+        // Under its own id: the same message.
+        self.emit(
+            state,
+            LiveEvent::Sent {
+                chat_id: self.page_id(&message.chat),
+                old_id: message.id.clone(),
+                message: shown,
+            },
+        );
+        Ok(())
+    }
+
+    /// A file is here: where the network did not say how long a voice message
+    /// is, the file does.
+    pub(crate) fn measured(&self, file: i32, bytes: &[u8]) -> Result<()> {
+        let mut state = self.state();
+        let key = unmeasured(file);
+        let of = state.store.kept(&key)?.unwrap_or_default();
+        let Ok((chat, id)) = serde_json::from_str::<(String, String)>(&of) else {
+            return Ok(());
+        };
+        state.store.keep(&key, "")?;
+        let (Some(seconds), Some(mut message)) =
+            (sound::seconds(bytes), state.store.message(&chat, &id)?)
+        else {
+            return Ok(());
+        };
+        match &mut message.media {
+            Some(media) if media.file == file && media.duration == 0 => media.duration = seconds,
+            _ => return Ok(()),
+        }
+        self.changed(&mut state, &message)
     }
 
     /// The messages' disappearing timers ran out: they are gone from the
@@ -622,7 +650,7 @@ impl Hub {
             id: key.to_owned(),
             sender: user.to_owned(),
             media: Some(crate::model::Media {
-                kind: core::MediaKind::Photo,
+                kind: MediaKind::Photo,
                 file,
                 thumb: None,
                 mini: None,
@@ -796,7 +824,8 @@ impl Hub {
     pub fn put_file(&self, id: i32, bytes: &[u8]) -> Result<()> {
         let row = self.state().store.file_row(id)?;
         let row = row.ok_or_else(|| Error::new("No such file"))?;
-        crate::accounts::write_file(&self.file_path(id, &row.name), bytes)
+        crate::accounts::write_file(&self.file_path(id, &row.name), bytes)?;
+        self.measured(id, bytes)
     }
 
     /// Something small the client keeps with the account (a cursor).
@@ -1005,7 +1034,7 @@ impl Hub {
             ..core::Message::default()
         };
         if let Some(media) = &mut shown.media {
-            if media.kind == core::MediaKind::Sticker {
+            if media.kind == MediaKind::Sticker {
                 let file = state.store.file_row(media.file_id)?;
                 media.set_id = file.and_then(|file| crate::stickers::set_of(&file.source));
             }
@@ -1041,6 +1070,11 @@ impl Hub {
             quoted: false,
         })
     }
+}
+
+/// What the message of a voice file without a length is kept under.
+fn unmeasured(file: i32) -> String {
+    format!("unmeasured/{file}")
 }
 
 fn shown_folders(folders: &[Folder]) -> LiveEvent {
@@ -1162,6 +1196,12 @@ impl Batch<'_> {
             return Ok(());
         }
         state.store.put_message(&message)?;
+        if let Some(media) = &message.media {
+            if media.kind == MediaKind::Voice && media.duration == 0 {
+                let of = serde_json::json!([chat, id]).to_string();
+                state.store.keep(&unmeasured(media.file), &of)?;
+            }
+        }
         if let Some(old) = &temporary {
             state.store.forget_message(&chat, &old.id)?;
         }
@@ -1209,5 +1249,62 @@ impl Batch<'_> {
             return Ok(());
         }
         hub.emit_preview(state, &row)
+    }
+}
+
+#[cfg(all(test, feature = "testing"))]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_voice_message_gets_its_length_from_its_file() {
+        let dir = std::env::temp_dir().join(format!("crm-kit-length-{}", std::process::id()));
+        let hub = Hub::for_test("a", &dir, "me").expect("a hub");
+        let file = hub.file("voice", "voice.aac", &serde_json::json!("v"));
+        let file = file.expect("a file");
+        let message = Message {
+            id: "1".into(),
+            chat: "b".into(),
+            at: 1,
+            sender: "b".into(),
+            media: Some(Media {
+                kind: MediaKind::Voice,
+                file,
+                thumb: None,
+                mini: None,
+                width: 0,
+                height: 0,
+                duration: 0,
+                name: String::new(),
+                mime: "audio/aac".into(),
+                size: 0,
+                waveform: Vec::new(),
+            }),
+            ..Message::default()
+        };
+        hub.message(message, None).expect("kept");
+        hub.state().events.clear();
+
+        // Ten seconds of bare AAC: 431 frames of 20 bytes.
+        let mut frame = vec![0xff, 0xf1, 4 << 2, 0, 20 >> 3, (20 & 7) << 5, 0];
+        frame.resize(20, 0);
+        let sound = frame.repeat(431);
+        hub.put_file(file, &sound).expect("written");
+        let length = || {
+            let message = hub.find_message("b", "1").expect("read").expect("there");
+            message.media.expect("a file").duration
+        };
+        assert_eq!(length(), 10);
+        let told = std::mem::take(&mut hub.state().events);
+        assert!(matches!(
+            told.iter().collect::<Vec<_>>()[..],
+            [LiveEvent::Sent { old_id, message, .. }]
+                if old_id == "1" && message.media.as_ref().is_some_and(|m| m.duration == 10)
+        ));
+        // Once is enough.
+        hub.put_file(file, &frame).expect("written");
+        assert_eq!(length(), 10);
+        assert!(hub.state().events.is_empty());
+        std::fs::remove_dir_all(&dir).expect("removed");
     }
 }
