@@ -123,6 +123,10 @@ static FEATURES: Features = Features {
     related: true,
     moderation: true,
     group_care: true,
+    mute_for: true,
+    who_reacted: true,
+    // As Signal's own apps offer.
+    timers: &[30, 300, 3_600, 28_800, 86_400, 604_800, 2_419_200],
     write_rules: true,
     stories: true,
     stickers: Some(StickerSpec::SIGNAL),
@@ -492,6 +496,11 @@ impl Client for SignalClient {
     async fn set_muted(&self, chat: &str, muted: bool) -> Result<()> {
         self.share(chat, Change::Muted(if muted { i64::MAX } else { 0 }))
             .await
+    }
+
+    async fn mute_for(&self, chat: &str, seconds: u32) -> Result<()> {
+        let until = chrono::Utc::now().timestamp_millis() + i64::from(seconds) * 1000;
+        self.share(chat, Change::Muted(until)).await
     }
 
     async fn set_archived(&self, chat: &str, archived: bool) -> Result<()> {

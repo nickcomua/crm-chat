@@ -67,6 +67,10 @@ impl Client for Guard {
         self.client()?.set_muted(chat, muted).await
     }
 
+    async fn mute_for(&self, chat: &str, seconds: u32) -> Result<()> {
+        self.client()?.mute_for(chat, seconds).await
+    }
+
     async fn set_archived(&self, chat: &str, archived: bool) -> Result<()> {
         self.client()?.set_archived(chat, archived).await
     }

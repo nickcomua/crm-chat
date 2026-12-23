@@ -60,6 +60,7 @@ const FEATURES: Features = Features {
     link_hosts: &["fake.example/join"],
     moderation: true,
     group_care: true,
+    who_reacted: true,
     write_rules: true,
     folders: true,
     related: true,

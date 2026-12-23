@@ -88,6 +88,10 @@ impl<P: Protocol> EditFolders for Accounts<P> {
         with_ids(&folder.rules, |chat| Ok(live.hub.page_id(chat)))
     }
 
+    fn shares(&self) -> bool {
+        false
+    }
+
     async fn save_folder(&self, id: &str, folder: Option<i32>, rules: &FolderRules) -> Result<i32> {
         let live = self.live(id)?;
         let rules = with_ids(rules, |chat| local(id, chat).map(str::to_owned))?;

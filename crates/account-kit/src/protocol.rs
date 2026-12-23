@@ -70,6 +70,12 @@ pub struct Features {
     pub delete: Option<DeleteScope>,
     pub typing: bool,
     pub mute: bool,
+    /// A mute can end by itself ([`Client::mute_for`]).
+    pub mute_for: bool,
+    /// It is known who gave each reaction.
+    pub who_reacted: bool,
+    /// The times offered for [`Client::set_timer`], in seconds.
+    pub timers: &'static [i32],
     pub archive: bool,
     pub read_receipts: bool,
     pub delivery_receipts: bool,
@@ -158,6 +164,9 @@ impl Features {
         delete: None,
         typing: false,
         mute: false,
+        mute_for: false,
+        who_reacted: false,
+        timers: &[86_400, 604_800, 2_678_400],
         archive: false,
         read_receipts: false,
         delivery_receipts: false,
@@ -438,6 +447,12 @@ pub trait Client: Send + Sync {
     async fn set_muted(&self, chat: &str, muted: bool) -> Result<()> {
         let _ = (chat, muted);
         Err(Error::new("Chats cannot be muted here"))
+    }
+
+    /// Mutes the chat for so many seconds from now; the client ends it here.
+    async fn mute_for(&self, chat: &str, seconds: u32) -> Result<()> {
+        let _ = (chat, seconds);
+        Err(Error::unsupported(v::MUTE_FOR))
     }
 
     async fn set_archived(&self, chat: &str, archived: bool) -> Result<()> {

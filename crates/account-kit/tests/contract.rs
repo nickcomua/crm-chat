@@ -416,6 +416,27 @@ async fn a_group_is_come_into_by_its_link_and_kept_quiet_by_its_admin() {
 }
 
 #[tokio::test]
+async fn who_can_be_named_and_who_reacted_are_told() {
+    let pair = pair().await;
+    let names = pair.a.name_people().expect("names");
+    let found = names.mentionable("a", "a:g", "b").await.expect("asked");
+    assert_eq!((&*found[0].user, &*found[0].insert), ("user:b", "@B"));
+    let none = names.mentionable("a", "a:g", "x").await.expect("asked");
+    assert!(none.is_empty());
+    let direct = names.mentionable("a", "a:b", "").await.expect("asked");
+    assert!(direct.is_empty());
+
+    let sent = pair.send("hello").await;
+    let react = pair.a.react("a", "a:b", &sent.id, "👍", true).await;
+    react.expect("reacted");
+    let who = pair.a.reactors().expect("reactors");
+    let of = |emoji| who.who_reacted("a", "a:b", &sent.id, emoji, None);
+    let page = of(None).await.expect("asked");
+    assert_eq!((page.total, &*page.people[0].id), (1, "user:a"));
+    assert_eq!(of(Some("🎉")).await.expect("asked").total, 0);
+}
+
+#[tokio::test]
 async fn a_group_is_looked_after() {
     use crm_chat_core::Role;
     let pair = pair().await;
