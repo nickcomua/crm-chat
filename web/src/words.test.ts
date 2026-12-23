@@ -6,13 +6,12 @@ import ts from 'typescript'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 
 import { Language } from './languageSchema'
-import { words as russian } from './languages/ru'
 import { words as ukrainian } from './languages/uk'
 // main.ts first: the page's modules import each other.
 import { App, Message, type Model, initialModel } from './main'
 import { keptLanguage, loadLanguage, speak, t, tCount } from './words'
 
-const languages = { uk: ukrainian, ru: russian }
+const languages = { uk: ukrainian }
 
 /** The files whose texts all go through `t`; the others follow. */
 const MOVED = [
@@ -64,7 +63,7 @@ describe('a text', () => {
   it('shows no mark that tells it from its like', () => {
     expect(t('Usual##colours')).toBe('Usual')
     const unknown: string = 'Usual##nowhere'
-    speak('ru')
+    speak('uk')
     expect(t(unknown)).toBe('Usual')
   })
 
@@ -91,13 +90,6 @@ describe('a text', () => {
       '21 файл',
       '22 файли',
     ])
-    speak('ru')
-    expect([1, 3, 12, 101].map(files)).toEqual([
-      '1 файл',
-      '3 файла',
-      '12 файлов',
-      '101 файл',
-    ])
   })
 })
 
@@ -122,6 +114,32 @@ describe('the choice', () => {
     expect(keptLanguage()).toBe('en')
     localStorage.setItem('crm-chat.settings', 'broken')
     expect(keptLanguage()).toBe('en')
+  })
+
+  // Russian was a choice once: who made it keeps everything else.
+  it('is English when the kept one is no longer there', () => {
+    localStorage.setItem(
+      'crm-chat.settings',
+      JSON.stringify({
+        ghost: true,
+        ghostChats: ['a:1'],
+        streamer: true,
+        language: 'ru',
+      }),
+    )
+    expect(keptLanguage()).toBe('en')
+    const { model } = Story.start(App, {})
+    expect(model.settings.language).toBeUndefined()
+    expect(model.settings).toMatchObject({
+      ghost: true,
+      ghostChats: ['a:1'],
+      streamer: true,
+    })
+    expect(model.notice).toBe('')
+    HtmlScene.start(App, {})
+      .given({ ...signedIn, settings: model.settings })
+      .expect(HtmlLocator.role('combobox', { name: 'Language' }))
+      .toExist()
   })
 
   it('changes nothing when its words do not come', () => {

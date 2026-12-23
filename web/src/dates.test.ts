@@ -8,7 +8,6 @@ const now = new Date(2026, 11, 22, 18).getTime()
 
 beforeAll(async () => {
   await loadLanguage('uk')
-  await loadLanguage('ru')
 })
 afterEach(() => speak())
 
@@ -47,7 +46,5 @@ test('another language says them in its own way', () => {
     '2 дні',
     '1 тиждень',
   ])
-  speak('ru')
-  expect(monthName(5)).toBe('май')
-  expect(daysLabel(183)).toBe('183 дня')
+  expect(daysLabel(183)).toBe('183 дні')
 })

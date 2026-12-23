@@ -4,7 +4,7 @@ Item 59 of `telegram-gaps.md`. The mechanism is built and Settings has the
 choice; the first files are moved over. The rest of the page waits until the
 branches that still change its texts are in.
 
-**The Ukrainian and Russian words are written by a machine. Somebody who
+**The Ukrainian words are written by a machine. Somebody who
 speaks the language has to read them, in the app and not only in the file,
 before anyone calls them good.** Tests can say that a text is there and has
 its values, never that it is right.
@@ -17,8 +17,8 @@ texts are for people:
 - About 1,900 different texts in some 140 files, 11,000 words. `overlays.ts`
   has 200, `shellView.ts` 130, `roomsView.ts` 125.
 - About 370 of them are put together with values (`` `Proxy for ${name}` ``).
-- Some 30 places choose between one and many by `=== 1`. Ukrainian and
-  Russian need three forms, so each of these is a change, not a lookup.
+- Some 30 places choose between one and many by `=== 1`. Ukrainian
+  needs more forms, so each of these is a change, not a lookup.
 - About half are names for screen readers (`aria-label`), which are as much
   a text as the rest.
 - Dates and numbers: 20 calls of `Intl` or `toLocale…`, with `en`, `en-US`
@@ -115,10 +115,15 @@ choose English first.
 
 ## Which languages
 
-English, Ukrainian, Russian. Nothing speaks against them: both have files of
-the same shape, both need the three forms, so the mechanism is tried where it
-is hard. Neither is written from right to left; Arabic or Hebrew would need
-the layout looked at too, and is not part of this.
+English and Ukrainian.
+
+**There is no Russian, by the owner's decision of 2026-12-23. It was in and was
+taken out: do not add it again.** Whoever had chosen it gets English and keeps
+all other settings. The languages that voice messages are understood in
+(`crates/speech`) are another matter and are not touched by this.
+
+A language written from right to left, such as Arabic or Hebrew, would need the
+layout looked at too, and is not part of this.
 
 **The app stays English until a person chooses.** Following the device comes
 when all of the page is moved: a page half in Ukrainian is a choice one can
@@ -146,32 +151,31 @@ Never translated: the names of networks and apps (Telegram, WhatsApp, Discord,
 Messenger, Instagram, Signal, TikTok, Google Messages), SOCKS5, HTTP, MTProto,
 QR, GIF.
 
-| English | Ukrainian | Russian |
-| --- | --- | --- |
-| account | обліковий запис | аккаунт |
-| device | пристрій | устройство |
-| to log in / to log out | увійти / вийти | войти / выйти |
-| login code | код для входу | код для входа |
-| password | пароль | пароль |
-| PIN | PIN-код | PIN-код |
-| passkey | ключ доступу | ключ доступа |
-| recovery e-mail | пошта для відновлення | почта для восстановления |
-| login e-mail | пошта для входу | почта для входа |
-| username | ім’я користувача | имя пользователя |
-| proxy | проксі | прокси |
-| disappearing messages | зникомі повідомлення | исчезающие сообщения |
-| self-destructing media | самознищувані медіа | самоуничтожающиеся медиа |
-| read receipts | сповіщення про прочитання | отчёты о прочтении |
-| last seen | час останнього відвідування | время последнего посещения |
-| to block / to unblock | заблокувати / розблокувати | заблокировать / разблокировать |
-| stories | історії | истории |
-| sticker | стікер | стикер |
-| ghost mode | режим привида | режим призрака |
-| streamer mode | режим стримера | режим стримера |
+| English | Ukrainian |
+| --- | --- |
+| account | обліковий запис |
+| device | пристрій |
+| to log in / to log out | увійти / вийти |
+| login code | код для входу |
+| password | пароль |
+| PIN | PIN-код |
+| passkey | ключ доступу |
+| recovery e-mail | пошта для відновлення |
+| login e-mail | пошта для входу |
+| username | ім’я користувача |
+| proxy | проксі |
+| disappearing messages | зникомі повідомлення |
+| self-destructing media | самознищувані медіа |
+| read receipts | сповіщення про прочитання |
+| last seen | час останнього відвідування |
+| to block / to unblock | заблокувати / розблокувати |
+| stories | історії |
+| sticker | стікер |
+| ghost mode | режим привида |
+| streamer mode | режим стримера |
 
-"This app" is "ця програма" and "это приложение". A person is addressed as
-"ви" / "вы", in small letters. A button says what it does as a verb without a
-person: "Зберегти", "Сохранить". A name put into a sentence stands after a
+"This app" is "ця програма". A person is addressed as "ви", in small letters. A button says what it does as a verb without a
+person: "Зберегти". A name put into a sentence stands after a
 colon or in quotes («Lost Phone»), as we cannot decline it.
 
 ## The order of the rest
@@ -303,7 +307,7 @@ texts for developers are left out by a mark in it, with the reason.
 
 ### Order
 
-First the fixed words with the list (no change on the wire), then `say!` and
-its first users, then the chat list's labels. Each is a commit of its own.
-To be decided by the coordinator: whether `say!` goes in with the first step,
-as it touches `crates/network`, which every network uses.
+Decided by the coordinator on 2026-12-23: the fixed words, with the list, go
+together with the mass change of the page. The sentences with values (`say!`)
+are a later step with a commit of its own, as they touch `crates/network`,
+which every network uses. The chat list's labels come after that.

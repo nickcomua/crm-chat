@@ -42,7 +42,6 @@ export const languageUpdates = (steps: {
 const names: Readonly<Record<Language, string>> = {
   en: 'English',
   uk: 'Українська',
-  ru: 'Русский',
 }
 
 /** Settings' row for it. */
