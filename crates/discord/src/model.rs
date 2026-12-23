@@ -737,14 +737,26 @@ impl ClientStateCache {
         self.users.insert(person.id.clone(), person);
     }
 
-    /// Keeps the name and picture of a user Discord sent along.
+    /// Keeps the name and picture of a user Discord sent along. A picture it
+    /// left out is the one known.
     pub fn learn_user(&mut self, user: &serde_json::Value) {
         if user.is_null() {
             return;
         }
-        if let Ok(user) = serde_json::from_value::<WireUser>(user.clone()) {
-            self.know(sender_from_wire(&user));
+        let Ok(wire) = serde_json::from_value::<WireUser>(user.clone()) else {
+            return;
+        };
+        let mut person = sender_from_wire(&wire);
+        if user.get("avatar").is_none() {
+            let known = self.users.get(&person.id);
+            person.avatar_url = known.and_then(|known| known.avatar_url.clone());
         }
+        for chat in self.dialogs_and_groups.values_mut() {
+            if chat.kind == ChatKind::Dialog && chat.recipient_ids.first() == Some(&person.id) {
+                chat.icon_url.clone_from(&person.avatar_url);
+            }
+        }
+        self.know(person);
     }
 
     /// Populates the state cache from a Gateway `READY` payload.

@@ -2169,6 +2169,56 @@ fn convert_media(media: &dmodel::Media, caption: &str, inner: &mut AccountInner)
     }
 }
 
+/// The one picture somebody or a chat (`of`) has, large, if any.
+fn photo_page(
+    rt: &AccountRuntime,
+    url: Option<String>,
+    of: &str,
+    sender: Option<String>,
+) -> PhotoPage {
+    let Some(url) = url else {
+        return PhotoPage::default();
+    };
+    let url = match url.split_once("?size=") {
+        Some((base, _)) => format!("{base}?size=1024"),
+        None => url,
+    };
+    let mut inner = rt.inner.lock().expect("discord account lock");
+    let file = inner.register_file(&url, &format!("photo_{of}.png"));
+    PhotoPage {
+        photos: vec![Message {
+            id: format!("photo-{of}-{file}"),
+            sender: sender.map(|id| Sender {
+                id,
+                name: String::new(),
+            }),
+            media: Some(Media {
+                kind: MediaKind::Photo,
+                file_id: file,
+                thumb_file_id: None,
+                mini: None,
+                width: 1024,
+                height: 1024,
+                duration: 0,
+                name: format!("photo_{of}.png"),
+                mime: "image/png".to_owned(),
+                size: 0,
+                caption: String::new(),
+                secret: false,
+                spoiler: false,
+                destruct: None,
+                kept: false,
+                waveform: Vec::new(),
+                destroyed: false,
+                set_id: None,
+                listened: false,
+            }),
+            ..Message::default()
+        }],
+        next: None,
+    }
+}
+
 /// A message's files: its own, or the GIF its text is the address of.
 fn files_of(msg: &dmodel::Message) -> Vec<dmodel::Media> {
     let mut files = msg.media.clone();
@@ -4220,47 +4270,21 @@ impl Accounts {
     pub async fn profile_photos(&self, id: &str, user: &str) -> Result<PhotoPage, String> {
         let rt = self.active(id).await?;
         let known = rt.client()?.known_user(user).await;
-        let Some(url) = known.and_then(|known| known.avatar_url) else {
-            return Ok(PhotoPage::default());
-        };
-        let url = match url.split_once("?size=") {
-            Some((base, _)) => format!("{base}?size=1024"),
-            None => url,
-        };
-        let mut inner = rt.inner.lock().expect("discord account lock");
-        let file = inner.register_file(&url, &format!("photo_{user}.png"));
-        Ok(PhotoPage {
-            photos: vec![Message {
-                id: format!("photo-{user}-{file}"),
-                sender: Some(Sender {
-                    id: format!("user:{user}"),
-                    name: String::new(),
-                }),
-                media: Some(Media {
-                    kind: MediaKind::Photo,
-                    file_id: file,
-                    thumb_file_id: None,
-                    mini: None,
-                    width: 1024,
-                    height: 1024,
-                    duration: 0,
-                    name: format!("photo_{user}.png"),
-                    mime: "image/png".to_owned(),
-                    size: 0,
-                    caption: String::new(),
-                    secret: false,
-                    spoiler: false,
-                    destruct: None,
-                    kept: false,
-                    waveform: Vec::new(),
-                    destroyed: false,
-                    set_id: None,
-                    listened: false,
-                }),
-                ..Message::default()
-            }],
-            next: None,
-        })
+        let url = known.and_then(|known| known.avatar_url);
+        Ok(photo_page(&rt, url, user, Some(format!("user:{user}"))))
+    }
+
+    /// The picture a group DM or a server has now, large.
+    pub async fn chat_photos(&self, id: &str, chat_id: &str) -> Result<PhotoPage, String> {
+        let rt = self.active(id).await?;
+        let chat = strip_account_prefix(id, chat_id)?;
+        let chat = chat.split_once("~t").map_or(chat, |(server, _)| server);
+        let chats = rt.client()?.chats().await.map_err(|err| err.to_string())?;
+        let url = chats
+            .into_iter()
+            .find(|one| one.id == chat)
+            .and_then(|one| one.icon_url);
+        Ok(photo_page(&rt, url, chat, None))
     }
 
     /// A file's bytes, base64 (up to 64 MiB).

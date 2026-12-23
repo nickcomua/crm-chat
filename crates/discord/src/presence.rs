@@ -68,6 +68,11 @@ impl ClientStateCache {
             .as_str()
             .or_else(|| presence["user_id"].as_str())?
             .to_owned();
+        // Someone's new name or picture comes this way too; most say the id
+        // alone.
+        if presence["user"]["username"].is_string() {
+            self.learn_user(&presence["user"]);
+        }
         let here = !matches!(presence["status"].as_str(), None | Some("offline"));
         let known = self.there.entry(user.clone()).or_default();
         let changed = known.here != here;
@@ -224,6 +229,22 @@ mod tests {
         assert_eq!(cache.hear_presence(&gone).as_deref(), Some("7"));
         assert_eq!(cache.hear_presence(&gone), None);
         assert!(cache.there["7"].left.is_some());
+        let mut ann = json!({"user": {"id": "7", "username": "ann", "discriminator": "0",
+            "global_name": "Ann", "avatar": "abc"}, "status": "offline"});
+        assert_eq!(cache.hear_presence(&ann), None);
+        let picture = |cache: &ClientStateCache| cache.users["7"].avatar_url.clone();
+        let first = picture(&cache).expect("a picture");
+        assert!(first.contains("/7/abc."), "{first}");
+        // One that leaves the picture out does not take it away.
+        ann["user"]
+            .as_object_mut()
+            .expect("a user")
+            .remove("avatar");
+        cache.hear_presence(&ann);
+        assert_eq!(picture(&cache), Some(first));
+        ann["user"]["avatar"] = Value::Null;
+        cache.hear_presence(&ann);
+        assert_eq!(picture(&cache), None);
         assert_eq!(cache.there["7"].text, "");
     }
 
