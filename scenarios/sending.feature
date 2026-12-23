@@ -43,10 +43,10 @@ Feature: How a picture is sent
 
   @needs:linkCardLayout
   Scenario: A link's card is big or small
-    When A sends "big card https://en.wikipedia.org/wiki/Apple" to the chat with B with a big link card
-    Then B receives "big card https://en.wikipedia.org/wiki/Apple" with a big link card
     When A sends "small card https://telegram.org/blog/folders" to the chat with B with a small link card
     Then B receives "small card https://telegram.org/blog/folders" with a small link card
+    When A sends "big card https://www.rust-lang.org/" to the chat with B with a big link card
+    Then B receives "big card https://www.rust-lang.org/" with a big link card
 
   @needs:articles
   Scenario: A page behind a link is read in the app
