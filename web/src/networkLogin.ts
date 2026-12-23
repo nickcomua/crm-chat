@@ -13,6 +13,7 @@ import type { Html } from 'effect/ui/html'
 import { emojiImage } from './emoji'
 import { networkIcon } from './icons'
 import type { Login } from './login'
+import { countryPicker, phoneRow } from './loginFields'
 import type { Model } from './main'
 import { Message } from './message'
 import { NETWORKS, type Network, isExperimental, networkName } from './networks'
@@ -73,7 +74,7 @@ const codeLogin =
  * scanning a QR code the app turns over every 20 seconds (main.ts polls it;
  * crates/whatsapp asks WhatsApp for new codes when they run out).
  */
-const whatsappLogin = codeLogin({
+const whatsappQr = codeLogin({
   app: 'WhatsApp',
   steps: [
     'Open WhatsApp on your phone',
@@ -81,6 +82,114 @@ const whatsappLogin = codeLogin({
     'Point your phone at this screen to scan the code',
   ],
 })
+
+/** "ABCD-2345", as WhatsApp's own field shows it. */
+export const spelledCode = (code: string): string => {
+  const plain = code.replace(/[^A-Za-z0-9]/gu, '')
+  return plain.length === 8 ? `${plain.slice(0, 4)}-${plain.slice(4)}` : code
+}
+
+/** The number whose phone is told to ask for a code. */
+const whatsappNumber: LoginView = (model, h) =>
+  h.div
+    .key('number')
+    .class('flex w-full flex-col items-center gap-4')
+    .children(
+      h.p
+        .class(noteClass)
+        .children(
+          'Enter the phone number of your WhatsApp. You get a code to type in WhatsApp there, also when it is on this same phone.',
+        ),
+      countryPicker(model, h),
+      phoneRow(model, Message.ClickedPhoneLogin(), h),
+      h.button
+        .class(primaryClass)
+        .attrs({ type: 'button' })
+        .disabled(model.status === 'Busy')
+        .on('click', Message.ClickedPhoneLogin())
+        .children('Next'),
+    )
+
+const whatsappCode = (code: string, h: Html.H<Message>) =>
+  h.div
+    .key('code')
+    .class('flex w-full flex-col items-center gap-4')
+    .children(
+      h.p
+        .class(
+          'm-0 font-mono text-[2rem] font-semibold tracking-[0.12em] select-all',
+        )
+        .attrs({ role: 'status', 'aria-label': `Code ${spelledCode(code)}` })
+        .children(spelledCode(code)),
+      h.ol
+        .class(
+          'm-0 flex w-full list-none flex-col gap-[0.55rem] p-0 text-[15px] leading-[1.35] text-tg-text [counter-reset:step]',
+        )
+        .children(
+          h.li
+            .class(stepClass)
+            .children(
+              'Open WhatsApp on your phone. It may show a notification that asks for the code: tap it, and skip the next step',
+            ),
+          h.li
+            .class(stepClass)
+            .children(
+              'Go to Settings → Linked devices → Link a device → Link with phone number instead',
+            ),
+          h.li.class(stepClass).children('Type this code there'),
+        ),
+      h.p
+        .class(noteClass)
+        .children(
+          'A code lasts about three minutes, then a new one comes by itself.',
+        ),
+    )
+
+/**
+ * WhatsApp: a QR code, or a code typed on the phone, for a phone that cannot
+ * scan this screen: it has no camera to spare, or this is its own screen.
+ */
+const whatsappLogin: LoginView = (model, h) => {
+  if (model.login._tag !== 'Network') {
+    return null
+  }
+  const { code, id, method } = model.login
+  const byNumber = method === 'Phone'
+  const failed = model.error !== ''
+  return h.div.class('flex w-full flex-col items-center gap-4').children(
+    !byNumber
+      ? whatsappQr(model, h)
+      : id === undefined
+        ? whatsappNumber(model, h)
+        : failed
+          ? h.button
+              .class(primaryClass)
+              .attrs({ type: 'button' })
+              .on(
+                'click',
+                Message.ClickedNetwork({
+                  network: 'whatsapp',
+                  method: 'Phone',
+                }),
+              )
+              .children('Try again')
+          : whatsappCode(code ?? '', h),
+    h.button
+      .class(linkClass)
+      .attrs({ type: 'button' })
+      .disabled(model.status === 'Busy')
+      .on(
+        'click',
+        Message.ClickedNetwork({
+          network: 'whatsapp',
+          method: byNumber ? 'Qr' : 'Phone',
+        }),
+      )
+      .children(
+        byNumber ? 'Use a QR code instead' : 'Link with a phone number instead',
+      ),
+  )
+}
 
 /** Signal: linked as WhatsApp is. Only what is sent from then on comes here. */
 const signalCode = codeLogin({

@@ -27,7 +27,7 @@ Feature: Settings that can lock or log out an account
     Then the settings say the network said no
     And A's devices name "Lost Phone"
 
-  @needs:ownDetails
+  @needs:ownDetails @needs:moreDetails
   Scenario: A username someone has is refused
     When A changes A's username to "b_mock"
     Then the settings say "Someone has this username already"

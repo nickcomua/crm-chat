@@ -50,6 +50,8 @@ import {
   musicIcon,
   networkIcon,
   pinIcon,
+  plusIcon,
+  quoteIcon,
   refreshIcon,
   searchIcon,
   sendIcon,
@@ -99,6 +101,7 @@ import {
   previewText,
   selectionHeader,
 } from './overlays'
+import { storyAccounts } from './ownStories'
 import { groupAccounts } from './people'
 import { networkSearch } from './peopleView'
 import { pinnedBar } from './pins'
@@ -114,6 +117,7 @@ import { emojiText } from './richText'
 import {
   channelAccounts,
   folderAccounts,
+  replyAccounts,
   headcount,
   unreadChats,
 } from './rooms'
@@ -1311,6 +1315,14 @@ export const chatShell = (model: Model, h: Html.H<Message>) => {
                               h,
                             )
                           : null,
+                        storyAccounts(model).length > 0
+                          ? menuButton(
+                              plusIcon(h),
+                              'Add a story',
+                              Message.ClickedAddStory(),
+                              h,
+                            )
+                          : null,
                         channelAccounts(model).length > 0
                           ? menuButton(
                               channelIcon(h),
@@ -1319,6 +1331,18 @@ export const chatShell = (model: Model, h: Html.H<Message>) => {
                                 view: 'channel',
                                 chatId: '',
                                 accountId: channelAccounts(model)[0]?.id,
+                              }),
+                              h,
+                            )
+                          : null,
+                        replyAccounts(model).length > 0
+                          ? menuButton(
+                              quoteIcon(h),
+                              'Quick replies',
+                              Message.OpenedRoom({
+                                view: 'replies',
+                                chatId: '',
+                                accountId: replyAccounts(model)[0]?.id,
                               }),
                               h,
                             )

@@ -7,8 +7,12 @@
 
 use std::collections::HashMap;
 
+use crm_chat_core::ServiceEvent;
+
 use crate::api;
-use crate::model::{Chat, ChatKind, Media, MediaKind, Message, Reaction, Reply, Share, User};
+use crate::model::{
+    Chat, ChatKind, Media, MediaKind, Message, Named, Reaction, Reply, Share, User,
+};
 
 /// Who is who, by interop id: the account itself and everyone seen in
 /// threads.
@@ -36,6 +40,32 @@ impl People {
         }
     }
 
+    /// Someone a kept chat list has, unless Instagram told of them since.
+    pub fn recall(&mut self, user: &User) {
+        if !user.interop.is_empty() {
+            self.users
+                .entry(user.interop.clone())
+                .or_insert_with(|| user.clone());
+        }
+    }
+
+    /// The interop id of a user id, once known.
+    pub fn interop_of(&self, user_id: &str) -> Option<&str> {
+        let known = self.users.iter().find(|(_, user)| user.id == user_id);
+        known.map(|(interop, _)| interop.as_str())
+    }
+
+    /// What a line about the chat calls the person of an interop id: "You"
+    /// for the account itself, "" when unknown.
+    fn called(&self, interop: &str) -> String {
+        if interop == self.me {
+            return crm_chat_core::ChatPreview::ME.to_owned();
+        }
+        let user = self.users.get(interop);
+        user.map(|user| user.shown_name().to_owned())
+            .unwrap_or_default()
+    }
+
     /// The Instagram user id of an interop id (itself when unknown).
     pub fn user_id(&self, interop: &str) -> String {
         if interop == self.me {
@@ -54,6 +84,7 @@ pub fn user_from(user: &api::User) -> User {
         username: user.username.clone().unwrap_or_default(),
         name: user.full_name.clone().unwrap_or_default(),
         picture: user.profile_pic_url.clone(),
+        interop: user.interop_messaging_user_fbid.clone().unwrap_or_default(),
     }
 }
 
@@ -76,23 +107,9 @@ pub fn chat_from(thread: &api::Thread, people: &mut People) -> Chat {
         .filter(|u| u.id != people.me_user_id)
         .map(user_from)
         .collect();
-    let title = thread
-        .thread_title
-        .clone()
-        .filter(|t| !t.is_empty())
-        .unwrap_or_else(|| {
-            members
-                .iter()
-                .map(|m| {
-                    if m.name.is_empty() {
-                        m.username.clone()
-                    } else {
-                        m.name.clone()
-                    }
-                })
-                .collect::<Vec<_>>()
-                .join(", ")
-        });
+    let named = filled(&thread.thread_title);
+    let untitled = named.is_none();
+    let title = named.unwrap_or_else(|| Chat::named_by(&members));
     let last = thread
         .slide_messages
         .as_ref()
@@ -157,6 +174,8 @@ pub fn chat_from(thread: &api::Thread, people: &mut People) -> Chat {
             ChatKind::Dialog
         },
         title,
+        untitled,
+        picture: filled(&thread.thread_image_url),
         members,
         text,
         date,
@@ -168,7 +187,8 @@ pub fn chat_from(thread: &api::Thread, people: &mut People) -> Chat {
         read_at_ms: my_watermark.unwrap_or_default(),
         last_outgoing: newest_shown.is_some_and(|m| m.sender_fbid == people.me),
         last_by: last
-            .filter(|m| !m.is_reaction_log())
+            // A line about the chat names who did it itself.
+            .filter(|m| !m.is_reaction_log() && !m.is_service())
             .and_then(|m| {
                 if m.sender_fbid == people.me {
                     return Some(crm_chat_core::ChatPreview::ME.to_owned());
@@ -177,6 +197,8 @@ pub fn chat_from(thread: &api::Thread, people: &mut People) -> Chat {
                 Some(user.shown_name().to_owned())
             })
             .unwrap_or_default(),
+        mentions: 0,
+        admins: thread.admin_user_ids.clone(),
         legacy_id: thread.thread_id.clone().unwrap_or_default(),
     }
 }
@@ -267,7 +289,12 @@ fn card_words(content: &api::Content) -> Option<String> {
 /// What a message this client cannot show was, in words.
 fn unsupported(message: &api::SlideMessage) -> Option<String> {
     let fallback = match message.content.as_ref()? {
-        api::Content::SlideMessageAnimatedMediaContent => "GIF or sticker",
+        api::Content::SlideMessageAnimatedMediaContent { .. }
+        | api::Content::SlideMessageStoreStickerContent { .. }
+            if media_from(message.content.as_ref()?).is_empty() =>
+        {
+            "GIF or sticker"
+        }
         api::Content::SlideMessageXMAContent { .. }
             if share_from(message.content.as_ref()?).is_none() =>
         {
@@ -285,8 +312,50 @@ fn unsupported(message: &api::SlideMessage) -> Option<String> {
     )
 }
 
+/// A GIF or sticker as a file: the page plays a GIF's MP4 and draws a
+/// sticker's WebP, which may move. `None` without an address for it.
+fn animated_from(animated: &api::AnimatedMedia) -> Option<Media> {
+    let mp4 = filled(&animated.attachment_mp4_url);
+    let webp = filled(&animated.attachment_webp_url);
+    let still = filled(&animated.preview_cdn_url);
+    let sticker = animated.is_sticker == Some(true) || mp4.is_none();
+    let (kind, url, mime) = if sticker {
+        let url = webp.or_else(|| still.clone())?;
+        (MediaKind::Sticker, url, "image/webp")
+    } else {
+        (MediaKind::Animation, mp4?, "video/mp4")
+    };
+    Some(Media {
+        kind,
+        url,
+        preview: still,
+        width: animated.preview_width.unwrap_or_default(),
+        height: animated.preview_height.unwrap_or_default(),
+        duration: 0,
+        name: filled(&animated.alt_text).unwrap_or_default(),
+        mime: mime.to_owned(),
+        size: 0,
+        waveform: Vec::new(),
+        attachment: String::new(),
+    })
+}
+
 fn media_from(content: &api::Content) -> Vec<Media> {
     let (kind, attachments) = match content {
+        api::Content::SlideMessageAnimatedMediaContent { animated_media } => {
+            let animated = animated_media.iter().flatten();
+            return animated.filter_map(animated_from).collect();
+        }
+        api::Content::SlideMessageStoreStickerContent { sticker } => {
+            let picture = api::AnimatedMedia {
+                attachment_webp_url: sticker.preview_url.clone(),
+                preview_width: sticker.preview_width,
+                preview_height: sticker.preview_height,
+                alt_text: sticker.alt_text.clone(),
+                ..api::AnimatedMedia::default()
+            };
+            return animated_from(&picture).into_iter().collect();
+        }
         api::Content::SlideMessageImageContent { attachments } => (MediaKind::Photo, attachments),
         api::Content::SlideMessageVideosContent { video_attachments } => {
             (MediaKind::Video, video_attachments)
@@ -346,6 +415,7 @@ fn media_from(content: &api::Content) -> Vec<Media> {
                     .iter()
                     .map(|v| (v.clamp(0.0, 1.0) * 255.0).round() as u8)
                     .collect(),
+                attachment: a.attachment_fbid.clone().unwrap_or_default(),
             })
         })
         .collect()
@@ -374,6 +444,42 @@ pub fn reactions_from(reactions: &[api::MessageReaction], people: &People) -> Ve
     out
 }
 
+/// How Instagram begins a line that leaves out who did it.
+const DEEDS: [&str; 22] = [
+    "added", "accepted", "changed", "created", "declined", "ended", "joined", "left", "liked",
+    "made", "missed", "named", "pinned", "reacted", "removed", "renamed", "sent", "set", "shared",
+    "started", "turned", "unpinned",
+];
+
+/// The words of a line about the chat. Instagram's own mostly name who did
+/// it; one that begins with what was done ("named the group") gets the name
+/// put before it.
+fn service_words(message: &api::SlideMessage, people: &People) -> Option<String> {
+    let Some(api::Content::SlideMessageAdminText { text_fragments, .. }) = &message.content else {
+        return None;
+    };
+    let words: String = text_fragments
+        .iter()
+        .map(|f| f.plaintext.as_str())
+        .collect();
+    let words = [
+        Some(words),
+        message.text_body.clone(),
+        message.igd_snippet.clone(),
+    ]
+    .into_iter()
+    .flatten()
+    .map(|words| words.trim().to_owned())
+    .find(|words| !words.is_empty())?;
+    let deed = words.split_whitespace().next().unwrap_or_default();
+    let name = people.called(&message.sender_fbid);
+    Some(if DEEDS.contains(&deed) && !name.is_empty() {
+        format!("{name} {words}")
+    } else {
+        words
+    })
+}
+
 /// A message of `chat_id`.
 pub fn message_from(message: &api::SlideMessage, chat_id: &str, people: &mut People) -> Message {
     if let Some(user) = message.sender.as_ref().and_then(|s| s.user_dict.as_ref()) {
@@ -389,15 +495,27 @@ pub fn message_from(message: &api::SlideMessage, chat_id: &str, people: &mut Peo
         .clone()
         .or_else(|| match &message.content {
             Some(api::Content::SlideMessageText { text_body }) => text_body.clone(),
-            Some(api::Content::SlideMessageAdminText { text_fragments, .. }) => Some(
-                text_fragments
-                    .iter()
-                    .map(|f| f.plaintext.as_str())
-                    .collect(),
-            ),
             _ => None,
         })
         .unwrap_or_default();
+    let mentions = message.mentions.iter().flatten();
+    let mentions = mentions
+        .filter_map(|mention| {
+            let everybody = mention.profile_range_type.as_deref() == Some("THREAD");
+            let user = match &mention.user_fbid {
+                _ if everybody => String::new(),
+                Some(user) => people.user_id(user),
+                None => return None,
+            };
+            Some(Named {
+                offset: mention.offset,
+                length: mention.length,
+                user,
+            })
+        })
+        .collect();
+    let told = service_words(message, people);
+    let text = told.clone().unwrap_or(text);
     let share = message.content.as_ref().and_then(share_from);
     let text = match message.content.as_ref() {
         Some(content) if text.is_empty() && share.is_none() => {
@@ -449,6 +567,9 @@ pub fn message_from(message: &api::SlideMessage, chat_id: &str, people: &mut Peo
             .is_some_and(|h| !h.is_empty()),
         client_id: message.offline_threading_id.clone(),
         unsupported: unsupported(message),
+        service: told.map(|text| ServiceEvent::Note { text }),
+        forwarded: message.igd_is_forwarded == Some(true),
+        mentions,
     }
 }
 
@@ -516,6 +637,96 @@ mod tests {
         );
         assert_eq!(song.kind, MediaKind::Audio);
         assert_eq!(song.mime, "audio/mpeg");
+    }
+
+    fn of_content(content: &str) -> Message {
+        let raw: api::SlideMessage = serde_json::from_str(&format!(
+            r#"{{"message_id":"mid.$v","sender_fbid":"17000000000000002","timestamp_ms":"1","content":{content}}}"#
+        ))
+        .unwrap();
+        message_from(&raw, "9", &mut people())
+    }
+
+    #[test]
+    fn a_gif_plays_and_a_sticker_is_drawn() {
+        let gif = of_content(
+            r#"{"__typename":"SlideMessageAnimatedMediaContent","animated_media":[{"preview_cdn_url":"https://scontent.example/g.jpg","alt_text":"a cat","attachment_webp_url":"https://media.example/g.webp","preview_height":200,"preview_width":300,"is_sticker":false,"attachment_mp4_url":"https://media.example/g.mp4"}]}"#,
+        );
+        assert_eq!(gif.unsupported, None);
+        let media = &gif.media[0];
+        assert_eq!(media.kind, MediaKind::Animation);
+        assert_eq!(media.url, "https://media.example/g.mp4");
+        assert_eq!(
+            media.preview.as_deref(),
+            Some("https://scontent.example/g.jpg")
+        );
+        assert_eq!(
+            (media.width, media.height, media.mime.as_str()),
+            (300, 200, "video/mp4")
+        );
+
+        let moving = of_content(
+            r#"{"__typename":"SlideMessageAnimatedMediaContent","animated_media":[{"attachment_webp_url":"https://media.example/s.webp","is_sticker":true,"attachment_mp4_url":"https://media.example/s.mp4"}]}"#,
+        );
+        assert_eq!(moving.media[0].kind, MediaKind::Sticker);
+        assert_eq!(moving.media[0].url, "https://media.example/s.webp");
+
+        for kind in [
+            "SlideMessageStoreStickerContent",
+            "SlideMessageAvatarStickerXMAContent",
+            "SlideMessageCutoutStickerXMAContent",
+            "SlideMessageAIStickerXMAContent",
+        ] {
+            let sticker = of_content(&format!(
+                r#"{{"__typename":"{kind}","alt_text":"Hi","preview_url":"https://media.example/h.webp","preview_height":120,"preview_width":120}}"#
+            ));
+            assert_eq!(sticker.media[0].kind, MediaKind::Sticker, "{kind}");
+            assert_eq!(sticker.media[0].name, "Hi");
+            assert_eq!(sticker.unsupported, None);
+        }
+    }
+
+    #[test]
+    fn what_happened_in_the_chat_is_a_line_and_not_the_persons_words() {
+        let line = |sender: &str, parts: &str| {
+            let raw: api::SlideMessage = serde_json::from_str(&format!(
+                r#"{{"message_id":"mid.$l","sender_fbid":"{sender}","timestamp_ms":"1","content":{{"__typename":"SlideMessageAdminText","is_reaction_action_log":false,"text_fragments":[{parts}]}}}}"#
+            ))
+            .unwrap();
+            message_from(&raw, "9", &mut people())
+        };
+        let bob = "17000000000000002";
+        let named = line(
+            bob,
+            r#"{"plaintext":"Bob","link_fragment":null},{"plaintext":" named the group Trip."}"#,
+        );
+        assert_eq!(named.text, "Bob named the group Trip.");
+        let note = |text: &str| Some(ServiceEvent::Note { text: text.into() });
+        assert_eq!(named.service, note("Bob named the group Trip."));
+        assert_eq!(named.unsupported, None);
+        // Without a name of its own the line gets it.
+        let left = r#"{"plaintext":"left the group."}"#;
+        assert_eq!(line(bob, left).text, "Bob left the group.");
+        assert_eq!(line("18000000000000001", left).text, "You left the group.");
+        assert_eq!(line("1700", left).text, "left the group.");
+        // Somebody's user name stays the first word.
+        let other = r#"{"plaintext":"bob_test named the group"}"#;
+        assert_eq!(line(bob, other).text, "bob_test named the group");
+        let written = of_content(r#"{"__typename":"SlideMessageText","text_body":"left"}"#);
+        assert_eq!((written.text.as_str(), written.service), ("left", None));
+    }
+
+    #[test]
+    fn a_gif_without_an_address_says_what_it_was() {
+        for media in ["null", "[]", r#"[{"alt_text":"x"}]"#, r#""odd""#] {
+            let gif = of_content(&format!(
+                r#"{{"__typename":"SlideMessageAnimatedMediaContent","animated_media":{media}}}"#
+            ));
+            assert!(gif.media.is_empty());
+            assert_eq!(gif.unsupported.as_deref(), Some("GIF or sticker"));
+        }
+        let listed = of_content(r#"{"__typename":"SlideMessageAnimatedMediaContent"}"#);
+        assert_eq!(listed.unsupported.as_deref(), Some("GIF or sticker"));
     }
 
     #[test]

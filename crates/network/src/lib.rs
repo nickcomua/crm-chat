@@ -66,6 +66,7 @@ pub mod browser;
 pub mod capabilities;
 pub mod chat_view;
 pub mod commands;
+pub mod communities;
 pub mod error;
 pub mod extras;
 mod groups;
@@ -82,6 +83,7 @@ pub mod paste;
 #[cfg(any(test, feature = "testing"))]
 pub mod peer;
 pub mod people;
+pub mod quick;
 mod recent;
 pub mod renewal;
 mod rooms;
@@ -93,6 +95,7 @@ pub mod vocabulary;
 
 pub use capabilities::*;
 pub use chat_view::*;
+pub use communities::*;
 pub use error::{Error, Result};
 pub use extras::*;
 pub use groups::*;
@@ -102,6 +105,7 @@ pub use login::{
 };
 pub use markup::Markup;
 pub use people::*;
+pub use quick::*;
 pub use recent::Recent;
 pub use rooms::*;
 pub use settings::{
@@ -901,6 +905,15 @@ pub trait Network: MaybeSendSync {
     fn events(&self) -> Option<&dyn GroupEvents> {
         None
     }
+    /// [`Communities`] (`communities`).
+    fn communities(&self) -> Option<&dyn Communities> {
+        None
+    }
+
+    /// [`QuickReplies`] (`quickReplies`).
+    fn keeps_replies(&self) -> Option<&dyn QuickReplies> {
+        None
+    }
     /// [`GroupMembers`] (`groupMembers`); named apart from its
     /// `group_members` method.
     fn member_lists(&self) -> Option<&dyn GroupMembers> {
@@ -965,6 +978,10 @@ pub trait Network: MaybeSendSync {
     }
     /// [`Stories`] (`stories`).
     fn story_feed(&self) -> Option<&dyn Stories> {
+        None
+    }
+    /// [`OwnStories`] (`postStories`).
+    fn own_stories(&self) -> Option<&dyn OwnStories> {
         None
     }
     /// [`Posts`] (`posts`).

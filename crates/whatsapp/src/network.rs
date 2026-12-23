@@ -30,22 +30,25 @@
 use std::time::Duration;
 
 use crm_chat_core::{
-    Account, Activity, AuthStep, BioText, BlockedPage, Chat, ChatPreview, ChatProfile, ClearRule,
-    Connection, Contact, ContactMatch, EditRule, Forward, ForwardTarget, FoundChat, FoundMessage,
+    Account, Activity, AuthStep, BioText, BlockedPage, BotMenu, ButtonAnswer, Chat, ChatKeyboard,
+    ChatPreview, ChatProfile, ClearRule, CommunityPlace, Connection, Contact, ContactMatch,
+    DetailChange, EditRule, FolderRules, Forward, ForwardTarget, FoundChat, FoundMessage,
     GroupRules, InviteLink, JoinAsk, Joined, LinkRules, LinkTarget, LiveEvent, MediaKind,
     MemberFilter, MemberPage, MemberRight, Membership, Mentionable, Message, MessageActions,
-    NewLocation, NewPoll, NoticeGroup, Person, PersonAction, PhotoPage, Presence, PrivacyKey,
-    PrivacyRule, PrivacySetting, PushAddress, ReadBy, Role, Roster, SendOptions, Sender,
-    SharedCount, SharedKind, SharedPage, StickerItem, StickerPack, StickerSpec, Story, StoryAuthor,
-    Upload, WriteRule,
+    NewEvent, NewLocation, NewPoll, NewStory, NoticeGroup, OwnDetails, Person, PersonAction,
+    PhotoPage, PlannedEvent, Presence, PrivacyKey, PrivacyRule, PrivacySetting, PushAddress,
+    QuickReply, ReadBy, Role, Roster, SendOptions, Sender, SharedCount, SharedKind, SharedPage,
+    StickerItem, StickerPack, StickerSpec, Story, StoryAudience, StoryAuthor, Upload, WriteRule,
 };
 use crm_chat_network::{
-    Albums, Archive, AutoDelete, BlockedList, ClearHistory, Contacts, DeleteChats, DeletedMessages,
-    Deletes, EditChat, Edits, Error, Forwards, GroupAdmin, GroupMembers, InviteLinks, Joining,
-    Jump, LinkCards, Listened, Locations, LoginInput, LoginKind, LoginMethod, MarkUnread, Markup,
-    MatchContacts, Members, MessagePins, Moderation, Mute, NamePeople, Network, OnlineStatus,
-    OwnBio, OwnPhotos, People, PinChats, Polls, Privacy, ProfilePhotos, Profiles, Readers, Result,
-    SavedMessages, Search, Stars, Stickers, Stories, Typing, WriteRules,
+    Albums, Archive, AutoDelete, BlockedList, Bots, ClearHistory, Communities, Contacts,
+    DeleteChats, DeletedMessages, Deletes, EditChat, EditFolders, Edits, Error, Forwards,
+    GroupAdmin, GroupEvents, GroupMembers, InviteLinks, Joining, Jump, LinkCards, Listened,
+    Locations, LoginInput, LoginKind, LoginMethod, MarkUnread, Markup, MatchContacts, Members,
+    MessagePins, Moderation, Mute, NamePeople, Network, OnlineStatus, OwnBio, OwnPhotos,
+    OwnProfile, OwnStories, People, PinChats, Polls, Privacy, ProfilePhotos, Profiles,
+    QuickReplies, Readers, Result, SavedMessages, Search, Stars, Stickers, Stories, Typing,
+    WriteRules,
 };
 
 use crate::page::{Accounts, MAX_UPLOAD_BYTES};
@@ -82,15 +85,18 @@ impl Network for Accounts {
     }
 
     fn login_kinds(&self) -> &'static [LoginKind] {
-        &[LoginKind::Qr]
+        &[LoginKind::Qr, LoginKind::PairCode]
     }
 
     async fn begin_login(&self, id: &str, method: LoginMethod) -> Result<AuthStep> {
         match method {
             LoginMethod::Qr => Ok(Accounts::begin_login(self, id).await?),
-            LoginMethod::Phone { .. } | LoginMethod::Window | LoginMethod::Keys { .. } => Err(
-                Error::new("WhatsApp links a device with a QR code scanned on the phone"),
-            ),
+            LoginMethod::Phone { phone } => {
+                Ok(Accounts::begin_login_by_code(self, id, &phone).await?)
+            }
+            LoginMethod::Window | LoginMethod::Keys { .. } => Err(Error::new(
+                "WhatsApp links a device with a QR code, or a code typed on the phone",
+            )),
         }
     }
 
@@ -360,6 +366,22 @@ impl Network for Accounts {
         Some(self)
     }
 
+    fn events(&self) -> Option<&dyn GroupEvents> {
+        Some(self)
+    }
+
+    fn communities(&self) -> Option<&dyn Communities> {
+        Some(self)
+    }
+
+    fn keeps_replies(&self) -> Option<&dyn QuickReplies> {
+        Some(self)
+    }
+
+    fn edit_folders(&self) -> Option<&dyn EditFolders> {
+        Some(self)
+    }
+
     fn polls(&self) -> Option<&dyn Polls> {
         Some(self)
     }
@@ -393,6 +415,10 @@ impl Network for Accounts {
     }
 
     fn blocked_list(&self) -> Option<&dyn BlockedList> {
+        Some(self)
+    }
+
+    fn bots(&self) -> Option<&dyn Bots> {
         Some(self)
     }
 
@@ -475,6 +501,10 @@ impl Network for Accounts {
         Some(self)
     }
 
+    fn own_profile(&self) -> Option<&dyn OwnProfile> {
+        Some(self)
+    }
+
     fn bio(&self) -> Option<&dyn OwnBio> {
         Some(self)
     }
@@ -484,6 +514,10 @@ impl Network for Accounts {
     }
 
     fn profiles(&self) -> Option<&dyn Profiles> {
+        Some(self)
+    }
+
+    fn own_stories(&self) -> Option<&dyn OwnStories> {
         Some(self)
     }
 
@@ -608,6 +642,18 @@ impl MatchContacts for Accounts {
 /// The account's own about (`bio.rs`).
 #[cfg_attr(not(target_os = "emscripten"), crm_chat_network::async_trait)]
 #[cfg_attr(target_os = "emscripten", crm_chat_network::async_trait(?Send))]
+impl OwnProfile for Accounts {
+    async fn own_details(&self, id: &str) -> Result<OwnDetails> {
+        Ok(Accounts::own_details(self, id).await?)
+    }
+
+    async fn change_details(&self, id: &str, change: DetailChange) -> Result<OwnDetails> {
+        Ok(Accounts::change_details(self, id, &change).await?)
+    }
+}
+
+#[cfg_attr(not(target_os = "emscripten"), crm_chat_network::async_trait)]
+#[cfg_attr(target_os = "emscripten", crm_chat_network::async_trait(?Send))]
 impl OwnBio for Accounts {
     async fn own_bio(&self, id: &str) -> Result<BioText> {
         Ok(Accounts::own_bio(self, id).await?)
@@ -701,7 +747,7 @@ impl ProfilePhotos for Accounts {
 }
 
 /// Status updates, seen without a read receipt; replies quote them in the
-/// dialog. Status likes are not sent from here.
+/// dialog.
 #[cfg_attr(not(target_os = "emscripten"), crm_chat_network::async_trait)]
 #[cfg_attr(target_os = "emscripten", crm_chat_network::async_trait(?Send))]
 impl Stories for Accounts {
@@ -723,14 +769,139 @@ impl Stories for Accounts {
         Ok(Accounts::reply_to_story(self, id, user, story, text).await?)
     }
 
-    async fn react_to_story(
+    async fn react_to_story(&self, id: &str, user: &str, story: &str, emoji: &str) -> Result<()> {
+        Ok(Accounts::like_story(self, id, user, story, emoji).await?)
+    }
+}
+
+// `statuses.rs`.
+
+#[cfg_attr(not(target_os = "emscripten"), crm_chat_network::async_trait)]
+#[cfg_attr(target_os = "emscripten", crm_chat_network::async_trait(?Send))]
+impl OwnStories for Accounts {
+    async fn story_audience(&self, id: &str) -> Result<StoryAudience> {
+        Ok(Accounts::story_audience(self, id).await?)
+    }
+
+    async fn post_story(&self, id: &str, story: NewStory) -> Result<Story> {
+        Ok(Accounts::post_story(self, id, story).await?)
+    }
+
+    async fn delete_story(&self, id: &str, story: &str) -> Result<()> {
+        Ok(Accounts::delete_story(self, id, story).await?)
+    }
+
+    async fn story_viewers(&self, id: &str, story: &str) -> Result<ReadBy> {
+        Ok(Accounts::story_viewers(self, id, story).await?)
+    }
+}
+
+/// WhatsApp's events are messages: the list is of those this device has.
+#[cfg_attr(not(target_os = "emscripten"), crm_chat_network::async_trait)]
+#[cfg_attr(target_os = "emscripten", crm_chat_network::async_trait(?Send))]
+impl GroupEvents for Accounts {
+    async fn group_events(&self, id: &str, chat_id: &str) -> Result<Vec<PlannedEvent>> {
+        Ok(Accounts::group_events(self, id, chat_id).await?)
+    }
+
+    async fn join_event(&self, id: &str, chat_id: &str, event: &str, come: bool) -> Result<()> {
+        Ok(Accounts::join_event(self, id, chat_id, event, come).await?)
+    }
+
+    fn makes_events(&self) -> bool {
+        true
+    }
+
+    async fn make_event(&self, id: &str, chat_id: &str, event: &NewEvent) -> Result<()> {
+        Ok(Accounts::make_event(self, id, chat_id, event).await?)
+    }
+}
+
+#[cfg_attr(not(target_os = "emscripten"), crm_chat_network::async_trait)]
+#[cfg_attr(target_os = "emscripten", crm_chat_network::async_trait(?Send))]
+impl QuickReplies for Accounts {
+    async fn quick_replies(&self, id: &str) -> Result<Vec<QuickReply>> {
+        Ok(Accounts::quick_replies(self, id).await?)
+    }
+
+    async fn save_quick_reply(&self, id: &str, reply: &QuickReply) -> Result<()> {
+        Ok(Accounts::save_quick_reply(self, id, reply).await?)
+    }
+
+    async fn delete_quick_reply(&self, id: &str, reply: &str) -> Result<()> {
+        Ok(Accounts::delete_quick_reply(self, id, reply).await?)
+    }
+}
+
+/// The account's lists, or a shop's labels (`lists.rs`).
+#[cfg_attr(not(target_os = "emscripten"), crm_chat_network::async_trait)]
+#[cfg_attr(target_os = "emscripten", crm_chat_network::async_trait(?Send))]
+impl EditFolders for Accounts {
+    fn takes_kinds(&self) -> bool {
+        false
+    }
+
+    fn shares(&self) -> bool {
+        false
+    }
+
+    async fn folder_rules(&self, id: &str, folder: i32) -> Result<FolderRules> {
+        Ok(Accounts::folder_rules(self, id, folder).await?)
+    }
+
+    async fn save_folder(&self, id: &str, folder: Option<i32>, rules: &FolderRules) -> Result<i32> {
+        Ok(Accounts::save_folder(self, id, folder, rules).await?)
+    }
+
+    async fn delete_folder(&self, id: &str, folder: i32) -> Result<()> {
+        Ok(Accounts::delete_folder(self, id, folder).await?)
+    }
+
+    async fn order_folders(&self, id: &str, folders: &[i32]) -> Result<()> {
+        Ok(Accounts::order_folders(self, id, folders).await?)
+    }
+}
+
+#[cfg_attr(not(target_os = "emscripten"), crm_chat_network::async_trait)]
+#[cfg_attr(target_os = "emscripten", crm_chat_network::async_trait(?Send))]
+impl Communities for Accounts {
+    async fn community_of(&self, id: &str, chat_id: &str) -> Result<CommunityPlace> {
+        Ok(Accounts::community_of(self, id, chat_id).await?)
+    }
+
+    async fn make_community(
         &self,
-        _id: &str,
-        _user: &str,
-        _story: &str,
-        _emoji: &str,
+        id: &str,
+        chat_id: &str,
+        title: &str,
+        description: &str,
     ) -> Result<()> {
-        Err(Error::unsupported("storyReactions"))
+        Ok(Accounts::make_community(self, id, chat_id, title, description).await?)
+    }
+
+    async fn put_in_community(&self, id: &str, chat_id: &str, community: &str) -> Result<()> {
+        Ok(Accounts::put_in_community(self, id, chat_id, community).await?)
+    }
+
+    async fn take_out_of_community(&self, id: &str, chat_id: &str) -> Result<()> {
+        Ok(Accounts::take_out_of_community(self, id, chat_id).await?)
+    }
+
+    async fn make_community_group(
+        &self,
+        id: &str,
+        chat_id: &str,
+        title: &str,
+    ) -> Result<ChatPreview> {
+        Ok(Accounts::make_community_group(self, id, chat_id, title).await?)
+    }
+
+    async fn join_community_group(&self, id: &str, chat_id: &str, group: &str) -> Result<Joined> {
+        Ok(Accounts::join_community_group(self, id, chat_id, group).await?)
+    }
+
+    async fn end_community(&self, id: &str, chat_id: &str) -> Result<()> {
+        Ok(Accounts::end_community(self, id, chat_id).await?)
     }
 }
 
@@ -739,7 +910,8 @@ impl Stories for Accounts {
 #[cfg_attr(not(target_os = "emscripten"), crm_chat_network::async_trait)]
 #[cfg_attr(target_os = "emscripten", crm_chat_network::async_trait(?Send))]
 impl Polls for Accounts {
-    fn quizzes(&self) -> bool {
+    // A quiz has its right answer and no words to explain it.
+    fn explains(&self) -> bool {
         false
     }
 
@@ -876,8 +1048,8 @@ impl Forwards for Accounts {
     }
 }
 
-/// Two lists in place of packs, which WhatsApp does not give a linked
-/// device: the favourites, and the stickers this account was sent.
+/// The favourites and the stickers this account was sent, as packs, then the
+/// packs added here: WhatsApp keeps those on each device by itself.
 #[cfg_attr(not(target_os = "emscripten"), crm_chat_network::async_trait)]
 #[cfg_attr(target_os = "emscripten", crm_chat_network::async_trait(?Send))]
 impl Stickers for Accounts {
@@ -892,36 +1064,28 @@ impl Stickers for Accounts {
                 });
             }
         }
+        packs.extend(self.added_packs(id).await?);
         Ok(packs)
     }
 
     async fn sticker_pack(&self, id: &str, set: &str) -> Result<StickerPack> {
         let favorite = set == crate::stickers::FAVORITES.0;
         if !favorite && set != crate::stickers::RECEIVED.0 {
-            return Err(Error::new("no such stickers"));
+            return Ok(self.open_pack(id, set, false).await?);
         }
         Ok(self.sticker_list(id, favorite).await?)
     }
 
-    fn public_packs(&self) -> bool {
-        false
-    }
-
-    async fn sticker_pack_named(&self, _id: &str, _name: &str) -> Result<StickerPack> {
-        Err(Error::unsupported("sticker packs"))
+    async fn sticker_pack_named(&self, id: &str, name: &str) -> Result<StickerPack> {
+        Ok(self.open_pack(id, name, true).await?)
     }
 
     async fn recent_stickers(&self, _id: &str) -> Result<Vec<StickerItem>> {
         Ok(Vec::new())
     }
 
-    async fn set_sticker_pack_installed(
-        &self,
-        _id: &str,
-        _set: &str,
-        _installed: bool,
-    ) -> Result<()> {
-        Err(Error::unsupported("sticker packs"))
+    async fn set_sticker_pack_installed(&self, id: &str, set: &str, installed: bool) -> Result<()> {
+        Ok(self.set_pack_added(id, set, installed).await?)
     }
 
     async fn send_sticker(
@@ -967,6 +1131,14 @@ impl SavedMessages for Accounts {
 impl Mute for Accounts {
     async fn set_muted(&self, id: &str, chat_id: &str, muted: bool) -> Result<()> {
         Ok(Accounts::set_muted(self, id, chat_id, muted).await?)
+    }
+
+    fn for_a_time(&self) -> bool {
+        true
+    }
+
+    async fn mute_for(&self, id: &str, chat_id: &str, seconds: u32) -> Result<()> {
+        Ok(Accounts::mute_for(self, id, chat_id, seconds).await?)
     }
 }
 
@@ -1169,6 +1341,35 @@ impl GroupAdmin for Accounts {
 impl Readers for Accounts {
     async fn read_by(&self, id: &str, chat_id: &str, message: &str) -> Result<ReadBy> {
         Ok(Accounts::read_by(self, id, chat_id, message).await?)
+    }
+}
+
+// `buttons.rs`. A business has no commands, no keyboard and nothing to
+// start.
+
+#[cfg_attr(not(target_os = "emscripten"), crm_chat_network::async_trait)]
+#[cfg_attr(target_os = "emscripten", crm_chat_network::async_trait(?Send))]
+impl Bots for Accounts {
+    async fn press_button(
+        &self,
+        id: &str,
+        chat_id: &str,
+        message: &str,
+        button: &str,
+    ) -> Result<ButtonAnswer> {
+        Ok(Accounts::press_button(self, id, chat_id, message, button).await?)
+    }
+
+    async fn bot_menu(&self, _id: &str, _chat_id: &str) -> Result<BotMenu> {
+        Ok(BotMenu::default())
+    }
+
+    async fn chat_keyboard(&self, _id: &str, _chat_id: &str) -> Result<Option<ChatKeyboard>> {
+        Ok(None)
+    }
+
+    async fn start_bot(&self, _id: &str, _chat_id: &str, _start: &str) -> Result<Message> {
+        Err(Error::unsupported("starting a bot"))
     }
 }
 
@@ -1382,12 +1583,32 @@ impl Joining for Accounts {
         crate::rooms::HOSTS
     }
 
-    fn public_channels(&self) -> bool {
+    fn channel_invites(&self) -> bool {
         false
     }
 
-    async fn join_chat(&self, _: &str, _: &str) -> Result<Joined> {
-        Err(Error::new("A WhatsApp group is joined by its invite link"))
+    fn channel_admins(&self) -> bool {
+        false
+    }
+
+    fn channel_media(&self) -> bool {
+        false
+    }
+
+    fn makes_channels(&self) -> bool {
+        true
+    }
+
+    /// A channel is public from the start, by a link of WhatsApp's.
+    async fn set_public_name(&self, id: &str, chat_id: &str, _: &str) -> Result<String> {
+        if !crate::channels::is(chat_id) {
+            return Err(Error::new("A WhatsApp group has no public name"));
+        }
+        Ok(Accounts::invite_link(self, id, chat_id).await?)
+    }
+
+    async fn join_chat(&self, id: &str, chat_id: &str) -> Result<Joined> {
+        Ok(Accounts::join_chat(self, id, chat_id).await?)
     }
 
     async fn join_by_invite(&self, id: &str, link: &str) -> Result<Joined> {
@@ -1406,7 +1627,7 @@ impl Joining for Accounts {
         channel: bool,
     ) -> Result<ChatPreview> {
         if channel {
-            return Err(Error::unsupported("newChannel"));
+            return Ok(Accounts::create_channel(self, id, title, description).await?);
         }
         let made = Accounts::create_group(self, id, title, &[]).await?;
         if !description.trim().is_empty() {
@@ -1420,6 +1641,14 @@ impl Joining for Accounts {
 
     async fn add_member(&self, id: &str, chat_id: &str, user_id: &str) -> Result<()> {
         Ok(Accounts::add_member(self, id, chat_id, user_id).await?)
+    }
+
+    fn invites_members(&self) -> bool {
+        true
+    }
+
+    async fn invite_member(&self, id: &str, chat_id: &str, user_id: &str) -> Result<()> {
+        Ok(Accounts::invite_member(self, id, chat_id, user_id).await?)
     }
 }
 
@@ -1441,7 +1670,7 @@ mod tests {
         let (accounts, _) = accounts();
         let network: &dyn Network = &accounts;
         assert_eq!(network.network(), crm_chat_core::Network::WhatsApp);
-        assert_eq!(network.login_kinds(), [LoginKind::Qr]);
+        assert_eq!(network.login_kinds(), [LoginKind::Qr, LoginKind::PairCode]);
         assert_eq!(network.catch_up_grace(), Duration::from_millis(2_500));
         let capabilities = network.capabilities();
         // The page's row for WhatsApp (`web/src/networks.ts`).
@@ -1476,29 +1705,43 @@ mod tests {
                 "ownPhotos",
                 "ownBio",
                 "invites",
+                "inviteMembers",
                 "groupMembers",
                 "writeRules",
                 "moderation",
+                "groupRules",
+                "newChannel",
                 "members",
                 "editChat",
                 "inviteLinks",
                 "clearHistory",
+                "editFolders",
                 "stories",
+                "postStories",
                 "suggestMentions",
                 "anyReaction",
+                "muteFor",
+                "groupEvents",
+                "makeEvents",
+                "communities",
+                "quickReplies",
+                "ownDetails",
                 "privacy",
                 "blockedList",
                 "newChatTimer",
                 "manyPins",
+                "bots",
                 "readBy",
                 "starMessages",
                 "linkCard",
-                "viewOnce",
-                "groupRules"
+                "viewOnce"
             ]
         );
         for name in [
+            "join",
             "loginQr",
+            "loginPairCode",
+            "stickerPacks",
             "news",
             "readReceipts",
             "deliveryReceipts",
@@ -1517,12 +1760,14 @@ mod tests {
             assert!(capabilities.has(name), "{name}");
         }
         for name in [
+            "channelInvites",
+            "channelAdmins",
+            "channelMedia",
             "push",
             "pushContent",
             "loginCode",
             "silent",
             "draftSync",
-            "stickerPacks",
             "wholeSearch",
         ] {
             assert!(!capabilities.has(name), "{name}");

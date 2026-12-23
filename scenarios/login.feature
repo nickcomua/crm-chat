@@ -23,6 +23,13 @@ Feature: Logging in and out
     Then A is shown a QR code within 60 seconds
     And A is shown a different QR code within 60 seconds
 
+  # Typed on the phone, it links this device as the QR code does.
+  @needs:loginPairCode @needs:loginPhone
+  Scenario: A code to type on the phone, in place of a QR code
+    Given A is logged out
+    When A begins logging in with a code for its phone
+    Then A is shown a code to type on its phone within 60 seconds
+
   @needs:loginCode @needs:loginPhone
   Scenario: Logging in by a code, with a wrong code first
     Given A is logged out

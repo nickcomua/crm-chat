@@ -385,6 +385,17 @@ pub fn record(shared: &Shared, client_id: i32, update: Update) {
             online: update.online_member_count,
             members: None,
         }),
+        Update::UserFullInfo(update) => {
+            let note = update.user_full_info.note.as_ref();
+            let text = note.map_or("", |note| note.text.as_str());
+            shared
+                .told
+                .note_told(client_id, update.user_id, text)
+                .then(|| LiveEvent::PersonNote {
+                    user: crate::places::user_ref(update.user_id),
+                    text: text.to_owned(),
+                })
+        }
         Update::MessageInteractionInfo(update) => {
             also = crate::rooms::views(&account, &update);
             Some(LiveEvent::Reactions {

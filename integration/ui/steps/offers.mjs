@@ -214,7 +214,7 @@ export const offersSteps = [
       }
       await w.page.getByRole('button', { name: 'Menu', exact: true }).click()
       await menu('Menu').waitFor({ timeout: DEFAULT })
-      compare('main menu', await entriesOf(menu('Menu')), [[/^New group$/, 'groupAdmin']])
+      compare('main menu', await entriesOf(menu('Menu')), [[/^New group$/, 'groupAdmin'], [/^Add a story$/, 'postStories']])
       await shutMenu(w, 'Menu')
 
       // A group: who is in it, and leaving it.

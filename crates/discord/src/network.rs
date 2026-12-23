@@ -381,6 +381,10 @@ impl Network for Accounts {
         Some(self)
     }
 
+    fn bots(&self) -> Option<&dyn crm_chat_network::Bots> {
+        Some(self)
+    }
+
     fn gifs(&self) -> Option<&dyn crm_chat_network::Gifs> {
         Some(self)
     }
@@ -843,10 +847,12 @@ mod tests {
                 "groupMembers",
                 "writeRules",
                 "moderation",
+                "groupRules",
                 "suggestMentions",
                 "whoReacted",
                 "anyReaction",
                 "gifs",
+                "saveGifs",
                 "muteFor",
                 "noticeLevels",
                 "emojiPacks",
@@ -860,9 +866,10 @@ mod tests {
                 "devices",
                 "ownDetails",
                 "blockedList",
+                "bots",
+                "runCommands",
                 "slowMode",
                 "limitMembers",
-                "groupRules",
             ]
         );
         for name in [

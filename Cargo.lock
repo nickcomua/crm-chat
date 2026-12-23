@@ -1679,6 +1679,7 @@ dependencies = [
  "crm-chat-network",
  "crm-chat-webpush",
  "env_logger",
+ "flate2",
  "futures-util",
  "image",
  "imagesize",
@@ -1688,11 +1689,13 @@ dependencies = [
  "rand 0.10.5",
  "rusqlite",
  "serde",
+ "serde_json",
  "thiserror 2.0.21",
  "tokio",
  "tokio-tungstenite 0.30.0",
  "url",
  "whatsapp-rust",
+ "zip",
 ]
 
 [[package]]

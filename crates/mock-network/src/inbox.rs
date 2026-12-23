@@ -9,7 +9,8 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use async_trait::async_trait;
-use crm_chat_core::{NotedMessage, NotedPage, PlannedEvent};
+use crm_chat_core::{LiveEvent, NewEvent, NotedMessage, NotedPage, PlannedEvent};
+use crm_chat_network::vocabulary as v;
 use crm_chat_network::{
     Error, GroupEvents, KeptMessages, MentionsInbox, OwnNames, PersonNotes, Result,
 };
@@ -95,7 +96,7 @@ impl State {
     }
 
     /// A group's plans; the test forum's is made when first asked for.
-    fn plans(&mut self, key: &str) -> Result<&mut Vec<PlannedEvent>> {
+    pub(crate) fn plans(&mut self, key: &str) -> Result<&mut Vec<PlannedEvent>> {
         self.chat(key)?;
         let start = self.now() + 3600;
         let plans = self.world.found.events.entry(key.to_owned());
@@ -201,7 +202,18 @@ impl PersonNotes for MockNetwork {
     async fn set_person_note(&self, id: &str, user: &str, text: &str) -> Result<()> {
         self.write(|state| {
             Self::signed_in(state, id)?;
-            state.world.found.notes.insert(user.into(), text.into());
+            let notes = &mut state.world.found.notes;
+            match text.trim() {
+                "" => notes.remove(user),
+                text => notes.insert(user.into(), text.into()),
+            };
+            // The account's other devices hear of it.
+            state.tell_a(|_, account| {
+                (account == id).then(|| LiveEvent::PersonNote {
+                    user: user.into(),
+                    text: text.trim().into(),
+                })
+            });
             Ok(())
         })
     }
@@ -250,6 +262,35 @@ impl GroupEvents for MockNetwork {
                 plan.mine = come;
                 plan.coming += if come { 1 } else { -1 };
             }
+            Ok(())
+        })
+    }
+
+    fn makes_events(&self) -> bool {
+        self.has(v::MAKE_EVENTS)
+    }
+
+    async fn make_event(&self, id: &str, chat_id: &str, event: &NewEvent) -> Result<()> {
+        let (key, _) = self.chat(id, chat_id)?;
+        self.write(|state| {
+            let title = event.title.trim();
+            if title.is_empty() {
+                return Err(bad("An event needs a name"));
+            }
+            if event.start <= state.now() || event.end.is_some_and(|end| end <= event.start) {
+                return Err(bad("An event starts later than now, and ends after that"));
+            }
+            let plans = state.plans(&key)?;
+            plans.push(PlannedEvent {
+                id: format!("{}", plans.len() + 1),
+                title: title.to_owned(),
+                description: event.description.trim().to_owned(),
+                place: event.place.trim().to_owned(),
+                start: event.start,
+                end: event.end,
+                ..PlannedEvent::default()
+            });
+            plans.sort_by_key(|plan| plan.start);
             Ok(())
         })
     }
@@ -337,6 +378,16 @@ mod tests {
             .expect("coming");
         let plans = events.group_events(A, "a:f").await.expect("plans");
         assert_eq!((plans.len(), plans[0].coming, plans[0].mine), (1, 2, true));
+        let mut supper = NewEvent {
+            title: " Supper ".into(),
+            start: plans[0].start + 7200,
+            ..NewEvent::default()
+        };
+        events.make_event(A, "a:g", &supper).await.expect("made");
+        let made = events.group_events(A, "a:g").await.expect("plans");
+        assert_eq!((made.len(), made[0].title.as_str()), (1, "Supper"));
+        supper.end = Some(supper.start - 1);
+        assert!(events.make_event(A, "a:g", &supper).await.is_err());
 
         let forums = network.forums().expect("forums");
         assert!(forums.starts_threads());

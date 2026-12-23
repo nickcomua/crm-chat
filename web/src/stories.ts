@@ -83,6 +83,8 @@ const StoryWire = Schema.Struct({
   canReply: Schema.Boolean,
   canReact: Schema.Boolean,
   link: Schema.optional(Schema.String),
+  reactions: Schema.optional(Schema.Array(Schema.String)),
+  canDelete: Schema.optional(Schema.Boolean),
 })
 
 /** Someone's stories, oldest first. Nobody is told. */
@@ -93,13 +95,27 @@ export const storiesOf = async (
   read(
     Schema.decodeUnknownOption(Schema.Array(StoryWire)),
     await accountCall(accountId, 'stories', { user }),
-  ).map(story => ({
-    line: lineFrom(story.message),
-    until: story.until,
-    canReply: story.canReply,
-    canReact: story.canReact,
-    link: story.link ?? '',
-  }))
+  ).map(story => {
+    const line = lineFrom(story.message)
+    const given = line.reactions?.find(reaction => reaction.chosen)?.emoji
+    return {
+      line,
+      until: story.until,
+      canReply: story.canReply,
+      canReact: story.canReact,
+      link: story.link ?? '',
+      ...(story.reactions === undefined ? {} : { reactions: story.reactions }),
+      ...(story.canDelete === undefined ? {} : { canDelete: story.canDelete }),
+      ...(given === undefined ? {} : { reaction: given }),
+    }
+  })
+
+const SeenBy = Schema.Struct({
+  people: Schema.Array(
+    Schema.Struct({ who: Schema.Struct({ name: Schema.String }) }),
+  ),
+  refusal: Schema.optional(Schema.String),
+})
 
 /** Who a private chat is with, where the network says (`people`). */
 const personUser = async (
@@ -262,6 +278,48 @@ export const ReactToStory = Command.make(
           Message.ReactedToStory({ user, storyId: story, emoji }),
         onFailure: error =>
           Message.FailedStoryReaction({ error: desktopFailure(error.cause) }),
+      }),
+    ),
+)
+
+/** Who saw a story of one's own; what fails is said in its place. */
+export const LoadStoryViewers = Command.make(
+  'LoadStoryViewers',
+  { args: { accountId: Schema.String, story: Schema.String } },
+  ({ accountId, story }) =>
+    Effect.tryPromise(async () =>
+      read(
+        Schema.decodeUnknownOption(SeenBy),
+        await accountCall(accountId, 'story_viewers', { story }),
+      ),
+    ).pipe(
+      Effect.match({
+        onSuccess: ({ people, refusal }) => ({
+          names: people.map(person => person.who.name),
+          refusal: refusal ?? '',
+        }),
+        onFailure: error => ({
+          names: [],
+          refusal: desktopFailure(error.cause),
+        }),
+      }),
+      Effect.map(viewers =>
+        Message.LoadedStoryViewers({ storyId: story, viewers }),
+      ),
+    ),
+)
+
+export const DeleteStory = Command.make(
+  'DeleteStory',
+  { args: { accountId: Schema.String, story: Schema.String } },
+  ({ accountId, story }) =>
+    Effect.tryPromise(() =>
+      accountCall(accountId, 'delete_story', { story }),
+    ).pipe(
+      Effect.match({
+        onSuccess: () => Message.DeletedStory({ accountId, storyId: story }),
+        onFailure: error =>
+          Message.FailedStoryDeletion({ error: desktopFailure(error.cause) }),
       }),
     ),
 )
@@ -432,14 +490,18 @@ const show = ($: Step, steps: StorySteps): Step => {
     seen,
     viewer: Option.some({ ...viewer, timer, note: '' }),
   }))
-  return steps
-    .loadFiles(next, place.accountId, filesOf([story.line]))
-    .run(
-      ...(viewer.paused ? [] : [StoryTimer.make({ timer, ms })]),
-      ...(marked
-        ? [StoreSeenStories.make({ json: JSON.stringify(seen) })]
-        : []),
-    )
+  return steps.loadFiles(next, place.accountId, filesOf([story.line])).run(
+    ...(viewer.paused ? [] : [StoryTimer.make({ timer, ms })]),
+    ...(story.line.mine && story.line.id !== undefined
+      ? [
+          LoadStoryViewers.make({
+            accountId: place.accountId,
+            story: story.line.id,
+          }),
+        ]
+      : []),
+    ...(marked ? [StoreSeenStories.make({ json: JSON.stringify(seen) })] : []),
+  )
 }
 
 /** Opens the viewer on the `at`-th author of `order`. */
@@ -676,6 +738,52 @@ export const storyUpdates = (steps: StorySteps) => ({
     })),
   FailedStoryReaction: ($: Step, { error }: Of<'FailedStoryReaction'>): Step =>
     evolveViewer($, viewer => ({ ...viewer, note: error })),
+  LoadedStoryViewers: (
+    $: Step,
+    { storyId, viewers }: Of<'LoadedStoryViewers'>,
+  ): Step =>
+    evolveViewer($, viewer => ({
+      ...viewer,
+      stories: viewer.stories.map(story =>
+        story.line.id === storyId ? { ...story, viewers } : story,
+      ),
+    })),
+  ClickedDeleteStory: ($: Step): Step => {
+    const viewer = Option.getOrUndefined($.model.stories.viewer)
+    const place = viewer === undefined ? undefined : current(viewer)
+    const id = viewer?.stories[viewer.index]?.line.id
+    if (place === undefined || id === undefined || viewer?.sending === true) {
+      return $
+    }
+    // It stays on the screen until the network answered.
+    return evolveViewer($, open => ({
+      ...open,
+      paused: true,
+      sending: true,
+    })).run(DeleteStory.make({ accountId: place.accountId, story: id }))
+  },
+  DeletedStory: ($: Step, { accountId, storyId }: Of<'DeletedStory'>): Step => {
+    const viewer = Option.getOrUndefined($.model.stories.viewer)
+    const again = LoadStoryAuthors.make({ accountId })
+    if (viewer?.stories.some(story => story.line.id === storyId) !== true) {
+      return $.run(again)
+    }
+    const left = viewer.stories.filter(story => story.line.id !== storyId)
+    return left.length === 0
+      ? close($).run(again)
+      : show(
+          evolveViewer($, open => ({
+            ...open,
+            stories: left,
+            index: Math.min(open.index, left.length - 1),
+            paused: false,
+            sending: false,
+          })),
+          steps,
+        ).run(again)
+  },
+  FailedStoryDeletion: ($: Step, { error }: Of<'FailedStoryDeletion'>): Step =>
+    evolveViewer($, viewer => ({ ...viewer, sending: false, note: error })),
   ClickedProfilePhotos: ($: Step): Step => {
     const { model } = $
     const profile = Option.getOrUndefined(model.profile)

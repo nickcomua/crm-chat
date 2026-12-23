@@ -28,6 +28,8 @@ import {
   clearRule,
   editRule,
   folderAccounts,
+  foldersCan,
+  replyAccounts,
   isRoom,
   may,
   placed,
@@ -372,6 +374,7 @@ const memberView = (
   }
   const channel = kindIn(model, chatId) === 'Channel'
   const role = field(panel, 'role')
+
   const roles: ReadonlyArray<readonly [string, string]> = [
     ['Member', channel ? 'Subscriber' : 'Member'],
     ...(may(model, chatId, 'AddAdmins') ? [['Admin', 'Admin'] as const] : []),
@@ -420,6 +423,7 @@ const memberView = (
     role === 'Restricted' || role === 'Banned'
       ? select(panel, 'span', 'For how long', SPANS, h)
       : null,
+
     channel ||
     role === 'Banned' ||
     !canInChat(model, chatId, 'memberTags') ||
@@ -463,6 +467,15 @@ const addView = (
           tick(panel, chat.id, h.span.children(...emojiText(chat.title, h)), h),
         ),
     ),
+  panel.refused !== undefined && canInChat(model, panel.chatId, 'inviteMembers')
+    ? button(
+        'Send an invite',
+        Message.ClickedInviteRefused(),
+        h,
+        `${textButton} self-start`,
+        panel.status !== 'Loaded',
+      )
+    : null,
   submit(panel, 'Add', h),
 ]
 
@@ -772,11 +785,6 @@ const chatsView = (panel: RoomPanel, h: H): ReadonlyArray<Child> => [
   more(panel, h),
 ]
 
-const noteView = (panel: RoomPanel, h: H): ReadonlyArray<Child> => [
-  longText(panel, 'text', 'Only you see this note', h),
-  submit(panel, 'Save', h),
-]
-
 // Folders.
 
 const foldersView = (
@@ -850,6 +858,86 @@ const foldersView = (
   ]
 }
 
+// Quick replies.
+
+const repliesView = (
+  model: Model,
+  panel: RoomPanel,
+  h: H,
+): ReadonlyArray<Child> => [
+  accountPick(model, panel, replyAccounts(model), h),
+  h.p
+    .key('how')
+    .class(muted)
+    .children(
+      panel.replies.length === 0 && panel.status === 'Loaded'
+        ? 'No quick replies yet. Keep words you send often, and put them into a message with “/”.'
+        : 'Type “/” and the shortcut in an empty message.',
+    ),
+  h.ul
+    .key('list')
+    .class(listClass)
+    .attrs({ 'aria-label': 'Quick replies' })
+    .children(
+      ...panel.replies.map(reply =>
+        h.li.key(reply.id).children(
+          h.button
+            .class(`${rowClass} w-full cursor-pointer hover:bg-tg-hover`)
+            .attrs({
+              type: 'button',
+              'aria-label': `Change /${reply.shortcut}`,
+            })
+            .on(
+              'click',
+              Message.OpenedRoom({ view: 'reply', chatId: '', reply }),
+            )
+            .children(
+              h.span
+                .class('shrink-0 font-semibold')
+                .children(`/${reply.shortcut}`),
+              h.span
+                .class('min-w-0 truncate text-tg-muted')
+                .children(...emojiText(reply.text, h)),
+            ),
+        ),
+      ),
+    ),
+  button(
+    'New quick reply',
+    Message.OpenedRoom({ view: 'reply', chatId: '' }),
+    h,
+    `${textButton} self-start`,
+  ),
+]
+
+const replyView = (panel: RoomPanel, h: H): ReadonlyArray<Child> => [
+  text(panel, 'shortcut', 'Shortcut, one word', h),
+  longText(panel, 'text', 'Text', h),
+  h.div
+    .key('buttons')
+    .class('flex flex-wrap justify-end gap-1')
+    .children(
+      panel.reply === undefined
+        ? null
+        : button(
+            'Delete quick reply',
+            Message.PressedRoom({
+              calls: [
+                {
+                  command: 'delete_quick_reply',
+                  args: { replyId: panel.reply.id },
+                },
+              ],
+              then: 'Back',
+            }),
+            h,
+            danger,
+            panel.status !== 'Loaded',
+          ),
+      submit(panel, 'Save', h),
+    ),
+]
+
 const folderView = (
   model: Model,
   panel: RoomPanel,
@@ -858,15 +946,18 @@ const folderView = (
   const { folder } = panel
   const shared = field(panel, 'shared')
   const busy = panel.status !== 'Loaded'
+  const kinds = foldersCan(model, panel.accountId, 'folderKinds')
   const press = (command: string, then: 'Back' | 'Link') =>
     Message.PressedRoom({ calls: [{ command, args: { folder } }], then })
   return [
     text(panel, 'title', 'Folder name', h),
-    ticks(panel, 'Kinds of chat', [...FOLDER_KINDS, ...FOLDER_LESS], h),
+    kinds
+      ? ticks(panel, 'Kinds of chat', [...FOLDER_KINDS, ...FOLDER_LESS], h)
+      : null,
     h.h3
       .key('chats-title')
       .class('m-0 text-[14px] font-semibold text-tg-muted')
-      .children('Always in it'),
+      .children(kinds ? 'Always in it' : 'Chats in it'),
     h.ul
       .key('chats')
       .class(`${listClass} max-h-60 overflow-y-auto`)
@@ -900,7 +991,8 @@ const folderView = (
               danger,
               busy,
             ),
-        folder === undefined
+        folder === undefined ||
+          !foldersCan(model, panel.accountId, 'shareFolders')
           ? null
           : button(
               'Share folder',
@@ -1060,14 +1152,16 @@ const body = (model: Model, panel: RoomPanel, h: H): ReadonlyArray<Child> => {
     case 'common':
     case 'similar':
       return chatsView(panel, h)
-    case 'note':
-      return noteView(panel, h)
     case 'folders':
       return foldersView(model, panel, h)
     case 'folder':
       return folderView(model, panel, h)
     case 'channel':
       return channelView(model, panel, h)
+    case 'replies':
+      return repliesView(model, panel, h)
+    case 'reply':
+      return replyView(panel, h)
     case 'topic':
       return topicView(model, panel, h)
   }
@@ -1197,11 +1291,6 @@ export const profileRooms = (model: Model, chat: Chat, h: H) => {
       chat.kind === 'Channel' && offers('related'),
     ],
     [
-      'note',
-      (info?.note ?? '') === '' ? 'Add a note' : 'Change the note',
-      chat.kind === 'Dialog' && offers('related'),
-    ],
-    [
       'clear',
       viewTitle.clear,
       offers('clearHistory') &&
@@ -1228,16 +1317,13 @@ export const profileRooms = (model: Model, chat: Chat, h: H) => {
         )
 }
 
-/** A person's birthday and this account's note, for the profile's facts. */
+/** A person's birthday, for the profile's facts. */
 export const personFacts = (
   model: Model,
   chatId: string,
 ): ReadonlyArray<readonly [string, string]> => {
   const info = model.chatInfos[chatId]
-  return [
-    ['Birthday', birthdayLabel(info?.birthday)],
-    ['Note, only you see it', info?.note ?? ''],
-  ]
+  return [['Birthday', birthdayLabel(info?.birthday)]]
 }
 
 const badgeLook: Readonly<Record<Badge, readonly [string, string, string]>> = {

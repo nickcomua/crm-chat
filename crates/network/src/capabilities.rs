@@ -215,6 +215,14 @@ pub trait OnlineStatus: MaybeSendSync {
         &[]
     }
 
+    /// The account can say a line of its own for a while, without being
+    /// shown as anything else (`ownNote`): [`own_status`](Self::own_status)
+    /// with its words only. What others say so is their
+    /// [`status_text`](Self::status_text).
+    fn notes(&self) -> bool {
+        false
+    }
+
     async fn own_status(&self, id: &str) -> Result<OwnStatus> {
         let _ = id;
         Err(Error::unsupported("a status of one's own"))
@@ -534,6 +542,11 @@ pub trait Polls: MaybeSendSync {
     /// A poll may be a quiz, with one right answer.
     fn quizzes(&self) -> bool {
         true
+    }
+
+    /// A quiz can carry a word on its answer, shown once it was answered.
+    fn explains(&self) -> bool {
+        self.quizzes()
     }
 
     /// `Poll::total` counts the answers chosen, not the people: someone who
@@ -909,6 +922,25 @@ pub trait Joining: MaybeSendSync {
         true
     }
 
+    /// Whether a channel has invite links of its own, which say what they
+    /// lead to before anyone joins (`channelInvites`). Without them its one
+    /// link opens it.
+    fn channel_invites(&self) -> bool {
+        self.public_channels()
+    }
+
+    /// Whether a channel's owner makes a follower an admin at once, who may
+    /// post then (`channelAdmins`).
+    fn channel_admins(&self) -> bool {
+        self.public_channels()
+    }
+
+    /// Whether photos, videos and files can be posted in a channel
+    /// (`channelMedia`), not only words.
+    fn channel_media(&self) -> bool {
+        self.public_channels()
+    }
+
     async fn membership(&self, id: &str, chat_id: &str) -> Result<Membership>;
 
     /// What a link in a message opens: a chat, a message, an invite.
@@ -942,6 +974,20 @@ pub trait Joining: MaybeSendSync {
 
     /// Adds a user (the network's user id as a string) to a group.
     async fn add_member(&self, id: &str, chat_id: &str, user_id: &str) -> Result<()>;
+
+    /// Whether one who may not be added can be sent an invite of their own
+    /// instead (`inviteMembers`), by [`invite_member`](Self::invite_member).
+    fn invites_members(&self) -> bool {
+        false
+    }
+
+    /// Sends someone [`add_member`](Self::add_member) was refused for an
+    /// invite to the group, as a message in their chat. By default
+    /// unsupported.
+    async fn invite_member(&self, id: &str, chat_id: &str, user_id: &str) -> Result<()> {
+        let _ = (id, chat_id, user_id);
+        Err(Error::unsupported("inviteMembers"))
+    }
 
     /// Makes a channel or group the account owns public under `name`, so
     /// anyone may open it by its link; answers the link. The network half
@@ -986,6 +1032,14 @@ pub trait GroupAdmin: MaybeSendSync {
     /// default it does.
     fn deletes_groups(&self) -> bool {
         true
+    }
+
+    /// Adds someone to a group, where people join groups in no other way:
+    /// a network with [`Joining`] has
+    /// [`add_member`](Joining::add_member) in place of it.
+    async fn add_to_group(&self, id: &str, chat_id: &str, user: &str) -> Result<()> {
+        let _ = (id, chat_id, user);
+        Err(Error::unsupported("addMember"))
     }
 }
 

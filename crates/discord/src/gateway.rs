@@ -743,6 +743,14 @@ async fn handle_dispatch(
                 state: ConnectionState::Ready,
             });
         }
+        "INTERACTION_SUCCESS"
+        | "INTERACTION_FAILURE"
+        | "INTERACTION_MODAL_CREATE"
+        | "INTERACTION_IFRAME_MODAL_CREATE" => {
+            if let Some(ended) = crate::bots::heard(event_name, &data) {
+                let _ = event_tx.send(ended);
+            }
+        }
         "MESSAGE_CREATE" => {
             // The names people chose, which the message's type leaves out.
             let mentioned = data["mentions"].as_array().cloned().unwrap_or_default();

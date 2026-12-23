@@ -4,12 +4,13 @@
 use whatsapp_rust::waproto::codec;
 use whatsapp_rust::waproto::whatsapp as wa;
 
+use crate::channels;
 use crate::content;
 use crate::ids;
 use crate::mentions;
 use crate::model::{Chat, ChatKind, Message, Reaction, Reply, Sender, SAVED_MESSAGES};
 use crate::store::{ChatRow, Db, MessageRow};
-use crate::{places, polls, service};
+use crate::{buttons, places, polls, service};
 
 /// Who a stored reaction or message is from when it is this account: one
 /// key, whichever of the account's JIDs WhatsApp used.
@@ -152,7 +153,7 @@ pub fn chat(db: &Db<'_>, row: &ChatRow) -> rusqlite::Result<Chat> {
         archived: row.archived,
         muted: row.muted_until == -1 || row.muted_until > now(),
         community: row.community.clone(),
-        is_community: row.is_community,
+        hidden: row.is_community || channels::is_hidden(db, row)?,
         draft: db.draft(&row.id)?,
         read_outbox: db.read_outbox(&row.id)?,
         receipt: match &last {
@@ -163,13 +164,17 @@ pub fn chat(db: &Db<'_>, row: &ChatRow) -> rusqlite::Result<Chat> {
         photo: crate::pictures::on_row(db, &row.id, now())?,
         closed: {
             let (quiet, place) = db.room(&row.id)?;
-            crate::rooms::closed(quiet, place)
+            crate::rooms::closed_in(&row.id, quiet, place)
         },
+        folders: crate::lists::of_chat(db, &row.id)?,
     })
 }
 
 /// A message's reactions, one entry per emoji in the order they first came.
 pub fn reactions(db: &Db<'_>, chat: &str, message: &str) -> rusqlite::Result<Vec<Reaction>> {
+    if channels::is(chat) {
+        return channels::reactions(db, chat, message);
+    }
     let mut counted: Vec<Reaction> = Vec::new();
     for (sender, emoji) in db.reactions(chat, message)? {
         let chosen = sender == ME;
@@ -223,6 +228,10 @@ pub fn message(db: &Db<'_>, row: &MessageRow, kind: ChatKind) -> rusqlite::Resul
         }),
         None => None,
     };
+    let mut media = content::media_of(&body);
+    if let Some(media) = &mut media {
+        media.set = crate::packs::set_of(db, &body)?;
+    }
     Ok(Message {
         id: row.id.clone(),
         chat_id: row.chat.clone(),
@@ -238,9 +247,13 @@ pub fn message(db: &Db<'_>, row: &MessageRow, kind: ChatKind) -> rusqlite::Resul
         outgoing: row.from_me,
         date: row.ts,
         sender,
-        media: content::media_of(&body),
+        media,
         reply,
         reactions: reactions(db, &row.chat, &row.id)?,
+        views: match kind {
+            ChatKind::Channel => channels::views(db, &row.chat, &row.id)?,
+            _ => None,
+        },
         album: content::album(&body),
         edited: row.edited_text.is_some(),
         earlier: if row.edited_text.is_some() {
@@ -261,6 +274,8 @@ pub fn message(db: &Db<'_>, row: &MessageRow, kind: ChatKind) -> rusqlite::Resul
             _ => None,
         },
         contacts: places::contacts_of(&body),
+        about: buttons::card_of(db, row, &body)?,
+        buttons: buttons::under(db, row, kind, &body)?,
         unsupported: unsupported(&body),
     })
 }

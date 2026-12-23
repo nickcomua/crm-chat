@@ -132,7 +132,7 @@ impl<P: Protocol> Moderation for Accounts<P> {
         Err(Error::unsupported(v::SLOW_MODE))
     }
 
-    fn sets_rules(&self) -> bool {
+    fn rules(&self) -> bool {
         false
     }
 

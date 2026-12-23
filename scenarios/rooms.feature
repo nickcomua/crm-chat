@@ -1,8 +1,8 @@
 Feature: Looking after groups, channels and folders
   Who is in a group and what they are there, its name, its links and those
   who ask to come in, its history and its topics; a channel of one's own;
-  folders; and what one notes of a person. All of it happens in groups and
-  channels made for these scenarios.
+  and folders. All of it happens in groups and channels made for these
+  scenarios.
 
   Background:
     Given A has a chat with B
@@ -23,6 +23,7 @@ Feature: Looking after groups, channels and folders
     Then B is a member of the group "Own group"
     When A removes B from the group "Own group"
     Then B is not in the group "Own group"
+
 
   @needs:groupAdmin @needs:members @needs:moderation @needs:memberTags @needs:adminLog
   Scenario: An admin has words beside the name, and what admins do is told
@@ -52,6 +53,16 @@ Feature: Looking after groups, channels and folders
     Then B is a member of the group "Own group"
     When A ends that invite link of the group "Own group"
     Then that invite link of the group "Own group" has ended
+
+  @needs:groupAdmin @needs:members @needs:moderation @needs:inviteMembers
+  Scenario: Who lets nobody add them is sent an invite
+    Given A has the group "Own group" of its own with B in it
+    When A removes B from the group "Own group"
+    And B lets nobody add them to the group "Own group"
+    Then A cannot add B to the group "Own group"
+    When A sends B an invite to the group "Own group"
+    And B takes the invite to the group "Own group"
+    Then B is a member of the group "Own group"
 
   @needs:groupAdmin @needs:inviteLinks @needs:invites
   Scenario: A link into a group says where it leads
@@ -98,13 +109,6 @@ Feature: Looking after groups, channels and folders
   Scenario: A person's profile names the groups A shares with them
     Given A has the group "Own group" of its own with B in it
     Then the group "Own group" is among the groups A shares with B
-
-  @needs:related
-  Scenario: A keeps a note about B
-    When A notes "met at the fair" about B
-    Then the profile of B has the note "met at the fair"
-    When A deletes the note about B
-    Then the profile of B has no note
 
   @needs:newChannel
   Scenario: A post in a channel of one's own says how many saw it

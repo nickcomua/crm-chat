@@ -194,6 +194,8 @@ type PollRules = {
   readonly kinds: ReadonlyArray<string>
   /** Its author can close it. */
   readonly closes: boolean
+  /** A quiz carries a word on its answer. */
+  readonly explains: boolean
 }
 
 const telegramRules: PollRules = {
@@ -205,6 +207,7 @@ const telegramRules: PollRules = {
   // Telegram refuses polls in other private chats.
   kinds: ['Group', 'Saved'],
   closes: true,
+  explains: true,
 }
 
 /**
@@ -218,10 +221,11 @@ const POLL_RULES: Partial<Record<Network, PollRules>> = {
     options: 12,
     question: 255,
     option: 100,
-    settings: ['multiple'],
+    settings: ['multiple', 'quiz'],
     durations: [0],
     kinds: ['Dialog', 'Group', 'Saved'],
     closes: false,
+    explains: false,
   },
   // Everyone sees who voted, and every poll ends.
   discord: {
@@ -232,6 +236,7 @@ const POLL_RULES: Partial<Record<Network, PollRules>> = {
     durations: [DAY, HOUR, 4 * HOUR, 8 * HOUR, 3 * DAY, 7 * DAY, 14 * DAY],
     kinds: ['Dialog', 'Group'],
     closes: true,
+    explains: false,
   },
 }
 

@@ -11,8 +11,8 @@ use std::time::Instant;
 
 use anyhow::{anyhow, bail, ensure, Context as _, Result};
 use crm_chat_core::{
-    Audience, Birthday, DetailChange, OwnDetails, PrivacyKey, PrivacyRule, PrivacySetting,
-    StorageClear,
+    Audience, Birthday, DetailChange, DetailKey, OwnDetails, PrivacyKey, PrivacyRule,
+    PrivacySetting, StorageClear,
 };
 use crm_chat_network::{AutoDelete, Network, OwnProfile, Privacy, Storage};
 
@@ -70,18 +70,27 @@ async fn note_details(w: &World) -> Result<OwnDetails> {
     Ok(now)
 }
 
-pub async fn last_name(w: &mut World, a: Args) -> Result<()> {
+/// As the last name, or after the only one.
+pub async fn adds_name(w: &mut World, a: Args) -> Result<()> {
     let now = note_details(w).await?;
-    let change = DetailChange::Name {
-        name: now.name,
-        last_name: a.text(0).into(),
+    let change = if now.can.contains(&DetailKey::LastName) {
+        DetailChange::Name {
+            name: now.name,
+            last_name: a.text(0).into(),
+        }
+    } else {
+        DetailChange::Name {
+            name: format!("{} {}", now.name, a.text(0)),
+            last_name: String::new(),
+        }
     };
     let after = details(w.a.as_ref())?
         .change_details(&w.aid, change)
         .await?;
     ensure!(
-        after.last_name == a.text(0),
-        "the last name reads {:?}",
+        after.last_name == a.text(0) || after.name.ends_with(a.text(0)),
+        "the name reads {:?} {:?}",
+        after.name,
         after.last_name
     );
     Ok(())
@@ -227,7 +236,11 @@ pub async fn b_always_sees_bio(w: &mut World, _: Args) -> Result<()> {
     .await
 }
 
-async fn put_privacy_back(network: &dyn Network, id: &str, before: &PrivacySetting) -> Result<()> {
+pub(super) async fn put_privacy_back(
+    network: &dyn Network,
+    id: &str,
+    before: &PrivacySetting,
+) -> Result<()> {
     privacy(network)?
         .set_privacy(id, before.key, rule_of(before))
         .await?;
@@ -273,6 +286,13 @@ pub async fn new_chats_back(w: &mut World, _: Args) -> Result<()> {
 
 /// Puts back what a failed scenario left changed.
 pub async fn put_back(run: &Run, up: &mut Up, stayed: &mut Vec<(String, String)>) {
+    if let Some(before) = up.b_privacy.take() {
+        println!("  putting back who may add B to groups");
+        let b = &run.b;
+        if let Err(error) = put_privacy_back(b.network.as_ref(), &b.id, &before).await {
+            stayed.push(("who may add B to groups".into(), format!("{error:#}")));
+        }
+    }
     let (details, privacy) = (up.a_details.take(), up.a_privacy.take());
     let new_chats = up.a_new_chats.take();
     if details.is_none() && privacy.is_none() && new_chats.is_none() {

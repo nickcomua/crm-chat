@@ -12,6 +12,7 @@ import {
   FindEmojiStickers,
   FindHashtags,
   FindPeopleToName,
+  FindQuickReplies,
   offered,
   wantedAt,
 } from './suggest'
@@ -49,9 +50,39 @@ test('what the caret stands in', () => {
   expect(at(':)')).toBeUndefined()
   expect(at('👍')?.kind).toBe('stickers')
   expect(at('👍👍')).toBeUndefined()
+  expect(at('/ho')).toEqual({ kind: 'replies', query: 'ho', from: 0, to: 3 })
+  expect(at('/ho ')).toBeUndefined()
+  expect(at('and/or')).toBeUndefined()
   // In the middle of the text, only what is before the caret counts.
   expect(wantedAt('@an x', { start: 3, end: 3 })?.query).toBe('an')
   expect(wantedAt('@an x', { start: 0, end: 3 })).toBeUndefined()
+})
+
+test('a quick reply is put into the message, not sent', () => {
+  Effect.gen(function* () {
+    const s = yield* Story.make(App, {})
+    const slash = Message.UpdatedDraft({ value: '/ho', caret: end('/ho') })
+    // Telegram has none here: nothing is asked.
+    s.given(model).send(slash)
+    expect(offered(s.model)).toBeUndefined()
+
+    const accounts = model.accounts.map(account => ({
+      ...account,
+      network: 'whatsapp' as const,
+    }))
+    const hours = { id: '1', shortcut: 'Hours', text: 'We open at 9' }
+    const bye = { id: '2', shortcut: 'bye', text: 'See you' }
+    s.given({ ...model, accounts })
+      .send(slash)
+      .resolve(
+        FindQuickReplies,
+        Message.FoundQuickReplies({ query: 'ho', replies: [bye, hours] }),
+      )
+    expect(offered(s.model)?.replies).toEqual([hours])
+    s.send(Message.PressedInSuggestions({ key: 'take' }))
+    expect(s.model.draft).toBe('We open at 9')
+    expect(offered(s.model)).toBeUndefined()
+  }).pipe(Effect.scoped, Effect.runSync)
 })
 
 test('emoji by their names, the closest first', () => {

@@ -20,6 +20,9 @@ pub enum Relate {
     Approve,
     /// Turns down someone who asked to follow this account.
     Ignore,
+    /// They can neither write to this account nor see it, and are not told.
+    Block,
+    Unblock,
 }
 
 /// A page of someone's posts and where the next starts.
@@ -119,6 +122,15 @@ impl Client {
             Relate::Unfollow => follow(api::UNFOLLOW).await,
             Relate::Approve => answer(api::APPROVE_FOLLOW).await,
             Relate::Ignore => answer(api::IGNORE_FOLLOW).await,
+            Relate::Unblock => answer(api::UNBLOCK).await,
+            Relate::Block => {
+                let asked = api::BlockVariables {
+                    target_user_id: user,
+                    surface: "direct_thread_info",
+                };
+                let _: serde_json::Value = self.graphql(api::BLOCK, &asked).await?;
+                Ok(())
+            }
         }
     }
 

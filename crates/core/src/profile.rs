@@ -95,9 +95,6 @@ pub struct ChatProfile {
     pub badge: Option<crate::Badge>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub birthday: Option<crate::Birthday>,
-    /// What this account wrote about the person, for itself (`Related`).
-    #[serde(skip_serializing_if = "String::is_empty")]
-    pub note: String,
     /// The groups this account and the person are both in.
     #[serde(skip_serializing_if = "none")]
     pub common: i32,

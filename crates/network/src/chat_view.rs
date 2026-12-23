@@ -12,7 +12,8 @@ use crm_chat_core::{
     GifItem, GifPage, Mentionable, Message, ReactorPage, SendOptions, UnseenKind, VideoQuality,
 };
 
-use crate::{MaybeSendSync, Result};
+use crate::vocabulary::SAVE_GIFS;
+use crate::{Error, MaybeSendSync, Result};
 
 /// The mentions of the account in a chat, and the reactions to its
 /// messages, that it has not seen (`unseenMentions`, `unseenReactions`).
@@ -123,14 +124,29 @@ pub trait Streaming: MaybeSendSync {
 #[cfg_attr(not(target_os = "emscripten"), async_trait)]
 #[cfg_attr(target_os = "emscripten", async_trait(?Send))]
 pub trait Gifs: MaybeSendSync {
+    /// Whether the network keeps GIFs for the account (`saveGifs`): the
+    /// three calls below. Without it there is the search alone.
+    fn saves(&self) -> bool {
+        true
+    }
+
     /// The saved ones, last used first.
-    async fn saved_gifs(&self, id: &str) -> Result<Vec<GifItem>>;
+    async fn saved_gifs(&self, id: &str) -> Result<Vec<GifItem>> {
+        let _ = id;
+        Err(Error::unsupported(SAVE_GIFS))
+    }
 
     /// Saves the GIF of a message.
-    async fn save_gif(&self, id: &str, chat_id: &str, message_id: &str) -> Result<()>;
+    async fn save_gif(&self, id: &str, chat_id: &str, message_id: &str) -> Result<()> {
+        let _ = (id, chat_id, message_id);
+        Err(Error::unsupported(SAVE_GIFS))
+    }
 
     /// Takes a saved GIF off the list.
-    async fn unsave_gif(&self, id: &str, gif: &GifItem) -> Result<()>;
+    async fn unsave_gif(&self, id: &str, gif: &GifItem) -> Result<()> {
+        let _ = (id, gif);
+        Err(Error::unsupported(SAVE_GIFS))
+    }
 
     /// GIFs for a query, "" for those in fashion. A page's `next` is
     /// `from` for the one after it.

@@ -283,7 +283,7 @@ impl Messenger {
                             Frame::Data { stream, data, .. } => {
                                 if let Some(answer_to) = self.task(&data) {
                                     match answer_to {
-                                        Some(request) => answer(stream, Some(request), DONE.to_owned()),
+                                        Some((request, rows)) => answer(stream, Some(request), rows),
                                         None => continue,
                                     }
                                 } else {
@@ -312,15 +312,17 @@ impl Messenger {
         }
     }
 
-    /// A task request (type 3, answered: its number) or a fire-and-forget
-    /// one (type 4, not answered), noted as asked; `None` for a sync.
-    fn task(&self, data: &[u8]) -> Option<Option<u64>> {
+    /// A task request (type 3: its number and the answer) or a
+    /// fire-and-forget one (type 4, not answered), noted as asked; `None`
+    /// for a sync.
+    fn task(&self, data: &[u8]) -> Option<Option<(u64, String)>> {
         let request: Value = serde_json::from_slice(data).expect("a request");
         let number = request["request_id"].as_u64().expect("a number");
         let payload: Value =
             serde_json::from_str(request["payload"].as_str().expect("a payload")).expect("JSON");
         match request["type"].as_u64() {
             Some(3) => {
+                let mut rows = DONE.to_owned();
                 for task in payload["tasks"].as_array().expect("tasks") {
                     self.world().asked.push(format!(
                         "task {} {} {}",
@@ -328,8 +330,12 @@ impl Messenger {
                         task["queue_name"].as_str().expect("a queue"),
                         task["payload"].as_str().expect("a payload"),
                     ));
+                    if task["label"] == "207" {
+                        let contact = vec![(0, json!(77)), (9, json!("Carl"))];
+                        rows = program(&[("deleteThenInsertContact", 44, contact)]);
+                    }
                 }
-                Some(Some(number))
+                Some(Some((number, rows)))
             }
             Some(4) => {
                 self.world().asked.push(format!(
@@ -629,6 +635,41 @@ async fn who_is_done_during_a_look_is_not_left_waiting() {
         .all(|what| what != "page" && what != "socket"));
     drop(live);
     accounts.close().await;
+    std::fs::remove_dir_all(root).expect("cleans up");
+}
+
+/// Someone in no chat the server lists: known by the name this device had,
+/// and asked for when it had none.
+#[tokio::test(flavor = "multi_thread")]
+async fn someone_in_no_listed_chat_has_a_name() {
+    let (root, server) = (logged_in(), Messenger::new().await);
+    let url = |scheme: &str, path: &str| {
+        url::Url::parse(&format!("{scheme}://127.0.0.1:{}{path}", server.port)).expect("a URL")
+    };
+    let gateway = url("ws", "/ws/lightspeed");
+    let base = Base::load_at(&root.join("a"), url("http", "/"), gateway.clone(), 1)
+        .await
+        .expect("the page");
+    let (http, page, shelf) = base.parts();
+    shelf.remember_names([("66".to_owned(), "Dora".to_owned())].into());
+    let (events, _coming) = mpsc::unbounded_channel();
+    let mailbox = Mailbox::start(http, page, &gateway, "device", shelf, events)
+        .await
+        .expect("a mailbox");
+    assert_eq!(mailbox.contact_name("66").as_deref(), Some("Dora"));
+    // Kept for the next start too.
+    assert_eq!(mailbox.names().get("66").map(String::as_str), Some("Dora"));
+
+    tokio::time::sleep(Duration::from_millis(100)).await;
+    server.asked();
+    assert_eq!(mailbox.contact_name("77"), None);
+    mailbox.ask_contact("77").await.expect("answered");
+    assert_eq!(server.asked(), [r#"task 207 cpq_v2 {"contact_id":77}"#]);
+    assert_eq!(mailbox.contact_name("77").as_deref(), Some("Carl"));
+    // What the server says counts over what was kept.
+    shelf.remember_names([("77".to_owned(), "Old".to_owned())].into());
+    assert_eq!(mailbox.contact_name("77").as_deref(), Some("Carl"));
+    mailbox.close();
     std::fs::remove_dir_all(root).expect("cleans up");
 }
 

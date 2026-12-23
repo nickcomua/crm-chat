@@ -436,7 +436,7 @@ fn default_method(kinds: &[LoginKind]) -> Result<LoginMethod> {
         .find_map(|kind| match kind {
             LoginKind::Qr => Some(LoginMethod::Qr),
             LoginKind::Window => Some(LoginMethod::Window),
-            LoginKind::Code | LoginKind::Password | LoginKind::Keys => None,
+            LoginKind::Code | LoginKind::PairCode | LoginKind::Password | LoginKind::Keys => None,
         })
         .ok_or_else(|| Error::new("this network needs something typed to log in"))
 }

@@ -22,7 +22,7 @@ Feature: Channels, topics and comments
     When A opens the link to the newest post of the channel "Test channel"
     Then A sees the newest post of the channel "Test channel"
 
-  @needs:join
+  @needs:join @needs:channelInvites
   Scenario: An invite link says what it leads to
     When A opens the invite link to the channel "Test channel"
     Then A is shown the title "Test channel" and its member count
@@ -49,14 +49,14 @@ Feature: Channels, topics and comments
     Then B receives "a comment" as a comment on "comment on me"
     And "comment on me" counts 1 comment
 
-  @needs:join
+  @needs:join @needs:channelMedia
   Scenario: A video in a channel post arrives and downloads whole
     Given A is in the channel "Test channel"
     When B posts a video in the channel "Test channel"
     Then A receives a video from B in the channel "Test channel" within 30 seconds
     And B's last video in the channel "Test channel" downloads whole, with the bytes B sent
 
-  @needs:join
+  @needs:join @needs:channelMedia
   Scenario: A photo in a channel post arrives and downloads whole
     Given A is in the channel "Test channel"
     When B posts a photo in the channel "Test channel"

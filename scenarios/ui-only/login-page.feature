@@ -24,6 +24,17 @@ Feature: The login page and staying logged in
     Then A is logged in within 60 seconds
     And the chat with B is in the chat list
 
+  # WhatsApp may be on this very phone, whose camera cannot scan its screen.
+  @shell:desktop
+  Scenario: WhatsApp is linked by a code typed on the phone
+    Given the mock network is WhatsApp
+    And A is logged out
+    When A begins logging in with a code for its phone
+    Then A is shown a code to type on its phone within 60 seconds
+    When A types the code on its phone
+    Then A is logged in within 60 seconds
+    And the chat with B is in the chat list
+
   @needs:loginQr
   Scenario: A login leads back to the networks, and so does logging out
     Given A is logged out

@@ -61,6 +61,38 @@ test('the saved GIFs show as stills, only the pointed one moves, and one is sent
   }).pipe(Effect.scoped, Effect.runSync)
 })
 
+test('where the network saves no GIFs the panel opens on those in fashion', () => {
+  Effect.gen(function* () {
+    const s = yield* Story.make(App, {})
+    const found = (query: string, id: string, fileId = 30) =>
+      Message.FoundGifs({
+        accountId: 'a',
+        query,
+        page: { gifs: [gif(id, fileId)] },
+      })
+    s.given({
+      ...open,
+      accounts: open.accounts.map(account => ({
+        ...account,
+        network: 'instagram' as const,
+      })),
+    })
+      .send(Message.ClickedComposerTab({ tab: 'Gifs' }))
+      .resolve(SearchGifs, found('', 'x'))
+      .resolve(LoadFile, Message.FailedFile({ key: 'none' }))
+    expect(s.model.gifs.found.map(({ id }) => id)).toEqual(['x'])
+    // The words are taken back: the same ones again.
+    s.send(Message.UpdatedGifQuery({ value: '' }))
+      .resolve(PauseGifQuery, Message.PausedGifQuery({ query: '' }))
+      .resolve(SearchGifs, found('', 'y', 40))
+      .resolve(LoadFile, Message.FailedFile({ key: 'none' }))
+    expect(s.model.gifs.found.map(({ id }) => id)).toEqual(['y'])
+    s.send(Message.ClickedGif({ gif: gif('y', 40) }))
+    expect(s.model.gifs.saved).toEqual([])
+    s.resolve(SendGif, Message.FailedSend({ id: 'a:1', text: '', error: '' }))
+  }).pipe(Effect.scoped, Effect.runSync)
+})
+
 test('a search starts after a pause, goes on by pages and drops late answers', () => {
   Effect.gen(function* () {
     const s = yield* Story.make(App, {})

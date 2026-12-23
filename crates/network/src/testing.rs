@@ -13,26 +13,29 @@ use async_trait::async_trait;
 use crm_chat_core::{
     Account, Activity, Article, AuthStep, BackupCheck, BackupMethod, BackupState, BioText,
     BlockedPage, BotMenu, ButtonAnswer, Chat, ChatKey, ChatKeyboard, ChatKind, ChatPreview,
-    ChatProfile, ChatTheme, ClearRule, CommentThread, Connection, Contact, ContactMatch,
-    CustomEmoji, DetailChange, DeviceList, EditRule, EmojiPack, FolderRules, ForumTopic, Forward,
-    ForwardTarget, FoundChat, FoundMessage, GifItem, GifPage, GroupRules, InviteLink, JoinAsk,
-    Joined, LinkCard, LinkPreview, LinkRules, LinkTarget, LiveEvent, LivePoint, LiveShare,
-    MediaKind, MemberFilter, MemberPage, MemberRight, Membership, Mentionable, Message,
-    MessageDetails, MessageEffect, NamedChats, NewLocation, NewPoll, NewThread, NotedPage,
-    NoticeLevel, OwnDetails, OwnStatus, Passkey, PasswordChange, PasswordState, Person,
-    PersonAction, PhotoPage, PlannedEvent, PostPage, Presence, PrivacyKey, PrivacyRule,
-    PrivacySetting, Proxy, ProxyKind, ProxyList, PushAddress, ReactorPage, ReadBy, Receipt, Reply,
-    Role, Roster, SavedTopic, Schedule, SendOptions, Sender, SharedCount, SharedKind, SharedPage,
-    SpeechAllowance, StatusKind, StickerItem, StickerPack, StorageClear, StorageUse, Story,
-    StoryAuthor, TopicInfo, TopicPage, Transcript, Translation, UnseenKind, Upload, WriteRule,
+    ChatProfile, ChatTheme, ClearRule, CommentThread, CommunityPlace, Connection, Contact,
+    ContactMatch, CustomEmoji, DetailChange, DeviceList, EditRule, EmojiPack, FolderRules,
+    ForumTopic, Forward, ForwardTarget, FoundChat, FoundMessage, GifItem, GifPage, GroupRules,
+    InviteLink, JoinAsk, Joined, LinkCard, LinkPreview, LinkRules, LinkTarget, LiveEvent,
+    LivePoint, LiveShare, MediaKind, MemberFilter, MemberPage, MemberRight, Membership,
+    Mentionable, Message, MessageDetails, MessageEffect, NamedChats, NewEvent, NewLocation,
+    NewPoll, NewStory, NewThread, NotedPage, NoticeLevel, OwnDetails, OwnStatus, Passkey,
+    PasswordChange, PasswordState, Person, PersonAction, PhotoPage, PlannedEvent, PostPage,
+    Presence, PrivacyKey, PrivacyRule, PrivacySetting, Proxy, ProxyKind, ProxyList, PushAddress,
+    QuickReply, ReactorPage, ReadBy, Receipt, Reply, Role, Roster, SavedTopic, Schedule,
+    SendOptions, Sender, SharedCount, SharedKind, SharedPage, SpeechAllowance, StatusKind,
+    StickerItem, StickerPack, StorageClear, StorageUse, Story, StoryAudience, StoryAuthor,
+    TopicInfo, TopicPage, Transcript, Translation, UnseenKind, Upload, WriteRule,
 };
 
 use crate::capabilities::*;
 use crate::chat_view::*;
+use crate::communities::*;
 use crate::extras::*;
 use crate::groups::*;
 use crate::inbox::*;
 use crate::people::*;
+use crate::quick::*;
 use crate::rooms::*;
 use crate::settings::{
     AccountPassword, BlockedList, ChatKeys, ChatThemes, Devices, OwnProfile, Passkeys, Privacy,
@@ -338,6 +341,7 @@ impl Network for Everything {
         &[
             LoginKind::Qr,
             LoginKind::Code,
+            LoginKind::PairCode,
             LoginKind::Password,
             LoginKind::Window,
             LoginKind::Keys,
@@ -460,6 +464,12 @@ impl Network for Everything {
     fn events(&self) -> Option<&dyn GroupEvents> {
         Some(self)
     }
+    fn communities(&self) -> Option<&dyn Communities> {
+        Some(self)
+    }
+    fn keeps_replies(&self) -> Option<&dyn QuickReplies> {
+        Some(self)
+    }
     fn gifs(&self) -> Option<&dyn Gifs> {
         Some(self)
     }
@@ -509,6 +519,9 @@ impl Network for Everything {
         Some(self)
     }
     fn chat_looks(&self) -> Option<&dyn ChatThemes> {
+        Some(self)
+    }
+    fn own_stories(&self) -> Option<&dyn OwnStories> {
         Some(self)
     }
     fn story_feed(&self) -> Option<&dyn Stories> {
@@ -849,6 +862,9 @@ impl OnlineStatus for Everything {
     fn statuses(&self) -> &'static [StatusKind] {
         &StatusKind::ALL
     }
+    fn notes(&self) -> bool {
+        true
+    }
     async fn own_status(&self, _: &str) -> Result<OwnStatus> {
         Err(no())
     }
@@ -1020,6 +1036,12 @@ impl Bots for Everything {
         Err(no())
     }
     async fn start_bot(&self, _: &str, _: &str, _: &str) -> Result<Message> {
+        Err(no())
+    }
+    fn runs_commands(&self) -> bool {
+        true
+    }
+    async fn run_command(&self, _: &str, _: &str, _: &str) -> Result<ButtonAnswer> {
         Err(no())
     }
 }
@@ -1257,6 +1279,50 @@ impl GroupEvents for Everything {
     async fn join_event(&self, _: &str, _: &str, _: &str, _: bool) -> Result<()> {
         Err(no())
     }
+    fn makes_events(&self) -> bool {
+        true
+    }
+    async fn make_event(&self, _: &str, _: &str, _: &NewEvent) -> Result<()> {
+        Err(no())
+    }
+}
+
+#[async_trait]
+impl QuickReplies for Everything {
+    async fn quick_replies(&self, _: &str) -> Result<Vec<QuickReply>> {
+        Err(no())
+    }
+    async fn save_quick_reply(&self, _: &str, _: &QuickReply) -> Result<()> {
+        Err(no())
+    }
+    async fn delete_quick_reply(&self, _: &str, _: &str) -> Result<()> {
+        Err(no())
+    }
+}
+
+#[async_trait]
+impl Communities for Everything {
+    async fn community_of(&self, _: &str, _: &str) -> Result<CommunityPlace> {
+        Err(no())
+    }
+    async fn make_community(&self, _: &str, _: &str, _: &str, _: &str) -> Result<()> {
+        Err(no())
+    }
+    async fn put_in_community(&self, _: &str, _: &str, _: &str) -> Result<()> {
+        Err(no())
+    }
+    async fn take_out_of_community(&self, _: &str, _: &str) -> Result<()> {
+        Err(no())
+    }
+    async fn make_community_group(&self, _: &str, _: &str, _: &str) -> Result<ChatPreview> {
+        Err(no())
+    }
+    async fn join_community_group(&self, _: &str, _: &str, _: &str) -> Result<Joined> {
+        Err(no())
+    }
+    async fn end_community(&self, _: &str, _: &str) -> Result<()> {
+        Err(no())
+    }
 }
 
 #[async_trait]
@@ -1299,6 +1365,9 @@ impl Joining for Everything {
         Err(no())
     }
     fn makes_channels(&self) -> bool {
+        true
+    }
+    fn invites_members(&self) -> bool {
         true
     }
 }
@@ -1759,6 +1828,9 @@ impl Devices for Everything {
 
 #[async_trait]
 impl OwnProfile for Everything {
+    fn more_details(&self) -> bool {
+        true
+    }
     async fn own_details(&self, _: &str) -> Result<OwnDetails> {
         Err(no())
     }
@@ -1875,6 +1947,22 @@ impl Stories for Everything {
         Err(no())
     }
     async fn react_to_story(&self, _: &str, _: &str, _: &str, _: &str) -> Result<()> {
+        Err(no())
+    }
+}
+
+#[async_trait]
+impl OwnStories for Everything {
+    async fn story_audience(&self, _: &str) -> Result<StoryAudience> {
+        Err(no())
+    }
+    async fn post_story(&self, _: &str, _: NewStory) -> Result<Story> {
+        Err(no())
+    }
+    async fn delete_story(&self, _: &str, _: &str) -> Result<()> {
+        Err(no())
+    }
+    async fn story_viewers(&self, _: &str, _: &str) -> Result<ReadBy> {
         Err(no())
     }
 }
