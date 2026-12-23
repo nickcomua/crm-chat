@@ -44,6 +44,8 @@ mod tests_carrier;
 #[cfg(test)]
 mod tests_google;
 #[cfg(test)]
+mod tests_messages;
+#[cfg(test)]
 mod tests_sims;
 mod ukey2;
 mod wire;

@@ -976,6 +976,11 @@ impl<P: Protocol> Accounts<P> {
             if !message.failed() {
                 continue;
             }
+            if live.client.resend(&message).await? {
+                message.sending = Some(Sending::Pending);
+                live.hub.message(message, None)?;
+                continue;
+            }
             let file = match &message.media {
                 None => None,
                 Some(media) => {

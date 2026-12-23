@@ -291,6 +291,13 @@ pub trait Client: Send + Sync {
 
     async fn send(&self, message: Outgoing) -> Result<Sent>;
 
+    /// Has the network itself send a failed message again. `false`: it cannot,
+    /// and the kit sends what it kept of it as a new one.
+    async fn resend(&self, message: &Message) -> Result<bool> {
+        let _ = message;
+        Ok(false)
+    }
+
     /// Marks the chat read up to `newest`; `ids` are the messages newly
     /// read, oldest first.
     async fn read(&self, chat: &str, newest: &Message, read: &[Message]) -> Result<()>;

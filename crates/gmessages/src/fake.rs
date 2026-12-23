@@ -972,6 +972,18 @@ impl World {
         self.account.asks = Some((request.id.clone(), ask.attempt));
     }
 
+    /// A message is another now, and the phone says so.
+    fn changed(&mut self, text: wire::Text) {
+        self.texts.retain(|known| known.id != text.id);
+        self.texts.push(text.clone());
+        self.update(&wire::Update {
+            messages: Some(wire::Messages {
+                messages: vec![text],
+            }),
+            ..Default::default()
+        });
+    }
+
     fn converse(&mut self, ask: &wire::Converse) -> wire::Conversed {
         let numbers: Vec<&str> = ask.numbers.iter().map(|one| one.number.as_str()).collect();
         assert!(ask
@@ -1232,6 +1244,27 @@ impl World {
                     conversation: found.cloned(),
                 }
                 .encode_to_vec()
+            }
+            25 => {
+                let ask = wire::Resend::decode(&body[..]).unwrap();
+                let at = self.texts.iter().position(|text| text.id == ask.message);
+                let mut again = self.texts[at.expect("a message of the phone's")].clone();
+                if again.kind != 4 && !ask.as_rcs {
+                    self.carried.push("again".to_owned());
+                }
+                again.status = Some(wire::Status {
+                    status: if self.no_rcs && ask.as_rcs { 8 } else { 1 },
+                    ..Default::default()
+                });
+                return self.changed(again);
+            }
+            27 => {
+                let ask = wire::FetchMessage::decode(&body[..]).unwrap();
+                let at = self.texts.iter().position(|text| text.id == ask.message);
+                let mut whole = self.texts[at.expect("a message of the phone's")].clone();
+                whole.status.as_mut().unwrap().status = 100;
+                whole.parts = text("", "", "", 0, "It was downloaded").parts;
+                return self.changed(whole);
             }
             15 => ok1,
             other => panic!("the phone was asked {other}"),

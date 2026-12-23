@@ -383,7 +383,8 @@ proves nothing about a real one. In particular:
 - That the phone says when a contact changes: contacts are also read anew at
   every start, so at worst a change shows late.
 - Contacts, new chats, groups, their pictures, and the numbers of the actions:
-  all from what mautrix-gmessages sends. Archiving is our own reading.
+  all from what mautrix-gmessages sends. Archiving is as the
+  code of Google's own web page has it.
 - The emoji: that both sides work out the same one, and that the phone takes
   the older list of emoji (revision 1) we ask for.
 - How long the cookies last. Google may renew them in the browser only, or

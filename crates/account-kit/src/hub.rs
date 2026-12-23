@@ -663,6 +663,9 @@ impl Hub {
             expired: message.expired,
             reactions: shown_reactions(&message.reactions),
             carriage: message.carriage,
+            link_preview: message.link.clone(),
+            location: message.location.clone(),
+            contacts: message.contacts.clone(),
             ..core::Message::default()
         })
     }

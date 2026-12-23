@@ -162,6 +162,10 @@ impl Client for Guard {
         self.client.set_carrier_texts(on).await
     }
 
+    async fn resend(&self, message: &Message) -> Result<bool> {
+        self.client()?.resend(message).await
+    }
+
     async fn phone_book(&self) -> Result<Vec<ContactMatch>> {
         self.client()?.phone_book().await
     }

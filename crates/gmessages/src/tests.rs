@@ -115,7 +115,7 @@ impl Setup {
         self
     }
 
-    async fn messages(&self, chat: &str) -> Vec<Message> {
+    pub async fn messages(&self, chat: &str) -> Vec<Message> {
         self.network
             .messages("a", &format!("a:{chat}"), None)
             .await
@@ -280,6 +280,7 @@ async fn a_failure_on_the_phone_is_said() {
     failed.status = Some(wire::Status {
         status: 8,
         error: "No signal".into(),
+        ..Default::default()
     });
     setup.fake.text(failed);
     let all = setup
@@ -450,7 +451,9 @@ async fn chats_are_muted_and_archived_on_the_phone() {
     archive.set_archived("a", "a:7", true).await.unwrap();
     let asked: Vec<wire::UpdateConversation> = setup.fake.asked(Action::UpdateConversation);
     assert_eq!((asked[0].action, asked[0].conversation.as_str()), (5, "7"));
-    assert_eq!(asked[1].change.as_ref().unwrap().folder, Some(2));
+    archive.set_archived("a", "a:7", false).await.unwrap();
+    let asked: Vec<wire::UpdateConversation> = setup.fake.asked(Action::UpdateConversation);
+    assert_eq!((asked[1].action, asked[2].action), (4, 3));
 }
 
 #[tokio::test]
