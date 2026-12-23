@@ -1251,6 +1251,12 @@ describe('message ids that are not numbers', () => {
     expect(comesAfter(line('2097152', 1), line('1048576', 9), 'telegram')).toBe(
       true,
     )
+    // Discord's are too long for a number, and a message with several files
+    // is a line for each.
+    const [one, two] = ['1500000000000000001', '1500000000000000002']
+    expect(comesAfter(line(two, 1), line(one, 9), 'discord')).toBe(true)
+    expect(comesAfter(line(one, 9), line(two, 1), 'discord')).toBe(false)
+    expect(comesAfter(line(`${one}#1`, 9), line(one, 9), 'discord')).toBe(true)
     // Messenger's numbers say nothing of order.
     expect(
       comesAfter(line('2097152', 1), line('1048576', 9), 'messenger'),

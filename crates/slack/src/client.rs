@@ -90,6 +90,8 @@ static FEATURES: Features = Features {
     // The picture a person has now: Slack keeps no earlier ones.
     photos: true,
     group_members: true,
+    // Slack's own list names every emoji the page has (`emoji.rs`).
+    any_reaction: true,
     // The "Title" of a person's profile. Slack documents no limit.
     own_bio: Some(BioRule {
         limit: None,

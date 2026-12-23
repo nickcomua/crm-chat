@@ -357,6 +357,7 @@
       "Keys"
     ],
     "capabilities": [
+      "anyReaction",
       "delete",
       "deleteForAll",
       "edit",
