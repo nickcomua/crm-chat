@@ -698,6 +698,7 @@ mod tests {
                 "markUnread",
                 "photos",
                 "files",
+                "pictureFiles",
                 "voice",
                 "ghost",
                 "search",

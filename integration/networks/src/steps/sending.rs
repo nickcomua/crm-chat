@@ -189,10 +189,9 @@ async fn chosen_card(w: &World, chat: &str, text: &str, choice: LinkCard) -> Res
         let usual = cards
             .link_card(&w.aid, chat, text, &LinkCard::default())
             .await?;
-        ensure!(
-            usual.is_some_and(|card| card.large != large),
-            "the link has no card, or one of that size without a choice"
-        );
+        let usual = usual.ok_or_else(|| anyhow!("the link has no card"))?;
+        ensure!(usual.resizable, "the link's card has one size alone");
+        ensure!(usual.large != large, "it is of that size without a choice");
     }
     let card = cards
         .link_card(&w.aid, chat, text, &choice)

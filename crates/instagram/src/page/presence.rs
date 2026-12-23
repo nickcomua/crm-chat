@@ -119,6 +119,7 @@ async fn wanted(live: &Weak<Live>) -> bool {
 /// a word.
 async fn stream(live: &Weak<Live>, client: &Client, on: &mut bool) -> Result<End, Error> {
     if !*on && client.activity_is_off().await? {
+        diag!("the account's activity status is off");
         return Ok(End::Off);
     }
     *on = true;
@@ -145,6 +146,7 @@ async fn stream(live: &Weak<Live>, client: &Client, on: &mut bool) -> Result<End
         if stream.started() {
             if online != said {
                 stream.say_active(online).await?;
+                diag!("said to be active: {online}");
                 said = online;
             }
             if !watched.is_empty() && (watched != watching || named.elapsed() > AGAIN) {
@@ -168,6 +170,12 @@ async fn stream(live: &Weak<Live>, client: &Client, on: &mut bool) -> Result<End
                 };
                 for told in told {
                     any = true;
+                    let active = told.seen.iter().filter(|seen| seen.active).count();
+                    diag!(
+                        "told of {} people, {active} active, all: {}",
+                        told.seen.len(),
+                        told.all
+                    );
                     account.saw(told);
                 }
             }

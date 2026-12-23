@@ -526,6 +526,13 @@ pub trait Network: MaybeSendSync {
         kind
     }
 
+    /// A photo or a video can be sent as a file, and is one there: not shown
+    /// as a picture, and not made smaller (`pictureFiles`). A network that
+    /// shows every picture as one, and sends it whole anyway, answers false.
+    fn pictures_as_files(&self) -> bool {
+        true
+    }
+
     /// A file of `kind` arrives with the bytes sent. A network that makes its
     /// own of a kind (Telegram makes every photo a JPEG of its own) answers
     /// false for it: it arrives as the same picture, video or sound, not the

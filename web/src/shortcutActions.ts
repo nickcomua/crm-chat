@@ -102,10 +102,23 @@ const openLines = (model: Model): ReadonlyArray<SentLine> =>
       ),
   })
 
+/** The person's last message. None while it is still being sent: Up would
+ *  edit the one before it. */
 const lastOwn = (model: Model): SentLine | undefined => {
-  const last = openLines(model)
-    .filter(line => line.mine)
-    .at(-1)
+  const chatId = Option.getOrUndefined(model.maybeOpenChatId)
+  const newest =
+    chatId === undefined
+      ? undefined
+      : [...faceFor(model.faces, chatId).lines]
+          .reverse()
+          .find(
+            line =>
+              line.mine &&
+              line.deleted !== true &&
+              line.failed === undefined &&
+              line.service === undefined,
+          )
+  const last = openLines(model).find(line => line === newest)
   return last === undefined ||
     last.poll !== undefined ||
     last.location !== undefined ||

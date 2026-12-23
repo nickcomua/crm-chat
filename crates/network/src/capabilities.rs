@@ -1043,6 +1043,15 @@ pub trait GroupAdmin: MaybeSendSync {
 pub trait Profiles: MaybeSendSync {
     async fn chat_profile(&self, id: &str, chat_id: &str) -> Result<ChatProfile>;
 
+    /// The chat's profile is looked at (`on`), or no longer: until then a
+    /// network that counts who is online in a group only when asked keeps
+    /// counting (`LiveEvent::Headcount`). It marks nothing read. By default
+    /// there is nothing to do.
+    async fn count_online(&self, id: &str, chat_id: &str, on: bool) -> Result<()> {
+        let _ = (id, chat_id, on);
+        Ok(())
+    }
+
     async fn shared_media(
         &self,
         id: &str,

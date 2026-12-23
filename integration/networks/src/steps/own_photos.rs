@@ -94,6 +94,9 @@ async fn adds(w: &mut World, chat: Option<ChatRef>) -> Result<()> {
         .first()
         .map(|photo| photo.id.clone())
         .ok_or_else(|| anyhow!("A added a photo and has none"))?;
+    if chat.is_none() {
+        w.run.up.lock().await.a_photo = Some(id.clone());
+    }
     w.seen.new_photo = Some(NewPhoto { chat, id, before });
     Ok(())
 }
@@ -120,7 +123,11 @@ async fn deletes(w: &mut World, chat: Option<ChatRef>) -> Result<()> {
             .ok_or_else(|| anyhow!("the network has no ownPhotos"))?;
     let photo = new_photo(w, chat.as_ref())?.id.clone();
     let page = match &chat {
-        None => own.delete_own_photo(&w.aid, &photo).await?,
+        None => {
+            let page = own.delete_own_photo(&w.aid, &photo).await?;
+            w.run.up.lock().await.a_photo = None;
+            page
+        }
         Some(chat) => {
             let id = w.a_chat(chat).await?;
             own.delete_chat_photo(&w.aid, &id, &photo).await?

@@ -23,6 +23,7 @@ Feature: Keyboard shortcuts
   @needs:edit
   Scenario: Up edits the last message, from an empty field only
     Given A sends "the last of mine" to the chat with B
+    And "the last of mine" is marked sent
     And A has the chat with B open
     When A presses "ArrowUp" in the message field
     Then the message field reads "the last of mine"

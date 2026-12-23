@@ -1,5 +1,5 @@
-//! Every step of the shared scenarios (`scenarios/*.feature`, not
-//! `ui-only/`) matches exactly one binding, and every binding is a sentence
+//! Every step of the shared scenarios (`scenarios/*.feature`) and of
+//! `live-only/` (not of `ui-only/`) matches exactly one binding, and every binding is a sentence
 //! some scenario uses or `scenarios/STEPS.md` lists. Offline: nothing runs.
 
 use std::collections::BTreeSet;
@@ -12,7 +12,9 @@ use cucumber::feature::Ext as _;
 use cucumber::gherkin::{Feature, GherkinEnv};
 
 fn features() -> Vec<Feature> {
-    parsed(&scenarios_dir())
+    let mut all = parsed(&scenarios_dir());
+    all.extend(parsed(&scenarios_dir().join("live-only")));
+    all
 }
 
 fn parsed(dir: &Path) -> Vec<Feature> {

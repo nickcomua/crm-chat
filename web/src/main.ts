@@ -8107,6 +8107,9 @@ export const backMessage = (model: Model): Option.Option<Message> => {
     return botsBack
   }
   // Over the settings.
+  if (Option.isSome(model.ownPhotos)) {
+    return Option.some(Message.ClosedOwnPhotos())
+  }
   const bioBack = OwnBio.ownBioBack(model)
   if (Option.isSome(bioBack)) {
     return bioBack
@@ -8696,6 +8699,7 @@ export const subscriptions = ({ model }: { readonly model: Model }) => {
     ...tickSubscription(model),
     ...WritingRules.writingSubscriptions(model),
     ...Rooms.roomSubscriptions(model),
+    ...Rooms.countSubscriptions(model),
     ...searchSubscriptions(model),
     ...linkCardSubscriptions(model),
     ...SenderSearch.memberSearchSubscriptions(model),

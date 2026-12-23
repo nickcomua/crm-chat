@@ -68,6 +68,9 @@ enum Command {
         limit: u8,
     },
 
+    /// Takes the account's own picture away.
+    PictureOff,
+
     /// Discord's own search, asked once: how many messages it finds, and when they were sent.
     Search {
         text: String,
@@ -312,6 +315,11 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
                 }
             }
             client.disconnect();
+        }
+        Command::PictureOff => {
+            let client = Client::open_rest(&session_dir).await?;
+            client.set_picture(None).await?;
+            println!("no picture any more");
         }
         Command::Search { text, chat } => {
             let client = Client::open_rest(&session_dir).await?;

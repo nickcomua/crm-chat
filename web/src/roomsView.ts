@@ -752,7 +752,7 @@ const clearView = (
       : null,
     days ? text(panel, 'from', 'From', h, { type: 'date' }) : null,
     days ? text(panel, 'to', 'Up to and with', h, { type: 'date' }) : null,
-    rule?.everyone === true && rule.own
+    rule?.everyone === true && rule.own && (!days || rule.daysEveryone)
       ? ticks(panel, 'For whom', [['everyone', 'For everyone in it']], h)
       : null,
     h.p

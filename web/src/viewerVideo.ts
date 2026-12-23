@@ -171,9 +171,10 @@ const MUTED_PATH = 'M4 9.5h3.5L12 5.5v13l-4.5-4H4zM16 9.5l5 5M21 9.5l-5 5'
 
 // The player fits the viewer's box (its `--tg-viewer-*`, or the screen),
 // and is never smaller than its controls need: a very small video has them
-// under it, not squeezed over its picture.
+// under it, not squeezed over its picture. With a mouse there is the volume
+// bar too, and the small window's button.
 const ROOT =
-  'tg-viewer-video relative flex w-fit min-h-[min(15rem,var(--tg-viewer-h,100dvh))] min-w-[min(18.5rem,var(--tg-viewer-w,100vw))] max-h-[var(--tg-viewer-h,100dvh)] max-w-[var(--tg-viewer-w,100vw)] items-center justify-center outline-none select-none [-webkit-tap-highlight-color:transparent]'
+  'tg-viewer-video relative flex w-fit min-h-[min(15rem,var(--tg-viewer-h,100dvh))] min-w-[min(18.5rem,var(--tg-viewer-w,100vw))] [@media(hover:hover)]:min-w-[min(29rem,var(--tg-viewer-w,100vw))] max-h-[var(--tg-viewer-h,100dvh)] max-w-[var(--tg-viewer-w,100vw)] items-center justify-center outline-none select-none [-webkit-tap-highlight-color:transparent]'
 const VIDEO =
   'tg-viewer-media block max-h-[var(--tg-viewer-h,100dvh)] max-w-[var(--tg-viewer-w,100vw)] object-contain'
 const BIG_PLAY =
@@ -232,7 +233,7 @@ const LEAVE_FULL_PATH = 'M9 4v5H4M20 9h-5V4M15 20v-5h5M4 15h5v5'
 const SMALL_PATH = 'M3.5 5.5h17v13h-17zM12.5 12.5h5.5v3.5h-5.5z'
 // With a mouse only: a phone has keys for it.
 const VOLUME =
-  'tg-viewer-video-volume hidden h-6 w-20 shrink-0 cursor-pointer accent-white [@media(hover:hover)]:block'
+  'tg-viewer-video-volume hidden h-6 w-20 min-w-0 cursor-pointer accent-white [@media(hover:hover)]:block'
 
 const SVG = 'http://www.w3.org/2000/svg'
 
