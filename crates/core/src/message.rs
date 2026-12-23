@@ -100,6 +100,14 @@ pub struct Message {
     /// The way it went, where the network has more than one.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub carriage: Option<crate::Carriage>,
+    /// Not something somebody wrote but what happened in the chat, shown as
+    /// a grey line; its words are in `text` (`service.rs`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub service: Option<crate::ServiceEvent>,
+    /// The name of a kind of message this client cannot show yet ("Story",
+    /// "Checklist"); `text` is what it says besides, or the name again.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub unshown: Option<String>,
 }
 
 /// A message's author. `id` is `user:<id>` or `chat:<id>`; `name` is filled
