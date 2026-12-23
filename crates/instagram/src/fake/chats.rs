@@ -20,6 +20,9 @@ pub struct Group {
 pub fn interop(pk: &str) -> String {
     if pk == ME {
         MY_INTEROP.to_owned()
+    } else if let Some(chat) = pk.strip_prefix('5').filter(|chat| chat.len() == 4) {
+        // The person of a made-up private chat, as its row has them.
+        format!("7{chat}")
     } else {
         format!("8{pk}")
     }
