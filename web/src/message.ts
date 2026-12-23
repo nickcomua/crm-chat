@@ -37,6 +37,7 @@ import { ownPhotoMessages } from './ownPhotosSchema'
 import { peopleMessages } from './people'
 import { contactMessages, placesMessages } from './places'
 import { pollMessages } from './poll'
+import { proxyMessages } from './proxySchema'
 import { scheduleMessages } from './scheduled'
 import { sendPreviewMessages } from './sendPreview'
 import { storyMessages } from './storySchema'
@@ -128,6 +129,8 @@ export const Message = UiSchema.TaggedEnum({
   ...accountPanelMessages,
   // What loads by itself (autoLoad.ts).
   ...autoLoadMessages,
+  // A network's proxies (proxySchema.ts).
+  ...proxyMessages,
   // What goes through the phone's carrier (carriageSchema.ts).
   ...carriageMessages,
   // A long bio in a chat's profile: all of it, or its first lines.

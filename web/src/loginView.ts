@@ -21,6 +21,7 @@ import {
   otherNetworks,
 } from './networkLogin'
 import { networkName } from './networks'
+import { proxyButtons } from './proxy'
 
 const titleClass = 'text-center text-[1.6rem] font-semibold tracking-[-0.02em]'
 
@@ -435,6 +436,21 @@ export const loginScreen = (model: Model, h: Html.H<Message>) => {
                 ),
           }),
           telegram && choosesNetwork(model) ? otherNetworks(model, h) : null,
+          model.login._tag === 'Choosing'
+            ? null
+            : h.div
+                .key('proxies')
+                .children(
+                  proxyButtons(
+                    model,
+                    [
+                      model.login._tag === 'Network'
+                        ? model.login.network
+                        : 'telegram',
+                    ],
+                    h,
+                  ),
+                ),
           loginCancels(model)
             ? action('Cancel', Message.ClickedCancel(), disabled, linkClass, h)
             : null,

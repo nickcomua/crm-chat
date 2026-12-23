@@ -149,6 +149,8 @@ import * as Places from './placesView'
 import { PLAYBACK_RATES, adjacentTrack, currentPlayer, trackOf } from './player'
 import { PollState, initialPolls } from './poll'
 import * as Polls from './pollView'
+import * as Proxies from './proxy'
+import { ProxyPanel } from './proxySchema'
 import { type CustomShown, customEmojiIds, markdownOf } from './richText'
 import * as Scheduling from './schedule'
 import { ScheduleState, initialSchedule } from './scheduled'
@@ -379,6 +381,8 @@ export const Model = Schema.Struct({
   accountPanel: Schema.Option(AccountPanel),
   // The device is on mobile data (autoLoad.ts).
   mobileData: Schema.Boolean,
+  // A network's proxies (proxy.ts).
+  proxyPanel: Schema.Option(ProxyPanel),
   // Who or what each chat is, as last heard: its profile opens with it, and
   // asks again.
   chatInfos: Schema.Record(Schema.String, ProfileInfo),
@@ -3846,6 +3850,7 @@ export const update = AppDef.update({
   // The account's own bio (ownBio.ts).
   ...OwnBio.ownBioUpdates,
   ...Accounts.accountPanelUpdates,
+  ...Proxies.proxyUpdates,
   // What goes through the phone's carrier (carriage.ts).
   ...Carriage.carriageUpdates,
   // The composer's attach menu (attachMenu.ts).
@@ -6344,8 +6349,18 @@ export const update = AppDef.update({
     )
   },
   // A sticker in a chat opens its pack, as in Telegram.
-  // Telegram's links open in the app (join.ts), any other outside.
-  ClickedLink: ($, { url }) => Join.clickedLink($, url),
+  // Telegram's links open in the app (join.ts), any other outside; one that
+  // may be a proxy's is read by the network first.
+  ClickedLink: ($, { url }) =>
+    Option.match(Proxies.proxyLinkOf($.model, url), {
+      onNone: () => Join.clickedLink($, url),
+      onSome: network => $.run(Proxies.ReadProxyLink.make({ network, url })),
+    }),
+  ReadProxyLink: ($, { network, url, proxy }) =>
+    Option.match(proxy, {
+      onNone: () => Join.clickedLink($, url),
+      onSome: found => Proxies.openProxyLink($, network, found),
+    }),
   LoadedCustomEmoji: ($, { accountId, ids, emoji }) => {
     const found = new Map(emoji.map(item => [item.id, item]))
     const next = $.evolve({
@@ -6774,6 +6789,7 @@ export const initialModel: Model = {
   carrierTexts: {},
   ownBio: Option.none(),
   accountPanel: Option.none(),
+  proxyPanel: Option.none(),
   mobileData: false,
   chatInfos: {},
   profile: Option.none(),
@@ -6961,6 +6977,10 @@ export const backMessage = (model: Model): Option.Option<Message> => {
   if (Option.isSome(bioBack)) {
     return bioBack
   }
+  const proxyBack = Proxies.proxyBack(model)
+  if (Option.isSome(proxyBack)) {
+    return proxyBack
+  }
   const panelBack = Accounts.accountPanelBack(model)
   if (Option.isSome(panelBack)) {
     return panelBack
@@ -7130,6 +7150,8 @@ export const view = (h: Html.H<Message>, model: Model) =>
         ? null
         : StoriesView.storyViewer(model, h),
       model.starting || showLogin(model) ? null : mediaViewer(model, h),
+      // Over the login too: a network may be reached only through a proxy.
+      Proxies.proxyDialog(model, h),
       ...(model.starting || showLogin(model)
         ? []
         : [

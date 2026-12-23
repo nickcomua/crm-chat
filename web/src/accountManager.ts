@@ -36,6 +36,7 @@ import {
 } from './networks'
 import { ownBioOn } from './ownBio'
 import { ownPhotosOn } from './ownPhotos'
+import { proxyButtons } from './proxy'
 import type { Account } from './telegram'
 
 type Step = Component.Step<Model, Message, never>
@@ -296,6 +297,7 @@ const networkSection = (model: Model, network: Network, h: Html.H<Message>) =>
             .filter(account => account.network === network)
             .map(account => accountRow(model, account, h)),
         ),
+      ...proxyButtons(model, [network], h),
     )
 
 /** Settings' Accounts tab. */
