@@ -232,6 +232,7 @@
       "Qr"
     ],
     "capabilities": [
+      "anyReaction",
       "delete",
       "deleteForAll",
       "deliveryReceipts",
