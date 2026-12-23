@@ -509,6 +509,44 @@ export const lookedAfter = (model: Model): string => {
   return isTopicList(open) && canInChat(model, forum, 'topicRules') ? forum : ''
 }
 
+/**
+ * Has the network count who is online in a group until the stream ends,
+ * however it ends: also when the start of it failed.
+ */
+export const countingOnline = (
+  accountId: string,
+  chatId: string,
+  call: typeof accountCall = accountCall,
+): Stream.Stream<Message> => {
+  const turn = (on: boolean) =>
+    Effect.ignore(
+      Effect.tryPromise(() => call(accountId, 'count_online', { chatId, on })),
+    )
+  return Stream.callback<Message>(() =>
+    Effect.acquireRelease(turn(true), () => turn(false)),
+  )
+}
+
+/** While a group's profile is open and the app is in front. */
+export const countSubscriptions = (model: Model) => {
+  const chatId = Option.match(model.profile, {
+    onNone: () => '',
+    onSome: profile => profile.chatId,
+  })
+  const accountId = accountOfChat(model.accounts, chatId)?.id
+  return accountId === undefined ||
+    model.fixturePreview ||
+    !model.visible ||
+    kindOf(model, chatId) !== 'Group' ||
+    !canInChat(model, chatId, 'profile')
+    ? []
+    : [
+        Subscription.make('count-online', [accountId, chatId], () =>
+          countingOnline(accountId, chatId),
+        ),
+      ]
+}
+
 /** Asks what the account may do in the chat it looks after. */
 export const roomSubscriptions = (model: Model) => {
   const chatId = lookedAfter(model)
@@ -717,8 +755,14 @@ type Change = {
   readonly then: RoomThen
 }
 
-/** What the form's button changes; undefined while the form is not whole. */
-export const submission = (panel: RoomPanel): Change | undefined => {
+/**
+ * What the form's button changes; undefined while the form is not whole.
+ * `clear` is what the account may do with the chat's history.
+ */
+export const submission = (
+  panel: RoomPanel,
+  clear?: ClearRule,
+): Change | undefined => {
   const { chatId, fields, picks, was } = panel
   const field = (name: string) => (fields[name] ?? '').trim()
   const changed = (name: string) => field(name) !== (was[name] ?? '').trim()
@@ -812,8 +856,10 @@ export const submission = (panel: RoomPanel): Change | undefined => {
       }
     }
     case 'clear': {
-      const everyone = picks.includes('everyone')
-      if (field('what') !== 'days') {
+      const days = field('what') === 'days'
+      const everyone =
+        picks.includes('everyone') && (!days || clear?.daysEveryone === true)
+      if (!days) {
         return {
           calls: [call('clear_history', { from: 0, to: 0, everyone })],
           then: 'Close',
@@ -1378,7 +1424,7 @@ export const roomUpdates = (steps: RoomSteps) => ({
             }),
           )
     }
-    const change = submission(panel)
+    const change = submission(panel, clearRule($.model, panel.chatId))
     return change === undefined ? $ : send($, change)
   },
   PressedRoom: ($: Step, change: Of<'PressedRoom'>): Step => send($, change),

@@ -8688,6 +8688,7 @@ export const subscriptions = ({ model }: { readonly model: Model }) => {
     ...tickSubscription(model),
     ...WritingRules.writingSubscriptions(model),
     ...Rooms.roomSubscriptions(model),
+    ...Rooms.countSubscriptions(model),
     ...searchSubscriptions(model),
     ...linkCardSubscriptions(model),
     ...SenderSearch.memberSearchSubscriptions(model),

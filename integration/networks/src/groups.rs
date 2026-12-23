@@ -391,7 +391,15 @@ async fn leave(other: &Other, title: &str) -> Result<()> {
     Ok(())
 }
 
-/// Takes down the groups earlier runs made and left behind.
+/// Whether `CRM_CHAT_KEEP_GROUPS` (parts of titles, `a|b`) asks to leave an
+/// earlier run's group alone: another may still be looking at it.
+fn is_kept(title: &str, keep: &str) -> bool {
+    keep.split('|')
+        .any(|part| !part.is_empty() && title.contains(part))
+}
+
+/// Takes down the groups earlier runs made and left behind, but those
+/// [`is_kept`] names.
 async fn sweep_leftovers(run: &Run) {
     let rows = match run.a.chat_previews(&run.a_id).await {
         Ok(rows) => rows,
@@ -405,6 +413,11 @@ async fn sweep_leftovers(run: &Run) {
         if !made || !is_made_title(&row.title) {
             continue;
         }
+        let keep = std::env::var("CRM_CHAT_KEEP_GROUPS").unwrap_or_default();
+        if is_kept(&row.title, &keep) {
+            println!("  leaving {:?}, as asked", row.title);
+            continue;
+        }
         println!("  taking down {:?}, left by an earlier run", row.title);
         if let Err(error) = take_down(run, &row.title, Some(&row.id)).await {
             println!("    it stays: {error:#}");
@@ -414,7 +427,17 @@ async fn sweep_leftovers(run: &Run) {
 
 #[cfg(test)]
 mod tests {
-    use super::{is_made_title, title_for};
+    use super::{is_kept, is_made_title, title_for};
+
+    #[test]
+    fn a_group_another_needs_is_left_alone() {
+        let title = "Read by all (crm-chat rcs6t4)";
+        assert!(is_kept(title, "rcs6t4"));
+        assert!(is_kept(title, "Other|Read by all"));
+        assert!(!is_kept(title, "Other"));
+        assert!(!is_kept(title, ""));
+        assert!(!is_kept(title, "|"));
+    }
 
     #[test]
     fn made_titles_are_known_again() {

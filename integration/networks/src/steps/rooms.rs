@@ -5,11 +5,12 @@
 //! side is read from B's account. The run takes what it made down at its
 //! end (`crate::groups`).
 
+use std::collections::BTreeMap;
 use std::time::Duration;
 
 use anyhow::{anyhow, bail, ensure, Context as _, Result};
 use crm_chat_core::{
-    AdminRight, Audience, CardKind, FolderRules, ForumTopic, Joined, LinkRules, Member,
+    AdminRight, Audience, CardKind, Folder, FolderRules, ForumTopic, Joined, LinkRules, Member,
     MemberFilter, Message, PrivacyKey, PrivacyRule, Role,
 };
 use crm_chat_network::{user_id, Joining, Moderation, PinChats};
@@ -21,17 +22,24 @@ use crate::sentence::ChatRef;
 use crate::world::World;
 
 /// How long a change may take to be seen.
-const HEARD: Duration = Duration::from_secs(30);
+pub(super) const HEARD: Duration = Duration::from_secs(30);
 
 /// What a scenario of these made, until its later steps need it.
 #[derive(Debug, Default)]
 pub struct Kept {
-    link: Option<String>,
-    folder: Option<i32>,
+    pub(super) link: Option<String>,
+    /// The folders, by name.
+    folders: BTreeMap<String, i32>,
+    /// A's folders before the first of them, where the network told them.
+    pub(super) folders_before: Option<Vec<Folder>>,
+    /// The public channel A looks at, and the icon it gave a topic
+    /// (`steps/live_rooms.rs`).
+    pub(super) looked_at: Option<String>,
+    pub(super) icon: Option<String>,
 }
 
 /// The capability a scenario's tag promised.
-fn has<'a, T: ?Sized>(capability: Option<&'a T>, name: &str) -> Result<&'a T> {
+pub(super) fn has<'a, T: ?Sized>(capability: Option<&'a T>, name: &str) -> Result<&'a T> {
     capability.ok_or_else(|| anyhow!("the network has no {name}"))
 }
 
@@ -39,16 +47,16 @@ fn runs(w: &World) -> Result<&dyn Moderation> {
     has(w.a.moderation(), "moderation")
 }
 
-fn joins(w: &World) -> Result<&dyn Joining> {
+pub(super) fn joins(w: &World) -> Result<&dyn Joining> {
     has(w.a.joining(), "join")
 }
 
-fn group(a: &Args, at: usize) -> ChatRef {
+pub(super) fn group(a: &Args, at: usize) -> ChatRef {
     ChatRef::Group(a.text(at).to_owned())
 }
 
 /// B's id, as A's account may be told it.
-async fn b_user(w: &World) -> Result<String> {
+pub(super) async fn b_user(w: &World) -> Result<String> {
     has(w.b_other.network.group_admin(), "groupAdmin")?
         .own_user_id(&w.b_other.id)
         .await
@@ -57,7 +65,7 @@ async fn b_user(w: &World) -> Result<String> {
 
 /// Whether a member is B. Instagram's messages know people by another id
 /// than its members' list does: then the name says it.
-fn is_b(w: &World, member: &Member, user: &str) -> bool {
+pub(super) fn is_b(w: &World, member: &Member, user: &str) -> bool {
     user_id(&member.user.id) == user_id(user)
         || (!w.b_name().is_empty() && !member.own && member.user.name == w.b_name())
 }
@@ -158,7 +166,7 @@ pub async fn b_is_out(w: &mut World, a: Args) -> Result<()> {
     })
 }
 
-async fn set_role(w: &World, chat: &ChatRef, role: Role) -> Result<()> {
+pub(super) async fn set_role(w: &World, chat: &ChatRef, role: Role) -> Result<()> {
     let user = b_user(w).await?;
     let id = w.a_chat(chat).await?;
     Ok(runs(w)?.set_role(&w.aid, &id, &user, role).await?)
@@ -176,7 +184,6 @@ pub async fn makes_admin(w: &mut World, a: Args, called: bool) -> Result<()> {
     runs(w)?.set_tag(&w.aid, &id, &user, a.text(1)).await?;
     Ok(())
 }
-
 
 pub async fn makes_plain(w: &mut World, a: Args) -> Result<()> {
     set_role(w, &group(&a, 0), Role::Member).await
@@ -409,7 +416,7 @@ pub async fn gone_for_both(w: &mut World, a: Args) -> Result<()> {
 
 // Topics.
 
-async fn topic(w: &World, name: &str, forum: &str) -> Result<(String, ForumTopic)> {
+pub(super) async fn topic(w: &World, name: &str, forum: &str) -> Result<(String, ForumTopic)> {
     let id = w.a_chat(&ChatRef::Group(forum.to_owned())).await?;
     let page = has(w.a.forums(), "forums")?
         .forum_topics(&w.aid, &id, None)
@@ -473,6 +480,9 @@ pub async fn topic_is(w: &mut World, a: Args, pinned: bool) -> Result<()> {
 
 pub async fn makes_folder(w: &mut World, a: Args) -> Result<()> {
     let chat = w.a_chat(&a.chat(1)?).await?;
+    if w.room.folders_before.is_none() {
+        w.room.folders_before = super::live_rooms::folders(w).ok();
+    }
     let rules = FolderRules {
         title: a.text(0).into(),
         chats: vec![chat],
@@ -481,18 +491,18 @@ pub async fn makes_folder(w: &mut World, a: Args) -> Result<()> {
     let folder = has(w.a.edit_folders(), "editFolders")?
         .save_folder(&w.aid, None, &rules)
         .await?;
-    w.room.folder = Some(folder);
+    w.run.up.lock().await.a_folders.push(folder);
+    w.room.folders.insert(a.text(0).to_owned(), folder);
     Ok(())
 }
 
-fn folder(w: &World) -> Result<i32> {
-    w.room
-        .folder
-        .ok_or_else(|| anyhow!("A made no folder in this scenario"))
+pub(super) fn folder(w: &World, name: &str) -> Result<i32> {
+    let folder = w.room.folders.get(name).copied();
+    folder.ok_or_else(|| anyhow!("A made no folder {name:?} in this scenario"))
 }
 
 pub async fn in_folder(w: &mut World, a: Args) -> Result<()> {
-    let folder = folder(w)?;
+    let folder = folder(w, a.text(1))?;
     let chat = a.chat(0)?;
     eventually!(HEARD, {
         let row = w.row(&chat).await?;
@@ -509,16 +519,18 @@ pub async fn in_folder(w: &mut World, a: Args) -> Result<()> {
     })
 }
 
-pub async fn deletes_folder(w: &mut World, _: Args) -> Result<()> {
-    let folder = folder(w)?;
+pub async fn deletes_folder(w: &mut World, a: Args) -> Result<()> {
+    let folder = folder(w, a.text(0))?;
     has(w.a.edit_folders(), "editFolders")?
         .delete_folder(&w.aid, folder)
         .await?;
+    let mut up = w.run.up.lock().await;
+    up.a_folders.retain(|known| *known != folder);
     Ok(())
 }
 
-pub async fn no_folder(w: &mut World, _: Args) -> Result<()> {
-    let folder = folder(w)?;
+pub async fn no_folder(w: &mut World, a: Args) -> Result<()> {
+    let folder = folder(w, a.text(0))?;
     eventually!(HEARD, {
         let row = w.row(&ChatRef::Direct).await?;
         ensure!(!row.folders.contains(&folder), "the chat is still in it");

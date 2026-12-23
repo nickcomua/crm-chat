@@ -49,6 +49,22 @@ the one before. The ways there:
   Telegram, and the panel says its reason.
 - Removing someone (`Role::Left`) lets them come back; banning does not.
 - Clearing a channel goes for everyone, as Telegram has no other way.
+- Some days can be cleared in a private chat (for both, too) and in a small
+  group (for oneself alone, `ClearRule::days_everyone`). Telegram refuses it in
+  a supergroup.
+- Telegram's client counts who is online only in a chat it has open. So while
+  a group's profile is open and the app is in front, the page has it counted
+  (`Profiles::count_online`): `openChat`, and `closeChat` when the profile
+  closes, the account goes, or the app goes to the back. Neither marks anything
+  read or shows the account online (`viewMessages` and the option `online` do),
+  so ghost mode stays whole. The client counts the openings: a chat open for
+  another reason stays open.
+
+## Not tried live, on purpose
+
+A public address (item 19) and a birthday (item 25) are seen by strangers: an
+address of a test group could be found by anyone, and a birthday shows on the
+account's own profile. Both stay checked on the mock only.
 
 ## Checked
 
