@@ -1,5 +1,4 @@
 import * as Array from 'effect/Array'
-import * as Option from 'effect/Option'
 import * as Redacted from 'effect/Redacted'
 import type { Html } from 'effect/ui/html'
 import { Button } from 'effect/ui/kit'
