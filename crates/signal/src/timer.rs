@@ -5,10 +5,12 @@
 //! The time runs from when a message is read, for one's own from when it was
 //! sent, as Signal counts it. A file that comes with a timer is fetched when
 //! the message comes, without waiting for a tap: the sender may take it off
-//! Signal's server, which drops it after some weeks anyway.
+//! Signal's server, which drops it after some weeks anyway. A new voice message
+//! is fetched as well: only its file says how long it is.
 
 use crm_chat_account_kit::model::Message;
 use crm_chat_account_kit::Hub;
+use crm_chat_core::MediaKind;
 use crm_chat_network::Result;
 use serde_json::json;
 
@@ -85,11 +87,16 @@ pub fn sweep(hub: &Hub, now: i64) -> Result<()> {
     hub.keep(EXPIRING, &json!(left).to_string())
 }
 
-/// Notes that the file of a message with a timer is to be fetched.
-pub fn want_file(hub: &Hub, message: &Message) -> Result<()> {
-    let (Some(_), Some(media)) = (seconds(message), &message.media) else {
+/// Notes that the file of a message with a timer is to be fetched, or of a
+/// voice message that is `new` and does not say its length.
+pub fn want_file(hub: &Hub, message: &Message, new: bool) -> Result<()> {
+    let Some(media) = &message.media else {
         return Ok(());
     };
+    let unmeasured = new && media.kind == MediaKind::Voice && media.duration == 0;
+    if seconds(message).is_none() && !unmeasured {
+        return Ok(());
+    }
     let mut fetching = list::<(i32, u32)>(hub, FETCHING);
     if fetching.iter().any(|(file, _)| *file == media.file) || hub.has_file(media.file)? {
         return Ok(());
@@ -120,7 +127,6 @@ pub fn tried(hub: &Hub, file: i32, here: bool) -> Result<()> {
 mod tests {
     use super::*;
     use crm_chat_account_kit::model::Media;
-    use crm_chat_core::MediaKind;
 
     const CHAT: &str = "ann";
 
@@ -220,19 +226,19 @@ mod tests {
         let hub = &kept.hub;
         let first = message(hub, "5-ann");
         let file = file_of(&first);
-        want_file(hub, &first).expect("noted");
-        want_file(hub, &first).expect("once");
+        want_file(hub, &first, true).expect("noted");
+        want_file(hub, &first, true).expect("once");
         assert_eq!(wanted(hub), [file]);
         tried(hub, file, false).expect("failed");
         assert_eq!(wanted(hub), [file]);
         hub.put_file(file, b"jpg").expect("written");
         tried(hub, file, true).expect("here");
         assert!(wanted(hub).is_empty());
-        want_file(hub, &first).expect("here already");
+        want_file(hub, &first, true).expect("here already");
         assert!(wanted(hub).is_empty());
 
         let never = message(hub, "6-ann");
-        want_file(hub, &never).expect("noted");
+        want_file(hub, &never, true).expect("noted");
         for _ in 0..TRIES {
             assert_eq!(wanted(hub), [file_of(&never)]);
             tried(hub, file_of(&never), false).expect("failed");
@@ -243,7 +249,14 @@ mod tests {
             extra: serde_json::Value::Null,
             ..message(hub, "7-ann")
         };
-        want_file(hub, &plain).expect("no timer");
+        want_file(hub, &plain, true).expect("no timer");
         assert!(wanted(hub).is_empty());
+
+        let mut voice = plain;
+        voice.media.as_mut().expect("a file").kind = MediaKind::Voice;
+        want_file(hub, &voice, false).expect("from history");
+        assert!(wanted(hub).is_empty());
+        want_file(hub, &voice, true).expect("noted");
+        assert_eq!(wanted(hub), [file_of(&voice)]);
     }
 }

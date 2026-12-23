@@ -26,7 +26,7 @@ use rand::RngCore;
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 
-use crate::client::{say, Worker};
+use crate::client::{say, Worker, PROFILE_WAIT};
 use crate::convert::BASE64;
 use crate::groups::not_read;
 use crate::phone;
@@ -248,7 +248,7 @@ impl Worker {
     }
 
     /// The picture in the chat with oneself.
-    fn own_picture(&self, path: Option<&str>) -> Result<()> {
+    pub(crate) fn own_picture(&self, path: Option<&str>) -> Result<()> {
         let me = self.hub.me().to_owned();
         if self.hub.find_chat(&me)?.is_none() {
             return Ok(());
@@ -273,6 +273,7 @@ impl Worker {
     }
 
     pub(crate) async fn own_details(&self) -> Result<OwnDetails> {
+        self.look_at(self.me, PROFILE_WAIT).await;
         let mut manager = self.manager().await.map_err(|error| say(&error))?;
         let own = Box::pin(manager.retrieve_profile()).await;
         let name = own.map_err(|error| say(&error))?.name;

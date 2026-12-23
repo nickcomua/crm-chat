@@ -176,7 +176,12 @@ impl Worker {
             }
             Ok(actions)
         };
-        let (mut group, change) = self.make_change(key, &make).await?;
+        let (mut group, change) = match self.make_change(key, &make).await {
+            Ok(made) => made,
+            // Somebody had taken this account out: that was only not known.
+            Err(_) if self.store.is_group_left(key).await.unwrap_or(false) => return Ok(()),
+            Err(error) => return Err(error),
+        };
         // The rest are told with the group as it is without this account,
         // which may not look at it any more.
         group.version += 1;
