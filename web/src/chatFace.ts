@@ -529,6 +529,7 @@ export type ChatFace = {
   readonly readInbox?: string | undefined
   readonly readOutbox?: string | undefined
   readonly history?: HistoryState | undefined
+  readonly historyError?: string | undefined
   readonly newer?: 'Idle' | 'Loading' | undefined
   readonly forum?: boolean | undefined
   readonly thread?: string | undefined
