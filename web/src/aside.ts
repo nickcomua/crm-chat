@@ -515,6 +515,7 @@ export const LoadStatusText = Command.make(
 const open = ($: Step, aside: Aside): Step =>
   $.evolve({
     aside: Option.some(aside),
+    menuOpen: false,
     chatMenu: Option.none(),
     headerMenuOpen: false,
     messageMenu: Option.none(),
