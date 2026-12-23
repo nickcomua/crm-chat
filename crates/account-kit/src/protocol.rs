@@ -21,6 +21,9 @@ use tokio::sync::watch;
 use crate::hub::Hub;
 use crate::model::Message;
 
+/// Told how far a transfer is: so many bytes, of so many.
+pub type Far = Arc<dyn Fn(i64, i64) + Send + Sync>;
+
 /// Whom a message can be deleted for.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum DeleteScope {
@@ -996,6 +999,12 @@ pub trait Client: Send + Sync {
 
     /// Fetches the file a [`Hub::file`] was given `source` for.
     async fn download(&self, source: &serde_json::Value) -> Result<Vec<u8>>;
+
+    /// The same, telling how far it is where the client can.
+    async fn download_told(&self, source: &serde_json::Value, far: Far) -> Result<Vec<u8>> {
+        let _ = far;
+        self.download(source).await
+    }
 
     /// Ends the login at the network, as far as this client may.
     async fn logout(&self) -> Result<()>;
