@@ -393,8 +393,7 @@ mod tests {
     /// A checked build seeds what a release build does.
     #[test]
     fn a_heavy_world_is_seeded() {
-        let root =
-            std::env::temp_dir().join(format!("crm-chat-mock-heavy-{}", std::process::id()));
+        let root = std::env::temp_dir().join(format!("crm-chat-mock-heavy-{}", std::process::id()));
         let network = MockNetwork::posing_as(root, Network::Telegram);
         network.reset(&crate::Setup::default());
         let heavy = Heavy {
@@ -406,12 +405,15 @@ mod tests {
             short: 3,
             topics: 40,
         };
-        network.write(|state| {
-            let topics = |state: &State| state.world.chats[keys::FORUM].topics.len();
-            let before = topics(state);
-            state.seed_heavy(&heavy).expect("seeded");
-            assert_eq!(topics(state), before + 40);
-            assert_eq!(state.world.chats["h0"].messages.len(), 20);
-        });
+        network
+            .write(|state| {
+                let topics = |state: &State| state.world.chats[keys::FORUM].topics.len();
+                let before = topics(state);
+                state.seed_heavy(&heavy).expect("seeded");
+                assert_eq!(topics(state), before + 40);
+                assert_eq!(state.world.chats["h0"].messages.len(), 20);
+                Ok(())
+            })
+            .expect("seeded");
     }
 }
