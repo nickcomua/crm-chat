@@ -263,6 +263,10 @@ impl Protocol for Signal {
         crm_chat_core::Network::Signal
     }
 
+    fn blocks(&self) -> bool {
+        false
+    }
+
     fn features(&self) -> &'static Features {
         &FEATURES
     }

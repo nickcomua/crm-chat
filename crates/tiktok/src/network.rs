@@ -28,16 +28,13 @@
 //! [`sendable`]: Network::sendable
 
 use crm_chat_core::{
-    Account, AuthStep, Chat, ChatPreview, Connection, LiveEvent, MediaKind, Message, MessageActions, Person,
-    PersonAction, PhotoPage,
-    PushAddress, SendOptions, Upload,
+    Account, AuthStep, Chat, ChatPreview, Connection, LiveEvent, MediaKind, Message,
+    MessageActions, Person, PersonAction, PhotoPage, PushAddress, SendOptions, Upload,
 };
 use crm_chat_network::paste::{self, Wanted};
 use crm_chat_network::{
     Deletes, Error, GroupAdmin, LoginInput, LoginKind, LoginMethod, LoginPage, Network, People,
-    ProfilePhotos, Resend,
-    Result,
-    WindowLogin,
+    ProfilePhotos, Resend, Result, WindowLogin,
 };
 
 use crate::page::{self, valid_id, Accounts};
@@ -192,9 +189,9 @@ impl Network for Accounts {
                     .await?
                     .ok_or_else(|| paste::refused(wanted.name))
             }
-            LoginMethod::Qr | LoginMethod::Phone { .. } => {
-                Err(Error::new("TikTok logs in on its own page, or with a pasted session"))
-            }
+            LoginMethod::Qr | LoginMethod::Phone { .. } => Err(Error::new(
+                "TikTok logs in on its own page, or with a pasted session",
+            )),
         }
     }
 
@@ -421,16 +418,21 @@ impl Resend for Accounts {
     }
 }
 
-
 /// Who the people in the chats are, as TikTok's IM names them. Finding
 /// anyone else and following are TikTok's signed web calls, never tried from
 /// this app (no live runs on TikTok): they say so.
 #[cfg_attr(not(target_os = "emscripten"), crm_chat_network::async_trait)]
 #[cfg_attr(target_os = "emscripten", crm_chat_network::async_trait(?Send))]
 impl People for Accounts {
+    fn blocks(&self) -> bool {
+        false
+    }
+
     async fn find_people(&self, id: &str, _query: &str) -> Result<Vec<Person>> {
         valid_id(id)?;
-        Err(Error::new("Finding people on TikTok is not here yet: search in TikTok itself"))
+        Err(Error::new(
+            "Finding people on TikTok is not here yet: search in TikTok itself",
+        ))
     }
 
     async fn person(&self, id: &str, user: &str) -> Result<Person> {
@@ -441,9 +443,17 @@ impl People for Accounts {
         Ok(Accounts::person_of_chat(self, id, chat_id).await?)
     }
 
-    async fn relate(&self, id: &str, _user: &str, _action: PersonAction, _note: &str) -> Result<Person> {
+    async fn relate(
+        &self,
+        id: &str,
+        _user: &str,
+        _action: PersonAction,
+        _note: &str,
+    ) -> Result<Person> {
         valid_id(id)?;
-        Err(Error::new("Following and blocking on TikTok are done in TikTok itself for now"))
+        Err(Error::new(
+            "Following and blocking on TikTok are done in TikTok itself for now",
+        ))
     }
 
     async fn people_asking(&self, id: &str) -> Result<Vec<Person>> {
@@ -469,7 +479,12 @@ impl ProfilePhotos for Accounts {
         Ok(Accounts::profile_photos(self, id, user).await?)
     }
 
-    async fn chat_photos(&self, id: &str, _chat_id: &str, _from: Option<&str>) -> Result<PhotoPage> {
+    async fn chat_photos(
+        &self,
+        id: &str,
+        _chat_id: &str,
+        _from: Option<&str>,
+    ) -> Result<PhotoPage> {
         valid_id(id)?;
         Ok(PhotoPage::default())
     }
@@ -531,7 +546,10 @@ mod tests {
         assert!(network.sendable().is_empty());
         let capabilities = network.capabilities();
         // The page's row for TikTok (`web/src/networks.ts`).
-        assert_eq!(capabilities.page_features(), ["groupAdmin", "people", "profilePhotos", "resend"]);
+        assert_eq!(
+            capabilities.page_features(),
+            ["groupAdmin", "people", "profilePhotos", "resend"]
+        );
         for name in ["delete", "resend", "loginWindow", "readReceipts", "groups"] {
             assert!(capabilities.has(name), "{name}");
         }

@@ -7,10 +7,11 @@
     ],
     "capabilities": [
       "albums",
+      "blocking",
       "closePolls",
       "delete",
-      "deleteForAll",
       "deleteChat",
+      "deleteForAll",
       "edit",
       "files",
       "forums",
@@ -65,6 +66,7 @@
     ],
     "capabilities": [
       "archive",
+      "blocking",
       "carrierTexts",
       "delete",
       "deleteChat",
@@ -252,10 +254,11 @@
     ],
     "capabilities": [
       "archive",
+      "blocking",
       "contacts",
       "delete",
-      "deleteForAll",
       "deleteChat",
+      "deleteForAll",
       "deliveryReceipts",
       "edit",
       "files",
@@ -294,6 +297,7 @@
       "Keys"
     ],
     "capabilities": [
+      "blocking",
       "delete",
       "deleteChat",
       "groups",

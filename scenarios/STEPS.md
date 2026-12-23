@@ -603,7 +603,8 @@ From the vocabulary:
 | `writeRules` | say what this account may write in a chat: nothing, not this kind, slow mode's wait | `WriteRules` |
 | `moderation` | change what others may do in a group or channel: make an admin, limit, remove, slow mode | `Moderation` |
 | `groupAdmin` | make a group with chosen people, leave it, delete one A owns | `GroupAdmin` |
-| `people` | find people, ask to be friends, follow, block, answer those who ask, a chat with anyone | `People` |
+| `blocking` | block someone and unblock them (Instagram, Messenger and TikTok do it only in their own apps) | `People::blocks` |
+| `people` | find people, ask to be friends, follow, answer those who ask, a chat with anyone | `People` |
 
 Also in the vocabulary, for behaviour and for the test environment:
 

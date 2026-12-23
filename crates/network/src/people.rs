@@ -41,6 +41,11 @@ pub trait People: MaybeSendSync {
         note: &str,
     ) -> Result<Person>;
 
+    /// Whether [`relate`](Self::relate) can block someone and unblock them.
+    fn blocks(&self) -> bool {
+        true
+    }
+
     /// Those who asked this account to be friends or to follow it, and
     /// those it asked: `Asks` and `Asked`.
     async fn people_asking(&self, id: &str) -> Result<Vec<Person>>;

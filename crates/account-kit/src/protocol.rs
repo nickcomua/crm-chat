@@ -381,6 +381,11 @@ pub trait Client: Send + Sync {
         Err(Error::unsupported(v::PEOPLE))
     }
 
+    /// Whether [`relate`](Self::relate) can block someone and unblock them.
+    fn blocks(&self) -> bool {
+        true
+    }
+
     async fn people_asking(&self) -> Result<Vec<Person>> {
         Ok(Vec::new())
     }

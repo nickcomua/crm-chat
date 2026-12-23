@@ -196,6 +196,7 @@ async fn pass(
     turn: Option<&'static str>,
 ) -> Outcome {
     let capabilities = run.capabilities.clone();
+    let cannot = run.config.cannot.clone();
     let skipped: Arc<Mutex<Vec<Skipped>>> = Arc::default();
     set_current(Some(run));
     let any = Regex::new("^.*$").expect("valid");
@@ -268,7 +269,10 @@ async fn pass(
                 }
                 let missing: Vec<String> = needs(tags)
                     .into_iter()
-                    .filter(|need| !capabilities.has(need))
+                    .filter_map(|need| match cannot.get(&need) {
+                        Some(why) => Some(format!("{need} ({why})")),
+                        None => (!capabilities.has(&need)).then_some(need),
+                    })
                     .collect();
                 if missing.is_empty() {
                     return true;

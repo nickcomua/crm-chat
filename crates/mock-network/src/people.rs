@@ -21,7 +21,7 @@ use std::collections::BTreeSet;
 
 use async_trait::async_trait;
 use crm_chat_core::{ChatKind, ChatPreview, Person, PersonAction, Relation};
-use crm_chat_network::{Error, People, Result};
+use crm_chat_network::{vocabulary as v, Error, People, Result};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
@@ -320,6 +320,10 @@ fn rank(found: &Someone, query: &str) -> Option<u8> {
 
 #[async_trait]
 impl People for MockNetwork {
+    fn blocks(&self) -> bool {
+        self.has(v::BLOCKING)
+    }
+
     async fn find_people(&self, id: &str, query: &str) -> Result<Vec<Person>> {
         self.read(|state| {
             Self::signed_in(state, id)?;

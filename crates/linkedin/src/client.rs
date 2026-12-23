@@ -116,6 +116,10 @@ impl Protocol for LinkedIn {
         crm_chat_core::Network::LinkedIn
     }
 
+    fn blocks(&self) -> bool {
+        false
+    }
+
     fn features(&self) -> &'static Features {
         &FEATURES
     }
