@@ -754,7 +754,7 @@ From the vocabulary:
 | `matchContacts` | say which of A's address book contacts are on it, by their numbers | `MatchContacts` |
 | `scheduled` | schedule, reschedule, send now, delete, send when online | `Scheduling` |
 | `stickers` | sticker packs: send, add, remove | `Stickers` |
-| `stickerPacks` | packs anyone can find by name, add and remove (Telegram's; not a server's or an account's own stickers) | `Stickers::public_packs` |
+| `stickerPacks` | packs anyone can find by name, add and remove (Telegram's, WhatsApp's; not a server's or an account's own stickers) | `Stickers::public_packs` |
 | `customEmoji` | custom emoji from sticker packs in text | `CustomEmojis` |
 | `forums` | forums with topics as their own threads | `Forums` |
 | `comments` | comments under channel posts | `Comments` |

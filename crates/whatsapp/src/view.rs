@@ -223,6 +223,10 @@ pub fn message(db: &Db<'_>, row: &MessageRow, kind: ChatKind) -> rusqlite::Resul
         }),
         None => None,
     };
+    let mut media = content::media_of(&body);
+    if let Some(media) = &mut media {
+        media.set = crate::packs::set_of(db, &body)?;
+    }
     Ok(Message {
         id: row.id.clone(),
         chat_id: row.chat.clone(),
@@ -238,7 +242,7 @@ pub fn message(db: &Db<'_>, row: &MessageRow, kind: ChatKind) -> rusqlite::Resul
         outgoing: row.from_me,
         date: row.ts,
         sender,
-        media: content::media_of(&body),
+        media,
         reply,
         reactions: reactions(db, &row.chat, &row.id)?,
         album: content::album(&body),

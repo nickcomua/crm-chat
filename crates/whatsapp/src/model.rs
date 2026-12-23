@@ -224,6 +224,9 @@ pub struct Media {
     /// Shown once, then gone ("view once").
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub view_once: bool,
+    /// The pack a sticker is from (`packs.rs`), once it is known.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub set: Option<String>,
 }
 
 /// A link's card in a message (`cards.rs`).
@@ -413,6 +416,11 @@ pub enum Update {
     /// A message is as before but for its star, its card or its buttons:
     /// this account starred it, or someone answered the event it is.
     Extras {
+        message: Box<Message>,
+    },
+    /// A message is as before but for its media: the pack of the sticker it
+    /// is became known.
+    Media {
         message: Box<Message>,
     },
     /// A poll's votes changed.

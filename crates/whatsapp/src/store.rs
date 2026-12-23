@@ -179,7 +179,51 @@ CREATE TABLE IF NOT EXISTS sticker (
     received INTEGER NOT NULL DEFAULT 0,
     body BLOB NOT NULL
 );
+-- Sticker packs (`packs.rs`): `at` when it was last read, `added` when this
+-- device added it (NULL: only seen), `body` the message it came as (NULL:
+-- one of WhatsApp's own).
+CREATE TABLE IF NOT EXISTS sticker_pack (
+    id TEXT PRIMARY KEY,
+    title TEXT NOT NULL,
+    at INTEGER NOT NULL,
+    added INTEGER,
+    body BLOB
+) WITHOUT ROWID;
+CREATE TABLE IF NOT EXISTS pack_sticker (
+    pack TEXT NOT NULL,
+    place INTEGER NOT NULL,
+    hash TEXT NOT NULL,
+    emoji TEXT NOT NULL,
+    PRIMARY KEY (pack, place)
+) WITHOUT ROWID;
+CREATE INDEX IF NOT EXISTS pack_sticker_by_hash ON pack_sticker (hash);
+-- The pack a sticker's own file names, '' for none.
+CREATE TABLE IF NOT EXISTS sticker_from (
+    hash TEXT PRIMARY KEY,
+    pack TEXT NOT NULL
+) WITHOUT ROWID;
 "#;
+
+/// A sticker pack as stored.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PackRow {
+    pub id: String,
+    pub title: String,
+    pub at: i64,
+    pub added: bool,
+    /// The message it came as; none for one of WhatsApp's own.
+    pub body: Option<Vec<u8>>,
+}
+
+fn pack_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<PackRow> {
+    Ok(PackRow {
+        id: row.get(0)?,
+        title: row.get(1)?,
+        at: row.get(2)?,
+        added: row.get(3)?,
+        body: row.get(4)?,
+    })
+}
 
 /// One chat as stored.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -1543,7 +1587,8 @@ impl Db<'_> {
              VALUES (?1, ?2, coalesce(?3, 0), ?4, ?5) \
              ON CONFLICT (hash) DO UPDATE SET ts = max(ts, ?2), \
                  favorite = coalesce(?3, favorite), received = max(received, ?4), \
-                 body = CASE WHEN ?4 THEN ?5 ELSE body END",
+                 body = CASE WHEN ?4 OR (favorite = 0 AND received = 0) \
+                     THEN ?5 ELSE body END",
             params![hash, ts, favorite, received, body],
         )?;
         Ok(())
@@ -1566,6 +1611,126 @@ impl Db<'_> {
             .query_row("SELECT body FROM sticker WHERE hash = ?1", [hash], |row| {
                 row.get(0)
             })
+            .optional()
+    }
+
+    // --- Sticker packs (`packs.rs`) ---
+
+    /// Keeps a pack as it is now, with its stickers' hashes and emoji in
+    /// order; whether it is added stays.
+    pub fn put_pack(
+        &self,
+        id: &str,
+        title: &str,
+        at: i64,
+        body: Option<&[u8]>,
+        stickers: &[(String, String)],
+    ) -> rusqlite::Result<()> {
+        self.0.execute(
+            "INSERT INTO sticker_pack (id, title, at, body) VALUES (?1, ?2, ?3, ?4) \
+             ON CONFLICT (id) DO UPDATE SET title = ?2, at = ?3, body = ?4",
+            params![id, title, at, body],
+        )?;
+        self.0
+            .execute("DELETE FROM pack_sticker WHERE pack = ?1", [id])?;
+        let mut put = self.0.prepare_cached(
+            "INSERT INTO pack_sticker (pack, place, hash, emoji) VALUES (?1, ?2, ?3, ?4)",
+        )?;
+        for (place, (hash, emoji)) in stickers.iter().enumerate() {
+            put.execute(params![
+                id,
+                i64::try_from(place).unwrap_or(i64::MAX),
+                hash,
+                emoji
+            ])?;
+        }
+        Ok(())
+    }
+
+    pub fn pack(&self, id: &str) -> rusqlite::Result<Option<PackRow>> {
+        self.0
+            .query_row(
+                "SELECT id, title, at, added IS NOT NULL, body FROM sticker_pack WHERE id = ?1",
+                [id],
+                pack_row,
+            )
+            .optional()
+    }
+
+    /// The packs added on this device, the newest first.
+    pub fn added_packs(&self) -> rusqlite::Result<Vec<PackRow>> {
+        self.0
+            .prepare(
+                "SELECT id, title, at, 1, body FROM sticker_pack \
+                 WHERE added IS NOT NULL ORDER BY added DESC, id",
+            )?
+            .query_map([], pack_row)?
+            .collect()
+    }
+
+    /// The id of a pack here with this title.
+    pub fn pack_titled(&self, title: &str) -> rusqlite::Result<Option<String>> {
+        self.0
+            .query_row(
+                "SELECT id FROM sticker_pack WHERE title = ?1 \
+                 ORDER BY added IS NULL, at DESC LIMIT 1",
+                [title],
+                |row| row.get(0),
+            )
+            .optional()
+    }
+
+    /// Adds a pack (`added`: when), or takes it off the added ones.
+    pub fn set_pack_added(&self, id: &str, added: Option<i64>) -> rusqlite::Result<()> {
+        self.0.execute(
+            "UPDATE sticker_pack SET added = ?2 WHERE id = ?1",
+            params![id, added],
+        )?;
+        Ok(())
+    }
+
+    /// A pack's stickers' hashes and emoji, in its order.
+    pub fn pack_stickers(&self, id: &str) -> rusqlite::Result<Vec<(String, String)>> {
+        self.0
+            .prepare_cached("SELECT hash, emoji FROM pack_sticker WHERE pack = ?1 ORDER BY place")?
+            .query_map([id], |row| Ok((row.get(0)?, row.get(1)?)))?
+            .collect()
+    }
+
+    /// The pack a sticker is from: one that has it, else what its file says
+    /// ("" when that names none).
+    pub fn pack_of(&self, hash: &str) -> rusqlite::Result<Option<String>> {
+        self.0
+            .prepare_cached(
+                "SELECT pack FROM (\
+                     SELECT s.pack, 0 AS place FROM pack_sticker s \
+                     JOIN sticker_pack p ON p.id = s.pack \
+                     WHERE s.hash = ?1 AND (p.body IS NULL OR p.added IS NOT NULL) \
+                     UNION ALL SELECT pack, 1 FROM sticker_from WHERE hash = ?1\
+                 ) ORDER BY place LIMIT 1",
+            )?
+            .query_row([hash], |row| row.get(0))
+            .optional()
+    }
+
+    pub fn set_pack_of(&self, hash: &str, pack: &str) -> rusqlite::Result<()> {
+        self.0.execute(
+            "INSERT INTO sticker_from (hash, pack) VALUES (?1, ?2) \
+             ON CONFLICT (hash) DO UPDATE SET pack = ?2",
+            [hash, pack],
+        )?;
+        Ok(())
+    }
+
+    /// A pack sent as a message that has this sticker's file.
+    pub fn sent_pack_with(&self, hash: &str) -> rusqlite::Result<Option<String>> {
+        self.0
+            .query_row(
+                "SELECT p.id FROM pack_sticker s JOIN sticker_pack p ON p.id = s.pack \
+                 WHERE s.hash = ?1 AND p.body IS NOT NULL ORDER BY p.at DESC LIMIT 1",
+                [hash],
+                |row| row.get(0),
+            )
             .optional()
     }
 
@@ -1613,7 +1778,8 @@ impl Db<'_> {
              DELETE FROM file; DELETE FROM sticker; DELETE FROM timer; \
              DELETE FROM chat_timer; DELETE FROM picture; DELETE FROM mention; \
              DELETE FROM service; DELETE FROM pin; DELETE FROM reader; \
-             DELETE FROM star; DELETE FROM room;",
+             DELETE FROM star; DELETE FROM room; \
+             DELETE FROM sticker_pack; DELETE FROM pack_sticker; DELETE FROM sticker_from;",
         )
     }
 }

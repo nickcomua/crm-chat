@@ -88,7 +88,7 @@ a person had written them.
 | TikTok | not offered |
 
 - **Where they come from**: Telegram's packs, recents and favourites;
-  WhatsApp's favourites and received ones; Discord's server stickers.
+  WhatsApp's favourites, received ones and added packs; Discord's server stickers.
   Messenger and Instagram offer no list; a received one can be saved.
 
 ## Libraries

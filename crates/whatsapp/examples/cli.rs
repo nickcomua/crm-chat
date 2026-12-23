@@ -363,6 +363,9 @@ fn print_update(update: &Update) {
             message.starred,
             message.buttons.len()
         ),
+        Update::Media { message } => {
+            println!("[{}] the pack of {} is known", message.chat_id, message.id)
+        }
         Update::Poll {
             chat_id,
             message_id,

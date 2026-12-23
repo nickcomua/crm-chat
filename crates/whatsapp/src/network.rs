@@ -947,8 +947,8 @@ impl Forwards for Accounts {
     }
 }
 
-/// Two lists in place of packs, which WhatsApp does not give a linked
-/// device: the favourites, and the stickers this account was sent.
+/// The favourites and the stickers this account was sent, as packs, then the
+/// packs added here: WhatsApp keeps those on each device by itself.
 #[cfg_attr(not(target_os = "emscripten"), crm_chat_network::async_trait)]
 #[cfg_attr(target_os = "emscripten", crm_chat_network::async_trait(?Send))]
 impl Stickers for Accounts {
@@ -963,36 +963,28 @@ impl Stickers for Accounts {
                 });
             }
         }
+        packs.extend(self.added_packs(id).await?);
         Ok(packs)
     }
 
     async fn sticker_pack(&self, id: &str, set: &str) -> Result<StickerPack> {
         let favorite = set == crate::stickers::FAVORITES.0;
         if !favorite && set != crate::stickers::RECEIVED.0 {
-            return Err(Error::new("no such stickers"));
+            return Ok(self.open_pack(id, set, false).await?);
         }
         Ok(self.sticker_list(id, favorite).await?)
     }
 
-    fn public_packs(&self) -> bool {
-        false
-    }
-
-    async fn sticker_pack_named(&self, _id: &str, _name: &str) -> Result<StickerPack> {
-        Err(Error::unsupported("sticker packs"))
+    async fn sticker_pack_named(&self, id: &str, name: &str) -> Result<StickerPack> {
+        Ok(self.open_pack(id, name, true).await?)
     }
 
     async fn recent_stickers(&self, _id: &str) -> Result<Vec<StickerItem>> {
         Ok(Vec::new())
     }
 
-    async fn set_sticker_pack_installed(
-        &self,
-        _id: &str,
-        _set: &str,
-        _installed: bool,
-    ) -> Result<()> {
-        Err(Error::unsupported("sticker packs"))
+    async fn set_sticker_pack_installed(&self, id: &str, set: &str, installed: bool) -> Result<()> {
+        Ok(self.set_pack_added(id, set, installed).await?)
     }
 
     async fn send_sticker(
@@ -1622,6 +1614,7 @@ mod tests {
         for name in [
             "loginQr",
             "loginPairCode",
+            "stickerPacks",
             "news",
             "readReceipts",
             "deliveryReceipts",
@@ -1645,7 +1638,6 @@ mod tests {
             "loginCode",
             "silent",
             "draftSync",
-            "stickerPacks",
             "wholeSearch",
         ] {
             assert!(!capabilities.has(name), "{name}");

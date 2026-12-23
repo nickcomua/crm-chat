@@ -327,6 +327,34 @@ pub(crate) fn account_of(id: &str, whatsapp: &WhatsApp) -> Option<core::Account>
     })
 }
 
+fn sticker_item(sticker: crate::stickers::Listed, set: &str) -> Option<core::StickerItem> {
+    Some(core::StickerItem {
+        file_id: i32::try_from(sticker.file_id).ok()?,
+        thumb_file_id: None,
+        emoji: sticker.emoji,
+        name: String::new(),
+        mime: sticker.mime,
+        width: i32::try_from(sticker.width).unwrap_or(512),
+        height: i32::try_from(sticker.height).unwrap_or(512),
+        set_id: set.to_owned(),
+    })
+}
+
+fn sticker_pack(pack: crate::packs::Pack) -> core::StickerPack {
+    let item = |sticker| sticker_item(sticker, &pack.id);
+    core::StickerPack {
+        count: i32::try_from(pack.count).unwrap_or(i32::MAX),
+        cover: pack.cover.and_then(item),
+        stickers: pack.stickers.into_iter().filter_map(item).collect(),
+        title: pack.title,
+        official: !pack.name.is_empty(),
+        name: pack.name,
+        installed: pack.added,
+        archived: false,
+        id: pack.id.clone(),
+    }
+}
+
 /// Whether an event may change what the notifications show (`news`): not
 /// who types or is online, reactions or downloads, which come often.
 fn is_news(event: &core::LiveEvent) -> bool {
@@ -423,7 +451,7 @@ impl Live {
                         .map(|&sample| scaled(sample, 100, 31))
                         .collect(),
                     destroyed: false,
-                    set_id: None,
+                    set_id: media.set.clone(),
                     listened: message.receipt == model::Receipt::Played,
                 })
             }
@@ -555,6 +583,21 @@ impl Live {
                     chat_id: namespaced(id, &message.chat_id),
                     old_id: message.id.clone(),
                     message: page,
+                }],
+                Err(error) => {
+                    log::warn!("whatsapp page: {error}");
+                    Vec::new()
+                }
+            },
+            Update::Media { message } => match self.message(&message) {
+                Ok(page) => vec![core::LiveEvent::Edited {
+                    chat_id: namespaced(id, &message.chat_id),
+                    message_id: message.id,
+                    text: message.text,
+                    entities: message.entities,
+                    media: page.media,
+                    poll: None,
+                    link_preview: None,
                 }],
                 Err(error) => {
                     log::warn!("whatsapp page: {error}");
@@ -1640,18 +1683,7 @@ impl Accounts {
         };
         let stickers: Vec<core::StickerItem> = listed
             .into_iter()
-            .filter_map(|sticker| {
-                Some(core::StickerItem {
-                    file_id: i32::try_from(sticker.file_id).ok()?,
-                    thumb_file_id: None,
-                    emoji: String::new(),
-                    name: String::new(),
-                    mime: sticker.mime,
-                    width: i32::try_from(sticker.width).unwrap_or(512),
-                    height: i32::try_from(sticker.height).unwrap_or(512),
-                    set_id: set.to_owned(),
-                })
-            })
+            .filter_map(|sticker| sticker_item(sticker, set))
             .collect();
         Ok(core::StickerPack {
             id: set.to_owned(),
@@ -1664,6 +1696,39 @@ impl Accounts {
             cover: stickers.first().cloned(),
             stickers,
         })
+    }
+
+    /// The sticker packs added on this device.
+    pub async fn added_packs(&self, id: &str) -> Result<Vec<core::StickerPack>, String> {
+        let live = self.live(id).await?;
+        let packs = live.whatsapp.added_packs();
+        let packs = packs.map_err(|error| error.to_string())?;
+        Ok(packs.into_iter().map(sticker_pack).collect())
+    }
+
+    /// A pack by its id, or by its name.
+    pub async fn open_pack(
+        &self,
+        id: &str,
+        set: &str,
+        by_name: bool,
+    ) -> Result<core::StickerPack, String> {
+        let live = self.live(id).await?;
+        let pack = if by_name {
+            live.whatsapp.pack_named(set).await
+        } else {
+            live.whatsapp.pack(set).await
+        };
+        pack.map(sticker_pack).map_err(|error| error.to_string())
+    }
+
+    /// Adds a pack to this device's, or takes it off them.
+    pub async fn set_pack_added(&self, id: &str, set: &str, added: bool) -> Result<(), String> {
+        let live = self.live(id).await?;
+        live.whatsapp
+            .set_pack_added(set, added, &self.dir(id).join(FILES))
+            .await
+            .map_err(|error| error.to_string())
     }
 
     /// Deletes messages, for everyone with `revoke`.
@@ -2117,6 +2182,7 @@ mod tests {
             thumbnail: None,
             waveform: vec![0, 50, 100],
             view_once: false,
+            set: None,
         });
         let shown = live.message(&message).expect("shown");
         assert_eq!(shown.media.expect("media").waveform, [0, 16, 31]);

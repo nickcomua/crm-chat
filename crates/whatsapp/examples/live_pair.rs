@@ -45,9 +45,10 @@ struct Side {
 
 fn chat_of(update: &Update) -> Option<&str> {
     match update {
-        Update::Message { message } | Update::Sent { message } | Update::Extras { message } => {
-            Some(&message.chat_id)
-        }
+        Update::Message { message }
+        | Update::Sent { message }
+        | Update::Extras { message }
+        | Update::Media { message } => Some(&message.chat_id),
         Update::Edited { chat_id, .. }
         | Update::Poll { chat_id, .. }
         | Update::Pinned { chat_id, .. }
@@ -137,6 +138,7 @@ fn describe(update: &Update) -> String {
             message_id, pinned, ..
         } => format!("pinned {message_id}: {pinned}"),
         Update::Extras { message } => format!("starred {}: {}", message.id, message.starred),
+        Update::Media { message } => format!("the pack of {} is known", message.id),
         Update::Poll {
             message_id, poll, ..
         } => format!("{} votes on {message_id}", poll.total),

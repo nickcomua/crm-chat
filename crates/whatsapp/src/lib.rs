@@ -34,6 +34,7 @@ pub mod network;
 mod ogg;
 mod outbox;
 mod own_photos;
+mod packs;
 pub mod page;
 pub mod people;
 mod pictures;
@@ -1314,6 +1315,8 @@ impl WhatsApp {
         let media = content::media_of(&message).ok_or(Error::NoMedia)?;
         let message = buttons::pictured(&message);
         let base = message.get_base_message();
+        let cover = base.sticker_pack_message.as_option().map(packs::Cover);
+        let sticker = base.sticker_message.as_option();
         let downloadable: &dyn Downloadable = if let Some(image) = base.image_message.as_option() {
             image
         } else if let Some(video) = base.video_message.as_option() {
@@ -1326,6 +1329,8 @@ impl WhatsApp {
             document
         } else if let Some(sticker) = base.sticker_message.as_option() {
             sticker
+        } else if let Some(cover) = cover.as_ref() {
+            cover
         } else {
             return Err(Error::NoMedia);
         };
@@ -1335,8 +1340,15 @@ impl WhatsApp {
         let _writing = lock.lock().await;
         if let Ok(existing) = std::fs::metadata(&path) {
             if media.size == 0 || existing.len() == media.size {
+                if let Some(hash) = sticker.and_then(|sticker| sticker.file_sha256.as_deref()) {
+                    self.learn_pack(chat_id, message_id, hash, &path).await;
+                }
                 return Ok(path);
             }
+        }
+        if chat_id == stickers::CHAT && downloadable.direct_path().is_none() {
+            self.unpack_sticker(message_id, dir, &path).await?;
+            return Ok(path);
         }
         std::fs::create_dir_all(dir).map_err(|error| io_error(dir, error))?;
         let partial = path.with_extension("part");
@@ -1355,6 +1367,9 @@ impl WhatsApp {
             return Err(wa_error(error));
         }
         std::fs::rename(&partial, &path).map_err(|error| io_error(&path, error))?;
+        if let Some(hash) = sticker.and_then(|sticker| sticker.file_sha256.as_deref()) {
+            self.learn_pack(chat_id, message_id, hash, &path).await;
+        }
         Ok(path)
     }
 
@@ -1637,7 +1652,12 @@ fn file_name(message_id: &str, media: &Media) -> String {
             return format!("{id}-{name}");
         }
     }
-    let extension = match media.mime.split(';').next().unwrap_or("").trim() {
+    named(&id, &media.mime)
+}
+
+/// A file's name with the ending of its type.
+fn named(id: &str, mime: &str) -> String {
+    let extension = match mime.split(';').next().unwrap_or("").trim() {
         "image/jpeg" => "jpg",
         "image/png" => "png",
         "image/webp" => "webp",
@@ -1770,6 +1790,7 @@ mod tests {
             thumbnail: None,
             waveform: Vec::new(),
             view_once: false,
+            set: None,
         }
     }
 

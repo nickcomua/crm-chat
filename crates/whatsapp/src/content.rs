@@ -7,7 +7,7 @@ use whatsapp_rust::waproto::protobuf::MessageField;
 use whatsapp_rust::waproto::whatsapp as wa;
 
 use crate::model::{Media, MediaKind};
-use crate::{buttons, pins, places, polls};
+use crate::{buttons, packs, pins, places, polls};
 
 /// What one received message is.
 #[derive(Debug)]
@@ -103,6 +103,9 @@ pub fn text_of(message: &wa::Message) -> String {
     if let Some(text) = base.text_content() {
         return text.to_owned();
     }
+    if let Some(pack) = packs::words(base) {
+        return pack;
+    }
     match base.get_caption() {
         Some(caption) => caption.to_owned(),
         None => buttons::words(base).unwrap_or_default(),
@@ -162,6 +165,7 @@ pub fn media_of(message: &wa::Message) -> Option<Media> {
             thumbnail: image.jpeg_thumbnail.clone(),
             waveform: Vec::new(),
             view_once,
+            set: None,
         });
     }
     for (video, round) in [
@@ -187,6 +191,7 @@ pub fn media_of(message: &wa::Message) -> Option<Media> {
                 thumbnail: video.jpeg_thumbnail.clone(),
                 waveform: Vec::new(),
                 view_once,
+                set: None,
             });
         }
     }
@@ -210,6 +215,7 @@ pub fn media_of(message: &wa::Message) -> Option<Media> {
             thumbnail: None,
             waveform: audio.waveform.clone().unwrap_or_default(),
             view_once,
+            set: None,
         });
     }
     if let Some(document) = base.document_message.as_option() {
@@ -231,6 +237,7 @@ pub fn media_of(message: &wa::Message) -> Option<Media> {
             thumbnail: document.jpeg_thumbnail.clone(),
             waveform: Vec::new(),
             view_once: false,
+            set: None,
         });
     }
     if let Some(sticker) = base.sticker_message.as_option() {
@@ -248,9 +255,10 @@ pub fn media_of(message: &wa::Message) -> Option<Media> {
             thumbnail: None,
             waveform: Vec::new(),
             view_once: false,
+            set: None,
         });
     }
-    None
+    packs::media(base)
 }
 
 /// The line for a poll, a location, contacts, an event or an invite, as
