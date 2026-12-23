@@ -8,7 +8,7 @@ use crm_chat_network::peer::{Conversation, Peer};
 use super::checks::{has_entity, Style};
 use super::Args;
 use crate::sentence::{ChatRef, Kind, MsgRef, Named, Side};
-use crate::world::{unix_now, World, CONNECT};
+use crate::world::{unix_now, World, ARRIVAL, CONNECT};
 use crate::{check, eventually, holds};
 
 #[derive(Debug, Clone, Copy)]
@@ -512,11 +512,13 @@ const READ_LATE: i32 = 60;
 /// it from when B reads the message.
 pub async fn b_copy_goes(w: &mut World, a: Args, on: bool) -> Result<()> {
     let from_reading = w.run.network == "signal";
+    let message = a.msg(0)?;
     if from_reading {
+        // A photo has no text to wait for: it is there, then it is read.
+        eventually!(ARRIVAL, { w.b_find(&message).await })?;
         super::b::reads(w, a.clone()).await?;
     }
     let late = if from_reading { READ_LATE } else { 0 };
-    let message = a.msg(0)?;
     let want = if on { Some(a.n(1)? as i32) } else { None };
     eventually!(a.bound(), {
         let found = w.b_find(&message).await?;
