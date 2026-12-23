@@ -228,4 +228,9 @@ pub enum Presence {
     LongAgo,
     /// Not told: the network or the user does not say.
     Hidden,
+    /// The account's own online status is off on the network, which then
+    /// tells it of nobody's.
+    Off,
+    /// Whether online status is on could not be read, so nobody's is known.
+    Unread,
 }

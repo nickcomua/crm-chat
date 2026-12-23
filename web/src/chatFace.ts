@@ -586,6 +586,10 @@ export const Presence = UiSchema.TaggedEnum({
   LastMonth: {},
   LongAgo: {},
   Hidden: {},
+  // Nobody's is told, as this account's own is off on the network, or as
+  // whether it is could not be read.
+  Off: {},
+  Unread: {},
 })
 export type Presence = typeof Presence.Type
 
@@ -626,6 +630,10 @@ export const presenceLabel = (
       return 'last seen a long time ago'
     case 'Hidden':
       return ''
+    case 'Off':
+      return 'not shown: your online status is off'
+    case 'Unread':
+      return 'online status could not be read'
   }
 }
 

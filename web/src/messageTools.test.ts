@@ -518,3 +518,29 @@ test('details read as AyuGram writes them', () => {
     'in WhatsApp · kept here',
   )
 })
+
+test('a translation that is the text itself says there was nothing to translate', () => {
+  const shown = (translation: string) =>
+    Effect.gen(function* () {
+      const s = yield* HtmlScene.make(App, {})
+      s.given(
+        UiStruct.evolve(team, {
+          translations: { 'a:2/1048576': translation },
+        }),
+      )
+        .expectMount(SwipeGestures({ back: true, reply: true }))
+        .expectMount(EmojiField({ text: '' }))
+        .expectMount(RecordButton({}))
+      return s.expect(HtmlLocator.role('note', { name: 'Translation' }))
+    })
+  Effect.gen(function* () {
+    ;(yield* shown('Question?')).toHaveText(
+      'There is nothing to translate here.',
+    )
+    ;(yield* shown('Une question ?')).toHaveText('Une question ?')
+    // Whichever the network is: Telegram is not named.
+    ;(yield* shown('failed')).toHaveText(
+      'This message could not be translated.',
+    )
+  }).pipe(Effect.scoped, Effect.runSync)
+})
