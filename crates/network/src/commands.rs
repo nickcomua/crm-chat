@@ -787,14 +787,15 @@ async fn call(n: &dyn Network, command: &str, a: &Args<'_>) -> Result<Value> {
         ),
         "add_member" => {
             let (id, chat, user) = (a.id()?, a.chat()?, a.text("userId")?);
-            json(match n.joining() {
+            match n.joining() {
                 Some(joining) => joining.add_member(&id, &chat, &user).await?,
                 None => {
                     has(n.group_admin(), v::GROUP_ADMIN)?
                         .add_to_group(&id, &chat, &user)
                         .await?
                 }
-            })
+            }
+            json(())
         }
         "invite_member" => json(
             has(n.joining(), v::INVITE_MEMBERS)?
