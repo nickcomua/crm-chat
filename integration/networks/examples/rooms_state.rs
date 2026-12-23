@@ -134,12 +134,17 @@ async fn state(net: &dyn crm_chat_network::Network, direct: &str, channel: &str)
         .filter(|row| is_made_title(&row.title))
         .map(|row| &row.title)
         .collect();
-    let note = net
-        .profiles()
-        .ok_or_else(|| anyhow!("the network has no profile"))?
-        .chat_profile(&id, direct)
+    let b = net
+        .people()
+        .ok_or_else(|| anyhow!("the network has no people"))?
+        .person_of_chat(&id, direct)
         .await?
-        .note;
+        .ok_or_else(|| anyhow!("the network does not say who B is"))?;
+    let note = net
+        .person_notes()
+        .ok_or_else(|| anyhow!("the network has no notes on people"))?
+        .person_note(&id, &b.user)
+        .await?;
     let message = net
         .message_pins()
         .ok_or_else(|| anyhow!("the network has no pinMessages"))?

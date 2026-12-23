@@ -142,7 +142,6 @@ pub const COMMANDS: &[&str] = &[
     "folder_link",
     "common_groups",
     "similar_channels",
-    "set_note",
     "order_pinned",
     "topic_icons",
     "edit_topic",
@@ -822,11 +821,6 @@ async fn call(n: &dyn Network, command: &str, a: &Args<'_>) -> Result<Value> {
         "similar_channels" => json(
             has(n.related(), v::RELATED)?
                 .similar_channels(&a.id()?, &a.chat()?)
-                .await?,
-        ),
-        "set_note" => json(
-            has(n.related(), v::RELATED)?
-                .set_note(&a.id()?, &a.chat()?, &a.text("text")?)
                 .await?,
         ),
         "order_pinned" => json(

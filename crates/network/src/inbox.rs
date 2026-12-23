@@ -44,6 +44,7 @@ pub trait PersonNotes: MaybeSendSync {
     /// The note on a user, "" for none.
     async fn person_note(&self, id: &str, user: &str) -> Result<String>;
 
+    /// "" removes it.
     async fn set_person_note(&self, id: &str, user: &str, text: &str) -> Result<()>;
 }
 

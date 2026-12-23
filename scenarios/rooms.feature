@@ -1,8 +1,8 @@
 Feature: Looking after groups, channels and folders
   Who is in a group and what they are there, its name, its links and those
   who ask to come in, its history and its topics; a channel of one's own;
-  folders; and what one notes of a person. All of it happens in groups and
-  channels made for these scenarios.
+  and folders. All of it happens in groups and channels made for these
+  scenarios.
 
   Background:
     Given A has a chat with B
@@ -75,13 +75,6 @@ Feature: Looking after groups, channels and folders
   Scenario: A person's profile names the groups A shares with them
     Given A has the group "Own group" of its own with B in it
     Then the group "Own group" is among the groups A shares with B
-
-  @needs:related
-  Scenario: A keeps a note about B
-    When A notes "met at the fair" about B
-    Then the profile of B has the note "met at the fair"
-    When A deletes the note about B
-    Then the profile of B has no note
 
   @needs:newChannel
   Scenario: A post in a channel of one's own says how many saw it

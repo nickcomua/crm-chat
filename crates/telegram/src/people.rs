@@ -96,6 +96,15 @@ fn who(user: &str) -> Result<Who, String> {
         .map_err(|_| "This is nobody on Telegram".to_owned())
 }
 
+/// Whom a note is about: Telegram keeps notes on people, not on the chats
+/// that post as someone.
+fn noted(user: &str) -> Result<i64, String> {
+    match who(user)? {
+        Who::User(user) => Ok(user),
+        Who::Chat(_) => Err("Telegram keeps notes on people only".into()),
+    }
+}
+
 pub(crate) fn chat_ref(chat_id: i64) -> String {
     format!("chat:{chat_id}")
 }
@@ -455,6 +464,27 @@ impl Client {
             Who::User(user) => self.user_person(id, client_id, user, true).await,
             Who::Chat(chat) => self.poster(id, client_id, chat).await,
         }
+    }
+
+    /// What this account wrote about someone, for itself; "" for nothing.
+    pub async fn person_note(&self, id: &str, user: &str) -> Result<String, String> {
+        let client_id = self.ready_client(id)?;
+        let enums::UserFullInfo::UserFullInfo(full) =
+            functions::get_user_full_info(noted(user)?, client_id)
+                .await
+                .map_err(public_error)?;
+        Ok(full.note.map(|note| note.text).unwrap_or_default())
+    }
+
+    pub async fn set_person_note(&self, id: &str, user: &str, text: &str) -> Result<(), String> {
+        let client_id = self.ready_client(id)?;
+        let note = types::FormattedText {
+            text: text.to_owned(),
+            entities: Vec::new(),
+        };
+        functions::set_user_note(noted(user)?, note, client_id)
+            .await
+            .map_err(public_error)
     }
 
     /// Who a private (or secret) chat is with.

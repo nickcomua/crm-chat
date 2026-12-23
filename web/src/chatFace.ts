@@ -294,8 +294,6 @@ export const ProfileInfo = Schema.Struct({
   online: Schema.optional(Schema.Number),
   badge: Schema.optional(Badge),
   birthday: Schema.optional(Birthday),
-  // This account's own words on the person (rooms.ts).
-  note: Schema.optional(Schema.String),
   // How many groups both are in.
   common: Schema.optional(Schema.Number),
 })

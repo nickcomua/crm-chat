@@ -65,7 +65,11 @@ async fn listed(w: &World, a: &Args, list: List) -> Result<Option<(String, Strin
     let mut from = None;
     for _ in 0..PAGES {
         let found = page(w, list, from.as_deref()).await?;
-        if let Some(one) = found.messages.iter().find(|one| one.message.id == wanted.id) {
+        if let Some(one) = found
+            .messages
+            .iter()
+            .find(|one| one.message.id == wanted.id)
+        {
             return Ok(Some((one.chat_id.clone(), one.message.id.clone())));
         }
         match found.next {
@@ -155,6 +159,13 @@ pub async fn has_status(w: &mut World, a: Args) -> Result<()> {
 
 pub async fn writes_note(w: &mut World, a: Args) -> Result<()> {
     let b = known_b(w).await?;
+    if !a.text(0).is_empty() {
+        let before = notes(w)?.person_note(&w.aid, &b.user).await?;
+        ensure!(
+            before.is_empty(),
+            "A has a note on B already; the scenario would lose it"
+        );
+    }
     notes(w)?
         .set_person_note(&w.aid, &b.user, a.text(0))
         .await?;

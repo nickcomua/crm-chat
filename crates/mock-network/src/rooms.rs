@@ -49,7 +49,6 @@ pub struct Room {
     pub online: i32,
     pub badge: Option<Badge>,
     pub birthday: Option<Birthday>,
-    pub note: String,
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
@@ -869,15 +868,6 @@ impl Related for MockNetwork {
             })
         })
     }
-
-    async fn set_note(&self, id: &str, chat_id: &str, text: &str) -> Result<()> {
-        let (key, _) = self.chat(id, chat_id)?;
-        self.write(|state| {
-            other_in(state.chat(&key)?)?;
-            state.chat_mut(&key)?.room.note = text.trim().to_owned();
-            Ok(())
-        })
-    }
 }
 
 /// The other person of a private chat.
@@ -1018,7 +1008,6 @@ fn change(network: &MockNetwork, op: &str, body: &Value) -> Result<Value> {
                     "log": chat.room.log,
                     "topics": chat.room.topics,
                     "topicNames": chat.topics,
-                    "note": chat.room.note,
                 }));
             }
         }
@@ -1255,18 +1244,13 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn a_profile_tells_of_common_groups_and_keeps_a_note() {
+    async fn a_profile_tells_of_common_groups() {
         let network = online("related").await;
         let direct = network.read(|_| {
             let who = Who::device(A);
             State::chat_id(who, crate::world::keys::DIRECT, None)
         });
-        network
-            .set_note(A, &direct, "met in May")
-            .await
-            .expect("kept");
         let profile = network.chat_profile(A, &direct).await.expect("profile");
-        assert_eq!(profile.note, "met in May");
         let groups = network.common_groups(A, &direct, None).await;
         let groups = groups.expect("groups");
         assert_eq!(groups.total, profile.common);

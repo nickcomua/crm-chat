@@ -236,10 +236,6 @@ const load = async (
       return ask(ChatPage, accountId, 'common_groups', { chatId, ...page })
     case 'similar':
       return ask(ChatPage, accountId, 'similar_channels', { chatId })
-    case 'note':
-      return {
-        fields: { text: (await chatProfile(accountId, chatId)).note ?? '' },
-      }
     case 'folder':
       return folderFields(
         await ask(FolderRules, accountId, 'folder_rules', {
@@ -749,11 +745,6 @@ export const submission = (panel: RoomPanel): Change | undefined => {
             then: 'Close',
           }
     }
-    case 'note':
-      return {
-        calls: [call('set_note', { text: field('text') })],
-        then: 'Close',
-      }
     case 'folder': {
       const rules = folderRules(panel)
       const holds =
@@ -1387,7 +1378,6 @@ export const viewTitle: Readonly<Record<RoomView, string>> = {
   clear: 'Clear history',
   common: 'Groups in common',
   similar: 'Similar channels',
-  note: 'Note',
   folders: 'Folders',
   folder: 'Folder',
   channel: 'New channel',

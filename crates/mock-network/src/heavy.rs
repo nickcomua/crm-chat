@@ -393,8 +393,7 @@ mod tests {
     /// A checked build seeds what a release build does.
     #[test]
     fn a_heavy_world_is_seeded() {
-        let root =
-            std::env::temp_dir().join(format!("crm-chat-mock-heavy-{}", std::process::id()));
+        let root = std::env::temp_dir().join(format!("crm-chat-mock-heavy-{}", std::process::id()));
         let network = MockNetwork::posing_as(root, Network::Telegram);
         network.reset(&crate::Setup::default());
         let heavy = Heavy {

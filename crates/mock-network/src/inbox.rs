@@ -201,7 +201,11 @@ impl PersonNotes for MockNetwork {
     async fn set_person_note(&self, id: &str, user: &str, text: &str) -> Result<()> {
         self.write(|state| {
             Self::signed_in(state, id)?;
-            state.world.found.notes.insert(user.into(), text.into());
+            let notes = &mut state.world.found.notes;
+            match text.trim() {
+                "" => notes.remove(user),
+                text => notes.insert(user.into(), text.into()),
+            };
             Ok(())
         })
     }

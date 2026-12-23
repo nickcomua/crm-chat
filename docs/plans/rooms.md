@@ -14,7 +14,7 @@ are plain words any network can fill (`crates/core/src/rooms.rs`).
 | `inviteLinks` | `InviteLinks` | make, change and end links; those who ask to come in |
 | `clearHistory` | `ClearHistory` | empty a chat; `clear_rule` says for whom, and whether a range of days works |
 | `editFolders` | `EditFolders` | what a folder holds, a new one, their order, deleting, a link to share |
-| `related` | `Related` | groups shared with someone, channels like this one, a note about someone |
+| `related` | `Related` | groups shared with someone, channels like this one (a note about someone is `PersonNotes`, `personNotes`, on any network that keeps them) |
 | `newChannel` | `Joining::makes_channels` | make a channel |
 | `orderPins` | `PinChats::orders` | put pinned chats in another order |
 | `manageTopics` | `Forums::manages` | rename, close, pin and mute topics, and their icons |
@@ -22,7 +22,7 @@ are plain words any network can fill (`crates/core/src/rooms.rs`).
 Told without being asked: `LiveEvent::Headcount` (how many are online),
 `LiveEvent::Views` (how many saw a post); a row and a profile carry a `Badge`
 (verified, premium, scam, fake); a message its `views` and `author`; a profile
-the birthday, the note and how many groups are shared.
+the birthday and how many groups are shared.
 
 ## In the page
 
@@ -31,7 +31,7 @@ the birthday, the note and how many groups are shared.
 the one before. The ways there:
 
 - a chat's profile: Manage members (Search members for others, Subscribers in a channel), Edit, What members may do, Invite links, Requests
-  to join, Recent actions, Groups in common, Similar channels, a note, Clear
+  to join, Recent actions, Groups in common, Similar channels, Note (`aside.ts`), Clear
   history; each only where the chat offers it and the account may;
 - the menu: New channel, Folders, Choose chats, Mark all as read;
 - a pinned row is dragged to its place, or moved by "Move up" and "Move down"
@@ -71,5 +71,5 @@ post's views are still to pass. "Mock only": not tried on Telegram.
 | 23 | choose many chats, mark all read, order pinned | Several chats are muted at once; All chats are marked read; Pinned chats are put in another order | order of pinned chats: live; the rest mock only |
 | 24 | make, rename, pin and close a topic | A forum's topic is made, renamed, pinned and closed | live |
 | 24 | mute a topic, its icon | none | mock only, not live |
-| 25 | groups in common, a note | A person's profile names the groups A shares with them; A keeps a note about B | live |
+| 25 | groups in common, a note | A person's profile names the groups A shares with them; A note on B stays with B (`found.feature`) | groups in common: live; the note was live by its chat, by the person not run yet |
 | 25 | birthday, similar channels | none | mock only, not live |

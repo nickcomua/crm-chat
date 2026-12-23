@@ -195,7 +195,7 @@ export const FEATURES = [
   'clearHistory',
   // Making folders and changing them.
   'editFolders',
-  // Groups in common, similar channels and a note on a person.
+  // Groups in common, and similar channels.
   'related',
   // The order of the pinned chats.
   'orderPins',
@@ -363,7 +363,6 @@ const ownFeatures: Readonly<Record<Network, ReadonlyArray<Feature>>> = {
         'startThreads',
         'mentionsInbox',
         'keepMessages',
-        'personNotes',
         'ownNames',
         'groupEvents',
         // Its reactions are a list of its own.

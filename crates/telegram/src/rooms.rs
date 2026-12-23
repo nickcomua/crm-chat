@@ -933,17 +933,6 @@ impl Client {
         })
     }
 
-    pub async fn set_note(&self, id: &str, chat_id: &str, text: &str) -> Result<(), String> {
-        let (client_id, chat) = self.chat_of(id, chat_id).await?;
-        let note = types::FormattedText {
-            text: text.to_owned(),
-            entities: Vec::new(),
-        };
-        functions::set_user_note(other_in(&chat)?, note, client_id)
-            .await
-            .map_err(public_error)
-    }
-
     pub async fn order_pinned(
         &self,
         id: &str,

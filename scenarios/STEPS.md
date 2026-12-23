@@ -651,7 +651,7 @@ too.
 | `{chat} tells A only of mentions` / `{chat} tells A of everything` | `Mute::notice_level` | the same panel's choice |
 | `A mutes {chat} for an hour` | `Mute::mute_for`, 3600 seconds | the same panel's "For 1 hour" |
 | `A is to be shown as {text} with the words {text}` / `A's own status is {text} with the words {text}` | `OnlineStatus::set_own_status` / `own_status`; the words are online, away, busy, hidden | Settings → Accounts → Status |
-| `A notes {text} on B` / `A's note on B reads {text}` | `PersonNotes` | B's profile → Note |
+| `A notes {text} on B` / `A's note on B reads {text}` | `PersonNotes`; a note already there is never written over: the step fails | B's profile → Note |
 | `A goes by {text} in the group {text}` / `A's name in the group {text} is {text}` | `OwnNames`, in a server | the group's profile → Your name here |
 | `A starts the thread {text} in {chat} with {text}` / `the forum {text} has the thread {text}` | `Forums::start_thread`, its name marked for the run / `forum_topics` | the topic's menu → New thread / the topic's row opens |
 | `A opens B's invite to the forum {text}` / `the invite leads to the forum {text}` | B's `Joining::invite_link`, A's `open_link`: nobody joins | the link pressed in a message / the dialog names the forum |
@@ -685,7 +685,6 @@ one has no tags, log or links that ask.
 | `A makes the folder {text} with {chat} in it` / `A deletes the folder {text}` | `EditFolders::save_folder`, `delete_folder` | Menu → Folders |
 | `{chat} is in the folder {text}` / `A has no folder {text}` | the row's `folders`, `EditFolders::folder_rules` | the folder's tab |
 | `the group {text} is among the groups A shares with B` | `Related::common_groups` | the Groups in common panel |
-| `A notes {text} about B` / `A deletes the note about B` / `the profile of B has the note {text}` / `the profile of B has no note` | `Related::set_note`, `ChatProfile::note` | the Note panel, B's profile |
 | `the post {text} in the channel {text} says how many saw it` | `Message::views` is above 0 | the mock's `views`, then the count under the post |
 | `A moves {chat} above {chat}` / `{chat} is above {chat}` | `PinChats::order_pinned`; the rows' `order` | "Move up" in the row's menu; the list |
 
