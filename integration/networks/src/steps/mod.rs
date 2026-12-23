@@ -240,6 +240,10 @@ fn table() -> Vec<Binding> {
         bind!("A is in the channel {text}", a::in_channel),
         bind!("A is logged out", login::logged_out),
         bind!("A's account has a password", login::has_password),
+        bind!(
+            "A's account logs in by e-mail, with no address yet",
+            login::wants_email
+        ),
         bind!("A is online", a::online),
         bind!("A goes offline", a::offline),
         bind!("A comes online", a::comes_online),
@@ -462,6 +466,16 @@ fn table() -> Vec<Binding> {
         bind!("A unblocks B", people::relates, PersonAction::Unblock),
         bind!("B asks A to be friends", people::b_relates, PersonAction::Add),
         bind!("B accepts A's request", people::b_relates, PersonAction::Accept),
+        bind!(
+            "B sets the chat with A to delete new messages after 1 day",
+            b::sets_timer,
+            86_400
+        ),
+        bind!(
+            "B sets the chat with A to keep new messages",
+            b::sets_timer,
+            0
+        ),
         bind!("A deletes {chat}", people::deletes_chat, false),
         bind!("A deletes {chat} for both sides", people::deletes_chat, true),
         bind!("A makes a group {text} with B", people::makes_group),
@@ -497,6 +511,54 @@ fn table() -> Vec<Binding> {
             login::asked,
             login::Ask::Code,
             true
+        ),
+        bind!(
+            "A is asked for its e-mail address",
+            login::asked,
+            login::Ask::Email,
+            false
+        ),
+        bind!(
+            "A is asked for its e-mail address again, told it was wrong",
+            login::asked,
+            login::Ask::Email,
+            true
+        ),
+        bind!(
+            "A enters a wrong e-mail address",
+            login::enters,
+            login::Ask::Email,
+            false
+        ),
+        bind!(
+            "A enters its e-mail address",
+            login::enters,
+            login::Ask::Email,
+            true
+        ),
+        bind!(
+            "A is asked for the code sent to its e-mail address",
+            login::asked,
+            login::Ask::EmailCode,
+            false
+        ),
+        bind!(
+            "A is asked for the code sent to its e-mail address again, told it was wrong",
+            login::asked,
+            login::Ask::EmailCode,
+            true
+        ),
+        bind!(
+            "A enters the code sent to its e-mail address",
+            login::enters,
+            login::Ask::EmailCode,
+            true
+        ),
+        bind!(
+            "A enters a wrong code from its e-mail",
+            login::enters,
+            login::Ask::EmailCode,
+            false
         ),
         bind!(
             "A is asked for its password",
@@ -1138,6 +1200,12 @@ fn table() -> Vec<Binding> {
             features::b_sees_auto_delete,
             false
         ),
+        bind!(
+            "B's copy of {msg} goes after {n} seconds",
+            features::b_copy_goes,
+            true
+        ),
+        bind!("B's copy of {msg} stays", features::b_copy_goes, false),
         // Checks: typing, presence, connection.
         bind!(
             "A sees B typing in {chat}",

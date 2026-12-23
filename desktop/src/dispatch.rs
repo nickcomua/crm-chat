@@ -423,6 +423,15 @@ pub(crate) async fn call(network: &dyn Network, command: &str, a: &Args) -> Resu
             )
             .await?,
         ),
+        "submit_email" => json(
+            n.submit(
+                &a.id()?,
+                LoginInput::Email {
+                    address: a.req("address")?,
+                },
+            )
+            .await?,
+        ),
         "submit_password" => json(
             n.submit(
                 &a.id()?,
@@ -1122,16 +1131,6 @@ pub(crate) async fn call(network: &dyn Network, command: &str, a: &Args) -> Resu
                 .set_carrier_texts(&a.id()?, a.req("on")?)
                 .await?,
         ),
-        "transcribe" => json(
-            has(n.speech(), v::SPEECH_TO_TEXT)?
-                .transcribe(&a.id()?, &a.chat()?, &a.message()?)
-                .await?,
-        ),
-        "speech_allowance" => json(
-            has(n.speech(), v::SPEECH_TO_TEXT)?
-                .speech_allowance(&a.id()?)
-                .await?,
-        ),
         "own_bio" => json(has(n.bio(), v::OWN_BIO)?.own_bio(&a.id()?).await?),
         "own_bio_now" => json(has(n.bio(), v::OWN_BIO)?.own_bio_now(&a.id()?).await?),
         "set_own_bio" => json(
@@ -1202,7 +1201,10 @@ pub(crate) async fn call(network: &dyn Network, command: &str, a: &Args) -> Resu
                 .delete_group(&a.id()?, &a.chat()?)
                 .await?,
         ),
-        _ => Err(Error::new(format!("no such network command: {command}"))),
+        _ => match crm_chat_network::commands::answer(n, command, &a.0).await {
+            Some(answer) => answer,
+            None => Err(Error::new(format!("no such network command: {command}"))),
+        },
     }
 }
 
