@@ -3,6 +3,7 @@
 use std::time::Duration;
 
 use super::{local, lock, shown, Accounts, Live};
+use crate::model::{ChatKind, User};
 use crate::notes::Note;
 
 /// How long the notes read are good for. One answer has everybody's.
@@ -10,6 +11,33 @@ pub(super) const GOOD_FOR: Duration = Duration::from_secs(5 * 60);
 
 /// As many characters as the web client's own field takes.
 const LONGEST: usize = 80;
+
+/// Whether this person wrote it, by either of their ids: a chat's row may
+/// lack the one messages know them by, and so may a note.
+fn is_by(note: &Note, person: &User) -> bool {
+    let [user, interop] = &note.by;
+    (!person.id.is_empty() && *user == person.id)
+        || (!person.interop.is_empty() && *interop == person.interop)
+}
+
+#[cfg(test)]
+#[test]
+fn a_notes_author_is_known_by_either_id() {
+    let note = |user: &str, interop: &str| Note {
+        id: "1".into(),
+        by: [user.into(), interop.into()],
+        text: "By the sea".into(),
+    };
+    let person = |id: &str, interop: &str| User {
+        id: id.into(),
+        interop: interop.into(),
+        ..User::default()
+    };
+    assert!(is_by(&note("5", "85"), &person("5", "")));
+    assert!(is_by(&note("5", ""), &person("5", "85")));
+    assert!(is_by(&note("5", "85"), &person("", "85")));
+    assert!(!is_by(&note("5", ""), &person("6", "")));
+}
 
 impl Live {
     async fn all_notes(&self) -> Result<Vec<Note>, String> {
@@ -31,12 +59,19 @@ impl Accounts {
     /// The note of a private chat's person; "" for none.
     pub async fn note_of(&self, id: &str, chat_id: &str) -> Result<String, String> {
         let live = self.live(id).await?;
-        let Some(person) = live.person_in(local(id, chat_id)?) else {
+        let chat = local(id, chat_id)?;
+        let person = {
+            let overview = lock(&live.overview);
+            let mut chats = overview.chats.iter();
+            let row = chats.find(|row| row.id == chat && row.kind != ChatKind::Group);
+            row.and_then(|row| row.members.first().cloned())
+        };
+        let Some(person) = person else {
             return Ok(String::new());
         };
         let notes = live.all_notes().await?;
-        let mut theirs = notes.into_iter().filter(|note| note.by.contains(&person));
-        Ok(theirs.next().map(|note| note.text).unwrap_or_default())
+        let theirs = notes.into_iter().find(|note| is_by(note, &person));
+        Ok(theirs.map(|note| note.text).unwrap_or_default())
     }
 
     /// This account's own note; "" for none.
