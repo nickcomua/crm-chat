@@ -324,6 +324,7 @@
       "presence",
       "profile",
       "profilePhotos",
+      "readBy",
       "readReceipts",
       "recordingStatus",
       "savedMessages",

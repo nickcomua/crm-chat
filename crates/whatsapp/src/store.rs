@@ -141,6 +141,15 @@ CREATE TABLE IF NOT EXISTS pin (
     at INTEGER NOT NULL,
     PRIMARY KEY (chat, message)
 ) WITHOUT ROWID;
+-- Who read (or played) this account's messages, and when first (Unix
+-- seconds).
+CREATE TABLE IF NOT EXISTS reader (
+    chat TEXT NOT NULL,
+    message TEXT NOT NULL,
+    person TEXT NOT NULL,
+    at INTEGER NOT NULL,
+    PRIMARY KEY (chat, message, person)
+) WITHOUT ROWID;
 -- Groups: whether only admins write in one (`quiet`), and what this account
 -- is there (`rooms.rs`: 1 a member, 2 an admin, 3 out of it).
 CREATE TABLE IF NOT EXISTS room (
@@ -424,6 +433,7 @@ impl Db<'_> {
             .execute("DELETE FROM service WHERE chat = ?1", [id])?;
         self.0.execute("DELETE FROM pin WHERE chat = ?1", [id])?;
         self.0.execute("DELETE FROM room WHERE chat = ?1", [id])?;
+        self.0.execute("DELETE FROM reader WHERE chat = ?1", [id])?;
         self.0
             .execute("DELETE FROM reaction WHERE chat = ?1", [id])?;
         self.0
@@ -448,7 +458,7 @@ impl Db<'_> {
             params![from, into],
         )?;
         for table in [
-            "draft", "file", "vote", "timer", "picture", "mention", "service", "pin",
+            "draft", "file", "vote", "timer", "picture", "mention", "service", "pin", "reader",
         ] {
             self.0.execute(
                 &format!("UPDATE OR IGNORE {table} SET chat = ?2 WHERE chat = ?1"),
@@ -784,6 +794,35 @@ impl Db<'_> {
             }
         }
         Ok(changed)
+    }
+
+    /// Someone read these messages of this account's; the first time told
+    /// stands.
+    pub fn read_by(
+        &self,
+        chat: &str,
+        ids: &[String],
+        person: &str,
+        at: i64,
+    ) -> rusqlite::Result<()> {
+        for id in ids {
+            self.0.execute(
+                "INSERT INTO reader (chat, message, person, at) VALUES (?1, ?2, ?3, ?4) \
+                 ON CONFLICT DO UPDATE SET at = MIN(at, ?4)",
+                params![chat, id, person, at],
+            )?;
+        }
+        Ok(())
+    }
+
+    /// Who read a message, the first one first.
+    pub fn readers(&self, chat: &str, message: &str) -> rusqlite::Result<Vec<(String, i64)>> {
+        let mut statement = self.0.prepare_cached(
+            "SELECT person, at FROM reader WHERE chat = ?1 AND message = ?2 ORDER BY at, person",
+        )?;
+        let rows =
+            statement.query_map(params![chat, message], |row| Ok((row.get(0)?, row.get(1)?)))?;
+        rows.collect()
     }
 
     /// Messages of others were played here or on another device of the

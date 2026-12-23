@@ -1188,6 +1188,7 @@ export const shared = [
     async (w, a) => w.peer('b', 'vote', { chat: mockChat(w.pollChats?.[a.text(1)] ?? { kind: 'direct' }), question: a.text(1), option: a.text(0) }),
   ],
   ['B reads the chat with A', async w => w.peer('b', 'read', { chat: 'direct' })],
+  ['B reads the group {text}', async (w, a) => w.peer('b', 'read', { chat: { group: a.text(0) } })],
   [
     'B plays {msg}',
     async (w, a) => {

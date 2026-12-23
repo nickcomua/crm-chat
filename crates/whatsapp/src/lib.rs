@@ -662,6 +662,35 @@ impl WhatsApp {
             .await
     }
 
+    /// Who read a message of this account's, and when, as their receipts
+    /// told this device; those that came before it was linked are the
+    /// phone's word. People who turned read receipts off never show in a
+    /// private chat.
+    pub fn read_by(
+        &self,
+        chat_id: &str,
+        message_id: &str,
+    ) -> Result<Vec<crm_chat_core::PersonAt>, Error> {
+        self.message_row(chat_id, message_id)?;
+        self.inner
+            .store
+            .read(|db| {
+                db.readers(chat_id, message_id)?
+                    .into_iter()
+                    .map(|(id, at)| {
+                        Ok(crm_chat_core::PersonAt {
+                            who: crm_chat_core::Sender {
+                                name: view::person_name(db, &id)?,
+                                id,
+                            },
+                            at: i32::try_from(at).unwrap_or(i32::MAX),
+                        })
+                    })
+                    .collect()
+            })
+            .map_err(store_error)
+    }
+
     /// Puts this account's reaction on a message; "" takes it back.
     pub async fn react(&self, chat_id: &str, message_id: &str, emoji: &str) -> Result<(), Error> {
         self.inner.may_send(Some(chat_id))?;
@@ -1633,7 +1662,7 @@ fn actions_on(row: &MessageRow, now: i64) -> crm_chat_core::MessageActions {
         can_pin: !row.chat.ends_with("@newsletter"),
         reactions: crm_chat_network::usual_reactions(),
         can_replace: false,
-        can_see_readers: false,
+        can_see_readers: row.from_me && row.server_id.is_none(),
     }
 }
 

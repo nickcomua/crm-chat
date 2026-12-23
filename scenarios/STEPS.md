@@ -304,7 +304,7 @@ and A's typing and online status.
 | `B reacts {emoji} to {msg}` / `B takes back the reaction {emoji} on {msg}` | `Peer::react` adding / taking back | the same |
 | `B pins {msg}` | `Peer::pin` | the same |
 | `B votes {text} in the poll {text}` | `Peer::vote` | the same |
-| `B reads the chat with A` | `Peer::read` | the mock sends A the read receipt |
+| `B reads the chat with A` / `B reads the group {text}` | `Peer::read` | the mock sends A the read receipt |
 | `B plays {msg}` | `Peer::open_content` | the mock sends A the played receipt |
 | `B starts typing` [`in {chat}`] / `B stops typing` | `Peer::typing(Typing / Cancel)` | the mock sends the activity |
 | `B starts recording a voice message` | `Peer::typing(RecordingVoice)` | the same |

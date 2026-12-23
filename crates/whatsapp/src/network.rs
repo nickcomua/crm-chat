@@ -34,8 +34,8 @@ use crm_chat_core::{
     Contact, ContactMatch, EditRule, Forward, ForwardTarget, FoundChat, FoundMessage, GroupRules,
     InviteLink, JoinAsk, Joined, LinkRules, LinkTarget, LiveEvent, MediaKind, MemberFilter,
     MemberPage, MemberRight, Membership, Mentionable, Message, MessageActions, NewLocation,
-    NewPoll, NoticeGroup, Person, PersonAction, PhotoPage, Presence, PushAddress, Role, Roster,
-    SendOptions, Sender, SharedCount, SharedKind, SharedPage, StickerItem, StickerPack,
+    NewPoll, NoticeGroup, Person, PersonAction, PhotoPage, Presence, PushAddress, ReadBy, Role,
+    Roster, SendOptions, Sender, SharedCount, SharedKind, SharedPage, StickerItem, StickerPack,
     StickerSpec, Story, StoryAuthor, Upload, WriteRule,
 };
 use crm_chat_network::{
@@ -43,8 +43,8 @@ use crm_chat_network::{
     Edits, Error, Forwards, GroupAdmin, GroupMembers, InviteLinks, Joining, Jump, LinkCards,
     Listened, Locations, LoginInput, LoginKind, LoginMethod, MarkUnread, Markup, MatchContacts,
     Members, MessagePins, Moderation, Mute, NamePeople, Network, OnlineStatus, OwnBio, OwnPhotos,
-    People, PinChats, Polls, ProfilePhotos, Profiles, Result, SavedMessages, Search, Stickers,
-    Stories, Typing, WriteRules,
+    People, PinChats, Polls, ProfilePhotos, Profiles, Readers, Result, SavedMessages, Search,
+    Stickers, Stories, Typing, WriteRules,
 };
 
 use crate::page::{Accounts, MAX_UPLOAD_BYTES};
@@ -369,6 +369,10 @@ impl Network for Accounts {
     }
 
     fn online_status(&self) -> Option<&dyn OnlineStatus> {
+        Some(self)
+    }
+
+    fn readers(&self) -> Option<&dyn Readers> {
         Some(self)
     }
 
@@ -1124,6 +1128,14 @@ impl GroupAdmin for Accounts {
     }
 }
 
+#[cfg_attr(not(target_os = "emscripten"), crm_chat_network::async_trait)]
+#[cfg_attr(target_os = "emscripten", crm_chat_network::async_trait(?Send))]
+impl Readers for Accounts {
+    async fn read_by(&self, id: &str, chat_id: &str, message: &str) -> Result<ReadBy> {
+        Ok(Accounts::read_by(self, id, chat_id, message).await?)
+    }
+}
+
 // `rooms.rs`.
 
 #[cfg_attr(not(target_os = "emscripten"), crm_chat_network::async_trait)]
@@ -1365,6 +1377,7 @@ mod tests {
                 "stories",
                 "suggestMentions",
                 "anyReaction",
+                "readBy",
                 "linkCard"
             ]
         );

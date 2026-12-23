@@ -1406,6 +1406,20 @@ impl Accounts {
             .map_err(|error| error.to_string())
     }
 
+    pub async fn read_by(
+        &self,
+        id: &str,
+        chat_id: &str,
+        message_id: &str,
+    ) -> Result<core::ReadBy, String> {
+        let live = self.live(id).await?;
+        let people = live.whatsapp.read_by(local(id, chat_id)?, message_id);
+        Ok(core::ReadBy {
+            people: people.map_err(|error| error.to_string())?,
+            refusal: String::new(),
+        })
+    }
+
     /// Tells the sender that their voice or round video message was played.
     pub async fn open_content(
         &self,
@@ -1896,7 +1910,6 @@ mod tests {
             text: "hi".into(),
             date: 1_700_000_000,
             unread: 2,
-            mentions: 0,
             marked_unread: false,
             pinned: true,
             archived: false,

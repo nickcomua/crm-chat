@@ -249,6 +249,11 @@ pub fn apply(inner: &Arc<Inner>, client: &Arc<Client>, event: &Event) -> Result<
                 .store
                 .write(|db| {
                     let chat_id = view::chat_key(db, &receipt.source.chat)?;
+                    if state >= Receipt::Read {
+                        // In a private chat the reader is the chat.
+                        let who = view::chat_key(db, &receipt.source.sender)?;
+                        db.read_by(&chat_id, &ids, &who, receipt.timestamp.as_secs())?;
+                    }
                     let changed = db.raise_receipt(&chat_id, &ids, state)?;
                     Ok((!changed.is_empty()).then_some(Update::Receipt {
                         chat_id,

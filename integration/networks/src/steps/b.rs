@@ -549,6 +549,12 @@ pub async fn reads(w: &mut World, _: Args) -> Result<()> {
     Ok(())
 }
 
+pub async fn reads_group(w: &mut World, a: Args) -> Result<()> {
+    let conversation = w.b_conversation(&ChatRef::Group(a.text(0).to_owned()))?;
+    w.b.read(&conversation).await?;
+    Ok(())
+}
+
 pub async fn plays(w: &mut World, a: Args) -> Result<()> {
     let message = a.msg(0)?;
     let conversation = conversation_of(w, &message)?;

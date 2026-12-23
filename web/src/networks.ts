@@ -390,6 +390,7 @@ const ownFeatures: Readonly<Record<Network, ReadonlyArray<Feature>>> = {
     'stories',
     'suggestMentions',
     'anyReaction',
+    'readBy',
     'linkCard',
   ],
   // Instagram: voice messages, pinning, muting, marking chats unread, message

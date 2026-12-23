@@ -858,6 +858,7 @@ fn table() -> Vec<Binding> {
         bind!("B pins {msg}", b::pins),
         bind!("B votes {text} in the poll {text}", b::votes),
         bind!("B reads the chat with A", b::reads),
+        bind!("B reads the group {text}", b::reads_group),
         bind!("B plays {msg}", b::plays),
         bind!("B starts typing", b::typing, Activity::Typing, false),
         bind!(
