@@ -654,7 +654,10 @@ mod progress_tests {
         (head, heard.len())
     }
 
-    fn told() -> (Arc<Mutex<Vec<(u64, u64)>>>, Report) {
+    /// What was reported: done and whole, in bytes.
+    type Told = Arc<Mutex<Vec<(u64, u64)>>>;
+
+    fn told() -> (Told, Report) {
         let told = Arc::new(Mutex::new(Vec::new()));
         let into = told.clone();
         let report: Report = Arc::new(move |done, total| {
