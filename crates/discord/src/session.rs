@@ -233,14 +233,8 @@ impl SessionStore {
     }
 
     /// Atomically saves the session to disk with restricted file permissions (`0600` on Unix).
+    /// A new login: its folder is made when it is not there.
     pub async fn save(&self, session: &Session) -> Result<()> {
-        self.save_newest(async { Some(session.clone()) }).await
-    }
-
-    /// [`save`](Self::save) of the session as it is once the savers before
-    /// are done, so that an older one never takes the place of a renewed
-    /// token.
-    pub async fn save_newest(&self, session: impl Future<Output = Option<Session>>) -> Result<()> {
         tokio::fs::create_dir_all(&self.dir)
             .await
             .map_err(|err| Error::Storage(format!("create {}: {err}", self.dir.display())))?;
@@ -252,6 +246,13 @@ impl SessionStore {
                 tokio::fs::set_permissions(&self.dir, std::fs::Permissions::from_mode(0o700)).await;
         }
 
+        self.save_newest(async { Some(session.clone()) }).await
+    }
+
+    /// Saves the session of an account that is here, as it is once the savers
+    /// before are done: an older one never takes the place of a renewed
+    /// token. An account removed meanwhile does not come back by it.
+    pub async fn save_newest(&self, session: impl Future<Output = Option<Session>>) -> Result<()> {
         let path = self.session_path();
         let bytes = async {
             let session = session.await?;
@@ -355,6 +356,10 @@ mod tests {
             let kept = store.load().await.unwrap().expect("a session");
             assert_eq!(kept.token, token);
         }
-        let _ = std::fs::remove_dir_all(&dir);
+
+        // The account is removed: a late save does not bring its login back.
+        std::fs::remove_dir_all(&dir).unwrap();
+        assert!(rest.keep_session(&store).await.is_err());
+        assert!(!dir.exists());
     }
 }

@@ -1940,7 +1940,6 @@ impl AccountRuntime {
     /// Writes the drafts as they are once the writers before are done.
     async fn save_drafts(&self) -> Result<(), String> {
         let failed = |err: std::io::Error| format!("save drafts: {err}");
-        tokio::fs::create_dir_all(&self.dir).await.map_err(failed)?;
         let drafts = async {
             let inner = self.inner.lock().expect("discord account lock");
             Some(serde_json::to_vec(&inner.drafts).expect("drafts serialize"))
