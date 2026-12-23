@@ -154,6 +154,15 @@ fn voice_samples(packed: &str) -> Vec<u8> {
         .collect()
 }
 
+/// What a message has besides text and media.
+fn extras_of(starred: bool) -> Option<Box<core::Extras>> {
+    core::Extras {
+        starred,
+        ..core::Extras::default()
+    }
+    .found()
+}
+
 fn clamp(value: i64) -> i32 {
     i32::try_from(value.clamp(i64::from(i32::MIN), i64::from(i32::MAX))).unwrap_or_default()
 }
@@ -417,6 +426,7 @@ impl Live {
             entities: message.entities.clone(),
             service: message.service.clone(),
             pinned: message.pinned,
+            extras: extras_of(message.starred),
             outgoing: message.outgoing,
             date: clamp(message.date),
             media,
@@ -539,6 +549,15 @@ impl Live {
                 chat_id: namespaced(id, &chat_id),
                 message_id,
                 pinned,
+            }],
+            Update::Starred {
+                chat_id,
+                message_id,
+                starred,
+            } => vec![core::LiveEvent::Extras {
+                chat_id: namespaced(id, &chat_id),
+                message_id,
+                extras: extras_of(starred),
             }],
             Update::Poll {
                 chat_id,

@@ -46,6 +46,7 @@ import { ownBioMessages } from './ownBioSchema'
 import { ownPhotoMessages } from './ownPhotosSchema'
 import { peopleMessages } from './people'
 import { pinMessages } from './pinsSchema'
+import { starMessages } from './starsSchema'
 import { contactMessages, placesMessages } from './places'
 import { pollMessages } from './poll'
 import { proxyMessages } from './proxySchema'
@@ -159,6 +160,8 @@ export const Message = UiSchema.TaggedEnum({
   ...extrasMessages,
   ...linkCardMessages,
   ...pinMessages,
+  // Starred messages (starsSchema.ts).
+  ...starMessages,
   ...rosterMessages,
   ...finderMessages,
   ...replaceMediaMessages,

@@ -44,7 +44,7 @@ use crm_chat_network::{
     Listened, Locations, LoginInput, LoginKind, LoginMethod, MarkUnread, Markup, MatchContacts,
     Members, MessagePins, Moderation, Mute, NamePeople, Network, OnlineStatus, OwnBio, OwnPhotos,
     People, PinChats, Polls, ProfilePhotos, Profiles, Readers, Result, SavedMessages, Search,
-    Stickers, Stories, Typing, WriteRules,
+    Stars, Stickers, Stories, Typing, WriteRules,
 };
 
 use crate::page::{Accounts, MAX_UPLOAD_BYTES};
@@ -373,6 +373,10 @@ impl Network for Accounts {
     }
 
     fn readers(&self) -> Option<&dyn Readers> {
+        Some(self)
+    }
+
+    fn stars(&self) -> Option<&dyn Stars> {
         Some(self)
     }
 
@@ -1136,6 +1140,26 @@ impl Readers for Accounts {
     }
 }
 
+// `stars.rs`.
+
+#[cfg_attr(not(target_os = "emscripten"), crm_chat_network::async_trait)]
+#[cfg_attr(target_os = "emscripten", crm_chat_network::async_trait(?Send))]
+impl Stars for Accounts {
+    async fn set_starred(
+        &self,
+        id: &str,
+        chat_id: &str,
+        message: &str,
+        starred: bool,
+    ) -> Result<()> {
+        Ok(Accounts::set_starred(self, id, chat_id, message, starred).await?)
+    }
+
+    async fn starred(&self, id: &str) -> Result<Vec<FoundMessage>> {
+        Ok(Accounts::starred(self, id).await?)
+    }
+}
+
 // `rooms.rs`.
 
 #[cfg_attr(not(target_os = "emscripten"), crm_chat_network::async_trait)]
@@ -1378,6 +1402,7 @@ mod tests {
                 "suggestMentions",
                 "anyReaction",
                 "readBy",
+                "starMessages",
                 "linkCard"
             ]
         );

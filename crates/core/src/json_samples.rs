@@ -936,5 +936,6 @@ pub(crate) fn extras() -> crate::Extras {
             rtl: false,
             cut: true,
         }),
+        starred: true,
     }
 }

@@ -86,6 +86,8 @@ pub const COMMANDS: &[&str] = &[
     "chat_keyboard",
     "start_bot",
     "read_by",
+    "set_starred",
+    "starred",
     "link_card",
     "mark_task",
     "add_task",
@@ -402,6 +404,12 @@ async fn call(n: &dyn Network, command: &str, a: &Args<'_>) -> Result<Value> {
                 .read_by(&a.id()?, &a.chat()?, &a.message()?)
                 .await?,
         ),
+        "set_starred" => json(
+            has(n.stars(), v::STAR_MESSAGES)?
+                .set_starred(&a.id()?, &a.chat()?, &a.message()?, a.req("starred")?)
+                .await?,
+        ),
+        "starred" => json(has(n.stars(), v::STAR_MESSAGES)?.starred(&a.id()?).await?),
         "link_card" => json(
             has(n.link_cards(), v::LINK_CARD)?
                 .link_card(

@@ -222,6 +222,7 @@ pub fn message(db: &Db<'_>, row: &MessageRow, kind: ChatKind) -> rusqlite::Resul
             .iter()
             .take(crate::pins::MOST)
             .any(|id| *id == row.id),
+        starred: db.starred(&row.chat, &row.id)?,
         entities,
         outgoing: row.from_me,
         date: row.ts,

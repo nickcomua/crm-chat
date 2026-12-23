@@ -47,6 +47,7 @@ fn chat_of(update: &Update) -> Option<&str> {
         Update::Edited { chat_id, .. }
         | Update::Poll { chat_id, .. }
         | Update::Pinned { chat_id, .. }
+        | Update::Starred { chat_id, .. }
         | Update::Rules { chat_id }
         | Update::Played { chat_id, .. }
         | Update::Deleted { chat_id, .. }
@@ -132,6 +133,11 @@ fn describe(update: &Update) -> String {
         Update::Pinned {
             message_id, pinned, ..
         } => format!("pinned {message_id}: {pinned}"),
+        Update::Starred {
+            message_id,
+            starred,
+            ..
+        } => format!("starred {message_id}: {starred}"),
         Update::Poll {
             message_id, poll, ..
         } => format!("{} votes on {message_id}", poll.total),

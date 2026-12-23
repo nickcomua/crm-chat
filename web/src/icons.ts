@@ -311,6 +311,12 @@ export const speechIcon = <Message>(h: Html.H<Message>) =>
 export const pinIcon = <Message>(h: Html.H<Message>) =>
   strokeIcon(h, 'M9 4h6l-1 5 3.5 3.5H6.5L10 9 9 4zM12 12.5V20')
 
+export const starIcon = <Message>(h: Html.H<Message>) =>
+  strokeIcon(
+    h,
+    'M12 4l2.5 5.1 5.6.8-4.1 4 1 5.6-5-2.7-5 2.7 1-5.6-4.1-4 5.6-.8z',
+  )
+
 export const unpinIcon = <Message>(h: Html.H<Message>) =>
   strokeIcon(h, 'M9 4h6l-1 5 3.5 3.5H6.5L10 9 9 4zM12 12.5V20M3 3l18 18')
 

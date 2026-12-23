@@ -257,6 +257,9 @@ pub struct Message {
     /// On top of the chat.
     #[serde(default)]
     pub pinned: bool,
+    /// This account starred it.
+    #[serde(default)]
+    pub starred: bool,
     pub outgoing: bool,
     /// Unix seconds.
     pub date: i64,
@@ -394,6 +397,12 @@ pub enum Update {
         chat_id: String,
         message_id: String,
         pinned: bool,
+    },
+    /// This account starred a message, or took its star off.
+    Starred {
+        chat_id: String,
+        message_id: String,
+        starred: bool,
     },
     /// A poll's votes changed.
     Poll {

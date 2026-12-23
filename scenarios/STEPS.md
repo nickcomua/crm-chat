@@ -169,6 +169,8 @@ Given, where it waits for that state.
 | `A puts another picture in place of {msg}` | `Edits::replace_media` with other bytes | the message's "Replace the file" |
 | `A sees that B read {msg}` | B is in `Readers::read_by` of it | the message's "Who read it" lists B |
 | `A pins {msg}` / `A unpins {msg}` | `MessagePins` | the message's Pin / Unpin |
+| `A stars {msg}` / `A takes the star off {msg}` | `Stars::set_starred`, and the message says so (`Extras::starred`) | the message's Star / Remove star |
+| `A's starred messages have {text}` / `A's starred messages do not have {text}` | `Stars::starred` | the menu's Starred messages |
 | `A pins {msg} and tells everyone` | `MessagePins::pin_with_notice` | the message's Pin, "Notify" ticked |
 | `A unpins all messages in {chat}` | `MessagePins::unpin_all` | the pinned list's "Unpin all", confirmed |
 | `A pins {chat}` / `A unpins {chat}` | `PinChats` | the chat's menu, Pin / Unpin |

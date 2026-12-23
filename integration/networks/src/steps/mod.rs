@@ -1256,6 +1256,10 @@ fn table() -> Vec<Binding> {
             "the pinned messages of {chat} are {text}",
             sending::pinned_are
         ),
+        bind!("A stars {msg}", sending::stars, true),
+        bind!("A takes the star off {msg}", sending::stars, false),
+        bind!("A's starred messages have {text}", sending::starred, true),
+        bind!("A's starred messages do not have {text}", sending::starred, false),
         bind!("A finds {text} and not {text}", sending::finds, false),
         bind!("A finds nothing", sending::finds, true),
         bind!("A is at the first message of today", sending::is_at_today),

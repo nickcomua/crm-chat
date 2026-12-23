@@ -123,6 +123,7 @@
 //! | `pollPhotos` | [`Polls::poll_photos`](crate::Polls::poll_photos) | yes |
 //! | `bots` | [`Bots`](crate::Bots) | yes |
 //! | `readBy` | [`Readers`](crate::Readers) | yes |
+//! | `starMessages` | [`Stars`](crate::Stars) | yes |
 //! | `linkCard` | [`LinkCards`](crate::LinkCards) | yes |
 //! | `linkCardLayout` | [`LinkCards::layouts`](crate::LinkCards::layouts) | yes |
 //! | `checklists` | [`Checklists`](crate::Checklists) | yes |
@@ -303,6 +304,7 @@ pub const OPEN_POLLS: &str = "openPolls";
 pub const POLL_PHOTOS: &str = "pollPhotos";
 pub const BOTS: &str = "bots";
 pub const READ_BY: &str = "readBy";
+pub const STAR_MESSAGES: &str = "starMessages";
 pub const LINK_CARD: &str = "linkCard";
 pub const LINK_CARD_LAYOUT: &str = "linkCardLayout";
 pub const CHECKLISTS: &str = "checklists";
@@ -494,6 +496,7 @@ pub const ALL: &[&str] = &[
     POLL_PHOTOS,
     BOTS,
     READ_BY,
+    STAR_MESSAGES,
     LINK_CARD,
     LINK_CARD_LAYOUT,
     CHECKLISTS,
@@ -635,6 +638,7 @@ pub const PAGE_FEATURES: &[&str] = &[
     POLL_PHOTOS,
     BOTS,
     READ_BY,
+    STAR_MESSAGES,
     LINK_CARD,
     LINK_CARD_LAYOUT,
     CHECKLISTS,
@@ -821,6 +825,7 @@ impl Capabilities {
             ),
             (BOTS, network.bots().is_some()),
             (READ_BY, network.readers().is_some()),
+            (STAR_MESSAGES, network.stars().is_some()),
             (LINK_CARD, network.link_cards().is_some()),
             (
                 LINK_CARD_LAYOUT,

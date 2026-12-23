@@ -45,6 +45,7 @@ mod rooms;
 mod search;
 mod service;
 mod session;
+mod stars;
 mod stickers;
 mod store;
 mod timers;

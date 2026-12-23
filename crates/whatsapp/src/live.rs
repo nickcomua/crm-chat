@@ -417,6 +417,10 @@ pub fn apply(inner: &Arc<Inner>, client: &Arc<Client>, event: &Event) -> Result<
                 crate::stickers::favorite(db, &update.filehash, at, &update.action)
             })
             .map_err(store_error),
+        Event::StarUpdate(star) => {
+            let starred = star.action.starred.unwrap_or(false);
+            crate::stars::keep(inner, &star.chat_jid, &star.message_id, starred)
+        }
         Event::ArchiveUpdate(archive) => {
             let archived = archive.action.archived.unwrap_or(false);
             change_chat(inner, &archive.jid, |chat| chat.archived = archived)

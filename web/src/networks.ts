@@ -271,6 +271,8 @@ export const FEATURES = [
   'bots',
   // Who has read a message, and when.
   'readBy',
+  // A star on a message, and the list of those that have one.
+  'starMessages',
   // The card of a link before sending, and sending without it.
   'linkCard',
   // That card big or small, over the text or under it.
@@ -340,15 +342,19 @@ export type ReportedFeatures = typeof ReportedFeatures.Type
  * lands.
  */
 const ownFeatures: Readonly<Record<Network, ReadonlyArray<Feature>>> = {
-  // Telegram has no message requests and no carrier, and is searched as one types. Its people, stories and posts (the
+  // Telegram has no message requests, no stars and no carrier, and is searched as one types. Its people, stories and posts (the
   // stories kept on a profile) go through its trait (crates/telegram/src/people.rs).
   telegram: every.filter(
     feature =>
       // Its reactions are a list of its own.
       feature !== 'anyReaction' &&
-      !['requests', 'carrierTexts', 'simCards', 'searchOnEnter'].includes(
-        feature,
-      ),
+      ![
+        'requests',
+        'carrierTexts',
+        'simCards',
+        'searchOnEnter',
+        'starMessages',
+      ].includes(feature),
   ),
   // WhatsApp: voice messages (Opus in Ogg, as the page records them),
   // "Message yourself" as Saved Messages, muting, pinning, archiving and
@@ -391,6 +397,7 @@ const ownFeatures: Readonly<Record<Network, ReadonlyArray<Feature>>> = {
     'suggestMentions',
     'anyReaction',
     'readBy',
+    'starMessages',
     'linkCard',
   ],
   // Instagram: voice messages, pinning, muting, marking chats unread, message

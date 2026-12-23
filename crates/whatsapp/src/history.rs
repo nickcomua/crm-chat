@@ -288,6 +288,9 @@ fn apply_message(
     if let Some(pin) = pins::beside(id, info) {
         pins::keep(db, chat_id, &pin, ts)?;
     }
+    if info.starred == Some(true) {
+        db.set_star(chat_id, id, true)?;
+    }
     polls::apply_history(db, chat_id, id, &info.poll_updates)?;
     if from_me {
         for receipt in &info.user_receipt {

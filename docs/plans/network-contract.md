@@ -350,6 +350,7 @@ Accessor, then trait, then name. The names in **bold** are the page's
 | `approve_login` | `ApproveLogin` (`confirm_qr`; `this_session` and `end_session`, unsupported by default) | `approveLogin` |
 | `bots` | `Bots` (buttons, the keyboard, the menu, Start) | **`bots`** |
 | `readers` | `Readers` (who read a message, when) | **`readBy`** |
+| `stars` | `Stars` (`set_starred`, `starred`) | **`starMessages`** |
 | `link_cards` | `LinkCards` (the card before sending) | **`linkCard`**; **`linkCardLayout`** where `layouts` |
 | `checklists` | `Checklists` (`mark_task`, `add_task`) | **`checklists`** |
 | `effects` | `Effects` (`message_effects`, `reaction_animation`) | **`messageEffects`** |

@@ -359,6 +359,36 @@ pub async fn pinned_are(w: &mut World, a: Args) -> Result<()> {
     })
 }
 
+fn stars_of(w: &World) -> Result<&dyn crm_chat_network::Stars> {
+    w.a.stars()
+        .ok_or_else(|| anyhow!("the network has no starMessages"))
+}
+
+pub async fn stars(w: &mut World, a: Args, starred: bool) -> Result<()> {
+    let (chat, found) = w.find_arrived(&a.msg(0)?).await?;
+    stars_of(w)?
+        .set_starred(&w.aid, &chat, &found.id, starred)
+        .await?;
+    // The message itself says so too.
+    eventually!(a.bound(), {
+        let now = w.find_arrived(&a.msg(0)?).await?.1;
+        ensure!(now.extras.is_some_and(|e| e.starred) == starred, "not yet");
+        Ok(())
+    })
+}
+
+pub async fn starred(w: &mut World, a: Args, there: bool) -> Result<()> {
+    eventually!(a.bound(), {
+        let found = stars_of(w)?.starred(&w.aid).await?;
+        ensure!(
+            found.iter().any(|one| w.is(&one.message.text, a.text(0))) == there,
+            "{} starred messages",
+            found.len()
+        );
+        Ok(())
+    })
+}
+
 /// Every page of a search, to its end.
 async fn find_all(w: &World, mut query: SearchQuery) -> Result<Vec<(String, Message)>> {
     let search =

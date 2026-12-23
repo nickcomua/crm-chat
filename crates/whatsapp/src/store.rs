@@ -150,6 +150,12 @@ CREATE TABLE IF NOT EXISTS reader (
     at INTEGER NOT NULL,
     PRIMARY KEY (chat, message, person)
 ) WITHOUT ROWID;
+-- Messages this account starred, which may not be here (yet).
+CREATE TABLE IF NOT EXISTS star (
+    chat TEXT NOT NULL,
+    message TEXT NOT NULL,
+    PRIMARY KEY (chat, message)
+) WITHOUT ROWID;
 -- Groups: whether only admins write in one (`quiet`), and what this account
 -- is there (`rooms.rs`: 1 a member, 2 an admin, 3 out of it).
 CREATE TABLE IF NOT EXISTS room (
@@ -434,6 +440,7 @@ impl Db<'_> {
         self.0.execute("DELETE FROM pin WHERE chat = ?1", [id])?;
         self.0.execute("DELETE FROM room WHERE chat = ?1", [id])?;
         self.0.execute("DELETE FROM reader WHERE chat = ?1", [id])?;
+        self.0.execute("DELETE FROM star WHERE chat = ?1", [id])?;
         self.0
             .execute("DELETE FROM reaction WHERE chat = ?1", [id])?;
         self.0
@@ -459,6 +466,7 @@ impl Db<'_> {
         )?;
         for table in [
             "draft", "file", "vote", "timer", "picture", "mention", "service", "pin", "reader",
+            "star",
         ] {
             self.0.execute(
                 &format!("UPDATE OR IGNORE {table} SET chat = ?2 WHERE chat = ?1"),
@@ -822,6 +830,35 @@ impl Db<'_> {
         )?;
         let rows =
             statement.query_map(params![chat, message], |row| Ok((row.get(0)?, row.get(1)?)))?;
+        rows.collect()
+    }
+
+    /// A star put on a message, or taken off.
+    pub fn set_star(&self, chat: &str, message: &str, starred: bool) -> rusqlite::Result<()> {
+        let change = if starred {
+            "INSERT OR IGNORE INTO star (chat, message) VALUES (?1, ?2)"
+        } else {
+            "DELETE FROM star WHERE chat = ?1 AND message = ?2"
+        };
+        self.0.execute(change, params![chat, message])?;
+        Ok(())
+    }
+
+    pub fn starred(&self, chat: &str, message: &str) -> rusqlite::Result<bool> {
+        self.0
+            .prepare_cached("SELECT 1 FROM star WHERE chat = ?1 AND message = ?2")?
+            .exists(params![chat, message])
+    }
+
+    /// The starred messages that are here (chat and id), the newest first.
+    pub fn stars(&self, limit: usize) -> rusqlite::Result<Vec<(String, String)>> {
+        let mut statement = self.0.prepare_cached(
+            "SELECT star.chat, star.message FROM star JOIN message \
+             ON message.chat = star.chat AND message.id = star.message \
+             WHERE message.deleted = 0 ORDER BY message.ts DESC, message.id LIMIT ?1",
+        )?;
+        let limit = i64::try_from(limit).unwrap_or(i64::MAX);
+        let rows = statement.query_map([limit], |row| Ok((row.get(0)?, row.get(1)?)))?;
         rows.collect()
     }
 
@@ -1572,6 +1609,44 @@ mod tests {
                 assert_eq!(db.clear_chat("c", 2)?, ["b"]);
                 assert!(db.chat("c")?.is_some());
                 assert_eq!(db.page("c", None, 9)?.len(), 2);
+                Ok(())
+            })
+            .unwrap();
+    }
+
+    #[test]
+    fn stars_wait_for_their_messages_and_the_newest_is_first() {
+        Store::memory()
+            .write(|db| {
+                db.ensure_chat("c", ChatKind::Dialog)?;
+                for id in ["a", "b", "d", "later"] {
+                    db.set_star("c", id, true)?;
+                }
+                for (id, ts) in [("a", 1), ("b", 2), ("d", 3), ("plain", 4)] {
+                    db.insert_message(&message("c", id, ts))?;
+                }
+                db.set_star("c", "d", false)?;
+                let ids = |stars: Vec<(String, String)>| {
+                    stars.into_iter().map(|(_, id)| id).collect::<Vec<_>>()
+                };
+                assert_eq!(ids(db.stars(9)?), ["b", "a"]);
+                assert!(db.starred("c", "later")? && !db.starred("c", "d")?);
+                db.insert_message(&message("c", "later", 9))?;
+                assert_eq!(ids(db.stars(2)?), ["later", "b"]);
+                Ok(())
+            })
+            .unwrap();
+    }
+
+    #[test]
+    fn who_read_it_is_told_in_the_order_they_did() {
+        Store::memory()
+            .write(|db| {
+                db.read_by("c", &["m".to_owned()], "late", 20)?;
+                db.read_by("c", &["m".to_owned()], "early", 10)?;
+                db.read_by("c", &["m".to_owned()], "early", 30)?;
+                let read = db.readers("c", "m")?;
+                assert_eq!(read, [("early".to_owned(), 10), ("late".to_owned(), 20)]);
                 Ok(())
             })
             .unwrap();

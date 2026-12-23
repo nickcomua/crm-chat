@@ -927,8 +927,12 @@ export const searchMessages = async (
   id: string,
   query: string,
 ): Promise<Array<FoundMessage>> => {
-  const value = await accountCall(id, 'search_messages', { query })
-  return Array.isArray(value)
+  return foundMessages(await accountCall(id, 'search_messages', { query }))
+}
+
+/** Messages of several chats, as the client answers them. */
+export const foundMessages = (value: unknown): Array<FoundMessage> =>
+  Array.isArray(value)
     ? value.flatMap(item =>
         isRecord(item) && typeof item['chatId'] === 'string'
           ? Option.toArray(decodeMessage(item['message'])).map(message => ({
@@ -938,7 +942,6 @@ export const searchMessages = async (
           : [],
       )
     : []
-}
 
 /** Messages in one chat that contain the text, newest first. */
 export const searchChatMessages = async (

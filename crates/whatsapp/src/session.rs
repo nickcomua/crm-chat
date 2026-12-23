@@ -835,6 +835,7 @@ impl EventHandler for Forward {
             EventKind::SelfPushNameUpdated,
             EventKind::PinUpdate,
             EventKind::MuteUpdate,
+            EventKind::StarUpdate,
             EventKind::ArchiveUpdate,
             EventKind::MarkChatAsReadUpdate,
             EventKind::DeleteChatUpdate,

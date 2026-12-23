@@ -1608,6 +1608,9 @@ impl Network for MockNetwork {
     fn readers(&self) -> Option<&dyn crm_chat_network::Readers> {
         self.has(v::READ_BY).then_some(self as _)
     }
+    fn stars(&self) -> Option<&dyn crm_chat_network::Stars> {
+        self.has(v::STAR_MESSAGES).then_some(self as _)
+    }
     fn link_cards(&self) -> Option<&dyn crm_chat_network::LinkCards> {
         self.has(v::LINK_CARD).then_some(self as _)
     }

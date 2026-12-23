@@ -34,6 +34,7 @@ import {
   bellIcon,
   bellOffIcon,
   bookmarkIcon,
+  starIcon,
   channelIcon,
   checkIcon,
   checksIcon,
@@ -1269,6 +1270,14 @@ export const chatShell = (model: Model, h: Html.H<Message>) => {
                               bookmarkIcon(h),
                               'Saved messages',
                               Message.ClickedSavedMessages(),
+                              h,
+                            )
+                          : null,
+                        accountsWith(model, 'starMessages').length > 0
+                          ? menuButton(
+                              starIcon(h),
+                              'Starred messages',
+                              Message.ClickedStarred(),
                               h,
                             )
                           : null,

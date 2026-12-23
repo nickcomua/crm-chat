@@ -719,6 +719,9 @@ impl Network for Everything {
     fn readers(&self) -> Option<&dyn Readers> {
         Some(self)
     }
+    fn stars(&self) -> Option<&dyn Stars> {
+        Some(self)
+    }
     fn link_cards(&self) -> Option<&dyn LinkCards> {
         Some(self)
     }
@@ -971,6 +974,16 @@ impl Bots for Everything {
 #[async_trait]
 impl Readers for Everything {
     async fn read_by(&self, _: &str, _: &str, _: &str) -> Result<ReadBy> {
+        Err(no())
+    }
+}
+
+#[async_trait]
+impl Stars for Everything {
+    async fn set_starred(&self, _: &str, _: &str, _: &str, _: bool) -> Result<()> {
+        Err(no())
+    }
+    async fn starred(&self, _: &str) -> Result<Vec<FoundMessage>> {
         Err(no())
     }
 }

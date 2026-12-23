@@ -42,6 +42,7 @@ import {
   firstIcon,
   forwardIcon,
   pinIcon,
+  starIcon,
 } from './icons'
 import { linkMediaBlock } from './linkMediaView'
 import { linkPreviewCard } from './linkPreviewView'
@@ -298,6 +299,14 @@ const timeOf = (
             )
             .attrs({ role: 'img', 'aria-label': 'Pinned' })
             .children(pinIcon(h))
+        : null,
+      line.extras?.starred === true
+        ? h.span
+            .class(
+              'tg-starred-mark mr-1 inline-flex align-[-2px] [&_svg]:size-3',
+            )
+            .attrs({ role: 'img', 'aria-label': 'Starred' })
+            .children(starIcon(h))
         : null,
       line.edited === true
         ? h.span.class('tg-edited-mark mr-1').children('edited')
