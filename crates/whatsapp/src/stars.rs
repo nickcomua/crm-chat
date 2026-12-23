@@ -9,7 +9,7 @@ use crm_chat_core::FoundMessage;
 use crate::model::Update;
 use crate::page::{local, namespaced, Accounts};
 use crate::session::Inner;
-use crate::{ids, parse_chat, store_error, view, wa_error, Error, Message, WhatsApp};
+use crate::{ids, parse_chat, store_error, view, wa_error, ChatKind, Error, Message, WhatsApp};
 
 /// The most the list has.
 const MOST: usize = 500;
@@ -46,7 +46,7 @@ impl WhatsApp {
     ) -> Result<(), Error> {
         let row = self.message_row(chat_id, message_id)?;
         let chat = parse_chat(chat_id)?;
-        if chat.is_newsletter() {
+        if ids::chat_kind(&chat, &self.inner.own().jids()) == Some(ChatKind::Channel) {
             return Err(Error::Unsupported(
                 "WhatsApp has no stars for a channel's posts".into(),
             ));

@@ -120,7 +120,14 @@ async fn text_keeps_the_formatting_the_other_network_has() {
         .expect("sent");
     let answer = hub.forward(&hub.here_sent().await).await;
     assert_eq!(answer["failed"], json!([]));
-    assert_eq!(hub.there().await[0].text, "a *bold* word");
+    // It went as WhatsApp's `*bold*`, which WhatsApp shows as bold.
+    let there = hub.there().await;
+    assert_eq!(there[0].text, "a bold word");
+    let [bold] = &there[0].entities[..] else {
+        panic!("not one mark: {:?}", there[0].entities);
+    };
+    assert_eq!(bold.kind, crm_chat_core::EntityKind::Bold);
+    assert_eq!((bold.offset, bold.length), (2, 4));
 }
 
 #[tokio::test(flavor = "multi_thread")]

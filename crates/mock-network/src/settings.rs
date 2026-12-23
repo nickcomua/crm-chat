@@ -1245,7 +1245,9 @@ mod tests {
             .create_group(A, "Short", &["user:b".to_owned()])
             .await
             .unwrap();
-        assert_eq!(group.auto_delete, timer);
+        let chats = network.chat_previews(A).await.unwrap();
+        let made = chats.iter().find(|chat| chat.id == group.id).unwrap();
+        assert_eq!(made.auto_delete, timer);
         let _ = std::fs::remove_dir_all(root);
     }
 

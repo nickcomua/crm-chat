@@ -361,6 +361,47 @@ mod tests {
     use whatsapp_rust::proto_helpers::{build_quote_context, MessageBuilderExt};
     use whatsapp_rust::waproto::protobuf::MessageField;
 
+    /// A sender picks how deep quotes and wrappers nest. The library reads
+    /// 100 levels of protobuf and no more; that has to fit any thread.
+    #[test]
+    fn quotes_in_quotes_need_little_stack() {
+        use whatsapp_rust::waproto::protobuf::Message as _;
+        fn field(number: u32, inner: &[u8]) -> Vec<u8> {
+            let mut out = Vec::new();
+            for mut rest in [number << 3 | 2, u32::try_from(inner.len()).unwrap()] {
+                while rest > 127 {
+                    out.push((rest & 127) as u8 | 128);
+                    rest >>= 7;
+                }
+                out.push(rest as u8);
+            }
+            out.extend(inner);
+            out
+        }
+        let read_all = || {
+            // A text's context's quoted message; a disappearing one's.
+            for path in [&[6, 17, 3][..], &[40, 1]] {
+                for levels in [100 / path.len(), 2000] {
+                    let mut bytes = field(1, b"hi");
+                    for number in path.iter().rev().cycle().take(levels * path.len()) {
+                        bytes = field(*number, &bytes);
+                    }
+                    let read = wa::Message::decode_from_slice(&bytes);
+                    assert_eq!(read.is_ok(), levels < 2000);
+                    if let Ok(message) = read {
+                        let _ = (classify(&message), text_of(&message), message.clone());
+                    }
+                }
+            }
+        };
+        std::thread::Builder::new()
+            .stack_size(1024 * 1024)
+            .spawn(read_all)
+            .unwrap()
+            .join()
+            .unwrap();
+    }
+
     fn key(id: &str) -> wa::MessageKey {
         let mut key = wa::MessageKey::default();
         key.remote_jid = Some("15552223333@s.whatsapp.net".into());

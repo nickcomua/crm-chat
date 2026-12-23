@@ -1492,7 +1492,11 @@ impl WhatsApp {
 
     /// Waits for the server's word on a message: an error when it refused
     /// it, `None` when it did not answer in time.
-    async fn taken(&self, client: &Arc<Client>, id: &str) -> Result<Option<session::Ack>, Error> {
+    async fn taken(
+        &self,
+        client: &Arc<whatsapp_rust::prelude::Client>,
+        id: &str,
+    ) -> Result<Option<session::Ack>, Error> {
         let ack = self.inner.acks.wait(id, ACK_WAIT).await;
         if let Some(code) = ack.as_ref().and_then(|ack| ack.refused.as_ref()) {
             if code == limits::STRANGER_REFUSED {

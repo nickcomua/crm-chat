@@ -1488,6 +1488,7 @@ mod tests {
                 "privacy",
                 "blockedList",
                 "newChatTimer",
+                "manyPins",
                 "readBy",
                 "starMessages",
                 "linkCard",
