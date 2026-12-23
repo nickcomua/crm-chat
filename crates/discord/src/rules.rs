@@ -289,7 +289,7 @@ impl Client {
 
 #[cfg(test)]
 mod tests {
-    use super::{exception, right};
+    use super::{exception, refused_by, right};
     use crate::server::Server;
     use crm_chat_core::{Closed, MemberRight, WriteRule};
     use serde_json::json;
