@@ -231,7 +231,7 @@ impl Live {
 
     /// The id messages know someone of a chat by, which a list kept by an
     /// earlier version lacks: from the chat then, and kept in the list.
-    async fn known_as(&self, chat: &str, user: &str) -> String {
+    async fn messaging_id(&self, chat: &str, user: &str) -> String {
         let Ok(client) = self.client() else {
             return String::new();
         };
@@ -336,7 +336,7 @@ impl Accounts {
             return Ok(why);
         }
         if person.is_empty() {
-            person = live.known_as(chat, &user).await;
+            person = live.messaging_id(chat, &user).await;
         }
         if person.is_empty() {
             return Ok(core::Presence::Hidden);
