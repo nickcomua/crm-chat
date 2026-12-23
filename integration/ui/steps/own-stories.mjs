@@ -30,12 +30,12 @@ const putUp = async (w, text, file) => {
 }
 
 /** Opens A's own stories on the one with these words. */
-const openOwn = async (w, text) => {
-  await w.back()
+const openOwn = async (w, text, tries = 4) => {
   const circle = w.page.getByRole('button', { name: 'Your stories', exact: true })
+  const viewer = viewerOf(w)
+  await w.back()
   await eventually(DEFAULT, async () => (await circle.count()) > 0, "A's stories are in the row")
   await circle.click()
-  const viewer = viewerOf(w)
   await eventually(
     DEFAULT,
     async () => {
@@ -47,10 +47,17 @@ const openOwn = async (w, text) => {
     },
     `A's story ${text} shows`,
   )
-  // It stays while it is read.
+  // It stays while it is read. On a slow machine its time may be over before
+  // the press: then it is opened again.
   const pause = viewer.getByRole('button', { name: 'Pause', exact: true })
-  if ((await pause.count()) > 0) await pause.click()
-  return viewer
+  if ((await pause.count()) > 0) await pause.click({ timeout: 2000 }).catch(() => undefined)
+  const held =
+    (await viewer.getByRole('button', { name: 'Play', exact: true }).count()) > 0 &&
+    (await viewer.allTextContents()).join('').includes(text)
+  if (held) return viewer
+  if (tries <= 1) throw new Error(`A's story ${text} went on before it could be held`)
+  await shut(w)
+  return openOwn(w, text, tries - 1)
 }
 
 const shut = async w => {
