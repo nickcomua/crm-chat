@@ -340,7 +340,7 @@ describe('one chat list for every network', () => {
     }).pipe(Effect.scoped, Effect.runSync)
   })
 
-  test('a WhatsApp chat hides what WhatsApp does not have yet', () => {
+  test('a WhatsApp chat has WhatsApp’s own entries in its menu', () => {
     Effect.gen(function* () {
       const s = yield* HtmlScene.make(App, {})
       s.given(both)
@@ -356,7 +356,7 @@ describe('one chat list for every network', () => {
         .expect(HtmlLocator.role('menu', { name: 'Chat menu' }))
         .toExist()
         .expect(HtmlLocator.role('button', { name: 'Auto-delete' }))
-        .toBeAbsent()
+        .toExist()
         // Polls, in private chats too.
         .expect(HtmlLocator.role('button', { name: 'Create poll' }))
         .toExist()

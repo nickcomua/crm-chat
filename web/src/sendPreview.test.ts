@@ -196,7 +196,7 @@ test('photos picked to go as files, covered or with a timer are sent so', () => 
 test('a network without albums gets the photos one by one, as one batch', () => {
   Effect.gen(function* () {
     const s = yield* Story.make(App, {})
-    s.given(openOn('whatsapp'))
+    s.given(openOn('linkedin'))
       .send(
         Message.OpenedSendPreview({
           chatId: 'a:1',
