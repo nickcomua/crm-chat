@@ -130,6 +130,7 @@
 //! | `mentions` | [`Network::mentions`] | |
 //! | `requests` | [`Requests`](crate::Requests) | yes |
 //! | `formatting` | [`Network::formatting`] | |
+//! | `spoilers` | [`Network::spoilers`] | |
 //! | `draftSync` | [`Network::draft_sync`] | |
 //! | `largeFiles` | [`Network::upload_limit`] at least [`LARGE_FILE`] | |
 //! | `loginQr` | `LoginKind::Qr` in [`Network::login_kinds`] | |
@@ -289,6 +290,7 @@ pub const GROUPS: &str = "groups";
 pub const MENTIONS: &str = "mentions";
 pub const REQUESTS: &str = "requests";
 pub const FORMATTING: &str = "formatting";
+pub const SPOILERS: &str = "spoilers";
 pub const DRAFT_SYNC: &str = "draftSync";
 pub const LARGE_FILES: &str = "largeFiles";
 pub const LOGIN_QR: &str = "loginQr";
@@ -468,6 +470,7 @@ pub const ALL: &[&str] = &[
     MENTIONS,
     REQUESTS,
     FORMATTING,
+    SPOILERS,
     DRAFT_SYNC,
     LARGE_FILES,
     LOGIN_QR,
@@ -759,6 +762,7 @@ impl Capabilities {
             (MENTIONS, network.mentions()),
             (REQUESTS, network.requests().is_some()),
             (FORMATTING, network.formatting()),
+            (SPOILERS, network.spoilers()),
             (DRAFT_SYNC, network.draft_sync()),
             (
                 LARGE_FILES,

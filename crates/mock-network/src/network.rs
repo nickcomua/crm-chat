@@ -432,8 +432,13 @@ impl MockNetwork {
         Ok(state.view_message(chat, m, Who::device(id)))
     }
 
-    fn content(text: &str, reply_to: Option<&str>, options: &SendOptions) -> Result<Content> {
-        let mut content = Content::text(text);
+    fn content(
+        &self,
+        text: &str,
+        reply_to: Option<&str>,
+        options: &SendOptions,
+    ) -> Result<Content> {
+        let mut content = Content::written(self.inner.pose, text);
         content.reply_to = reply_to.map(mid).transpose()?;
         content.silent = options.silent;
         content.schedule = options.schedule;
@@ -477,7 +482,7 @@ impl MockNetwork {
         media.destruct = upload
             .self_destruct
             .map(|after| Destruct { after, left: 0 });
-        let mut content = Content::text(&upload.caption);
+        let mut content = Content::written(state.pose, &upload.caption);
         media.caption = content.text.clone();
         content.media = Some(media);
         content.reply_to = upload.reply_to.as_deref().map(mid).transpose()?;
@@ -982,7 +987,7 @@ impl Network for MockNetwork {
         options: &SendOptions,
     ) -> Result<Message> {
         let (key, thread) = self.chat(id, chat_id)?;
-        let mut content = Self::content(text, reply_to, options)?;
+        let mut content = self.content(text, reply_to, options)?;
         self.send(|state| {
             state.dress_content(&mut content, options);
             let message_id = state.post(Who::device(id), &key, thread, content)?;
@@ -1199,12 +1204,7 @@ impl Network for MockNetwork {
     }
 
     fn markup(&self) -> crm_chat_network::Markup {
-        match self.inner.pose {
-            crm_chat_core::Network::Telegram => crm_chat_network::Markup::Telegram,
-            crm_chat_core::Network::WhatsApp => crm_chat_network::Markup::WhatsApp,
-            crm_chat_core::Network::Discord => crm_chat_network::Markup::Discord,
-            _ => crm_chat_network::Markup::Plain,
-        }
+        crate::format::markup_of(self.inner.pose)
     }
 
     async fn set_push_address(&self, id: &str, address: Option<PushAddress>) -> Result<()> {

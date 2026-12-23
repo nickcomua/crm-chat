@@ -213,6 +213,10 @@ impl Network for Accounts {
         Some(StickerSpec::WHATSAPP)
     }
 
+    fn formatting(&self) -> bool {
+        true
+    }
+
     fn markup(&self) -> Markup {
         Markup::WhatsApp
     }

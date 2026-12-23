@@ -514,7 +514,12 @@ impl Stories for MockNetwork {
                     key
                 }
             };
-            let message = state.post(Who::device(id), &key, None, Content::text(text))?;
+            let message = state.post(
+                Who::device(id),
+                &key,
+                None,
+                Content::written(state.pose, text),
+            )?;
             let chat = state.chat(&key)?;
             let m = chat
                 .msg(message)

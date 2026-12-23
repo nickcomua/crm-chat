@@ -376,6 +376,7 @@ impl Live {
         Ok(core::Message {
             id: message.id.clone(),
             text,
+            entities: message.entities.clone(),
             outgoing: message.outgoing,
             date: clamp(message.date),
             media,
@@ -475,11 +476,12 @@ impl Live {
                 chat_id,
                 message_id,
                 text,
+                entities,
             } => vec![core::LiveEvent::Edited {
                 chat_id: namespaced(id, &chat_id),
                 message_id,
                 text,
-                entities: Vec::new(),
+                entities,
                 media: None,
                 poll: None,
                 link_preview: None,

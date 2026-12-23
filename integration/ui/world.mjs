@@ -340,7 +340,13 @@ export class World {
     return this.control.world(op, body)
   }
 
-  async peer(who, op, body = {}) {
+  async peer(who, op, given = {}) {
+    const body = { ...given }
+    for (const key of ['text', 'newText', 'caption']) {
+      // A message to look for is named by its plain text; one written has
+      // the network's marks.
+      if (typeof body[key] === 'string') body[key] = this.marked(body[key])
+    }
     // Others act after what A has just done has left A's page: a sentence
     // says what happened, in order. Looking at their side waits for nothing.
     if (op !== 'view' && this.running) await this.calm(0)
@@ -532,6 +538,11 @@ export class World {
     this.openChat = undefined
   }
 
+  /** A scenario's text with its markers (`**bold**`) as the network's own: `*bold*` on WhatsApp. */
+  marked(text) {
+    return this.pose === 'whatsapp' ? text.replace(/\*\*(.+?)\*\*/gu, '*$1*').replace(/__(.+?)__/gu, '_$1_').replace(/~~(.+?)~~/gu, '~$1~') : text
+  }
+
   /** The message field of the open chat. */
   field() {
     return this.page.getByRole('textbox', { name: 'Message' })
@@ -543,7 +554,7 @@ export class World {
   }
 
   async send(text) {
-    await this.type(text)
+    await this.type(this.marked(text))
     await this.page.getByRole('button', { name: 'Send', exact: true }).click()
     this.actionDone = Date.now()
   }

@@ -166,7 +166,10 @@ fn push(entities: &mut Vec<Entity>, start: i32, plain: &str, kind: EntityKind) {
 fn blocks(text: &str, from: Markup, plain: &mut String, entities: &mut Vec<Entity>) {
     let mut rest = text;
     while let Some(open) = rest.find("```") {
-        let Some(length) = rest[open + 3..].find("```").filter(|length| *length > 0) else {
+        let Some(length) = rest[open + 3..]
+            .find("```")
+            .filter(|length| !rest[open + 3..open + 3 + length].trim().is_empty())
+        else {
             break;
         };
         lines(&rest[..open], from, plain, entities);
@@ -238,6 +241,17 @@ fn inline(text: &str, from: Markup, plain: &mut String, entities: &mut Vec<Entit
     let mut before = None;
     'chars: while let Some(char) = text[at..].chars().next() {
         let rest = &text[at..];
+        // An address keeps its characters: what looks like marks in it is
+        // part of it.
+        if (rest.starts_with("https://") || rest.starts_with("http://"))
+            && !before.is_some_and(char::is_alphanumeric)
+        {
+            let length = rest.find(char::is_whitespace).unwrap_or(rest.len());
+            plain.push_str(&rest[..length]);
+            before = rest[..length].chars().last();
+            at += length;
+            continue;
+        }
         for (mark, kind) in marks {
             let Some(inner) = rest.strip_prefix(mark) else {
                 continue;
@@ -448,6 +462,13 @@ mod tests {
     }
 
     #[test]
+    fn an_address_within_marks_is_whole() {
+        let (plain, entities) = read("*see https://example.org/_a_/b* now", Markup::WhatsApp);
+        assert_eq!(plain, "see https://example.org/_a_/b now");
+        assert_eq!(entities, [entity(0, 29, EntityKind::Bold)]);
+    }
+
+    #[test]
     fn what_only_looks_like_a_mark_stays() {
         for text in [
             "snake_case_name",
@@ -458,6 +479,8 @@ mod tests {
             "*open",
             "~",
             "```",
+            "```\n```",
+            "https://example.org/_a_/*b* c",
             "[x](javascript:alert)",
         ] {
             assert_eq!(read(text, Markup::WhatsApp).0, text, "{text}");

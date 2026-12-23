@@ -619,11 +619,15 @@ fn on_message(
                         poll: Box::new(poll),
                     }));
                 }
-                Effect::Edited(message_id, text) => updates.push(Update::Edited {
-                    chat_id: chat_id.clone(),
-                    message_id,
-                    text,
-                }),
+                Effect::Edited(message_id, text) => {
+                    let (text, entities) = content::formatted(&text);
+                    updates.push(Update::Edited {
+                        chat_id: chat_id.clone(),
+                        message_id,
+                        text,
+                        entities,
+                    });
+                }
                 Effect::Deleted(message_ids) => {
                     // An unread message deleted is not counted any more.
                     let unread = db.newest_incoming(&chat_id, i64::from(chat.unread))?;

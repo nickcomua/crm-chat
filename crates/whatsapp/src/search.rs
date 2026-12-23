@@ -21,13 +21,12 @@ const AT_ONCE: usize = 2_000;
 /// Messages on each side of the one a chat is opened at.
 const AROUND: usize = 40;
 
-/// What the person wrote: `text`, from `sender` (their JID, or `me`).
+/// What the person wrote, as it reads without its marks: `text`, from `sender` (their JID, or `me`).
 fn is_it(row: &MessageRow, text: &str) -> bool {
     match &row.edited_text {
-        Some(edited) => holds(edited, text),
-        None => {
-            codec::message_decode(&row.body).is_ok_and(|body| holds(&content::text_of(&body), text))
-        }
+        Some(edited) => holds(&content::formatted(edited).0, text),
+        None => codec::message_decode(&row.body)
+            .is_ok_and(|body| holds(&content::formatted(&content::text_of(&body)).0, text)),
     }
 }
 

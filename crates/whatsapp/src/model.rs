@@ -213,13 +213,16 @@ pub struct Media {
     pub view_once: bool,
 }
 
-/// One message. `text` is the text or the media's caption.
+/// One message. `text` is the text or the media's caption, its marks
+/// (`*bold*`) taken off and said in `entities`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Message {
     pub id: String,
     pub chat_id: String,
     pub text: String,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub entities: Vec<crm_chat_core::Entity>,
     pub outgoing: bool,
     /// Unix seconds.
     pub date: i64,
@@ -336,11 +339,14 @@ pub enum Update {
     Sent {
         message: Box<Message>,
     },
-    /// A message's text or caption changed.
+    /// A message's text or caption changed: `text` without its marks, as
+    /// in [`Message`].
     Edited {
         chat_id: String,
         message_id: String,
         text: String,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        entities: Vec<crm_chat_core::Entity>,
     },
     /// A poll's votes changed.
     Poll {

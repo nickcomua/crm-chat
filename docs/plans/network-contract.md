@@ -552,6 +552,7 @@ These decisions are settled. They bring `crates/network` in line with
    - `requests` comes from a new capability `Requests`
      (`message_requests(id)`).
    - `formatting` comes from `formatting()`.
+   - `spoilers` comes from `spoilers()`.
    - `draftSync` comes from `draft_sync()`.
    - `largeFiles` means `upload_limit()` is at least `LARGE_FILE` (70 MB).
 

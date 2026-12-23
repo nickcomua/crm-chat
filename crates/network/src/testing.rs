@@ -360,6 +360,9 @@ impl Network for Everything {
     fn formatting(&self) -> bool {
         true
     }
+    fn spoilers(&self) -> bool {
+        true
+    }
     fn draft_sync(&self) -> bool {
         true
     }

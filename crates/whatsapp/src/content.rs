@@ -92,6 +92,12 @@ pub fn text_of(message: &wa::Message) -> String {
     base.get_caption().unwrap_or_default().to_owned()
 }
 
+/// A text as a person reads it, and its formatting: WhatsApp sends
+/// formatting as marks in the text (`*bold*`).
+pub fn formatted(text: &str) -> (String, Vec<crm_chat_core::Entity>) {
+    crm_chat_network::markup::read(text, crm_chat_network::Markup::WhatsApp)
+}
+
 /// A message's media, as the page model describes it.
 pub fn media_of(message: &wa::Message) -> Option<Media> {
     let base = message.get_base_message();
@@ -284,7 +290,7 @@ pub fn album(message: &wa::Message) -> Option<String> {
 pub fn summary(message: &wa::Message) -> String {
     let text = text_of(message);
     if !text.is_empty() {
-        return text;
+        return formatted(&text).0;
     }
     if let Some(media) = media_of(message) {
         return match media.kind {

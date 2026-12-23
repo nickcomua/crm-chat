@@ -48,7 +48,7 @@ Library: whatsapp-rust 0.8.0 (MIT). It can do much more than we use.
 | # | Feature | In the real app | Ours now | How | Trait | Size | Risk | Use |
 |---|---|---|---|---|---|---|---|---|
 | W1 (built: `pictures.rs`) | Chat pictures in the chat list | A picture on every row | `photo: None` in `preview()` (`page.rs`); pictures only on a person's page | library: `pictures()`, group pictures | existing chat preview | S | many requests at once: load slowly | A |
-| W2 | Bold, italic, code, lists | Shown formatted, sent by marks or menu | Marks shown raw (`*bold*`); `formatting()` is false | text only, our `markup` reads marks already | `formatting`, `markup`; menu from [T1] | S | none | A |
+| W2 | Bold, italic, code, lists | Shown formatted, sent by marks or menu | Built: shown formatted, marks taken off in the list, quotes and search; the composer's menu comes with [T1]. No bullet lists | text only, our `markup` reads marks already | `formatting`, `markup`; menu from [T1] | S | none | A |
 | W3 | Mentions | "@" suggests members; a mark on a chat where you are named | None: `mentions: 0`, a number may show in place of the name | library: message context | existing `mentions`; suggestions from [T1] | M | none | A |
 | W4 | Search in messages, and jump to an old message | Both | Done [G2]: both, in our own store; the page says so | ours: local store | `Search`, `Jump` | M | none | A |
 | W5 | Link cards | A card with picture and title, on both sides | None shown (`link_preview: None`), none sent | protocol: fields of the text message | existing preview; before sending from [T2] | M | fetching a page shows our address to that site | A |

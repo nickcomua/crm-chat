@@ -768,7 +768,8 @@ Also in the vocabulary, for behaviour and for the test environment:
 | `groups` | group chats with several members |
 | `mentions` | mark a message that mentions A |
 | `requests` | keep a stranger's first message among message requests |
-| `formatting` | bold, spoilers and other formatting in text |
+| `formatting` | bold, italic and other formatting in text |
+| `spoilers` | text hidden until it is tapped |
 | `draftSync` | keep a chat's draft with the network, so A's other devices have it |
 | `largeFiles` | files of 70 MB both ways |
 | `thirdAccount` | the test environment has a third account that has never written to A, to play B as a stranger (message requests) |

@@ -9,6 +9,7 @@
 //! code units, as Telegram's do.
 
 use crm_chat_core::{Entity, EntityKind};
+use crm_chat_network::markup::{self, Markup};
 
 /// The custom emoji's alias in a text, its id, and the id of the sticker
 /// pack it belongs to.
@@ -29,6 +30,26 @@ const MARKERS: [Marker; 5] = [
 
 fn utf16_len(text: &str) -> i32 {
     text.encode_utf16().count() as i32
+}
+
+/// The marks each network takes.
+pub fn markup_of(network: crm_chat_core::Network) -> Markup {
+    match network {
+        crm_chat_core::Network::Telegram => Markup::Telegram,
+        crm_chat_core::Network::WhatsApp => Markup::WhatsApp,
+        crm_chat_core::Network::Discord => Markup::Discord,
+        _ => Markup::Plain,
+    }
+}
+
+/// [`parse`] for a text written on `network`: WhatsApp's own marks
+/// (`*bold*`), and there the scenarios' are only characters.
+pub fn parse_on(network: crm_chat_core::Network, source: &str) -> (String, Vec<Entity>) {
+    if markup_of(network) != Markup::WhatsApp {
+        return parse(source);
+    }
+    let (text, entities) = markup::read(source, Markup::WhatsApp);
+    found(text, entities)
 }
 
 /// The plain text and its entities.
@@ -59,6 +80,12 @@ pub fn parse(source: &str) -> (String, Vec<Entity>) {
         text.push_str(&rest[..next]);
         rest = &rest[next..];
     }
+    found(text, entities)
+}
+
+/// Adds what is known by its characters: the custom emoji, mentions of A
+/// and links.
+fn found(text: String, mut entities: Vec<Entity>) -> (String, Vec<Entity>) {
     let mut extra = Vec::new();
     for (start, _) in text.match_indices(CUSTOM_EMOJI.0) {
         extra.push(Entity {
@@ -155,8 +182,18 @@ pub fn translate(text: &str, language: &str) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::{parse, shown_on, translate};
+    use super::{parse, parse_on, shown_on, translate};
     use crm_chat_core::EntityKind;
+
+    #[test]
+    fn whatsapp_has_its_own_marks() {
+        let on = |text| parse_on(crm_chat_core::Network::WhatsApp, text);
+        let (text, entities) = on("*bold* words");
+        assert_eq!(text, "bold words");
+        assert_eq!(entities.len(), 1);
+        assert_eq!(entities[0].kind, EntityKind::Bold);
+        assert_eq!(on("**bold** words").0, "**bold** words");
+    }
 
     #[test]
     fn markers_become_entities() {

@@ -110,7 +110,7 @@ pub fn chat(db: &Db<'_>, row: &ChatRow) -> rusqlite::Result<Chat> {
             "Deleted message".to_owned()
         }
         Some(message) => match &message.edited_text {
-            Some(text) if !text.is_empty() => text.clone(),
+            Some(text) if !text.is_empty() => content::formatted(text).0,
             _ => codec::message_decode(&message.body)
                 .map(|body| content::summary(&body))
                 .unwrap_or_default(),
@@ -169,10 +169,10 @@ pub fn message(db: &Db<'_>, row: &MessageRow, kind: ChatKind) -> rusqlite::Resul
         .edited_text
         .clone()
         .unwrap_or_else(|| content::text_of(&body));
-    let text = if text.is_empty() {
-        content::line_of(&body).unwrap_or_default()
+    let (text, entities) = if text.is_empty() {
+        (content::line_of(&body).unwrap_or_default(), Vec::new())
     } else {
-        text
+        content::formatted(&text)
     };
     let sender = if kind == ChatKind::Group && !row.from_me && !row.sender.is_empty() {
         Some(Sender {
@@ -186,7 +186,7 @@ pub fn message(db: &Db<'_>, row: &MessageRow, kind: ChatKind) -> rusqlite::Resul
         Some((message_id, author, text)) => Some(Reply {
             message_id,
             sender: quoted_author(db, row, kind, &author)?,
-            text,
+            text: content::formatted(&text).0,
         }),
         None => None,
     };
@@ -194,6 +194,7 @@ pub fn message(db: &Db<'_>, row: &MessageRow, kind: ChatKind) -> rusqlite::Resul
         id: row.id.clone(),
         chat_id: row.chat.clone(),
         text,
+        entities,
         outgoing: row.from_me,
         date: row.ts,
         sender,
@@ -203,7 +204,7 @@ pub fn message(db: &Db<'_>, row: &MessageRow, kind: ChatKind) -> rusqlite::Resul
         album: content::album(&body),
         edited: row.edited_text.is_some(),
         earlier: if row.edited_text.is_some() {
-            vec![content::text_of(&body)]
+            vec![content::formatted(&content::text_of(&body)).0]
         } else {
             Vec::new()
         },
@@ -302,6 +303,32 @@ mod tests {
                 let lid_only = "4242@lid";
                 db.ensure_chat(lid_only, ChatKind::Dialog)?;
                 assert_eq!(chat(db, &db.chat(lid_only)?.unwrap())?.title, "4242");
+                Ok(())
+            })
+            .unwrap();
+    }
+
+    #[test]
+    fn marks_are_shown_as_formatting() {
+        let store = Store::memory();
+        store
+            .write(|db| {
+                let pn = "15552223333@s.whatsapp.net";
+                db.ensure_chat(pn, ChatKind::Dialog)?;
+                db.insert_message(&row(pn, "a", 5, &wa::Message::text("*first* one")))?;
+                db.edit_message(pn, "a", "*bold* and _this_")?;
+                let shown = super::message(db, &db.message(pn, "a")?.unwrap(), ChatKind::Dialog)?;
+                assert_eq!(shown.text, "bold and this");
+                assert_eq!(shown.earlier, ["first one"]);
+                let kinds: Vec<_> = shown.entities.iter().map(|e| e.kind.clone()).collect();
+                assert_eq!(
+                    kinds,
+                    [
+                        crm_chat_core::EntityKind::Bold,
+                        crm_chat_core::EntityKind::Italic
+                    ]
+                );
+                assert_eq!(chat(db, &db.chat(pn)?.unwrap())?.text, "bold and this");
                 Ok(())
             })
             .unwrap();

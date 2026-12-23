@@ -746,7 +746,8 @@ impl WhatsApp {
         self.inner.emit(Update::Edited {
             chat_id: chat_id.to_owned(),
             message_id: message_id.to_owned(),
-            text: text.to_owned(),
+            text: message.text.clone(),
+            entities: message.entities.clone(),
         });
         Ok(message)
     }
