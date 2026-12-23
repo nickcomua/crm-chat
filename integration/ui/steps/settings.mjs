@@ -7,6 +7,8 @@
 import { DEFAULT, eventually } from '../world.mjs'
 import { accountsTab } from './ui-only.mjs'
 
+const B_ROW = { kind: 'direct' }
+
 const NAMES = {
   Devices: 'Devices',
   Details: 'Name and username',
@@ -375,8 +377,10 @@ const says = (w, text) =>
 
 const spamDialog = w => w.page.getByRole('dialog', { name: 'Block and report', exact: true })
 
-/** Presses one of the question's buttons, asked from the open chat's menu. */
+/** Presses one of the question's buttons, asked from the chat's menu. */
 const reportSpam = async (w, name) => {
+  // Looking at the chat list closed it.
+  await w.open(B_ROW)
   await w.chatMenu()
   await w.choose('Block and report')
   await spamDialog(w).getByRole('button', { name, exact: true }).click()
