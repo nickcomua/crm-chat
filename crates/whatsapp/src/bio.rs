@@ -28,7 +28,7 @@ use crm_chat_network::Recent;
 use whatsapp_rust::prelude::{Client, Jid};
 use whatsapp_rust::serde_json::{json, Value};
 use whatsapp_rust::{
-    GroupDescription, MexDoc, MexOperation, PreviousDescription, TextStatusExpiry,
+    GroupDescription, MemberAddMode, MexDoc, MexOperation, PreviousDescription, TextStatusExpiry,
 };
 
 use crate::ids;
@@ -64,18 +64,26 @@ pub(crate) struct Asked {
 
 /// What WhatsApp said of a group.
 #[derive(Debug, Clone, Default)]
-struct Group {
-    description: String,
-    members: Vec<Member>,
+pub(crate) struct Group {
+    pub(crate) description: String,
+    pub(crate) members: Vec<Member>,
+    /// Only admins write.
+    pub(crate) quiet: bool,
+    /// Only admins change its name, picture and description.
+    pub(crate) locked: bool,
+    /// Only admins add people.
+    pub(crate) admins_add: bool,
+    /// An admin lets in each one who comes by the link.
+    pub(crate) asks: bool,
 }
 
 /// Someone in a group: by phone number where WhatsApp gives it, and by the
 /// address the group knows them by.
 #[derive(Debug, Clone)]
-struct Member {
-    jid: Jid,
-    in_group: Jid,
-    role: MemberRole,
+pub(crate) struct Member {
+    pub(crate) jid: Jid,
+    pub(crate) in_group: Jid,
+    pub(crate) role: MemberRole,
 }
 
 impl Default for Asked {
@@ -226,8 +234,9 @@ impl WhatsApp {
         Ok(())
     }
 
-    /// A group's description, and who is in it.
-    async fn group(&self, group: &Jid) -> Result<Group, Error> {
+    /// A group's description, who is in it, and what its admins keep for
+    /// themselves.
+    pub(crate) async fn group(&self, group: &Jid) -> Result<Group, Error> {
         let key = ids::bare(group).to_string();
         if let Some(found) = self.inner.asked_for.groups.get(&key) {
             return Ok(found);
@@ -258,11 +267,14 @@ impl Inner {
         if let Some(found) = self.asked_for.groups.get(&key) {
             return Ok(found);
         }
-        let found = client
-            .groups()
-            .fetch_metadata(group)
-            .await
-            .map_err(wa_error)?;
+        let found = client.groups().fetch_metadata(group).await;
+        let found = match found {
+            Ok(found) => found,
+            Err(error) => {
+                crate::rooms::unknown(self, group, &error)?;
+                return Err(wa_error(error));
+            }
+        };
         let member = |one: whatsapp_rust::GroupParticipant| Member {
             role: if one.is_super_admin() {
                 MemberRole::Owner
@@ -277,7 +289,12 @@ impl Inner {
         let found = Group {
             description: found.description.unwrap_or_default(),
             members: found.participants.into_iter().map(member).collect(),
+            quiet: found.is_announcement,
+            locked: found.is_locked,
+            admins_add: found.member_add_mode != Some(MemberAddMode::AllMemberAdd),
+            asks: found.membership_approval,
         };
+        self.know_room(group, &found)?;
         self.asked_for.groups.keep(&key, found.clone());
         Ok(found)
     }
@@ -345,7 +362,7 @@ impl Accounts {
     /// Who is in a group, its owner and admins first.
     pub async fn group_members(&self, id: &str, chat_id: &str) -> Result<MemberPage, String> {
         let group = ids::parse(local(id, chat_id)?)
-            .filter(|jid| jid.to_string().ends_with("@g.us"))
+            .filter(ids::is_group)
             .ok_or("Only a group has members")?;
         let live = self.live(id).await?;
         let found = live.whatsapp.group(&group).await;
@@ -365,7 +382,7 @@ impl Accounts {
     /// Gives a group a description; WhatsApp says who may.
     pub async fn set_description(&self, id: &str, chat_id: &str, text: &str) -> Result<(), String> {
         let group = ids::parse(local(id, chat_id)?)
-            .filter(|jid| jid.to_string().ends_with("@g.us"))
+            .filter(ids::is_group)
             .ok_or("Only a group's description can be changed here")?;
         let live = self.live(id).await?;
         let set = live.whatsapp.set_group_description(&group, text).await;

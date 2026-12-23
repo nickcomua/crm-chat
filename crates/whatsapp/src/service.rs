@@ -54,7 +54,7 @@ fn person(jid: &Jid) -> Sender {
     }
 }
 
-fn is_own(db: &Db<'_>, jid: &Jid) -> rusqlite::Result<bool> {
+pub(crate) fn is_own(db: &Db<'_>, jid: &Jid) -> rusqlite::Result<bool> {
     let id = ids::bare(jid).to_string();
     Ok(db.meta("account")?.as_deref() == Some(&id) || db.meta("lid")?.as_deref() == Some(&id))
 }
@@ -296,6 +296,7 @@ pub(crate) fn on_group(inner: &Arc<Inner>, update: &GroupUpdate) -> Result<(), E
                 };
                 updates.extend(told(db, &chat, ChatKind::Group, &line)?);
             }
+            updates.extend(crate::rooms::learn(db, &chat, &update.action)?);
             Ok(updates)
         })
         .map_err(store_error)?;

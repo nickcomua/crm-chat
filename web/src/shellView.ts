@@ -21,6 +21,7 @@ import {
 import { buildLabel } from './build'
 import { carriageMark, carriageStatus, composerHint } from './carriage'
 import { durationLabel, faceFor, facesById, kindStatus } from './chatFace'
+import { timerLabel } from './dates'
 import { deletedMenuItem } from './deletedView'
 import { shownAccounts } from './duplicates'
 import { EmojiField } from './emojiField'
@@ -53,6 +54,7 @@ import {
   searchIcon,
   sendIcon,
   settingsIcon,
+  starIcon,
   sunIcon,
   switchCameraIcon,
   timerIcon,
@@ -73,6 +75,7 @@ import {
   type Feature,
   type Network,
   accountOfChat,
+  autoDeleteTimes,
   can,
   canHere,
   canInChat,
@@ -81,6 +84,7 @@ import {
   networkOfChat,
   networkTab,
   networksOf,
+  selectedNetwork,
   showsBadges,
   tabFolder,
   tabNetwork,
@@ -450,33 +454,6 @@ const receipt = (
       .children(checkIcon(h))
   }
   return null
-}
-
-/** Telegram's auto-delete choices, in seconds: off, a day, a week, a month. */
-const AUTO_DELETE_CHOICES = [0, 86_400, 604_800, 2_678_400]
-
-const TIME_UNITS: ReadonlyArray<readonly [number, string]> = [
-  [365 * 86_400, 'year'],
-  [31 * 86_400, 'month'],
-  [30 * 86_400, 'month'],
-  [7 * 86_400, 'week'],
-  [86_400, 'day'],
-  [3_600, 'hour'],
-  [60, 'minute'],
-  [1, 'second'],
-]
-
-/** An auto-delete timer as Telegram's menu says it: "Off", "1 week". */
-const autoDeleteLabel = (seconds: number): string => {
-  if (seconds <= 0) {
-    return 'Off'
-  }
-  const [size, unit] = TIME_UNITS.find(([size]) => seconds % size === 0) ?? [
-    1,
-    'second',
-  ]
-  const count = seconds / size
-  return `${count} ${unit}${count === 1 ? '' : 's'}`
 }
 
 /**
@@ -1277,6 +1254,14 @@ export const chatShell = (model: Model, h: Html.H<Message>) => {
                               h,
                             )
                           : null,
+                        accountsWith(model, 'starMessages').length > 0
+                          ? menuButton(
+                              starIcon(h),
+                              'Starred messages',
+                              Message.ClickedStarred(),
+                              h,
+                            )
+                          : null,
                         model.archiveOpen ||
                           networksOf(model.accounts).some(network =>
                             can(network, 'archive', model.reportedFeatures),
@@ -1811,7 +1796,7 @@ export const chatShell = (model: Model, h: Html.H<Message>) => {
                                                   'ml-auto text-[13px] text-[#9a9aa8]',
                                                 )
                                                 .children(
-                                                  autoDeleteLabel(
+                                                  timerLabel(
                                                     face.autoDelete ?? 0,
                                                   ),
                                                 ),
@@ -1827,30 +1812,30 @@ export const chatShell = (model: Model, h: Html.H<Message>) => {
                                                     'Auto-delete menu',
                                                 })
                                                 .children(
-                                                  AUTO_DELETE_CHOICES.map(
-                                                    seconds =>
-                                                      h.button
-                                                        .key(String(seconds))
-                                                        .class(menuItemClass)
-                                                        .attrs({
-                                                          role: 'menuitemradio',
-                                                          'aria-checked':
-                                                            (face.autoDelete ??
-                                                              0) === seconds
-                                                              ? 'true'
-                                                              : 'false',
-                                                        })
-                                                        .on(
-                                                          'click',
-                                                          Message.ClickedAutoDeleteChoice(
-                                                            { seconds },
-                                                          ),
-                                                        )
-                                                        .children(
-                                                          autoDeleteLabel(
-                                                            seconds,
-                                                          ),
+                                                  autoDeleteTimes(
+                                                    selectedNetwork(model),
+                                                    model.reportedFeatures,
+                                                  ).map(seconds =>
+                                                    h.button
+                                                      .key(String(seconds))
+                                                      .class(menuItemClass)
+                                                      .attrs({
+                                                        role: 'menuitemradio',
+                                                        'aria-checked':
+                                                          (face.autoDelete ??
+                                                            0) === seconds
+                                                            ? 'true'
+                                                            : 'false',
+                                                      })
+                                                      .on(
+                                                        'click',
+                                                        Message.ClickedAutoDeleteChoice(
+                                                          { seconds },
                                                         ),
+                                                      )
+                                                      .children(
+                                                        timerLabel(seconds),
+                                                      ),
                                                   ),
                                                 )
                                             : null,

@@ -54,6 +54,7 @@ import {
   replyIcon,
   searchIcon,
   selectIcon,
+  starIcon,
   stickerIcon,
   streamIcon,
   timerIcon,
@@ -461,6 +462,20 @@ export const messageMenu = (model: Model, h: Html.H<Message>) => {
                     messageId,
                     pinned: line.pinned !== true,
                   }),
+              h,
+            )
+          : null,
+        canInChat(model, chatId, 'starMessages') &&
+          isServerId(messageId, networkOfChat(model, chatId)) &&
+          line.deleted !== true
+          ? item(
+              starIcon(h),
+              line.extras?.starred === true ? 'Remove star' : 'Star',
+              Message.ClickedStar({
+                chatId,
+                messageId,
+                starred: line.extras?.starred !== true,
+              }),
               h,
             )
           : null,

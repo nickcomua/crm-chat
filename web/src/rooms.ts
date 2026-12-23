@@ -93,6 +93,8 @@ const noParts = {
 const GroupRules = Schema.Struct({
   refused: Schema.Array(MemberRight),
   slow: Schema.Number,
+  // The ones there are to choose; absent: all.
+  choices: Schema.optional(Schema.Array(MemberRight)),
 })
 const MemberPage = Schema.Struct({
   members: Schema.Array(Member),
@@ -204,7 +206,10 @@ const load = async (
     case 'permissions': {
       const rules = await ask(GroupRules, accountId, 'group_rules', { chatId })
       return {
-        fields: { slow: String(rules.slow) },
+        fields: {
+          slow: String(rules.slow),
+          choices: (rules.choices ?? []).join(' '),
+        },
         picks: MemberRight.literals.filter(
           right => !rules.refused.includes(right),
         ),
@@ -627,6 +632,22 @@ export const MEMBER_RIGHTS: ReadonlyArray<readonly [MemberRight, string]> = [
   ['ChangeInfo', 'Change the name, photo and description'],
   ['Topics', 'Create topics'],
 ]
+
+/** Those the network lets a group's admins choose. Where writing is one
+ *  right as a whole, 'Text' is it. */
+export const rightsToChoose = (
+  panel: Pick<RoomPanel, 'fields'>,
+): ReadonlyArray<readonly [MemberRight, string]> => {
+  const choices = (panel.fields['choices'] ?? '').split(' ').filter(Boolean)
+  return choices.length === 0
+    ? MEMBER_RIGHTS
+    : MEMBER_RIGHTS.filter(([right]) => choices.includes(right)).map(
+        ([right, words]) =>
+          right === 'Text' && !choices.includes('Photos')
+            ? [right, 'Send messages']
+            : [right, words],
+      )
+}
 
 /** Slow mode's steps, in seconds. */
 export const SLOW = [

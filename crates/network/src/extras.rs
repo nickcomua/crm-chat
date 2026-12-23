@@ -5,8 +5,8 @@
 
 use async_trait::async_trait;
 use crm_chat_core::{
-    Article, BigEmoji, BotMenu, ButtonAnswer, ChatKeyboard, LinkCard, LinkPreview, Message,
-    MessageEffect, ReadBy,
+    Article, BigEmoji, BotMenu, ButtonAnswer, ChatKeyboard, FoundMessage, LinkCard, LinkPreview,
+    Message, MessageEffect, ReadBy,
 };
 
 use crate::{Error, MaybeSendSync, Result};
@@ -45,6 +45,25 @@ pub trait Bots: MaybeSendSync {
 #[cfg_attr(target_os = "emscripten", async_trait(?Send))]
 pub trait Readers: MaybeSendSync {
     async fn read_by(&self, id: &str, chat_id: &str, message: &str) -> Result<ReadBy>;
+}
+
+/// Messages this account marked with a star, for itself alone
+/// (`starMessages`). A message says it has one
+/// ([`Extras::starred`](crm_chat_core::Extras)), and a star put on or taken
+/// off elsewhere comes as `LiveEvent::Extras`.
+#[cfg_attr(not(target_os = "emscripten"), async_trait)]
+#[cfg_attr(target_os = "emscripten", async_trait(?Send))]
+pub trait Stars: MaybeSendSync {
+    async fn set_starred(
+        &self,
+        id: &str,
+        chat_id: &str,
+        message: &str,
+        starred: bool,
+    ) -> Result<()>;
+
+    /// The starred messages of every chat, the newest message first.
+    async fn starred(&self, id: &str) -> Result<Vec<FoundMessage>>;
 }
 
 /// The card of a link before the text is sent (`linkCard`). What was chosen

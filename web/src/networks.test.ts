@@ -25,6 +25,7 @@ import {
 import {
   NETWORKS,
   accountOfChat,
+  autoDeleteTimes,
   can,
   canHere,
   networkTab,
@@ -153,6 +154,22 @@ describe('the network table', () => {
         ),
       ).toBe(true)
     }).pipe(Effect.scoped, Effect.runSync)
+  })
+
+  test('Auto-delete offers the times the network has', () => {
+    const reported = [
+      {
+        network: 'whatsapp' as const,
+        features: ['autoDelete' as const],
+        autoDeleteTimes: [86_400, 604_800, 7_776_000],
+      },
+    ]
+    expect(autoDeleteTimes('whatsapp', reported)).toEqual([
+      0, 86_400, 604_800, 7_776_000,
+    ])
+    expect(autoDeleteTimes('telegram', reported)).toEqual([
+      0, 86_400, 604_800, 2_678_400,
+    ])
   })
 
   test('a chat belongs to the account its id is namespaced by', () => {
@@ -323,7 +340,7 @@ describe('one chat list for every network', () => {
     }).pipe(Effect.scoped, Effect.runSync)
   })
 
-  test('a WhatsApp chat hides what WhatsApp does not have yet', () => {
+  test('a WhatsApp chat has WhatsApp’s own entries in its menu', () => {
     Effect.gen(function* () {
       const s = yield* HtmlScene.make(App, {})
       s.given(both)
@@ -339,7 +356,7 @@ describe('one chat list for every network', () => {
         .expect(HtmlLocator.role('menu', { name: 'Chat menu' }))
         .toExist()
         .expect(HtmlLocator.role('button', { name: 'Auto-delete' }))
-        .toBeAbsent()
+        .toExist()
         // Polls, in private chats too.
         .expect(HtmlLocator.role('button', { name: 'Create poll' }))
         .toExist()

@@ -37,13 +37,12 @@ import {
   chatMembership,
   joinByInvite,
   joinChat,
-  linkNetwork,
   messageRequests,
   openNetworkLink,
 } from './joinLink'
 import type { Model } from './main'
 import { Message } from './message'
-import { accountOfChat, can, selectedNetwork } from './networks'
+import { accountOfChat, networkOfLink, selectedNetwork } from './networks'
 import { acceptRequest } from './people'
 import { askingCount, askingList } from './peopleView'
 import { emojiText } from './richText'
@@ -213,25 +212,24 @@ export const startRequests = (step: Step): Step => {
         )
 }
 
-/** Asks the account's client what a Telegram link leads to. */
+/** Asks the account's client what a link of its network leads to. */
 export const openLink = (step: Step, accountId: string, url: string): Step =>
   step.run(OpenNetworkLink.make({ accountId, url }))
 
 /**
- * A tapped link: a network's own open in the app (its client says what each
- * leads to), any other outside. In a chat of that network the chat's
- * account opens it; in another network's, an account there, or the one
- * picked of several.
+ * A tapped link: one of a network with an account here opens in the app
+ * (its client says what it leads to), any other outside. In a chat of that
+ * network the chat's account opens it; elsewhere the network's account, or
+ * the one picked of several.
  */
 export const clickedLink = ($: Step, url: string): Step => {
   const { model } = $
-  const network = linkNetwork(url)
-  const accounts =
-    network === undefined ||
-    model.fixturePreview ||
-    !can(network, 'invites', model.reportedFeatures)
-      ? []
-      : shownAccounts(model).filter(account => account.network === network)
+  const network = model.fixturePreview
+    ? undefined
+    : networkOfLink(url, model.reportedFeatures)
+  const accounts = shownAccounts(model).filter(
+    account => account.network === network,
+  )
   return accounts.length === 0
     ? $.run(OpenLink.make({ url }))
     : selectedNetwork(model) === network && model.selectedAccountId !== ''

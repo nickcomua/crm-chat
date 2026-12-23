@@ -1840,7 +1840,7 @@ mod people_tests {
             heard[7].body,
             serde_json::json!({ "bio": "Grows\ntomatoes" })
         );
-        assert_eq!(heard[9].body, serde_json::json!({ "avatar": picture }));
+        assert_eq!(heard[8].body, serde_json::json!({ "avatar": picture }));
     }
 }
 

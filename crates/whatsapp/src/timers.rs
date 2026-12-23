@@ -17,7 +17,8 @@ use std::path::Path;
 use std::sync::{Arc, Weak};
 use std::time::Duration;
 
-use whatsapp_rust::prelude::Client;
+use crm_chat_core::ServiceEvent;
+use whatsapp_rust::prelude::{Client, Jid};
 use whatsapp_rust::proto_helpers::MessageExt;
 use whatsapp_rust::usync::{
     UsyncContext, UsyncMode, UsyncProtocol, UsyncProtocolKind, UsyncProtocolResult, UsyncQuery,
@@ -29,11 +30,13 @@ use whatsapp_rust::waproto::whatsapp as wa;
 use crate::model::{ChatKind, Receipt, Update};
 use crate::session::{store_error, Inner};
 use crate::store::{Db, MessageRow};
-use crate::{codec, content, ids, view, wa_error, Error, WhatsApp};
+use crate::{codec, content, ids, service, view, wa_error, Error, WhatsApp};
 
 /// Set in the store once the messages kept before timers were noted are
 /// gone through.
 const NOTED: &str = "timers_noted";
+/// The timers WhatsApp has: 24 hours, 7 days, 90 days.
+pub(crate) const TIMES: [i32; 3] = [86_400, 604_800, 7_776_000];
 /// Larger files wait for a tap.
 const FETCH_LIMIT: u64 = 100_000_000;
 /// A file is given up after this many failures while connected.
@@ -52,12 +55,14 @@ pub(crate) fn ends(row: &MessageRow, body: &wa::Message) -> Option<i64> {
         .map(|seconds| row.ts + i64::from(seconds))
 }
 
-/// Notes a stored message's timer, when it has one.
+/// Notes a stored message's timer, when it has one. What is to be seen once
+/// has none, but its file goes from WhatsApp's servers as early.
 pub(crate) fn note(db: &Db<'_>, row: &MessageRow) -> rusqlite::Result<()> {
     let Ok(body) = codec::message_decode(&row.body) else {
         return Ok(());
     };
-    let Some(ends) = ends(row, &body) else {
+    let once = row.receipt != Receipt::Pending && body.is_view_once();
+    let Some(ends) = ends(row, &body).or(once.then_some(i64::MAX)) else {
         return Ok(());
     };
     let fetch = content::media_of(&body).is_some_and(|media| media.size <= FETCH_LIMIT);
@@ -125,15 +130,16 @@ const LINKED_DEVICE: &str = "3EB0";
 /// `message` with the timer of the chat it goes to and nothing of the one
 /// it came from (a forwarded message brings its own).
 pub(crate) fn put(mut message: wa::Message, seconds: u32) -> Result<wa::Message, Error> {
-    if let Some(context) = message.context_info() {
+    let inner = crate::albums::inner_mut(&mut message);
+    if let Some(context) = inner.context_info() {
         let mut context = context.clone();
         context.expiration = None;
         context.ephemeral_setting_timestamp = None;
         context.ephemeral_shared_secret = None;
         context.disappearing_mode = MessageField::none();
-        message.set_context_info(context);
+        inner.set_context_info(context);
     }
-    if seconds > 0 && !message.set_ephemeral_expiration(seconds) {
+    if seconds > 0 && !inner.set_ephemeral_expiration(seconds) {
         return Err(Error::Unsupported(
             "this cannot be sent into a chat with disappearing messages".into(),
         ));
@@ -188,27 +194,14 @@ impl Inner {
     async fn ask_defaults(&self, client: &Client, chat: &str) -> Result<u32, Error> {
         let mut people = vec![crate::parse_chat(chat)?];
         people.extend(self.own().pn.map(|own| ids::bare(&own)));
-        let query = UsyncQuery::new(
-            UsyncMode::Query,
-            UsyncContext::Interactive,
-            vec![UsyncProtocol::DisappearingMode],
-            people.into_iter().map(UsyncUser::from_jid).collect(),
-        )
-        .map_err(wa_error)?;
-        let answer = client.query_usync(query).await.map_err(wa_error)?;
-        let defaults = answer.users.iter().filter_map(|user| {
-            match user.protocol(UsyncProtocolKind::DisappearingMode)? {
-                UsyncProtocolResult::DisappearingMode(outcome) => outcome.value(),
-                _ => None,
-            }
-        });
-        Ok(shortest(defaults.map(|default| {
-            if default.ephemerality_disabled {
-                0
-            } else {
-                default.duration_seconds
-            }
-        })))
+        Ok(shortest(defaults(client, people).await?.into_iter()))
+    }
+
+    /// This account's own default for new chats, in seconds.
+    pub(crate) async fn own_default(&self, client: &Client) -> Result<u32, Error> {
+        let own = self.own().pn.ok_or(Error::NotLoggedIn)?;
+        let own = defaults(client, vec![ids::bare(&own)]).await?;
+        Ok(shortest(own.into_iter()))
     }
 
     /// Marks the messages whose timer ended by `now`, and tells the page.
@@ -220,6 +213,7 @@ impl Inner {
                     db.each_message(|row| note(db, &row))?;
                     db.set_meta(NOTED, "1")?;
                 }
+                crate::albums::drop_heads(db)?;
                 let mut updates = Vec::new();
                 for (chat_id, message_ids) in db.expire(now)? {
                     let chat = db.chat(&chat_id)?;
@@ -243,6 +237,33 @@ impl Inner {
     }
 }
 
+/// These people's "default message timer", of those who have one.
+async fn defaults(client: &Client, people: Vec<Jid>) -> Result<Vec<u32>, Error> {
+    let query = UsyncQuery::new(
+        UsyncMode::Query,
+        UsyncContext::Interactive,
+        vec![UsyncProtocol::DisappearingMode],
+        people.into_iter().map(UsyncUser::from_jid).collect(),
+    )
+    .map_err(wa_error)?;
+    let answer = client.query_usync(query).await.map_err(wa_error)?;
+    let defaults = answer.users.iter().filter_map(|user| {
+        match user.protocol(UsyncProtocolKind::DisappearingMode)? {
+            UsyncProtocolResult::DisappearingMode(outcome) => outcome.value(),
+            _ => None,
+        }
+    });
+    Ok(defaults
+        .map(|default| {
+            if default.ephemerality_disabled {
+                0
+            } else {
+                default.duration_seconds
+            }
+        })
+        .collect())
+}
+
 async fn ask_group(client: &Client, chat: &str) -> Result<u32, Error> {
     let metadata = client
         .groups()
@@ -255,12 +276,97 @@ async fn ask_group(client: &Client, chat: &str) -> Result<u32, Error> {
         .unwrap_or(0))
 }
 
+/// A timer WhatsApp has.
+fn timer_from(seconds: i32) -> Result<u32, Error> {
+    u32::try_from(seconds)
+        .ok()
+        .filter(|_| seconds == 0 || TIMES.contains(&seconds))
+        .ok_or_else(|| Error::Unsupported("WhatsApp has 24 hours, 7 days and 90 days".into()))
+}
+
 /// The shortest of the timers that are on; 0 when none is.
 fn shortest(timers: impl Iterator<Item = u32>) -> u32 {
     timers.filter(|timer| *timer > 0).min().unwrap_or(0)
 }
 
 impl WhatsApp {
+    /// The timer this account's new chats start with; 0 when it is off.
+    pub async fn new_chat_timer(&self) -> Result<i32, Error> {
+        let client = self.ready_client().await?;
+        let timer = self.inner.own_default(&client).await?;
+        Ok(i32::try_from(timer).unwrap_or(i32::MAX))
+    }
+
+    /// Changes that timer to one of [`TIMES`], or 0. A private chat without
+    /// messages takes it with its first one; a group made here when it is
+    /// made.
+    pub async fn set_new_chat_timer(&self, seconds: i32) -> Result<i32, Error> {
+        let timer = timer_from(seconds)?;
+        let client = self.ready_client().await?;
+        client
+            .set_default_disappearing_mode(timer)
+            .await
+            .map_err(wa_error)?;
+        Ok(seconds)
+    }
+
+    /// Sets how long new messages of a chat stay ([`TIMES`]; 0: for ever),
+    /// for everyone in it.
+    pub async fn set_chat_timer(&self, chat_id: &str, seconds: i32) -> Result<(), Error> {
+        self.inner.may_send(Some(chat_id))?;
+        let timer = timer_from(seconds)?;
+        let client = self.ready_client().await?;
+        let chat = crate::parse_chat(chat_id)?;
+        let kind = ids::chat_kind(&chat, &self.inner.own().jids())
+            .ok_or_else(|| Error::Unsupported("this is not a chat".into()))?;
+        match kind {
+            ChatKind::Group => client
+                .groups()
+                .set_ephemeral(chat, timer)
+                .await
+                .map_err(wa_error)?,
+            ChatKind::Dialog | ChatKind::Saved => {
+                client
+                    .set_chat_disappearing_timer(chat, timer)
+                    .await
+                    .map_err(wa_error)?;
+            }
+            ChatKind::Channel => {
+                return Err(Error::Unsupported(
+                    "a channel has no disappearing messages".into(),
+                ))
+            }
+        }
+        // WhatsApp does not send one's own change back.
+        let updates = self
+            .inner
+            .store
+            .write(|db| {
+                let now = view::now();
+                // The newest there is, also where WhatsApp's clock is ahead.
+                let at = db
+                    .chat_timer(chat_id)?
+                    .map_or(now, |(_, known)| now.max(known + 1));
+                db.learn_chat_timer(chat_id, timer, at)?;
+                let line = service::Line {
+                    id: format!("timer:{at}"),
+                    by: db.meta("account")?.as_deref().and_then(ids::parse),
+                    ts: now,
+                    event: ServiceEvent::Timer { seconds },
+                };
+                let mut updates = service::told(db, chat_id, kind, &line)?;
+                if updates.is_empty() {
+                    updates.extend(crate::live::chat_update(db, chat_id)?);
+                }
+                Ok(updates)
+            })
+            .map_err(store_error)?;
+        for update in updates {
+            self.inner.emit(update);
+        }
+        Ok(())
+    }
+
     /// Fetches the files of messages with a timer into `dir`, where
     /// [`download`](Self::download) keeps them. Does nothing while the
     /// account is not connected.

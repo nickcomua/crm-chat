@@ -251,6 +251,9 @@ pub struct Msg {
     /// For a copy in someone's notes: the chat it was forwarded from.
     pub saved_from: Option<String>,
     pub pinned: bool,
+    /// A's star.
+    #[serde(default)]
+    pub starred: bool,
     pub link_media: Option<LinkMedia>,
     /// The link's card, and what was asked for it (`crate::extras`).
     #[serde(default)]

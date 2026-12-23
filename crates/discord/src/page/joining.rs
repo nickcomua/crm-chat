@@ -58,6 +58,10 @@ impl Joining for Accounts {
         false
     }
 
+    fn link_hosts(&self) -> &'static [&'static str] {
+        crate::joining::HOSTS
+    }
+
     async fn membership(&self, id: &str, chat_id: &str) -> Result<Membership> {
         let rt = self.active(id).await?;
         let target = rt.resolve_target(chat_id)?;

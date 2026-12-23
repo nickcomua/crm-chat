@@ -161,6 +161,10 @@ pub fn chat(db: &Db<'_>, row: &ChatRow) -> rusqlite::Result<Chat> {
         },
         auto_delete: db.chat_timer(&row.id)?.map_or(0, |(seconds, _)| seconds),
         photo: crate::pictures::on_row(db, &row.id, now())?,
+        closed: {
+            let (quiet, place) = db.room(&row.id)?;
+            crate::rooms::closed(quiet, place)
+        },
     })
 }
 
@@ -229,6 +233,7 @@ pub fn message(db: &Db<'_>, row: &MessageRow, kind: ChatKind) -> rusqlite::Resul
             .iter()
             .take(crate::pins::MOST)
             .any(|id| *id == row.id),
+        starred: db.starred(&row.chat, &row.id)?,
         entities,
         outgoing: row.from_me,
         date: row.ts,

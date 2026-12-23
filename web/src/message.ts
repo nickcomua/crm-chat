@@ -63,6 +63,7 @@ import { shareInMessages } from './shareInSchema'
 import { shortcutMessages } from './shortcuts'
 import { simMessages } from './simsSchema'
 import { speechMessages } from './speech'
+import { starMessages } from './starsSchema'
 import { storyMessages } from './storySchema'
 import { Caret, suggestMessages } from './suggestSchema'
 import {
@@ -164,6 +165,8 @@ export const Message = UiSchema.TaggedEnum({
   ...extrasMessages,
   ...linkCardMessages,
   ...pinMessages,
+  // Starred messages (starsSchema.ts).
+  ...starMessages,
   ...rosterMessages,
   ...finderMessages,
   ...replaceMediaMessages,

@@ -66,6 +66,12 @@ pub trait Privacy: MaybeSendSync {
     /// Every setting the network has, in the page's order.
     async fn privacy(&self, id: &str) -> Result<Vec<PrivacySetting>>;
 
+    /// People can be named for some of them (`privacyNames`), whatever the
+    /// audience ([`PrivacySetting::names_always`]). By default they can.
+    fn names_people(&self) -> bool {
+        true
+    }
+
     /// Changes one; answers it as it is then. Parts of a setting this app
     /// cannot show stay as they were ([`PrivacySetting::also`]).
     async fn set_privacy(
