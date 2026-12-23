@@ -1176,6 +1176,7 @@ export const shared = [
       await withRow(w, a.chat(0), a.bound(), row => row !== undefined && row.badge === n, `${showChat(a.chat(0))} shows ${n} unread`, n === 0)
     },
   ],
+  ['{chat} has a photo in the chat list', async (w, a) => withRow(w, a.chat(0), a.bound(), row => row?.photo === true, `${showChat(a.chat(0))} shows a photo`)],
   [
     '{chat} is {state}',
     async (w, a) => {

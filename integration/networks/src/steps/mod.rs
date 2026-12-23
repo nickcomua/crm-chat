@@ -754,6 +754,7 @@ fn table() -> Vec<Binding> {
         bind!("{chat} is {state}", checks::is_state, false),
         bind!("A elsewhere sees {chat} {state}", checks::is_state, true),
         bind!("{chat} is first in the chat list", checks::is_first),
+        bind!("{chat} has a photo in the chat list", checks::row_has_photo),
         bind!("{chat} is in the chat list", checks::in_list, true),
         bind!("{chat} is not in the chat list", checks::in_list, false),
         bind!("A's chat list lists {chat}", checks::lists, false),

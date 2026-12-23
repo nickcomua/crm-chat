@@ -338,7 +338,7 @@ impl ChatData {
     }
 
     /// The other members.
-    fn others<'a>(&'a self, user: &'a str) -> impl Iterator<Item = &'a String> + 'a {
+    pub(crate) fn others<'a>(&'a self, user: &'a str) -> impl Iterator<Item = &'a String> + 'a {
         self.members.iter().filter(move |m| m.as_str() != user)
     }
 
@@ -1205,7 +1205,7 @@ impl State {
                 _ => Receipt::None,
             },
             draft: member.draft.clone(),
-            photo: chat.photo,
+            photo: chat.photo.or_else(|| self.photo_on_row(chat, who)),
             mini: chat.mini.clone(),
             title: chat.title_for(who.user),
             kind: chat.kind,

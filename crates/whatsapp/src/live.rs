@@ -162,7 +162,7 @@ pub fn learn_alias(db: &Db<'_>, a: &Jid, b: &Jid) -> rusqlite::Result<Option<Str
     Ok(Some(lid_chat))
 }
 
-fn chat_update(db: &Db<'_>, id: &str) -> rusqlite::Result<Option<Update>> {
+pub(crate) fn chat_update(db: &Db<'_>, id: &str) -> rusqlite::Result<Option<Update>> {
     Ok(match db.chat(id)? {
         Some(row) => Some(Update::Chat {
             chat: view::chat(db, &row)?,
@@ -239,6 +239,16 @@ pub fn apply(inner: &Arc<Inner>, client: &Arc<Client>, event: &Event) -> Result<
                 inner.emit(update);
             }
             Ok(())
+        }
+        Event::PictureUpdate(update) => {
+            // A new picture without an id is new all the same: the time names it.
+            let id = (!update.removed).then(|| {
+                update
+                    .picture_id
+                    .clone()
+                    .unwrap_or_else(|| format!("at{}", update.timestamp.as_secs()))
+            });
+            inner.picture_changed(&update.jid, id.as_deref())
         }
         Event::GroupUpdate(update) => {
             inner.asked_for.forget(&update.group_jid);

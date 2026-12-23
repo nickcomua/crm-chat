@@ -30,6 +30,7 @@ mod outbox;
 mod own_photos;
 pub mod page;
 pub mod people;
+mod pictures;
 mod places;
 mod polls;
 mod presence;

@@ -104,6 +104,7 @@ const readRows = () => {
       marks,
       selected: row.classList.contains('chat-row-selected'),
       archive: row.classList.contains('tg-archive-row'),
+      photo: (row.querySelector('.tg-avatar img')?.naturalWidth ?? 0) > 0,
     }
   })
 }

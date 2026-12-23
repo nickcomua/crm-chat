@@ -139,6 +139,7 @@ pub fn chat(db: &Db<'_>, row: &ChatRow) -> rusqlite::Result<Chat> {
             _ => crate::model::Receipt::None,
         },
         auto_delete: db.chat_timer(&row.id)?.map_or(0, |(seconds, _)| seconds),
+        photo: crate::pictures::on_row(db, &row.id, now())?,
     })
 }
 
