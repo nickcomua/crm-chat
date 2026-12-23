@@ -236,6 +236,7 @@ pub(crate) fn said(content: &MessageContent) -> Option<&str> {
         C::MessageWidget(widget) => Some(&widget.caption.text),
         _ => None,
     }
+    .map(String::as_str)
     .filter(|text| !text.trim().is_empty())
 }
 
