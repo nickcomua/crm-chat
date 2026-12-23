@@ -108,7 +108,8 @@ must keep our own changed copy.
 | S20 | Voice and video calls | One to one and groups | None | Signal's RingRTC (AGPL), a large library to build | new: calls | L | untried | B |
 | S21 | Chat folders, nicknames, notes on people | Yes | None from Signal | same storage as S1 | Telegram's folders [L] | M after S1 | as S1 | D |
 
-State on 23 December 2026: S1 to S19 and S21 are written, not tried live.
+State on 23 December 2026: S1 to S19 and S21 are written, not tried live. A note on
+a person is `PersonNotes` (`personNotes`), as on the other networks.
 S20 is left for later, as all calls are. A person's nickname is shown as the
 phone gives it; nothing in the app changes it. Beyond the table, and as
 untried: a group's people with their part in it and the banned ones, its name,

@@ -133,8 +133,12 @@ impl Client for Guard {
         self.client()?.common_groups(chat).await
     }
 
-    async fn set_note(&self, chat: &str, text: &str) -> Result<()> {
-        self.client()?.set_note(chat, text).await
+    async fn person_note(&self, user: &str) -> Result<String> {
+        self.client()?.person_note(user).await
+    }
+
+    async fn set_person_note(&self, user: &str, text: &str) -> Result<()> {
+        self.client()?.set_person_note(user, text).await
     }
 
     async fn set_timer(&self, chat: &str, after: u32) -> Result<()> {

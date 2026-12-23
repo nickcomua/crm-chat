@@ -139,6 +139,8 @@ impl Worker {
                 // What is said to a group's story is seen there, not in a chat.
                 can_reply: answers && story.message.group.is_none(),
                 can_react: answers,
+                reactions: Vec::new(),
+                can_delete: false,
                 link: String::new(),
             });
         }

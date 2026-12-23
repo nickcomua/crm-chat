@@ -1,10 +1,10 @@
 //! The folders the account's chats are sorted into, where the network keeps
 //! them for all its devices, and what a person's profile leads to: the
-//! groups both are in, and the account's own note.
+//! groups both are in, and the account's own note on them.
 
 use crm_chat_core as core;
 use crm_chat_core::{FolderRules, NamedChat, NamedChats};
-use crm_chat_network::{async_trait, EditFolders, Error, Related, Result};
+use crm_chat_network::{async_trait, EditFolders, Error, PersonNotes, Related, Result};
 use serde::{Deserialize, Serialize};
 
 use crate::accounts::{local, Accounts, Live};
@@ -71,7 +71,10 @@ fn find(live: &Live, folder: i32) -> Result<Folder> {
 
 /// The rules with each chat's id made by `id`.
 fn with_ids(rules: &FolderRules, id: impl Fn(&str) -> Result<String>) -> Result<FolderRules> {
-    let all = |chats: &[String]| chats.iter().map(|chat| id(chat)).collect();
+    let all = |chats: &[String]| {
+        let ids = chats.iter().map(|chat| id(chat));
+        ids.collect::<Result<Vec<String>>>()
+    };
     Ok(FolderRules {
         title: rules.title.trim().to_owned(),
         chats: all(&rules.chats)?,
@@ -155,10 +158,17 @@ impl<P: Protocol> Related for Accounts<P> {
             next: None,
         })
     }
+}
 
-    async fn set_note(&self, id: &str, chat_id: &str, text: &str) -> Result<()> {
+#[async_trait]
+impl<P: Protocol> PersonNotes for Accounts<P> {
+    async fn person_note(&self, id: &str, user: &str) -> Result<String> {
+        self.live(id)?.client.person_note(user).await
+    }
+
+    async fn set_person_note(&self, id: &str, user: &str, text: &str) -> Result<()> {
         let live = self.live(id)?;
-        live.client.set_note(local(id, chat_id)?, text.trim()).await
+        live.client.set_person_note(user, text.trim()).await
     }
 }
 

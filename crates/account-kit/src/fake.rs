@@ -7,9 +7,9 @@ use std::path::Path;
 use std::sync::{Arc, Mutex};
 
 use crm_chat_core::{
-    Activity, ChatKind, ChatProfile, Contact, EditRule, Entity, FolderRules, GroupRules,
-    InviteInfo, InviteLink, MediaKind, MemberFilter, MemberRight, Network, Person, Role, Sender,
-    StickerItem, StickerPack, StickerSpec, Story, StoryAuthor, WriteRule,
+    Activity, ChatKind, Contact, EditRule, Entity, FolderRules, GroupRules, InviteInfo, InviteLink,
+    MediaKind, MemberFilter, MemberRight, Network, Person, Role, Sender, StickerItem, StickerPack,
+    StickerSpec, Story, StoryAuthor, WriteRule,
 };
 use crm_chat_network::{Error, LoginKind, LoginMethod, LoginPage, Markup, Result, WindowLogin};
 use serde_json::json;
@@ -64,6 +64,7 @@ const FEATURES: Features = Features {
     write_rules: true,
     folders: true,
     related: true,
+    person_notes: true,
     people: true,
     stories: true,
     ..Features::NONE
@@ -845,19 +846,18 @@ impl Client for FakeClient {
         Ok(vec!["g".into()])
     }
 
-    async fn set_note(&self, chat: &str, text: &str) -> Result<()> {
-        let whose = (self.hub.me().to_owned(), chat.to_owned());
-        self.server.world().notes.insert(whose, text.to_owned());
-        Ok(())
+    async fn person_note(&self, user: &str) -> Result<String> {
+        let whose = (self.hub.me().to_owned(), user.to_owned());
+        let note = self.server.world().notes.get(&whose).cloned();
+        Ok(note.unwrap_or_default())
     }
 
-    async fn profile(&self, chat: &str) -> Result<ChatProfile> {
-        let whose = (self.hub.me().to_owned(), chat.to_owned());
-        let note = self.server.world().notes.get(&whose).cloned();
-        Ok(ChatProfile {
-            note: note.unwrap_or_default(),
-            ..ChatProfile::default()
-        })
+    async fn set_person_note(&self, user: &str, text: &str) -> Result<()> {
+        let whose = (self.hub.me().to_owned(), user.to_owned());
+        self.server.world().notes.insert(whose, text.to_owned());
+        // As if another device had written it.
+        self.hub.note_changed(user, text);
+        Ok(())
     }
 
     async fn set_role(&self, _: &str, _: &str, _: Role) -> Result<()> {

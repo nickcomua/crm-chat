@@ -178,6 +178,13 @@ impl Hub {
         self.emit(&mut self.state(), LiveEvent::Contacts);
     }
 
+    /// The account's note on a person is another one now
+    /// ([`crate::Features::person_notes`]); "" for none.
+    pub fn note_changed(&self, user: &str, text: &str) {
+        let (user, text) = (user.to_owned(), text.to_owned());
+        self.emit(&mut self.state(), LiveEvent::PersonNote { user, text });
+    }
+
     /// [`Hub::trouble`] with the network's own page to go to for it.
     pub(crate) fn trouble_at(&self, text: &str, page: Option<String>) {
         let mut state = self.state();

@@ -82,6 +82,10 @@ pub struct Known {
     pub folders: Vec<(u32, Folder)>,
 }
 
+/// A record as it is to be, from its place among those asked for and what
+/// it is now.
+type Make<'a> = dyn Fn(usize, Option<&[u8]>) -> Result<Vec<u8>> + 'a;
+
 pub fn known(hub: &Hub) -> Known {
     hub.kept(KEPT)
         .and_then(|kept| serde_json::from_str(&kept).ok())
@@ -102,6 +106,21 @@ pub fn shared(hub: &Hub, chat: &str) -> Option<Shared> {
 /// This account's note on the other side of a chat.
 pub fn note(hub: &Hub, chat: &str) -> String {
     known(hub).notes.remove(chat).unwrap_or_default()
+}
+
+/// The notes that are others in `new`, by chat; "" for one that is gone.
+fn renoted<'a>(old: &'a Known, new: &'a Known) -> Vec<(&'a str, &'a str)> {
+    let changed = new
+        .notes
+        .iter()
+        .filter(|(chat, text)| old.notes.get(*chat) != Some(text))
+        .map(|(chat, text)| (chat.as_str(), text.as_str()));
+    let gone = old
+        .notes
+        .keys()
+        .filter(|chat| !new.notes.contains_key(*chat))
+        .map(|chat| (chat.as_str(), ""));
+    changed.chain(gone).collect()
 }
 
 /// The names this account gave people, by chat.
@@ -309,7 +328,7 @@ fn understood(me: Uuid, records: &[(Vec<u8>, Vec<u8>)]) -> Known {
                 (chat, shared)
             }
             Record::ChatFolder(one) => {
-                if let Some((place, folder)) = folders::read(one) {
+                if let Some((place, folder)) = folders::read(&one) {
                     let name = folders::record_name(&folder.key);
                     known.ids.insert(name, hex(id));
                     known.folders.push((place, folder));
@@ -442,8 +461,13 @@ impl Worker {
         let records = vault.records(manifest, &ids).await?;
         let mut new = understood(self.me, &records);
         new.version = Some(manifest.read.version);
-        let named = nicknames(&self.hub) != new.nicknames;
+        let old = known(&self.hub);
+        let named = old.nicknames != new.nicknames;
         keep(&self.hub, &new)?;
+        // A person is known by their chat's id.
+        for (user, text) in renoted(&old, &new) {
+            self.hub.note_changed(user, text);
+        }
         let folders = new.folders.iter().map(|(_, folder)| folder.clone());
         self.hub.set_folders(folders.collect())?;
         if named {
@@ -500,11 +524,7 @@ impl Worker {
     /// The same for several records in one write; `make` is told which it
     /// is, and gets nothing where there is none: what it makes then is a new
     /// record, and that can only be a folder's.
-    pub(crate) async fn rewrite_all(
-        &self,
-        of: &[String],
-        make: &dyn Fn(usize, Option<&[u8]>) -> Result<Vec<u8>>,
-    ) -> Result<()> {
+    pub(crate) async fn rewrite_all(&self, of: &[String], make: &Make<'_>) -> Result<()> {
         let _one = self.sharing.lock().await;
         let vault = self.vault().await?;
         let device = self.store.load_registration_data().await;
@@ -708,6 +728,10 @@ mod tests {
         assert!(known.chats[&chat_id(&person(ME))].unread);
         assert_eq!(known.notes[&chat_id(&person(ANN))], "from school");
         assert_eq!(known.nicknames[&chat_id(&person(ANN))], "Annie");
+        let (ann, none) = (chat_id(&person(ANN)), Known::default());
+        assert_eq!(renoted(&none, &known), [(&*ann, "from school")]);
+        assert_eq!(renoted(&known, &none), [(&*ann, "")]);
+        assert!(renoted(&known, &known).is_empty());
         assert_eq!(known.ids[ACCOUNT], hex(&[3; 16]));
         assert_eq!(unhex(&known.ids[ACCOUNT]), [3; 16]);
 

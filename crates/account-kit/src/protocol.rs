@@ -121,9 +121,10 @@ pub struct Features {
     pub own_photos: bool,
     /// Chats are sorted into folders ([`crate::folders`]).
     pub folders: bool,
-    /// The groups shared with a person are known, and the account can keep
-    /// a note on them, which [`Client::profile`] tells.
+    /// The groups shared with a person are known.
     pub related: bool,
+    /// The account can keep a note on a person, for itself.
+    pub person_notes: bool,
     /// The account's own bio can be changed, to one this rule takes.
     pub own_bio: Option<BioRule>,
     /// Where the account is logged in can be seen.
@@ -190,6 +191,7 @@ impl Features {
         own_photos: false,
         folders: false,
         related: false,
+        person_notes: false,
         own_bio: None,
         devices: false,
         own_details: false,
@@ -559,11 +561,17 @@ pub trait Client: Send + Sync {
         Err(Error::unsupported(v::RELATED))
     }
 
-    /// The account's own note on the other side of a private chat; ""
-    /// removes it.
-    async fn set_note(&self, chat: &str, text: &str) -> Result<()> {
-        let _ = (chat, text);
-        Err(Error::unsupported(v::RELATED))
+    /// The account's own note on a person, "" for none. When another device
+    /// writes another one, the hub is told ([`Hub::note_changed`]).
+    async fn person_note(&self, user: &str) -> Result<String> {
+        let _ = user;
+        Err(Error::unsupported(v::PERSON_NOTES))
+    }
+
+    /// "" removes it.
+    async fn set_person_note(&self, user: &str, text: &str) -> Result<()> {
+        let _ = (user, text);
+        Err(Error::unsupported(v::PERSON_NOTES))
     }
 
     /// The account's contacts on this network.

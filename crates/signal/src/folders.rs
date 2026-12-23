@@ -30,14 +30,12 @@ const TITLE: usize = 32;
 const NOTE_LENGTH: usize = 240;
 
 mod field {
-    pub const IDENTIFIER: u32 = 1;
     pub const NAME: u32 = 2;
     pub const POSITION: u32 = 3;
     pub const ONLY_UNREAD: u32 = 4;
     pub const MUTED_TOO: u32 = 5;
     pub const PEOPLE: u32 = 6;
     pub const GROUPS: u32 = 7;
-    pub const TYPE: u32 = 8;
     pub const WITH: u32 = 9;
     pub const WITHOUT: u32 = 10;
     pub const DELETED: u32 = 11;

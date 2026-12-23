@@ -11,9 +11,9 @@ use crm_chat_network::{
     DeleteChats, Deletes, Devices, EditChat, EditFolders, Edits, Error, Forwards, GroupAdmin,
     GroupMembers, InviteLinks, Joining, Jump, LoginInput, LoginKind, LoginMethod, LoginPage,
     MarkUnread, Markup, MatchContacts, Members, MessagePins, Moderation, Mute, NamePeople, Network,
-    OwnBio, OwnPhotos, OwnProfile, People, PhoneBook, PinChats, Polls, Posts, ProfilePhotos,
-    Profiles, Related, Requests, Resend, Result, SavedMessages, Search, SimCards, Stickers,
-    Stories, Typing, WhoReacted, WindowLogin, WriteRules,
+    OwnBio, OwnPhotos, OwnProfile, People, PersonNotes, PhoneBook, PinChats, Polls, Posts,
+    ProfilePhotos, Profiles, Related, Requests, Resend, Result, SavedMessages, Search, SimCards,
+    Stickers, Stories, Typing, WhoReacted, WindowLogin, WriteRules,
 };
 
 use crate::accounts::{local, valid_id, Accounts};
@@ -366,6 +366,10 @@ impl<P: Protocol> Network for Accounts<P> {
 
     fn related(&self) -> Option<&dyn Related> {
         self.protocol.features().related.then_some(self as _)
+    }
+
+    fn person_notes(&self) -> Option<&dyn PersonNotes> {
+        self.protocol.features().person_notes.then_some(self as _)
     }
 
     fn members_of(&self) -> Option<&dyn Members> {

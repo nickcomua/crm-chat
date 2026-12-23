@@ -533,13 +533,15 @@ async fn a_folder_holds_its_chats_until_it_is_deleted() {
 async fn a_note_on_a_person_and_the_groups_both_are_in() {
     let pair = pair().await;
     let related = pair.a.related().expect("related");
-    related.set_note("a", "a:b", " tall ").await.expect("noted");
-    let profile = pair
-        .a
-        .profiles()
-        .expect("profiles")
-        .chat_profile("a", "a:b");
-    assert_eq!(profile.await.expect("asked").note, "tall");
+    let notes = pair.a.person_notes().expect("notes");
+    let note = async || notes.person_note("a", "b").await.expect("asked");
+    assert_eq!(note().await, "");
+    let set = notes.set_person_note("a", "b", " tall ");
+    set.await.expect("noted");
+    assert_eq!(note().await, "tall");
+    let set = notes.set_person_note("a", "b", "");
+    set.await.expect("noted");
+    assert_eq!(note().await, "");
     let common = related
         .common_groups("a", "a:b", None)
         .await

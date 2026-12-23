@@ -121,6 +121,7 @@ static FEATURES: Features = Features {
     link_hosts: &["signal.group", "sgnl:"],
     folders: true,
     related: true,
+    person_notes: true,
     moderation: true,
     group_care: true,
     mute_for: true,
@@ -693,10 +694,22 @@ impl Client for SignalClient {
             .await
     }
 
-    async fn set_note(&self, chat: &str, text: &str) -> Result<()> {
-        let (chat, text) = (chat.to_owned(), text.to_owned());
-        self.on(move |worker| async move { worker.set_note(&chat, &text).await })
-            .await
+    async fn person_note(&self, user: &str) -> Result<String> {
+        let user = user.to_owned();
+        self.on(move |worker| async move {
+            let row = worker.contact(&user)?;
+            Ok(phone::note(&worker.hub, &row.id))
+        })
+        .await
+    }
+
+    async fn set_person_note(&self, user: &str, text: &str) -> Result<()> {
+        let (user, text) = (user.to_owned(), text.to_owned());
+        self.on(move |worker| async move {
+            let row = worker.contact(&user)?;
+            worker.set_note(&row.id, &text).await
+        })
+        .await
     }
 
     async fn roster(&self, chat: &str, filter: MemberFilter) -> Result<Vec<(String, Role)>> {
@@ -862,7 +875,6 @@ impl Client for SignalClient {
             let Thread::Group(key) = worker.thread(&chat)? else {
                 let common = worker.common_groups(&chat).await?.len();
                 return Ok(ChatProfile {
-                    note: phone::note(&worker.hub, &chat),
                     common: i32::try_from(common).unwrap_or(i32::MAX),
                     ..ChatProfile::default()
                 });

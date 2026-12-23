@@ -312,7 +312,7 @@ mod tests {
             let sealed = StorageService::encrypt_item(&theirs, vec![5; 16], &record, Some(&secret));
             assert_eq!(
                 open(&item_key(&key, &[5; 16], &secret), &sealed.value),
-                Some(bytes)
+                Some(bytes.clone())
             );
             // A record that is not listed is not written over.
             assert!(operation(&key, &manifest, &[change(Some(3), 9)], 3).is_none());
