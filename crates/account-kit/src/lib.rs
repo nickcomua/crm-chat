@@ -24,25 +24,30 @@
 //! ```
 
 mod accounts;
-mod contacts;
+pub mod care;
+pub mod contacts;
 pub mod crowd;
 mod extras;
 #[cfg(any(test, feature = "testing"))]
 pub mod fake;
 pub mod files;
+pub mod folders;
+mod forward;
 mod guard;
 mod hub;
 pub mod model;
 mod network;
 mod people;
+pub mod polls;
 mod protocol;
 mod renewal;
-mod rooms;
+pub mod rooms;
 mod settings;
+mod stickers;
 mod store;
 
 pub use accounts::{Accounts, ACCOUNT_FILE};
-pub use hub::Hub;
+pub use hub::{Batch, Hub};
 pub use protocol::{
     async_trait, Client, DeleteScope, End, Features, Identity, LoginDesk, OutFile, Outgoing,
     Protocol, Sent,

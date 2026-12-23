@@ -916,12 +916,6 @@ pub trait Joining: MaybeSendSync {
         true
     }
 
-    /// Whether a link lets people into a chat (`invites`). Without them
-    /// people are only added. By default there are some.
-    fn by_invites(&self) -> bool {
-        true
-    }
-
     /// Whether a channel has invite links of its own, which say what they
     /// lead to before anyone joins (`channelInvites`). Without them its one
     /// link opens it.

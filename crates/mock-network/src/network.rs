@@ -1617,8 +1617,7 @@ impl Network for MockNetwork {
         self.has(v::RELATED).then_some(self as _)
     }
     fn joining(&self) -> Option<&dyn Joining> {
-        let adds = [v::JOIN, v::INVITES, v::MODERATION];
-        adds.iter().any(|one| self.has(one)).then_some(self as _)
+        (self.has(v::JOIN) || self.has(v::INVITES)).then_some(self as _)
     }
     fn profiles(&self) -> Option<&dyn Profiles> {
         self.has(v::PROFILE).then_some(self as _)
@@ -3180,10 +3179,6 @@ impl Joining for MockNetwork {
         self.has(v::JOIN)
     }
 
-    fn by_invites(&self) -> bool {
-        self.has(v::INVITES)
-    }
-
     fn channel_invites(&self) -> bool {
         self.has(v::CHANNEL_INVITES)
     }
@@ -3484,6 +3479,7 @@ impl Profiles for MockNetwork {
                 badge: chat.room.badge,
                 birthday: chat.room.birthday,
                 common: crate::rooms::common_count(state, id, chat),
+                shop: chat.room.shop.clone(),
             })
         })
     }

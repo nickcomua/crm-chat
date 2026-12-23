@@ -14,8 +14,9 @@ use crm_chat_account_kit::{
     Outgoing, Protocol, Sent,
 };
 use crm_chat_core::{
-    Activity, ButtonAnswer, Carriage, Closed, Contact, ContactMatch, MediaKind, MemberPage, Named,
-    Person, PersonAction, PhotoPage, ReadBy, Role, Sending as Fate, SimCard,
+    Activity, ButtonAnswer, Carriage, Closed, Contact, ContactMatch, EditRule, MediaKind,
+    MemberFilter, MemberPage, Named, Person, PersonAction, PhotoPage, ReadBy, Role,
+    Sending as Fate, SimCard,
 };
 use crm_chat_network::{Error, LoginKind, LoginPage, Result, WindowLogin};
 use crm_chat_web_session::Browser;
@@ -92,8 +93,9 @@ static FEATURES: Features = Features {
     // Of RCS or MMS, as the phone finds. Only RCS groups can be left.
     groups: true,
     group_members: true,
-    // Of RCS groups.
-    group_changes: true,
+    // Of RCS groups: their name, and who is in them.
+    group_care: true,
+    group_removal: true,
     readers: true,
     // The phone's contacts and typed numbers; blocking them on the phone.
     people: true,
@@ -104,6 +106,9 @@ static FEATURES: Features = Features {
     sim_cards: true,
     phone_book: true,
     top_people: true,
+    who_reacted: true,
+    // "Ann joined", as the phone writes it.
+    service_lines: true,
     // The phone's; one is sent as a vCard file.
     contacts: true,
     buttons: true,
@@ -1112,7 +1117,8 @@ impl Client for Phone {
             ..Default::default()
         };
         let (mut parts, mut after) = (Vec::new(), None);
-        if let Some(file) = message.file {
+        let card = convert::card_file(&message.contacts);
+        if let Some(file) = message.file.or(card) {
             parts.push(self.upload(file).await?);
             // That took a while: the chat may go another way by now.
             way = self.way_out(&message.chat).await?;
@@ -1161,6 +1167,7 @@ impl Client for Phone {
         };
         words?;
         Ok(Sent {
+            link: None,
             pending: own.is_none(),
             id: own.unwrap_or(id),
             at,
@@ -1338,19 +1345,31 @@ impl Client for Phone {
         self.people_of(chat)
     }
 
-    async fn group_role(&self, chat: &str) -> Result<Role> {
+    async fn own_role(&self, chat: &str) -> Result<Role> {
         self.role(chat)
     }
 
-    async fn rename_group(&self, chat: &str, title: &str) -> Result<()> {
+    async fn edit_rule(&self, chat: &str) -> Result<EditRule> {
+        self.may_edit(chat)
+    }
+
+    async fn roster(&self, chat: &str, _: MemberFilter) -> Result<Vec<(String, Role)>> {
+        self.everyone(chat)
+    }
+
+    async fn set_title(&self, chat: &str, title: &str) -> Result<()> {
         self.rename_chat(chat, title).await
     }
 
-    async fn add_to_group(&self, chat: &str, user: &str) -> Result<()> {
+    async fn add_member(&self, chat: &str, user: &str) -> Result<()> {
         self.add(chat, user).await
     }
 
-    async fn remove_from_group(&self, chat: &str, user: &str) -> Result<()> {
+    /// Only taking someone out: there are no admins.
+    async fn set_role(&self, chat: &str, user: &str, role: Role) -> Result<()> {
+        if role != Role::Left {
+            return Err(Error::new("People can only be added here and taken out"));
+        }
         self.remove(chat, user).await
     }
 
@@ -1362,8 +1381,8 @@ impl Client for Phone {
         self.find(query).await
     }
 
-    async fn contact_list(&self) -> Result<Vec<Contact>> {
-        self.cards().await
+    async fn contacts(&self) -> Result<Vec<Contact>> {
+        self.contact_cards().await
     }
 
     async fn contact_chat(&self, contact: &Contact) -> Result<Option<String>> {

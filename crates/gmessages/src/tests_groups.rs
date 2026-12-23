@@ -77,14 +77,14 @@ async fn a_group_says_who_is_in_it_and_takes_another_name() {
 #[tokio::test]
 async fn people_are_added_and_taken_out() {
     let setup = setup().await;
-    let joining = setup.network.joining().expect("adding");
-    assert!(!joining.by_invites() && !joining.public_channels());
-    joining.add_member("a", "a:9", "user:4").await.unwrap();
+    let groups = setup.network.group_admin().expect("adding");
+    assert!(setup.network.joining().is_none() && setup.network.invites().is_none());
+    groups.add_to_group("a", "a:9", "user:4").await.unwrap();
     assert_eq!(
         names(&setup, "a:9").await,
         ["Ann Example", "Bob Example", "Cat", "Me Myself"]
     );
-    let again = joining.add_member("a", "a:9", "4").await.unwrap_err();
+    let again = groups.add_to_group("a", "a:9", "4").await.unwrap_err();
     assert!(again.text().contains("already"), "{again}");
 
     let moderation = setup.network.moderation().expect("moderation");
@@ -109,8 +109,8 @@ async fn nobody_without_rcs_is_added_and_no_encryption_is_lost() {
     let setup = setup().await;
     setup.fake.has_no_rcs("+15550104");
     setup.fake.does_not_encrypt("+15550105");
-    let joining = setup.network.joining().expect("adding");
-    let why = joining.add_member("a", "a:9", "5").await.unwrap_err();
+    let groups = setup.network.group_admin().expect("adding");
+    let why = groups.add_to_group("a", "a:9", "5").await.unwrap_err();
     assert!(why.text().contains("no RCS"), "{why}");
     assert!(!row(&setup, "a:9").await.encrypted);
     // The group is encrypted from now on.
@@ -127,7 +127,7 @@ async fn nobody_without_rcs_is_added_and_no_encryption_is_lost() {
     })
     .await;
     assert!(row(&setup, "a:9").await.encrypted);
-    let why = joining.add_member("a", "a:9", "6").await.unwrap_err();
+    let why = groups.add_to_group("a", "a:9", "6").await.unwrap_err();
     assert!(why.text().contains("encryption"), "{why}");
     assert!(setup
         .fake
@@ -220,6 +220,28 @@ async fn the_phone_finds_chats_by_who_is_in_them() {
     // The phone is away: what is here is found all the same.
     setup.fake.sleep(true);
     assert_eq!(found("walk").await, ["a:9"]);
+}
+
+#[tokio::test]
+async fn a_message_says_who_reacted() {
+    let setup = setup().await;
+    let mut message = text("m1", "9", "2", 1000, "Up the hill?");
+    message.reactions = vec![wire::Reacted {
+        emoji: Some(crate::convert::emoji("👍")),
+        people: vec!["2".into(), "3".into()],
+    }];
+    setup.fake.text(message);
+    setup
+        .held("9", |all| all.iter().any(|m| !m.reactions.is_empty()))
+        .await;
+    let who = setup.network.reactors().expect("whoReacted");
+    let page = who
+        .who_reacted("a", "a:9", "m1", Some("👍"), None)
+        .await
+        .unwrap();
+    let mut names: Vec<&str> = page.people.iter().map(|one| one.name.as_str()).collect();
+    names.sort_unstable();
+    assert_eq!(names, ["Ann Example", "Bob Example"]);
 }
 
 #[tokio::test]

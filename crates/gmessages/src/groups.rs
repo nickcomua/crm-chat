@@ -5,8 +5,8 @@
 
 use crm_chat_account_kit::model::{Chat, Message};
 use crm_chat_core::{
-    AdminRight, Carriage, GroupMember, MemberPage, MemberRole, Person, PersonAt, ReadBy, Relation,
-    Role, Sender,
+    AdminRight, Carriage, EditRule, GroupMember, MemberPage, MemberRole, Person, PersonAt, ReadBy,
+    Relation, Role, Sender,
 };
 use crm_chat_network::{Error, Result};
 
@@ -43,6 +43,24 @@ impl Phone {
         } else {
             Role::Member
         })
+    }
+
+    pub(crate) fn may_edit(&self, chat: &str) -> Result<EditRule> {
+        Ok(EditRule {
+            title: changes(&self.kept(chat)?),
+            ..EditRule::default()
+        })
+    }
+
+    /// Everyone, and none of them an admin: nothing says who made the group.
+    pub(crate) fn everyone(&self, chat: &str) -> Result<Vec<(String, Role)>> {
+        let page = self.people_of(chat)?;
+        let mut everyone = Vec::new();
+        for one in page.members {
+            self.hub.person(&one.person.user, &one.person.name)?;
+            everyone.push((one.person.user, Role::Member));
+        }
+        Ok(everyone)
     }
 
     /// Everyone at once: the phone hands a group over with its people.

@@ -375,7 +375,7 @@ export const foundSteps = [
     async (w, a) => {
       const panel = dialog(w, 'Invite link')
       await panel.getByText(a.text(0), { exact: true }).first().waitFor({ timeout: a.bound() })
-      await w.page.keyboard.press('Escape')
+      await w.page.press('Escape')
       if ((await panel.count()) > 0) await panel.getByRole('button', { name: /^(Cancel|Close)$/ }).first().click()
     },
   ],

@@ -8,14 +8,15 @@ use std::time::Duration;
 
 use crm_chat_core as core;
 use crm_chat_core::{
-    Activity, ChatActivity, Connection, GroupMember, LiveEvent, Person, ReadMark, Receipt,
-    Relation, Sending,
+    Activity, ChatActivity, Connection, GroupMember, LinkPreview, LiveEvent, Person, ReadMark,
+    Receipt, Relation, Sending,
 };
 use crm_chat_network::pace::Pacer;
 use crm_chat_network::{Error, Result};
 use tokio::sync::{watch, Notify};
 
 use crate::files::{private_dir, safe_name};
+use crate::folders::{self, Folder};
 use crate::model::{Chat, Media, Message, Reaction, Reply};
 use crate::protocol::Identity;
 use crate::store::Store;
@@ -28,6 +29,7 @@ pub(crate) struct State {
     pub events: VecDeque<LiveEvent>,
     pub connection: Connection,
     pub closed: bool,
+    pub folders: Vec<Folder>,
 }
 
 struct Inner {
@@ -42,6 +44,8 @@ struct Inner {
     hidden: watch::Sender<bool>,
 }
 
+/// What the store keeps [`Hub::folders`] under.
+const FOLDERS: &str = "folders";
 /// What the store keeps [`Hub::hidden`] under.
 const HIDDEN: &str = "stays hidden";
 
@@ -60,6 +64,9 @@ impl Hub {
             });
             store.put_message(&message)?;
         }
+        let folders = store.kept(FOLDERS)?;
+        let folders = folders.and_then(|kept| serde_json::from_str(&kept).ok());
+        let folders = folders.unwrap_or_default();
         let hidden = store.kept(HIDDEN)?.is_some_and(|kept| kept == "1");
         Ok(Self(Arc::new(Inner {
             account: account.to_owned(),
@@ -70,6 +77,7 @@ impl Hub {
                 events: VecDeque::new(),
                 connection: Connection::Connecting,
                 closed: false,
+                folders,
             }),
             notify: Notify::new(),
             pacer: OnceLock::new(),
@@ -117,7 +125,7 @@ impl Hub {
         self.0.notify.notify_waiters();
     }
 
-    fn page_id(&self, chat: &str) -> String {
+    pub(crate) fn page_id(&self, chat: &str) -> String {
         format!("{}:{chat}", self.0.account)
     }
 
@@ -170,6 +178,13 @@ impl Hub {
         self.emit(&mut self.state(), LiveEvent::Contacts);
     }
 
+    /// The account's note on a person is another one now
+    /// ([`crate::Features::person_notes`]); "" for none.
+    pub fn note_changed(&self, user: &str, text: &str) {
+        let (user, text) = (user.to_owned(), text.to_owned());
+        self.emit(&mut self.state(), LiveEvent::PersonNote { user, text });
+    }
+
     /// [`Hub::trouble`] with the network's own page to go to for it.
     pub(crate) fn trouble_at(&self, text: &str, page: Option<String>) {
         let mut state = self.state();
@@ -219,6 +234,32 @@ impl Hub {
         self.state().store.chats()
     }
 
+    /// The account's folders, in its order.
+    pub fn folders(&self) -> Vec<Folder> {
+        self.state().folders.clone()
+    }
+
+    /// All the account's folders, in its order: as the network has them now.
+    pub fn set_folders(&self, folders: Vec<Folder>) -> Result<()> {
+        let mut state = self.state();
+        if state.folders == folders {
+            return Ok(());
+        }
+        let kept = serde_json::to_string(&folders);
+        let kept = kept.map_err(|error| Error::new(error.to_string()))?;
+        state.store.keep(FOLDERS, &kept)?;
+        self.emit(&mut state, shown_folders(&folders));
+        let old = std::mem::replace(&mut state.folders, folders);
+        for chat in state.store.chats()?.iter().filter(|chat| chat.listed()) {
+            let preview = self.preview(&state, chat)?;
+            let waits = preview.unread > 0 || chat.marked_unread;
+            if folders::of_chat(&old, chat, waits) != preview.folders {
+                self.emit(&mut state, LiveEvent::Preview { preview });
+            }
+        }
+        Ok(())
+    }
+
     /// People of a group as this device knows them: their names and
     /// pictures, and the private chat with each (one that says who it is
     /// with in `extra["with"]`). A client with more to say of them puts it
@@ -226,24 +267,27 @@ impl Hub {
     pub fn members(&self, users: &[String]) -> Result<Vec<GroupMember>> {
         let mut direct = std::collections::HashMap::new();
         for row in self.chats()? {
-            if let Some(with) = row.extra["with"].as_str() {
+            let with = &row.extra["with"];
+            if let Some(with) = with.as_str().or_else(|| with["id"].as_str()) {
                 if !row.group && !row.left {
-                    direct.insert(with.to_owned(), row.id.clone());
+                    direct.insert(with.to_owned(), (row.id.clone(), row.photo));
                 }
             }
         }
         let mut members = Vec::new();
         for user in users {
+            let chat = direct.get(user);
+            let photo = self.find_file(&format!("person/{user}"))?;
             let person = Person {
                 user: user.clone(),
-                name: self.name_of(user).unwrap_or_else(|| "Someone".to_owned()),
-                photo: self.find_file(&format!("person/{user}"))?,
+                name: self.known_as(user).unwrap_or_else(|| "Someone".to_owned()),
+                photo: photo.or_else(|| chat.and_then(|(_, photo)| *photo)),
                 relation: if user == self.me() {
                     Relation::Me
                 } else {
                     Relation::None
                 },
-                chat_id: direct.get(user).cloned(),
+                chat_id: chat.map(|(id, _)| id.clone()),
                 ..Person::default()
             };
             members.push(GroupMember {
@@ -259,8 +303,16 @@ impl Hub {
         self.batch(|batch| batch.person(id, name))
     }
 
+    /// The name the network gave for a person.
     pub fn name_of(&self, person: &str) -> Option<String> {
         self.state().store.name(person).ok().flatten()
+    }
+
+    /// [`Hub::name_of`], and the account's title for its own user where the
+    /// network gave none.
+    pub fn known_as(&self, person: &str) -> Option<String> {
+        self.name_of(person)
+            .or_else(|| (person == self.me()).then(|| self.title().to_owned()))
     }
 
     /// A message that has just come or been sent from another device.
@@ -348,6 +400,8 @@ impl Hub {
         }
         message.text = text.to_owned();
         message.entities = entities;
+        // The card of a link that is no longer there goes with it.
+        message.link = message.link.filter(|link| text.contains(&link.url));
         message.edited = true;
         state.store.put_message(&message)?;
         let shown = self.shown(&state, &message)?;
@@ -361,7 +415,7 @@ impl Hub {
                 entities: shown.entities,
                 media: shown.media,
                 poll: None,
-                link_preview: None,
+                link_preview: shown.link_preview,
             },
         );
         self.emit(
@@ -372,6 +426,30 @@ impl Hub {
             },
         );
         self.refresh(&mut state, chat)
+    }
+
+    /// A message's link got a card after the message came.
+    pub fn linked(&self, chat: &str, id: &str, link: LinkPreview) -> Result<()> {
+        let mut state = self.state();
+        let Some(mut message) = state.store.message(chat, id)? else {
+            return Ok(());
+        };
+        message.link = Some(link);
+        state.store.put_message(&message)?;
+        let shown = self.shown(&state, &message)?;
+        self.emit(
+            &mut state,
+            LiveEvent::Edited {
+                chat_id: self.page_id(chat),
+                message_id: id.to_owned(),
+                text: shown.text,
+                entities: shown.entities,
+                media: shown.media,
+                poll: None,
+                link_preview: shown.link_preview,
+            },
+        );
+        Ok(())
     }
 
     pub fn deleted(&self, chat: &str, ids: &[String]) -> Result<()> {
@@ -437,7 +515,27 @@ impl Hub {
             row.unread = 0;
             row.date = 0;
             row.draft.clear();
+            row.pins.clear();
         })
+    }
+
+    /// The chat was deleted on another device when its newest message was of
+    /// `until`: what came later stays.
+    pub fn forget_chat_until(&self, chat: &str, until: i64) -> Result<()> {
+        let rows = self.state().store.newest_first(chat)?;
+        let (old, new): (Vec<_>, Vec<_>) = rows.into_iter().partition(|row| row.at <= until);
+        if new.is_empty() {
+            return self.forget_chat(chat);
+        }
+        let old: Vec<String> = old.into_iter().map(|row| row.id).collect();
+        self.deleted(chat, &old)
+    }
+
+    /// The newest messages of a chat, at most `most`, the newest first.
+    pub fn newest(&self, chat: &str, most: usize) -> Result<Vec<Message>> {
+        let mut rows = self.state().store.newest_first(chat)?;
+        rows.truncate(most);
+        Ok(rows)
     }
 
     /// A message as the page shows it, without keeping it: for profile
@@ -476,6 +574,72 @@ impl Hub {
             }),
             ..Message::default()
         })
+    }
+
+    /// Pins a message in its chat, or takes the pin off.
+    pub fn set_pinned(&self, chat: &str, id: &str, pinned: bool) -> Result<()> {
+        let mut state = self.state();
+        let (Some(mut row), Some(mut message)) =
+            (state.store.chat(chat)?, state.store.message(chat, id)?)
+        else {
+            return Ok(());
+        };
+        row.pins.retain(|known| known != id);
+        if pinned {
+            row.pins.push(id.to_owned());
+        }
+        state.store.put_chat(&row)?;
+        if message.pinned == pinned {
+            return Ok(());
+        }
+        message.pinned = pinned;
+        state.store.put_message(&message)?;
+        self.emit(
+            &mut state,
+            LiveEvent::Pinned {
+                chat_id: self.page_id(chat),
+                message_id: id.to_owned(),
+                pinned,
+            },
+        );
+        Ok(())
+    }
+
+    /// Changes a poll: a vote came, or it was closed.
+    pub fn poll(
+        &self,
+        chat: &str,
+        id: &str,
+        change: impl FnOnce(&mut crate::polls::Ballot),
+    ) -> Result<()> {
+        let mut state = self.state();
+        let Some(mut message) = state.store.message(chat, id)? else {
+            return Ok(());
+        };
+        let before = message.poll.clone();
+        let Some(poll) = &mut message.poll else {
+            return Ok(());
+        };
+        change(poll);
+        if message.poll == before {
+            return Ok(());
+        }
+        state.store.put_message(&message)?;
+        let shown = message.poll.as_ref();
+        let shown = shown.map(|poll| poll.shown(&message.id, &message.text, self.me()));
+        self.emit(
+            &mut state,
+            LiveEvent::Edited {
+                chat_id: self.page_id(chat),
+                message_id: id.to_owned(),
+                text: message.text,
+                entities: message.entities,
+                media: None,
+                poll: shown,
+                link_preview: None,
+            },
+        );
+        Ok(())
     }
 
     /// Changes a message's reactions.
@@ -632,6 +796,9 @@ impl Hub {
             events.push(LiveEvent::Connection {
                 state: state.connection,
             });
+            if !state.folders.is_empty() {
+                events.push(shown_folders(&state.folders));
+            }
         }
         events.extend(state.events.drain(..));
         Ok(events)
@@ -687,15 +854,20 @@ impl Hub {
             // Seconds, as the other networks' rows, which share the list.
             order: (at / 1000).max(1).to_string(),
             muted: chat.muted,
-            folders: Vec::new(),
+            folders: folders::of_chat(&state.folders, chat, unread > 0 || chat.marked_unread),
             marked_unread: chat.marked_unread,
             read_outbox: ReadMark::until(chat.read_out / 1000),
-            auto_delete: 0,
+            auto_delete: chat.timer,
             can_delete_for_all: chat.delete_both,
             forum: false,
             thread: None,
             scheduled: false,
-            mentions: 0,
+            // In a private chat every message is for the account.
+            mentions: if chat.group {
+                state.store.mentions(&chat.id, chat.read_in, self.me())?
+            } else {
+                0
+            },
             carriage: chat.carriage,
             closed: chat.closed,
             read_inbox: String::new(),
@@ -735,6 +907,7 @@ impl Hub {
             id: message.id.clone(),
             text: message.text.clone(),
             entities: message.entities.clone(),
+            album: message.album.clone(),
             outgoing: message.outgoing,
             date: i32::try_from(message.at / 1000).unwrap_or(0),
             media: message
@@ -745,6 +918,8 @@ impl Hub {
             sender,
             reply,
             edited: message.edited,
+            pinned: message.pinned,
+            forward: message.forwarded.then(core::Forward::default),
             deleted: message.expired,
             expired: message.expired,
             reactions: shown_reactions(&message.reactions),
@@ -752,6 +927,10 @@ impl Hub {
             link_preview: message.link.clone(),
             location: message.location.clone(),
             contacts: message.contacts.clone(),
+            poll: message
+                .poll
+                .as_ref()
+                .map(|poll| poll.shown(&message.id, &message.text, self.me())),
             extras: core::Extras {
                 buttons: message.buttons.clone(),
                 card: message.card.clone(),
@@ -762,10 +941,22 @@ impl Hub {
             unshown: message.unshown.clone(),
             ..core::Message::default()
         };
+        if let Some(media) = &mut shown.media {
+            if media.kind == core::MediaKind::Sticker {
+                let file = state.store.file_row(media.file_id)?;
+                media.set_id = file.and_then(|file| crate::stickers::set_of(&file.source));
+            }
+        }
         if let (true, Some(kind)) = (shown.text.is_empty(), &shown.unshown) {
             shown.text = kind.clone();
         }
-        shown.tell("");
+        // Its line, for lists and notifications.
+        if shown.text.is_empty() {
+            let contact = shown.contacts.first().map(core::Contact::line);
+            let place = || shown.location.as_ref().map(core::Location::line);
+            shown.text = contact.or_else(place).unwrap_or_default();
+        }
+        shown.tell(&format!("user:{}", self.me()));
         Ok(shown)
     }
 
@@ -789,7 +980,13 @@ impl Hub {
     }
 }
 
-fn shown_media(media: &Media, caption: &str, once: bool) -> core::Media {
+fn shown_folders(folders: &[Folder]) -> LiveEvent {
+    LiveEvent::Folders {
+        folders: folders.iter().map(Folder::shown).collect(),
+    }
+}
+
+pub(crate) fn shown_media(media: &Media, caption: &str, once: bool) -> core::Media {
     core::Media {
         kind: media.kind,
         file_id: media.file,
@@ -896,6 +1093,7 @@ impl Batch<'_> {
             *media = sent.clone();
         }
         message.expired |= known.as_ref().is_some_and(|known| known.expired);
+        message.pinned |= known.as_ref().is_some_and(|known| known.pinned);
         if temporary.is_none() && known.as_ref() == Some(&message) {
             return Ok(());
         }

@@ -75,6 +75,7 @@ only the next login shows. Every "yes" in its rows is *unverified* until then
 | Google Messages | simCards | yes, *unverified*: where the phone has two or more SIM cards, a chat names its own above the message field and another can be taken for it; an RCS group stays with its number ([new-networks.md](new-networks.md)) |
 | Google Messages | phoneBook | yes, *unverified*: the phone's contacts (names, all numbers; their pictures come with their chats) are kept on this device once "Contacts of …" in Settings → Contacts is on; changes and deletes on the phone follow at once, and are also looked for at every start. Chats and groups use the names whether it is on or not. Nothing about them is sent to anyone unless "Find contacts on …" is on for a network |
 | Google Messages | topPeople | yes, *unverified*: the eight the phone counts (action 28), first in New group |
+| Google Messages | whoReacted | yes: from the reactions the phone hands over with a message |
 | Google Messages | contacts | yes, *unverified*: the phone's contacts are listed when one is to be sent, and it goes as a vCard file, by RCS or (with the switch on) MMS; one that comes shows as a contact. Opening a contact's chat sends nothing |
 | Google Messages | matchContacts | no: every number can be written to |
 | Google Messages | profilePhotos | yes, *unverified*: the picture the phone's contact has (one) |

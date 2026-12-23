@@ -385,7 +385,7 @@ impl Phone {
 
     /// The phone's contacts, each with all its numbers. Nothing of them is
     /// kept here, unlike [`Self::phone_contacts`].
-    pub(crate) async fn cards(&self) -> Result<Vec<Contact>> {
+    pub(crate) async fn contact_cards(&self) -> Result<Vec<Contact>> {
         let contacts = self.contacts().await?;
         let mut cards: Vec<(String, Contact)> = Vec::new();
         for one in contacts.iter().filter_map(Someone::contact) {
@@ -406,9 +406,7 @@ impl Phone {
                 }
             }
         }
-        let mut cards: Vec<Contact> = cards.into_iter().map(|(_, card)| card).collect();
-        cards.sort_by_cached_key(|card| card.name.to_lowercase());
-        Ok(cards)
+        Ok(cards.into_iter().map(|(_, card)| card).collect())
     }
 
     /// The chat with a contact: any number can be written to.

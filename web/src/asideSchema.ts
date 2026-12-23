@@ -84,7 +84,7 @@ export const PlanFields = Schema.Struct({
 })
 export type PlanFields = typeof PlanFields.Type
 
-const PlanField = Schema.Literals([
+export const PlanField = Schema.Literals([
   'name',
   'place',
   'about',

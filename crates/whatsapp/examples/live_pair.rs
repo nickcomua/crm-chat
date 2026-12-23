@@ -50,6 +50,7 @@ fn chat_of(update: &Update) -> Option<&str> {
         | Update::Extras { message }
         | Update::Media { message } => Some(&message.chat_id),
         Update::Edited { chat_id, .. }
+        | Update::Views { chat_id, .. }
         | Update::Poll { chat_id, .. }
         | Update::Pinned { chat_id, .. }
         | Update::Rules { chat_id }
@@ -135,6 +136,9 @@ fn describe(update: &Update) -> String {
         } => format!("edited {message_id}: {text}"),
         Update::Played { message_ids, .. } => format!("played {}", message_ids.join(", ")),
         Update::Rules { .. } => "what may be written changed".to_owned(),
+        Update::Views {
+            message_id, views, ..
+        } => format!("{views} saw {message_id}"),
         Update::Pinned {
             message_id, pinned, ..
         } => format!("pinned {message_id}: {pinned}"),

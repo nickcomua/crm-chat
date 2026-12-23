@@ -2,10 +2,10 @@
 
 use base64::engine::general_purpose::STANDARD as BASE64;
 use base64::Engine;
-use crm_chat_account_kit::files::{extension_of, kind_of, mime_of};
+use crm_chat_account_kit::files::{extension_of, kind_of, mime_of, safe_name};
 use crm_chat_account_kit::model::{Chat, Media, Message, Reaction, Reply};
-use crm_chat_account_kit::Hub;
-use crm_chat_core::{Carriage, Closed, LinkPreview, MediaKind, Sending};
+use crm_chat_account_kit::{Hub, OutFile};
+use crm_chat_core::{Carriage, Closed, Contact, LinkPreview, MediaKind, Sending};
 use crm_chat_network::Result;
 use serde_json::{json, Value};
 
@@ -385,6 +385,26 @@ pub fn phone_id(message: &Message) -> String {
 /// Whether a message is a contact, which is a file of its own.
 pub fn is_card(media: &Media) -> bool {
     matches!(media.mime.as_str(), "text/vcard" | "text/x-vcard")
+}
+
+/// Contacts as they go out: one vCard file.
+pub fn card_file(contacts: &[Contact]) -> Option<OutFile> {
+    let first = contacts.first()?;
+    let cards = contacts
+        .iter()
+        .map(|one| format!("{}\r\n", one.vcard(false)));
+    Some(OutFile {
+        kind: MediaKind::Document,
+        name: safe_name(&format!("{}.vcf", first.shown())),
+        mime: "text/vcard".to_owned(),
+        bytes: cards.collect::<String>().into_bytes(),
+        width: 0,
+        height: 0,
+        duration: 0,
+        waveform: Vec::new(),
+        thumb: None,
+        source: Value::Null,
+    })
 }
 
 pub fn complete_conversation(conversation: &mut wire::Conversation) {

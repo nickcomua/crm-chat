@@ -27,7 +27,7 @@ use crate::page::{base64_decode, namespaced, Accounts, Live};
 use crate::people::{STATUS_CHAT, STATUS_LIFETIME};
 use crate::session::store_error;
 use crate::store::MessageRow;
-use crate::{ids, view, wa_error, ChatKind, Error, Moving, Receipt, Showing, WhatsApp};
+use crate::{ids, view, wa_error, Error, Moving, Receipt, Showing, WhatsApp};
 
 /// The one emoji WhatsApp puts on a status.
 pub(crate) const LIKE: &str = "💚";
@@ -484,6 +484,7 @@ impl Accounts {
 mod tests {
     use super::*;
     use crate::store::Store;
+    use crate::ChatKind;
     use wa::sync_action_value::status_privacy_action::StatusDistributionMode as Mode;
 
     const ANN: &str = "15550000001@s.whatsapp.net";

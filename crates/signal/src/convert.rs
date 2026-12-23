@@ -7,19 +7,30 @@
 
 use base64::Engine;
 use crm_chat_account_kit::model::{Media, Message, Reply};
-use crm_chat_account_kit::{files, Hub};
-use crm_chat_core::{Entity, EntityKind, MediaKind};
+use crm_chat_account_kit::{files, Batch, Hub};
+use crm_chat_core::{Entity, EntityKind, LinkPreview, MediaKind, ServiceEvent};
 use crm_chat_network::Result;
 use presage::libsignal_service::content::{AttachmentPointerFlags, Content, ContentBody};
 use presage::libsignal_service::prelude::{AttachmentIdentifier, ProtobufMessage, Uuid};
 use presage::libsignal_service::proto::{
     addressable_message, body_range, data_message, receipt_message, sync_message, typing_message,
-    AddressableMessage, AttachmentPointer, BodyRange, DataMessage, EditMessage, SyncMessage,
+    AddressableMessage, AttachmentPointer, BodyRange, DataMessage, EditMessage, Preview,
+    SyncMessage,
 };
 use presage::libsignal_service::protocol::ServiceId;
 use presage::store::Thread;
 use serde_json::json;
 use sha2::Digest;
+
+use crate::asks::{self, Answered};
+use crate::calls::{self, Call};
+use crate::contacts;
+use crate::erase::{self, Erased};
+use crate::lines;
+use crate::pins::{self, Pinning};
+use crate::polls::{self, Polling};
+use crate::stickers;
+use crate::stories;
 
 pub const BASE64: base64::engine::GeneralPurpose = base64::engine::general_purpose::STANDARD;
 
@@ -67,6 +78,7 @@ pub enum Fact {
         thread: Thread,
         message: Box<Message>,
         files: Vec<Attached>,
+        card: Option<Preview>,
     },
     /// `target` is the message, or an earlier edit of it.
     Edited {
@@ -75,9 +87,17 @@ pub enum Fact {
         time: u64,
         text: String,
         entities: Vec<Entity>,
+        card: Option<Preview>,
     },
     /// Everyone's copy of the author's message goes.
     Deleted {
+        author: Uuid,
+        target: u64,
+    },
+    /// An admin deleted somebody's message for everyone in the group.
+    TakenOut {
+        thread: Thread,
+        admin: Uuid,
         author: Uuid,
         target: u64,
     },
@@ -86,6 +106,33 @@ pub enum Fact {
         author: Uuid,
         target: u64,
         emoji: Option<String>,
+    },
+    Pinned(Pinning),
+    Polled(Polling),
+    /// Another device of this account deleted a chat.
+    ChatErased(Erased),
+    /// Another device let someone in, turned them down or blocked them.
+    Answered(Answered),
+    /// `who` did this in the chat.
+    Told {
+        thread: Thread,
+        who: Uuid,
+        time: u64,
+        events: Vec<ServiceEvent>,
+    },
+    /// `who` made the group.
+    Made {
+        thread: Thread,
+        who: Uuid,
+        time: u64,
+    },
+    Call(Call),
+    /// Someone is in the group's call `era`.
+    GroupCall {
+        thread: Thread,
+        who: Uuid,
+        time: u64,
+        era: String,
     },
     /// This account's messages of these times reached someone, or were read.
     Received {
@@ -99,8 +146,10 @@ pub enum Fact {
         who: Uuid,
         on: bool,
     },
-    /// Names, groups or settings changed: look at the store again.
+    /// Names or groups changed: look at the store again.
     People,
+    /// What the account's devices share changed.
+    Shared,
 }
 
 /// Where someone types: a group is named by its public id there.
@@ -115,6 +164,9 @@ pub enum Place {
 pub struct Attached {
     pub pointer: AttachmentPointer,
     pub kind: MediaKind,
+    /// Which sticker it is ([`stickers::source`]); null when it is none, or
+    /// of no pack.
+    pub sticker: serde_json::Value,
 }
 
 fn millis(value: Option<u64>) -> u64 {
@@ -156,6 +208,10 @@ pub fn read(me: Uuid, content: &Content, name: &dyn Fn(Uuid) -> String) -> Vec<F
                 who: sender,
                 on: typing.action() == typing_message::Action::Started,
             }]
+        }
+        ContentBody::CallMessage(call) if sender != me => {
+            let call = calls::read(sender, time, call);
+            call.map(Fact::Call).into_iter().collect()
         }
         // Only another device of this account sends these.
         ContentBody::SynchronizeMessage(sync) if sender == me => sync_facts(me, thread, sync, name),
@@ -199,14 +255,24 @@ fn sync_facts(
                     target: message.sent_timestamp?,
                 })
             })
+            .chain(erase::read(delete).into_iter().map(Fact::ChatErased))
             .collect(),
-        Some(Sync::Contacts(_) | Sync::FetchLatest(_) | Sync::Keys(_)) => vec![Fact::People],
+        Some(Sync::CallEvent(event)) => {
+            let call = calls::read_sync(event);
+            call.map(Fact::Call).into_iter().collect()
+        }
+        Some(Sync::MessageRequestResponse(answer)) => {
+            let answer = asks::read(answer);
+            answer.map(Fact::Answered).into_iter().collect()
+        }
+        Some(Sync::Contacts(_)) => vec![Fact::People],
+        Some(Sync::FetchLatest(_) | Sync::Keys(_)) => vec![Fact::Shared],
         _ => Vec::new(),
     }
 }
 
 /// The author an addressable message names.
-fn addressed(message: &AddressableMessage) -> Option<Uuid> {
+pub fn addressed(message: &AddressableMessage) -> Option<Uuid> {
     use addressable_message::Author;
     let id = match message.author.as_ref()? {
         Author::AuthorServiceId(id) => ServiceId::parse_from_service_id_string(id)?,
@@ -232,10 +298,12 @@ fn edit_facts(
         time: data.timestamp.unwrap_or(time),
         text,
         entities,
+        card: data.preview.first().cloned(),
     }]
 }
 
-fn data_facts(
+/// What a message that `author` sent to `thread` says.
+pub fn data_facts(
     me: Uuid,
     author: Uuid,
     time: u64,
@@ -250,13 +318,58 @@ fn data_facts(
     if data.has_story_context() && matches!(thread, Thread::Group(_)) {
         return Vec::new();
     }
+    if let Some((who, events)) = lines::read(author, data, name) {
+        return vec![Fact::Told {
+            thread,
+            who,
+            time,
+            events,
+        }];
+    }
+    match lines::only_group(data) {
+        Some(0) => {
+            return vec![Fact::Made {
+                thread,
+                who: author,
+                time,
+            }];
+        }
+        Some(_) => return vec![Fact::People],
+        None => {}
+    }
+    if let Some(era) = data
+        .group_call_update
+        .as_ref()
+        .and_then(|call| call.era_id.clone())
+    {
+        return vec![Fact::GroupCall {
+            thread,
+            who: author,
+            time,
+            era,
+        }];
+    }
     if let Some(delete) = &data.delete {
         return vec![Fact::Deleted {
             author,
             target: millis(delete.target_sent_timestamp),
         }];
     }
-    if let Some(reaction) = &data.reaction {
+    if let Some(delete) = &data.admin_delete {
+        let written = delete.target_author_aci_binary.as_deref();
+        let Some(written) = written.and_then(|id| Uuid::from_slice(id).ok()) else {
+            return Vec::new();
+        };
+        return vec![Fact::TakenOut {
+            thread,
+            admin: author,
+            author: written,
+            target: millis(delete.target_sent_timestamp),
+        }];
+    }
+    // One to a story is a message of its own, further down.
+    let reaction = data.reaction.as_ref();
+    if let Some(reaction) = reaction.filter(|_| !data.has_story_context()) {
         let Some(target_author) = reaction.parse_target_author_aci() else {
             return Vec::new();
         };
@@ -266,6 +379,13 @@ fn data_facts(
             target: millis(reaction.target_sent_timestamp),
             emoji: (!reaction.remove()).then(|| reaction.emoji().to_owned()),
         }];
+    }
+    if data.pin_message.is_some() || data.unpin_message.is_some() {
+        let pinning = pins::read(&thread, author, time, data);
+        return pinning.map(Fact::Pinned).into_iter().collect();
+    }
+    if let Some(polling) = polls::read(&thread, author, time, data) {
+        return vec![Fact::Polled(polling)];
     }
     let (mut text, entities) = styled(data.body(), &data.body_ranges, name);
     let mut files: Vec<Attached> = Vec::new();
@@ -277,23 +397,37 @@ fn data_facts(
             .map(|pointer| Attached {
                 kind: kind(pointer),
                 pointer: pointer.clone(),
+                sticker: serde_json::Value::Null,
             }),
     );
-    if let Some(pointer) = data.sticker.as_ref().and_then(|s| s.data.as_ref()) {
+    let sticker = data.sticker.as_ref();
+    if let Some((sticker, pointer)) = sticker.and_then(|s| Some((s, s.data.as_ref()?))) {
         files.push(Attached {
             kind: MediaKind::Sticker,
             pointer: pointer.clone(),
+            sticker: stickers::source(sticker).unwrap_or_default(),
         });
     }
     // One sent from the phone comes here without its file.
     if data.is_view_once() && files.is_empty() && text.is_empty() {
         text = "A photo or video to view once: it is on your phone only".to_owned();
     }
-    if text.is_empty() && files.is_empty() {
+    let mut poll = None;
+    if let Some((question, ballot)) = polls::asked(data) {
+        text = question;
+        poll = Some(ballot);
+    }
+    if let Some(reaction) = &data.reaction {
+        if !reaction.remove() {
+            text = reaction.emoji().to_owned();
+        }
+    }
+    let shared: Vec<_> = data.contact.iter().map(contacts::read).collect();
+    if text.is_empty() && files.is_empty() && shared.is_empty() {
         text = other(data);
     }
     // Profile keys, timers and changes to a group say nothing to show.
-    if text.is_empty() && files.is_empty() {
+    if text.is_empty() && files.is_empty() && shared.is_empty() {
         return Vec::new();
     }
     let reply = data.quote.as_ref().map(|quote| {
@@ -308,6 +442,8 @@ fn data_facts(
             text,
         }
     });
+    let story = stories::answered(data);
+    let reply = reply.or_else(|| story.map(|(time, author)| to_story(time, author)));
     let timer = data.expire_timer.filter(|seconds| *seconds > 0);
     vec![Fact::Message {
         message: Box::new(Message {
@@ -319,47 +455,45 @@ fn data_facts(
             text,
             entities,
             reply,
+            contacts: shared,
+            poll,
             once: data.is_view_once(),
+            forwarded: data.flags() & data_message::Flags::Forward as u32 != 0,
             extra: timer.map_or(serde_json::Value::Null, |timer| json!({ "timer": timer })),
             ..Message::default()
         }),
         thread,
         files,
+        card: data.preview.first().cloned(),
     }]
+}
+
+/// What an answer to a story shows above it.
+pub fn to_story(time: u64, author: Uuid) -> Reply {
+    Reply {
+        id: message_id(time, author),
+        sender: author.to_string(),
+        text: "Story".to_owned(),
+    }
 }
 
 /// Words for what this app does not draw; empty when there is nothing to say.
 fn other(data: &DataMessage) -> String {
-    if let Some(contact) = data.contact.first() {
-        let name = contact.name.as_ref().map(|name| {
-            format!("{} {}", name.given_name(), name.family_name())
-                .trim()
-                .to_owned()
-        });
-        let number = contact.number.first().map(|phone| phone.value().to_owned());
-        let parts: Vec<String> = name
-            .into_iter()
-            .chain(number)
-            .filter(|part| !part.is_empty())
-            .collect();
-        return format!("Contact: {}", parts.join(", "));
-    }
-    if let Some(poll) = &data.poll_create {
-        let options: String = poll.options.iter().map(|o| format!("\n• {o}")).collect();
-        return format!("Poll: {}{options}", poll.question());
-    }
     if data.payment.is_some() || data.gift_badge.is_some() {
         return "This message can only be seen in Signal's own app".to_owned();
     }
     String::new()
 }
 
-fn kind(pointer: &AttachmentPointer) -> MediaKind {
+pub fn kind(pointer: &AttachmentPointer) -> MediaKind {
     let flags = pointer.flags();
     if flags & AttachmentPointerFlags::VoiceMessage as u32 != 0 {
         MediaKind::Voice
     } else if flags & AttachmentPointerFlags::Gif as u32 != 0 {
         MediaKind::Animation
+    } else if flags & AttachmentPointerFlags::Borderless as u32 != 0 {
+        // One of a keyboard's, or of another network: of no pack.
+        MediaKind::Sticker
     } else {
         files::kind_of(pointer.content_type())
     }
@@ -439,28 +573,137 @@ pub fn styled(
     (String::from_utf16_lossy(&units), entities)
 }
 
+/// [`styled`] backwards: the text and ranges Signal takes for a text and
+/// its entities. A mention's name becomes one placeholder.
+pub fn ranges(text: &str, entities: &[Entity]) -> (String, Vec<BodyRange>) {
+    use body_range::{AssociatedValue, Style};
+    let units: Vec<u16> = text.encode_utf16().collect();
+    let span = |entity: &Entity| {
+        let from = usize::try_from(entity.offset).unwrap_or(0).min(units.len());
+        let length = usize::try_from(entity.length).unwrap_or(0);
+        (from, from.saturating_add(length).min(units.len()))
+    };
+    let mut mentions: Vec<(usize, usize, Uuid)> = entities
+        .iter()
+        .filter_map(|entity| {
+            let EntityKind::MentionName { user_id } = &entity.kind else {
+                return None;
+            };
+            let (from, to) = span(entity);
+            (from < to).then_some((from, to, user_id.parse().ok()?))
+        })
+        .collect();
+    mentions.sort_by_key(|(from, ..)| *from);
+    mentions.dedup_by(|next, before| next.0 < before.1);
+    // Where a place of the text is once the names are placeholders.
+    let moved = |place: usize| {
+        let mut now = place;
+        for (from, to, _) in &mentions {
+            if place >= *to {
+                now -= to - from - 1;
+            } else if place > *from {
+                now -= place - from - 1;
+            }
+        }
+        now
+    };
+    let range = |from: usize, to: usize, value| BodyRange {
+        start: u32::try_from(from).ok(),
+        length: u32::try_from(to - from).ok(),
+        associated_value: Some(value),
+    };
+    let mut made = Vec::new();
+    for (from, to, who) in &mentions {
+        let id = who.as_bytes().to_vec();
+        made.push(range(
+            moved(*from),
+            moved(*to),
+            AssociatedValue::MentionAciBinary(id),
+        ));
+    }
+    for entity in entities {
+        let style = match entity.kind {
+            EntityKind::Bold => Style::Bold,
+            EntityKind::Italic => Style::Italic,
+            EntityKind::Strike => Style::Strikethrough,
+            EntityKind::Spoiler => Style::Spoiler,
+            EntityKind::Code | EntityKind::Pre => Style::Monospace,
+            _ => continue,
+        };
+        let (from, to) = span(entity);
+        let (from, to) = (moved(from), moved(to));
+        if from < to {
+            made.push(range(from, to, AssociatedValue::Style(style.into())));
+        }
+    }
+    let mut body = Vec::with_capacity(units.len());
+    let mut from = 0;
+    for (start, end, _) in &mentions {
+        body.extend_from_slice(&units[from..*start]);
+        body.push(0xfffc);
+        from = *end;
+    }
+    body.extend_from_slice(&units[from..]);
+    (String::from_utf16_lossy(&body), made)
+}
+
+/// The card of a link in `text`. As Signal's apps, it shows none for a link
+/// that the text does not have: it could lead elsewhere than it says.
+pub fn card(hub: &dyn Files, preview: &Preview, text: &str) -> Result<Option<LinkPreview>> {
+    let url = preview.url();
+    let Some(address) = url.strip_prefix("https://").filter(|_| text.contains(url)) else {
+        return Ok(None);
+    };
+    let picture = match &preview.image {
+        Some(pointer) => {
+            let none = serde_json::Value::Null;
+            Some(media(hub, pointer, MediaKind::Photo, &none)?)
+        }
+        None => None,
+    };
+    let host = address
+        .split(['/', '?', '#', ':'])
+        .next()
+        .unwrap_or_default();
+    Ok(Some(LinkPreview {
+        url: url.to_owned(),
+        display_url: address.trim_end_matches('/').to_owned(),
+        site: host.trim_start_matches("www.").to_owned(),
+        title: preview.title().to_owned(),
+        description: preview.description().to_owned(),
+        // A wide picture goes over the words, a small one beside them.
+        large: picture
+            .as_ref()
+            .is_some_and(|picture| picture.width >= 300 && picture.width > picture.height),
+        media: picture.iter().map(Media::on_card).collect(),
+        ..LinkPreview::default()
+    }))
+}
+
 /// Keeps a message's file for download. Signal can put several in one
 /// message; the page shows one a message, so the others follow as messages
 /// of their own (`…/2`, `…/3`).
-pub fn with_files(hub: &Hub, message: Message, files: &[Attached]) -> Result<Vec<Message>> {
+pub fn with_files(hub: &dyn Files, message: Message, files: &[Attached]) -> Result<Vec<Message>> {
     let Some((first, rest)) = files.split_first() else {
         return Ok(vec![message]);
     };
-    let mut messages = Vec::with_capacity(files.len());
-    for (index, file) in rest.iter().enumerate() {
-        messages.push(Message {
-            id: format!("{}/{}", message.id, index + 2),
-            text: String::new(),
-            entities: Vec::new(),
-            reply: None,
-            media: Some(media(hub, &file.pointer, file.kind)?),
-            ..message.clone()
-        });
-    }
     let mut message = message;
-    message.media = Some(media(hub, &first.pointer, first.kind)?);
-    messages.insert(0, message);
+    message.media = Some(media(hub, &first.pointer, first.kind, &first.sticker)?);
+    message.album = (!rest.is_empty()).then(|| message.id.clone());
+    let mut messages = vec![message];
+    for (index, file) in rest.iter().enumerate() {
+        let media = media(hub, &file.pointer, file.kind, &file.sticker)?;
+        messages.push(messages[0].part(index + 1, Some(media)));
+    }
     Ok(messages)
+}
+
+/// Notes an edit of a message: later edits, answers and reactions may name
+/// it by the edit's time.
+pub fn note_edit(hub: &Hub, message: &Message, time: u64, author: Uuid) -> Result<()> {
+    let edit = message_id(time, author);
+    hub.keep(&format!("edit/{edit}"), &message.id)?;
+    hub.keep(&format!("edited/{}", message.id), &time.to_string())
 }
 
 /// The id of the message a part (`…/2`) belongs to.
@@ -468,7 +711,29 @@ pub fn whole(id: &str) -> &str {
     id.split_once('/').map_or(id, |(whole, _)| whole)
 }
 
-fn media(hub: &Hub, pointer: &AttachmentPointer, kind: MediaKind) -> Result<Media> {
+/// What numbers files: the hub, and a [`Batch`] of it.
+pub trait Files {
+    fn number(&self, key: &str, name: &str, source: &serde_json::Value) -> Result<i32>;
+}
+
+impl Files for Hub {
+    fn number(&self, key: &str, name: &str, source: &serde_json::Value) -> Result<i32> {
+        self.file(key, name, source)
+    }
+}
+
+impl Files for Batch<'_> {
+    fn number(&self, key: &str, name: &str, source: &serde_json::Value) -> Result<i32> {
+        self.file(key, name, source)
+    }
+}
+
+pub fn media(
+    hub: &dyn Files,
+    pointer: &AttachmentPointer,
+    kind: MediaKind,
+    sticker: &serde_json::Value,
+) -> Result<Media> {
     let mime = pointer
         .content_type
         .clone()
@@ -480,13 +745,18 @@ fn media(hub: &Hub, pointer: &AttachmentPointer, kind: MediaKind) -> Result<Medi
     let key = match &pointer.attachment_identifier {
         Some(AttachmentIdentifier::CdnId(id)) => format!("cdn/{id}"),
         Some(AttachmentIdentifier::CdnKey(key)) => format!("cdn/{key}"),
+        // An older message's sticker, which only its pack has.
+        None if pointer.digest.is_none() => format!("sticker/{sticker}"),
         None => format!("digest/{}", hex(pointer.digest())),
     };
-    let source = json!({ "pointer": BASE64.encode(pointer.encode_to_vec()) });
+    let mut source = json!({ "pointer": BASE64.encode(pointer.encode_to_vec()) });
+    if let (Some(source), Some(sticker)) = (source.as_object_mut(), sticker.as_object()) {
+        source.extend(sticker.clone());
+    }
     let number = |value: Option<u32>| i32::try_from(value.unwrap_or(0)).unwrap_or(0);
     Ok(Media {
         kind,
-        file: hub.file(&key, &name, &source)?,
+        file: hub.number(&key, &name, &source)?,
         thumb: None,
         mini: pointer
             .thumbnail
@@ -512,11 +782,13 @@ pub fn pointer(source: &serde_json::Value) -> Option<AttachmentPointer> {
 /// The quote for an answer to `message`.
 pub fn quote(message: &Message) -> Option<data_message::Quote> {
     let (time, author) = parse_id(whole(&message.id))?;
+    let (text, body_ranges) = ranges(&message.text, &message.entities);
     Some(data_message::Quote {
         id: Some(time),
         author_aci: Some(author.to_string()),
         author_aci_binary: Some(author.as_bytes().to_vec()),
-        text: Some(message.text.clone()),
+        text: Some(text),
+        body_ranges,
         attachments: message
             .media
             .iter()
@@ -527,7 +799,6 @@ pub fn quote(message: &Message) -> Option<data_message::Quote> {
             })
             .collect(),
         r#type: Some(data_message::quote::Type::Normal.into()),
-        ..Default::default()
     })
 }
 
@@ -575,6 +846,43 @@ mod tests {
             revision: Some(1),
             group_change: None,
         })
+    }
+
+    #[test]
+    fn an_answer_to_a_story_is_a_message_that_says_so() {
+        let context = data_message::StoryContext {
+            author_aci_binary: Some(ME.as_bytes().to_vec()),
+            sent_timestamp: Some(9),
+            ..Default::default()
+        };
+        let answer = |body: Option<&str>, emoji: Option<&str>| DataMessage {
+            body: body.map(str::to_owned),
+            reaction: emoji.map(|emoji| data_message::Reaction {
+                emoji: Some(emoji.to_owned()),
+                target_author_aci: Some(ME.to_string()),
+                target_sent_timestamp: Some(9),
+                ..Default::default()
+            }),
+            story_context: Some(context.clone()),
+            ..Default::default()
+        };
+        for (data, text) in [
+            (answer(Some("nice"), None), "nice"),
+            (answer(None, Some("🔥")), "🔥"),
+        ] {
+            let Fact::Message { message, .. } = only(facts(&content(ANN, data.clone()))) else {
+                panic!("a message");
+            };
+            let reply = message.reply.expect("to the story");
+            assert_eq!((&*message.text, &*reply.text), (text, "Story"));
+            assert_eq!(reply.id, message_id(9, ME));
+            // In a group it is seen with the story only.
+            let data = DataMessage {
+                group_v2: group(),
+                ..data
+            };
+            assert_eq!(facts(&content(ANN, data)), vec![]);
+        }
     }
 
     fn only(facts: Vec<Fact>) -> Fact {
@@ -767,6 +1075,74 @@ mod tests {
         assert!(styled("hi", &[range(1, 9, bold)], &|_| String::new())
             .1
             .is_empty());
+    }
+
+    #[test]
+    fn what_is_written_goes_out_as_it_would_come_in() {
+        let entity = |offset, length, kind| Entity {
+            offset,
+            length,
+            kind,
+        };
+        let ann = || EntityKind::MentionName {
+            user_id: ANN.to_string(),
+        };
+        let text = "🙂 @Ann is bold, @Ann";
+        let entities = [
+            entity(3, 12, EntityKind::Bold),
+            entity(3, 4, ann()),
+            entity(11, 4, EntityKind::Spoiler),
+            entity(17, 4, ann()),
+        ];
+        let (body, sent) = ranges(text, &entities);
+        assert_eq!(body, "🙂 \u{fffc} is bold, \u{fffc}");
+        let (back, read) = styled(&body, &sent, &|_| "Ann".to_owned());
+        assert_eq!((back.as_str(), read.as_slice()), (text, &entities[..]));
+        // What Signal has nothing for goes as plain text.
+        let odd = [
+            entity(0, 2, EntityKind::Underline),
+            entity(
+                0,
+                2,
+                EntityKind::MentionName {
+                    user_id: "x".into(),
+                },
+            ),
+            entity(40, 9, EntityKind::Bold),
+        ];
+        assert_eq!(ranges("hi", &odd), ("hi".to_owned(), Vec::new()));
+    }
+
+    #[test]
+    fn a_card_is_shown_only_for_a_link_in_the_text() {
+        let dir = std::env::temp_dir().join(format!("crm-chat-signal-card-{}", std::process::id()));
+        let hub = Hub::for_test("a", &dir, &ME.to_string()).expect("a hub");
+        let preview = |url: &str| Preview {
+            url: Some(url.to_owned()),
+            title: Some("A page".to_owned()),
+            image: Some(AttachmentPointer {
+                width: Some(800),
+                height: Some(400),
+                ..Default::default()
+            }),
+            ..Default::default()
+        };
+        let text = "see https://www.signal.org/blog/";
+        let shown = card(&hub, &preview("https://www.signal.org/blog/"), text);
+        let shown = shown.expect("read").expect("a card");
+        assert_eq!(
+            (
+                shown.site.as_str(),
+                shown.display_url.as_str(),
+                shown.title.as_str()
+            ),
+            ("signal.org", "www.signal.org/blog", "A page")
+        );
+        assert!(shown.large && shown.media.len() == 1);
+        for other in ["https://evil.org/", "http://www.signal.org/", ""] {
+            assert_eq!(card(&hub, &preview(other), text).expect("read"), None);
+        }
+        let _ = std::fs::remove_dir_all(dir);
     }
 
     #[test]

@@ -767,6 +767,7 @@ pub const PAGE_FEATURES: &[&str] = &[
     OPEN_POLLS,
     POLL_PHOTOS,
     BOTS,
+    START_BOTS,
     RUN_COMMANDS,
     READ_BY,
     STAR_MESSAGES,
@@ -899,12 +900,7 @@ impl Capabilities {
                     .joining()
                     .is_some_and(|joining| joining.public_channels()),
             ),
-            (
-                INVITES,
-                network
-                    .joining()
-                    .is_some_and(|joining| joining.by_invites()),
-            ),
+            (INVITES, network.joining().is_some()),
             (
                 INVITE_MEMBERS,
                 network

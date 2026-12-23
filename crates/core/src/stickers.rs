@@ -135,6 +135,14 @@ impl StickerSpec {
         frames_per_second: 15,
     };
 
+    /// What Signal's apps make stickers of, sent as a picture without a
+    /// frame: it is in no pack.
+    pub const SIGNAL: Self = Self {
+        side: 512,
+        still_bytes: 300 * 1024,
+        ..Self::PICTURE
+    };
+
     /// A picture in place of a sticker, for networks that take none: a
     /// transparent PNG or GIF.
     pub const PICTURE: Self = Self {
