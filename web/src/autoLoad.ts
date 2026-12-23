@@ -13,6 +13,7 @@ import { type AutoLoad, LoadsWhen } from './autoLoadSchema'
 import type { Model, Settings } from './main'
 import { Message } from './message'
 import { panelHint, panelSelect } from './panelParts'
+import { english, t } from './words'
 
 const usual: AutoLoad = { photos: 'always', gifs: 'always' }
 
@@ -69,9 +70,9 @@ export const mobileDataSubscription = Subscription.make(
 )
 
 const options: ReadonlyArray<readonly [LoadsWhen, string]> = [
-  ['always', 'Always'],
-  ['unmetered', 'Not on mobile data'],
-  ['never', 'Never'],
+  ['always', english('Always')],
+  ['unmetered', english('Not on mobile data')],
+  ['never', english('Never')],
 ]
 
 /** Settings' rows for it. */
@@ -79,7 +80,11 @@ export const autoLoadSettings = (model: Model, h: Html.H<Message>) => {
   const chosen = model.settings.autoLoad ?? usual
   const row = (what: keyof AutoLoad, label: string) =>
     panelSelect(
-      { label, value: chosen[what], options },
+      {
+        label,
+        value: chosen[what],
+        options: options.map(([when, name]) => [when, t(name)] as const),
+      },
       value =>
         Message.ChoseAutoLoad({
           what,
@@ -91,8 +96,8 @@ export const autoLoadSettings = (model: Model, h: Html.H<Message>) => {
     .key('auto-load')
     .class('flex flex-col gap-2 px-3 py-2')
     .children(
-      row('photos', 'Load photos by themselves'),
-      row('gifs', 'Load GIFs by themselves'),
-      panelHint('Everything else loads when you tap it.', h),
+      row('photos', t('Load photos by themselves')),
+      row('gifs', t('Load GIFs by themselves')),
+      panelHint(t('Everything else loads when you tap it.'), h),
     )
 }

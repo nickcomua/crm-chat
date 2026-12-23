@@ -96,6 +96,7 @@ fn link_preview(preview: &types::LinkPreview) -> LinkPreview {
         author: preview.author.clone(),
         media: preview_media(&preview.r#type),
         large: preview.has_large_media && preview.show_large_media,
+        resizable: preview.has_large_media,
         media_above: preview.show_media_above_description,
         above_text: preview.show_above_text,
         article: preview.instant_view_version != 0,

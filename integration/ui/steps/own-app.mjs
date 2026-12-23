@@ -209,6 +209,18 @@ export const ownAppSteps = [
     await settings.getByLabel('From', { exact: true }).fill('00:00')
     await settings.getByLabel('Until', { exact: true }).fill('23:59')
   })],
+  // Found in whatever language Settings are: its name has the English too.
+  [/^A chooses the app's language "([^"]*)"$/u, async (w, a) => {
+    const settings = await settingsHere(w)
+    await settings.getByRole('tab', { name: 'General', exact: true }).click()
+    await settings.getByRole('combobox', { name: /Language/u }).selectOption({ label: a.text(0) })
+  }],
+  [/^Settings has the parts "([^"]*)" and "([^"]*)"$/u, async (w, a) => {
+    const settings = await settingsHere(w)
+    await settings.getByRole('tab', { name: 'General', exact: true }).click()
+    for (const at of [0, 1]) await settings.getByRole('region', { name: a.text(at), exact: true }).waitFor({ timeout: DEFAULT })
+    await closeSettings(w)
+  }],
   [/^the page is dark$/u, async w => eventually(DEFAULT, async () => {
     const [seen] = await w.page.locator('body').evaluateAll(() => {
       const panel = document.querySelector('.chat-row')?.closest('[class*="bg-tg-panel"]')

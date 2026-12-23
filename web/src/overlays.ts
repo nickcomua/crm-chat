@@ -64,6 +64,7 @@ import {
   unreadIcon,
   upIcon,
 } from './icons'
+import { languageSettings } from './languages'
 import { desktopSection, isSnoozed } from './later'
 import { musicLinkOf } from './library'
 import { isMusic } from './libraryUpdates'
@@ -1384,6 +1385,7 @@ const generalSettings = (model: Model, h: Html.H<Message>) =>
           Message.ToggledNotifications(),
           h,
         ),
+    languageSettings(model, h),
     lookSettings(model, h),
     appLockSettings(model, h),
     autoLoadSettings(model, h),

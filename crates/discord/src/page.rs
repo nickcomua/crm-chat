@@ -186,6 +186,9 @@ struct UnreadCount {
     /// The newest message counted (or read): one not newer is counted
     /// already.
     newest: u64,
+    /// How many of them name this account.
+    #[serde(default)]
+    mentions: u32,
 }
 
 struct AccountInner {
@@ -303,23 +306,38 @@ impl AccountInner {
     /// A new message in a DM or group DM: one more unread when it is from
     /// others and newer than what was counted; none once this account
     /// writes (Discord marks the chat read then).
-    fn count_message(&mut self, chat_id: &str, message_id: &str, outgoing: bool) {
-        let id = snowflake::parse_id(message_id).unwrap_or(0);
-        if outgoing {
+    fn count_message(&mut self, chat_id: &str, message: &dmodel::Message) {
+        let id = snowflake::parse_id(&message.id).unwrap_or(0);
+        if message.outgoing {
             self.unread.insert(
                 chat_id.to_owned(),
                 UnreadCount {
                     count: 0,
                     newest: id,
+                    mentions: 0,
                 },
             );
             return;
         }
+        let names_me = message.names(&self.me);
         if let Some(known) = self.unread.get_mut(chat_id) {
             if id > known.newest {
                 known.count = known.count.saturating_add(1);
+                known.mentions = known.mentions.saturating_add(names_me.into());
                 known.newest = id;
             }
+        }
+    }
+
+    /// The unread messages of a group DM that name this account. Discord's
+    /// own number has every message of it, and is a server's alone.
+    fn mentions_of(&self, chat: &dmodel::ChatPreview) -> u32 {
+        match chat.kind {
+            dmodel::ChatKind::Forum => chat.mentions,
+            dmodel::ChatKind::Group if chat.unread => {
+                self.unread.get(&chat.id).map_or(0, |known| known.mentions)
+            }
+            _ => 0,
         }
     }
 
@@ -337,11 +355,13 @@ impl AccountInner {
                 .as_deref()
                 .and_then(|id| snowflake::parse_id(id).ok())
                 .unwrap_or(0);
-            let read = self
-                .unread
-                .entry(chat.id.clone())
-                .or_insert(UnreadCount { count: 0, newest });
+            let read = self.unread.entry(chat.id.clone()).or_insert(UnreadCount {
+                count: 0,
+                newest,
+                mentions: 0,
+            });
             read.count = 0;
+            read.mentions = 0;
             read.newest = read.newest.max(newest);
             return 0;
         }
@@ -1113,9 +1133,11 @@ impl AccountRuntime {
                 return None;
             }
         };
+        let me = self.inner.lock().expect("discord account lock").me.clone();
         let mut counted = UnreadCount {
             count: 0,
             newest: 0,
+            mentions: 0,
         };
         // Newest first: up to the read marker, or this account's own
         // message (Discord reads the chat as it is sent).
@@ -1126,6 +1148,7 @@ impl AccountRuntime {
                 break;
             }
             counted.count = counted.count.saturating_add(1);
+            counted.mentions = counted.mentions.saturating_add(message.names(&me).into());
         }
         Some(counted)
     }
@@ -1158,7 +1181,7 @@ impl AccountRuntime {
                 let parts = convert_message(&message, thread, &mut inner);
                 let target_key = topic_id.as_deref().unwrap_or(&chat_id).to_owned();
                 match &topic_id {
-                    None => inner.count_message(&chat_id, &message.id, message.outgoing),
+                    None => inner.count_message(&chat_id, &message),
                     Some(channel) if message.outgoing => {
                         inner.wrote.insert(channel.clone(), message.date);
                     }
@@ -2169,6 +2192,56 @@ fn convert_media(media: &dmodel::Media, caption: &str, inner: &mut AccountInner)
     }
 }
 
+/// The one picture somebody or a chat (`of`) has, large, if any.
+fn photo_page(
+    rt: &AccountRuntime,
+    url: Option<String>,
+    of: &str,
+    sender: Option<String>,
+) -> PhotoPage {
+    let Some(url) = url else {
+        return PhotoPage::default();
+    };
+    let url = match url.split_once("?size=") {
+        Some((base, _)) => format!("{base}?size=1024"),
+        None => url,
+    };
+    let mut inner = rt.inner.lock().expect("discord account lock");
+    let file = inner.register_file(&url, &format!("photo_{of}.png"));
+    PhotoPage {
+        photos: vec![Message {
+            id: format!("photo-{of}-{file}"),
+            sender: sender.map(|id| Sender {
+                id,
+                name: String::new(),
+            }),
+            media: Some(Media {
+                kind: MediaKind::Photo,
+                file_id: file,
+                thumb_file_id: None,
+                mini: None,
+                width: 1024,
+                height: 1024,
+                duration: 0,
+                name: format!("photo_{of}.png"),
+                mime: "image/png".to_owned(),
+                size: 0,
+                caption: String::new(),
+                secret: false,
+                spoiler: false,
+                destruct: None,
+                kept: false,
+                waveform: Vec::new(),
+                destroyed: false,
+                set_id: None,
+                listened: false,
+            }),
+            ..Message::default()
+        }],
+        next: None,
+    }
+}
+
 /// A message's files: its own, or the GIF its text is the address of.
 fn files_of(msg: &dmodel::Message) -> Vec<dmodel::Media> {
     let mut files = msg.media.clone();
@@ -2427,12 +2500,7 @@ fn convert_preview(
         forum: chat.kind == dmodel::ChatKind::Forum,
         thread: None,
         scheduled: false,
-        // A direct message counts as a mention with Discord: not marked.
-        mentions: if chat.kind == dmodel::ChatKind::Forum {
-            i32::try_from(chat.mentions).unwrap_or(i32::MAX)
-        } else {
-            0
-        },
+        mentions: i32::try_from(inner.mentions_of(chat)).unwrap_or(i32::MAX),
         carriage: None,
         closed: None,
         badge: None,
@@ -2828,9 +2896,13 @@ impl Accounts {
     /// the accounts again.
     pub async fn close(&self) {
         self.logins.write().await.clear();
-        for (_, rt) in self.accounts.write().await.drain() {
+        let open: Vec<_> = self.accounts.write().await.drain().collect();
+        let mut leaving = Vec::new();
+        for (_, rt) in &open {
             rt.shutdown();
+            leaving.extend(rt.client.get().map(|client| client.left()));
         }
+        futures_util::future::join_all(leaving).await;
     }
 
     /// An open account.
@@ -4217,47 +4289,21 @@ impl Accounts {
     pub async fn profile_photos(&self, id: &str, user: &str) -> Result<PhotoPage, String> {
         let rt = self.active(id).await?;
         let known = rt.client()?.known_user(user).await;
-        let Some(url) = known.and_then(|known| known.avatar_url) else {
-            return Ok(PhotoPage::default());
-        };
-        let url = match url.split_once("?size=") {
-            Some((base, _)) => format!("{base}?size=1024"),
-            None => url,
-        };
-        let mut inner = rt.inner.lock().expect("discord account lock");
-        let file = inner.register_file(&url, &format!("photo_{user}.png"));
-        Ok(PhotoPage {
-            photos: vec![Message {
-                id: format!("photo-{user}-{file}"),
-                sender: Some(Sender {
-                    id: format!("user:{user}"),
-                    name: String::new(),
-                }),
-                media: Some(Media {
-                    kind: MediaKind::Photo,
-                    file_id: file,
-                    thumb_file_id: None,
-                    mini: None,
-                    width: 1024,
-                    height: 1024,
-                    duration: 0,
-                    name: format!("photo_{user}.png"),
-                    mime: "image/png".to_owned(),
-                    size: 0,
-                    caption: String::new(),
-                    secret: false,
-                    spoiler: false,
-                    destruct: None,
-                    kept: false,
-                    waveform: Vec::new(),
-                    destroyed: false,
-                    set_id: None,
-                    listened: false,
-                }),
-                ..Message::default()
-            }],
-            next: None,
-        })
+        let url = known.and_then(|known| known.avatar_url);
+        Ok(photo_page(&rt, url, user, Some(format!("user:{user}"))))
+    }
+
+    /// The picture a group DM or a server has now, large.
+    pub async fn chat_photos(&self, id: &str, chat_id: &str) -> Result<PhotoPage, String> {
+        let rt = self.active(id).await?;
+        let chat = strip_account_prefix(id, chat_id)?;
+        let chat = chat.split_once("~t").map_or(chat, |(server, _)| server);
+        let chats = rt.client()?.chats().await.map_err(|err| err.to_string())?;
+        let url = chats
+            .into_iter()
+            .find(|one| one.id == chat)
+            .and_then(|one| one.icon_url);
+        Ok(photo_page(&rt, url, chat, None))
     }
 
     /// A file's bytes, base64 (up to 64 MiB).
@@ -4860,20 +4906,42 @@ mod tests {
 
     #[test]
     fn a_dms_unread_count_follows_its_messages() {
+        let numbered = |id: &str, outgoing: bool| dmodel::Message {
+            id: id.into(),
+            outgoing,
+            ..with_files("hi", Vec::new())
+        };
         let mut inner = AccountInner::new(BTreeMap::new());
         // Read: nothing unread, and counting starts from here.
         assert_eq!(inner.unread_of(&dm("100", "10", false)), 0);
-        inner.count_message("100", "11", false);
-        inner.count_message("100", "12", false);
+        inner.count_message("100", &numbered("11", false));
+        inner.count_message("100", &numbered("12", false));
         // The same message heard twice counts once.
-        inner.count_message("100", "12", false);
+        inner.count_message("100", &numbered("12", false));
         assert_eq!(inner.unread_of(&dm("100", "12", true)), 2);
         assert!(inner.to_count.is_empty());
         // This account writes: the chat is read.
-        inner.count_message("100", "13", true);
+        inner.count_message("100", &numbered("13", true));
         assert_eq!(inner.unread_of(&dm("100", "13", false)), 0);
-        inner.count_message("100", "14", false);
+        inner.count_message("100", &numbered("14", false));
         assert_eq!(inner.unread_of(&dm("100", "14", true)), 1);
+
+        // What names this account is marked in a group DM, until it is read.
+        inner.me = "1".into();
+        let group = |last: &str, unread: bool| dmodel::ChatPreview {
+            kind: dmodel::ChatKind::Group,
+            mentions: 2,
+            ..dm("300", last, unread)
+        };
+        inner.unread_of(&group("20", false));
+        let mut named = numbered("21", false);
+        named.named = vec![("1".into(), "Me".into())];
+        inner.count_message("300", &named);
+        inner.count_message("300", &numbered("22", false));
+        assert_eq!(inner.unread_of(&group("22", true)), 2);
+        assert_eq!(inner.mentions_of(&group("22", true)), 1);
+        inner.unread_of(&group("22", false));
+        assert_eq!(inner.mentions_of(&group("22", false)), 0);
 
         // Not counted yet: Discord's mentions (at least 1) until it is, and
         // queued to be counted once.

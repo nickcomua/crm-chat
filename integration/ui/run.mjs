@@ -140,6 +140,13 @@ if (has.has('scheduled') || shell.startsWith('web') || shell.startsWith('chrome'
 } else {
   has.add('noSchedule')
 }
+// A video of a network that gives its files whole shows its download first;
+// one of a network with `streaming` plays at once.
+if (has.has('streaming')) {
+  missing.set('noStreaming', 'the network gives a file by pieces: a video plays while it downloads')
+} else {
+  has.add('noStreaming')
+}
 // A phone shows the chat list or a chat, and its login does not bring up the
 // keyboard by itself (web/src/pageFocus.ts).
 if (['web-phone', 'chrome-android', 'android'].includes(shell)) {

@@ -279,6 +279,8 @@ pub struct World {
     /// A blocked B, their friend: whether the block ended the friendship,
     /// it is made again once B is unblocked (`steps::people::befriend_again`).
     pub was_friend: bool,
+    /// B's texts that name A: each comes with A's name before it.
+    pub names_a: HashSet<String>,
     /// The groups this scenario made (`A makes a group … with B`), by alias.
     pub made_groups: Vec<String>,
     /// What the rooms steps made (`steps::rooms`).
@@ -442,6 +444,7 @@ impl World {
             b_person: None,
             chat_deleted: false,
             was_friend: false,
+            names_a: HashSet::new(),
             made_groups: Vec::new(),
             room: Default::default(),
             translation: None,
@@ -742,6 +745,7 @@ impl World {
                     .rev()
                     .find(|m| {
                         self.is(&m.text, text)
+                            || self.names_a.contains(text) && m.text.ends_with(&self.tag(text))
                             || m.earlier.iter().any(|earlier| self.is(earlier, text))
                     })
                     .cloned()

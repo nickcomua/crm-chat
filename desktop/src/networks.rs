@@ -236,6 +236,7 @@ pub(crate) const TELEGRAM_ON_TRAIT: &[&str] = &[
     "set_topic_closed",
     "set_topic_pinned",
     "set_topic_muted",
+    "count_online",
 ];
 
 /// The contract command a `telegram_<command>` of [`TELEGRAM_ON_TRAIT`] or

@@ -164,6 +164,9 @@ impl Client {
     pub(crate) async fn activity_is_off(&self) -> Result<bool, Error> {
         let data: DisabledData = self.graphql(DISABLED, &json!({})).await?;
         let disabled = data.answer.and_then(|answer| answer.disabled);
+        if disabled.is_none() {
+            diag!("Instagram did not say whether the activity status is off");
+        }
         Ok(disabled.unwrap_or(true))
     }
 
