@@ -188,7 +188,8 @@ impl Worker {
             None => String::new(),
             Some(picture) => {
                 let mut groups = self.kept_groups().await?;
-                let sent = groups.upload_avatar(&mut rand::rng(), &key, &picture);
+                let mut rng = rand::rng();
+                let sent = groups.upload_avatar(&mut rng, &key, &picture);
                 Box::pin(sent).await.map_err(refused)?
             }
         };

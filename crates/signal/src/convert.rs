@@ -799,7 +799,6 @@ pub fn quote(message: &Message) -> Option<data_message::Quote> {
             })
             .collect(),
         r#type: Some(data_message::quote::Type::Normal.into()),
-        ..Default::default()
     })
 }
 

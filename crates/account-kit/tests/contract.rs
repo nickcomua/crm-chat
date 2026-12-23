@@ -51,7 +51,9 @@ async fn pair() -> Pair {
         assert_eq!(network.restore().await.expect("restored").len(), 1);
         ready(network.as_ref(), id).await;
     }
-    let b = AccountPeer::new("B", b, "b").with_direct("b:a");
+    let b = AccountPeer::new("B", b, "b")
+        .with_direct("b:a")
+        .with_mention("@A");
     Pair { server, root, a, b }
 }
 
@@ -201,7 +203,7 @@ async fn formatting_goes_as_typed_and_stays_through_an_edit() {
 #[tokio::test]
 async fn a_mention_is_counted_until_the_group_is_read() {
     let pair = pair().await;
-    let group = AccountPeer::new("B", pair.b.network().clone(), "b").with_mention("@A");
+    let group = &pair.b;
     let g = Conversation::Group("Test group".into());
     group.send(&g, "@AB is nobody").await.expect("sent");
     group.send_mentioning_a(&g, "look").await.expect("sent");

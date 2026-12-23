@@ -16,7 +16,7 @@ use presage::libsignal_service::proto::sync_message::{
 };
 use presage::libsignal_service::proto::SyncMessage;
 use presage::libsignal_service::protocol::ServiceId;
-use presage::store::{StateStore, Thread};
+use presage::store::{ContentsStore, Thread};
 
 use crate::client::{group_id, Worker};
 use crate::convert::{chat_id, Place};

@@ -82,7 +82,7 @@ pub fn read(
         .master_key
         .as_deref()
         .and_then(|key| key.try_into().ok())
-        .zip(proto::GroupChange::decode(bytes).ok())
+        .zip(proto::GroupChange::decode(bytes.as_slice()).ok())
         .and_then(|(key, change)| of(&key, change, name));
     Some(told.unwrap_or((author, Vec::new())))
 }

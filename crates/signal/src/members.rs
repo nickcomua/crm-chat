@@ -20,6 +20,7 @@ use presage::libsignal_service::zkgroup;
 use presage::libsignal_service::zkgroup::profiles::{
     ExpiringProfileKeyCredential, ExpiringProfileKeyCredentialResponse,
 };
+use presage::model::groups::Group as Kept;
 use presage::store::{ContentsStore, StateStore, Thread};
 
 use crate::client::Worker;
@@ -35,6 +36,12 @@ fn invitation(group: &Group, me: Uuid, pni: Uuid) -> Option<ServiceId> {
     let ids = group.members_pending_profile_key.iter();
     ids.map(|member| member.address)
         .find(|id| [me, pni].contains(&id.raw_uuid()))
+}
+
+/// The same of a group as presage keeps it.
+fn invited(group: &Kept, me: Uuid, pni: Uuid) -> bool {
+    let mut members = group.pending_members.iter();
+    members.any(|member| [me, pni].contains(&member.uuid))
 }
 
 /// Whether nobody but `me` could look after the group, and somebody stays.
@@ -107,7 +114,7 @@ impl Worker {
         let group = self.store.group(key).await;
         let group = group.map_err(|error| Error::new(error.to_string()))?;
         let pni = self.pni().await?;
-        Ok(group.is_some_and(|group| invitation(&group, self.me, pni).is_some()))
+        Ok(group.is_some_and(|group| invited(&group, self.me, pni)))
     }
 
     /// Accepts an invitation to a group.
@@ -148,9 +155,8 @@ impl Worker {
         let pni = self.pni().await?;
         let kept = self.store.group(key).await;
         let kept = kept.map_err(|error| Error::new(error.to_string()))?;
-        let within = kept.is_some_and(|group| {
-            group.is_member(&me) || invitation(&group, self.me, pni).is_some()
-        });
+        let within =
+            kept.is_some_and(|group| group.is_member(&me) || invited(&group, self.me, pni));
         if !within {
             return Ok(());
         }

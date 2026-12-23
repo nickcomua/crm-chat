@@ -14,7 +14,7 @@ use crm_chat_account_kit::files;
 use crm_chat_account_kit::model::{Message, Reaction};
 use crm_chat_account_kit::polls::Vote;
 use crm_chat_account_kit::Hub;
-use crm_chat_core::{MediaKind, Sender, ServiceEvent};
+use crm_chat_core::{Sender, ServiceEvent};
 use crm_chat_network::{Error, Result};
 use futures::AsyncReadExt;
 use presage::libsignal_service::attachment_cipher::decrypt_in_place;
@@ -32,7 +32,7 @@ use sha2::{Digest, Sha256};
 
 use crate::archive::{self, Frames, Item};
 use crate::client::Worker;
-use crate::convert::{self, chat_id, hex, message_id, with_files, Attached, Fact, BASE64};
+use crate::convert::{self, chat_id, hex, with_files, Attached, Fact, BASE64};
 use crate::{calls, lines, timer};
 use base64::Engine;
 
@@ -80,7 +80,7 @@ pub fn asking(mut link: url::Url) -> url::Url {
 /// What Signal says of the archive.
 #[derive(Debug, PartialEq, Eq)]
 enum Told {
-    Here(AttachmentPointer),
+    Here(Box<AttachmentPointer>),
     /// The phone could not make it, or the person said no.
     Never,
 }
@@ -93,11 +93,11 @@ fn told(answer: &[u8]) -> Option<Told> {
         Never { error: String },
     }
     match serde_json::from_slice(answer).ok()? {
-        Answer::Here { cdn, key } => Some(Told::Here(AttachmentPointer {
+        Answer::Here { cdn, key } => Some(Told::Here(Box::new(AttachmentPointer {
             attachment_identifier: Some(AttachmentIdentifier::CdnKey(key)),
             cdn_number: Some(cdn),
             ..Default::default()
-        })),
+        }))),
         Answer::Never { error } => {
             tracing::info!("the phone passes no older messages on: {error}");
             Some(Told::Never)
@@ -943,6 +943,8 @@ impl Worker {
 mod tests {
     use super::*;
     use crate::archive::{Frame, Nothing};
+    use crate::convert::message_id;
+    use crm_chat_core::MediaKind;
 
     const ME: Uuid = Uuid::from_u128(1);
     const ANN: Uuid = Uuid::from_u128(2);

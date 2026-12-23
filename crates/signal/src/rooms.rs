@@ -365,7 +365,8 @@ impl Worker {
         let group = group.map_err(wrong)?;
         {
             let mut groups = self.kept_groups().await?;
-            let made = groups.create_group(&mut rand::rng(), &key, group);
+            let mut rng = rand::rng();
+            let made = groups.create_group(&mut rng, &key, group);
             Box::pin(made).await.map_err(refused)?;
         }
         let group = self.read_group(key).await?;
@@ -554,7 +555,8 @@ impl Worker {
 
     async fn join_info(&self, link: &GroupInviteLink) -> Result<GroupJoinInfo> {
         let mut groups = self.kept_groups().await?;
-        let asked = groups.group_join_info(&mut rand::rng(), link);
+        let mut rng = rand::rng();
+        let asked = groups.group_join_info(&mut rng, link);
         Box::pin(asked).await.map_err(no_way_in)
     }
 
@@ -592,7 +594,8 @@ impl Worker {
         }
         let change = {
             let mut groups = self.kept_groups().await?;
-            let joined = groups.modify_group_from_invite_link(&mut rand::rng(), &link, actions);
+            let mut rng = rand::rng();
+            let joined = groups.modify_group_from_invite_link(&mut rng, &link, actions);
             Box::pin(joined).await.map_err(no_way_in)?
         };
         if asks {

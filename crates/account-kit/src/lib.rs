@@ -25,7 +25,7 @@
 
 mod accounts;
 pub mod contacts;
-mod crowd;
+pub mod crowd;
 #[cfg(any(test, feature = "testing"))]
 pub mod fake;
 pub mod files;

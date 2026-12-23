@@ -21,9 +21,8 @@ use crm_chat_account_kit::{
 };
 use crm_chat_core::{
     Activity, BioRule, ChatProfile, Contact, ContactMatch, DetailChange, DeviceList, Entity,
-    InviteInfo, MediaKind, MemberPage, MemberRight, MemberRole, Named, OwnDetails, Person,
-    PersonAction, PhotoPage, Role, Sender, ServiceEvent, StickerPack, StickerSpec, Story,
-    StoryAuthor, WriteRule,
+    MediaKind, MemberPage, MemberRight, MemberRole, Named, OwnDetails, Person, PersonAction,
+    PhotoPage, Role, Sender, ServiceEvent, StickerPack, StickerSpec, Story, StoryAuthor, WriteRule,
 };
 use crm_chat_network::{Error, LoginKind, LoginMethod, Markup, Result};
 use futures::future::LocalBoxFuture;
@@ -1621,7 +1620,7 @@ impl Worker {
                 .unwrap_or_else(|| "someone".to_owned());
             let text = format!("Your safety number with {name} changed: they may have a new phone");
             self.hub.trouble(&text);
-            if let (Ok(who), Some(_)) = (who.parse(), self.hub.find_chat(&who)?) {
+            if let (Ok(who), Some(_)) = (who.parse::<Uuid>(), self.hub.find_chat(&who)?) {
                 let event = ServiceEvent::Note { text };
                 lines::tell(&self.hub, &who.to_string(), self.now(), who, event)?;
             }
@@ -1649,7 +1648,7 @@ impl Worker {
         sent.map_err(|error| say(&error))
     }
 
-    async fn post(&self, chat: &str, body: impl Into<ContentBody>) -> Result<Content> {
+    pub(crate) async fn post(&self, chat: &str, body: impl Into<ContentBody>) -> Result<Content> {
         self.post_at(&self.thread(chat)?, body, self.now()).await
     }
 

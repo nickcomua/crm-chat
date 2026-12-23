@@ -19,7 +19,7 @@ use crate::guard::Guard;
 use crate::hub::Hub;
 use crate::model::{part_id, Chat, Media, Message, Reply};
 use crate::protocol::{
-    Client, DeleteScope, End, Identity, LoginDesk, OutFile, Outgoing, Protocol, Sent, Shown,
+    Client, DeleteScope, End, Identity, LoginDesk, OutFile, Outgoing, Protocol, Shown,
 };
 
 /// Marks a directory as an account: its [`Identity`].

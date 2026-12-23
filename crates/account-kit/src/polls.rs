@@ -120,7 +120,7 @@ fn made(poll: &NewPoll) -> Result<(String, Ballot)> {
 
 impl<P: Protocol> Accounts<P> {
     /// A poll others have too.
-    fn poll(
+    fn asked(
         &self,
         id: &str,
         chat_id: &str,
@@ -162,7 +162,7 @@ impl<P: Protocol> Polls for Accounts<P> {
     }
 
     async fn vote(&self, id: &str, chat_id: &str, message: &str, option_ids: &[i32]) -> Result<()> {
-        let (message, ballot) = self.poll(id, chat_id, message)?;
+        let (message, ballot) = self.asked(id, chat_id, message)?;
         if ballot.closed {
             return Err(Error::new("This poll is closed"));
         }
@@ -193,7 +193,7 @@ impl<P: Protocol> Polls for Accounts<P> {
         option_id: i32,
     ) -> Result<Vec<String>> {
         let live = self.live(id)?;
-        let (_, ballot) = self.poll(id, chat_id, message)?;
+        let (_, ballot) = self.asked(id, chat_id, message)?;
         let voters = ballot.chose(usize::try_from(option_id).unwrap_or(usize::MAX));
         let name = |who: &str| {
             if who == live.hub.me() {
@@ -206,7 +206,7 @@ impl<P: Protocol> Polls for Accounts<P> {
     }
 
     async fn stop_poll(&self, id: &str, chat_id: &str, message: &str) -> Result<()> {
-        let (message, ballot) = self.poll(id, chat_id, message)?;
+        let (message, ballot) = self.asked(id, chat_id, message)?;
         if !message.outgoing {
             return Err(Error::new("Only who asked can close a poll"));
         }

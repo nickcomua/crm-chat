@@ -166,6 +166,14 @@ async fn ask(
     Ok(answer.bytes().await.map_err(failed)?.to_vec())
 }
 
+/// The name of a profile without one.
+fn nameless() -> ProfileName<String> {
+    ProfileName {
+        given_name: String::new(),
+        family_name: None,
+    }
+}
+
 impl Worker {
     pub(crate) async fn change_profile(&self, change: Change) -> Result<()> {
         let me = Aci::from(self.me);
@@ -214,7 +222,7 @@ impl Worker {
         .await?;
 
         // The devices share the name and the picture as well.
-        let name = now.name.unwrap_or_else(ProfileName::empty);
+        let name = now.name.unwrap_or_else(nameless);
         let shared = [
             (GIVEN, name.given_name),
             (FAMILY, name.family_name.unwrap_or_default()),
@@ -268,7 +276,7 @@ impl Worker {
         let mut manager = self.manager().await.map_err(|error| say(&error))?;
         let own = Box::pin(manager.retrieve_profile()).await;
         let name = own.map_err(|error| say(&error))?.name;
-        let name = name.unwrap_or_else(ProfileName::empty);
+        let name = name.unwrap_or_else(nameless);
         let data = self.store.load_registration_data().await;
         let data = data.ok().flatten().ok_or_else(not_read)?;
         let (username, link) = phone::username(&self.hub);
