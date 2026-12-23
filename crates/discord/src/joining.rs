@@ -335,7 +335,7 @@ impl Client {
 
 #[cfg(test)]
 mod tests {
-    use super::{Invite, Link};
+    use super::{Invite, Link, HOSTS};
     use crate::model::ClientStateCache;
     use serde_json::json;
 
