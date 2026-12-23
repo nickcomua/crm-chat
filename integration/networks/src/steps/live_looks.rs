@@ -69,3 +69,25 @@ pub async fn b_reads_note(w: &mut World, a: Args) -> Result<()> {
         Ok(())
     })
 }
+
+/// B writes `text` without the run's mark behind it, which a translator may
+/// take for another language, and A translates it.
+pub async fn translates_plain(w: &mut World, a: Args) -> Result<()> {
+    let text = a.text(0);
+    let direct = w.b_conversation(&ChatRef::Direct)?;
+    w.b.send_text(&direct, text).await?;
+    let chat = w.a_chat(&ChatRef::Direct).await?;
+    let id = eventually!(a.bound(), {
+        let history = w.history(&chat).await?;
+        let theirs = history.iter().rev().find(|m| !m.outgoing && m.text == text);
+        theirs
+            .map(|m| m.id.clone())
+            .ok_or_else(|| anyhow!("B's words did not come"))
+    })?;
+    let translate =
+        w.a.translation()
+            .ok_or_else(|| anyhow!("the network has no translate"))?;
+    let translation = translate.translate(&w.aid, &chat, &id, "en").await?;
+    w.translation = Some(translation.text);
+    Ok(())
+}

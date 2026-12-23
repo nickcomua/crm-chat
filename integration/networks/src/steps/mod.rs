@@ -1994,6 +1994,7 @@ fn table() -> Vec<Binding> {
         live!("A and B have the {kind}, the {kind} and the {kind} of {text}", live_files::both_have, 3),
         live!("A and B have the {kind} and the {kind} of {text}", live_files::both_have, 2),
         live!("A and B have only the {kind} of {text}", live_files::both_have, 1),
+        live!("A translates B's words {text} into English", live_looks::translates_plain),
         live!("A has the posts in the channel {text} signed", live_rooms::signs_posts),
         live!("the post {text} in the channel {text} says that A wrote it", live_rooms::a_wrote),
         live!("the folder {text} is before the folder {text}", live_rooms::is_before),

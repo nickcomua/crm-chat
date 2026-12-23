@@ -787,6 +787,7 @@ channel of its own.
 | `A gives {chat} the network's first theme` / `A gives {chat} its usual look` | `ChatThemes::set_chat_theme` with the first of `chat_themes`, or with none |
 | `{chat} has the network's first theme` / `{chat} has its usual look` | `ChatThemes::chat_theme` |
 | `B reads A's note {text}` | `OnlineStatus::status_text` of the chat with A, in B's app |
+| `A translates B's words {text} into English` | B sends them without the run's mark; `Translate` (to English) |
 
 `scenarios/live-only/files.feature` (`steps/live_files.rs`):
 

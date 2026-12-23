@@ -593,6 +593,7 @@ pub async fn mentions(w: &mut World, a: Args) -> Result<()> {
     let chat = ChatRef::Group(a.text(0).to_owned());
     w.b.send_mentioning_a(&w.b_conversation(&chat)?, &w.tag(a.text(1)))
         .await?;
+    w.names_a.insert(a.text(1).to_owned());
     w.sent_in.insert(a.text(1).to_owned(), chat);
     Ok(())
 }

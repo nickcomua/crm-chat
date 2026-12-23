@@ -25,3 +25,8 @@ Feature: What a chat looks like, and a line of one's own, on the network itself
     Given B sends a photo
     When A forwards B's last photo to the chat with B
     Then B receives a photo within 60 seconds
+
+  @only:instagram @needs:translate
+  Scenario: A longer sentence of B's is translated
+    When A translates B's words "Guten Morgen, ich habe heute sehr gut geschlafen und trinke jetzt einen Kaffee in der Küche." into English
+    Then "Guten Morgen, ich habe heute sehr gut geschlafen und trinke jetzt einen Kaffee in der Küche." shows a translation containing "coffee"
