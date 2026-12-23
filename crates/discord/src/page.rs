@@ -226,6 +226,9 @@ struct AccountInner {
     names: Arc<std::sync::RwLock<Names>>,
     /// Who wrote in a chat or server, last first, by user id.
     spoke: HashMap<String, VecDeque<String>>,
+    /// How many times a server's people were asked for: the answer to an
+    /// older question is not waited for.
+    asked_members: u64,
     /// When this account wrote last in a server's channel (slow mode).
     wrote: HashMap<String, i64>,
     closed: bool,
@@ -258,6 +261,7 @@ impl AccountInner {
             kept_unread: HashMap::new(),
             names: Arc::default(),
             spoke: HashMap::new(),
+            asked_members: 0,
             wrote: HashMap::new(),
             closed: false,
         }
@@ -1239,6 +1243,11 @@ impl AccountRuntime {
                     });
                 }
             }
+            dmodel::LiveEvent::Note { user_id, text } => emitted.push(LiveEvent::PersonNote {
+                // As `Person::user` has it, by which the page asked.
+                user: user_id,
+                text,
+            }),
             dmodel::LiveEvent::Rules { chat_id } => emitted.push(LiveEvent::Rules {
                 chat_id: format!("{}:{chat_id}", self.id),
             }),
@@ -4465,6 +4474,7 @@ mod bots;
 mod found;
 mod joining;
 mod last_lines;
+mod members;
 mod rules;
 mod servers;
 

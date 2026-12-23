@@ -351,6 +351,8 @@ export const FEATURES = [
   'adminLog',
   // Several invite links, each with a name, an end and a limit.
   'manyLinks',
+  // They, and slow mode, are each topic's and not the forum's.
+  'topicRules',
 ] as const
 export const Feature = Schema.Literals(FEATURES)
 export type Feature = typeof Feature.Type
@@ -404,6 +406,7 @@ const ownFeatures: Readonly<Record<Network, ReadonlyArray<Feature>>> = {
         'phoneBook',
         'searchOnEnter',
         // What only Discord has here so far.
+        'topicRules',
         'muteFor',
         'noticeLevels',
         'emojiPacks',
@@ -576,6 +579,9 @@ const ownFeatures: Readonly<Record<Network, ReadonlyArray<Feature>>> = {
     'slowMode',
     'limitMembers',
     'groupRules',
+    'topicRules',
+    'members',
+    'adminLog',
     'silent',
     'requests',
     'suggestMentions',
@@ -592,6 +598,7 @@ const ownFeatures: Readonly<Record<Network, ReadonlyArray<Feature>>> = {
     'keepMessages',
     'personNotes',
     'groupEvents',
+    'makeEvents',
     'ownNames',
     'devices',
     'ownDetails',

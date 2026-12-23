@@ -80,11 +80,11 @@ impl Sends {
 }
 
 /// Whether a forwarded message says whose it was (`Forwards::names_origin`):
-/// WhatsApp, Discord and Instagram say only that it was forwarded.
+/// WhatsApp, Discord, Instagram and Signal say only that it was forwarded.
 pub fn names_origin(pose: Network) -> bool {
     !matches!(
         pose,
-        Network::WhatsApp | Network::Discord | Network::Instagram
+        Network::WhatsApp | Network::Discord | Network::Instagram | Network::Signal
     )
 }
 

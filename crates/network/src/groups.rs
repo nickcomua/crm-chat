@@ -46,6 +46,20 @@ pub trait Moderation: MaybeSendSync {
         true
     }
 
+    /// Whether these rules and slow mode are of each topic of a forum, and
+    /// not of the forum (`topicRules`): they are asked and set with the
+    /// topic's chat id. By default they are the group's.
+    fn rules_of_topics(&self) -> bool {
+        false
+    }
+
+    /// Whether this holds for the groups the app itself makes
+    /// (`groupModeration`), and not only for those met elsewhere. By default
+    /// it does.
+    fn moderates_groups(&self) -> bool {
+        true
+    }
+
     /// Whether there is a slow mode (`slowMode`). By default there is.
     fn slows(&self) -> bool {
         true

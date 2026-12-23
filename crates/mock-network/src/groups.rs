@@ -231,6 +231,16 @@ impl Moderation for MockNetwork {
         self.has(v::GROUP_RULES)
     }
 
+    /// The mock has no rules of a topic's own: they are its group's, by
+    /// whichever id they are named.
+    fn rules_of_topics(&self) -> bool {
+        self.has(v::TOPIC_RULES)
+    }
+
+    fn moderates_groups(&self) -> bool {
+        self.has(v::GROUP_MODERATION)
+    }
+
     fn slows(&self) -> bool {
         self.has(v::SLOW_MODE)
     }

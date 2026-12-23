@@ -1780,12 +1780,13 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn only_a_qr_code_links_it() {
+    async fn only_a_qr_code_or_a_phones_code_links_it() {
         let (accounts, root) = accounts();
         let network: &dyn Network = &accounts;
         let phone = LoginMethod::Phone {
-            phone: "+15550000000".to_owned(),
+            phone: "12".to_owned(),
         };
+        // No whole number: a whole one would be asked of WhatsApp itself.
         assert!(network.begin_login("a", phone).await.is_err());
         assert!(network.begin_login("a", LoginMethod::Window).await.is_err());
         let code = LoginInput::Code {
