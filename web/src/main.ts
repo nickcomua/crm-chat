@@ -111,7 +111,7 @@ import { GifPanel } from './gifsSchema'
 import { moonIcon, sunIcon } from './icons'
 import * as Join from './join'
 import { InviteDialog, Membership, Requests, noRequests } from './joinLink'
-import { Language } from './languageSchema'
+import { KeptLanguage } from './languageSchema'
 import { languageUpdates } from './languages'
 import * as Later from './later'
 import { readSnoozes } from './laterClient'
@@ -164,6 +164,7 @@ import { MessageRow, movedRow } from './messageRows'
 import { canLogIn, choosesNetwork } from './networkLogin'
 import {
   Network,
+  IDS_IN_ORDER,
   ReportedFeatures,
   markupOf,
   accountIdOf,
@@ -291,13 +292,14 @@ import * as Topics from './topics'
 import { activityHandlers, activitySubscriptions } from './typing'
 import {
   UnreadMark,
+  isPast,
   markAround,
   markOf,
   markPage,
   readBefore,
 } from './unreadMark'
 import * as Unseen from './unseen'
-import { Unseen as UnseenState } from './unseenSchema'
+import { Shown, Unseen as UnseenState } from './unseenSchema'
 import * as Unsent from './unsentTexts'
 import { canRecordVideoNotes } from './videoRecorder'
 import * as VideoSizesOf from './videoSizes'
@@ -344,7 +346,7 @@ export const Settings = Schema.Struct({
   // A double tap's reaction where the network keeps none (reactions.ts).
   quickReaction: Schema.optional(Schema.String),
   // The app's own words (languages.ts); English unless chosen.
-  language: Schema.optional(Language),
+  language: Schema.optional(KeptLanguage),
   // Colours, background, text size, night by itself (look.ts).
   look: Schema.optional(Look),
   // What a chat loads before a tap (autoLoad.ts).
@@ -731,6 +733,8 @@ export const Model = Schema.Struct({
   threadAtEnd: Schema.Boolean,
   // The open chat's mentions and reactions not seen yet (unseen.ts).
   unseen: Schema.Option(UnseenState),
+  // What of the open chat was on the screen when it last came to rest.
+  onScreen: Schema.Option(Shown),
   endNonce: Schema.Number,
   // The message field's caret, or what is chosen in it (none: at the end),
   // what the page asks it to choose, and what is suggested for the word
@@ -896,7 +900,16 @@ export const openChatStep = (
   }
   // Read here in ghost mode, a message is not new again.
   const unread = (face?.unread ?? 0) - (model.ghostReads[id] ?? 0)
-  const mark = load ? markOf(id, unread) : Option.none()
+  const mark = load
+    ? markOf(
+        id,
+        unread,
+        // In ghost mode the network's stays where it was.
+        IDS_IN_ORDER.has(networkOfChat(model, id)) && !(id in model.ghostReads)
+          ? face?.readInbox
+          : undefined,
+      )
+    : Option.none()
   const opened = storeDraft($).evolve({
     maybeOpenChatId: Option.some(id),
     draft: draftFor(model, id),
@@ -1019,6 +1032,7 @@ const noStickers = {
 /** What belongs to the open chat and goes when another one opens. */
 const leftChat = {
   threadAtEnd: true,
+  onScreen: Option.none(),
   unseen: Option.none(),
   reactors: Option.none(),
   caret: Option.none(),
@@ -3737,10 +3751,11 @@ const wayIn = (login: Login & { readonly _tag: 'Network' }) => ({
 })
 
 /**
- * Whether `line` comes after `other` in its thread: by id on Telegram, else
- * by time. Other networks' ids say nothing of order, even where they are
- * numbers (Messenger's encrypted chats have random ones); two messages of
- * the same second count as in order. Anything comes after nothing.
+ * Whether `line` comes after `other` in its thread: by id where ids are in
+ * order (`IDS_IN_ORDER`), else by time. Other networks' ids say nothing of
+ * order, even where they are numbers (Messenger's encrypted chats have random
+ * ones); two messages of the same second count as in order. Anything comes
+ * after nothing.
  */
 export const comesAfter = (
   line: ChatLine,
@@ -3750,13 +3765,17 @@ export const comesAfter = (
   if (other === undefined) {
     return true
   }
-  return network === 'telegram' &&
-    line.id !== undefined &&
-    other.id !== undefined &&
-    isNumberId(line.id) &&
-    isNumberId(other.id)
-    ? Number(line.id) > Number(other.id)
-    : (line.date ?? 0) >= (other.date ?? 0)
+  const past =
+    IDS_IN_ORDER.has(network) && line.id !== undefined && other.id !== undefined
+      ? isPast(line.id, other.id)
+      : undefined
+  // Two files of one message have neither past the other.
+  return past === undefined ||
+    (!past &&
+      line.id !== other.id &&
+      isPast(other.id ?? '', line.id ?? '') === false)
+    ? (line.date ?? 0) >= (other.date ?? 0)
+    : past
 }
 
 /**
@@ -6324,8 +6343,11 @@ export const update = AppDef.update({
           error,
         })
   },
-  SucceededRefresh: ($, { account, faces }) =>
-    loadOwnPhoto(
+  SucceededRefresh: ($, { account, faces }) => {
+    const open = $.model.faces.find(face =>
+      Option.contains($.model.maybeOpenChatId, face.id),
+    )
+    const refreshed = loadOwnPhoto(
       Unsent.findUnsent(
         People.startAsking(
           Stories.startStories(
@@ -6344,7 +6366,12 @@ export const update = AppDef.update({
       ),
       account,
       faces ?? [],
-    ),
+    )
+    // The open chat's row may bring the count before its own event does.
+    return open === undefined
+      ? refreshed
+      : Unseen.moreUnseen(refreshed, open.id, open)
+  },
   LoadedHistory: (
     $,
     { id, lines, older, before, oldestId, complete, pinned },
@@ -6491,8 +6518,8 @@ export const update = AppDef.update({
         ),
     }),
   // Load the page before the oldest message once the top rows are on screen.
-  ScrolledThread: (scrolled, { id, first, atEnd, seen }) => {
-    const step = Unseen.seenUnseen(scrolled, id, seen ?? [])
+  ScrolledThread: (scrolled, { id, first, atEnd, shown, resting }) => {
+    const step = Unseen.showsMessages(scrolled, id, shown, resting)
     const { model } = step
     // Away from the newest, buttons to the first and newest message show.
     // Its end once seen, the thread follows new messages, no longer kept
@@ -6583,7 +6610,8 @@ export const update = AppDef.update({
         )
   },
   // After a jump, scrolling to the end loads the next newer page.
-  ScrolledThreadEnd: ($, { id }) => {
+  ScrolledThreadEnd: (scrolled, { id, shown, resting }) => {
+    const $ = Unseen.showsMessages(scrolled, id, shown, resting)
     const { model } = $
     const face = model.faces.find(item => item.id === id)
     const after = face?.lines.at(-1)?.id
@@ -7951,6 +7979,7 @@ export const initialModel: Model = {
   translations: {},
   shownEarlier: [],
   threadAtEnd: true,
+  onScreen: Option.none(),
   unseen: Option.none(),
   reactors: Option.none(),
   quickReactions: {},

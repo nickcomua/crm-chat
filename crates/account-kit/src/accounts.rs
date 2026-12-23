@@ -10,7 +10,7 @@ use crm_chat_core::{AuthStep, Connection, LiveEvent, Sending, Upload};
 use crm_chat_network::pace::{self, Pacer};
 use crm_chat_network::renewal;
 use crm_chat_network::typed::{mention_names, typed};
-use crm_chat_network::{paste, Error, LoginMethod, Markup, Result, WindowLogin};
+use crm_chat_network::{paste, Error, GhostRules, LoginMethod, Markup, Result, WindowLogin};
 use tokio::sync::{watch, Notify};
 use tokio::task::JoinHandle;
 
@@ -18,6 +18,7 @@ use crate::files::{self, failed, BASE64};
 use crate::guard::Guard;
 use crate::hub::Hub;
 use crate::model::{part_id, Chat, Media, Message, Reply};
+use crate::outbox::Outbox;
 use crate::protocol::{
     Client, DeleteScope, End, Identity, LoginDesk, OutFile, Outgoing, Protocol, Shown,
 };
@@ -38,11 +39,14 @@ const CLOSE_WAIT: Duration = Duration::from_secs(5);
 /// A connection that held this long starts the waits over.
 const HELD: Duration = Duration::from_secs(60);
 const LONGEST_WAIT: Duration = Duration::from_secs(60);
+/// The same where nothing answered ([`End::Unreached`]): a network that comes
+/// back is noticed within half a minute, also where nobody tells of it.
+const UNREACHED_WAIT: Duration = Duration::from_secs(24);
 
-/// The wait before try number `tries` (from 1): 1 s doubling to a minute, a
+/// The wait before try number `tries` (from 1): 1 s doubling to `longest`, a
 /// quarter of it random so clients do not come back all at once.
-fn backoff(tries: u32) -> Duration {
-    let full = Duration::from_secs(1 << tries.saturating_sub(1).min(6)).min(LONGEST_WAIT);
+fn backoff(tries: u32, longest: Duration) -> Duration {
+    let full = Duration::from_secs(1 << tries.saturating_sub(1).min(6)).min(longest);
     let mut random = [0u8; 1];
     let _ = getrandom::fill(&mut random);
     full.mul_f64(0.75 + 0.25 * f64::from(random[0]) / 255.0)
@@ -57,6 +61,7 @@ pub(crate) struct Live {
     pub(crate) push_changed: Arc<Notify>,
     pacer: Arc<Pacer>,
     task: JoinHandle<()>,
+    pub outbox: Outbox,
     /// Chats whose newest messages were fetched on this connection.
     fresh: Arc<Mutex<HashSet<String>>>,
     /// One download of a file at a time.
@@ -92,6 +97,8 @@ pub struct Accounts<P> {
     beside: Mutex<HashSet<String>>,
     /// The logins that renewed an account here, by the id each had.
     renewed: Mutex<HashMap<String, String>>,
+    /// Where ghost mode is on, by account; also of those not open yet.
+    ghost: Mutex<HashMap<String, GhostRules>>,
     /// Opening, logging in and out happen one at a time.
     gate: tokio::sync::Mutex<()>,
 }
@@ -157,17 +164,24 @@ async fn drive(
     pacer: Arc<Pacer>,
     network: &'static str,
 ) {
+    let mut cut = hub.cut().subscribe();
     let mut tries = 0;
     loop {
         hold(&hub, &kick, &pacer, network).await;
         hub.set_connection(Connection::Connecting);
         lock(&fresh).clear();
         let began = Instant::now();
+        let mut longest = LONGEST_WAIT;
         let end = tokio::select! {
+            biased;
+            Ok(_) = cut.wait_for(|cut| *cut) => Some(End::Unreached("no network".to_owned())),
             end = client.run() => Some(end),
             () = kick.notified() => None,
             () = crate::push::register(client.as_ref(), hub.dir(), &push_changed) => None,
         };
+        if matches!(end, Some(End::Unreached(_))) {
+            longest = UNREACHED_WAIT;
+        }
         match end {
             None => {
                 tries = 0;
@@ -187,7 +201,7 @@ async fn drive(
                 tries = 0;
                 continue;
             }
-            Some(End::Lost(why)) => {
+            Some(End::Lost(why) | End::Unreached(why)) => {
                 tracing::debug!("connection lost: {why}");
                 pacer.change(|pace, now| {
                     if pace.action().is_some() {
@@ -199,7 +213,7 @@ async fn drive(
         }
         tries = if began.elapsed() > HELD { 1 } else { tries + 1 };
         tokio::select! {
-            () = tokio::time::sleep(backoff(tries)) => {}
+            () = tokio::time::sleep(backoff(tries, longest)) => {}
             () = kick.notified() => tries = 0,
         }
     }
@@ -216,6 +230,7 @@ impl<P: Protocol> Accounts<P> {
             again: Mutex::default(),
             beside: Mutex::default(),
             renewed: Mutex::default(),
+            ghost: Mutex::default(),
             gate: tokio::sync::Mutex::default(),
         }
     }
@@ -279,6 +294,7 @@ impl<P: Protocol> Accounts<P> {
             network,
         });
         let live = Arc::new(Live {
+            outbox: Outbox::new(client.clone(), hub.clone()),
             hub,
             client,
             kick,
@@ -289,6 +305,10 @@ impl<P: Protocol> Accounts<P> {
             files: Mutex::default(),
         });
         lock(&self.live).insert(id.to_owned(), live.clone());
+        // After that: rules that come now are told to it either way.
+        if let Some(rules) = lock(&self.ghost).get(id).cloned() {
+            live.hub.ghost_rules(rules);
+        }
         Ok(live)
     }
 
@@ -471,6 +491,7 @@ impl<P: Protocol> Accounts<P> {
 
     async fn stop(live: &Live) {
         live.task.abort();
+        live.outbox.stop();
         live.hub.close();
         let _ = tokio::time::timeout(CLOSE_WAIT, live.client.close()).await;
     }
@@ -677,6 +698,22 @@ impl<P: Protocol> Accounts<P> {
         Ok(())
     }
 
+    pub(crate) fn ghost_rules(&self, id: &str, rules: GhostRules) {
+        lock(&self.ghost).insert(id.to_owned(), rules.clone());
+        if let Ok(live) = self.live(id) {
+            live.hub.ghost_rules(rules);
+        }
+    }
+
+    /// Takes the network from the account, or gives it back, without telling
+    /// it: no connection is made meanwhile, so nothing comes in and what is
+    /// written is held.
+    #[cfg(any(test, feature = "testing"))]
+    pub(crate) async fn lose_network(&self, id: &str, lost: bool) -> Result<()> {
+        self.live(id)?.hub.cut().send_replace(lost);
+        Ok(())
+    }
+
     /// The person wants the account connected now, or did what the network
     /// asked on its own site.
     pub async fn try_again(&self, id: &str) -> Result<()> {
@@ -821,48 +858,6 @@ impl<P: Protocol> Accounts<P> {
             .collect()
     }
 
-    /// Sends `outgoing`, whose rows (`messages`: one, or an album's, in
-    /// order) are already kept as pending.
-    async fn deliver(
-        &self,
-        live: &Live,
-        messages: Vec<Message>,
-        outgoing: Outgoing,
-    ) -> Result<Vec<core::Message>> {
-        let hub = &live.hub;
-        let sent = live.client.send(outgoing).await;
-        let mut shown = Vec::with_capacity(messages.len());
-        for (index, mut message) in messages.into_iter().enumerate() {
-            let old = message.id.clone();
-            let chat = message.chat.clone();
-            match &sent {
-                Ok(sent) => {
-                    message.id = part_id(&sent.id, index);
-                    // The network's own copy may have come in first.
-                    if let Some(arrived) = hub.find_message(&chat, &message.id)? {
-                        shown.push(hub.replaced(&chat, &old, &arrived)?);
-                        continue;
-                    }
-                    message.at = sent.at;
-                    message.extra = sent.extra.clone();
-                    message.link = sent.link.clone().filter(|_| index == 0);
-                    message.album = message.album.map(|_| sent.id.clone());
-                    message.sending = sent.pending.then_some(Sending::Pending);
-                    hub.message(message.clone(), Some(&old))?;
-                }
-                Err(error) => {
-                    message.sending = Some(Sending::Failed {
-                        error: error.to_string(),
-                        retry: true,
-                    });
-                    hub.failed(&chat, &old, error.text(), true)?;
-                }
-            }
-            shown.push(hub.shown(&hub.state(), &message)?);
-        }
-        Ok(shown)
-    }
-
     /// The people of a chat this device has names for.
     pub(crate) async fn members(live: &Live, chat: &str) -> Result<Vec<core::Sender>> {
         if let Some(mut members) = live.client.members(chat).await? {
@@ -980,7 +975,7 @@ impl<P: Protocol> Accounts<P> {
             live.hub.refresh(&mut state, chat)?;
         }
         let outgoing = outgoing(&messages[0], reply, files);
-        self.deliver(live, messages, outgoing).await
+        live.outbox.send(messages, outgoing).await
     }
 
     pub async fn send_message(
@@ -1208,7 +1203,7 @@ impl<P: Protocol> Accounts<P> {
                 None => None,
             };
             let outgoing = outgoing(first, reply, files);
-            self.deliver(&live, messages, outgoing).await?;
+            live.outbox.send(messages, outgoing).await?;
         }
         Ok(())
     }
@@ -1236,7 +1231,7 @@ impl<P: Protocol> Accounts<P> {
             row.read_in = row.read_in.max(newest.at);
             row.unread = 0;
         })?;
-        live.client.read(chat, &newest, &read).await
+        live.outbox.read(chat, newest, read).await
     }
 
     pub async fn react(
@@ -1445,7 +1440,7 @@ pub(crate) struct Draft {
 }
 
 /// A message as the network takes it, from its first row and its files.
-fn outgoing(first: &Message, reply: Option<Message>, files: Vec<OutFile>) -> Outgoing {
+pub(crate) fn outgoing(first: &Message, reply: Option<Message>, files: Vec<OutFile>) -> Outgoing {
     let mut files = files.into_iter();
     Outgoing {
         chat: first.chat.clone(),
@@ -1531,10 +1526,11 @@ mod tests {
 
     #[test]
     fn waits_grow_to_a_minute() {
-        assert!(backoff(1) <= Duration::from_secs(1));
-        assert!(backoff(3) >= Duration::from_secs(3));
+        assert!(backoff(1, LONGEST_WAIT) <= Duration::from_secs(1));
+        assert!(backoff(3, LONGEST_WAIT) >= Duration::from_secs(3));
         for tries in [7, 30, u32::MAX] {
-            assert!((45..=60).contains(&backoff(tries).as_secs()));
+            assert!((45..=60).contains(&backoff(tries, LONGEST_WAIT).as_secs()));
+            assert!((18..=24).contains(&backoff(tries, UNREACHED_WAIT).as_secs()));
         }
     }
 

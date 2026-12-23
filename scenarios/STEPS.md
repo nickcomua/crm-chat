@@ -754,7 +754,8 @@ one has no tags, log or links that ask.
 above too. `Strict group` and `Second group` are made as `Own group` is; the
 folders and links a failed scenario leaves are deleted at the run's end.
 `@only:<network>` marks what only that network can do, what needs its test hooks
-(`hands.rs`) or a channel of its own.
+(`hands.rs`) or a channel of its own. In the UI half it is what only that network
+has on its page: such a scenario runs only while the mock poses as it.
 
 | Step | Network half |
 |---|---|

@@ -411,6 +411,30 @@ in the page's order. A test reads `web/src/networks.ts` and checks that
 belongs to the test harness. Capability methods copy Telegram's signatures
 with `String` errors changed to `Error`.
 
+### Any emoji as a reaction: proven and assumed
+
+No live run has tried an emoji beyond the ones apps offer first: the
+scenarios react with 👍, ❤️ and 🔥 only. "A reacts with an emoji that is not
+among the usual ones" (`scenarios/reactions.feature`, needs `anyReaction`)
+does, with 🦔; it has not run live yet. Until it has, a "yes" below is what the
+client can send, not what the network was seen to take.
+
+| Network | `anyReaction` | Why | State |
+|---|---|---|---|
+| Telegram | no | TDLib says for each message which reactions it takes (`getMessageAvailableReactions`), and the menu lists them all | proven |
+| Slack | yes | a reaction is a name from Slack's own list (`crates/slack/src/emoji.tsv`), which has all 1903 emoji of the page's panel (compared 2026-12-23) | from Slack's list, not tried live |
+| WhatsApp | yes | the message carries the emoji as text; only 👍 sent live | assumed |
+| Discord | yes | the emoji is in the request's address, as Discord's API has it; only 👍 sent live | assumed |
+| Messenger | yes | the encrypted message carries the emoji as text; only 👍 sent live | assumed |
+| Signal | yes | the message carries the emoji as text; no live reaction on record | assumed |
+| Instagram | yes | the call carries the emoji as text, and Instagram may answer that it does not accept it; no live reaction on record | assumed |
+| Google Messages | no | the client has a number for "any other emoji" (8) and sends it, so "no" may be too little | assumed |
+| Google Chat, LinkedIn, X | no | the call carries the emoji as text, so "no" may be too little | assumed |
+| TikTok | no | the reaction's name is the emoji itself, so "no" may be too little | assumed |
+
+A wrong "no" hides emoji a person could send; a wrong "yes" ends in an error
+as the reaction is given.
+
 ### Peer
 
 `Peer` covers what a scenario step can make the other side do and what it
@@ -911,6 +935,14 @@ mock's desktop app, running beside it with no page of its own, answers the
 calls:
 
     page in Chromium --DevTools--> the runner --WebDriver--> the app --> the mock
+
+Seen once, cause not found (2026-12-23, b3dd76ad, posing as WhatsApp, three at
+a time, load average 40 to 64): 21 of 40 scenarios failed at their first step
+with `webdriver POST /session: fetch failed (UND_ERR_HEADERS_TIMEOUT)`. The
+mock's app gave WebKitWebDriver no session within 300 s, first now and then,
+later every time. The same features as WhatsApp ran on the desktop shell that
+evening (dddceeaa, 147 scenarios, a shorter work folder) without it. If it
+comes back, look first at the processes under the waiting WebKitWebDriver.
 
 No port is opened, and the page needs no test flag for it. What this tests is
 the page in that browser's engine, size and input. What it does not test is

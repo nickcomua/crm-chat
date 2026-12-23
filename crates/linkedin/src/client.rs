@@ -892,6 +892,7 @@ impl Online {
             at: time_of(made, "deliveredAt"),
             pending: false,
             link: None,
+            expires: None,
             extra: Value::Null,
         })
     }

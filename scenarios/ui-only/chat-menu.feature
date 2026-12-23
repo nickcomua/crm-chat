@@ -94,6 +94,14 @@ Feature: Menus, Details and Settings
     When A chooses "As in Settings" for ghost mode in the profile
     Then the chat menu says ghost mode with them is "As in Settings"
 
+  # The desktop app's web view laid an unseen scrollbar over the right edge of
+  # what scrolls, and it took the clicks on the switches and buttons there.
+  @shell:desktop
+  Scenario: What stands at the right edge of Settings takes a click
+    Then every control at the right edge of Settings' General page takes a click
+    And every control at the right edge of Settings' Accounts page takes a click
+    And every control at the right edge of Settings' Shortcuts page takes a click
+
   @needs:firstMessage
   Scenario: Settings show the background download's progress, and its end
     When A switches "Download all chats in the background" on in Settings

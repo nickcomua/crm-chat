@@ -791,6 +791,7 @@ impl Online {
             at: made.at / 1000,
             pending: false,
             link: None,
+            expires: None,
             extra: convert::extra(&topic, made.at),
         })
     }

@@ -90,6 +90,8 @@ static FEATURES: Features = Features {
     // The picture a person has now: Slack keeps no earlier ones.
     photos: true,
     group_members: true,
+    // Slack's own list names every emoji the page has (`emoji.rs`).
+    any_reaction: true,
     // The "Title" of a person's profile. Slack documents no limit.
     own_bio: Some(BioRule {
         limit: None,
@@ -974,6 +976,7 @@ impl Online {
                 .map_or(0, |now| i64::try_from(now.as_millis()).unwrap_or(0)),
             pending: true,
             link: None,
+            expires: None,
             extra: Value::Null,
         })
     }
@@ -1156,6 +1159,7 @@ fn sent(ts: &str, thread: Option<&str>) -> Sent {
         at: convert::millis(ts),
         pending: false,
         link: None,
+        expires: None,
         extra: convert::extra(thread.unwrap_or_default(), ts),
     }
 }

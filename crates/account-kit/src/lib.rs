@@ -37,6 +37,7 @@ mod guard;
 mod hub;
 pub mod model;
 mod network;
+mod outbox;
 mod people;
 pub mod polls;
 mod protocol;

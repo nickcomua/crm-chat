@@ -6,6 +6,7 @@ import {
   isSilent,
   isWebKitGtk,
   looping,
+  markWebKitGtk,
   setSilent,
   silent,
   stopTracks,
@@ -66,6 +67,36 @@ test('a looping video is played again by the page in WebKitGTK, which freezes on
   })
   // The GIF, and not a video that plays once.
   expect(videos.map(play => play.mock.calls.length)).toEqual([1, 0])
+})
+
+// GTK's own scrollbars lie unseen over the content and take its clicks.
+test('scrollbars take room of their own in WebKitGTK, and only there', () => {
+  const page = document.createElement('html')
+  markWebKitGtk(page, false)
+  expect(page.className).toBe('')
+  markWebKitGtk(page, true)
+  expect(page.className).toBe('webkitgtk')
+  const styles = readFileSync(join(import.meta.dirname, 'styles.css'), 'utf8')
+  // WebKit only looks at ::-webkit-scrollbar where neither of these is set.
+  expect(styles).toMatch(
+    /\.webkitgtk \*:not\(\.tg-side-scroll\) \{\s*scrollbar-width: auto;\s*scrollbar-color: auto;/u,
+  )
+  expect(styles).toMatch(
+    /\.webkitgtk \*::-webkit-scrollbar \{\s*width: [1-9]\d*px;/u,
+  )
+  expect(styles).toMatch(
+    /\.webkitgtk \.overflow-y-auto \{\s*overflow-y: scroll;/u,
+  )
+  // Everything it says of scrollbars is for that page alone.
+  const rules = [
+    ...styles
+      .replaceAll(/\/\*[\s\S]*?\*\//gu, '')
+      .matchAll(/([^{}]+)\{([^{}]*)\}/gu),
+  ].filter(([rule]) => /scrollbar|overflow/u.test(rule))
+  expect(rules.length).toBe(4)
+  for (const [, selector] of rules) {
+    expect(selector?.trim()).toMatch(/^\.webkitgtk /u)
+  }
 })
 
 test('no video loops by itself: `looping` says how it does', () => {

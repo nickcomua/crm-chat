@@ -166,6 +166,8 @@ for (const { name: file, feature } of loadFeatures(root)) {
     if (only.length > 0 && !only.some(part => id.includes(part))) continue
     const needs = scenario.tags.filter(tag => tag.startsWith('needs:')).map(tag => tag.slice('needs:'.length))
     const shells = scenario.tags.filter(tag => tag.startsWith('shell:')).map(tag => tag.slice('shell:'.length))
+    // As in the network half (run.rs): one of a network's own ways.
+    const networks = scenario.tags.filter(tag => tag.startsWith('only:')).map(tag => tag.slice('only:'.length))
     const lacking = needs.filter(need => !has.has(need))
     const skip =
       // The website's own client, its storage and its downloads: the mock
@@ -174,9 +176,11 @@ for (const { name: file, feature } of loadFeatures(root)) {
         ? "the website's own client is not used with the mock (bridge.mjs); the live scenarios cover it"
         : shells.length > 0 && !shells.includes(family)
           ? `runs on ${shells.join(', ')} only`
-          : lacking.length > 0
-            ? lacking.map(need => `@needs:${need}: ${missing.get(need) ?? 'the mock lacks it'}`).join('; ')
-            : undefined
+          : networks.length > 0 && !networks.includes(pose)
+            ? `runs as ${networks.join(', ')} only (the mock poses as ${pose})`
+            : lacking.length > 0
+              ? lacking.map(need => `@needs:${need}: ${missing.get(need) ?? 'the mock lacks it'}`).join('; ')
+              : undefined
     scenarios.push({ id, file, name: scenario.name, line: scenario.line, background: scenario.background, steps: scenario.steps, skip })
   }
 }

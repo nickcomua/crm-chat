@@ -19,6 +19,19 @@ export const isWebKitGtk = (userAgent: string): boolean =>
 export const onWebKitGtk = (): boolean =>
   typeof navigator !== 'undefined' && isWebKitGtk(navigator.userAgent)
 
+/**
+ * Marks the page of WebKitGTK for styles.css, which gives its scrollbars room
+ * of their own there. GTK's lie unseen over the content and take the clicks
+ * on what is under them, so a control at the right edge of a panel that
+ * scrolls was dead (WebKitGTK 2.54.1).
+ */
+export const markWebKitGtk = (
+  root: Element,
+  webKitGtk = onWebKitGtk(),
+): void => {
+  root.classList.toggle('webkitgtk', webKitGtk)
+}
+
 /** A media element's sound. */
 type Sound = Pick<HTMLMediaElement, 'muted' | 'volume'>
 

@@ -464,13 +464,19 @@ test('Create poll sends the dialog as a poll, and a refusal brings it back', () 
   }).pipe(Effect.scoped, Effect.runSync)
 })
 
-const sceneWith = (shown: Poll, mine = false) =>
+const sceneWith = (shown: Poll, mine = false, sending = false) =>
   UiStruct.evolve(withPoll(shown), {
     faces: [
       face('a:1'),
       face('a:2', {
         history: 'Loaded',
-        lines: [line('1048576', { poll: shown, mine })],
+        lines: [
+          line('1048576', {
+            poll: shown,
+            mine,
+            ...(sending ? { sending } : {}),
+          }),
+        ],
       }),
     ],
   })
@@ -496,6 +502,24 @@ test('an open poll shows its options to tap; a tap votes', () => {
       { accountId: 'a', chatId: 'a:2', messageId: '1048576', optionIds: [1] },
     ])
     s.resolve(Vote, quiet)
+  }).pipe(Effect.scoped, Effect.runSync)
+})
+
+test('a poll on its way says that it takes no votes yet', () => {
+  Effect.gen(function* () {
+    const s = yield* HtmlScene.make(App, {})
+    s.given(sceneWith(poll({ multiple: true }), true, true))
+      .expectMount(SwipeGestures({ back: true, reply: true }))
+      .expectMount(EmojiField({ text: '' }))
+      .expectMount(RecordButton({}))
+      .expect(HtmlLocator.role('group', { name: 'Poll: Lunch?' }))
+      .toHaveText(/You can vote once it is sent/)
+      .expect(inPoll(HtmlLocator.role('listitem', { name: 'Sushi' })))
+      .toExist()
+      .expect(inPoll(HtmlLocator.role('checkbox')))
+      .toBeAbsent()
+      .expect(inPoll(HtmlLocator.role('button', { name: 'Vote' })))
+      .toBeAbsent()
   }).pipe(Effect.scoped, Effect.runSync)
 })
 
