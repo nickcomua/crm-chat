@@ -264,23 +264,7 @@ const ownFeatures: Readonly<Record<Network, ReadonlyArray<Feature>>> = {
   // Telegram has no message requests and no carrier. Its people, stories and posts (the
   // stories kept on a profile) go through its trait (crates/telegram/src/people.rs).
   telegram: every.filter(
-    feature =>
-      ![
-        'requests',
-        'carrierTexts',
-        // On the trait, not in Telegram's client yet.
-        'devices',
-        'ownDetails',
-        'privacy',
-        'blockedList',
-        'storage',
-        'secretChats',
-        'chatKeys',
-        'proxy',
-        'accountPassword',
-        'passkeys',
-        'chatThemes',
-      ].includes(feature),
+    feature => !['requests', 'carrierTexts'].includes(feature),
   ),
   // WhatsApp: voice messages (Opus in Ogg, as the page records them),
   // "Message yourself" as Saved Messages, muting, pinning, archiving and

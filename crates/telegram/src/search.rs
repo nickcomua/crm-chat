@@ -370,7 +370,7 @@ impl Client {
                 if let Ok(enums::Chat::Chat(chat)) =
                     functions::get_chat(td_chat_id, client_id).await
                 {
-                    let row = chat_row(id, chat, me);
+                    let row = row(&self.shared, client_id, id, chat, me);
                     if row.order == "0" {
                         page.chats.push(row);
                     }

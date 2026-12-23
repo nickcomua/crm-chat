@@ -290,6 +290,7 @@ pub(crate) const COMMAND_SOURCES: &[&str] = &[
     include_str!("later.rs"),
     include_str!("background.rs"),
     include_str!("share.rs"),
+    include_str!("export.rs"),
 ];
 
 #[cfg(test)]

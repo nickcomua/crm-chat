@@ -305,6 +305,12 @@ impl MockPeer {
         self.network.write(|state| {
             let (key, _) = self.resolve(state, place)?;
             state.chat_mut(&key)?.auto_delete = seconds.max(0);
+            let seconds = seconds.max(0);
+            state.tell_line(
+                self.who(),
+                &key,
+                crm_chat_core::ServiceEvent::Timer { seconds },
+            )?;
             state.refresh(&key);
             Ok(())
         })

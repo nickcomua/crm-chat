@@ -142,6 +142,8 @@ fn sample_message() -> crate::Message {
         }),
         carriage: Some(crate::Carriage::Mms),
         extras: None,
+        service: None,
+        unshown: None,
     }
 }
 
@@ -308,6 +310,40 @@ pub(crate) fn samples() -> Vec<(&'static str, String)> {
                 next_at: 1_790_000_000,
                 slow: 30,
                 ..crate::WriteRule::of(&[crate::MemberRight::Voice], &[])
+            }),
+        ),
+        (
+            "service",
+            json(&crate::Message {
+                id: "5".to_owned(),
+                text: "Ann added Bob".to_owned(),
+                service: Some(crate::ServiceEvent::Added {
+                    who: vec![crate::Sender {
+                        id: "user:43".to_owned(),
+                        name: "Bob".to_owned(),
+                    }],
+                }),
+                ..crate::Message::default()
+            }),
+        ),
+        (
+            "service_events",
+            json(&[
+                crate::ServiceEvent::Joined,
+                crate::ServiceEvent::Pinned {
+                    message_id: "7".to_owned(),
+                },
+                crate::ServiceEvent::Carriage {
+                    carriage: crate::Carriage::Rcs,
+                },
+            ]),
+        ),
+        (
+            "unshown",
+            json(&crate::Message {
+                text: "Checklist".to_owned(),
+                unshown: Some("Checklist".to_owned()),
+                ..crate::Message::default()
             }),
         ),
         (

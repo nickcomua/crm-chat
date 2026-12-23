@@ -319,6 +319,13 @@ pub fn record(shared: &Shared, client_id: i32, update: Update) {
                 location,
             })
         }
+        // A call that ended: its line stays as it was told.
+        Update::MessageContent(update)
+            if crate::service::event_of(&update.new_content, "").is_some() =>
+        {
+            dirty = Some(update.chat_id);
+            None
+        }
         Update::MessageContent(update) => {
             dirty = Some(update.chat_id);
             extras = Some((update.chat_id, update.message_id));
@@ -696,6 +703,15 @@ fn progress(file: &tdlib_rs::types::File) -> Option<LiveEvent> {
             complete: true,
         },
     )
+}
+
+/// What others edited and deleted since it was last saved.
+pub fn take_kept(shared: &Shared, client_id: i32) -> Vec<crate::history::Change> {
+    let mut queues = shared.live.lock().expect("live");
+    queues
+        .get_mut(&client_id)
+        .map(Queue::take_kept)
+        .unwrap_or_default()
 }
 
 /// Waits up to `POLL_WAIT` for updates, then returns everything queued.

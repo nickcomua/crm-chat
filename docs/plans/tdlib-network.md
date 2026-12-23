@@ -82,6 +82,13 @@ ran under `strace` in a user and network namespace with no network and the
   5222) and to the proxy given as `127.0.0.1`. The simple config failed at
   once with the error above.
 
+With a proxy chosen (`crates/telegram/src/proxy.rs`), a new account's client
+was started six times the same way: under `strace`, in a namespace with only
+its loopback, with a SOCKS5 proxy at `127.0.0.1:1080` that nobody answers at
+(the ignored test `a_new_account_reaches_for_its_proxy_only`). Every
+connection was to the proxy, none to a data center. A signed-in account and
+MTProto and HTTP proxies were not traced.
+
 The `tdlib-pin` check fails if the native, wasm and Android sources differ or
 the patch is missing from them.
 
@@ -90,4 +97,5 @@ the patch is missing from them.
 If every built-in and saved data center address is blocked, TDLib can no longer
 learn new addresses from outside Telegram, and it keeps retrying the addresses
 it has. Proxies given by host name stop working; give their IP address. Both
-are accepted.
+are accepted. The app can look a proxy's name up when the person agrees to
+it: their DNS server then learns the name, and TDLib still gets the address.

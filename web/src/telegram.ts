@@ -25,6 +25,7 @@ import {
   Reply,
   SavedTopic,
   Sender,
+  ServiceEvent,
   type SharedTab,
   StoredFace,
   TopicInfo,
@@ -366,6 +367,8 @@ export const TdMessage = Schema.Struct({
   linkMedia: Schema.optional(LinkMedia),
   carriage: Schema.optional(Carriage),
   extras: Schema.optional(Extras),
+  service: Schema.optional(ServiceEvent),
+  unshown: Schema.optional(Schema.String),
 })
 export type TdMessage = typeof TdMessage.Type
 
@@ -424,6 +427,8 @@ export const lineFrom = (message: TdMessage): ChatLine => ({
   ...(message.linkMedia === undefined ? {} : { linkMedia: message.linkMedia }),
   ...(message.carriage === undefined ? {} : { carriage: message.carriage }),
   ...(message.extras === undefined ? {} : { extras: message.extras }),
+  ...(message.service === undefined ? {} : { service: message.service }),
+  ...(message.unshown === undefined ? {} : { unshown: message.unshown }),
 })
 
 /**

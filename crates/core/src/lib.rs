@@ -32,6 +32,7 @@ mod rich;
 mod schedule;
 mod search;
 mod sending;
+mod service;
 mod settings;
 mod speech;
 mod stickers;
@@ -77,6 +78,7 @@ pub use settings::{
     StorageChat, StorageClear, StorageKind, StoragePart, StorageUse, ThemeColours,
 };
 pub use speech::{SpeechAllowance, SpokenWord, Transcript};
+pub use service::ServiceEvent;
 pub use stickers::{StickerFit, StickerFormat, StickerItem, StickerPack, StickerSpec};
 pub use threads::{CommentThread, ForumTopic, TopicInfo, TopicPage, TopicState};
 pub use typing::{Activity, ChatActivity};

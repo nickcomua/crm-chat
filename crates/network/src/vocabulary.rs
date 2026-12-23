@@ -99,6 +99,7 @@
 //! | `mediaTimer` | [`Network::media_timer`] | yes |
 //! | `dice` | [`Network::dice`] | yes |
 //! | `silent` | [`Network::sends_silently`] | yes |
+//! | `serviceLines` | [`Network::tells_service`] | no |
 //! | `ghost` | [`Network::ghost`] | yes |
 //! | `photos` | `MediaKind::Photo` in [`Network::sendable`] | yes |
 //! | `files` | `MediaKind::Document` in [`Network::sendable`] | yes |
@@ -123,14 +124,15 @@
 //! | `loginWindow` | `LoginKind::Window` in [`Network::login_kinds`] | |
 //! | `loginKeys` | `LoginKind::Keys` in [`Network::login_kinds`] | |
 //!
-//! Nine names are not the network's but the test run's ([`TEST_ONLY`]):
+//! Ten names are not the network's but the test run's ([`TEST_ONLY`]):
 //! `secondSession` (the run has a second session of A, "A elsewhere"),
 //! `thirdAccount` (the run has a third account, for strangers),
 //! `peerOffline` (B going offline takes all of B offline: no other device
 //! of B's stays online to receive for it, as a WhatsApp account's phone
 //! does), `customEmojiText` (the run is configured with a text B can
 //! send that carries a custom emoji, the alias `:test-custom-emoji:`; on
-//! Telegram only a Premium account can send one), `deleteForBoth` (the
+//! Telegram only a Premium account can send one), `chatTimer` (B can set the
+//! chat's timer for new messages), `deleteForBoth` (the
 //! network can delete a chat for B too, which only a chat's row says:
 //! `can_delete_for_all`), `spareLogin` (the run may lose a session of A: it
 //! can make a spare one, or `allow_logout`), `loginPhone` (the run knows a
@@ -238,6 +240,7 @@ pub const VIEW_ONCE: &str = "viewOnce";
 pub const MEDIA_TIMER: &str = "mediaTimer";
 pub const DICE: &str = "dice";
 pub const SILENT: &str = "silent";
+pub const SERVICE_LINES: &str = "serviceLines";
 pub const GHOST: &str = "ghost";
 pub const PHOTOS: &str = "photos";
 pub const FILES: &str = "files";
@@ -304,7 +307,7 @@ pub const TEST_ONLY: [&str; 10] = [
 ];
 
 /// Every name, in the table's order.
-pub const ALL: [&str; 111] = [
+pub const ALL: [&str; 112] = [
     EDIT,
     DELETE,
     DELETE_FOR_ALL,
@@ -393,6 +396,7 @@ pub const ALL: [&str; 111] = [
     MEDIA_TIMER,
     DICE,
     SILENT,
+    SERVICE_LINES,
     GHOST,
     PHOTOS,
     FILES,
@@ -504,7 +508,7 @@ impl Capabilities {
     pub fn of<N: Network + ?Sized>(network: &N) -> Self {
         let sendable = network.sendable();
         let logins = network.login_kinds();
-        let pairs: [(&'static str, bool); 111] = [
+        let pairs: [(&'static str, bool); 112] = [
             (EDIT, network.edits().is_some()),
             (DELETE, network.deletes().is_some()),
             (
@@ -628,6 +632,7 @@ impl Capabilities {
             (MEDIA_TIMER, network.media_timer()),
             (DICE, !network.dice().is_empty()),
             (SILENT, network.sends_silently()),
+            (SERVICE_LINES, network.tells_service()),
             (GHOST, network.ghost()),
             (PHOTOS, sendable.contains(&MediaKind::Photo)),
             (FILES, sendable.contains(&MediaKind::Document)),

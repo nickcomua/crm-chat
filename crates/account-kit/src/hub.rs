@@ -597,7 +597,11 @@ impl Hub {
         let unread = state.store.unread(&chat.id, chat.read_in)?.max(chat.unread);
         Ok(core::ChatPreview {
             id: self.page_id(&chat.id),
-            text: last.as_ref().map(Message::summary).unwrap_or_default(),
+            text: match last.as_ref() {
+                // With the names of those it tells of.
+                Some(last) if last.service.is_some() => self.shown(state, last)?.text,
+                last => last.map(Message::summary).unwrap_or_default(),
+            },
             date: i32::try_from(at / 1000).unwrap_or(0),
             unread,
             receipt,
@@ -639,7 +643,18 @@ impl Hub {
                 name: name(&message.sender)?,
             })
         };
-        Ok(core::Message {
+        let mut service = message.service.clone();
+        if let Some(core::ServiceEvent::Added { who } | core::ServiceEvent::Removed { who }) =
+            service.as_mut()
+        {
+            for person in who {
+                if person.name.is_empty() {
+                    person.name = name(&person.id)?;
+                }
+                person.id = format!("user:{}", person.id);
+            }
+        }
+        let mut shown = core::Message {
             id: message.id.clone(),
             text: message.text.clone(),
             entities: message.entities.clone(),
@@ -657,8 +672,15 @@ impl Hub {
             expired: message.expired,
             reactions: shown_reactions(&message.reactions),
             carriage: message.carriage,
+            service,
+            unshown: message.unshown.clone(),
             ..core::Message::default()
-        })
+        };
+        if let (true, Some(kind)) = (shown.text.is_empty(), &shown.unshown) {
+            shown.text = kind.clone();
+        }
+        shown.tell("");
+        Ok(shown)
     }
 
     fn shown_reply(&self, state: &State, chat: &str, reply: &Reply) -> Result<core::Reply> {

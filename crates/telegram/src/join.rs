@@ -26,7 +26,7 @@ const DECLINED: &str = "Your request to join was declined.";
 const GUARD_BOT: &str = "A bot must approve new members here. Join from Telegram's app.";
 
 /// The hosts of Telegram's links.
-const HOSTS: [&str; 3] = ["t.me", "telegram.me", "telegram.dog"];
+pub(crate) const HOSTS: [&str; 3] = ["t.me", "telegram.me", "telegram.dog"];
 
 /// First path parts of `t.me` links that are not a chat's username.
 const RESERVED: [&str; 20] = [
@@ -377,7 +377,7 @@ impl Client {
                     Ok(enums::Chat::Chat(chat)) => {
                         let bot = crate::bots::bot_of(&chat, client_id).await.is_some();
                         let membership = membership_of(&chat, client_id).await;
-                        let chat = chat_row(id, chat, me);
+                        let chat = row(&self.shared, client_id, id, chat, me);
                         if bot {
                             LinkTarget::Bot { chat, start }
                         } else {

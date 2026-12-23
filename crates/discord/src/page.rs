@@ -1866,6 +1866,8 @@ fn convert_message(
         link_media: None,
         carriage: None,
         extras: None,
+        service: None,
+        unshown: None,
     }
 }
 

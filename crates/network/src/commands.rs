@@ -76,6 +76,7 @@ pub const COMMANDS: &[&str] = &[
     "reaction_animation",
     "article",
     "whole_message",
+    // Voice messages as text (`speech.rs`).
     "transcribe",
     "speech_allowance",
 ];
@@ -427,7 +428,7 @@ mod tests {
     async fn every_command_is_answered() {
         let network = Everything::default();
         let given = args(serde_json::json!({
-            "id": "a", "chatId": "a:b", "role": {"_tag": "Member"}, "refused": [], "seconds": 0, "device": "d", "days": 7, "user": "u",
+            "id": "a", "chatId": "a:b", "messageId": "1", "role": {"_tag": "Member"}, "refused": [], "seconds": 0, "device": "d", "days": 7, "user": "u",
             "change": {"_tag": "Username", "username": "x", "new": ""},
             "key": "photo", "rule": {"audience": "nobody"}, "clear": {},
             "list": {"proxies": []}, "url": "", "password": "", "email": "",

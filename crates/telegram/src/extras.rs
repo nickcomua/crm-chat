@@ -53,6 +53,14 @@ pub(crate) fn extras_of(message: &types::Message) -> Option<Box<Extras>> {
     .found()
 }
 
+/// They are the message itself, not something beside its text.
+pub(crate) fn are_it(extras: &Extras) -> bool {
+    extras.card.is_some()
+        || extras.checklist.is_some()
+        || extras.dice.is_some()
+        || extras.article.is_some()
+}
+
 /// The die a text throws: nothing but one of [`DICE`].
 pub(crate) fn thrown(text: &str) -> Option<&'static str> {
     let text = text.trim().trim_end_matches('\u{fe0f}');
