@@ -40,6 +40,8 @@ struct Gateway {
     changed: Arc<Mutex<Vec<String>>>,
     /// The searches asked for: their request lines and bodies.
     searched: Arc<Mutex<Vec<String>>>,
+    /// More of what a `READY` says.
+    ready: Arc<Mutex<Value>>,
     /// The codes the client closed its connections with.
     closed: Arc<Mutex<Vec<Option<u16>>>>,
     port: u16,
@@ -60,6 +62,7 @@ impl Gateway {
             filed: Arc::default(),
             changed: Arc::default(),
             searched: Arc::default(),
+            ready: Arc::new(Mutex::new(json!({}))),
             closed: Arc::default(),
             port: listener.local_addr().expect("an address").port(),
         };
@@ -124,7 +127,21 @@ impl Gateway {
                 .collect();
             message
         };
-        let (status, answer) = if head.starts_with("GET /api/v9/channels/6/messages") {
+        let theirs = |id: &str| {
+            json!({ "id": id, "channel_id": "7", "content": id, "type": 0,
+                "timestamp": "2026-12-22T10:00:00.000000+00:00", "edited_timestamp": null,
+                "author": { "id": "2", "username": "ann", "discriminator": "0",
+                    "global_name": null, "avatar": null },
+                "attachments": [], "embeds": [], "mentions": [], "mention_roles": [],
+                "mention_everyone": false, "pinned": false, "tts": false })
+        };
+        let (status, answer) = if head.starts_with("GET /api/v9/channels/7/messages?") {
+            // Message 900 is deleted.
+            (
+                "200 OK",
+                json!([theirs("903"), theirs("902"), theirs("899")]),
+            )
+        } else if head.starts_with("GET /api/v9/channels/6/messages") {
             ("200 OK", json!([filed()]))
         } else if head.starts_with("PATCH /api/v9/channels/6/messages/900 ") {
             self.changed.lock().unwrap().push(body.clone());
@@ -225,13 +242,18 @@ impl Gateway {
                             // Read first: who hears the question may change it.
                             let required = *self.required.lock().unwrap();
                             self.asked.lock().unwrap().push("identify");
-                            json!({ "op": 0, "s": 1, "t": "READY", "d": {
+                            let mut ready = json!({ "op": 0, "s": 1, "t": "READY", "d": {
                                 "v": 9, "session_id": "s1",
                                 "resume_gateway_url": format!("ws://127.0.0.1:{}", self.port),
                                 "required_action": required,
                                 "user": { "id": "1", "username": "tester", "discriminator": "0",
                                     "global_name": null, "avatar": null },
-                            } })
+                            } });
+                            let more = self.ready.lock().unwrap().clone();
+                            for (name, value) in more.as_object().expect("fields") {
+                                ready["d"][name] = value.clone();
+                            }
+                            ready
                         }
                         Some(6) => {
                             self.asked.lock().unwrap().push("resume");
@@ -705,6 +727,59 @@ fn in_ghost_mode_nothing_is_told() {
         shows(&["unknown", "invisible", "invisible"]).await;
         accounts.stay_hidden("dc-1", false).await.expect("shown");
         shows(&["unknown", "invisible", "invisible", "unknown"]).await;
+        accounts.close().await;
+        let _ = tokio::fs::remove_dir_all(&root).await;
+    });
+}
+
+/// A chat opens where it was read to, also where that message is no more.
+#[test]
+fn a_chat_says_how_far_it_is_read() {
+    block_on(async {
+        let root = saved_account("read-to").await;
+        let (gateway, now) = (Gateway::new().await, Arc::new(AtomicI64::new(1_000)));
+        *gateway.ready.lock().unwrap() = json!({
+            "private_channels": [{ "id": "7", "type": 1, "last_message_id": "903",
+                "recipients": [{ "id": "2", "username": "ann", "discriminator": "0",
+                    "global_name": null, "avatar": null }] }],
+            "read_state": { "version": 1, "partial": false, "entries": [
+                { "id": "7", "last_message_id": "900", "mention_count": 2 }] },
+        });
+        let accounts = gateway.accounts(&root, &now);
+        let rt = open(&accounts).await;
+        until(&rt, Connection::Ready).await;
+        let read_to = async |wanted: &str| {
+            let mut found = None;
+            for _ in 0..1_000 {
+                let previews = accounts.chat_previews("dc-1").await.expect("previews");
+                found = previews.into_iter().find(|chat| chat.id == "dc-1:7");
+                if found.as_ref().is_some_and(|chat| chat.read_inbox == wanted) {
+                    return found.expect("the chat");
+                }
+                tokio::time::sleep(SOON).await;
+            }
+            panic!(
+                "read to {:?}, not {wanted}",
+                found.map(|chat| chat.read_inbox)
+            );
+        };
+        assert!(read_to("900").await.unread > 0);
+        let around = accounts.messages_around("dc-1", "dc-1:7", "900").await;
+        let around: Vec<String> = around
+            .expect("what is around it")
+            .into_iter()
+            .map(|message| message.id)
+            .collect();
+        assert_eq!(around, ["899", "902", "903"]);
+        // Another message that is gone is still said to be.
+        let gone = accounts.messages_around("dc-1", "dc-1:7", "901").await;
+        assert!(gone.is_err());
+
+        // Read further on another device.
+        let ack = json!({ "op": 0, "s": 3, "t": "MESSAGE_ACK",
+            "d": { "channel_id": "7", "message_id": "902", "version": 2 } });
+        gateway.say.send(Some(ack)).expect("connected");
+        read_to("902").await;
         accounts.close().await;
         let _ = tokio::fs::remove_dir_all(&root).await;
     });

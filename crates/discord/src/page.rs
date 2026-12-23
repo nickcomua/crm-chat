@@ -2493,7 +2493,7 @@ fn convert_preview(
         folders: Vec::new(),
         marked_unread: inner.marked.contains(&chat.id),
         read_outbox: String::new(),
-        read_inbox: String::new(),
+        read_inbox: chat.last_read_message_id.clone().unwrap_or_default(),
         reactions: 0,
         auto_delete: 0,
         can_delete_for_all: false,
@@ -3443,7 +3443,12 @@ impl Accounts {
         let target = rt.resolve_target(chat_id)?;
         let found = client.around(&target.discord_target, message).await;
         let shown = Self::shown(&rt, &target, &found.map_err(|err| err.to_string())?);
-        if shown.iter().any(|known| known.id == message) {
+        // The place read up to may be no message, or one deleted since: what
+        // is around it shows where the unread ones begin.
+        let read = client.last_read_message_id(&target.discord_target).await;
+        if shown.iter().any(|known| known.id == message)
+            || (!shown.is_empty() && read.as_deref() == Some(message))
+        {
             Ok(shown)
         } else {
             Err("This message is not in the chat any more.".to_owned())
@@ -4859,6 +4864,7 @@ mod tests {
             title: "Alice".into(),
             kind: dmodel::ChatKind::Dialog,
             last_message_id: Some(last.into()),
+            last_read_message_id: None,
             date: 1_776_000_000,
             unread,
             mentions: 0,
@@ -4964,6 +4970,7 @@ mod tests {
             title: "Alice".into(),
             kind: dmodel::ChatKind::Dialog,
             last_message_id: Some("1500000000000000004".into()),
+            last_read_message_id: None,
             date: 1_776_000_000,
             unread: true,
             mentions: 0,
@@ -4987,6 +4994,7 @@ mod tests {
             title: "Dev Server".into(),
             kind: dmodel::ChatKind::Forum,
             last_message_id: Some("1500000000000000005".into()),
+            last_read_message_id: None,
             date: 1_776_000_001,
             unread: false,
             mentions: 0,

@@ -17,6 +17,10 @@ export const UnreadMark = Schema.Struct({
   // many unread ones are older than what is loaded.
   messageId: Schema.optional(Schema.String),
   older: Schema.Number,
+  // The last message read as the chat was opened, where the network says it
+  // and its ids are in sending order. A count can be short of the truth
+  // (Discord's is counted from one page of history), this is not.
+  lastRead: Schema.optional(Schema.String),
   // The thread opens at the line, and stays there until its end shows.
   opensHere: Schema.Boolean,
   // The last message read, while the history around it is on its way: the
@@ -25,13 +29,36 @@ export const UnreadMark = Schema.Struct({
 })
 export type UnreadMark = typeof UnreadMark.Type
 
+// The message a line is of: one with several files is a line for each on
+// Discord, `<id>`, `<id>#1`, `<id>#2`.
+const ownerOf = (id: string): string => id.split('#', 1)[0] ?? id
+
+/** Whether one message id is past another, both numbers in sending order;
+ *  undefined where one is not. They may be too long for a JavaScript number. */
+export const isPast = (id: string, other: string): boolean | undefined => {
+  const [one, two] = [ownerOf(id), ownerOf(other)]
+  return !/^\d+$/.test(one) || !/^\d+$/.test(two)
+    ? undefined
+    : one.length === two.length
+      ? one > two
+      : one.length > two.length
+}
+
 /** The line of a chat being opened with `unread` messages. */
 export const markOf = (
   chatId: string,
   unread: number,
+  lastRead?: string,
 ): Option.Option<UnreadMark> =>
   unread > 0
-    ? Option.some({ chatId, older: unread, opensHere: true })
+    ? Option.some({
+        chatId,
+        older: unread,
+        opensHere: true,
+        ...(lastRead === undefined || lastRead === '' || lastRead === '0'
+          ? {}
+          : { lastRead }),
+      })
     : Option.none()
 
 /**
@@ -48,9 +75,28 @@ export const markPage = (
     return mark
   }
   const theirs = lines.filter(line => !line.mine && line.id !== undefined)
-  const first = theirs.at(-mark.older)
+  const { lastRead } = mark
+  const past = (line: ChatLine): boolean | undefined =>
+    lastRead === undefined || line.id === undefined
+      ? undefined
+      : isPast(line.id, lastRead)
+  if (lines.some(line => past(line) === false)) {
+    // The last message read is in this page or after it.
+    const next = theirs.find(line => past(line) === true)
+    return next?.id === undefined
+      ? { ...mark, older: 0, opensHere: false }
+      : { ...mark, messageId: next.id, older: 0 }
+  }
+  // All of the page is unread, and more than was counted.
+  const short =
+    mark.older < theirs.length && theirs.every(line => past(line) === true)
+  const first = short ? undefined : theirs.at(-mark.older)
   return first?.id === undefined
-    ? { ...mark, older: mark.older - theirs.length, opensHere: false }
+    ? {
+        ...mark,
+        older: short ? 1 : mark.older - theirs.length,
+        opensHere: false,
+      }
     : { ...mark, messageId: first.id, older: 0 }
 }
 
@@ -79,9 +125,12 @@ export const markAround = (
   after: (line: ChatLine) => boolean,
 ): Option.Option<UnreadMark> => {
   const { seeking, ...rest } = mark
+  // The other files of the message read are read too.
+  const isRead = (line: ChatLine) =>
+    line.id !== undefined && ownerOf(line.id) === seeking
   const read = lines.findIndex(line => line.id === seeking)
   const first = (read < 0 ? lines.filter(after) : lines.slice(read + 1)).find(
-    line => !line.mine && line.id !== undefined,
+    line => !line.mine && line.id !== undefined && !isRead(line),
   )
   return first?.id === undefined
     ? Option.none()

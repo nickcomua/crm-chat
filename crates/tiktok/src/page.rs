@@ -37,7 +37,8 @@ const MAX_FILE_BYTES: usize = 64 * 1024 * 1024;
 /// Beside a session TikTok has ended: it is not tried again.
 const LOGGED_OUT: &str = "logged-out";
 const FILES: &str = "files";
-/// The reactions a message's menu offers. TikTok takes any emoji.
+/// The reactions a message's menu offers. Whether TikTok takes others is not
+/// checked (docs/plans/network-contract.md).
 const REACTIONS: [&str; 8] = ["❤️", "😂", "👍", "😮", "😢", "😡", "🔥", "👏"];
 const NO_FILES: &str =
     "Photos and files cannot be sent to TikTok from here yet. Send them in TikTok itself";
