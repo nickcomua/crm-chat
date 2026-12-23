@@ -26,7 +26,7 @@ use crm_chat_core::{
     MemberRole, Named, OwnDetails, Person, PersonAction, PhotoPage, Role, Sender, ServiceEvent,
     StickerPack, StickerSpec, Story, StoryAuthor, WriteRule,
 };
-use crm_chat_network::{Error, LoginKind, LoginMethod, Markup, Result};
+use crm_chat_network::{Asked, Error, LoginKind, LoginMethod, Markup, Result};
 use futures::future::{ready, Either, LocalBoxFuture};
 use futures::stream::FuturesUnordered;
 use futures::StreamExt;
@@ -461,20 +461,21 @@ impl Protocol for Signal {
             .parse()
             .map_err(|_| Error::new("The saved account cannot be read"))?;
         let (jobs, mut waiting) = mpsc::unbounded_channel::<Job>();
-        let dir = dir.to_owned();
+        let (dir, asked) = (dir.to_owned(), hub.clone());
         thread(move || async move {
             let worker = Rc::new(Worker::new(&dir, store, hub, me));
             while let Some(job) = waiting.recv().await {
                 tokio::task::spawn_local(job(worker.clone()));
             }
         })?;
-        Ok(Arc::new(SignalClient { jobs }))
+        Ok(Arc::new(SignalClient { hub: asked, jobs }))
     }
 }
 
 type Job = Box<dyn FnOnce(Rc<Worker>) -> LocalBoxFuture<'static, ()> + Send>;
 
 struct SignalClient {
+    hub: Hub,
     jobs: mpsc::UnboundedSender<Job>,
 }
 
@@ -531,9 +532,9 @@ impl Client for SignalClient {
             .await
     }
 
-    async fn read(&self, _chat: &str, _newest: &Message, read: &[Message]) -> Result<()> {
-        let read = read.to_vec();
-        self.on(move |worker| async move { worker.mark_read(&read).await })
+    async fn read(&self, chat: &str, _newest: &Message, read: &[Message]) -> Result<()> {
+        let (chat, read, asked) = (chat.to_owned(), read.to_vec(), self.hub.asked());
+        self.on(move |worker| async move { worker.mark_read(&chat, &read, asked).await })
             .await
     }
 
@@ -664,8 +665,8 @@ impl Client for SignalClient {
     }
 
     async fn typing(&self, chat: &str, activity: Activity) -> Result<()> {
-        let chat = chat.to_owned();
-        self.on(move |worker| async move { worker.typing(&chat, activity).await })
+        let (chat, asked) = (chat.to_owned(), self.hub.asked());
+        self.on(move |worker| async move { worker.typing(&chat, activity, asked).await })
             .await
     }
 
@@ -2237,7 +2238,9 @@ impl Worker {
         messages.iter().try_for_each(|message| self.forget(message))
     }
 
-    async fn mark_read(&self, read: &[Message]) -> Result<()> {
+    /// Sending may wait for a connection, and goes on when nobody waits for
+    /// it any more: ghost mode is asked again before each part.
+    async fn mark_read(&self, chat: &str, read: &[Message], asked: Asked) -> Result<()> {
         let now = chrono::Utc::now().timestamp_millis();
         let mut senders: BTreeMap<Uuid, Vec<u64>> = BTreeMap::new();
         // A grey line is no message: nobody waits for its receipt.
@@ -2250,6 +2253,10 @@ impl Worker {
             }
         }
         if senders.is_empty() {
+            return Ok(());
+        }
+        let manager = self.manager().await.map_err(|e| say(&e))?;
+        if self.hub.untold(asked, chat) {
             return Ok(());
         }
         let sync = senders
@@ -2268,11 +2275,13 @@ impl Worker {
         })
         .await?;
         // The person's own choice, made on their phone.
-        let manager = self.manager().await.map_err(|e| say(&e))?;
         if !manager.settings().read_receipts {
             return Ok(());
         }
         for (author, times) in senders {
+            if self.hub.untold(asked, chat) {
+                return Ok(());
+            }
             let receipt = ReceiptMessage {
                 r#type: Some(receipt_message::Type::Read.into()),
                 timestamp: times,
@@ -2283,9 +2292,12 @@ impl Worker {
         Ok(())
     }
 
-    async fn typing(&self, chat: &str, activity: Activity) -> Result<()> {
+    async fn typing(&self, chat: &str, activity: Activity, asked: Asked) -> Result<()> {
         let manager = self.manager().await.map_err(|e| say(&e))?;
         let thread = self.thread(chat)?;
+        if self.hub.untold(asked, chat) {
+            return Ok(());
+        }
         if !manager.settings().typing_indicators || chat == self.me.to_string() {
             return Ok(());
         }
