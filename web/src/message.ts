@@ -7,6 +7,7 @@ import { acrossMessages } from './across'
 import { activityMessages } from './activity'
 import { addressBookMessages } from './addressBookState'
 import { attachMessages } from './attach'
+import { autoLoadMessages } from './autoLoadSchema'
 import { backupMessages } from './backupSchema'
 import { cameraMessages } from './camera'
 import { carriageMessages } from './carriageSchema'
@@ -125,6 +126,8 @@ export const Message = UiSchema.TaggedEnum({
   ...ownBioMessages,
   // An account's settings on its network (accountPanelSchema.ts).
   ...accountPanelMessages,
+  // What loads by itself (autoLoad.ts).
+  ...autoLoadMessages,
   // What goes through the phone's carrier (carriageSchema.ts).
   ...carriageMessages,
   // A long bio in a chat's profile: all of it, or its first lines.

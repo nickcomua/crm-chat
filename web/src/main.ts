@@ -57,6 +57,13 @@ import * as AddressBook from './addressBookView'
 import { AttachMenuState } from './attach'
 import * as Attach from './attachMenu'
 import { PlayAudio } from './audioPlayer'
+import {
+  type Loads,
+  choseAutoLoad,
+  loadsNow,
+  mobileDataSubscription,
+} from './autoLoad'
+import { AutoLoad } from './autoLoadSchema'
 import * as Backup from './backup'
 import { BackupDialog, BackupState } from './backupSchema'
 import { CameraState } from './camera'
@@ -224,6 +231,8 @@ export const Settings = Schema.Struct({
   onePerPerson: Schema.optional(Schema.Boolean),
   // The phone's address book was imported: read again while allowed.
   phoneContacts: Schema.optional(Schema.Boolean),
+  // What a chat loads before a tap (autoLoad.ts).
+  autoLoad: Schema.optional(AutoLoad),
 })
 export type Settings = typeof Settings.Type
 
@@ -368,6 +377,8 @@ export const Model = Schema.Struct({
   ownBio: Schema.Option(OwnBioPanel),
   // An account's settings on its network (accountPanel.ts).
   accountPanel: Schema.Option(AccountPanel),
+  // The device is on mobile data (autoLoad.ts).
+  mobileData: Schema.Boolean,
   // Who or what each chat is, as last heard: its profile opens with it, and
   // asks again.
   chatInfos: Schema.Record(Schema.String, ProfileInfo),
@@ -1613,19 +1624,25 @@ type WantedFile = { readonly fileId: number; readonly mime: string }
 // Larger files wait for a tap.
 const AUTO_PHOTO_BYTES = 6 * 1024 * 1024
 const AUTO_ANIMATION_BYTES = 8 * 1024 * 1024
-/** The file a bubble loads by itself: the image it shows before any tap. */
-export const autoFile = (media: Media): WantedFile | undefined => {
+/**
+ * The file a bubble loads by itself: the image it shows before any tap.
+ * Where the person wants no photos or GIFs that way, their thumbnail.
+ */
+export const autoFile = (
+  media: Media,
+  loads: Loads = { photos: true, gifs: true },
+): WantedFile | undefined => {
   const thumb =
     media.thumbFileId === undefined
       ? undefined
       : { fileId: media.thumbFileId, mime: 'image/jpeg' }
   switch (media.kind) {
     case 'photo':
-      return media.size <= AUTO_PHOTO_BYTES
+      return loads.photos && media.size <= AUTO_PHOTO_BYTES
         ? { fileId: media.fileId, mime: 'image/jpeg' }
         : thumb
     case 'animation':
-      return media.size <= AUTO_ANIMATION_BYTES
+      return loads.gifs && media.size <= AUTO_ANIMATION_BYTES
         ? { fileId: media.fileId, mime: media.mime }
         : thumb
     case 'sticker':
@@ -1714,7 +1731,7 @@ const retryFiles = (
     wanted,
   )
 }
-const lineFiles = (lines: ReadonlyArray<ChatLine>) =>
+const lineFiles = (lines: ReadonlyArray<ChatLine>, loads: Loads) =>
   lines.flatMap(line => [
     // Telegram's animation of a one-emoji message.
     line.bigEmoji === undefined
@@ -1723,16 +1740,16 @@ const lineFiles = (lines: ReadonlyArray<ChatLine>) =>
     ...(line.media === undefined
       ? []
       : [
-          autoFile(line.media),
+          autoFile(line.media, loads),
           // An animated sticker plays from its TGS file once it is here.
           isLottie(line.media.mime)
             ? { fileId: line.media.fileId, mime: line.media.mime }
             : undefined,
         ]),
     // A link preview's picture, or the stills of its media.
-    ...(line.linkPreview?.media ?? []).map(autoFile),
+    ...(line.linkPreview?.media ?? []).map(media => autoFile(media, loads)),
     // Media downloaded from a link: its stills.
-    ...(line.linkMedia?.media ?? []).map(autoFile),
+    ...(line.linkMedia?.media ?? []).map(media => autoFile(media, loads)),
   ])
 
 // The emoji panel's Recent section, as Telegram's: this many, kept here.
@@ -1787,7 +1804,11 @@ const loadLineAssets = (
   lines: ReadonlyArray<ChatLine>,
 ): Component.Step<Model, Message, never> =>
   LinkMedia.recogniseLinks(
-    askCustomEmoji(loadFiles($, accountId, lineFiles(lines)), accountId, lines),
+    askCustomEmoji(
+      loadFiles($, accountId, lineFiles(lines, loadsNow($.model))),
+      accountId,
+      lines,
+    ),
     lines,
   )
 
@@ -6445,6 +6466,9 @@ export const update = AppDef.update({
         : [...ghostChats, chatId],
     })
   },
+  ChangedMobileData: ($, { mobile }) => $.evolve({ mobileData: mobile }),
+  ChoseAutoLoad: ($, { what, when }) =>
+    storeSettings($, choseAutoLoad($.model.settings, what, when)),
   ToggledStreamer: $ => {
     const streamer = !$.model.settings.streamer
     return storeSettings($, { ...$.model.settings, streamer }).run(
@@ -6750,6 +6774,7 @@ export const initialModel: Model = {
   carrierTexts: {},
   ownBio: Option.none(),
   accountPanel: Option.none(),
+  mobileData: false,
   chatInfos: {},
   profile: Option.none(),
   roundVideo: Option.none(),
@@ -7537,6 +7562,7 @@ export const subscriptions = ({ model }: { readonly model: Model }) => {
           ),
         ]),
     ...networkChanges(model),
+    mobileDataSubscription,
     ...backgroundDownloads(model),
     ...firstLoadPopup(model),
     ...Later.laterSubscriptions(model),
