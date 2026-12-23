@@ -5,7 +5,7 @@ use std::sync::Arc;
 
 use crm_chat_core::{
     Activity, BioRule, ChatProfile, Contact, ContactMatch, MediaKind, Network, Person,
-    PersonAction, PhotoPage, PostPage, Story, StoryAuthor,
+    PersonAction, PhotoPage, PostPage, SimCard, Story, StoryAuthor,
 };
 pub use crm_chat_network::async_trait;
 use crm_chat_network::paste::Wanted;
@@ -76,6 +76,8 @@ pub struct Features {
     pub posts: bool,
     /// Some messages go through the carrier, once the person allows it.
     pub carrier_texts: bool,
+    /// The phone may have several SIM cards, one for each chat.
+    pub sim_cards: bool,
 }
 
 impl Features {
@@ -105,6 +107,7 @@ impl Features {
         stories: false,
         posts: false,
         carrier_texts: false,
+        sim_cards: false,
     };
 }
 
@@ -483,6 +486,18 @@ pub trait Client: Send + Sync {
     async fn set_carrier_texts(&self, on: bool) -> Result<()> {
         let _ = on;
         Err(Error::unsupported(v::CARRIER_TEXTS))
+    }
+
+    /// The SIM cards the chat could go by; none or one: nothing to choose
+    /// ([`Features::sim_cards`]).
+    async fn sim_cards(&self, chat: &str) -> Result<Vec<SimCard>> {
+        let _ = chat;
+        Err(Error::unsupported(v::SIM_CARDS))
+    }
+
+    async fn set_sim_card(&self, chat: &str, sim: &str) -> Result<()> {
+        let _ = (chat, sim);
+        Err(Error::unsupported(v::SIM_CARDS))
     }
 
     /// Fetches messages older than `before` (the newest when `None`) into

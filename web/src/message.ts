@@ -53,6 +53,7 @@ import { SendOptions } from './sendOptions'
 import { sendPreviewMessages } from './sendPreview'
 import { shareInMessages } from './shareInSchema'
 import { shortcutMessages } from './shortcuts'
+import { simMessages } from './simsSchema'
 import { storyMessages } from './storySchema'
 import { Caret, suggestMessages } from './suggestSchema'
 import {
@@ -180,6 +181,8 @@ export const Message = UiSchema.TaggedEnum({
   ...formattingMessages,
   // A chat chosen with the keyboard: the list shows its row.
   PressedChat: { id: Schema.String },
+  // The phone's SIM cards (simsSchema.ts).
+  ...simMessages,
   // What may be written in the open chat (writingSchema.ts).
   ...writingMessages,
   // A long bio in a chat's profile: all of it, or its first lines.
@@ -641,6 +644,7 @@ export const Message = UiSchema.TaggedEnum({
   ToggledStreamer: {},
   ToggledBackgroundDownload: {},
   ToggledNativePush: {},
+  ToggledStayConnected: {},
   // Notifications in the browser (Web Push, docs/plans/web-push.md).
   ToggledNotifications: {},
   EnabledNotifications: {},

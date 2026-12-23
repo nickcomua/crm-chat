@@ -712,6 +712,7 @@ fn preview(account: &str, chat: &Chat, unread: i32, photo: Option<i32>) -> core:
         closed: None,
         read_inbox: String::new(),
         reactions: 0,
+        sim: None,
     }
 }
 

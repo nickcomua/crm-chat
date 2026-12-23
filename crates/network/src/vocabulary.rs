@@ -72,6 +72,7 @@
 //! | `ownPhotos` | [`OwnPhotos`](crate::OwnPhotos) | yes |
 //! | `ownBio` | [`OwnBio`](crate::OwnBio) | yes |
 //! | `carrierTexts` | [`CarrierTexts`](crate::CarrierTexts) | yes |
+//! | `simCards` | [`SimCards`](crate::SimCards) | yes |
 //! | `speechToText` | [`SpeechToText`](crate::SpeechToText) | yes |
 //! | `writeRules` | [`WriteRules`](crate::WriteRules) | yes |
 //! | `moderation` | [`Moderation`](crate::Moderation) | yes |
@@ -107,6 +108,7 @@
 //! | `voice` | `MediaKind::Voice` in [`Network::sendable`] | yes |
 //! | `roundVideo` | `MediaKind::VideoNote` in [`Network::sendable`] | yes |
 //! | `push` | [`Network::pushes`] | |
+//! | `news` | [`Network::has_news`] | |
 //! | `nativePush` | [`Network::fcm_sender`] is `Some` | |
 //! | `pushContent` | [`Network::push_content`] | |
 //! | `readPush` | [`Network::read_push`] | |
@@ -141,8 +143,8 @@
 //! logs in by a code sent to an e-mail address), `mediaCaptions` (words sent
 //! with a photo stay with it; Instagram sends them as a message of their own),
 //! `chatTimer` (B can set the chat's timer in the test), `albumMessages` (each
-//! photo of an album is a message of its own) and `mixedFiles` (one message can
-//! hold files of different kinds). The network-half
+//! photo of an album is a message of its own) and `mixedFiles` (one message
+//! can hold files of different kinds). The network-half
 //! configuration adds them (`peer::NetworkRun`), never
 //! [`Capabilities::of`].
 //!
@@ -217,6 +219,7 @@ pub const PROFILE_PHOTOS: &str = "profilePhotos";
 pub const OWN_PHOTOS: &str = "ownPhotos";
 pub const OWN_BIO: &str = "ownBio";
 pub const CARRIER_TEXTS: &str = "carrierTexts";
+pub const SIM_CARDS: &str = "simCards";
 pub const SPEECH_TO_TEXT: &str = "speechToText";
 pub const WRITE_RULES: &str = "writeRules";
 pub const MODERATION: &str = "moderation";
@@ -252,6 +255,7 @@ pub const FILES: &str = "files";
 pub const VOICE: &str = "voice";
 pub const ROUND_VIDEO: &str = "roundVideo";
 pub const PUSH: &str = "push";
+pub const NEWS: &str = "news";
 pub const NATIVE_PUSH: &str = "nativePush";
 pub const PUSH_CONTENT: &str = "pushContent";
 pub const READ_PUSH: &str = "readPush";
@@ -320,7 +324,7 @@ pub const TEST_ONLY: [&str; 12] = [
 ];
 
 /// Every name, in the table's order.
-pub const ALL: [&str; 113] = [
+pub const ALL: [&str; 115] = [
     EDIT,
     DELETE,
     DELETE_FOR_ALL,
@@ -382,6 +386,7 @@ pub const ALL: [&str; 113] = [
     OWN_PHOTOS,
     OWN_BIO,
     CARRIER_TEXTS,
+    SIM_CARDS,
     SPEECH_TO_TEXT,
     WRITE_RULES,
     MODERATION,
@@ -417,6 +422,7 @@ pub const ALL: [&str; 113] = [
     VOICE,
     ROUND_VIDEO,
     PUSH,
+    NEWS,
     NATIVE_PUSH,
     PUSH_CONTENT,
     READ_PUSH,
@@ -438,7 +444,7 @@ pub const ALL: [&str; 113] = [
 
 /// The page's `FEATURES` (`web/src/networks.ts`), in its order: the names
 /// the page's feature list is made of.
-pub const PAGE_FEATURES: [&str; 73] = [
+pub const PAGE_FEATURES: [&str; 74] = [
     POLLS,
     ALBUMS,
     LOCATIONS,
@@ -473,6 +479,7 @@ pub const PAGE_FEATURES: [&str; 73] = [
     OWN_BIO,
     INVITES,
     CARRIER_TEXTS,
+    SIM_CARDS,
     SPEECH_TO_TEXT,
     WRITE_RULES,
     MODERATION,
@@ -528,7 +535,7 @@ impl Capabilities {
                 .unseen_marks()
                 .is_some_and(|marks| marks.unseen_kinds().contains(&kind))
         };
-        let pairs: [(&'static str, bool); 113] = [
+        let pairs: [(&'static str, bool); 115] = [
             (EDIT, network.edits().is_some()),
             (DELETE, network.deletes().is_some()),
             (
@@ -624,6 +631,7 @@ impl Capabilities {
             (OWN_PHOTOS, network.own_photos().is_some()),
             (OWN_BIO, network.bio().is_some()),
             (CARRIER_TEXTS, network.carrier_text().is_some()),
+            (SIM_CARDS, network.sims().is_some()),
             (SPEECH_TO_TEXT, network.speech().is_some()),
             (WRITE_RULES, network.write_rules().is_some()),
             (MODERATION, network.moderation().is_some()),
@@ -659,6 +667,7 @@ impl Capabilities {
             (VOICE, sendable.contains(&MediaKind::Voice)),
             (ROUND_VIDEO, sendable.contains(&MediaKind::VideoNote)),
             (PUSH, network.pushes()),
+            (NEWS, network.has_news()),
             (NATIVE_PUSH, network.fcm_sender().is_some()),
             (PUSH_CONTENT, network.push_content()),
             (READ_PUSH, network.read_push()),

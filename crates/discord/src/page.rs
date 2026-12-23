@@ -1636,19 +1636,20 @@ impl AccountRuntime {
         })
     }
 
-    /// Takes in a message this account just sent.
-    fn sent(&self, target: &ResolvedTarget, sent: &dmodel::Message) -> Message {
+    /// Takes a message this account just sent into the chat list, and answers
+    /// its page messages.
+    fn sent(&self, target: &ResolvedTarget, sent: &dmodel::Message) -> Vec<Message> {
         let mut inner = self.inner.lock().expect("discord account lock");
-        let message = convert_message(sent, target.thread_tag.clone(), &mut inner).remove(0);
+        let parts = convert_message(sent, target.thread_tag.clone(), &mut inner);
         inner
             .last_messages
-            .insert(target.key().to_owned(), message.clone());
+            .insert(target.key().to_owned(), parts[0].clone());
         if target.forum_topic.is_some() {
             inner
                 .last_messages
-                .insert(target.raw_chat_id.clone(), message.clone());
+                .insert(target.raw_chat_id.clone(), parts[0].clone());
         }
-        message
+        parts
     }
 
     async fn clear_draft(&self, target: &ResolvedTarget) {
@@ -1724,7 +1725,9 @@ impl AccountRuntime {
                 return Attempt::Unreached;
             }
             match text.arrived(client).await {
-                Ok(Some(sent)) => return Attempt::Sent(Box::new(self.sent(&text.target, &sent))),
+                Ok(Some(sent)) => {
+                    return Attempt::Sent(Box::new(self.sent(&text.target, &sent).remove(0)))
+                }
                 Ok(None) => text.unsure = false,
                 Err(crate::Error::Unreachable(_) | crate::Error::Http(_)) => {
                     return Attempt::Unreached
@@ -1738,7 +1741,7 @@ impl AccountRuntime {
         // What is newer from here on may be this one.
         text.after = self.last_id(&text.target);
         match text.send(client).await {
-            Ok(sent) => Attempt::Sent(Box::new(self.sent(&text.target, &sent))),
+            Ok(sent) => Attempt::Sent(Box::new(self.sent(&text.target, &sent).remove(0))),
             Err(crate::Error::Unreachable(_)) => Attempt::Unreached,
             Err(crate::Error::Http(_)) => {
                 text.unsure = true;
@@ -2278,6 +2281,7 @@ fn convert_preview(
         },
         carriage: None,
         closed: None,
+        sim: None,
     }
 }
 
@@ -2559,30 +2563,14 @@ async fn send_files(
         .map_err(|err| err.to_string())
 }
 
-/// Takes a message just sent into the chat list, and answers its page
+/// Takes in a message just sent, tells the page, and answers its page
 /// messages.
 fn sent_message(
     rt: &Arc<AccountRuntime>,
     target: &ResolvedTarget,
     sent: &dmodel::Message,
 ) -> Vec<Message> {
-    let parts = {
-        let mut inner = rt.inner.lock().expect("discord account lock");
-        let parts = convert_message(sent, target.thread_tag.clone(), &mut inner);
-        let key = target
-            .forum_topic
-            .as_ref()
-            .map(|(_, tid)| tid.clone())
-            .unwrap_or_else(|| target.raw_chat_id.clone());
-        inner.last_messages.insert(key, parts[0].clone());
-        if target.forum_topic.is_some() {
-            inner
-                .last_messages
-                .insert(target.raw_chat_id.clone(), parts[0].clone());
-        }
-        parts
-    };
-
+    let parts = rt.sent(target, sent);
     rt.schedule_sent_confirmation(target, parts.clone());
     parts
 }
@@ -3251,7 +3239,7 @@ impl Accounts {
                     rt.ask_before_stranger(&client, &text.target).await?;
                     match text.send(&client).await {
                         Ok(sent) => {
-                            let sent = rt.sent(&text.target, &sent);
+                            let sent = rt.sent(&text.target, &sent).remove(0);
                             rt.clear_draft(&text.target).await;
                             rt.schedule_sent_confirmation(&text.target, vec![sent.clone()]);
                             return Ok(sent);

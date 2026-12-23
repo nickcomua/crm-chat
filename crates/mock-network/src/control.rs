@@ -264,6 +264,9 @@ async fn world(network: &MockNetwork, op: &str, body: Value) -> Result<Value> {
     {
         return answer;
     }
+    if let Some(answer) = crate::sims::world_op(network, op, &body) {
+        return answer;
+    }
     if let Some(answer) = crate::settings::world_op(network, op, &body) {
         return answer;
     }

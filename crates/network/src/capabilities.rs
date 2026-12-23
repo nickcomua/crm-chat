@@ -21,8 +21,8 @@ use crm_chat_core::{
     CommentThread, Contact, CustomEmoji, EmojiPack, ForumTopic, Forward, ForwardTarget, FoundChat,
     FoundMessage, Joined, LinkTarget, LivePoint, LiveShare, Membership, Message, MessageDetails,
     NewLocation, NewPoll, NewThread, NoticeLevel, OwnStatus, Presence, SavedTopic, Schedule,
-    SendOptions, Sender, SharedCount, SharedKind, SharedPage, StatusKind, StickerItem, StickerPack,
-    TopicInfo, TopicPage, Translation, Upload,
+    SendOptions, Sender, SharedCount, SharedKind, SharedPage, SimCard, StatusKind, StickerItem,
+    StickerPack, TopicInfo, TopicPage, Translation, Upload,
 };
 
 use crate::{Error, MaybeSendSync, Result};
@@ -888,4 +888,17 @@ pub trait CarrierTexts: MaybeSendSync {
     async fn carrier_texts(&self, id: &str) -> Result<bool>;
 
     async fn set_carrier_texts(&self, id: &str, on: bool) -> Result<()>;
+}
+
+/// The SIM cards of the phone an account is on (`simCards`). A chat goes by
+/// one of them; `ChatPreview::sim` says which, where there is a choice.
+#[cfg_attr(not(target_os = "emscripten"), async_trait)]
+#[cfg_attr(target_os = "emscripten", async_trait(?Send))]
+pub trait SimCards: MaybeSendSync {
+    /// The ones the chat could go by. Fewer than two: nothing to choose.
+    async fn sim_cards(&self, id: &str, chat_id: &str) -> Result<Vec<SimCard>>;
+
+    /// What is written in the chat goes by this one from now on. Answers the
+    /// chat's row, for the card may change how the chat goes.
+    async fn set_sim_card(&self, id: &str, chat_id: &str, sim: &str) -> Result<ChatPreview>;
 }

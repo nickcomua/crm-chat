@@ -13,8 +13,9 @@
 //! - Receipts: WhatsApp's ticks, delivered included. A chat-list row's
 //!   `receipt` is its last outgoing message's; the thread's ticks follow
 //!   `readOutbox`.
-//! - Push: the address is registered with WhatsApp (`push.rs`), but the
-//!   push only wakes the account, so [`pushed`](Network::pushed) is empty
+//! - Push: the address is registered with WhatsApp (`push.rs`), which has
+//!   never sent to it, so `push` is not promised; a push would only wake the
+//!   account, so [`pushed`](Network::pushed) is empty
 //!   and the notifications come from [`notices`](Network::notices) (the
 //!   trait's default, from the chat list) once the woken account caught
 //!   up. WhatsApp says `Ready` on connecting and hands over what came while
@@ -244,8 +245,20 @@ impl Network for Accounts {
         CATCH_UP_GRACE
     }
 
-    fn pushes(&self) -> bool {
+    async fn news(&self, seen: u64, wait: Duration) -> Option<u64> {
+        Some(Accounts::news(self, seen, wait).await)
+    }
+
+    fn has_news(&self) -> bool {
         true
+    }
+
+    /// WhatsApp takes the address and never sends to it
+    /// (docs/plans/android-native-push.md, "WhatsApp Web Push, tested"). It
+    /// stays registered, so that a push still wakes the account should
+    /// WhatsApp ever send one; the Android app stays connected instead.
+    fn pushes(&self) -> bool {
+        false
     }
 
     fn read_receipts(&self) -> bool {
@@ -906,7 +919,7 @@ mod tests {
         );
         for name in [
             "loginQr",
-            "push",
+            "news",
             "readReceipts",
             "deliveryReceipts",
             "groups",
@@ -923,6 +936,7 @@ mod tests {
             assert!(capabilities.has(name), "{name}");
         }
         for name in [
+            "push",
             "pushContent",
             "loginCode",
             "ghost",

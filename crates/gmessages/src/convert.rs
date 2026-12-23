@@ -9,6 +9,7 @@ use crm_chat_core::{Carriage, Closed, MediaKind, Sending};
 use crm_chat_network::Result;
 use serde_json::{json, Value};
 
+use crate::sims::Rules;
 use crate::wire;
 
 /// This account's own person: each conversation has another number for it.
@@ -69,23 +70,6 @@ fn takes_no_answers(conversation: &wire::Conversation) -> bool {
         && (conversation.read_only || others(conversation).into_iter().any(unanswerable))
 }
 
-/// Closes a chat that goes through the carrier while the person has not
-/// allowed that (`carrier`), and opens it once they have.
-pub fn close(chat: &mut Chat, carrier: bool) {
-    if chat.carriage.is_none() {
-        // Kept by a version that did not tell.
-        chat.carriage = chat.extra["rcs"].as_bool().map(|rcs| match rcs {
-            true => Carriage::Rcs,
-            false if chat.group => Carriage::Mms,
-            false => Carriage::Sms,
-        });
-    }
-    if chat.closed != Some(Closed::NoReplies) {
-        let paid = chat.carriage.is_some_and(Carriage::by_carrier);
-        chat.closed = (paid && !carrier).then_some(Closed::CarrierOff);
-    }
-}
-
 /// The way a message went.
 fn went(kind: i64) -> Option<Carriage> {
     match kind {
@@ -102,8 +86,8 @@ pub fn way_of(message: &Message) -> Option<Carriage> {
     message.carriage.or_else(kind)
 }
 
-/// Puts a conversation in its chat; `carrier` as with [`close`].
-pub fn chat(hub_chat: &mut Chat, conversation: &wire::Conversation, carrier: bool) {
+/// Puts a conversation in its chat.
+pub fn chat(hub_chat: &mut Chat, conversation: &wire::Conversation, rules: &Rules) {
     let folder = conversation.folder;
     let mine: Vec<&str> = conversation
         .people
@@ -151,12 +135,17 @@ pub fn chat(hub_chat: &mut Chat, conversation: &wire::Conversation, carrier: boo
         hub_chat.unread = 0;
         hub_chat.read_in = hub_chat.read_in.max(at);
     }
+    let chosen = hub_chat.extra.get("chosen").cloned();
     hub_chat.extra = json!({
         "me": conversation.me,
         "mine": mine,
         "sim": sim.map(|sim| [sim.kind, sim.number]),
         "rcs": conversation.kind == 2,
+        "way": way(conversation),
     });
+    if let Some(chosen) = chosen {
+        hub_chat.extra["chosen"] = chosen;
+    }
     let known: Vec<Value> = others.iter().map(|person| known(person)).collect();
     if conversation.group {
         hub_chat.extra["people"] = json!(known);
@@ -164,9 +153,8 @@ pub fn chat(hub_chat: &mut Chat, conversation: &wire::Conversation, carrier: boo
         hub_chat.extra["with"] = other.clone();
     }
     hub_chat.extra["blocked"] = json!(folder == 6);
-    hub_chat.carriage = Some(way(conversation));
     hub_chat.closed = takes_no_answers(conversation).then_some(Closed::NoReplies);
-    close(hub_chat, carrier);
+    rules.settle(hub_chat);
 }
 
 /// Whom a conversation is with. The phone lists some of them twice, once as
@@ -195,17 +183,25 @@ fn known(person: &wire::Person) -> Value {
 
 /// The person id this account writes under in a chat.
 pub fn sender_in(chat: &Chat) -> String {
-    let id = chat.extra.get("me").and_then(Value::as_str);
-    id.unwrap_or_default().to_owned()
+    let chosen = chat.extra.get("chosen").and_then(|one| one.get("id"));
+    let id = chosen.or_else(|| chat.extra.get("me"));
+    id.and_then(Value::as_str)
+        .unwrap_or_default().to_owned()
 }
 
 /// The SIM a chat goes through.
 pub fn sim_of(chat: &Chat) -> Option<wire::Sim> {
-    let sim = chat.extra.get("sim")?;
-    let part = |at: usize| i32::try_from(sim.get(at)?.as_i64()?).ok();
+    let number = |value: Option<&Value>| i32::try_from(value?.as_i64()?).ok();
+    let (kind, slot) = match chat.extra.get("chosen") {
+        Some(chosen) => (chosen.get("kind"), chosen.get("slot")),
+        None => {
+            let sim = chat.extra.get("sim")?;
+            (sim.get(0), sim.get(1))
+        }
+    };
     Some(wire::Sim {
-        kind: part(0)?,
-        number: part(1)?,
+        kind: number(kind)?,
+        number: number(slot)?,
     })
 }
 
@@ -486,6 +482,13 @@ pub fn format(mime: &str) -> i32 {
 mod tests {
     use super::*;
 
+    fn rules(carrier: bool) -> Rules {
+        Rules {
+            carrier,
+            ..Rules::default()
+        }
+    }
+
     #[test]
     fn statuses_become_states() {
         let expected = [
@@ -538,7 +541,7 @@ mod tests {
             ..Default::default()
         };
         let mut row = Chat::new("7");
-        chat(&mut row, &conversation, false);
+        chat(&mut row, &conversation, &Rules::default());
         assert_eq!((row.title.as_str(), row.date, row.unread), ("Ann", 5000, 1));
         assert!(row.archived && !row.left && !row.group);
         assert_eq!(sender_in(&row), "1");
@@ -550,7 +553,7 @@ mod tests {
             folder: 5,
             ..conversation
         };
-        chat(&mut row, &read, false);
+        chat(&mut row, &read, &Rules::default());
         assert_eq!((row.unread, row.read_in), (0, 5000));
         assert!(row.left && !row.archived);
     }
@@ -575,7 +578,7 @@ mod tests {
     fn a_chat_is_closed_where_nothing_can_or_may_be_written() {
         let closed = |conversation: &wire::Conversation, carrier: bool| {
             let mut row = Chat::new("7");
-            chat(&mut row, conversation, carrier);
+            chat(&mut row, conversation, &rules(carrier));
             row.closed
         };
         let from = |kind: i32| wire::Conversation {
@@ -614,9 +617,9 @@ mod tests {
     fn a_chat_kept_before_the_app_told_the_ways_apart_is_closed_too() {
         let mut row = Chat::new("7");
         row.extra = json!({ "rcs": false });
-        close(&mut row, false);
+        rules(false).settle(&mut row);
         assert_eq!(row.closed, Some(Closed::CarrierOff));
-        close(&mut row, true);
+        rules(true).settle(&mut row);
         assert_eq!((row.carriage, row.closed), (Some(Carriage::Sms), None));
     }
 

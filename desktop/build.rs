@@ -127,6 +127,7 @@ fn main() {
             "desktop_close_notice",
             "desktop_waiting",
             "desktop_window",
+            "desktop_lock_state",
             "telegram_open_content",
             "telegram_shared_media",
             "telegram_shared_counts",

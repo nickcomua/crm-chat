@@ -13,8 +13,8 @@ mod bio;
 mod carriage;
 mod chat_view;
 mod details;
-mod inbox;
 mod groups;
+mod inbox;
 mod join;
 mod later;
 mod link_preview;
@@ -33,22 +33,22 @@ mod push;
 mod rich;
 mod schedule;
 mod search;
+mod service;
 mod settings;
 mod speech;
-mod service;
 mod stickers;
 mod threads;
 mod typing;
 
 pub use actions::{MessageActions, Translation};
 pub use bio::{BioRule, BioText};
-pub use carriage::{Carriage, Closed};
+pub use carriage::{Carriage, Closed, SimCard};
 pub use chat_view::{
     GifItem, GifPage, Mentionable, Reactor, ReactorPage, UnseenKind, VideoQuality,
 };
 pub use details::{DetailsFile, DetailsForward, DetailsPeer, MessageDetails};
-pub use inbox::{NewThread, NotedMessage, NotedPage, PlannedEvent};
 pub use groups::{AdminRight, MemberRight, Role, WriteRule};
+pub use inbox::{NewThread, NotedMessage, NotedPage, PlannedEvent};
 pub use join::{InviteInfo, Joined, LinkTarget, Membership};
 pub use later::{Later, LaterChange, LaterFile, LaterSend, Reminder, Snooze, LATER_FILE};
 pub use link_preview::{LinkMedia, LinkPreview};
@@ -71,6 +71,7 @@ pub use push::{FcmToken, Notice, NoticeGroup, PushAddress, WebPushAddress};
 pub use rich::{BigEmoji, CustomEmoji, EmojiPack, Entity, EntityKind, PackEmoji};
 pub use schedule::{Quote, Schedule, SendOptions};
 pub use search::{FoundChat, FoundMessage};
+pub use service::ServiceEvent;
 pub use settings::{
     Audience, Birthday, BlockedPage, ChatKey, ChatTheme, DetailChange, DetailKey, Device,
     DeviceList, EmailCode, KeyState, NameColour, Named, OwnDetails, Passkey, PasswordChange,
@@ -78,7 +79,6 @@ pub use settings::{
     StorageChat, StorageClear, StorageKind, StoragePart, StorageUse, ThemeColours,
 };
 pub use speech::{SpeechAllowance, SpokenWord, Transcript};
-pub use service::ServiceEvent;
 pub use stickers::{StickerFit, StickerFormat, StickerItem, StickerPack, StickerSpec};
 pub use threads::{CommentThread, ForumTopic, TopicInfo, TopicPage, TopicState};
 pub use typing::{Activity, ChatActivity};

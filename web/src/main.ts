@@ -193,6 +193,8 @@ import { Shared } from './shareInSchema'
 import { chatShell, loadingShell } from './shellView'
 import * as Shortcuts from './shortcutActions'
 import { ShortcutCapture, ShortcutSettings } from './shortcuts'
+import * as Sims from './sims'
+import { SimPick } from './simsSchema'
 import { LOGIN_KEYS, givesKeys, takesKeys } from './slackLogin'
 import * as Shelf from './stickerShelf'
 import * as Stories from './stories'
@@ -278,6 +280,9 @@ export const Settings = Schema.Struct({
   // The desktop app's own notifications of new messages; on unless turned
   // off (notices.ts).
   notices: Schema.optional(Schema.Boolean),
+  // The Android app stays connected to WhatsApp, which sends it no
+  // pushes, while it is closed. On unless turned off.
+  stayConnected: Schema.optional(Schema.Boolean),
   // The browser shows new messages as notifications while the site is
   // closed (Web Push, docs/plans/web-push.md). Not in the apps.
   notify: Schema.optional(Schema.Boolean),
@@ -438,6 +443,8 @@ export const Model = Schema.Struct({
   ownPhotos: Schema.Option(OwnPhotosPanel),
   // Whether each account may send SMS and MMS (carriage.ts).
   carrierTexts: CarrierStates,
+  // The choice of a SIM card for a chat (sims.ts).
+  simPick: Schema.Option(SimPick),
   // What may be written in the open chat (writing.ts).
   writing: Writing,
   // The panel with the account's own bio (ownBio.ts).
@@ -4312,6 +4319,7 @@ export const update = AppDef.update({
   ...lookUpdates({ storeSettings }),
   // What goes through the phone's carrier (carriage.ts).
   ...Carriage.carriageUpdates,
+  ...Sims.simUpdates,
   // What may be written in the open chat (writing.ts).
   ...WritingRules.writingUpdates,
   // The composer's attach menu (attachMenu.ts).
@@ -7027,6 +7035,12 @@ export const update = AppDef.update({
       storeSettings($, { ...$.model.settings, nativePush }),
     ).run(Commands.SetPushMode.make({ native: nativePush }))
   },
+  ToggledStayConnected: $ => {
+    const stayConnected = $.model.settings.stayConnected === false
+    return storeSettings($, { ...$.model.settings, stayConnected }).run(
+      Commands.SetStayConnected.make({ on: stayConnected }),
+    )
+  },
   ToggledBackgroundDownload: $ => {
     const download = $.model.settings.download !== true
     return storeSettings(download ? $ : $.evolve({ backfill: {} }), {
@@ -7300,6 +7314,7 @@ export const initialModel: Model = {
   stories: initialStories(),
   ownPhotos: Option.none(),
   carrierTexts: {},
+  simPick: Option.none(),
   writing: WritingRules.noWriting,
   ownBio: Option.none(),
   emojiPacks: NO_PACKS,
@@ -7729,8 +7744,6 @@ const appView = (h: Html.H<Message>, model: Model) =>
         ? null
         : StoriesView.storyViewer(model, h),
       model.starting || showLogin(model) ? null : mediaViewer(model, h),
-      // Over the login too: a network may be reached only through a proxy.
-      Proxies.proxyDialog(model, h),
       ...(model.starting || showLogin(model)
         ? []
         : [
@@ -7779,6 +7792,9 @@ const appView = (h: Html.H<Message>, model: Model) =>
             AddressBook.contactsPanel(model, h),
             Later.laterPicker(model, h),
           ]),
+      // Opened from the settings, so over them, and over the login: a network
+      // may be reached only through a proxy.
+      Proxies.proxyDialog(model, h),
       // The player sits outside the thread, so playback survives scrolling.
       Option.match(model.audio, {
         onNone: () => null,
@@ -8198,6 +8214,9 @@ export const App = AppDef.make({
           ? [
               Commands.SetPushMode.make({
                 native: next.model.settings.nativePush === true,
+              }),
+              Commands.SetStayConnected.make({
+                on: next.model.settings.stayConnected !== false,
               }),
             ]
           : []),

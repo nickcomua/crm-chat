@@ -161,6 +161,8 @@ export const FEATURES = [
   'invites',
   // Messages through the phone's carrier (SMS, MMS), allowed by the person.
   'carrierTexts',
+  // Which of the phone's SIM cards a chat goes by.
+  'simCards',
   // The network's own speech recogniser; the app's own works everywhere.
   'speechToText',
   // What may be written in a chat: only admins, no photos, slow mode.
@@ -275,6 +277,7 @@ const ownFeatures: Readonly<Record<Network, ReadonlyArray<Feature>>> = {
     feature =>
       feature !== 'requests' &&
       feature !== 'carrierTexts' &&
+      feature !== 'simCards' &&
       // What only Discord has here so far.
       feature !== 'muteFor' &&
       feature !== 'noticeLevels' &&
@@ -412,6 +415,7 @@ const ownFeatures: Readonly<Record<Network, ReadonlyArray<Feature>>> = {
     'people',
     'profilePhotos',
     'carrierTexts',
+    'simCards',
     'resend',
   ],
   // Google Chat: text, files, reactions, edits and deletes.

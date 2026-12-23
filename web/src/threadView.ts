@@ -1149,7 +1149,7 @@ export const threadView = (
     if (face.history === 'Failed') {
       return h.div
         .class('flex min-h-0 flex-1 flex-col items-center justify-center gap-3')
-        .attr('role', 'alert')
+        .attrs({ role: 'alert', style: chatStyle(model, chat.id) })
         .children(
           h.p.class(statePill).children('Could not load messages'),
           h.button
@@ -1163,6 +1163,7 @@ export const threadView = (
     }
     return h.div
       .class('flex min-h-0 flex-1 flex-col items-center justify-center')
+      .attrs({ style: chatStyle(model, chat.id) })
       .children(
         h.p
           .class(`${statePill} max-w-80 text-center`)
