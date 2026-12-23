@@ -435,6 +435,10 @@ impl Network for Telegram {
         true
     }
 
+    fn tells_service(&self) -> bool {
+        true
+    }
+
     /// Telegram stores every photo as a JPEG of its own.
     fn keeps_bytes(&self, kind: MediaKind) -> bool {
         kind != MediaKind::Photo

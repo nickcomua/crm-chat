@@ -59,6 +59,7 @@ mod rt;
 mod schedule;
 mod search;
 mod speech;
+mod service;
 mod stickers;
 mod threads;
 mod typing;
@@ -183,6 +184,8 @@ struct Shared {
     live_shares: Mutex<std::collections::HashMap<i32, Vec<places::Share>>>,
     /// What each account is in its groups and channels (`rights.rs`).
     standings: Mutex<rights::Standings>,
+    /// The names of the people TDLib told of.
+    people: service::People,
     /// Saved Messages topics TDLib sent, per client (`profile.rs`).
     saved_topics: Mutex<std::collections::HashMap<i32, profile::Topics>>,
     /// Each client's active stories by the chat that posted them, as TDLib
@@ -238,6 +241,7 @@ impl Shared {
         Self {
             slots: Mutex::new(std::collections::HashMap::new()),
             standings: Mutex::default(),
+            people: service::People::default(),
             ids: Mutex::new(std::collections::HashMap::new()),
             me: Mutex::new(std::collections::HashMap::new()),
             live_shares: Mutex::default(),
@@ -283,6 +287,7 @@ async fn handle_update(shared: &Shared, client_id: i32, update: Update) {
                 .insert(client_id, trial);
         }
         update => {
+            service::record(shared, &update);
             if let Some(chat_id) = rights::record(shared, client_id, &update) {
                 live::rights_changed(shared, client_id, chat_id);
             }
@@ -2201,6 +2206,8 @@ fn draft_text(draft: types::DraftMessage) -> String {
 }
 
 fn message_from_td(message: types::Message) -> Message {
+    let service = service::event_of(&message.content, &sender_ref(&message.sender_id));
+    let unshown = service::unshown(&message.content).map(str::to_owned);
     let comments = comments_of(&message);
     let destruct = message
         .self_destruct_type
@@ -2279,7 +2286,7 @@ fn message_from_td(message: types::Message) -> Message {
         .as_ref()
         .map(reactions_of)
         .unwrap_or_default();
-    Message {
+    let mut told = Message {
         id: message.id.to_string(),
         media,
         sending,
@@ -2306,13 +2313,18 @@ fn message_from_td(message: types::Message) -> Message {
         link_preview: link_preview::link_preview_of(&message.content),
         link_media: None,
         carriage: None,
+        service,
+        unshown,
         scheduled: schedule::scheduled_of(message.scheduling_state.as_ref()),
         entities: rich::content_entities(&message.content),
         big_emoji: rich::big_emoji(&message.content),
         text: content_text(message.content),
         outgoing: message.is_outgoing,
         date: message.date,
-    }
+    };
+    // Again with the names, once `enrich` knows them.
+    told.tell("");
+    told
 }
 
 /// A channel post's comments: TDLib gives a post its replies' count only
@@ -2424,16 +2436,21 @@ fn content_text(content: MessageContent) -> String {
         MessageContent::MessageContactRegistered => "joined Telegram".into(),
         MessageContent::MessageExpiredPhoto => "Photo has expired".into(),
         MessageContent::MessageExpiredVideo => "Video has expired".into(),
+        MessageContent::MessageExpiredVideoNote => "Video message has expired".into(),
+        MessageContent::MessageExpiredVoiceNote => "Voice message has expired".into(),
         MessageContent::MessageCall(call) => match call.discard_reason {
             enums::CallDiscardReason::Missed | enums::CallDiscardReason::Declined => {
                 "Missed call".into()
             }
             _ => "Call".into(),
         },
-        MessageContent::MessageUnsupported => "Unsupported message".into(),
-        // Service messages and newer kinds: no preview text. The chat list
-        // then shows the chat kind, and the web history skips the message.
-        _ => String::new(),
+        // A kind this client cannot show: what it says, else its name. A
+        // service message has no text of its own: `Message::tell` gives it
+        // words, once names are known.
+        content => service::said(&content)
+            .or(service::unshown(&content))
+            .unwrap_or_default()
+            .to_owned(),
     }
 }
 

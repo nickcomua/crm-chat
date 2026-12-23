@@ -17,8 +17,8 @@ use crm_chat_core::{
     DetailsPeer, ForumTopic, Forward, ForwardTarget, FoundChat, FoundMessage, InviteInfo, Joined,
     LinkTarget, LiveEvent, Location, MediaKind, Membership, Message, MessageActions,
     MessageDetails, NewPoll, NoticeGroup, Presence, PushAddress, SavedTopic, Schedule, SendOptions,
-    Sender, SharedCount, SharedKind, SharedPage, StickerItem, StickerPack, StickerSpec, TopicInfo,
-    TopicPage, Translation, Upload,
+    Sender, ServiceEvent, SharedCount, SharedKind, SharedPage, StickerItem, StickerPack,
+    StickerSpec, TopicInfo, TopicPage, Translation, Upload,
 };
 use crm_chat_network::capabilities::*;
 use crm_chat_network::paste::{self, Wanted};
@@ -1232,6 +1232,9 @@ impl Network for MockNetwork {
     fn sends_silently(&self) -> bool {
         self.has(v::SILENT)
     }
+    fn tells_service(&self) -> bool {
+        self.has(v::SERVICE_LINES)
+    }
     fn ghost(&self) -> bool {
         self.has(v::GHOST)
     }
@@ -1831,6 +1834,8 @@ impl AutoDelete for MockNetwork {
         let (key, _) = self.chat(id, chat_id)?;
         self.write(|state| {
             state.chat_mut(&key)?.auto_delete = seconds.max(0);
+            let seconds = seconds.max(0);
+            state.tell_line(Who::device(id), &key, ServiceEvent::Timer { seconds })?;
             state.refresh(&key);
             Ok(())
         })

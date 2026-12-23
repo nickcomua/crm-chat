@@ -145,6 +145,7 @@ fn shown(message: &Message) -> &str {
 /// Whether a message is one this module keeps a copy of.
 fn keepable(message: &Message) -> bool {
     (!message.outgoing || message.expires.is_some())
+        && message.service.is_none()
         && message.sending.is_none()
         && !message.deleted
         && message
