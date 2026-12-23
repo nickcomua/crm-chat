@@ -212,7 +212,7 @@ async fn someone_is_blocked_and_unblocked() {
     assert_eq!(name, crate::api::BLOCK.name);
     assert_eq!(
         asked,
-        json!({"target_user_id": "5000", "surface": "direct_thread_info"})
+        json!({"target_user_id": "5000", "surface": null, "is_auto_block_enabled": false})
     );
     let person = accounts.relate("acc", "5000", Do::Unblock).await.unwrap();
     assert_eq!(person.relation, Relation::None);
@@ -825,7 +825,7 @@ async fn notes_are_read_together_and_ones_own_is_written() {
         json!({"input": {
             "additional_params": {"note_create_params": {
                 "note_create_info": null, "note_style": 0, "text": "Back soon"}},
-            "audience": "mutual_followers", "inbox_tray_item_type": "note"}})
+            "audience": 0, "inbox_tray_item_type": "note"}})
     );
     assert_eq!(own().await, "Back soon");
     server.calls();
