@@ -23,7 +23,6 @@ import {
   JoinResult,
   LinkTarget,
   type Membership,
-  isTelegramLink,
 } from './joinLink'
 // main.ts first: the modules below are parts of it.
 import {
@@ -36,6 +35,7 @@ import {
   backMessage,
   initialModel,
 } from './main'
+import { networkOfLink } from './networks'
 
 const signedIn: Model = UiStruct.evolve(initialModel, {
   login: { _tag: 'Closed' },
@@ -106,7 +106,7 @@ const pendingArgs = (
 
 const loaded = (id: string) => Message.LoadedHistory({ id, lines: [] })
 
-test("Telegram's links open in the app; others outside", () => {
+test("A network's own links open in the app; others outside", () => {
   for (const url of [
     'https://t.me/+AbCd',
     'https://t.me/joinchat/AbCd',
@@ -116,8 +116,20 @@ test("Telegram's links open in the app; others outside", () => {
     'tg://join?invite=AbCd',
     'TG:resolve?domain=telegram',
   ]) {
-    expect(isTelegramLink(url), url).toBe(true)
+    expect(networkOfLink(url), url).toBe('telegram')
   }
+  for (const url of [
+    'https://chat.whatsapp.com/AbCdEfGhIjKl',
+    'wa.me/15550001111?text=hi',
+    'whatsapp://send?phone=15550001111',
+  ]) {
+    expect(networkOfLink(url), url).toBe('whatsapp')
+  }
+  expect(
+    networkOfLink('https://new.example/x', [
+      { network: 'discord', features: [], linkHosts: ['new.example'] },
+    ]),
+  ).toBe('discord')
   for (const url of [
     'https://example.com/t.me/x',
     'https://t.me.example.com/x',
@@ -125,7 +137,7 @@ test("Telegram's links open in the app; others outside", () => {
     'mailto:a@t.me',
     'tel:+1555',
   ]) {
-    expect(isTelegramLink(url), url).toBe(false)
+    expect(networkOfLink(url), url).toBeUndefined()
   }
   expect(memberCount(1, true)).toBe('1 subscriber')
   expect(memberCount(12, false)).toBe('12 members')

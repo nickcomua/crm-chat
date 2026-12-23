@@ -289,6 +289,7 @@
       "deliveryReceipts",
       "edit",
       "editCaption",
+      "editChat",
       "files",
       "formatting",
       "forward",
@@ -296,6 +297,8 @@
       "groupAdmin",
       "groupMembers",
       "groups",
+      "inviteLinks",
+      "join",
       "jump",
       "kept",
       "largeFiles",
@@ -306,7 +309,9 @@
       "manyPins",
       "markUnread",
       "matchContacts",
+      "members",
       "mentions",
+      "moderation",
       "mute",
       "news",
       "ownBio",
@@ -326,8 +331,10 @@
       "serviceLines",
       "stickers",
       "stories",
+      "suggestMentions",
       "typing",
-      "voice"
+      "voice",
+      "writeRules"
     ]
   },
   "x": {

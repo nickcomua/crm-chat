@@ -272,12 +272,18 @@ impl Config {
             .unwrap_or_default()
     }
 
-    /// The link that leads nowhere.
-    pub fn broken_invite(&self) -> String {
+    /// The link that leads nowhere: the configured one, or one of a network
+    /// whose links lead to `hosts`.
+    pub fn broken_invite(&self, hosts: &[&str]) -> String {
+        let made = if hosts.contains(&"chat.whatsapp.com") {
+            "https://chat.whatsapp.com/AAAAAAAAAAAAAAAAAAAAAA"
+        } else {
+            "https://t.me/+AAAAAAAAAAAAAAAAAAAAAA"
+        };
         self.links
             .get("broken_invite")
             .and_then(|value| value.as_str())
-            .unwrap_or("https://t.me/+AAAAAAAAAAAAAAAAAAAAAA")
+            .unwrap_or(made)
             .to_owned()
     }
 }

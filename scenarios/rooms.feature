@@ -17,13 +17,21 @@ Feature: Looking after groups, channels and folders
   @needs:groupAdmin @needs:members @needs:moderation
   Scenario: B becomes an admin, a member again, and is removed
     Given A has the group "Own group" of its own with B in it
+    When A makes B an admin of the group "Own group"
+    Then B is an admin of the group "Own group"
+    When A makes B a plain member of the group "Own group"
+    Then B is a member of the group "Own group"
+    When A removes B from the group "Own group"
+    Then B is not in the group "Own group"
+
+  @needs:groupAdmin @needs:members @needs:moderation @needs:memberTags @needs:adminLog
+  Scenario: An admin has words beside the name, and what admins do is told
+    Given A has the group "Own group" of its own with B in it
     When A makes B an admin of the group "Own group" called "cook"
     Then B is an admin of the group "Own group" called "cook"
     And the recent actions in the group "Own group" name B
     When A makes B a plain member of the group "Own group"
     Then B is a member of the group "Own group"
-    When A removes B from the group "Own group"
-    Then B is not in the group "Own group"
 
   @needs:groupAdmin @needs:editChat
   Scenario: A group gets another name
@@ -44,6 +52,12 @@ Feature: Looking after groups, channels and folders
     Then B is a member of the group "Own group"
     When A ends that invite link of the group "Own group"
     Then that invite link of the group "Own group" has ended
+
+  @needs:groupAdmin @needs:inviteLinks @needs:join
+  Scenario: A link into a group says where it leads
+    Given A has the group "Own group" of its own with B in it
+    When A opens the invite link to the group "Own group"
+    Then A is shown the title "Own group" and its member count
 
   @needs:groupAdmin @needs:clearHistory @needs:clearForAll
   Scenario: A group's history is cleared for everyone

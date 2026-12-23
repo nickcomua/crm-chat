@@ -248,7 +248,9 @@ pub(crate) fn preview(account: &str, chat: &model::Chat) -> core::ChatPreview {
         carriage: None,
         read_inbox: String::new(),
         reactions: 0,
-        closed: (chat.kind == model::ChatKind::Channel).then_some(core::Closed::AdminsOnly),
+        closed: chat
+            .closed
+            .or((chat.kind == model::ChatKind::Channel).then_some(core::Closed::AdminsOnly)),
         badge: None,
         sim: None,
     }
@@ -525,6 +527,9 @@ impl Live {
                 media: None,
                 poll: None,
                 link_preview: None,
+            }],
+            Update::Rules { chat_id } => vec![core::LiveEvent::Rules {
+                chat_id: namespaced(id, &chat_id),
             }],
             Update::Pinned {
                 chat_id,
@@ -1882,6 +1887,8 @@ mod tests {
     fn a_chat_row() {
         let chat = model::Chat {
             photo: Some(7),
+            closed: None,
+            mentions: 0,
             auto_delete: 0,
             id: "15552223333@s.whatsapp.net".into(),
             title: "Sam".into(),

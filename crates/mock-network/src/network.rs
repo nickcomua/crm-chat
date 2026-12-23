@@ -2975,6 +2975,15 @@ impl Comments for MockNetwork {
 
 #[async_trait]
 impl Joining for MockNetwork {
+    /// The mock's links are Telegram's, whatever network it poses as.
+    fn link_hosts(&self) -> &'static [&'static str] {
+        &["t.me", "telegram.me", "telegram.dog", "tg:"]
+    }
+
+    fn opens_channels(&self) -> bool {
+        self.has(v::PUBLIC_CHANNELS)
+    }
+
     fn makes_channels(&self) -> bool {
         true
     }

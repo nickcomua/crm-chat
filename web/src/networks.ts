@@ -289,6 +289,18 @@ export const FEATURES = [
   'mediaTimer',
   // A die, dart or ball thrown by sending its emoji.
   'dice',
+  // A wait between two messages of a group's plain member.
+  'slowMode',
+  // One member limited, or kept out for good.
+  'limitMembers',
+  // What each admin may do, chosen one by one.
+  'adminRights',
+  // Words beside a member's name.
+  'memberTags',
+  // What a chat's admins did lately.
+  'adminLog',
+  // Several invite links, each with a name, an end and a limit.
+  'manyLinks',
 ] as const
 export const Feature = Schema.Literals(FEATURES)
 export type Feature = typeof Feature.Type
@@ -316,6 +328,8 @@ export const ReportedFeatures = Schema.Struct({
   /** The times Auto-delete offers, in seconds, besides "off". */
   autoDeleteTimes: Schema.optional(Schema.Array(Schema.Number)),
   markup: Schema.optional(Markup),
+  /** Where its own links lead: hosts, and schemes with their colon. */
+  linkHosts: Schema.optional(Schema.Array(Schema.String)),
 })
 export type ReportedFeatures = typeof ReportedFeatures.Type
 
@@ -367,8 +381,16 @@ const ownFeatures: Readonly<Record<Network, ReadonlyArray<Feature>>> = {
     'ownPhotos',
     'ownBio',
     'groupMembers',
+    'writeRules',
+    'moderation',
+    'members',
+    'editChat',
+    'inviteLinks',
+    'clearHistory',
     'stories',
+    'suggestMentions',
     'anyReaction',
+    'linkCard',
   ],
   // Instagram: voice messages, pinning, muting, marking chats unread, message
   // requests, deleting (hiding) chats, its groups, people and follows, profile
@@ -557,6 +579,34 @@ export const markupOf = (
   reported.find(row => row.network === network)?.markup ??
   ownMarkup[network] ??
   'plain'
+
+const ownLinkHosts: Partial<Record<Network, ReadonlyArray<string>>> = {
+  telegram: ['t.me', 'telegram.me', 'telegram.dog', 'tg:'],
+  whatsapp: ['chat.whatsapp.com', 'wa.me', 'api.whatsapp.com', 'whatsapp:'],
+}
+
+/**
+ * The network whose link this is, which its client opens in the app: a link
+ * to a chat, a person or a post. The client decides what one leads to; the
+ * page opens every other link outside.
+ */
+export const networkOfLink = (
+  url: string,
+  reported: ReadonlyArray<ReportedFeatures> = [],
+): Network | undefined => {
+  const [, scheme, host] =
+    /^\s*(?:([a-z][a-z\d+.-]*:)(?:\/\/)?)?(?:www\.)?([^/?#\s]*)/i.exec(url) ??
+    []
+  const at = (scheme ?? 'https:').toLowerCase()
+  const leads = /^https?:$/.test(at) ? (host ?? '').toLowerCase() : at
+  return NETWORKS.find(network =>
+    (
+      reported.find(row => row.network === network)?.linkHosts ??
+      ownLinkHosts[network] ??
+      []
+    ).includes(leads),
+  )
+}
 
 /** Whether a network has one of the page's actions. */
 export const can = (

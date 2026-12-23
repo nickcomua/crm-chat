@@ -8,7 +8,7 @@ Feature: What may be written where
     Given A has a chat with B
     And A is online
 
-  @needs:join @needs:moderation
+  @needs:join @needs:publicChannels @needs:moderation
   Scenario: An admin who may post writes in a channel
     Given A is in the channel "Test channel"
     When B makes A a plain member of the channel "Test channel"
@@ -28,7 +28,7 @@ Feature: What may be written where
     And A sends "allowed again" to the group "Quiet group"
     Then B receives "allowed again" in the group "Quiet group"
 
-  @needs:groupAdmin @needs:moderation
+  @needs:groupAdmin @needs:moderation @needs:kindRights
   Scenario: A group that takes no photos still takes text
     Given A is a plain member of B's group "Quiet group"
     When B lets nobody send photos in the group "Quiet group"
@@ -37,7 +37,7 @@ Feature: What may be written where
     Then B receives "only words" in the group "Quiet group"
     When B lets everyone write in the group "Quiet group"
 
-  @needs:groupAdmin @needs:moderation
+  @needs:groupAdmin @needs:moderation @needs:slowMode
   Scenario: Slow mode makes the next message wait
     Given A is a plain member of B's group "Quiet group"
     When B sets slow mode of 10 seconds in the group "Quiet group"

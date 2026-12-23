@@ -93,6 +93,10 @@ pub struct Chat {
     /// The file number of its picture; `None` when it has none.
     #[serde(default)]
     pub photo: Option<i64>,
+    /// Why this account cannot write there: a group only admins write in,
+    /// or one it is no longer in.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub closed: Option<crm_chat_core::Closed>,
 }
 
 fn no_receipt() -> Receipt {
@@ -442,6 +446,10 @@ pub enum Update {
     /// A chat-list row changed or is new.
     Chat {
         chat: Chat,
+    },
+    /// What this account may write in a chat changed.
+    Rules {
+        chat_id: String,
     },
     /// A chat left the list (deleted on another device, or merged into the
     /// same person's chat under their phone number).

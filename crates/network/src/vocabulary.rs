@@ -68,6 +68,14 @@
 //! | `speechToText` | [`SpeechToText`](crate::SpeechToText) | yes |
 //! | `writeRules` | [`WriteRules`](crate::WriteRules) | yes |
 //! | `moderation` | [`Moderation`](crate::Moderation) | yes |
+//! | `slowMode` | [`Moderation::slows`](crate::Moderation::slows) | yes |
+//! | `kindRights` | [`Moderation::refuses_kinds`](crate::Moderation::refuses_kinds) | |
+//! | `limitMembers` | [`Moderation::limits_members`](crate::Moderation::limits_members) | yes |
+//! | `adminRights` | [`Moderation::chooses_rights`](crate::Moderation::chooses_rights) | yes |
+//! | `memberTags` | [`Moderation::tags_members`](crate::Moderation::tags_members) | yes |
+//! | `adminLog` | [`Moderation::logs_admins`](crate::Moderation::logs_admins) | yes |
+//! | `manyLinks` | [`InviteLinks::many_links`](crate::InviteLinks::many_links) | yes |
+//! | `publicChannels` | [`Joining::opens_channels`](crate::Joining::opens_channels) | |
 //! | `newChannel` | [`Joining::makes_channels`](crate::Joining::makes_channels) | yes |
 //! | `members` | [`Members`](crate::Members) | yes |
 //! | `editChat` | [`EditChat`](crate::EditChat) | yes |
@@ -181,7 +189,7 @@ use std::collections::BTreeSet;
 
 use crm_chat_core::{MediaKind, UnseenKind};
 
-use crate::{LoginKind, Network, LARGE_FILE};
+use crate::{LoginKind, Moderation, Network, LARGE_FILE};
 
 pub const EDIT: &str = "edit";
 pub const DELETE: &str = "delete";
@@ -240,6 +248,14 @@ pub const SIM_CARDS: &str = "simCards";
 pub const SPEECH_TO_TEXT: &str = "speechToText";
 pub const WRITE_RULES: &str = "writeRules";
 pub const MODERATION: &str = "moderation";
+pub const SLOW_MODE: &str = "slowMode";
+pub const KIND_RIGHTS: &str = "kindRights";
+pub const LIMIT_MEMBERS: &str = "limitMembers";
+pub const ADMIN_RIGHTS: &str = "adminRights";
+pub const MEMBER_TAGS: &str = "memberTags";
+pub const ADMIN_LOG: &str = "adminLog";
+pub const MANY_LINKS: &str = "manyLinks";
+pub const PUBLIC_CHANNELS: &str = "publicChannels";
 pub const NEW_CHANNEL: &str = "newChannel";
 pub const MEMBERS: &str = "members";
 pub const EDIT_CHAT: &str = "editChat";
@@ -491,6 +507,14 @@ pub const ALL: &[&str] = &[
     SERVICE_LINES,
     CLEAR_FOR_ALL,
     EDIT_CAPTION,
+    SLOW_MODE,
+    KIND_RIGHTS,
+    LIMIT_MEMBERS,
+    ADMIN_RIGHTS,
+    MEMBER_TAGS,
+    ADMIN_LOG,
+    MANY_LINKS,
+    PUBLIC_CHANNELS,
     GHOST,
     HIDE_ONLINE,
     PHOTOS,
@@ -620,6 +644,12 @@ pub const PAGE_FEATURES: &[&str] = &[
     VIEW_ONCE,
     MEDIA_TIMER,
     DICE,
+    SLOW_MODE,
+    LIMIT_MEMBERS,
+    ADMIN_RIGHTS,
+    MEMBER_TAGS,
+    ADMIN_LOG,
+    MANY_LINKS,
 ];
 
 /// The capabilities a network has, by name.
@@ -635,6 +665,9 @@ impl Capabilities {
             network
                 .unseen_marks()
                 .is_some_and(|marks| marks.unseen_kinds().contains(&kind))
+        };
+        let runs = |ask: &dyn Fn(&dyn Moderation) -> bool| {
+            network.moderation().is_some_and(|running| ask(running))
         };
         let pairs = [
             (EDIT, network.edits().is_some()),
@@ -811,6 +844,22 @@ impl Capabilities {
                 network
                     .clears_history()
                     .is_some_and(|clears| clears.for_everyone()),
+            ),
+            (SLOW_MODE, runs(&|r| r.slows())),
+            (KIND_RIGHTS, runs(&|r| r.refuses_kinds())),
+            (LIMIT_MEMBERS, runs(&|r| r.limits_members())),
+            (ADMIN_RIGHTS, runs(&|r| r.chooses_rights())),
+            (MEMBER_TAGS, runs(&|r| r.tags_members())),
+            (ADMIN_LOG, runs(&|r| r.logs_admins())),
+            (
+                MANY_LINKS,
+                network.invites().is_some_and(|links| links.many_links()),
+            ),
+            (
+                PUBLIC_CHANNELS,
+                network
+                    .joining()
+                    .is_some_and(|joining| joining.opens_channels()),
             ),
             (GHOST, network.ghost()),
             (

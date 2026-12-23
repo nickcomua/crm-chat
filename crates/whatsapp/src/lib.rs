@@ -41,6 +41,7 @@ mod progress;
 mod push;
 pub mod qr;
 mod renewal;
+mod rooms;
 mod search;
 mod service;
 mod session;
@@ -485,7 +486,7 @@ impl WhatsApp {
             Some(context) => wa::Message::text_with_context(text, context),
             None => wa::Message::text(text),
         };
-        self.inner.may_send(Some(chat_id))?;
+        self.inner.may_write(chat_id)?;
         let id = self.put_card(chat_id, &mut message, link).await;
         let sent = self.send_as(chat_id, message, id).await?;
         // What was typed is sent: the chat's draft goes, as on the phone.
@@ -1319,7 +1320,7 @@ impl WhatsApp {
         data: Vec<u8>,
         media_type: MediaType,
     ) -> Result<(MessageId, whatsapp_rust::upload::UploadResponse), Error> {
-        self.inner.may_send(Some(chat_id))?;
+        self.inner.may_write(chat_id)?;
         let client = self.ready_client().await?;
         let id = client.generate_message_id();
         let file_id = self
@@ -1375,7 +1376,7 @@ impl WhatsApp {
         let own = self.inner.own();
         let kind =
             ids::chat_kind(&jid, &own.jids()).ok_or_else(|| Error::NoChat(chat_id.to_owned()))?;
-        self.inner.may_send(Some(chat_id))?;
+        self.inner.may_write(chat_id)?;
         // A first message to a person makes the dialog.
         self.inner
             .store

@@ -1154,6 +1154,9 @@ impl Comments for Everything {
 
 #[async_trait]
 impl Joining for Everything {
+    fn link_hosts(&self) -> &'static [&'static str] {
+        &["everything.example"]
+    }
     async fn membership(&self, _: &str, _: &str) -> Result<Membership> {
         Err(no())
     }

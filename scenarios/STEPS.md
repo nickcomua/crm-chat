@@ -650,12 +650,13 @@ one has no tags, log or links that ask.
 | `A has the group {text} of its own with B in it` / `A has the forum {text} of its own` | `Joining::create_chat` and `add_member` (else `GroupAdmin::create_group`) / `Forums::create_forum` | the mock's `own_group` with `owner: "a"` |
 | `A has the channel {text} of its own` | `Joining::create_chat` | Menu → New channel |
 | `the group {text} has {n} members` | `Members::members` | the Members panel, and the header's words |
-| `B is a member of the group {text}` / `B is an admin of the group {text} called {text}` / `B is not in the group {text}` | B's `Member::role` and `tag` there | B's row in the Members panel |
-| `A makes B an admin of the group {text} called {text}` / `A makes B a plain member of the group {text}` / `A removes B from the group {text}` | `Moderation::set_role`, `set_tag` | "Change B" in the Members panel |
+| `B is a member of the group {text}` / `B is an admin of the group {text}` / `B is an admin of the group {text} called {text}` / `B is not in the group {text}` | B's `Member::role` and `tag` there | B's row in the Members panel |
+| `A makes B an admin of the group {text}` / `A makes B an admin of the group {text} called {text}` / `A makes B a plain member of the group {text}` / `A removes B from the group {text}` | `Moderation::set_role`, `set_tag` | "Change B" in the Members panel |
 | `the recent actions in the group {text} name B` | `Moderation::admin_log` | the Recent actions panel |
 | `A puts {text} before the name of the group {text}` / `A takes {text} off the name of the group {text}` | `EditChat::set_title` | Edit group |
 | `B sees {text} before the name of the group {text}` / `B sees the group {text} by its old name` | the title in B's chat list | the open chat's title, and the mock's |
 | `A makes an invite link to the group {text} that asks` / `A ends that invite link of the group {text}` | `InviteLinks::make_link`, `end_link` | the Invite links panel |
+| `A opens the invite link to the group {text}` | `Joining::invite_link`, then `open_link` | open the group's link from a message |
 | `B asks to join the group {text} by that link` | B's `Joining::join_by_invite` answers `Requested` | the mock's `ask_to_join` |
 | `B is among those who ask to join the group {text}` / `A lets B into the group {text}` | `InviteLinks::join_asks`, `answer_ask` | the Requests to join panel |
 | `that invite link of the group {text} has ended` | `InviteLinks::invite_links` | the mock's `room` |
@@ -767,6 +768,14 @@ From the vocabulary:
 | `deleteChat` | delete a chat (for the other side too where the row says it can), leave a group | `DeleteChats` |
 | `writeRules` | say what this account may write in a chat: nothing, not this kind, slow mode's wait | `WriteRules` |
 | `moderation` | change what others may do in a group or channel: make an admin, limit, remove, slow mode | `Moderation` |
+| `slowMode` | make plain members wait between two messages | `Moderation::slows` |
+| `kindRights` | refuse plain members one kind of message and leave them the others | `Moderation::refuses_kinds` |
+| `limitMembers` | limit one member, or keep them out for good | `Moderation::limits_members` |
+| `adminRights` | choose what each admin may do | `Moderation::chooses_rights` |
+| `memberTags` | put words beside a member's name | `Moderation::tags_members` |
+| `adminLog` | tell what the chat's admins did lately | `Moderation::logs_admins` |
+| `manyLinks` | several invite links to a chat, each with a name, an end and a limit | `InviteLinks::many_links` |
+| `publicChannels` | open a public channel by its link and join it | `Joining::opens_channels` |
 | `members` | list who is in a group or channel and what they are there | `Members` |
 | `editChat` | change a group's or channel's name | `EditChat` |
 | `inviteLinks` | make, change and end invite links, answer those who ask to join | `InviteLinks` |

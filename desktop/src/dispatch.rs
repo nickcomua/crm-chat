@@ -1278,6 +1278,9 @@ pub(crate) struct NetworkFeatures {
     pub(crate) auto_delete_times: &'static [i32],
     /// The marks its texts take (`Markup::name`).
     pub(crate) markup: &'static str,
+    /// Where its own links lead (`Joining::link_hosts`).
+    #[serde(rename = "linkHosts", skip_serializing_if = "<[&str]>::is_empty")]
+    pub(crate) link_hosts: &'static [&'static str],
 }
 
 /// What a network can do, read off the trait.
@@ -1291,6 +1294,9 @@ pub(crate) fn features_of(network: &dyn Network) -> NetworkFeatures {
             .auto_delete()
             .map_or(&[], |auto| auto.auto_delete_times()),
         markup: network.markup().name(),
+        link_hosts: network
+            .joining()
+            .map_or(&[], |joining| joining.link_hosts()),
     }
 }
 

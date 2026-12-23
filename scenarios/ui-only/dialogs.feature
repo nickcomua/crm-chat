@@ -42,7 +42,7 @@ Feature: Polls, scheduling and channels as the page shows them
     And the header shows Scheduled messages
     And the Scheduled messages list shows "options" with its time
 
-  @needs:join
+  @needs:join @needs:publicChannels
   Scenario: A channel A is not in has Join in place of the message field
     Given A is not in the channel "Test channel"
     When A opens the link to the channel "Test channel"

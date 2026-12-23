@@ -1209,6 +1209,10 @@ impl Comments for Telegram {
 #[cfg_attr(not(target_os = "emscripten"), crm_chat_network::async_trait)]
 #[cfg_attr(target_os = "emscripten", crm_chat_network::async_trait(?Send))]
 impl Joining for Telegram {
+    fn link_hosts(&self) -> &'static [&'static str] {
+        &["t.me", "telegram.me", "telegram.dog", "tg:"]
+    }
+
     fn makes_channels(&self) -> bool {
         true
     }

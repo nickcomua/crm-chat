@@ -15,6 +15,7 @@ use rusqlite::{params, Connection, OptionalExtension};
 use whatsapp_rust::serde_json;
 
 use crate::model::{ChatKind, Receipt};
+use crate::rooms::Place;
 
 /// Older versions of this schema are not migrated: a changed schema means
 /// linking the device again (the project is early; see the owner's rule on
@@ -139,6 +140,13 @@ CREATE TABLE IF NOT EXISTS pin (
     until INTEGER NOT NULL,
     at INTEGER NOT NULL,
     PRIMARY KEY (chat, message)
+) WITHOUT ROWID;
+-- Groups: whether only admins write in one (`quiet`), and what this account
+-- is there (`rooms.rs`: 1 a member, 2 an admin, 3 out of it).
+CREATE TABLE IF NOT EXISTS room (
+    chat TEXT PRIMARY KEY,
+    quiet INTEGER NOT NULL,
+    place INTEGER NOT NULL
 ) WITHOUT ROWID;
 -- What happened, for the messages without a body (`service.rs`), as JSON;
 -- `loud` where it is the chat's last message.
@@ -415,6 +423,7 @@ impl Db<'_> {
         self.0
             .execute("DELETE FROM service WHERE chat = ?1", [id])?;
         self.0.execute("DELETE FROM pin WHERE chat = ?1", [id])?;
+        self.0.execute("DELETE FROM room WHERE chat = ?1", [id])?;
         self.0
             .execute("DELETE FROM reaction WHERE chat = ?1", [id])?;
         self.0
@@ -949,6 +958,41 @@ impl Db<'_> {
         )?;
         let rows = statement.query_map(params![chat, now], |row| row.get(0))?;
         rows.collect()
+    }
+
+    /// Whether only admins write in a group, and what this account is
+    /// there.
+    pub fn room(&self, chat: &str) -> rusqlite::Result<(bool, Place)> {
+        let mut statement = self
+            .0
+            .prepare_cached("SELECT quiet, place FROM room WHERE chat = ?1")?;
+        let kept: Option<(bool, i64)> = statement
+            .query_row([chat], |row| Ok((row.get(0)?, row.get(1)?)))
+            .optional()?;
+        Ok(kept.map_or((false, Place::Unknown), |(quiet, place)| {
+            let place = match place {
+                1 => Place::Member,
+                2 => Place::Admin,
+                3 => Place::Out,
+                _ => Place::Unknown,
+            };
+            (quiet, place)
+        }))
+    }
+
+    pub fn set_room(&self, chat: &str, quiet: bool, place: Place) -> rusqlite::Result<()> {
+        let place = match place {
+            Place::Unknown => 0,
+            Place::Member => 1,
+            Place::Admin => 2,
+            Place::Out => 3,
+        };
+        self.0.execute(
+            "INSERT INTO room (chat, quiet, place) VALUES (?1, ?2, ?3) \
+             ON CONFLICT (chat) DO UPDATE SET quiet = ?2, place = ?3",
+            params![chat, quiet, place],
+        )?;
+        Ok(())
     }
 
     // --- Reactions ---

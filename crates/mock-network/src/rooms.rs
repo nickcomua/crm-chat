@@ -24,7 +24,8 @@ use crm_chat_core::{
     NamedChats, Role, Roster, Sender, ServiceEvent, TopicIcon,
 };
 use crm_chat_network::{
-    user_id, ClearHistory, EditChat, EditFolders, Error, InviteLinks, Members, Related, Result,
+    user_id, ClearHistory, EditChat, EditFolders, Error, InviteLinks, Joining, Members, Related,
+    Result,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
@@ -602,7 +603,16 @@ impl InviteLinks for MockNetwork {
         })
     }
 
+    fn many_links(&self) -> bool {
+        self.has(crm_chat_network::vocabulary::MANY_LINKS)
+    }
+
     async fn make_link(&self, id: &str, chat_id: &str, rules: &LinkRules) -> Result<InviteLink> {
+        if !self.many_links() {
+            // The one there is, by the new rule.
+            let main = self.invite_link(id, chat_id).await?;
+            return self.change_link(id, chat_id, &main, rules).await;
+        }
         let text = "made an invite link".to_owned();
         self.keeping(id, chat_id, AdminRight::Invite, text, |state, key| {
             let chat = state.chat_mut(key)?;
@@ -625,12 +635,20 @@ impl InviteLinks for MockNetwork {
         rules: &LinkRules,
     ) -> Result<InviteLink> {
         let text = "changed an invite link".to_owned();
+        let one = !self.many_links();
+        if one && (rules.expires != 0 || rules.limit != 0) {
+            return Err(Error::unsupported("manyLinks"));
+        }
         self.keeping(id, chat_id, AdminRight::Invite, text, |state, key| {
             let links = &mut state.chat_mut(key)?.room.links;
             let known = links.iter_mut().find(|known| known.link == link);
-            let known = known.filter(|known| !known.main && !known.ended);
+            let known = known.filter(|known| (one || !known.main) && !known.ended);
             let known = known.ok_or_else(|| Error::new("INVITE_HASH_INVALID"))?;
-            ruled(known, rules)?;
+            if one {
+                known.asks = rules.asks;
+            } else {
+                ruled(known, rules)?;
+            }
             Ok(known.clone())
         })
     }

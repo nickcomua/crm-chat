@@ -796,6 +796,17 @@ pub trait Joining: MaybeSendSync {
     /// What a link in a message opens: a chat, a message, an invite.
     async fn open_link(&self, id: &str, url: &str) -> Result<LinkTarget>;
 
+    /// Where the links [`open_link`](Self::open_link) knows lead: hosts
+    /// (`t.me`), and schemes with their colon (`tg:`). The page opens every
+    /// other link outside the app.
+    fn link_hosts(&self) -> &'static [&'static str];
+
+    /// Whether channels anyone may join open by their public link
+    /// (`publicChannels`). By default they do.
+    fn opens_channels(&self) -> bool {
+        true
+    }
+
     async fn join_chat(&self, id: &str, chat_id: &str) -> Result<Joined>;
 
     async fn join_by_invite(&self, id: &str, link: &str) -> Result<Joined>;

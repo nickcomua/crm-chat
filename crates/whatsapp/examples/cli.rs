@@ -344,6 +344,7 @@ fn print_update(update: &Update) {
             chat_id,
             message_ids,
         } => println!("[{chat_id}] played: {}", message_ids.join(", ")),
+        Update::Rules { chat_id } => println!("[{chat_id}] what may be written changed"),
         Update::Pinned {
             chat_id,
             message_id,

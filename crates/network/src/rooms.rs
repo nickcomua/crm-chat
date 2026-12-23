@@ -63,6 +63,14 @@ pub trait InviteLinks: MaybeSendSync {
     /// last.
     async fn invite_links(&self, id: &str, chat_id: &str) -> Result<Vec<InviteLink>>;
 
+    /// Whether a chat has several links, each with a name, an end and a
+    /// limit of its own (`manyLinks`). Otherwise it has one, and whether an
+    /// admin lets each one in is all there is to change of it. By default
+    /// it has.
+    fn many_links(&self) -> bool {
+        true
+    }
+
     async fn make_link(&self, id: &str, chat_id: &str, rules: &LinkRules) -> Result<InviteLink>;
 
     async fn change_link(

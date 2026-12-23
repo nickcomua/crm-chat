@@ -35,15 +35,14 @@ import {
   type Membership,
   type Requests,
   chatMembership,
-  isTelegramLink,
   joinByInvite,
   joinChat,
   messageRequests,
-  openTelegramLink,
+  openNetworkLink,
 } from './joinLink'
 import type { Model } from './main'
 import { Message } from './message'
-import { accountOfChat, selectedNetwork } from './networks'
+import { accountOfChat, networkOfLink, selectedNetwork } from './networks'
 import { acceptRequest } from './people'
 import { askingCount, askingList } from './peopleView'
 import { emojiText } from './richText'
@@ -76,7 +75,7 @@ export const OpenTelegramLink = Command.make(
   'OpenTelegramLink',
   { args: { accountId: Schema.String, url: Schema.String } },
   ({ accountId, url }) =>
-    Effect.tryPromise(() => openTelegramLink(accountId, url)).pipe(
+    Effect.tryPromise(() => openNetworkLink(accountId, url)).pipe(
       Effect.match({
         onSuccess: target =>
           Message.FoundLinkTarget({ accountId, url, target }),
@@ -212,27 +211,29 @@ export const startRequests = (step: Step): Step => {
         )
 }
 
-/** Asks the account's client what a Telegram link leads to. */
+/** Asks the account's client what a link of its network leads to. */
 export const openLink = (step: Step, accountId: string, url: string): Step =>
   step.run(OpenTelegramLink.make({ accountId, url }))
 
 /**
- * A tapped link: Telegram's open in the app (the client says what each
- * leads to), any other outside. In a Telegram chat the chat's account
- * opens it; in another network's, the Telegram account, or the one picked
- * of several.
+ * A tapped link: one of a network with an account here opens in the app
+ * (its client says what it leads to), any other outside. In a chat of that
+ * network the chat's account opens it; elsewhere the network's account, or
+ * the one picked of several.
  */
 export const clickedLink = ($: Step, url: string): Step => {
   const { model } = $
-  const telegram =
-    isTelegramLink(url) && !model.fixturePreview
-      ? shownAccounts(model).filter(account => account.network === 'telegram')
-      : []
-  return telegram.length === 0
+  const network = model.fixturePreview
+    ? undefined
+    : networkOfLink(url, model.reportedFeatures)
+  const accounts = shownAccounts(model).filter(
+    account => account.network === network,
+  )
+  return accounts.length === 0
     ? $.run(OpenLink.make({ url }))
-    : selectedNetwork(model) === 'telegram' && model.selectedAccountId !== ''
+    : selectedNetwork(model) === network && model.selectedAccountId !== ''
       ? openLink($, model.selectedAccountId, url)
-      : forAccount($, { _tag: 'Link', url }, telegram, (step, accountId) =>
+      : forAccount($, { _tag: 'Link', url }, accounts, (step, accountId) =>
           openLink(step, accountId, url),
         )
 }
