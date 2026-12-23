@@ -89,6 +89,12 @@ pub trait InviteLinks: MaybeSendSync {
 pub trait ClearHistory: MaybeSendSync {
     async fn clear_rule(&self, id: &str, chat_id: &str) -> Result<ClearRule>;
 
+    /// Whether some chats can be emptied for everyone in them
+    /// (`clearForAll`); [`clear_rule`](Self::clear_rule) says which.
+    fn for_everyone(&self) -> bool {
+        true
+    }
+
     /// Deletes what was written from `from` to `to` (Unix seconds, both in
     /// it); 0 and 0 is all of it. It cannot be taken back.
     async fn clear_history(

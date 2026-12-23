@@ -1461,6 +1461,23 @@ mod tests {
     }
 
     #[test]
+    fn a_cleared_chat_keeps_what_others_deleted_and_what_is_newer() {
+        Store::memory()
+            .write(|db| {
+                db.ensure_chat("c", ChatKind::Dialog)?;
+                for (id, ts) in [("a", 1), ("b", 2), ("d", 3)] {
+                    db.insert_message(&message("c", id, ts))?;
+                }
+                db.mark_deleted("c", &["a".to_owned()])?;
+                assert_eq!(db.clear_chat("c", 2)?, ["b"]);
+                assert!(db.chat("c")?.is_some());
+                assert_eq!(db.page("c", None, 9)?.len(), 2);
+                Ok(())
+            })
+            .unwrap();
+    }
+
+    #[test]
     fn of_chats_active_in_one_second_the_latest_is_first() {
         let store = Store::memory();
         store

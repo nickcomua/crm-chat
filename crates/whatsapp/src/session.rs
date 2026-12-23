@@ -824,6 +824,7 @@ impl EventHandler for Forward {
             EventKind::Messages,
             EventKind::Receipt,
             EventKind::GroupUpdate,
+            EventKind::ClearChatUpdate,
             EventKind::IncomingCall,
             EventKind::MissedCall,
             EventKind::CallEndedElsewhere,

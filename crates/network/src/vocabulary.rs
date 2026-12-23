@@ -73,6 +73,7 @@
 //! | `editChat` | [`EditChat`](crate::EditChat) | yes |
 //! | `inviteLinks` | [`InviteLinks`](crate::InviteLinks) | yes |
 //! | `clearHistory` | [`ClearHistory`](crate::ClearHistory) | yes |
+//! | `clearForAll` | [`ClearHistory::for_everyone`](crate::ClearHistory::for_everyone) | no |
 //! | `editFolders` | [`EditFolders`](crate::EditFolders) | yes |
 //! | `related` | [`Related`](crate::Related) | yes |
 //! | `orderPins` | [`PinChats::orders`](crate::PinChats::orders) | yes |
@@ -232,6 +233,7 @@ pub const MEMBERS: &str = "members";
 pub const EDIT_CHAT: &str = "editChat";
 pub const INVITE_LINKS: &str = "inviteLinks";
 pub const CLEAR_HISTORY: &str = "clearHistory";
+pub const CLEAR_FOR_ALL: &str = "clearForAll";
 pub const EDIT_FOLDERS: &str = "editFolders";
 pub const RELATED: &str = "related";
 pub const ORDER_PINS: &str = "orderPins";
@@ -452,6 +454,7 @@ pub const ALL: &[&str] = &[
     DICE,
     SILENT,
     SERVICE_LINES,
+    CLEAR_FOR_ALL,
     GHOST,
     HIDE_ONLINE,
     PHOTOS,
@@ -736,6 +739,12 @@ impl Capabilities {
             (DICE, !network.dice().is_empty()),
             (SILENT, network.sends_silently()),
             (SERVICE_LINES, network.tells_service()),
+            (
+                CLEAR_FOR_ALL,
+                network
+                    .clears_history()
+                    .is_some_and(|clears| clears.for_everyone()),
+            ),
             (GHOST, network.ghost()),
             (
                 HIDE_ONLINE,

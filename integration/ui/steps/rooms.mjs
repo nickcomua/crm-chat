@@ -268,6 +268,13 @@ export const roomSteps = [
     },
   ],
   [
+    'A clears the history of the group {text}',
+    async (w, a) => {
+      await openPanel(w, group(a.text(0)), 'Clear history')
+      await saved(w, 'Clear history', 'Clear')
+    },
+  ],
+  [
     'A clears the history of the group {text} for everyone',
     async (w, a) => {
       const dialog = await openPanel(w, group(a.text(0)), 'Clear history')

@@ -280,12 +280,13 @@ pub async fn link_ended(w: &mut World, a: Args) -> Result<()> {
     })
 }
 
-pub async fn clears(w: &mut World, a: Args) -> Result<()> {
+pub async fn clears(w: &mut World, a: Args, everyone: bool) -> Result<()> {
     let id = w.a_chat(&group(&a, 0)).await?;
     let clears = has(w.a.clears_history(), "clearHistory")?;
     let rule = clears.clear_rule(&w.aid, &id).await?;
-    ensure!(rule.everyone, "A may not clear it for everyone: {rule:?}");
-    clears.clear_history(&w.aid, &id, 0, 0, true).await?;
+    let may = if everyone { rule.everyone } else { rule.own };
+    ensure!(may, "A may not clear it (everyone: {everyone}): {rule:?}");
+    clears.clear_history(&w.aid, &id, 0, 0, everyone).await?;
     Ok(())
 }
 

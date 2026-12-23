@@ -415,6 +415,21 @@ pub fn apply(inner: &Arc<Inner>, client: &Arc<Client>, event: &Event) -> Result<
                 }
             })
         }
+        Event::ClearChatUpdate(clear) => {
+            let chat_id = inner
+                .store
+                .read(|db| view::chat_key(db, &clear.jid))
+                .map_err(store_error)?;
+            // What it covers; the time it was made where it does not say.
+            let until = clear
+                .action
+                .message_range
+                .as_option()
+                .and_then(|range| range.last_message_timestamp)
+                .filter(|ts| *ts > 0)
+                .map_or(clear.timestamp.as_secs(), crate::timers::seconds);
+            inner.cleared(&chat_id, until)
+        }
         Event::DeleteChatUpdate(delete) => {
             let removed = inner
                 .store
@@ -433,6 +448,36 @@ pub fn apply(inner: &Arc<Inner>, client: &Arc<Client>, event: &Event) -> Result<
             Ok(())
         }
         _ => Ok(()),
+    }
+}
+
+impl Inner {
+    /// A chat was emptied, here or on another device: its messages up to
+    /// `until` go, but for those kept after someone deleted them.
+    pub(crate) fn cleared(&self, chat_id: &str, until: i64) -> Result<(), Error> {
+        let updates = self
+            .store
+            .write(|db| {
+                let Some(mut chat) = db.chat(chat_id)? else {
+                    return Ok(Vec::new());
+                };
+                let gone = db.clear_chat(chat_id, until)?;
+                let left = db.newest_incoming(chat_id, i64::from(chat.unread))?.len();
+                chat.unread = chat.unread.min(u32::try_from(left).unwrap_or(u32::MAX));
+                db.put_chat(&chat)?;
+                let mut updates = vec![Update::Deleted {
+                    chat_id: chat_id.to_owned(),
+                    message_ids: gone,
+                    kept: false,
+                }];
+                updates.extend(chat_update(db, chat_id)?);
+                Ok(updates)
+            })
+            .map_err(store_error)?;
+        for update in updates {
+            self.emit(update);
+        }
+        Ok(())
     }
 }
 

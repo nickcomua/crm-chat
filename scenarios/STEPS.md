@@ -644,6 +644,7 @@ one has no tags, log or links that ask.
 | `B asks to join the group {text} by that link` | B's `Joining::join_by_invite` answers `Requested` | the mock's `ask_to_join` |
 | `B is among those who ask to join the group {text}` / `A lets B into the group {text}` | `InviteLinks::join_asks`, `answer_ask` | the Requests to join panel |
 | `that invite link of the group {text} has ended` | `InviteLinks::invite_links` | the mock's `room` |
+| `A clears the history of the group {text}` | `ClearHistory::clear_history` for A alone | Clear history, for everyone not ticked |
 | `A clears the history of the group {text} for everyone` / `neither A nor B has {text} in the group {text}` | `ClearHistory::clear_history`; both accounts' messages | Clear history; the page and B's view |
 | `A makes the topic {text} in the forum {text}` / `A renames the topic {text} in the forum {text} to {text}` / `the forum {text} has the topic {text}` | `Forums::create_topic`, `edit_topic`, `forum_topics` | New topic, "Change topic …" |
 | `A pins the topic {text} in the forum {text}` / `A closes the topic {text} in the forum {text}` / `the topic {text} in the forum {text} is pinned` / `… is closed` | `Forums::set_topic_pinned`, `set_topic_closed` | the topic's panel; the mock's `room` |
@@ -745,6 +746,7 @@ From the vocabulary:
 | `editChat` | change a group's or channel's name | `EditChat` |
 | `inviteLinks` | make, change and end invite links, answer those who ask to join | `InviteLinks` |
 | `clearHistory` | empty a chat, for everyone where it may, or some of its days | `ClearHistory` |
+| `clearForAll` | empty a chat for everyone in it | `ClearHistory::for_everyone` |
 | `editFolders` | make, change, order, share and delete folders | `EditFolders` |
 | `related` | name the groups shared with someone and channels like this one; keep a note about someone | `Related` |
 | `newChannel` | make a channel | `Joining::makes_channels` |

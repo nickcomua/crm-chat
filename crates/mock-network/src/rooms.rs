@@ -689,12 +689,17 @@ impl ClearHistory for MockNetwork {
             // chat, and a channel's readers cannot clear it.
             let dialog = chat.kind == ChatKind::Dialog;
             let owner = chat.owner == A;
+            let all = self.for_everyone();
             Ok(ClearRule {
                 own: chat.kind != ChatKind::Channel,
-                everyone: dialog || (owner && chat.kind != ChatKind::Saved),
-                days: dialog || chat.kind == ChatKind::Saved,
+                everyone: all && (dialog || (owner && chat.kind != ChatKind::Saved)),
+                days: all && (dialog || chat.kind == ChatKind::Saved),
             })
         })
+    }
+
+    fn for_everyone(&self) -> bool {
+        self.has(crm_chat_network::vocabulary::CLEAR_FOR_ALL)
     }
 
     async fn clear_history(

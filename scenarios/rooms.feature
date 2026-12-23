@@ -45,13 +45,22 @@ Feature: Looking after groups, channels and folders
     When A ends that invite link of the group "Own group"
     Then that invite link of the group "Own group" has ended
 
-  @needs:groupAdmin @needs:clearHistory
+  @needs:groupAdmin @needs:clearHistory @needs:clearForAll
   Scenario: A group's history is cleared for everyone
     Given A has the group "Own group" of its own with B in it
     When A sends "soon cleared" to the group "Own group"
     Then B receives "soon cleared" in the group "Own group"
     When A clears the history of the group "Own group" for everyone
     Then neither A nor B has "soon cleared" in the group "Own group"
+
+  @needs:groupAdmin @needs:clearHistory
+  Scenario: A group is emptied for A alone and stays in the list
+    Given A makes a group "Emptied by A" with B
+    When A sends "gone for A" to the group "Emptied by A"
+    Then B receives "gone for A" in the group "Emptied by A"
+    When A clears the history of the group "Emptied by A"
+    Then "gone for A" is gone from the group "Emptied by A"
+    And the group "Emptied by A" is in the chat list
 
   @needs:forums @needs:manageTopics
   Scenario: A forum's topic is made, renamed, pinned and closed

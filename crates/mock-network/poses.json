@@ -277,6 +277,7 @@
     "capabilities": [
       "archive",
       "autoDelete",
+      "clearHistory",
       "contacts",
       "delete",
       "deleteChat",

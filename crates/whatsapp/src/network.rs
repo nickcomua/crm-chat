@@ -30,18 +30,18 @@
 use std::time::Duration;
 
 use crm_chat_core::{
-    Account, Activity, AuthStep, BioText, Chat, ChatPreview, ChatProfile, Connection, Contact,
-    ContactMatch, Forward, ForwardTarget, FoundChat, FoundMessage, LiveEvent, MediaKind,
+    Account, Activity, AuthStep, BioText, Chat, ChatPreview, ChatProfile, ClearRule, Connection,
+    Contact, ContactMatch, Forward, ForwardTarget, FoundChat, FoundMessage, LiveEvent, MediaKind,
     MemberPage, Message, MessageActions, NewLocation, NewPoll, NoticeGroup, Person, PersonAction,
     PhotoPage, Presence, PushAddress, SendOptions, Sender, SharedCount, SharedKind, SharedPage,
     StickerItem, StickerPack, StickerSpec, Story, StoryAuthor, Upload,
 };
 use crm_chat_network::{
-    Archive, AutoDelete, Contacts, DeleteChats, DeletedMessages, Deletes, Edits, Error, Forwards,
-    GroupAdmin, GroupMembers, Jump, LinkCards, Locations, LoginInput, LoginKind, LoginMethod,
-    MarkUnread, Markup, MatchContacts, MessagePins, Mute, Network, OnlineStatus, OwnBio, OwnPhotos,
-    People, PinChats, Polls, ProfilePhotos, Profiles, Result, SavedMessages, Search, Stickers,
-    Stories, Typing,
+    Archive, AutoDelete, ClearHistory, Contacts, DeleteChats, DeletedMessages, Deletes, Edits,
+    Error, Forwards, GroupAdmin, GroupMembers, Jump, LinkCards, Locations, LoginInput, LoginKind,
+    LoginMethod, MarkUnread, Markup, MatchContacts, MessagePins, Mute, Network, OnlineStatus,
+    OwnBio, OwnPhotos, People, PinChats, Polls, ProfilePhotos, Profiles, Result, SavedMessages,
+    Search, Stickers, Stories, Typing,
 };
 
 use crate::page::{Accounts, MAX_UPLOAD_BYTES};
@@ -362,6 +362,10 @@ impl Network for Accounts {
     }
 
     fn online_status(&self) -> Option<&dyn OnlineStatus> {
+        Some(self)
+    }
+
+    fn clears_history(&self) -> Option<&dyn ClearHistory> {
         Some(self)
     }
 
@@ -916,6 +920,39 @@ impl OnlineStatus for Accounts {
 impl Typing for Accounts {
     async fn chat_action(&self, id: &str, chat_id: &str, action: Activity) -> Result<()> {
         Ok(Accounts::chat_action(self, id, chat_id, action).await?)
+    }
+}
+
+/// A chat is emptied on this account's devices only, and as a whole.
+#[cfg_attr(not(target_os = "emscripten"), crm_chat_network::async_trait)]
+#[cfg_attr(target_os = "emscripten", crm_chat_network::async_trait(?Send))]
+impl ClearHistory for Accounts {
+    async fn clear_rule(&self, _id: &str, chat_id: &str) -> Result<ClearRule> {
+        Ok(ClearRule {
+            own: !chat_id.ends_with("@newsletter"),
+            everyone: false,
+            days: false,
+        })
+    }
+
+    async fn clear_history(
+        &self,
+        id: &str,
+        chat_id: &str,
+        from: i64,
+        to: i64,
+        everyone: bool,
+    ) -> Result<()> {
+        if everyone || from != 0 || to != 0 {
+            return Err(Error::new(
+                "WhatsApp empties a whole chat, and for you only",
+            ));
+        }
+        Ok(Accounts::clear_chat(self, id, chat_id).await?)
+    }
+
+    fn for_everyone(&self) -> bool {
+        false
     }
 }
 
