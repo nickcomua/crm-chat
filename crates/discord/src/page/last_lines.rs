@@ -88,6 +88,7 @@ mod tests {
             muted: false,
             icon_url: None,
             recipient_ids: Vec::new(),
+            owner_id: None,
             topics: Vec::new(),
         }
     }
