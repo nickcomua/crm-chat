@@ -176,7 +176,7 @@ impl MockNetwork {
     }
 
     /// Whether the network it poses as has the capability (`poses`).
-    fn has(&self, name: &str) -> bool {
+    pub(crate) fn has(&self, name: &str) -> bool {
         poses::has(self.inner.pose, name)
     }
 
