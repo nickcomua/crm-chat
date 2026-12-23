@@ -109,13 +109,15 @@ const lastOwn = (model: Model): SentLine | undefined => {
   const newest =
     chatId === undefined
       ? undefined
-      : faceFor(model.faces, chatId).lines.findLast(
-          line =>
-            line.mine &&
-            line.deleted !== true &&
-            line.failed === undefined &&
-            line.service === undefined,
-        )
+      : [...faceFor(model.faces, chatId).lines]
+          .reverse()
+          .find(
+            line =>
+              line.mine &&
+              line.deleted !== true &&
+              line.failed === undefined &&
+              line.service === undefined,
+          )
   const last = openLines(model).find(line => line === newest)
   return last === undefined ||
     last.poll !== undefined ||
