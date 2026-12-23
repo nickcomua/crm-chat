@@ -1,5 +1,6 @@
 import * as Effect from 'effect/Effect'
 import * as Option from 'effect/Option'
+import * as Schema from 'effect/Schema'
 import { UiStruct } from 'effect/ui'
 import { HtmlLocator, HtmlScene } from 'effect/ui/html/testing'
 import { Story } from 'effect/ui/testing'
@@ -24,6 +25,7 @@ import {
   LoadTopic,
   LoadTopics,
   OpenComments,
+  TdTopic,
   baseChatId,
   inThread,
   isThread,
@@ -722,4 +724,26 @@ test('the network’s own count of a topic is taken as it says it', () => {
   // Without one: none once it is read to its newest message.
   expect(told({ readInbox: '4194303' })?.unread).toBe(2)
   expect(told({ readInbox: '4194304' })?.unread).toBe(0)
+})
+
+test('a topic as the network half sends it keeps how far it is read, and that its count may be too low', () => {
+  const sent = {
+    id: 4,
+    name: 'general',
+    color: 0,
+    pinned: false,
+    unread: 100,
+    unreadAtLeast: true,
+    mentions: 0,
+    order: '9000000000000000001',
+    readInbox: '1200000000000000001',
+    readOutbox: '0',
+    muted: false,
+  }
+  const read = Schema.decodeUnknownSync(TdTopic)(sent)
+  expect(topicFrom(read)).toMatchObject({
+    unread: 100,
+    unreadAtLeast: true,
+    readInbox: '1200000000000000001',
+  })
 })
