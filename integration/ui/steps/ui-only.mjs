@@ -642,7 +642,20 @@ export const uiOnly = [
   }],
   [/^the profile is closed$/u, async w => eventually(DEFAULT, async () => (await w.page.getByRole('complementary', { name: 'Profile' }).count()) === 0, 'the profile is closed')],
   [/^B has sent a GIF with no still$/u, async w => w.peer('b', 'send_media', { chat: 'direct', ...(await gifMedia()) })],
-  [/^A opens the profile of the chat with B$/u, async w => (await w.open(B_ROW), w.page.getByRole('button', { name: 'Chat info' }).click())],
+  ['A opens the profile of {chat}', async (w, a) => (await w.open(a.chat(0)), w.page.getByRole('button', { name: 'Chat info' }).click())],
+  [/^its members are listed, A as "You" and B$/u, async w => {
+    const members = w.page.getByRole('complementary', { name: 'Profile' }).getByRole('tabpanel', { name: 'Members' }).locator('.tg-member')
+    await eventually(DEFAULT, async () => {
+      const seen = (await members.allTextContents()).map(text => text.trim())
+      const others = seen.filter(text => !text.includes('You'))
+      return (seen.length > 1 && others.length === seen.length - 1 && others.some(text => text.includes(w.titleOf(B_ROW)))) || { seen }
+    }, 'the members are listed')
+    const box = await members.first().boundingBox()
+    const pane = await w.page.getByRole('complementary', { name: 'Profile' }).boundingBox()
+    if (box.x < pane.x || box.x + box.width > pane.x + pane.width + 1) throw new Error('a member is wider than the profile')
+  }],
+  [/^A chooses B among the members$/u, async w =>
+    w.page.getByRole('list', { name: 'Members' }).getByRole('button').filter({ hasText: w.titleOf(B_ROW) }).first().click()],
   [/^A opens the profile of A's own notes and chooses the chat with B$/u, async w => {
     await w.open({ kind: 'notes' })
     await w.page.getByRole('button', { name: 'Chat info' }).click()
@@ -830,6 +843,11 @@ export const uiOnly = [
   }],
   // Refused sends.
   [/^the network refuses A's next message$/u, async w => w.world('refuse_send', { error: 'The network said no' })],
+  [/^A's next message takes ([\d.]+) seconds to reach the network$/u, async (w, a) => w.world('slow_send', { seconds: Number(a.text(0)) })],
+  [/^the page says a message to B is back in the message field$/u, async w => eventually(20_000, async () => {
+    const said = (await w.pageText()).replaceAll(/\s+/gu, ' ')
+    return /The app closed before your message to .+ was (sent|scheduled)\. It is back in the message field\./u.test(said) ? true : { seen: said.slice(0, 300) }
+  }, 'the page says the message is back')],
   [/^the network refuses A's next message at once$/u, async w => w.world('refuse_send', { error: 'The network said no', atOnce: true })],
   [/^the network refuses A's next (edit|deletion|pin|reaction|bio)$/u, async (w, a) =>
     w.world('refuse', { what: { edit: 'edit', deletion: 'delete', pin: 'pin', reaction: 'react', bio: 'bio' }[a.text(0)], error: 'The network said no' })],
@@ -867,6 +885,13 @@ export const uiOnly = [
     }
   }],
   [/^the dialog is closed$/u, async w => eventually(DEFAULT, async () => (await w.page.locator('[role=dialog][aria-modal=true]').count()) === 0, 'the dialog closes')],
+  [/^the profile is open and no menu is$/u, async w => eventually(DEFAULT, async () => {
+    const seen = {
+      profile: await w.page.getByRole('complementary', { name: 'Profile' }).count(),
+      menus: await w.page.locator('[role=menu]').count(),
+    }
+    return (seen.profile === 1 && seen.menus === 0) || { seen }
+  }, 'the profile is open and no menu is')],
   [/^the message field has the focus$/u, async w => eventually(DEFAULT, () => fieldFocused(w), 'the field has the focus')],
   [/^A opens the chat's menu with Enter$/u, async w => {
     await w.page.evaluate(() => document.querySelector('[aria-label="Chat menu"]')?.focus())
@@ -1220,6 +1245,31 @@ export const uiOnly = [
   [/^A switches Ghost mode (on|off) in Settings$/u, async (w, a) => switchSetting(w, 'Ghost mode', a.text(0) === 'on')],
   [/^A switches "Download all chats in the background" on in Settings$/u, async w => switchSetting(w, 'Download all chats in the background', true, false)],
   [/^A switches it off$/u, async w => switchSetting(w, 'Download all chats in the background', false)],
+  [/^the profile marks ghost mode with them "([^"]*)", and says what goes before what$/u, async (w, a) => {
+    const choice = w.page.getByRole('radiogroup', { name: 'Ghost mode with them' })
+    await eventually(DEFAULT, async () => {
+      const marked = await choice.getByRole('radio', { checked: true }).allTextContents()
+      return (marked.length === 1 && marked[0] === a.text(0)) || { seen: marked }
+    }, `${a.text(0)} is marked`)
+    const text = (await w.page.getByRole('complementary', { name: 'Profile' }).textContent()) ?? ''
+    for (const line of [/goes before this, and this before Settings/, /online status is one for everybody/]) {
+      if (!line.test(text)) throw new Error(`the profile does not say ${line}`)
+    }
+  }],
+  [/^A chooses "([^"]*)" for ghost mode in the profile$/u, async (w, a) => {
+    const choice = w.page.getByRole('radiogroup', { name: 'Ghost mode with them' })
+    await choice.getByRole('radio', { name: a.text(0), exact: true }).click()
+    await w.page.getByRole('button', { name: 'Close profile' }).click()
+  }],
+  [/^the chat menu says ghost mode with them is "([^"]*)"$/u, async (w, a) => {
+    await w.chatMenu()
+    const line = w.entry('Ghost mode with them')
+    await eventually(DEFAULT, async () => {
+      const text = (await line.textContent()) ?? ''
+      return text.includes(a.text(0)) || { seen: text }
+    }, `the menu says ${a.text(0)}`)
+    await w.page.press('Escape')
+  }],
   [/^Ghost mode is (on|off)$/u, async (w, a) => {
     const value = await settingValue(w, 'Ghost mode')
     if (value !== (a.text(0) === 'on')) throw new Error(`Ghost mode is ${value ? 'on' : 'off'}`)
@@ -1628,6 +1678,18 @@ export const uiOnly = [
     // It plays by itself, silent, or from a tap.
     if ((await round.getAttribute('data-playing')) !== 'true') await round.click()
     await eventually(DEFAULT, async () => Number(await round.getAttribute('data-time')) > 0.3, 'the sent round video plays')
+    // Known again, should its row be made anew ("its circle is the one…").
+    await w.page.evaluate(() => {
+      globalThis.__played = [...document.querySelectorAll('.tg-open-chat .tg-message .tg-media-round')].at(-1)
+      globalThis.__playedVideo = globalThis.__played.querySelector('video')
+    })
+  }],
+  [/^its circle is the one that played$/u, async w => {
+    const seen = await w.page.evaluate(() => {
+      const last = [...document.querySelectorAll('.tg-open-chat .tg-message .tg-media-round')].at(-1)
+      return { circle: last === globalThis.__played, video: last?.querySelector('video') === globalThis.__playedVideo }
+    })
+    if (!seen.circle || !seen.video) throw new Error(`the circle was made anew: ${JSON.stringify(seen)}`)
   }],
   [/^A's last voice message plays$/u, async w => {
     // Played from its bubble, it plays.

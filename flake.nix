@@ -259,7 +259,7 @@
               cargo test --no-run -p crm-chat-integration-desktop --locked
               cargo build -p crm-chat-integration-desktop --locked
               cargo test --no-run -p crm-chat-network -p crm-chat-webpush -p crm-chat-chrome-net -p crm-chat-integration-networks --locked
-              cargo test --no-run -p crm-chat-stickers -p crm-chat-share --locked
+              cargo test --no-run -p crm-chat-stickers -p crm-chat-share -p crm-chat-speech --locked
               cargo test --no-run -p crm-chat-account-kit -p crm-chat-gmessages -p crm-chat-gchat -p crm-chat-slack -p crm-chat-web-session -p crm-chat-linkedin -p crm-chat-x --features crm-chat-account-kit/testing --locked
             '';
           });
@@ -276,6 +276,7 @@
           ./crates/network
           ./crates/stickers
           ./crates/share
+          ./crates/speech
           ./crates/tiktok
           ./crates/account-kit
           ./crates/gmessages
@@ -383,13 +384,14 @@
         androidApp = androidAppWith {};
         androidPersonal = androidAppWith {personal = true;};
         # A build its maker keeps to themselves, `.#android.personal` and
-        # `.#desktop-personal`: with Signal, whose library is AGPL-3.0-only.
-        # Whoever gives such a build away has to put the whole app under the
-        # AGPL (docs/plans/new-networks.md). So these are in no check, CI does
-        # not build them, .github/attic-push.sh keeps anything named
-        # "personal" out of the public cache, and checks.licence looks for
-        # Signal in the builds that are released.
-        personalFeatures = ["agpl-signal"];
+        # `.#desktop-personal`: with Signal, whose library is AGPL-3.0-only,
+        # and speech recognised on the device, by a library and models under
+        # GPL-3.0-or-later. Whoever gives such a build away has to put the whole
+        # app under the AGPL (docs/plans/new-networks.md, voice-to-text.md). So
+        # these are in no check, CI does not build them, .github/attic-push.sh
+        # keeps anything named "personal" out of the public cache, and
+        # checks.licence looks for both in the builds that are released.
+        personalFeatures = ["agpl-signal" "gpl-speech"];
         personalDirs = [./crates/signal];
         # protoc, for the libraries' message definitions.
         personalTools = [pkgs.protobuf];
@@ -824,7 +826,7 @@
               cargo test -p crm-chat-network -p crm-chat-webpush -p crm-chat-chrome-net -p crm-chat-integration-networks --locked
               # Stickers converted, and messages and stickers sent between two
               # mock networks.
-              cargo test -p crm-chat-stickers -p crm-chat-share --locked
+              cargo test -p crm-chat-stickers -p crm-chat-share -p crm-chat-speech --locked
               # The account kit and the networks on it, each against a fake of its
               # service (Signal is not among them: docs/plans/new-networks.md).
               cargo test -p crm-chat-account-kit -p crm-chat-gmessages -p crm-chat-gchat -p crm-chat-slack -p crm-chat-web-session -p crm-chat-linkedin -p crm-chat-x --features crm-chat-account-kit/testing --locked
@@ -1503,6 +1505,8 @@
           # Signal's library is AGPL-3.0-only: no build that is given to anyone
           # may contain it (personalFeatures above). The address its linking
           # code starts with is in every build that has it, and in no other.
+          # TinyASR (crates/speech) is GPL-3.0-or-later: its models' address is
+          # in the program only where the library is.
           licence = pkgs.runCommand "crm-chat-licence-test" {} ''
             for app in ${desktopBuild}/bin/.crm-chat-desktop-unwrapped ${
               pkgs.lib.optionalString (system == "x86_64-linux")
@@ -1512,6 +1516,10 @@
               test -s "$app"
               if grep -qaF 'sgnl://linkdevice' "$app"; then
                 echo "Signal's AGPL library is in $app" >&2
+                exit 1
+              fi
+              if grep -qaF 'TelegramMessenger/TinyASR' "$app"; then
+                echo "Telegram's GPL speech recogniser is in $app" >&2
                 exit 1
               fi
             done

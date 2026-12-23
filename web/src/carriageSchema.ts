@@ -12,12 +12,14 @@ export type Carriage = typeof Carriage.Type
 
 /**
  * Why nothing can be written in a chat: its sender takes no answers, it
- * goes through the carrier and the person has not allowed that, or the chat
+ * goes through the carrier and the person has not allowed that ('RcsOff': as
+ * every chat does while the phone has no RCS), or the chat
  * does not take it from this account (writing.ts).
  */
 export const Closed = Schema.Literals([
   'NoReplies',
   'CarrierOff',
+  'RcsOff',
   'AdminsOnly',
   'Restricted',
   'NotMember',

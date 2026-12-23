@@ -6,10 +6,10 @@ import { Command, type Component } from 'effect/ui'
 import type { Html } from 'effect/ui/html'
 
 import { sizeLabel } from './chatFace'
-import { closeIcon, fileIcon, musicIcon } from './icons'
+import { closeIcon, fileIcon, musicIcon, pencilIcon } from './icons'
 import type { Model } from './main'
 import { Message } from './message'
-import type { SendItem } from './sendPreview'
+import { type SendItem, canEdit } from './sendPreview'
 import { readTags, smallCover } from './songTags'
 import { kindForFile } from './telegram'
 import { silent } from './webKitGtk'
@@ -241,6 +241,15 @@ const picture = (item: SendItem, alone: boolean, h: Html.H<Message>) =>
                 : 'size-full object-cover',
             )
             .attrs({ src: item.url, alt: item.file.name }),
+      canEdit(item)
+        ? h.button
+            .class(
+              'absolute top-1 right-9 flex size-7 cursor-pointer items-center justify-center rounded-full border-0 bg-black/55 p-0 text-white hover:bg-black/75',
+            )
+            .attrs({ type: 'button', 'aria-label': `Edit ${item.file.name}` })
+            .on('click', Message.ClickedEditItem({ key: item.key }))
+            .children(pencilIcon(h))
+        : null,
       remove(
         item,
         h,

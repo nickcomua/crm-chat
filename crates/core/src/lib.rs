@@ -39,7 +39,7 @@ mod typing;
 
 pub use actions::{MessageActions, Translation};
 pub use bio::{BioRule, BioText};
-pub use carriage::{Carriage, Closed};
+pub use carriage::{Carriage, Closed, SimCard};
 pub use chat_view::{
     GifItem, GifPage, Mentionable, Reactor, ReactorPage, UnseenKind, VideoQuality,
 };
@@ -53,7 +53,8 @@ pub use media::{waveform_samples, Destruct, Media, MediaKind, Upload, UploadThum
 pub use message::{Forward, Message, Reaction, Reply, Sender, Sending};
 pub use origin::{ForwardOrigin, ForwardTarget};
 pub use people::{
-    ContactMatch, Person, PersonAction, PhotoPage, Post, PostPage, Relation, Story, StoryAuthor,
+    ContactMatch, GroupMember, MemberPage, MemberRole, Person, PersonAction, PhotoPage, Post,
+    PostPage, Relation, Story, StoryAuthor,
 };
 pub use places::{
     map_link, Contact, Degrees, LiveLocation, LivePoint, LiveShare, Location, NewLocation,

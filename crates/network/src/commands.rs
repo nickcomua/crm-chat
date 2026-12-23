@@ -35,6 +35,7 @@ pub const COMMANDS: &[&str] = &[
     "unsave_gif",
     "search_gifs",
     "send_gif",
+    "hide_online",
     // The account's settings (`settings.rs`).
     "devices",
     "end_device",
@@ -354,6 +355,11 @@ async fn call(n: &dyn Network, command: &str, a: &Args<'_>) -> Result<Value> {
                     a.opt::<String>("replyTo")?.as_deref(),
                     &a.opt("options")?.unwrap_or_default(),
                 )
+                .await?,
+        ),
+        "hide_online" => json(
+            has(n.online_status(), v::HIDE_ONLINE)?
+                .hide_online(&a.id()?, &a.chat()?, a.req("hidden")?)
                 .await?,
         ),
         "transcribe" => json(

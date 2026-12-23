@@ -510,6 +510,11 @@ impl Client {
         })
     }
 
+    /// Who is in a chat, as the mailbox lists them.
+    pub fn members(&self, chat: &ChatId) -> Vec<crate::mailbox::Member> {
+        self.mailbox.members(chat)
+    }
+
     /// What to show of the account before the next connect.
     fn overview(&self) -> Overview {
         Overview {
@@ -521,6 +526,11 @@ impl Client {
     }
 
     /// A page of a chat's history, newest first.
+    /// The encrypted chats' messages, which only this device keeps.
+    pub(crate) fn encrypted(&self) -> &std::sync::Mutex<crate::e2ee::history::History> {
+        self.e2ee.kept()
+    }
+
     pub async fn history(
         &self,
         chat: &ChatId,

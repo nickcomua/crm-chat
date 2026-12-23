@@ -2,7 +2,7 @@
 
 use serde::Serialize;
 
-use crate::{Carriage, ChatKind, Closed};
+use crate::{Carriage, ChatKind, Closed, SimCard};
 
 /// Whether the other side has read an outgoing message.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
@@ -97,6 +97,10 @@ pub struct ChatPreview {
     /// Why nothing can be written here now.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub closed: Option<Closed>,
+    /// The SIM card what is written here goes by, where the phone has more
+    /// than one.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub sim: Option<SimCard>,
 }
 
 fn none(count: &i32) -> bool {

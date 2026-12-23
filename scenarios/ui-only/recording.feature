@@ -34,6 +34,18 @@ Feature: Recording voice and round video messages
     And the camera and microphone are off
 
   @needs:roundVideo
+  Scenario: A round video message keeps its picture as the network takes it
+    Given A's device has a camera
+    And the record button records a round video message
+    And A's next message takes 8 seconds to reach the network
+    When A holds the record button and locks it
+    And the bar counts the time, with Cancel
+    And A taps Send
+    Then A's last round video message plays in its circle
+    When A's last round video message is marked sent within 30 seconds
+    Then its circle is the one that played
+
+  @needs:roundVideo
   Scenario: Dragging far to the left cancels a recording
     Given A's device has a camera
     And the record button records a round video message

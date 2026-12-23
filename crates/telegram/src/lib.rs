@@ -2230,6 +2230,7 @@ fn chat_row(account_id: &str, chat: types::Chat, me: i64) -> ChatPreview {
         closed: None,
         read_inbox: chat.last_read_inbox_message_id.to_string(),
         reactions: chat.unread_reaction_count.max(0),
+        sim: None,
     }
 }
 
@@ -2941,6 +2942,7 @@ mod tests {
             closed: None,
             read_inbox: String::new(),
             reactions: 0,
+            sim: None,
         };
         assert_eq!(
             serde_json::to_value(&preview).unwrap(),

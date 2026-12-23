@@ -8,6 +8,8 @@ use std::pin::Pin;
 use crm_chat_core::{Contact, LivePoint, LiveShare, NewLocation};
 use tauri::Manager;
 
+#[cfg(desktop)]
+mod app_lock;
 #[cfg_attr(target_os = "android", allow(dead_code))]
 mod background;
 #[cfg(target_os = "linux")]
@@ -46,6 +48,7 @@ mod paste_login;
 mod push;
 mod share;
 mod songs;
+mod speech;
 mod tiktok;
 mod tiktok_login;
 mod trait_login;
@@ -1558,6 +1561,7 @@ pub fn run() {
             #[cfg(desktop)]
             {
                 background::start(app.handle());
+                app_lock::start(app.handle());
                 tauri::async_runtime::spawn(later::watch(app.handle().clone()));
             }
             Ok(())
@@ -1618,6 +1622,8 @@ pub fn run() {
             #[cfg(desktop)]
             notifying::desktop_waiting,
             background::desktop_window,
+            #[cfg(desktop)]
+            app_lock::desktop_lock_state,
             linkmedia::link_media_sites,
             linkmedia::telegram_link_media,
             songs::song_link_details,
@@ -1627,6 +1633,17 @@ pub fn run() {
             export::stop_export,
             songs::song_folder,
             songs::song_folder_file,
+            speech::speech_state,
+            speech::speech_news,
+            speech::speech_choose,
+            speech::speech_download,
+            speech::speech_stop_download,
+            speech::speech_delete,
+            speech::speech_transcribe,
+            speech::speech_cancel,
+            speech::speech_kept,
+            speech::speech_keep,
+            speech::speech_forget,
             telegram_open_secret,
             telegram_presence,
             telegram_saved_messages,
@@ -1710,6 +1727,7 @@ pub fn run() {
             // The networks' clients write what they still hold before the app
             // ends, so their sessions stay whole.
             if let tauri::RunEvent::Exit = event {
+                tauri::async_runtime::block_on(dispatch::handed_over());
                 tauri::async_runtime::block_on(whatsapp::close());
                 tauri::async_runtime::block_on(messenger::close());
                 tauri::async_runtime::block_on(instagram::close());

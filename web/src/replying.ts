@@ -63,6 +63,20 @@ export const replyArgs = (
       }
 }
 
+/** What of the options says what is answered, for a text kept until it is
+ *  sent (unsentTexts.ts). */
+export const answersOf = (
+  options: SendOptions | undefined,
+): SendOptions | undefined =>
+  options?.quote === undefined && options?.replyChat === undefined
+    ? undefined
+    : {
+        ...(options.quote === undefined ? {} : { quote: options.quote }),
+        ...(options.replyChat === undefined
+          ? {}
+          : { replyChat: options.replyChat }),
+      }
+
 /** The answer a send took, put back after it failed. */
 export const targetOf = (
   chatId: string,

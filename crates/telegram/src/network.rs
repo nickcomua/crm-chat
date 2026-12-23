@@ -34,22 +34,10 @@ use std::sync::{Arc, Mutex};
 use crm_chat_core::{
     Account, Activity, AuthStep, BioText, Chat, ChatPreview, ChatProfile, CommentThread,
     Connection, Contact, ContactMatch, CustomEmoji, ForumTopic, Forward, ForwardTarget, FoundChat,
-    FoundMessage, GifItem, GifPage, Joined, LinkTarget, LiveEvent, LivePoint, LiveShare, MediaKind,
-    MemberRight, Membership, Mentionable, Message, MessageActions, MessageDetails, NewLocation,
-    NewPoll, NoticeGroup, Person, PersonAction, PhotoPage, PostPage, Presence, PushAddress,
-    ReactorPage, Role, SavedTopic, Schedule, SendOptions, Sender, SharedCount, SharedKind,
-    SharedPage, SpeechAllowance, StickerItem, StickerPack, Story, StoryAuthor, TopicInfo,
-    TopicPage, Transcript, Translation, UnseenKind, Upload, VideoQuality, WriteRule,
+    FoundMessage, GifItem, GifPage, Joined, LinkTarget, LiveEvent, LivePoint, LiveShare, MediaKind, MemberPage, MemberRight, Membership, Mentionable, Message, MessageActions, MessageDetails, NewLocation, NewPoll, NoticeGroup, Person, PersonAction, PhotoPage, PostPage, Presence, PushAddress, ReactorPage, Role, SavedTopic, Schedule, SendOptions, Sender, SharedCount, SharedKind, SharedPage, SpeechAllowance, StickerItem, StickerPack, Story, StoryAuthor, TopicInfo, TopicPage, Transcript, Translation, UnseenKind, Upload, VideoQuality, WriteRule,
 };
 use crm_chat_network::{
-    Albums, ApproveLogin, Archive, AutoDelete, Backfill, CloneLogin, Comments, Contacts,
-    CustomEmojis, DeleteChats, DeletedMessages, Deletes, Details, Edits, Error, FilePiece, Forums,
-    Forwards, Gifs, GroupAdmin, Hashtags, Joining, Jump, Listened, LiveLocations, Locations,
-    LoginInput, LoginKind, LoginMethod, MarkUnread, MatchContacts, MessagePins, Moderation, Mute,
-    NamePeople, Network, OnlineStatus, OwnBio, OwnPhotos, People, PinChats, Polls, Posts,
-    ProfilePhotos, Profiles, QuickReaction, Resend, Result, SavedMessages, SavedTopics, Scheduling,
-    Search, SecretMedia, SpeechToText, Stickers, Stories, Streaming, Translate, Typing, Unseen,
-    WhoReacted, WriteRules,
+    Albums, ApproveLogin, Archive, AutoDelete, Backfill, CloneLogin, Comments, Contacts, CustomEmojis, DeleteChats, DeletedMessages, Deletes, Details, Edits, Error, FilePiece, Forums, Forwards, Gifs, GroupAdmin, GroupMembers, Hashtags, Joining, Jump, Listened, LiveLocations, Locations, LoginInput, LoginKind, LoginMethod, MarkUnread, MatchContacts, MessagePins, Moderation, Mute, NamePeople, Network, OnlineStatus, OwnBio, OwnPhotos, People, PinChats, Polls, Posts, ProfilePhotos, Profiles, QuickReaction, Resend, Result, SavedMessages, SavedTopics, Scheduling, Search, SecretMedia, SpeechToText, Stickers, Stories, Streaming, Translate, Typing, Unseen, WhoReacted, WriteRules,
 };
 
 use crate::Client;
@@ -667,6 +655,9 @@ impl Network for Telegram {
     fn bio(&self) -> Option<&dyn OwnBio> {
         Some(self)
     }
+    fn member_lists(&self) -> Option<&dyn GroupMembers> {
+        Some(self)
+    }
     // The settings: network/settings.rs.
     fn device_list(&self) -> Option<&dyn crm_chat_network::Devices> {
         Some(self)
@@ -960,6 +951,10 @@ capability!(OwnPhotos {
     fn delete_chat_photo(&self, id: &str, chat_id: &str, photo: &str) -> PhotoPage;
 });
 
+capability!(GroupMembers {
+    fn group_members(&self, id: &str, chat_id: &str, from: Option<&str>) -> MemberPage;
+});
+
 capability!(OwnBio {
     fn own_bio(&self, id: &str) -> BioText;
     fn own_bio_now(&self, id: &str) -> BioText;
@@ -1189,6 +1184,14 @@ impl OnlineStatus for Telegram {
     async fn set_online(&self, id: &str, online: bool) -> Result<()> {
         let online = online && !self.ghost_on(id);
         Ok(self.client.set_online(id, online).await?)
+    }
+
+    fn hides_online(&self) -> bool {
+        true
+    }
+
+    async fn hide_online(&self, id: &str, chat_id: &str, hidden: bool) -> Result<bool> {
+        Ok(self.client.hide_online(id, chat_id, hidden).await?)
     }
 }
 

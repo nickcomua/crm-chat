@@ -22,6 +22,7 @@ pub mod b;
 pub mod bio;
 pub mod chat_view;
 pub mod checks;
+pub mod closed;
 pub mod contacts;
 pub mod features;
 pub mod login;
@@ -31,6 +32,7 @@ pub mod places;
 pub mod push;
 pub mod rights;
 pub mod settings;
+pub mod speech;
 pub mod stories;
 
 /// What a step's sentence gave its binding.
@@ -419,6 +421,10 @@ fn table() -> Vec<Binding> {
         bind!("A removes the sticker pack {text}", a::sticker_pack, false),
         bind!("A turns ghost mode on", a::ghost, true),
         bind!("A turns ghost mode off", a::ghost, false),
+        bind!("A always uses ghost mode with B", a::ghost_with_b, true),
+        bind!("A never uses ghost mode with B", a::ghost_with_b, false),
+        bind!("A turns ghost mode on in {chat}", a::ghost_here, true),
+        bind!("A turns ghost mode off in {chat}", a::ghost_here, false),
         bind!("A turns the background download on", a::background, true),
         bind!("A turns the background download off", a::background, false),
         bind!(
@@ -725,6 +731,10 @@ fn table() -> Vec<Binding> {
             "B sends a {kind} with the caption {text}",
             b::sends_media,
             b::Media::Caption
+        ),
+        bind!(
+            "B sends a {kind} and a {kind} with the caption {text}",
+            b::sends_two_files
         ),
         bind!("B sends an album of {n} photos", b::sends_album),
         bind!("B sends a sticker from the pack {text}", b::sends_sticker),
@@ -1087,6 +1097,13 @@ fn table() -> Vec<Binding> {
         bind!("A's bio is still {text}", bio::a_still_has),
         bind!("B sees the bio {text} of A", bio::b_sees),
         bind!("B sees no bio of A", bio::b_sees_none),
+        // The network's own speech recogniser (speech.rs).
+        bind!(
+            "the network says what it still reads for A",
+            speech::allowance
+        ),
+        bind!("A has the network read {msg}", speech::asks),
+        bind!("A has the network's text, or its reason", speech::answered),
         bind!("B sees A's new profile photo", own_photos::b_sees_own),
         bind!(
             "B no longer sees A's new profile photo",
@@ -1340,6 +1357,15 @@ fn table() -> Vec<Binding> {
         bind!(
             "A marks {chat} read from its notification",
             push::marks_read
+        ),
+        // The closed app that stays connected.
+        bind!("A closes the app, which stays connected", closed::closes),
+        bind!("A comes back to the app", closed::comes_back),
+        bind!("the closed app sleeps for {n} seconds", closed::sleeps),
+        bind!("the closed app shows {text} in {chat}", closed::shows),
+        bind!(
+            "the closed app shows nothing of {chat}",
+            closed::shows_nothing
         ),
         // Feature checks.
         bind!(

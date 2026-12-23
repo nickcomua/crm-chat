@@ -1,5 +1,6 @@
 package app.crmchat.android
 
+import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.PendingIntent
@@ -11,6 +12,7 @@ import androidx.core.app.NotificationCompat
 import androidx.core.app.NotificationManagerCompat
 import androidx.core.app.Person
 import androidx.core.app.RemoteInput
+import org.json.JSONArray
 import org.json.JSONObject
 
 /**
@@ -22,7 +24,10 @@ import org.json.JSONObject
 object Notices {
   const val CHANNEL = "messages"
   const val WORK_CHANNEL = "background"
+  const val STAY_CHANNEL = "connected"
   private const val REMINDERS_CHANNEL = "reminders"
+
+  private const val BARE = "New message"
 
   /** At most this many messages in a notification (as desktop/src/notices.rs). */
   private const val SHOWN = 5
@@ -40,6 +45,9 @@ object Notices {
     )
     manager.createNotificationChannel(
       NotificationChannel(REMINDERS_CHANNEL, "Reminders", NotificationManager.IMPORTANCE_HIGH),
+    )
+    manager.createNotificationChannel(
+      NotificationChannel(STAY_CHANNEL, "Connected in the background", NotificationManager.IMPORTANCE_MIN),
     )
     manager.createNotificationChannel(
       NotificationChannel(WORK_CHANNEL, "Checking for messages", NotificationManager.IMPORTANCE_MIN),
@@ -60,6 +68,7 @@ object Notices {
     complete: String? = null,
     keep: Set<Int> = emptySet(),
     add: Boolean = false,
+    again: Boolean = true,
   ): Set<Int> {
     val json = try {
       JSONObject(answer)
@@ -76,7 +85,7 @@ object Notices {
     for (index in 0 until groups.length()) {
       groups.optJSONObject(index)?.let {
         shown.add(it.optInt("group"))
-        show(context, it, network, add)
+        show(context, it, network, add, again)
       }
     }
     if (complete != null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
@@ -90,8 +99,23 @@ object Notices {
     return shown
   }
 
-  /** With `add`, the notices join the messages the chat's notification shows. */
-  private fun show(context: Context, group: JSONObject, network: String, add: Boolean) {
+  /** Whether all of `notices` were shown before. */
+  private fun isOld(notices: JSONArray, account: String, id: Int): Boolean {
+    val before = sounded[key(account, id)] ?: return false
+    return (0 until notices.length()).all { (notices.optJSONObject(it)?.optInt("id") ?: 0) <= before }
+  }
+
+  private fun isUp(context: Context, account: String, id: Int): Boolean =
+    Build.VERSION.SDK_INT < Build.VERSION_CODES.M ||
+      context.getSystemService(NotificationManager::class.java)
+        .activeNotifications.any { it.tag == account && it.id == id }
+
+  /**
+   * With `add`, the notices join the messages the chat's notification shows.
+   * Without `again`, one the person swiped away stays away until there is
+   * something new.
+   */
+  private fun show(context: Context, group: JSONObject, network: String, add: Boolean, again: Boolean) {
     // The notification's tag: the registration, which tells the networks'
     // accounts apart.
     val account = Pushes.Instance(network, group.optString("account")).name
@@ -101,6 +125,9 @@ object Notices {
     val silent = Pushes.isSilent(context, group.optString("account"))
     if (silent || notices == null || notices.length() == 0) {
       cancel(context, account, id)
+      return
+    }
+    if (!again && isOld(notices, account, id) && !isUp(context, account, id)) {
       return
     }
     val title = group.optString("title")
@@ -154,13 +181,14 @@ object Notices {
       .setSemanticAction(NotificationCompat.Action.SEMANTIC_ACTION_MARK_AS_READ)
       .setShowsUserInterface(false)
       .build()
-    val notification = NotificationCompat.Builder(context, CHANNEL)
+    val opens = openChat(context, group.optString("chatId"), request)
+    val notification = if (AppLock.hidesWords(context)) bare(context, false, opens, !loud) else NotificationCompat.Builder(context, CHANNEL)
       .setSmallIcon(R.drawable.ic_notification)
       .setContentTitle(title)
       .setStyle(style)
       .setCategory(NotificationCompat.CATEGORY_MESSAGE)
       .setPriority(NotificationCompat.PRIORITY_HIGH)
-      .setContentIntent(openChat(context, group.optString("chatId"), request))
+      .setContentIntent(opens)
       .setAutoCancel(true)
       .setSilent(!loud)
       .addAction(reply)
@@ -170,6 +198,40 @@ object Notices {
       NotificationManagerCompat.from(context).notify(account, id, notification)
     } catch (error: SecurityException) {
       // Notifications are not allowed (Android 13's permission).
+    }
+  }
+
+  /**
+   * A notification while the app is locked (AppLock.kt): that something
+   * came, and no name, text, picture or answer. A tap opens the lock.
+   */
+  private fun bare(context: Context, reminder: Boolean, opens: PendingIntent?, silent: Boolean): Notification =
+    NotificationCompat.Builder(context, if (reminder) REMINDERS_CHANNEL else CHANNEL)
+      .setSmallIcon(R.drawable.ic_notification)
+      .setContentTitle(if (reminder) "Reminder" else BARE)
+      .setCategory(if (reminder) NotificationCompat.CATEGORY_REMINDER else NotificationCompat.CATEGORY_MESSAGE)
+      .setPriority(NotificationCompat.PRIORITY_HIGH)
+      .setContentIntent(opens)
+      .setAutoCancel(true)
+      .setSilent(silent)
+      .build()
+
+  /** Takes the words out of the notifications that are up: the app was locked. */
+  fun hideWords(context: Context) {
+    if (Build.VERSION.SDK_INT < Build.VERSION_CODES.M) {
+      return
+    }
+    val manager = context.getSystemService(NotificationManager::class.java)
+    for (active in manager.activeNotifications) {
+      val reminder = active.notification.category == NotificationCompat.CATEGORY_REMINDER
+      if (!reminder && active.notification.category != NotificationCompat.CATEGORY_MESSAGE) {
+        continue
+      }
+      try {
+        manager.notify(active.tag, active.id, bare(context, reminder, active.notification.contentIntent, true))
+      } catch (error: SecurityException) {
+        // Notifications are not allowed.
+      }
     }
   }
 
@@ -222,14 +284,15 @@ object Notices {
    */
   fun remind(context: Context, opens: String, title: String, line: String) {
     channels(context)
-    val notification = NotificationCompat.Builder(context, REMINDERS_CHANNEL)
+    val tap = openChat(context, opens, opens.hashCode())
+    val notification = if (AppLock.hidesWords(context)) bare(context, true, tap, false) else NotificationCompat.Builder(context, REMINDERS_CHANNEL)
       .setSmallIcon(R.drawable.ic_notification)
       .setContentTitle(title)
       .setContentText(line)
       .setStyle(NotificationCompat.BigTextStyle().bigText(line))
       .setCategory(NotificationCompat.CATEGORY_REMINDER)
       .setPriority(NotificationCompat.PRIORITY_HIGH)
-      .setContentIntent(openChat(context, opens, opens.hashCode()))
+      .setContentIntent(tap)
       .setAutoCancel(true)
       .build()
     try {

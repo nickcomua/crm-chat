@@ -214,10 +214,11 @@ fn quit(app: &tauri::AppHandle) {
     app.exit(0);
 }
 
-/// How long the app may take to end after a SIGTERM: the videos, the networks,
-/// and TDLib's 3 s (crates/telegram/src/quit.rs).
+/// How long the app may take to end after a SIGTERM: the videos, what the
+/// person has just said (`dispatch::HAND_OVER_WITHIN`), the networks, and
+/// TDLib's 3 s (crates/telegram/src/quit.rs).
 #[cfg(target_os = "linux")]
-const END_WITHIN: std::time::Duration = std::time::Duration::from_secs(10);
+const END_WITHIN: std::time::Duration = std::time::Duration::from_secs(13);
 
 /// A SIGTERM (the session ends) quits as the tray does. An app that stands
 /// still ends all the same, only later.

@@ -21,14 +21,14 @@
 
 use crm_chat_core::{
     Account, Activity, AuthStep, BackupCheck, BackupMethod, BackupState, ChatPreview, Connection,
-    LiveEvent, MediaKind, Message, MessageActions, NoticeGroup, Person, PersonAction, PhotoPage,
-    PushAddress, SendOptions, Upload,
+    FoundChat, FoundMessage, LiveEvent, MediaKind, MemberPage, Message, MessageActions,
+    NoticeGroup, Person, PersonAction, PhotoPage, PushAddress, SendOptions, Sender, Upload,
 };
 use crm_chat_network::paste::{self, Wanted};
 use crm_chat_network::{
-    Archive, Backup, DeleteChats, Deletes, DialogKind, Edits, Error, LoginInput, LoginKind,
-    LoginMethod, LoginPage, MarkUnread, Mute, Network, People, ProfilePhotos, Requests, Result,
-    Typing, WindowLogin,
+    chats_named, Archive, Backup, DeleteChats, Deletes, DialogKind, Edits, Error, GroupMembers,
+    LoginInput, LoginKind, LoginMethod, LoginPage, MarkUnread, Mute, Network, People,
+    ProfilePhotos, Requests, Result, Search, Typing, WindowLogin,
 };
 
 use crate::page::{valid_id, Accounts};
@@ -354,6 +354,10 @@ impl Network for Accounts {
         Some(self)
     }
 
+    fn search(&self) -> Option<&dyn Search> {
+        Some(self)
+    }
+
     fn delete_chats(&self) -> Option<&dyn DeleteChats> {
         Some(self)
     }
@@ -390,8 +394,54 @@ impl Network for Accounts {
         Some(self)
     }
 
+    fn member_lists(&self) -> Option<&dyn GroupMembers> {
+        Some(self)
+    }
+
     fn photos_of(&self) -> Option<&dyn ProfilePhotos> {
         Some(self)
+    }
+}
+
+/// In the messages this device was given: a client of this kind has no
+/// search of Messenger's to ask that it is known to answer.
+#[cfg_attr(not(target_os = "emscripten"), crm_chat_network::async_trait)]
+#[cfg_attr(target_os = "emscripten", crm_chat_network::async_trait(?Send))]
+impl Search for Accounts {
+    fn whole(&self) -> bool {
+        false
+    }
+
+    async fn search_chats(&self, id: &str, query: &str) -> Result<Vec<FoundChat>> {
+        Ok(chats_named(Accounts::chat_previews(self, id).await?, query))
+    }
+
+    async fn search_messages(&self, id: &str, query: &str) -> Result<Vec<FoundMessage>> {
+        self.search_texts(id, None, query, None).await
+    }
+
+    async fn search_chat_messages(
+        &self,
+        id: &str,
+        chat_id: &str,
+        query: &str,
+    ) -> Result<Vec<Message>> {
+        self.search_chat_from(id, chat_id, query, None).await
+    }
+
+    async fn search_chat_from(
+        &self,
+        id: &str,
+        chat_id: &str,
+        query: &str,
+        sender: Option<&str>,
+    ) -> Result<Vec<Message>> {
+        let found = self.search_texts(id, Some(chat_id), query, sender).await?;
+        Ok(found.into_iter().map(|found| found.message).collect())
+    }
+
+    async fn chat_members(&self, id: &str, chat_id: &str, query: &str) -> Result<Vec<Sender>> {
+        self.writers(id, chat_id, query).await
     }
 }
 
@@ -544,6 +594,20 @@ impl People for Accounts {
     }
 }
 
+/// As the mailbox lists a group.
+#[cfg_attr(not(target_os = "emscripten"), crm_chat_network::async_trait)]
+#[cfg_attr(target_os = "emscripten", crm_chat_network::async_trait(?Send))]
+impl GroupMembers for Accounts {
+    async fn group_members(
+        &self,
+        id: &str,
+        chat_id: &str,
+        _from: Option<&str>,
+    ) -> Result<MemberPage> {
+        Ok(Accounts::group_members(self, id, chat_id).await?)
+    }
+}
+
 /// Only the current photo: the header names no others.
 #[cfg_attr(not(target_os = "emscripten"), crm_chat_network::async_trait)]
 #[cfg_attr(target_os = "emscripten", crm_chat_network::async_trait(?Send))]
@@ -626,10 +690,13 @@ mod tests {
                 "photos",
                 "files",
                 "voice",
+                "ghost",
+                "search",
                 "requests",
                 "deleteChat",
                 "people",
                 "profilePhotos",
+                "groupMembers",
                 "anyReaction"
             ]
         );
@@ -645,7 +712,13 @@ mod tests {
         ] {
             assert!(capabilities.has(name), "{name}");
         }
-        for name in ["pushContent", "ghost", "silent", "pinChats", "groupAdmin"] {
+        for name in [
+            "pushContent",
+            "silent",
+            "pinChats",
+            "groupAdmin",
+            "wholeSearch",
+        ] {
             assert!(!capabilities.has(name), "{name}");
         }
         let page = network.login_page().expect("a login window");

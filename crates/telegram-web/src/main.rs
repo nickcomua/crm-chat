@@ -882,6 +882,15 @@ mod web {
                     )
                     .await?,
             ),
+            "telegram_group_members" => json(
+                client
+                    .group_members(
+                        &text(args, "id")?,
+                        &text(args, "chatId")?,
+                        optional_text(args, "from"),
+                    )
+                    .await?,
+            ),
             "telegram_own_bio" => json(client.own_bio(&text(args, "id")?).await?),
             "telegram_own_bio_now" => json(client.own_bio_now(&text(args, "id")?).await?),
             "telegram_set_own_bio" => json(

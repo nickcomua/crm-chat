@@ -246,6 +246,64 @@ fn piece(bytes: &[u8], headers: &tauri::http::HeaderMap) -> Args {
     Args(args)
 }
 
+/// What a person says and does: the page shows it at once, so an app that
+/// closes hands it to the network first ([`handed_over`]).
+const SAID: &[&str] = &[
+    "send_message",
+    "send_media",
+    "send_album",
+    "send_sticker",
+    "send_poll",
+    "send_location",
+    "send_contact",
+    "forward_messages",
+    "resend",
+    "edit_message",
+    "delete_messages",
+    "react",
+    "vote",
+    "reschedule",
+    "set_draft",
+    "reply_to_story",
+    "react_to_story",
+];
+
+/// How many of [`SAID`] the networks are answering now.
+static SAYING: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+
+/// One of [`SAYING`], while it lives.
+struct Saying;
+
+impl Saying {
+    fn of(command: &str) -> Option<Self> {
+        SAID.contains(&command).then(|| {
+            SAYING.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            Self
+        })
+    }
+}
+
+impl Drop for Saying {
+    fn drop(&mut self) {
+        SAYING.fetch_sub(1, std::sync::atomic::Ordering::SeqCst);
+    }
+}
+
+/// How long a closing app waits for what the person has just said. A text
+/// that needs longer comes back to its message field at the next start
+/// (web/src/unsentTexts.ts).
+pub(crate) const HAND_OVER_WITHIN: std::time::Duration = std::time::Duration::from_secs(3);
+
+/// Waits until the networks have what the person said, or a while.
+pub(crate) async fn handed_over() {
+    let done = async {
+        while SAYING.load(std::sync::atomic::Ordering::SeqCst) > 0 {
+            tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+        }
+    };
+    let _ = tokio::time::timeout(HAND_OVER_WITHIN, done).await;
+}
+
 /// Answers `invoke` with `network`'s `command` (a contract command).
 pub(crate) fn invoke(
     network: Arc<dyn Network>,
@@ -275,7 +333,9 @@ pub(crate) fn invoke(
     };
     use tauri::Manager;
     let app = invoke.message.webview().app_handle().clone();
+    let saying = Saying::of(command);
     invoke.resolver.respond_async(crate::on_heap(async move {
+        let _saying = saying;
         let window = crate::trait_login::page(network.network()).is_some()
             && WINDOW_LOGIN_COMMANDS.contains(&command);
         let answer = if command == "save_file" {
@@ -1132,6 +1192,21 @@ pub(crate) async fn call(network: &dyn Network, command: &str, a: &Args) -> Resu
                 .set_carrier_texts(&a.id()?, a.req("on")?)
                 .await?,
         ),
+        "group_members" => json(
+            has(n.member_lists(), v::GROUP_MEMBERS)?
+                .group_members(&a.id()?, &a.chat()?, a.opt::<String>("from")?.as_deref())
+                .await?,
+        ),
+        "sim_cards" => json(
+            has(n.sims(), v::SIM_CARDS)?
+                .sim_cards(&a.id()?, &a.chat()?)
+                .await?,
+        ),
+        "set_sim_card" => json(
+            has(n.sims(), v::SIM_CARDS)?
+                .set_sim_card(&a.id()?, &a.chat()?, &a.req::<String>("sim")?)
+                .await?,
+        ),
         "own_bio" => json(has(n.bio(), v::OWN_BIO)?.own_bio(&a.id()?).await?),
         "own_bio_now" => json(has(n.bio(), v::OWN_BIO)?.own_bio_now(&a.id()?).await?),
         "set_own_bio" => json(
@@ -1684,8 +1759,8 @@ mod tests {
         assert_eq!(bare.network, "whatsapp");
         // The trait's own: photos and files are taken unless a network says
         // otherwise.
-        assert_eq!(bare.features, ["photos", "files"]);
-        assert_eq!(bare.capabilities, ["files", "loginQr", "photos"]);
+        assert_eq!(bare.features, ["photos", "files", "ghost"]);
+        assert_eq!(bare.capabilities, ["files", "ghost", "loginQr", "photos"]);
         let everything = features_of(&Everything::default());
         assert_eq!(
             everything.features,

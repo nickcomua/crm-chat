@@ -486,6 +486,45 @@ Settings (the menu's Settings, kept in `localStorage` on the device):
   Sending a message shows the account online for a moment: Telegram's
   servers do that by themselves, for five minutes, and the client says
   offline again as soon as the message is sent (`docs/plans/tdlib-online.md`).
+- **With one person** (`web/src/ghost.ts`): the chat's menu and the profile
+  have "Ghost mode with them": as in Settings, Always or Never. It holds in
+  every private chat with that person, on each network their contact is
+  merged from. "Ghost mode here" on a chat or a topic goes before it, and it
+  goes before Settings. Merging contacts keeps the choice (Always, when the
+  two differ); splitting one leaves it with both.
+  The page also gives the shell the rules (`ghost_rules`, kept in
+  `.ghost.json` next to the accounts), so that Reply and Mark as read in a
+  notification follow them while no page is open.
+- **Online with one person**: only Telegram lets it differ
+  (`hideOnline`: `OnlineStatus::hide_online` edits its "Last seen &
+  online" exceptions). Telegram then hides theirs as well. Only whom the app
+  put on that list comes off it again. On other networks the online status
+  is one for everybody, and the menu says so. WhatsApp has such a list too,
+  for last seen only, sent as a whole; the app does not edit it.
+- **What each network can hide.** "Hidden" is by all three switches (the
+  chat's, the person's, Settings) unless said; the online status is by
+  Settings only, for everybody at once, unless said. Nobody can hide that a
+  message was sent. Read off the code; only Telegram's online status was
+  measured live (`docs/plans/tdlib-online.md`).
+
+  | Network | Hidden | Not hidden, or not told by this app at all |
+  |---|---|---|
+  | Telegram | read, played, opened (view-once, timers), typing and recording; online, also from one person (then theirs is hidden too) | sending shows the account online for a moment, to whom it is not hidden from |
+  | WhatsApp | read, typing and recording; online | the delivery receipt goes out; played is never told; last seen from one person: WhatsApp keeps such a list, the app does not edit it |
+  | Messenger | read, typing | the delivery receipt of encrypted chats goes out; played and online are never told by the app |
+  | Instagram | read | typing, played and online are never told by the app |
+  | Discord | typing; online ("invisible") | what is read shows to nobody but this account's other devices, and is not marked there either |
+  | TikTok | read | typing, played and online are never told by the app |
+  | Signal | read, typing | the delivery receipt goes out; Signal has no online status |
+  | Google Messages | read, typing (RCS) | the phone sends the delivery receipt by itself, and the phone's own app follows its own settings; no online status |
+  | Google Chat | read, typing | the app never says it is active; Google may show that by itself (not measured) |
+  | Slack | – | what is read shows to nobody but this account's other devices; typing is never told; the app never says it is active; Slack may show a connected account by itself (not measured) |
+  | LinkedIn | read, typing; online (the "active" heartbeats stop) | the delivery acknowledgement goes out |
+  | X | read, typing | no online status |
+
+  Stories (Telegram, WhatsApp, Instagram) are seen unseen with ghost mode on
+  or off; an answer or a reaction to one shows by itself. Reply and Mark as
+  read in a notification follow the same switches.
 - Ghost mode also covers what is played: a voice or round video message,
   in the thread or full screen, is not reported. The 🔥 Open pill of a
   self-destructing message (which tells Telegram and starts its timer) says
@@ -682,7 +721,11 @@ other.
   (what the wrapper set before) the player's thread waits in
   `triggerRepaint` until the page has painted the frame. The page waits for
   that thread when it pauses or seeks the video. A machine without GL
-  composites nothing and can still freeze so.
+  composites nothing. Twelve GIFs played again and again froze such a page
+  in 3 of 5 runs of 150 s, however the replay was done (a seek first, a
+  later seek, the file loaded anew). So `watchLoops` does not replay where
+  `(-webkit-transform-3d)` does not match, which is WebKit's own word for
+  "no compositing": a GIF plays once and keeps its last picture.
 - **A freeze from `loop`.** WebKit loops such a video with a seek that does
   not flush, from the start of its play on. The demuxer then waits for its
   own thread, which waits for room in a full queue. `looping` and

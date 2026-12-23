@@ -7,8 +7,13 @@
  */
 import * as Schema from 'effect/Schema'
 
+import { VideoEdit } from './mediaEditor'
+import { PictureEdit } from './pictureEdit'
+
 /** One picked file. `url`: an object URL of a photo, a video or a song's
- *  cover, else ''. `song`: what a music file's tags say. */
+ *  cover, else ''. `song`: what a music file's tags say. `original`: the file as
+ *  it was picked, once `file` was made from it in the editor (mediaEditor.ts);
+ *  `picture`, `video`: what was done there. */
 export const SendItem = Schema.Struct({
   key: Schema.Number,
   file: Schema.instanceOf(File),
@@ -17,8 +22,16 @@ export const SendItem = Schema.Struct({
   song: Schema.optional(
     Schema.Struct({ title: Schema.String, artist: Schema.String }),
   ),
+  original: Schema.optional(Schema.instanceOf(File)),
+  picture: Schema.optional(PictureEdit),
+  video: Schema.optional(VideoEdit),
 })
 export type SendItem = typeof SendItem.Type
+
+/** Whether the preview offers to edit it: a GIF would stop moving. */
+export const canEdit = (item: SendItem): boolean =>
+  item.kind === 'video' ||
+  (item.kind === 'picture' && item.file.type !== 'image/gif')
 
 /** What is about to be sent, and to which chat. */
 export const SendPreviewState = Schema.Option(

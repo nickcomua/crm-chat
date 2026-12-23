@@ -134,6 +134,28 @@ impl Accounts {
         }
     }
 
+    /// Who is in a group. The mailbox names no admins this app reads.
+    pub async fn group_members(&self, id: &str, chat_id: &str) -> Result<core::MemberPage, String> {
+        let live = self.live(id).await?;
+        let chat = super::local(id, chat_id)?;
+        let client = live.client()?;
+        let member = |member: crate::mailbox::Member| core::GroupMember {
+            person: live.person(&FbPerson {
+                name: member.name.unwrap_or_else(|| "Someone".to_owned()),
+                url: format!("https://www.facebook.com/{}", member.id),
+                id: member.id,
+                picture: member.picture,
+                friendship: Friendship::Unknown,
+            }),
+            ..core::GroupMember::default()
+        };
+        let members: Vec<_> = client.members(&chat).into_iter().map(member).collect();
+        if members.is_empty() {
+            return Err("Messenger has not said yet who is in this group".into());
+        }
+        Ok(core::MemberPage::whole(members))
+    }
+
     /// Presses a friend button about someone; answers them as they are
     /// then.
     pub async fn relate(
