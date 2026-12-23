@@ -205,7 +205,7 @@ impl World {
             more,
         };
         self.thread(&text("thread_id")).lines.push(line);
-        json!({"message_id": id})
+        json!({"message_id": id, "timestamp_ms": self.clock_ms.to_string()})
     }
 
     /// Sends a sticker of the panel; the answer names the message.
@@ -245,7 +245,8 @@ impl World {
             more,
         };
         self.thread(&text("thread_id")).lines.push(line);
-        json!({"message_id": id, "timestamp_ms": self.clock_ms.to_string()})
+        // No time, as Instagram answers (live).
+        json!({"message_id": id})
     }
 
     /// Does what a call of `api::chats` asks; false for any other call.
