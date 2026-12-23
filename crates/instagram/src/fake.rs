@@ -4,6 +4,7 @@
 //! how many requests a connect costs.
 
 pub mod chats;
+mod needed;
 mod notes;
 mod themes;
 mod typing;
@@ -585,6 +586,9 @@ impl Instagram {
         world.asked.push(name.clone());
         if let Some(other) = &world.query {
             return instead(other);
+        }
+        if let Some(refused) = needed::refusal(&name, &form["doc_id"], &variables) {
+            return (200, String::new(), refused.to_string());
         }
         let list = |after: Option<i64>| {
             let mut threads: Vec<&Thread> = world.threads.iter().collect();
