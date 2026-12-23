@@ -7352,8 +7352,6 @@ const appView = (h: Html.H<Message>, model: Model) =>
         ? null
         : StoriesView.storyViewer(model, h),
       model.starting || showLogin(model) ? null : mediaViewer(model, h),
-      // Over the login too: a network may be reached only through a proxy.
-      Proxies.proxyDialog(model, h),
       ...(model.starting || showLogin(model)
         ? []
         : [
@@ -7399,6 +7397,9 @@ const appView = (h: Html.H<Message>, model: Model) =>
             AddressBook.contactsPanel(model, h),
             Later.laterPicker(model, h),
           ]),
+      // Opened from the settings, so over them, and over the login: a network
+      // may be reached only through a proxy.
+      Proxies.proxyDialog(model, h),
       // The player sits outside the thread, so playback survives scrolling.
       Option.match(model.audio, {
         onNone: () => null,

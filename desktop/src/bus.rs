@@ -109,6 +109,7 @@ const SERVICE_PATH: &str = "/org/freedesktop/Notifications";
 /// Shows a notification; a click opens the app on `opens` (a chat id, or
 /// `reminder:<id>`).
 pub(crate) async fn notify(title: &str, line: &str, opens: &str) -> zbus::Result<()> {
+    let (title, line) = crate::app_lock::words(opens, title, line);
     let bus = BUS
         .get()
         .ok_or_else(|| zbus::Error::Failure("no session bus".into()))?;
@@ -145,6 +146,44 @@ pub(crate) async fn notify(title: &str, line: &str, opens: &str) -> zbus::Result
         .await?;
     up(|up| up.insert(id, opens.to_owned()));
     Ok(())
+}
+
+/// Takes the words out of the notifications that are up: the app was locked.
+pub(crate) async fn hide_words() {
+    let Some(bus) = BUS.get() else { return };
+    for (id, opens) in up(|up| up.clone()) {
+        let (title, line) = crate::app_lock::bare(&opens);
+        let hints: HashMap<&str, Value> = HashMap::from([
+            ("category", Value::from("im")),
+            ("desktop-entry", Value::from("app.crmchat.desktop")),
+            ("suppress-sound", Value::from(true)),
+        ]);
+        let answer = bus
+            .call_method(
+                Some(SERVICE),
+                SERVICE_PATH,
+                Some(SERVICE),
+                "Notify",
+                &(
+                    "CRM Chat",
+                    id,
+                    "",
+                    title,
+                    line,
+                    ["default", "Open"].as_slice(),
+                    hints,
+                    -1_i32,
+                ),
+            )
+            .await;
+        // One that was closed meanwhile may come back under a new number.
+        if let Ok(new) = answer.and_then(|reply| reply.body().deserialize::<u32>()) {
+            up(|up| {
+                up.remove(&id);
+                up.insert(new, opens)
+            });
+        }
+    }
 }
 
 fn heard(signal: &zbus::Message) {
