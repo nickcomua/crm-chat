@@ -97,7 +97,10 @@ impl Client {
     /// The sticker panel's sections, as the composer loads them.
     pub(crate) async fn sticker_tray(&self) -> Result<Vec<stickers::Section>, Error> {
         let data: stickers::TrayData = self
-            .graphql(stickers::TRAY, &stickers::TrayVariables {})
+            .graphql(
+                stickers::TRAY,
+                &stickers::TrayVariables { search_query: "" },
+            )
             .await?;
         let tray = data.xig_igd_stickers_query;
         let tray = tray.ok_or_else(|| Error::Protocol("Instagram sent no stickers".into()))?;

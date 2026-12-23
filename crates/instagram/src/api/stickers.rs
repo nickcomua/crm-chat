@@ -1,6 +1,6 @@
 //! Direct's sticker panel: the tray of stickers and sending one. Names,
-//! `doc_id`s and variables as mautrix-meta's `instameow` has them (2026-12);
-//! *unverified* here until a live run says otherwise.
+//! `doc_id`s and the panel's variables are those of Instagram's own public
+//! page code (2026-12-23).
 
 use serde::{Deserialize, Serialize};
 
@@ -20,9 +20,12 @@ pub const SEND: Operation = Operation {
 /// their id. The others (avatars, cut out photos) are made on the phone.
 pub const OWN_STICKERS: &str = "FIRST_PARTY_STICKER";
 
-/// The web client asks for the tray with nothing set.
+/// What is searched for; "" for the panel as it opens. Left out, Instagram
+/// answers "missing_required_variable_value" (live, 2026-12-23).
 #[derive(Serialize)]
-pub struct TrayVariables {}
+pub struct TrayVariables<'a> {
+    pub search_query: &'a str,
+}
 
 #[derive(Debug, Deserialize)]
 pub struct TrayData {
