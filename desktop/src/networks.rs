@@ -106,11 +106,10 @@ use tauri::{Manager, Wry};
 pub(crate) type Handler = Box<dyn Fn(Invoke<Wry>) -> bool + Send + Sync>;
 
 /// The networks besides Telegram whose client this shell has, with their
-/// commands. A network's worker adds its line, e.g.
-/// `(Network::WhatsApp, crate::whatsapp::commands()),`.
+/// commands. A network on the trait needs no line here (`dispatch.rs`), but
+/// for commands of its own: its login window, an encrypted backup.
 fn clients() -> Vec<(Network, Handler)> {
     vec![
-        (Network::WhatsApp, crate::whatsapp::commands()),
         (Network::Messenger, crate::messenger::commands()),
         (Network::Instagram, crate::instagram::commands()),
         (Network::TikTok, crate::tiktok::commands()),
@@ -335,7 +334,6 @@ fn listed(registered: impl Iterator<Item = Network>) -> Vec<Network> {
 pub(crate) const COMMAND_SOURCES: &[&str] = &[
     include_str!("lib.rs"),
     include_str!("networks.rs"),
-    include_str!("whatsapp.rs"),
     include_str!("discord.rs"),
     include_str!("messenger.rs"),
     include_str!("instagram.rs"),

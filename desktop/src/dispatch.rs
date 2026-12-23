@@ -1417,6 +1417,23 @@ mod tests {
         assert!(registry.get("whatsapp").is_some());
     }
 
+    /// A command of WhatsApp's own beside the contract's would never be
+    /// called, and be forgotten when the contract's gains an argument.
+    #[test]
+    fn whatsapp_has_the_contracts_commands_alone() {
+        let real = super::registrations().len();
+        assert!(cfg!(feature = "mock-network") || real > 0);
+        assert!(!include_str!("whatsapp.rs").contains("tauri::command"));
+        assert!(!include_str!("../build.rs").contains("\"whatsapp_"));
+        for command in ["send_message", "set_privacy", "starred", "set_auto_delete"] {
+            let name = format!("whatsapp_{command}");
+            assert_eq!(
+                registry().route(&name).map(|(_, known)| known),
+                Some(command)
+            );
+        }
+    }
+
     /// No variable set: the mock as Telegram, and no second one.
     #[cfg(feature = "mock-network")]
     #[test]
