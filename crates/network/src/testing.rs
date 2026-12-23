@@ -467,6 +467,9 @@ impl Network for Everything {
     fn sendable(&self) -> &'static [MediaKind] {
         EVERYTHING_SENDS
     }
+    fn has_news(&self) -> bool {
+        true
+    }
     fn pushes(&self) -> bool {
         true
     }

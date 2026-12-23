@@ -5,7 +5,7 @@ use std::collections::BTreeSet;
 use std::io::{Seek, SeekFrom, Write};
 use std::net::SocketAddr;
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicU16, Ordering};
+use std::sync::atomic::{AtomicU16, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::{Duration, Instant};
 
@@ -42,6 +42,8 @@ pub(crate) struct Inner {
     pub state: Mutex<State>,
     /// Woken on every change, for `updates` and the control port's waits.
     pub changed: Notify,
+    /// Counts the changes, for `news`.
+    pub changes: AtomicU64,
     pub pose: crm_chat_core::Network,
     /// What it sends, as that network does.
     pub sendable: &'static [MediaKind],
@@ -153,6 +155,7 @@ impl MockNetwork {
             inner: Arc::new(Inner {
                 state: Mutex::new(state),
                 changed: Notify::new(),
+                changes: AtomicU64::new(1),
                 pose: network,
                 sendable,
                 control_port: AtomicU16::new(0),
@@ -238,6 +241,7 @@ impl MockNetwork {
                 });
             });
         }
+        self.inner.changes.fetch_add(1, Ordering::SeqCst);
         self.inner.changed.notify_waiters();
     }
 
@@ -1213,6 +1217,28 @@ impl Network for MockNetwork {
 
     fn catch_up_grace(&self) -> Duration {
         Duration::from_millis(200)
+    }
+
+    async fn news(&self, seen: u64, wait: Duration) -> Option<u64> {
+        if !self.has_news() {
+            return None;
+        }
+        let end = Instant::now() + wait;
+        loop {
+            let notified = self.inner.changed.notified();
+            tokio::pin!(notified);
+            notified.as_mut().enable();
+            let now = self.inner.changes.load(Ordering::SeqCst);
+            let left = end.saturating_duration_since(Instant::now());
+            if now != seen || left.is_zero() {
+                return Some(now);
+            }
+            let _ = tokio::time::timeout(left, notified).await;
+        }
+    }
+
+    fn has_news(&self) -> bool {
+        self.has(v::NEWS)
     }
 
     fn pushes(&self) -> bool {
@@ -2901,6 +2927,7 @@ impl LinkSlot for MockSlot {
             });
         }
         drop(state);
+        self.network.inner.changes.fetch_add(1, Ordering::SeqCst);
         self.network.inner.changed.notify_waiters();
     }
 

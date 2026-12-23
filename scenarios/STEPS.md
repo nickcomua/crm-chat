@@ -411,6 +411,17 @@ and A's typing and online status.
 | `A replies {text} from the notification for {chat}` | `reply_from_notice(A, chat, text)` (the shell's Reply calls it) | the notification's Reply, type, send |
 | `A marks {chat} read from its notification` | `read_from_notice(A, chat)` (the shell's Mark read calls it) | the notification's Mark read |
 
+The closed app that stays connected (`news`, `closed-app.feature`) is
+Android's service; no other shell has one, and the UI half skips these:
+
+| Step | Network half |
+|---|---|
+| `A closes the app, which stays connected` | `set_online(A, false)`; the time and `news`' count are kept |
+| `A comes back to the app` | both are forgotten |
+| `the closed app shows {text} in {chat} within {s} seconds` | `news` answers, and 0.3 s later `notices::unread_since` has {text} in {chat}'s group; counted from the end of the action before it. Nothing is looked for without news |
+| `the closed app shows nothing of {chat}` | `notices::unread_since` has no group for {chat} |
+| `the closed app sleeps for {n} seconds` | the whole process is stopped (SIGSTOP) for that long, as in a phone's deep sleep; B's client sleeps with it |
+
 In the UI half every notification check reads the shell's notifier state:
 the notifications the shell has decided to show, per account and chat, with
 their title and lines, which the test reads on every shell (web, desktop,
@@ -610,6 +621,7 @@ Also in the vocabulary, for behaviour and for the test environment:
 |---|---|
 | `secondSession` | hold a second session of A at the same time ("A elsewhere") |
 | `loginQr`, `loginCode`, `loginPassword`, `loginWindow`, `loginKeys` | log in that way (`LoginMethod::Qr`, `Phone` then a code, a password after it, `Window`, `Keys`: a pasted session or Slack's keys) |
+| `news` | say that something happened in an account, so an app that stays connected while closed can notify by itself (`Network::news`; WhatsApp, which sends no pushes) |
 | `nativePush` | take an FCM token minted for the network's own sender (`fcm_sender()`), so pushes come through Google's connection instead of a UnifiedPush distributor |
 | `pushContent` | push the message itself, so `pushed()` shows it without connecting |
 | `readPush` | push when a chat is read or a message deleted elsewhere, so notifications come down without a new message |

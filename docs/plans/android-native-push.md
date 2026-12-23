@@ -463,8 +463,11 @@ push in 1 s, so the receiving side works.
 | The same, connecting with the reason `PUSH` and the worker's fields | 1 | 0 |
 | Web Push, passive, reason `PUSH` | 1 | 0 |
 | Web Push with `push_preferences="3"` | 1 | 0 |
+| Hours: a2 (A's other session) offline 2 h 14 min with a Google Web Push address, a text about every 25 minutes | 6 | 0 |
+| Hours: a2 offline 2 h 30 min with an FCM token, texts every 2 to 25 minutes | about 35 | 0 |
 
-Longer waits, with a text about every 25 minutes: see "Hours" below.
+The FCM receiver itself could not be tested with a push of our own (only
+WhatsApp may send to that token), so its zeros weigh less than Web Push's.
 
 - **"Accepted" says nothing.** WhatsApp answers a made-up address, made-up
   keys and the token `x` just as it answers real ones. Only a missing field
@@ -485,6 +488,9 @@ the direct control (a real WhatsApp Web linked to a test account, its tab
 closed) needs that account's phone to scan a code, and was not done. A login
 with a phone number as WhatsApp's own Android app was not tried either: it
 would take the account from the phone.
+
+**Nothing more is to be tried** (the coordinator's decision, 2026-12-23), unless
+WhatsApp's script or answers change.
 
 So WhatsApp no longer promises `push` (`Network::pushes`). The address stays
 registered: it costs nothing, and a push would still wake the account.
@@ -512,13 +518,33 @@ What notifies instead: the app stays connected (`StayConnected.kt`).
 - **A setting,** "Stay connected to WhatsApp", on by default and shown only in
   the Android app. Off, only the alarm is left.
 
+In the trait this is the capability `news` (`Network::has_news`). Its scenarios
+(`scenarios/closed-app.feature`) ask a live account what the service asks it.
+
 The desktop app stays connected in the tray as it is. That a new message shows
 as a notification there is an item of its own (`telegram-gaps.md`, 1), for
 every network.
 
 ### Measured
 
-MEASURED
+2026-12-23, live between the test accounts, on a computer: the client and the
+calls are the service's own (`news`, 0.3 s for the events to settle, then
+`notices`), but there was no phone, no Doze and no Kotlin.
+
+| Case | Messages | From B's send until A shows it | Not shown |
+|---|---|---|---|
+| Connected, in two runs of 40 and 24 minutes | 22 | 0.33 to 0.72 s, median 0.36 s | 0 |
+| The connection cut just before the send | 5 | 5.8 to 6.7 s | 0 |
+
+- **The whole process stopped** (SIGSTOP) while B sent, once each for 3, 8, 20
+  and 30 minutes: the message was there 1.5 to 2.2 s after it went on. So
+  what comes while a phone sleeps shows when the phone lets the app run.
+- **The six scenarios** of `closed-app.feature` pass live: 0.36 to 0.91 s
+  connected, 5.7 s after a lost network.
+
+Not proven: anything on a phone. That is how long Android really leaves the
+service alone, Doze with and without battery limits, a restart, the battery,
+and a connection of many hours.
 
 ## Sources
 

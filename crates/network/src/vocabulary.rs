@@ -73,6 +73,7 @@
 //! | `voice` | `MediaKind::Voice` in [`Network::sendable`] | yes |
 //! | `roundVideo` | `MediaKind::VideoNote` in [`Network::sendable`] | yes |
 //! | `push` | [`Network::pushes`] | |
+//! | `news` | [`Network::has_news`] | |
 //! | `nativePush` | [`Network::fcm_sender`] is `Some` | |
 //! | `pushContent` | [`Network::push_content`] | |
 //! | `readPush` | [`Network::read_push`] | |
@@ -180,6 +181,7 @@ pub const FILES: &str = "files";
 pub const VOICE: &str = "voice";
 pub const ROUND_VIDEO: &str = "roundVideo";
 pub const PUSH: &str = "push";
+pub const NEWS: &str = "news";
 pub const NATIVE_PUSH: &str = "nativePush";
 pub const PUSH_CONTENT: &str = "pushContent";
 pub const READ_PUSH: &str = "readPush";
@@ -240,7 +242,7 @@ pub const TEST_ONLY: [&str; 10] = [
 ];
 
 /// Every name, in the table's order.
-pub const ALL: [&str; 79] = [
+pub const ALL: [&str; 80] = [
     EDIT,
     DELETE,
     DELETE_FOR_ALL,
@@ -303,6 +305,7 @@ pub const ALL: [&str; 79] = [
     VOICE,
     ROUND_VIDEO,
     PUSH,
+    NEWS,
     NATIVE_PUSH,
     PUSH_CONTENT,
     READ_PUSH,
@@ -375,7 +378,7 @@ impl Capabilities {
     pub fn of<N: Network + ?Sized>(network: &N) -> Self {
         let sendable = network.sendable();
         let logins = network.login_kinds();
-        let pairs: [(&'static str, bool); 79] = [
+        let pairs: [(&'static str, bool); 80] = [
             (EDIT, network.edits().is_some()),
             (DELETE, network.deletes().is_some()),
             (
@@ -446,6 +449,7 @@ impl Capabilities {
             (VOICE, sendable.contains(&MediaKind::Voice)),
             (ROUND_VIDEO, sendable.contains(&MediaKind::VideoNote)),
             (PUSH, network.pushes()),
+            (NEWS, network.has_news()),
             (NATIVE_PUSH, network.fcm_sender().is_some()),
             (PUSH_CONTENT, network.push_content()),
             (READ_PUSH, network.read_push()),

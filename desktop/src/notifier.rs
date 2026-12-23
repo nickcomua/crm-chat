@@ -72,26 +72,15 @@ pub(crate) async fn woke(
     Ok(groups)
 }
 
-/// What an app that stays connected shows of an account by itself.
-#[derive(Debug, serde::Serialize)]
-pub(crate) struct UnreadSince {
-    /// The unread chats with a message at the asked time or later.
-    pub groups: Vec<NoticeGroup>,
-    /// The newest of those messages' time, 0 without any.
-    pub newest: i64,
-    /// The group of every unread chat: a notification not in it comes down.
-    pub unread: Vec<i32>,
-}
-
-/// `account`'s unread chats, those with a message at `since` (Unix seconds)
-/// or later whole: what came before that the person has had on screen.
-/// `catch_up` opens the accounts first and waits up to that long.
+/// What an app that stays connected shows of `account` by itself
+/// ([`notices::unread_since`]). `catch_up` opens the accounts first and waits
+/// up to that long.
 pub(crate) async fn unread_since(
     network: &dyn Network,
     account: &str,
     since: i64,
     catch_up: Option<Duration>,
-) -> Result<UnreadSince> {
+) -> Result<notices::UnreadSince> {
     if let Some(limit) = catch_up {
         network.restore().await?;
         notices::caught_up(
@@ -102,26 +91,9 @@ pub(crate) async fn unread_since(
         )
         .await;
     }
-    // The chat list first: this is asked at every message, and only the
-    // new chats' histories are worth reading.
-    let previews = network.chat_previews(account).await?;
-    let all = notices::unread(&previews);
-    let mut groups = Vec::new();
-    let mut newest = 0;
-    for chat in all.iter().filter(|chat| i64::from(chat.date) >= since) {
-        let messages = network
-            .messages(account, &chat.id, None)
-            .await
-            .unwrap_or_default();
-        newest = newest.max(i64::from(chat.date));
-        groups.push(notices::group(account, chat, &messages));
-    }
-    shown_mut(|shown| shown.apply_notices(account, groups.clone()));
-    Ok(UnreadSince {
-        groups,
-        newest,
-        unread: all.iter().map(|chat| notices::group_of(&chat.id)).collect(),
-    })
+    let unread = notices::unread_since(network, account, since).await?;
+    shown_mut(|shown| shown.apply_notices(account, unread.groups.clone()));
+    Ok(unread)
 }
 
 /// Reply from a chat's notification; its notification comes down.

@@ -21,6 +21,7 @@ pub mod a;
 pub mod b;
 pub mod bio;
 pub mod checks;
+pub mod closed;
 pub mod contacts;
 pub mod features;
 pub mod login;
@@ -1256,6 +1257,15 @@ fn table() -> Vec<Binding> {
         bind!(
             "A marks {chat} read from its notification",
             push::marks_read
+        ),
+        // The closed app that stays connected.
+        bind!("A closes the app, which stays connected", closed::closes),
+        bind!("A comes back to the app", closed::comes_back),
+        bind!("the closed app sleeps for {n} seconds", closed::sleeps),
+        bind!("the closed app shows {text} in {chat}", closed::shows),
+        bind!(
+            "the closed app shows nothing of {chat}",
+            closed::shows_nothing
         ),
         // Feature checks.
         bind!(

@@ -245,6 +245,10 @@ impl Network for Accounts {
         Some(Accounts::news(self, seen, wait).await)
     }
 
+    fn has_news(&self) -> bool {
+        true
+    }
+
     /// WhatsApp takes the address and never sends to it
     /// (docs/plans/android-native-push.md, "WhatsApp Web Push, tested"). It
     /// stays registered, so that a push still wakes the account should
@@ -911,6 +915,7 @@ mod tests {
         );
         for name in [
             "loginQr",
+            "news",
             "readReceipts",
             "deliveryReceipts",
             "groups",
