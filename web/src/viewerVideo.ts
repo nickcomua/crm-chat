@@ -4,7 +4,13 @@ import * as Schema from 'effect/Schema'
 import * as Stream from 'effect/Stream'
 import { Mount } from 'effect/ui'
 
-import { isStream, letGo } from './mediaOpening'
+import {
+  STUCK_AFTER_MS as OPENS_WITHIN_MS,
+  isStream,
+  isUnsettled,
+  letGo,
+  mindsItself,
+} from './mediaOpening'
 import {
   fullScreenOf,
   setVolume,
@@ -13,7 +19,7 @@ import {
   storeVolume,
   storedVolume,
 } from './viewerWindow'
-import { isSilent, setSilent } from './webKitGtk'
+import { isSilent, onWebKitGtk, setSilent } from './webKitGtk'
 
 /**
  * What the viewer's video tells the page, each only when it changes: it
@@ -289,6 +295,67 @@ export interface ViewerVideoPlayer {
   readonly dispose: () => void
 }
 
+/** How often a file of the page's own is opened, in WebKitGTK. */
+const OPENINGS = 3
+
+/**
+ * The viewer's video player in `node` (`playerIn`). In WebKitGTK it is built
+ * anew when its file is to change while it still opens or seeks, or does not
+ * open: that one may not be closed yet (`letGo` in mediaOpening.ts).
+ */
+export const attachViewerVideo = (
+  node: HTMLElement,
+  first: ViewerVideoArgs,
+  emit: (event: ViewerVideoEvent) => void,
+  webKitGtk = onWebKitGtk(),
+): ViewerVideoPlayer => {
+  let args = first
+  let timer: ReturnType<typeof setTimeout> | undefined
+  const build = () => {
+    const made = playerIn(node, args, emit, webKitGtk)
+    if (webKitGtk) {
+      mindsItself(made.video)
+    }
+    return made
+  }
+  let player = build()
+  const anew = () => {
+    player.dispose()
+    player = build()
+  }
+  const watch = (openings: number) => {
+    clearTimeout(timer)
+    if (!webKitGtk || !args.src.startsWith('blob:') || openings >= OPENINGS) {
+      return
+    }
+    timer = setTimeout(() => {
+      if (player.video.readyState === 0 && isUnsettled(player.video)) {
+        anew()
+        watch(openings + 1)
+      }
+    }, OPENS_WITHIN_MS)
+  }
+  watch(1)
+  return {
+    update: next => {
+      const changes = next.src !== args.src
+      args = next
+      if (webKitGtk && changes && isUnsettled(player.video)) {
+        anew()
+      } else {
+        player.update(next)
+      }
+      if (changes) {
+        watch(1)
+      }
+    },
+    dispose: () => {
+      clearTimeout(timer)
+      player.dispose()
+    },
+  }
+}
+
 /**
  * Builds the viewer's video player in `node`: the `<video>`, and over its
  * bottom Telegram's controls (play or pause, the time, a seek bar, speed and
@@ -296,11 +363,12 @@ export interface ViewerVideoPlayer {
  * the picture under the handle as it goes. `emit` hears `ViewerVideoEvent`s.
  * `ViewerVideo` is the same as a mount; this is it without Effect, for tests.
  */
-export const attachViewerVideo = (
+const playerIn = (
   node: HTMLElement,
   first: ViewerVideoArgs,
   emit: (event: ViewerVideoEvent) => void,
-): ViewerVideoPlayer => {
+  webKitGtk: boolean,
+): ViewerVideoPlayer & { readonly video: HTMLVideoElement } => {
   const doc = node.ownerDocument
   const view = doc.defaultView ?? window
   const root = element(doc, 'div', ROOT, {
@@ -898,6 +966,7 @@ export const attachViewerVideo = (
   watchTimer = view.setInterval(watch, WATCH_EVERY_MS)
 
   return {
+    video,
     update: next => {
       if (next.src !== args.src) {
         load(next.src, next.from)
@@ -921,7 +990,7 @@ export const attachViewerVideo = (
       view.removeEventListener('pointercancel', endDrag, true)
       small?.dispose()
       full?.dispose()
-      letGo(video)
+      letGo(video, webKitGtk)
       root.remove()
     },
   }

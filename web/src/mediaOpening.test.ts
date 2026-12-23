@@ -1,12 +1,14 @@
 import { afterEach, beforeEach, expect, test, vi } from 'vitest'
 
 import {
+  ASIDE_FOR_MS,
+  ASIDE_LIMIT,
   NUDGE_AFTER_MS,
   NUDGE_AFTER_SEEK_MS,
-  SETTLED_AFTER_MS,
   STUCK_AFTER_MS,
   apartFromPage,
   changesOf,
+  endBeside,
   keepMoving,
   letGo,
   letGoOfAll,
@@ -35,18 +37,17 @@ afterEach(() => {
   vi.useRealTimers()
 })
 
-test('a file that fails or gets stuck in WebKitGTK is opened again', async () => {
+test('a file that fails in WebKitGTK is opened again, and one that takes long is not closed', async () => {
   const { element, state, load, says } = video()
   const open = opened(element, 'loadeddata', true)
   says('error')
   expect(load).toHaveBeenCalledTimes(1)
-  vi.advanceTimersByTime(STUCK_AFTER_MS)
-  expect(load).toHaveBeenCalledTimes(2)
+  vi.advanceTimersByTime(STUCK_AFTER_MS * 30)
+  expect(load).toHaveBeenCalledTimes(1)
   state.readyState = 3
   says('loadeddata')
   await expect(open).resolves.toBeUndefined()
-  vi.advanceTimersByTime(STUCK_AFTER_MS * 3)
-  expect(load).toHaveBeenCalledTimes(2)
+  expect(load).toHaveBeenCalledTimes(1)
 })
 
 test('a file that never opens is given up', async () => {
@@ -85,11 +86,12 @@ test('a file still opening is let go of once it is open in WebKitGTK', () => {
   opening.says('loadeddata')
   expect(opening.load).toHaveBeenCalledOnce()
   expect(opening.element.hasAttribute('src')).toBe(false)
-  // Stuck: after a while anyway, and only once.
+  // However long it takes, and only once.
   const stuck = video()
   letGo(stuck.element, true)
   letGo(stuck.element, true)
-  vi.advanceTimersByTime(SETTLED_AFTER_MS)
+  vi.advanceTimersByTime(600_000)
+  expect(stuck.load).not.toHaveBeenCalled()
   stuck.says('error')
   expect(stuck.load).toHaveBeenCalledOnce()
   // Open already, or another browser: at once.
@@ -100,6 +102,46 @@ test('a file still opening is let go of once it is open in WebKitGTK', () => {
   const elsewhere = video()
   letGo(elsewhere.element, false)
   expect(elsewhere.load).toHaveBeenCalledOnce()
+})
+
+test('a file whose loading has not begun is let go of later too, and one that failed at once', () => {
+  const { element, state, load, says } = video()
+  state.networkState = 3
+  letGo(element, true)
+  expect(load).not.toHaveBeenCalled()
+  state.networkState = 2
+  state.readyState = 2
+  says('loadeddata')
+  expect(load).toHaveBeenCalledOnce()
+  const failed = video()
+  failed.state.networkState = 3
+  Object.defineProperty(failed.element, 'error', { get: () => ({ code: 4 }) })
+  letGo(failed.element, true)
+  expect(failed.load).toHaveBeenCalledOnce()
+})
+
+test('past the limit only files that have waited long are closed, the oldest first', () => {
+  const old = Array.from({ length: ASIDE_LIMIT }, () => video())
+  for (const { element } of old) {
+    letGo(element, true)
+  }
+  // Many at once: none of them is closed.
+  const young = [video(), video()]
+  for (const { element } of young) {
+    letGo(element, true)
+  }
+  const closed = () =>
+    [...old, ...young].map(({ load }) => load.mock.calls.length)
+  expect(closed().every(times => times === 0)).toBe(true)
+  vi.advanceTimersByTime(ASIDE_FOR_MS)
+  const last = video()
+  letGo(last.element, true)
+  expect(closed().slice(0, 4)).toEqual([1, 1, 1, 0])
+  expect(last.load).not.toHaveBeenCalled()
+  for (const { says } of [...old, ...young, last]) {
+    says('error')
+  }
+  expect(closed().every(times => times === 1)).toBe(true)
 })
 
 test('every video of a page about to close is let go of, and those still opening are counted', () => {
@@ -246,10 +288,74 @@ test("the page's own videos are watched in WebKitGTK", () => {
   element.remove()
 })
 
+const inPage = () => {
+  const own = video()
+  own.element.toggleAttribute('autoplay', true)
+  own.element.volume = 0.5
+  document.body.append(own.element)
+  watchOpenings(document, true)
+  own.says('loadstart')
+  const others = () =>
+    [...document.querySelectorAll('video')].filter(one => one !== own.element)
+  return { ...own, others }
+}
+
+test('a video of the page that takes long is opened beside itself, and the first to open is shown', () => {
+  const { element, load, says, state, others } = inPage()
+  vi.spyOn(HTMLMediaElement.prototype, 'play').mockResolvedValue(undefined)
+  vi.spyOn(HTMLMediaElement.prototype, 'pause').mockImplementation(() => {})
+  vi.spyOn(HTMLMediaElement.prototype, 'load').mockImplementation(() => {})
+  vi.advanceTimersByTime(STUCK_AFTER_MS - 1)
+  expect(others()).toEqual([])
+  vi.advanceTimersByTime(1)
+  const [second] = others()
+  expect(second?.hasAttribute('data-aside')).toBe(true)
+  expect(second?.volume).toBe(0)
+  expect(element.hasAttribute('data-aside')).toBe(false)
+  let told: unknown
+  element.addEventListener('crmstandsin', event => {
+    told = event instanceof CustomEvent ? event.detail : undefined
+  })
+  second?.dispatchEvent(new Event('loadedmetadata'))
+  expect(told).toBe(second)
+  expect(second?.hasAttribute('data-aside')).toBe(false)
+  expect(second?.volume).toBe(0.5)
+  expect(second?.play).toHaveBeenCalled()
+  // The stuck one is out of sight, and closed only once it has settled.
+  expect(element.hasAttribute('data-aside')).toBe(true)
+  expect(load).not.toHaveBeenCalled()
+  state.readyState = 2
+  says('loadeddata')
+  expect(load).toHaveBeenCalledOnce()
+  // No third, and none is left behind.
+  vi.advanceTimersByTime(STUCK_AFTER_MS * 5)
+  expect(others()).toEqual([second])
+  element.remove()
+  endBeside(element)
+  expect(others()).toEqual([])
+  vi.restoreAllMocks()
+})
+
+test('a video of the page that was only slow stays, and what was opened beside it goes', () => {
+  const { element, load, says, state, others } = inPage()
+  vi.spyOn(HTMLMediaElement.prototype, 'pause').mockImplementation(() => {})
+  vi.spyOn(HTMLMediaElement.prototype, 'load').mockImplementation(() => {})
+  vi.advanceTimersByTime(STUCK_AFTER_MS * 5)
+  expect(others()).toHaveLength(2)
+  state.readyState = 2
+  says('loadedmetadata')
+  expect(others()).toEqual([])
+  expect(element.hasAttribute('data-aside')).toBe(false)
+  expect(load).not.toHaveBeenCalled()
+  element.remove()
+  vi.restoreAllMocks()
+})
+
 test('a change while a file opens waits until it is open in WebKitGTK, and only the last is made', () => {
   const made: Array<string> = []
-  const { element, state, says } = video()
-  const changing = changesOf(element, true)
+  const { element, state, load, says } = video()
+  const fresh = video()
+  const changing = changesOf(element, () => fresh.element, true)
   changing.make(() => made.push('second'))
   changing.make(() => made.push('third'))
   expect(made).toEqual([])
@@ -264,17 +370,21 @@ test('a change while a file opens waits until it is open in WebKitGTK, and only 
   // Open: at once.
   changing.make(() => made.push('fourth'))
   expect(made).toEqual(['third', 'fourth'])
-  // Stuck: after a while anyway.
+  // Stuck: after a while to a new element, and this one is not closed.
   state.readyState = 0
   changing.make(() => made.push('fifth'))
   vi.advanceTimersByTime(STUCK_AFTER_MS)
   expect(made).toEqual(['third', 'fourth', 'fifth'])
+  expect(load).not.toHaveBeenCalled()
+  expect(element.volume).toBe(0)
+  expect(fresh.element.volume).toBe(1)
   // Done with: not at all.
   changing.make(() => made.push('sixth'))
   changing.drop()
   vi.advanceTimersByTime(STUCK_AFTER_MS)
   expect(made).toHaveLength(3)
   // Another browser: at once.
-  changesOf(video().element, false).make(() => made.push('elsewhere'))
+  const other = video().element
+  changesOf(other, () => other, false).make(() => made.push('elsewhere'))
   expect(made).toHaveLength(4)
 })

@@ -56,16 +56,23 @@ const pictureSize = async (file: File): Promise<Size> => {
 
 const songSize = async (file: File): Promise<Size> => {
   const url = URL.createObjectURL(file)
-  const audio = apartFromPage(document.createElement('audio'))
+  const songs: Array<HTMLAudioElement> = []
   try {
-    audio.preload = 'metadata'
-    audio.src = url
-    await opened(audio, 'loadedmetadata')
-    return { ...NO_SIZE, duration: lengthOf(audio) }
+    const open = await firstOf(async () => {
+      const audio = apartFromPage(document.createElement('audio'))
+      songs.push(audio)
+      audio.preload = 'metadata'
+      audio.src = url
+      await opened(audio, 'loadedmetadata')
+      return audio
+    }, onWebKitGtk())
+    return { ...NO_SIZE, duration: lengthOf(open) }
   } catch {
     return NO_SIZE
   } finally {
-    letGo(audio)
+    for (const audio of songs) {
+      letGo(audio)
+    }
     URL.revokeObjectURL(url)
   }
 }
@@ -111,10 +118,13 @@ const drawStill = async (
 }
 
 // In the Linux app a file now and then does not open (mediaOpening.ts): one in
-// three of 70 MB. A second try beside the first opens it, where trying the
-// same one again has to wait long enough not to close one that is only slow.
+// three of 70 MB. Another try beside the first opens it; the first is never
+// closed for being slow.
 const TRY_BESIDE_MS = 3_000
-const TRIES = 3
+const TRIES = 5
+/** How long all of them may take, from the last one's start: then the file is
+ *  sent without its size and still, rather than never. */
+const GIVE_UP_MS = 120_000
 
 /** The first of up to `TRIES` tries to succeed, each begun when those before
  *  it have taken `TRY_BESIDE_MS`; one alone unless `beside`. */
@@ -145,6 +155,11 @@ export const firstOf = <A>(
       )
       if (beside && begun < TRIES) {
         timer = setTimeout(begin, TRY_BESIDE_MS)
+      } else if (beside) {
+        timer = setTimeout(() => {
+          done = true
+          reject(new Error('The file did not open.'))
+        }, GIVE_UP_MS)
       }
     }
     begin()

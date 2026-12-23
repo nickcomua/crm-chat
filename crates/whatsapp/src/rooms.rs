@@ -449,8 +449,16 @@ impl WhatsApp {
             .add_participants(group.clone(), &[ids::bare(&who)])
             .await
             .map_err(admin_error)?;
+        let said: Vec<_> = answers
+            .iter()
+            .map(|answer| answer.error.as_deref().unwrap_or("added"))
+            .collect();
+        log::info!("whatsapp: adding one person was answered with {said:?}");
         self.inner.asked_for.forget(group);
         self.inner.invites.learn(group, &who, &answers);
+        if answers.is_empty() {
+            return Err(wa_error("WhatsApp did not say whether they were added"));
+        }
         taken(&answers)
     }
 

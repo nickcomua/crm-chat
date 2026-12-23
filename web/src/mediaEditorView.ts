@@ -17,6 +17,7 @@ import {
   VideoEdit,
 } from './mediaEditor'
 import { factsOf, setCover } from './mediaFacts'
+import { STANDS_IN } from './mediaOpening'
 import { Message } from './message'
 import { nearestKey, readMovie, trimmed } from './mp4Trim'
 import {
@@ -490,9 +491,10 @@ const drawCrop = (
 export const ShowMoment = Mount.makeStream(
   'ShowMoment',
   { args: { at: Schema.Number } },
-  (video: HTMLVideoElement, first, changes) =>
+  (own: HTMLVideoElement, first, changes) =>
     Stream.callback<never>(
       Effect.fnUntraced(function* () {
+        let video = own
         let wanted = first.at
         let shown = -1
         const go = () => {
@@ -501,12 +503,33 @@ export const ShowMoment = Mount.makeStream(
             video.currentTime = wanted
           }
         }
-        video.addEventListener('loadedmetadata', go)
-        video.addEventListener('seeked', go)
+        const listen = () => {
+          video.addEventListener('loadedmetadata', go)
+          video.addEventListener('seeked', go)
+        }
+        const unlisten = () => {
+          video.removeEventListener('loadedmetadata', go)
+          video.removeEventListener('seeked', go)
+        }
+        // Another took its place, as it did not open (mediaOpening.ts).
+        const onStandIn = (event: Event) => {
+          if (
+            event instanceof CustomEvent &&
+            event.detail instanceof HTMLVideoElement
+          ) {
+            unlisten()
+            video = event.detail
+            shown = -1
+            listen()
+            go()
+          }
+        }
+        listen()
+        own.addEventListener(STANDS_IN, onStandIn)
         yield* Effect.addFinalizer(() =>
           Effect.sync(() => {
-            video.removeEventListener('loadedmetadata', go)
-            video.removeEventListener('seeked', go)
+            unlisten()
+            own.removeEventListener(STANDS_IN, onStandIn)
           }),
         )
         yield* Stream.runForEach(changes, ({ at }) =>
