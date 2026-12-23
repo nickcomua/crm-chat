@@ -88,7 +88,7 @@
 //! | `loginWindow` | `LoginKind::Window` in [`Network::login_kinds`] | |
 //! | `loginKeys` | `LoginKind::Keys` in [`Network::login_kinds`] | |
 //!
-//! Eight names are not the network's but the test run's ([`TEST_ONLY`]):
+//! Nine names are not the network's but the test run's ([`TEST_ONLY`]):
 //! `secondSession` (the run has a second session of A, "A elsewhere"),
 //! `thirdAccount` (the run has a third account, for strangers),
 //! `peerOffline` (B going offline takes all of B offline: no other device
@@ -211,13 +211,17 @@ pub const LOGIN_PHONE: &str = "loginPhone";
 /// Test-only: words sent with a photo are its caption, not a message of
 /// their own.
 pub const MEDIA_CAPTIONS: &str = "mediaCaptions";
+/// Test-only: B can set the chat's timer for new messages, and a message's
+/// own timer shows (`Message::expires`).
+pub const CHAT_TIMER: &str = "chatTimer";
 
 /// The names a test run adds, never a network.
-pub const TEST_ONLY: [&str; 8] = [
+pub const TEST_ONLY: [&str; 9] = [
     SECOND_SESSION,
     THIRD_ACCOUNT,
     PEER_OFFLINE,
     CUSTOM_EMOJI_TEXT,
+    CHAT_TIMER,
     DELETE_FOR_BOTH,
     SPARE_LOGIN,
     LOGIN_PHONE,

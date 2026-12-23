@@ -275,6 +275,7 @@ and A's typing and online status.
 | `B goes offline` / `B comes online` | `Peer::go_offline` / `Peer::go_online` (B's client stopped / started) | the mock's presence and delivery for B |
 | `B mentions A in the group {text} with {text}` | `Peer::send` with a mention of A | the same |
 | `B asks A to be friends` / `B accepts A's request` | B's own `People::relate` with `Add` / `Accept` about A, found by `names.a` (among those asking B, else `find_people`) | the mock's `/peer/<b>/relate` |
+| `B sets the chat with A to delete new messages after 1 day` / `B sets the chat with A to keep new messages` | B's own test hands (`hands.rs`) set the chat's timer to 86400 / 0; done once A's row has it | the mock's `/peer/b/set_timer` |
 
 ## Checks: the chat list, unread, history
 
@@ -374,6 +375,7 @@ and A's typing and online status.
 | `B sees A typing` / `B sees A recording a voice message` / `B no longer sees A typing` | `Peer::activity_of(A)` | the mock's record of A's reports |
 | `B sees no activity from A` | no report at all, not even `Cancel`, for the quiet period | the mock got none |
 | `B sees A online` / `B sees A offline` / `B does not see A online` | `Peer::presence_of(A)` | the mock's record of A's presence |
+| `B's copy of {msg} goes after {n} seconds` / `B's copy of {msg} stays` | the message's `expires` at B: its date and {n} seconds / none | the same of the mock's record |
 | `B sees the chat with A delete new messages after {n} seconds` / `keep new messages` | the chat's auto-delete time at B | the mock's record |
 
 ## Checks: typing, presence, connection
@@ -600,6 +602,7 @@ Also in the vocabulary, for behaviour and for the test environment:
 | `deleteForBoth` | the network can delete the chat with B for B too (Telegram; WhatsApp deletes a chat for this account only) |
 | `spareLogin` | the run may lose a session of A: it makes a spare one (`approveLogin` from a second session), or the configuration says `allow_logout` |
 | `loginPhone` | the test configuration has a phone number to log in by (`login.phone`), whose code the run can read |
+| `chatTimer` | B's account in the test can set the chat's timer for new messages, and B's app shows when a message goes (WhatsApp, where the sender puts the timer on each message) |
 | `mediaCaptions` | words sent with a photo are its caption (Instagram sends them as a message of their own, after the photo) |
 
 The UI-only suite also uses `@shell:web`, `@shell:desktop` and

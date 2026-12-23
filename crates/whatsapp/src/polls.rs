@@ -8,19 +8,22 @@
 //! under either, so both are tried.
 
 use crm_chat_core::{NewPoll, Poll, PollOption};
-use whatsapp_rust::prelude::Jid;
+use whatsapp_rust::prelude::{Client, Jid};
 use whatsapp_rust::proto_helpers::MessageExt;
 use whatsapp_rust::wacore::poll::{
     compute_option_hash, decrypt_poll_vote_with_secret, PollVoteCiphertext,
 };
+use whatsapp_rust::wacore::types::message::AddressingMode;
 use whatsapp_rust::waproto::codec;
+use whatsapp_rust::waproto::protobuf::MessageField;
 use whatsapp_rust::waproto::whatsapp as wa;
+use whatsapp_rust::SendRequest;
 
 use crate::model::Update;
 use crate::store::{Db, MessageRow};
 use crate::view::{self, ME};
 use crate::{
-    ids, parse_chat, store_error, wa_error, ChatKind, Error, Message, Receipt, WhatsApp, ACK_WAIT,
+    ids, parse_chat, store_error, timers, wa_error, ChatKind, Error, Message, Receipt, WhatsApp, ACK_WAIT,
 };
 
 /// WhatsApp's limits, as its apps have them.
@@ -322,7 +325,47 @@ pub fn remember_author(db: &Db<'_>, chat: &str, poll: &str, author: &Jid) -> rus
     db.set_meta(&author_key(chat, poll), &ids::bare(author).to_string())
 }
 
+/// A new poll's message with a fresh secret, in the version WhatsApp Web
+/// writes: v3 when one option may be chosen, else the first.
+fn asking(question: String, options: Vec<String>, most: usize) -> wa::Message {
+    let mut poll = wa::message::PollCreationMessage::default();
+    poll.name = Some(question);
+    poll.selectable_options_count = Some(u32::try_from(most).unwrap_or(1));
+    poll.poll_content_type = Some(wa::message::PollContentType::TEXT);
+    for name in options {
+        let mut option = wa::message::poll_creation_message::Option::default();
+        option.option_name = Some(name);
+        poll.options.push(option);
+    }
+    let mut message = wa::Message::default();
+    if most == 1 {
+        message.poll_creation_message_v3 = MessageField::some(poll);
+    } else {
+        message.poll_creation_message = MessageField::some(poll);
+    }
+    let mut context = wa::MessageContextInfo::default();
+    context.message_secret = Some(rand::random::<[u8; 32]>().to_vec());
+    message.message_context_info = MessageField::some(context);
+    message
+}
+
 impl WhatsApp {
+    /// The id a poll of this account goes out under: the LID in a group
+    /// that addresses its people so, else the number.
+    async fn poll_author(&self, client: &Client, jid: &Jid, kind: ChatKind) -> Result<Jid, Error> {
+        let own = self.inner.own();
+        let by_lid = kind == ChatKind::Group
+            && client
+                .groups()
+                .fetch_metadata(jid)
+                .await
+                .map_err(wa_error)?
+                .addressing_mode
+                == AddressingMode::Lid;
+        let author = if by_lid { own.lid.or(own.pn) } else { own.pn };
+        author.ok_or(Error::NotLoggedIn)
+    }
+
     pub async fn send_poll(&self, chat_id: &str, poll: &NewPoll) -> Result<Message, Error> {
         self.inner.may_send(Some(chat_id))?;
         let (question, options) = checked(poll)?;
@@ -332,12 +375,14 @@ impl WhatsApp {
             .filter(|kind| *kind != ChatKind::Channel)
             .ok_or_else(|| Error::Unsupported("no polls in this chat".into()))?;
         let most = if poll.multiple { options.len() } else { 1 };
-        let created = client
-            .polls()
-            .create(&jid, &question, &options, u32::try_from(most).unwrap_or(1))
+        let seconds = self.inner.timer_of(&client, chat_id, kind).await?;
+        let author = self.poll_author(&client, &jid, kind).await?;
+        // Built here: the library's own call has no place for the timer.
+        let message = timers::put(asking(question, options, most), seconds)?;
+        let sent = client
+            .send(SendRequest::new(&jid, message))
             .await
             .map_err(wa_error)?;
-        let (sent, author, _) = created.into_parts();
         let id = sent.message_id.as_str().to_owned();
         let ack = self.inner.acks.wait(&id, ACK_WAIT).await;
         if let Some(code) = ack.as_ref().and_then(|ack| ack.refused.as_ref()) {
@@ -468,7 +513,6 @@ mod tests {
     use super::*;
     use crate::store::Store;
     use whatsapp_rust::wacore::poll::encrypt_poll_vote_with_secret;
-    use whatsapp_rust::waproto::protobuf::MessageField;
 
     const CHAT: &str = "15552223333@s.whatsapp.net";
     const SECRET: [u8; 32] = [7; 32];
@@ -594,6 +638,20 @@ mod tests {
                 Ok(())
             })
             .unwrap();
+    }
+
+    #[test]
+    fn a_new_poll_can_carry_a_timer_and_be_voted_in() {
+        for (most, single) in [(1, true), (2, false)] {
+            let options = vec!["Pizza".into(), "Sushi".into()];
+            let message = timers::put(asking("Lunch?".into(), options, most), 86_400).unwrap();
+            assert_eq!(message.get_ephemeral_expiration(), Some(86_400));
+            assert_eq!(message.poll_creation_message_v3.is_set(), single);
+            let poll = creation(&message).unwrap();
+            assert_eq!(names(poll).collect::<Vec<_>>(), ["Pizza", "Sushi"]);
+            assert_eq!(poll.selectable_options_count, Some(most as u32));
+            assert_eq!(secret(&message).map(<[u8]>::len), Some(32));
+        }
     }
 
     #[test]

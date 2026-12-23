@@ -138,6 +138,7 @@ pub fn chat(db: &Db<'_>, row: &ChatRow) -> rusqlite::Result<Chat> {
             Some(message) if message.from_me => message.receipt,
             _ => crate::model::Receipt::None,
         },
+        auto_delete: db.chat_timer(&row.id)?.map_or(0, |(seconds, _)| seconds),
     })
 }
 
@@ -207,6 +208,7 @@ pub fn message(db: &Db<'_>, row: &MessageRow, kind: ChatKind) -> rusqlite::Resul
         },
         deleted: row.deleted,
         expired: row.deleted && db.expired(&row.chat, &row.id)?,
+        expires: crate::timers::ends(row, &body),
         forwarded: content::forwarded(&body),
         receipt: row.receipt,
         poll: polls::poll_of(db, row, &body)?,
