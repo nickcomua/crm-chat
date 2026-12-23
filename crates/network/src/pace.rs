@@ -301,18 +301,8 @@ impl Pacer {
     /// Whole or not at all, and for this user only: the address of a
     /// required action may say whose it is.
     fn write(&self, pace: &Pace) -> std::io::Result<()> {
-        use std::io::Write;
         let bytes = serde_json::to_vec(pace).expect("a pace serializes");
-        let part = self.path.with_extension("tmp");
-        let mut options = std::fs::OpenOptions::new();
-        options.write(true).create(true).truncate(true);
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::OpenOptionsExt;
-            options.mode(0o600);
-        }
-        options.open(&part)?.write_all(&bytes)?;
-        std::fs::rename(&part, &self.path)
+        crate::whole::write(&self.path, &bytes)
     }
 
     /// Forgets everything, for a new login.
@@ -483,5 +473,31 @@ mod tests {
         let new = Pacer::open(&dir, clock);
         assert_eq!(new.look(|pace, _| pace.clone()), Pace::default());
         std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn changes_side_by_side_are_all_kept_and_a_failed_write_leaves_the_file() {
+        let dir = std::env::temp_dir().join(format!("crm-chat-pace-many-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let pacer = Pacer::open(&dir, wall_clock());
+        std::thread::scope(|scope| {
+            for thread in 0..8 {
+                let pacer = &pacer;
+                scope.spawn(move || {
+                    for turn in 0..10 {
+                        pacer.change(|pace, _| pace.reloaded(1_000 * thread + turn, true));
+                    }
+                });
+            }
+        });
+        let kept = Pacer::open(&dir, wall_clock()).look(|pace, _| pace.clone());
+        assert!(kept == pacer.look(|pace, _| pace.clone()));
+        std::fs::create_dir(dir.join(format!("{FILE}.{}.tmp", std::process::id()))).unwrap();
+        pacer.change(|pace, _| pace.reloaded(1_000_000, true));
+        // It holds in this run, and the file is whole.
+        assert!(kept != pacer.look(|pace, _| pace.clone()));
+        assert!(kept == Pacer::open(&dir, wall_clock()).look(|pace, _| pace.clone()));
+        std::fs::remove_dir_all(dir).unwrap();
     }
 }
