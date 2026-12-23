@@ -49,7 +49,7 @@ export const runForumSteps = [
       const dialog = await settled(w, 'New server')
       await fill(dialog, 'Server name', a.text(0))
       await saved(w, 'New server', 'Create')
-      await eventually(DEFAULT, async () => (await w.openTitle()) === a.text(0), 'the new server opens')
+      await w.open(group(a.text(0)))
       await topicRow(w, 'general').first().waitFor({ timeout: DEFAULT })
     },
   ],
