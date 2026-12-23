@@ -13,6 +13,11 @@ pub struct MessageActions {
     pub can_reply: bool,
     pub can_translate: bool,
     pub can_pin: bool,
+    /// The other messages of the chat that go when this one is deleted, as
+    /// the network has them all as one it can only delete whole (someone
+    /// else's message with several files, on Discord). Empty for most.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub goes_with: Vec<String>,
     pub reactions: Vec<String>,
 }
 

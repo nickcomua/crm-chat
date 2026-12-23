@@ -496,8 +496,15 @@ export const deleteDialog = (model: Model, h: Html.H<Message>) => {
   if (Option.isNone(model.deleting)) {
     return null
   }
-  const { chatId, messageIds, forAll, canForAll, canForSelf, asking } =
-    model.deleting.value
+  const {
+    chatId,
+    messageIds,
+    forAll,
+    canForAll,
+    canForSelf,
+    goesWith,
+    asking,
+  } = model.deleting.value
   const chat = model.accounts
     .find(account => account.id === model.selectedAccountId)
     ?.chats.find(known => known.id === chatId)
@@ -528,6 +535,15 @@ export const deleteDialog = (model: Model, h: Html.H<Message>) => {
                 ? 'Are you sure you want to delete these messages?'
                 : 'Are you sure you want to delete this message?',
           ),
+        !refused && goesWith.length > 0
+          ? h.p
+              .class('m-0 mb-3 text-[14px] text-tg-muted')
+              .children(
+                goesWith.length === 1
+                  ? `It came with another file, and ${network} deletes only both together.`
+                  : `It came with ${goesWith.length} other files, and ${network} deletes only all of them together.`,
+              )
+          : null,
         canForAll && !canForSelf
           ? h.p
               .class('m-0 mb-3 text-[14px] text-tg-muted')

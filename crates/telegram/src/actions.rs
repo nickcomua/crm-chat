@@ -266,6 +266,7 @@ impl Client {
             can_reply: properties.can_be_replied,
             can_translate: translatable || properties.can_be_copied,
             can_pin: properties.can_be_pinned,
+            goes_with: Vec::new(),
             reactions,
         })
     }
@@ -561,6 +562,7 @@ mod tests {
             can_reply: true,
             can_translate: false,
             can_pin: true,
+            goes_with: Vec::new(),
             reactions: vec!["👍".into()],
         };
         assert_eq!(

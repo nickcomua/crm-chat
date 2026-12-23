@@ -363,6 +363,22 @@ impl Client {
         Ok(message_from_wire(&wire, &self_id, forum_id.as_deref()))
     }
 
+    /// Keeps only these files of an own message; answers it as it is then.
+    pub(crate) async fn keep_files(
+        &self,
+        target_id: &str,
+        message_id: &str,
+        keep: &[String],
+    ) -> Result<Message> {
+        let forum_id = self.resolve_forum_id(target_id).await?;
+        let wire = self
+            .rest
+            .keep_attachments(target_id, message_id, keep)
+            .await?;
+        let self_id = self.self_user_id().await;
+        Ok(message_from_wire(&wire, &self_id, forum_id.as_deref()))
+    }
+
     /// Makes a group DM named `name` of the account and `members` (user
     /// ids, the account's friends): made empty, then each added, then
     /// named. Answers its row, kept in the chat list at once.

@@ -1067,6 +1067,7 @@ impl Network for MockNetwork {
                 can_reply: !reader,
                 can_translate: self.has(v::TRANSLATE) && !mine && !m.text.is_empty(),
                 can_pin: self.has(v::PIN_MESSAGES) && !reader,
+                goes_with: Vec::new(),
                 reactions: [
                     "👍", "❤", "🔥", "🥰", "👏", "😁", "🤔", "😢", "🎉", "🤩", "🙏", "👎", "😱",
                     "💯", "🤣", "⚡", "🏆", "💔", "🤨", "😐",

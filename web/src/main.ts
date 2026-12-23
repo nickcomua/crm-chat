@@ -608,6 +608,8 @@ export const Model = Schema.Struct({
       forAll: Schema.Boolean,
       canForAll: Schema.Boolean,
       canForSelf: Schema.Boolean,
+      // What goes besides, as the network has it all as one message.
+      goesWith: Schema.Array(Schema.String),
       asking: Schema.Boolean,
     }),
   ),
@@ -6320,6 +6322,9 @@ export const update = AppDef.update({
         forAll: canForAll,
         canForAll,
         canForSelf: menuActions?.canDeleteForSelf ?? true,
+        goesWith: (menuActions?.goesWith ?? []).filter(
+          id => !messageIds.includes(id),
+        ),
         asking,
       }),
     })
@@ -6347,9 +6352,10 @@ export const update = AppDef.update({
                 asking: false,
                 ...Option.match(allowed, {
                   onNone: () => ({}),
-                  onSome: ({ canForAll, canForSelf }) => ({
+                  onSome: ({ canForAll, canForSelf, goesWith }) => ({
                     canForAll,
                     canForSelf,
+                    goesWith: goesWith.filter(id => !messageIds.includes(id)),
                     forAll: canForAll,
                   }),
                 }),
@@ -6369,7 +6375,8 @@ export const update = AppDef.update({
     if (Option.isNone(model.deleting)) {
       return $
     }
-    const { chatId, messageIds, forAll } = model.deleting.value
+    const { chatId, forAll, goesWith } = model.deleting.value
+    const messageIds = [...model.deleting.value.messageIds, ...goesWith]
     const next = $.evolve({
       deleting: Option.none(),
       selection: Option.none(),

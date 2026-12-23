@@ -159,6 +159,7 @@ impl<P: Protocol> Network for Accounts<P> {
             can_reply: sent,
             can_translate: false,
             can_pin: false,
+            goes_with: Vec::new(),
             reactions: if sent {
                 REACTIONS.map(str::to_owned).to_vec()
             } else {

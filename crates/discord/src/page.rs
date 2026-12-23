@@ -115,6 +115,9 @@ struct CachedMessageMeta {
     gif: Option<crate::gifs::Gif>,
     /// It tells what happened: there is nothing to edit.
     told: bool,
+    /// Its files go only all together: it is someone else's or a forward,
+    /// or has a sticker.
+    whole: bool,
 }
 
 /// The most files a Discord message holds.
@@ -135,6 +138,25 @@ fn part_id(message_id: &str, at: usize) -> String {
     } else {
         format!("{message_id}#{at}")
     }
+}
+
+/// Which of a message's files a page message has.
+fn part_of(message_id: &str) -> usize {
+    let at = message_id.split_once('#').map(|(_, at)| at.parse());
+    at.and_then(Result::ok).unwrap_or(0)
+}
+
+/// Where the files a message has `now` were `before`, when some were only
+/// taken off and one or more are left.
+fn stayed(before: &[String], now: &[&str]) -> Option<Vec<usize>> {
+    if now.is_empty() || now.len() >= before.len() {
+        return None;
+    }
+    let at: Option<Vec<usize>> = now
+        .iter()
+        .map(|file| before.iter().position(|was| was == file))
+        .collect();
+    at.filter(|at| at.windows(2).all(|two| two[0] < two[1]))
 }
 
 /// The Discord messages page messages belong to, each once.
@@ -361,8 +383,33 @@ impl AccountInner {
                 text: String::new(),
                 gif: None,
                 told: false,
+                whole: true,
             },
         );
+    }
+
+    /// The files an own message is left with when the page messages of the
+    /// `picked` ones are deleted; none when all of it goes.
+    fn left_without(&self, message_id: &str, picked: &[usize]) -> Vec<String> {
+        let Some(meta) = self.message_meta.get(message_id).filter(|meta| !meta.whole) else {
+            return Vec::new();
+        };
+        let files = meta.files.iter().enumerate();
+        files
+            .filter(|(at, _)| !picked.contains(at))
+            .map(|(_, file)| file.clone())
+            .collect()
+    }
+
+    /// The other page messages that go with one that is deleted.
+    fn goes_with(&self, message_id: &str) -> Vec<String> {
+        let base = base_id(message_id);
+        if !self.message_meta.get(base).is_some_and(|meta| meta.whole) {
+            return Vec::new();
+        }
+        let mut parts = self.part_ids(base);
+        parts.retain(|part| part != message_id);
+        parts
     }
 
     /// The page messages a Discord message became; all it could be when this
@@ -406,6 +453,30 @@ impl AccountInner {
         let regrouped = before.as_ref().is_some_and(|before| {
             before.is_empty() != now.is_empty() || (before.len() > 1) != (now.len() > 1)
         });
+        // Files taken off: what stays keeps its place on the page, whichever
+        // line the page took away already.
+        let stayed = before.as_ref().and_then(|before| stayed(before, &now));
+        if let Some(stayed) = stayed {
+            let had = before.map_or(0, |before| before.len());
+            let gone = (0..had).filter(|at| !stayed.contains(at));
+            let mut events = vec![LiveEvent::Deleted {
+                chat_id: chat_id.clone(),
+                message_ids: gone.map(|at| part_id(&message.id, at)).collect(),
+                kept: Vec::new(),
+                expired: Vec::new(),
+            }];
+            let parts = std::iter::once(first).chain(rest);
+            for ((at, was), part) in stayed.into_iter().enumerate().zip(parts) {
+                if at == 0 || at != was {
+                    events.push(LiveEvent::Sent {
+                        chat_id: chat_id.clone(),
+                        old_id: part_id(&message.id, was),
+                        message: part,
+                    });
+                }
+            }
+            return events;
+        }
         let mut events = vec![if regrouped || first.typed.is_some() {
             // The page's edit cannot take a file away, nor join a group, nor
             // say what was typed.
@@ -1612,6 +1683,30 @@ impl AccountRuntime {
         }
     }
 
+    /// Asks for a message this run has not seen: the page keeps those of
+    /// earlier runs.
+    async fn know_message(&self, target: &ResolvedTarget, message_id: &str) -> Result<(), String> {
+        let known = |rt: &Self| {
+            let inner = rt.inner.lock().expect("discord account lock");
+            inner.message_meta.contains_key(message_id)
+        };
+        if known(self) {
+            return Ok(());
+        }
+        let before = snowflake::parse_id(message_id).map_err(|err| err.to_string())?;
+        let before = before.saturating_add(1).to_string();
+        let page = self
+            .client()?
+            .history(&target.discord_target, Some(&before), 1)
+            .await
+            .map_err(|err| err.to_string())?;
+        if let Some(message) = page.messages.iter().find(|one| one.id == message_id) {
+            let mut inner = self.inner.lock().expect("discord account lock");
+            convert_message(message, target.thread_tag.clone(), &mut inner);
+        }
+        Ok(())
+    }
+
     fn connection(&self) -> Connection {
         self.inner.lock().expect("discord account lock").connection
     }
@@ -2120,6 +2215,8 @@ fn convert_message(
     if let Some(meta) = inner.message_meta.get_mut(&msg.id) {
         meta.text.clone_from(&msg.text);
         meta.told = msg.service.is_some();
+        let sticker = |file: &dmodel::Media| file.kind == dmodel::MediaKind::Sticker;
+        meta.whole = !msg.outgoing || msg.forwarded || gif || msg.media.iter().any(sticker);
         meta.gif = files.first().filter(|_| gif).map(|file| crate::gifs::Gif {
             id: String::new(),
             url: msg.text.trim().to_owned(),
@@ -3370,10 +3467,33 @@ impl Accounts {
             if idx > 0 {
                 tokio::time::sleep(Duration::from_millis(400)).await;
             }
-            rt.client()?
-                .delete_message(&target.discord_target, mid)
+            rt.know_message(&target, mid).await?;
+            let picked = message_ids.iter().filter(|id| base_id(id) == mid);
+            let picked: Vec<usize> = picked.map(|id| part_of(id)).collect();
+            let left = {
+                let inner = rt.inner.lock().expect("discord account lock");
+                inner.left_without(mid, &picked)
+            };
+            let client = rt.client()?;
+            if left.is_empty() {
+                client
+                    .delete_message(&target.discord_target, mid)
+                    .await
+                    .map_err(|err| err.to_string())?;
+                continue;
+            }
+            let now = client
+                .keep_files(&target.discord_target, mid, &left)
                 .await
                 .map_err(|err| err.to_string())?;
+            let page_chat = format!("{}:{}", rt.id, target.raw_chat_id);
+            let events = {
+                let mut inner = rt.inner.lock().expect("discord account lock");
+                inner.edited(&page_chat, &now, target.thread_tag.clone(), None)
+            };
+            for event in events {
+                rt.push_event(event);
+            }
         }
         Ok(())
     }
@@ -3388,11 +3508,15 @@ impl Accounts {
     ) -> Result<MessageActions, String> {
         let rt = self.active(id).await?;
         let target = rt.resolve_target(chat_id)?;
-        let (outgoing, told) = {
+        // Without an answer it is as one of someone else's.
+        let _ = rt.know_message(&target, base_id(message_id)).await;
+        let (outgoing, told, goes_with) = {
             let inner = rt.inner.lock().expect("discord account lock");
             let meta = inner.message_meta.get(base_id(message_id));
-            meta.map(|meta| (meta.outgoing, meta.told))
-                .unwrap_or_default()
+            let (outgoing, told) = meta
+                .map(|meta| (meta.outgoing, meta.told))
+                .unwrap_or_default();
+            (outgoing, told, inner.goes_with(message_id))
         };
         Ok(MessageActions {
             // The text is with the first file.
@@ -3402,6 +3526,7 @@ impl Accounts {
             can_delete_for_self: false,
             can_reply: true,
             can_translate: false,
+            goes_with,
             // The right to pin was part of the moderators' before.
             can_pin: rt
                 .may(chat_id, right::PIN_MESSAGES | right::MANAGE_MESSAGES)
@@ -4776,20 +4901,35 @@ mod tests {
         ));
         assert_eq!(inner.message_meta["9001"].reactions.len(), 1);
 
-        // The second file goes: the third takes its place.
+        // The second file goes: the third's line stays, and takes its id.
         let mut two = three_files();
         two.remove(1);
         let events = edit(&mut inner, "new", two);
         assert_eq!(events.len(), 3);
         assert!(matches!(
-            &events[1],
-            LiveEvent::Edited { message_id, media: Some(media), .. }
-                if message_id == "9001#1" && media.name == "c.png"
+            &events[0],
+            LiveEvent::Deleted { message_ids, .. } if message_ids[..] == ["9001#1"]
         ));
         assert!(matches!(
             &events[2],
-            LiveEvent::Deleted { message_ids, .. } if message_ids[..] == ["9001#2"]
+            LiveEvent::Sent { old_id, message, .. }
+                if old_id == "9001#2"
+                    && message.id == "9001#1"
+                    && message.media.as_ref().is_some_and(|media| media.name == "c.png")
         ));
+
+        // The first goes: the text is with the one after it.
+        let events = edit(&mut inner, "new", vec![three_files().remove(2)]);
+        assert_eq!(events.len(), 2);
+        assert!(matches!(
+            &events[1],
+            LiveEvent::Sent { old_id, message, .. }
+                if old_id == "9001#1"
+                    && message.id == "9001"
+                    && message.text == "new"
+                    && message.album.is_none()
+        ));
+        edit(&mut inner, "new", three_files()[..2].to_vec());
 
         // One comes again.
         let events = edit(&mut inner, "new", three_files());

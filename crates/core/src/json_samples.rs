@@ -524,6 +524,7 @@ pub(crate) fn samples() -> Vec<(&'static str, String)> {
                 can_reply: true,
                 can_translate: true,
                 can_pin: false,
+                goes_with: Vec::new(),
                 reactions: vec!["👍".to_owned()],
             }),
         ),

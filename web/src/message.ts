@@ -489,6 +489,7 @@ export const Message = UiSchema.TaggedEnum({
       Schema.Struct({
         canForAll: Schema.Boolean,
         canForSelf: Schema.Boolean,
+        goesWith: Schema.Array(Schema.String),
       }),
     ),
   },

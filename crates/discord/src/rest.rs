@@ -528,6 +528,30 @@ impl RestClient {
         .await
     }
 
+    /// Keeps only these files of one of this account's own messages: an edit
+    /// that names the attachments that stay, as the web client takes one off.
+    pub(crate) async fn keep_attachments(
+        &self,
+        target_id: &str,
+        message_id: &str,
+        keep: &[String],
+    ) -> Result<WireMessage> {
+        let (_, channel_id) = snowflake::parse_target_id(target_id)?;
+        let mid = snowflake::parse_id(message_id)?;
+        let keep: Vec<_> = keep
+            .iter()
+            .map(|id| serde_json::json!({ "id": id }))
+            .collect();
+        self.request_json(
+            Method::PATCH,
+            &format!("PATCH /channels/{channel_id}/messages/:id"),
+            &format!("/channels/{channel_id}/messages/{mid}"),
+            Some(&serde_json::json!({ "attachments": keep })),
+            true,
+        )
+        .await
+    }
+
     /// Deletes a message (`DELETE /api/v9/channels/{id}/messages/{mid}`).
     pub async fn delete_message(&self, target_id: &str, message_id: &str) -> Result<()> {
         let (_, channel_id) = snowflake::parse_target_id(target_id)?;

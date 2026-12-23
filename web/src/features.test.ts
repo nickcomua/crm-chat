@@ -396,11 +396,12 @@ test('editing puts the text in the composer and saves it with Send', () => {
 const deletable = (
   messageIds: ReadonlyArray<string>,
   allowed: { canForAll: boolean; canForSelf: boolean },
+  goesWith: ReadonlyArray<string> = [],
 ) =>
   Message.LoadedDeletable({
     chatId: 'a:1',
     messageIds,
-    allowed: Option.some(allowed),
+    allowed: Option.some({ ...allowed, goesWith }),
   })
 
 test('deleting asks first, then deletes for everyone or only here', () => {
@@ -451,6 +452,56 @@ test('the delete dialog offers what the network allows for these messages', () =
     canForAll: false,
     canForSelf: false,
   })
+})
+
+test('what a deletion takes along is said first, and goes too', () => {
+  Effect.gen(function* () {
+    const s = yield* Story.make(App, {})
+    s.given(openAnn).send(
+      Message.ClickedDelete({ chatId: 'a:1', messageIds: ['2097152'] }),
+    )
+    s.resolve(
+      LoadDeletable,
+      deletable(['2097152'], { canForAll: true, canForSelf: false }, [
+        '1048576',
+        '2097152',
+      ]),
+    )
+    expect(Option.getOrUndefined(s.model.deleting)?.goesWith).toEqual([
+      '1048576',
+    ])
+    s.send(Message.ConfirmedDelete())
+    expect(pendingArgs(s, 'DeleteChosen')).toMatchObject([
+      { messageIds: ['2097152', '1048576'], revoke: true },
+    ])
+    expect(s.model.faces.find(item => item.id === 'a:1')?.lines).toEqual([])
+    s.resolve(DeleteChosen, quiet)
+  }).pipe(Effect.scoped, Effect.runSync)
+})
+
+test('the delete dialog names the other files that go', () => {
+  Effect.gen(function* () {
+    const s = yield* HtmlScene.make(App, {})
+    s.given(
+      UiStruct.evolve(openAnn, {
+        deleting: () =>
+          Option.some({
+            chatId: 'a:1',
+            messageIds: ['2097152'],
+            forAll: true,
+            canForAll: true,
+            canForSelf: false,
+            goesWith: ['1048576', '3145728'],
+            asking: false,
+          }),
+      }),
+    )
+      .expectMount(SwipeGestures({ back: true, reply: true }))
+      .expectMount(EmojiField({ text: '' }))
+      .expectMount(RecordButton({}))
+      .expect(HtmlLocator.role('dialog', { name: 'Delete message' }))
+      .toHaveText(/came with 2 other files/)
+  }).pipe(Effect.scoped, Effect.runSync)
 })
 
 test('a refused edit or deletion is taken back', () => {

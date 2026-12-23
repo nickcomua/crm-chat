@@ -28,6 +28,10 @@ struct Gateway {
     /// The texts posted to chat `5`, and how many more answers get lost.
     posted: Arc<Mutex<Vec<String>>>,
     lose_answers: Arc<AtomicI64>,
+    /// Who wrote message `900` of chat `6` and which files it has, and what
+    /// was asked to change it.
+    filed: Arc<Mutex<(&'static str, Vec<String>)>>,
+    changed: Arc<Mutex<Vec<String>>>,
     port: u16,
 }
 
@@ -41,6 +45,8 @@ impl Gateway {
             slow: watch::Sender::new(false),
             posted: Arc::default(),
             lose_answers: Arc::default(),
+            filed: Arc::default(),
+            changed: Arc::default(),
             port: listener.local_addr().expect("an address").port(),
         };
         let serving = gateway.clone();
@@ -84,7 +90,36 @@ impl Gateway {
                 "attachments": [], "embeds": [], "mentions": [], "mention_roles": [],
                 "mention_everyone": false, "tts": false, "pinned": false })
         };
-        let (status, answer) = if head.starts_with("POST /api/v9/channels/5/messages ") {
+        let filed = || {
+            let (author, files) = self.filed.lock().unwrap().clone();
+            let mut message = message(0, &"the lot".to_owned());
+            message["id"] = json!("900");
+            message["channel_id"] = json!("6");
+            message["author"]["id"] = json!(author);
+            message["attachments"] = files
+                .iter()
+                .map(|id| {
+                    json!({ "id": id, "filename": format!("{id}.pdf"), "size": 1,
+                        "url": format!("https://cdn.discordapp.com/{id}.pdf"),
+                        "proxy_url": "https://media.discordapp.net/" })
+                })
+                .collect();
+            message
+        };
+        let (status, answer) = if head.starts_with("GET /api/v9/channels/6/messages") {
+            ("200 OK", json!([filed()]))
+        } else if head.starts_with("PATCH /api/v9/channels/6/messages/900 ") {
+            self.changed.lock().unwrap().push(body.clone());
+            let body: Value = serde_json::from_str(&body).expect("JSON");
+            let keep = body["attachments"].as_array().expect("files");
+            let keep = keep.iter().map(|file| file["id"].as_str().expect("an id"));
+            let keep = keep.map(ToOwned::to_owned).collect();
+            self.filed.lock().unwrap().1 = keep;
+            ("200 OK", filed())
+        } else if head.starts_with("DELETE /api/v9/channels/6/messages/900 ") {
+            self.changed.lock().unwrap().push("all".to_owned());
+            ("200 OK", json!({}))
+        } else if head.starts_with("POST /api/v9/channels/5/messages ") {
             let body: Value = serde_json::from_str(&body).expect("JSON");
             let text = body["content"].as_str().expect("a text").to_owned();
             self.posted.lock().unwrap().push(text.clone());
@@ -435,6 +470,67 @@ fn a_text_whose_answer_was_lost_is_not_sent_twice() {
         assert_eq!(shown.sending, Some(crm_chat_core::Sending::Pending));
         assert_eq!(sent(&accounts, 1).await, [shown.id]);
         assert_eq!(*gateway.posted.lock().unwrap(), ["once"]);
+        accounts.close().await;
+        let _ = tokio::fs::remove_dir_all(&root).await;
+    });
+}
+
+/// Deleting one file's line takes that file off the message; the message
+/// goes with its last file, and someone else's only whole, which is said.
+#[test]
+fn a_file_deleted_leaves_the_others_of_its_message() {
+    block_on(async {
+        let root = saved_account("one-file").await;
+        let (gateway, now) = (Gateway::new().await, Arc::new(AtomicI64::new(1_000)));
+        let accounts = gateway.accounts(&root, &now);
+        let rt = open(&accounts).await;
+        until(&rt, Connection::Ready).await;
+        let files = ["11", "12", "13"].map(ToOwned::to_owned).to_vec();
+        *gateway.filed.lock().unwrap() = ("1", files.clone());
+        let changed = || std::mem::take(&mut *gateway.changed.lock().unwrap());
+        let delete = |ids: &'static [&'static str]| {
+            let accounts = &accounts;
+            async move {
+                let ids: Vec<String> = ids.iter().map(ToString::to_string).collect();
+                accounts.delete_messages("dc-1", "dc-1:6", &ids).await
+            }
+        };
+
+        // Not seen in this run yet: it is asked for.
+        delete(&["900#1"]).await.expect("one off");
+        assert_eq!(changed(), [r#"{"attachments":[{"id":"11"},{"id":"13"}]}"#]);
+        let events = accounts.updates("dc-1", true).await.expect("updates");
+        assert!(events.iter().any(|event| matches!(
+            event,
+            LiveEvent::Sent { old_id, message, .. }
+                if old_id == "900#2" && message.id == "900#1"
+        )));
+        let mine = accounts.message_actions("dc-1", "dc-1:6", "900").await;
+        assert_eq!(mine.expect("actions").goes_with, Vec::<String>::new());
+        // The first: the text stays with the other.
+        delete(&["900"]).await.expect("one off");
+        assert_eq!(changed(), [r#"{"attachments":[{"id":"13"}]}"#]);
+        delete(&["900"]).await.expect("the last");
+        assert_eq!(changed(), ["all"]);
+
+        // All at once is one deletion.
+        *gateway.filed.lock().unwrap() = ("1", files.clone());
+        accounts
+            .messages("dc-1", "dc-1:6", None)
+            .await
+            .expect("a page");
+        delete(&["900", "900#1", "900#2"]).await.expect("all");
+        assert_eq!(changed(), ["all"]);
+
+        *gateway.filed.lock().unwrap() = ("2", files);
+        accounts
+            .messages("dc-1", "dc-1:6", None)
+            .await
+            .expect("a page");
+        let theirs = accounts.message_actions("dc-1", "dc-1:6", "900#1").await;
+        assert_eq!(theirs.expect("actions").goes_with, ["900", "900#2"]);
+        delete(&["900#1"]).await.expect("whole");
+        assert_eq!(changed(), ["all"]);
         accounts.close().await;
         let _ = tokio::fs::remove_dir_all(&root).await;
     });

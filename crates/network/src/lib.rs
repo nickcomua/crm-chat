@@ -330,6 +330,7 @@ pub trait Network: MaybeSendSync {
             can_reply: true,
             can_translate: self.translation().is_some(),
             can_pin: self.message_pins().is_some(),
+            goes_with: Vec::new(),
             reactions: usual_reactions(),
         })
     }

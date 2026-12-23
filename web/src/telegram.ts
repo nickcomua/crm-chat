@@ -573,6 +573,9 @@ export const MessageActions = Schema.Struct({
   canReply: Schema.Boolean,
   canTranslate: Schema.Boolean,
   canPin: Schema.Boolean,
+  // The chat's other messages that go when this one is deleted: on the
+  // network they are one, which only goes whole.
+  goesWith: Schema.optional(Schema.Array(Schema.String)),
   reactions: Schema.Array(Schema.String),
 })
 export type MessageActions = typeof MessageActions.Type
