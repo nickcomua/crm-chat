@@ -17,7 +17,8 @@ use std::collections::BTreeMap;
 
 use async_trait::async_trait;
 use crm_chat_core::{
-    AdminRight, ChatKind, Closed, LiveEvent, MediaKind, MemberRight, Role, WriteRule,
+    AdminLog, AdminRight, ChatKind, Closed, GroupRules, LiveEvent, MediaKind, MemberRight, Role,
+    ServiceEvent, WriteRule,
 };
 use crm_chat_network::{Error, Moderation, Result, WriteRules};
 use serde::{Deserialize, Serialize};
@@ -25,7 +26,7 @@ use serde_json::{json, Value};
 
 use crate::control::{arg, arg_or, place};
 use crate::network::new_chat;
-use crate::world::{ChatData, Content, State, Who, A, B};
+use crate::world::{name_of, ChatData, Content, State, Who, A, B};
 use crate::MockNetwork;
 
 /// A chat's rights beside its owner, who may do everything.
@@ -210,8 +211,36 @@ impl Moderation for MockNetwork {
             Role::Owner | Role::Admin { .. } => AdminRight::AddAdmins,
             _ => AdminRight::Ban,
         };
+        let name = name_of(user_of(user));
+        let text = match &role {
+            Role::Owner | Role::Admin { .. } => format!("made {name} an admin"),
+            Role::Member => format!("gave {name} a plain member's rights"),
+            Role::Restricted { .. } => format!("restricted {name}"),
+            Role::Banned { .. } => format!("banned {name}"),
+            Role::Left => format!("removed {name}"),
+        };
         self.as_admin(id, chat_id, right, |state, key| {
+            let removed = matches!(role, Role::Left | Role::Banned { .. });
+            if removed && state.chat(key)?.members.iter().any(|m| m == user_of(user)) {
+                let who = vec![crm_chat_core::Sender {
+                    id: format!("user:{}", user_of(user)),
+                    name: name.into(),
+                }];
+                state.tell_line(Who::device(id), key, ServiceEvent::Removed { who })?;
+            }
             state.set_role(key, user_of(user), role)
+        })?;
+        self.note_done(id, chat_id, text)
+    }
+
+    async fn group_rules(&self, id: &str, chat_id: &str) -> Result<GroupRules> {
+        let (key, _) = self.chat(id, chat_id)?;
+        self.read(|state| {
+            let rights = &state.chat(&key)?.rights;
+            Ok(GroupRules {
+                refused: rights.refused.clone(),
+                slow: rights.slow,
+            })
         })
     }
 
@@ -220,7 +249,8 @@ impl Moderation for MockNetwork {
             state.chat_mut(key)?.rights.refused = refused.to_vec();
             state.rights_changed(key);
             Ok(())
-        })
+        })?;
+        self.note_done(id, chat_id, "changed what members may do".into())
     }
 
     async fn set_slow_mode(&self, id: &str, chat_id: &str, seconds: i32) -> Result<()> {
@@ -228,7 +258,16 @@ impl Moderation for MockNetwork {
             state.chat_mut(key)?.rights.slow = seconds.max(0);
             state.rights_changed(key);
             Ok(())
-        })
+        })?;
+        self.note_done(id, chat_id, "changed slow mode".into())
+    }
+
+    async fn set_tag(&self, id: &str, chat_id: &str, user: &str, tag: &str) -> Result<()> {
+        self.tag(id, chat_id, user, tag)
+    }
+
+    async fn admin_log(&self, id: &str, chat_id: &str, next: Option<&str>) -> Result<AdminLog> {
+        self.done_lately(id, chat_id, next)
     }
 }
 

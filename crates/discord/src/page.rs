@@ -1867,6 +1867,8 @@ fn convert_message(
         carriage: None,
         service: None,
         unshown: None,
+        views: None,
+        author: None,
     }
 }
 
@@ -1929,6 +1931,7 @@ fn convert_preview(
         },
         carriage: None,
         closed: None,
+        badge: None,
     }
 }
 

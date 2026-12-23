@@ -217,10 +217,11 @@ mod peer;
 pub mod people;
 mod places;
 pub mod poses;
+mod rooms;
 pub mod samples;
+mod service;
 mod settings;
 mod speech;
-mod service;
 mod stories;
 mod world;
 

@@ -88,6 +88,9 @@ pub struct ChatPreview {
     /// Why nothing can be written here now.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub closed: Option<Closed>,
+    /// What stands after its name: checked, paying, a warning.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub badge: Option<crate::Badge>,
 }
 
 fn none(count: &i32) -> bool {

@@ -229,6 +229,7 @@ pub(crate) fn preview(account: &str, chat: &model::Chat) -> core::ChatPreview {
         mentions: 0,
         carriage: None,
         closed: (chat.kind == model::ChatKind::Channel).then_some(core::Closed::AdminsOnly),
+        badge: None,
     }
 }
 

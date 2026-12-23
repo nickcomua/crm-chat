@@ -10,6 +10,8 @@ preview	{"id":"-1001","text":"hello","date":1700000001,"unread":2,"receipt":"rea
 receipts	["none","sent"]
 account	{"id":"a1","title":"Ann","network":"telegram","chats":[{"id":"-1001","title":"Team","kind":"Group"}],"user":"42","handle":"@ann","added":1700000000}
 write_rule	{"refused":["Voice"],"slow":30,"nextAt":1790000000}
+members	{"members":[{"user":{"id":"user:43","name":"Bob"},"role":{"_tag":"Admin","rights":["Ban"]},"tag":"cook","online":true}],"total":1}
+folder_rules	{"title":"Work","icon":"","chats":["-1001"],"without":[],"contacts":false,"others":false,"groups":false,"channels":false,"bots":false,"noMuted":true,"noRead":false,"noArchived":false}
 service	{"id":"5","text":"Ann added Bob","outgoing":false,"date":0,"service":{"_tag":"Added","who":[{"id":"user:43","name":"Bob"}]}}
 service_events	[{"_tag":"Joined"},{"_tag":"Pinned","messageId":"7"},{"_tag":"Carriage","carriage":"Rcs"}]
 unshown	{"id":"","text":"Checklist","outgoing":false,"date":0,"unshown":"Checklist"}

@@ -92,6 +92,16 @@ pub enum Role {
     Left,
 }
 
+/// What a group's admins ask of its plain members (`Moderation`).
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct GroupRules {
+    /// What none of them may do.
+    pub refused: Vec<MemberRight>,
+    /// Seconds between two messages of one; 0: no slow mode.
+    pub slow: i32,
+}
+
 /// What this account may write in a chat now.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]

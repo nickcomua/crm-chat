@@ -163,6 +163,7 @@ mod tests {
             forum: false,
             thread: None,
             scheduled: false,
+            badge: None,
         }
     }
 

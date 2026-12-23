@@ -64,6 +64,15 @@
 //! | `speechToText` | [`SpeechToText`](crate::SpeechToText) | yes |
 //! | `writeRules` | [`WriteRules`](crate::WriteRules) | yes |
 //! | `moderation` | [`Moderation`](crate::Moderation) | yes |
+//! | `newChannel` | [`Joining::makes_channels`](crate::Joining::makes_channels) | yes |
+//! | `members` | [`Members`](crate::Members) | yes |
+//! | `editChat` | [`EditChat`](crate::EditChat) | yes |
+//! | `inviteLinks` | [`InviteLinks`](crate::InviteLinks) | yes |
+//! | `clearHistory` | [`ClearHistory`](crate::ClearHistory) | yes |
+//! | `editFolders` | [`EditFolders`](crate::EditFolders) | yes |
+//! | `related` | [`Related`](crate::Related) | yes |
+//! | `orderPins` | [`PinChats::orders`](crate::PinChats::orders) | yes |
+//! | `manageTopics` | [`Forums::manages`](crate::Forums::manages) | yes |
 //! | `stories` | [`Stories`](crate::Stories) | yes |
 //! | `posts` | [`Posts`](crate::Posts) | yes |
 //! | `devices` | [`Devices`](crate::Devices) | yes |
@@ -184,6 +193,15 @@ pub const CARRIER_TEXTS: &str = "carrierTexts";
 pub const SPEECH_TO_TEXT: &str = "speechToText";
 pub const WRITE_RULES: &str = "writeRules";
 pub const MODERATION: &str = "moderation";
+pub const NEW_CHANNEL: &str = "newChannel";
+pub const MEMBERS: &str = "members";
+pub const EDIT_CHAT: &str = "editChat";
+pub const INVITE_LINKS: &str = "inviteLinks";
+pub const CLEAR_HISTORY: &str = "clearHistory";
+pub const EDIT_FOLDERS: &str = "editFolders";
+pub const RELATED: &str = "related";
+pub const ORDER_PINS: &str = "orderPins";
+pub const MANAGE_TOPICS: &str = "manageTopics";
 pub const STORIES: &str = "stories";
 pub const POSTS: &str = "posts";
 pub const DEVICES: &str = "devices";
@@ -265,7 +283,7 @@ pub const TEST_ONLY: [&str; 10] = [
 ];
 
 /// Every name, in the table's order.
-pub const ALL: [&str; 91] = [
+pub const ALL: [&str; 100] = [
     EDIT,
     DELETE,
     DELETE_FOR_ALL,
@@ -319,6 +337,15 @@ pub const ALL: [&str; 91] = [
     SPEECH_TO_TEXT,
     WRITE_RULES,
     MODERATION,
+    NEW_CHANNEL,
+    MEMBERS,
+    EDIT_CHAT,
+    INVITE_LINKS,
+    CLEAR_HISTORY,
+    EDIT_FOLDERS,
+    RELATED,
+    ORDER_PINS,
+    MANAGE_TOPICS,
     STORIES,
     POSTS,
     DEVICES,
@@ -361,7 +388,7 @@ pub const ALL: [&str; 91] = [
 
 /// The page's `FEATURES` (`web/src/networks.ts`), in its order: the names
 /// the page's feature list is made of.
-pub const PAGE_FEATURES: [&str; 51] = [
+pub const PAGE_FEATURES: [&str; 60] = [
     POLLS,
     ALBUMS,
     LOCATIONS,
@@ -398,6 +425,15 @@ pub const PAGE_FEATURES: [&str; 51] = [
     SPEECH_TO_TEXT,
     WRITE_RULES,
     MODERATION,
+    NEW_CHANNEL,
+    MEMBERS,
+    EDIT_CHAT,
+    INVITE_LINKS,
+    CLEAR_HISTORY,
+    EDIT_FOLDERS,
+    RELATED,
+    ORDER_PINS,
+    MANAGE_TOPICS,
     STORIES,
     POSTS,
     RESEND,
@@ -424,7 +460,7 @@ impl Capabilities {
     pub fn of<N: Network + ?Sized>(network: &N) -> Self {
         let sendable = network.sendable();
         let logins = network.login_kinds();
-        let pairs: [(&'static str, bool); 91] = [
+        let pairs: [(&'static str, bool); 100] = [
             (EDIT, network.edits().is_some()),
             (DELETE, network.deletes().is_some()),
             (
@@ -486,6 +522,26 @@ impl Capabilities {
             (SPEECH_TO_TEXT, network.speech().is_some()),
             (WRITE_RULES, network.write_rules().is_some()),
             (MODERATION, network.moderation().is_some()),
+            (
+                NEW_CHANNEL,
+                network
+                    .joining()
+                    .is_some_and(|joining| joining.makes_channels()),
+            ),
+            (MEMBERS, network.members_of().is_some()),
+            (EDIT_CHAT, network.edit_chat().is_some()),
+            (INVITE_LINKS, network.invites().is_some()),
+            (CLEAR_HISTORY, network.clears_history().is_some()),
+            (EDIT_FOLDERS, network.edit_folders().is_some()),
+            (RELATED, network.related().is_some()),
+            (
+                ORDER_PINS,
+                network.pin_chats().is_some_and(|pins| pins.orders()),
+            ),
+            (
+                MANAGE_TOPICS,
+                network.forums().is_some_and(|forums| forums.manages()),
+            ),
             (STORIES, network.story_feed().is_some()),
             (POSTS, network.posts_of().is_some()),
             (DEVICES, network.device_list().is_some()),

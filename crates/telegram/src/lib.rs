@@ -2238,6 +2238,7 @@ fn chat_row(account_id: &str, chat: types::Chat, me: i64) -> ChatPreview {
         mentions: chat.unread_mention_count.max(0),
         carriage: None,
         closed: None,
+        badge: None,
     }
 }
 
@@ -2360,6 +2361,8 @@ fn message_from_td(message: types::Message) -> Message {
         carriage: None,
         service,
         unshown,
+        views: None,
+        author: None,
         scheduled: schedule::scheduled_of(message.scheduling_state.as_ref()),
         entities: rich::content_entities(&message.content),
         big_emoji: rich::big_emoji(&message.content),
@@ -2941,6 +2944,7 @@ mod tests {
             mentions: 1,
             carriage: None,
             closed: None,
+            badge: None,
         };
         assert_eq!(
             serde_json::to_value(&preview).unwrap(),

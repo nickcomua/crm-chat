@@ -79,6 +79,7 @@ pub mod peer;
 pub mod people;
 mod recent;
 pub mod renewal;
+mod rooms;
 pub mod settings;
 pub mod speech;
 #[cfg(any(test, feature = "testing"))]
@@ -94,6 +95,7 @@ pub use login::{
 pub use markup::Markup;
 pub use people::*;
 pub use recent::Recent;
+pub use rooms::*;
 pub use settings::{
     AccountPassword, BlockedList, ChatKeys, ChatThemes, Devices, OwnProfile, Passkeys, Privacy,
     Proxies, SecretChats, Storage,
@@ -767,6 +769,31 @@ pub trait Network: MaybeSendSync {
     }
     /// [`Moderation`] (`moderation`).
     fn moderation(&self) -> Option<&dyn Moderation> {
+        None
+    }
+    /// [`Members`] (`members`); named apart from its `members` method.
+    fn members_of(&self) -> Option<&dyn Members> {
+        None
+    }
+    /// [`EditChat`] (`editChat`).
+    fn edit_chat(&self) -> Option<&dyn EditChat> {
+        None
+    }
+    /// [`InviteLinks`] (`inviteLinks`); named apart from its
+    /// `invite_links` method.
+    fn invites(&self) -> Option<&dyn InviteLinks> {
+        None
+    }
+    /// [`ClearHistory`] (`clearHistory`).
+    fn clears_history(&self) -> Option<&dyn ClearHistory> {
+        None
+    }
+    /// [`EditFolders`] (`editFolders`).
+    fn edit_folders(&self) -> Option<&dyn EditFolders> {
+        None
+    }
+    /// [`Related`] (`related`).
+    fn related(&self) -> Option<&dyn Related> {
         None
     }
 

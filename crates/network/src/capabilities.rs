@@ -21,7 +21,8 @@ use crm_chat_core::{
     CommentThread, Contact, CustomEmoji, ForumTopic, Forward, ForwardTarget, FoundChat,
     FoundMessage, Joined, LinkTarget, LivePoint, LiveShare, Membership, Message, MessageDetails,
     NewLocation, NewPoll, Presence, SavedTopic, Schedule, SendOptions, Sender, SharedCount,
-    SharedKind, SharedPage, StickerItem, StickerPack, TopicInfo, TopicPage, Translation, Upload,
+    SharedKind, SharedPage, StickerItem, StickerPack, TopicIcon, TopicInfo, TopicPage, Translation,
+    Upload,
 };
 
 use crate::{Error, MaybeSendSync, Result};
@@ -162,6 +163,19 @@ pub trait PinChats: MaybeSendSync {
     /// Archive with `archived`.
     async fn set_pinned(&self, id: &str, chat_id: &str, pinned: bool, archived: bool)
         -> Result<()>;
+
+    /// Whether [`order_pinned`](Self::order_pinned) works (`orderPins`). By
+    /// default it does not.
+    fn orders(&self) -> bool {
+        false
+    }
+
+    /// Puts the pinned chats of a list in this order, first first: all of
+    /// them.
+    async fn order_pinned(&self, id: &str, chat_ids: &[String], archived: bool) -> Result<()> {
+        let _ = (id, chat_ids, archived);
+        Err(Error::unsupported("orderPins"))
+    }
 }
 
 /// The Archive (`archive`).
@@ -432,6 +446,66 @@ pub trait Forums: MaybeSendSync {
     async fn make_forum(&self, id: &str, chat_id: &str) -> Result<()>;
 
     async fn create_topic(&self, id: &str, chat_id: &str, name: &str) -> Result<TopicInfo>;
+
+    /// Whether topics can be looked after with the calls below
+    /// (`manageTopics`). By default they cannot.
+    fn manages(&self) -> bool {
+        false
+    }
+
+    /// The pictures a topic may have.
+    async fn topic_icons(&self, id: &str) -> Result<Vec<TopicIcon>> {
+        let _ = id;
+        Ok(Vec::new())
+    }
+
+    /// Changes a topic's name, and its picture where `icon` is given (""
+    /// removes it).
+    async fn edit_topic(
+        &self,
+        id: &str,
+        chat_id: &str,
+        topic_id: i32,
+        name: &str,
+        icon: Option<&str>,
+    ) -> Result<()> {
+        let _ = (id, chat_id, topic_id, name, icon);
+        Err(Error::unsupported("manageTopics"))
+    }
+
+    /// Only admins write in a closed topic.
+    async fn set_topic_closed(
+        &self,
+        id: &str,
+        chat_id: &str,
+        topic_id: i32,
+        closed: bool,
+    ) -> Result<()> {
+        let _ = (id, chat_id, topic_id, closed);
+        Err(Error::unsupported("manageTopics"))
+    }
+
+    async fn set_topic_pinned(
+        &self,
+        id: &str,
+        chat_id: &str,
+        topic_id: i32,
+        pinned: bool,
+    ) -> Result<()> {
+        let _ = (id, chat_id, topic_id, pinned);
+        Err(Error::unsupported("manageTopics"))
+    }
+
+    async fn set_topic_muted(
+        &self,
+        id: &str,
+        chat_id: &str,
+        topic_id: i32,
+        muted: bool,
+    ) -> Result<()> {
+        let _ = (id, chat_id, topic_id, muted);
+        Err(Error::unsupported("manageTopics"))
+    }
 }
 
 /// A channel post's comments (`comments`).
@@ -468,6 +542,12 @@ pub trait Joining: MaybeSendSync {
         description: &str,
         channel: bool,
     ) -> Result<ChatPreview>;
+
+    /// Whether [`create_chat`](Self::create_chat) makes channels
+    /// (`newChannel`). By default it does not.
+    fn makes_channels(&self) -> bool {
+        false
+    }
 
     /// Adds a user (the network's user id as a string) to a group.
     async fn add_member(&self, id: &str, chat_id: &str, user_id: &str) -> Result<()>;
