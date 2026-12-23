@@ -11,6 +11,25 @@ use crate::{Client, Error};
 /// How far back an older message is looked for: so many pages of so many.
 const LOOK_BACK: (usize, u32) = (3, 50);
 
+/// A language as the web client names it to Instagram: the region in
+/// capitals behind an underscore.
+fn dialect(language: &str) -> String {
+    match language.split_once(['-', '_']) {
+        Some((language, region)) => {
+            format!("{}_{}", language.to_lowercase(), region.to_uppercase())
+        }
+        None => language.to_lowercase(),
+    }
+}
+
+#[cfg(test)]
+#[test]
+fn a_dialect_is_written_as_the_page_does() {
+    assert_eq!(dialect("en"), "en");
+    assert_eq!(dialect("pt-br"), "pt_BR");
+    assert_eq!(dialect("en_US"), "en_US");
+}
+
 impl Client {
     /// Pins a message for everyone in the chat, or takes its pin off. With
     /// `replace` the oldest pin goes for it.
@@ -37,6 +56,36 @@ impl Client {
             )
             .await?;
         Ok(())
+    }
+
+    /// A message's text in another language (`en`, `pt-BR`).
+    pub async fn translate(
+        &self,
+        message_id: &str,
+        text: &str,
+        language: &str,
+    ) -> Result<String, Error> {
+        let data: api::TranslateData = self
+            .graphql(
+                api::TRANSLATE,
+                &api::TranslateVariables {
+                    content: text,
+                    message_id,
+                    target_dialect_code: &dialect(language),
+                },
+            )
+            .await?;
+        let answers = data.igd_detect_and_translate_text_content_query;
+        let answer = answers.into_iter().flatten().flatten().next();
+        let answer = answer.ok_or_else(|| Error::Protocol("no translation came".into()))?;
+        match (answer.error_code, answer.translated_text) {
+            (Some(code), _) if api::NOTHING_TO_TRANSLATE.contains(&code) => Ok(text.to_owned()),
+            (_, Some(translated)) => Ok(translated),
+            (code, None) => Err(Error::Protocol(format!(
+                "no translation came ({})",
+                code.unwrap_or_default()
+            ))),
+        }
     }
 
     /// The sticker panel's sections, as the composer loads them.

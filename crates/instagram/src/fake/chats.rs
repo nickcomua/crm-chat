@@ -56,6 +56,18 @@ pub fn photo(file: &str) -> Value {
             "attachment_cdn_url": format!("https://cdn.example/{file}.jpg?sig=1")}]}})
 }
 
+/// A text in another language: English is left as it is, and one text has no
+/// translation.
+pub(super) fn translated(variables: &Value) -> Value {
+    let text = variables["content"].as_str().unwrap_or_default();
+    match text {
+        "hello" => json!({"error_code": 9, "translated_text": null}),
+        "???" => json!({"error_code": 1, "translated_text": null}),
+        text => json!({"error_code": null, "translated_text": format!(
+            "{text} in {}", variables["target_dialect_code"].as_str().unwrap_or_default())}),
+    }
+}
+
 /// The sticker panel: one section of stickers sent by id, with one that has
 /// no picture, one of avatars, and one of nothing.
 pub(super) fn tray() -> Value {

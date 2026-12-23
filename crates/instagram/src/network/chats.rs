@@ -1,8 +1,10 @@
 //! What Instagram offers in a chat, behind the network contract: pinned
 //! messages, messages sent on, people to name, and typing.
 
-use crm_chat_core::{Activity, Forward, ForwardTarget, Mentionable, Message, SharedPage};
-use crm_chat_network::{Error, Forwards, MessagePins, NamePeople, Result, Typing};
+use crm_chat_core::{
+    Activity, Forward, ForwardTarget, Mentionable, Message, SharedPage, Translation,
+};
+use crm_chat_network::{Error, Forwards, MessagePins, NamePeople, Result, Translate, Typing};
 
 use crate::page::Accounts;
 
@@ -92,5 +94,20 @@ impl Forwards for Accounts {
 
     fn names_origin(&self) -> bool {
         false
+    }
+}
+
+/// Instagram's own translator, as under a message of its web client.
+#[cfg_attr(not(target_os = "emscripten"), crm_chat_network::async_trait)]
+#[cfg_attr(target_os = "emscripten", crm_chat_network::async_trait(?Send))]
+impl Translate for Accounts {
+    async fn translate(
+        &self,
+        id: &str,
+        chat_id: &str,
+        message: &str,
+        language: &str,
+    ) -> Result<Translation> {
+        Ok(Accounts::translate(self, id, chat_id, message, language).await?)
     }
 }

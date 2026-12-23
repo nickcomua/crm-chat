@@ -44,7 +44,8 @@ use crm_chat_network::{
     chats_named, notices, DeleteChats, Deletes, EditChat, Edits, Error, Forwards, GroupAdmin,
     GroupMembers, LinkDownloads, LinkSlot, LoginInput, LoginKind, LoginMethod, LoginPage,
     MarkUnread, Members, MessagePins, Moderation, Mute, NamePeople, Network, People, PinChats,
-    Posts, ProfilePhotos, Requests, Result, Search, Stickers, Stories, Typing, WindowLogin,
+    Posts, ProfilePhotos, Requests, Result, Search, Stickers, Stories, Translate, Typing,
+    WindowLogin,
 };
 
 mod chats;
@@ -443,6 +444,10 @@ impl Network for Accounts {
     }
 
     fn moderation(&self) -> Option<&dyn Moderation> {
+        Some(self)
+    }
+
+    fn translation(&self) -> Option<&dyn Translate> {
         Some(self)
     }
 
@@ -904,6 +909,7 @@ mod tests {
             "forward",
             "mentions",
             "typing",
+            "translate",
         ] {
             assert!(capabilities.has(name), "{name}");
         }

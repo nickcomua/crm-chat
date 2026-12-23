@@ -33,6 +33,11 @@ impl Body {
         }
     }
 
+    /// Whether it has words of someone else's to read in another language.
+    pub(super) fn translates(&self) -> bool {
+        !self.own && !self.service && !self.text.trim().is_empty()
+    }
+
     /// A text this account just sent.
     pub(super) fn written(text: &str) -> Self {
         Self {
@@ -192,6 +197,26 @@ impl Accounts {
         let live = self.live(id).await?;
         let body = live.body(local(id, chat_id)?, message_id).await?;
         Ok(body.part(part_of(message_id)).is_some())
+    }
+
+    /// A message's text in another language, by Instagram's translator.
+    pub async fn translate(
+        &self,
+        id: &str,
+        chat_id: &str,
+        message_id: &str,
+        language: &str,
+    ) -> Result<core::Translation, String> {
+        let live = self.live(id).await?;
+        let body = live.body(local(id, chat_id)?, message_id).await?;
+        if body.text.trim().is_empty() {
+            return Err("There is no text to translate".into());
+        }
+        let client = live.client()?;
+        let text = client.translate(base_id(message_id), &body.text, language);
+        Ok(core::Translation {
+            text: text.await.map_err(shown)?,
+        })
     }
 
     /// Sends messages on to another chat, one after another, each marked as

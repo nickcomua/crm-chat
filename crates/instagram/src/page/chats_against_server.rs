@@ -387,6 +387,40 @@ async fn typing_shows_both_ways_and_ends_with_the_message() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn others_texts_are_read_in_another_language() {
+    let (root, server, accounts) = with_a_group().await;
+    let mut ids = Vec::new();
+    for text in ["Добрий ранок", "hello", "???"] {
+        let message = server.message("1000", "5000", json!({"text_body": text}));
+        server.tell("SlideUQPPNewMessage", "1000", json!({"message": message}));
+        until("it is here", async || {
+            let page = accounts.messages("acc", "acc:1000", None).await.unwrap();
+            let found = page.iter().find(|message| message.text == text);
+            found.map(|found| ids.push(found.id.clone())).is_some()
+        })
+        .await;
+    }
+    let own = accounts.messages("acc", "acc:1000", None).await.unwrap();
+    for message in &own {
+        let actions = accounts.message_actions("acc", "acc:1000", &message.id);
+        let offered = actions.await.unwrap().can_translate;
+        assert_eq!(offered, !message.outgoing && message.service.is_none());
+    }
+    server.calls();
+    let read = async |at: usize, language: &str| {
+        let read = accounts.translate("acc", "acc:1000", &ids[at], language);
+        read.await.map(|translation| translation.text)
+    };
+    assert_eq!(read(0, "pt-br").await.unwrap(), "Добрий ранок in pt_BR");
+    assert_eq!(read(1, "en").await.unwrap(), "hello");
+    assert!(read(2, "en").await.is_err());
+    let calls = server.calls();
+    assert_eq!(calls.len(), 3);
+    assert_eq!(calls[0].1["message_id"], ids[0].as_str());
+    over(root, accounts).await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn a_sticker_of_the_panel_is_sent_by_its_id() {
     let (root, server, accounts) = with_a_group().await;
     let packs = accounts.sticker_packs("acc").await.unwrap();

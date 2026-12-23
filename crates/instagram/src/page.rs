@@ -2793,7 +2793,10 @@ impl Live {
             can_delete_for_all: mine.is_some(),
             can_delete_for_self: false,
             can_reply: true,
-            can_translate: false,
+            can_translate: {
+                let bodies = lock(&self.bodies);
+                bodies.get(message).is_some_and(chats::Body::translates)
+            },
             can_pin: !lock(&self.lines).contains(message),
             goes_with: Vec::new(),
             reactions: crm_chat_network::usual_reactions(),

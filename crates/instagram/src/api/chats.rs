@@ -42,3 +42,37 @@ impl PinnedMessage {
         self.message_id.as_deref().or(self.id.as_deref())
     }
 }
+
+/// Reads a text in another language, as the web client's "Translate" under a
+/// message does. Name, `doc_id` and variables are those of Instagram's own
+/// public page code (2026-12-23); *unverified* here until a live run.
+pub const TRANSLATE: Operation = Operation {
+    name: "IGDMessageTranslationStoreQuery",
+    doc_id: "27167970989506587",
+};
+
+/// The errors that say the text is in that language already, or that there
+/// is nothing in it to translate: the page then shows it as it is.
+pub const NOTHING_TO_TRANSLATE: [i64; 2] = [9, 10];
+
+#[derive(Serialize)]
+pub struct TranslateVariables<'a> {
+    pub content: &'a str,
+    pub message_id: &'a str,
+    /// A browser's language with an underscore: `en`, `pt_BR`.
+    pub target_dialect_code: &'a str,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct TranslateData {
+    #[serde(default)]
+    pub igd_detect_and_translate_text_content_query: Option<Vec<Option<Translated>>>,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct Translated {
+    #[serde(default)]
+    pub error_code: Option<i64>,
+    #[serde(default)]
+    pub translated_text: Option<String>,
+}

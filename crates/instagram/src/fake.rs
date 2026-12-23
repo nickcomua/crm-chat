@@ -629,6 +629,11 @@ impl Instagram {
                         world.send_file(&variables)});
                     return (200, String::new(), json!({ "data": data }).to_string());
                 }
+                n if n == crate::api::chats::TRANSLATE.name => {
+                    let data = json!({"igd_detect_and_translate_text_content_query":
+                        [chats::translated(&variables)]});
+                    return (200, String::new(), json!({ "data": data }).to_string());
+                }
                 n if n == crate::api::stickers::TRAY.name => {
                     let data = json!({ "xig_igd_stickers_query": chats::tray() });
                     return (200, String::new(), json!({ "data": data }).to_string());
