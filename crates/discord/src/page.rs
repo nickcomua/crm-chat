@@ -2325,7 +2325,7 @@ fn convert_message(
             saved_message_id: String::new(),
         }),
         album: (files.len() > 1).then(|| msg.id.clone()),
-        silent: false,
+        silent: msg.silent,
         edited: msg.edited,
         reactions,
         earlier: Vec::new(),
@@ -4063,7 +4063,7 @@ impl Accounts {
     /// Someone's profile, as Discord's popout loads it.
     pub async fn person(&self, id: &str, user: &str) -> Result<Person, String> {
         let rt = self.active(id).await?;
-        let client = rt.client()?.clone();
+        let client = rt.connected().await?;
         let profile = client
             .user_profile(user)
             .await
@@ -4101,7 +4101,8 @@ impl Accounts {
     pub async fn person_of_chat(&self, id: &str, chat_id: &str) -> Result<Option<Person>, String> {
         let rt = self.active(id).await?;
         let channel = strip_account_prefix(id, chat_id)?;
-        let chats = rt.client()?.chats().await.map_err(|err| err.to_string())?;
+        let client = rt.connected().await?;
+        let chats = client.chats().await.map_err(|err| err.to_string())?;
         let with = chats
             .iter()
             .find(|chat| chat.id == channel && chat.kind == dmodel::ChatKind::Dialog)
@@ -4116,7 +4117,7 @@ impl Accounts {
     pub async fn group_members(&self, id: &str, chat_id: &str) -> Result<MemberPage, String> {
         let rt = self.active(id).await?;
         let channel = strip_account_prefix(id, chat_id)?;
-        let client = rt.client()?.clone();
+        let client = rt.connected().await?;
         let chats = client.chats().await.map_err(|err| err.to_string())?;
         let group = chats
             .into_iter()
@@ -4999,6 +5000,7 @@ mod tests {
                 custom_id: None,
             }],
             forwarded: false,
+            silent: false,
             poll: None,
             embeds: Vec::new(),
             named: Vec::new(),
@@ -5084,6 +5086,7 @@ mod tests {
                 custom_id: None,
             }],
             forwarded: false,
+            silent: false,
             poll: None,
             embeds: Vec::new(),
             named: Vec::new(),
