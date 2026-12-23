@@ -26,7 +26,7 @@ pub enum State {
     Incoming,
     /// An attachment the phone has not fetched itself.
     NotFetched,
-    /// A line such as "Ann joined", which has no place here.
+    /// A line such as "Ann joined" ([`crate::service`]).
     Notice,
     Deleted,
 }
@@ -244,7 +244,7 @@ pub fn sim_of(chat: &Chat) -> Option<wire::Sim> {
     })
 }
 
-fn is_mine(chat: Option<&Chat>, person: &str) -> bool {
+pub fn is_mine(chat: Option<&Chat>, person: &str) -> bool {
     chat.and_then(|chat| chat.extra.get("mine")?.as_array())
         .is_some_and(|mine| mine.iter().any(|id| id == person))
 }
@@ -277,7 +277,7 @@ pub fn whole(id: &str) -> &str {
     id.split_once('/').map_or(id, |(id, _)| id)
 }
 
-fn text_of(message: &wire::Text) -> String {
+pub fn text_of(message: &wire::Text) -> String {
     let words = message.parts.iter().filter_map(|part| {
         let place = part.place.as_ref().and_then(|place| place.words.as_ref());
         part.words.as_ref().or(place)
@@ -406,6 +406,9 @@ fn link(link: &wire::Link) -> Option<LinkPreview> {
 pub fn message(hub: &Hub, chat: Option<&Chat>, text: &wire::Text) -> Result<Vec<Message>> {
     let status = text.status.clone().unwrap_or_default();
     let state = state(status.status);
+    if state == State::Notice {
+        return Ok(crate::service::line(chat, text).into_iter().collect());
+    }
     let outgoing = !matches!(state, State::Incoming | State::NotFetched);
     let mut words = text_of(text);
     if state == State::NotFetched && words.is_empty() && text.parts.iter().all(|p| p.file.is_none())

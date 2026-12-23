@@ -844,6 +844,16 @@ pub struct Reacted {
     pub people: Vec<String>,
 }
 
+/// Whom a line such as "Ann added Bob" is about: ids of the conversation's
+/// people.
+#[derive(Clone, PartialEq, Message)]
+pub struct About {
+    #[prost(string, repeated, tag = "1")]
+    pub who: Vec<String>,
+    #[prost(string, tag = "2")]
+    pub by: String,
+}
+
 /// A message, SMS, MMS or RCS.
 #[derive(Clone, PartialEq, Message)]
 pub struct Text {
@@ -873,6 +883,8 @@ pub struct Text {
     pub reactions: Vec<Reacted>,
     #[prost(message, optional, tag = "21")]
     pub reply: Option<ReplyTo>,
+    #[prost(message, optional, tag = "22")]
+    pub about: Option<About>,
     #[prost(message, optional, tag = "23")]
     pub other_conversation: Option<OtherId>,
     #[prost(message, optional, tag = "24")]

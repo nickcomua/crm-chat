@@ -253,11 +253,13 @@ impl Store {
     }
 
     /// How many received messages are newer than `read`.
+    /// Lines of what happened in the chat are not; a call is.
     pub fn unread(&self, chat: &str, read: i64) -> Result<i32> {
         self.db
             .prepare_cached(
                 "SELECT count(*) FROM messages
-                 WHERE chat = ?1 AND gone = 0 AND outgoing = 0 AND at > ?2",
+                 WHERE chat = ?1 AND gone = 0 AND outgoing = 0 AND at > ?2
+                   AND coalesce(json_extract(body, '$.service._tag'), 'Call') = 'Call'",
             )
             .and_then(|mut query| query.query_row(params![chat, read], |row| row.get(0)))
             .map_err(sql)

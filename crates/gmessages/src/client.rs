@@ -768,7 +768,7 @@ impl Phone {
             }
             let state = message.status.as_ref().map_or(0, |status| status.status);
             match convert::state(state) {
-                State::Notice | State::Deleted => {}
+                State::Deleted => {}
                 state => {
                     let kept = convert::message(&self.hub, row.as_ref(), &message)?;
                     let mut replaces = self.copy_of(&message).await?.map(str::to_owned);
@@ -814,7 +814,7 @@ impl Phone {
         let status = text.status.as_ref().map_or(0, |status| status.status);
         let state = convert::state(status);
         match state {
-            State::Notice => return Ok(()),
+            State::Notice if crate::service::line(None, &text).is_none() => return Ok(()),
             State::Deleted => return self.forget(&chat, &id),
             _ => {}
         }
