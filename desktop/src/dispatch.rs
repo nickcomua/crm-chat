@@ -864,11 +864,12 @@ pub(crate) async fn call(network: &dyn Network, command: &str, a: &Args) -> Resu
         ),
         "send_sticker" => json(
             has(n.stickers(), v::STICKERS)?
-                .send_sticker(
+                .send_sticker_as(
                     &a.id()?,
                     &a.chat()?,
                     a.req::<StickerItem>("sticker")?,
                     a.opt::<String>("replyTo")?.as_deref(),
+                    &a.opt::<SendOptions>("options")?.unwrap_or_default(),
                 )
                 .await?,
         ),
@@ -1272,6 +1273,8 @@ pub(crate) struct NetworkFeatures {
     pub(crate) network: &'static str,
     pub(crate) features: Vec<&'static str>,
     pub(crate) capabilities: Vec<&'static str>,
+    /// The marks its texts take (`Markup::name`).
+    pub(crate) markup: &'static str,
 }
 
 /// What a network can do, read off the trait.
@@ -1281,6 +1284,7 @@ pub(crate) fn features_of(network: &dyn Network) -> NetworkFeatures {
         network: network.network().as_str(),
         features: capabilities.page_features(),
         capabilities: capabilities.names().collect(),
+        markup: network.markup().name(),
     }
 }
 

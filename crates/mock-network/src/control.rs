@@ -249,6 +249,7 @@ async fn route(network: &MockNetwork, path: &str, body: Value) -> Option<Result<
 #[serde(rename_all = "camelCase", default)]
 struct SettingsChange {
     poll_ms: Option<u64>,
+    piece_ms: Option<u64>,
     connect_ms: Option<u64>,
     qr_seconds: Option<i64>,
     page: Option<usize>,
@@ -297,6 +298,9 @@ async fn world(network: &MockNetwork, op: &str, body: Value) -> Result<Value> {
                 let settings = &mut state.world.settings;
                 if let Some(v) = change.poll_ms {
                     settings.poll_ms = v;
+                }
+                if let Some(v) = change.piece_ms {
+                    settings.piece_ms = v;
                 }
                 if let Some(v) = change.connect_ms {
                     settings.connect_ms = v;
@@ -696,7 +700,8 @@ async fn peer_op_inner(peer: &MockPeer, op: &str, body: Value) -> Result<Value> 
         }
         "reply" => {
             let to: String = arg(&body, "to")?;
-            json!({ "id": peer.reply(&need_conversation(&chat)?, &to, &text()?).await? })
+            let quote: Option<String> = arg_or(&body, "quote", None)?;
+            json!({ "id": peer.reply_to_part(&chat, &to, quote, &text()?)? })
         }
         "edit" => {
             let new_text: String = arg(&body, "newText")?;

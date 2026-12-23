@@ -3,6 +3,9 @@
 //! stripped again when texts are compared, so a scenario's text names one
 //! message of this run, also on an account with years of history.
 
+use crm_chat_core::EntityKind;
+use crm_chat_network::markup::{self, Markup};
+
 /// The nonce of one scenario: the run's and the scenario's number.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Nonce(String);
@@ -58,6 +61,23 @@ pub fn plain(text: &str) -> String {
         .fold(text.to_owned(), |text, marker| text.replace(marker, ""))
 }
 
+/// A scenario's text with its markers (`**bold**`, `__italic__`) as the
+/// network's own: `*bold*` on WhatsApp. One the network has no mark for is
+/// left out.
+pub fn marked(text: &str, markup: Markup) -> String {
+    if matches!(markup, Markup::Plain | Markup::Telegram) || plain(text) == text {
+        return text.to_owned();
+    }
+    // Discord's marks are the scenarios', but `__` underlines there.
+    let (plain, mut entities) = markup::read(text, Markup::Discord);
+    for entity in &mut entities {
+        if entity.kind == EntityKind::Underline {
+            entity.kind = EntityKind::Italic;
+        }
+    }
+    markup::write(&plain, &entities, markup)
+}
+
 /// The part of `text` an entity covers, by UTF-16 offset and length (as
 /// Telegram counts).
 pub fn utf16_slice(text: &str, offset: i32, length: i32) -> Option<String> {
@@ -69,7 +89,16 @@ pub fn utf16_slice(text: &str, offset: i32, length: i32) -> Option<String> {
 
 #[cfg(test)]
 mod tests {
-    use super::{plain, utf16_slice, Nonce};
+    use super::{marked, plain, utf16_slice, Markup, Nonce};
+
+    #[test]
+    fn markers_are_written_as_the_networks() {
+        let text = "**bold** and __italic__";
+        assert_eq!(marked(text, Markup::Telegram), text);
+        assert_eq!(marked(text, Markup::WhatsApp), "*bold* and _italic_");
+        assert_eq!(marked(text, Markup::Discord), "**bold** and *italic*");
+        assert_eq!(marked("2 * 3", Markup::WhatsApp), "2 * 3");
+    }
 
     #[test]
     fn a_text_is_tagged_and_stripped() {

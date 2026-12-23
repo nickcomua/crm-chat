@@ -1,4 +1,5 @@
 import { onWebKitGtk } from './webKitGtk'
+import { fileOfStream } from './webStream'
 
 /*
  * Opening, playing and closing media files in the Linux app. WebKitGTK
@@ -33,6 +34,10 @@ export const NUDGE_AFTER_MS = 1_500
  *  or a seek: it may be decoding all from its last whole picture on, seconds
  *  for a big video on a slow machine, and a nudge starts that over. */
 export const NUDGE_AFTER_SEEK_MS = 6_000
+/** The same for a file still coming from the network (`isStream`) with
+ *  nothing more to play: it waits for that, and a nudge only starts the
+ *  wait over. */
+export const NUDGE_STREAM_AFTER_MS = 20_000
 /** A jump of at least this, in seconds, between two looks is a seek. */
 const JUMPED_BY = 2
 /** What counts as moving on after a nudge, in seconds. */
@@ -43,8 +48,14 @@ const LOOK_EVERY_MS = 500
 /** How often a file is opened before giving up. */
 const OPENINGS = 3
 
-// HTMLMediaElement's NETWORK_LOADING.
+// HTMLMediaElement's NETWORK_LOADING and HAVE_FUTURE_DATA.
 const LOADING = 2
+const FUTURE_DATA = 3
+
+/** Whether a file plays while it downloads (`playableUrl`). */
+export const isStream = (src: string): boolean =>
+  /^http:\/\/(?:127\.0\.0\.1:\d+\/[^/]+|tdfile\.localhost)\/play\//.test(src) ||
+  fileOfStream(src) !== undefined
 
 /** Whether nothing of the file has come in yet. */
 const isOpening = (media: HTMLMediaElement) =>
@@ -165,9 +176,11 @@ export const keepMoving = (
   let nudges = 0
   let nudgedTo: number | undefined
   const wait = () =>
-    (from === undefined || media.src.startsWith('blob:')
-      ? NUDGE_AFTER_MS
-      : NUDGE_AFTER_SEEK_MS) *
+    (isStream(media.src) && media.readyState < FUTURE_DATA
+      ? NUDGE_STREAM_AFTER_MS
+      : from === undefined || media.src.startsWith('blob:')
+        ? NUDGE_AFTER_MS
+        : NUDGE_AFTER_SEEK_MS) *
     2 ** nudges
   const timer = setInterval(() => {
     if (media.paused || media.ended) {

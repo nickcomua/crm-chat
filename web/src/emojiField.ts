@@ -61,21 +61,40 @@ const render = (root: HTMLElement, text: string) => {
   )
 }
 
-/** Where the caret is, as an offset into the field's text. */
-const caretOffset = (root: HTMLElement): number | undefined => {
+/** A place in the field's text, or a part of it. */
+type Chosen = { readonly start: number; readonly end: number }
+
+/** What is chosen in the field, as offsets into its text. */
+export const fieldSelection = (root: HTMLElement): Chosen | undefined => {
   const selection = root.ownerDocument.getSelection()
   if (selection === null || selection.rangeCount === 0) {
     return undefined
   }
-  const caret = selection.getRangeAt(0)
-  if (!root.contains(caret.endContainer)) {
+  const chosen = selection.getRangeAt(0)
+  if (
+    !root.contains(chosen.endContainer) ||
+    !root.contains(chosen.startContainer)
+  ) {
     return undefined
   }
-  const before = root.ownerDocument.createRange()
-  before.selectNodeContents(root)
-  before.setEnd(caret.endContainer, caret.endOffset)
-  return fieldText(before.cloneContents()).length
+  const until = (node: Node, offset: number) => {
+    const before = root.ownerDocument.createRange()
+    before.selectNodeContents(root)
+    before.setEnd(node, offset)
+    return fieldText(before.cloneContents()).length
+  }
+  const end = until(chosen.endContainer, chosen.endOffset)
+  return {
+    start: chosen.collapsed
+      ? end
+      : until(chosen.startContainer, chosen.startOffset),
+    end,
+  }
 }
+
+/** Where the caret is, as an offset into the field's text. */
+const caretOffset = (root: HTMLElement): number | undefined =>
+  fieldSelection(root)?.end
 
 /** How much of the field's text a node is. */
 const lengthOf = (node: Node): number =>
@@ -87,10 +106,9 @@ const lengthOf = (node: Node): number =>
         ? 1
         : fieldText(node).length
 
-/** Puts the caret at an offset into the field's text. */
-const placeCaret = (root: HTMLElement, offset: number) => {
-  const document = root.ownerDocument
-  const range = document.createRange()
+/** The place in the field at an offset into its text, as a range there. */
+const placeOf = (root: HTMLElement, offset: number): Range => {
+  const range = root.ownerDocument.createRange()
   let left = offset
   let placed = false
   for (const node of Array.from(root.childNodes)) {
@@ -113,7 +131,17 @@ const placeCaret = (root: HTMLElement, offset: number) => {
     range.collapse(false)
   }
   range.collapse(true)
-  const selection = document.getSelection()
+  return range
+}
+
+/** Puts the caret at an offset into the field's text, or chooses up to `end`. */
+const placeCaret = (root: HTMLElement, offset: number, end = offset) => {
+  const range = placeOf(root, offset)
+  if (end !== offset) {
+    const until = placeOf(root, end)
+    range.setEnd(until.startContainer, until.startOffset)
+  }
+  const selection = root.ownerDocument.getSelection()
   selection?.removeAllRanges()
   selection?.addRange(range)
 }
@@ -150,10 +178,32 @@ export const tidyField = (node: HTMLElement): string => {
 export const fieldCaret = (node: HTMLElement): number | undefined =>
   caretOffset(node)
 
-/** What the field reports: its text as it is written, or Enter. */
+/** What the field reports: its text as it is written, or Enter; where its
+ *  caret is, when it is not at the text's end or was not; and the keys that
+ *  go through suggestions while there are some. */
 export type FieldEvent =
-  | { readonly kind: 'input'; readonly text: string }
+  | {
+      readonly kind: 'input'
+      readonly text: string
+      // Where the caret is, unless at the text's end.
+      readonly caret?: Chosen
+    }
   | { readonly kind: 'send'; readonly text: string }
+  | { readonly kind: 'caret'; readonly start: number; readonly end: number }
+  | {
+      readonly kind: 'suggestion'
+      readonly key: 'up' | 'down' | 'take' | 'close'
+    }
+
+const SUGGESTION_KEYS: Readonly<
+  Record<string, 'up' | 'down' | 'take' | 'close'>
+> = {
+  ArrowUp: 'up',
+  ArrowDown: 'down',
+  Enter: 'take',
+  Tab: 'take',
+  Escape: 'close',
+}
 
 /**
  * Keeps an editable element as the composer's field: reports its text as
@@ -173,6 +223,18 @@ export const EmojiField = Mount.makeStream(
       // How many times the page asked for the field's focus: choosing a
       // message to answer or edit (left out before the first).
       focus: Schema.optional(Schema.Number),
+      // Suggestions show over the field: the arrows, Enter, Tab and Escape
+      // are theirs.
+      suggesting: Schema.optional(Schema.Boolean),
+      // What the page wants chosen in the text it changed, by number (left
+      // out before the first).
+      choose: Schema.optional(
+        Schema.Struct({
+          nonce: Schema.Number,
+          start: Schema.Number,
+          end: Schema.Number,
+        }),
+      ),
     },
   },
   (node: HTMLElement, first, changes) =>
@@ -186,13 +248,58 @@ export const EmojiField = Mount.makeStream(
         // Only a request made while the field is here: one from before (the
         // field was away while a voice message recorded) is not taken up.
         let focus = first.focus
+        let suggesting = first.suggesting === true
+        let chosen = first.choose?.nonce
+        // The caret last reported; without a report it is at the end.
+        let caret: Chosen | undefined
         render(node, first.text)
         const report = () => {
           const text = tidyField(node)
           reported.push(text)
-          Queue.offerUnsafe(queue, { kind: 'input', text })
+          caret = awayFromEnd(text)
+          Queue.offerUnsafe(queue, {
+            kind: 'input',
+            text,
+            ...(caret === undefined ? {} : { caret }),
+          })
         }
+        const awayFromEnd = (text: string): Chosen | undefined => {
+          const now = fieldSelection(node)
+          return now === undefined ||
+            (now.start === text.length && now.end === text.length)
+            ? undefined
+            : now
+        }
+        const reportCaret = () => {
+          const text = fieldText(node)
+          const now = awayFromEnd(text)
+          if (now?.start !== caret?.start || now?.end !== caret?.end) {
+            caret = now
+            const { start, end } = now ?? {
+              start: text.length,
+              end: text.length,
+            }
+            Queue.offerUnsafe(queue, { kind: 'caret', start, end })
+          }
+        }
+        // Also once something elsewhere is chosen: nothing is here then.
+        const onSelection = () => reportCaret()
         const onKeydown = (event: KeyboardEvent) => {
+          const key = suggesting ? SUGGESTION_KEYS[event.key] : undefined
+          if (
+            key !== undefined &&
+            !event.isComposing &&
+            event.keyCode !== 229 &&
+            !event.shiftKey &&
+            !event.ctrlKey &&
+            !event.altKey &&
+            !event.metaKey
+          ) {
+            event.preventDefault()
+            event.stopPropagation()
+            Queue.offerUnsafe(queue, { kind: 'suggestion', key })
+            return
+          }
           if (
             event.key === 'Enter' &&
             !event.shiftKey &&
@@ -218,12 +325,17 @@ export const EmojiField = Mount.makeStream(
             node.addEventListener('input', onInput)
             node.addEventListener('compositionend', report)
             node.addEventListener('keydown', onKeydown)
+            node.ownerDocument.addEventListener('selectionchange', onSelection)
           }),
           () =>
             Effect.sync(() => {
               node.removeEventListener('input', onInput)
               node.removeEventListener('compositionend', report)
               node.removeEventListener('keydown', onKeydown)
+              node.ownerDocument.removeEventListener(
+                'selectionchange',
+                onSelection,
+              )
             }),
         )
         // Shows the page's text, unless it is this field's own coming back.
@@ -253,7 +365,14 @@ export const EmojiField = Mount.makeStream(
           Effect.sync(() => {
             const asked = args.focus !== focus
             focus = args.focus
+            suggesting = args.suggesting === true
             show(args)
+            if (args.choose !== undefined && args.choose.nonce !== chosen) {
+              chosen = args.choose.nonce
+              focusComposer(node)
+              placeCaret(node, args.choose.start, args.choose.end)
+              reportCaret()
+            }
             if (asked && focusComposer(node)) {
               placeCaret(node, fieldText(node).length)
             }

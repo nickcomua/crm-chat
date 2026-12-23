@@ -219,6 +219,10 @@ impl<P: Protocol> Network for Accounts<P> {
         self.protocol.features().delivery_receipts
     }
 
+    fn any_reaction(&self) -> bool {
+        self.protocol.features().any_reaction
+    }
+
     fn groups(&self) -> bool {
         true
     }

@@ -132,6 +132,7 @@ export const sendingSteps = [
       await send(w)
     },
   ],
+  ['B receives {text} with a link card', async (w, a) => bHas(w, a.text(0), a.bound(), m => (m.linkPreview?.title ?? '') !== '', 'it has a card')],
   ['B receives {text} without a link card', async (w, a) => bHas(w, a.text(0), a.bound(), m => m.linkPreview === undefined, 'it has no card')],
   ['B receives {text} with the link card above', async (w, a) => bHas(w, a.text(0), a.bound(), m => m.linkPreview?.aboveText === true, 'its card is above')],
   [

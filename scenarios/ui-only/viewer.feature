@@ -44,6 +44,32 @@ Feature: The media viewer
     Then the page is not zoomed
     And the chat has the same width and the composer is in place
 
+  # WebKitGTK stops the whole page when a player is closed at a bad moment
+  # (web/src/mediaOpening.ts); one whose file still comes has more of them.
+  Scenario: A video closed or left while it downloads never stops the page
+    Given B sends a long video with sound
+    And B sends a long video with sound
+    And each piece of a file takes 250 ms to come
+    When A opens B's last video and closes it 6 times while it downloads, and the page answers each time
+    And A opens B's last video
+    And A steps between the last two videos 6 times while they download, and the page answers each time
+    Then the clip plays in the viewer, its picture moving on
+
+  Scenario: The app quits while a video downloads
+    Given B sends a long video with sound
+    And each piece of a file takes 1000 ms to come
+    When A opens B's last video
+    And A restarts the app
+    And A has the chat with B open
+    Then the message field is empty
+
+  Scenario: A video kept in two sizes goes on from the same place in the other
+    Given B sends a long video kept in two sizes
+    When A opens B's last video
+    Then the clip plays in the viewer, its picture moving on
+    When A picks the smaller video quality
+    Then the video goes on from where it was, in that quality
+
   # Long enough that it has not ended before Pause is tapped.
   Scenario: A video plays in the viewer, pauses, plays on and seeks while held
     Given B sends a long video with sound

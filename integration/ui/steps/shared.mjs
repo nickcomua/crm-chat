@@ -140,7 +140,7 @@ const tick = async box => {
 }
 
 /** The bubble of a message in the open chat (opening its chat first), now. */
-const bubbleNow = async (w, msg, fallbackChat = undefined) => {
+export const bubbleNow = async (w, msg, fallbackChat = undefined) => {
   const chat = msg.chat ?? fallbackChat ?? w.openChat ?? w.lastChat ?? { kind: 'direct' }
   await w.open(chat)
   const thread = await w.thread()
@@ -315,7 +315,7 @@ export const sendMenu = async (w, chat, text) => {
   await w.page.getByRole('button', { name: 'Send', exact: true }).rightClick()
 }
 
-const openSettings = async w => {
+export const openSettings = async w => {
   const open = w.page.getByRole('dialog', { name: 'Settings', exact: true })
   if ((await open.count()) > 0) return open
   await w.back()

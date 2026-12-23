@@ -136,6 +136,8 @@ pub struct Inner {
     pub(crate) limits: crate::limits::Limits,
     /// The questions about pictures on their way.
     pub(crate) pictures: crate::pictures::Pictures,
+    pub(crate) cards: crate::cards::Cards,
+    pub(crate) calls: crate::service::Calls,
     /// Group subjects and channel names were fetched since the last start.
     titles_fetched: AtomicBool,
 }
@@ -285,6 +287,8 @@ impl Inner {
             presence: crate::presence::Presence::default(),
             limits: crate::limits::Limits::default(),
             pictures: crate::pictures::Pictures::default(),
+            cards: crate::cards::cards(),
+            calls: crate::service::Calls::default(),
         })
     }
 
@@ -820,6 +824,11 @@ impl EventHandler for Forward {
             EventKind::Messages,
             EventKind::Receipt,
             EventKind::GroupUpdate,
+            EventKind::IncomingCall,
+            EventKind::MissedCall,
+            EventKind::CallEndedElsewhere,
+            EventKind::CallLogSync,
+            EventKind::CallLogHistory,
             EventKind::ContactUpdate,
             EventKind::PictureUpdate,
             EventKind::SelfPushNameUpdated,

@@ -27,6 +27,11 @@ Feature: How a picture is sent
     Then B sees that A's photo goes 10 seconds after opening within 60 seconds
 
   @needs:linkCard
+  Scenario: A link goes with its card
+    When A sends "see https://telegram.org/faq" to the chat with B
+    Then B receives "see https://telegram.org/faq" with a link card
+
+  @needs:linkCard
   Scenario: A link goes without its card
     When A sends "no card https://telegram.org/faq" to the chat with B without a link card
     Then B receives "no card https://telegram.org/faq" without a link card

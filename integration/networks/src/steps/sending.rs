@@ -157,6 +157,7 @@ pub async fn b_got_forward(w: &mut World, a: Args, photo: bool) -> Result<()> {
 /// What goes with a text.
 #[derive(Debug, Clone, Copy)]
 pub enum With {
+    Card,
     NoCard,
     CardAbove,
     Effect,
@@ -167,6 +168,8 @@ pub async fn sends_with(w: &mut World, a: Args, with: With) -> Result<()> {
     let chat = w.a_chat(&chat_ref).await?;
     let mut options = SendOptions::default();
     match with {
+        // The network's usual one.
+        With::Card => {}
         With::NoCard => {
             options.link = Some(LinkCard {
                 off: true,
@@ -212,6 +215,10 @@ pub async fn b_receives_with(w: &mut World, a: Args, with: With) -> Result<()> {
     let got = |found: Message| {
         let card = found.link_preview;
         match with {
+            With::Card => ensure!(
+                card.as_ref().is_some_and(|card| !card.title.is_empty()),
+                "its card is {card:?}"
+            ),
             With::NoCard => ensure!(card.is_none(), "it has a card"),
             With::CardAbove => ensure!(
                 card.as_ref().is_some_and(|card| card.above_text),

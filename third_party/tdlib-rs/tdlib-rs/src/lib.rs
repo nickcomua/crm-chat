@@ -10,6 +10,7 @@
 pub mod build;
 mod generated;
 mod observer;
+mod payload;
 mod tdjson;
 
 pub use generated::{enums, functions, types};
@@ -39,7 +40,7 @@ pub fn create_client() -> i32 {
 /// response is copied before returning.
 pub(crate) fn execute_request(request: Value) -> Value {
     tdjson::execute(&request.to_string())
-        .and_then(|response| serde_json::from_str(&response).ok())
+        .and_then(|response| payload::parse(&response))
         .unwrap_or_else(|| request_failed("TDLib did not answer a synchronous request"))
 }
 
@@ -103,12 +104,15 @@ pub fn set_send_waker(waker: fn()) {
 /// Malformed JSON, a missing client id, and an unknown update also yield `None`.
 /// Nothing from the payload is written to the log.
 pub fn decode_incoming(response_str: &str) -> Option<(Update, i32)> {
-    let response: Value = match serde_json::from_str(response_str) {
-        Ok(value) => value,
-        Err(_) => {
-            log::warn!("dropped a TDLib payload that was not JSON");
-            return None;
+    let Some(response) = payload::parse(response_str) else {
+        log::warn!("dropped a TDLib payload that could not be read");
+        // Whoever asked is not to wait for good.
+        if let Some(extra) = payload::extra(response_str) {
+            let mut failed = request_failed("TDLib's answer could not be read");
+            failed["@extra"] = Value::from(extra);
+            OBSERVER.notify(failed);
         }
+        return None;
     };
     if response.get("@extra").and_then(Value::as_str) == Some(WAKE) {
         return None;
@@ -125,7 +129,7 @@ pub fn decode_incoming(response_str: &str) -> Option<(Update, i32)> {
         log::warn!("dropped a TDLib update without a client id");
         return None;
     };
-    match serde_json::from_value(response) {
+    match payload::roomy(|| serde_json::from_value(response)) {
         Ok(update) => Some((update, client_id)),
         Err(_) => {
             log::warn!("dropped a TDLib update that could not be decoded");
@@ -165,7 +169,7 @@ pub(crate) fn decode_response<T: DeserializeOwned>(response: Value) -> Result<T,
     if response["@type"] == "error" {
         return Err(decode_error(response));
     }
-    serde_json::from_value(response).map_err(|_| types::Error {
+    payload::roomy(|| serde_json::from_value(response)).map_err(|_| types::Error {
         code: 500,
         message: "TDLib returned a response that could not be decoded".into(),
     })

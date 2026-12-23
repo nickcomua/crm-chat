@@ -482,6 +482,8 @@ impl State {
             forum: false,
             thread: None,
             scheduled: false,
+            read_inbox: String::new(),
+            reactions: 0,
             badge: None,
         })
     }
@@ -495,6 +497,7 @@ impl State {
                 .map(|m| self.sender(viewer.me, m.sender))
                 .unwrap_or_default(),
             text: quoted.map_or_else(|| "Earlier message".into(), short_text),
+            quoted: false,
         }
     }
 

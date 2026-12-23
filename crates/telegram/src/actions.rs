@@ -76,7 +76,7 @@ fn plain(text: &str) -> types::FormattedText {
 
 /// A reaction as Telegram spells it: its reactions carry no emoji
 /// presentation selector (U+FE0F), so "❤️" is "❤".
-fn reaction_emoji(emoji: &str) -> String {
+pub(crate) fn reaction_emoji(emoji: &str) -> String {
     emoji.chars().filter(|c| *c != '\u{fe0f}').collect()
 }
 
@@ -438,6 +438,7 @@ impl Client {
     /// `drop_connections`). Only the latest cut gives the network back: an
     /// earlier cut's return must not end a later loss early.
     #[cfg(all(feature = "testing", not(target_os = "emscripten")))]
+    #[allow(clippy::disallowed_methods)]
     pub async fn drop_connections(&self, id: &str) -> Result<(), String> {
         use std::collections::HashMap;
         use std::sync::{Mutex, PoisonError};
@@ -675,7 +676,7 @@ impl Client {
         // small asked after it comes back once Telegram is past it. Without
         // a network nobody waits long: TDLib sends it later.
         let asked = functions::get_account_ttl(client_id);
-        let _ = tokio::time::timeout(TAKEN_IN, asked).await;
+        let _ = crate::rt::timeout(TAKEN_IN, asked).await;
         Ok(())
     }
 
