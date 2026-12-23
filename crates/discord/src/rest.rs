@@ -211,7 +211,8 @@ impl RestClient {
         self.asks.send_replace(action);
     }
 
-    /// The Gateway connected again: the network may be another one.
+    /// The Gateway connected again, or the device says so: the network may be
+    /// another one.
     pub(crate) fn connected_anew(&self) {
         self.refusals().connected_anew();
     }

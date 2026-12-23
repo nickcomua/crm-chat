@@ -119,6 +119,10 @@ impl Network for Accounts {
         Ok(Accounts::connection(self, id).await?)
     }
 
+    async fn network_changed(&self, id: &str) -> Result<()> {
+        Ok(Accounts::network_changed(self, id).await?)
+    }
+
     async fn try_again(&self, id: &str) -> Result<()> {
         Ok(Accounts::try_again(self, id).await?)
     }

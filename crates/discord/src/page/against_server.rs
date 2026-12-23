@@ -765,7 +765,23 @@ fn refused_at_the_edge_nothing_more_is_asked_until_it_connects_again() {
         assert_eq!(gateway.refused.load(Ordering::SeqCst), 1);
         assert_eq!(rt.connection(), Connection::Ready);
 
-        // Another network: the Gateway comes back, and so do the messages.
+        // The device is on another network, which is refused as well: asked
+        // once more, and then not again.
+        accounts.network_changed("dc-1").await.expect("told");
+        for _ in 0..3 {
+            let why = accounts.messages("dc-1", "dc-1:7", None).await;
+            assert!(why.expect_err("refused").ends_with("in 2 minutes."));
+        }
+        assert_eq!(gateway.refused.load(Ordering::SeqCst), 2);
+        // On the next one Discord answers.
+        gateway.refuses.store(false, Ordering::SeqCst);
+        accounts.network_changed("dc-1").await.expect("told");
+        let loaded = accounts.messages("dc-1", "dc-1:7", None).await;
+        assert_eq!(loaded.expect("the messages").len(), 3);
+
+        // The Gateway coming back ends the wait too.
+        gateway.refuses.store(true, Ordering::SeqCst);
+        assert!(accounts.messages("dc-1", "dc-1:7", None).await.is_err());
         gateway.refuses.store(false, Ordering::SeqCst);
         gateway.asked();
         gateway.say.send(None).expect("connected");
