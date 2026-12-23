@@ -595,6 +595,7 @@ pub async fn upload(
         performer: if music { SONG.1.into() } else { String::new() },
         reply_to: None,
         options: SendOptions::default(),
+        spoiler: false,
     })
 }
 
@@ -1034,6 +1035,10 @@ pub async fn creates_poll(w: &mut World, a: Args) -> Result<()> {
         correct: None,
         explanation: String::new(),
         duration: 0,
+        open: false,
+        about: String::new(),
+        photo: None,
+        option_photos: Vec::new(),
     };
     polls
         .send_poll(&w.aid, &chat, &poll, &SendOptions::default())

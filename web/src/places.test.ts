@@ -5,12 +5,15 @@ import { Story } from 'effect/ui/testing'
 import { expect, test } from 'vitest'
 
 import { type ChatLine, LiveEvent, type StoredFace } from './chatFace'
+import { FindContactChat, LoadContacts, SendContact } from './contactsView'
 import {
-  FindContactChat,
-  LoadContacts,
-  SendContact,
-} from './contactsView'
-import { App, Message, type Model, backMessage, initialModel, lineIn } from './main'
+  App,
+  Message,
+  type Model,
+  backMessage,
+  initialModel,
+  lineIn,
+} from './main'
 import {
   type Location,
   contactName,
@@ -156,7 +159,13 @@ test('Location opens the map and asks nothing of the device', () => {
       .send(Message.UpdatedPlaceTitle({ value: ' Pier ' }))
       .send(Message.ClickedSendLocation())
     expect(argsOf(s, 'SendLocation')).toEqual([
-      { accountId: 'a', chatId: 'a:1', latitude: 1, longitude: 2, title: 'Pier' },
+      {
+        accountId: 'a',
+        chatId: 'a:1',
+        latitude: 1,
+        longitude: 2,
+        title: 'Pier',
+      },
     ])
     expect(Option.isNone(s.model.places.picker)).toBe(true)
     s.resolve(SendLocation, Message.FailedAction({ error: 'no' }))
@@ -183,9 +192,7 @@ test('a refused position leaves the map to pick on', () => {
 test('a live location starts only from its time, runs, and stops', () => {
   Effect.gen(function* () {
     const s = yield* Story.make(App, {})
-    s.given(open())
-      .send(attach('location'))
-      .send(Message.ClickedLiveTimes())
+    s.given(open()).send(attach('location')).send(Message.ClickedLiveTimes())
     expect(pending(s)).toEqual([])
     s.send(Message.ClickedShareLive({ seconds: 900 })).resolve(
       LocateDevice,
@@ -270,7 +277,11 @@ test('a live location in the thread moves with its events', () => {
       Message.ReceivedLive({
         accountId: 'a',
         events: [
-          LiveEvent.Location({ chatId: 'a:1', messageId: '5', location: moved }),
+          LiveEvent.Location({
+            chatId: 'a:1',
+            messageId: '5',
+            location: moved,
+          }),
         ],
       }),
     )

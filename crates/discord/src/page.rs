@@ -2295,8 +2295,11 @@ fn convert_message(
         link_preview,
         link_media: None,
         carriage: None,
+        extras: None,
         service,
         unshown: msg.unshown.clone(),
+        views: None,
+        author: None,
     };
     first.tell(&format!("user:{}", inner.me));
     let mut parts = Vec::with_capacity(files.len().max(1));
@@ -2379,6 +2382,7 @@ fn convert_preview(
         },
         carriage: None,
         closed: None,
+        badge: None,
         sim: None,
     }
 }
@@ -3687,6 +3691,8 @@ impl Accounts {
                 .into_iter()
                 .map(ToOwned::to_owned)
                 .collect(),
+            can_replace: false,
+            can_see_readers: false,
         })
     }
 

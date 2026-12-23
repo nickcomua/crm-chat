@@ -5,6 +5,7 @@ import { HtmlLocator, HtmlScene } from 'effect/ui/html/testing'
 import { Locator } from 'effect/ui/testing'
 import { expect, test } from 'vitest'
 
+import { LoadBots } from './botCalls'
 import { ChangeChat, DeleteChat, SetAutoDelete } from './commands'
 import { EmojiField } from './emojiField'
 import { fixtureChats, fixtureFaces } from './fixture'
@@ -66,6 +67,7 @@ test('opens a fixture chat, shows a caption, and returns with back', () => {
       .expectMount(EmojiField({ text: '' }))
       .expectMount(RecordButton({}))
       .resolve(LoadPresence, Message.CompletedQuietly())
+      .resolve(LoadBots, Message.CompletedQuietly())
       .expect(HtmlLocator.role('region', { name: 'Open chat' }))
       .toHaveText(/See you at the station\./)
       .expect(HtmlLocator.role('region', { name: 'Open chat' }))
@@ -125,6 +127,7 @@ test('the open chat menu mutes, sets auto-delete and deletes the chat in Telegra
       .expectMount(EmojiField({ text: '' }))
       .expectMount(RecordButton({}))
       .resolve(LoadPresence, Message.CompletedQuietly())
+      .resolve(LoadBots, Message.CompletedQuietly())
       .click(HtmlLocator.role('button', { name: 'Chat menu' }))
       .click(HtmlLocator.role('button', { name: 'Auto-delete' }))
       .click(HtmlLocator.role('menuitemradio', { name: '1 week' }))
@@ -246,6 +249,7 @@ test('Back closes the topmost menu, then the open chat, then the search', () => 
       .expectMount(EmojiField({ text: '' }))
       .expectMount(RecordButton({}))
       .resolve(LoadPresence, Message.CompletedQuietly())
+      .resolve(LoadBots, Message.CompletedQuietly())
       .click(HtmlLocator.role('button', { name: 'Chat menu' }))
       .fireCustomEvent(BACK_EVENT)
       .expect(HtmlLocator.role('menu', { name: 'Chat menu' }))

@@ -15,6 +15,7 @@ import * as Struct from 'effect/Struct'
 import { Command, type Component } from 'effect/ui'
 
 import { accountsWith } from './accountManager'
+import { plainForward } from './across'
 import type { ChatLine } from './chatFace'
 import type { Model } from './main'
 import { Message } from './message'
@@ -794,13 +795,14 @@ export const storyUpdates = (steps: StorySteps) => ({
         messageIds: [],
         query: '',
         picked: [],
+        how: plainForward,
         text: gallery.link,
       }),
     })
   },
 })
 
-const openGallery = ($: Step, gallery: Gallery): Step =>
+export const openGallery = ($: Step, gallery: Gallery): Step =>
   evolveStories($, stories => ({
     ...stories,
     gallery: Option.some(gallery),

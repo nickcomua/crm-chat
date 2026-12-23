@@ -29,31 +29,40 @@ import { chatKeyMessages } from './chatKeySchema'
 import { cloneMessages } from './cloneLoginSchema'
 import { emojiPackMessages } from './emojiPacksSchema'
 import { exportMessages } from './exportSchema'
+import { extrasMessages } from './extrasSchema'
+import { finderMessages } from './finderSchema'
 import { formattingMessages } from './formattingSchema'
 import { gifMessages } from './gifsSchema'
 import { joinMessages } from './joinLink'
 import { Snooze, laterMessages } from './laterState'
 import { libraryMessages } from './library'
+import { linkCardMessages } from './linkCardSchema'
 import { linkMediaMessages } from './linkMedia'
 import { LoginMethod } from './login'
 import { lookMessages } from './lookSchema'
+import { mediaEditorMessages } from './mediaEditor'
 import { messageInfoMessages } from './messageInfo'
 import { Network, ReportedFeatures } from './networks'
 import { outgoingKey } from './outgoingSchema'
 import { ownBioMessages } from './ownBioSchema'
 import { ownPhotoMessages } from './ownPhotosSchema'
 import { peopleMessages } from './people'
+import { pinMessages } from './pinsSchema'
 import { contactMessages, placesMessages } from './places'
 import { pollMessages } from './poll'
 import { proxyMessages } from './proxySchema'
 import { reactionMessages } from './reactionsSchema'
+import { replaceMediaMessages } from './replaceMediaSchema'
 import { replyMessages } from './replySchema'
+import { roomMessages } from './roomsSchema'
+import { rosterMessages } from './rosterSchema'
 import { scheduleMessages } from './scheduled'
 import { SendOptions } from './sendOptions'
 import { sendPreviewMessages } from './sendPreview'
 import { shareInMessages } from './shareInSchema'
 import { shortcutMessages } from './shortcuts'
 import { simMessages } from './simsSchema'
+import { speechMessages } from './speech'
 import { storyMessages } from './storySchema'
 import { Caret, suggestMessages } from './suggestSchema'
 import {
@@ -97,6 +106,8 @@ export const Message = UiSchema.TaggedEnum({
   // The camera (camera.ts), and the files about to be sent (sendPreview.ts).
   ...cameraMessages,
   ...sendPreviewMessages,
+  // The media editor (mediaEditor.ts).
+  ...mediaEditorMessages,
   // The music library (library.ts), and the system's media buttons
   // (nowPlaying.ts).
   ...libraryMessages,
@@ -120,6 +131,8 @@ export const Message = UiSchema.TaggedEnum({
   ...addressBookMessages,
   // Links' play and download buttons (linkMedia.ts).
   ...linkMediaMessages,
+  // Voice messages as text (speech.ts).
+  ...speechMessages,
   // Details, "Messages from" and Deleted messages (messageInfo.ts).
   ...messageInfoMessages,
   ...scheduleMessages,
@@ -147,6 +160,13 @@ export const Message = UiSchema.TaggedEnum({
   // The panels of aside.ts (asideSchema.ts).
   ...asideMessages,
   ...emojiPackMessages,
+  // Bots, checklists, effects and long posts (extrasSchema.ts).
+  ...extrasMessages,
+  ...linkCardMessages,
+  ...pinMessages,
+  ...rosterMessages,
+  ...finderMessages,
+  ...replaceMediaMessages,
   // An account's settings on its network (accountPanelSchema.ts).
   ...accountPanelMessages,
   // Shared in from another app, and home-screen icons (shareIn.ts).
@@ -186,6 +206,8 @@ export const Message = UiSchema.TaggedEnum({
   ...simMessages,
   // What may be written in the open chat (writingSchema.ts).
   ...writingMessages,
+  // Looking after groups, channels, folders and people (roomsSchema.ts).
+  ...roomMessages,
   // A long bio in a chat's profile: all of it, or its first lines.
   ToggledProfileBio: {},
   UpdatedPhone: { value: Secret },

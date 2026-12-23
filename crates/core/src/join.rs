@@ -77,6 +77,9 @@ pub enum LinkTarget {
         #[serde(rename = "messageId")]
         message_id: String,
     },
+    /// A bot's chat, with the word its link starts it with ("" for none):
+    /// the page offers Start (`Bots::start_bot`).
+    Bot { chat: ChatPreview, start: String },
     /// Not a link to a chat: the page opens it outside the app.
     External,
     /// Nothing to open, and why.

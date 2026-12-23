@@ -4,6 +4,7 @@ import { UiStruct } from 'effect/ui'
 import { Story } from 'effect/ui/testing'
 import { expect, test } from 'vitest'
 
+import { LoadBots } from './botCalls'
 import type { ChatLine } from './chatFace'
 import { LoadAround } from './commands'
 // main.ts first: the page's modules import each other.
@@ -80,7 +81,10 @@ test('it stands while the chat is open, and is not new again in ghost mode', () 
   Effect.gen(function* () {
     const s = yield* Story.make(App, {})
     const settle = () => {
-      s.resolve(LoadPresence, Message.CompletedQuietly())
+      s.resolve(LoadPresence, Message.CompletedQuietly()).resolve(
+        LoadBots,
+        Message.CompletedQuietly(),
+      )
     }
     s.given(signedIn).send(Message.ClickedChat({ id: 'a:b' }))
     settle()
@@ -135,6 +139,7 @@ test('unread messages past the newest page: the chat opens around the last read,
     const s = yield* Story.make(App, {})
     s.given(farBehind)
       .send(Message.ClickedChat({ id: 'a:b' }))
+      .resolve(LoadBots, Message.CompletedQuietly())
       .resolve(LoadPresence, Message.CompletedQuietly())
       .resolve(LoadHistory, newestPage)
     const pending = s.pending.map(item => item.command.name)
@@ -168,6 +173,7 @@ test('that place not to be had, the chat stays at its newest and reads them', ()
     const s = yield* Story.make(App, {})
     s.given(farBehind)
       .send(Message.ClickedChat({ id: 'a:b' }))
+      .resolve(LoadBots, Message.CompletedQuietly())
       .resolve(LoadPresence, Message.CompletedQuietly())
       .resolve(LoadHistory, newestPage)
       .resolve(LoadAround, Message.FailedAround({ id: 'a:b', messageId: '10' }))

@@ -26,14 +26,17 @@ macro_rules! diag {
 pub(crate) use diag;
 
 mod actions;
+mod article;
 mod backfill;
 mod bio;
+mod bots;
 mod chat_view;
 mod chats;
 mod clone;
 mod details;
 mod devices;
 mod enrich;
+mod extras;
 mod history;
 mod join;
 mod kept;
@@ -56,19 +59,23 @@ mod polls;
 mod privacy;
 mod profile;
 mod proxy;
+#[cfg(test)]
+mod proxy_trace;
 mod push;
 #[cfg(not(target_os = "emscripten"))]
 mod quit;
+mod readers;
 mod refusals;
 mod renewal;
 mod rich;
 mod rights;
+mod rooms;
 mod rt;
 mod schedule;
 mod search;
 mod secrets;
-mod speech;
 mod service;
+mod speech;
 mod stickers;
 mod storage;
 mod themes;
@@ -161,7 +168,15 @@ enum Phase {
     Failed(String),
 }
 
+/// TDLib's types are large: with this, decoding them seldom needs a stack of
+/// its own (third_party/tdlib-rs, payload.rs).
+#[cfg(not(target_os = "emscripten"))]
+const STACK: usize = 8 * 1024 * 1024;
+
 struct Slot {
+    /// Where the proxies are kept. Not the directory's parent: that one is
+    /// resolved, and an account's folder may be a link to another place.
+    root: PathBuf,
     directory: PathBuf,
     api_id: i32,
     api_hash: String,
@@ -197,6 +212,8 @@ struct Shared {
     standings: Mutex<rights::Standings>,
     /// The names of the people TDLib told of.
     people: service::People,
+    /// Badges, headcounts (`rooms.rs`).
+    told: rooms::Told,
     /// Saved Messages topics TDLib sent, per client (`profile.rs`).
     saved_topics: Mutex<std::collections::HashMap<i32, profile::Topics>>,
     /// Each client's active stories by the chat that posted them, as TDLib
@@ -228,6 +245,9 @@ struct Shared {
     live: Mutex<live::Queues>,
     /// Bumped whenever `live` gains an update, to wake pollers.
     live_tick: watch::Sender<u64>,
+    /// The effects a message can be sent with, as TDLib last listed them,
+    /// per client (`extras.rs`).
+    effects: Mutex<std::collections::HashMap<i32, Vec<i64>>>,
     /// Notification groups per TDLib client (`push.rs`), kept only with
     /// `push`.
     notifications: Mutex<push::Notifications>,
@@ -260,9 +280,11 @@ impl Shared {
             slots: Mutex::new(std::collections::HashMap::new()),
             standings: Mutex::default(),
             people: service::People::default(),
+            told: rooms::Told::default(),
             ids: Mutex::new(std::collections::HashMap::new()),
             me: Mutex::new(std::collections::HashMap::new()),
             live_shares: Mutex::default(),
+            effects: Mutex::default(),
             connection: Mutex::new(std::collections::HashMap::new()),
             folders: Mutex::new(std::collections::HashMap::new()),
             saved_topics: Mutex::new(std::collections::HashMap::new()),
@@ -316,6 +338,7 @@ async fn handle_update(shared: &Shared, client_id: i32, update: Update) {
         }
         update => {
             service::record(shared, &update);
+            rooms::record(shared, client_id, &update);
             if let Some(chat_id) = rights::record(shared, client_id, &update) {
                 live::rights_changed(shared, client_id, chat_id);
             }
@@ -600,6 +623,7 @@ impl Client {
             .map_err(|_| "could not create the TDLib directory".to_owned())?;
         let runtime = tokio::runtime::Builder::new_multi_thread()
             .worker_threads(2)
+            .thread_stack_size(STACK)
             .enable_time()
             .build()
             .map_err(|_| "could not start the Telegram runtime".to_owned())?;
@@ -614,6 +638,7 @@ impl Client {
         quit::prepare();
         let receiver = std::thread::Builder::new()
             .name("tdlib-receive".into())
+            .stack_size(STACK)
             .spawn(move || {
                 let mut open = quit::Open::default();
                 while !quit::quitting() {
@@ -966,11 +991,17 @@ impl Client {
         functions::get_chat(td_chat_id, client_id)
             .await
             .map_err(public_error)?;
-        let content = enums::InputMessageContent::InputMessageText(types::InputMessageText {
-            text: rich::typed(text, client_id).await,
-            link_preview_options: None,
-            clear_draft: true,
-        });
+        let content = match extras::thrown(text) {
+            Some(emoji) => enums::InputMessageContent::InputMessageDice(types::InputMessageDice {
+                emoji: emoji.to_owned(),
+                clear_draft: true,
+            }),
+            None => enums::InputMessageContent::InputMessageText(types::InputMessageText {
+                text: rich::typed(text, client_id).await,
+                link_preview_options: options.link.as_ref().map(link_preview::options_of),
+                clear_draft: true,
+            }),
+        };
         let enums::Message::Message(sent) = functions::send_message(
             td_chat_id,
             threads::topic_of(chat_id),
@@ -1784,6 +1815,7 @@ impl Client {
         self.shared.slots.lock().expect("slots").insert(
             client_id,
             Slot {
+                root: self.root.clone(),
                 directory,
                 api_id,
                 api_hash: api_hash.to_owned(),
@@ -2024,7 +2056,7 @@ fn apply_parameter_response(shared: &Shared, client_id: i32, response: Result<()
 }
 
 async fn send_parameters(shared: &Shared, client_id: i32) {
-    let (directory, api_id, api_hash) = {
+    let (root, directory, api_id, api_hash) = {
         let mut slots = shared.slots.lock().expect("slots");
         let Some(slot) = slots.get_mut(&client_id) else {
             return;
@@ -2033,14 +2065,18 @@ async fn send_parameters(shared: &Shared, client_id: i32) {
             return;
         }
         slot.parameters_sent = true;
-        (slot.directory.clone(), slot.api_id, slot.api_hash.clone())
+        (
+            slot.root.clone(),
+            slot.directory.clone(),
+            slot.api_id,
+            slot.api_hash.clone(),
+        )
     };
     // The proxy goes first: TDLib takes requests made before its parameters
     // while it starts (`proxy.rs`).
-    let root = directory.parent().unwrap_or(&directory);
     let through = async {
         if !cfg!(target_os = "emscripten") {
-            proxy::at_start(shared, root, client_id).await;
+            proxy::at_start(shared, &root, client_id).await;
         }
     };
     let ((), response) = tokio::join!(through, start(&directory, api_id, api_hash, client_id));
@@ -2230,6 +2266,7 @@ fn chat_row(account_id: &str, chat: types::Chat, me: i64) -> ChatPreview {
         closed: None,
         read_inbox: chat.last_read_inbox_message_id.to_string(),
         reactions: chat.unread_reaction_count.max(0),
+        badge: None,
         sim: None,
     }
 }
@@ -2244,9 +2281,15 @@ fn draft_text(draft: types::DraftMessage) -> String {
 }
 
 fn message_from_td(message: types::Message) -> Message {
-    let service = service::event_of(&message.content, &sender_ref(&message.sender_id));
-    let unshown = service::unshown(&message.content).map(str::to_owned);
     let comments = comments_of(&message);
+    let extras = extras::extras_of(&message);
+    // What is drawn as a card, a checklist or a post needs no line.
+    let drawn = extras.as_deref().is_some_and(extras::are_it);
+    let service =
+        service::event_of(&message.content, &sender_ref(&message.sender_id)).filter(|_| !drawn);
+    let unshown = service::unshown(&message.content)
+        .filter(|_| !drawn)
+        .map(str::to_owned);
     let destruct = message
         .self_destruct_type
         .as_ref()
@@ -2359,6 +2402,13 @@ fn message_from_td(message: types::Message) -> Message {
         carriage: None,
         service,
         unshown,
+        views: message
+            .interaction_info
+            .as_ref()
+            .filter(|_| message.is_channel_post)
+            .map(|info| info.view_count)
+            .filter(|views| *views > 0),
+        author: Some(message.author_signature.clone()).filter(|name| !name.is_empty()),
         scheduled: schedule::scheduled_of(message.scheduling_state.as_ref()),
         entities: rich::content_entities(&message.content),
         typed: None,
@@ -2366,6 +2416,7 @@ fn message_from_td(message: types::Message) -> Message {
         text: content_text(message.content),
         outgoing: message.is_outgoing,
         date: message.date,
+        extras,
     };
     // Again with the names, once `enrich` knows them.
     told.tell("");
@@ -2492,10 +2543,13 @@ fn content_text(content: MessageContent) -> String {
         // A kind this client cannot show: what it says, else its name. A
         // service message has no text of its own: `Message::tell` gives it
         // words, once names are known.
-        content => service::said(&content)
-            .or(service::unshown(&content))
-            .unwrap_or_default()
-            .to_owned(),
+        content => match extras::label(&content) {
+            label if label.is_empty() => service::said(&content)
+                .or(service::unshown(&content))
+                .unwrap_or_default()
+                .to_owned(),
+            label => label,
+        },
     }
 }
 
@@ -2524,6 +2578,7 @@ mod tests {
         shared.slots.lock().expect("slots").insert(
             client_id,
             Slot {
+                root: Path::new("/tmp").to_path_buf(),
                 directory: Path::new("/tmp/crm-chat-tdlib-test").to_path_buf(),
                 api_id: 1,
                 api_hash: "0123456789abcdef0123456789abcdef".into(),
@@ -2943,6 +2998,7 @@ mod tests {
             closed: None,
             read_inbox: String::new(),
             reactions: 0,
+            badge: None,
             sim: None,
         };
         assert_eq!(

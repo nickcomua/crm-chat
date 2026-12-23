@@ -4,9 +4,9 @@ import { UiStruct } from 'effect/ui'
 import { Story } from 'effect/ui/testing'
 import { expect, test } from 'vitest'
 
-import { LoadFile } from './main'
 import { LoadEmojiPacks } from './emojiPacks'
 import { packTab } from './emojiPacksSchema'
+import { LoadFile } from './main'
 // main.ts first: the page's modules import each other.
 import { App, Message, type Model, initialModel } from './main'
 

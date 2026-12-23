@@ -295,6 +295,7 @@ export const gifUpdates = {
     ) {
       return $
     }
+    // The networks refuse GIFs with stickers, as one.
     if (!takes(model, chatId, 'Stickers')) {
       return $.evolve({ notice: refusal('Stickers') })
     }

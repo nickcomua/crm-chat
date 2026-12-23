@@ -7,9 +7,7 @@ use tdlib_rs::{functions, types};
 
 pub use crm_chat_core::{StickerItem, StickerPack};
 
-use super::{
-    chat_tdlib_id, enrich, message_from_td, public_error, Client, Message, SendOptions,
-};
+use super::{chat_tdlib_id, enrich, message_from_td, public_error, Client, Message, SendOptions};
 
 /// Recent stickers shown at most.
 const RECENT: usize = 30;
@@ -83,11 +81,7 @@ impl Client {
 
     /// The account's own stickers with this emoji, or whose emoji these
     /// words mean, as Telegram knows it; then those of packs so titled.
-    pub async fn search_stickers(
-        &self,
-        id: &str,
-        query: &str,
-    ) -> Result<Vec<StickerItem>, String> {
+    pub async fn search_stickers(&self, id: &str, query: &str) -> Result<Vec<StickerItem>, String> {
         let client_id = self.ready_client(id)?;
         let query = query.trim().to_owned();
         if query.is_empty() {

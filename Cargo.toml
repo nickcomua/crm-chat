@@ -20,6 +20,7 @@ members = [
     "crates/linkmedia",
     "crates/stickers",
     "crates/share",
+    "crates/speech",
     "crates/network",
     "crates/mock-network",
     "crates/webpush",

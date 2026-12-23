@@ -426,6 +426,7 @@ async fn files_go_both_ways() {
         performer: String::new(),
         reply_to: None,
         options: SendOptions::default(),
+        spoiler: false,
     };
     let sent = setup.network.send_media("a", "a:dm-1", sent).await.unwrap();
     let made = setup.fake.last();

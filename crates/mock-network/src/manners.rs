@@ -204,6 +204,15 @@ pub fn dressed(pose: Network, event: LiveEvent) -> LiveEvent {
             poll,
             link_preview,
         },
+        LiveEvent::Extras {
+            chat_id,
+            message_id,
+            extras,
+        } => LiveEvent::Extras {
+            chat_id,
+            message_id: shown(message_id),
+            extras,
+        },
         LiveEvent::Location {
             chat_id,
             message_id,

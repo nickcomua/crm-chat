@@ -21,6 +21,12 @@ pub struct SendOptions {
     /// (`replyElsewhere`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub reply_chat: Option<String>,
+    /// The link's card under a text; the network's usual one when absent.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub link: Option<crate::LinkCard>,
+    /// An effect, by [`MessageEffect::id`](crate::MessageEffect::id).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub effect: Option<String>,
 }
 
 /// Part of a message's text.

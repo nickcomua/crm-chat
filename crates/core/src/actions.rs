@@ -4,7 +4,7 @@ use serde::Serialize;
 
 /// What can be done to one message, as Telegram allows it, and the emoji
 /// reactions the chat takes (most used first).
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct MessageActions {
     pub can_edit: bool,
@@ -18,6 +18,12 @@ pub struct MessageActions {
     /// else's message with several files, on Discord). Empty for most.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub goes_with: Vec<String>,
+    /// Its picture or file can be replaced (`Edits::replace_media`).
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub can_replace: bool,
+    /// The network says who has read it (`Readers`).
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub can_see_readers: bool,
     pub reactions: Vec<String>,
 }
 

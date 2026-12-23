@@ -19,11 +19,12 @@ import type { Html } from 'effect/ui/html'
 
 import type { ChatLine, LiveEvent, StoredFace } from './chatFace'
 import { dateField, dateTimeRow, timeField } from './dateTimeRow'
+import { effectsFor, wantEffects } from './effects'
 import { sendsLater } from './later'
 import { type Model, mediaLabel, sendDraft } from './main'
 import { Message } from './message'
 import { canInChat } from './networks'
-import { richText } from './richText'
+import { emojiText, richText } from './richText'
 import type { ScheduleState } from './scheduled'
 import {
   Schedule,
@@ -326,16 +327,23 @@ export const scheduleUpdates = {
       return $
     }
     const chatId = model.maybeOpenChatId.value
-    return $.evolve({
-      schedule: schedule => ({
-        ...schedule,
-        menu: Option.some({ chatId, x, y }),
+    return wantEffects(
+      $.evolve({
+        schedule: schedule => ({
+          ...schedule,
+          menu: Option.some({ chatId, x, y }),
+        }),
       }),
-    })
+      chatId,
+    )
   },
   ClosedSendMenu: ($: Step): Step =>
     $.evolve({ schedule: schedule => ({ ...schedule, menu: Option.none() }) }),
   ClickedSendSilently: ($: Step): Step => sendWith($, { silent: true }),
+  ClickedSendWithEffect: (
+    $: Step,
+    { effect }: Of<'ClickedSendWithEffect'>,
+  ): Step => sendWith($, { effect }),
   ClickedSendWhenOnline: ($: Step): Step =>
     sendWith($, { schedule: Schedule.WhenOnline() }),
   ClickedScheduleMessage: ($: Step): Step =>
@@ -605,7 +613,8 @@ export const sendMenu = (model: Model, h: Html.H<Message>) => {
   const silent = canInChat(model, menu.chatId, 'silent')
   const scheduled = canInChat(model, menu.chatId, 'scheduled')
   const later = sendsLater(model, menu.chatId)
-  if (!silent && !scheduled && !later) {
+  const effects = effectsFor(model, menu.chatId)
+  if (!silent && !scheduled && !later && effects.length === 0) {
     return null
   }
   const online = scheduled && offersWhenOnline(model, menu.chatId)
@@ -619,10 +628,34 @@ export const sendMenu = (model: Model, h: Html.H<Message>) => {
       .class(`${menuClass} fixed z-100 w-[14rem]`)
       .style({
         left: `max(0.5rem, min(${Math.round(menu.x)}px - ${MENU_WIDTH}, calc(100vw - ${MENU_WIDTH} - 0.5rem)))`,
-        top: `max(0.5rem, calc(${Math.round(menu.y)}px - ${online ? '8.5rem' : '6.25rem'}))`,
+        top: `max(0.5rem, calc(${Math.round(menu.y)}px - ${online ? '8.5rem' : '6.25rem'}${effects.length === 0 ? '' : ' - 2.75rem'}))`,
       })
       .attrs({ role: 'menu', 'aria-label': 'Send options' })
       .children(
+        // An animation that plays when it arrives (effects.ts).
+        effects.length === 0
+          ? null
+          : h.div
+              .class(
+                'mx-[0.3rem] flex h-[2.75rem] items-center overflow-x-auto',
+              )
+              .attrs({ role: 'group', 'aria-label': 'Send with an effect' })
+              .children(
+                ...effects.map(({ id, emoji }) =>
+                  h.button
+                    .key(id)
+                    .class(
+                      'flex size-9 shrink-0 cursor-pointer items-center justify-center rounded-lg border-0 bg-transparent text-[20px] hover:bg-tg-hover',
+                    )
+                    .attrs({
+                      type: 'button',
+                      role: 'menuitem',
+                      'aria-label': `Send with effect ${emoji}`,
+                    })
+                    .on('click', Message.ClickedSendWithEffect({ effect: id }))
+                    .children(...emojiText(emoji, h)),
+                ),
+              ),
         silent
           ? menuItem(
               'Send without sound',

@@ -16,7 +16,7 @@ const SHARED_PAGE: i32 = 60;
 const TOPICS_PAGE: i32 = 100;
 
 /// The TDLib search filter of a shared media tab.
-fn shared_filter(kind: SharedKind) -> enums::SearchMessagesFilter {
+pub(crate) fn shared_filter(kind: SharedKind) -> enums::SearchMessagesFilter {
     match kind {
         SharedKind::Media => enums::SearchMessagesFilter::PhotoAndVideo,
         SharedKind::Files => enums::SearchMessagesFilter::Document,
@@ -311,7 +311,11 @@ impl Client {
         let enums::Chat::Chat(chat) = functions::get_chat(td_chat_id, client_id)
             .await
             .map_err(public_error)?;
-        let mut profile = ChatProfile::default();
+        let mut profile = ChatProfile {
+            badge: self.shared.told.badge(&chat.r#type, td_chat_id),
+            online: self.shared.told.online(client_id, td_chat_id),
+            ..ChatProfile::default()
+        };
         match chat.r#type {
             enums::ChatType::Private(private) => {
                 if let Ok(enums::User::User(user)) =
@@ -327,6 +331,9 @@ impl Client {
                     functions::get_user_full_info(private.user_id, client_id).await
                 {
                     profile.bio = full.bio.map(|bio| bio.text).unwrap_or_default();
+                    profile.birthday = full.birthdate.as_ref().and_then(crate::rooms::birthday_of);
+                    profile.note = full.note.map(|note| note.text).unwrap_or_default();
+                    profile.common = full.group_in_common_count;
                 }
             }
             enums::ChatType::BasicGroup(group) => {

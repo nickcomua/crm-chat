@@ -9,10 +9,12 @@ use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
 mod actions;
+mod article;
 mod bio;
 mod carriage;
 mod chat_view;
 mod details;
+mod extras;
 mod groups;
 mod inbox;
 mod join;
@@ -31,8 +33,10 @@ mod preview;
 mod profile;
 mod push;
 mod rich;
+mod rooms;
 mod schedule;
 mod search;
+mod sending;
 mod service;
 mod settings;
 mod speech;
@@ -41,13 +45,19 @@ mod threads;
 mod typing;
 
 pub use actions::{MessageActions, Translation};
+pub use article::{Align, Article, ArticleLink, Block, Cell, ListItem, RichLine};
 pub use bio::{BioRule, BioText};
 pub use carriage::{Carriage, Closed, SimCard};
 pub use chat_view::{
     GifItem, GifPage, Mentionable, Reactor, ReactorPage, UnseenKind, VideoQuality,
 };
 pub use details::{DetailsFile, DetailsForward, DetailsPeer, MessageDetails};
-pub use groups::{AdminRight, MemberRight, Role, WriteRule};
+pub use extras::{
+    BotCommand, BotMenu, ButtonAnswer, ButtonDoes, Card, CardFact, CardKind, CardOpens,
+    ChatKeyboard, Checklist, ChecklistTask, Dice, Extras, KeyDoes, KeyboardKey, MessageButton,
+    MessageEffect,
+};
+pub use groups::{AdminRight, GroupRules, MemberRight, Role, WriteRule};
 pub use inbox::{NewThread, NotedMessage, NotedPage, PlannedEvent};
 pub use join::{InviteInfo, Joined, LinkTarget, Membership};
 pub use later::{Later, LaterChange, LaterFile, LaterSend, Reminder, Snooze, LATER_FILE};
@@ -70,8 +80,13 @@ pub use preview::{ChatPreview, ReadMark, Receipt};
 pub use profile::{ChatProfile, SavedTopic, SharedCount, SharedKind, SharedPage};
 pub use push::{FcmToken, Notice, NoticeGroup, PushAddress, WebPushAddress};
 pub use rich::{BigEmoji, CustomEmoji, EmojiPack, Entity, EntityKind, PackEmoji};
+pub use rooms::{
+    AdminAction, AdminLog, Badge, ClearRule, EditRule, FolderRules, InviteLink, JoinAsk, LinkRules,
+    Member, MemberFilter, NamedChat, NamedChats, Roster, TopicIcon,
+};
 pub use schedule::{Quote, Schedule, SendOptions};
 pub use search::{FoundChat, FoundMessage};
+pub use sending::{ForwardHow, FoundPage, LinkCard, PeoplePage, PersonAt, ReadBy, SearchQuery};
 pub use service::ServiceEvent;
 pub use settings::{
     Audience, Birthday, BlockedPage, ChatKey, ChatTheme, DetailChange, DetailKey, Device,
@@ -372,7 +387,9 @@ mod generated_types {
                 .next()
                 .unwrap_or(""),
             include_str!("actions.rs"),
+            include_str!("article.rs"),
             include_str!("details.rs"),
+            include_str!("extras.rs"),
             include_str!("groups.rs"),
             include_str!("join.rs"),
             include_str!("later.rs"),
@@ -388,6 +405,7 @@ mod generated_types {
             include_str!("rich.rs"),
             include_str!("schedule.rs"),
             include_str!("search.rs"),
+            include_str!("sending.rs"),
             include_str!("stickers.rs"),
             include_str!("threads.rs"),
             include_str!("typing.rs"),

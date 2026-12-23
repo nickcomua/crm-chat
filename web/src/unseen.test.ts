@@ -6,6 +6,7 @@ import { expect, test } from 'vitest'
 
 // First, as in the app: unseen.ts and main.ts import each other.
 import './main'
+import { LoadBots } from './botCalls'
 import { LiveEvent, type StoredFace } from './chatFace'
 import { App, MarkRead, Message, type Model, initialModel } from './main'
 import { LoadUnseen, SeeAll } from './unseen'
@@ -60,6 +61,7 @@ test('the mentions are asked for before the chat is read, then gone through', ()
   Effect.gen(function* () {
     const s = yield* Story.make(App, {})
     s.given(having({ mentions: 2 })).send(Message.ClickedChat({ id: 'a:1' }))
+    s.resolve(LoadBots, quiet)
     expect(marked(s)).toBe(0)
     s.resolve(
       LoadUnseen,
@@ -96,6 +98,7 @@ test('a new reaction in the open chat gets a button, and all are seen at once', 
   Effect.gen(function* () {
     const s = yield* Story.make(App, {})
     s.given(having({ unread: 0 })).send(Message.ClickedChat({ id: 'a:1' }))
+    s.resolve(LoadBots, quiet)
     settle(s)
     s.send(
       Message.ReceivedLive({
@@ -120,6 +123,7 @@ test('a chat without any is read as it opens', () => {
   Effect.gen(function* () {
     const s = yield* Story.make(App, {})
     s.given(having({})).send(Message.ClickedChat({ id: 'a:1' }))
+    s.resolve(LoadBots, quiet)
     expect(marked(s)).toBe(1)
     expect(Option.isNone(s.model.unseen)).toBe(true)
     settle(s)

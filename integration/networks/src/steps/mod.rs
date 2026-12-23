@@ -13,6 +13,7 @@ use crm_chat_core::{Activity, MemberRight, NoticeLevel, PersonAction, Relation, 
 use futures::future::LocalBoxFuture;
 use regex::Regex;
 
+use crate::groups::Own;
 use crate::sentence::{compile, within, ChatRef, Kind, MsgRef, Side};
 use crate::world::{World, DEFAULT};
 use places::Sort;
@@ -32,7 +33,10 @@ pub mod people;
 pub mod places;
 pub mod push;
 pub mod rights;
+pub mod rooms;
+pub mod sending;
 pub mod settings;
+pub mod speech;
 pub mod stories;
 
 /// What a step's sentence gave its binding.
@@ -308,6 +312,21 @@ fn table() -> Vec<Binding> {
             a::Size::Seconds
         ),
         bind!(
+            "A sends a photo as a file to {chat}",
+            sending::a_sends,
+            sending::How::AsFile
+        ),
+        bind!(
+            "A sends a covered photo to {chat}",
+            sending::a_sends,
+            sending::How::Covered
+        ),
+        bind!(
+            "A sends a photo to {chat} that goes {n} seconds after opening",
+            sending::a_sends,
+            sending::How::Seconds
+        ),
+        bind!(
             "A sends a sticker from the pack {text} to {chat}",
             a::sends_sticker
         ),
@@ -325,6 +344,65 @@ fn table() -> Vec<Binding> {
             false
         ),
         bind!("A forwards {msg} to {chat}", a::forwards),
+        bind!(
+            "A forwards {msg} to {chat} without its sender",
+            sending::forwards,
+            sending::Forward::NoSender
+        ),
+        bind!(
+            "A forwards {msg} to {chat} without its caption",
+            sending::forwards,
+            sending::Forward::NoCaption
+        ),
+        bind!(
+            "A forwards {msg} to {chat} with the comment {text}",
+            sending::forwards,
+            sending::Forward::Comment
+        ),
+        bind!(
+            "A sends {text} to {chat} without a link card",
+            sending::sends_with,
+            sending::With::NoCard
+        ),
+        bind!(
+            "A sends {text} to {chat} with the link card above",
+            sending::sends_with,
+            sending::With::CardAbove
+        ),
+        bind!(
+            "A sends {text} to {chat} with an effect",
+            sending::sends_with,
+            sending::With::Effect
+        ),
+        bind!("A throws a die in {chat}", sending::throws_die),
+        bind!(
+            "A puts another picture in place of {msg}",
+            sending::replaces
+        ),
+        bind!("A unpins all messages in {chat}", sending::unpins_all),
+        bind!("A pins {msg} and tells everyone", sending::pins_loudly),
+        bind!(
+            "A looks for {text} with {text} in {chat}",
+            sending::looks_for,
+            true
+        ),
+        bind!(
+            "A looks for {text} of before today in {chat}",
+            sending::looks_for,
+            false
+        ),
+        bind!(
+            "A goes to today in the calendar of {chat}",
+            sending::goes_to_today
+        ),
+        bind!(
+            "A adds the option {text} to the poll {text}",
+            sending::adds_option
+        ),
+        bind!(
+            "B sends a poll {text} with the options {text} that others may add to in {chat}",
+            sending::b_sends_open_poll
+        ),
         bind!("A pins {msg}", a::pins_message, true),
         bind!("A unpins {msg}", a::pins_message, false),
         bind!("A pins {chat}", a::pins_chat, true),
@@ -499,6 +577,7 @@ fn table() -> Vec<Binding> {
         bind!("A deletes {chat} for both sides", people::deletes_chat, true),
         bind!("A makes a group {text} with B", people::makes_group),
         bind!("A leaves the group {text}", people::leaves_group),
+        bind!("B leaves the group {text}", people::b_leaves_group),
         bind!("A logs out", a::logs_out),
         // A: login.
         bind!(
@@ -803,6 +882,7 @@ fn table() -> Vec<Binding> {
         bind!("{chat} is {state}", checks::is_state, false),
         bind!("A elsewhere sees {chat} {state}", checks::is_state, true),
         bind!("{chat} is first in the chat list", checks::is_first),
+        bind!("{chat} has a photo in the chat list", checks::row_has_photo),
         bind!("{chat} is in the chat list", checks::in_list, true),
         bind!("{chat} is not in the chat list", checks::in_list, false),
         bind!("A's chat list lists {chat}", checks::lists, false),
@@ -1097,6 +1177,13 @@ fn table() -> Vec<Binding> {
         bind!("A's bio is still {text}", bio::a_still_has),
         bind!("B sees the bio {text} of A", bio::b_sees),
         bind!("B sees no bio of A", bio::b_sees_none),
+        // The network's own speech recogniser (speech.rs).
+        bind!(
+            "the network says what it still reads for A",
+            speech::allowance
+        ),
+        bind!("A has the network read {msg}", speech::asks),
+        bind!("A has the network's text, or its reason", speech::answered),
         bind!("B sees A's new profile photo", own_photos::b_sees_own),
         bind!(
             "B no longer sees A's new profile photo",
@@ -1132,6 +1219,60 @@ fn table() -> Vec<Binding> {
             features::BGot::Forwarded
         ),
         bind!(
+            "B receives {text} not marked forwarded",
+            sending::b_got_forward,
+            false
+        ),
+        bind!(
+            "B receives {text} with a link card",
+            sending::b_receives_with,
+            sending::With::Card
+        ),
+        bind!(
+            "B receives {text} without a link card",
+            sending::b_receives_with,
+            sending::With::NoCard
+        ),
+        bind!(
+            "B receives {text} with the link card above",
+            sending::b_receives_with,
+            sending::With::CardAbove
+        ),
+        bind!(
+            "B receives {text} with an effect",
+            sending::b_receives_with,
+            sending::With::Effect
+        ),
+        bind!(
+            "B sees another picture in place of A's photo",
+            sending::b_sees_replaced
+        ),
+        bind!("A sees that B read {msg}", sending::a_sees_reader),
+        bind!(
+            "A and B see the same number on the die",
+            sending::same_number
+        ),
+        bind!(
+            "the pinned messages of {chat} are {text}",
+            sending::pinned_are
+        ),
+        bind!("A finds {text} and not {text}", sending::finds, false),
+        bind!("A finds nothing", sending::finds, true),
+        bind!("A is at the first message of today", sending::is_at_today),
+        bind!(
+            "B sees the option {text} in the poll {text}",
+            sending::b_sees_option
+        ),
+        bind!(
+            "A sees that B voted {text} in the poll {text}",
+            sending::a_sees_voter
+        ),
+        bind!(
+            "B receives a photo without a caption",
+            sending::b_got_forward,
+            true
+        ),
+        bind!(
             "B receives {text} sent without sound",
             features::b_receives,
             features::BGot::Silent
@@ -1155,6 +1296,26 @@ fn table() -> Vec<Binding> {
             "B receives a {kind} with the bytes A sent",
             features::b_receives_media,
             features::BMedia::Bytes
+        ),
+        bind!(
+            "B receives A's photo as a file, with the bytes A sent",
+            sending::b_sees,
+            sending::Got::File
+        ),
+        bind!(
+            "B sees A's photo covered",
+            sending::b_sees,
+            sending::Got::Covered
+        ),
+        bind!(
+            "B sees that A's photo can be seen once",
+            sending::b_sees,
+            sending::Got::Once
+        ),
+        bind!(
+            "B sees that A's photo goes {n} seconds after opening",
+            sending::b_sees,
+            sending::Got::Seconds
         ),
         bind!(
             "B receives the poll {text} with the options {text}",
@@ -1596,6 +1757,49 @@ fn table() -> Vec<Binding> {
             rights::waits,
             false
         ),
+        // Looking after groups, channels and folders (steps/rooms.rs).
+        bind!("A has the group {text} of its own with B in it", rooms::own, Own::Group),
+        bind!("A has the forum {text} of its own", rooms::own, Own::Forum),
+        bind!("A has the channel {text} of its own", rooms::own, Own::Channel),
+        bind!("the group {text} has {n} members", rooms::counts),
+        bind!("B is a member of the group {text}", rooms::b_is, false),
+        bind!("B is an admin of the group {text} called {text}", rooms::b_is, true),
+        bind!("B is not in the group {text}", rooms::b_is_out),
+        bind!("A makes B an admin of the group {text} called {text}", rooms::makes_admin),
+        bind!("A makes B a plain member of the group {text}", rooms::makes_plain),
+        bind!("A removes B from the group {text}", rooms::removes),
+        bind!("the recent actions in the group {text} name B", rooms::log_names_b),
+        bind!("A puts {text} before the name of the group {text}", rooms::renames, true),
+        bind!("A takes {text} off the name of the group {text}", rooms::renames, false),
+        bind!("B sees {text} before the name of the group {text}", rooms::b_sees_name, true),
+        bind!("B sees the group {text} by its old name", rooms::b_sees_name, false),
+        bind!("A makes an invite link to the group {text} that asks", rooms::makes_link),
+        bind!("B asks to join the group {text} by that link", rooms::b_asks),
+        bind!("B is among those who ask to join the group {text}", rooms::b_among_asking),
+        bind!("A lets B into the group {text}", rooms::lets_in),
+        bind!("A ends that invite link of the group {text}", rooms::ends_link),
+        bind!("that invite link of the group {text} has ended", rooms::link_ended),
+        bind!("A clears the history of the group {text} for everyone", rooms::clears),
+        bind!("neither A nor B has {text} in the group {text}", rooms::gone_for_both),
+        bind!("A makes the topic {text} in the forum {text}", rooms::makes_topic),
+        bind!("A renames the topic {text} in the forum {text} to {text}", rooms::renames_topic),
+        bind!("the forum {text} has the topic {text}", rooms::has_topic),
+        bind!("A pins the topic {text} in the forum {text}", rooms::keeps_topic, true),
+        bind!("A closes the topic {text} in the forum {text}", rooms::keeps_topic, false),
+        bind!("the topic {text} in the forum {text} is pinned", rooms::topic_is, true),
+        bind!("the topic {text} in the forum {text} is closed", rooms::topic_is, false),
+        bind!("A makes the folder {text} with {chat} in it", rooms::makes_folder),
+        bind!("{chat} is in the folder {text}", rooms::in_folder),
+        bind!("A deletes the folder {text}", rooms::deletes_folder),
+        bind!("A has no folder {text}", rooms::no_folder),
+        bind!("the group {text} is among the groups A shares with B", rooms::shares),
+        bind!("A notes {text} about B", rooms::notes),
+        bind!("A deletes the note about B", rooms::notes),
+        bind!("the profile of B has the note {text}", rooms::has_note),
+        bind!("the profile of B has no note", rooms::has_note),
+        bind!("the post {text} in the channel {text} says how many saw it", rooms::says_views),
+        bind!("A moves {chat} above {chat}", rooms::moves_above),
+        bind!("{chat} is above {chat}", rooms::is_above),
         // People and Delete chat (steps/people.rs).
         bind!("B is among the people A found", people::b_found),
         bind!(

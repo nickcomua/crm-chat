@@ -829,7 +829,8 @@ mod tests {
                 "profilePhotos",
                 "groupMembers",
                 "stories",
-                "posts"
+                "posts",
+                "anyReaction"
             ]
         );
         for name in [

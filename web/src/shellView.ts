@@ -4,13 +4,20 @@ import { Mount, type View } from 'effect/ui'
 import { Html } from 'effect/ui/html'
 import { VirtualList } from 'effect/ui/kit'
 
-import { accountsWith } from './accountManager'
+import { accountName, accountsWith } from './accountManager'
 import { accountTroubles, emptyListText } from './accountTrouble'
 import { activityLabel } from './activity'
 import { oneRowEach, rowFace, rowGhostReads, sameRow } from './addressBookState'
 import { mergedPeople, networkSwitch } from './addressBookView'
 import { foundFrom } from './aside'
 import { attachButton } from './attachMenu'
+import {
+  botKeyboard,
+  commandList,
+  composerBotButtons,
+  keyboardHint,
+  startBar,
+} from './bots'
 import { buildLabel } from './build'
 import { carriageMark, carriageStatus, composerHint } from './carriage'
 import { durationLabel, faceFor, facesById, kindStatus } from './chatFace'
@@ -28,10 +35,12 @@ import {
   bellIcon,
   bellOffIcon,
   bookmarkIcon,
+  channelIcon,
   checkIcon,
   checksIcon,
   editIcon,
   emojiIcon,
+  folderIcon,
   ghostIcon,
   hamburgerIcon,
   lockIcon,
@@ -56,6 +65,7 @@ import {
 } from './icons'
 import { joinBar, joinable, requestsButton, requestsList } from './join'
 import { dueRow, isSnoozed } from './later'
+import { linkCardBar } from './linkCard'
 import type { Model } from './main'
 import { avatar } from './mediaView'
 import { Message } from './message'
@@ -82,12 +92,12 @@ import {
   composerBar,
   composerPanel,
   connectionStatus,
-  pinnedBar,
   previewText,
   selectionHeader,
 } from './overlays'
 import { groupAccounts } from './people'
 import { networkSearch } from './peopleView'
+import { pinnedBar } from './pins'
 import { sharingBar, sharingList } from './placesView'
 import { playerSlot } from './player'
 import { canCreatePoll, pollIcon } from './pollView'
@@ -97,6 +107,13 @@ import { swiped } from './reactions'
 import { RecordButton, type RecordGesture, recordHint } from './recordButton'
 import { remembered } from './remembered'
 import { emojiText } from './richText'
+import {
+  channelAccounts,
+  folderAccounts,
+  headcount,
+  unreadChats,
+} from './rooms'
+import { chosenBar, nameBadge } from './roomsView'
 import { scheduledIcon } from './schedule'
 import { SIDE_SCROLL } from './sideScroll'
 import { simBar } from './sims'
@@ -827,6 +844,29 @@ const withBadge = (
   )
 }
 
+/** A row pressed: opened, or ticked while several are being chosen. */
+const pressedRow = (model: Model, chatId: string): Message =>
+  Option.isSome(model.rooms.chosen)
+    ? Message.ToggledChosenChat({ chatId })
+    : Message.ClickedChat({ id: chatId })
+
+/** A row's own state: ticked while choosing, and dragged where pinned. */
+const chosenAttrs = (
+  model: Model,
+  chatId: string,
+): Readonly<Record<string, string>> => ({
+  ...Option.match(model.rooms.chosen, {
+    onNone: () => ({}),
+    onSome: chosen => ({
+      'aria-selected': chosen.includes(chatId) ? 'true' : 'false',
+    }),
+  }),
+  ...(facesById(model.faces).get(chatId)?.pinned === true &&
+  canInChat(model, chatId, 'orderPins')
+    ? { draggable: 'true' }
+    : {}),
+})
+
 const chatRowContent = (model: Model, chat: Chat, h: Html.H<Message>) => {
   // A joined person's row: every chat's unread added up (addressBookState.ts).
   const face = Option.getOrElse(
@@ -849,6 +889,18 @@ const chatRowContent = (model: Model, chat: Chat, h: Html.H<Message>) => {
     face.unread - rowGhostReads(mergedPeople(model), chat.id, model.ghostReads),
   )
   return [
+    // While several are being chosen each has its tick.
+    Option.match(model.rooms.chosen, {
+      onNone: () => null,
+      onSome: chosen =>
+        h.span
+          .key('tick')
+          .class(
+            `flex size-5 shrink-0 items-center justify-center rounded-full border-2 ${chosen.includes(chat.id) ? 'border-tg-primary bg-tg-primary text-tg-primary-text' : 'border-tg-muted text-transparent'}`,
+          )
+          .attr('aria-hidden', 'true')
+          .children('✓'),
+    }),
     withBadge(
       model,
       chat,
@@ -861,7 +913,7 @@ const chatRowContent = (model: Model, chat: Chat, h: Html.H<Message>) => {
         .children(
           h.div
             .class('truncate text-[16px] font-medium')
-            .children(...emojiText(chat.title, h)),
+            .children(...emojiText(chat.title, h), nameBadge(face.badge, h)),
           h.div
             .class(`${rowMetaClass} shrink-0 text-xs`)
             .children(
@@ -1121,6 +1173,26 @@ const searchResults = (
             )
             .children(searchNote(model))
         : null,
+      // The same words by kind and day, to the last message (finder.ts).
+      ...(current && search.status === 'Done'
+        ? accountsWith(model, 'searchFilters').map((account, _, all) =>
+            h.button
+              .key(`finder${account.id}`)
+              .class(
+                'tg-more-search block w-full cursor-pointer border-0 bg-transparent px-4 py-2 text-left text-[14px] font-medium text-tg-primary hover:bg-tg-hover',
+              )
+              .attrs({ type: 'button' })
+              .on(
+                'click',
+                Message.ClickedFinder({ chatId: '', accountId: account.id }),
+              )
+              .children(
+                all.length === 1
+                  ? 'All messages, by kind and day'
+                  : `All messages in ${accountName(model, account)}, by kind and day`,
+              ),
+          )
+        : []),
       // Then the networks themselves, once asked (peopleView.ts).
       networkSearch(model, h),
     )
@@ -1254,6 +1326,44 @@ export const chatShell = (model: Model, h: Html.H<Message>) => {
                               h,
                             )
                           : null,
+                        channelAccounts(model).length > 0
+                          ? menuButton(
+                              channelIcon(h),
+                              'New channel',
+                              Message.OpenedRoom({
+                                view: 'channel',
+                                chatId: '',
+                                accountId: channelAccounts(model)[0]?.id,
+                              }),
+                              h,
+                            )
+                          : null,
+                        folderAccounts(model).length > 0
+                          ? menuButton(
+                              folderIcon(h),
+                              'Folders',
+                              Message.OpenedRoom({
+                                view: 'folders',
+                                chatId: '',
+                                accountId: folderAccounts(model)[0]?.id,
+                              }),
+                              h,
+                            )
+                          : null,
+                        menuButton(
+                          checkIcon(h),
+                          'Choose chats',
+                          Message.ClickedChooseChats({}),
+                          h,
+                        ),
+                        unreadChats(model).length > 0
+                          ? menuButton(
+                              checksIcon(h),
+                              'Mark all as read',
+                              Message.ClickedReadAll(),
+                              h,
+                            )
+                          : null,
                         menuButton(
                           usersIcon(h),
                           'Accounts',
@@ -1382,6 +1492,7 @@ export const chatShell = (model: Model, h: Html.H<Message>) => {
                 .class('px-4 py-2 text-sm text-[#9a9aa8]')
                 .children('Loading chats…')
             : null,
+          chosenBar(model, h),
           model.archiveOpen ? null : dueRow(model, h),
           model.archiveOpen ? null : requestsButton(model, h),
           model.requests.open && !model.archiveOpen
@@ -1444,6 +1555,7 @@ export const chatShell = (model: Model, h: Html.H<Message>) => {
                                     .class(chatRowClass(selected))
                                     .attrs({
                                       tabindex: '0',
+                                      ...chosenAttrs(model, chat.id),
                                       ...(selected
                                         ? { 'aria-current': 'true' }
                                         : {}),
@@ -1452,13 +1564,35 @@ export const chatShell = (model: Model, h: Html.H<Message>) => {
                                       'keydown',
                                       ({ key }) =>
                                         key === 'Enter'
-                                          ? Message.ClickedChat({ id: chat.id })
+                                          ? pressedRow(model, chat.id)
                                           : undefined,
                                       { preventDefault: true },
                                     )
+                                    .on('click', pressedRow(model, chat.id))
+                                    // A pinned chat dragged on another takes
+                                    // its place.
                                     .on(
-                                      'click',
-                                      Message.ClickedChat({ id: chat.id }),
+                                      'dragstart',
+                                      Message.DraggedPinned({
+                                        chatId: chat.id,
+                                      }),
+                                    )
+                                    .on('dragover', () => undefined, {
+                                      preventDefault:
+                                        model.rooms.dragged !== '',
+                                    })
+                                    .on(
+                                      'drop',
+                                      () =>
+                                        model.rooms.dragged === ''
+                                          ? undefined
+                                          : Message.DroppedPinned({
+                                              chatId: chat.id,
+                                            }),
+                                      {
+                                        preventDefault:
+                                          model.rooms.dragged !== '',
+                                      },
                                     )
                                     // A right click or a long press: pin, archive,
                                     // mute, read.
@@ -1572,7 +1706,10 @@ export const chatShell = (model: Model, h: Html.H<Message>) => {
                                 h.div.class('min-w-0 flex-1').children(
                                   h.div
                                     .class('truncate text-[15px] font-semibold')
-                                    .children(...emojiText(chat.title, h)),
+                                    .children(
+                                      ...emojiText(chat.title, h),
+                                      nameBadge(face.badge, h),
+                                    ),
                                   // Saved Messages has no status line, as in Telegram.
                                   chat.kind === 'Saved' && !muted
                                     ? null
@@ -1595,11 +1732,13 @@ export const chatShell = (model: Model, h: Html.H<Message>) => {
                                                 : chat.kind === 'Dialog'
                                                   ? personStatus(model, chat.id)
                                                   : // A topic's forum, or how many comments.
-                                                    (threadStatus(
+                                                    threadStatus(
                                                       model,
                                                       allChats(model),
                                                       chat.id,
-                                                    ) ?? kindStatus[chat.kind]),
+                                                    ) ||
+                                                    headcount(model, chat.id) ||
+                                                    kindStatus[chat.kind],
                                         ),
                                 ),
                               ),
@@ -1948,11 +2087,25 @@ export const chatShell = (model: Model, h: Html.H<Message>) => {
                         ),
                     closed || joinable(model, chat.id)
                       ? null
+                      : slot('commands', commandList(model, chat, h)),
+                    closed || joinable(model, chat.id)
+                      ? null
                       : slot('composer-bar', composerBar(model, chat, h)),
                     slot('sim', simBar(model, chat.id, h)),
+                    closed || joinable(model, chat.id)
+                      ? null
+                      : slot('link-card', linkCardBar(model, chat, h)),
                     // A group or channel the account is not in: Join takes
                     // the composer's place (join.ts).
                     joinBar(model, chat, h) ??
+                      // A bot not started yet: Start (bots.ts).
+                      startBar(
+                        model,
+                        chat,
+                        composerRowClass,
+                        composerClass,
+                        h,
+                      ) ??
                       (closed
                         ? h.div
                             .key('composer')
@@ -1998,9 +2151,9 @@ export const chatShell = (model: Model, h: Html.H<Message>) => {
                                               tabindex: '0',
                                               'aria-label': 'Message',
                                               'aria-multiline': 'true',
-                                              'data-placeholder': composerHint(
-                                                face.carriage,
-                                              ),
+                                              'data-placeholder':
+                                                keyboardHint(model, chat) ??
+                                                composerHint(face.carriage),
                                               enterkeyhint: 'send',
                                             })
                                             .onMount(
@@ -2031,6 +2184,7 @@ export const chatShell = (model: Model, h: Html.H<Message>) => {
                                                 ),
                                               }).pipe(Mount.map(written)),
                                             ),
+                                      ...composerBotButtons(model, chat, h),
                                       iconButton(
                                         'Emoji',
                                         model.composerTool === 'Emoji',
@@ -2079,6 +2233,7 @@ export const chatShell = (model: Model, h: Html.H<Message>) => {
                     closed || joinable(model, chat.id)
                       ? null
                       : slot('composer-panel', composerPanel(model, h)),
+                    slot('bot-keyboard', botKeyboard(model, chat, h)),
                   )
               )
             },

@@ -8,9 +8,9 @@
 
 use whatsapp_rust::prelude::MessageBuilderExt;
 use whatsapp_rust::proto_helpers::MessageExt;
+use whatsapp_rust::wacore::download::MediaType;
 use whatsapp_rust::waproto::protobuf::MessageField;
 use whatsapp_rust::waproto::whatsapp as wa;
-use whatsapp_rust::wacore::download::MediaType;
 
 use crate::model::Message;
 use crate::session::store_error;
@@ -54,7 +54,10 @@ fn sticker_in(body: &[u8]) -> Option<(String, Vec<u8>)> {
     if sticker.is_lottie == Some(true) {
         return None;
     }
-    let hash = hex(sticker.file_sha256.as_deref().filter(|hash| !hash.is_empty())?);
+    let hash = hex(sticker
+        .file_sha256
+        .as_deref()
+        .filter(|hash| !hash.is_empty())?);
     sticker.context_info = MessageField::default();
     Some((hash, codec::message_to_vec(&message_with(sticker))))
 }
@@ -95,7 +98,11 @@ pub(crate) fn favorite(
 /// The stickers the phone used lately, from its history.
 pub(crate) fn recent(db: &Db<'_>, stickers: &[wa::StickerMetadata]) -> rusqlite::Result<()> {
     for recent in stickers {
-        let Some(hash) = recent.file_sha256.as_deref().filter(|hash| !hash.is_empty()) else {
+        let Some(hash) = recent
+            .file_sha256
+            .as_deref()
+            .filter(|hash| !hash.is_empty())
+        else {
             continue;
         };
         if recent.is_lottie == Some(true) {
@@ -233,14 +240,11 @@ impl WhatsApp {
 
     /// Forwards a message to another chat as WhatsApp does: marked as
     /// forwarded, its media not uploaded again.
-    pub async fn forward(
-        &self,
-        from: &str,
-        message_id: &str,
-        to: &str,
-    ) -> Result<Message, Error> {
+    pub async fn forward(&self, from: &str, message_id: &str, to: &str) -> Result<Message, Error> {
         if !self.forwardable(from, message_id)? {
-            return Err(Error::Unsupported("this message cannot be forwarded".into()));
+            return Err(Error::Unsupported(
+                "this message cannot be forwarded".into(),
+            ));
         }
         let row = self.message_row(from, message_id)?;
         let mut message = codec::message_decode(&row.body).map_err(wa_error)?;

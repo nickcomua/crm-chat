@@ -104,8 +104,12 @@ pub(crate) fn read(parsed: FormattedText) -> FormattedText {
             })
         })
         .collect();
-    // The longer of two that begin together encloses the other.
-    entities.sort_by_key(|entity| (entity.offset, -entity.length));
+    // The longer of two that begin together encloses the other, and a quote
+    // what is as long.
+    entities.sort_by_key(|entity| {
+        let quote = matches!(entity.r#type, TextEntityType::BlockQuote);
+        (entity.offset, -entity.length, !quote)
+    });
     FormattedText {
         text: String::from_utf16_lossy(&left),
         entities,
@@ -134,7 +138,7 @@ mod tests {
     #[test]
     fn underline_and_quotes_are_read_from_their_marks() {
         // As TDLib leaves it once its own marks are read ("😀" is two units).
-        let parsed = text("😀 <u>under</u> bold", &[(15, 4, TextEntityType::Bold)]);
+        let parsed = text("😀 <u>under</u> bold", &[(16, 4, TextEntityType::Bold)]);
         assert_eq!(
             read(parsed),
             text(

@@ -688,6 +688,7 @@ impl Hub {
             closed: chat.closed,
             read_inbox: String::new(),
             reactions: 0,
+            badge: None,
             sim: chat.sim.clone(),
         })
     }

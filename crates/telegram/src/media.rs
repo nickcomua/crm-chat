@@ -333,6 +333,9 @@ pub struct Staged {
     pub height: i32,
     pub duration: i32,
     pub self_destruct: Option<i32>,
+    /// Covered until it is tapped.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub spoiler: bool,
     pub waveform: String,
     /// `thumbnail.jpg` in `dir`, and its size, if the page made one.
     pub thumbnail: Option<(i32, i32)>,
@@ -433,6 +436,7 @@ pub async fn stage(upload: Upload, account: &std::path::Path) -> Result<Staged, 
         height: upload.height,
         duration: upload.duration,
         self_destruct: upload.self_destruct,
+        spoiler: upload.spoiler,
         waveform: upload.waveform,
         thumbnail: thumb.map(|(_, width, height)| (width, height)),
         dir,
@@ -494,7 +498,7 @@ fn content_with(
                 caption,
                 show_caption_above_media: false,
                 self_destruct_type: self_destruct.clone(),
-                has_spoiler: false,
+                has_spoiler: staged.spoiler,
             })
         }
         MediaKind::Video => {
@@ -513,7 +517,7 @@ fn content_with(
                 caption,
                 show_caption_above_media: false,
                 self_destruct_type: self_destruct.clone(),
-                has_spoiler: false,
+                has_spoiler: staged.spoiler,
             })
         }
         MediaKind::Animation => {
@@ -528,7 +532,7 @@ fn content_with(
                 },
                 caption,
                 show_caption_above_media: false,
-                has_spoiler: false,
+                has_spoiler: staged.spoiler,
             })
         }
         MediaKind::Sticker => {
@@ -582,7 +586,8 @@ fn content_with(
                 document: types::InputDocument {
                     document: file,
                     thumbnail: None,
-                    disable_content_type_detection: false,
+                    // A photo or video sent as a file stays one.
+                    disable_content_type_detection: true,
                 },
                 caption,
             })
@@ -663,6 +668,41 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn a_picture_goes_covered_timed_or_as_a_file() {
+        let staged = |kind| Staged {
+            kind,
+            file: "photo.jpg".into(),
+            caption: String::new(),
+            width: 4,
+            height: 3,
+            duration: 0,
+            self_destruct: Some(0),
+            spoiler: true,
+            waveform: String::new(),
+            thumbnail: None,
+            dir: "/uploads/1".into(),
+            title: String::new(),
+            performer: String::new(),
+        };
+        let enums::InputMessageContent::InputMessagePhoto(photo) =
+            content(&staged(MediaKind::Photo), 0).await
+        else {
+            panic!("not a photo");
+        };
+        assert!(photo.has_spoiler);
+        assert_eq!(
+            photo.self_destruct_type,
+            Some(enums::MessageSelfDestructType::Immediately)
+        );
+        let enums::InputMessageContent::InputMessageDocument(file) =
+            content(&staged(MediaKind::Document), 0).await
+        else {
+            panic!("not a file");
+        };
+        assert!(file.document.disable_content_type_detection);
+    }
+
+    #[tokio::test]
     async fn music_goes_with_its_title_artist_length_and_cover() {
         let staged = Staged {
             kind: MediaKind::Audio,
@@ -672,6 +712,7 @@ mod tests {
             height: 0,
             duration: 184,
             self_destruct: None,
+            spoiler: false,
             waveform: String::new(),
             thumbnail: Some((320, 320)),
             dir: "/uploads/1".into(),

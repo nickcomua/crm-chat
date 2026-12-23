@@ -20,6 +20,9 @@ export const mediaArgs = {
   waveform: Schema.optional(Schema.Array(Schema.Number)),
   side: Schema.optional(Schema.Number),
   still: Schema.optional(Schema.instanceOf(Blob)),
+  // Covered until a tap, and the seconds it lasts once opened (sendHow.ts).
+  covered: Schema.optional(Schema.Boolean),
+  timer: Schema.optional(Schema.Number),
   // Files picked together go out in their order (upload.ts).
   batch: Schema.optional(Schema.String),
 }
@@ -32,6 +35,7 @@ export const albumArgs = {
   caption: Schema.String,
   replyTo: Schema.optional(Schema.String),
   options: Schema.optional(SendOptions),
+  covered: Schema.optional(Schema.Boolean),
   batch: Schema.optional(Schema.String),
 }
 

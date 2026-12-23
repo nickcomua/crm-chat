@@ -45,6 +45,11 @@ export type Steps = {
   readonly jumpTo: (step: Step, chatId: string, messageId: string) => Step
   readonly backToList: (step: Step) => Step
   readonly openPosts: (step: Step, chatId: string, title: string) => Step
+  readonly askEmoji: (
+    step: Step,
+    accountId: string,
+    ids: ReadonlyArray<string>,
+  ) => Step
 }
 
 const SEPARATOR = '~'
@@ -737,6 +742,18 @@ export const rowTopicName = (
 // Updates
 
 /** The update handlers for topics and comments (main.ts spreads them in). */
+/** Asks for the pictures of the topics' icons. */
+const askIcons = (
+  $: Step,
+  steps: Steps,
+  topics: ReadonlyArray<ForumTopic>,
+): Step =>
+  steps.askEmoji(
+    $,
+    $.model.selectedAccountId,
+    topics.flatMap(topic => (topic.emoji === undefined ? [] : [topic.emoji])),
+  )
+
 export const topicUpdates = (steps: Steps) => ({
   ClickedTopic: ($: Step, { chatId, topicId }: Of<'ClickedTopic'>): Step => {
     const topic = $.model.topics[chatId]?.topics.find(
@@ -762,7 +779,7 @@ export const topicUpdates = (steps: Steps) => ({
     { chatId, topics, total, next, more }: Of<'LoadedTopics'>,
   ): Step => {
     const current = $.model.topics[chatId]
-    return $.evolve({
+    return askIcons($, steps, topics).evolve({
       topics: lists => ({
         ...lists,
         [chatId]: {
@@ -827,7 +844,7 @@ export const topicUpdates = (steps: Steps) => ({
   },
   LoadedTopic: ($: Step, { chatId, topic }: Of<'LoadedTopic'>): Step =>
     mapTopics(
-      $.evolve({
+      askIcons($, steps, [topic]).evolve({
         threads: threads => withTopicThreads(threads, chatId, [topic]),
       }),
       chatId,

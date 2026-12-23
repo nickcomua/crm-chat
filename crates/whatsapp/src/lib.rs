@@ -18,11 +18,13 @@
 #![recursion_limit = "256"]
 
 mod bio;
+mod cards;
 mod content;
 mod history;
 mod ids;
 mod limits;
 mod live;
+mod mentions;
 pub mod model;
 pub mod network;
 mod ogg;
@@ -30,6 +32,8 @@ mod outbox;
 mod own_photos;
 pub mod page;
 pub mod people;
+mod pictures;
+mod pins;
 mod places;
 mod polls;
 mod presence;
@@ -38,6 +42,7 @@ mod push;
 pub mod qr;
 mod renewal;
 mod search;
+mod service;
 mod session;
 mod stickers;
 mod store;
@@ -474,12 +479,15 @@ impl WhatsApp {
         chat_id: &str,
         text: &str,
         reply_to: Option<&str>,
+        link: Option<&crm_chat_core::LinkCard>,
     ) -> Result<Message, Error> {
-        let message = match self.quote(chat_id, reply_to)? {
+        let mut message = match self.quote(chat_id, reply_to)? {
             Some(context) => wa::Message::text_with_context(text, context),
             None => wa::Message::text(text),
         };
-        let sent = self.send(chat_id, message).await?;
+        self.inner.may_send(Some(chat_id))?;
+        let id = self.put_card(chat_id, &mut message, link).await;
+        let sent = self.send_as(chat_id, message, id).await?;
         // What was typed is sent: the chat's draft goes, as on the phone.
         self.set_draft(chat_id, "")?;
         Ok(sent)
@@ -726,7 +734,12 @@ impl WhatsApp {
         )
         .map_err(wa_error)?;
         let seconds = self.inner.timer_of(&client, chat_id, kind).await?;
-        let edited = timers::put(wa::Message::text(text), seconds)?;
+        let edited = self
+            .inner
+            .name_people(&client, chat_id, kind, wa::Message::text(text))
+            .await;
+        let text = content::text_of(&edited);
+        let edited = timers::put(edited, seconds)?;
         client
             .edit_message(whatsapp_rust::EditRequest::new(reference, edited))
             .await
@@ -735,7 +748,7 @@ impl WhatsApp {
             .inner
             .store
             .write(|db| {
-                db.edit_message(chat_id, message_id, text)?;
+                db.edit_message(chat_id, message_id, &text)?;
                 let row = db
                     .message(chat_id, message_id)?
                     .unwrap_or_else(|| row.clone());
@@ -745,7 +758,8 @@ impl WhatsApp {
         self.inner.emit(Update::Edited {
             chat_id: chat_id.to_owned(),
             message_id: message_id.to_owned(),
-            text: text.to_owned(),
+            text: message.text.clone(),
+            entities: message.entities.clone(),
         });
         Ok(message)
     }
@@ -762,6 +776,30 @@ impl WhatsApp {
         ))
     }
 
+    /// The grey lines among messages (`service.rs`), and the others.
+    fn apart(
+        &self,
+        chat_id: &str,
+        message_ids: &[String],
+    ) -> Result<(Vec<String>, Vec<String>), Error> {
+        let is_line = |id: &String| {
+            self.inner
+                .store
+                .read(|db| db.message(chat_id, id))
+                .map(|row| row.is_some_and(|row| row.body.is_empty()))
+                .map_err(store_error)
+        };
+        let (mut lines, mut others) = (Vec::new(), Vec::new());
+        for id in message_ids {
+            if is_line(id)? {
+                lines.push(id.clone());
+            } else {
+                others.push(id.clone());
+            }
+        }
+        Ok((lines, others))
+    }
+
     /// Deletes messages: for everyone with `revoke` (one's own, or anyone's
     /// in a group one runs), else only here. Either way they go from here.
     pub async fn delete_messages(
@@ -770,6 +808,24 @@ impl WhatsApp {
         message_ids: &[String],
         revoke: bool,
     ) -> Result<(), Error> {
+        // The grey lines are on this device only.
+        let (lines, message_ids) = self.apart(chat_id, message_ids)?;
+        if !lines.is_empty() {
+            let gone = self
+                .inner
+                .store
+                .write(|db| db.remove_messages(chat_id, &lines))
+                .map_err(store_error)?;
+            self.inner.emit(Update::Deleted {
+                chat_id: chat_id.to_owned(),
+                message_ids: gone,
+                kept: false,
+            });
+            if message_ids.is_empty() {
+                return Ok(());
+            }
+        }
+        let message_ids = message_ids.as_slice();
         if revoke {
             self.inner.may_send(Some(chat_id))?;
             let client = self.ready_client().await?;
@@ -877,7 +933,8 @@ impl WhatsApp {
                     let Some(message) = db.message(chat_id, id)? else {
                         continue;
                     };
-                    if message.from_me {
+                    // A line about the chat is no message of anyone's.
+                    if message.from_me || message.body.is_empty() {
                         continue;
                     }
                     match by_sender
@@ -1324,6 +1381,10 @@ impl WhatsApp {
             }
             Err(error) => return Err(error),
         };
+        let message = self
+            .inner
+            .name_people(&client, chat_id, kind, message)
+            .await;
         let message = timers::put(message, seconds)?;
         let options = whatsapp_rust::SendOptions::default().with_message_id(id.clone());
         let sent = match client
@@ -1454,23 +1515,25 @@ fn parse_chat(chat_id: &str) -> Result<Jid, Error> {
 
 /// A file name for downloaded media: a document's own name (made safe),
 /// else the message id with the type's extension.
+/// A name as part of a file's name.
+fn safe_name(name: &str) -> String {
+    name.chars()
+        .map(|c| {
+            if c == '/' || c == '\\' || c.is_control() {
+                '_'
+            } else {
+                c
+            }
+        })
+        .collect::<String>()
+        .trim_start_matches('.')
+        .to_owned()
+}
+
 fn file_name(message_id: &str, media: &Media) -> String {
-    let safe = |name: &str| -> String {
-        name.chars()
-            .map(|c| {
-                if c == '/' || c == '\\' || c.is_control() {
-                    '_'
-                } else {
-                    c
-                }
-            })
-            .collect::<String>()
-            .trim_start_matches('.')
-            .to_owned()
-    };
-    let id = safe(message_id);
+    let id = safe_name(message_id);
     if !media.name.is_empty() {
-        let name = safe(&media.name);
+        let name = safe_name(&media.name);
         if !name.is_empty() {
             return format!("{id}-{name}");
         }
@@ -1529,6 +1592,20 @@ const EDIT_WINDOW: i64 = 15 * 60;
 /// others' messages back from a group too; who runs it is not known here, so
 /// that is not offered.
 fn actions_on(row: &MessageRow, now: i64) -> crm_chat_core::MessageActions {
+    if row.body.is_empty() {
+        // A grey line (`service.rs`): WhatsApp knows of no such message.
+        return crm_chat_core::MessageActions {
+            can_edit: false,
+            can_delete_for_all: false,
+            can_delete_for_self: true,
+            can_reply: false,
+            can_translate: false,
+            can_pin: false,
+            reactions: Vec::new(),
+            can_replace: false,
+            can_see_readers: false,
+        };
+    }
     let text =
         codec::message_decode(&row.body).is_ok_and(|body| content::media_of(&body).is_none());
     crm_chat_core::MessageActions {
@@ -1537,9 +1614,12 @@ fn actions_on(row: &MessageRow, now: i64) -> crm_chat_core::MessageActions {
         can_delete_for_self: true,
         can_reply: true,
         can_translate: false,
-        can_pin: false,
         goes_with: Vec::new(),
+        // Channels have no pins.
+        can_pin: !row.chat.ends_with("@newsletter"),
         reactions: crm_chat_network::usual_reactions(),
+        can_replace: false,
+        can_see_readers: false,
     }
 }
 

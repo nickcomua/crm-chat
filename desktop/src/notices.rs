@@ -166,6 +166,7 @@ mod tests {
             scheduled: false,
             read_inbox: String::new(),
             reactions: 0,
+            badge: None,
         }
     }
 

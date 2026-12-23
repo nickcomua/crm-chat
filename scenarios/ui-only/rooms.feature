@@ -1,0 +1,28 @@
+Feature: Badges, head counts and many chats at once
+  What the list and a chat's header say of a person or a group, and what is
+  done to several chats in one go.
+
+  Background:
+    Given A has a chat with B
+    And A is online
+
+  Scenario: A verified person has a badge after the name
+    When the network says that B is "Verified"
+    Then the badge "Verified" stands after the name of the chat with B
+
+  Scenario: A group says how many of its members are online
+    When 14 more people are online in the group "Test group"
+    Then the group "Test group" says "online"
+
+  Scenario: Several chats are muted at once
+    When A chooses the chat with B and the group "Test group"
+    And A presses "Mute" for the chosen chats
+    Then no chats are being chosen
+    And the chat with B is muted
+    And the group "Test group" is muted
+
+  Scenario: All chats are marked read
+    When B sends "unread one"
+    And B sends "unread two" in the group "Test group"
+    And A marks all chats read
+    Then no chat is unread

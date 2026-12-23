@@ -63,6 +63,8 @@ export const LinkTarget = UiSchema.TaggedEnum({
     membership: Membership,
     messageId: Schema.String,
   },
+  // A bot's chat, and the word its link starts it with.
+  Bot: { face: StoredFace, start: Schema.String },
   // Not a link to a chat: it opens outside the app.
   External: {},
   Notice: { reason: Schema.String },
@@ -173,6 +175,7 @@ const TdTarget = Schema.Union([
     membership: Schema.Unknown,
     messageId: Schema.String,
   }),
+  Schema.TaggedStruct('Bot', { chat: Schema.Unknown, start: Schema.String }),
   Schema.TaggedStruct('External', {}),
   Schema.TaggedStruct('Notice', { reason: Schema.String }),
 ])
@@ -225,6 +228,11 @@ export const openNetworkLink = async (
         face: faceOf(target.chat),
         membership: required(decodeMembership(target.membership)),
         messageId: target.messageId,
+      })
+    case 'Bot':
+      return LinkTarget.Bot({
+        face: faceOf(target.chat),
+        start: target.start,
       })
     case 'External':
       return LinkTarget.External()

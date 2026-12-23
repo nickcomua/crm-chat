@@ -12,8 +12,11 @@ import type { Html } from 'effect/ui/html'
 import { VirtualList } from 'effect/ui/kit'
 
 import { encryptedChat } from './accountTrouble'
+import { readHere } from './articleView'
 import { restoreOffer } from './backup'
+import { aboutBot, buttonsUnder } from './bots'
 import { bubbleClass, tailClass } from './bubble'
+import { extrasView } from './cardsView'
 import { turnOf } from './carriage'
 import type { Carriage } from './carriageSchema'
 import {
@@ -24,14 +27,18 @@ import {
   dayOf,
   faceFor,
   hasOlder,
+  shortCount,
 } from './chatFace'
 import { contactsView } from './contactsView'
+import { effectMark } from './effects'
 import { onlyEmoji } from './emoji'
+import { extrasAreIt } from './extrasSchema'
 import type { Chat } from './generated/core'
 import {
   checkIcon,
   checksIcon,
   downIcon,
+  eyeIcon,
   firstIcon,
   forwardIcon,
   pinIcon,
@@ -295,6 +302,21 @@ const timeOf = (
       line.edited === true
         ? h.span.class('tg-edited-mark mr-1').children('edited')
         : null,
+      // A channel's post: how many saw it, and who wrote it.
+      line.views === undefined || line.views === 0
+        ? null
+        : h.span
+            .class(
+              'tg-views mr-1 inline-flex items-center gap-0.5 align-[-2px] [&_svg]:size-3.5',
+            )
+            .attrs({
+              role: 'img',
+              'aria-label': `${line.views} view${line.views === 1 ? '' : 's'}`,
+            })
+            .children(eyeIcon(h), shortCount(line.views)),
+      line.author === undefined || line.author === ''
+        ? null
+        : h.span.class('tg-post-author mr-1').children(`${line.author},`),
       line.time,
       deliveryMark(model, chatId, line, h),
     )
@@ -725,6 +747,7 @@ const textBubble = (
   line.linkPreview?.aboveText === true
     ? null
     : linkPreviewCard(model, chat.id, line, h),
+  readHere(line, h),
   linkMediaBlock(model, chat.id, line, h),
   timeOf(model, chat.id, line, h),
   earlierTexts(model, chat.id, line, h),
@@ -997,9 +1020,20 @@ const rowView = (
                 tail,
                 h,
               )
-            : bigEmoji(line)
-              ? bigEmojiBubble(model, chat, line, h)
-              : textBubble(model, chat, line, first, tail, h)
+            : extrasAreIt(line.extras)
+              ? cardBubble(
+                  model,
+                  chat,
+                  line,
+                  extrasView(model, chat.id, line, h),
+                  first,
+                  // A die has no bubble for a tail to be on.
+                  tail && line.extras?.dice === undefined,
+                  h,
+                )
+              : bigEmoji(line)
+                ? bigEmojiBubble(model, chat, line, h)
+                : textBubble(model, chat, line, first, tail, h)
   const bubble = h.div
     .class(
       bubbleClass(
@@ -1011,13 +1045,18 @@ const rowView = (
             : 'visual'
           : line.media !== undefined
             ? mediaLayout(line)
-            : bigEmoji(line)
+            : bigEmoji(line) || line.extras?.dice !== undefined
               ? 'bare'
               : 'text',
       ),
     )
     // A channel post's comments bar, at the bubble's foot (topicsView.ts).
-    .children(...content, commentsBar(model, chat, row.lines, h))
+    .children(
+      ...content,
+      effectMark(model, chat.id, line, h),
+      buttonsUnder(model, chat.id, line, h),
+      commentsBar(model, chat, row.lines, h),
+    )
   // Sent messages have a menu and can be swiped to reply to.
   const actionable =
     messageId !== undefined &&
@@ -1202,6 +1241,7 @@ export const threadView = (
                 ? 'No messages here yet'
                 : 'No messages yet',
           ),
+        aboutBot(model, chat.id, h),
         restoreOffer(model, chat.id, face, h),
       )
   }

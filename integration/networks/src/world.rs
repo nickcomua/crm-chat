@@ -274,6 +274,8 @@ pub struct World {
     pub was_friend: bool,
     /// The groups this scenario made (`A makes a group … with B`), by alias.
     pub made_groups: Vec<String>,
+    /// What the rooms steps made (`steps::rooms`).
+    pub room: crate::steps::rooms::Kept,
     pub translation: Option<String>,
     pub pages: Vec<Vec<Message>>,
     pub link: Option<std::result::Result<LinkTarget, String>>,
@@ -433,6 +435,7 @@ impl World {
             b_person: None,
             was_friend: false,
             made_groups: Vec::new(),
+            room: Default::default(),
             translation: None,
             pages: Vec::new(),
             link: None,
@@ -486,9 +489,9 @@ impl World {
         self.run.capabilities.has(capability)
     }
 
-    /// A text as sent in this scenario.
+    /// A text as sent in this scenario, its markers the network's own.
     pub fn tag(&self, text: &str) -> String {
-        self.nonce.tag(text)
+        self.nonce.tag(&crate::text::marked(text, self.a.markup()))
     }
 
     /// Whether a network text is the scenario's `name`.

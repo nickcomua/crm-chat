@@ -104,6 +104,9 @@ pub struct Message {
     /// The way it went, where the network has more than one.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub carriage: Option<crate::Carriage>,
+    /// Buttons, a card, a checklist, a die, an effect, a long post.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub extras: Option<Box<crate::Extras>>,
     /// Not something somebody wrote but what happened in the chat, shown as
     /// a grey line; its words are in `text` (`service.rs`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -112,6 +115,13 @@ pub struct Message {
     /// "Checklist"); `text` is what it says besides, or the name again.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub unshown: Option<String>,
+    /// How many saw a channel's post; absent where the network does not
+    /// count.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub views: Option<i32>,
+    /// Who wrote a channel's post, where the channel says so.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub author: Option<String>,
 }
 
 /// A message's author. `id` is `user:<id>` or `chat:<id>`; `name` is filled

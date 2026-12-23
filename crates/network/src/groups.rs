@@ -5,9 +5,9 @@
 //! [`GroupAdmin::own_user_id`](crate::GroupAdmin::own_user_id) answers it.
 
 use async_trait::async_trait;
-use crm_chat_core::{MemberRight, Role, WriteRule};
+use crm_chat_core::{AdminLog, GroupRules, MemberRight, Role, WriteRule};
 
-use crate::{MaybeSendSync, Result};
+use crate::{Error, MaybeSendSync, Result};
 
 /// Telling what may be written in a chat (`writeRules`): only admins write,
 /// this account was silenced, no photos, slow mode. A chat's row says when
@@ -28,12 +28,29 @@ pub trait Moderation: MaybeSendSync {
     /// `Role::Left` removes someone who may come back.
     async fn set_role(&self, id: &str, chat_id: &str, user: &str, role: Role) -> Result<()>;
 
+    /// What plain members may not do now, and slow mode, for those who
+    /// change them.
+    async fn group_rules(&self, id: &str, chat_id: &str) -> Result<GroupRules>;
+
     /// What plain members may not do: all of it, not a change to it.
     async fn set_refused(&self, id: &str, chat_id: &str, refused: &[MemberRight]) -> Result<()>;
 
     /// Seconds between two messages of a plain member; 0 turns it off. The
     /// network may take only some numbers.
     async fn set_slow_mode(&self, id: &str, chat_id: &str, seconds: i32) -> Result<()>;
+
+    /// The words beside a member's name; "" removes them. By default
+    /// unsupported.
+    async fn set_tag(&self, id: &str, chat_id: &str, user: &str, tag: &str) -> Result<()> {
+        let _ = (id, chat_id, user, tag);
+        Err(Error::unsupported("setTag"))
+    }
+
+    /// What the chat's admins did lately. By default unsupported.
+    async fn admin_log(&self, id: &str, chat_id: &str, next: Option<&str>) -> Result<AdminLog> {
+        let _ = (id, chat_id, next);
+        Err(Error::unsupported("adminLog"))
+    }
 }
 
 /// This account's own name in one group, where it can have another there
