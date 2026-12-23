@@ -52,9 +52,13 @@ the one before. The ways there:
 - Some days can be cleared in a private chat (for both, too) and in a small
   group (for oneself alone, `ClearRule::days_everyone`). Telegram refuses it in
   a supergroup.
-- Telegram's client counts who is online only in a chat it has open. So asking
-  for a group's profile opens it there, one group at a time
-  (`count_online`); that marks nothing read.
+- Telegram's client counts who is online only in a chat it has open. So while
+  a group's profile is open and the app is in front, the page has it counted
+  (`Profiles::count_online`): `openChat`, and `closeChat` when the profile
+  closes, the account goes, or the app goes to the back. Neither marks anything
+  read or shows the account online (`viewMessages` and the option `online` do),
+  so ghost mode stays whole. The client counts the openings: a chat open for
+  another reason stays open.
 
 ## Not tried live, on purpose
 

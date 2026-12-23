@@ -274,16 +274,33 @@ pub async fn says_online(w: &mut World, a: Args) -> Result<()> {
     let chat = group(&a, 0);
     let user = b_user(w).await?;
     let id = w.a_chat(&chat).await?;
-    let count = eventually!(COUNTED, {
+    let profiles = has(w.a.profiles(), "profile")?;
+    // As the page does while the profile is open.
+    profiles.count_online(&w.aid, &id, true).await?;
+    let counted = counted(w, &id, &user).await;
+    profiles.count_online(&w.aid, &id, false).await?;
+    let count = counted?;
+    println!("    {count} are online");
+    let log = w.a_log.lock().unwrap_or_else(|e| e.into_inner());
+    let told = log.iter().any(|(_, event)| {
+        matches!(event, LiveEvent::Headcount { chat_id, online, .. }
+            if *chat_id == id && *online == count)
+    });
+    ensure!(told, "the network never told the count by itself");
+    Ok(())
+}
+
+async fn counted(w: &World, id: &str, user: &str) -> Result<i32> {
+    eventually!(COUNTED, {
         let profile = has(w.a.profiles(), "profile")?
-            .chat_profile(&w.aid, &id)
+            .chat_profile(&w.aid, id)
             .await?;
         let page = has(w.a.members_of(), "members")?
-            .members(&w.aid, &id, MemberFilter::All, "", None)
+            .members(&w.aid, id, MemberFilter::All, "", None)
             .await?;
         let online: Vec<_> = page.members.iter().filter(|m| m.online).collect();
         ensure!(
-            online.iter().any(|member| is_b(w, member, &user)),
+            online.iter().any(|member| is_b(w, member, user)),
             "B is not online among the members"
         );
         ensure!(
@@ -293,15 +310,7 @@ pub async fn says_online(w: &mut World, a: Args) -> Result<()> {
             online.len()
         );
         Ok(profile.online)
-    })?;
-    println!("    {count} are online");
-    let log = w.a_log.lock().unwrap_or_else(|e| e.into_inner());
-    let told = log.iter().any(|(_, event)| {
-        matches!(event, LiveEvent::Headcount { chat_id, online, .. }
-            if *chat_id == id && *online == count)
-    });
-    ensure!(told, "the network never told the count by itself");
-    Ok(())
+    })
 }
 
 pub async fn b_reads_description(w: &mut World, a: Args) -> Result<()> {

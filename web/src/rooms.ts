@@ -509,6 +509,44 @@ export const lookedAfter = (model: Model): string => {
   return isTopicList(open) && canInChat(model, forum, 'topicRules') ? forum : ''
 }
 
+/**
+ * Has the network count who is online in a group until the stream ends,
+ * however it ends: also when the start of it failed.
+ */
+export const countingOnline = (
+  accountId: string,
+  chatId: string,
+  call: typeof accountCall = accountCall,
+): Stream.Stream<Message> => {
+  const turn = (on: boolean) =>
+    Effect.ignore(
+      Effect.tryPromise(() => call(accountId, 'count_online', { chatId, on })),
+    )
+  return Stream.callback<Message>(() =>
+    Effect.acquireRelease(turn(true), () => turn(false)),
+  )
+}
+
+/** While a group's profile is open and the app is in front. */
+export const countSubscriptions = (model: Model) => {
+  const chatId = Option.match(model.profile, {
+    onNone: () => '',
+    onSome: profile => profile.chatId,
+  })
+  const accountId = accountOfChat(model.accounts, chatId)?.id
+  return accountId === undefined ||
+    model.fixturePreview ||
+    !model.visible ||
+    kindOf(model, chatId) !== 'Group' ||
+    !canInChat(model, chatId, 'profile')
+    ? []
+    : [
+        Subscription.make('count-online', [accountId, chatId], () =>
+          countingOnline(accountId, chatId),
+        ),
+      ]
+}
+
 /** Asks what the account may do in the chat it looks after. */
 export const roomSubscriptions = (model: Model) => {
   const chatId = lookedAfter(model)

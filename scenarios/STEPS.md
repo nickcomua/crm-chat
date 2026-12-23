@@ -766,7 +766,7 @@ channel of its own.
 | `B sees the folder {text} with {n} chat behind that link` / `that link leads B to no folder` | the test hook `read_folder_link` on B's account, which joins nothing |
 | `B is not in the channel {text}` | B's chat list |
 | `A looks at the public channel {text}` / `that channel has the badge {text}` / `channels like that channel are named` | `Joining::open_link`; `ChatProfile::badge`; `Related::similar_channels`. A does not join |
-| `the group {text} says how many are online, B among them` | `ChatProfile::online` is the number of members who are online, and a `LiveEvent::Headcount` said the same |
+| `the group {text} says how many are online, B among them` | `Profiles::count_online` for the time of the check; `ChatProfile::online` is the number of members who are online, and a `LiveEvent::Headcount` said the same |
 | `B reads {text} in the profile of the group {text}` | B's `chat_profile` |
 | `A lets B write nothing in the group {text}` / `A bans B from the group {text}` / `A lifts B's ban from the group {text}` | `Moderation::set_role`: `Restricted`, `Banned`, and `Member` as the page sends it |
 | `A adds B to the group {text}` | `Joining::add_member` |

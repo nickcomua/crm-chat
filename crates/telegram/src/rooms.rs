@@ -40,6 +40,15 @@ struct Kept {
     notes: HashMap<(i32, i64), Option<String>>,
 }
 
+/// Telegram says how many are online in groups only.
+fn has_headcount(chat: &ChatType) -> bool {
+    match chat {
+        ChatType::BasicGroup(_) => true,
+        ChatType::Supergroup(group) => !group.is_channel,
+        _ => false,
+    }
+}
+
 fn badge_of(status: Option<&types::VerificationStatus>, premium: bool) -> Option<Badge> {
     match status {
         Some(status) if status.is_scam => Some(Badge::Scam),
@@ -64,19 +73,25 @@ impl Told {
         kept.online.get(&(client_id, chat_id)).copied().unwrap_or(0)
     }
 
-    /// The group to count in from now on, or none: what to close and what to
-    /// open for it.
-    fn counts_in(&self, client_id: i32, group: Option<i64>) -> (Option<i64>, Option<i64>) {
+    /// Whether to open the group to have it counted, and the group to close
+    /// for it: one is counted at a time.
+    fn counts(&self, client_id: i32, group: i64) -> (bool, Option<i64>) {
         let mut kept = self.0.lock().expect("told");
-        let before = match group {
-            Some(group) => kept.counted.insert(client_id, group),
-            None => kept.counted.remove(&client_id),
-        };
-        if before == group {
-            (None, None)
-        } else {
-            (before, group)
+        match kept.counted.insert(client_id, group) {
+            Some(before) if before == group => (false, None),
+            before => (true, before),
         }
+    }
+
+    /// Whether to close the group: only what was opened for this, and not
+    /// when another took its place meanwhile.
+    fn counts_no_more(&self, client_id: i32, group: i64) -> bool {
+        let mut kept = self.0.lock().expect("told");
+        let counted = kept.counted.get(&client_id) == Some(&group);
+        if counted {
+            kept.counted.remove(&client_id);
+        }
+        counted
     }
 
     fn main_list(&self, client_id: i32) -> i32 {
@@ -431,24 +446,39 @@ fn wanted(member: &Member, filter: MemberFilter, query: &str) -> bool {
 }
 
 impl Client {
-    /// Has TDLib count who is online in the group a profile was asked of. It
-    /// does so only in an open chat, and tells it by itself then
-    /// (`LiveEvent::Headcount`). One group at a time is open for this;
-    /// opening one marks nothing read.
-    pub(crate) async fn count_online(&self, client_id: i32, chat: &types::Chat) {
-        let group = match &chat.r#type {
-            ChatType::BasicGroup(_) => true,
-            ChatType::Supergroup(group) => !group.is_channel,
-            _ => false,
-        };
+    /// Has TDLib count who is online in a group while its profile is looked
+    /// at. It does so only in an open chat, and tells it by itself then
+    /// (`LiveEvent::Headcount`). Opening a chat marks nothing read and does
+    /// not show the account online (`viewMessages` and the option `online`
+    /// do). TDLib counts the openings, so closing this one leaves a chat
+    /// open that is open for another reason (`comment_thread`).
+    pub async fn count_online(&self, id: &str, chat_id: &str, on: bool) -> Result<(), String> {
+        let client_id = self.ready_client(id)?;
+        let td_chat_id = chat_tdlib_id(id, chat_id)?;
         let told = &self.shared.told;
-        let (closes, opens) = told.counts_in(client_id, group.then_some(chat.id));
-        if let Some(chat) = closes {
-            let _ = functions::close_chat(chat, client_id).await;
+        if !on {
+            if told.counts_no_more(client_id, td_chat_id) {
+                functions::close_chat(td_chat_id, client_id)
+                    .await
+                    .map_err(public_error)?;
+            }
+            return Ok(());
         }
-        if let Some(chat) = opens {
-            let _ = functions::open_chat(chat, client_id).await;
+        let (_, chat) = self.chat_of(id, chat_id).await?;
+        if !has_headcount(&chat.r#type) {
+            return Ok(());
         }
+        let (opens, closes) = told.counts(client_id, td_chat_id);
+        if let Some(before) = closes {
+            let _ = functions::close_chat(before, client_id).await;
+        }
+        if opens {
+            if let Err(error) = functions::open_chat(td_chat_id, client_id).await {
+                told.counts_no_more(client_id, td_chat_id);
+                return Err(public_error(error));
+            }
+        }
+        Ok(())
     }
 
     async fn chat_of(&self, id: &str, chat_id: &str) -> Result<(i32, types::Chat), String> {
@@ -1193,15 +1223,38 @@ mod tests {
     }
 
     #[test]
-    fn one_group_at_a_time_is_counted() {
+    fn one_group_at_a_time_is_counted_and_only_that_is_closed() {
         let told = super::Told::default();
-        assert_eq!(told.counts_in(1, Some(-5)), (None, Some(-5)));
-        // Asked again: it stays open.
-        assert_eq!(told.counts_in(1, Some(-5)), (None, None));
-        assert_eq!(told.counts_in(2, Some(-5)), (None, Some(-5)));
-        assert_eq!(told.counts_in(1, Some(-6)), (Some(-5), Some(-6)));
-        assert_eq!(told.counts_in(1, None), (Some(-6), None));
-        assert_eq!(told.counts_in(1, None), (None, None));
+        // Never opened for this: open for another reason, it stays so.
+        assert!(!told.counts_no_more(1, -5));
+        assert_eq!(told.counts(1, -5), (true, None));
+        // Asked again: it is open, and is not opened twice.
+        assert_eq!(told.counts(1, -5), (false, None));
+        assert_eq!(told.counts(2, -5), (true, None));
+        assert_eq!(told.counts(1, -6), (true, Some(-5)));
+        // The end of the first comes after the start of the next.
+        assert!(!told.counts_no_more(1, -5));
+        assert!(told.counts_no_more(1, -6));
+        assert!(!told.counts_no_more(1, -6));
+        // After an error, or closed: the next look opens it again.
+        assert_eq!(told.counts(1, -6), (true, None));
+        assert!(told.counts_no_more(2, -5));
+    }
+
+    #[test]
+    fn only_a_group_is_opened_to_be_counted() {
+        use super::{has_headcount, ChatType};
+        let large = |is_channel| {
+            ChatType::Supergroup(super::types::ChatTypeSupergroup {
+                supergroup_id: 1,
+                is_channel,
+            })
+        };
+        assert!(has_headcount(&large(false)));
+        assert!(!has_headcount(&large(true)));
+        assert!(!has_headcount(&ChatType::Private(
+            super::types::ChatTypePrivate { user_id: 1 }
+        )));
     }
 
     #[test]

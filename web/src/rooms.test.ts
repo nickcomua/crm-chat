@@ -1,7 +1,9 @@
 // main.ts first: the page's modules import each other.
 import './main'
 import * as Effect from 'effect/Effect'
+import * as Fiber from 'effect/Fiber'
 import * as Option from 'effect/Option'
+import * as Stream from 'effect/Stream'
 import { UiStruct } from 'effect/ui'
 import { HtmlLocator, HtmlScene } from 'effect/ui/html/testing'
 import { Story } from 'effect/ui/testing'
@@ -21,6 +23,8 @@ import {
   LoadRoom,
   OrderPinned,
   birthdayLabel,
+  countSubscriptions,
+  countingOnline,
   dayEdge,
   folderRules,
   headcount,
@@ -235,6 +239,56 @@ test('a range of days is the first second to the last', () => {
   expect(to - from).toBe(2 * 86_400 - 1)
   expect(new Date(from * 1000).getHours()).toBe(0)
   expect(dayEdge('', false)).toBeUndefined()
+})
+
+test('who is online is counted while a group profile is in front, no longer', () => {
+  const profile = (chatId: string, more: Partial<Model> = {}): Model => ({
+    ...seeded,
+    visible: true,
+    profile: Option.some({
+      chatId,
+      tab: 'media',
+      counts: {},
+      topics: [],
+      items: [],
+      status: 'Loaded',
+    }),
+    ...more,
+  })
+  const counted = (model: Model) => countSubscriptions(model).length
+  expect(counted(profile('a:g'))).toBe(1)
+  // Closed, in the background, or its account gone.
+  expect(counted(profile('a:g', { profile: Option.none() }))).toBe(0)
+  expect(counted(profile('a:g', { visible: false }))).toBe(0)
+  expect(counted(profile('a:g', { accounts: [] }))).toBe(0)
+  // A person or a channel has no such count.
+  expect(counted(profile('a:b'))).toBe(0)
+  expect(counted(profile('a:n'))).toBe(0)
+})
+
+test('the count is ended, also after its start failed, and asks for nothing else', async () => {
+  const run = async (fails: boolean) => {
+    const asked: Array<unknown> = []
+    const call = (id: string, name: string, given = {}) => {
+      asked.push([id, name, given])
+      return fails ? Promise.reject(new Error('no')) : Promise.resolve(null)
+    }
+    await Effect.gen(function* () {
+      const fiber = yield* Effect.forkChild(
+        Stream.runDrain(countingOnline('a', 'a:g', call)),
+      )
+      yield* Effect.sleep('20 millis')
+      expect(asked).toHaveLength(1)
+      yield* Fiber.interrupt(fiber)
+    }).pipe(Effect.runPromise)
+    return asked
+  }
+  const both = [
+    ['a', 'count_online', { chatId: 'a:g', on: true }],
+    ['a', 'count_online', { chatId: 'a:g', on: false }],
+  ]
+  expect(await run(false)).toEqual(both)
+  expect(await run(true)).toEqual(both)
 })
 
 test('days go for everyone only where the network does that', () => {
