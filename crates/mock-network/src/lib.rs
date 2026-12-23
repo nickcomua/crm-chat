@@ -220,6 +220,7 @@ mod network;
 mod own_photos;
 mod peer;
 pub mod people;
+mod phone_book;
 mod places;
 pub mod poses;
 mod rooms;
