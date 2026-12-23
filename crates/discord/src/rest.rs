@@ -531,19 +531,31 @@ impl RestClient {
         .await
     }
 
-    /// Uploads a file via Discord's 2-step cloud attachment flow and sends a message referencing it.
-    pub async fn send_media(
+    /// Uploads files via Discord's 2-step cloud attachment flow and sends one message with all of
+    /// them.
+    pub async fn send_files(
         &self,
         target_id: &str,
-        upload: &UploadMedia,
+        uploads: &[UploadMedia],
         caption: Option<&str>,
         reply_to_message_id: Option<&str>,
         forum_id: Option<&str>,
     ) -> Result<WireMessage> {
         let (parsed_forum, channel_id) = snowflake::parse_target_id(target_id)?;
-        let uploaded_filename = self
-            .upload_to_cloud(channel_id, &upload.filename, &upload.mime, &upload.bytes)
-            .await?;
+        let mut attachments = Vec::with_capacity(uploads.len());
+        for (at, upload) in uploads.iter().enumerate() {
+            let uploaded_filename = self
+                .upload_to_cloud(channel_id, &upload.filename, &upload.mime, &upload.bytes)
+                .await?;
+            attachments.push(MessageAttachmentRequest {
+                id: at.to_string(),
+                filename: upload.filename.clone(),
+                uploaded_filename,
+                description: upload.description.clone(),
+                duration_secs: None,
+                waveform: None,
+            });
+        }
 
         let guild_id = forum_id
             .map(ToOwned::to_owned)
@@ -568,14 +580,7 @@ impl RestClient {
             tts: false,
             flags: None,
             message_reference,
-            attachments: vec![MessageAttachmentRequest {
-                id: "0".to_owned(),
-                filename: upload.filename.clone(),
-                uploaded_filename,
-                description: upload.description.clone(),
-                duration_secs: None,
-                waveform: None,
-            }],
+            attachments,
             sticker_ids: Vec::new(),
             allowed_mentions: None,
             poll: None,

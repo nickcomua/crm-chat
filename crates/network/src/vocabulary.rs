@@ -105,7 +105,7 @@
 //! | `loginWindow` | `LoginKind::Window` in [`Network::login_kinds`] | |
 //! | `loginKeys` | `LoginKind::Keys` in [`Network::login_kinds`] | |
 //!
-//! Ten names are not the network's but the test run's ([`TEST_ONLY`]):
+//! Twelve names are not the network's but the test run's ([`TEST_ONLY`]):
 //! `secondSession` (the run has a second session of A, "A elsewhere"),
 //! `thirdAccount` (the run has a third account, for strangers),
 //! `peerOffline` (B going offline takes all of B offline: no other device
@@ -118,8 +118,11 @@
 //! `can_delete_for_all`), `spareLogin` (the run may lose a session of A: it
 //! can make a spare one, or `allow_logout`), `loginPhone` (the run knows a
 //! number to log in by), `loginEmail` (the account of that number, or another,
-//! logs in by a code sent to an e-mail address) and `mediaCaptions` (words sent with a photo stay with
-//! it; Instagram sends them as a message of their own). The network-half
+//! logs in by a code sent to an e-mail address), `mediaCaptions` (words sent
+//! with a photo stay with it; Instagram sends them as a message of their own),
+//! `chatTimer` (B can set the chat's timer in the test), `albumMessages` (each
+//! photo of an album is a message of its own) and `mixedFiles` (one message
+//! can hold files of different kinds). The network-half
 //! configuration adds them (`peer::NetworkRun`), never
 //! [`Capabilities::of`].
 //!
@@ -254,8 +257,14 @@ pub const MEDIA_CAPTIONS: &str = "mediaCaptions";
 /// own timer shows (`Message::expires`).
 pub const CHAT_TIMER: &str = "chatTimer";
 
+/// Test-only: each photo of an album is a message of its own, counted unread.
+/// On Discord an album is one message.
+pub const ALBUM_MESSAGES: &str = "albumMessages";
+/// Test-only: one message can hold files of different kinds.
+pub const MIXED_FILES: &str = "mixedFiles";
+
 /// The names a test run adds, never a network.
-pub const TEST_ONLY: [&str; 10] = [
+pub const TEST_ONLY: [&str; 12] = [
     SECOND_SESSION,
     THIRD_ACCOUNT,
     PEER_OFFLINE,
@@ -266,6 +275,8 @@ pub const TEST_ONLY: [&str; 10] = [
     LOGIN_PHONE,
     LOGIN_EMAIL,
     MEDIA_CAPTIONS,
+    ALBUM_MESSAGES,
+    MIXED_FILES,
 ];
 
 /// Every name, in the table's order.
