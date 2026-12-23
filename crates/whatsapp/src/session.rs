@@ -138,6 +138,8 @@ pub struct Inner {
     pub(crate) pictures: crate::pictures::Pictures,
     pub(crate) cards: crate::cards::Cards,
     pub(crate) calls: crate::service::Calls,
+    /// For those a group could not take in: the invites to send them.
+    pub(crate) invites: crate::rooms::Invites,
     /// Group subjects and channel names were fetched since the last start.
     titles_fetched: AtomicBool,
 }
@@ -289,6 +291,7 @@ impl Inner {
             pictures: crate::pictures::Pictures::default(),
             cards: crate::cards::cards(),
             calls: crate::service::Calls::default(),
+            invites: crate::rooms::Invites::default(),
         })
     }
 

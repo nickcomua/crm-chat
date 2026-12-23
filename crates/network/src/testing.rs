@@ -1311,6 +1311,9 @@ impl Joining for Everything {
     fn makes_channels(&self) -> bool {
         true
     }
+    fn invites_members(&self) -> bool {
+        true
+    }
 }
 
 #[async_trait]

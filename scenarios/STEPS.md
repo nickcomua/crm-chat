@@ -681,6 +681,10 @@ one has no tags, log or links that ask.
 | `A has the channel {text} of its own` | `Joining::create_chat` | Menu → New channel |
 | `the group {text} has {n} members` | `Members::members` | the Members panel, and the header's words |
 | `B is a member of the group {text}` / `B is an admin of the group {text}` / `B is an admin of the group {text} called {text}` / `B is not in the group {text}` | B's `Member::role` and `tag` there | B's row in the Members panel |
+| `B lets nobody add them to the group {text}` | B's `Privacy::set_privacy` of `Groups`, nobody; it is put back once B came by the invite, or at the run's end | the mock's `shy` |
+| `A cannot add B to the group {text}` | `Joining::add_member` is refused, and B stays out | Add people, B ticked: the panel says why |
+| `A sends B an invite to the group {text}` | `Joining::invite_member` | the same panel's "Send an invite" |
+| `B takes the invite to the group {text}` | the button under the invite in B's chat with A (`Bots::press_button`) | B has the invite; the mock's `take_invite` |
 | `A makes B an admin of the group {text}` / `A makes B an admin of the group {text} called {text}` / `A makes B a plain member of the group {text}` / `A removes B from the group {text}` | `Moderation::set_role`, `set_tag` | "Change B" in the Members panel |
 | `the recent actions in the group {text} name B` | `Moderation::admin_log` | the Recent actions panel |
 | `A puts {text} before the name of the group {text}` / `A takes {text} off the name of the group {text}` | `EditChat::set_title` | Edit group |
@@ -788,6 +792,7 @@ From the vocabulary:
 | `ownNames` | another name for A in one group | `OwnNames` |
 | `groupEvents` | what a group plans, and saying one comes | `GroupEvents` |
 | `makeEvents` | planning something with a group | `GroupEvents::makes_events` |
+| `inviteMembers` | an invite for someone who may not be added to a group | `Joining::invites_members` |
 | `simCards` | which of the phone's SIM cards a chat goes by | `SimCards` |
 | `phoneBook` | hand over the contacts of the phone the account is on | `PhoneBook` |
 | `speechToText` | turn a voice or round video message into text on the network's own servers | `SpeechToText` |

@@ -128,6 +128,7 @@ pub const COMMANDS: &[&str] = &[
     "invite_link",
     "create_chat",
     "add_member",
+    "invite_member",
     "chat_profile",
     "shared_media",
     "shared_counts",

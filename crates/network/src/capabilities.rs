@@ -937,6 +937,20 @@ pub trait Joining: MaybeSendSync {
     /// Adds a user (the network's user id as a string) to a group.
     async fn add_member(&self, id: &str, chat_id: &str, user_id: &str) -> Result<()>;
 
+    /// Whether one who may not be added can be sent an invite of their own
+    /// instead (`inviteMembers`), by [`invite_member`](Self::invite_member).
+    fn invites_members(&self) -> bool {
+        false
+    }
+
+    /// Sends someone [`add_member`](Self::add_member) was refused for an
+    /// invite to the group, as a message in their chat. By default
+    /// unsupported.
+    async fn invite_member(&self, id: &str, chat_id: &str, user_id: &str) -> Result<()> {
+        let _ = (id, chat_id, user_id);
+        Err(Error::unsupported("inviteMembers"))
+    }
+
     /// Makes a channel or group the account owns public under `name`, so
     /// anyone may open it by its link; answers the link. The network half
     /// makes its test channel public with it. By default unsupported.

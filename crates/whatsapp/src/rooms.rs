@@ -16,6 +16,9 @@
 //! write in it and what this account is there, from the group's own answer
 //! and from the notices that change it ([`learn`]).
 
+use std::collections::HashMap;
+use std::sync::{Mutex, PoisonError};
+
 use crm_chat_core as core;
 use crm_chat_core::{
     AdminRight, Closed, EditRule, GroupRules, InviteInfo, InviteLink, JoinAsk, Joined, LinkRules,
@@ -23,6 +26,8 @@ use crm_chat_core::{
 };
 use whatsapp_rust::prelude::{Client, Jid};
 use whatsapp_rust::wacore::stanza::groups::GroupNotificationAction;
+use whatsapp_rust::waproto::protobuf::MessageField;
+use whatsapp_rust::waproto::whatsapp as wa;
 use whatsapp_rust::{
     GroupError, GroupSubject, IqError, JoinGroupResult, MemberAddMode, MembershipApprovalMode,
     ParticipantChangeResponse,
@@ -226,6 +231,49 @@ fn admin_error(error: GroupError) -> Error {
     }
 }
 
+/// The invites WhatsApp gave for those who could not be added: by group and
+/// person, the code and when it ends (Unix seconds).
+#[derive(Default)]
+pub(crate) struct Invites(Mutex<HashMap<(String, String), (String, i64)>>);
+
+impl Invites {
+    fn lock(&self) -> std::sync::MutexGuard<'_, HashMap<(String, String), (String, i64)>> {
+        self.0.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// Keeps what came with a refusal to add `who`.
+    fn learn(&self, group: &Jid, who: &Jid, answers: &[ParticipantChangeResponse]) {
+        let given = answers.iter().find_map(|one| one.add_request.as_ref());
+        if let Some(given) = given {
+            let ends = i64::try_from(given.expiration).unwrap_or(i64::MAX);
+            self.lock()
+                .insert(place_of(group, who), (given.code.clone(), ends));
+        }
+    }
+
+    fn of(&self, group: &Jid, who: &Jid, now: i64) -> Option<(String, i64)> {
+        let found = self.lock().get(&place_of(group, who)).cloned();
+        found.filter(|(_, ends)| *ends == 0 || *ends > now)
+    }
+}
+
+fn place_of(group: &Jid, who: &Jid) -> (String, String) {
+    (ids::bare(group).to_string(), ids::bare(who).to_string())
+}
+
+/// The message that invites someone to a group.
+fn inviting(group: &Jid, name: String, (code, ends): (String, i64)) -> wa::Message {
+    let mut invite = wa::message::GroupInviteMessage::default();
+    invite.group_jid = Some(ids::bare(group).to_string());
+    invite.invite_code = Some(code);
+    invite.invite_expiration = Some(ends);
+    invite.group_name = Some(name);
+    invite.caption = Some("Invitation to join my WhatsApp group".into());
+    let mut message = wa::Message::default();
+    message.group_invite_message = MessageField::some(invite);
+    message
+}
+
 /// An answer about each of the people: the first that says no.
 fn taken(answers: &[ParticipantChangeResponse]) -> Result<(), Error> {
     let refused = answers.iter().find(|answer| !answer.is_ok());
@@ -236,8 +284,8 @@ fn taken(answers: &[ParticipantChangeResponse]) -> Result<(), Error> {
     Err(Error::Unsupported(
         match why {
             // They let only some people add them: the phone offers to send
-            // them the link instead.
-            "403" => "They choose who may add them to groups. Send them the invite link.",
+            // them an invite instead.
+            "403" => "They choose who may add them to groups. Send them an invite.",
             "408" => "They left this group a short time ago. Send them the invite link.",
             "409" => return Ok(()),
             "404" => "They are not in this group",
@@ -381,7 +429,31 @@ impl WhatsApp {
             .await
             .map_err(admin_error)?;
         self.inner.asked_for.forget(group);
+        self.inner.invites.learn(group, &who, &answers);
         taken(&answers)
+    }
+
+    /// Sends one who could not be added the invite WhatsApp gave for them.
+    async fn invite_member(&self, group: &Jid, user: &str) -> Result<(), Error> {
+        let who = ids::parse(user).ok_or_else(|| Error::NoChat(user.to_owned()))?;
+        let given = self.inner.invites.of(group, &who, view::now());
+        let given = given.ok_or_else(|| {
+            Error::Unsupported(
+                "WhatsApp gave no invite for them. Send them the group's invite link.".into(),
+            )
+        })?;
+        let id = ids::bare(group).to_string();
+        let name = self
+            .inner
+            .store
+            .read(|db| db.chat(&id))
+            .map_err(store_error)?
+            .map(|chat| chat.title)
+            .unwrap_or_default();
+        let chat = ids::bare(&who).to_string();
+        self.send(&chat, inviting(group, name, given))
+            .await
+            .map(|_| ())
     }
 
     async fn set_title(&self, group: &Jid, title: &str) -> Result<(), Error> {
@@ -903,6 +975,13 @@ impl Accounts {
         let user = crm_chat_network::user_id(user);
         let added = live.whatsapp.add_member(&group, user).await;
         added.map_err(|error| error.to_string())
+    }
+
+    pub async fn invite_member(&self, id: &str, chat_id: &str, user: &str) -> Result<(), String> {
+        let (live, group) = self.room(id, chat_id).await?;
+        let user = crm_chat_network::user_id(user);
+        let sent = live.whatsapp.invite_member(&group, user).await;
+        sent.map_err(|error| error.to_string())
     }
 }
 

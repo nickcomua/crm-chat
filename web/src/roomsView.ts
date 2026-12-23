@@ -459,6 +459,15 @@ const addView = (
           tick(panel, chat.id, h.span.children(...emojiText(chat.title, h)), h),
         ),
     ),
+  panel.refused !== undefined && canInChat(model, panel.chatId, 'inviteMembers')
+    ? button(
+        'Send an invite',
+        Message.ClickedInviteRefused(),
+        h,
+        `${textButton} self-start`,
+        panel.status !== 'Loaded',
+      )
+    : null,
   submit(panel, 'Add', h),
 ]
 

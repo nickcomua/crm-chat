@@ -12,16 +12,19 @@
 //! | `headcount` | `{chat, online}` | `{}`: that many more are online |
 //! | `birthday` | `{chat, birthday?}` | `{}`: of the person in a private chat |
 //! | `add_member` | `{chat, user}` | `{}`: the owner adds someone |
+//! | `shy` | `{chat, user}` | `{}`: someone nobody may add to it, only invite |
+//! | `take_invite` | `{chat, user}` | `{}`: they come in by the invite they were sent |
+//! | `plans` | `{chat}` | the names of what it plans |
 //! | `room` | `{chat}` | `{title, description, username, members, tags, links, asks, log, topics, topicNames, note}` |
 //! | `folder_rules` | `{account?}` | `{folders: [{id, …FolderRules}]}`, in their order |
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use async_trait::async_trait;
 use crm_chat_core::{
-    AdminAction, AdminLog, AdminRight, Badge, Birthday, ChatKind, ClearRule, EditRule, Folder,
-    FolderRules, InviteLink, JoinAsk, LinkRules, LiveEvent, Member, MemberFilter, NamedChat,
-    NamedChats, Role, Roster, Sender, ServiceEvent, TopicIcon,
+    AdminAction, AdminLog, AdminRight, Badge, Birthday, Card, CardKind, ChatKind, ClearRule,
+    EditRule, Folder, FolderRules, InviteLink, JoinAsk, LinkRules, LiveEvent, Member, MemberFilter,
+    NamedChat, NamedChats, Role, Roster, Sender, ServiceEvent, TopicIcon,
 };
 use crm_chat_network::{
     user_id, ClearHistory, EditChat, EditFolders, Error, InviteLinks, Joining, Members, Related,
@@ -31,7 +34,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
 use crate::control::{arg, arg_or, place};
-use crate::world::{name_of, ChatData, SessionData, State, Who, A, C};
+use crate::world::{name_of, ChatData, Content, SessionData, State, Who, A, C};
 use crate::MockNetwork;
 
 /// What a chat has beside its rights.
@@ -51,6 +54,9 @@ pub struct Room {
     pub badge: Option<Badge>,
     pub birthday: Option<Birthday>,
     pub note: String,
+    /// Those who let nobody add them, and those sent an invite.
+    pub shy: BTreeSet<String>,
+    pub invited: BTreeSet<String>,
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
@@ -205,6 +211,41 @@ impl State {
             text,
             date,
         });
+        Ok(())
+    }
+
+    /// Whether someone lets others add them to the group.
+    pub(crate) fn lets_in(&self, key: &str, user: &str) -> Result<()> {
+        if self.chat(key)?.room.shy.contains(user) {
+            return Err(Error::new(
+                "They choose who may add them to groups. Send them an invite.",
+            ));
+        }
+        Ok(())
+    }
+
+    /// Sends someone who could not be added an invite in their chat.
+    pub(crate) fn invite(&mut self, account: &str, key: &str, user: &str) -> Result<()> {
+        let room = self.chat(key)?;
+        if !room.room.shy.contains(user) {
+            return Err(Error::new("Add them: they let you"));
+        }
+        let title = room.title.clone();
+        let who = Who::device(account);
+        let chat = crate::people::dialog_key(self, who.user, user)
+            .ok_or_else(|| Error::new("There is no chat with them"))?;
+        let mut content = Content::text(&format!("Group invite: {title}"));
+        content.extras.card = Some(Card {
+            kind: CardKind::Invite,
+            title,
+            text: String::new(),
+            facts: Vec::new(),
+            media: Vec::new(),
+            locked: String::new(),
+            opens: None,
+        });
+        self.post(who, &chat, None, content)?;
+        self.chat_mut(key)?.room.invited.insert(user.to_owned());
         Ok(())
     }
 
@@ -946,6 +987,8 @@ pub(crate) fn world_op(network: &MockNetwork, op: &str, body: &Value) -> Option<
     let known = [
         "ask_to_join",
         "plans",
+        "shy",
+        "take_invite",
         "views",
         "signs",
         "badge",
@@ -992,6 +1035,17 @@ fn change(network: &MockNetwork, op: &str, body: &Value) -> Result<Value> {
             "plans" => {
                 let plans = state.plans(&key)?.iter();
                 return Ok(json!(plans.map(|plan| &plan.title).collect::<Vec<_>>()));
+            }
+            "shy" => {
+                let user: String = arg(body, "user")?;
+                state.chat_mut(&key)?.room.shy.insert(user);
+            }
+            "take_invite" => {
+                let user: String = arg(body, "user")?;
+                if !state.chat_mut(&key)?.room.invited.remove(&user) {
+                    return Err(Error::new("They were sent no invite"));
+                }
+                state.put_in(&key, Who::user(&user), &user)?;
             }
             "ask_to_join" => {
                 let ask = Ask {
@@ -1108,6 +1162,25 @@ mod tests {
         assert_eq!(page.expect("banned").total, 1);
         let log = network.admin_log(A, &group, None).await.expect("log");
         assert_eq!(log.actions[0].text, "banned B");
+    }
+
+    #[tokio::test]
+    async fn who_lets_nobody_add_them_comes_by_an_invite() {
+        let network = online("shy").await;
+        let group = own(&network).await;
+        let at = json!({"chat": {"group": "Makers"}, "user": "b"});
+        assert!(network.invite_member(A, &group, "user:b").await.is_err());
+        change(&network, "shy", &at).expect("shy");
+        assert!(network.add_member(A, &group, "user:b").await.is_err());
+        assert!(change(&network, "take_invite", &at).is_err());
+        network
+            .invite_member(A, &group, "user:b")
+            .await
+            .expect("sent");
+        change(&network, "take_invite", &at).expect("in");
+        let all = MemberFilter::All;
+        let page = network.members(A, &group, all, "", None).await;
+        assert_eq!(page.expect("members").total, 2);
     }
 
     #[tokio::test]

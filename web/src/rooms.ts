@@ -347,19 +347,49 @@ export const AddToRoom = Command.make(
   },
   ({ accountId, chatId, people }) =>
     Effect.tryPromise(async () => {
-      for (const personChat of people) {
-        const person = await personOfChat(accountId, personChat)
+      for (const chat of people) {
+        const person = await personOfChat(accountId, chat)
         if (person === null) {
           throw new Error('Someone picked is no person to add.')
         }
-        await accountCall(accountId, 'add_member', {
-          chatId,
-          userId: person.user,
-        })
+        try {
+          await accountCall(accountId, 'add_member', {
+            chatId,
+            userId: person.user,
+          })
+        } catch (error) {
+          return Message.RefusedRoomPerson({
+            error: desktopFailure(error),
+            person: { chat, user: person.user },
+          })
+        }
       }
+      return Message.ChangedRoom({ chatId, then: 'Back' })
     }).pipe(
       Effect.match({
-        onSuccess: () => Message.ChangedRoom({ chatId, then: 'Back' }),
+        onSuccess: said => said,
+        onFailure: error => Message.FailedRoom({ error: reason(error) }),
+      }),
+    ),
+)
+
+/** Sends one who could not be added an invite of their own. */
+export const InviteToRoom = Command.make(
+  'InviteToRoom',
+  {
+    args: {
+      accountId: Schema.String,
+      chatId: Schema.String,
+      chat: Schema.String,
+      user: Schema.String,
+    },
+  },
+  ({ accountId, chatId, chat, user }) =>
+    Effect.tryPromise(() =>
+      accountCall(accountId, 'invite_member', { chatId, userId: user }),
+    ).pipe(
+      Effect.match({
+        onSuccess: () => Message.InvitedRefused({ chat }),
         onFailure: error => Message.FailedRoom({ error: reason(error) }),
       }),
     ),
@@ -917,6 +947,7 @@ const show = ($: Step, next: RoomPanel): Step => {
     ...form,
     was: asCame(form),
     note: '',
+    refused: undefined,
     status: still ? 'Loaded' : 'Loading',
   }
   const shown = evolveRooms($, () => ({ panel: Option.some(panel) }))
@@ -1158,6 +1189,49 @@ export const roomUpdates = (steps: RoomSteps) => ({
     Option.isNone($.model.rooms.panel)
       ? $.evolve({ notice: error })
       : withPanel($, { status: 'Loaded', note: error }),
+  RefusedRoomPerson: (
+    $: Step,
+    { error, person }: Of<'RefusedRoomPerson'>,
+  ): Step =>
+    Option.match($.model.rooms.panel, {
+      onNone: () => $.evolve({ notice: error }),
+      onSome: panel =>
+        withPanel($, {
+          status: 'Loaded',
+          note: error,
+          refused: person,
+          // Those before them are in.
+          picks: panel.picks.slice(
+            Math.max(0, panel.picks.indexOf(person.chat)),
+          ),
+        }),
+    }),
+  ClickedInviteRefused: ($: Step): Step => {
+    const panel = Option.getOrUndefined($.model.rooms.panel)
+    return panel?.refused === undefined || panel.status !== 'Loaded'
+      ? $
+      : withPanel($, { status: 'Busy', note: '' }).run(
+          InviteToRoom.make({
+            accountId: panel.accountId,
+            chatId: panel.chatId,
+            ...panel.refused,
+          }),
+        )
+  },
+  InvitedRefused: ($: Step, { chat }: Of<'InvitedRefused'>): Step => {
+    const panel = Option.getOrUndefined($.model.rooms.panel)
+    if (panel?.refused?.chat !== chat) {
+      return $
+    }
+    const picks = panel.picks.filter(pick => pick !== chat)
+    const invited = withPanel($, {
+      status: 'Loaded',
+      note: '',
+      refused: undefined,
+      picks,
+    })
+    return picks.length === 0 ? back(invited) : invited
+  },
   ChangedRoom: (
     $: Step,
     { chatId, then, face, link, topicId }: Of<'ChangedRoom'>,
@@ -1241,7 +1315,7 @@ export const roomUpdates = (steps: RoomSteps) => ({
     if (panel.view === 'add') {
       return panel.picks.length === 0
         ? $
-        : withPanel($, { status: 'Busy', note: '' }).run(
+        : withPanel($, { status: 'Busy', note: '', refused: undefined }).run(
             AddToRoom.make({
               accountId: panel.accountId,
               chatId: panel.chatId,

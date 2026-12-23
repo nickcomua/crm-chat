@@ -169,6 +169,8 @@ export const FEATURES = [
   'ownBio',
   // Joining by an invite link, which the app opens itself.
   'invites',
+  // An invite of one's own for someone who may not be added to a group.
+  'inviteMembers',
   // Who is in a group, for its profile.
   'groupMembers',
   // Messages through the phone's carrier (SMS, MMS), allowed by the person.
@@ -392,6 +394,7 @@ const ownFeatures: Readonly<Record<Network, ReadonlyArray<Feature>>> = {
         'ownNames',
         'groupEvents',
         'makeEvents',
+        'inviteMembers',
         // Its reactions are a list of its own.
         'anyReaction',
       ].includes(feature),
@@ -429,6 +432,7 @@ const ownFeatures: Readonly<Record<Network, ReadonlyArray<Feature>>> = {
     'ownPhotos',
     'ownBio',
     'invites',
+    'inviteMembers',
     'groupMembers',
     'writeRules',
     'moderation',

@@ -197,6 +197,7 @@ pub(crate) const TELEGRAM_ON_TRAIT: &[&str] = &[
     "own_role",
     "create_chat",
     "add_member",
+    "invite_member",
     "create_topic",
     "set_title",
     "edit_rule",

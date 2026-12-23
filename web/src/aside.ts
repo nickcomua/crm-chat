@@ -838,10 +838,7 @@ export const asideUpdates = (steps: Steps) => ({
         endTime: '',
       },
     }),
-  UpdatedPlanField: (
-    $: Step,
-    { field, value }: Of<'UpdatedPlanField'>,
-  ): Step =>
+  UpdatedPlanField: ($: Step, { field, value }: Of<'UpdatedPlanField'>): Step =>
     change($, 'NewPlan', panel => ({
       ...panel,
       fields: { ...panel.fields, [field]: value },

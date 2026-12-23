@@ -3286,7 +3286,20 @@ impl Joining for MockNetwork {
 
     async fn add_member(&self, id: &str, chat_id: &str, user_id: &str) -> Result<()> {
         let (key, _) = self.chat(id, chat_id)?;
-        self.write(|state| state.put_in(&key, Who::device(id), user_of(user_id)))
+        self.write(|state| {
+            state.lets_in(&key, user_of(user_id))?;
+            state.put_in(&key, Who::device(id), user_of(user_id))
+        })
+    }
+
+    fn invites_members(&self) -> bool {
+        self.has(v::INVITE_MEMBERS)
+    }
+
+    async fn invite_member(&self, id: &str, chat_id: &str, user_id: &str) -> Result<()> {
+        let (key, _) = self.chat(id, chat_id)?;
+        self.send(|state| state.invite(id, &key, user_of(user_id)))
+            .await
     }
 }
 

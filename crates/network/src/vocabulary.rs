@@ -55,6 +55,7 @@
 //! | `comments` | [`Comments`](crate::Comments) | |
 //! | `join` | [`Joining::public_channels`](crate::Joining::public_channels) | |
 //! | `invites` | [`Joining`](crate::Joining) | yes |
+//! | `inviteMembers` | [`Joining::invites_members`](crate::Joining::invites_members) | yes |
 //! | `groupAdmin` | [`GroupAdmin`](crate::GroupAdmin) | yes |
 //! | `groupMembers` | [`GroupMembers`](crate::GroupMembers) | yes |
 //! | `profile` | [`Profiles`](crate::Profiles) | yes |
@@ -252,6 +253,7 @@ pub const MAKE_EVENTS: &str = "makeEvents";
 pub const COMMENTS: &str = "comments";
 pub const JOIN: &str = "join";
 pub const INVITES: &str = "invites";
+pub const INVITE_MEMBERS: &str = "inviteMembers";
 pub const GROUP_ADMIN: &str = "groupAdmin";
 pub const PROFILE: &str = "profile";
 pub const SAVED_MESSAGES: &str = "savedMessages";
@@ -473,6 +475,7 @@ pub const ALL: &[&str] = &[
     COMMENTS,
     JOIN,
     INVITES,
+    INVITE_MEMBERS,
     GROUP_ADMIN,
     PROFILE,
     SAVED_MESSAGES,
@@ -637,6 +640,7 @@ pub const PAGE_FEATURES: &[&str] = &[
     OWN_PHOTOS,
     OWN_BIO,
     INVITES,
+    INVITE_MEMBERS,
     GROUP_MEMBERS,
     CARRIER_TEXTS,
     SIM_CARDS,
@@ -825,6 +829,12 @@ impl Capabilities {
                     .is_some_and(|joining| joining.public_channels()),
             ),
             (INVITES, network.joining().is_some()),
+            (
+                INVITE_MEMBERS,
+                network
+                    .joining()
+                    .is_some_and(|joining| joining.invites_members()),
+            ),
             (GROUP_ADMIN, network.group_admin().is_some()),
             (PROFILE, network.profiles().is_some()),
             (SAVED_MESSAGES, network.saved().is_some()),

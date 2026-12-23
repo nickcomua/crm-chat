@@ -61,6 +61,8 @@ pub struct Up {
     /// them and until it put them back (`steps/settings.rs`).
     pub a_details: Option<crm_chat_core::OwnDetails>,
     pub a_privacy: Option<crm_chat_core::PrivacySetting>,
+    /// Who could add B to groups, likewise (`steps/rooms.rs`).
+    pub b_privacy: Option<crm_chat_core::PrivacySetting>,
     /// The timer A's new chats started with, likewise.
     pub a_new_chats: Option<i32>,
     /// B's chat with A has a timer that a scenario has not turned off.

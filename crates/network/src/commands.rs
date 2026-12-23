@@ -127,6 +127,7 @@ pub const COMMANDS: &[&str] = &[
     "speech_allowance",
     "create_chat",
     "add_member",
+    "invite_member",
     "create_topic",
     "group_rules",
     "members",
@@ -716,6 +717,11 @@ async fn call(n: &dyn Network, command: &str, a: &Args<'_>) -> Result<Value> {
         "add_member" => json(
             has(n.joining(), v::JOIN)?
                 .add_member(&a.id()?, &a.chat()?, &a.text("userId")?)
+                .await?,
+        ),
+        "invite_member" => json(
+            has(n.joining(), v::INVITE_MEMBERS)?
+                .invite_member(&a.id()?, &a.chat()?, &a.text("userId")?)
                 .await?,
         ),
         "create_topic" => json(

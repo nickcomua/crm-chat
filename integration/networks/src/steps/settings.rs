@@ -227,7 +227,11 @@ pub async fn b_always_sees_bio(w: &mut World, _: Args) -> Result<()> {
     .await
 }
 
-async fn put_privacy_back(network: &dyn Network, id: &str, before: &PrivacySetting) -> Result<()> {
+pub(super) async fn put_privacy_back(
+    network: &dyn Network,
+    id: &str,
+    before: &PrivacySetting,
+) -> Result<()> {
     privacy(network)?
         .set_privacy(id, before.key, rule_of(before))
         .await?;
@@ -273,6 +277,13 @@ pub async fn new_chats_back(w: &mut World, _: Args) -> Result<()> {
 
 /// Puts back what a failed scenario left changed.
 pub async fn put_back(run: &Run, up: &mut Up, stayed: &mut Vec<(String, String)>) {
+    if let Some(before) = up.b_privacy.take() {
+        println!("  putting back who may add B to groups");
+        let b = &run.b;
+        if let Err(error) = put_privacy_back(b.network.as_ref(), &b.id, &before).await {
+            stayed.push(("who may add B to groups".into(), format!("{error:#}")));
+        }
+    }
     let (details, privacy) = (up.a_details.take(), up.a_privacy.take());
     let new_chats = up.a_new_chats.take();
     if details.is_none() && privacy.is_none() && new_chats.is_none() {

@@ -1509,6 +1509,14 @@ impl Joining for Accounts {
     async fn add_member(&self, id: &str, chat_id: &str, user_id: &str) -> Result<()> {
         Ok(Accounts::add_member(self, id, chat_id, user_id).await?)
     }
+
+    fn invites_members(&self) -> bool {
+        true
+    }
+
+    async fn invite_member(&self, id: &str, chat_id: &str, user_id: &str) -> Result<()> {
+        Ok(Accounts::invite_member(self, id, chat_id, user_id).await?)
+    }
 }
 
 #[cfg(test)]
@@ -1564,6 +1572,7 @@ mod tests {
                 "ownPhotos",
                 "ownBio",
                 "invites",
+                "inviteMembers",
                 "groupMembers",
                 "writeRules",
                 "moderation",

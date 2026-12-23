@@ -177,6 +177,12 @@ export const roomParts = {
   picks: Schema.Array(Schema.String),
 }
 
+const RefusedPerson = Schema.Struct({
+  // Their private chat, and them.
+  chat: Schema.String,
+  user: Schema.String,
+})
+
 export const RoomPanel = Schema.Struct({
   accountId: Schema.String,
   // '' for what is the account's own: folders, a new channel.
@@ -196,6 +202,8 @@ export const RoomPanel = Schema.Struct({
   link: Schema.optional(Schema.String),
   folder: Schema.optional(Schema.Number),
   topic: Schema.optional(Schema.Number),
+  // Who the network did not let be added, to be sent an invite.
+  refused: Schema.optional(RefusedPerson),
   // The fields as they came, to send only what changed.
   was: Schema.Record(Schema.String, Schema.String),
   ...roomParts,
@@ -298,6 +306,9 @@ export const roomMessages = {
     part: RoomPart,
   },
   FailedRoom: { error: Schema.String },
+  RefusedRoomPerson: { error: Schema.String, person: RefusedPerson },
+  ClickedInviteRefused: {},
+  InvitedRefused: { chat: Schema.String },
   ChangedRoom: {
     chatId: Schema.String,
     then: RoomThen,
