@@ -577,6 +577,15 @@ From the vocabulary:
 | `gifs` | saved GIFs and searching for others | `Gifs` |
 | `quoteReplies` | answer a part of a message | `quotes_parts` |
 | `replyElsewhere` | answer in another chat | `replies_elsewhere` |
+| `muteFor` | mute a chat for a time | `Mute::for_a_time` |
+| `noticeLevels` | choose which messages a chat tells of | `Mute::levels` |
+| `ownStatus` | be shown as away, busy or not there, with a few words | `OnlineStatus::statuses` |
+| `emojiPacks` | custom emoji to write with, by where they are from | `CustomEmojis::has_packs` |
+| `startThreads` | start a thread in a forum's topic, from a message or on its own | `Forums::starts_threads` |
+| `mentionsInbox` | the messages that mention A, from all its chats | `MentionsInbox` |
+| `keepMessages` | messages kept for later, with the account | `KeptMessages` |
+| `personNotes` | A's own notes on people | `PersonNotes` |
+| `groupEvents` | what a group plans, and saying one comes | `GroupEvents` |
 | `stories` | the stories of the people the account sees, watched unseen; reply and react | `Stories` |
 | `posts` | the posts on someone's profile | `Posts` |
 | `savedMessages` | A's own notes (Saved Messages, "Message yourself") | `SavedMessages` |

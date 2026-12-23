@@ -2280,6 +2280,7 @@ fn message_from_td(message: types::Message) -> Message {
         carriage: None,
         scheduled: schedule::scheduled_of(message.scheduling_state.as_ref()),
         entities: rich::content_entities(&message.content),
+        typed: None,
         big_emoji: rich::big_emoji(&message.content),
         text: content_text(message.content),
         outgoing: message.is_outgoing,

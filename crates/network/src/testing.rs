@@ -13,16 +13,18 @@ use async_trait::async_trait;
 use crm_chat_core::{
     Account, Activity, AuthStep, BackupCheck, BackupMethod, BackupState, BioText, Chat, ChatKind,
     ChatPreview, ChatProfile, CommentThread, Connection, Contact, ContactMatch, CustomEmoji,
-    ForumTopic, Forward, ForwardTarget, FoundChat, FoundMessage, GifItem, GifPage, Joined,
-    LinkTarget, LiveEvent, LivePoint, LiveShare, MediaKind, Membership, Mentionable, Message,
-    MessageDetails, NewLocation, NewPoll, Person, PersonAction, PhotoPage, PostPage, Presence,
-    PushAddress, ReactorPage, Receipt, Reply, SavedTopic, Schedule, SendOptions, Sender,
-    SharedCount, SharedKind, SharedPage, StickerItem, StickerPack, Story, StoryAuthor, TopicInfo,
-    TopicPage, Translation, UnseenKind, Upload,
+    EmojiPack, ForumTopic, Forward, ForwardTarget, FoundChat, FoundMessage, GifItem, GifPage,
+    Joined, LinkTarget, LiveEvent, LivePoint, LiveShare, MediaKind, Membership, Mentionable,
+    Message, MessageDetails, NewLocation, NewPoll, NewThread, NotedPage, NoticeLevel, OwnStatus,
+    Person, PersonAction, PhotoPage, PlannedEvent, PostPage, Presence, PushAddress, ReactorPage,
+    Receipt, Reply, SavedTopic, Schedule, SendOptions, Sender, SharedCount, SharedKind, SharedPage,
+    StatusKind, StickerItem, StickerPack, Story, StoryAuthor, TopicInfo, TopicPage, Translation,
+    UnseenKind, Upload,
 };
 
 use crate::capabilities::*;
 use crate::chat_view::*;
+use crate::inbox::*;
 use crate::people::*;
 use crate::{Error, LoginInput, LoginKind, LoginMethod, Network, Result};
 
@@ -391,6 +393,18 @@ impl Network for Everything {
     fn streaming(&self) -> Option<&dyn Streaming> {
         Some(self)
     }
+    fn mentions_inbox(&self) -> Option<&dyn MentionsInbox> {
+        Some(self)
+    }
+    fn kept(&self) -> Option<&dyn KeptMessages> {
+        Some(self)
+    }
+    fn person_notes(&self) -> Option<&dyn PersonNotes> {
+        Some(self)
+    }
+    fn events(&self) -> Option<&dyn GroupEvents> {
+        Some(self)
+    }
     fn gifs(&self) -> Option<&dyn Gifs> {
         Some(self)
     }
@@ -690,6 +704,15 @@ impl OnlineStatus for Everything {
     async fn set_online(&self, _: &str, _: bool) -> Result<()> {
         Err(no())
     }
+    fn statuses(&self) -> &'static [StatusKind] {
+        &StatusKind::ALL
+    }
+    async fn own_status(&self, _: &str) -> Result<OwnStatus> {
+        Err(no())
+    }
+    async fn set_own_status(&self, _: &str, _: &OwnStatus) -> Result<()> {
+        Err(no())
+    }
 }
 
 #[async_trait]
@@ -719,6 +742,26 @@ impl Archive for Everything {
 #[async_trait]
 impl Mute for Everything {
     async fn set_muted(&self, _: &str, _: &str, _: bool) -> Result<()> {
+        Err(no())
+    }
+
+    fn for_a_time(&self) -> bool {
+        true
+    }
+
+    async fn mute_for(&self, _: &str, _: &str, _: u32) -> Result<()> {
+        Err(no())
+    }
+
+    fn levels(&self) -> &'static [NoticeLevel] {
+        &NoticeLevel::ALL
+    }
+
+    async fn notice_level(&self, _: &str, _: &str) -> Result<NoticeLevel> {
+        Err(no())
+    }
+
+    async fn set_notice_level(&self, _: &str, _: &str, _: NoticeLevel) -> Result<()> {
         Err(no())
     }
 }
@@ -885,6 +928,14 @@ impl CustomEmojis for Everything {
     async fn custom_emoji(&self, _: &str, _: &[String]) -> Result<Vec<CustomEmoji>> {
         Err(no())
     }
+
+    fn has_packs(&self) -> bool {
+        true
+    }
+
+    async fn emoji_packs(&self, _: &str, _: &str) -> Result<Vec<EmojiPack>> {
+        Err(no())
+    }
 }
 
 #[async_trait]
@@ -902,6 +953,52 @@ impl Forums for Everything {
         Err(no())
     }
     async fn create_topic(&self, _: &str, _: &str, _: &str) -> Result<TopicInfo> {
+        Err(no())
+    }
+    fn starts_threads(&self) -> bool {
+        true
+    }
+    async fn start_thread(&self, _: &str, _: &str, _: &NewThread) -> Result<ForumTopic> {
+        Err(no())
+    }
+}
+
+#[async_trait]
+impl MentionsInbox for Everything {
+    async fn mentions_of_me(&self, _: &str, _: Option<&str>) -> Result<NotedPage> {
+        Err(no())
+    }
+    async fn drop_mention(&self, _: &str, _: &str) -> Result<()> {
+        Err(no())
+    }
+}
+
+#[async_trait]
+impl KeptMessages for Everything {
+    async fn kept_messages(&self, _: &str, _: Option<&str>) -> Result<NotedPage> {
+        Err(no())
+    }
+    async fn keep_message(&self, _: &str, _: &str, _: &str, _: bool) -> Result<()> {
+        Err(no())
+    }
+}
+
+#[async_trait]
+impl PersonNotes for Everything {
+    async fn person_note(&self, _: &str, _: &str) -> Result<String> {
+        Err(no())
+    }
+    async fn set_person_note(&self, _: &str, _: &str, _: &str) -> Result<()> {
+        Err(no())
+    }
+}
+
+#[async_trait]
+impl GroupEvents for Everything {
+    async fn group_events(&self, _: &str, _: &str) -> Result<Vec<PlannedEvent>> {
+        Err(no())
+    }
+    async fn join_event(&self, _: &str, _: &str, _: &str, _: bool) -> Result<()> {
         Err(no())
     }
 }

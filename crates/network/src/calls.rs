@@ -27,6 +27,22 @@ pub const COMMANDS: &[&str] = &[
     "unsave_gif",
     "search_gifs",
     "send_gif",
+    "mute_for",
+    "notice_level",
+    "set_notice_level",
+    "emoji_packs",
+    "status_text",
+    "own_status",
+    "set_own_status",
+    "mentions_of_me",
+    "drop_mention",
+    "kept_messages",
+    "keep_message",
+    "person_note",
+    "set_person_note",
+    "group_events",
+    "join_event",
+    "start_thread",
 ];
 
 struct Args<'a>(&'a Map<String, Value>);
@@ -160,6 +176,86 @@ async fn answer<N: Network + ?Sized>(n: &N, command: &str, a: &Args<'_>) -> Resu
                 )
                 .await?,
         ),
+        "mute_for" => json(
+            has(n.mute(), v::MUTE_FOR)?
+                .mute_for(id, &chat()?, a.req("seconds")?)
+                .await?,
+        ),
+        "notice_level" => json(
+            has(n.mute(), v::NOTICE_LEVELS)?
+                .notice_level(id, &chat()?)
+                .await?,
+        ),
+        "set_notice_level" => json(
+            has(n.mute(), v::NOTICE_LEVELS)?
+                .set_notice_level(id, &chat()?, a.req("level")?)
+                .await?,
+        ),
+        "emoji_packs" => json(
+            has(n.custom_emojis(), v::EMOJI_PACKS)?
+                .emoji_packs(id, &chat()?)
+                .await?,
+        ),
+        "status_text" => json(
+            has(n.online_status(), v::PRESENCE)?
+                .status_text(id, &chat()?)
+                .await?,
+        ),
+        "own_status" => json(
+            has(n.online_status(), v::OWN_STATUS)?
+                .own_status(id)
+                .await?,
+        ),
+        "set_own_status" => json(
+            has(n.online_status(), v::OWN_STATUS)?
+                .set_own_status(id, &a.req("status")?)
+                .await?,
+        ),
+        "mentions_of_me" => json(
+            has(n.mentions_inbox(), v::MENTIONS_INBOX)?
+                .mentions_of_me(id, a.opt::<String>("from")?.as_deref())
+                .await?,
+        ),
+        "drop_mention" => json(
+            has(n.mentions_inbox(), v::MENTIONS_INBOX)?
+                .drop_mention(id, &message()?)
+                .await?,
+        ),
+        "kept_messages" => json(
+            has(n.kept(), v::KEEP_MESSAGES)?
+                .kept_messages(id, a.opt::<String>("from")?.as_deref())
+                .await?,
+        ),
+        "keep_message" => json(
+            has(n.kept(), v::KEEP_MESSAGES)?
+                .keep_message(id, &chat()?, &message()?, a.req("keep")?)
+                .await?,
+        ),
+        "person_note" => json(
+            has(n.person_notes(), v::PERSON_NOTES)?
+                .person_note(id, &a.text("user")?)
+                .await?,
+        ),
+        "set_person_note" => json(
+            has(n.person_notes(), v::PERSON_NOTES)?
+                .set_person_note(id, &a.text("user")?, &a.text("text")?)
+                .await?,
+        ),
+        "group_events" => json(
+            has(n.events(), v::GROUP_EVENTS)?
+                .group_events(id, &chat()?)
+                .await?,
+        ),
+        "join_event" => json(
+            has(n.events(), v::GROUP_EVENTS)?
+                .join_event(id, &chat()?, &a.text("event")?, a.req("come")?)
+                .await?,
+        ),
+        "start_thread" => json(
+            has(n.forums(), v::START_THREADS)?
+                .start_thread(id, &chat()?, &a.req("thread")?)
+                .await?,
+        ),
         other => Err(Error::new(format!("{other} is not a command here"))),
     }
 }
@@ -174,6 +270,10 @@ mod tests {
         let args = serde_json::json!({
             "id": "a", "chatId": "a:1", "messageId": "1", "kind": "mention",
             "query": "", "prefix": "", "emoji": "👍", "fileId": 1,
+            "seconds": 3600, "level": "mentions",
+            "keep": true, "user": "b", "text": "", "event": "1", "come": true,
+            "thread": {"name": "Lunch"},
+            "status": {"kind": "away", "text": ""},
             "gif": {"id": "1", "fileId": 1, "mime": "video/mp4", "width": 1, "height": 1},
         });
         args.as_object().expect("an object").clone()

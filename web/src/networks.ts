@@ -185,6 +185,21 @@ export const FEATURES = [
   // Answering a part of a message, and answering in another chat.
   'quoteReplies',
   'replyElsewhere',
+  // A mute that ends by itself, and which messages a chat tells of.
+  'muteFor',
+  'noticeLevels',
+  // Custom emoji to write with, by the server they are from.
+  'emojiPacks',
+  // Being shown as away, busy or not there, with a few words.
+  'ownStatus',
+  // Threads anyone may start in a forum's topic.
+  'startThreads',
+  // What the account finds again: mentions of it, messages it kept, its
+  // notes on people, and what a group plans.
+  'mentionsInbox',
+  'keepMessages',
+  'personNotes',
+  'groupEvents',
 ] as const
 export const Feature = Schema.Literals(FEATURES)
 export type Feature = typeof Feature.Type
@@ -215,6 +230,16 @@ const ownFeatures: Readonly<Record<Network, ReadonlyArray<Feature>>> = {
     feature =>
       feature !== 'requests' &&
       feature !== 'carrierTexts' &&
+      // What only Discord has here so far.
+      feature !== 'muteFor' &&
+      feature !== 'noticeLevels' &&
+      feature !== 'emojiPacks' &&
+      feature !== 'ownStatus' &&
+      feature !== 'startThreads' &&
+      feature !== 'mentionsInbox' &&
+      feature !== 'keepMessages' &&
+      feature !== 'personNotes' &&
+      feature !== 'groupEvents' &&
       // Its reactions are a list of its own.
       feature !== 'anyReaction',
   ),
@@ -282,7 +307,9 @@ const ownFeatures: Readonly<Record<Network, ReadonlyArray<Feature>>> = {
   ],
   // Discord: voice messages (the page's Opus in Ogg, sent as Discord's
   // voice message), its servers' stickers, muting, closing a DM, marking
-  // unread, friends and profile photos. Next: pinChats.
+  // unread, friends and profile photos; GIFs, its servers' emoji, names while
+  // "@" is typed, a quiet server, threads, mentions, kept messages, notes
+  // on people and its servers' events. Next: pinChats.
   discord: [
     'photos',
     'files',
@@ -297,6 +324,21 @@ const ownFeatures: Readonly<Record<Network, ReadonlyArray<Feature>>> = {
     'people',
     'profilePhotos',
     'ownBio',
+    'silent',
+    'requests',
+    'suggestMentions',
+    'whoReacted',
+    'anyReaction',
+    'gifs',
+    'muteFor',
+    'noticeLevels',
+    'emojiPacks',
+    'ownStatus',
+    'startThreads',
+    'mentionsInbox',
+    'keepMessages',
+    'personNotes',
+    'groupEvents',
   ],
   // Signal: voice messages, and this account's own bio (its "about").
   // Muting, pinning and archiving stay on the phone.

@@ -67,6 +67,7 @@ pub mod calls;
 pub mod capabilities;
 pub mod chat_view;
 pub mod error;
+pub mod inbox;
 pub mod login;
 pub mod markup;
 pub mod notices;
@@ -86,6 +87,7 @@ pub mod vocabulary;
 pub use capabilities::*;
 pub use chat_view::*;
 pub use error::{Error, Result};
+pub use inbox::*;
 pub use login::{
     BrowserIdentity, Keys, LoginInput, LoginKind, LoginMethod, LoginPage, WindowCookie, WindowLogin,
 };
@@ -789,6 +791,22 @@ pub trait Network: MaybeSendSync {
     }
     /// [`Gifs`] (`gifs`).
     fn gifs(&self) -> Option<&dyn Gifs> {
+        None
+    }
+    /// [`MentionsInbox`] (`mentionsInbox`).
+    fn mentions_inbox(&self) -> Option<&dyn MentionsInbox> {
+        None
+    }
+    /// [`KeptMessages`] (`keepMessages`).
+    fn kept(&self) -> Option<&dyn KeptMessages> {
+        None
+    }
+    /// [`PersonNotes`] (`personNotes`).
+    fn person_notes(&self) -> Option<&dyn PersonNotes> {
+        None
+    }
+    /// [`GroupEvents`] (`groupEvents`).
+    fn events(&self) -> Option<&dyn GroupEvents> {
         None
     }
     /// [`OwnBio`] (`ownBio`); named apart from its `own_bio` method.

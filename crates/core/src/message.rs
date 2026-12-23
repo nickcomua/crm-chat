@@ -11,6 +11,10 @@ use crate::{
 pub struct Message {
     pub id: String,
     pub text: String,
+    /// The text as its writer typed it, for changing it, when `text` and
+    /// `entities` do not give it back. The account's own messages only.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub typed: Option<String>,
     /// Telegram's formatting and custom emoji in `text`.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub entities: Vec<Entity>,

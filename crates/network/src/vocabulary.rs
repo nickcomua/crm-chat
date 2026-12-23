@@ -20,10 +20,13 @@
 //! | `albums` | [`Albums`](crate::Albums) | |
 //! | `typing` | [`Typing`](crate::Typing) | |
 //! | `presence` | [`OnlineStatus`](crate::OnlineStatus) | |
+//! | `ownStatus` | [`OnlineStatus::statuses`](crate::OnlineStatus::statuses) not empty | yes |
 //! | `pinMessages` | [`MessagePins`](crate::MessagePins) | |
 //! | `pinChats` | [`PinChats`](crate::PinChats) | yes |
 //! | `archive` | [`Archive`](crate::Archive) | yes |
 //! | `mute` | [`Mute`](crate::Mute) | yes |
+//! | `muteFor` | [`Mute::for_a_time`](crate::Mute::for_a_time) | yes |
+//! | `noticeLevels` | [`Mute::levels`](crate::Mute::levels) not empty | yes |
 //! | `markUnread` | [`MarkUnread`](crate::MarkUnread) | yes |
 //! | `autoDelete` | [`AutoDelete`](crate::AutoDelete) | yes |
 //! | `search` | [`Search`](crate::Search) | yes |
@@ -38,7 +41,13 @@
 //! | `stickers` | [`Stickers`](crate::Stickers) | yes |
 //! | `stickerPacks` | [`Stickers::public_packs`](crate::Stickers::public_packs) | |
 //! | `customEmoji` | [`CustomEmojis`](crate::CustomEmojis) | |
+//! | `emojiPacks` | [`CustomEmojis::has_packs`](crate::CustomEmojis::has_packs) | yes |
 //! | `forums` | [`Forums`](crate::Forums) | |
+//! | `startThreads` | [`Forums::starts_threads`](crate::Forums::starts_threads) | yes |
+//! | `mentionsInbox` | [`MentionsInbox`](crate::MentionsInbox) | yes |
+//! | `keepMessages` | [`KeptMessages`](crate::KeptMessages) | yes |
+//! | `personNotes` | [`PersonNotes`](crate::PersonNotes) | yes |
+//! | `groupEvents` | [`GroupEvents`](crate::GroupEvents) | yes |
 //! | `comments` | [`Comments`](crate::Comments) | |
 //! | `join` | [`Joining`](crate::Joining) | |
 //! | `groupAdmin` | [`GroupAdmin`](crate::GroupAdmin) | yes |
@@ -135,10 +144,13 @@ pub const RESEND: &str = "resend";
 pub const ALBUMS: &str = "albums";
 pub const TYPING: &str = "typing";
 pub const PRESENCE: &str = "presence";
+pub const OWN_STATUS: &str = "ownStatus";
 pub const PIN_MESSAGES: &str = "pinMessages";
 pub const PIN_CHATS: &str = "pinChats";
 pub const ARCHIVE: &str = "archive";
 pub const MUTE: &str = "mute";
+pub const MUTE_FOR: &str = "muteFor";
+pub const NOTICE_LEVELS: &str = "noticeLevels";
 pub const MARK_UNREAD: &str = "markUnread";
 pub const AUTO_DELETE: &str = "autoDelete";
 pub const SEARCH: &str = "search";
@@ -153,7 +165,13 @@ pub const SCHEDULED: &str = "scheduled";
 pub const STICKERS: &str = "stickers";
 pub const STICKER_PACKS: &str = "stickerPacks";
 pub const CUSTOM_EMOJI: &str = "customEmoji";
+pub const EMOJI_PACKS: &str = "emojiPacks";
 pub const FORUMS: &str = "forums";
+pub const START_THREADS: &str = "startThreads";
+pub const MENTIONS_INBOX: &str = "mentionsInbox";
+pub const KEEP_MESSAGES: &str = "keepMessages";
+pub const PERSON_NOTES: &str = "personNotes";
+pub const GROUP_EVENTS: &str = "groupEvents";
 pub const COMMENTS: &str = "comments";
 pub const JOIN: &str = "join";
 pub const GROUP_ADMIN: &str = "groupAdmin";
@@ -252,7 +270,7 @@ pub const TEST_ONLY: [&str; 9] = [
 ];
 
 /// Every name, in the table's order.
-pub const ALL: [&str; 87] = [
+pub const ALL: [&str; 96] = [
     EDIT,
     DELETE,
     DELETE_FOR_ALL,
@@ -262,10 +280,13 @@ pub const ALL: [&str; 87] = [
     ALBUMS,
     TYPING,
     PRESENCE,
+    OWN_STATUS,
     PIN_MESSAGES,
     PIN_CHATS,
     ARCHIVE,
     MUTE,
+    MUTE_FOR,
+    NOTICE_LEVELS,
     MARK_UNREAD,
     AUTO_DELETE,
     SEARCH,
@@ -280,7 +301,13 @@ pub const ALL: [&str; 87] = [
     STICKERS,
     STICKER_PACKS,
     CUSTOM_EMOJI,
+    EMOJI_PACKS,
     FORUMS,
+    START_THREADS,
+    MENTIONS_INBOX,
+    KEEP_MESSAGES,
+    PERSON_NOTES,
+    GROUP_EVENTS,
     COMMENTS,
     JOIN,
     GROUP_ADMIN,
@@ -344,7 +371,7 @@ pub const ALL: [&str; 87] = [
 
 /// The page's `FEATURES` (`web/src/networks.ts`), in its order: the names
 /// the page's feature list is made of.
-pub const PAGE_FEATURES: [&str; 47] = [
+pub const PAGE_FEATURES: [&str; 56] = [
     POLLS,
     ALBUMS,
     LOCATIONS,
@@ -392,6 +419,15 @@ pub const PAGE_FEATURES: [&str; 47] = [
     GIFS,
     QUOTE_REPLIES,
     REPLY_ELSEWHERE,
+    MUTE_FOR,
+    NOTICE_LEVELS,
+    EMOJI_PACKS,
+    OWN_STATUS,
+    START_THREADS,
+    MENTIONS_INBOX,
+    KEEP_MESSAGES,
+    PERSON_NOTES,
+    GROUP_EVENTS,
 ];
 
 /// The capabilities a network has, by name.
@@ -408,7 +444,7 @@ impl Capabilities {
                 .unseen_marks()
                 .is_some_and(|marks| marks.unseen_kinds().contains(&kind))
         };
-        let pairs: [(&'static str, bool); 87] = [
+        let pairs: [(&'static str, bool); 96] = [
             (EDIT, network.edits().is_some()),
             (DELETE, network.deletes().is_some()),
             (
@@ -421,10 +457,24 @@ impl Capabilities {
             (ALBUMS, network.albums().is_some()),
             (TYPING, network.typing().is_some()),
             (PRESENCE, network.online_status().is_some()),
+            (
+                OWN_STATUS,
+                network
+                    .online_status()
+                    .is_some_and(|status| !status.statuses().is_empty()),
+            ),
             (PIN_MESSAGES, network.message_pins().is_some()),
             (PIN_CHATS, network.pin_chats().is_some()),
             (ARCHIVE, network.archive().is_some()),
             (MUTE, network.mute().is_some()),
+            (
+                MUTE_FOR,
+                network.mute().is_some_and(|mute| mute.for_a_time()),
+            ),
+            (
+                NOTICE_LEVELS,
+                network.mute().is_some_and(|mute| !mute.levels().is_empty()),
+            ),
             (MARK_UNREAD, network.mark_unread().is_some()),
             (AUTO_DELETE, network.auto_delete().is_some()),
             (SEARCH, network.search().is_some()),
@@ -444,7 +494,23 @@ impl Capabilities {
                     .is_some_and(|stickers| stickers.public_packs()),
             ),
             (CUSTOM_EMOJI, network.custom_emojis().is_some()),
+            (
+                EMOJI_PACKS,
+                network
+                    .custom_emojis()
+                    .is_some_and(|emoji| emoji.has_packs()),
+            ),
             (FORUMS, network.forums().is_some()),
+            (
+                START_THREADS,
+                network
+                    .forums()
+                    .is_some_and(|forums| forums.starts_threads()),
+            ),
+            (MENTIONS_INBOX, network.mentions_inbox().is_some()),
+            (KEEP_MESSAGES, network.kept().is_some()),
+            (PERSON_NOTES, network.person_notes().is_some()),
+            (GROUP_EVENTS, network.events().is_some()),
             (COMMENTS, network.comments().is_some()),
             (JOIN, network.joining().is_some()),
             (GROUP_ADMIN, network.group_admin().is_some()),

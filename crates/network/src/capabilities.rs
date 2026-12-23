@@ -18,10 +18,11 @@ use std::path::PathBuf;
 use async_trait::async_trait;
 use crm_chat_core::{
     Activity, AuthStep, BackupCheck, BackupMethod, BackupState, Chat, ChatPreview, ChatProfile,
-    CommentThread, Contact, CustomEmoji, ForumTopic, Forward, ForwardTarget, FoundChat,
+    CommentThread, Contact, CustomEmoji, EmojiPack, ForumTopic, Forward, ForwardTarget, FoundChat,
     FoundMessage, Joined, LinkTarget, LivePoint, LiveShare, Membership, Message, MessageDetails,
-    NewLocation, NewPoll, Presence, SavedTopic, Schedule, SendOptions, Sender, SharedCount,
-    SharedKind, SharedPage, StickerItem, StickerPack, TopicInfo, TopicPage, Translation, Upload,
+    NewLocation, NewPoll, NewThread, NoticeLevel, OwnStatus, Presence, SavedTopic, Schedule,
+    SendOptions, Sender, SharedCount, SharedKind, SharedPage, StatusKind, StickerItem, StickerPack,
+    TopicInfo, TopicPage, Translation, Upload,
 };
 
 use crate::{Error, MaybeSendSync, Result};
@@ -137,6 +138,28 @@ pub trait OnlineStatus: MaybeSendSync {
     /// Whether the account shows as online, as an app in the foreground
     /// does.
     async fn set_online(&self, id: &str, online: bool) -> Result<()>;
+
+    /// What a private chat's user says they do, in a line; "" for nothing.
+    async fn status_text(&self, id: &str, chat_id: &str) -> Result<String> {
+        let _ = (id, chat_id);
+        Ok(String::new())
+    }
+
+    /// What the account can choose to be shown as (`ownStatus`); none where
+    /// it only is there or not.
+    fn statuses(&self) -> &'static [StatusKind] {
+        &[]
+    }
+
+    async fn own_status(&self, id: &str) -> Result<OwnStatus> {
+        let _ = id;
+        Err(Error::unsupported("a status of one's own"))
+    }
+
+    async fn set_own_status(&self, id: &str, status: &OwnStatus) -> Result<()> {
+        let _ = (id, status);
+        Err(Error::unsupported("a status of one's own"))
+    }
 }
 
 /// Pinned messages in a chat (`pinMessages`).
@@ -175,7 +198,37 @@ pub trait Archive: MaybeSendSync {
 #[cfg_attr(not(target_os = "emscripten"), async_trait)]
 #[cfg_attr(target_os = "emscripten", async_trait(?Send))]
 pub trait Mute: MaybeSendSync {
+    /// For good, or until it is unmuted. A topic of a forum has its own
+    /// where [`levels`](Self::levels) are.
     async fn set_muted(&self, id: &str, chat_id: &str, muted: bool) -> Result<()>;
+
+    /// Whether a mute can end by itself (`muteFor`).
+    fn for_a_time(&self) -> bool {
+        false
+    }
+
+    /// Mutes the chat for so many seconds from now.
+    async fn mute_for(&self, id: &str, chat_id: &str, seconds: u32) -> Result<()> {
+        let _ = (id, chat_id, seconds);
+        Err(Error::unsupported("muting for a time"))
+    }
+
+    /// What a chat can be set to tell of (`noticeLevels`); none where it is
+    /// all or nothing.
+    fn levels(&self) -> &'static [NoticeLevel] {
+        &[]
+    }
+
+    /// What the chat (or a forum's topic) tells of now.
+    async fn notice_level(&self, id: &str, chat_id: &str) -> Result<NoticeLevel> {
+        let _ = (id, chat_id);
+        Err(Error::unsupported("what a chat tells of"))
+    }
+
+    async fn set_notice_level(&self, id: &str, chat_id: &str, level: NoticeLevel) -> Result<()> {
+        let _ = (id, chat_id, level);
+        Err(Error::unsupported("what a chat tells of"))
+    }
 }
 
 /// Marking a whole chat read or unread (`markUnread`).
@@ -424,6 +477,18 @@ pub trait Stickers: MaybeSendSync {
 pub trait CustomEmojis: MaybeSendSync {
     /// The custom emoji with these ids (`EntityKind::CustomEmoji`).
     async fn custom_emoji(&self, id: &str, ids: &[String]) -> Result<Vec<CustomEmoji>>;
+
+    /// Whether the emoji to write with come in packs (`emojiPacks`).
+    fn has_packs(&self) -> bool {
+        false
+    }
+
+    /// The custom emoji this account can write in the chat, by where they
+    /// are from.
+    async fn emoji_packs(&self, id: &str, chat_id: &str) -> Result<Vec<EmojiPack>> {
+        let _ = (id, chat_id);
+        Err(Error::unsupported("packs of custom emoji"))
+    }
 }
 
 /// Forums: a group's topics (`forums`).
@@ -440,6 +505,23 @@ pub trait Forums: MaybeSendSync {
     async fn make_forum(&self, id: &str, chat_id: &str) -> Result<()>;
 
     async fn create_topic(&self, id: &str, chat_id: &str, name: &str) -> Result<TopicInfo>;
+
+    /// A member may start a thread in a topic, from a message or on its own
+    /// (`startThreads`).
+    fn starts_threads(&self) -> bool {
+        false
+    }
+
+    /// Starts one in the topic `chat_id`; answers it as the list has it.
+    async fn start_thread(
+        &self,
+        id: &str,
+        chat_id: &str,
+        thread: &NewThread,
+    ) -> Result<ForumTopic> {
+        let _ = (id, chat_id, thread);
+        Err(Error::unsupported(crate::vocabulary::START_THREADS))
+    }
 }
 
 /// A channel post's comments (`comments`).

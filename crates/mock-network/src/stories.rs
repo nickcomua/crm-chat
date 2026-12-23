@@ -360,6 +360,7 @@ fn social_message(
     Message {
         id: id.to_owned(),
         text: text.to_owned(),
+        typed: None,
         entities: Vec::new(),
         big_emoji: None,
         outgoing: from == A,

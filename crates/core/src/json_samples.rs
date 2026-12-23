@@ -34,6 +34,7 @@ fn sample_message() -> crate::Message {
                 },
             },
         ],
+        typed: None,
         big_emoji: Some(crate::BigEmoji {
             file_id: 7,
             mime: "application/x-tgsticker".to_owned(),
@@ -241,6 +242,7 @@ fn sample_topic_info() -> crate::TopicInfo {
         general: false,
         closed: true,
         hidden: false,
+        posts: false,
     }
 }
 

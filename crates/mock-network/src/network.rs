@@ -14,11 +14,12 @@ use base64::Engine;
 use crm_chat_core::{
     Account, Activity, AuthStep, BackupCheck, BackupMethod, BackupState, Chat, ChatKind,
     ChatPreview, ChatProfile, CommentThread, Connection, CustomEmoji, Destruct, DetailsFile,
-    DetailsPeer, ForumTopic, Forward, ForwardTarget, FoundChat, FoundMessage, InviteInfo, Joined,
-    LinkTarget, LiveEvent, Location, MediaKind, Membership, Message, MessageActions,
-    MessageDetails, NewPoll, NoticeGroup, Presence, PushAddress, SavedTopic, Schedule, SendOptions,
-    Sender, SharedCount, SharedKind, SharedPage, StickerItem, StickerPack, StickerSpec, TopicInfo,
-    TopicPage, Translation, Upload,
+    DetailsPeer, EmojiPack, ForumTopic, Forward, ForwardTarget, FoundChat, FoundMessage,
+    InviteInfo, Joined, LinkTarget, LiveEvent, Location, MediaKind, Membership, Message,
+    MessageActions, MessageDetails, NewPoll, NoticeGroup, NoticeLevel, OwnStatus, PackEmoji,
+    Presence, PushAddress, SavedTopic, Schedule, SendOptions, Sender, SharedCount, SharedKind,
+    SharedPage, StatusKind, StickerItem, StickerPack, StickerSpec, TopicInfo, TopicPage,
+    Translation, Upload,
 };
 use crm_chat_network::capabilities::*;
 use crm_chat_network::paste::{self, Wanted};
@@ -628,6 +629,7 @@ impl MockNetwork {
                 general: topic == 1,
                 closed: false,
                 hidden: false,
+                posts: false,
             },
             pinned: false,
             unread,
@@ -1409,6 +1411,19 @@ impl Network for MockNetwork {
     fn streaming(&self) -> Option<&dyn crm_chat_network::Streaming> {
         self.has(v::STREAMING).then_some(self as _)
     }
+    /// `inbox.rs`, as the next three.
+    fn mentions_inbox(&self) -> Option<&dyn crm_chat_network::MentionsInbox> {
+        self.has(v::MENTIONS_INBOX).then_some(self as _)
+    }
+    fn kept(&self) -> Option<&dyn crm_chat_network::KeptMessages> {
+        self.has(v::KEEP_MESSAGES).then_some(self as _)
+    }
+    fn person_notes(&self) -> Option<&dyn crm_chat_network::PersonNotes> {
+        self.has(v::PERSON_NOTES).then_some(self as _)
+    }
+    fn events(&self) -> Option<&dyn crm_chat_network::GroupEvents> {
+        self.has(v::GROUP_EVENTS).then_some(self as _)
+    }
     fn gifs(&self) -> Option<&dyn crm_chat_network::Gifs> {
         self.has(v::GIFS).then_some(self as _)
     }
@@ -1793,6 +1808,29 @@ impl OnlineStatus for MockNetwork {
             Ok(())
         })
     }
+
+    fn statuses(&self) -> &'static [StatusKind] {
+        if self.has(v::OWN_STATUS) {
+            &StatusKind::ALL
+        } else {
+            &[]
+        }
+    }
+
+    async fn own_status(&self, id: &str) -> Result<OwnStatus> {
+        self.read(|state| {
+            Self::signed_in(state, id)?;
+            Ok(state.world.own_status.clone())
+        })
+    }
+
+    async fn set_own_status(&self, id: &str, status: &OwnStatus) -> Result<()> {
+        self.write(|state| {
+            Self::signed_in(state, id)?;
+            state.world.own_status = status.clone();
+            Ok(())
+        })
+    }
 }
 
 #[async_trait]
@@ -1848,8 +1886,34 @@ impl Archive for MockNetwork {
 #[async_trait]
 impl Mute for MockNetwork {
     async fn set_muted(&self, id: &str, chat_id: &str, muted: bool) -> Result<()> {
-        let (key, _) = self.chat(id, chat_id)?;
-        self.write(|state| state.set_member(A, &key, |m, _| m.muted = muted))
+        self.mute_until(id, chat_id, muted, 0)
+    }
+
+    /// `quiet.rs`, as the rest.
+    fn for_a_time(&self) -> bool {
+        self.has(v::MUTE_FOR)
+    }
+
+    async fn mute_for(&self, id: &str, chat_id: &str, seconds: u32) -> Result<()> {
+        let seconds = i32::try_from(seconds).unwrap_or(i32::MAX);
+        let until = self.read(|state| state.now().saturating_add(seconds));
+        self.mute_until(id, chat_id, true, until)
+    }
+
+    fn levels(&self) -> &'static [NoticeLevel] {
+        if self.has(v::NOTICE_LEVELS) {
+            &NoticeLevel::ALL
+        } else {
+            &[]
+        }
+    }
+
+    async fn notice_level(&self, id: &str, chat_id: &str) -> Result<NoticeLevel> {
+        self.level_of(id, chat_id)
+    }
+
+    async fn set_notice_level(&self, id: &str, chat_id: &str, level: NoticeLevel) -> Result<()> {
+        self.set_level(id, chat_id, level)
     }
 }
 
@@ -2403,6 +2467,28 @@ impl CustomEmojis for MockNetwork {
                 .collect())
         })
     }
+
+    fn has_packs(&self) -> bool {
+        self.has(v::EMOJI_PACKS)
+    }
+
+    async fn emoji_packs(&self, id: &str, chat_id: &str) -> Result<Vec<EmojiPack>> {
+        self.chat(id, chat_id)?;
+        let ids = [format::CUSTOM_EMOJI.1.to_owned()];
+        let emoji = self.custom_emoji(id, &ids).await?;
+        Ok(vec![EmojiPack {
+            id: format::CUSTOM_EMOJI.2.into(),
+            title: "Test pack".into(),
+            emoji: emoji
+                .into_iter()
+                .map(|emoji| PackEmoji {
+                    emoji,
+                    name: format::CUSTOM_EMOJI.0.trim_matches(':').into(),
+                    insert: format::CUSTOM_EMOJI.0.into(),
+                })
+                .collect(),
+        }])
+    }
 }
 
 #[async_trait]
@@ -2485,7 +2571,39 @@ impl Forums for MockNetwork {
                 general: false,
                 closed: false,
                 hidden: false,
+                posts: false,
             })
+        })
+    }
+
+    fn starts_threads(&self) -> bool {
+        self.has(v::START_THREADS)
+    }
+
+    /// A thread is a topic of its own here.
+    async fn start_thread(
+        &self,
+        id: &str,
+        chat_id: &str,
+        thread: &crm_chat_core::NewThread,
+    ) -> Result<ForumTopic> {
+        let (key, _) = self.chat(id, chat_id)?;
+        if thread.name.trim().is_empty() {
+            return Err(bad("Give the thread a name"));
+        }
+        let topic = self.create_topic(id, chat_id, thread.name.trim()).await?.id;
+        self.write(|state| {
+            if !thread.text.is_empty() {
+                let content = Content::text(&thread.text);
+                state.post(Who::device(id), &key, Some(format!("t{topic}")), content)?;
+            }
+            Ok(Self::topic(
+                state,
+                id,
+                state.chat(&key)?,
+                topic,
+                thread.name.trim(),
+            ))
         })
     }
 }
