@@ -25,9 +25,10 @@ harness for real accounts has no code for these calls at all.
 - **Storage.** Clearing takes only files the network can send again. Kept
   deleted messages, their media, saved self-destructing media and the music
   library stay; the page says so.
-- **Proxy.** With one chosen, nothing should go to Telegram past it. Traced so
-  far only for a new account through SOCKS5; the page says so, until a
-  signed-in account and MTProto and HTTP proxies are traced too. A TDLib client
+- **Proxy.** With one chosen, nothing goes to Telegram past it. Traced on
+  Linux for a signed-in account through SOCKS5, HTTP and MTProto proxies, also
+  while the proxy was gone and when one was chosen or changed; not traced on
+  Android, and the page says so. A TDLib client
   that does not take it loses its network, and a list that cannot be read
   counts as "no network", not as "no proxy". A name is looked up only after
   the person agrees, since the DNS server learns it
