@@ -305,7 +305,12 @@ async fn call(n: &dyn Network, command: &str, a: &Args<'_>) -> Result<Value> {
         // worker). The apps' own servers ask the trait.
         "file_piece" => {
             let piece = has(n.streaming(), v::STREAMING)?
-                .file_piece(&a.id()?, a.req("fileId")?, a.req("offset")?, a.req("length")?)
+                .file_piece(
+                    &a.id()?,
+                    a.req("fileId")?,
+                    a.req("offset")?,
+                    a.req("length")?,
+                )
                 .await?;
             let data = base64::engine::general_purpose::STANDARD.encode(&piece.bytes);
             Ok(serde_json::json!({ "data": data, "total": piece.total }))
@@ -333,7 +338,11 @@ async fn call(n: &dyn Network, command: &str, a: &Args<'_>) -> Result<Value> {
         ),
         "search_gifs" => json(
             has(n.gifs(), v::GIFS)?
-                .search_gifs(&a.id()?, &a.text("query")?, a.opt::<String>("from")?.as_deref())
+                .search_gifs(
+                    &a.id()?,
+                    &a.text("query")?,
+                    a.opt::<String>("from")?.as_deref(),
+                )
                 .await?,
         ),
         "send_gif" => json(

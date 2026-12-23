@@ -11,7 +11,17 @@ use std::sync::Mutex;
 
 use async_trait::async_trait;
 use crm_chat_core::{
-    Account, Activity, AuthStep, BackupCheck, BackupMethod, BackupState, BioText, BlockedPage, Chat, ChatKey, ChatKind, ChatPreview, ChatProfile, ChatTheme, CommentThread, Connection, Contact, ContactMatch, CustomEmoji, DetailChange, DeviceList, ForumTopic, Forward, ForwardTarget, FoundChat, FoundMessage, GifItem, GifPage, Joined, LinkTarget, LiveEvent, LivePoint, LiveShare, MediaKind, MemberRight, Membership, Mentionable, Message, MessageDetails, NewLocation, NewPoll, OwnDetails, Passkey, PasswordChange, PasswordState, Person, PersonAction, PhotoPage, PostPage, Presence, PrivacyKey, PrivacyRule, PrivacySetting, Proxy, ProxyKind, ProxyList, PushAddress, ReactorPage, Receipt, Reply, Role, SavedTopic, Schedule, SendOptions, Sender, SharedCount, SharedKind, SharedPage, SpeechAllowance, StickerItem, StickerPack, StorageClear, StorageUse, Story, StoryAuthor, TopicInfo, TopicPage, Transcript, Translation, UnseenKind, Upload, WriteRule,
+    Account, Activity, AuthStep, BackupCheck, BackupMethod, BackupState, BioText, BlockedPage,
+    Chat, ChatKey, ChatKind, ChatPreview, ChatProfile, ChatTheme, CommentThread, Connection,
+    Contact, ContactMatch, CustomEmoji, DetailChange, DeviceList, ForumTopic, Forward,
+    ForwardTarget, FoundChat, FoundMessage, GifItem, GifPage, Joined, LinkTarget, LiveEvent,
+    LivePoint, LiveShare, MediaKind, MemberRight, Membership, Mentionable, Message, MessageDetails,
+    NewLocation, NewPoll, OwnDetails, Passkey, PasswordChange, PasswordState, Person, PersonAction,
+    PhotoPage, PostPage, Presence, PrivacyKey, PrivacyRule, PrivacySetting, Proxy, ProxyKind,
+    ProxyList, PushAddress, ReactorPage, Receipt, Reply, Role, SavedTopic, Schedule, SendOptions,
+    Sender, SharedCount, SharedKind, SharedPage, SpeechAllowance, StickerItem, StickerPack,
+    StorageClear, StorageUse, Story, StoryAuthor, TopicInfo, TopicPage, Transcript, Translation,
+    UnseenKind, Upload, WriteRule,
 };
 
 use crate::capabilities::*;

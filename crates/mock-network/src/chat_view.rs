@@ -551,7 +551,7 @@ mod tests {
         b.react(&group(), "mine", "🔥", true).await.expect("on");
         assert_eq!(row(&network, "a:g").await.reactions, 1);
         let reactions = marks.unseen(A, "a:g", UnseenKind::Reaction).await;
-        assert_eq!(reactions.expect("one"), [sent.id.clone()]);
+        assert_eq!(reactions.expect("one"), std::slice::from_ref(&sent.id));
         network
             .mark_read(A, "a:g", std::slice::from_ref(&sent.id))
             .await
