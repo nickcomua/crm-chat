@@ -2245,6 +2245,7 @@ fn chat_row(account_id: &str, chat: types::Chat, me: i64) -> ChatPreview {
     ChatPreview {
         id: format!("{account_id}:{}", chat.id),
         text,
+        by: None,
         date,
         unread: chat.unread_count.max(0),
         receipt,
@@ -2976,6 +2977,7 @@ mod tests {
         let preview = ChatPreview {
             id: "acct:7".into(),
             text: "see you".into(),
+            by: None,
             date: 1_700_000_000,
             unread: 2,
             receipt: Receipt::Read,

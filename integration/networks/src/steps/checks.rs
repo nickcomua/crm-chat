@@ -216,6 +216,27 @@ pub async fn preview_reads(w: &mut World, a: Args) -> Result<()> {
     })
 }
 
+/// Whose the newest message is, as the row says it.
+async fn preview_by(w: &mut World, a: Args, own: bool) -> Result<()> {
+    let chat = a.chat(0)?;
+    eventually!(a.bound(), {
+        let by = w.row(&chat).await?.by;
+        let fits = by
+            .as_deref()
+            .is_some_and(|by| (by == ChatPreview::ME) == own);
+        ensure!(fits, "the row names {by:?}");
+        Ok(())
+    })
+}
+
+pub async fn preview_by_a(w: &mut World, a: Args) -> Result<()> {
+    preview_by(w, a, true).await
+}
+
+pub async fn preview_by_b(w: &mut World, a: Args) -> Result<()> {
+    preview_by(w, a, false).await
+}
+
 pub async fn preview_is_newest(w: &mut World, a: Args) -> Result<()> {
     let chat = a.chat(0)?;
     eventually!(a.bound(), {

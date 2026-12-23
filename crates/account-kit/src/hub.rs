@@ -662,6 +662,13 @@ impl Hub {
                 Some(last) if last.service.is_some() => self.shown(state, last)?.text,
                 last => last.map(Message::summary).unwrap_or_default(),
             },
+            by: match last.as_ref() {
+                Some(last) if last.service.is_none() => {
+                    let name = state.store.name(&last.sender)?.unwrap_or_default();
+                    core::ChatPreview::by(&chat.kind(), last.outgoing, || name)
+                }
+                _ => None,
+            },
             date: i32::try_from(at / 1000).unwrap_or(0),
             unread,
             receipt,

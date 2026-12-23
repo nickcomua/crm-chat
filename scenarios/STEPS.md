@@ -328,6 +328,7 @@ and A's typing and online status.
 | `A's chat list lists {chat} before A is connected` | in `chat_previews(A)` read the moment `restore()` returns, when the connection read then was not yet Ready | the row shows while the Connection status still shows |
 | `the preview of {chat} reads {text}` | the row's `text` | the row's last-message line |
 | `the preview of {chat} is its newest message` | the row's text equals the newest message of `messages(A, chat)` | the row's line equals the newest bubble once opened |
+| `the preview of {chat} names A` / `names B` | the row's `by` is `ChatPreview::ME` / a name that is not | the row's line starts with "You: " / "B: " |
 | `the preview of {chat} is marked read` | the row's `receipt == Read` | the row's double check |
 | `{chat} has the draft {text}` / `{chat} has no draft` | the row's `draft` | the row's "Draft:" line, and the field when opened |
 | `A elsewhere sees the draft {text} in {chat}` | the second session's row `draft` | the mock's record |

@@ -2082,7 +2082,18 @@ fn convert_preview(
         .icon_url
         .as_deref()
         .map(|url| inner.register_file(url, &format!("avatar_{}.png", chat.id)));
-    let (text, receipt) = match inner.last_line(chat) {
+    let last = inner.last_line(chat);
+    let kind = map_chat_kind(chat.kind);
+    let by = match &last {
+        Some(last) if last.service.is_none() => ChatPreview::by(&kind, last.outgoing, || {
+            last.sender
+                .as_ref()
+                .map(|sender| sender.name.clone())
+                .unwrap_or_default()
+        }),
+        _ => None,
+    };
+    let (text, receipt) = match last {
         Some(last) => (
             last.text,
             if last.outgoing {
@@ -2103,6 +2114,7 @@ fn convert_preview(
     ChatPreview {
         id: format!("{account_id}:{}", chat.id),
         text,
+        by,
         date: i32::try_from(chat.date).unwrap_or(0),
         unread,
         receipt,
@@ -2110,7 +2122,7 @@ fn convert_preview(
         photo,
         mini: None,
         title: chat.title.clone(),
-        kind: map_chat_kind(chat.kind),
+        kind,
         pinned: false,
         archived: false,
         order,

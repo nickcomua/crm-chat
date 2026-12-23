@@ -2259,6 +2259,9 @@ export const decodeFace = (value: unknown): Array<StoredFace> => {
           ? receipt
           : 'none',
       lines: [],
+      ...(typeof value['by'] === 'string' && value['by'] !== ''
+        ? { by: value['by'] }
+        : {}),
       ...(typeof draft === 'string' && draft !== '' ? { draft } : {}),
       ...(value['date'] > 0 ? { date: value['date'] } : {}),
       ...(typeof photo === 'number' ? { photo } : {}),

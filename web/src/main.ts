@@ -4507,6 +4507,9 @@ const addSentLine = (
     )
       ? {}
       : { [fileKey($.model.selectedAccountId, line.media.fileId)]: localUrl }
+  const inGroup = $.model.accounts.some(account =>
+    account.chats.some(chat => chat.id === id && chat.kind === 'Group'),
+  )
   const next = $.evolve({
     files: files => ({ ...files, ...local }),
     faces: current => {
@@ -4516,6 +4519,7 @@ const addSentLine = (
         preview: line.text === '' ? mediaLabel(line) : line.text,
         unread: 0,
         receipt: 'sent' as const,
+        by: inGroup ? 'You' : undefined,
       }
       const index = current.findIndex(face => face.id === id)
       if (index < 0) {

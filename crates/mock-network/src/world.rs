@@ -1313,6 +1313,14 @@ impl State {
         ChatPreview {
             id: Self::chat_id(who, &chat.key, None),
             text: last.map(Self::line_of).unwrap_or_default(),
+            by: match last {
+                Some(m) if m.service.is_none() => {
+                    ChatPreview::by(&chat.kind, m.from == who.user, || {
+                        name_of(&m.from).to_owned()
+                    })
+                }
+                _ => None,
+            },
             date: last.map_or(0, |m| m.date),
             unread: self.unread(chat, who, None),
             receipt: match last {
