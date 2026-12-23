@@ -1,8 +1,8 @@
 # Android: native (FCM) pushes
 
 Status: research and offline code of 2026-12-20, branch
-`t3/android-native-fcm-push`. Except for "WhatsApp Web Push, tested",
-nothing here sent traffic to any network,
+`t3/android-native-fcm-push`. Except for "Live results", "WhatsApp Web Push,
+tested" and "WhatsApp in the background", nothing here sent traffic to any network,
 to Google's FCM servers, or to any login. What is marked *inferred* was
 reasoned from code and docs, not read in them.
 
@@ -17,8 +17,9 @@ option in Settings.
 Where things stand:
 
 - Telegram: Web Push works live.
-- WhatsApp: Web Push is registered and WhatsApp accepts it, but no push has
-  come in any test ("WhatsApp Web Push, tested", below).
+- WhatsApp: accepts a Web Push address and an FCM token, and has sent to
+  neither in any test ("WhatsApp Web Push, tested", below). The app stays
+  connected instead ("WhatsApp in the background").
 - Messenger: a cookie (web) login gets no pushes for end-to-end encrypted
   chats (`client-identity.md`, "Why no push came for encrypted chats").
 - Instagram: Web Push is implemented; not tested live.
@@ -141,7 +142,7 @@ Telegram alone has this.
 | Network | Native FCM? | How | Login it needs | What a push says | Account risk | Effort |
 |---|---|---|---|---|---|---|
 | Telegram | Yes, on Android, as Telegram for Android's application (api_id 4, the owner's decision). Web Push stays the fallback. | (c) with Telegram's own project: a token for sender 760348033671 through (a), then `deviceTokenFirebaseCloudMessaging` with `encrypt: true`. | The existing accounts; the Android app now presents api_id 4. | The message, encrypted with a key TDLib keeps (`"p"`). TDLib's `processPushNotification` reads it. Google sees no text. | Medium: Telegram asks each client to use its own api_id, and the session now names Telegram for Android's application. Many forks do this. | Done on this branch (below). Needs live check 1. |
-| WhatsApp | Plausible. | IQ `urn:xmpp:whatsapp:push`, `<config platform="gcm" id=TOKEN num_acc=1>` from our linked device (whatsmeow `FCMPushConfig`). Token for WhatsApp's sender 293955441834, through (a), else (b). | The existing linked device. A linked device can register: whatsmeow sends it, and mautrix-whatsapp does so for Beeper ([client.go](https://github.com/mautrix/whatsapp/blob/main/pkg/connector/client.go)). So "only the primary phone gets FCM" is not right. | A wake-up only. The message is Signal-encrypted, so the push cannot carry it. mautrix-whatsapp ignores the data and syncs (*inferred* from its code). | Medium. WhatsApp Web never registers `gcm`, so a "web" companion that does is unusual, though Beeper does it at scale. | Small in Rust (one more `config` node). The token source is the work. |
+| WhatsApp | No: the token is accepted and nothing is sent to it (2026-12-22). | IQ `urn:xmpp:whatsapp:push`, `<config platform="gcm" id=TOKEN num_acc=1>` from our linked device (whatsmeow `FCMPushConfig`). Token for WhatsApp's sender 293955441834, through (a), else (b). | The existing linked device. A linked device can register: whatsmeow sends it, and mautrix-whatsapp does so for Beeper ([client.go](https://github.com/mautrix/whatsapp/blob/main/pkg/connector/client.go)). So "only the primary phone gets FCM" is not right. | A wake-up only. The message is Signal-encrypted, so the push cannot carry it. mautrix-whatsapp ignores the data and syncs (*inferred* from its code). | Medium. WhatsApp Web never registers `gcm`, so a "web" companion that does is unusual, though Beeper does it at scale. | Small in Rust (one more `config` node). The token source is the work. |
 | Messenger | Yes, as Beeper does. Not with our current login. | Messenger Lite Android login (Bloks, app id 256002347743983, `b-graph.facebook.com`). Then `POST b-graph.facebook.com/me/register_push_tokens` with the token, an AES key and an HPKE public key. Then IQ `platform="fb" appid deviceid` on the encrypted connection, whose device must have been made with the session's device id. Token for sender 622912139302, through (b) as Chrome, or (a). ([mautrix/meta#351](https://github.com/mautrix/meta/pull/351), `pkg/messagix/nativepush.go`) | **A new login path**: the Android app's, replacing cookies, and a new encrypted device. | HPKE-sealed (P-256, HKDF-SHA256, AES-128-GCM), optionally zstd: type, time, message id, params. For encrypted chats it is in effect a wake-up; the text comes from the encrypted sync (*inferred*; [mautrix/meta#713](https://github.com/mautrix/meta/pull/713)). | **High.** A new login path: Beeper's tests met captcha, a choice of login method, then TOTP, through a residential proxy ([#607](https://github.com/mautrix/meta/pull/607)), and one unexplained logout ([#467](https://github.com/mautrix/meta/pull/467)). Our accounts were already logged out once. | Large: login, device pairing, registration, HPKE. |
 | Instagram | Yes, as Beeper does. Not with our current login. Web Push is untested. | Instagram Android session. `POST /api/v1/push/register/` with `device_type=android_fcm`, the token, ids and HPKE key. Sender 390017741467 ([mautrix/meta `instameow/push.go`](https://github.com/mautrix/meta/blob/main/pkg/instameow/push.go)). Or FBNS: Meta's own MQTT push (`mqtt-mini.facebook.com`, `device_type=android_mqtt`, [instagram_mqtt](https://github.com/Nerixyz/instagram_mqtt)), again a connection of our own. | **A new login path** (Android). | HPKE-sealed: message id, time. Beeper does not decrypt it yet. | **High**, as Messenger. | Large. Test Web Push first: it is built. |
 | Discord | Technically, yes. | `POST /users/@me/devices {provider: "gcm", token}` ([userdoccers](https://discord-userdoccers.pages.dev/topics/push-notifications)). Token for Discord's sender, which only the APK names (`gcm_defaultSenderId`), through (a) or (b). | The existing one, but our session presents itself as the web client in Chrome (`client-identity.md`), which never registers a `gcm` device. | Plain FCM data: `MESSAGE_CREATE` with the content, channel, guild and author. `CHANNEL_ACK` takes a notification down. | **High.** A web identity registering an Android push device is an inconsistency Discord can see, and `account1` was already logged out. Nobody is known to do this third-party. | Small in Rust, but needs the APK's sender id. |
@@ -395,13 +396,10 @@ Play Services 26.40.32, Android 17, Sunup 1.4.0 (the fork). Branch
    a test account, one message from the other, the probe listening. It was
    never tried.
 3. **WhatsApp:**
-   - Why Web Push got nothing: tried on 2026-12-21, see "WhatsApp Web Push,
-     tested". The IQ is answered; whether the address is kept cannot be
-     asked.
-   - Next, the control described there: a real WhatsApp Web, closed, on a
-     test account.
-   - Then, if 1 works, one `gcm` registration on a test account and one
-     message from B.
+   - Pushes: settled, there are none ("WhatsApp Web Push, tested").
+   - The background connection on a phone: with the app closed, how soon a
+     message shows while the phone is in use, in Doze with and without
+     battery limits, after a restart, and what the battery loses in a day.
 4. **Telegram,** after 1 works:
    - Start the Android app once with an existing account: does the session
      carry on under api_id 4 (it was made under 705358)?
@@ -448,22 +446,79 @@ What WhatsApp Web's public JavaScript does, compared with us:
   (`CRM_CHAT_PUSH_PREFERENCES`).
 - `<clear platform="web"/>` takes an address back. We do not send it.
 
-What is left, none of it proven:
+### 2026-12-22: every way tried, no push
 
-1. **WhatsApp may send these accounts no Web Push at all,** whatever we
-   register. The control: log a real WhatsApp Web in on a test account, allow
-   its notifications, close the tab, and send from B. If nothing comes
-   there either, our side is not the cause. This decides the rest.
-2. **The phone may count.** WhatsApp may push to a companion only when the
-   phone is not active. Not tried.
-3. **The connect reason.** WhatsApp Web's worker connects after a push with the
-   reason `PUSH`, passive and pulling. whatsapp-rust 0.8 always says
-   `USER_ACTIVATED` (`wacore`, `store/device.rs`, where the client payload is
-   built). It cannot explain a first push that never came, but it is how a
-   woken app should connect. The change: let the caller choose
-   `connect_reason` (and `passive`/`pull`) for each connect, defaulting to
-   today's values.
-4. **FCM** (live check 3), only after 1.
+The same accounts and `push_check`, with a copy of whatsapp-rust that lets
+the connect reason, `passive` and the web fields be chosen. Each time A
+registered, said `unavailable` and left; B sent texts; the wait was 45 to
+90 s. A push receiver in Chromium 159 (Google's Web Push) got its own test
+push in 1 s, so the receiving side works.
+
+| What was different | Texts | Pushes |
+|---|---|---|
+| Google's Web Push address, as Chrome gives WhatsApp Web, with WhatsApp's key | 1 | 0 |
+| An FCM token for WhatsApp's own sender (293955441834), `platform="gcm"` | 8 | 0 |
+| The same with B as the receiver | 2 | 0 |
+| The same, passive before leaving (`<passive/>`) | 1 | 0 |
+| The same, connecting with the reason `PUSH` and the worker's fields | 1 | 0 |
+| Web Push, passive, reason `PUSH` | 1 | 0 |
+| Web Push with `push_preferences="3"` | 1 | 0 |
+
+Longer waits, with a text about every 25 minutes: see "Hours" below.
+
+- **"Accepted" says nothing.** WhatsApp answers a made-up address, made-up
+  keys and the token `x` just as it answers real ones. Only a missing field
+  gets no answer.
+- **The messages do wait at WhatsApp:** at the next connect they are handed
+  over as offline messages. The phone gets each at once, so it was online.
+- **WhatsApp Web itself most likely gets no pushes on these accounts.** Its
+  public script (client revision 1060421151) treats the web push as a
+  "background sync", behind server switches
+  (`web_background_sync_v2`, `web_pwa_background_sync`). The server names
+  none of them for A or B, and their default is off. And where it is on, the
+  worker unsubscribes itself after 10 pushes without the page being opened
+  (`offline_push_limit`). So it is no message-by-message push even there.
+
+Read together: WhatsApp takes the address and does not push to it, and this
+is a decision on its side, not a fault in ours. *Inferred* from the switches;
+the direct control (a real WhatsApp Web linked to a test account, its tab
+closed) needs that account's phone to scan a code, and was not done. A login
+with a phone number as WhatsApp's own Android app was not tried either: it
+would take the account from the phone.
+
+So WhatsApp no longer promises `push` (`Network::pushes`). The address stays
+registered: it costs nothing, and a push would still wake the account.
+
+## WhatsApp in the background
+
+What notifies instead: the app stays connected (`StayConnected.kt`).
+
+- **A foreground service** of the type `remoteMessaging` keeps the process
+  alive, with a quiet notification of the lowest importance. Its thread waits
+  in Rust for something to happen (`Network::news`, a count that goes up; it
+  takes nothing from the page's `updates`) and then shows the chats with a
+  message since the app was last on screen (`notifier::unread_since`). Who
+  types or is online does not wake it.
+- **The account stays `unavailable`**, as with a push, so the phone keeps
+  getting its own notifications.
+- **An alarm every 15 minutes** looks all the same
+  (`setAndAllowWhileIdle`), and starts the service again if Android ended it.
+  The phone's start and an app update do so too.
+- **Doze** cuts the network off for an app with battery limits. The app asks
+  once, with Android's own question, to run without them. Refused, messages
+  come at once while the phone is in use, and at the alarms while it sleeps.
+- **Another network** (Wi-Fi to mobile data) makes the account dial again at
+  once.
+- **A setting,** "Stay connected to WhatsApp", on by default and shown only in
+  the Android app. Off, only the alarm is left.
+
+The desktop app stays connected in the tray as it is. That a new message shows
+as a notification there is an item of its own (`telegram-gaps.md`, 1), for
+every network.
+
+### Measured
+
+MEASURED
 
 ## Sources
 
