@@ -427,17 +427,24 @@ export const openChat = (model: Model): Option.Option<Chat> =>
 
 const receipt = (
   unread: number,
+  atLeast: boolean | undefined,
   mark: 'none' | 'sent' | 'delivered' | 'read',
   muted: boolean,
   h: Html.H<Message>,
 ) => {
   if (unread > 0) {
+    const label = unreadLabel(unread, atLeast)
     // Muted chats count in grey, as Telegram does.
     return h.div
       .class(
         `flex h-5 min-w-5 shrink-0 items-center justify-center rounded-full px-1.5 text-[11px] font-medium text-tg-primary-text group-[.chat-row-selected]/row:bg-tg-selected-text group-[.chat-row-selected]/row:text-tg-selected ${muted ? 'bg-tg-badge-muted' : 'bg-tg-primary'}`,
       )
-      .children(String(unread))
+      .attrs(
+        atLeast === true
+          ? { role: 'img', 'aria-label': unreadSaid(unread, atLeast) }
+          : {},
+      )
+      .children(label)
   }
   if (mark === 'read') {
     return h.span
@@ -952,7 +959,13 @@ const chatRowContent = (model: Model, chat: Chat, h: Html.H<Message>) => {
                   `size-5 shrink-0 rounded-full ${face.muted === true ? 'bg-tg-badge-muted' : 'bg-tg-primary'} group-[.chat-row-selected]/row:bg-tg-selected-text`,
                 )
                 .attrs({ role: 'img', 'aria-label': 'Marked unread' })
-            : receipt(unread, face.receipt, face.muted === true, h),
+            : receipt(
+                unread,
+                face.unreadAtLeast,
+                face.receipt,
+                face.muted === true,
+                h,
+              ),
           face.unread === 0 && face.pinned === true
             ? h.span
                 .class(`${rowMetaClass} flex shrink-0`)

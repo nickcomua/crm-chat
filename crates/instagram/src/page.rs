@@ -750,6 +750,7 @@ fn preview(account: &str, chat: &Chat, unread: i32, photo: Option<i32>) -> core:
         by: core::ChatPreview::by(&chat_kind(chat.kind), false, || chat.last_by.clone()),
         date: clamp(chat.date),
         unread: if chat.unread { unread.max(1) } else { 0 },
+        unread_at_least: false,
         receipt: receipt(chat),
         draft: String::new(),
         photo,

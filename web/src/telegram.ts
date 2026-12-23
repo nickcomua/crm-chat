@@ -2288,6 +2288,7 @@ export const decodeFace = (value: unknown): Array<StoredFace> => {
       time: clockTime(value['date']),
       preview: value['text'],
       unread: value['unread'],
+      ...(value['unreadAtLeast'] === true ? { unreadAtLeast: true } : {}),
       receipt:
         receipt === 'sent' || receipt === 'delivered' || receipt === 'read'
           ? receipt

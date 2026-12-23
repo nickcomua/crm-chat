@@ -281,6 +281,10 @@ pub enum LiveEvent {
         #[serde(skip_serializing_if = "Option::is_none")]
         topic_id: Option<String>,
         message: Box<Message>,
+        /// The newest message known there before it: one that is not the
+        /// newest counted says that some were missed.
+        #[serde(skip_serializing_if = "Option::is_none")]
+        after: Option<String>,
     },
     Edited {
         chat_id: String,
@@ -1099,19 +1103,48 @@ impl ClientStateCache {
         }
     }
 
-    /// Updates cached unread/last-message state when a new message arrives.
-    pub fn on_message(&mut self, msg: &Message) {
+    /// Whether a message counts as a mention of this account, as Discord's
+    /// own client counts: by name or an answer, by one of its roles, or by
+    /// everyone, where the account did not turn those off for the server.
+    pub fn pings_me(&self, wire: &WireMessage, msg: &Message) -> bool {
+        let me = self.account.as_ref().map_or("", |account| &account.id);
+        if msg.outgoing {
+            return false;
+        }
+        if msg.names(me) {
+            return true;
+        }
+        if msg.topic_id.is_none() {
+            return false;
+        }
+        let roles = self.servers.get(&msg.chat_id).map(|server| &server.mine);
+        (wire.mention_everyone && !self.quiet.everyone_off(&msg.chat_id))
+            || (!self.quiet.roles_off(&msg.chat_id)
+                && roles.is_some_and(|mine| {
+                    let mut named = wire.mention_roles.iter();
+                    named.any(|role| mine.contains(&role.get().to_string()))
+                }))
+    }
+
+    /// Updates cached unread/last-message state when a new message arrives;
+    /// `pings`: it mentions this account. Answers the newest message known
+    /// there before it.
+    pub fn on_message(&mut self, msg: &Message, pings: bool) -> Option<String> {
         self.know(msg.sender.clone());
+        let mut before = None;
 
         let target_id = msg.topic_id.as_deref().unwrap_or(&msg.chat_id);
         if msg.outgoing {
             let entry = self.read_states.entry(target_id.to_owned()).or_default();
             entry.last_read_message_id = Some(msg.id.clone());
             entry.mention_count = 0;
+        } else if pings && msg.topic_id.is_some() {
+            let entry = self.read_states.entry(target_id.to_owned()).or_default();
+            entry.mention_count = entry.mention_count.saturating_add(1);
         }
 
         if let Some(chat) = self.dialogs_and_groups.get_mut(&msg.chat_id) {
-            chat.last_message_id = Some(msg.id.clone());
+            before = chat.last_message_id.replace(msg.id.clone());
             chat.date = msg.date;
             chat.unread = !msg.outgoing;
             if msg.outgoing {
@@ -1120,20 +1153,23 @@ impl ClientStateCache {
         } else if let Some(forum) = self.forums.get_mut(&msg.chat_id) {
             if let Some(topic_id) = &msg.topic_id {
                 if let Some(topic) = forum.topics.iter_mut().find(|t| t.id == *topic_id) {
-                    topic.last_message_id = Some(msg.id.clone());
+                    before = topic.last_message_id.replace(msg.id.clone());
                     if msg.outgoing {
                         topic.last_read_message_id = Some(msg.id.clone());
                         topic.unread = false;
                         topic.mentions = 0;
                     } else {
                         topic.unread = true;
+                        topic.mentions = topic.mentions.saturating_add(pings.into());
                     }
                 }
             }
             forum.last_message_id = Some(msg.id.clone());
             forum.date = forum.date.max(msg.date);
             forum.unread = forum.topics.iter().any(|t| t.unread && !t.muted);
+            forum.mentions = forum.topics.iter().map(|t| t.mentions).sum();
         }
+        before
     }
 
     /// Updates cached read state on `MESSAGE_ACK`.
@@ -1523,7 +1559,7 @@ mod tests {
         assert_eq!(cache.resolve_route("100", None), ("100".into(), None));
 
         // Incoming message in forum topic marks topic and forum unread.
-        cache.on_message(&Message {
+        let before = cache.on_message(&Message {
             id: "600".into(),
             chat_id: "200".into(),
             topic_id: Some("202".into()),
@@ -1551,7 +1587,11 @@ mod tests {
             unshown: None,
             extras: None,
             app: None,
-        });
+        }, true);
+        assert_eq!(before.as_deref(), Some("500"));
+        // It mentions the account.
+        assert_eq!(cache.forum_topics("200")[0].mentions, 1);
+        assert_eq!(cache.forums.get("200").unwrap().mentions, 1);
         assert!(cache.forum_topics("200")[0].unread);
         assert!(cache.forums.get("200").unwrap().unread);
 

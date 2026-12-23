@@ -12,12 +12,16 @@ export const ForumTopic = Schema.Struct({
   ...TopicInfo.fields,
   pinned: Schema.Boolean,
   unread: Schema.Number,
+  // There may be more unread than `unread` (unreadBadge.ts).
+  unreadAtLeast: Schema.optional(Schema.Boolean),
   // Unread messages that mention this account or reply to it.
   mentions: Schema.Number,
   // Telegram's sort key, larger first; a decimal string.
   order: Schema.String,
   // The topic's newest message.
   last: Schema.optional(ChatLine),
+  // The newest message this account has read: the unread ones follow it.
+  readInbox: Schema.optional(Schema.String),
   // The newest of this account's messages someone has read.
   readOutbox: Schema.String,
   draft: Schema.optional(Schema.String),

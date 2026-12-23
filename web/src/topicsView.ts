@@ -154,8 +154,10 @@ const topicRow = (
                   .class(
                     `flex h-5 min-w-5 items-center justify-center rounded-full px-1.5 text-[11px] font-medium text-tg-primary-text ${topic.muted ? 'bg-tg-badge-muted' : 'bg-tg-primary'}`,
                   )
-                  .attrs({ 'aria-label': `${topic.unread} unread` })
-                  .children(String(topic.unread))
+                  .attrs({
+                    'aria-label': unreadSaid(topic.unread, topic.unreadAtLeast),
+                  })
+                  .children(unreadLabel(topic.unread, topic.unreadAtLeast))
               : topic.pinned
                 ? h.span
                     .class('flex shrink-0 text-tg-muted')

@@ -652,6 +652,7 @@ impl MockNetwork {
             .iter()
             .filter(|m| !m.outgoing && !m.deleted && mid(&m.id).unwrap_or(0) > mark)
             .count() as i32;
+        let (unread, unread_at_least) = State::told_unread(chat, who, unread);
         let kept = chat.room.topics.get(&topic).cloned().unwrap_or_default();
         ForumTopic {
             info: TopicInfo {
@@ -666,9 +667,11 @@ impl MockNetwork {
             },
             pinned: kept.pinned,
             unread,
+            unread_at_least,
             mentions: 0,
             order: messages.last().map_or(0, |m| m.date).to_string(),
             last: messages.last().cloned(),
+            read_inbox: state.mark_of(chat, mark),
             read_outbox: String::new(),
             draft: String::new(),
             muted: kept.muted,

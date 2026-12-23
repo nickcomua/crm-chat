@@ -52,6 +52,7 @@ pub fn preview(id: &str, unread: i32, muted: bool) -> ChatPreview {
         by: None,
         date: 100,
         unread,
+        unread_at_least: false,
         receipt: Receipt::None,
         draft: String::new(),
         photo: None,

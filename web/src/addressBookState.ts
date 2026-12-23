@@ -298,6 +298,9 @@ export const rowFace = <
   return Option.some({
     ...face,
     unread: faces.reduce((sum, one) => sum + one.unread, 0),
+    unreadAtLeast: faces.some(
+      one => one.unread > 0 && one.unreadAtLeast === true,
+    ),
     muted: faces.every(one => one.muted === true),
     markedUnread: faces.some(one => one.markedUnread === true),
     mentions: faces.reduce((sum, one) => sum + (one.mentions ?? 0), 0),

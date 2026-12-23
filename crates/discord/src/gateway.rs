@@ -815,11 +815,13 @@ async fn handle_dispatch(
                 let raw_channel = wire.channel_id.get().to_string();
                 let forum_override = cache.topic_to_forum.get(&raw_channel).cloned();
                 let msg = message_from_wire(&wire, &self_id, forum_override.as_deref());
-                cache.on_message(&msg);
+                let pings = cache.pings_me(&wire, &msg);
+                let after = cache.on_message(&msg, pings);
                 let _ = event_tx.send(LiveEvent::Message {
                     chat_id: msg.chat_id.clone(),
                     topic_id: msg.topic_id.clone(),
                     message: Box::new(msg),
+                    after,
                 });
             }
         }

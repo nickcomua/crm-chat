@@ -615,6 +615,12 @@ impl Client {
             .and_then(|state| state.last_read_message_id.clone())
     }
 
+    /// The newest message of a Dialog or Group, as far as Discord said.
+    pub async fn last_message_id(&self, chat_id: &str) -> Option<String> {
+        let state = self.state.read().await;
+        state.dialogs_and_groups.get(chat_id)?.last_message_id.clone()
+    }
+
     /// The pinned messages of a Dialog, Group, or Forum Topic, newest pinned
     /// first.
     pub async fn pinned_messages(&self, target_id: &str) -> Result<Vec<Message>> {

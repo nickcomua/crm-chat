@@ -428,6 +428,8 @@ export const StoredFace = Schema.Struct({
   // Absent where the row names nobody.
   by: Schema.optional(Schema.String),
   unread: Schema.Number,
+  // There may be more unread than `unread` (unreadBadge.ts).
+  unreadAtLeast: Schema.optional(Schema.Boolean),
   receipt: Schema.Literals(['none', 'sent', 'delivered', 'read']),
   lines: Schema.Array(ChatLine),
   // Paging cursor: the oldest loaded message id. Older pages load before it.
@@ -499,6 +501,7 @@ export type ChatFace = {
   readonly preview: string
   readonly by?: string | undefined
   readonly unread: number
+  readonly unreadAtLeast?: boolean | undefined
   readonly receipt: 'none' | 'sent' | 'delivered' | 'read'
   readonly lines: ReadonlyArray<ChatLine>
   readonly oldestId?: string | undefined
@@ -695,6 +698,9 @@ export const TopicState = Schema.Struct({
   readInbox: Schema.String,
   mentions: Schema.Number,
   muted: Schema.Boolean,
+  // Where the network's client counts them; absent: the page does.
+  unread: Schema.optional(Schema.Number),
+  unreadAtLeast: Schema.optional(Schema.Boolean),
 })
 export type TopicState = typeof TopicState.Type
 

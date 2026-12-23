@@ -34,6 +34,11 @@ pub struct ChatPreview {
     pub by: Option<String>,
     pub date: i32,
     pub unread: i32,
+    /// `unread` is only how many there are at least: the network does not
+    /// say the number, and nobody counted to the end. The page shows "100+",
+    /// or for a 1 a mark without a number.
+    #[serde(rename = "unreadAtLeast", skip_serializing_if = "std::ops::Not::not")]
+    pub unread_at_least: bool,
     pub receipt: Receipt,
     pub draft: String,
     /// The chat photo's small file, for the avatar.

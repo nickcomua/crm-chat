@@ -439,6 +439,7 @@ fn preview(account: &str, chat: &Chat, read_outbox: i64) -> core::ChatPreview {
         }),
         date: seconds(chat.last_activity_ms),
         unread: i32::try_from(chat.unread.max(0)).unwrap_or(i32::MAX),
+        unread_at_least: false,
         receipt: receipt(chat, read_outbox),
         draft: String::new(),
         photo: None,
