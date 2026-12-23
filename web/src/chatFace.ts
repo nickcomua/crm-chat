@@ -475,6 +475,8 @@ export const StoredFace = Schema.Struct({
   badge: Schema.optional(Badge),
   // The SIM card it goes by, where the phone has several (sims.ts).
   sim: Schema.optional(SimCard),
+  // What is written here now goes end-to-end encrypted (carriage.ts).
+  encrypted: Schema.optional(Schema.Boolean),
 })
 export type StoredFace = typeof StoredFace.Type
 
@@ -514,6 +516,7 @@ export type ChatFace = {
   readonly closed?: Closed | undefined
   readonly badge?: Badge | undefined
   readonly sim?: SimCard | undefined
+  readonly encrypted?: boolean | undefined
 }
 
 /** Whether older messages may exist before the loaded ones. */

@@ -254,6 +254,35 @@ impl Relations {
     }
 }
 
+/// By how many messages A wrote in the chat with each.
+#[async_trait]
+impl crm_chat_network::TopPeople for MockNetwork {
+    async fn top_people(&self, id: &str) -> Result<Vec<Person>> {
+        self.read(|state| {
+            Self::signed_in(state, id)?;
+            let mut counted: Vec<(usize, String)> = state
+                .world
+                .chats
+                .values()
+                .filter(|chat| chat.kind == ChatKind::Dialog)
+                .filter_map(|chat| {
+                    let other = chat.members.iter().find(|user| *user != A)?;
+                    let own = chat.messages.iter().filter(|m| m.from == A).count();
+                    (own > 0).then(|| (own, other.clone()))
+                })
+                .collect();
+            counted.sort_by(|x, y| y.cmp(x));
+            counted.dedup_by(|x, y| x.1 == y.1);
+            let who = Who::device(id);
+            Ok(counted
+                .iter()
+                .take(8)
+                .map(|(_, user)| person(state, who, user))
+                .collect())
+        })
+    }
+}
+
 /// The private chat of two users, if there is one.
 pub(crate) fn dialog_key(state: &State, x: &str, y: &str) -> Option<String> {
     let all: Vec<&ChatData> = state

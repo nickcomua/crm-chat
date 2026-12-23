@@ -702,6 +702,7 @@ impl Hub {
             reactions: 0,
             badge: None,
             sim: chat.sim.clone(),
+            encrypted: chat.encrypted && chat.carriage.is_none_or(|way| !way.by_carrier()),
         })
     }
 

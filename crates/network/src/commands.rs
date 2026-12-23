@@ -82,6 +82,7 @@ pub const COMMANDS: &[&str] = &[
     "blocked",
     "unblock",
     "report_spam",
+    "top_people",
     "spam_chats",
     "not_spam",
     "new_chat_timer",
@@ -301,6 +302,10 @@ async fn call(n: &dyn Network, command: &str, a: &Args<'_>) -> Result<Value> {
                 .await?,
         ),
         "unblock" => json(blocked()?.unblock(&a.id()?, &a.text("user")?).await?),
+        "top_people" => {
+            let top = has(n.top_people_of(), v::TOP_PEOPLE)?;
+            json(top.top_people(&a.id()?).await?)
+        }
         "report_spam" => json(spam()?.report_spam(&a.id()?, &a.text("chatId")?).await?),
         "spam_chats" => json(spam()?.spam_chats(&a.id()?).await?),
         "not_spam" => json(spam()?.not_spam(&a.id()?, &a.text("chatId")?).await?),

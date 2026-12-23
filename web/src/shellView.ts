@@ -19,7 +19,12 @@ import {
   startBar,
 } from './bots'
 import { buildLabel } from './build'
-import { carriageMark, carriageStatus, composerHint } from './carriage'
+import {
+  carriageMark,
+  carriageStatus,
+  composerHint,
+  goesEncrypted,
+} from './carriage'
 import { durationLabel, faceFor, facesById, kindStatus } from './chatFace'
 import { timerLabel } from './dates'
 import { deletedMenuItem } from './deletedView'
@@ -1740,7 +1745,18 @@ export const chatShell = (model: Model, h: Html.H<Message>) => {
                                               : carriageStatus(
                                                     face.carriage,
                                                   ) !== ''
-                                                ? carriageStatus(face.carriage)
+                                                ? goesEncrypted(face)
+                                                  ? h.span
+                                                      .class(
+                                                        'tg-encrypted inline-flex items-center gap-1',
+                                                      )
+                                                      .children(
+                                                        lockIcon(h),
+                                                        `${carriageStatus(face.carriage)}, end-to-end encrypted now`,
+                                                      )
+                                                  : carriageStatus(
+                                                      face.carriage,
+                                                    )
                                                 : chat.kind === 'Dialog'
                                                   ? personStatus(model, chat.id)
                                                   : // A topic's forum, or how many comments.

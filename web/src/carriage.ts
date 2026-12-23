@@ -103,6 +103,16 @@ export const carriageMark = (way: Carriage | undefined): string =>
 export const carriageStatus = (way: Carriage | undefined): string =>
   way === undefined ? '' : byCarrier(way) ? 'Text message (SMS/MMS)' : 'RCS'
 
+/**
+ * Whether the chat's next messages go end-to-end encrypted, as the network
+ * says. Nothing through the carrier does, and nothing is said of the
+ * messages already there.
+ */
+export const goesEncrypted = (face: {
+  readonly carriage?: Carriage | undefined
+  readonly encrypted?: boolean | undefined
+}): boolean => face.encrypted === true && !byCarrier(face.carriage)
+
 /** The composer's placeholder: what is about to be sent. */
 export const composerHint = (way: Carriage | undefined): string =>
   way === undefined

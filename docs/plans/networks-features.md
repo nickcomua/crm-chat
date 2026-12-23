@@ -74,12 +74,13 @@ only the next login shows. Every "yes" in its rows is *unverified* until then
 | Google Messages | carrierTexts | yes, *unverified*: "Allow SMS and MMS", off at first; until then RCS only, and an SMS chat shows why it has no message field ([new-networks.md](new-networks.md)) |
 | Google Messages | simCards | yes, *unverified*: where the phone has two or more SIM cards, a chat names its own above the message field and another can be taken for it; an RCS group stays with its number ([new-networks.md](new-networks.md)) |
 | Google Messages | phoneBook | yes, *unverified*: the phone's contacts (names, all numbers; their pictures come with their chats) are kept on this device once "Contacts of …" in Settings → Contacts is on; changes and deletes on the phone follow at once, and are also looked for at every start. Chats and groups use the names whether it is on or not. Nothing about them is sent to anyone unless "Find contacts on …" is on for a network |
+| Google Messages | topPeople | yes, *unverified*: the eight the phone counts (action 28), first in New group |
 | Google Messages | matchContacts | no: every number can be written to |
 | Google Messages | profilePhotos | yes, *unverified*: the picture the phone's contact has (one) |
 | Google Messages | stories, posts, presence, polls | no: SMS/RCS through the phone have none |
 | Google Messages | typing, delete | yes, *unverified* |
 | Google Messages | edit | no: the code of Google's own web page (read 2026-12-22, without a login) sends the phone no action that edits, deletes for everyone or schedules. Edits and deletions made on a phone are shown |
-| Google Messages | forward | later: the kit has no forward yet |
+| Google Messages | forward | no mark of a forward exists there: a message sent on is a new one, by the same way as anything written in that chat, so "Allow SMS and MMS" holds for it (`crates/share`) |
 | Google Chat | markUnread | yes, *unverified*: the read mark moved to just before the newest message |
 | Google Chat | deleteChat, archive, pinChats, mute | later: their requests are not known here |
 | Google Chat | requests | later: Google Chat's "message requests" are not listed yet |

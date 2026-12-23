@@ -294,6 +294,7 @@ pub(crate) fn preview(account: &str, chat: &model::Chat) -> core::ChatPreview {
         closed: chat.closed,
         badge: None,
         sim: None,
+        encrypted: false,
     }
 }
 

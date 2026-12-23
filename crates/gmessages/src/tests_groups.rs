@@ -112,6 +112,7 @@ async fn nobody_without_rcs_is_added_and_no_encryption_is_lost() {
     let joining = setup.network.joining().expect("adding");
     let why = joining.add_member("a", "a:9", "5").await.unwrap_err();
     assert!(why.text().contains("no RCS"), "{why}");
+    assert!(!row(&setup, "a:9").await.encrypted);
     // The group is encrypted from now on.
     setup.fake.becomes(
         wire::Conversation {
@@ -125,6 +126,7 @@ async fn nobody_without_rcs_is_added_and_no_encryption_is_lost() {
         (row(&setup, "a:9").await.title == "Quiet walkers").then_some(())
     })
     .await;
+    assert!(row(&setup, "a:9").await.encrypted);
     let why = joining.add_member("a", "a:9", "6").await.unwrap_err();
     assert!(why.text().contains("encryption"), "{why}");
     assert!(setup
@@ -218,4 +220,15 @@ async fn the_phone_finds_chats_by_who_is_in_them() {
     // The phone is away: what is here is found all the same.
     setup.fake.sleep(true);
     assert_eq!(found("walk").await, ["a:9"]);
+}
+
+#[tokio::test]
+async fn the_phone_says_who_is_written_to_most() {
+    let setup = setup().await;
+    let top = setup.network.top_people_of().expect("topPeople");
+    let people = top.top_people("a").await.unwrap();
+    let names: Vec<&str> = people.iter().map(|one| one.name.as_str()).collect();
+    // The fake phone's last contacts are its busiest.
+    assert_eq!(names, ["Eve", "Dan", "Cat"]);
+    assert!(people.iter().all(|one| one.chat_id.is_none()));
 }

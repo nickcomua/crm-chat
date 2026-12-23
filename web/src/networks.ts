@@ -179,6 +179,8 @@ export const FEATURES = [
   'simCards',
   // The contacts of the phone the account is on, for the app's own.
   'phoneBook',
+  // Whom one writes to most, as the network counts it.
+  'topPeople',
   // The network's own speech recogniser; the app's own works everywhere.
   'speechToText',
   // What may be written in a chat: only admins, no photos, slow mode.
@@ -416,6 +418,7 @@ const ownFeatures: Readonly<Record<Network, ReadonlyArray<Feature>>> = {
         'quickReplies',
         'inviteMembers',
         // And only Google Messages.
+        'topPeople',
         'reportSpam',
         // Its reactions are a list of its own.
         'anyReaction',
@@ -626,6 +629,7 @@ const ownFeatures: Readonly<Record<Network, ReadonlyArray<Feature>>> = {
     'carrierTexts',
     'simCards',
     'phoneBook',
+    'topPeople',
     'moderation',
     'members',
     'editChat',

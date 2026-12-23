@@ -382,6 +382,27 @@ export const newGroupDialog = (model: Model, h: Html.H<Message>) =>
       const chats = (account?.chats ?? []).filter(
         chat => chat.kind === 'Dialog',
       )
+      const top = group.top.flatMap(id => chats.filter(chat => chat.id === id))
+      const rest = chats.filter(chat => !group.top.includes(chat.id))
+      const row = (chat: (typeof chats)[number]) =>
+        h.li.key(chat.id).children(
+          h.label
+            .class(
+              'flex cursor-pointer items-center gap-3 rounded-lg px-2 py-2 text-[15px] hover:bg-tg-hover',
+            )
+            .children(
+              h.input
+                .class('size-[1.1rem] accent-[var(--tg-primary)]')
+                .attrs({ type: 'checkbox' })
+                .prop('checked', group.picked.includes(chat.id))
+                .disabled(group.busy)
+                .on(
+                  'change',
+                  Message.ToggledNewGroupMember({ chatId: chat.id }),
+                ),
+              ...emojiText(chat.title, h),
+            ),
+        )
       return h.div.class(dialogBackdrop).children(
         h.div
           .class(dialogClass)
@@ -435,32 +456,26 @@ export const newGroupDialog = (model: Model, h: Html.H<Message>) =>
               ? h.p
                   .class('m-0 py-2 text-[14px] text-tg-muted')
                   .children('No private chats on this account yet')
-              : h.ul
-                  .class('m-0 min-h-0 flex-1 list-none overflow-y-auto p-0')
-                  .children(
-                    ...chats.map(chat =>
-                      h.li.key(chat.id).children(
-                        h.label
-                          .class(
-                            'flex cursor-pointer items-center gap-3 rounded-lg px-2 py-2 text-[15px] hover:bg-tg-hover',
-                          )
-                          .children(
-                            h.input
-                              .class('size-[1.1rem] accent-[var(--tg-primary)]')
-                              .attrs({ type: 'checkbox' })
-                              .prop('checked', group.picked.includes(chat.id))
-                              .disabled(group.busy)
-                              .on(
-                                'change',
-                                Message.ToggledNewGroupMember({
-                                  chatId: chat.id,
-                                }),
-                              ),
-                            ...emojiText(chat.title, h),
-                          ),
-                      ),
-                    ),
-                  ),
+              : h.div.class('min-h-0 flex-1 overflow-y-auto').children(
+                  top.length === 0
+                    ? null
+                    : h.div
+                        .key('top')
+                        .class('mb-1 border-b border-tg-border pb-1')
+                        .children(
+                          h.div
+                            .class('px-2 pt-1 text-[13px] text-tg-muted')
+                            .children('You write to most'),
+                          h.ul
+                            .class('m-0 list-none p-0')
+                            .attrs({ 'aria-label': 'You write to most' })
+                            .children(...top.map(row)),
+                        ),
+                  h.ul
+                    .key('rest')
+                    .class('m-0 list-none p-0')
+                    .children(...rest.map(row)),
+                ),
             group.error === undefined
               ? null
               : h.p

@@ -929,6 +929,11 @@ pub trait Network: MaybeSendSync {
     fn address_book(&self) -> Option<&dyn PhoneBook> {
         None
     }
+    /// [`TopPeople`] (`topPeople`); named apart from its `top_people`
+    /// method.
+    fn top_people_of(&self) -> Option<&dyn TopPeople> {
+        None
+    }
     /// [`SpeechToText`] (`speechToText`): the network's own recogniser.
     fn speech(&self) -> Option<&dyn SpeechToText> {
         None

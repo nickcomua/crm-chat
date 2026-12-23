@@ -155,11 +155,11 @@ What is left outside that work (protocol facts from the public description):
 |---|---|---|---|---|---|---|---|---|
 | G1 | Notifications while the app is closed | On the phone itself; the website while open | None | unknown: only an on/off setting is described | `pushes` | M | guessing at a Google account | A |
 | G2 | Lines such as "Ann joined", "now RCS", "encrypted" | Grey lines | Not shown | protocol: a status on such messages | new: service lines, [L] | S | none | B |
-| G3 | Lock mark for encrypted chats | A small lock | None | to be found out: which field says it | existing carriage line | S | must never claim more than is known | B |
-| G4 | Forward a message | Yes | None | ours: send again | `Forwards` | S | as SMS it costs money: SMS switch applies | B |
+| G3 | Lock mark for encrypted chats | A small lock | Done [H], against the fake phone: a lock and "RCS, end-to-end encrypted now" under the chat's name, only while the phone says so and the chat goes by RCS. Nothing is said of older messages. Not tried live | protocol: field 24 of a conversation, as Google's page reads it | `ChatPreview::encrypted` | S | must never claim more than is known | B |
+| G4 | Forward a message | Yes, as a new message without a mark | Done: the app sends it again in the other chat (`crates/share`), by the same way as anything written there, so "Allow SMS and MMS" holds for it (every send of `crates/gmessages` passes one gate, tests_carrier.rs) | ours: send again | none: `Forwards` is for networks that mark a forward | S | as SMS it costs money: SMS switch applies | B |
 | G5 | Block and report spam, list of blocked | Yes | Done [H], against the fake phone: a chat's menu, "Blocked people" and "Spam" in the account's settings. Not tried live | protocol: requests 7, 8 and 9 about a conversation, 53 for the blocked, folders 5 and 6 | `BlockedList`, `SpamReports` | S | a report cannot be taken back, and may go to the carrier | C |
 | G6 | Stickers and GIFs | A panel | GIF files only | protocol: sticker lists; GIF search unknown | `Stickers`, [T1] | M | by MMS it costs money | C |
-| G7 | People you write to most | On top of a new chat | None | protocol: `LIST_TOP_CONTACTS` | `People` | S | none | C |
+| G7 | People you write to most | On top of a new chat | Done [H], against the fake phone: on top of New group, those with a chat. Not tried live | protocol: request 28, eight of them as Google's page asks | `TopPeople` | S | none | C |
 | G8 | Our app and Messages for Web side by side | One website at a time | Opening one stops the other | protocol: "tablet mode", used by one public client since December 2026 | none, the login only | M | new kind of session on a real Google account | B |
 
 Wait with these until [H] is done: the same files.

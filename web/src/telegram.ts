@@ -2340,6 +2340,7 @@ export const decodeFace = (value: unknown): Array<StoredFace> => {
       ...(isClosed(closed) ? { closed } : {}),
       ...(isBadge(badge) ? { badge } : {}),
       ...(isSimCard(sim) ? { sim } : {}),
+      ...(value['encrypted'] === true ? { encrypted: true } : {}),
       ...(typeof value['readOutbox'] === 'string'
         ? { readOutbox: value['readOutbox'] }
         : {}),

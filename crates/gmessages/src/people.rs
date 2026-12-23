@@ -23,6 +23,8 @@ const FRESH: Duration = Duration::from_secs(300);
 const PAGES: usize = 200;
 /// People a search answers at most.
 const FOUND: usize = 50;
+/// Of those written to most, as many as Messages for web asks for.
+const TOP: i32 = 8;
 /// Chats whose people's pictures are fetched after connecting, and how many
 /// the phone is asked for at a time.
 const FACES: usize = 50;
@@ -356,6 +358,28 @@ impl Phone {
         let contacts = people.iter().map(|one| of(one, true));
         Ok(contacts
             .chain(met.iter().map(|one| of(one, false)))
+            .collect())
+    }
+
+    /// Whom the phone says one writes to most, as Messages for web asks
+    /// before a new conversation.
+    pub(crate) async fn top(&self) -> Result<Vec<Person>> {
+        self.awake().await?;
+        let answer: wire::TopContacts = self
+            .ask(
+                Action::ListTopContacts,
+                &wire::ListTopContacts { count: TOP },
+            )
+            .await?;
+        let with = private(self.hub.chats()?);
+        let mut seen = HashSet::new();
+        let people = answer.contacts.iter().filter_map(Someone::contact);
+        Ok(people
+            .filter(|one| seen.insert(one.user.clone()))
+            .map(|one| {
+                let chat = with.get(&one.user);
+                one.person(chat)
+            })
             .collect())
     }
 

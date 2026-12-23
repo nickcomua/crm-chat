@@ -210,6 +210,10 @@ impl Client for Guard {
         self.client()?.find_chats(query).await
     }
 
+    async fn top_people(&self) -> Result<Vec<Person>> {
+        self.client()?.top_people().await
+    }
+
     async fn blocked(&self) -> Result<Vec<Named>> {
         self.client()?.blocked().await
     }

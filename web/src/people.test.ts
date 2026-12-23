@@ -13,6 +13,7 @@ import {
   DeleteRequest,
   FindPeople,
   LoadGroupMembers,
+  LoadTopPeople,
   OpenPersonChat,
   Relate,
   asksFirst,
@@ -143,9 +144,15 @@ test('a message request is deleted through answer_request', () => {
 test('New group sends the title and the people picked', () => {
   Effect.gen(function* () {
     const s = yield* Story.make(App, {})
-    s.given(signedIn)
-      .send(Message.ClickedNewGroup())
-      .send(Message.ToggledNewGroupMember({ chatId: 'a:b' }))
+    s.given(signedIn).send(Message.ClickedNewGroup())
+    // Those written to most come first, where the network counts them.
+    expect(pendingArgs(s, 'LoadTopPeople')).toEqual([{ accountId: 'a' }])
+    s.resolve(
+      LoadTopPeople,
+      Message.LoadedTopPeople({ accountId: 'a', chatIds: ['a:b'] }),
+    )
+    expect(Option.getOrThrow(s.model.people.newGroup).top).toEqual(['a:b'])
+    s.send(Message.ToggledNewGroupMember({ chatId: 'a:b' }))
       // No title yet: Create does nothing.
       .send(Message.ClickedCreateGroup())
     expect(pendingArgs(s, 'CreateGroup')).toEqual([])

@@ -103,6 +103,7 @@ static FEATURES: Features = Features {
     carrier_texts: true,
     sim_cards: true,
     phone_book: true,
+    top_people: true,
     buttons: true,
     // "Spam & blocked" of the phone.
     blocked_list: true,
@@ -1357,6 +1358,10 @@ impl Client for Phone {
 
     async fn find_chats(&self, query: &str) -> Result<Vec<String>> {
         self.find(query).await
+    }
+
+    async fn top_people(&self) -> Result<Vec<Person>> {
+        self.top().await
     }
 
     async fn blocked(&self) -> Result<Vec<Named>> {

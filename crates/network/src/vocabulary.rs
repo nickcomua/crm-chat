@@ -84,6 +84,7 @@
 //! | `carrierTexts` | [`CarrierTexts`](crate::CarrierTexts) | yes |
 //! | `simCards` | [`SimCards`](crate::SimCards) | yes |
 //! | `phoneBook` | [`PhoneBook`](crate::PhoneBook) | yes |
+//! | `topPeople` | [`TopPeople`](crate::TopPeople) | yes |
 //! | `speechToText` | [`SpeechToText`](crate::SpeechToText) | yes |
 //! | `writeRules` | [`WriteRules`](crate::WriteRules) | yes |
 //! | `moderation` | [`Moderation`](crate::Moderation) | yes |
@@ -298,6 +299,7 @@ pub const GROUP_MEMBERS: &str = "groupMembers";
 pub const CARRIER_TEXTS: &str = "carrierTexts";
 pub const SIM_CARDS: &str = "simCards";
 pub const PHONE_BOOK: &str = "phoneBook";
+pub const TOP_PEOPLE: &str = "topPeople";
 pub const SPEECH_TO_TEXT: &str = "speechToText";
 pub const WRITE_RULES: &str = "writeRules";
 pub const MODERATION: &str = "moderation";
@@ -536,6 +538,7 @@ pub const ALL: &[&str] = &[
     CARRIER_TEXTS,
     SIM_CARDS,
     PHONE_BOOK,
+    TOP_PEOPLE,
     SPEECH_TO_TEXT,
     WRITE_RULES,
     MODERATION,
@@ -693,6 +696,7 @@ pub const PAGE_FEATURES: &[&str] = &[
     CARRIER_TEXTS,
     SIM_CARDS,
     PHONE_BOOK,
+    TOP_PEOPLE,
     SPEECH_TO_TEXT,
     WRITE_RULES,
     MODERATION,
@@ -934,6 +938,7 @@ impl Capabilities {
             (CARRIER_TEXTS, network.carrier_text().is_some()),
             (SIM_CARDS, network.sims().is_some()),
             (PHONE_BOOK, network.address_book().is_some()),
+            (TOP_PEOPLE, network.top_people_of().is_some()),
             (SPEECH_TO_TEXT, network.speech().is_some()),
             (WRITE_RULES, network.write_rules().is_some()),
             (MODERATION, network.moderation().is_some()),

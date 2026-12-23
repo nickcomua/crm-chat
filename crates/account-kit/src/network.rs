@@ -322,6 +322,10 @@ impl<P: Protocol> Network for Accounts<P> {
         self.protocol.features().phone_book.then_some(self as _)
     }
 
+    fn top_people_of(&self) -> Option<&dyn crm_chat_network::TopPeople> {
+        self.protocol.features().top_people.then_some(self as _)
+    }
+
     fn members_of(&self) -> Option<&dyn crm_chat_network::Members> {
         self.protocol.features().group_changes.then_some(self as _)
     }

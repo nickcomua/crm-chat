@@ -425,6 +425,14 @@ impl<P: Protocol> SimCards for Accounts<P> {
 }
 
 #[async_trait]
+impl<P: Protocol> crm_chat_network::TopPeople for Accounts<P> {
+    async fn top_people(&self, id: &str) -> Result<Vec<Person>> {
+        let top = self.live(id)?.client.top_people().await?;
+        Ok(top.into_iter().map(|one| named(id, one)).collect())
+    }
+}
+
+#[async_trait]
 impl<P: Protocol> PhoneBook for Accounts<P> {
     async fn phone_book(&self, id: &str) -> Result<Vec<ContactMatch>> {
         let mut found = self.live(id)?.client.phone_book().await?;

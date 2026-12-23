@@ -838,6 +838,7 @@ From the vocabulary:
 | `inviteMembers` | an invite for someone who may not be added to a group | `Joining::invites_members` |
 | `simCards` | which of the phone's SIM cards a chat goes by | `SimCards` |
 | `phoneBook` | hand over the contacts of the phone the account is on | `PhoneBook` |
+| `topPeople` | say whom A writes to most | `TopPeople` |
 | `speechToText` | turn a voice or round video message into text on the network's own servers | `SpeechToText` |
 | `stories` | the stories of the people the account sees, watched unseen; reply and react | `Stories` |
 | `postStories` | A's own stories: put one up for chosen people, who saw it, take it down | `OwnStories` |

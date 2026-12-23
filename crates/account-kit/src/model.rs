@@ -62,6 +62,10 @@ pub struct Chat {
     /// The SIM card it goes by, where the phone has more than one.
     #[serde(default)]
     pub sim: Option<SimCard>,
+    /// The network says that what is written here now goes end-to-end
+    /// encrypted, on one with chats that do not.
+    #[serde(default)]
+    pub encrypted: bool,
     /// What the protocol keeps with the chat (its participants, …).
     #[serde(default)]
     pub extra: serde_json::Value,
@@ -91,6 +95,7 @@ impl Chat {
             carriage: None,
             closed: None,
             sim: None,
+            encrypted: false,
             extra: serde_json::Value::Null,
         }
     }

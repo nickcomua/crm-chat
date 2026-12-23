@@ -77,6 +77,7 @@ pub fn preview(id: &str, unread: i32, muted: bool) -> ChatPreview {
         read_inbox: String::new(),
         reactions: 0,
         sim: None,
+        encrypted: false,
     }
 }
 
@@ -402,6 +403,9 @@ impl Network for Everything {
         Some(self)
     }
     fn address_book(&self) -> Option<&dyn PhoneBook> {
+        Some(self)
+    }
+    fn top_people_of(&self) -> Option<&dyn TopPeople> {
         Some(self)
     }
     fn speech(&self) -> Option<&dyn SpeechToText> {
@@ -1562,6 +1566,13 @@ impl OwnPhotos for Everything {
         Err(no())
     }
     async fn delete_chat_photo(&self, _: &str, _: &str, _: &str) -> Result<PhotoPage> {
+        Err(no())
+    }
+}
+
+#[async_trait]
+impl TopPeople for Everything {
+    async fn top_people(&self, _: &str) -> Result<Vec<Person>> {
         Err(no())
     }
 }

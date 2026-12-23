@@ -286,6 +286,7 @@ pub const COMMANDS: &[&str] = &[
     "blocked",
     "unblock",
     "report_spam",
+    "top_people",
     "spam_chats",
     "not_spam",
     "new_chat_timer",

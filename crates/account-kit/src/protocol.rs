@@ -88,6 +88,8 @@ pub struct Features {
     pub sim_cards: bool,
     /// The phone the account is on hands over its contacts.
     pub phone_book: bool,
+    /// The network counts whom the account writes to most.
+    pub top_people: bool,
     /// Messages may have buttons the network is told of.
     pub buttons: bool,
     /// The network lists whom the account blocked; [`Client::relate`] lets
@@ -129,6 +131,7 @@ impl Features {
         carrier_texts: false,
         sim_cards: false,
         phone_book: false,
+        top_people: false,
         buttons: false,
         blocked_list: false,
         report_spam: false,
@@ -432,6 +435,11 @@ pub trait Client: Send + Sync {
     async fn find_chats(&self, query: &str) -> Result<Vec<String>> {
         let _ = query;
         Ok(Vec::new())
+    }
+
+    /// Whom the account writes to most ([`Features::top_people`]).
+    async fn top_people(&self) -> Result<Vec<Person>> {
+        Err(Error::unsupported(v::TOP_PEOPLE))
     }
 
     /// Whom the account blocked ([`Features::blocked_list`]).

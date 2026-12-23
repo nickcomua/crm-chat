@@ -1367,6 +1367,14 @@ impl World {
                 }
                 .encode_to_vec()
             }
+            28 => {
+                let ask = wire::ListTopContacts::decode(&body[..]).unwrap();
+                let count = usize::try_from(ask.count).unwrap();
+                wire::TopContacts {
+                    contacts: self.contacts.iter().rev().take(count).cloned().collect(),
+                }
+                .encode_to_vec()
+            }
             49 => {
                 let ask = wire::FindConversations::decode(&body[..]).unwrap();
                 let query = ask.query.to_lowercase();

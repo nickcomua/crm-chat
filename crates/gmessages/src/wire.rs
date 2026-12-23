@@ -217,6 +217,7 @@ pub enum Action {
     AskRcs = 26,
     /// Fetches an MMS that waits at the carrier.
     FetchMessage = 27,
+    ListTopContacts = 28,
     /// Pictures of contacts, by the contact's id.
     ContactFaces = 29,
     FullSizeImage = 36,
@@ -392,6 +393,18 @@ pub struct NewName {
 pub struct Block {
     #[prost(int32, tag = "2")]
     pub place: i32,
+}
+
+#[derive(Clone, PartialEq, Message)]
+pub struct ListTopContacts {
+    #[prost(int32, tag = "1")]
+    pub count: i32,
+}
+
+#[derive(Clone, PartialEq, Message)]
+pub struct TopContacts {
+    #[prost(message, repeated, tag = "1")]
+    pub contacts: Vec<Contact>,
 }
 
 /// Asks whom the phone blocked; a count of 0 is not sent and means all.

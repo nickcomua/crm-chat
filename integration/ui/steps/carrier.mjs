@@ -11,6 +11,13 @@ const ALLOW = 'Allow SMS and MMS'
 const open = w => w.page.getByRole('region', { name: 'Open chat', exact: true })
 const field = w => open(w).getByRole('textbox', { name: 'Message', exact: true })
 
+const calledEncrypted = (w, yes) =>
+  eventually(
+    DEFAULT,
+    async () => (await w.page.locator('.tg-encrypted').filter({ hasText: 'end-to-end encrypted now' }).count()) > 0 === yes,
+    yes ? 'the chat is called encrypted' : 'the chat is not called encrypted',
+  )
+
 const goes = async (w, body) => w.second.world('carriage', { chat: 'direct', ...body })
 
 const allowed = async (w, on) =>
@@ -53,6 +60,9 @@ export const carrier = [
   ['the Google Messages chat with B goes by RCS', async w => goes(w, { carriage: 'Rcs' })],
   ["RCS is turned off on A's phone", async w => w.second.world('rcs', { on: false })],
   ["RCS is turned on on A's phone", async w => w.second.world('rcs', { on: true })],
+  ['the Google Messages chat with B is encrypted from now on', async w => goes(w, { carriage: 'Rcs', encrypted: true })],
+  ['the chat is called encrypted', async w => calledEncrypted(w, true)],
+  ['the chat is not called encrypted', async w => calledEncrypted(w, false)],
   ['the Google Messages chat with B takes no answers', async w => goes(w, { carriage: 'Sms', noReplies: true })],
   [
     'A opens the Google Messages chat with B',
