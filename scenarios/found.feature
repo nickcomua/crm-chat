@@ -85,6 +85,7 @@ Feature: What A finds again, and sets for itself
 
   @needs:groupEvents @needs:makeEvents @needs:groupModeration
   Scenario: A plans something with a group, and says whether it comes
+    Given A and B are in the group "Test group"
     When A plans the event "Test supper" at "The old mill" in the group "Test group"
     Then the group "Test group" plans "Test supper" at "The old mill"
     And B finds "Test supper" among the plans of the group "Test group"

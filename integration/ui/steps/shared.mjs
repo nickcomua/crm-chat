@@ -2203,6 +2203,8 @@ export const pollBubble = async (w, question) => {
 const vote = async (w, question, options) => {
   const bubble = await pollBubble(w, question)
   const at = w.bubbleLocator(bubble.id)
+  // A poll on its way takes no votes: its options come once it is sent.
+  await at.getByRole('checkbox').or(at.getByRole('radio')).first().waitFor({ timeout: DEFAULT })
   // Several answers are ticked and sent together, one answer votes at once.
   const several = (await at.getByRole('button', { name: 'Vote', exact: true }).count()) > 0
   for (const option of options) {
