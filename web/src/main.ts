@@ -6928,7 +6928,11 @@ export const update = AppDef.update({
   Translated: ($, { key, text }) =>
     $.evolve({ translations: t => ({ ...t, [key]: text }) }),
   // A reply's quote: to the quoted message, loading around it if needed.
-  ClickedQuote: ($, { chatId, messageId }) => jumpTo($, chatId, messageId),
+  // One without an id is deleted, or in a chat others do not see.
+  ClickedQuote: ($, { chatId, messageId }) =>
+    messageId === ''
+      ? $.evolve({ notice: 'This message cannot be opened from here' })
+      : jumpTo($, chatId, messageId),
   ClickedShowEarlier: ($, { key }) =>
     $.evolve({
       shownEarlier: shown =>
