@@ -138,6 +138,7 @@
     "capabilities": [
       "anyReaction",
       "blocking",
+      "chatThemes",
       "delete",
       "deleteChat",
       "deleteForAll",

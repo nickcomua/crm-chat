@@ -10,6 +10,7 @@ use crate::meta::graphql::Operation;
 pub mod chats;
 pub mod groups;
 pub mod stickers;
+pub mod themes;
 
 /// The chat list's first page (the main folder) and the sync cursor.
 pub const INBOX: Operation = Operation {
@@ -1031,7 +1032,12 @@ pub enum Mutation {
         thread_fbid: String,
         is_pinned: bool,
     },
-    /// Messages pinned in a chat, or their pins taken off, by anyone.
+    /// A chat has another theme, for everyone in it.
+    SlideUQPPUpdateThreadTheme {
+        thread_fbid: String,
+        #[serde(default, deserialize_with = "lenient")]
+        theme_data: Option<themes::ThemeData>,
+    },
     /// A group has other admins now. It names some, but not what became of
     /// them.
     SlideUQPPGenericMapAdminsKeyMutation {
@@ -1039,6 +1045,7 @@ pub enum Mutation {
         #[serde(default, deserialize_with = "lenient")]
         message: Option<Box<SlideMessage>>,
     },
+    /// Messages pinned in a chat, or their pins taken off, by anyone.
     SlideUQPPPinUnpinMessage {
         thread_fbid: String,
         #[serde(default, deserialize_with = "lenient")]

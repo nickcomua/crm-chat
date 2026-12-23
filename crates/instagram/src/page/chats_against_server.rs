@@ -158,7 +158,8 @@ async fn up_to_three_messages_are_pinned_and_the_oldest_makes_room() {
     );
 
     for text in ["one", "two", "three"] {
-        let pin = accounts.set_message_pinned("acc", "acc:1000", &id(text), true);
+        let message = id(text);
+        let pin = accounts.set_message_pinned("acc", "acc:1000", &message, true);
         pin.await.unwrap();
     }
     assert_eq!(pinned(&accounts).await, ["three", "two", "one"]);
@@ -588,6 +589,48 @@ async fn a_gif_is_searched_for_and_sent() {
         kept.media.as_ref().unwrap().kind,
         core::MediaKind::Animation
     );
+    over(root, accounts).await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_chat_has_a_theme_of_instagrams() {
+    let (root, server, accounts) = with_a_group().await;
+    let theirs = async || accounts.chat_theme("acc", "acc:1001").await.unwrap();
+    // The usual look is no theme, and one answer has all there is to know.
+    assert_eq!(theirs().await, None);
+    let all = accounts.chat_themes("acc").await.unwrap();
+    let names: Vec<_> = all.iter().map(|theme| theme.name.as_str()).collect();
+    assert_eq!(names, ["Ocean", "Plain"]);
+    assert_eq!(all[0].day.mine, ["#112233", "#445566"]);
+    assert_eq!(all[0].day.accent, "#445566");
+    assert_eq!(all[0].night.accent, "#aabbcc");
+    assert_eq!(all[1].night, all[1].day);
+    let calls = server.calls();
+    assert_eq!(calls.len(), 1, "{calls:?}");
+    assert_eq!(calls[0].1, json!({"threadId": "1001"}));
+
+    let set = async |theme| accounts.set_chat_theme("acc", "acc:1001", theme).await;
+    set(Some("501")).await.unwrap();
+    assert_eq!(theirs().await.as_deref(), Some("501"));
+    let calls = server.calls();
+    assert_eq!(calls.len(), 1, "{calls:?}");
+    let asked = json!({"ig_thread_igid": "legacy-1001", "theme_id": "501"});
+    assert_eq!(calls[0].1, asked);
+    // One Instagram does not offer is not asked of it.
+    assert!(set(Some("7")).await.is_err());
+    assert!(server.calls().is_empty());
+    set(None).await.unwrap();
+    assert_eq!(theirs().await, None);
+
+    // The other one chose another.
+    server.calls();
+    let theme = json!({"theme_data": {"theme_id": "504"}});
+    server.tell("SlideUQPPUpdateThreadTheme", "1001", theme);
+    until("their theme", async || {
+        theirs().await.as_deref() == Some("504")
+    })
+    .await;
+    assert!(server.calls().is_empty());
     over(root, accounts).await;
 }
 

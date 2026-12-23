@@ -1442,6 +1442,13 @@ impl Client {
                 thread_fbid,
                 is_pinned,
             } => (thread_fbid, Some(ChatChange::Pinned(is_pinned)), None),
+            api::Mutation::SlideUQPPUpdateThreadTheme {
+                thread_fbid,
+                theme_data,
+            } => {
+                let theme = theme_data.and_then(|theme| theme.theme_id);
+                (thread_fbid, Some(ChatChange::Themed(theme)), None)
+            }
             api::Mutation::SlideUQPPGenericMapAdminsKeyMutation {
                 thread_fbid,
                 message,

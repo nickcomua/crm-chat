@@ -41,6 +41,7 @@ mod push;
 pub mod resume;
 mod store;
 mod stream;
+mod themes;
 mod thrift;
 mod typing;
 

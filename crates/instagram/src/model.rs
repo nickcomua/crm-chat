@@ -128,6 +128,8 @@ impl Chat {
             ChatChange::Admins => self.admins = None,
             ChatChange::Muted(muted) => self.muted = muted,
             ChatChange::Pinned(pinned) => self.pinned = pinned,
+            // The list shows none; `page::themes` keeps it.
+            ChatChange::Themed(_) => {}
         }
         if self.untitled {
             self.title = Self::named_by(&self.members);
@@ -150,6 +152,8 @@ pub enum ChatChange {
     Admins,
     Muted(bool),
     Pinned(bool),
+    /// By the theme's id.
+    Themed(Option<String>),
 }
 
 /// A page of the chat list; `cursor` fetches the next one.

@@ -51,6 +51,7 @@ use crm_chat_network::{
 mod chats;
 mod groups;
 mod stickers;
+mod themes;
 
 use crate::page::{valid_id, Accounts, LinkTarget};
 use crate::{BrowserIdentity, Cookie, CookieJar, REQUIRED_COOKIES};
@@ -452,6 +453,10 @@ impl Network for Accounts {
     }
 
     fn translation(&self) -> Option<&dyn Translate> {
+        Some(self)
+    }
+
+    fn chat_looks(&self) -> Option<&dyn crm_chat_network::ChatThemes> {
         Some(self)
     }
 
@@ -901,6 +906,7 @@ mod tests {
                 "suggestMentions",
                 "anyReaction",
                 "gifs",
+                "chatThemes",
                 "manyPins"
             ]
         );

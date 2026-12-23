@@ -28,6 +28,7 @@ mod mentions;
 mod people;
 mod presence;
 mod stickers;
+mod themes;
 mod typing;
 
 #[cfg(test)]
@@ -422,6 +423,7 @@ struct Live {
     typists: typing::Typists,
     /// Who is active now, and whether this account shows as it.
     activity: Arc<presence::Activity>,
+    looks: themes::Looks,
     /// Held while a chat's newest messages are read, so that its pins,
     /// asked for at the same time, come with them.
     reading: tokio::sync::Mutex<()>,
@@ -850,6 +852,7 @@ impl Live {
             pins: Mutex::default(),
             typists: Mutex::default(),
             activity: Arc::default(),
+            looks: themes::Looks::default(),
             reading: tokio::sync::Mutex::default(),
             shares: Mutex::new(HashMap::new()),
             usernames: Mutex::new(HashMap::new()),
@@ -1521,6 +1524,10 @@ impl Live {
                 self.preview_of(&chat_id).into_iter().collect()
             }
             model::LiveEvent::Chat { chat_id, change } => {
+                if let model::ChatChange::Themed(theme) = change {
+                    self.themed(&chat_id, theme);
+                    return Vec::new();
+                }
                 if let Some(chat) = lock(&self.overview).chat_mut(&chat_id) {
                     chat.change(change);
                 }
