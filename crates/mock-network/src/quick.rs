@@ -77,13 +77,12 @@ pub(crate) fn world_op(network: &MockNetwork, op: &str, body: &Value) -> Option<
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::Pose;
     use crm_chat_network::Network;
 
     #[tokio::test]
     async fn a_reply_is_kept_changed_and_deleted() {
         let root = std::env::temp_dir().join(format!("crm-chat-mock-quick-{}", std::process::id()));
-        let network = MockNetwork::posing_as(root.clone(), Pose::WhatsApp);
+        let network = MockNetwork::posing_as(root.clone(), crm_chat_core::Network::WhatsApp);
         network.restore().await.expect("restored");
         let replies = network.keeps_replies().expect("quick replies");
         let mut reply = QuickReply {

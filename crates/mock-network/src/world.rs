@@ -1901,7 +1901,7 @@ impl State {
         let told = content.service.is_some();
         // The others' links have their cards too; A's are dressed as A chose.
         if who.account.is_none() && content.link_preview.is_none() {
-            content.link_preview = crate::extras::card_of(&content.text, None);
+            content.link_preview = self.card(&content.text, None);
         }
         if self.world.chats.contains_key(key) && !told {
             self.open_for(key, who)?;

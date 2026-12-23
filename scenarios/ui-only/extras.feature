@@ -66,6 +66,13 @@ Feature: What some messages carry besides text and media
     And A sees the card "Paid media: Behind the scenes" that says "50 Stars to unlock"
     And no card has a button to pay with
 
+  Scenario: A shared story and a giveaway are cards to look at
+    Given B sends A the story of "Ann" and a giveaway of "3 months of Premium"
+    And A has the chat with B open
+    Then A sees the card "Story: Ann"
+    And A sees the card "Giveaway: Giveaway" that says "3 months of Premium"
+    And no card has a button to pay with
+
   @needs:checklists
   Scenario: A ticks a task and adds one
     Given B sends a checklist "Trip" with the tasks "Tent, Map"
