@@ -3187,7 +3187,7 @@ impl Joining for MockNetwork {
     }
 
     fn makes_channels(&self) -> bool {
-        true
+        self.has(v::NEW_CHANNEL)
     }
 
     async fn membership(&self, id: &str, chat_id: &str) -> Result<Membership> {

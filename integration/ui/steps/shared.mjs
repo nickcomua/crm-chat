@@ -584,12 +584,16 @@ export const shared = [
   [
     "A sends the first sticker of A's own packs to {chat}",
     async (w, a) => {
+      // Where packs are added, the mock's A starts with none.
+      await w.world('add_pack', {})
       await w.open(a.chat(0))
       await w.page.getByRole('button', { name: 'Emoji', exact: true }).click()
       await w.page.getByRole('tab', { name: 'Stickers', exact: true }).first().click()
       // The first tabs are the app's own (recent, saved): a network's pack is
-      // the last one's.
-      await w.page.getByRole('tablist', { name: 'Sticker packs' }).getByRole('tab').last().click()
+      // the last one's, once the packs are here.
+      const tabs = w.page.getByRole('tablist', { name: 'Sticker packs' }).getByRole('tab')
+      await tabs.nth(2).waitFor({ timeout: DEFAULT })
+      await tabs.last().click()
       await w.page.locator('[role=tablist][aria-label="Sticker packs"] + div button[aria-label^="Sticker "]').first().click()
     },
   ],
