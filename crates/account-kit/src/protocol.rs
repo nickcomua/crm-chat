@@ -245,6 +245,7 @@ pub(crate) enum Shown {
 pub struct LoginDesk {
     pub(crate) dir: PathBuf,
     pub(crate) shown: watch::Sender<Option<Shown>>,
+    pub(crate) beside: bool,
 }
 
 impl LoginDesk {
@@ -252,6 +253,12 @@ impl LoginDesk {
     /// answers.
     pub fn dir(&self) -> &Path {
         &self.dir
+    }
+
+    /// The login is to work while the network's own website is open too
+    /// ([`crm_chat_network::Network::logs_in_beside`]).
+    pub fn beside(&self) -> bool {
+        self.beside
     }
 
     /// The QR code to scan now; a later one replaces it.

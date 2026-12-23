@@ -212,6 +212,14 @@ pub trait Network: MaybeSendSync {
         let _ = (id, account);
     }
 
+    /// Says, before [`Self::begin_login`], whether the login `id` is to be
+    /// one that works while the network's own website is open too, for a
+    /// network that has only one website at a time (Google Messages). By
+    /// default nothing: such networks need no other kind of login.
+    fn logs_in_beside(&self, id: &str, beside: bool) {
+        let _ = (id, beside);
+    }
+
     /// Answers the step the network asked for (a code, a password); answers
     /// the next step. Networks that never ask answer an error.
     async fn submit(&self, id: &str, input: LoginInput) -> Result<AuthStep>;

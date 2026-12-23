@@ -97,6 +97,8 @@ struct Account {
     agreed: Option<Agreed>,
     /// The request the person's choice answers, and its attempt.
     asks: Option<(String, String)>,
+    /// How the app says it is listed: whether as a tablet, and the kind.
+    listed: Option<(bool, i32)>,
     attempt: String,
     cancelled: Vec<String>,
     logged_out: usize,
@@ -472,6 +474,10 @@ impl Fake {
     }
 
     /// The emoji the person should tap; `None` while the phone asks for none.
+    pub fn listed(&self) -> Option<(bool, i32)> {
+        self.world().account.listed
+    }
+
     pub fn emoji(&self) -> Option<String> {
         let world = self.world();
         world.account.asks.as_ref()?;
@@ -943,7 +949,9 @@ impl World {
             return self.account.cancelled.push(gone.attempt);
         }
         let ask = wire::PairAsk::decode(&request.plain[..]).unwrap();
-        assert!(ask.browser.unwrap().user_agent.contains("the login window"));
+        let browser = ask.browser.unwrap();
+        assert!(browser.user_agent.contains("the login window"));
+        self.account.listed = Some((browser.tablet, browser.device));
         let first = request.action == Action::PairFirst as i32;
         if let Some((at_once, why)) = self.account.turns_down {
             if at_once == first {

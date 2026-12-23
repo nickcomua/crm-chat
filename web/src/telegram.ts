@@ -2415,6 +2415,9 @@ export const pollAccount = async (id: string): Promise<AuthResult> =>
  * `again` is the account whose person logs in again: Messenger and Instagram
  * then open their page in the browser that account used, and take no other
  * person's login from it.
+ *
+ * `beside`: a login that works while the network's own website is open too
+ * (Google Messages).
  */
 export const beginNetworkLogin = async (
   network: Exclude<Network, 'telegram'>,
@@ -2423,6 +2426,7 @@ export const beginNetworkLogin = async (
   keys?: ReadonlyArray<string>,
   again?: string,
   phone?: string,
+  beside?: boolean,
 ): Promise<AuthResult> => {
   accountNetworks.set(id, network)
   return decodeAuth(
@@ -2436,6 +2440,7 @@ export const beginNetworkLogin = async (
             },
           }),
       ...(again !== undefined && { again }),
+      ...(beside === true && { beside }),
     }),
   )
 }

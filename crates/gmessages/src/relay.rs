@@ -333,8 +333,9 @@ impl Relay {
 
     // Pairing.
 
-    /// How the phone lists this computer.
-    pub fn describe(&self) -> wire::Browser {
+    /// How the phone lists this computer: as a web page, or `beside` one, as
+    /// a tablet.
+    pub fn describe(&self, beside: bool) -> wire::Browser {
         let system = match self.platform {
             Platform::Windows => "Windows",
             Platform::MacOs => "macOS",
@@ -349,7 +350,8 @@ impl Relay {
                 1
             },
             system: system.to_owned(),
-            device: 1,
+            tablet: beside,
+            device: if beside { 2 } else { 1 },
         }
     }
 

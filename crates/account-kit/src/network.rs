@@ -60,6 +60,10 @@ impl<P: Protocol> Network for Accounts<P> {
         Accounts::logs_in_again(self, id, account);
     }
 
+    fn logs_in_beside(&self, id: &str, beside: bool) {
+        Accounts::logs_in_beside(self, id, beside);
+    }
+
     async fn submit(&self, _id: &str, _input: LoginInput) -> Result<AuthStep> {
         Err(Error::new("This login asks for no code here"))
     }

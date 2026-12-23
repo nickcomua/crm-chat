@@ -42,7 +42,11 @@ pub struct Browser {
     pub browser: i32,
     #[prost(string, tag = "3")]
     pub system: String,
-    /// 1: a web page.
+    /// In Google's app for tablets, which is the same page.
+    #[prost(bool, tag = "5")]
+    pub tablet: bool,
+    /// 1: a web page, 2: a tablet. A phone keeps one web page connected at a
+    /// time, and two tablets beside it.
     #[prost(int32, tag = "6")]
     pub device: i32,
 }

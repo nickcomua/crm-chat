@@ -446,6 +446,44 @@ const googleMessagesEmoji = (emoji: string, h: Html.H<Message>) => {
 }
 
 /**
+ * The phone keeps one website connected at a time, and tablets beside it:
+ * the login as a tablet leaves Messages for web usable.
+ */
+const besideWeb = (
+  model: Model,
+  login: Login & { readonly _tag: 'Network' },
+  h: Html.H<Message>,
+) => {
+  const beside = login.beside === true
+  return h.div.class('flex w-full flex-col items-center gap-2').children(
+    beside
+      ? h.p
+          .class(noteClass)
+          .children(
+            'Your phone will list this app as a tablet, so Messages for web can stay open beside it. Not yet tried with a real phone.',
+          )
+      : null,
+    h.button
+      .class(linkClass)
+      .attrs({ type: 'button' })
+      .disabled(model.status === 'Busy')
+      .on(
+        'click',
+        Message.ClickedNetwork({
+          network: login.network,
+          method: 'Window',
+          beside: !beside,
+        }),
+      )
+      .children(
+        beside
+          ? 'Log in as a website instead'
+          : 'I also use Messages for web: log in as a tablet instead',
+      ),
+  )
+}
+
+/**
  * Google Messages: the person logs in to Google on its own page, in a
  * window, then picks on the phone the emoji shown here (crates/gmessages).
  */
@@ -475,6 +513,7 @@ const googleMessagesLogin: LoginView = (model, h) => {
           )
           .children('Try again')
       : null,
+    login.emoji === undefined || failed ? besideWeb(model, login, h) : null,
   )
 }
 

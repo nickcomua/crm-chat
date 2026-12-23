@@ -86,6 +86,8 @@ pub struct Accounts<P> {
     failed: Mutex<HashMap<String, Error>>,
     /// The accounts the person logs in again for, by the login's id.
     again: Mutex<HashMap<String, String>>,
+    /// The logins that are to work beside the network's website.
+    beside: Mutex<HashSet<String>>,
     /// The logins that renewed an account here, by the id each had.
     renewed: Mutex<HashMap<String, String>>,
     /// Opening, logging in and out happen one at a time.
@@ -208,6 +210,7 @@ impl<P: Protocol> Accounts<P> {
             logins: Mutex::default(),
             failed: Mutex::default(),
             again: Mutex::default(),
+            beside: Mutex::default(),
             renewed: Mutex::default(),
             gate: tokio::sync::Mutex::default(),
         }
@@ -380,6 +383,15 @@ impl<P: Protocol> Accounts<P> {
         lock(&self.again).insert(id.to_owned(), account.to_owned());
     }
 
+    pub fn logs_in_beside(&self, id: &str, beside: bool) {
+        let mut all = lock(&self.beside);
+        if beside {
+            all.insert(id.to_owned());
+        } else {
+            all.remove(id);
+        }
+    }
+
     /// Forgets the login `id`, and what is known of how it went.
     fn give_up(&self, id: &str) {
         if let Some(login) = lock(&self.logins).remove(id) {
@@ -470,6 +482,7 @@ impl<P: Protocol> Accounts<P> {
         let _gate = self.gate.lock().await;
         self.give_up(id);
         lock(&self.again).remove(id);
+        lock(&self.beside).remove(id);
         let live = lock(&self.live).remove(id);
         if let Some(live) = live {
             match tokio::time::timeout(LOGOUT_WAIT, live.client.logout()).await {
@@ -511,7 +524,11 @@ impl<P: Protocol> Accounts<P> {
         }
         files::private_dir(&dir)?;
         let (sender, mut shown) = watch::channel(None);
-        let desk = LoginDesk { dir, shown: sender };
+        let desk = LoginDesk {
+            dir,
+            shown: sender,
+            beside: lock(&self.beside).contains(id),
+        };
         let protocol = Arc::clone(&self.protocol);
         // On its own, so it goes on between polls.
         let task = tokio::spawn(async move { protocol.login(method, desk).await });
@@ -592,6 +609,7 @@ impl<P: Protocol> Accounts<P> {
             None => self.start(id).await?,
         };
         lock(&self.again).remove(id);
+        lock(&self.beside).remove(id);
         let id = renewed.as_deref().unwrap_or(id);
         Ok(AuthStep::Authorized {
             account: self.account(id, &live)?,
@@ -622,7 +640,11 @@ impl<P: Protocol> Accounts<P> {
             files::private_dir(&dir)?;
             let waiting = Shown::Emoji(String::new());
             let (sender, shown) = watch::channel(Some(waiting.clone()));
-            let desk = LoginDesk { dir, shown: sender };
+            let desk = LoginDesk {
+                dir,
+                shown: sender,
+                beside: lock(&self.beside).contains(id),
+            };
             let protocol = Arc::clone(&self.protocol);
             let task = tokio::spawn(async move { protocol.after_window(login, desk).await });
             lock(&self.logins).insert(id.to_owned(), Login { shown, task });

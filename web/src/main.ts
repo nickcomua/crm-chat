@@ -1124,9 +1124,10 @@ export const BeginNetworkLogin = Command.make(
       keys: Schema.optional(LoginKeys),
       again: Schema.optional(Schema.String),
       phone: Schema.optional(Secret),
+      beside: Schema.optional(Schema.Boolean),
     },
   },
-  ({ network, method, keys, again, phone }) =>
+  ({ network, method, keys, again, phone, beside }) =>
     Effect.gen(function* () {
       const random = yield* SecureRandom.SecureRandom
       const id = yield* random.uuidV4()
@@ -1146,6 +1147,7 @@ export const BeginNetworkLogin = Command.make(
                 : keys?.map(Redacted.value),
               again,
               phone === undefined ? undefined : Redacted.value(phone),
+              beside,
             ),
       )
     }).pipe(
@@ -4092,10 +4094,12 @@ const chooseNetwork = (
     network,
     method,
     again,
+    beside,
   }: {
     readonly network: Network
     readonly method?: LoginMethod | undefined
     readonly again?: string | undefined
+    readonly beside?: boolean | undefined
   },
 ): Component.Step<Model, Message, never> => {
   const { model } = $
@@ -4114,9 +4118,15 @@ const chooseNetwork = (
       (model.login._tag === 'Network' && retrying
         ? model.login.again
         : undefined)
+    const aside =
+      beside ??
+      (model.login._tag === 'Network' && retrying
+        ? model.login.beside
+        : undefined)
     const way = {
       ...(method === undefined ? {} : { method }),
       ...(who === undefined ? {} : { again: who }),
+      ...(aside === undefined ? {} : { beside: aside }),
     }
     const next = $.evolve({
       login: Login.Network({ network, ...way }),

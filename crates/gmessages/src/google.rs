@@ -222,6 +222,8 @@ struct Attempt {
     session: Session,
     id: String,
     begun: i64,
+    /// To be connected while Messages for web is.
+    beside: bool,
     /// The phone knows of it, and has not ended it.
     open: AtomicBool,
 }
@@ -254,7 +256,7 @@ impl Attempt {
         let first = action == Action::PairFirst;
         let ask = wire::PairAsk {
             attempt: self.id.clone(),
-            browser: Some(self.relay.describe()),
+            browser: Some(self.relay.describe(self.beside)),
             begun: self.begun,
             handshake: handshake.to_vec(),
             emoji_revision: if first { emoji::REVISION } else { 0 },
@@ -571,6 +573,7 @@ async fn shake_hands(
         session: session.clone(),
         id: new_id(),
         begun: now(),
+        beside: desk.beside(),
         open: AtomicBool::new(true),
     };
     let first = attempt
