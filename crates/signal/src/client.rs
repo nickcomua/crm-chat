@@ -417,6 +417,17 @@ impl Client for SignalClient {
             .await
     }
 
+    /// A group's admin may.
+    async fn may_delete_others(&self, chat: &str) -> Result<bool> {
+        let chat = chat.to_owned();
+        self.on(move |worker| async move {
+            // Not in a group that this account has left.
+            let rights = worker.rights(&worker.thread(&chat)?).await;
+            Ok(rights.ok().flatten().is_some_and(|rights| rights.admin))
+        })
+        .await
+    }
+
     async fn delete(&self, messages: &[Message], everyone: bool) -> Result<()> {
         let messages = messages.to_vec();
         self.on(move |worker| async move { worker.delete(&messages, everyone).await })
@@ -882,6 +893,21 @@ impl Worker {
                 Some(message) => self.forget(&message),
                 None => Ok(()),
             },
+            Fact::TakenOut {
+                thread,
+                admin,
+                author,
+                target,
+            } => {
+                let rights = self.rights_of(&thread, admin).await?;
+                if !rights.is_some_and(|rights| rights.admin) {
+                    return Ok(());
+                }
+                match self.target(target, author)? {
+                    Some(message) if message.chat == chat_id(&thread) => self.forget(&message),
+                    _ => Ok(()),
+                }
+            }
             Fact::Reacted {
                 who,
                 author,
@@ -1466,9 +1492,14 @@ impl Worker {
             return Ok(());
         };
         if everyone {
-            for (time, _) in targets {
+            for (time, author) in targets {
+                let own = author == self.me;
                 let data = DataMessage {
-                    delete: Some(data_message::Delete {
+                    delete: own.then_some(data_message::Delete {
+                        target_sent_timestamp: Some(time),
+                    }),
+                    admin_delete: (!own).then(|| data_message::AdminDelete {
+                        target_author_aci_binary: Some(author.as_bytes().to_vec()),
                         target_sent_timestamp: Some(time),
                     }),
                     ..Default::default()

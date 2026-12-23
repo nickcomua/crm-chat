@@ -567,6 +567,10 @@ impl Client for FakeClient {
         Ok(())
     }
 
+    async fn may_delete_others(&self, chat: &str) -> Result<bool> {
+        Ok(chat == "g" && self.hub.me() == "a")
+    }
+
     async fn delete(&self, messages: &[Message], everyone: bool) -> Result<()> {
         if let (true, Some(first)) = (everyone, messages.first()) {
             self.server.publish(

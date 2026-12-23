@@ -317,6 +317,34 @@ async fn a_contact_is_sent_and_sent_on() {
 }
 
 #[tokio::test]
+async fn an_admin_deletes_what_others_wrote() {
+    let pair = pair().await;
+    let g = Conversation::Group("Test group".into());
+    pair.b.send(&g, "out").await.expect("sent");
+    let one = || async { pair.a.messages("a", "a:g", None).await.expect("history") };
+    let mut all = one().await;
+    for _ in 0..400 {
+        if !all.is_empty() {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(5)).await;
+        all = one().await;
+    }
+    let may = pair.a.message_actions("a", "a:g", &all[0].id).await.expect("asked");
+    assert!(may.can_delete_for_all && !may.can_edit);
+    let deletes = pair.a.deletes().expect("deletes");
+    let gone = deletes.delete_messages("a", "a:g", &[all[0].id.clone()], true).await;
+    gone.expect("deleted");
+    for _ in 0..400 {
+        if pair.b.view(&g).await.expect("history").messages.is_empty() {
+            return;
+        }
+        tokio::time::sleep(Duration::from_millis(5)).await;
+    }
+    panic!("B still has it");
+}
+
+#[tokio::test]
 async fn a_forwarded_message_keeps_its_text_and_says_so() {
     let pair = pair().await;
     pair.b.send(&DIRECT, "**keep** `**this**`").await.expect("sent");

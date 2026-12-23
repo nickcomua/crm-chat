@@ -347,7 +347,15 @@ pub trait Client: Send + Sync {
         Err(Error::new("Messages cannot be edited here"))
     }
 
-    /// Deletes `messages`; for everyone when `everyone` (own ones only).
+    /// Whether this account may delete what others wrote in the chat, for
+    /// everyone in it.
+    async fn may_delete_others(&self, chat: &str) -> Result<bool> {
+        let _ = chat;
+        Ok(false)
+    }
+
+    /// Deletes `messages`; for everyone when `everyone` (own ones, and those
+    /// of others where [`Self::may_delete_others`]).
     async fn delete(&self, messages: &[Message], everyone: bool) -> Result<()> {
         let _ = (messages, everyone);
         Err(Error::new("Messages cannot be deleted here"))

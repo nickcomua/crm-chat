@@ -98,6 +98,10 @@ impl Client for Guard {
         self.client()?.contact_chat(contact).await
     }
 
+    async fn may_delete_others(&self, chat: &str) -> Result<bool> {
+        self.client.may_delete_others(chat).await
+    }
+
     async fn may_pin(&self, chat: &str) -> Result<bool> {
         self.client()?.may_pin(chat).await
     }

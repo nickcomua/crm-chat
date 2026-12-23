@@ -153,11 +153,11 @@ impl<P: Protocol> Network for Accounts<P> {
         let sent = message.sending.is_none() && !message.expired && message.service.is_none();
         let can_pin = features.pin_messages && sent && live.client.may_pin(&message.chat).await?;
         let own_only = features.delete == Some(DeleteScope::Own);
+        let for_all = features.delete.is_some_and(DeleteScope::for_all) && sent;
         Ok(MessageActions {
             can_edit: features.edit && sent && message.outgoing,
-            can_delete_for_all: features.delete.is_some_and(DeleteScope::for_all)
-                && sent
-                && message.outgoing,
+            can_delete_for_all: for_all
+                && (message.outgoing || live.client.may_delete_others(&message.chat).await?),
             can_delete_for_self: features.delete.is_some() && !(own_only && sent),
             can_reply: sent,
             can_translate: false,

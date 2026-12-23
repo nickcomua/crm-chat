@@ -1,7 +1,8 @@
-//! What this account may do in a group.
+//! What someone may do in a group.
 
 use crm_chat_network::{Error, Result};
 use presage::libsignal_service::groups_v2::{AccessRequired, Role};
+use presage::libsignal_service::prelude::Uuid;
 use presage::libsignal_service::protocol::Aci;
 use presage::store::{ContentsStore, Thread};
 
@@ -15,8 +16,13 @@ pub struct Rights {
 }
 
 impl Worker {
-    /// `None` for a private chat. From what this device keeps of the group.
+    /// This account's; `None` for a private chat.
     pub(crate) async fn rights(&self, thread: &Thread) -> Result<Option<Rights>> {
+        self.rights_of(thread, self.me).await
+    }
+
+    /// From what this device keeps of the group.
+    pub(crate) async fn rights_of(&self, thread: &Thread, who: Uuid) -> Result<Option<Rights>> {
         let Thread::Group(key) = thread else {
             return Ok(None);
         };
@@ -24,8 +30,8 @@ impl Worker {
         let group = group
             .map_err(|error| Error::new(error.to_string()))?
             .ok_or_else(|| Error::new("You are not in this group any more"))?;
-        let me = Aci::from(self.me);
-        let role = group.members.iter().find(|member| member.aci == me);
+        let who = Aci::from(who);
+        let role = group.members.iter().find(|member| member.aci == who);
         Ok(Some(Rights {
             admin: role.is_some_and(|member| member.role == Role::Administrator),
             admins_change: group

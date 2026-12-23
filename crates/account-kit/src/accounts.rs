@@ -1246,7 +1246,9 @@ impl<P: Protocol> Accounts<P> {
                 ));
             }
             let own_only = scope == Some(DeleteScope::Own);
-            if (everyone || own_only) && sent.iter().any(|message| !message.outgoing) {
+            let others = sent.iter().any(|message| !message.outgoing);
+            let may = everyone && others && live.client.may_delete_others(chat).await?;
+            if (everyone || own_only) && others && !may {
                 return Err(Error::new(
                     "Only your own messages can be deleted for everyone",
                 ));

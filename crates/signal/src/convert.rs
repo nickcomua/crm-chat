@@ -90,6 +90,13 @@ pub enum Fact {
         author: Uuid,
         target: u64,
     },
+    /// An admin deleted somebody's message for everyone in the group.
+    TakenOut {
+        thread: Thread,
+        admin: Uuid,
+        author: Uuid,
+        target: u64,
+    },
     Reacted {
         who: Uuid,
         author: Uuid,
@@ -327,6 +334,18 @@ fn data_facts(
     if let Some(delete) = &data.delete {
         return vec![Fact::Deleted {
             author,
+            target: millis(delete.target_sent_timestamp),
+        }];
+    }
+    if let Some(delete) = &data.admin_delete {
+        let written = delete.target_author_aci_binary.as_deref();
+        let Some(written) = written.and_then(|id| Uuid::from_slice(id).ok()) else {
+            return Vec::new();
+        };
+        return vec![Fact::TakenOut {
+            thread,
+            admin: author,
+            author: written,
             target: millis(delete.target_sent_timestamp),
         }];
     }
