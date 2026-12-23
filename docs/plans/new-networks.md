@@ -31,7 +31,7 @@ real account has used them; the list is `EXPERIMENTAL` in
 | Typing | Both ways | Both ways, RCS chats only | Both ways |
 | Mute, archive | Shown as not possible | Yes | No (mute is read, not set) |
 | Works while the phone is off | Yes | No | No phone involved |
-| Push while the app is closed | No | On Android, built and not tried live ([android.md](android.md)) | No |
+| Push while the app is closed | No | No: built for Android, switched off and not tried live ([android.md](android.md)) | No |
 
 What each can do with people, groups and chats is in
 [networks-features.md](networks-features.md).

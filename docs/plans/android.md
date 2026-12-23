@@ -310,7 +310,9 @@ decrypts both `aesgcm` so framed and `aes128gcm` (RFC 8291):
     (`crates/gmessages/src/relay.rs`; kept and given by the account kit,
     `crates/account-kit/src/push.rs`). Its addresses are made for the page's
     public key (`Network::push_key`), so nobody but Google can push to them.
-    **Read in the page's code on 2026-12-23 and never tried live**: whether
+    **Switched off**: `googlemessages` is not in `WOKEN` (`Pushes.kt`), so
+    no account registers. Read in the page's code on 2026-12-23 and never
+    tried live: whether
     Google sends to an address that is not a browser's, how soon, and what a
     push holds are not known. A push only wakes the account; the phone must be
     on for the account to learn what came.
