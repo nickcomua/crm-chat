@@ -115,8 +115,8 @@ impl Translate for Accounts {
     }
 }
 
-/// "Active now". An account whose activity status is off shows nobody's and
-/// has nobody's shown to it: all are `Hidden`.
+/// "Active now". An account whose activity status is off (`settings.rs` turns
+/// it on) shows its own to nobody and has nobody's shown to it: all are `Off`.
 #[cfg_attr(not(target_os = "emscripten"), crm_chat_network::async_trait)]
 #[cfg_attr(target_os = "emscripten", crm_chat_network::async_trait(?Send))]
 impl OnlineStatus for Accounts {

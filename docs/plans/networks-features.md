@@ -473,6 +473,26 @@ each after its fix. No security check.
 - Discord changes one's picture only from a session that is connected to its
   gateway; one that only calls the REST API is answered "Unknown Session".
 
+The features added since were run live the same day, in small blocks with pauses:
+search, formatting, mentions, silent messages, GIFs, notes on people, own
+status, pictures, the list of the blocked, one file of several taken away, and
+others. Each scenario passes; 13 of the first 39 did so only after a fix. No
+captcha and no refused login. What the live runs found in the app, all mended:
+
+- A group DM never showed that a message names the account: Discord counts
+  every message of a DM as a mention.
+- An app that ended without a goodbye left the account shown as online.
+- A group's new picture, and a friend's, were not learned while running.
+- A silent message was not marked as one when received.
+- Right after a restart, what is known of a person (a note on them, say) was
+  asked for before the connection stood, and was missing.
+- Discord finds a new message late, by half a minute or more, and refuses
+  searches that come too often.
+
+Not tried, as the test accounts share no server and none is to be made: a
+server's rules, moderation, invites, nicknames, emoji and threads. No scenario
+covers bots' buttons and commands, message requests or server events.
+
 Later that day the 41 scenarios that the new features made possible were
 started in blocks. No security check. What failed was mended and run again,
 and passed, except:
@@ -520,3 +540,8 @@ security check came.
   picture, and a message sent while the network was lost goes out once.
 - Not checked: posts (B has none) and a bio with words in it (both accounts'
   are empty, and Instagram's cannot be set here).
+
+The features added on 2026-12-23 were tried the same day, each once, and once
+more where the cause had changed. The runs stopped for the day at the second
+call Instagram refused; no security check came. Item by item:
+`other-networks-gaps.md`, "Instagram: what the live runs showed".

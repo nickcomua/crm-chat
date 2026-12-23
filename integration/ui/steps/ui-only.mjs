@@ -78,6 +78,9 @@ const closeSettings = async w => {
   await settings.waitFor({ state: 'detached', timeout: DEFAULT })
 }
 
+/** The words to look for in the open chat. */
+const searchField = w => w.page.getByRole('searchbox', { name: 'Search messages', exact: true })
+
 /** The composer's emoji panel, open on its Emoji tab. */
 const emojiPanel = async w => {
   if ((await w.page.getByRole('tablist', { name: 'Emoji sections' }).count()) > 0) return
@@ -864,8 +867,9 @@ export const uiOnly = [
   [/^A opens the chat with B again$/u, async w => w.open(B_ROW)],
   [/^A types "([^"]*)" with no field focused$/u, async (w, a) => (await blurred(w), keyed(w, a.text(0)))],
   [/^A types "([^"]*)" on the keyboard$/u, async (w, a) => keyed(w, a.text(0))],
-  [/^A opens the open chat's search$/u, async w => (await w.page.getByRole('button', { name: 'Search', exact: true }).click(), w.page.locator('.tg-chat-search input').waitFor({ timeout: DEFAULT }))],
-  [/^the chat's search field reads "([^"]*)"$/u, async (w, a) => eventually(DEFAULT, async () => (await w.page.evaluate(() => document.querySelector('.tg-chat-search input')?.value)) === a.text(0), `the search field reads ${a.text(0)}`)],
+  // The bar has a second field where the network can go to a day.
+  [/^A opens the open chat's search$/u, async w => (await w.page.getByRole('button', { name: 'Search', exact: true }).click(), searchField(w).waitFor({ timeout: DEFAULT }))],
+  [/^the chat's search field reads "([^"]*)"$/u, async (w, a) => eventually(DEFAULT, async () => (await searchField(w).inputValue()) === a.text(0), `the search field reads ${a.text(0)}`)],
   [/^A chooses the folder "([^"]*)"$/u, async (w, a) => {
     await w.page.getByRole('tab', { name: a.text(0), exact: true }).first().click()
     await w.page.locator(`[role=tab][aria-label="${a.text(0)}"][aria-selected=true]`).waitFor({ timeout: DEFAULT })

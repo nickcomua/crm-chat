@@ -789,6 +789,14 @@ channel of its own.
 | `B reads A's note {text}` | `OnlineStatus::status_text` of the chat with A, in B's app |
 | `A translates B's words {text} into English` | B sends them without the run's mark; `Translate` (to English) |
 
+`scenarios/live-only/online.feature` (`steps/live_online.rs`), for a network
+with one switch for being seen online (`PrivacyKey::ActivityStatus`):
+
+| Step | Network half |
+|---|---|
+| `A and B show when they are online` | `Privacy::privacy` of each account, noted before the first change; `set_privacy` where it is off |
+| `A and B show when they are online as before` | what was noted is set again and read back; the run does it at its end where a scenario failed before |
+
 `scenarios/live-only/files.feature` (`steps/live_files.rs`):
 
 | Step | Network half |

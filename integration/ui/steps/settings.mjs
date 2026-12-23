@@ -130,6 +130,12 @@ const nameNobody = async (w, list) => {
   }
 }
 
+/** The switch for being seen online, where a network has one for it. */
+const onlineSwitch = w => panel(w).getByRole('switch', { name: 'Show when you’re online', exact: true })
+const isOn = async w => (await onlineSwitch(w).getAttribute('aria-checked')) === 'true'
+
+const headerWords = w => w.page.locator('.tg-open-chat header').getByRole('button', { name: 'not shown: your online status is off', exact: true })
+
 const blockedNames = async w => {
   await openPage(w, 'Blocked')
   return panel(w).getByRole('list', { name: 'Blocked people', exact: true }).getByRole('listitem').allTextContents()
@@ -423,6 +429,37 @@ export const settingsUiSteps = [
     await panel(w).getByRole('alertdialog').getByRole('button', { name: 'Cancel', exact: true }).click()
   }],
   [/^A logs out the device "([^"]*)"$/u, async (w, a) => endDevice(w, a.text(0))],
+  // Online status, for a network with one switch for it. It is all the
+  // network's page has, which opens without a menu.
+  [/^A turns online status off$/u, async w => {
+    await closePanel(w)
+    const settings = await accountsTab(w)
+    await settings.getByRole('button', { name: /^Settings of / }).first().click()
+    await onlineSwitch(w).waitFor({ timeout: DEFAULT })
+    if (!(await isOn(w))) throw new Error('online status is off already')
+    await onlineSwitch(w).click()
+    await fine(w)
+    if (await isOn(w)) throw new Error('online status is still on')
+    await closePanel(w)
+  }],
+  [/^the header says that online status is off$/u, async w => {
+    if (!(await w.thread()).open) await w.open(B_ROW)
+    await headerWords(w).waitFor({ timeout: DEFAULT })
+  }],
+  [/^A turns online status on from the header$/u, async w => {
+    await closePanel(w)
+    await headerWords(w).click()
+    await onlineSwitch(w).waitFor({ timeout: DEFAULT })
+    await settled(w)
+    await onlineSwitch(w).click()
+    await settled(w)
+    if (await isOn(w)) await closePanel(w)
+  }],
+  [/^online status is still off$/u, async w => {
+    if (await isOn(w)) throw new Error('online status is on')
+    await closePanel(w)
+    await headerWords(w).waitFor({ timeout: DEFAULT })
+  }],
   [/^A logs out all other devices$/u, async w => {
     await openPage(w, 'Devices')
     await button(w, 'Log out all other devices').click()

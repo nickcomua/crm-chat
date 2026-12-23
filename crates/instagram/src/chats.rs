@@ -4,7 +4,7 @@
 use std::collections::HashSet;
 
 use crate::api::{chats as api, stickers};
-use crate::client::offline_threading_id;
+use crate::client::{offline_threading_id, Origin};
 use crate::model::Message;
 use crate::{Client, Error};
 
@@ -12,8 +12,12 @@ use crate::{Client, Error};
 const LOOK_BACK: (usize, u32) = (3, 50);
 
 /// A language as the web client names it to Instagram: the region in
-/// capitals behind an underscore.
+/// capitals behind an underscore. English gets one, as browsers have it,
+/// and as the page falls back to: `en` alone was answered with an error.
 fn dialect(language: &str) -> String {
+    if language.eq_ignore_ascii_case("en") {
+        return "en_US".to_owned();
+    }
     match language.split_once(['-', '_']) {
         Some((language, region)) => {
             format!("{}_{}", language.to_lowercase(), region.to_uppercase())
@@ -25,7 +29,9 @@ fn dialect(language: &str) -> String {
 #[cfg(test)]
 #[test]
 fn a_dialect_is_written_as_the_page_does() {
-    assert_eq!(dialect("en"), "en");
+    assert_eq!(dialect("en"), "en_US");
+    assert_eq!(dialect("en-GB"), "en_GB");
+    assert_eq!(dialect("uk"), "uk");
     assert_eq!(dialect("pt-br"), "pt_BR");
     assert_eq!(dialect("en_US"), "en_US");
 }
@@ -58,6 +64,29 @@ impl Client {
         Ok(())
     }
 
+    /// Sends the photo or video of `message` on; answers the new message.
+    pub(crate) async fn forward_media(
+        &self,
+        chat_id: &str,
+        file: &str,
+        message: &str,
+        from: Origin<'_>,
+    ) -> Result<String, Error> {
+        let asked = api::ForwardMediaVariables {
+            attachment_fbid: file,
+            forwarded_from_thread_id: from.thread,
+            forwarded_from_thread_item_id: message,
+            is_forwarded_from_own_message: from.own,
+            offline_threading_id: &offline_threading_id(),
+            recipient_users: None,
+            thread_id: chat_id,
+        };
+        let data: api::ForwardMediaData = self.graphql(api::FORWARD_MEDIA, &asked).await?;
+        let sent = data.xig_direct_media_send_with_slide_messaging_response;
+        let sent = sent.ok_or_else(|| Error::Protocol("Instagram did not send it on".into()))?;
+        Ok(sent.message_id)
+    }
+
     /// A message's text in another language (`en`, `pt-BR`).
     pub async fn translate(
         &self,
@@ -85,10 +114,10 @@ impl Client {
             answer.translated_text.as_deref() == Some(text)
         );
         match (answer.error_code, answer.translated_text) {
-            (Some(code), _) if api::NOTHING_TO_TRANSLATE.contains(&code) => Ok(text.to_owned()),
+            (Some(api::NOTHING_TO_TRANSLATE), _) => Ok(text.to_owned()),
             (_, Some(translated)) => Ok(translated),
             (code, None) => Err(Error::Protocol(format!(
-                "no translation came ({})",
+                "Instagram could not translate this message ({})",
                 code.unwrap_or_default()
             ))),
         }

@@ -4,7 +4,7 @@
 
 use serde::{Deserialize, Serialize};
 
-use super::{Connection, SentMessage};
+use super::Connection;
 use crate::meta::graphql::Operation;
 
 pub const TRAY: Operation = Operation {
@@ -110,9 +110,16 @@ pub struct SendData<'a> {
     pub is_forwarded_from_own_message: Option<bool>,
 }
 
+/// A sticker or GIF that was sent. Unlike a text's, the answer has no time
+/// (a GIF's, live, 2026-12-23).
+#[derive(Debug, Deserialize)]
+pub struct Sent {
+    pub message_id: String,
+}
+
 #[derive(Debug, Deserialize)]
 pub struct SentData {
-    pub direct_store_sticker_send_with_slide_response: SentMessage,
+    pub direct_store_sticker_send_with_slide_response: Sent,
 }
 
 /// The panel's GIFs: what its search finds, or those in fashion for no
@@ -186,5 +193,5 @@ pub struct SendGifData<'a> {
 
 #[derive(Debug, Deserialize)]
 pub struct SentGifData {
-    pub direct_animated_media_send: SentMessage,
+    pub direct_animated_media_send: Sent,
 }

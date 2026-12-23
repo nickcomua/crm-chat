@@ -61,7 +61,27 @@ fn stream_data(payload: Vec<u8>) -> Frame {
     }
 }
 
+impl super::World {
+    /// The settings page's switch, which sends 0 or 1.
+    pub(super) fn set_activity_off(&mut self, variables: &Json) -> Json {
+        if std::mem::take(&mut self.refuse_activity) {
+            return Json::Null;
+        }
+        self.activity_off = match variables["disabled"].as_u64() {
+            Some(0) => false,
+            Some(1) => true,
+            _ => panic!("disabled is a number, 0 or 1: {variables}"),
+        };
+        json!({"status": "ok"})
+    }
+}
+
 impl Instagram {
+    /// The next change of the activity status setting is not taken.
+    pub fn refuse_activity_setting(&self) {
+        self.world().refuse_activity = true;
+    }
+
     /// Someone types in `chat`, or stops. False while nobody listens.
     pub fn types(&self, chat: &str, user: &str, typing: bool) -> bool {
         let told = (chat.to_owned(), user.to_owned(), typing);
