@@ -6,12 +6,16 @@ use std::collections::BTreeMap;
 use std::path::Path;
 use std::sync::{Arc, Mutex};
 
-use crm_chat_core::{Activity, MediaKind, Network, Person, Story, StoryAuthor};
-use crm_chat_network::{Error, LoginKind, LoginMethod, LoginPage, Result, WindowLogin};
+use crm_chat_core::{
+    Activity, ChatKind, Contact, Entity, GroupRules, InviteInfo, MediaKind, MemberRight, Network,
+    Person, Role, Sender, StickerItem, StickerPack, StickerSpec, Story, StoryAuthor, WriteRule,
+};
+use crm_chat_network::{Error, LoginKind, LoginMethod, LoginPage, Markup, Result, WindowLogin};
 use serde_json::json;
 use tokio::sync::{mpsc, watch};
 
 use crate::model::{Media, Message, Reaction, Reply};
+use crate::polls::Vote;
 use crate::protocol::{
     async_trait, Client, DeleteScope, End, Features, Identity, LoginDesk, Outgoing, Protocol, Sent,
 };
@@ -19,8 +23,21 @@ use crate::{files, Hub};
 
 const FEATURES: Features = Features {
     login: &[LoginKind::Qr],
-    sendable: &[MediaKind::Photo, MediaKind::Voice, MediaKind::Document],
+    sendable: &[
+        MediaKind::Photo,
+        MediaKind::Voice,
+        MediaKind::Document,
+        MediaKind::Sticker,
+    ],
     upload_limit: Some(1_000_000),
+    markup: Markup::Signal,
+    mentions: true,
+    album: 4,
+    view_once: true,
+    contacts: true,
+    polls: true,
+    stickers: Some(StickerSpec::PICTURE),
+    forward: true,
     edit: true,
     delete: Some(DeleteScope::Everyone),
     typing: true,
@@ -28,11 +45,18 @@ const FEATURES: Features = Features {
     archive: true,
     read_receipts: true,
     delivery_receipts: true,
+    pin_messages: true,
+    service_lines: true,
+    auto_delete: true,
     pin: true,
     mark_unread: true,
     delete_chat: true,
     requests: true,
     groups: true,
+    invites: true,
+    link_hosts: &["fake.example/join"],
+    moderation: true,
+    write_rules: true,
     people: true,
     stories: true,
     ..Features::NONE
@@ -41,12 +65,19 @@ const FEATURES: Features = Features {
 /// Where the fake network sends the person.
 pub const ACTION_PAGE: &str = "https://fake.example/checkpoint";
 
+/// Its invite links, before the chat's name.
+pub const INVITE: &str = "https://fake.example/join/";
+
 /// What travels between two clients.
 #[derive(Debug, Clone)]
 enum Wire {
     Message(Box<Message>, Option<Vec<u8>>),
-    Edited(String, String),
+    Edited(String, String, Vec<Entity>),
     Deleted(Vec<String>),
+    Pinned(String, bool),
+    Timer(i32),
+    Voted(String, Vote),
+    Closed(String),
     /// The messages' timers ran out.
     Expired(Vec<String>),
     Reacted(String, Option<String>),
@@ -70,6 +101,10 @@ struct World {
     seen: BTreeMap<String, usize>,
     files: BTreeMap<String, Vec<u8>>,
     history: Vec<Message>,
+    /// Only admins write in the group.
+    quiet: bool,
+    /// Who added the network's one sticker pack.
+    packs: std::collections::BTreeSet<String>,
     refuse: bool,
     approved: bool,
     /// The phone's answer to the emoji: the right one, or another.
@@ -343,7 +378,11 @@ impl FakeClient {
                     .publish(hub.me(), &self.theirs(&chat), Wire::Delivered(at));
                 Ok(())
             }
-            Wire::Edited(id, text) => hub.edited(&chat, &id, &text, Vec::new()),
+            Wire::Edited(id, text, entities) => hub.edited(&chat, &id, &text, entities),
+            Wire::Pinned(id, pinned) => hub.set_pinned(&chat, &id, pinned),
+            Wire::Timer(after) => hub.chat(&chat, |row| row.timer = after),
+            Wire::Voted(id, vote) => hub.poll(&chat, &id, |poll| poll.count(vote)),
+            Wire::Closed(id) => hub.poll(&chat, &id, |poll| poll.closed = true),
             Wire::Deleted(ids) => hub.deleted(&chat, &ids),
             Wire::Expired(ids) => hub.expired(&chat, &ids),
             Wire::Reacted(id, emoji) => hub.reaction(&chat, &id, who, emoji.as_deref()),
@@ -444,6 +483,7 @@ impl Client for FakeClient {
             size: file.bytes.len() as i64,
             waveform: file.waveform.clone(),
         });
+        let more: Vec<_> = out.more.iter().map(|file| file.name.clone()).collect();
         let bytes = out.file.map(|file| file.bytes);
         if let Some(bytes) = &bytes {
             self.server.world().files.insert(id.clone(), bytes.clone());
@@ -453,23 +493,38 @@ impl Client for FakeClient {
             at,
             sender: self.hub.me().to_owned(),
             text: out.text,
+            entities: out.entities,
+            forwarded: out.forwarded,
+            contacts: out.contacts,
+            poll: out.poll,
+            once: out.once,
             media,
             reply: out.reply.map(|to| Reply {
                 id: to.id.clone(),
                 sender: to.sender.clone(),
                 text: to.summary(),
             }),
+            album: (!more.is_empty()).then(|| id.clone()),
             ..Message::default()
         };
         self.server.publish(
             self.hub.me(),
             &self.theirs(&out.chat),
-            Wire::Message(Box::new(message), bytes),
+            Wire::Message(Box::new(message.clone()), bytes),
         );
+        // Only their names travel here.
+        for (index, name) in more.into_iter().enumerate() {
+            let media = message.media.clone().map(|media| Media { name, ..media });
+            let part = message.part(index + 1, media);
+            let wire = Wire::Message(Box::new(part), None);
+            self.server
+                .publish(self.hub.me(), &self.theirs(&out.chat), wire);
+        }
         Ok(Sent {
             id,
             at,
             pending: false,
+            link: None,
             extra: serde_json::Value::Null,
         })
     }
@@ -489,13 +544,127 @@ impl Client for FakeClient {
         Ok(())
     }
 
-    async fn edit(&self, message: &Message, text: &str) -> Result<()> {
+    async fn pin_message(&self, message: &Message, pinned: bool) -> Result<()> {
         self.server.publish(
             self.hub.me(),
             &self.theirs(&message.chat),
-            Wire::Edited(message.id.clone(), text.to_owned()),
+            Wire::Pinned(message.id.clone(), pinned),
+        );
+        self.hub.set_pinned(&message.chat, &message.id, pinned)
+    }
+
+    async fn vote(&self, message: &Message, vote: &Vote) -> Result<()> {
+        self.server.publish(
+            self.hub.me(),
+            &self.theirs(&message.chat),
+            Wire::Voted(message.id.clone(), vote.clone()),
         );
         Ok(())
+    }
+
+    async fn close_poll(&self, message: &Message) -> Result<()> {
+        self.server.publish(
+            self.hub.me(),
+            &self.theirs(&message.chat),
+            Wire::Closed(message.id.clone()),
+        );
+        Ok(())
+    }
+
+    async fn sticker_packs(&self) -> Result<Vec<StickerPack>> {
+        let mut pack = self.sticker_pack("pack").await?;
+        pack.stickers.clear();
+        Ok(Some(pack)
+            .filter(|pack| pack.installed)
+            .into_iter()
+            .collect())
+    }
+
+    async fn sticker_pack(&self, set: &str) -> Result<StickerPack> {
+        let source = json!({ "set": set, "sticker": 1 });
+        let sticker = StickerItem {
+            file_id: self.hub.file("sticker/1", "sticker.webp", &source)?,
+            thumb_file_id: None,
+            emoji: "🐧".into(),
+            name: String::new(),
+            mime: "image/webp".into(),
+            width: 512,
+            height: 512,
+            set_id: set.to_owned(),
+        };
+        Ok(StickerPack {
+            id: set.to_owned(),
+            title: "Test pack".into(),
+            name: "Test pack".into(),
+            installed: self.server.world().packs.contains(self.hub.me()),
+            archived: false,
+            official: false,
+            count: 1,
+            cover: Some(sticker.clone()),
+            stickers: vec![sticker],
+        })
+    }
+
+    async fn sticker_pack_named(&self, name: &str) -> Result<StickerPack> {
+        if name != "Test pack" {
+            return Err(Error::new("There is no such pack"));
+        }
+        self.sticker_pack("pack").await
+    }
+
+    async fn set_sticker_pack_installed(&self, _: &str, installed: bool) -> Result<()> {
+        let packs = &mut self.server.world().packs;
+        if installed {
+            packs.insert(self.hub.me().to_owned());
+        } else {
+            packs.remove(self.hub.me());
+        }
+        Ok(())
+    }
+
+    async fn set_timer(&self, chat: &str, after: u32) -> Result<()> {
+        let after = i32::try_from(after).unwrap_or(i32::MAX);
+        self.server
+            .publish(self.hub.me(), &self.theirs(chat), Wire::Timer(after));
+        self.hub.chat(chat, |row| row.timer = after)
+    }
+
+    async fn contacts(&self) -> Result<Vec<Contact>> {
+        let them = |user: &str| Contact {
+            name: user.to_uppercase(),
+            phones: Vec::new(),
+            user: user.to_owned(),
+        };
+        Ok(vec![them("z"), them("b")])
+    }
+
+    async fn contact_chat(&self, contact: &Contact) -> Result<Option<String>> {
+        Ok(Some(contact.user.clone()).filter(|user| !user.is_empty()))
+    }
+
+    async fn members(&self, chat: &str) -> Result<Option<Vec<Sender>>> {
+        let others = ["a", "b"].into_iter().filter(|who| *who != self.hub.me());
+        Ok((chat == "g").then(|| {
+            others
+                .map(|who| Sender {
+                    id: format!("user:{who}"),
+                    name: who.to_uppercase(),
+                })
+                .collect()
+        }))
+    }
+
+    async fn edit(&self, message: &Message, text: &str, entities: &[Entity]) -> Result<()> {
+        self.server.publish(
+            self.hub.me(),
+            &self.theirs(&message.chat),
+            Wire::Edited(message.id.clone(), text.to_owned(), entities.to_vec()),
+        );
+        Ok(())
+    }
+
+    async fn may_delete_others(&self, chat: &str) -> Result<bool> {
+        Ok(chat == "g" && self.hub.me() == "a")
     }
 
     async fn delete(&self, messages: &[Message], everyone: bool) -> Result<()> {
@@ -548,6 +717,9 @@ impl Client for FakeClient {
     }
 
     async fn download(&self, source: &serde_json::Value) -> Result<Vec<u8>> {
+        if source.get("set").is_some() {
+            return Ok(b"a sticker".to_vec());
+        }
         source
             .as_str()
             .and_then(|id| self.server.world().files.get(id).cloned())
@@ -580,6 +752,79 @@ impl Client for FakeClient {
 
     async fn leave_group(&self, _: &str) -> Result<()> {
         Ok(())
+    }
+
+    async fn invite_link(&self, chat: &str) -> Result<String> {
+        Ok(format!("{INVITE}{chat}"))
+    }
+
+    async fn open_invite(&self, url: &str) -> Result<Option<crate::rooms::Invite>> {
+        let Some(chat) = url.strip_prefix(INVITE) else {
+            return Ok(None);
+        };
+        let known = self.hub.find_chat(chat)?;
+        Ok(Some(crate::rooms::Invite {
+            info: InviteInfo {
+                link: url.to_owned(),
+                title: "Test group".into(),
+                kind: ChatKind::Group,
+                description: String::new(),
+                members: 2,
+                photo: None,
+                mini: None,
+                request: chat == "ask",
+                member: known.is_some(),
+            },
+            chat: known.map(|chat| chat.id),
+        }))
+    }
+
+    async fn join_by_invite(&self, url: &str) -> Result<Option<String>> {
+        let chat = url.strip_prefix(INVITE).unwrap_or_default();
+        if chat == "ask" {
+            return Ok(None);
+        }
+        self.hub.chat(chat, |row| row.title = chat.to_owned())?;
+        Ok(Some(chat.to_owned()))
+    }
+
+    async fn add_member(&self, _: &str, _: &str) -> Result<()> {
+        Ok(())
+    }
+
+    async fn describe_group(&self, _: &str, _: &str) -> Result<()> {
+        Ok(())
+    }
+
+    async fn set_role(&self, _: &str, _: &str, _: Role) -> Result<()> {
+        Ok(())
+    }
+
+    async fn group_rules(&self, _: &str) -> Result<GroupRules> {
+        let quiet = self.server.world().quiet;
+        Ok(GroupRules {
+            refused: if quiet {
+                MemberRight::SENDING.to_vec()
+            } else {
+                Vec::new()
+            },
+            slow: 0,
+            choices: vec![MemberRight::Text],
+        })
+    }
+
+    async fn set_refused(&self, _: &str, refused: &[MemberRight]) -> Result<()> {
+        self.server.world().quiet = refused.contains(&MemberRight::Text);
+        Ok(())
+    }
+
+    async fn write_rule(&self, chat: &str) -> Result<WriteRule> {
+        let quiet = chat == "g" && self.server.world().quiet && self.hub.me() != "a";
+        Ok(if quiet {
+            WriteRule::of(&MemberRight::SENDING, &[])
+        } else {
+            WriteRule::default()
+        })
     }
 
     async fn find_people(&self, query: &str) -> Result<Vec<Person>> {

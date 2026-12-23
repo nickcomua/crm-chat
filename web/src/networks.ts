@@ -358,6 +358,7 @@ export const Markup = Schema.Literals([
   'telegram',
   'whatsapp',
   'discord',
+  'signal',
 ])
 export type Markup = typeof Markup.Type
 
@@ -702,6 +703,7 @@ const ownMarkup: Partial<Record<Network, Markup>> = {
   telegram: 'telegram',
   whatsapp: 'whatsapp',
   discord: 'discord',
+  signal: 'signal',
 }
 
 /** The marks a network's texts are formatted with. */

@@ -21,7 +21,7 @@ const FETCHING: &str = "fetching";
 /// A file is given up after this many failures; a tap still asks for it.
 const TRIES: u32 = 100;
 /// Signal allows this many files in a message.
-const PARTS: usize = 32;
+pub const PARTS: usize = 32;
 
 /// A message's timer in seconds, when it has one.
 fn seconds(message: &Message) -> Option<i64> {

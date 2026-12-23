@@ -108,6 +108,23 @@ must keep our own changed copy.
 | S20 | Voice and video calls | One to one and groups | None | Signal's RingRTC (AGPL), a large library to build | new: calls | L | untried | B |
 | S21 | Chat folders, nicknames, notes on people | Yes | None from Signal | same storage as S1 | Telegram's folders [L] | M after S1 | as S1 | D |
 
+State on 23 December 2026: S1 to S19 are written, not tried live. S21 waits
+for the folders of [L]; S20 is left for later, as all calls are.
+
+Two parts of them cannot be done:
+
+- Posting a story (S13): Signal's server takes one only with `?story=true` on
+  the address it is sent to, which the library cannot add. Seeing, answering
+  and reacting are written. In a group's story only a reaction can be given.
+- Finding a person by number (S10): the lookup needs the library's feature
+  `cdsi`, which brings a second copy of BoringSSL into the app. By username it
+  is written.
+
+Older messages (S19) come only if the person agrees on the phone while
+linking. A file that the phone sent or got long ago may be gone from Signal's
+server: the message then says that it is on the phone only, or its download
+fails.
+
 Signal gives a linked app no push that we know how to use: messages come when
 the app runs.
 

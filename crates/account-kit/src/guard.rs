@@ -5,8 +5,9 @@
 use std::sync::Arc;
 
 use crm_chat_core::{
-    Activity, ChatProfile, Contact, ContactMatch, MemberPage, Person, PersonAction, PhotoPage,
-    PostPage, SimCard, Story, StoryAuthor,
+    Activity, ChatProfile, Contact, ContactMatch, DetailChange, DeviceList, Entity, GroupRules,
+    MemberPage, MemberRight, Named, OwnDetails, Person, PersonAction, PhotoPage, PostPage, Role,
+    Sender, SimCard, StickerPack, Story, StoryAuthor, WriteRule,
 };
 use crm_chat_network::pace::{paused_text, Pacer};
 use crm_chat_network::{Error, Result};
@@ -49,8 +50,8 @@ impl Client for Guard {
         self.client()?.react(message, emoji, add).await
     }
 
-    async fn edit(&self, message: &Message, text: &str) -> Result<()> {
-        self.client()?.edit(message, text).await
+    async fn edit(&self, message: &Message, text: &str, entities: &[Entity]) -> Result<()> {
+        self.client()?.edit(message, text, entities).await
     }
 
     async fn delete(&self, messages: &[Message], everyone: bool) -> Result<()> {
@@ -81,6 +82,61 @@ impl Client for Guard {
         self.client()?.delete_chat(chat, everyone).await
     }
 
+    async fn pin_message(&self, message: &Message, pinned: bool) -> Result<()> {
+        self.client()?.pin_message(message, pinned).await
+    }
+
+    async fn vote(&self, message: &Message, vote: &crate::polls::Vote) -> Result<()> {
+        self.client()?.vote(message, vote).await
+    }
+
+    async fn close_poll(&self, message: &Message) -> Result<()> {
+        self.client()?.close_poll(message).await
+    }
+
+    async fn sticker_packs(&self) -> Result<Vec<StickerPack>> {
+        self.client()?.sticker_packs().await
+    }
+
+    async fn sticker_pack(&self, set: &str) -> Result<StickerPack> {
+        self.client()?.sticker_pack(set).await
+    }
+
+    async fn sticker_pack_named(&self, name: &str) -> Result<StickerPack> {
+        self.client()?.sticker_pack_named(name).await
+    }
+
+    async fn set_sticker_pack_installed(&self, set: &str, installed: bool) -> Result<()> {
+        self.client()?
+            .set_sticker_pack_installed(set, installed)
+            .await
+    }
+
+    async fn set_timer(&self, chat: &str, after: u32) -> Result<()> {
+        self.client()?.set_timer(chat, after).await
+    }
+
+    // From what this device keeps.
+    async fn contacts(&self) -> Result<Vec<Contact>> {
+        self.client.contacts().await
+    }
+
+    async fn contact_chat(&self, contact: &Contact) -> Result<Option<String>> {
+        self.client()?.contact_chat(contact).await
+    }
+
+    async fn may_delete_others(&self, chat: &str) -> Result<bool> {
+        self.client.may_delete_others(chat).await
+    }
+
+    async fn may_pin(&self, chat: &str) -> Result<bool> {
+        self.client()?.may_pin(chat).await
+    }
+
+    async fn saved_chat(&self) -> Result<String> {
+        self.client.saved_chat().await
+    }
+
     async fn answer_request(&self, chat: &str, accept: bool) -> Result<()> {
         self.client()?.answer_request(chat, accept).await
     }
@@ -95,6 +151,47 @@ impl Client for Guard {
 
     async fn leave_group(&self, chat: &str) -> Result<()> {
         self.client()?.leave_group(chat).await
+    }
+
+    async fn describe_group(&self, chat: &str, text: &str) -> Result<()> {
+        self.client()?.describe_group(chat, text).await
+    }
+
+    async fn add_member(&self, chat: &str, user: &str) -> Result<()> {
+        self.client()?.add_member(chat, user).await
+    }
+
+    async fn invite_link(&self, chat: &str) -> Result<String> {
+        self.client()?.invite_link(chat).await
+    }
+
+    async fn open_invite(&self, url: &str) -> Result<Option<crate::rooms::Invite>> {
+        self.client()?.open_invite(url).await
+    }
+
+    async fn join_by_invite(&self, url: &str) -> Result<Option<String>> {
+        self.client()?.join_by_invite(url).await
+    }
+
+    async fn set_role(&self, chat: &str, user: &str, role: Role) -> Result<()> {
+        self.client()?.set_role(chat, user, role).await
+    }
+
+    async fn group_rules(&self, chat: &str) -> Result<GroupRules> {
+        self.client()?.group_rules(chat).await
+    }
+
+    async fn set_refused(&self, chat: &str, refused: &[MemberRight]) -> Result<()> {
+        self.client()?.set_refused(chat, refused).await
+    }
+
+    async fn write_rule(&self, chat: &str) -> Result<WriteRule> {
+        self.client()?.write_rule(chat).await
+    }
+
+    // From what this device keeps: no network is asked.
+    async fn members(&self, chat: &str) -> Result<Option<Vec<Sender>>> {
+        self.client.members(chat).await
     }
 
     async fn profile(&self, chat: &str) -> Result<ChatProfile> {
@@ -180,6 +277,27 @@ impl Client for Guard {
 
     async fn set_sim_card(&self, chat: &str, sim: &str) -> Result<()> {
         self.client.set_sim_card(chat, sim).await
+    }
+
+    async fn devices(&self) -> Result<DeviceList> {
+        self.client()?.devices().await
+    }
+
+    async fn end_device(&self, device: &str) -> Result<()> {
+        self.client()?.end_device(device).await
+    }
+
+    async fn own_details(&self) -> Result<OwnDetails> {
+        self.client()?.own_details().await
+    }
+
+    async fn change_details(&self, change: DetailChange) -> Result<OwnDetails> {
+        self.client()?.change_details(change).await
+    }
+
+    // From what this device keeps.
+    async fn blocked(&self) -> Result<Vec<Named>> {
+        self.client.blocked().await
     }
 
     async fn own_bio(&self) -> Result<String> {
