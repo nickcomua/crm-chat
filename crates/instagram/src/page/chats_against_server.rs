@@ -198,3 +198,24 @@ async fn up_to_three_messages_are_pinned_and_the_oldest_makes_room() {
     assert_eq!(marked, ["two", "four"], "as the stand-in keeps them");
     over(root, accounts).await;
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn someone_is_blocked_and_unblocked() {
+    use core::{PersonAction as Do, Relation};
+    let (root, server, accounts) = with_a_group().await;
+    let blocked = accounts.relate("acc", "5000", Do::Block).await.unwrap();
+    assert_eq!(blocked.relation, Relation::Blocked);
+    assert_eq!(blocked.actions, [Do::Unblock]);
+    let (name, asked) = server.calls().remove(0);
+    assert_eq!(name, crate::api::BLOCK.name);
+    assert_eq!(
+        asked,
+        json!({"target_user_id": "5000", "surface": "direct_thread_info"})
+    );
+    let person = accounts.relate("acc", "5000", Do::Unblock).await.unwrap();
+    assert_eq!(person.relation, Relation::None);
+    let (name, asked) = server.calls().remove(0);
+    assert_eq!(name, crate::api::UNBLOCK.name);
+    assert_eq!(asked, json!({"target_user_id": "5000"}));
+    over(root, accounts).await;
+}

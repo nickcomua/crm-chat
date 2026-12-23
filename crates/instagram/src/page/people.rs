@@ -21,7 +21,7 @@ fn relation(me: bool, friendship: Option<Friendship>) -> (core::Relation, Vec<co
     }
     let friendship = friendship.unwrap_or_default();
     if friendship.blocking {
-        return (core::Relation::Blocked, Vec::new());
+        return (core::Relation::Blocked, vec![Do::Unblock]);
     }
     let mut actions = Vec::new();
     if friendship.incoming_request {
@@ -41,6 +41,7 @@ fn relation(me: bool, friendship: Option<Friendship>) -> (core::Relation, Vec<co
             core::Relation::None
         }
     };
+    actions.push(Do::Block);
     (relation, actions)
 }
 
@@ -361,7 +362,8 @@ impl Accounts {
         Ok(core::MemberPage::whole(members))
     }
 
-    /// Follows, unfollows, takes a request back or answers one.
+    /// Follows, unfollows, takes a request back or answers one; blocks and
+    /// unblocks.
     pub async fn relate(
         &self,
         id: &str,
@@ -375,9 +377,8 @@ impl Accounts {
             Do::Unfollow | Do::Cancel | Do::Remove => Relate::Unfollow,
             Do::Accept => Relate::Approve,
             Do::Decline => Relate::Ignore,
-            Do::Block | Do::Unblock => {
-                return Err("Instagram's blocking is not offered here".into())
-            }
+            Do::Block => Relate::Block,
+            Do::Unblock => Relate::Unblock,
         };
         let client = live.client()?;
         client.relate(user, how).await.map_err(super::shown)?;
@@ -625,22 +626,28 @@ mod tests {
         use crm_chat_core::PersonAction as Do;
         use crm_chat_core::Relation as R;
         assert_eq!(relation(true, None), (R::Me, vec![]));
-        assert_eq!(relation(false, None), (R::None, vec![Do::Follow]));
+        assert_eq!(
+            relation(false, None),
+            (R::None, vec![Do::Follow, Do::Block])
+        );
         assert_eq!(
             relation(false, friendship(|f| f.following = true)),
-            (R::Following, vec![Do::Unfollow])
+            (R::Following, vec![Do::Unfollow, Do::Block])
         );
         assert_eq!(
             relation(false, friendship(|f| f.outgoing_request = true)),
-            (R::Asked, vec![Do::Cancel])
+            (R::Asked, vec![Do::Cancel, Do::Block])
         );
         assert_eq!(
             relation(false, friendship(|f| f.incoming_request = true)),
-            (R::Asks, vec![Do::Accept, Do::Decline, Do::Follow])
+            (
+                R::Asks,
+                vec![Do::Accept, Do::Decline, Do::Follow, Do::Block]
+            )
         );
         assert_eq!(
             relation(false, friendship(|f| f.blocking = true)),
-            (R::Blocked, vec![])
+            (R::Blocked, vec![Do::Unblock])
         );
     }
 }

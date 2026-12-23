@@ -661,14 +661,10 @@ impl Requests for Accounts {
 
 /// Instagram's search box, profile cards and follows. Who asked to follow
 /// this account comes from the activity feed's follow requests; there is
-/// no list of whom it asked. Blocking is not offered.
+/// no list of whom it asked, and none known of whom it blocked.
 #[cfg_attr(not(target_os = "emscripten"), crm_chat_network::async_trait)]
 #[cfg_attr(target_os = "emscripten", crm_chat_network::async_trait(?Send))]
 impl People for Accounts {
-    fn blocks(&self) -> bool {
-        false
-    }
-
     async fn find_people(&self, id: &str, query: &str) -> Result<Vec<Person>> {
         Ok(Accounts::find_people(self, id, query).await?)
     }
@@ -857,6 +853,7 @@ mod tests {
             "delete",
             "serviceLines",
             "pinMessages",
+            "blocking",
         ] {
             assert!(capabilities.has(name), "{name}");
         }

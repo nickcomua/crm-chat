@@ -130,7 +130,7 @@ were not looked at.
 | I7 | Pinned messages | Up to three | **Built** (`page/chats.rs`): up to three, pinned and unpinned for everyone, also live; the oldest makes room | protocol: pin and unpin calls | `MessagePins` | S | none | B |
 | I8 | Send stickers and GIFs | A panel | None | protocol: sticker call; GIF search unknown | `Stickers`, [T1] | M | none | B |
 | I9 | Groups: rename, picture, people, admins | All | Make and leave. The rename call is in our client, without a button | protocol: all calls seen | `GroupAdmin`, [L] | M | adding strangers | B |
-| I10 | Block a person | Yes | None | protocol: block and unblock calls | `People` | S | none | B |
+| I10 | Block a person | Yes | **Built** (`page/people.rs`): blocked and unblocked from their card. No list of who is blocked: the website's call for it is not known | protocol: block and unblock calls | `People` | S | none | B |
 | I11 | Forward a message | Yes | None | sending again: ours. A real forward: the field is known | `Forwards` | S | many forwards look like spam | B |
 | I12 | Several photos in one message | Yes | Shown when received; sent one by one | unknown for the website | `Albums` | M | none | B |
 | I13 | "Active now" | Yes | None | unknown; public clients do not have it either | `OnlineStatus` | M | guessing | B |

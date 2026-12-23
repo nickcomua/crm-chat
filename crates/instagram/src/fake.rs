@@ -174,6 +174,8 @@ struct World {
     asked: Vec<String>,
     /// Whom this account follows, of the made-up people.
     follows: std::collections::BTreeSet<String>,
+    /// Whom it blocked.
+    blocked: std::collections::BTreeSet<String>,
     /// Message requests: threads of the `PENDING` folder.
     requests: Vec<Thread>,
     /// Every other query and mutation, with its variables.
@@ -281,6 +283,7 @@ impl Instagram {
                 requests: Vec::new(),
                 calls: Vec::new(),
                 follows: std::collections::BTreeSet::new(),
+                blocked: std::collections::BTreeSet::new(),
             })),
             wake: broadcast::channel(256).0,
             slow: watch::Sender::new(false),
@@ -817,8 +820,19 @@ fn people_data(world: &mut World, name: &str, variables: &Value) -> Value {
         }
         n if n == api::HOVER_CARD.name => {
             let pk = variables["userID"].as_str().unwrap_or_default();
-            json!({"xig_user_by_igid_v2": {"id": pk,
-                "user_dict": made_up_user(pk, &world.follows)}})
+            let mut user = made_up_user(pk, &world.follows);
+            user["friendship_status"]["blocking"] = json!(world.blocked.contains(pk));
+            json!({"xig_user_by_igid_v2": {"id": pk, "user_dict": user}})
+        }
+        n if n == api::BLOCK.name => {
+            // Who is blocked is not followed any more.
+            world.follows.remove(target);
+            world.blocked.insert(target.to_owned());
+            json!({"xdt_block_v2": {"friendship_status": {"blocking": true}}})
+        }
+        n if n == api::UNBLOCK.name => {
+            world.blocked.remove(target);
+            json!({"xdt_unblock": {"friendship_status": {"blocking": false}}})
         }
         n if n == api::PROFILE_PAGE.name => {
             let bio = match variables["id"] == "5000" {

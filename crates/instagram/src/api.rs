@@ -161,6 +161,16 @@ pub const IGNORE_FOLLOW: Operation = Operation {
     name: "PolarisFollowRequestButtonsIgnoreMutation",
     doc_id: "29685127434406711",
 };
+/// Blocks someone, as a chat's details do. This and the next are
+/// mautrix-meta's (2026-12), *unverified* here.
+pub const BLOCK: Operation = Operation {
+    name: "IGDBlockUserDialogOffMsysMutation",
+    doc_id: "28875204315418002",
+};
+pub const UNBLOCK: Operation = Operation {
+    name: "IGDBlockUserDialogOffMsysUnblockMutation",
+    doc_id: "28615617751365746",
+};
 /// The stories tray: whom this account sees stories of.
 pub const STORY_TRAY: Operation = Operation {
     name: "PolarisStoriesV3TrayContainerQuery",
@@ -1236,6 +1246,12 @@ pub struct FollowVariables<'a> {
 #[derive(Serialize)]
 pub struct TargetUserVariables<'a> {
     pub target_user_id: &'a str,
+}
+
+#[derive(Serialize)]
+pub struct BlockVariables<'a> {
+    pub target_user_id: &'a str,
+    pub surface: &'a str,
 }
 
 #[derive(Serialize)]

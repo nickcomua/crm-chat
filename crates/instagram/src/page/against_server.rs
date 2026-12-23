@@ -678,12 +678,12 @@ async fn people_stories_and_posts_are_the_web_clients_queries() {
     assert_eq!(carol.link, "https://www.instagram.com/carol_test/");
     assert_eq!(
         (carol.relation, carol.actions.as_slice()),
-        (Relation::None, &[Do::Follow][..])
+        (Relation::None, &[Do::Follow, Do::Block][..])
     );
     assert!(carol.photo.is_some() && carol.chat_id.is_none());
     let followed = accounts.relate("acc", "5000", Do::Follow).await.unwrap();
     assert_eq!(followed.relation, Relation::Following);
-    assert_eq!(followed.actions, [Do::Unfollow]);
+    assert_eq!(followed.actions, [Do::Unfollow, Do::Block]);
     let unfollowed = accounts.relate("acc", "5000", Do::Unfollow).await.unwrap();
     assert_eq!(unfollowed.relation, Relation::None);
     let made = calls(&server);
@@ -714,7 +714,10 @@ async fn people_stories_and_posts_are_the_web_clients_queries() {
     let asking = accounts.people_asking("acc").await.unwrap();
     assert_eq!(asking.len(), 1);
     assert_eq!(asking[0].relation, Relation::Asks);
-    assert_eq!(asking[0].actions, [Do::Accept, Do::Decline, Do::Follow]);
+    assert_eq!(
+        asking[0].actions,
+        [Do::Accept, Do::Decline, Do::Follow, Do::Block]
+    );
     accounts.relate("acc", "5001", Do::Accept).await.unwrap();
     let made = calls(&server);
     assert_eq!(made[0].0, FOLLOW_REQUESTS.name);

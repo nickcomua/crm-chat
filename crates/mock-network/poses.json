@@ -135,6 +135,7 @@
     ],
     "capabilities": [
       "anyReaction",
+      "blocking",
       "delete",
       "deleteChat",
       "deleteForAll",
