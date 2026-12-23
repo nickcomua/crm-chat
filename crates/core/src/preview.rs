@@ -193,7 +193,8 @@ impl ReadMark {
 
 #[cfg(test)]
 mod tests {
-    use super::ReadMark;
+    use super::{ChatPreview, ReadMark};
+    use crate::ChatKind;
 
     #[test]
     fn ids_in_order_compare_as_ids() {
