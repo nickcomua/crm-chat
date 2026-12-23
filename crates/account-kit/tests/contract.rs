@@ -8,7 +8,7 @@ use std::time::Duration;
 
 use crm_chat_account_kit::fake::{Server, ACTION_PAGE};
 use crm_chat_core::{
-    Activity, AuthStep, ChatPreview, Connection, LiveEvent, MediaKind, Message, Receipt, Upload,
+    Activity, AuthStep, ChatPreview, Connection, Contact, LiveEvent, MediaKind, Message, Receipt, Upload,
     EntityKind, SendOptions, Sending, SharedKind,
 };
 use crm_chat_network::peer::{AccountPeer, Conversation, Peer, PeerMedia};
@@ -291,6 +291,29 @@ async fn a_chats_timer_shows_on_both_sides() {
             }
         }
     }
+}
+
+#[tokio::test]
+async fn a_contact_is_sent_and_sent_on() {
+    let pair = pair().await;
+    let contacts = pair.a.contacts().expect("contacts");
+    let known = contacts.contacts("a").await.expect("asked");
+    assert_eq!([&*known[0].name, &*known[1].name], ["B", "Z"]);
+    let row = contacts.contact_chat("a", &known[0]).await.expect("asked");
+    assert_eq!(row.expect("a chat").id, "a:b");
+    let options = SendOptions::default();
+    assert!(contacts.send_contact("a", "a:b", &known[0], &options).await.is_err());
+    let ada = Contact {
+        name: "Ada".into(),
+        phones: vec!["+15550100".into()],
+        user: "secret".into(),
+    };
+    let sent = contacts.send_contact("a", "a:b", &ada, &options).await.expect("sent");
+    assert_eq!((sent.text.as_str(), sent.contacts[0].user.as_str()), ("👤 Ada", ""));
+    pair.b_until(|all| all.len() == 1 && all[0].contacts == sent.contacts).await;
+    let forwards = pair.a.forwards().expect("forwards");
+    let again = forwards.forward_messages("a", "a:b", &[sent.id], "a:g").await;
+    assert_eq!(again.expect("sent on")[0].contacts, sent.contacts);
 }
 
 #[tokio::test]

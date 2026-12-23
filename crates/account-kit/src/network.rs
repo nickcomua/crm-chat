@@ -6,7 +6,7 @@ use crm_chat_core::{
     MediaKind, Message, MessageActions, PushAddress, SendOptions, Sender, Upload,
 };
 use crm_chat_network::{
-    async_trait, Albums, Archive, AutoDelete, CarrierTexts, DeleteChats, Deletes, Edits, Error, Forwards,
+    async_trait, Albums, Archive, AutoDelete, CarrierTexts, Contacts, DeleteChats, Deletes, Edits, Error, Forwards,
     GroupAdmin, Jump, LoginInput, LoginKind, LoginMethod, LoginPage, MarkUnread, Markup,
     MatchContacts, MessagePins, Mute, Network, OwnBio, OwnPhotos, People, PinChats, Posts,
     ProfilePhotos, Profiles, Requests, Resend, Result, SavedMessages, Search, SimCards, Stories,
@@ -287,6 +287,10 @@ impl<P: Protocol> Network for Accounts<P> {
 
     fn auto_delete(&self) -> Option<&dyn AutoDelete> {
         self.protocol.features().auto_delete.then_some(self as _)
+    }
+
+    fn contacts(&self) -> Option<&dyn Contacts> {
+        self.protocol.features().contacts.then_some(self as _)
     }
 
     fn tells_service(&self) -> bool {

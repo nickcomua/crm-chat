@@ -10,7 +10,10 @@
 //! - `calls`: the lines about calls.
 //! - `client`: a thread per account on which presage runs (its futures stay
 //!   on one thread).
+//! - `contacts`: contacts sent in a message.
 //! - `convert`: Signal's messages to and from the kit's.
+//! - `erase`: deleting for this account only, messages and whole chats.
+//! - `groups`: changing a group.
 //! - `lines`: what happened in a chat, as grey lines.
 //! - `pins`: pinned messages.
 //! - `rights`: what this account may do in a group.
@@ -22,6 +25,8 @@
 mod calls;
 #[cfg(feature = "agpl-signal")]
 mod client;
+#[cfg(feature = "agpl-signal")]
+mod contacts;
 #[cfg(feature = "agpl-signal")]
 mod convert;
 #[cfg(feature = "agpl-signal")]

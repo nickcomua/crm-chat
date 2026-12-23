@@ -24,7 +24,8 @@
 //! ```
 
 mod accounts;
-pub mod crowd;
+pub mod contacts;
+mod crowd;
 #[cfg(any(test, feature = "testing"))]
 pub mod fake;
 pub mod files;

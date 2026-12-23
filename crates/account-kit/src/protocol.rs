@@ -51,6 +51,10 @@ pub struct Features {
     pub mentions: bool,
     /// How many files go as one message; 0 where each is its own.
     pub album: usize,
+    /// A photo or video can be sent to be seen once.
+    pub view_once: bool,
+    /// A contact can be sent, and the account has a list of them.
+    pub contacts: bool,
     /// Messages can be sent on to other chats.
     pub forward: bool,
     /// The account has a chat with itself ([`Client::saved_chat`]).
@@ -107,6 +111,8 @@ impl Features {
         markup: Markup::Plain,
         mentions: false,
         album: 0,
+        view_once: false,
+        contacts: false,
         forward: false,
         saved: false,
         edit: false,
@@ -280,6 +286,10 @@ pub struct Outgoing {
     pub entities: Vec<Entity>,
     /// It was somebody's message before.
     pub forwarded: bool,
+    /// The file is to be seen once ([`Features::view_once`]).
+    pub once: bool,
+    /// Someone's name and numbers, instead of a text ([`Features::contacts`]).
+    pub contacts: Vec<Contact>,
     pub reply: Option<Message>,
     pub file: Option<OutFile>,
     /// An album's other files ([`Features::album`]).
@@ -394,6 +404,18 @@ pub trait Client: Send + Sync {
     async fn set_timer(&self, chat: &str, after: u32) -> Result<()> {
         let _ = (chat, after);
         Err(Error::unsupported(v::AUTO_DELETE))
+    }
+
+    /// The account's contacts on this network.
+    async fn contacts(&self) -> Result<Vec<Contact>> {
+        Err(Error::unsupported(v::CONTACTS))
+    }
+
+    /// The chat with a contact, by its `user` or its number, which the hub
+    /// has when this answers; `None` when they are not on this network.
+    async fn contact_chat(&self, contact: &Contact) -> Result<Option<String>> {
+        let _ = contact;
+        Err(Error::unsupported(v::CONTACTS))
     }
 
     /// The chat with oneself, which the hub has when this answers.

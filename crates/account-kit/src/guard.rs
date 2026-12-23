@@ -85,6 +85,19 @@ impl Client for Guard {
         self.client()?.pin_message(message, pinned).await
     }
 
+    async fn set_timer(&self, chat: &str, after: u32) -> Result<()> {
+        self.client()?.set_timer(chat, after).await
+    }
+
+    // From what this device keeps.
+    async fn contacts(&self) -> Result<Vec<Contact>> {
+        self.client.contacts().await
+    }
+
+    async fn contact_chat(&self, contact: &Contact) -> Result<Option<String>> {
+        self.client()?.contact_chat(contact).await
+    }
+
     async fn may_pin(&self, chat: &str) -> Result<bool> {
         self.client()?.may_pin(chat).await
     }

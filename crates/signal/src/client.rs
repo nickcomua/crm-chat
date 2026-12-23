@@ -18,7 +18,7 @@ use crm_chat_account_kit::{
     Outgoing, Protocol, Sent,
 };
 use crm_chat_core::{
-    Activity, BioRule, ChatProfile, Entity, MediaKind, Person, PhotoPage, Sender, ServiceEvent,
+    Activity, BioRule, ChatProfile, Contact, Entity, MediaKind, Person, PhotoPage, Sender, ServiceEvent,
 };
 use crm_chat_network::{Error, LoginKind, LoginMethod, Markup, Result};
 use futures::future::LocalBoxFuture;
@@ -46,6 +46,7 @@ use serde_json::json;
 use tokio::sync::{mpsc, oneshot};
 
 use crate::calls::{self, Call, Ring};
+use crate::contacts;
 use crate::convert::{
     self, chat_extra, chat_id, message_id, parse_id, pointer, quote, ranges, read, thread_of,
     whole, with_files, Fact, Place, BASE64,
@@ -99,6 +100,8 @@ static FEATURES: Features = Features {
     edit: true,
     auto_delete: true,
     delete_chat: true,
+    contacts: true,
+    view_once: true,
     delete: Some(DeleteScope::Everyone),
     typing: true,
     mute: false,
@@ -417,6 +420,16 @@ impl Client for SignalClient {
     async fn delete(&self, messages: &[Message], everyone: bool) -> Result<()> {
         let messages = messages.to_vec();
         self.on(move |worker| async move { worker.delete(&messages, everyone).await })
+            .await
+    }
+
+    async fn contacts(&self) -> Result<Vec<Contact>> {
+        self.on(|worker| async move { worker.contacts() }).await
+    }
+
+    async fn contact_chat(&self, contact: &Contact) -> Result<Option<String>> {
+        let contact = contact.clone();
+        self.on(move |worker| async move { worker.contact_chat(&contact) })
             .await
     }
 
@@ -1292,6 +1305,13 @@ impl Worker {
     }
 
     async fn send(&self, message: Outgoing) -> Result<Sent> {
+        let kind = message.file.as_ref().map(|file| file.kind);
+        if message.once && !matches!(kind, Some(MediaKind::Photo | MediaKind::Video)) {
+            return Err(Error::new("Only a photo or a video can be seen once"));
+        }
+        if message.once && !message.text.is_empty() {
+            return Err(Error::new("What is seen once has no caption on Signal"));
+        }
         let mut attachments = Vec::new();
         for file in message.file.into_iter().chain(message.more) {
             attachments.push(self.upload(file).await?);
@@ -1304,7 +1324,13 @@ impl Worker {
         let (text, ranges) = ranges(&message.text, &message.entities);
         let data = DataMessage {
             body: (!text.is_empty()).then_some(text),
-            required_protocol_version: needs(&ranges),
+            required_protocol_version: if message.once {
+                Some(data_message::ProtocolVersion::ViewOnceVideo as u32)
+            } else {
+                needs(&ranges)
+            },
+            is_view_once: message.once.then_some(true),
+            contact: message.contacts.iter().map(contacts::made).collect(),
             body_ranges: ranges,
             flags: message
                 .forwarded

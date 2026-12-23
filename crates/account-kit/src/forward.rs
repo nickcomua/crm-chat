@@ -42,6 +42,8 @@ impl<P: Protocol> Forwards for Accounts<P> {
                 reply_to: None,
                 files,
                 forwarded: true,
+                contacts: first.contacts,
+                once: false,
             };
             sent.extend(self.send(&live, to, draft).await?);
         }

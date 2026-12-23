@@ -6,7 +6,7 @@ use std::collections::BTreeMap;
 use std::path::Path;
 use std::sync::{Arc, Mutex};
 
-use crm_chat_core::{Activity, Entity, MediaKind, Network, Person, Sender, Story, StoryAuthor};
+use crm_chat_core::{Activity, Contact, Entity, MediaKind, Network, Person, Sender, Story, StoryAuthor};
 use crm_chat_network::{Error, LoginKind, LoginMethod, LoginPage, Markup, Result, WindowLogin};
 use serde_json::json;
 use tokio::sync::{mpsc, watch};
@@ -24,6 +24,8 @@ const FEATURES: Features = Features {
     markup: Markup::Signal,
     mentions: true,
     album: 4,
+    view_once: true,
+    contacts: true,
     forward: true,
     edit: true,
     delete: Some(DeleteScope::Everyone),
@@ -467,6 +469,8 @@ impl Client for FakeClient {
             text: out.text,
             entities: out.entities,
             forwarded: out.forwarded,
+            contacts: out.contacts,
+            once: out.once,
             media,
             reply: out.reply.map(|to| Reply {
                 id: to.id.clone(),
@@ -527,6 +531,19 @@ impl Client for FakeClient {
         self.server
             .publish(self.hub.me(), &self.theirs(chat), Wire::Timer(after));
         self.hub.chat(chat, |row| row.timer = after)
+    }
+
+    async fn contacts(&self) -> Result<Vec<Contact>> {
+        let them = |user: &str| Contact {
+            name: user.to_uppercase(),
+            phones: Vec::new(),
+            user: user.to_owned(),
+        };
+        Ok(vec![them("z"), them("b")])
+    }
+
+    async fn contact_chat(&self, contact: &Contact) -> Result<Option<String>> {
+        Ok(Some(contact.user.clone()).filter(|user| !user.is_empty()))
     }
 
     async fn members(&self, chat: &str) -> Result<Option<Vec<Sender>>> {

@@ -885,6 +885,8 @@ impl<P: Protocol> Accounts<P> {
             reply_to,
             files,
             forwarded,
+            contacts,
+            once,
         } = draft;
         let mut row = live
             .hub
@@ -908,8 +910,8 @@ impl<P: Protocol> Accounts<P> {
             at: now.max(row.date + 1),
             outgoing: true,
             sender: live.hub.me().to_owned(),
-            text: text.clone(),
-            entities: entities.clone(),
+            text,
+            entities,
             reply: reply.as_ref().map(|to| Reply {
                 id: to.id.clone(),
                 sender: to.sender.clone(),
@@ -917,6 +919,8 @@ impl<P: Protocol> Accounts<P> {
             }),
             album: (files.len() > 1).then(|| local.clone()),
             forwarded,
+            contacts,
+            once,
             sending: Some(Sending::Pending),
             ..Message::default()
         }];
@@ -940,17 +944,7 @@ impl<P: Protocol> Accounts<P> {
             }
             live.hub.refresh(&mut state, chat)?;
         }
-        let mut files = files.into_iter();
-        let outgoing = Outgoing {
-            chat: chat.to_owned(),
-            local,
-            text,
-            entities,
-            forwarded,
-            reply,
-            file: files.next(),
-            more: files.collect(),
-        };
+        let outgoing = outgoing(&messages[0], reply, files);
         self.deliver(live, messages, outgoing).await
     }
 
@@ -989,6 +983,11 @@ impl<P: Protocol> Accounts<P> {
         if !features.sendable.contains(&upload.kind) {
             return Err(Error::new("This kind of file cannot be sent here"));
         }
+        let once = match upload.self_destruct {
+            None => false,
+            Some(0) if features.view_once => true,
+            Some(_) => return Err(Error::new("Files cannot be sent to be seen once here")),
+        };
         let caption = upload.caption.clone();
         let reply_to = upload.reply_to.clone();
         let files = vec![self.out_file(&live, upload)?];
@@ -998,6 +997,7 @@ impl<P: Protocol> Accounts<P> {
             entities,
             reply_to,
             files,
+            once,
             ..Draft::default()
         };
         self.send(&live, chat, draft).await.and_then(first)
@@ -1128,7 +1128,6 @@ impl<P: Protocol> Accounts<P> {
         }
         for mut messages in again {
             let files = self.out_files(&live, &messages).await?;
-            let mut files = files.into_iter();
             {
                 let mut state = live.hub.state();
                 for message in &mut messages {
@@ -1142,16 +1141,7 @@ impl<P: Protocol> Accounts<P> {
                 Some(reply) => live.hub.find_message(chat, &reply.id)?,
                 None => None,
             };
-            let outgoing = Outgoing {
-                chat: chat.to_owned(),
-                local: first.id.clone(),
-                text: first.text.clone(),
-                entities: first.entities.clone(),
-                forwarded: first.forwarded,
-                reply,
-                file: files.next(),
-                more: files.collect(),
-            };
+            let outgoing = outgoing(first, reply, files);
             self.deliver(&live, messages, outgoing).await?;
         }
         Ok(())
@@ -1372,8 +1362,7 @@ pub(crate) fn write_file(path: &Path, bytes: &[u8]) -> Result<()> {
         .map_err(|error| failed("The file could not be kept", error))
 }
 
-/// Keeps a file being sent, so it shows at once and can be sent again.
-/// What goes out: a text, a file with its caption, or an album.
+/// What goes out: a text, a file with its caption, an album or a contact.
 #[derive(Default)]
 pub(crate) struct Draft {
     pub text: String,
@@ -1381,14 +1370,35 @@ pub(crate) struct Draft {
     pub reply_to: Option<String>,
     pub files: Vec<OutFile>,
     pub forwarded: bool,
+    pub contacts: Vec<core::Contact>,
+    /// The file is to be seen once.
+    pub once: bool,
+}
+
+/// A message as the network takes it, from its first row and its files.
+fn outgoing(first: &Message, reply: Option<Message>, files: Vec<OutFile>) -> Outgoing {
+    let mut files = files.into_iter();
+    Outgoing {
+        chat: first.chat.clone(),
+        local: first.id.clone(),
+        text: first.text.clone(),
+        entities: first.entities.clone(),
+        forwarded: first.forwarded,
+        once: first.once,
+        contacts: first.contacts.clone(),
+        reply,
+        file: files.next(),
+        more: files.collect(),
+    }
 }
 
 /// The only row of a message that is no album.
-fn first(rows: Vec<core::Message>) -> Result<core::Message> {
+pub(crate) fn first(rows: Vec<core::Message>) -> Result<core::Message> {
     let row = rows.into_iter().next();
     row.ok_or_else(|| Error::new("Nothing was sent"))
 }
 
+/// Keeps a file being sent, so it shows at once and can be sent again.
 fn keep_sent(hub: &Hub, local: &str, file: &OutFile) -> Result<Media> {
     let number = hub.file(local, &file.name, &serde_json::Value::Null)?;
     write_file(

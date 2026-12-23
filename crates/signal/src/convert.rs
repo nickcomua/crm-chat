@@ -23,6 +23,7 @@ use serde_json::json;
 use sha2::Digest;
 
 use crate::calls::{self, Call};
+use crate::contacts;
 use crate::erase::{self, Erased};
 use crate::lines;
 use crate::pins::{self, Pinning};
@@ -366,11 +367,12 @@ fn data_facts(
     if data.is_view_once() && files.is_empty() && text.is_empty() {
         text = "A photo or video to view once: it is on your phone only".to_owned();
     }
-    if text.is_empty() && files.is_empty() {
+    let shared: Vec<_> = data.contact.iter().map(contacts::read).collect();
+    if text.is_empty() && files.is_empty() && shared.is_empty() {
         text = other(data);
     }
     // Profile keys, timers and changes to a group say nothing to show.
-    if text.is_empty() && files.is_empty() {
+    if text.is_empty() && files.is_empty() && shared.is_empty() {
         return Vec::new();
     }
     let reply = data.quote.as_ref().map(|quote| {
@@ -396,6 +398,7 @@ fn data_facts(
             text,
             entities,
             reply,
+            contacts: shared,
             once: data.is_view_once(),
             forwarded: data.flags() & data_message::Flags::Forward as u32 != 0,
             extra: timer.map_or(serde_json::Value::Null, |timer| json!({ "timer": timer })),
@@ -409,20 +412,6 @@ fn data_facts(
 
 /// Words for what this app does not draw; empty when there is nothing to say.
 fn other(data: &DataMessage) -> String {
-    if let Some(contact) = data.contact.first() {
-        let name = contact.name.as_ref().map(|name| {
-            format!("{} {}", name.given_name(), name.family_name())
-                .trim()
-                .to_owned()
-        });
-        let number = contact.number.first().map(|phone| phone.value().to_owned());
-        let parts: Vec<String> = name
-            .into_iter()
-            .chain(number)
-            .filter(|part| !part.is_empty())
-            .collect();
-        return format!("Contact: {}", parts.join(", "));
-    }
     if let Some(poll) = &data.poll_create {
         let options: String = poll.options.iter().map(|o| format!("\n• {o}")).collect();
         return format!("Poll: {}{options}", poll.question());

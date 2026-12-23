@@ -3,7 +3,7 @@
 //! page's model.
 
 use crm_chat_core::{
-    Carriage, ChatKind, Closed, Entity, EntityKind, LinkPreview, MediaKind, Sending, ServiceEvent,
+    Carriage, ChatKind, Closed, Contact, Entity, EntityKind, LinkPreview, MediaKind, Sending, ServiceEvent,
     SimCard,
 };
 use serde::{Deserialize, Serialize};
@@ -137,6 +137,9 @@ pub struct Message {
     /// The card of a link in the text.
     #[serde(default)]
     pub link: Option<LinkPreview>,
+    /// The contacts it shares.
+    #[serde(default)]
+    pub contacts: Vec<Contact>,
     /// The message of several files this row is one of: the id of the first,
     /// which has the text; the others' are [`part_id`]s of it. Together they
     /// count as one message.
@@ -286,6 +289,7 @@ impl Message {
                 media.name.clone()
             }
             Some(media) => media_label(media.kind).to_owned(),
+            None if !self.contacts.is_empty() => self.contacts[0].line(),
             None => match (&self.service, &self.unshown) {
                 (Some(service), _) => service.words(None, self.outgoing, ""),
                 (None, Some(name)) => name.clone(),

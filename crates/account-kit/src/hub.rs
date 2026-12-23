@@ -762,12 +762,17 @@ impl Hub {
             reactions: shown_reactions(&message.reactions),
             carriage: message.carriage,
             link_preview: message.link.clone(),
+            contacts: message.contacts.clone(),
             service,
             unshown: message.unshown.clone(),
             ..core::Message::default()
         };
         if let (true, Some(kind)) = (shown.text.is_empty(), &shown.unshown) {
             shown.text = kind.clone();
+        }
+        // Its line, for lists and notifications.
+        if let (true, Some(contact)) = (shown.text.is_empty(), shown.contacts.first()) {
+            shown.text = contact.line();
         }
         shown.tell(&format!("user:{}", self.me()));
         Ok(shown)
