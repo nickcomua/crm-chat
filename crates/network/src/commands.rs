@@ -656,22 +656,67 @@ mod tests {
     #[tokio::test]
     async fn every_command_is_answered() {
         let network = Everything::default();
-        let mut given = args(serde_json::json!({
-            "id": "a", "chatId": "a:b", "messageId": "1", "role": {"_tag": "Member"}, "refused": [], "seconds": 0, "device": "d", "days": 7, "user": "u",
+        let mut given = args(
+            // One a line: branches that each add some do not clash.
+            serde_json::from_str(
+                r#"{
+            "id": "a",
+            "chatId": "a:b",
+            "messageId": "1",
+            "role": {"_tag": "Member"},
+            "refused": [],
+            "seconds": 0,
+            "device": "d",
+            "days": 7,
+            "user": "u",
             "change": {"_tag": "Username", "username": "x", "new": ""},
-            "key": "photo", "rule": {"audience": "nobody"}, "clear": {},
-            "list": {"proxies": []}, "url": "", "password": "", "email": "",
+            "key": "photo",
+            "rule": {"audience": "nobody"},
+            "clear": {},
+            "list": {"proxies": []},
+            "url": "",
+            "password": "",
+            "email": "",
             "proxy": {"kind": "http", "server": "192.0.2.1", "port": 1},
-            "code": "", "passkey": "p", "server": "proxy.example.org", "hidden": true,
-            "title": "t", "name": "n", "text": "", "link": "", "tag": "", "userId": "u",
-            "rules": {}, "accept": true, "to": 0, "everyone": false, "folder": 1,
-            "folders": [1], "chatIds": ["a:b"], "archived": false, "topicId": 1,
-            "closed": true, "pinned": true, "muted": true,
-            "messageId": "1", "fromChatId": "a:b", "toChatId": "a:c", "messageIds": ["1"],
-            "how": {"hideSender": true}, "text": "t", "query": {"text": "x"}, "date": 5,
-            "optionId": 0, "button": "0.0", "task": 1, "done": true, "effect": "1", "emoji": "🎲",
-            "upload": {"kind": "photo", "name": "a.jpg", "data": ""},
-        }));
+            "server": "proxy.example.org",
+            "code": "",
+            "passkey": "p",
+            "hidden": true,
+            "title": "t",
+            "name": "n",
+            "text": "t",
+            "link": "",
+            "tag": "",
+            "userId": "u",
+            "rules": {},
+            "accept": true,
+            "to": 0,
+            "everyone": false,
+            "folder": 1,
+            "folders": [1],
+            "chatIds": ["a:b"],
+            "archived": false,
+            "topicId": 1,
+            "closed": true,
+            "pinned": true,
+            "muted": true,
+            "fromChatId": "a:b",
+            "toChatId": "a:c",
+            "messageIds": ["1"],
+            "how": {"hideSender": true},
+            "query": {"text": "x"},
+            "date": 5,
+            "optionId": 0,
+            "button": "0.0",
+            "task": 1,
+            "done": true,
+            "effect": "1",
+            "emoji": "🎲",
+            "upload": {"kind": "photo", "name": "a.jpg", "data": ""}
+        }"#,
+            )
+            .expect("arguments"),
+        );
         for command in COMMANDS {
             // A day to one command, a page's mark to the other.
             if *command == "clear_history" {
