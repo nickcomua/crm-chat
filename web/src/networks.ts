@@ -367,10 +367,12 @@ const ownFeatures: Readonly<Record<Network, ReadonlyArray<Feature>>> = {
     'photos',
     'files',
     'polls',
+    'albums',
     'locations',
     'contacts',
     'stickers',
     'voice',
+    'roundVideo',
     'savedMessages',
     'mute',
     'archive',
@@ -404,6 +406,7 @@ const ownFeatures: Readonly<Record<Network, ReadonlyArray<Feature>>> = {
     'readBy',
     'starMessages',
     'linkCard',
+    'viewOnce',
   ],
   // Instagram: voice messages, pinning, muting, marking chats unread, message
   // requests, deleting (hiding) chats, its groups, people and follows, profile

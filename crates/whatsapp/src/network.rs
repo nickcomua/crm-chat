@@ -40,7 +40,7 @@ use crm_chat_core::{
     Upload, WriteRule,
 };
 use crm_chat_network::{
-    Archive, AutoDelete, BlockedList, ClearHistory, Contacts, DeleteChats, DeletedMessages,
+    Albums, Archive, AutoDelete, BlockedList, ClearHistory, Contacts, DeleteChats, DeletedMessages,
     Deletes, EditChat, Edits, Error, Forwards, GroupAdmin, GroupMembers, InviteLinks, Joining,
     Jump, LinkCards, Listened, Locations, LoginInput, LoginKind, LoginMethod, MarkUnread, Markup,
     MatchContacts, Members, MessagePins, Moderation, Mute, NamePeople, Network, OnlineStatus,
@@ -195,6 +195,7 @@ impl Network for Accounts {
             MediaKind::Audio,
             MediaKind::Document,
             MediaKind::Voice,
+            MediaKind::VideoNote,
             MediaKind::Sticker,
         ]
     }
@@ -206,7 +207,9 @@ impl Network for Accounts {
         const MB: u64 = 1024 * 1024;
         let most = match kind {
             MediaKind::Photo => 16 * MB,
-            MediaKind::Video | MediaKind::Animation | MediaKind::Audio => 64 * MB,
+            MediaKind::Video | MediaKind::Animation | MediaKind::VideoNote | MediaKind::Audio => {
+                64 * MB
+            }
             _ => MAX_UPLOAD_BYTES,
         };
         let voice = mime.is_empty() || mime.contains("ogg") || mime.contains("opus");
@@ -221,6 +224,14 @@ impl Network for Accounts {
 
     fn sticker_spec(&self) -> Option<StickerSpec> {
         Some(StickerSpec::WHATSAPP)
+    }
+
+    fn view_once(&self) -> bool {
+        true
+    }
+
+    fn albums(&self) -> Option<&dyn Albums> {
+        Some(self)
     }
 
     fn tells_service(&self) -> bool {
@@ -1161,6 +1172,21 @@ impl Readers for Accounts {
     }
 }
 
+// `albums.rs`.
+
+#[cfg_attr(not(target_os = "emscripten"), crm_chat_network::async_trait)]
+#[cfg_attr(target_os = "emscripten", crm_chat_network::async_trait(?Send))]
+impl Albums for Accounts {
+    async fn send_album(
+        &self,
+        id: &str,
+        chat_id: &str,
+        uploads: Vec<Upload>,
+    ) -> Result<Vec<Message>> {
+        Ok(Accounts::send_album(self, id, chat_id, uploads).await?)
+    }
+}
+
 // `privacy.rs`.
 
 #[cfg_attr(not(target_os = "emscripten"), crm_chat_network::async_trait)]
@@ -1423,6 +1449,7 @@ mod tests {
             capabilities.page_features(),
             [
                 "polls",
+                "albums",
                 "locations",
                 "contacts",
                 "stickers",
@@ -1434,6 +1461,7 @@ mod tests {
                 "photos",
                 "files",
                 "voice",
+                "roundVideo",
                 "autoDelete",
                 "ghost",
                 "presence",
@@ -1462,7 +1490,8 @@ mod tests {
                 "newChatTimer",
                 "readBy",
                 "starMessages",
-                "linkCard"
+                "linkCard",
+                "viewOnce"
             ]
         );
         for name in [

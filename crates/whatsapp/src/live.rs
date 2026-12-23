@@ -5,7 +5,9 @@
 use std::sync::Arc;
 
 use crm_chat_core::ServiceEvent;
-use whatsapp_rust::prelude::{Client, Event, InboundMessage, Jid};
+use whatsapp_rust::prelude::{Client, Event, Jid};
+use whatsapp_rust::types::events::UnavailableType;
+use whatsapp_rust::types::message::MessageInfo;
 use whatsapp_rust::types::presence::{ChatActivity, PresenceStatus, ReceiptType};
 use whatsapp_rust::wacore::stanza::groups::GroupNotificationAction;
 use whatsapp_rust::waproto::codec;
@@ -186,9 +188,16 @@ pub fn apply(inner: &Arc<Inner>, client: &Arc<Client>, event: &Event) -> Result<
     match event {
         Event::Messages(batch) => {
             for inbound in batch.iter() {
-                on_message(inner, client, inbound)?;
+                on_message(inner, client, &inbound.info, &inbound.message)?;
             }
             Ok(())
+        }
+        // To be seen once: WhatsApp gave it to the phone alone. It is told
+        // of, so that nobody waits for it here.
+        Event::UndecryptableMessage(kept)
+            if kept.is_unavailable && kept.unavailable_type == UnavailableType::ViewOnce =>
+        {
+            on_message(inner, client, &kept.info, &crate::albums::on_phone_only())
         }
         Event::Receipt(receipt) => {
             inner.heard_from(&receipt.source, receipt.timestamp.as_secs());
@@ -621,13 +630,13 @@ fn on_activity(
 fn on_message(
     inner: &Arc<Inner>,
     client: &Arc<Client>,
-    inbound: &InboundMessage,
+    info: &MessageInfo,
+    message: &wa::Message,
 ) -> Result<(), Error> {
-    let info = &inbound.info;
     let own = inner.own();
     let chat_jid = ids::bare(&info.source.chat);
     if chat_jid == Jid::status_broadcast() {
-        return crate::people::on_status(inner, inbound);
+        return crate::people::on_status(inner, info, message);
     }
     let Some(kind) = ids::chat_kind(&chat_jid, &own.jids()) else {
         return Ok(());
@@ -685,10 +694,10 @@ fn on_message(
                     .newsletter_server_id
                     .and_then(|server_id| i64::try_from(server_id).ok()),
             };
-            let effect = apply_content(db, &chat_id, kind, &incoming, &inbound.message)?;
+            let effect = apply_content(db, &chat_id, kind, &incoming, message)?;
             let inserted = matches!(effect, Effect::Inserted(_));
             if inserted && matches!(kind, ChatKind::Dialog | ChatKind::Saved) {
-                crate::timers::learn_from(db, &chat_id, &inbound.message, ts)?;
+                crate::timers::learn_from(db, &chat_id, message, ts)?;
             }
             if inserted {
                 if from_me {
@@ -703,7 +712,7 @@ fn on_message(
             let mut changed = false;
             match effect {
                 Effect::Inserted(row) => {
-                    if from_me && polls::creation(&inbound.message).is_some() {
+                    if from_me && polls::creation(message).is_some() {
                         polls::remember_author(db, &chat_id, &row.id, &info.source.sender)?;
                     }
                     updates.push(Update::Message {

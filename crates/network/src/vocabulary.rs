@@ -316,6 +316,9 @@ pub const MESSAGE_EFFECTS: &str = "messageEffects";
 pub const ARTICLES: &str = "articles";
 pub const MEDIA_COVER: &str = "mediaCover";
 pub const VIEW_ONCE: &str = "viewOnce";
+/// The text of a message to be seen once that the network gives to the
+/// phone alone (WhatsApp: no linked device gets one).
+pub const VIEW_ONCE_ON_PHONE: &str = "View once: open it on your phone";
 pub const MEDIA_TIMER: &str = "mediaTimer";
 pub const DICE: &str = "dice";
 pub const SILENT: &str = "silent";

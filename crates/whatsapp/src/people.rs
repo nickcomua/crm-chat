@@ -25,7 +25,7 @@
 //!   left off: they are a protocol of their own.
 
 use crm_chat_core as core;
-use whatsapp_rust::prelude::{InboundMessage, Jid};
+use whatsapp_rust::prelude::Jid;
 use whatsapp_rust::proto_helpers::{build_quote_context, MessageBuilderExt};
 use whatsapp_rust::waproto::codec;
 use whatsapp_rust::waproto::whatsapp as wa;
@@ -79,9 +79,11 @@ fn number(text: &str) -> Option<String> {
 
 /// Keeps a status update a contact posted. Nothing is shown or counted, and
 /// nothing is told to anybody.
-pub(crate) fn on_status(inner: &Inner, inbound: &InboundMessage) -> Result<(), Error> {
-    let info = &inbound.info;
-    let message: &wa::Message = &inbound.message;
+pub(crate) fn on_status(
+    inner: &Inner,
+    info: &whatsapp_rust::types::message::MessageInfo,
+    message: &wa::Message,
+) -> Result<(), Error> {
     let ts = info.timestamp.as_secs();
     if info.source.is_from_me || ts < now() - STATUS_LIFETIME {
         return Ok(());

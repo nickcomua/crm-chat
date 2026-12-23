@@ -17,6 +17,7 @@
 // limit lets the compiler prove them `Send`.
 #![recursion_limit = "256"]
 
+mod albums;
 mod bio;
 mod cards;
 mod content;
@@ -66,6 +67,7 @@ use whatsapp_rust::waproto::codec;
 use whatsapp_rust::waproto::whatsapp as wa;
 use whatsapp_rust::{GroupCreateOptions, GroupParticipantOptions};
 
+pub use albums::{Moving, Showing};
 pub use model::*;
 
 use progress::Counting;
@@ -505,8 +507,7 @@ impl WhatsApp {
         &self,
         chat_id: &str,
         path: &Path,
-        caption: &str,
-        reply_to: Option<&str>,
+        showing: &Showing<'_>,
     ) -> Result<Message, Error> {
         let data = tokio::fs::read(path)
             .await
@@ -523,10 +524,10 @@ impl WhatsApp {
         let size =
             imagesize::blob_size(&data).map_err(|error| Error::Unsupported(error.to_string()))?;
         let mut options = ImageOptions::default().with_mimetype(mime);
-        if !caption.is_empty() {
-            options = options.with_caption(caption);
+        if !showing.caption.is_empty() {
+            options = options.with_caption(showing.caption);
         }
-        if let Some(context) = self.quote(chat_id, reply_to)? {
+        if let Some(context) = self.quote(chat_id, showing.reply_to)? {
             options = options.with_context_info(Box::new(context));
         }
         let (id, upload) = self.upload(chat_id, data, MediaType::Image).await?;
@@ -535,7 +536,8 @@ impl WhatsApp {
             image.width = u32::try_from(size.width).ok();
             image.height = u32::try_from(size.height).ok();
         }
-        self.send_as(chat_id, message, Some(id)).await
+        self.send_as(chat_id, showing.dress(message), Some(id))
+            .await
     }
 
     /// Sends any file as a document, under its own file name.
@@ -598,15 +600,13 @@ impl WhatsApp {
             .await
     }
 
-    /// Sends an MP4 video with an optional caption; with `gif`, one the
-    /// other side plays as a looping GIF.
+    /// Sends an MP4 video, as a video, a GIF or a round video message.
     pub async fn send_video(
         &self,
         chat_id: &str,
         path: &Path,
-        caption: &str,
-        reply_to: Option<&str>,
-        gif: bool,
+        showing: &Showing<'_>,
+        moving: Moving,
     ) -> Result<Message, Error> {
         let data = tokio::fs::read(path)
             .await
@@ -617,17 +617,31 @@ impl WhatsApp {
             ));
         }
         let mut options = VideoOptions::default().with_mimetype("video/mp4");
-        if gif {
+        if moving == Moving::Gif {
             options = options.with_gif_playback(true);
         }
-        if !caption.is_empty() {
-            options = options.with_caption(caption);
+        if !showing.caption.is_empty() && moving != Moving::Round {
+            options = options.with_caption(showing.caption);
         }
-        if let Some(context) = self.quote(chat_id, reply_to)? {
+        if showing.seconds > 0 {
+            options = options.with_duration_seconds(showing.seconds);
+        }
+        if let Some(still) = &showing.still {
+            options = options.with_jpeg_thumbnail(still.clone());
+        }
+        if let Some(context) = self.quote(chat_id, showing.reply_to)? {
             options = options.with_context_info(Box::new(context));
         }
         let (id, upload) = self.upload(chat_id, data, MediaType::Video).await?;
-        self.send_as(chat_id, media::video_message(upload, options), Some(id))
+        let mut message = media::video_message(upload, options);
+        if let Some(video) = message.video_message.as_option_mut() {
+            video.width = Some(showing.width).filter(|width| *width > 0);
+            video.height = Some(showing.height).filter(|height| *height > 0);
+        }
+        if moving == Moving::Round {
+            message.ptv_message = std::mem::take(&mut message.video_message);
+        }
+        self.send_as(chat_id, showing.dress(message), Some(id))
             .await
     }
 
@@ -1450,21 +1464,7 @@ impl WhatsApp {
         };
         // Written to the socket is not taken by the server: an account closed
         // at once could lose it.
-        let ack = self
-            .inner
-            .acks
-            .wait(sent.message_id.as_str(), ACK_WAIT)
-            .await;
-        if let Some(code) = ack.as_ref().and_then(|ack| ack.refused.as_ref()) {
-            if code == limits::STRANGER_REFUSED {
-                if let Some(restricted) = self.inner.ask_time_lock(&client).await {
-                    return Err(restricted);
-                }
-            }
-            return Err(Error::WhatsApp(format!(
-                "WhatsApp refused the message (error {code})"
-            )));
-        }
+        let ack = self.taken(&client, sent.message_id.as_str()).await?;
         if ack.is_none() && !client.is_logged_in() {
             // The connection dropped before the server said it has it: it
             // may never have got out. Kept as pending and sent again under
@@ -1488,6 +1488,23 @@ impl WhatsApp {
                 body: codec::message_to_vec(&sent.message),
             },
         )
+    }
+
+    /// Waits for the server's word on a message: an error when it refused
+    /// it, `None` when it did not answer in time.
+    async fn taken(&self, client: &Arc<Client>, id: &str) -> Result<Option<session::Ack>, Error> {
+        let ack = self.inner.acks.wait(id, ACK_WAIT).await;
+        if let Some(code) = ack.as_ref().and_then(|ack| ack.refused.as_ref()) {
+            if code == limits::STRANGER_REFUSED {
+                if let Some(restricted) = self.inner.ask_time_lock(client).await {
+                    return Err(restricted);
+                }
+            }
+            return Err(Error::WhatsApp(format!(
+                "WhatsApp refused the message (error {code})"
+            )));
+        }
+        Ok(ack)
     }
 
     /// Keeps a message the client cannot send now (it is not connected):

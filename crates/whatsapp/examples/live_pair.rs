@@ -21,7 +21,9 @@
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
-use crm_chat_whatsapp::{ChatKind, Connection, MediaKind, Message, Options, Update, WhatsApp};
+use crm_chat_whatsapp::{
+    ChatKind, Connection, MediaKind, Message, Options, Showing, Update, WhatsApp,
+};
 use tokio::sync::mpsc::UnboundedReceiver;
 use tokio::time::Instant;
 
@@ -592,10 +594,11 @@ impl Pair {
         let chat = sender.guard(&sender.peer.clone());
         let sent = match kind {
             MediaKind::Photo => {
-                sender
-                    .whatsapp
-                    .send_photo(&chat, &path, "crm-chat live test: a photo", None)
-                    .await
+                let showing = Showing {
+                    caption: "crm-chat live test: a photo",
+                    ..Showing::default()
+                };
+                sender.whatsapp.send_photo(&chat, &path, &showing).await
             }
             MediaKind::Voice => {
                 sender

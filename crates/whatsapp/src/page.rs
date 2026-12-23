@@ -25,7 +25,8 @@ use crm_chat_network::renewal;
 use tokio::sync::{mpsc, watch, Notify};
 
 use crate::model::{self, ChatKind, Connection, LoginStep, MediaKind, Update};
-use crate::{Options, WhatsApp};
+use crate::{Moving, Options, Showing, WhatsApp};
+use whatsapp_rust::waproto::whatsapp as wa;
 
 /// How long `updates` waits for something to happen.
 const POLL_WAIT: Duration = Duration::from_secs(25);
@@ -378,7 +379,7 @@ impl Live {
                     mime: media.mime.clone(),
                     size: i64::try_from(media.size).unwrap_or(i64::MAX),
                     caption: message.text.clone(),
-                    secret: false,
+                    secret: media.view_once,
                     spoiler: false,
                     destruct: None,
                     kept: false,
@@ -417,6 +418,9 @@ impl Live {
         };
         // What this client cannot draw yet still says what it was.
         let text = match (&message.unsupported, message.text.is_empty(), &media) {
+            (Some(kind), true, None) if kind == "viewOnce" => {
+                crm_chat_network::vocabulary::VIEW_ONCE_ON_PHONE.to_owned()
+            }
             (Some(kind), true, None) => format!("{}: not supported here yet", label(kind)),
             _ => message.text.clone(),
         };
@@ -1791,6 +1795,22 @@ impl Accounts {
         chat_id: &str,
         upload: core::Upload,
     ) -> Result<core::Message, String> {
+        self.send_upload(id, chat_id, upload, None).await
+    }
+
+    /// [`send_media`](Self::send_media), for a picture of an album too.
+    pub(crate) async fn send_upload(
+        &self,
+        id: &str,
+        chat_id: &str,
+        upload: core::Upload,
+        album: Option<&wa::MessageKey>,
+    ) -> Result<core::Message, String> {
+        let once = match (upload.self_destruct, upload.kind) {
+            (None, _) => false,
+            (Some(0), core::MediaKind::Photo | core::MediaKind::Video) => true,
+            _ => return Err("WhatsApp has photos and videos to be seen once, no timer".into()),
+        };
         let live = self.live(id).await?;
         let chat = local(id, chat_id)?;
         let staged = self
@@ -1826,36 +1846,53 @@ impl Accounts {
                 }
             }
             let reply = upload.reply_to.as_deref();
+            let known = |number: i32| u32::try_from(number).unwrap_or(0);
+            let still = upload.thumbnail.as_ref();
+            let showing = Showing {
+                caption: &upload.caption,
+                reply_to: reply,
+                once,
+                album,
+                still: still.and_then(|still| base64_decode(&still.data)),
+                width: known(upload.width),
+                height: known(upload.height),
+                seconds: known(upload.duration),
+            };
+            // As a file it could be seen for ever, and outside its album.
+            let plain = !once && album.is_none();
             let sent = match upload.kind {
-                core::MediaKind::Photo => match live
-                    .whatsapp
-                    .send_photo(chat, &path, &upload.caption, reply)
-                    .await
-                {
-                    Err(crate::Error::Unsupported(_)) => {
-                        live.whatsapp
-                            .send_file(chat, &path, &upload.caption, reply)
-                            .await
+                core::MediaKind::Photo => {
+                    match live.whatsapp.send_photo(chat, &path, &showing).await {
+                        Err(crate::Error::Unsupported(_)) if plain => {
+                            live.whatsapp
+                                .send_file(chat, &path, &upload.caption, reply)
+                                .await
+                        }
+                        other => other,
                     }
-                    other => other,
-                },
+                }
                 core::MediaKind::Sticker => live.whatsapp.send_sticker(chat, &path, reply).await,
                 core::MediaKind::Voice => {
                     let samples = voice_samples(&upload.waveform);
                     live.whatsapp.send_voice(chat, &path, samples, reply).await
                 }
-                core::MediaKind::Video | core::MediaKind::Animation => match live
+                core::MediaKind::Video
+                | core::MediaKind::Animation
+                | core::MediaKind::VideoNote => match live
                     .whatsapp
                     .send_video(
                         chat,
                         &path,
-                        &upload.caption,
-                        reply,
-                        upload.kind == core::MediaKind::Animation,
+                        &showing,
+                        match upload.kind {
+                            core::MediaKind::Animation => Moving::Gif,
+                            core::MediaKind::VideoNote => Moving::Round,
+                            _ => Moving::Video,
+                        },
                     )
                     .await
                 {
-                    Err(crate::Error::Unsupported(_)) => {
+                    Err(crate::Error::Unsupported(_)) if plain => {
                         live.whatsapp
                             .send_file(chat, &path, &upload.caption, reply)
                             .await

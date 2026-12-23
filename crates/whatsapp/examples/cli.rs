@@ -27,8 +27,8 @@ use std::path::PathBuf;
 use std::time::Duration;
 
 use crm_chat_whatsapp::{
-    qr, Chat, ChatKind, Connection, LoginStep, Media, MediaKind, Message, Options, Receipt, Update,
-    WhatsApp,
+    qr, Chat, ChatKind, Connection, LoginStep, Media, MediaKind, Message, Options, Receipt,
+    Showing, Update, WhatsApp,
 };
 use tokio::io::AsyncBufReadExt;
 use tokio::time::Instant;
@@ -261,7 +261,13 @@ impl Cli {
                 let path = PathBuf::from(words.get(2).ok_or("which file?")?);
                 let caption = rest(3);
                 let sent = match kind {
-                    "photo" => wa.send_photo(&chat, &path, &caption, None).await,
+                    "photo" => {
+                        let showing = Showing {
+                            caption: &caption,
+                            ..Showing::default()
+                        };
+                        wa.send_photo(&chat, &path, &showing).await
+                    }
                     "file" => wa.send_file(&chat, &path, &caption, None).await,
                     _ => wa.send_voice(&chat, &path, Vec::new(), None).await,
                 }

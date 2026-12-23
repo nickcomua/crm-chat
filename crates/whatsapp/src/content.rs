@@ -279,7 +279,8 @@ pub fn unsupported(message: &wa::Message) -> Option<&'static str> {
         (base.event_message.is_set(), "event"),
         (base.group_invite_message.is_set(), "groupInvite"),
         (base.call.is_set() || base.bcall_message.is_set(), "call"),
-        (base.album_message.is_set(), "album"),
+        // Seen once, and only on the phone (`albums::on_phone_only`).
+        (base.view_once_message_v2.is_set(), "viewOnce"),
         (base.interactive_message.is_set(), "interactive"),
     ];
     kinds
@@ -348,6 +349,7 @@ pub fn summary(message: &wa::Message) -> String {
         Some("event") => "Event".into(),
         Some("groupInvite") => "Group invite".into(),
         Some("call") => "Call".into(),
+        Some("viewOnce") => "View-once message".into(),
         Some(_) => "Message".into(),
         None => String::new(),
     }

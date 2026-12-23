@@ -63,6 +63,17 @@ async fn newest(w: &World) -> Result<Message> {
 
 pub async fn b_sees(w: &mut World, a: Args, got: Got) -> Result<()> {
     eventually!(a.bound(), {
+        // B's account may be on linked devices alone, which get no picture.
+        if let Got::Once = got {
+            let told = w.b_messages(&ChatRef::Direct).await?;
+            if told.iter().any(|m| {
+                !m.outgoing
+                    && m.date >= w.started
+                    && m.text == crm_chat_network::vocabulary::VIEW_ONCE_ON_PHONE
+            }) {
+                return Ok(());
+            }
+        }
         let found = newest(w).await?;
         let media = found.media.clone().ok_or_else(|| anyhow!("no file"))?;
         let after = media.destruct.as_ref().map(|d| d.after);

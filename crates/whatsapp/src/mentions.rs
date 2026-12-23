@@ -315,7 +315,8 @@ impl Inner {
         kind: ChatKind,
         mut message: wa::Message,
     ) -> wa::Message {
-        let has_at = text_mut(&mut message).is_some_and(|text| text.contains('@'));
+        let inner = crate::albums::inner_mut(&mut message);
+        let has_at = text_mut(inner).is_some_and(|text| text.contains('@'));
         let Some(group) = ids::parse(chat).filter(|_| kind == ChatKind::Group && has_at) else {
             return message;
         };
@@ -326,7 +327,8 @@ impl Inner {
                 return message;
             }
         };
-        let Some(text) = text_mut(&mut message) else {
+        let inner = crate::albums::inner_mut(&mut message);
+        let Some(text) = text_mut(inner) else {
             return message;
         };
         let (written, named) = addressed(text, &people);
@@ -334,9 +336,9 @@ impl Inner {
             return message;
         }
         *text = written;
-        let mut context = message.context_info().cloned().unwrap_or_default();
+        let mut context = inner.context_info().cloned().unwrap_or_default();
         context.mentioned_jid = named;
-        message.set_context_info(context);
+        inner.set_context_info(context);
         message
     }
 }

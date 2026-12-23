@@ -55,12 +55,14 @@ pub(crate) fn ends(row: &MessageRow, body: &wa::Message) -> Option<i64> {
         .map(|seconds| row.ts + i64::from(seconds))
 }
 
-/// Notes a stored message's timer, when it has one.
+/// Notes a stored message's timer, when it has one. What is to be seen once
+/// has none, but its file goes from WhatsApp's servers as early.
 pub(crate) fn note(db: &Db<'_>, row: &MessageRow) -> rusqlite::Result<()> {
     let Ok(body) = codec::message_decode(&row.body) else {
         return Ok(());
     };
-    let Some(ends) = ends(row, &body) else {
+    let once = row.receipt != Receipt::Pending && body.is_view_once();
+    let Some(ends) = ends(row, &body).or(once.then_some(i64::MAX)) else {
         return Ok(());
     };
     let fetch = content::media_of(&body).is_some_and(|media| media.size <= FETCH_LIMIT);
@@ -128,15 +130,16 @@ const LINKED_DEVICE: &str = "3EB0";
 /// `message` with the timer of the chat it goes to and nothing of the one
 /// it came from (a forwarded message brings its own).
 pub(crate) fn put(mut message: wa::Message, seconds: u32) -> Result<wa::Message, Error> {
-    if let Some(context) = message.context_info() {
+    let inner = crate::albums::inner_mut(&mut message);
+    if let Some(context) = inner.context_info() {
         let mut context = context.clone();
         context.expiration = None;
         context.ephemeral_setting_timestamp = None;
         context.ephemeral_shared_secret = None;
         context.disappearing_mode = MessageField::none();
-        message.set_context_info(context);
+        inner.set_context_info(context);
     }
-    if seconds > 0 && !message.set_ephemeral_expiration(seconds) {
+    if seconds > 0 && !inner.set_ephemeral_expiration(seconds) {
         return Err(Error::Unsupported(
             "this cannot be sent into a chat with disappearing messages".into(),
         ));
@@ -210,6 +213,7 @@ impl Inner {
                     db.each_message(|row| note(db, &row))?;
                     db.set_meta(NOTED, "1")?;
                 }
+                crate::albums::drop_heads(db)?;
                 let mut updates = Vec::new();
                 for (chat_id, message_ids) in db.expire(now)? {
                     let chat = db.chat(&chat_id)?;
