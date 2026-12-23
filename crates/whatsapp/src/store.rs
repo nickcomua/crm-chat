@@ -230,6 +230,11 @@ CREATE TABLE IF NOT EXISTS labelled (
     PRIMARY KEY (label, chat)
 ) WITHOUT ROWID;
 CREATE INDEX IF NOT EXISTS labelled_by_chat ON labelled (chat);
+-- Words kept for answers (`quick.rs`), each a `QuickReplyAction`.
+CREATE TABLE IF NOT EXISTS quick_reply (
+    id TEXT PRIMARY KEY,
+    body BLOB NOT NULL
+) WITHOUT ROWID;
 "#;
 
 /// A sticker pack as stored.
@@ -1956,6 +1961,32 @@ impl Db<'_> {
         rows.collect()
     }
 
+    // --- Quick replies ---
+
+    pub fn put_quick_reply(&self, id: &str, body: &[u8]) -> rusqlite::Result<()> {
+        self.0.execute(
+            "INSERT INTO quick_reply (id, body) VALUES (?1, ?2) \
+             ON CONFLICT (id) DO UPDATE SET body = ?2",
+            params![id, body],
+        )?;
+        Ok(())
+    }
+
+    pub fn delete_quick_reply(&self, id: &str) -> rusqlite::Result<()> {
+        self.0
+            .execute("DELETE FROM quick_reply WHERE id = ?1", [id])?;
+        Ok(())
+    }
+
+    /// Each one's id and body.
+    pub fn quick_replies(&self) -> rusqlite::Result<Vec<(String, Vec<u8>)>> {
+        let mut query = self
+            .0
+            .prepare_cached("SELECT id, body FROM quick_reply ORDER BY id")?;
+        let rows = query.query_map([], |row| Ok((row.get(0)?, row.get(1)?)))?;
+        rows.collect()
+    }
+
     // --- This store's own facts ---
 
     pub fn meta(&self, key: &str) -> rusqlite::Result<Option<String>> {
@@ -1986,7 +2017,8 @@ impl Db<'_> {
              DELETE FROM service; DELETE FROM pin; DELETE FROM reader; \
              DELETE FROM star; DELETE FROM room; DELETE FROM post; DELETE FROM tally; \
              DELETE FROM sticker_pack; DELETE FROM pack_sticker; DELETE FROM sticker_from; \
-             DELETE FROM label; DELETE FROM labelled;",
+             DELETE FROM label; DELETE FROM labelled; \
+             DELETE FROM quick_reply;",
         )
     }
 }

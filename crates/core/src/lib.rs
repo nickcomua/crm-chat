@@ -33,6 +33,7 @@ mod polls;
 mod preview;
 mod profile;
 mod push;
+mod quick;
 mod rich;
 mod rooms;
 mod schedule;
@@ -81,6 +82,7 @@ pub use polls::{NewPoll, Poll, PollOption};
 pub use preview::{ChatPreview, ReadMark, Receipt};
 pub use profile::{ChatProfile, SavedTopic, SharedCount, SharedKind, SharedPage};
 pub use push::{FcmToken, Notice, NoticeGroup, PushAddress, WebPushAddress};
+pub use quick::QuickReply;
 pub use rich::{BigEmoji, CustomEmoji, EmojiPack, Entity, EntityKind, PackEmoji};
 pub use rooms::{
     AdminAction, AdminLog, Badge, ClearRule, EditRule, FolderRules, InviteLink, JoinAsk, LinkRules,

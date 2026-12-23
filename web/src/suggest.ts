@@ -1,10 +1,12 @@
 /**
  * Suggestions while a message is written, over the field: the chat's people
  * after "@", hashtags written before after "#", emoji by their names after
- * ":", and the account's stickers when the text is one emoji. The arrow keys
+ * ":", the account's stickers when the text is one emoji, and its quick
+ * replies after a "/" that begins the message. The arrow keys
  * go through them, Enter or Tab takes one, Escape closes them.
  *
- * People and hashtags are the network's (`suggestMentions`, `hashtags`);
+ * People, hashtags and quick replies are the network's (`suggestMentions`,
+ * `hashtags`, `quickReplies`);
  * emoji are the page's own, and stickers those of the sticker panel.
  */
 import * as Effect from 'effect/Effect'
@@ -28,6 +30,7 @@ import { Message } from './message'
 import { canInChat, selectedNetwork, takesStickers } from './networks'
 import { stickerImage } from './overlays'
 import { emojiText } from './richText'
+import { QuickReply } from './roomsSchema'
 import {
   type Caret,
   Mentionable,
@@ -99,11 +102,23 @@ export const FindEmojiStickers = Command.make(
     ),
 )
 
+export const FindQuickReplies = Command.make(
+  'FindQuickReplies',
+  { args: { accountId: Schema.String, query: Schema.String } },
+  ({ accountId, query }) =>
+    list(QuickReply, accountId, 'quick_replies', {}).pipe(
+      Effect.map(replies => Message.FoundQuickReplies({ query, replies })),
+    ),
+)
+
 // Rules
 
 // A mark at the text's start or after a space or an opening bracket, and
 // what is typed of the word after it.
 const AT = /(?:^|[\s([{"'])([@#:])([\p{L}\p{N}_.+-]*)$/u
+
+// Only the message's own start: a "/" in it is a slash.
+const SLASH = /^\/(\S*)$/u
 
 /** What the caret stands in, if suggestions could help there. */
 export const wantedAt = (
@@ -115,6 +130,10 @@ export const wantedAt = (
   }
   if (onlyEmoji(text) === 1 && caret.end === text.length) {
     return { kind: 'stickers', query: text.trim(), from: 0, to: text.length }
+  }
+  const slash = SLASH.exec(text.slice(0, caret.end))
+  if (slash !== null) {
+    return { kind: 'replies', query: slash[1] ?? '', from: 0, to: caret.end }
   }
   const found = AT.exec(text.slice(0, caret.end))
   const query = found?.[2] ?? ''
@@ -138,6 +157,7 @@ const nothing = (wanted: SuggestFor): Suggestions => ({
   hashtags: [],
   emoji: [],
   stickers: [],
+  replies: [],
   at: 0,
 })
 
@@ -145,7 +165,13 @@ const nothing = (wanted: SuggestFor): Suggestions => ({
 export const countOf = (shown: Suggestions): number =>
   shown[shown.for.kind].length
 
-const MARKS = { people: '@', hashtags: '#', emoji: ':', stickers: '' }
+const MARKS = {
+  people: '@',
+  hashtags: '#',
+  emoji: ':',
+  stickers: '',
+  replies: '/',
+}
 
 /** What is offered over the field, while the text it is for is there: it
  *  takes the arrows and Enter. */
@@ -208,8 +234,11 @@ export const suggest = ($: Step): Step => {
       ? canInChat(model, chatId, 'suggestMentions')
       : wanted.kind === 'hashtags'
         ? canInChat(model, chatId, 'hashtags')
-        : // An edited message cannot become a sticker.
-          Option.isNone(model.editing) && takesStickers(selectedNetwork(model)))
+        : wanted.kind === 'replies'
+          ? canInChat(model, chatId, 'quickReplies')
+          : // An edited message cannot become a sticker.
+            Option.isNone(model.editing) &&
+            takesStickers(selectedNetwork(model)))
   if (!allowed) {
     return $.evolve({ suggestions: Option.none() })
   }
@@ -230,6 +259,8 @@ export const suggest = ($: Step): Step => {
       return next.run(FindHashtags.make({ accountId, query }))
     case 'stickers':
       return next.run(FindEmojiStickers.make({ accountId, query }))
+    case 'replies':
+      return next.run(FindQuickReplies.make({ accountId, query }))
   }
 }
 
@@ -260,6 +291,13 @@ const take = ($: Step, index: number): Step => {
     return sticker === undefined
       ? $
       : sendSticker(replaceInDraft(closed, 0, to, ''), sticker)
+  }
+  if (kind === 'replies') {
+    const reply = shown.replies[index]
+    // Not sent yet: it may want a word more.
+    return reply === undefined
+      ? $
+      : replaceInDraft(closed, from, to, reply.text)
   }
   const text =
     kind === 'people'
@@ -340,6 +378,15 @@ export const suggestUpdates = {
     const most = stickers.slice(0, MOST_STICKERS)
     return loadStickers(found($, 'stickers', query, { stickers: most }), most)
   },
+  FoundQuickReplies: (
+    $: Step,
+    { query, replies }: Of<'FoundQuickReplies'>,
+  ): Step =>
+    found($, 'replies', query, {
+      replies: replies.filter(({ shortcut }) =>
+        shortcut.toLowerCase().startsWith(query.toLowerCase()),
+      ),
+    }),
   ClickedSuggestion: ($: Step, { index }: Of<'ClickedSuggestion'>): Step =>
     take($, index),
 }
@@ -370,6 +417,7 @@ export const suggestionList = (model: Model, h: Html.H<Message>) => {
     hashtags: 'Hashtags',
     emoji: 'Emoji',
     stickers: 'Stickers',
+    replies: 'Quick replies',
   }
   const choose = (index: number) => Message.ClickedSuggestion({ index })
   const options =
@@ -417,30 +465,47 @@ export const suggestionList = (model: Model, h: Html.H<Message>) => {
               .on('click', choose(index))
               .children(h.span.class('truncate').children(`#${hashtag}`)),
           )
-        : (kind === 'emoji'
-            ? shown.emoji.map(emoji => ({
-                key: emoji,
-                label: emoji,
-                size: 'size-10',
-                view: emojiText(emoji, h, 'size-[1.75rem] object-contain'),
-              }))
-            : shown.stickers.map(sticker => ({
-                key: String(sticker.fileId),
-                label: `Sticker ${sticker.emoji}`,
-                size: 'size-16',
-                view: [stickerImage(model, sticker, h)],
-              }))
-          ).map(({ key, label, size, view }, index) =>
-            h.button
-              .key(key)
-              .class(
-                `flex ${size} shrink-0 cursor-pointer items-center justify-center rounded-lg border-0 p-1 hover:bg-tg-hover ${index === shown.at ? 'bg-tg-hover' : 'bg-transparent'}`,
-              )
-              .attrs(optionAttrs(label, index === shown.at))
-              .on('mousedown', () => undefined, { preventDefault: true })
-              .on('click', choose(index))
-              .children(...view),
-          )
+        : kind === 'replies'
+          ? shown.replies.map((reply, index) =>
+              h.button
+                .key(reply.id)
+                .class(rowClass(index === shown.at))
+                .attrs(optionAttrs(`/${reply.shortcut}`, index === shown.at))
+                .on('mousedown', () => undefined, { preventDefault: true })
+                .on('click', choose(index))
+                .children(
+                  h.span
+                    .class('shrink-0 font-medium')
+                    .children(`/${reply.shortcut}`),
+                  h.span
+                    .class('min-w-0 truncate text-tg-muted')
+                    .children(...emojiText(reply.text, h)),
+                ),
+            )
+          : (kind === 'emoji'
+              ? shown.emoji.map(emoji => ({
+                  key: emoji,
+                  label: emoji,
+                  size: 'size-10',
+                  view: emojiText(emoji, h, 'size-[1.75rem] object-contain'),
+                }))
+              : shown.stickers.map(sticker => ({
+                  key: String(sticker.fileId),
+                  label: `Sticker ${sticker.emoji}`,
+                  size: 'size-16',
+                  view: [stickerImage(model, sticker, h)],
+                }))
+            ).map(({ key, label, size, view }, index) =>
+              h.button
+                .key(key)
+                .class(
+                  `flex ${size} shrink-0 cursor-pointer items-center justify-center rounded-lg border-0 p-1 hover:bg-tg-hover ${index === shown.at ? 'bg-tg-hover' : 'bg-transparent'}`,
+                )
+                .attrs(optionAttrs(label, index === shown.at))
+                .on('mousedown', () => undefined, { preventDefault: true })
+                .on('click', choose(index))
+                .children(...view),
+            )
   return h.div
     .class(
       `tg-suggestions mx-auto mb-2 max-h-[min(15rem,40dvh)] w-[calc(100%-1.5rem)] max-w-[calc(var(--tg-column)+1rem)] overflow-y-auto rounded-xl bg-tg-panel py-1 shadow-tg-edge md:w-[calc(100%-2rem)] ${kind === 'emoji' || kind === 'stickers' ? 'flex flex-wrap gap-0.5 px-1' : ''}`,

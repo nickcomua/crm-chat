@@ -263,6 +263,7 @@ async fn world(network: &MockNetwork, op: &str, body: Value) -> Result<Value> {
         .or_else(|| crate::service::world_op(network, op, &body))
         .or_else(|| crate::rooms::world_op(network, op, &body))
         .or_else(|| crate::communities::world_op(network, op, &body))
+        .or_else(|| crate::quick::world_op(network, op, &body))
     {
         return answer;
     }

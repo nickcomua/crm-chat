@@ -83,6 +83,7 @@ pub mod paste;
 #[cfg(any(test, feature = "testing"))]
 pub mod peer;
 pub mod people;
+pub mod quick;
 mod recent;
 pub mod renewal;
 mod rooms;
@@ -104,6 +105,7 @@ pub use login::{
 };
 pub use markup::Markup;
 pub use people::*;
+pub use quick::*;
 pub use recent::Recent;
 pub use rooms::*;
 pub use settings::{
@@ -905,6 +907,11 @@ pub trait Network: MaybeSendSync {
     }
     /// [`Communities`] (`communities`).
     fn communities(&self) -> Option<&dyn Communities> {
+        None
+    }
+
+    /// [`QuickReplies`] (`quickReplies`).
+    fn keeps_replies(&self) -> Option<&dyn QuickReplies> {
         None
     }
     /// [`GroupMembers`] (`groupMembers`); named apart from its

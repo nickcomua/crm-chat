@@ -493,6 +493,9 @@ pub struct SessionData {
     pub folder_rules: BTreeMap<i32, crm_chat_core::FolderRules>,
     #[serde(default)]
     pub folder_order: Vec<i32>,
+    /// Words kept for its answers (`crate::quick`).
+    #[serde(default)]
+    pub quick_replies: Vec<crm_chat_core::QuickReply>,
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]

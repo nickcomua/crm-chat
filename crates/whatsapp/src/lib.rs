@@ -49,6 +49,7 @@ mod privacy;
 mod progress;
 mod push;
 pub mod qr;
+mod quick;
 mod renewal;
 mod rooms;
 mod search;

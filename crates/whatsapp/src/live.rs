@@ -456,6 +456,9 @@ pub fn apply(inner: &Arc<Inner>, client: &Arc<Client>, event: &Event) -> Result<
             let inside = update.action.labeled.unwrap_or(false);
             crate::lists::on_place(inner, &update.label_id, &update.chat_jid, inside)
         }
+        Event::QuickReplyUpdate(update) => {
+            crate::quick::on_reply(inner, &update.id, &update.action)
+        }
         Event::StarUpdate(star) => {
             let starred = star.action.starred.unwrap_or(false);
             crate::stars::keep(inner, &star.chat_jid, &star.message_id, starred)

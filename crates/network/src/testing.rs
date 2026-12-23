@@ -22,10 +22,10 @@ use crm_chat_core::{
     NewPoll, NewStory, NewThread, NotedPage, NoticeLevel, OwnDetails, OwnStatus, Passkey,
     PasswordChange, PasswordState, Person, PersonAction, PhotoPage, PlannedEvent, PostPage,
     Presence, PrivacyKey, PrivacyRule, PrivacySetting, Proxy, ProxyKind, ProxyList, PushAddress,
-    ReactorPage, ReadBy, Receipt, Reply, Role, Roster, SavedTopic, Schedule, SendOptions, Sender,
-    SharedCount, SharedKind, SharedPage, SpeechAllowance, StatusKind, StickerItem, StickerPack,
-    StorageClear, StorageUse, Story, StoryAudience, StoryAuthor, TopicInfo, TopicPage, Transcript,
-    Translation, UnseenKind, Upload, WriteRule,
+    QuickReply, ReactorPage, ReadBy, Receipt, Reply, Role, Roster, SavedTopic, Schedule,
+    SendOptions, Sender, SharedCount, SharedKind, SharedPage, SpeechAllowance, StatusKind,
+    StickerItem, StickerPack, StorageClear, StorageUse, Story, StoryAudience, StoryAuthor,
+    TopicInfo, TopicPage, Transcript, Translation, UnseenKind, Upload, WriteRule,
 };
 
 use crate::capabilities::*;
@@ -35,6 +35,7 @@ use crate::extras::*;
 use crate::groups::*;
 use crate::inbox::*;
 use crate::people::*;
+use crate::quick::*;
 use crate::rooms::*;
 use crate::settings::{
     AccountPassword, BlockedList, ChatKeys, ChatThemes, Devices, OwnProfile, Passkeys, Privacy,
@@ -464,6 +465,9 @@ impl Network for Everything {
         Some(self)
     }
     fn communities(&self) -> Option<&dyn Communities> {
+        Some(self)
+    }
+    fn keeps_replies(&self) -> Option<&dyn QuickReplies> {
         Some(self)
     }
     fn gifs(&self) -> Option<&dyn Gifs> {
@@ -1270,6 +1274,19 @@ impl GroupEvents for Everything {
         true
     }
     async fn make_event(&self, _: &str, _: &str, _: &NewEvent) -> Result<()> {
+        Err(no())
+    }
+}
+
+#[async_trait]
+impl QuickReplies for Everything {
+    async fn quick_replies(&self, _: &str) -> Result<Vec<QuickReply>> {
+        Err(no())
+    }
+    async fn save_quick_reply(&self, _: &str, _: &QuickReply) -> Result<()> {
+        Err(no())
+    }
+    async fn delete_quick_reply(&self, _: &str, _: &str) -> Result<()> {
         Err(no())
     }
 }

@@ -5,6 +5,7 @@
  */
 import * as Schema from 'effect/Schema'
 
+import { QuickReply } from './roomsSchema'
 import { StickerItem } from './telegram'
 
 /** The message field's caret, or what is chosen in it. */
@@ -26,9 +27,9 @@ export type Mentionable = typeof Mentionable.Type
 
 /** What the caret stands in: the kind, and what is typed of it. */
 export const SuggestFor = Schema.Struct({
-  kind: Schema.Literals(['people', 'hashtags', 'emoji', 'stickers']),
+  kind: Schema.Literals(['people', 'hashtags', 'emoji', 'stickers', 'replies']),
   query: Schema.String,
-  // Where it starts in the text, with its "@", "#" or ":".
+  // Where it starts in the text, with its "@", "#", ":" or "/".
   from: Schema.Number,
   to: Schema.Number,
 })
@@ -40,6 +41,7 @@ export const Suggestions = Schema.Struct({
   hashtags: Schema.Array(Schema.String),
   emoji: Schema.Array(Schema.String),
   stickers: Schema.Array(StickerItem),
+  replies: Schema.Array(QuickReply),
   // The one Enter takes.
   at: Schema.Number,
 })
@@ -64,6 +66,10 @@ export const suggestMessages = {
   FoundEmojiStickers: {
     query: Schema.String,
     stickers: Schema.Array(StickerItem),
+  },
+  FoundQuickReplies: {
+    query: Schema.String,
+    replies: Schema.Array(QuickReply),
   },
   ClickedSuggestion: { index: Schema.Number },
 }

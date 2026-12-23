@@ -9,15 +9,15 @@ import { DEFAULT, eventually } from '../world.mjs'
 const group = name => ({ kind: 'group', name })
 const panel = (w, name) => w.page.getByRole('dialog', { name, exact: true })
 const profile = w => w.page.getByRole('complementary', { name: 'Profile' })
-const press = async (within, name) => within.getByRole('button', { name, exact: true }).click()
-const fill = async (within, label, text) => within.getByRole('textbox', { name: label, exact: true }).fill(text)
+export const press = async (within, name) => within.getByRole('button', { name, exact: true }).click()
+export const fill = async (within, label, text) => within.getByRole('textbox', { name: label, exact: true }).fill(text)
 
 /** What the mock knows of a chat. */
 const room = (w, chat) => w.world('room', { chat })
 const groupRoom = (w, title) => room(w, { group: title })
 
 /** A dialog that is open and done asking. */
-const settled = async (w, name) => {
+export const settled = async (w, name) => {
   const dialog = panel(w, name)
   await dialog.waitFor({ timeout: DEFAULT })
   await eventually(DEFAULT, async () => (await dialog.getAttribute('aria-busy')) === 'false', `${name} is loaded`)
@@ -25,7 +25,7 @@ const settled = async (w, name) => {
 }
 
 /** Closes whichever panel is open, and the profile under it. */
-const leave = async w => {
+export const leave = async w => {
   const dialog = w.page.locator('.tg-room')
   if ((await dialog.count()) > 0) {
     await press(dialog, 'Close')
@@ -54,7 +54,7 @@ const tick = async box => {
   if (!(await box.evaluate(el => el.checked))) await box.click()
 }
 
-const menu = async (w, entry) => {
+export const menu = async (w, entry) => {
   await leave(w)
   await w.back()
   await w.page.getByRole('button', { name: 'Menu', exact: true }).click()
@@ -62,7 +62,7 @@ const menu = async (w, entry) => {
 }
 
 /** Saves the open form: it goes once the network took it. */
-const saved = async (w, name, button = 'Save') => {
+export const saved = async (w, name, button = 'Save') => {
   await press(panel(w, name), button)
   await panel(w, name).waitFor({ state: 'detached', timeout: DEFAULT })
 }

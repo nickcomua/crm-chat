@@ -242,7 +242,7 @@ impl WhatsApp {
         Ok(text)
     }
 
-    fn own_jid(&self) -> Result<Jid, Error> {
+    pub(crate) fn own_jid(&self) -> Result<Jid, Error> {
         let own = self.inner.own();
         let jid = own.jids().first().map(|jid| ids::bare(jid));
         jid.ok_or(Error::NotLoggedIn)

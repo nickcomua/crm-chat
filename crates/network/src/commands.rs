@@ -60,6 +60,9 @@ pub const COMMANDS: &[&str] = &[
     "make_community_group",
     "join_community_group",
     "end_community",
+    "quick_replies",
+    "save_quick_reply",
+    "delete_quick_reply",
     "start_thread",
     "hide_online",
     // Stories of one's own (`people.rs`).
@@ -731,6 +734,21 @@ async fn call(n: &dyn Network, command: &str, a: &Args<'_>) -> Result<Value> {
                 .end_community(&a.id()?, &a.chat()?)
                 .await?,
         ),
+        "quick_replies" => json(
+            has(n.keeps_replies(), v::QUICK_REPLIES)?
+                .quick_replies(&a.id()?)
+                .await?,
+        ),
+        "save_quick_reply" => json(
+            has(n.keeps_replies(), v::QUICK_REPLIES)?
+                .save_quick_reply(&a.id()?, &a.req("quickReply")?)
+                .await?,
+        ),
+        "delete_quick_reply" => json(
+            has(n.keeps_replies(), v::QUICK_REPLIES)?
+                .delete_quick_reply(&a.id()?, &a.text("replyId")?)
+                .await?,
+        ),
         "start_thread" => json(
             has(n.forums(), v::START_THREADS)?
                 .start_thread(&a.id()?, &a.chat()?, &a.req("thread")?)
@@ -1048,6 +1066,8 @@ mod tests {
             "story": "1",
             "plan": {"title": "Lunch", "start": 1900000000},
             "community": "a:1",
+            "quickReply": {"id": "", "shortcut": "hours", "text": "9 to 5"},
+            "replyId": "1",
             "group": "a:2",
             "new": {"text": "Hello", "audience": "contacts"},
             "prefix": "",

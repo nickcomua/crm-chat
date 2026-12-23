@@ -232,6 +232,7 @@ pub mod people;
 mod phone_book;
 mod places;
 pub mod poses;
+mod quick;
 mod quiet;
 mod rooms;
 pub mod samples;

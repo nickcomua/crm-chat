@@ -34,6 +34,7 @@ pub mod own_stories;
 pub mod people;
 pub mod places;
 pub mod push;
+pub mod quick;
 pub mod rights;
 pub mod rooms;
 pub mod sending;
@@ -1729,6 +1730,11 @@ fn table() -> Vec<Binding> {
             "B finds {text} among the plans of the group {text}",
             found::b_finds_plan
         ),
+        bind!("A keeps the quick reply {text} with {text}", quick::keeps),
+        bind!("A has the quick reply {text} with {text}", quick::has_it),
+        bind!("A has no quick reply {text}", quick::has_none),
+        bind!("A sends the quick reply {text} to {chat}", quick::sends),
+        bind!("A deletes the quick reply {text}", quick::deletes),
         bind!(
             "A makes the community {text} of the group {text}",
             communities::makes

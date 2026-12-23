@@ -687,6 +687,17 @@ each scenario ends its community, and the run takes down the groups.
 | `B has the community {text} with A in the group {text} and not in the group {text}` | B makes both groups and the community | the mock's `community` |
 | `A joins the group {text} from the community of the group {text}` | `Communities::join_community_group` | the row's Join; the chat opens |
 
+## Quick replies
+
+`scenarios/quick-replies.feature`. One is changed by keeping it again.
+
+| Step | Network half | Page half |
+|---|---|---|
+| `A keeps the quick reply {text} with {text}` | `QuickReplies::save_quick_reply`, with the id of one that has the shortcut | Quick replies in the menu: New quick reply, or Change |
+| `A has the quick reply {text} with {text}` / `A has no quick reply {text}` | `QuickReplies::quick_replies` | the list, and the mock's `quick_replies` |
+| `A sends the quick reply {text} to {chat}` | its text is sent | "/" and the shortcut, Enter puts the text in, Send sends it |
+| `A deletes the quick reply {text}` | `QuickReplies::delete_quick_reply` | Delete quick reply |
+
 ## Looking after groups, channels and folders
 
 `scenarios/rooms.feature`, and `ui-only/rooms.feature` for what only the mock
@@ -817,6 +828,7 @@ From the vocabulary:
 | `groupEvents` | what a group plans, and saying one comes | `GroupEvents` |
 | `makeEvents` | planning something with a group | `GroupEvents::makes_events` |
 | `communities` | groups kept together under one name | `Communities` |
+| `quickReplies` | words kept to be sent again | `QuickReplies` |
 | `inviteMembers` | an invite for someone who may not be added to a group | `Joining::invites_members` |
 | `simCards` | which of the phone's SIM cards a chat goes by | `SimCards` |
 | `phoneBook` | hand over the contacts of the phone the account is on | `PhoneBook` |

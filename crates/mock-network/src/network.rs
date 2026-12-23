@@ -1507,6 +1507,9 @@ impl Network for MockNetwork {
     fn communities(&self) -> Option<&dyn crm_chat_network::Communities> {
         self.has(v::COMMUNITIES).then_some(self as _)
     }
+    fn keeps_replies(&self) -> Option<&dyn crm_chat_network::QuickReplies> {
+        self.has(v::QUICK_REPLIES).then_some(self as _)
+    }
     fn gifs(&self) -> Option<&dyn crm_chat_network::Gifs> {
         self.has(v::GIFS).then_some(self as _)
     }

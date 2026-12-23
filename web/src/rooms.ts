@@ -32,6 +32,7 @@ import {
   JoinAsk,
   Member,
   NamedChat,
+  QuickReply,
   Role,
   type RoomAccess,
   RoomCall,
@@ -84,6 +85,7 @@ const noParts = {
   log: [],
   chats: [],
   icons: [],
+  replies: [],
   fields: {},
   picks: [],
 }
@@ -255,19 +257,28 @@ const load = async (
       return {
         icons: await ask(Schema.Array(TopicIcon), accountId, 'topic_icons'),
       }
+    case 'replies':
+      return {
+        replies: await ask(
+          Schema.Array(QuickReply),
+          accountId,
+          'quick_replies',
+        ),
+      }
     case 'member':
     case 'add':
     case 'link':
     case 'clear':
     case 'folders':
     case 'channel':
+    case 'reply':
       return {}
   }
 }
 
 /** Whether a view has nothing to ask: its form stands at once. */
 const asksNothing = (panel: RoomPanel): boolean =>
-  ['member', 'add', 'link', 'clear', 'folders', 'channel'].includes(
+  ['member', 'add', 'link', 'clear', 'folders', 'channel', 'reply'].includes(
     panel.view,
   ) ||
   (panel.view === 'folder' && panel.folder === undefined)
@@ -852,6 +863,21 @@ export const submission = (panel: RoomPanel): Change | undefined => {
               ],
               then: 'Close',
             }
+    case 'reply':
+      return !/^\/?[^\s/]+$/u.test(field('shortcut')) || field('text') === ''
+        ? undefined
+        : {
+            calls: [
+              call('save_quick_reply', {
+                quickReply: {
+                  id: panel.reply?.id ?? '',
+                  shortcut: field('shortcut').replace(/^\//u, ''),
+                  text: field('text'),
+                },
+              }),
+            ],
+            then: 'Back',
+          }
     case 'members':
     case 'add':
     case 'links':
@@ -860,6 +886,7 @@ export const submission = (panel: RoomPanel): Change | undefined => {
     case 'common':
     case 'similar':
     case 'folders':
+    case 'replies':
       return undefined
   }
 }
@@ -917,6 +944,14 @@ const opening = (
         picks: [],
       }
     }
+    case 'reply':
+      return {
+        fields: {
+          shortcut: panel.reply?.shortcut ?? '',
+          text: panel.reply?.text ?? '',
+        },
+        picks: [],
+      }
     default:
       return { fields: {}, picks: [] }
   }
@@ -1122,6 +1157,7 @@ export const roomUpdates = (steps: RoomSteps) => ({
             ...(view === 'member' ? { member: opened.member } : {}),
             ...(view === 'link' ? { link: opened.link } : {}),
             ...(view === 'folder' ? { folder: opened.folder } : {}),
+            ...(view === 'reply' ? { reply: opened.reply } : {}),
           })
     }
     const accountId =
@@ -1149,6 +1185,7 @@ export const roomUpdates = (steps: RoomSteps) => ({
       link: opened.link,
       folder: opened.folder,
       topic: opened.topic,
+      reply: opened.reply,
     })
   },
   LoadedRoom: (
@@ -1178,6 +1215,7 @@ export const roomUpdates = (steps: RoomSteps) => ({
       links: part.links ?? panel.links,
       asks: part.asks ?? panel.asks,
       icons: part.icons ?? panel.icons,
+      replies: part.replies ?? panel.replies,
       total: part.total ?? panel.total,
       next: part.next,
       fields,
@@ -1270,7 +1308,7 @@ export const roomUpdates = (steps: RoomSteps) => ({
     }
   },
   PickedRoomAccount: ($: Step, { accountId }: Of<'PickedRoomAccount'>): Step =>
-    withPanel($, { accountId }),
+    again(withPanel($, { accountId, replies: [] })),
   EditedRoomField: ($: Step, { name, value }: Of<'EditedRoomField'>): Step =>
     Option.match($.model.rooms.panel, {
       onNone: () => $,
@@ -1460,6 +1498,9 @@ export const channelAccounts = (model: Model) =>
 export const folderAccounts = (model: Model) =>
   accountsWith(model, 'editFolders')
 
+export const replyAccounts = (model: Model) =>
+  accountsWith(model, 'quickReplies')
+
 /** Whether an account's folders can do more than hold the chats chosen. */
 export const foldersCan = (
   model: Model,
@@ -1495,4 +1536,6 @@ export const viewTitle: Readonly<Record<RoomView, string>> = {
   folder: 'Folder',
   channel: 'New channel',
   topic: 'Topic',
+  replies: 'Quick replies',
+  reply: 'Quick reply',
 }

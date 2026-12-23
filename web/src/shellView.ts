@@ -51,6 +51,7 @@ import {
   networkIcon,
   pinIcon,
   plusIcon,
+  quoteIcon,
   refreshIcon,
   searchIcon,
   sendIcon,
@@ -116,6 +117,7 @@ import { emojiText } from './richText'
 import {
   channelAccounts,
   folderAccounts,
+  replyAccounts,
   headcount,
   unreadChats,
 } from './rooms'
@@ -1329,6 +1331,18 @@ export const chatShell = (model: Model, h: Html.H<Message>) => {
                                 view: 'channel',
                                 chatId: '',
                                 accountId: channelAccounts(model)[0]?.id,
+                              }),
+                              h,
+                            )
+                          : null,
+                        replyAccounts(model).length > 0
+                          ? menuButton(
+                              quoteIcon(h),
+                              'Quick replies',
+                              Message.OpenedRoom({
+                                view: 'replies',
+                                chatId: '',
+                                accountId: replyAccounts(model)[0]?.id,
                               }),
                               h,
                             )
