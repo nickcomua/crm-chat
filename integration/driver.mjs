@@ -67,6 +67,7 @@ globalThis.__crmq ??= (() => {
       return 'textbox'
     }
     if (tag === 'textarea') return 'textbox'
+    if (tag === 'select') return el.multiple || el.size > 1 ? 'listbox' : 'combobox'
     if (tag === 'dialog') return 'dialog'
     if (tag === 'progress') return 'progressbar'
     if (tag === 'output') return 'status'
@@ -1443,7 +1444,18 @@ const mimeOf = path => MIME[path.split('.').pop()?.toLowerCase() ?? ''] ?? 'appl
 
 const ELEMENT = 'element-6066-11e4-a52e-4f735466cecf'
 // WebDriver key codes.
-const KEYS = { Escape: '\uE00C', Enter: '\uE007', Tab: '\uE004', ArrowUp: '\uE013', ArrowDown: '\uE015' }
+const KEYS = {
+  Escape: '\uE00C',
+  Enter: '\uE007',
+  Tab: '\uE004',
+  ArrowUp: '\uE013',
+  ArrowDown: '\uE015',
+  ArrowLeft: '\uE012',
+  ArrowRight: '\uE014',
+  Shift: '\uE008',
+  Control: '\uE009',
+  Alt: '\uE00A',
+}
 // Element errors worth another try until the action's timeout.
 const RETRY = new Set(['element click intercepted', 'element not interactable', 'stale element reference'])
 
@@ -1823,10 +1835,13 @@ class DesktopShell extends Driver {
     }
   }
 
-  async press(key) {
-    const value = KEYS[key] ?? key
+  /** Presses a key, or a chord such as `Control+a`. */
+  async press(chord) {
+    const values = chord.split('+').map(key => KEYS[key] ?? key)
+    const down = values.map(value => ({ type: 'keyDown', value }))
+    const up = values.toReversed().map(value => ({ type: 'keyUp', value }))
     await this.call('POST', '/actions', {
-      actions: [{ type: 'key', id: 'keyboard', actions: [{ type: 'keyDown', value }, { type: 'keyUp', value }] }],
+      actions: [{ type: 'key', id: 'keyboard', actions: [...down, ...up] }],
     })
     await this.call('DELETE', '/actions').catch(() => undefined)
   }

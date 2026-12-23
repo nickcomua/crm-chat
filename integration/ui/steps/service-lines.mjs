@@ -12,13 +12,16 @@ const tells = actor => async (w, a) => {
   await eventually(a.bound(), async () => (await lines(w)).includes(line), `a grey line says ${line}`)
 }
 
+const left = async (w, a) => w.world('service', { chat: { group: a.text(0) }, event: { _tag: 'Left' } })
+
 export const serviceLineSteps = [
+  ['B leaves the group {text}', left],
   ['{chat} tells that A {text}', tells('You')],
   ['{chat} tells that B {text}', tells('B')],
 ]
 
 export const serviceLineUiSteps = [
-  ['B leaves a line in the group {text} that it left', async (w, a) => w.world('service', { chat: { group: a.text(0) }, event: { _tag: 'Left' } })],
+  ['B leaves a line in the group {text} that it left', left],
   ['B sends a message of the kind {text} to the chat with A', async (w, a) => w.world('unshown', { chat: 'direct', name: a.text(0) })],
   [
     '{chat} names a message of the kind {text}',

@@ -5,7 +5,7 @@
 use std::collections::HashMap;
 use std::sync::{Mutex, MutexGuard, PoisonError};
 
-use crm_chat_core::{MediaKind, Message, Upload};
+use crm_chat_core::{ForwardHow, MediaKind, Message, Upload};
 use crm_chat_network::{Error, Network, Result};
 use serde::{Deserialize, Serialize};
 
@@ -29,6 +29,13 @@ pub struct Request {
     pub to: At,
     /// In the order they were written.
     pub messages: Vec<Message>,
+    /// Without the sender, without captions, without sound.
+    #[serde(default)]
+    pub how: ForwardHow,
+    /// Words of this account's own ahead of them, "" for none. Where they
+    /// do not go, nothing does.
+    #[serde(default)]
+    pub comment: String,
 }
 
 /// What became of them: a message that failed does not stop the rest.
@@ -109,7 +116,9 @@ pub async fn across(hub: &dyn Hub, request: Request) -> Result<Outcome> {
         job,
         from,
         to,
-        messages,
+        mut messages,
+        mut how,
+        comment,
     } = request;
     let progress = Progress {
         job,
@@ -117,9 +126,32 @@ pub async fn across(hub: &dyn Hub, request: Request) -> Result<Outcome> {
     };
     progress.at(0, "send", None);
     let mut outcome = Outcome::default();
+    if !comment.trim().is_empty() {
+        match carry::send_text(target, &to.account, &to.chat, comment.trim()).await {
+            Ok(sent) => outcome.sent.extend(sent),
+            Err(error) => {
+                outcome.fail(&messages, &error);
+                return Ok(outcome);
+            }
+        }
+    }
+    if how.hide_caption {
+        // No network leaves out the words alone.
+        how.hide_sender = true;
+        for message in &mut messages {
+            if let Some(media) = message.media.as_mut() {
+                media.caption.clear();
+                message.text.clear();
+                message.entities.clear();
+            }
+        }
+    }
     // The network forwards within one account, but not what it protects.
     let own = from.network == to.network && from.account == to.account;
-    let forwards = source.forwards().filter(|_| own);
+    let forwards = source.forwards().filter(|forwards| {
+        own && (!how.hide_sender || forwards.hides_sender())
+            && (!how.hide_caption || forwards.hides_caption())
+    });
     let mut free = Vec::new();
     for message in messages {
         if let Some(why) = carry::not_yet(&message) {
@@ -157,13 +189,34 @@ pub async fn across(hub: &dyn Hub, request: Request) -> Result<Outcome> {
             }
             continue;
         };
-        for some in run.chunks(AT_ONCE) {
+        // A network may not let a message go without its sender (Telegram's
+        // own answer names none): each is asked by itself then, an album
+        // as one, and goes again where it is refused.
+        let parts: Vec<&[Message]> = if how.hide_sender {
+            together(&run).collect()
+        } else {
+            run.chunks(AT_ONCE).collect()
+        };
+        for some in parts {
             let ids: Vec<String> = some.iter().map(|message| message.id.clone()).collect();
             match forwards
-                .forward_messages(&from.account, &from.chat, &ids, &to.chat)
+                .forward_how(&from.account, &from.chat, &ids, &to.chat, &how)
                 .await
             {
                 Ok(sent) => outcome.sent.extend(sent),
+                Err(_) if how.hide_sender => {
+                    again(
+                        source,
+                        &from,
+                        target,
+                        &to,
+                        some,
+                        &progress,
+                        done,
+                        &mut outcome,
+                    )
+                    .await;
+                }
                 Err(error) => outcome.fail(some, &error),
             }
             done += some.len();

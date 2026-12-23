@@ -15,12 +15,18 @@ use crate::{chat_tdlib_id, enrich, message_from_td, public_error, Client, Messag
 
 /// TDLib's send options; none when the message goes at once with sound.
 pub(crate) fn send_options(options: &SendOptions) -> Option<types::MessageSendOptions> {
-    if !options.silent && options.schedule.is_none() {
+    let effect = options
+        .effect
+        .as_deref()
+        .and_then(|effect| effect.parse::<i64>().ok())
+        .unwrap_or(0);
+    if !options.silent && options.schedule.is_none() && effect == 0 {
         return None;
     }
     Some(types::MessageSendOptions {
         disable_notification: options.silent,
         scheduling_state: options.schedule.map(scheduling_state),
+        effect_id: effect,
         ..types::MessageSendOptions::default()
     })
 }
@@ -127,15 +133,12 @@ impl Client {
 /// missing here until the next reconnect. One that Telegram still has comes
 /// back into the list; for one this client deleted TDLib asks nothing.
 pub(crate) fn look_again(client_id: i32, td_chat_id: i64, ids: &[i64]) {
-    let Ok(runtime) = tokio::runtime::Handle::try_current() else {
-        return;
-    };
     for id in ids
         .iter()
         .copied()
         .filter(|id| crate::live::is_scheduled_id(*id))
     {
-        runtime.spawn(async move {
+        crate::rt::detach(async move {
             if functions::get_message(td_chat_id, id, client_id)
                 .await
                 .is_ok()
@@ -214,7 +217,7 @@ mod tests {
     fn a_silent_send_disables_the_notification_only() {
         let options = send_options(&SendOptions {
             silent: true,
-            schedule: None,
+            ..SendOptions::default()
         })
         .expect("options");
         assert!(options.disable_notification);
@@ -228,6 +231,7 @@ mod tests {
             schedule: Some(Schedule::At {
                 date: 1_800_000_000,
             }),
+            ..Default::default()
         })
         .expect("options");
         assert!(!at.disable_notification);
@@ -260,6 +264,7 @@ mod tests {
                 schedule: Some(Schedule::At {
                     date: 1_800_000_000
                 }),
+                ..Default::default()
             }
         );
         let online: SendOptions = serde_json::from_value(serde_json::json!({

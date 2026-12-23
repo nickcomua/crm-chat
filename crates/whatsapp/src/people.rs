@@ -10,8 +10,7 @@
 //!   account's own address book: WhatsApp has no directory of people.
 //! - A person's "about" (`bio.rs`) and the block list when their
 //!   profile opens; blocking and unblocking (`blocklist` IQ).
-//! - Profile pictures: the `w:profile:picture` IQ for the current one (no
-//!   older ones are kept), fetched when shown.
+//! - Profile pictures: `pictures.rs`.
 //! - Deleting a chat: the `deleteChat` app state mutation, for every device
 //!   of this account; WhatsApp deletes no whole chat for the other side. A
 //!   group is left first, as WhatsApp asks ("Exit group", then "Delete").
@@ -25,34 +24,23 @@
 //!   `status@broadcast`), as WhatsApp's own reply does. Status likes are
 //!   left off: they are a protocol of their own.
 
-use std::path::{Path, PathBuf};
-
 use crm_chat_core as core;
-use whatsapp_rust::http::{HttpClient, HttpRequest};
 use whatsapp_rust::prelude::{InboundMessage, Jid};
 use whatsapp_rust::proto_helpers::{build_quote_context, MessageBuilderExt};
 use whatsapp_rust::waproto::codec;
 use whatsapp_rust::waproto::whatsapp as wa;
-use whatsapp_rust::{ProfilePictureRequest, ProfilePictureTarget, ProfilePictureType};
 
 use crate::live::{self, Incoming};
 use crate::page::{local, namespaced, Accounts, FILES};
 use crate::session::{store_error, Inner};
 use crate::store::MessageRow;
-use crate::{
-    ids, io_error, parse_chat, view, wa_error, ChatKind, Error, Message, Receipt, WhatsApp,
-};
+use crate::{ids, parse_chat, view, wa_error, ChatKind, Error, Message, Receipt, WhatsApp};
 
 /// Where status updates are kept: their own chat key, with no chat row, so
 /// no chat list shows them.
 pub(crate) const STATUS_CHAT: &str = "status@broadcast";
 /// How long a status update is up: WhatsApp's day.
 pub const STATUS_LIFETIME: i64 = 24 * 60 * 60;
-/// File numbers of profile pictures are kept under `photo:<person>`, the
-/// picture's size as the "message": `preview` or `image`.
-pub(crate) const PHOTO: &str = "photo:";
-const PREVIEW: &str = "preview";
-const FULL: &str = "image";
 
 /// Someone as this device and WhatsApp know them.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -86,11 +74,6 @@ fn number(text: &str) -> Option<String> {
         .chars()
         .all(|c| c.is_ascii_digit() || matches!(c, '+' | ' ' | '-' | '(' | ')' | '.'));
     (only_number && digits.len() >= 7).then_some(digits)
-}
-
-/// The file key of a person's picture.
-fn photo_chat(key: &str) -> String {
-    format!("{PHOTO}{key}")
 }
 
 /// Keeps a status update a contact posted. Nothing is shown or counted, and
@@ -291,9 +274,7 @@ impl WhatsApp {
         someone.blocked = client.blocking().is_blocked(jid).await.map_err(wa_error)?;
         // Without it the rest still shows.
         someone.about = self.about(jid).await.unwrap_or_default();
-        if self.picture(jid, false).await?.is_some() {
-            someone.photo = Some(self.photo_file(&someone.key, PREVIEW)?);
-        }
+        someone.photo = self.small_picture(jid).await?;
         Ok(someone)
     }
 
@@ -330,97 +311,6 @@ impl WhatsApp {
             .await
             .map_err(wa_error)?;
         self.forget_chat(chat_id)
-    }
-
-    /// Someone's or a group's current picture: its address, or `None` when
-    /// there is none or they show it to their contacts alone.
-    async fn picture(
-        &self,
-        jid: &Jid,
-        full: bool,
-    ) -> Result<Option<whatsapp_rust::wacore::iq::contacts::ProfilePicture>, Error> {
-        let client = self.ready_client().await?;
-        let target = if jid.server == whatsapp_rust::Server::Group {
-            ProfilePictureTarget::Group(jid)
-        } else {
-            ProfilePictureTarget::Contact(jid)
-        };
-        let size = if full {
-            ProfilePictureType::Full
-        } else {
-            ProfilePictureType::Preview
-        };
-        let found = client
-            .pictures()
-            .lookup(ProfilePictureRequest::new(target, size))
-            .await
-            .map_err(wa_error)?;
-        Ok(found.into_found())
-    }
-
-    /// The file number of someone's picture in a size.
-    fn photo_file(&self, key: &str, size: &str) -> Result<i64, Error> {
-        self.inner
-            .store
-            .write(|db| db.file_id(&photo_chat(key), size))
-            .map_err(store_error)
-    }
-
-    /// The current picture of a person or group, large; none when they
-    /// have none or do not show it.
-    pub async fn pictures_of(&self, jid: &Jid) -> Result<Vec<(String, i64)>, Error> {
-        let Some(found) = self.picture(jid, true).await? else {
-            return Ok(Vec::new());
-        };
-        let key = self
-            .inner
-            .store
-            .read(|db| view::chat_key(db, jid))
-            .map_err(store_error)?;
-        Ok(vec![(found.id, self.photo_file(&key, FULL)?)])
-    }
-
-    /// Downloads a picture (`photo:<key>`, size) into `dir`: asked for when
-    /// shown, as WhatsApp Web does. A picture already here is not fetched
-    /// again.
-    pub(crate) async fn download_picture(
-        &self,
-        key: &str,
-        size: &str,
-        dir: &Path,
-    ) -> Result<PathBuf, Error> {
-        let jid = parse_chat(key)?;
-        let found = self
-            .picture(&jid, size == FULL)
-            .await?
-            .ok_or(Error::NoMedia)?;
-        let safe =
-            |text: &str| -> String { text.chars().filter(|c| c.is_ascii_alphanumeric()).collect() };
-        let path = dir.join(format!(
-            "picture-{}-{}-{}.jpg",
-            safe(&jid.user),
-            safe(size),
-            safe(&found.id)
-        ));
-        if std::fs::metadata(&path).is_ok_and(|file| file.len() > 0) {
-            return Ok(path);
-        }
-        let http = crate::transport::ChromeHttpClient::new().map_err(wa_error)?;
-        let response = http
-            .execute(HttpRequest::get(found.url))
-            .await
-            .map_err(wa_error)?;
-        if !(200..300).contains(&response.status_code) || response.body.is_empty() {
-            return Err(Error::WhatsApp(format!(
-                "the picture did not come ({})",
-                response.status_code
-            )));
-        }
-        std::fs::create_dir_all(dir).map_err(|error| io_error(dir, error))?;
-        let partial = path.with_extension("part");
-        std::fs::write(&partial, &response.body).map_err(|error| io_error(&partial, error))?;
-        std::fs::rename(&partial, &path).map_err(|error| io_error(&path, error))?;
-        Ok(path)
     }
 
     /// The status updates still up, by poster, newest poster first. Older

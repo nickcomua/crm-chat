@@ -330,7 +330,10 @@ mod tests {
             assert_eq!(id_in(&url), Some("749054660769218631"), "{url}");
             assert!(url.contains(&format!(".{extension}")));
         }
-        assert_eq!(id_in("https://cdn.discordapp.com/attachments/1/2/a.png"), None);
+        assert_eq!(
+            id_in("https://cdn.discordapp.com/attachments/1/2/a.png"),
+            None
+        );
         assert_eq!(id_in("https://discord.com/stickers/../x.json"), None);
     }
 

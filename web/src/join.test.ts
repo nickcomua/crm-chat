@@ -5,6 +5,7 @@ import { HtmlLocator, HtmlScene } from 'effect/ui/html/testing'
 import { Locator, Story } from 'effect/ui/testing'
 import { expect, test } from 'vitest'
 
+import { LoadBots } from './botCalls'
 import type { StoredFace } from './chatFace'
 import { LoadAround, OpenLink } from './commands'
 import { SwipeGestures } from './gestures'
@@ -260,6 +261,7 @@ test('a public group not joined has Join; a refusal says why and Join is back', 
     s.given(signedIn)
       .send(Message.ClickedFoundChat({ face: group }))
       .resolve(LoadHistory, loaded('a:-200'))
+      .resolve(LoadBots, Message.CompletedQuietly())
     expect(pendingArgs(s, 'LoadMembership')).toEqual([
       { accountId: 'a', chatId: 'a:-200' },
     ])
@@ -338,7 +340,10 @@ test('a chat in a list is not asked about; a private chat never is', () => {
       )
     expect(pendingArgs(s, 'LoadMembership')).toEqual([])
     s.resolve(LoadHistory, loaded('a:7'))
-    s.resolve(LoadPresence, Message.CompletedQuietly())
+    s.resolve(LoadPresence, Message.CompletedQuietly()).resolve(
+      LoadBots,
+      Message.CompletedQuietly(),
+    )
   }).pipe(Effect.scoped, Effect.runSync)
 })
 

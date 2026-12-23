@@ -60,6 +60,23 @@ pub async fn shows_unread(w: &mut World, a: Args) -> Result<()> {
     })
 }
 
+/// The row names a photo, and its file comes: a network may find out only
+/// then that there is none (WhatsApp).
+pub async fn row_has_photo(w: &mut World, a: Args) -> Result<()> {
+    let chat = a.chat(0)?;
+    eventually!(a.bound(), {
+        let photo = w
+            .row(&chat)
+            .await?
+            .photo
+            .ok_or_else(|| anyhow!("{chat} has no photo in the chat list"))?;
+        let path = w.a.file_path(&w.aid, photo).await?;
+        let size = tokio::fs::metadata(&path).await?.len();
+        ensure!(size > 0, "the photo of {chat} is an empty file");
+        Ok(())
+    })
+}
+
 pub async fn is_state(w: &mut World, a: Args, elsewhere: bool) -> Result<()> {
     let chat = a.chat(0)?;
     let state = State::parse(a.text(1))?;
@@ -627,28 +644,10 @@ pub async fn background_stops(w: &mut World, a: Args) -> Result<()> {
     Ok(())
 }
 
-/// Whether a message mentions A.
-fn mentions_a(w: &World, m: &Message) -> bool {
-    let mention = &w.run.config.mention;
-    m.entities
-        .iter()
-        .any(|e| matches!(e.kind, EntityKind::Mention | EntityKind::MentionName { .. }))
-        || (!mention.is_empty() && m.text.contains(mention.as_str()))
-}
-
 pub async fn unread_mention(w: &mut World, a: Args, present: bool) -> Result<()> {
-    // `ChatPreview` has no mention count: the unread messages are looked at.
     let chat = a.chat(0)?;
     check!(!present, a.bound(), {
-        let row = w.row(&chat).await?;
-        let history = w.history(&row.id).await?;
-        let unread = usize::try_from(row.unread).unwrap_or(0);
-        let found = history
-            .iter()
-            .rev()
-            .filter(|m| !m.outgoing)
-            .take(unread)
-            .any(|m| mentions_a(w, m));
+        let found = w.row(&chat).await?.mentions > 0;
         ensure!(
             found == present,
             "{chat} shows {}unread mention",

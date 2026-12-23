@@ -10,8 +10,8 @@ use crm_chat_network::LoginMethod;
 use tauri::Manager;
 
 use crate::networks::Handler;
-use crate::paste_login::{self, Again};
 use crate::on_heap;
+use crate::paste_login::{self, Again};
 
 static ACCOUNTS: OnceLock<Arc<Accounts>> = OnceLock::new();
 
@@ -78,7 +78,10 @@ pub(crate) async fn instagram_begin_login(
             Some(again) => accounts.device(again)?.map(|(user, _)| user),
             None => None,
         };
-        let again = Again { cookie: "ds_user_id", user };
+        let again = Again {
+            cookie: "ds_user_id",
+            user,
+        };
         let page = &crate::instagram_login::LOGIN;
         let wanted = crm_chat_instagram::network::pasted();
         paste_login::begin(&app, &*accounts, page, &id, keys, Some((wanted, again))).await

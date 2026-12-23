@@ -3,13 +3,17 @@
  * spoilers…), its custom emoji (Premium's, drawn from their stickers), and
  * every other emoji as Apple's image (`emoji.ts`).
  */
+import * as Schema from 'effect/Schema'
 import { Mount, type View } from 'effect/ui'
 import type { Html } from 'effect/ui/html'
 
 import type { Entity } from './chatFace'
 import { pieces } from './emoji'
+import { FormatKind } from './formattingSchema'
 import { PlayLottie } from './lottie'
+import { MARKS } from './marks'
 import { Message } from './message'
+import type { Markup } from './networks'
 import { looping, silent } from './webKitGtk'
 
 /** A custom emoji's file, once it is here: its object URL and type. */
@@ -188,8 +192,15 @@ const wrap = (
     // #hashtag, $cashtag or /command is no address: t.me has a stranger there.
     case 'mention': {
       const run = text.slice(entity.offset, entity.offset + entity.length)
+      // A tag is looked for, a bot's command is sent to it (finder.ts).
       if (!run.startsWith('@')) {
-        return [h.span.class(`tg-mention ${ACCENT}`).children(...content)]
+        return [
+          h.span
+            .class(`tg-mention ${ACCENT} cursor-pointer`)
+            .attrs({ role: 'button', tabindex: '0' })
+            .on('click', Message.ClickedTag({ tag: run }))
+            .children(...content),
+        ]
       }
       const url = `https://t.me/${run.slice(1)}`
       return [
@@ -289,34 +300,61 @@ export const veiled = (
   return out
 }
 
-// The markdown Telegram's desktop app takes, by entity type (TDLib's
-// `parseMarkdown` reads it back when the text is sent).
-const MARKS: Readonly<Record<string, readonly [string, string]>> = {
-  bold: ['**', '**'],
-  italic: ['__', '__'],
-  strike: ['~~', '~~'],
-  spoiler: ['||', '||'],
-  code: ['`', '`'],
-  pre: ['```', '```'],
+const isFormat = Schema.is(FormatKind)
+
+/** What goes before and after a run of formatted text. */
+const marksOf = (
+  entity: Entity,
+  markup: Markup,
+): readonly [string, string] | undefined => {
+  if (entity.type === 'textUrl' && entity.url !== undefined) {
+    return MARKS[markup].link === undefined
+      ? undefined
+      : ['[', `](${entity.url})`]
+  }
+  // Somebody without a handle is named by a link, as TDLib reads it.
+  if (entity.type === 'mentionName') {
+    return markup === 'telegram' && (entity.userId ?? '') !== ''
+      ? ['[', `](tg://user?id=${entity.userId})`]
+      : undefined
+  }
+  if (entity.type === 'pre') {
+    return markup === 'plain' ? undefined : ['```', '```']
+  }
+  return isFormat(entity.type) ? MARKS[markup][entity.type] : undefined
+}
+
+/** A quote is marked at each of its lines. */
+const quotedLines = (text: string, entity: Entity): ReadonlyArray<Entity> => {
+  const end = entity.offset + entity.length
+  const lines: Array<Entity> = []
+  for (let at = entity.offset; at < end;) {
+    const next = text.indexOf('\n', at)
+    const until = next < 0 || next > end ? end : next
+    lines.push({ ...entity, offset: at, length: until - at })
+    at = until + 1
+  }
+  return lines
 }
 
 /**
  * A message's text as markdown, for editing it: its formatting as the
- * composer takes it (`**bold**`, `||spoiler||`, `[text](url)`…), so an
- * edit keeps it. Kinds markdown has no mark for stay plain.
+ * composer takes it (`**bold**`, `||spoiler||`, `[text](url)`…, in the
+ * network's marks), so an edit keeps it. Kinds it has no mark for stay plain.
  */
 export const markdownOf = (
   text: string,
   entities: ReadonlyArray<Entity> | undefined,
+  markup: Markup,
 ): string => {
-  const marked = (entities ?? []).flatMap(entity => {
-    const link: readonly [string, string] | undefined =
-      entity.type === 'textUrl' && entity.url !== undefined
-        ? ['[', `](${entity.url})`]
-        : undefined
-    const marks = link ?? MARKS[entity.type]
-    return marks === undefined ? [] : [{ entity, marks }]
-  })
+  const marked = (entities ?? [])
+    .flatMap(entity =>
+      entity.type === 'quote' ? quotedLines(text, entity) : [entity],
+    )
+    .flatMap(entity => {
+      const marks = marksOf(entity, markup)
+      return marks === undefined ? [] : [{ entity, marks }]
+    })
   if (marked.length === 0) {
     return text
   }

@@ -75,13 +75,24 @@ test('previews veil spoilers', () => {
 
 test('an edited message keeps its formatting as markdown', () => {
   expect(
-    markdownOf('bold link secret 😀 plain', [
-      { offset: 0, length: 4, type: 'bold' },
-      { offset: 5, length: 4, type: 'textUrl', url: 'https://telegram.org' },
-      { offset: 10, length: 6, type: 'spoiler' },
-      { offset: 10, length: 6, type: 'italic' },
-      { offset: 17, length: 2, type: 'customEmoji', id: '1' },
-    ]),
+    markdownOf(
+      'bold link secret 😀 plain',
+      [
+        { offset: 0, length: 4, type: 'bold' },
+        { offset: 5, length: 4, type: 'textUrl', url: 'https://telegram.org' },
+        { offset: 10, length: 6, type: 'spoiler' },
+        { offset: 10, length: 6, type: 'italic' },
+        { offset: 17, length: 2, type: 'customEmoji', id: '1' },
+      ],
+      'telegram',
+    ),
   ).toBe('**bold** [link](https://telegram.org) ||__secret__|| 😀 plain')
-  expect(markdownOf('plain', undefined)).toBe('plain')
+  expect(markdownOf('plain', undefined, 'telegram')).toBe('plain')
+  const lines = 'a u\nq1\nq2\nz'
+  const kinds = [
+    { offset: 2, length: 1, type: 'underline' },
+    { offset: 4, length: 5, type: 'quote' },
+  ]
+  expect(markdownOf(lines, kinds, 'telegram')).toBe('a <u>u</u>\n> q1\n> q2\nz')
+  expect(markdownOf(lines, kinds, 'discord')).toBe('a __u__\n> q1\n> q2\nz')
 })

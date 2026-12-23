@@ -10,7 +10,7 @@
 //! `/world/shutdown`): writing it after every change would be what is
 //! measured.
 
-use crm_chat_core::{ChatKind, Folder, LiveEvent, Media, MediaKind, Presence};
+use crm_chat_core::{ChatKind, LiveEvent, Media, MediaKind, Presence};
 use crm_chat_network::Result;
 use serde::{Deserialize, Serialize};
 
@@ -144,18 +144,6 @@ fn animated(layers: usize) -> Vec<u8> {
         shapes.join(",")
     );
     crate::samples::gzip_stored(lottie.as_bytes())
-}
-
-/// An account's folders, as the network says them.
-pub(crate) fn folders(session: &SessionData) -> Vec<Folder> {
-    let named = session.folders.iter().enumerate();
-    named
-        .map(|(n, title)| Folder {
-            id: n as i32 + 1,
-            title: title.clone(),
-            icon: "Custom".into(),
-        })
-        .collect()
 }
 
 impl State {

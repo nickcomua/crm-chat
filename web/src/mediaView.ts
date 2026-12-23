@@ -39,6 +39,7 @@ import { emojiText, richText } from './richText'
 import { PlayRoundVideo, type RoundEvent } from './roundVideo'
 import { speechButton, speechText } from './speechView'
 import { withLinks } from './textLinks'
+import { sizeButtons, sizesOf } from './videoSizes'
 import {
   NOTE,
   NOTE_BUTTON,
@@ -51,7 +52,7 @@ import { ZoomPhoto } from './viewerZoom'
 import { looping, silent } from './webKitGtk'
 
 /** A downloaded file's object URL; undefined while loading or missing. */
-const loaded = (
+export const loaded = (
   model: Model,
   fileId: number | undefined,
   accountId: string = model.selectedAccountId,
@@ -424,7 +425,7 @@ const stillImage = (
 // (videoTeardown.ts).
 
 /** A looping, muted video: GIFs and video stickers. */
-const loopVideo = (src: string, fit: Fit, h: Html.H<Message>) =>
+export const loopVideo = (src: string, fit: Fit, h: Html.H<Message>) =>
   h.video
     .key(`video:${src}`)
     .class(FILL[fit])
@@ -1361,9 +1362,13 @@ export const mediaViewer = (model: Model, h: Html.H<Message>) => {
   const link = gallery
     ? Option.getOrUndefined(model.stories.gallery)?.link
     : undefined
-  const { full, image, blurred } = stillOf(model, media)
+  // A video may show in another size than its own (videoSizes.ts).
+  const sizes =
+    media.kind === 'video' && !gallery ? sizesOf(model, messageId) : undefined
+  const fileId = sizes?.chosen ?? media.fileId
+  const { full, image, blurred } = stillOf(model, { ...media, fileId })
   const save = Message.ClickedSaveFile({
-    fileId: media.fileId,
+    fileId,
     name:
       media.name ||
       `${media.kind}-${messageId}.${media.kind === 'photo' ? 'jpg' : 'mp4'}`,
@@ -1404,7 +1409,11 @@ export const mediaViewer = (model: Model, h: Html.H<Message>) => {
                 .key(`viewer:${full}`)
                 .class('flex')
                 .onMount(
-                  ViewerVideo({ src: full, rate: model.playbackRate }).pipe(
+                  ViewerVideo({
+                    src: full,
+                    rate: model.playbackRate,
+                    ...(sizes?.from === undefined ? {} : { from: sizes.from }),
+                  }).pipe(
                     Mount.map((event: ViewerVideoEvent) =>
                       event.kind === 'playing'
                         ? Message.PlayedViewerVideo()
@@ -1434,7 +1443,7 @@ export const mediaViewer = (model: Model, h: Html.H<Message>) => {
                   aspectRatio: `${media.width > 0 ? media.width : 16} / ${media.height > 0 ? media.height : 9}`,
                 })
   // It could not be loaded: the same words as for one the player cannot play.
-  const unloaded = media.kind !== 'photo' && failed(model, media.fileId)
+  const unloaded = media.kind !== 'photo' && failed(model, fileId)
   const plainStage = h.div.class(
     'tg-viewer-stage relative z-1 flex max-h-(--tg-viewer-h) max-w-(--tg-viewer-w) items-center justify-center overflow-hidden',
   )
@@ -1472,6 +1481,7 @@ export const mediaViewer = (model: Model, h: Html.H<Message>) => {
             .class('tg-viewer-count text-[14px] opacity-85')
             .children(`${index + 1} of ${items.length}`),
           h.span.class('flex-1'),
+          sizeButtons(sizes, fileId, h),
           full === undefined
             ? null
             : viewerButton('Save', downloadIcon(h), save, 'top', h),
@@ -1502,10 +1512,8 @@ export const mediaViewer = (model: Model, h: Html.H<Message>) => {
         content,
         full === undefined &&
           !unloaded &&
-          (media.kind !== 'photo' || loading(model, media.fileId))
-          ? h.div
-              .class(CENTER)
-              .children(transfer(model, media.fileId, 'viewer', h))
+          (media.kind !== 'photo' || loading(model, fileId))
+          ? h.div.class(CENTER).children(transfer(model, fileId, 'viewer', h))
           : null,
       ),
       unloaded

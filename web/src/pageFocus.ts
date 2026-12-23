@@ -145,7 +145,9 @@ const onKey = (page: Document, event: KeyboardEvent) => {
     return
   }
   const { activeElement } = page
-  if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
+  const held = event.altKey || event.ctrlKey || event.metaKey
+  // With a modifier they are the page's shortcuts (shortcuts.ts).
+  if (!held && (event.key === 'ArrowDown' || event.key === 'ArrowUp')) {
     const menu = topMenu(page)
     if (menu !== undefined) {
       onMenuArrow(event, menu)

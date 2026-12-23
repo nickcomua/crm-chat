@@ -211,6 +211,16 @@ export const sendIcon = <Message>(h: Html.H<Message>) =>
       ),
     )
 
+/** A channel: a megaphone. */
+export const channelIcon = <Message>(h: Html.H<Message>) =>
+  strokeIcon(
+    h,
+    'M4 10v4h3l8 4.5v-13L7 10H4zM18 9.5a3.5 3.5 0 0 1 0 5M8 14l1.5 5',
+  )
+
+export const folderIcon = <Message>(h: Html.H<Message>) =>
+  strokeIcon(h, 'M3.5 6.5h6l2 2.5h9v10h-17z')
+
 export const moreIcon = <Message>(h: Html.H<Message>) =>
   h.svg
     .class('size-5')
@@ -264,6 +274,9 @@ export const replyIcon = <Message>(h: Html.H<Message>) =>
     'M10 8.5V5L3.5 11l6.5 6v-3.6c5 0 8.2 1.4 10.5 4.6-.9-4.8-3.8-9-10.5-9.5z',
   )
 
+export const quoteIcon = <Message>(h: Html.H<Message>) =>
+  strokeIcon(h, 'M4 5v14M8.5 7H20M8.5 12H20M8.5 17h7')
+
 export const forwardIcon = <Message>(h: Html.H<Message>) =>
   strokeIcon(
     h,
@@ -304,8 +317,24 @@ export const unpinIcon = <Message>(h: Html.H<Message>) =>
 export const unreadIcon = <Message>(h: Html.H<Message>) =>
   strokeIcon(h, 'M4 6.5h16v11H4zM4 7l8 6 8-6')
 
+export const readIcon = <Message>(h: Html.H<Message>) =>
+  strokeIcon(h, 'M3 12.5l4 4 8.5-9M11 15.5l1 1 8.5-9')
+
+export const dayIcon = <Message>(h: Html.H<Message>) =>
+  strokeIcon(h, 'M5 6h14v14H5zM5 10h14M9 3.5V7M15 3.5V7M9 14h2v2H9z')
+
+export const filterIcon = <Message>(h: Html.H<Message>) =>
+  strokeIcon(h, 'M4 7h16M7 12h10M10 17h4')
+
 export const closeIcon = <Message>(h: Html.H<Message>) =>
   strokeIcon(h, 'M6 6l12 12M18 6 6 18')
+
+/** How many saw a post. */
+export const eyeIcon = <Message>(h: Html.H<Message>) =>
+  strokeIcon(
+    h,
+    'M2.5 12S6 5.5 12 5.5 21.5 12 21.5 12 18 18.5 12 18.5 2.5 12 2.5 12zM12 9.2a2.8 2.8 0 1 0 0 5.6 2.8 2.8 0 0 0 0-5.6z',
+  )
 
 export const previousIcon = <Message>(
   h: Html.H<Message>,
@@ -328,6 +357,12 @@ export const firstIcon = <Message>(h: Html.H<Message>) =>
 
 export const downIcon = <Message>(h: Html.H<Message>) =>
   strokeIcon(h, 'M6 9l6 6 6-6')
+
+export const heartIcon = <Message>(h: Html.H<Message>) =>
+  strokeIcon(
+    h,
+    'M12 20C5.5 15.4 3.5 12 3.5 9A4.4 4.4 0 0 1 12 7.4 4.4 4.4 0 0 1 20.5 9c0 3-2 6.4-8.5 11z',
+  )
 
 export const ghostIcon = <Message>(h: Html.H<Message>) =>
   strokeIcon(

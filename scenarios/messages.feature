@@ -56,10 +56,16 @@ Feature: Sending and receiving messages
 
   @needs:formatting
   Scenario: Formatted text from B keeps its formatting
-    When B sends "**bold** and ||hidden|| 🎉"
-    Then A sees "bold and hidden 🎉" from B in the chat with B
-    And "bold and hidden 🎉" shows "bold" as bold
-    And "bold and hidden 🎉" shows "hidden" as a spoiler
+    When B sends "**bold** and plain 🎉"
+    Then A sees "bold and plain 🎉" from B in the chat with B
+    And "bold and plain 🎉" shows "bold" as bold
+    And the preview of the chat with B reads "bold and plain 🎉"
+
+  @needs:spoilers
+  Scenario: A spoiler from B is hidden until it is tapped
+    When B sends "plain and ||hidden|| 🎉"
+    Then A sees "plain and hidden 🎉" from B in the chat with B
+    And "plain and hidden 🎉" shows "hidden" as a spoiler
 
   @needs:formatting
   Scenario: Markdown A writes goes out formatted
