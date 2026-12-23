@@ -2,10 +2,13 @@ import * as Schema from 'effect/Schema'
 import { UiSchema } from 'effect/ui'
 
 import { accountMessages } from './accountManagerSchema'
+import { accountPanelMessages } from './accountPanelSchema'
 import { acrossMessages } from './across'
 import { activityMessages } from './activity'
 import { addressBookMessages } from './addressBookState'
+import { appLockMessages } from './appLockSchema'
 import { attachMessages } from './attach'
+import { autoLoadMessages } from './autoLoadSchema'
 import { backupMessages } from './backupSchema'
 import { cameraMessages } from './camera'
 import { carriageMessages } from './carriageSchema'
@@ -21,12 +24,15 @@ import {
   SharedTab,
   StoredFace,
 } from './chatFace'
+import { chatKeyMessages } from './chatKeySchema'
 import { cloneMessages } from './cloneLoginSchema'
+import { exportMessages } from './exportSchema'
 import { joinMessages } from './joinLink'
 import { Snooze, laterMessages } from './laterState'
 import { libraryMessages } from './library'
 import { linkMediaMessages } from './linkMedia'
 import { LoginMethod } from './login'
+import { lookMessages } from './lookSchema'
 import { messageInfoMessages } from './messageInfo'
 import { Network, ReportedFeatures } from './networks'
 import { outgoingKey } from './outgoingSchema'
@@ -35,8 +41,11 @@ import { ownPhotoMessages } from './ownPhotosSchema'
 import { peopleMessages } from './people'
 import { contactMessages, placesMessages } from './places'
 import { pollMessages } from './poll'
+import { proxyMessages } from './proxySchema'
 import { scheduleMessages } from './scheduled'
 import { sendPreviewMessages } from './sendPreview'
+import { shareInMessages } from './shareInSchema'
+import { simMessages } from './simsSchema'
 import { storyMessages } from './storySchema'
 import {
   Account,
@@ -49,6 +58,7 @@ import {
 } from './telegram'
 import { topicMessages } from './topicSchema'
 import { UnsentText } from './unsentSchema'
+import { writingMessages } from './writingSchema'
 
 export const Secret = Schema.Redacted(Schema.String)
 
@@ -123,8 +133,28 @@ export const Message = UiSchema.TaggedEnum({
   ...ownPhotoMessages,
   // The account's own bio (ownBioSchema.ts).
   ...ownBioMessages,
+  // An account's settings on its network (accountPanelSchema.ts).
+  ...accountPanelMessages,
+  // Shared in from another app, and home-screen icons (shareIn.ts).
+  ...shareInMessages,
+  // Saving a chat to files (export.ts).
+  ...exportMessages,
+  // How the app looks (look.ts).
+  ...lookMessages,
+  // The PIN over the app (appLock.ts).
+  ...appLockMessages,
+  // What loads by itself (autoLoad.ts).
+  ...autoLoadMessages,
+  // A chat's encryption (chatKeySchema.ts).
+  ...chatKeyMessages,
+  // A network's proxies (proxySchema.ts).
+  ...proxyMessages,
   // What goes through the phone's carrier (carriageSchema.ts).
   ...carriageMessages,
+  // The phone's SIM cards (simsSchema.ts).
+  ...simMessages,
+  // What may be written in the open chat (writingSchema.ts).
+  ...writingMessages,
   // A long bio in a chat's profile: all of it, or its first lines.
   ToggledProfileBio: {},
   UpdatedPhone: { value: Secret },
@@ -607,6 +637,7 @@ export const Message = UiSchema.TaggedEnum({
   ToggledStreamer: {},
   ToggledBackgroundDownload: {},
   ToggledNativePush: {},
+  ToggledStayConnected: {},
   // Notifications in the browser (Web Push, docs/plans/web-push.md).
   ToggledNotifications: {},
   EnabledNotifications: {},

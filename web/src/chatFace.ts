@@ -7,6 +7,7 @@ import type { ChatKind } from './generated/core'
 import { Contact, Location } from './places'
 import { Poll } from './poll'
 import { Schedule } from './sendOptions'
+import { SimCard } from './simsSchema'
 
 export const MediaKind = Schema.Literals([
   'photo',
@@ -166,6 +167,12 @@ export const ForwardInfo = Schema.Struct({
 })
 export type ForwardInfo = typeof ForwardInfo.Type
 
+/** What a service line tells; the page only needs the pinned message's id. */
+export const ServiceEvent = Schema.Struct({
+  _tag: Schema.String,
+  messageId: Schema.optional(Schema.String),
+})
+
 export const ChatLine = Schema.Struct({
   // Telegram message id; absent in fixtures. Keys the thread's virtual list.
   id: Schema.optional(Schema.String),
@@ -221,6 +228,12 @@ export const ChatLine = Schema.Struct({
   linkMedia: Schema.optional(LinkMedia),
   // The way it went, where the network has more than one (carriage.ts).
   carriage: Schema.optional(Carriage),
+  // What happened in the chat rather than what somebody wrote: a grey line
+  // with `text` as its words (crates/core's `ServiceEvent`).
+  service: Schema.optional(ServiceEvent),
+  // The name of a kind of message the client cannot show yet; `text` is
+  // what it says besides, or the name again.
+  unshown: Schema.optional(Schema.String),
 })
 export type ChatLine = typeof ChatLine.Type
 
@@ -415,6 +428,8 @@ export const StoredFace = Schema.Struct({
   // (carriage.ts).
   carriage: Schema.optional(Carriage),
   closed: Schema.optional(Closed),
+  // The SIM card it goes by, where the phone has several (sims.ts).
+  sim: Schema.optional(SimCard),
 })
 export type StoredFace = typeof StoredFace.Type
 
@@ -449,6 +464,7 @@ export type ChatFace = {
   readonly thread?: string | undefined
   readonly carriage?: Carriage | undefined
   readonly closed?: Closed | undefined
+  readonly sim?: SimCard | undefined
 }
 
 /** Whether older messages may exist before the loaded ones. */
@@ -638,6 +654,8 @@ export const LiveEvent = UiSchema.TaggedEnum({
     expired: Schema.optional(Schema.Array(Schema.String)),
   },
   WasEdited: { chatId: Schema.String, messageId: Schema.String },
+  // What the account may write in the chat changed (writing.ts).
+  Rules: { chatId: Schema.String },
   Reactions: {
     chatId: Schema.String,
     messageId: Schema.String,

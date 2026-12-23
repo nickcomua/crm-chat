@@ -67,6 +67,7 @@ only the next login shows. Every "yes" in its rows is *unverified* until then
 | Google Messages | groupAdmin | yes, *unverified*: a group of two or more people, RCS where the phone says all of them have it, else MMS. Only an RCS group can be left; an MMS group can be muted or deleted here. Adding and removing people and renaming: later (the contract has no calls for them) |
 | Google Messages | people | yes, *unverified*: the phone's contacts by name or number, any typed number, who a conversation is with, their chat (nothing is sent by opening it), block (action 7) and unblock (action 2), from an existing conversation only |
 | Google Messages | carrierTexts | yes, *unverified*: "Allow SMS and MMS", off at first; until then RCS only, and an SMS chat shows why it has no message field ([new-networks.md](new-networks.md)) |
+| Google Messages | simCards | yes, *unverified*: where the phone has two or more SIM cards, a chat names its own above the message field and another can be taken for it; an RCS group stays with its number ([new-networks.md](new-networks.md)) |
 | Google Messages | matchContacts | no: every number can be written to |
 | Google Messages | profilePhotos | yes, *unverified*: the picture the phone's contact has (one) |
 | Google Messages | stories, posts, presence, polls | no: SMS/RCS through the phone have none |
@@ -287,8 +288,10 @@ Telegram, failed; each passed when run again on the same commit:
   registered once A is online": Telegram limited the registrations
   (`FLOOD_WAIT` of about 20 minutes). Both passed after the wait.
 - "An unmuted chat notifies again": no notification within 15 seconds, where it
-  usually takes one or two. The cause is not known; it may be that A went
-  offline before Telegram had the unmuting.
+  usually takes one or two. The likely cause, by TDLib's source: it sends two
+  changes of a chat's notifications side by side, so Telegram may keep the
+  older one. A mute now waits for Telegram's answer before the next change
+  (`crates/telegram/src/actions.rs`, `set_muted`).
 
 An earlier full run the same day, at 6113c21c (211 passed, 9 failed), found two
 faults in the app, both fixed before da564f39:
@@ -302,7 +305,10 @@ faults in the app, both fixed before da564f39:
 
 In that run "A scheduled message waits, then goes when sent now" also failed
 once: the message was missing from A's list for 15 seconds right after a
-restart, but not lost. It has passed in every run since; the cause is not known.
+restart, but not lost. The likely cause, by TDLib's source: the list it reads
+after a reconnect can be older than the message, and TDLib then drops the
+message. The app now asks Telegram for a dropped one again
+(`crates/telegram/src/schedule.rs`, `look_again`).
 
 Telegram, skipped, for want of: a test number (`loginPhone`, 2), a login window
 (1), a push only a phone can read (1), a third account (10), a phone that is

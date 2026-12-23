@@ -19,7 +19,6 @@ import {
   forwardAcross,
   forwardStage,
 } from './across'
-import { closedChat } from './carriage'
 import { ChatLine, fileKey } from './chatFace'
 import type { Chat } from './generated/core'
 import { checkIcon, closeIcon, networkIcon } from './icons'
@@ -30,6 +29,7 @@ import { accountOfChat, networkName, showsBadges } from './networks'
 import { byOrder, dialogBackdrop, dialogClass, primaryButton } from './overlays'
 import { emojiText } from './richText'
 import { desktopFailure, lineFrom, showable } from './telegram'
+import { closedChat } from './writing'
 
 type Step = Component.Step<Model, Message, never>
 type Of<T extends Message['_tag']> = Extract<Message, { readonly _tag: T }>
@@ -300,8 +300,8 @@ export const forwardPicker = (model: Model, h: Html.H<Message>) => {
   const shown = all
     .filter(
       ({ account, chat }) =>
-        chat.kind !== 'Channel' &&
-        closedChat(model, chat.id) !== 'NoReplies' &&
+        // One may allow SMS and MMS on the way; the rest take nothing.
+        [undefined, 'CarrierOff'].includes(closedChat(model, chat.id)) &&
         (needle === '' ||
           chat.title.toLowerCase().includes(needle) ||
           networkName[account.network].toLowerCase() === needle),

@@ -92,6 +92,7 @@
       "readReceipts",
       "resend",
       "search",
+      "simCards",
       "typing",
       "voice"
     ]
@@ -295,6 +296,7 @@
       "markUnread",
       "matchContacts",
       "mute",
+      "news",
       "ownBio",
       "ownPhotos",
       "people",
@@ -304,7 +306,6 @@
       "presence",
       "profile",
       "profilePhotos",
-      "push",
       "readReceipts",
       "recordingStatus",
       "savedMessages",

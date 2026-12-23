@@ -73,6 +73,30 @@ pub(crate) async fn woke(
     Ok(groups)
 }
 
+/// What an app that stays connected shows of `account` by itself
+/// ([`notices::unread_since`]). `catch_up` opens the accounts first and waits
+/// up to that long.
+pub(crate) async fn unread_since(
+    network: &dyn Network,
+    account: &str,
+    since: i64,
+    catch_up: Option<Duration>,
+) -> Result<notices::UnreadSince> {
+    if let Some(limit) = catch_up {
+        network.restore().await?;
+        notices::caught_up(
+            limit,
+            network.catch_up_grace(),
+            || network.connection(account),
+            tokio::time::sleep,
+        )
+        .await;
+    }
+    let unread = notices::unread_since(network, account, since).await?;
+    shown_mut(|shown| shown.apply_notices(account, unread.groups.clone()));
+    Ok(unread)
+}
+
 /// Reply from a chat's notification; its notification comes down. In a chat
 /// in `ghost` mode the text goes and nothing is marked read.
 pub(crate) async fn replied(
@@ -127,7 +151,32 @@ mod tests {
 
     use crm_chat_share::ghost::Rules;
 
-    use super::{read, replied, shown, woke};
+    use super::{read, replied, shown, unread_since, woke};
+
+    #[test]
+    fn a_chat_with_nothing_new_since_the_app_was_open_is_not_shown_but_stays_up() {
+        let network = Bare::default();
+        network.receive("since-a:1", "hello");
+        tauri::async_runtime::block_on(async {
+            let limit = Some(Duration::from_secs(1));
+            let all = unread_since(&network, "since-a", 0, limit)
+                .await
+                .expect("unread");
+            assert_eq!(all.groups.len(), 1);
+            assert_eq!(all.unread, [all.groups[0].group]);
+            // The same second still counts: another message may share it.
+            let same = unread_since(&network, "since-a", all.newest, None)
+                .await
+                .expect("unread");
+            assert_eq!(same.groups.len(), 1);
+            let later = unread_since(&network, "since-a", all.newest + 1, None)
+                .await
+                .expect("unread");
+            assert!(later.groups.is_empty());
+            assert_eq!(later.newest, 0);
+            assert_eq!(later.unread, all.unread);
+        });
+    }
 
     #[test]
     fn a_wake_shows_the_unread_chats_and_reading_takes_one_down() {

@@ -8,6 +8,8 @@ use std::pin::Pin;
 use crm_chat_core::{Contact, LivePoint, LiveShare, NewLocation};
 use tauri::Manager;
 
+#[cfg(desktop)]
+mod app_lock;
 #[cfg_attr(target_os = "android", allow(dead_code))]
 mod background;
 #[cfg(target_os = "linux")]
@@ -15,6 +17,7 @@ mod bus;
 mod contract;
 mod discord;
 mod dispatch;
+mod export;
 mod files;
 mod google_check;
 mod instagram;
@@ -1470,6 +1473,7 @@ pub fn run() {
             #[cfg(desktop)]
             {
                 background::start(app.handle());
+                app_lock::start(app.handle());
                 tauri::async_runtime::spawn(later::watch(app.handle().clone()));
             }
             Ok(())
@@ -1523,10 +1527,15 @@ pub fn run() {
             later::take_notified_chat,
             background::desktop_settings,
             background::set_desktop_settings,
+            #[cfg(desktop)]
+            app_lock::desktop_lock_state,
             linkmedia::link_media_sites,
             linkmedia::telegram_link_media,
             songs::song_link_details,
             songs::song_link_audio,
+            export::export_chat,
+            export::export_progress,
+            export::stop_export,
             songs::song_folder,
             songs::song_folder_file,
             telegram_open_secret,

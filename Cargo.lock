@@ -1358,6 +1358,7 @@ dependencies = [
  "crm-chat-messenger",
  "crm-chat-network",
  "crm-chat-share",
+ "crm-chat-signal",
  "crm-chat-telegram",
  "crm-chat-tiktok",
  "crm-chat-webpush",

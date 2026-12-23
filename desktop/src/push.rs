@@ -14,7 +14,7 @@ mod android {
     use crm_chat_share::ghost::Rules;
 
     use jni::objects::{JClass, JString};
-    use jni::sys::{jboolean, jint, jstring};
+    use jni::sys::{jboolean, jint, jlong, jstring};
     use jni::JNIEnv;
     use serde_json::json;
 
@@ -348,6 +348,88 @@ mod android {
         });
         let out = groups(outcome);
         answer(&mut env, out)
+    }
+
+    /// Waits up to `wait_seconds` for something to happen in an account of
+    /// `network` since `seen`, an earlier answer, and says what to pass
+    /// next (`StayConnected.kt`, for a network that sends no pushes).
+    #[no_mangle]
+    pub extern "system" fn Java_app_crmchat_android_TelegramPush_news<'local>(
+        mut env: JNIEnv<'local>,
+        _class: JClass<'local>,
+        data_dir: JString<'local>,
+        network: JString<'local>,
+        seen: jlong,
+        wait_seconds: jint,
+    ) -> jlong {
+        let data_dir = text(&mut env, &data_dir);
+        let network = text(&mut env, &network);
+        let wait = std::time::Duration::from_secs(u64::try_from(wait_seconds).unwrap_or(0));
+        let since = u64::try_from(seen).unwrap_or(0);
+        let now = on_trait(&data_dir, &network)
+            .and_then(|network| tauri::async_runtime::block_on(network.news(since, wait)));
+        match now {
+            Some(now) => jlong::try_from(now).unwrap_or(jlong::MAX),
+            None => {
+                // Nothing to hear of: not a loop without a pause.
+                std::thread::sleep(wait);
+                seen
+            }
+        }
+    }
+
+    /// `account`'s unread chats: `{"groups": [...], "newest": n, "unread":
+    /// [...]}` (`crate::notifier::unread_since`), or `{"error": ...}`.
+    /// `catch_up` opens the accounts first and waits as `wake` does.
+    #[no_mangle]
+    #[allow(clippy::too_many_arguments)]
+    pub extern "system" fn Java_app_crmchat_android_TelegramPush_unread<'local>(
+        mut env: JNIEnv<'local>,
+        _class: JClass<'local>,
+        data_dir: JString<'local>,
+        network: JString<'local>,
+        account: JString<'local>,
+        since: jlong,
+        catch_up: jboolean,
+    ) -> jstring {
+        let data_dir = text(&mut env, &data_dir);
+        let network = text(&mut env, &network);
+        let account = text(&mut env, &account);
+        let outcome = match on_trait(&data_dir, &network) {
+            Some(network) => text_of(tauri::async_runtime::block_on(
+                crate::notifier::unread_since(
+                    network.as_ref(),
+                    &account,
+                    since,
+                    (catch_up != 0).then_some(CATCH_UP),
+                ),
+            )),
+            None => Err(format!("{network} is not a network of this app")),
+        };
+        let out = match outcome {
+            Ok(unread) => json!(unread).to_string(),
+            Err(error) => json!({ "error": error }).to_string(),
+        };
+        answer(&mut env, out)
+    }
+
+    /// The phone moved to another network: `account` dials again at once,
+    /// not when the old connection is found dead.
+    #[no_mangle]
+    pub extern "system" fn Java_app_crmchat_android_TelegramPush_networkBack<'local>(
+        mut env: JNIEnv<'local>,
+        _class: JClass<'local>,
+        data_dir: JString<'local>,
+        network: JString<'local>,
+        account: JString<'local>,
+    ) {
+        let data_dir = text(&mut env, &data_dir);
+        let network = text(&mut env, &network);
+        let account = text(&mut env, &account);
+        if let Some(network) = on_trait(&data_dir, &network) {
+            // An account that is not open connects over the new network.
+            let _ = tauri::async_runtime::block_on(network.network_changed(&account));
+        }
     }
 
     /// A push's message as a notification, read from the push itself and

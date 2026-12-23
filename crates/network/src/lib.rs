@@ -81,6 +81,7 @@ pub mod peer;
 pub mod people;
 mod recent;
 pub mod renewal;
+pub mod settings;
 pub mod speech;
 #[cfg(any(test, feature = "testing"))]
 pub mod testing;
@@ -95,6 +96,10 @@ pub use login::{
 pub use markup::Markup;
 pub use people::*;
 pub use recent::Recent;
+pub use settings::{
+    AccountPassword, BlockedList, ChatKeys, ChatThemes, Devices, OwnProfile, Passkeys, Privacy,
+    Proxies, SecretChats, Storage,
+};
 pub use speech::*;
 pub use vocabulary::Capabilities;
 
@@ -435,7 +440,24 @@ pub trait Network: MaybeSendSync {
         CATCH_UP_GRACE
     }
 
+    /// Waits up to `wait` for something to happen in any open account since
+    /// `seen`, an earlier answer (0 at first: answers at once), and says what
+    /// to pass next. It takes nothing from `updates`. A phone app
+    /// that stays connected notifies by it where no pushes come
+    /// ([`pushes`](Self::pushes)). By default `None`: it cannot be asked
+    /// ([`has_news`](Self::has_news)).
+    async fn news(&self, seen: u64, wait: Duration) -> Option<u64> {
+        let _ = (seen, wait);
+        None
+    }
+
     // Behaviours: what a network promises, with no methods of its own.
+
+    /// [`news`](Self::news) answers, so an app that stays connected while it
+    /// is closed can notify of messages by itself (`news`).
+    fn has_news(&self) -> bool {
+        false
+    }
 
     /// The network has a push service: a message to an account whose app is
     /// closed comes as a push to its address (`push`).
@@ -467,7 +489,7 @@ pub trait Network: MaybeSendSync {
     }
 
     /// The kind a file sent as `kind` is once it is in the chat, on a network
-    /// without that kind of its own (Instagram: a GIF is a video).
+    /// without that kind of its own (Instagram, Discord: a GIF is a video).
     fn arrives_as(&self, kind: MediaKind) -> MediaKind {
         kind
     }
@@ -484,6 +506,12 @@ pub trait Network: MaybeSendSync {
     /// `SendOptions::silent` is honoured: the other side gets no sound
     /// (`silent`).
     fn sends_silently(&self) -> bool {
+        false
+    }
+
+    /// What happens in a chat (who joined, what was pinned, a missed call)
+    /// is among its messages, as [`Message::service`] (`serviceLines`).
+    fn tells_service(&self) -> bool {
         false
     }
 
@@ -765,6 +793,11 @@ pub trait Network: MaybeSendSync {
         None
     }
 
+    /// [`SimCards`] (`simCards`); named apart from its `sim_cards` method.
+    fn sims(&self) -> Option<&dyn SimCards> {
+        None
+    }
+
     /// [`SpeechToText`] (`speechToText`): the network's own recogniser.
     fn speech(&self) -> Option<&dyn SpeechToText> {
         None
@@ -789,6 +822,53 @@ pub trait Network: MaybeSendSync {
     }
     /// [`Posts`] (`posts`).
     fn posts_of(&self) -> Option<&dyn Posts> {
+        None
+    }
+
+    // The account's settings (`settings.rs`).
+
+    /// [`Devices`] (`devices`).
+    fn device_list(&self) -> Option<&dyn Devices> {
+        None
+    }
+    /// [`OwnProfile`] (`ownDetails`).
+    fn own_profile(&self) -> Option<&dyn OwnProfile> {
+        None
+    }
+    /// [`Privacy`] (`privacy`).
+    fn privacy_rules(&self) -> Option<&dyn Privacy> {
+        None
+    }
+    /// [`BlockedList`] (`blockedList`).
+    fn blocked_list(&self) -> Option<&dyn BlockedList> {
+        None
+    }
+    /// [`Storage`] (`storage`).
+    fn storage_use(&self) -> Option<&dyn Storage> {
+        None
+    }
+    /// [`SecretChats`] (`secretChats`).
+    fn secret_chats(&self) -> Option<&dyn SecretChats> {
+        None
+    }
+    /// [`ChatKeys`] (`chatKeys`).
+    fn chat_keys(&self) -> Option<&dyn ChatKeys> {
+        None
+    }
+    /// [`Proxies`] (`proxy`).
+    fn through_proxies(&self) -> Option<&dyn Proxies> {
+        None
+    }
+    /// [`AccountPassword`] (`accountPassword`).
+    fn account_password(&self) -> Option<&dyn AccountPassword> {
+        None
+    }
+    /// [`Passkeys`] (`passkeys`).
+    fn passkey_list(&self) -> Option<&dyn Passkeys> {
+        None
+    }
+    /// [`ChatThemes`] (`chatThemes`).
+    fn chat_looks(&self) -> Option<&dyn ChatThemes> {
         None
     }
 }

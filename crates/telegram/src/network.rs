@@ -35,19 +35,20 @@ use crm_chat_core::{
     Account, Activity, AuthStep, BioText, Chat, ChatPreview, ChatProfile, CommentThread,
     Connection, Contact, ContactMatch, CustomEmoji, ForumTopic, Forward, ForwardTarget, FoundChat,
     FoundMessage, Joined, LinkTarget, LiveEvent, LivePoint, LiveShare, MediaKind, MemberPage,
-    Membership, Message, MessageActions, MessageDetails, NewLocation, NewPoll, NoticeGroup, Person,
-    PersonAction, PhotoPage, PostPage, Presence, PushAddress, SavedTopic, Schedule, SendOptions,
-    Sender, SharedCount, SharedKind, SharedPage, SpeechAllowance, StickerItem, StickerPack, Story,
-    StoryAuthor, TopicInfo, TopicPage, Transcript, Translation, Upload,
+    MemberRight, Membership, Message, MessageActions, MessageDetails, NewLocation, NewPoll,
+    NoticeGroup, Person, PersonAction, PhotoPage, PostPage, Presence, PushAddress, Role,
+    SavedTopic, Schedule, SendOptions, Sender, SharedCount, SharedKind, SharedPage,
+    SpeechAllowance, StickerItem, StickerPack, Story, StoryAuthor, TopicInfo, TopicPage,
+    Transcript, Translation, Upload, WriteRule,
 };
 use crm_chat_network::{
     Albums, ApproveLogin, Archive, AutoDelete, Backfill, CloneLogin, Comments, Contacts,
     CustomEmojis, DeleteChats, DeletedMessages, Deletes, Details, Edits, Error, Forums, Forwards,
     GroupAdmin, GroupMembers, Joining, Jump, Listened, LiveLocations, Locations, LoginInput,
-    LoginKind, LoginMethod, MarkUnread, MatchContacts, MessagePins, Mute, Network, OnlineStatus,
-    OwnBio, OwnPhotos, People, PinChats, Polls, Posts, ProfilePhotos, Profiles, Resend, Result,
-    SavedMessages, SavedTopics, Scheduling, Search, SecretMedia, SpeechToText, Stickers, Stories,
-    Translate, Typing,
+    LoginKind, LoginMethod, MarkUnread, MatchContacts, MessagePins, Moderation, Mute, Network,
+    OnlineStatus, OwnBio, OwnPhotos, People, PinChats, Polls, Posts, ProfilePhotos, Profiles,
+    Resend, Result, SavedMessages, SavedTopics, Scheduling, Search, SecretMedia, SpeechToText,
+    Stickers, Stories, Translate, Typing, WriteRules,
 };
 
 use crate::Client;
@@ -434,6 +435,10 @@ impl Network for Telegram {
         true
     }
 
+    fn tells_service(&self) -> bool {
+        true
+    }
+
     /// Telegram stores every photo as a JPEG of its own.
     fn keeps_bytes(&self, kind: MediaKind) -> bool {
         kind != MediaKind::Photo
@@ -625,10 +630,55 @@ impl Network for Telegram {
     fn speech(&self) -> Option<&dyn SpeechToText> {
         Some(self)
     }
+    fn write_rules(&self) -> Option<&dyn WriteRules> {
+        Some(self)
+    }
+    fn moderation(&self) -> Option<&dyn Moderation> {
+        Some(self)
+    }
     fn bio(&self) -> Option<&dyn OwnBio> {
         Some(self)
     }
     fn member_lists(&self) -> Option<&dyn GroupMembers> {
+        Some(self)
+    }
+    // The settings: network/settings.rs.
+    fn device_list(&self) -> Option<&dyn crm_chat_network::Devices> {
+        Some(self)
+    }
+    fn own_profile(&self) -> Option<&dyn crm_chat_network::OwnProfile> {
+        Some(self)
+    }
+    fn privacy_rules(&self) -> Option<&dyn crm_chat_network::Privacy> {
+        Some(self)
+    }
+    fn blocked_list(&self) -> Option<&dyn crm_chat_network::BlockedList> {
+        Some(self)
+    }
+    fn storage_use(&self) -> Option<&dyn crm_chat_network::Storage> {
+        Some(self)
+    }
+    fn secret_chats(&self) -> Option<&dyn crm_chat_network::SecretChats> {
+        Some(self)
+    }
+    fn chat_looks(&self) -> Option<&dyn crm_chat_network::ChatThemes> {
+        Some(self)
+    }
+    fn chat_keys(&self) -> Option<&dyn crm_chat_network::ChatKeys> {
+        Some(self)
+    }
+    /// Not in the browser, whose TDLib has none.
+    fn through_proxies(&self) -> Option<&dyn crm_chat_network::Proxies> {
+        if cfg!(target_os = "emscripten") {
+            None
+        } else {
+            Some(self)
+        }
+    }
+    fn account_password(&self) -> Option<&dyn crm_chat_network::AccountPassword> {
+        Some(self)
+    }
+    fn passkey_list(&self) -> Option<&dyn crm_chat_network::Passkeys> {
         Some(self)
     }
     fn story_feed(&self) -> Option<&dyn Stories> {
@@ -655,8 +705,20 @@ macro_rules! capability {
     };
 }
 
+mod settings;
+
 capability!(Edits {
     fn edit_message(&self, id: &str, chat_id: &str, message: &str, text: &str) -> Message;
+});
+
+capability!(WriteRules {
+    fn write_rule(&self, id: &str, chat_id: &str) -> WriteRule;
+});
+
+capability!(Moderation {
+    fn set_role(&self, id: &str, chat_id: &str, user: &str, role: Role) -> ();
+    fn set_refused(&self, id: &str, chat_id: &str, refused: &[MemberRight]) -> ();
+    fn set_slow_mode(&self, id: &str, chat_id: &str, seconds: i32) -> ();
 });
 
 capability!(Deletes {

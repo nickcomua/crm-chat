@@ -56,7 +56,7 @@
 //! | `kept` | [`DeletedMessages`](crate::DeletedMessages) | yes |
 //! | `secretMedia` | [`SecretMedia`](crate::SecretMedia) | |
 //! | `listened` | [`Listened`](crate::Listened) | |
-//! | `approveLogin` | [`ApproveLogin`](crate::ApproveLogin) | |
+//! | `approveLogin` | [`ApproveLogin`](crate::ApproveLogin) | yes |
 //! | `cloneLogin` | [`CloneLogin`](crate::CloneLogin) | |
 //! | `people` | [`People`](crate::People) | yes |
 //! | `matchContacts` | [`MatchContacts`](crate::MatchContacts) | yes |
@@ -64,18 +64,32 @@
 //! | `ownPhotos` | [`OwnPhotos`](crate::OwnPhotos) | yes |
 //! | `ownBio` | [`OwnBio`](crate::OwnBio) | yes |
 //! | `carrierTexts` | [`CarrierTexts`](crate::CarrierTexts) | yes |
+//! | `simCards` | [`SimCards`](crate::SimCards) | yes |
 //! | `speechToText` | [`SpeechToText`](crate::SpeechToText) | yes |
 //! | `writeRules` | [`WriteRules`](crate::WriteRules) | yes |
 //! | `moderation` | [`Moderation`](crate::Moderation) | yes |
 //! | `stories` | [`Stories`](crate::Stories) | yes |
 //! | `posts` | [`Posts`](crate::Posts) | yes |
+//! | `devices` | [`Devices`](crate::Devices) | yes |
+//! | `ownDetails` | [`OwnProfile`](crate::OwnProfile) | yes |
+//! | `privacy` | [`Privacy`](crate::Privacy) | yes |
+//! | `blockedList` | [`BlockedList`](crate::BlockedList) | yes |
+//! | `storage` | [`Storage`](crate::Storage) | yes |
+//! | `secretChats` | [`SecretChats`](crate::SecretChats) | yes |
+//! | `chatKeys` | [`ChatKeys`](crate::ChatKeys) | yes |
+//! | `proxy` | [`Proxies`](crate::Proxies) | yes |
+//! | `accountPassword` | [`AccountPassword`](crate::AccountPassword) | yes |
+//! | `passkeys` | [`Passkeys`](crate::Passkeys) | yes |
+//! | `chatThemes` | [`ChatThemes`](crate::ChatThemes) | yes |
 //! | `silent` | [`Network::sends_silently`] | yes |
+//! | `serviceLines` | [`Network::tells_service`] | no |
 //! | `ghost` | [`Network::ghost`] | yes |
 //! | `photos` | `MediaKind::Photo` in [`Network::sendable`] | yes |
 //! | `files` | `MediaKind::Document` in [`Network::sendable`] | yes |
 //! | `voice` | `MediaKind::Voice` in [`Network::sendable`] | yes |
 //! | `roundVideo` | `MediaKind::VideoNote` in [`Network::sendable`] | yes |
 //! | `push` | [`Network::pushes`] | |
+//! | `news` | [`Network::has_news`] | |
 //! | `nativePush` | [`Network::fcm_sender`] is `Some` | |
 //! | `pushContent` | [`Network::push_content`] | |
 //! | `readPush` | [`Network::read_push`] | |
@@ -94,20 +108,24 @@
 //! | `loginWindow` | `LoginKind::Window` in [`Network::login_kinds`] | |
 //! | `loginKeys` | `LoginKind::Keys` in [`Network::login_kinds`] | |
 //!
-//! Nine names are not the network's but the test run's ([`TEST_ONLY`]):
+//! Twelve names are not the network's but the test run's ([`TEST_ONLY`]):
 //! `secondSession` (the run has a second session of A, "A elsewhere"),
 //! `thirdAccount` (the run has a third account, for strangers),
 //! `peerOffline` (B going offline takes all of B offline: no other device
 //! of B's stays online to receive for it, as a WhatsApp account's phone
 //! does), `customEmojiText` (the run is configured with a text B can
 //! send that carries a custom emoji, the alias `:test-custom-emoji:`; on
-//! Telegram only a Premium account can send one), `deleteForBoth` (the
+//! Telegram only a Premium account can send one), `chatTimer` (B can set the
+//! chat's timer for new messages), `deleteForBoth` (the
 //! network can delete a chat for B too, which only a chat's row says:
 //! `can_delete_for_all`), `spareLogin` (the run may lose a session of A: it
 //! can make a spare one, or `allow_logout`), `loginPhone` (the run knows a
 //! number to log in by), `loginEmail` (the account of that number, or another,
-//! logs in by a code sent to an e-mail address) and `mediaCaptions` (words sent with a photo stay with
-//! it; Instagram sends them as a message of their own). The network-half
+//! logs in by a code sent to an e-mail address), `mediaCaptions` (words sent
+//! with a photo stay with it; Instagram sends them as a message of their own),
+//! `chatTimer` (B can set the chat's timer in the test), `albumMessages` (each
+//! photo of an album is a message of its own) and `mixedFiles` (one message
+//! can hold files of different kinds). The network-half
 //! configuration adds them (`peer::NetworkRun`), never
 //! [`Capabilities::of`].
 //!
@@ -174,12 +192,25 @@ pub const OWN_PHOTOS: &str = "ownPhotos";
 pub const OWN_BIO: &str = "ownBio";
 pub const GROUP_MEMBERS: &str = "groupMembers";
 pub const CARRIER_TEXTS: &str = "carrierTexts";
+pub const SIM_CARDS: &str = "simCards";
 pub const SPEECH_TO_TEXT: &str = "speechToText";
 pub const WRITE_RULES: &str = "writeRules";
 pub const MODERATION: &str = "moderation";
 pub const STORIES: &str = "stories";
 pub const POSTS: &str = "posts";
+pub const DEVICES: &str = "devices";
+pub const OWN_DETAILS: &str = "ownDetails";
+pub const PRIVACY: &str = "privacy";
+pub const BLOCKED_LIST: &str = "blockedList";
+pub const STORAGE: &str = "storage";
+pub const SECRET_CHATS: &str = "secretChats";
+pub const CHAT_KEYS: &str = "chatKeys";
+pub const PROXY: &str = "proxy";
+pub const ACCOUNT_PASSWORD: &str = "accountPassword";
+pub const PASSKEYS: &str = "passkeys";
+pub const CHAT_THEMES: &str = "chatThemes";
 pub const SILENT: &str = "silent";
+pub const SERVICE_LINES: &str = "serviceLines";
 pub const GHOST: &str = "ghost";
 pub const HIDE_ONLINE: &str = "hideOnline";
 pub const PHOTOS: &str = "photos";
@@ -187,6 +218,7 @@ pub const FILES: &str = "files";
 pub const VOICE: &str = "voice";
 pub const ROUND_VIDEO: &str = "roundVideo";
 pub const PUSH: &str = "push";
+pub const NEWS: &str = "news";
 pub const NATIVE_PUSH: &str = "nativePush";
 pub const PUSH_CONTENT: &str = "pushContent";
 pub const READ_PUSH: &str = "readPush";
@@ -232,8 +264,14 @@ pub const MEDIA_CAPTIONS: &str = "mediaCaptions";
 /// own timer shows (`Message::expires`).
 pub const CHAT_TIMER: &str = "chatTimer";
 
+/// Test-only: each photo of an album is a message of its own, counted unread.
+/// On Discord an album is one message.
+pub const ALBUM_MESSAGES: &str = "albumMessages";
+/// Test-only: one message can hold files of different kinds.
+pub const MIXED_FILES: &str = "mixedFiles";
+
 /// The names a test run adds, never a network.
-pub const TEST_ONLY: [&str; 10] = [
+pub const TEST_ONLY: [&str; 12] = [
     SECOND_SESSION,
     THIRD_ACCOUNT,
     PEER_OFFLINE,
@@ -244,10 +282,12 @@ pub const TEST_ONLY: [&str; 10] = [
     LOGIN_PHONE,
     LOGIN_EMAIL,
     MEDIA_CAPTIONS,
+    ALBUM_MESSAGES,
+    MIXED_FILES,
 ];
 
 /// Every name, in the table's order.
-pub const ALL: [&str; 83] = [
+pub const ALL: [&str; 97] = [
     EDIT,
     DELETE,
     DELETE_FOR_ALL,
@@ -301,12 +341,25 @@ pub const ALL: [&str; 83] = [
     OWN_BIO,
     GROUP_MEMBERS,
     CARRIER_TEXTS,
+    SIM_CARDS,
     SPEECH_TO_TEXT,
     WRITE_RULES,
     MODERATION,
     STORIES,
     POSTS,
+    DEVICES,
+    OWN_DETAILS,
+    PRIVACY,
+    BLOCKED_LIST,
+    STORAGE,
+    SECRET_CHATS,
+    CHAT_KEYS,
+    PROXY,
+    ACCOUNT_PASSWORD,
+    PASSKEYS,
+    CHAT_THEMES,
     SILENT,
+    SERVICE_LINES,
     GHOST,
     HIDE_ONLINE,
     PHOTOS,
@@ -314,6 +367,7 @@ pub const ALL: [&str; 83] = [
     VOICE,
     ROUND_VIDEO,
     PUSH,
+    NEWS,
     NATIVE_PUSH,
     PUSH_CONTENT,
     READ_PUSH,
@@ -335,7 +389,7 @@ pub const ALL: [&str; 83] = [
 
 /// The page's `FEATURES` (`web/src/networks.ts`), in its order: the names
 /// the page's feature list is made of.
-pub const PAGE_FEATURES: [&str; 44] = [
+pub const PAGE_FEATURES: [&str; 57] = [
     POLLS,
     ALBUMS,
     LOCATIONS,
@@ -374,12 +428,25 @@ pub const PAGE_FEATURES: [&str; 44] = [
     OWN_BIO,
     GROUP_MEMBERS,
     CARRIER_TEXTS,
+    SIM_CARDS,
     SPEECH_TO_TEXT,
     WRITE_RULES,
     MODERATION,
     STORIES,
     POSTS,
     RESEND,
+    APPROVE_LOGIN,
+    DEVICES,
+    OWN_DETAILS,
+    PRIVACY,
+    BLOCKED_LIST,
+    STORAGE,
+    SECRET_CHATS,
+    CHAT_KEYS,
+    PROXY,
+    ACCOUNT_PASSWORD,
+    PASSKEYS,
+    CHAT_THEMES,
 ];
 
 /// The capabilities a network has, by name.
@@ -391,7 +458,7 @@ impl Capabilities {
     pub fn of<N: Network + ?Sized>(network: &N) -> Self {
         let sendable = network.sendable();
         let logins = network.login_kinds();
-        let pairs: [(&'static str, bool); 83] = [
+        let pairs: [(&'static str, bool); 97] = [
             (EDIT, network.edits().is_some()),
             (DELETE, network.deletes().is_some()),
             (
@@ -459,12 +526,25 @@ impl Capabilities {
             (OWN_BIO, network.bio().is_some()),
             (GROUP_MEMBERS, network.member_lists().is_some()),
             (CARRIER_TEXTS, network.carrier_text().is_some()),
+            (SIM_CARDS, network.sims().is_some()),
             (SPEECH_TO_TEXT, network.speech().is_some()),
             (WRITE_RULES, network.write_rules().is_some()),
             (MODERATION, network.moderation().is_some()),
             (STORIES, network.story_feed().is_some()),
             (POSTS, network.posts_of().is_some()),
+            (DEVICES, network.device_list().is_some()),
+            (OWN_DETAILS, network.own_profile().is_some()),
+            (PRIVACY, network.privacy_rules().is_some()),
+            (BLOCKED_LIST, network.blocked_list().is_some()),
+            (STORAGE, network.storage_use().is_some()),
+            (SECRET_CHATS, network.secret_chats().is_some()),
+            (CHAT_KEYS, network.chat_keys().is_some()),
+            (PROXY, network.through_proxies().is_some()),
+            (ACCOUNT_PASSWORD, network.account_password().is_some()),
+            (PASSKEYS, network.passkey_list().is_some()),
+            (CHAT_THEMES, network.chat_looks().is_some()),
             (SILENT, network.sends_silently()),
+            (SERVICE_LINES, network.tells_service()),
             (GHOST, network.ghost()),
             (
                 HIDE_ONLINE,
@@ -477,6 +557,7 @@ impl Capabilities {
             (VOICE, sendable.contains(&MediaKind::Voice)),
             (ROUND_VIDEO, sendable.contains(&MediaKind::VideoNote)),
             (PUSH, network.pushes()),
+            (NEWS, network.has_news()),
             (NATIVE_PUSH, network.fcm_sender().is_some()),
             (PUSH_CONTENT, network.push_content()),
             (READ_PUSH, network.read_push()),

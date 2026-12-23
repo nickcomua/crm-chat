@@ -16,12 +16,14 @@
 export type BubbleLayout = 'text' | 'visual' | 'visual-only' | 'row' | 'bare'
 
 const frame =
-  'tg-bubble group/bubble relative z-0 w-fit max-w-[min(85%,30rem)] rounded-[0.9375rem] text-[16px] leading-[1.3125rem] text-tg-bubble-text [overflow-wrap:anywhere]'
+  'tg-bubble group/bubble relative z-0 w-fit max-w-[min(85%,30rem)] rounded-[0.9375rem] text-[length:var(--tg-text-size,16px)] leading-[1.3125] text-tg-bubble-text [overflow-wrap:anywhere]'
 
 const padded = 'py-[0.375rem] pr-2 pl-[0.625rem]'
 
 const side = (mine: boolean): string =>
-  mine ? 'bubble-out bg-tg-bubble-out' : 'bg-tg-bubble-in'
+  mine
+    ? 'bubble-out bg-tg-bubble-out text-[color:var(--tg-bubble-out-text,var(--tg-bubble-text))]'
+    : 'bg-tg-bubble-in'
 
 const tailCorner = (mine: boolean): string =>
   mine ? 'rounded-br-none' : 'rounded-bl-none'

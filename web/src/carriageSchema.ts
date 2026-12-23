@@ -11,10 +11,23 @@ export const Carriage = Schema.Literals(['Rcs', 'Sms', 'Mms'])
 export type Carriage = typeof Carriage.Type
 
 /**
- * Why nothing can be written in a chat: its sender takes no answers, or it
- * goes through the carrier and the person has not allowed that.
+ * Why nothing can be written in a chat: its sender takes no answers, it
+ * goes through the carrier and the person has not allowed that ('RcsOff': as
+ * every chat does while the phone has no RCS), or the chat
+ * does not take it from this account (writing.ts).
  */
-export const Closed = Schema.Literals(['NoReplies', 'CarrierOff'])
+export const Closed = Schema.Literals([
+  'NoReplies',
+  'CarrierOff',
+  'RcsOff',
+  'AdminsOnly',
+  'Restricted',
+  'NotMember',
+  'TopicClosed',
+  'Blocked',
+  'Gone',
+  'ContactsOnly',
+])
 export type Closed = typeof Closed.Type
 
 /** Whether an account may send SMS and MMS, as far as the page knows. */

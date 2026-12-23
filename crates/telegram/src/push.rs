@@ -770,6 +770,12 @@ async fn notice_text(client_id: i32, kind: NotificationType) -> (String, String)
     match kind {
         NotificationType::NewMessage(new) => {
             let sender = sender_name(client_id, &new.message.sender_id).await;
+            let mut told = [crate::message_from_td(new.message.clone())];
+            if new.show_preview && told[0].service.is_some() {
+                crate::enrich::enrich(&mut told, new.message.chat_id, client_id).await;
+                let [line] = told;
+                return (String::new(), line.text);
+            }
             let text = if new.show_preview {
                 crate::rich::preview_text(new.message.content)
             } else {

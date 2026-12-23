@@ -895,6 +895,12 @@ async fn the_mock_has_every_capability() {
         if [vocabulary::LOGIN_KEYS, vocabulary::SEARCH_ON_ENTER].contains(&name) {
             continue;
         }
+        // A phone's own texts have these, and Telegram does not.
+        if [vocabulary::CARRIER_TEXTS, vocabulary::SIM_CARDS].contains(&name) {
+            assert!(!names.has(name));
+            assert!(crate::poses::has(crm_chat_core::Network::GoogleMessages, name));
+            continue;
+        }
         assert!(names.has(name), "the mock lacks {name}");
     }
 }

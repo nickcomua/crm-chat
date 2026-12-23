@@ -137,6 +137,15 @@ impl Relations {
         self.asked.remove(&pair(y, x));
     }
 
+    /// Whom `user` blocked.
+    pub fn blocked_by(&self, user: &str) -> Vec<String> {
+        self.blocks
+            .iter()
+            .filter(|(from, _)| from == user)
+            .map(|(_, to)| to.clone())
+            .collect()
+    }
+
     /// What `from` is to `to`.
     pub fn relation(&self, from: &str, to: &str) -> Relation {
         if from == to {
@@ -279,7 +288,7 @@ pub(crate) fn person(state: &State, who: Who, to: &str) -> Person {
                 .is_some_and(|chat| state.listed(chat, who.user))
         })
         .map(|key| State::chat_id(who, &key, None));
-    Person {
+    let mut person = Person {
         user: format!("user:{to}"),
         name: name_of(to).to_owned(),
         username: known.map(|s| s.username.to_owned()).unwrap_or_default(),
@@ -297,7 +306,11 @@ pub(crate) fn person(state: &State, who: Who, to: &str) -> Person {
         chat_id,
         private: to == C,
         ..Person::default()
+    };
+    if to == A && who.user != A {
+        state.as_others_see(who.user, &mut person);
     }
+    person
 }
 
 /// How well `someone` matches a query: lower is better.

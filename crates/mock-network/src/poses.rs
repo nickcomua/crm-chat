@@ -30,14 +30,16 @@ pub fn table() -> &'static BTreeMap<String, Pose> {
     })
 }
 
+/// What only a phone's own texts have; Telegram, which is not in the table
+/// for having all the rest, has neither.
+const PHONE_ONLY: &[&str] = &[vocabulary::CARRIER_TEXTS, vocabulary::SIM_CARDS];
+
 /// Whether the network has the capability, by its vocabulary name.
 pub fn has(network: Network, name: &str) -> bool {
-    if network == Network::Telegram && name == vocabulary::SEARCH_ON_ENTER {
-        return false;
+    match table().get(network.as_str()) {
+        Some(pose) => pose.capabilities.contains(name),
+        None => !PHONE_ONLY.contains(&name) && name != vocabulary::SEARCH_ON_ENTER,
     }
-    table()
-        .get(network.as_str())
-        .is_none_or(|pose| pose.capabilities.contains(name))
 }
 
 const LOGINS: &[LoginKind] = &[

@@ -127,6 +127,45 @@ pub async fn from_chats<N: Network + ?Sized>(network: &N, id: &str) -> Result<Ve
     Ok(groups)
 }
 
+/// What an app that stays connected ([`Network::news`]) shows of an account.
+#[derive(Debug, Clone, serde::Serialize)]
+pub struct UnreadSince {
+    /// The unread chats with a message at the asked time or later.
+    pub groups: Vec<NoticeGroup>,
+    /// The newest of those messages' time, 0 without any.
+    pub newest: i64,
+    /// The group of every unread chat: a notification not in it comes down.
+    pub unread: Vec<i32>,
+}
+
+/// `account`'s unread chats, those with a message at `since` (Unix seconds)
+/// or later whole: the person has had what came before on screen.
+pub async fn unread_since<N: Network + ?Sized>(
+    network: &N,
+    account: &str,
+    since: i64,
+) -> Result<UnreadSince> {
+    // The chat list first: this is asked at every message, and only the
+    // new chats' histories are worth reading.
+    let previews = network.chat_previews(account).await?;
+    let all = unread(&previews);
+    let mut groups = Vec::new();
+    let mut newest = 0;
+    for chat in all.iter().filter(|chat| i64::from(chat.date) >= since) {
+        let messages = network
+            .messages(account, &chat.id, None)
+            .await
+            .unwrap_or_default();
+        newest = newest.max(i64::from(chat.date));
+        groups.push(group(account, chat, &messages));
+    }
+    Ok(UnreadSince {
+        groups,
+        newest,
+        unread: all.iter().map(|chat| group_of(&chat.id)).collect(),
+    })
+}
+
 /// How often a woken account's connection is looked at.
 const LOOK_EVERY: Duration = Duration::from_millis(250);
 

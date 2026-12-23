@@ -539,8 +539,8 @@ These decisions are settled. They bring `crates/network` in line with
    - `largeFiles` means `upload_limit()` is at least `LARGE_FILE` (70 MB).
 
    `secondSession`, `thirdAccount`, `peerOffline`, `customEmojiText`,
-   `chatTimer`, `deleteForBoth`, `spareLogin`, `loginPhone` and
-   `mediaCaptions`
+   `chatTimer`, `deleteForBoth`, `spareLogin`, `loginPhone`,
+   `mediaCaptions`, `albumMessages` and `mixedFiles`
    (`vocabulary::TEST_ONLY`) are never read off a network. The test run
    adds them: `peer::NetworkRun {network, dialog_kinds, second_session,
    third_account, peer_offline, custom_emoji_text, also}.capabilities(network)`,
@@ -684,7 +684,10 @@ A chat is `"direct"` (default), `{"group": title}`, `{"channel": title}`,
   `offline` (B or C), `lose_network`, `network_back`,
   `refuse_send` (`times`, `error`, `atOnce`), `refuse` (`what`, `error`),
   `carriage` (`chat`, `carriage`, `noReplies`: which way a chat's messages
-  go, RCS or the carrier), `carrier_texts`, `speech` (`text`, `left`,
+  go, RCS or the carrier), `rcs` (`on`: whether the phone has it at all),
+  `carrier_texts`,
+  `sims` (`cards`), `sim` (`chat`, `sim`: the phone's SIM cards, and the one a chat goes by),
+  `speech` (`text`, `left`,
   `longest`: what the network's own recogniser hears and how often),
   `require_action` (`text`, `page`), `action_done`, `push`, `pushes`
   (long-poll after a sequence number), `file` (path, size, SHA-256),

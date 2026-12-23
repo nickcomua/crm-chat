@@ -1196,6 +1196,16 @@ pub(crate) async fn call(network: &dyn Network, command: &str, a: &Args) -> Resu
                 .group_members(&a.id()?, &a.chat()?, a.opt::<String>("from")?.as_deref())
                 .await?,
         ),
+        "sim_cards" => json(
+            has(n.sims(), v::SIM_CARDS)?
+                .sim_cards(&a.id()?, &a.chat()?)
+                .await?,
+        ),
+        "set_sim_card" => json(
+            has(n.sims(), v::SIM_CARDS)?
+                .set_sim_card(&a.id()?, &a.chat()?, &a.req::<String>("sim")?)
+                .await?,
+        ),
         "own_bio" => json(has(n.bio(), v::OWN_BIO)?.own_bio(&a.id()?).await?),
         "own_bio_now" => json(has(n.bio(), v::OWN_BIO)?.own_bio_now(&a.id()?).await?),
         "set_own_bio" => json(
@@ -1266,6 +1276,7 @@ pub(crate) async fn call(network: &dyn Network, command: &str, a: &Args) -> Resu
                 .delete_group(&a.id()?, &a.chat()?)
                 .await?,
         ),
+        // The newer ones: crates/network/src/commands.rs.
         _ => match crm_chat_network::commands::answer(n, command, &a.0).await {
             Some(answer) => answer,
             None => Err(Error::new(format!("no such network command: {command}"))),

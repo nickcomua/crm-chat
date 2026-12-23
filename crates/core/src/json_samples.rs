@@ -140,6 +140,8 @@ fn sample_message() -> crate::Message {
             media: Vec::new(),
         }),
         carriage: Some(crate::Carriage::Mms),
+        service: None,
+        unshown: None,
     }
 }
 
@@ -226,6 +228,12 @@ fn sample_preview() -> crate::ChatPreview {
         mentions: 0,
         carriage: Some(crate::Carriage::Sms),
         closed: Some(crate::Closed::CarrierOff),
+        sim: Some(crate::SimCard {
+            id: "1".to_owned(),
+            name: "Carrier".to_owned(),
+            number: "+1 555 0100".to_owned(),
+            rcs: Some(true),
+        }),
     }
 }
 
@@ -299,6 +307,40 @@ pub(crate) fn samples() -> Vec<(&'static str, String)> {
                 next_at: 1_790_000_000,
                 slow: 30,
                 ..crate::WriteRule::of(&[crate::MemberRight::Voice], &[])
+            }),
+        ),
+        (
+            "service",
+            json(&crate::Message {
+                id: "5".to_owned(),
+                text: "Ann added Bob".to_owned(),
+                service: Some(crate::ServiceEvent::Added {
+                    who: vec![crate::Sender {
+                        id: "user:43".to_owned(),
+                        name: "Bob".to_owned(),
+                    }],
+                }),
+                ..crate::Message::default()
+            }),
+        ),
+        (
+            "service_events",
+            json(&[
+                crate::ServiceEvent::Joined,
+                crate::ServiceEvent::Pinned {
+                    message_id: "7".to_owned(),
+                },
+                crate::ServiceEvent::Carriage {
+                    carriage: crate::Carriage::Rcs,
+                },
+            ]),
+        ),
+        (
+            "unshown",
+            json(&crate::Message {
+                text: "Checklist".to_owned(),
+                unshown: Some("Checklist".to_owned()),
+                ..crate::Message::default()
             }),
         ),
         (

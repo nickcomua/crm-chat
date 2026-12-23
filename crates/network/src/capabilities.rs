@@ -21,7 +21,7 @@ use crm_chat_core::{
     CommentThread, Contact, CustomEmoji, ForumTopic, Forward, ForwardTarget, FoundChat,
     FoundMessage, Joined, LinkTarget, LivePoint, LiveShare, Membership, Message, MessageDetails,
     NewLocation, NewPoll, Presence, SavedTopic, Schedule, SendOptions, Sender, SharedCount,
-    SharedKind, SharedPage, StickerItem, StickerPack, TopicInfo, TopicPage, Translation, Upload,
+    SharedKind, SharedPage, SimCard, StickerItem, StickerPack, TopicInfo, TopicPage, Translation, Upload,
 };
 
 use crate::{Error, MaybeSendSync, Result};
@@ -291,6 +291,13 @@ pub trait Polls: MaybeSendSync {
     /// A poll may be a quiz, with one right answer.
     fn quizzes(&self) -> bool {
         true
+    }
+
+    /// `Poll::total` counts the answers chosen, not the people: someone who
+    /// chose two counts twice, and the shares add up to 100% (Discord says
+    /// no more than each answer's count).
+    fn counts_answers(&self) -> bool {
+        false
     }
 
     /// A poll's author can close it before its time.
@@ -828,4 +835,17 @@ pub trait CarrierTexts: MaybeSendSync {
     async fn carrier_texts(&self, id: &str) -> Result<bool>;
 
     async fn set_carrier_texts(&self, id: &str, on: bool) -> Result<()>;
+}
+
+/// The SIM cards of the phone an account is on (`simCards`). A chat goes by
+/// one of them; `ChatPreview::sim` says which, where there is a choice.
+#[cfg_attr(not(target_os = "emscripten"), async_trait)]
+#[cfg_attr(target_os = "emscripten", async_trait(?Send))]
+pub trait SimCards: MaybeSendSync {
+    /// The ones the chat could go by. Fewer than two: nothing to choose.
+    async fn sim_cards(&self, id: &str, chat_id: &str) -> Result<Vec<SimCard>>;
+
+    /// What is written in the chat goes by this one from now on. Answers the
+    /// chat's row, for the card may change how the chat goes.
+    async fn set_sim_card(&self, id: &str, chat_id: &str, sim: &str) -> Result<ChatPreview>;
 }

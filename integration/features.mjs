@@ -2593,7 +2593,7 @@ try {
     // Joining chats and Telegram's links (web/src/join.ts; crates/telegram's
     // join.rs). B sends links into the chat with A; tapped, they open in the
     // app. A public channel A is not in opens with Join channel in place of
-    // "Replies are off"; joined, it is read-only and listed, and its menu's
+    // "Only admins can write here"; joined, it is read-only and listed, and its menu's
     // Leave channel leaves it again. A post link opens the channel at the
     // post. An invite link to B's own private channel ("crm-chat join test",
     // created once) shows what it leads to; Join channel joins and opens it,
@@ -2602,7 +2602,7 @@ try {
     await toNewest()
     const chatMenuButton = page.getByRole('button', { name: 'Chat menu', exact: true })
     const joinButton = page.getByRole('button', { name: 'Join channel', exact: true })
-    const repliesOff = page.getByText('Replies are off', { exact: true })
+    const repliesOff = page.getByText('Only admins can write here', { exact: true })
     const sameTitle = (title, want) =>
       title.includes(want.replace(/[\p{Extended_Pictographic}\u{FE0F}]/gu, '').replace(/\s+/g, ' ').trim())
     const memberOf = async link =>
@@ -2660,13 +2660,13 @@ try {
       if (wasMember === 'true') {
         note('join: A is in every channel listed, so Join is not reachable here')
         check(
-          'a channel A is in opens read-only: "Replies are off"',
+          'a channel A is in opens read-only: "Only admins can write here"',
           await waitFor(async () => (await repliesOff.count()) > 0, 15_000),
         )
       } else if (opened) {
         const offered = await waitFor(async () => (await joinButton.count()) === 1, 15_000)
         check(
-          'not joined, it has Join channel in place of "Replies are off", and no message field',
+          'not joined, it has Join channel in place of "Only admins can write here", and no message field',
           offered && (await repliesOff.count()) === 0 && (await composer.count()) === 0,
         )
         await shot('51-join-public.png')
@@ -2676,7 +2676,7 @@ try {
             async () => (await joinButton.count()) === 0 && (await repliesOff.count()) > 0,
             30_000,
           )
-          check('Join channel joins: Join goes and the channel is read-only ("Replies are off")', joined)
+          check('Join channel joins: Join goes and the channel is read-only ("Only admins can write here")', joined)
           if (await menuButton.isVisible()) {
             check(
               'the joined channel is in the chat list',
@@ -3654,15 +3654,15 @@ try {
       // One A has not joined has Join channel there instead (join.ts).
       const bottom =
         member === 'true'
-          ? (await page.getByText('Replies are off', { exact: true }).count()) > 0
+          ? (await page.getByText('Only admins can write here', { exact: true }).count()) > 0
           : await waitFor(
               async () => (await page.getByRole('button', { name: 'Join channel', exact: true }).count()) === 1,
               15_000,
             )
       check(
         member === 'true'
-          ? 'the channel opens read-only: "Replies are off", no message field'
-          : 'the channel, not joined, opens with Join channel in place of "Replies are off", no message field',
+          ? 'the channel opens read-only: "Only admins can write here", no message field'
+          : 'the channel, not joined, opens with Join channel in place of "Only admins can write here", no message field',
         opened && (await composer.count()) === 0 && bottom,
       )
       await shot('38-forward-channel.png')

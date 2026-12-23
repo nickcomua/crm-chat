@@ -11,12 +11,7 @@ import { oneRowEach, rowFace, rowGhostReads, sameRow } from './addressBookState'
 import { mergedPeople, networkSwitch } from './addressBookView'
 import { attachButton } from './attachMenu'
 import { buildLabel } from './build'
-import {
-  carriageMark,
-  carriageStatus,
-  closedBar,
-  composerHint,
-} from './carriage'
+import { carriageMark, carriageStatus, composerHint } from './carriage'
 import { durationLabel, faceFor, facesById, kindStatus } from './chatFace'
 import { deletedMenuItem } from './deletedView'
 import { shownAccounts } from './duplicates'
@@ -100,6 +95,7 @@ import { remembered } from './remembered'
 import { emojiText } from './richText'
 import { scheduledIcon } from './schedule'
 import { SIDE_SCROLL } from './sideScroll'
+import { simBar } from './sims'
 import { storyRow } from './storiesView'
 import { threadView } from './threadView'
 import {
@@ -113,6 +109,14 @@ import { rowPreview, topicListPane } from './topicsView'
 import { RecordVideo, VIDEO_NOTE_LIMIT_S } from './videoRecorder'
 import { type RecordEvent, RecordVoice } from './voiceRecorder'
 import { silent } from './webKitGtk'
+import {
+  closedBar,
+  closedChat,
+  refusal,
+  takes,
+  waitBadge,
+  waitIn,
+} from './writing'
 
 const kindFolders = ['All', 'Personal', 'Groups', 'Channels'] as const
 
@@ -279,7 +283,7 @@ const subMenuBelow =
 // page into smaller ones when they take focus.
 const inputTextClass = 'text-[15px] pointer-coarse:text-[16px]'
 
-// The composer's row, also the channel's "Replies are off" bar.
+// The composer's row, also the bar that says why nothing can be written.
 const composerRowClass =
   'mx-auto flex w-full max-w-[calc(var(--tg-column)+2rem)] shrink-0 gap-2 px-3 pt-1 pb-3 md:px-4 md:pb-4'
 
@@ -1464,10 +1468,12 @@ export const chatShell = (model: Model, h: Html.H<Message>) => {
               }
               const face = faceFor(model.faces, chat.id)
               const muted = face.muted === true
-              // Nothing can be written there (carriage.ts). What is being
+              // Nothing can be written there (writing.ts). What is being
               // recorded stays in hand until it is sent or thrown away.
               const closed =
-                face.closed !== undefined && Option.isNone(model.recording)
+                closedChat(model, chat.id) !== undefined &&
+                Option.isNone(model.recording)
+              const wait = waitIn(model, chat.id)
               const selecting = selectionHeader(model, chat, h)
               return (
                 h.div
@@ -1476,8 +1482,7 @@ export const chatShell = (model: Model, h: Html.H<Message>) => {
                   .onMount(
                     SwipeGestures({
                       back: true,
-                      reply:
-                        chat.kind !== 'Channel' && face.closed === undefined,
+                      reply: closedChat(model, chat.id) === undefined,
                     }).pipe(
                       Mount.map((event: SwipeEvent) =>
                         event.kind === 'back'
@@ -1867,11 +1872,10 @@ export const chatShell = (model: Model, h: Html.H<Message>) => {
                     slot('search', chatSearchBar(model, chat, h)),
                     slot('thread', threadView(model, chat, face, h)),
                     slot('round-recorder', roundRecorder(model, h)),
-                    chat.kind === 'Channel' ||
-                      closed ||
-                      joinable(model, chat.id)
+                    closed || joinable(model, chat.id)
                       ? null
                       : slot('composer-bar', composerBar(model, chat, h)),
+                    slot('sim', simBar(model, chat.id, h)),
                     // A group or channel the account is not in: Join takes
                     // the composer's place (join.ts).
                     joinBar(model, chat, h) ??
@@ -1884,88 +1888,88 @@ export const chatShell = (model: Model, h: Html.H<Message>) => {
                                 .class(`${composerClass} flex min-w-0 flex-1`)
                                 .children(closedBar(model, chat.id, h)),
                             )
-                        : chat.kind === 'Channel'
-                          ? h.div
-                              .key('composer')
-                              .class(composerRowClass)
-                              .children(
-                                h.div
-                                  .class(
-                                    `${composerClass} flex flex-1 items-center justify-center text-sm text-tg-muted`,
-                                  )
-                                  .children('Replies are off'),
-                              )
-                          : h.div
-                              .key('composer')
-                              .class(
-                                `${composerRowClass} items-end justify-center`,
-                              )
-                              .children(
-                                Option.match(model.recording, {
-                                  onNone: () =>
-                                    h.div
-                                      .class(
-                                        `${composerClass} flex min-w-0 flex-1 items-center gap-0.5 px-1.5`,
-                                      )
-                                      .children(
-                                        // Photos, files, polls and the rest
-                                        // (attachMenu.ts).
-                                        attachButton(model, chat, h),
-                                        // Editable rather than a text input,
-                                        // so emoji show as Apple's images
-                                        // while they are typed (emojiField.ts).
-                                        h.div
-                                          .class(
-                                            `tg-composer-field max-h-[9rem] min-w-0 flex-1 cursor-text overflow-y-auto bg-transparent px-2 py-[0.6rem] whitespace-pre-wrap ${inputTextClass} text-tg-text outline-none [overflow-wrap:anywhere] empty:before:pointer-events-none empty:before:text-tg-muted empty:before:content-[attr(data-placeholder)]`,
-                                          )
-                                          .attrs({
-                                            role: 'textbox',
-                                            contenteditable: 'plaintext-only',
-                                            tabindex: '0',
-                                            'aria-label': 'Message',
-                                            'aria-multiline': 'true',
-                                            'data-placeholder': composerHint(
-                                              face.carriage,
-                                            ),
-                                            enterkeyhint: 'send',
-                                          })
-                                          .onMount(
-                                            EmojiField({
-                                              text: model.draft,
-                                              ...(model.draftTaken === 0
-                                                ? {}
-                                                : { taken: model.draftTaken }),
-                                              ...(model.composerFocus === 0
-                                                ? {}
-                                                : {
-                                                    focus: model.composerFocus,
-                                                  }),
-                                            }).pipe(
-                                              Mount.map(event =>
-                                                event.kind === 'send'
-                                                  ? Message.SubmittedDraft({
-                                                      value: event.text,
-                                                    })
-                                                  : Message.UpdatedDraft({
-                                                      value: event.text,
+                        : h.div
+                            .key('composer')
+                            .class(
+                              `${composerRowClass} items-end justify-center`,
+                            )
+                            .children(
+                              Option.match(model.recording, {
+                                onNone: () =>
+                                  h.div
+                                    .class(
+                                      `${composerClass} flex min-w-0 flex-1 items-center gap-0.5 px-1.5`,
+                                    )
+                                    .children(
+                                      // Photos, files, polls and the rest
+                                      // (attachMenu.ts).
+                                      attachButton(model, chat, h),
+                                      // Editable rather than a text input,
+                                      // so emoji show as Apple's images
+                                      // while they are typed (emojiField.ts).
+                                      !takes(model, chat.id, 'Text')
+                                        ? h.div
+                                            .class(
+                                              'min-w-0 flex-1 px-2 py-[0.6rem] text-tg-muted',
+                                            )
+                                            .attr('role', 'note')
+                                            .children(refusal('Text'))
+                                        : h.div
+                                            .class(
+                                              `tg-composer-field max-h-[9rem] min-w-0 flex-1 cursor-text overflow-y-auto bg-transparent px-2 py-[0.6rem] whitespace-pre-wrap ${inputTextClass} text-tg-text outline-none [overflow-wrap:anywhere] empty:before:pointer-events-none empty:before:text-tg-muted empty:before:content-[attr(data-placeholder)]`,
+                                            )
+                                            .attrs({
+                                              role: 'textbox',
+                                              contenteditable: 'plaintext-only',
+                                              tabindex: '0',
+                                              'aria-label': 'Message',
+                                              'aria-multiline': 'true',
+                                              'data-placeholder': composerHint(
+                                                face.carriage,
+                                              ),
+                                              enterkeyhint: 'send',
+                                            })
+                                            .onMount(
+                                              EmojiField({
+                                                text: model.draft,
+                                                ...(model.draftTaken === 0
+                                                  ? {}
+                                                  : {
+                                                      taken: model.draftTaken,
                                                     }),
+                                                ...(model.composerFocus === 0
+                                                  ? {}
+                                                  : {
+                                                      focus:
+                                                        model.composerFocus,
+                                                    }),
+                                              }).pipe(
+                                                Mount.map(event =>
+                                                  event.kind === 'send'
+                                                    ? Message.SubmittedDraft({
+                                                        value: event.text,
+                                                      })
+                                                    : Message.UpdatedDraft({
+                                                        value: event.text,
+                                                      }),
+                                                ),
                                               ),
                                             ),
-                                          ),
-                                        iconButton(
-                                          'Emoji',
-                                          model.composerTool === 'Emoji',
-                                          Message.ClickedEmoji(),
-                                          emojiIcon(h),
-                                          h,
-                                        ),
+                                      iconButton(
+                                        'Emoji',
+                                        model.composerTool === 'Emoji',
+                                        Message.ClickedEmoji(),
+                                        emojiIcon(h),
+                                        h,
                                       ),
-                                  onSome: recording =>
-                                    recordingBar(recording, h),
-                                }),
-                                Option.isSome(model.recording) ||
-                                  (model.draft.trim() === '' &&
-                                    canHere(model, 'voice'))
+                                    ),
+                                onSome: recording => recordingBar(recording, h),
+                              }),
+                              wait > 0 && Option.isNone(model.recording)
+                                ? waitBadge(wait, h)
+                                : Option.isSome(model.recording) ||
+                                    (model.draft.trim() === '' &&
+                                      canHere(model, 'voice'))
                                   ? recordButton(model, h)
                                   : h.span.class('flex shrink-0').children(
                                       h.button
@@ -1995,10 +1999,8 @@ export const chatShell = (model: Model, h: Html.H<Message>) => {
                                         )
                                         .children(sendIcon(h)),
                                     ),
-                              )),
-                    chat.kind === 'Channel' ||
-                      closed ||
-                      joinable(model, chat.id)
+                            )),
+                    closed || joinable(model, chat.id)
                       ? null
                       : slot('composer-panel', composerPanel(model, h)),
                   )

@@ -401,6 +401,7 @@ impl State {
             mentions: 0,
             carriage: None,
             closed: None,
+            sim: None,
             receipt: match mine {
                 false => core::Receipt::None,
                 true if last.index <= chat.other_read => core::Receipt::Read,

@@ -251,6 +251,9 @@ pub enum LiveEvent {
         /// The message's poll as Discord sent it.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         poll: Option<Box<twilight_model::poll::Poll>>,
+        /// The whole message as it is now, when Discord sent all of it.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        message: Option<Box<Message>>,
     },
     /// Someone voted for a poll's answer (`added`), or took it back.
     PollVote {
