@@ -362,7 +362,7 @@ export const messageAction = async (w, msg, name) => {
   return bubble
 }
 
-const chatMenuAction = async (w, chat, name) => {
+export const chatMenuAction = async (w, chat, name) => {
   await w.open(chat)
   await w.chatMenu()
   await w.entry(name, w.page.getByRole('menu', { name: 'Chat menu', exact: true })).click()

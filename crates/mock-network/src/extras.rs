@@ -15,7 +15,9 @@
 //! | `extras` | `{chat}` | each message: `{id, text, extras, pressed, linkCard, pinNotice, media}` |
 //!
 //! A link to `https://cards.example/…` has a card, one to
-//! `https://cards.example/article/…` an article too; no other link has.
+//! `https://cards.example/article/…` an article too. So has one to
+//! `https://telegram.org/…`, a page real networks know; its `blog/…` has an
+//! article and a picture. No other link has a card.
 //! `/world/refuse` with `button`, `task`, `media` or `search` has the network
 //! say no to the next one.
 
@@ -87,7 +89,7 @@ fn first_link(text: &str) -> Option<&str> {
 }
 
 /// The card of `text`'s link, or of the one `choice` names.
-pub(crate) fn card_of(text: &str, choice: Option<&LinkCard>) -> Option<LinkPreview> {
+fn card_of(text: &str, choice: Option<&LinkCard>) -> Option<LinkPreview> {
     let choice = choice.cloned().unwrap_or_default();
     if choice.off {
         return None;
@@ -109,9 +111,13 @@ pub(crate) fn card_of(text: &str, choice: Option<&LinkCard>) -> Option<LinkPrevi
         description: "A page made up for the tests".into(),
         large: choice.large.unwrap_or(false),
         above_text: choice.above,
-        article: path.starts_with("article/"),
+        article: path.starts_with("article/") || is_blog(url),
         ..LinkPreview::default()
     })
+}
+
+fn is_blog(url: &str) -> bool {
+    url.starts_with("https://telegram.org/blog/")
 }
 
 /// The article behind a link with one.
@@ -157,9 +163,18 @@ impl State {
         })
     }
 
+    /// [`card_of`], with the picture its page has.
+    pub(crate) fn card(&mut self, text: &str, choice: Option<&LinkCard>) -> Option<LinkPreview> {
+        let mut card = card_of(text, choice)?;
+        if is_blog(&card.url) {
+            card.media = vec![sample(self, MediaKind::Photo)];
+        }
+        Some(card)
+    }
+
     /// What a new text of A's carries besides itself.
     pub(crate) fn dress_content(&mut self, content: &mut Content, options: &SendOptions) {
-        content.link_preview = card_of(&content.text, options.link.as_ref());
+        content.link_preview = self.card(&content.text, options.link.as_ref());
         content.link_card = options.link.clone();
         content.extras.effect = options.effect.clone();
         let sides = DICE.iter().find(|(emoji, _)| content.text.trim() == *emoji);
@@ -633,7 +648,7 @@ impl LinkCards for MockNetwork {
         choice: &LinkCard,
     ) -> Result<Option<LinkPreview>> {
         self.chat(id, chat_id)?;
-        Ok(card_of(text, Some(choice)))
+        self.write(|state| Ok(state.card(text, Some(choice))))
     }
 
     fn layouts(&self) -> bool {
@@ -1107,6 +1122,11 @@ mod tests {
         world.b("send_extras", json!({"text": text}));
         let theirs = world.last().await.link_preview;
         assert_eq!(theirs.expect("a card").title, "Card one");
+        // A page with a picture, which a card can show big.
+        let blog = "https://telegram.org/blog/folders";
+        let card = cards.link_card(A, "a:b", blog, &usual).await.expect("ok");
+        let card = card.expect("a card");
+        assert!(card.article && card.media.len() == 1);
     }
 
     #[tokio::test]

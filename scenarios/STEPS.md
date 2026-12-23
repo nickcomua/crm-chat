@@ -164,6 +164,7 @@ Given, where it waits for that state.
 | `A forwards {msg} to {chat} with the comment {text}` | the comment as a message, then the forward | the picker's Comment first |
 | `A sends {text} to {chat} without a link card` | `send_text` with `link.off` | type it, then the card's "Send without link preview" |
 | `A sends {text} to {chat} with the link card above` | `send_text` with `link.above` | type it, then the card's "Above the text" |
+| `A sends {text} to {chat} with a big link card` / `with a small link card` | `send_text` with `link.large` true / false | type it, then the card's "Larger" (and "Smaller") |
 | `A sends {text} to {chat} with an effect` | `send_text` with the first effect of `Effects::message_effects` | the first effect of Send's menu |
 | `A throws a die in {chat}` | `send_text` of 🎲 alone | send 🎲 |
 | `A puts another picture in place of {msg}` | `Edits::replace_media` with other bytes | the message's "Replace the file" |
@@ -195,10 +196,12 @@ Given, where it waits for that state.
 | `A takes back its vote in the poll {text}` | `Polls` retract | the poll's menu, Retract vote |
 | `A creates a quiz {text} with the options {text}, the right one {text}, in {chat}` | `Polls` create (a quiz) | the chat menu's Create poll, with Quiz mode |
 | `A creates a multiple-answer poll {text} with the options {text} in {chat}` | `Polls` create (multiple answers) (options are the comma-separated list) | the chat menu's Create poll |
+| `A creates a poll {text} with a picture, and one for each of the options {text}, in {chat}` | `Polls` create with `photo` and `option_photos` | the chat menu's Create poll, a picture picked for the poll and for each option |
 | `A closes the poll {text}` | `Polls` stop | the poll's menu, Stop poll |
 | `A adds the option {text} to the poll {text}` | `Polls::add_poll_option` | the poll's "+ Add an option" |
 | `A looks for {text} with {text} in {chat}` | `Search::find_messages` with that kind | the search's "More search options", the kind's tab |
 | `A looks for {text} of before today in {chat}` | `Search::find_messages` with `before` the start of today | the same, with yesterday as the last day |
+| `A looks for public posts with {text}` | `Search::find_messages` with `public`, one page only: a network counts these searches, and one it refuses fails the step | the search's "More search options", Public posts |
 | `A goes to today in the calendar of {chat}` | `Jump::message_at` with the start of today | the chat search's calendar |
 | `A sends the location {text} to {chat}` / `A sends the place {text} at {text} to {chat}` | `Locations` ("latitude, longitude") | the attach menu's Location, My location (the test's position), the name, Send |
 | `A shares its live location {text} in {chat} for {n} minutes` | `LiveLocations` start | the attach menu's Location, Share live location, the time (not on Android: its service reads the phone's own position) |
@@ -415,10 +418,14 @@ and A's typing and online status.
 | `B sees A's photo covered` | `media.spoiler` | the same |
 | `B sees that A's photo can be seen once` / `goes {n} seconds after opening` | `media.secret`, `destruct.after` 0 (or none) / {n} | the same |
 | `B receives {text} with a link card` / `without a link card` / `with the link card above` | a `link_preview` with a title / none / its `above_text` | the same |
+| `B receives {text} with a big link card` / `with a small link card` | a `link_preview` that is `large` / is not | the same |
+| `A reads the page of {msg} in the app` | its card says `article`, and `Articles::article` of it has text | "Read here" under the card; the article has text; closed again |
+| `the animation of the reaction {emoji} plays for A` | `Effects::reaction_animation` has one, and its file loads | the animation over the chat |
 | `B receives {text} with an effect` | `extras.effect` | the same |
 | `A and B see the same number on the die` | `extras.dice.value`, above 0 and the same for both | B's record and the die in the page |
 | `B sees another picture in place of A's photo` | the message's file has other bytes, and it is still one message | the mock's record |
 | `B sees the option {text} in the poll {text}` | the poll at B | the mock's record |
+| `B sees a picture for the poll {text} and for each of its options` | the poll's `media` and each option's | the same |
 | `B receives a {kind}` (`of {n} seconds`, `from the pack {text}`) / `with the bytes A sent` | the kind (length, pack) / the hash (a re-encoded photo: its size, as above) | the mock's upload |
 | `B receives the poll {text} with the options {text}` | the poll's question and options | the same |
 | `B sees A's location at {text}` / `place {text} at {text}` / `live location at {text}` / `B sees that A's live location ended` | the location in a message since the scenario began, to about 10 m | the mock's record |
@@ -499,6 +506,7 @@ muted scenarios use messages without mentions.
 | `{chat} shows the pinned message {text}` / `{chat} has no pinned message` | the chat's pinned message (`Pinned` events, the message's `pinned`) | the bar under the header |
 | `the pinned messages of {chat} are {text}` | `MessagePins::pinned_messages`, newest first | the list behind "All pinned messages" |
 | `A finds {text} and not {text}` / `A finds nothing` | what `find_messages` answered | the rows of the search |
+| `A finds a public post with {text}` | a post `find_messages` answered has it, in any case of letters | a row of the search |
 | `A is at the first message of today` | what `message_at` answered is the first of today in `messages(A, chat)` | the message jumped to |
 | `A sees that B voted {text} in the poll {text}` | B is in `Polls::poll_voters_page` of that option | the option's "Who voted for" lists B |
 | `the search finds {n} message(s)` | the result count | "1 of N" / no result |
