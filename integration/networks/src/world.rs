@@ -759,11 +759,12 @@ impl World {
     /// Whether a message is of a kind the scenarios name, as the network
     /// shows that kind.
     pub fn is_kind(&self, message: &Message, kind: Kind) -> bool {
-        let shown = self.a.arrives_as(kind.media());
-        message
-            .media
-            .as_ref()
-            .is_some_and(|media| media.kind == shown && (kind != Kind::ViewOnce || media.secret))
+        // A GIF of the network's own panel is a GIF even where one from the
+        // phone comes as a video (Discord).
+        let shown = [kind.media(), self.a.arrives_as(kind.media())];
+        message.media.as_ref().is_some_and(|media| {
+            shown.contains(&media.kind) && (kind != Kind::ViewOnce || media.secret)
+        })
     }
 
     // B's side.
