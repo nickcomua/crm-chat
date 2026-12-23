@@ -48,6 +48,18 @@ Feature: The login page and staying logged in
     When A types its number, code and password, each with Enter
     Then A is logged in within 60 seconds
 
+  @needs:loginCode
+  Scenario: A wrong number is put right after the code was sent
+    Given A is logged out
+    When A begins logging in with its phone number
+    Then A is asked for a code within 30 seconds
+    When A goes back to change its number
+    Then A's number is still there to correct
+    When A begins logging in with its phone number
+    Then A is asked for a code within 30 seconds
+    When A enters the code it was sent
+    Then A is logged in within 30 seconds
+
   @shell:web
   Scenario: The website keeps the account in its own file system, not IndexedDB
     Given A is online

@@ -11,7 +11,7 @@ import {
   dialFor,
 } from './countries'
 import { countryFlag } from './flag'
-import { Login } from './login'
+import { Login, type LoginAnswer, asksAnswer } from './login'
 import type { Model } from './main'
 import { Message } from './message'
 import {
@@ -70,7 +70,7 @@ const textField = (
     readonly label: string
     readonly value: string
     readonly placeholder: string
-    readonly type?: 'password' | 'tel'
+    readonly type?: 'password' | 'tel' | 'email'
     readonly className?: string
     readonly onInput: (value: string) => Message
     // What Enter does: the button under the field.
@@ -273,24 +273,82 @@ const qrEntry = (model: Model, h: Html.H<Message>) =>
       passkeyNote(model, h),
     )
 
-const answerView = (model: Model, password: boolean, h: Html.H<Message>) =>
-  h.div
-    .key(password ? 'password' : 'code')
+/** The number typed, as it went to Telegram; '' where the login had none. */
+const typedNumber = (model: Model): string => {
+  const typed = Redacted.value(model.phone).trim()
+  return model.authEntry !== 'Phone' || typed === ''
+    ? ''
+    : typed.startsWith('+')
+      ? typed
+      : `${dialFor(model.countryIso)} ${typed}`
+}
+
+type Asked = Readonly<{
+  heading: string
+  label: string
+  placeholder: string
+  type: 'password' | 'email'
+}>
+
+const asked: Readonly<Record<LoginAnswer, Asked>> = {
+  Code: {
+    heading: 'Enter code',
+    label: 'Login code',
+    placeholder: 'Code',
+    type: 'password',
+  },
+  Email: {
+    heading: 'Enter your e-mail',
+    label: 'E-mail address',
+    placeholder: 'E-mail address',
+    type: 'email',
+  },
+  EmailCode: {
+    heading: 'Check your e-mail',
+    label: 'E-mail code',
+    placeholder: 'Code',
+    type: 'password',
+  },
+  Password: {
+    heading: 'Two-step verification',
+    label: '2FA password',
+    placeholder: 'Password',
+    type: 'password',
+  },
+}
+
+const askedText = Login.matchOrElse(
+  {
+    Password: () => 'Enter your Telegram two-step verification password.',
+    Email: () =>
+      'Telegram wants an e-mail address for this account. It sends your login codes there.',
+    EmailCode: ({ address }) =>
+      address === ''
+        ? 'Enter the login code Telegram sent to your e-mail.'
+        : `Enter the login code Telegram sent to ${address}.`,
+  },
+  () => 'Enter the login code Telegram sent to your app or phone.',
+)
+
+const answerView = (model: Model, step: LoginAnswer, h: Html.H<Message>) => {
+  const number = typedNumber(model)
+  return h.div
+    .key(step)
     .class('flex w-full flex-col gap-4')
     .children(
       h.p
         .class('text-tg-muted text-center text-[15px] leading-6')
-        .children(
-          password
-            ? 'Enter your Telegram two-step verification password.'
-            : 'Enter the login code Telegram sent to your app or phone.',
-        ),
+        .children(askedText(model.login)),
+      // The number the code went to: a wrong one is seen here, and put right.
+      number === ''
+        ? null
+        : h.p.class('m-0 text-center text-[16px] font-medium').children(number),
       textField(model, h, {
         id: 'telegram-answer',
-        label: password ? '2FA password' : 'Login code',
+        label: asked[step].label,
         value: Redacted.value(model.answer),
-        placeholder: password ? 'Password' : 'Code',
-        type: 'password',
+        placeholder: asked[step].placeholder,
+        type: asked[step].type,
         onInput: value =>
           Message.UpdatedAnswer({ value: Redacted.make(value) }),
         onEnter: Message.SubmittedAnswer(),
@@ -302,14 +360,19 @@ const answerView = (model: Model, password: boolean, h: Html.H<Message>) =>
         primaryClass,
         h,
       ),
+      action(
+        number === '' ? 'Log in by phone number' : 'Change number',
+        Message.ClickedPhoneForm(),
+        model.status === 'Busy',
+        linkClass,
+        h,
+      ),
     )
+}
 
 const headingFor = (model: Model): string => {
-  if (model.login._tag === 'Code') {
-    return 'Enter code'
-  }
-  if (model.login._tag === 'Password') {
-    return 'Two-step verification'
+  if (asksAnswer(model.login)) {
+    return asked[model.login._tag].heading
   }
   if (model.login._tag === 'Qr' || model.authEntry === 'Qr') {
     return 'Log in by QR Code'
@@ -362,8 +425,10 @@ export const loginScreen = (model: Model, h: Html.H<Message>) => {
               model.authEntry === 'Phone'
                 ? credentialsView(model, h)
                 : qrEntry(model, h),
-            Code: () => answerView(model, false, h),
-            Password: () => answerView(model, true, h),
+            Code: () => answerView(model, 'Code', h),
+            Email: () => answerView(model, 'Email', h),
+            EmailCode: () => answerView(model, 'EmailCode', h),
+            Password: () => answerView(model, 'Password', h),
             Qr: ({ image }) =>
               h.div
                 .key('qr')

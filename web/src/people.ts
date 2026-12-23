@@ -128,6 +128,8 @@ export const PeopleState = Schema.Struct({
   busy: Schema.Array(Schema.String),
   newGroup: Schema.Option(NewGroup),
   question: Schema.Option(PersonQuestion),
+  // The message request (its chat) about to be deleted: asked first.
+  deletingRequest: Schema.Option(Schema.String),
 })
 export type PeopleState = typeof PeopleState.Type
 
@@ -141,6 +143,7 @@ export const noPeople: PeopleState = {
   busy: [],
   newGroup: Option.none(),
   question: Option.none(),
+  deletingRequest: Option.none(),
 }
 
 /** The page's messages for people (spread into `Message`). */
@@ -183,6 +186,9 @@ export const peopleMessages = {
   },
   LoadedPersonOfChat: { chatId: Schema.String, person: Person },
   // A message request's Delete, and how it went.
+  // The request's Delete asks first; the dialog's Delete deletes.
+  AskedDeleteRequest: { chatId: Schema.String },
+  ClosedDeleteRequest: {},
   ClickedDeleteRequest: { chatId: Schema.String },
   DeletedRequest: {
     accountId: Schema.String,
@@ -740,14 +746,25 @@ export const peopleHandlers = (steps: PeopleSteps) => ({
       ...state,
       ofChat: { ...state.ofChat, [chatId]: person },
     })),
+  AskedDeleteRequest: ($: Step, { chatId }: Of<'AskedDeleteRequest'>): Step =>
+    evolvePeople($, state => ({
+      ...state,
+      deletingRequest: Option.some(chatId),
+    })),
+  ClosedDeleteRequest: ($: Step): Step =>
+    evolvePeople($, state => ({ ...state, deletingRequest: Option.none() })),
   ClickedDeleteRequest: (
     $: Step,
     { chatId }: Of<'ClickedDeleteRequest'>,
   ): Step => {
     const account = accountOfChat($.model.accounts, chatId)
+    const closed = evolvePeople($, state => ({
+      ...state,
+      deletingRequest: Option.none(),
+    }))
     return $.model.fixturePreview || account === undefined
-      ? $
-      : $.run(DeleteRequest.make({ accountId: account.id, chatId }))
+      ? closed
+      : closed.run(DeleteRequest.make({ accountId: account.id, chatId }))
   },
   DeletedRequest: ($: Step, { chatId, error }: Of<'DeletedRequest'>): Step =>
     error !== undefined

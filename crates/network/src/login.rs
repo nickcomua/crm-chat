@@ -2,11 +2,11 @@
 //!
 //! [`Network::begin_login`](crate::Network::begin_login) starts a login
 //! with a [`LoginMethod`] and answers an
-//! [`AuthStep`](crm_chat_core::AuthStep): a QR link, a code wanted, a
-//! password wanted, a page to open in a window of its own, an emoji to
+//! [`AuthStep`](crm_chat_core::AuthStep): a QR link, a code wanted (from an
+//! e-mail too), an e-mail address wanted, a password wanted, a page to open in a window of its own, an emoji to
 //! pick on the phone, or done.
-//! [`Network::submit`](crate::Network::submit) answers a code or password
-//! with a [`LoginInput`], and [`Network::poll`](crate::Network::poll) says
+//! [`Network::submit`](crate::Network::submit) answers a code, an
+//! e-mail address or a password with a [`LoginInput`], and [`Network::poll`](crate::Network::poll) says
 //! where a QR or window login stands. A network whose login is its own web
 //! page (Messenger, Instagram, TikTok) answers `AuthStep::Window`; the shell
 //! opens [`LoginPage`] and hands what the window holds to
@@ -70,8 +70,11 @@ pub enum LoginKind {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "_tag")]
 pub enum LoginInput {
-    /// The code for `AuthStep::Code`.
+    /// The code for `AuthStep::Code` and `AuthStep::EmailCode`.
     Code { code: String },
+    /// The address for `AuthStep::Email`, where the network sends its codes
+    /// from then on (Telegram).
+    Email { address: String },
     /// The password for `AuthStep::Password` (Telegram's two-step
     /// verification).
     Password { password: String },

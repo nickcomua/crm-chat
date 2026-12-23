@@ -161,6 +161,10 @@ export const FEATURES = [
   'carrierTexts',
   // The network's own speech recogniser; the app's own works everywhere.
   'speechToText',
+  // What may be written in a chat: only admins, no photos, slow mode.
+  'writeRules',
+  // Running a group or channel: admins, limits, bans, slow mode.
+  'moderation',
   // Stories, always seen unseen.
   'stories',
   // The posts on someone's profile.

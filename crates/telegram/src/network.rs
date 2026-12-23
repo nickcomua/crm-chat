@@ -227,6 +227,7 @@ impl Network for Telegram {
     async fn submit(&self, id: &str, input: LoginInput) -> Result<AuthStep> {
         let step = match input {
             LoginInput::Code { code } => self.client.submit_code(id, &code).await,
+            LoginInput::Email { address } => self.client.submit_email(id, &address).await,
             LoginInput::Password { password } => self.client.submit_password(id, &password).await,
         };
         self.settled(id, step).await
