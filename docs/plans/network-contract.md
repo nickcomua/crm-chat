@@ -565,8 +565,8 @@ These decisions are settled. They bring `crates/network` in line with
    - `largeFiles` means `upload_limit()` is at least `LARGE_FILE` (70 MB).
 
    `secondSession`, `thirdAccount`, `peerOffline`, `customEmojiText`,
-   `chatTimer`, `deleteForBoth`, `spareLogin`, `loginPhone` and
-   `mediaCaptions`
+   `chatTimer`, `deleteForBoth`, `spareLogin`, `loginPhone`,
+   `mediaCaptions`, `albumMessages` and `mixedFiles`
    (`vocabulary::TEST_ONLY`) are never read off a network. The test run
    adds them: `peer::NetworkRun {network, dialog_kinds, second_session,
    third_account, peer_offline, custom_emoji_text, also}.capabilities(network)`,

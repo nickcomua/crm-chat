@@ -266,6 +266,7 @@ and A's typing and online status.
 | `B sends a {kind}` | `Peer::send_media(sample of that kind)` | the mock delivers that kind with the sample's bytes |
 | `B sends a {kind} of {n} MB` / `B sends a voice message of {n} seconds` | as above, with a generated file / voice sample | the same |
 | `B sends a {kind} with the caption {text}` | `Peer::send_media(kind, caption)` | the same |
+| `B sends a {kind} and a {kind} with the caption {text}` | `Peer::send_album` of the two, the words with the first: one message on Discord | the same |
 | `B sends an album of {n} photos` | `Peer::send_album` | the same |
 | `B sends a sticker from the pack {text}` | `Peer::send_sticker` | the same |
 | `B sends a poll {text} with the options {text} in {chat}` | `Peer::send_poll` (public, single answer) | the same |
@@ -696,6 +697,8 @@ Also in the vocabulary, for behaviour and for the test environment:
 | `loginPhone` | the test configuration has a phone number to log in by (`login.phone`), whose code the run can read |
 | `loginEmail` | the test configuration has an account whose login asks for an e-mail address (`login.email`), and someone who reads its mailbox |
 | `chatTimer` | B's account in the test can set the chat's timer for new messages, and B's app shows when a message goes (WhatsApp, where the sender puts the timer on each message) |
+| `albumMessages` | each photo of an album is a message of its own, counted unread (Telegram; on Discord an album is one message) |
+| `mixedFiles` | one message can hold files of different kinds (Discord) |
 | `mediaCaptions` | words sent with a photo are its caption (Instagram sends them as a message of their own, after the photo) |
 
 The UI-only suite also uses `@shell:web`, `@shell:desktop` and
