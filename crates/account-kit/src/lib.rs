@@ -50,7 +50,7 @@ mod store;
 
 pub use accounts::{Accounts, ACCOUNT_FILE};
 pub use hub::{Batch, Hub};
-pub use protocol::{
+pub use protocol::{Far, 
     async_trait, Client, DeleteScope, End, Features, Identity, LoginDesk, OutFile, Outgoing,
     Protocol, Sent,
 };
