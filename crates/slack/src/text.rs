@@ -300,13 +300,21 @@ fn closing(rest: &str, mark: char) -> Option<usize> {
 pub fn mrkdwn(out: &mut Text, text: &str, names: &dyn Names) {
     let mut rest = text;
     let mut before = ' ';
+    // The marks known to have no end on this line: a line of nothing but
+    // marks is not searched from each of them.
+    let mut endless: Vec<char> = Vec::new();
     while let Some(c) = rest.chars().next() {
+        if c == '\n' {
+            endless.clear();
+        }
         let after = &rest[c.len_utf8()..];
         if c == '<' {
             if let Some(end) = after.find('>') {
                 bracket(out, &after[..end], names);
                 rest = &after[end + 1..];
                 before = '>';
+                // It may have gone on to another line.
+                endless.clear();
                 continue;
             }
         }
@@ -318,6 +326,7 @@ pub fn mrkdwn(out: &mut Text, text: &str, names: &dyn Names) {
                 );
                 rest = &code[end + 3..];
                 before = '`';
+                endless.clear();
                 continue;
             }
         }
@@ -332,8 +341,13 @@ pub fn mrkdwn(out: &mut Text, text: &str, names: &dyn Names) {
             }
         }
         if let Some(kind) = style_of(c).filter(|_| !before.is_alphanumeric()) {
-            let opens = after.chars().next().is_some_and(|c| !c.is_whitespace());
-            if let Some(end) = closing(after, c).filter(|_| opens) {
+            let opens =
+                after.chars().next().is_some_and(|c| !c.is_whitespace()) && !endless.contains(&c);
+            let end = opens.then(|| closing(after, c)).flatten();
+            if opens && end.is_none() {
+                endless.push(c);
+            }
+            if let Some(end) = end {
                 let start = out.units;
                 mrkdwn(out, &after[..end], names);
                 out.mark(start, kind);
@@ -449,6 +463,34 @@ mod tests {
         let mut out = Text::default();
         mrkdwn(&mut out, text, &Known);
         out.done()
+    }
+
+    /// A sender picks the marks. Each kind holds no other of its own, so
+    /// reading goes no deeper than there are kinds, and over each part of
+    /// the text a few times only.
+    #[test]
+    fn a_text_of_nothing_but_marks_is_read() {
+        let read_all = || {
+            let marks = ["*", "**", "_", "__", "~", "~~", "||", "`"];
+            for one in marks {
+                for other in marks {
+                    let (open, close) = ([one, other].concat(), [other, one].concat());
+                    for text in [
+                        open.repeat(4_000) + "x" + &close.repeat(4_000),
+                        format!(" {open}x").repeat(4_000),
+                        format!("{open}x{close} ").repeat(4_000),
+                    ] {
+                        mrkdwn(&mut Text::default(), &text, &Known);
+                    }
+                }
+            }
+        };
+        std::thread::Builder::new()
+            .stack_size(512 * 1024)
+            .spawn(read_all)
+            .unwrap()
+            .join()
+            .unwrap();
     }
 
     #[test]
