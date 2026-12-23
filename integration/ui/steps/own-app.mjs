@@ -1,0 +1,273 @@
+// The app's own things: the PIN over it, its look, what loads by itself, a
+// chat saved to files (scenarios/ui-only/lock-and-look.feature), and
+// proxies and secret chats (scenarios/ui-only/proxy-and-keys.feature).
+import { readFile, readdir } from 'node:fs/promises'
+import { join } from 'node:path'
+
+import { DEFAULT, eventually } from '../world.mjs'
+import { accountsTab } from './ui-only.mjs'
+
+const dialog = (w, name) => w.page.getByRole('dialog', { name, exact: true })
+const press = (where, name) => where.getByRole('button', { name, exact: true }).click()
+
+/** Settings, on the page with the app's own. */
+const general = async w => {
+  const settings = await accountsTab(w)
+  await settings.getByRole('tab', { name: 'General', exact: true }).click()
+  await settings.getByRole('region', { name: 'Look', exact: true }).waitFor({ timeout: DEFAULT })
+  return settings
+}
+
+const closeSettings = async w => {
+  await press(dialog(w, 'Settings'), 'Close settings')
+  await dialog(w, 'Settings').waitFor({ state: 'detached', timeout: DEFAULT })
+}
+
+const inSettings = async (w, work) => {
+  await work(await general(w))
+  await closeSettings(w)
+}
+
+// The lock. Hashing a PIN takes a while by design.
+const SLOW = 60_000
+const locked = w => dialog(w, 'App locked')
+const lockPart = settings => settings.getByRole('region', { name: 'App lock', exact: true })
+
+const unlockWith = async (w, label, text) => {
+  await locked(w).getByLabel(label, { exact: true }).fill(text)
+  await press(locked(w), 'Unlock')
+}
+
+// The profile.
+
+const openProfile = async w => {
+  const profile = w.page.getByRole('complementary', { name: 'Profile' })
+  if ((await profile.count()) === 0) await w.page.getByRole('button', { name: 'Chat info' }).click()
+  await profile.waitFor({ timeout: DEFAULT })
+  return profile
+}
+
+const closeProfile = async w => press(w.page, 'Close profile')
+
+const exportsFolder = w => join(w.options.profile, 'exports')
+
+/** The one folder a chat was saved to. */
+const saved = async w => {
+  const root = exportsFolder(w)
+  const names = await readdir(root)
+  if (names.length !== 1) throw new Error(`the exports are ${JSON.stringify(names)}`)
+  return join(root, names[0])
+}
+
+// Proxies.
+
+const proxies = w => w.page.locator('.tg-proxies')
+
+const openProxies = async w => {
+  if ((await proxies(w).count()) === 0) {
+    const settings = await accountsTab(w)
+    await settings.getByRole('button', { name: /^Proxy for / }).first().click()
+    await proxies(w).waitFor({ timeout: DEFAULT })
+  }
+  await answered(w)
+}
+
+const answered = async w =>
+  eventually(DEFAULT, async () => (await proxies(w).getAttribute('aria-busy')) === 'false', 'the network answers about its proxies')
+
+const writeProxy = async (w, server, port) => {
+  await openProxies(w)
+  await press(proxies(w), 'Add a proxy')
+  await proxies(w).getByLabel('Address', { exact: true }).fill(server)
+  await proxies(w).getByLabel('Port', { exact: true }).fill(port)
+}
+
+/** The proxy whose name ends with this address is the one chosen. */
+const inUse = async (w, address) => {
+  await openProxies(w)
+  await eventually(DEFAULT, async () => {
+    const chosen = await proxies(w).getByRole('radio').evaluateAll(all => all.filter(one => one.checked).map(one => one.getAttribute('aria-label')))
+    return (chosen.length === 1 && chosen[0].endsWith(address)) || { seen: chosen }
+  }, `${address} is in use`)
+}
+
+const proxiesSay = async (w, role, words) =>
+  eventually(DEFAULT, async () => {
+    const seen = (await proxies(w).getByRole(role).allTextContents()).join(' ')
+    return words.test(seen) || { seen }
+  }, `the proxies say ${words}`)
+
+const encryption = async w => {
+  await openProfile(w)
+  await press(w.page, 'Encryption')
+  await dialog(w, 'Encryption').waitFor({ timeout: DEFAULT })
+  return dialog(w, 'Encryption')
+}
+
+export const ownAppSteps = [
+  [/^A locks the app with the PIN "([^"]*)"$/u, async (w, a) => {
+    const part = lockPart(await general(w))
+    await press(part, 'Set a PIN')
+    await part.getByLabel('New PIN', { exact: true }).fill(a.text(0))
+    await part.getByLabel('New PIN again', { exact: true }).fill(a.text(0))
+    await press(part, 'Save PIN')
+    const code = part.getByLabel('Recovery code', { exact: true })
+    await code.waitFor({ timeout: SLOW })
+    w.notes.recovery = await code.textContent()
+    await press(part, 'I wrote it down, turn the lock on')
+    await part.getByRole('button', { name: 'Lock now', exact: true }).waitFor({ timeout: DEFAULT })
+    await closeSettings(w)
+  }],
+  [/^A locks the app now$/u, async w => {
+    await press(lockPart(await general(w)), 'Lock now')
+    await locked(w).waitFor({ timeout: DEFAULT })
+  }],
+  [/^the app is locked, and no chat can be seen or read$/u, async w => {
+    await locked(w).waitFor({ timeout: 30_000 })
+    const text = await w.pageText()
+    // What a screen reader or the Tab key could reach counts too.
+    const reached = await w.page.locator('.chat-row').evaluateAll(rows => rows.filter(row => row.checkVisibility() || row.closest('[inert]') === null).length)
+    if (reached > 0 || text.includes(w.titleOf({ kind: 'direct' }))) throw new Error(`behind the lock: ${reached} rows, ${JSON.stringify(text)}`)
+  }],
+  [/^A enters the PIN "([^"]*)"$/u, async (w, a) => unlockWith(w, 'PIN', a.text(0))],
+  [/^the lock says "([^"]*)"$/u, async (w, a) => eventually(SLOW, async () => {
+    const seen = await locked(w).textContent()
+    return seen.includes(a.text(0)) || { seen }
+  }, `the lock says ${JSON.stringify(a.text(0))}`)],
+  [/^the app is open$/u, async w => {
+    await locked(w).waitFor({ state: 'detached', timeout: SLOW })
+    if ((await dialog(w, 'Settings').count()) > 0) await closeSettings(w)
+  }],
+  [/^A reloads the locked page$/u, async w => w.page.reload()],
+  [/^A opens the app with the recovery code$/u, async w => {
+    await press(locked(w), 'Forgot the PIN?')
+    await unlockWith(w, 'Recovery code', w.notes.recovery)
+  }],
+  [/^the app has no lock$/u, async w => inSettings(w, async settings =>
+    lockPart(settings).getByRole('button', { name: 'Set a PIN', exact: true }).waitFor({ timeout: DEFAULT }))],
+  [/^the page's storage does not hold "([^"]*)"$/u, async (w, a) => {
+    const kept = await w.page.locator('body').evaluateAll(() => JSON.stringify({ ...localStorage }) + JSON.stringify({ ...sessionStorage }))
+    if (!kept.includes('crm-chat.lock')) throw new Error('no lock is kept')
+    if (new RegExp(`(?<![0-9A-Za-z])${a.text(0)}(?![0-9A-Za-z])`, 'u').test(kept)) throw new Error('the PIN is kept as it is')
+  }],
+  [/^A sets "([^"]*)" to "([^"]*)"$/u, async (w, a) => inSettings(w, async settings =>
+    settings.getByLabel(a.text(0), { exact: true }).selectOption({ label: a.text(1) }))],
+  [/^A sets night to last all day$/u, async w => inSettings(w, async settings => {
+    await settings.getByLabel('From', { exact: true }).fill('00:00')
+    await settings.getByLabel('Until', { exact: true }).fill('23:59')
+  })],
+  [/^the page is dark$/u, async w => eventually(DEFAULT, async () => {
+    const [seen] = await w.page.locator('body').evaluateAll(() => {
+      const panel = document.querySelector('.chat-row')?.closest('[class*="bg-tg-panel"]')
+      return [panel === null || panel === undefined ? '' : getComputedStyle(panel).backgroundColor]
+    })
+    const [red = 255, green = 255, blue = 255] = (seen.match(/[\d.]+/gu) ?? []).map(Number)
+    return red + green + blue < 300 || { seen }
+  }, 'the page is dark')],
+  [/^the text of B's last message is (\d+) pixels large$/u, async (w, a) => eventually(DEFAULT, async () => {
+    const sizes = await w.page.locator('.tg-text').evaluateAll(all => all.map(one => getComputedStyle(one).fontSize))
+    return sizes.at(-1) === `${a.text(0)}px` || { seen: sizes }
+  }, 'the size of the text')],
+  [/^A gives the chat with B the theme "([^"]*)"$/u, async (w, a) => {
+    const profile = await openProfile(w)
+    await profile.getByLabel('Chat theme', { exact: true }).selectOption({ label: a.text(0) })
+    await closeProfile(w)
+  }],
+  [/^the chat with B is drawn in (its own|the usual) colours$/u, async (w, a) => eventually(DEFAULT, async () => {
+    const styles = await w.page.locator('[style*="--tg-bubble-out"]').count()
+    return styles > 0 === (a.text(0) === 'its own') || { seen: styles }
+  }, 'the colours of the chat')],
+  [/^B's last photo waits for a tap$/u, async w => {
+    await eventually(DEFAULT, async () => (await w.thread()).messages.some(m => !m.mine && m.media.includes('photo')), "B's photo comes")
+    await w.calm(1500)
+    const drawn = await w.page.locator('[data-message-id] img.tg-media-fill').evaluateAll(all => all.filter(one => /^(blob|https?|asset|tauri|tgfile):/u.test(one.src) && one.naturalWidth > 100).length)
+    if (drawn > 0) throw new Error('the photo loaded by itself')
+  }],
+  [/^A saves the chat with B to files$/u, async w => {
+    const profile = await openProfile(w)
+    await press(profile, 'Save chat to files')
+    const asks = dialog(w, 'Save chat to files')
+    await press(asks, 'Choose a folder')
+    await eventually(60_000, async () => {
+      const seen = await asks.textContent()
+      return /Saved \d+ messages/u.test(seen) || { seen }
+    }, 'the chat is saved')
+    await press(asks, 'Close saving')
+    await closeProfile(w)
+  }],
+  [/^the saved folder has "([^"]*)" and (\d+) files?$/u, async (w, a) => {
+    const folder = await saved(w)
+    const names = await readdir(folder)
+    for (const name of names.filter(one => /\.(html|json)$/u.test(one))) {
+      if (!(await readFile(join(folder, name), 'utf8')).includes(a.text(0))) throw new Error(`${name} does not have the message`)
+    }
+    const files = await readdir(join(folder, 'files'))
+    if (files.length !== Number(a.text(1))) throw new Error(`the files are ${JSON.stringify(files)}`)
+  }],
+  [/^the saved folder names no other chat$/u, async w => {
+    const folder = await saved(w)
+    const own = w.titleOf({ kind: 'direct' })
+    const titles = (await w.rows()).map(row => row.title).filter(title => title !== own && title.length > 3)
+    const names = (await readdir(folder)).filter(one => /\.(html|json)$/u.test(one))
+    for (const name of names) {
+      const text = await readFile(join(folder, name), 'utf8')
+      const other = titles.find(title => text.includes(title))
+      if (other !== undefined) throw new Error(`${name} names ${other}`)
+    }
+  }],
+  [/^A writes the proxy "([^"]*)" with the port "([^"]*)"$/u, async (w, a) => writeProxy(w, a.text(0), a.text(1))],
+  [/^A adds the proxy "([^"]*)" with the port "([^"]*)"$/u, async (w, a) => {
+    await writeProxy(w, a.text(0), a.text(1))
+    await proxies(w).getByLabel('Kind', { exact: true }).selectOption('socks5')
+    await press(proxies(w), 'Save and use')
+    await answered(w)
+  }],
+  [/^the proxy "([^"]*)" is in use$/u, async (w, a) => inUse(w, a.text(0))],
+  [/^no proxy is in use$/u, async w => inUse(w, 'No proxy')],
+  [/^A tries the proxy "([^"]*)"$/u, async (w, a) => {
+    await openProxies(w)
+    await proxies(w).getByRole('button', { name: new RegExp(`^Try .*${a.text(0).replaceAll('.', '\\.')}$`, 'u') }).click()
+    await answered(w)
+  }],
+  [/^the proxies say it answers$/u, async w => proxiesSay(w, 'status', /\d+ ms/u)],
+  [/^the proxies say "([^"]*)"$/u, async (w, a) => proxiesSay(w, 'alert', new RegExp(a.text(0), 'u'))],
+  [/^the proxy "([^"]*)" answers no more$/u, async (w, a) => w.world('proxy_dead', { server: a.text(0) })],
+  [/^A chooses no proxy, and says (yes|no)$/u, async (w, a) => {
+    await openProxies(w)
+    await proxies(w).getByRole('radio', { name: 'No proxy', exact: true }).click()
+    await press(proxies(w).getByRole('alertdialog'), a.text(0) === 'yes' ? 'Go without' : 'Cancel')
+    await answered(w)
+  }],
+  [/^A looks its address up$/u, async w => {
+    await press(proxies(w), 'Look up its address')
+    await press(proxies(w).getByRole('alertdialog'), 'Look up')
+    await answered(w)
+  }],
+  [/^the proxy's address reads "([^"]*)"$/u, async (w, a) => eventually(DEFAULT, async () => {
+    const seen = await proxies(w).getByLabel('Address', { exact: true }).inputValue()
+    return seen === a.text(0) || { seen }
+  }, "the proxy's address")],
+  [/^A starts a secret chat with B$/u, async w => {
+    await press(await encryption(w), 'Start secret chat')
+    // The secret chat opens in its place.
+    await dialog(w, 'Encryption').waitFor({ state: 'detached', timeout: DEFAULT })
+  }],
+  [/^the open chat has a key to compare$/u, async w => {
+    const shown = await encryption(w)
+    await shown.locator('.tg-key-picture').waitFor({ timeout: DEFAULT })
+    const text = await shown.locator('.tg-key-text').textContent()
+    if (!/^([0-9A-F]{2} ){31}[0-9A-F]{2}$/u.test(text)) throw new Error(`the key reads ${JSON.stringify(text)}`)
+    await press(shown, 'Close encryption')
+  }],
+  [/^A ends the secret chat$/u, async w => {
+    const shown = await encryption(w)
+    await press(shown, 'End secret chat')
+    await press(shown.getByRole('alertdialog'), 'End it')
+  }],
+  [/^the open chat says it was ended$/u, async w => {
+    await eventually(DEFAULT, async () => {
+      const seen = await dialog(w, 'Encryption').textContent()
+      return seen.includes('This chat was ended') || { seen }
+    }, 'the chat was ended')
+  }],
+]
