@@ -8,13 +8,16 @@
 
 use serde_json::{json, Value};
 
+/// Whether a value is of the kind the page sends.
+type Kind = fn(&Value) -> bool;
+
 struct Call {
     name: &'static str,
     doc_id: &'static str,
     /// The variables that are always there; dots lead into the inner ones.
     needs: &'static [&'static str],
     /// Which of them have one value or kind only, and which.
-    are: &'static [(&'static str, fn(&Value) -> bool)],
+    are: &'static [(&'static str, Kind)],
 }
 
 const CALLS: &[Call] = &[

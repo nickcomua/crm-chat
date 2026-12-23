@@ -28,7 +28,11 @@ impl Body {
         let file = message.media.first().map(|media| {
             let goes = matches!(media.kind, MediaKind::Photo | MediaKind::Video);
             let goes = goes && message.media.len() == 1;
-            goes.then(|| media.attachment.clone()).unwrap_or_default()
+            if goes {
+                media.attachment.clone()
+            } else {
+                Default::default()
+            }
         });
         Self {
             text: message.text.clone(),
