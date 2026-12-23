@@ -34,10 +34,22 @@ use std::sync::{Arc, Mutex};
 use crm_chat_core::{
     Account, Activity, AuthStep, BioText, Chat, ChatPreview, ChatProfile, CommentThread,
     Connection, Contact, ContactMatch, CustomEmoji, ForumTopic, Forward, ForwardTarget, FoundChat,
-    FoundMessage, GifItem, GifPage, Joined, LinkTarget, LiveEvent, LivePoint, LiveShare, MediaKind, MemberRight, Membership, Mentionable, Message, MessageActions, MessageDetails, NewLocation, NewPoll, NoticeGroup, Person, PersonAction, PhotoPage, PostPage, Presence, PushAddress, ReactorPage, Role, SavedTopic, Schedule, SendOptions, Sender, SharedCount, SharedKind, SharedPage, SpeechAllowance, StickerItem, StickerPack, Story, StoryAuthor, TopicInfo, TopicPage, Transcript, Translation, UnseenKind, Upload, VideoQuality, WriteRule,
+    FoundMessage, GifItem, GifPage, Joined, LinkTarget, LiveEvent, LivePoint, LiveShare, MediaKind,
+    MemberRight, Membership, Mentionable, Message, MessageActions, MessageDetails, NewLocation,
+    NewPoll, NoticeGroup, Person, PersonAction, PhotoPage, PostPage, Presence, PushAddress,
+    ReactorPage, Role, SavedTopic, Schedule, SendOptions, Sender, SharedCount, SharedKind,
+    SharedPage, SpeechAllowance, StickerItem, StickerPack, Story, StoryAuthor, TopicInfo,
+    TopicPage, Transcript, Translation, UnseenKind, Upload, VideoQuality, WriteRule,
 };
 use crm_chat_network::{
-    Albums, ApproveLogin, Archive, AutoDelete, Backfill, CloneLogin, Comments, Contacts, CustomEmojis, DeleteChats, DeletedMessages, Deletes, Details, Edits, Error, FilePiece, Forums, Forwards, Gifs, GroupAdmin, Hashtags, Joining, Jump, Listened, LiveLocations, Locations, LoginInput, LoginKind, LoginMethod, MarkUnread, MatchContacts, MessagePins, Moderation, Mute, NamePeople, Network, OnlineStatus, OwnBio, OwnPhotos, People, PinChats, Polls, Posts, ProfilePhotos, Profiles, QuickReaction, Resend, Result, SavedMessages, SavedTopics, Scheduling, Search, SecretMedia, SpeechToText, Stickers, Stories, Streaming, Translate, Typing, Unseen, WhoReacted, WriteRules,
+    Albums, ApproveLogin, Archive, AutoDelete, Backfill, CloneLogin, Comments, Contacts,
+    CustomEmojis, DeleteChats, DeletedMessages, Deletes, Details, Edits, Error, FilePiece, Forums,
+    Forwards, Gifs, GroupAdmin, Hashtags, Joining, Jump, Listened, LiveLocations, Locations,
+    LoginInput, LoginKind, LoginMethod, MarkUnread, MatchContacts, MessagePins, Moderation, Mute,
+    NamePeople, Network, OnlineStatus, OwnBio, OwnPhotos, People, PinChats, Polls, Posts,
+    ProfilePhotos, Profiles, QuickReaction, Resend, Result, SavedMessages, SavedTopics, Scheduling,
+    Search, SecretMedia, SpeechToText, Stickers, Stories, Streaming, Translate, Typing, Unseen,
+    WhoReacted, WriteRules,
 };
 
 use crate::Client;

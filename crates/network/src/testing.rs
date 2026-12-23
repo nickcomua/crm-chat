@@ -13,7 +13,12 @@ use async_trait::async_trait;
 use crm_chat_core::{
     Account, Activity, AuthStep, BackupCheck, BackupMethod, BackupState, BioText, Chat, ChatKind,
     ChatPreview, ChatProfile, CommentThread, Connection, Contact, ContactMatch, CustomEmoji,
-    ForumTopic, Forward, ForwardTarget, FoundChat, FoundMessage, GifItem, GifPage, Joined, LinkTarget, LiveEvent, LivePoint, LiveShare, MediaKind, MemberRight, Membership, Mentionable, Message, MessageDetails, NewLocation, NewPoll, Person, PersonAction, PhotoPage, PostPage, Presence, PushAddress, ReactorPage, Receipt, Reply, Role, SavedTopic, Schedule, SendOptions, Sender, SharedCount, SharedKind, SharedPage, SpeechAllowance, StickerItem, StickerPack, Story, StoryAuthor, TopicInfo, TopicPage, Transcript, Translation, UnseenKind, Upload, WriteRule,
+    ForumTopic, Forward, ForwardTarget, FoundChat, FoundMessage, GifItem, GifPage, Joined,
+    LinkTarget, LiveEvent, LivePoint, LiveShare, MediaKind, MemberRight, Membership, Mentionable,
+    Message, MessageDetails, NewLocation, NewPoll, Person, PersonAction, PhotoPage, PostPage,
+    Presence, PushAddress, ReactorPage, Receipt, Reply, Role, SavedTopic, Schedule, SendOptions,
+    Sender, SharedCount, SharedKind, SharedPage, SpeechAllowance, StickerItem, StickerPack, Story,
+    StoryAuthor, TopicInfo, TopicPage, Transcript, Translation, UnseenKind, Upload, WriteRule,
 };
 
 use crate::capabilities::*;

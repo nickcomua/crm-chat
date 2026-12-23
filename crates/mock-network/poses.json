@@ -7,10 +7,11 @@
     ],
     "capabilities": [
       "albums",
+      "anyReaction",
       "closePolls",
       "delete",
-      "deleteForAll",
       "deleteChat",
+      "deleteForAll",
       "edit",
       "files",
       "forums",
@@ -94,9 +95,10 @@
       "Keys"
     ],
     "capabilities": [
+      "anyReaction",
       "delete",
-      "deleteForAll",
       "deleteChat",
+      "deleteForAll",
       "edit",
       "files",
       "groupAdmin",
@@ -127,8 +129,8 @@
     ],
     "capabilities": [
       "delete",
-      "deleteForAll",
       "deleteChat",
+      "deleteForAll",
       "edit",
       "files",
       "groups",
@@ -154,11 +156,12 @@
       "Keys"
     ],
     "capabilities": [
+      "anyReaction",
       "archive",
       "backup",
       "delete",
-      "deleteForAll",
       "deleteChat",
+      "deleteForAll",
       "edit",
       "files",
       "groups",
@@ -251,11 +254,12 @@
       "Qr"
     ],
     "capabilities": [
+      "anyReaction",
       "archive",
       "contacts",
       "delete",
-      "deleteForAll",
       "deleteChat",
+      "deleteForAll",
       "deliveryReceipts",
       "edit",
       "files",

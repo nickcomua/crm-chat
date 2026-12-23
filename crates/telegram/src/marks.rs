@@ -104,8 +104,12 @@ pub(crate) fn read(parsed: FormattedText) -> FormattedText {
             })
         })
         .collect();
-    // The longer of two that begin together encloses the other.
-    entities.sort_by_key(|entity| (entity.offset, -entity.length));
+    // The longer of two that begin together encloses the other, and a quote
+    // what is as long.
+    entities.sort_by_key(|entity| {
+        let quote = matches!(entity.r#type, TextEntityType::BlockQuote);
+        (entity.offset, -entity.length, !quote)
+    });
     FormattedText {
         text: String::from_utf16_lossy(&left),
         entities,
