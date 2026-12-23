@@ -52,7 +52,7 @@ import {
   emptyShelfState,
   plainForward,
 } from './across'
-import { ActivityState, noActivity, received } from './activity'
+import { ActivityState, noActivity, received, wrote } from './activity'
 import { AddressBookState, initialAddressBook } from './addressBookState'
 import * as AddressBook from './addressBookView'
 import * as Lock from './appLock'
@@ -3201,6 +3201,16 @@ const applyLive = (
   switch (event._tag) {
     case 'NewLine': {
       const { chatId, line } = event
+      const activity = line.mine
+        ? $.model.activity
+        : wrote($.model.activity, chatId, line.sender?.id)
+      if (activity !== $.model.activity) {
+        return applyLive(
+          $.evolve({ activity: () => activity }),
+          accountId,
+          event,
+        )
+      }
       // A thread not opened yet loads its history when opened. The open
       // chat takes the message even while its history is still loading.
       const open = Option.contains($.model.maybeOpenChatId, chatId)

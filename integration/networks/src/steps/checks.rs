@@ -1313,6 +1313,8 @@ pub async fn sees_activity(w: &mut World, a: Args, activity: Option<Activity>) -
     let since = w.action_at;
     eventually!(a.bound(), {
         let id = w.a_chat(&chat).await?;
+        // As the page has it (`web/src/activity.ts`): a message of B's ends
+        // what B was doing, whether the network says so or not.
         let events: Vec<(Instant, Activity)> = w
             .a_log
             .lock()
@@ -1321,6 +1323,9 @@ pub async fn sees_activity(w: &mut World, a: Args, activity: Option<Activity>) -
             .filter(|(at, _)| *at >= since)
             .filter_map(|(at, e)| match e {
                 LiveEvent::Activity(x) if x.chat_id == id => Some((*at, x.action)),
+                LiveEvent::Message { chat_id, message } if *chat_id == id && !message.outgoing => {
+                    Some((*at, Activity::Cancel))
+                }
                 _ => None,
             })
             .collect();
