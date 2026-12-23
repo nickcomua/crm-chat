@@ -30,21 +30,22 @@
 use std::time::Duration;
 
 use crm_chat_core::{
-    Account, Activity, AuthStep, BioText, Chat, ChatPreview, ChatProfile, ClearRule, Connection,
-    Contact, ContactMatch, EditRule, Forward, ForwardTarget, FoundChat, FoundMessage, GroupRules,
-    InviteLink, JoinAsk, Joined, LinkRules, LinkTarget, LiveEvent, MediaKind, MemberFilter,
-    MemberPage, MemberRight, Membership, Mentionable, Message, MessageActions, NewLocation,
-    NewPoll, NoticeGroup, Person, PersonAction, PhotoPage, Presence, PushAddress, ReadBy, Role,
-    Roster, SendOptions, Sender, SharedCount, SharedKind, SharedPage, StickerItem, StickerPack,
-    StickerSpec, Story, StoryAuthor, Upload, WriteRule,
+    Account, Activity, AuthStep, BioText, BlockedPage, Chat, ChatPreview, ChatProfile, ClearRule,
+    Connection, Contact, ContactMatch, EditRule, Forward, ForwardTarget, FoundChat, FoundMessage,
+    GroupRules, InviteLink, JoinAsk, Joined, LinkRules, LinkTarget, LiveEvent, MediaKind,
+    MemberFilter, MemberPage, MemberRight, Membership, Mentionable, Message, MessageActions,
+    NewLocation, NewPoll, NoticeGroup, Person, PersonAction, PhotoPage, Presence, PrivacyKey,
+    PrivacyRule, PrivacySetting, PushAddress, ReadBy, Role, Roster, SendOptions, Sender,
+    SharedCount, SharedKind, SharedPage, StickerItem, StickerPack, StickerSpec, Story, StoryAuthor,
+    Upload, WriteRule,
 };
 use crm_chat_network::{
-    Archive, AutoDelete, ClearHistory, Contacts, DeleteChats, DeletedMessages, Deletes, EditChat,
-    Edits, Error, Forwards, GroupAdmin, GroupMembers, InviteLinks, Joining, Jump, LinkCards,
-    Listened, Locations, LoginInput, LoginKind, LoginMethod, MarkUnread, Markup, MatchContacts,
-    Members, MessagePins, Moderation, Mute, NamePeople, Network, OnlineStatus, OwnBio, OwnPhotos,
-    People, PinChats, Polls, ProfilePhotos, Profiles, Readers, Result, SavedMessages, Search,
-    Stars, Stickers, Stories, Typing, WriteRules,
+    Archive, AutoDelete, BlockedList, ClearHistory, Contacts, DeleteChats, DeletedMessages,
+    Deletes, EditChat, Edits, Error, Forwards, GroupAdmin, GroupMembers, InviteLinks, Joining,
+    Jump, LinkCards, Listened, Locations, LoginInput, LoginKind, LoginMethod, MarkUnread, Markup,
+    MatchContacts, Members, MessagePins, Moderation, Mute, NamePeople, Network, OnlineStatus,
+    OwnBio, OwnPhotos, People, PinChats, Polls, Privacy, ProfilePhotos, Profiles, Readers, Result,
+    SavedMessages, Search, Stars, Stickers, Stories, Typing, WriteRules,
 };
 
 use crate::page::{Accounts, MAX_UPLOAD_BYTES};
@@ -373,6 +374,14 @@ impl Network for Accounts {
     }
 
     fn readers(&self) -> Option<&dyn Readers> {
+        Some(self)
+    }
+
+    fn privacy_rules(&self) -> Option<&dyn Privacy> {
+        Some(self)
+    }
+
+    fn blocked_list(&self) -> Option<&dyn BlockedList> {
         Some(self)
     }
 
@@ -1036,6 +1045,18 @@ impl AutoDelete for Accounts {
     fn auto_delete_times(&self) -> &'static [i32] {
         &crate::timers::TIMES
     }
+
+    fn new_chats(&self) -> bool {
+        true
+    }
+
+    async fn new_chat_timer(&self, id: &str) -> Result<i32> {
+        Ok(Accounts::new_chat_timer(self, id).await?)
+    }
+
+    async fn set_new_chat_timer(&self, id: &str, seconds: i32) -> Result<i32> {
+        Ok(Accounts::set_new_chat_timer(self, id, seconds).await?)
+    }
 }
 
 /// Up to three on top of a chat, for thirty days (`pins.rs`).
@@ -1137,6 +1158,41 @@ impl GroupAdmin for Accounts {
 impl Readers for Accounts {
     async fn read_by(&self, id: &str, chat_id: &str, message: &str) -> Result<ReadBy> {
         Ok(Accounts::read_by(self, id, chat_id, message).await?)
+    }
+}
+
+// `privacy.rs`.
+
+#[cfg_attr(not(target_os = "emscripten"), crm_chat_network::async_trait)]
+#[cfg_attr(target_os = "emscripten", crm_chat_network::async_trait(?Send))]
+impl Privacy for Accounts {
+    async fn privacy(&self, id: &str) -> Result<Vec<PrivacySetting>> {
+        Ok(Accounts::privacy(self, id).await?)
+    }
+
+    fn names_people(&self) -> bool {
+        false
+    }
+
+    async fn set_privacy(
+        &self,
+        id: &str,
+        key: PrivacyKey,
+        rule: PrivacyRule,
+    ) -> Result<PrivacySetting> {
+        Ok(Accounts::set_privacy(self, id, key, rule).await?)
+    }
+}
+
+#[cfg_attr(not(target_os = "emscripten"), crm_chat_network::async_trait)]
+#[cfg_attr(target_os = "emscripten", crm_chat_network::async_trait(?Send))]
+impl BlockedList for Accounts {
+    async fn blocked(&self, id: &str, _from: Option<&str>) -> Result<BlockedPage> {
+        Ok(Accounts::blocked(self, id).await?)
+    }
+
+    async fn unblock(&self, id: &str, user: &str) -> Result<()> {
+        Ok(Accounts::unblock(self, id, user).await?)
     }
 }
 
@@ -1401,6 +1457,9 @@ mod tests {
                 "stories",
                 "suggestMentions",
                 "anyReaction",
+                "privacy",
+                "blockedList",
+                "newChatTimer",
                 "readBy",
                 "starMessages",
                 "linkCard"

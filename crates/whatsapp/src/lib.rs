@@ -37,6 +37,7 @@ mod pins;
 mod places;
 mod polls;
 mod presence;
+mod privacy;
 mod progress;
 mod push;
 pub mod qr;
@@ -238,6 +239,9 @@ impl WhatsApp {
         }
         let mut options = GroupCreateOptions::new(title);
         options.participants = participants;
+        // As WhatsApp's own apps do; a group without one is better than none.
+        let timer = self.inner.own_default(&client).await.unwrap_or(0);
+        options.ephemeral_expiration = Some(timer).filter(|timer| *timer > 0);
         let made = client
             .groups()
             .create_group(options)
@@ -257,6 +261,7 @@ impl WhatsApp {
                     .unwrap_or_else(|| title.to_owned());
                 row.last_ts = row.last_ts.max(view::now());
                 db.put_chat(&row)?;
+                db.found_chat_timer(&id, timer, 0)?;
                 view::chat(db, &row)
             })
             .map_err(store_error)?;

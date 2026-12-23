@@ -880,6 +880,10 @@ impl MarkUnread for Everything {
 
 #[async_trait]
 impl AutoDelete for Everything {
+    fn new_chats(&self) -> bool {
+        true
+    }
+
     async fn set_auto_delete(&self, _: &str, _: &str, _: i32) -> Result<()> {
         Err(no())
     }

@@ -907,7 +907,9 @@ capability!(MarkUnread {
 
 capability!(AutoDelete {
     fn set_auto_delete(&self, id: &str, chat_id: &str, seconds: i32) -> ();
-});
+    fn new_chat_timer(&self, id: &str) -> i32;
+    fn set_new_chat_timer(&self, id: &str, seconds: i32) -> i32;
+} says { new_chats });
 
 capability!(Search {
     fn search_chats(&self, id: &str, query: &str) -> Vec<FoundChat>;

@@ -29,6 +29,7 @@ use whatsapp_rust::prelude::{InboundMessage, Jid};
 use whatsapp_rust::proto_helpers::{build_quote_context, MessageBuilderExt};
 use whatsapp_rust::waproto::codec;
 use whatsapp_rust::waproto::whatsapp as wa;
+use whatsapp_rust::{ClearChatOptions, MediaDeletion, StarredMessages};
 
 use crate::live::{self, Incoming};
 use crate::page::{local, namespaced, Accounts, FILES};
@@ -326,12 +327,15 @@ impl WhatsApp {
             .map_or_else(now, |row| row.ts);
         // The other devices clear what is not newer than this.
         let range = whatsapp_rust::features::message_range(newest, None, []);
+        let options = ClearChatOptions::default()
+            .with_starred_messages(StarredMessages::Keep)
+            .with_media(MediaDeletion::Keep);
         client
             .chat_actions()
-            .clear_chat(&target, false, false, Some(range))
+            .clear_chat_with_options(&target, options, Some(range))
             .await
             .map_err(wa_error)?;
-        self.inner.cleared(chat_id, newest)
+        self.inner.cleared(chat_id, newest, false)
     }
 
     /// Mutes a chat for so many seconds from now, on every device of the

@@ -239,6 +239,14 @@ fn table() -> Vec<Binding> {
         bind!("A lets nobody see A's bio", settings::nobody_sees_bio),
         bind!("A always lets B see A's bio", settings::b_always_sees_bio),
         bind!("A's old privacy is put back", settings::privacy_back),
+        bind!(
+            "A sets auto-delete in new chats to 1 day",
+            settings::new_chats_delete
+        ),
+        bind!(
+            "A's old timer for new chats is put back",
+            settings::new_chats_back
+        ),
         bind!("A unblocks B from the list", settings::unblocks_from_list),
         bind!("A clears the files of the chat with B", settings::clears_chat),
         bind!("A clears all files", settings::clears_all),

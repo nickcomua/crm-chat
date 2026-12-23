@@ -252,6 +252,8 @@ pub const COMMANDS: &[&str] = &[
     "set_privacy",
     "blocked",
     "unblock",
+    "new_chat_timer",
+    "set_new_chat_timer",
     "storage",
     "clear_storage",
     "start_secret_chat",

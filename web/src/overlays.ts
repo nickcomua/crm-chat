@@ -464,8 +464,8 @@ export const messageMenu = (model: Model, h: Html.H<Message>) => {
             )
           : null,
         canInChat(model, chatId, 'starMessages') &&
-        isServerId(messageId, networkOfChat(model, chatId)) &&
-        line.deleted !== true
+          isServerId(messageId, networkOfChat(model, chatId)) &&
+          line.deleted !== true
           ? item(
               starIcon(h),
               line.extras?.starred === true ? 'Remove star' : 'Star',

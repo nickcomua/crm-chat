@@ -884,26 +884,14 @@ impl Db<'_> {
     pub fn remove_messages(&self, chat: &str, ids: &[String]) -> rusqlite::Result<Vec<String>> {
         let mut found = Vec::new();
         for id in ids {
-            self.0.execute(
-                "DELETE FROM timer WHERE chat = ?1 AND message = ?2",
-                params![chat, id],
-            )?;
-            self.0.execute(
-                "DELETE FROM reaction WHERE chat = ?1 AND message = ?2",
-                params![chat, id],
-            )?;
-            self.0.execute(
-                "DELETE FROM vote WHERE chat = ?1 AND message = ?2",
-                params![chat, id],
-            )?;
-            self.0.execute(
-                "DELETE FROM service WHERE chat = ?1 AND message = ?2",
-                params![chat, id],
-            )?;
-            self.0.execute(
-                "DELETE FROM pin WHERE chat = ?1 AND message = ?2",
-                params![chat, id],
-            )?;
+            for table in [
+                "timer", "reaction", "vote", "service", "pin", "mention", "reader", "star",
+            ] {
+                self.0.execute(
+                    &format!("DELETE FROM {table} WHERE chat = ?1 AND message = ?2"),
+                    params![chat, id],
+                )?;
+            }
             if self.0.execute(
                 "DELETE FROM message WHERE chat = ?1 AND id = ?2",
                 params![chat, id],
@@ -913,6 +901,27 @@ impl Db<'_> {
             }
         }
         Ok(found)
+    }
+
+    /// Drops a chat's messages up to `until`, but for those kept after
+    /// someone deleted them and, unless `starred` go too, the starred ones.
+    /// Returns the ids that went.
+    pub fn clear_chat(
+        &self,
+        chat: &str,
+        until: i64,
+        starred: bool,
+    ) -> rusqlite::Result<Vec<String>> {
+        let ids = {
+            let mut statement = self.0.prepare(
+                "SELECT id FROM message WHERE chat = ?1 AND ts <= ?2 AND deleted = 0 \
+                 AND (?3 OR id NOT IN (SELECT message FROM star WHERE chat = ?1)) \
+                 ORDER BY ts, rowid",
+            )?;
+            let rows = statement.query_map(params![chat, until, starred], |row| row.get(0))?;
+            rows.collect::<rusqlite::Result<Vec<String>>>()?
+        };
+        self.remove_messages(chat, &ids)
     }
 
     /// The messages of a chat kept after someone deleted them, newest first.
@@ -1573,7 +1582,8 @@ impl Db<'_> {
              DELETE FROM name; DELETE FROM alias; DELETE FROM meta; DELETE FROM draft; \
              DELETE FROM file; DELETE FROM sticker; DELETE FROM timer; \
              DELETE FROM chat_timer; DELETE FROM picture; DELETE FROM mention; \
-             DELETE FROM service; DELETE FROM pin;",
+             DELETE FROM service; DELETE FROM pin; DELETE FROM reader; \
+             DELETE FROM star; DELETE FROM room;",
         )
     }
 }
@@ -1602,13 +1612,15 @@ mod tests {
         Store::memory()
             .write(|db| {
                 db.ensure_chat("c", ChatKind::Dialog)?;
-                for (id, ts) in [("a", 1), ("b", 2), ("d", 3)] {
+                for (id, ts) in [("a", 1), ("b", 2), ("starred", 2), ("d", 3)] {
                     db.insert_message(&message("c", id, ts))?;
                 }
                 db.mark_deleted("c", &["a".to_owned()])?;
-                assert_eq!(db.clear_chat("c", 2)?, ["b"]);
+                db.set_star("c", "starred", true)?;
+                assert_eq!(db.clear_chat("c", 2, false)?, ["b"]);
                 assert!(db.chat("c")?.is_some());
-                assert_eq!(db.page("c", None, 9)?.len(), 2);
+                assert_eq!(db.page("c", None, 9)?.len(), 3);
+                assert_eq!(db.clear_chat("c", 2, true)?, ["starred"]);
                 Ok(())
             })
             .unwrap();

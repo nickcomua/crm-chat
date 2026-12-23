@@ -341,6 +341,23 @@ pub trait AutoDelete: MaybeSendSync {
     fn auto_delete_times(&self) -> &'static [i32] {
         &[86_400, 604_800, 2_678_400]
     }
+
+    /// The account has a timer its new chats start with (`newChatTimer`).
+    fn new_chats(&self) -> bool {
+        false
+    }
+
+    /// That timer in seconds; 0 when it is off.
+    async fn new_chat_timer(&self, id: &str) -> Result<i32> {
+        let _ = id;
+        Err(Error::unsupported(crate::vocabulary::NEW_CHAT_TIMER))
+    }
+
+    /// Changes it; answers it as it is then.
+    async fn set_new_chat_timer(&self, id: &str, seconds: i32) -> Result<i32> {
+        let _ = (id, seconds);
+        Err(Error::unsupported(crate::vocabulary::NEW_CHAT_TIMER))
+    }
 }
 
 /// Whether `text` holds `wanted`, whatever the case of either: for search

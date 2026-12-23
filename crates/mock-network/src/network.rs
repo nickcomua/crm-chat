@@ -2156,6 +2156,25 @@ impl MarkUnread for MockNetwork {
 
 #[async_trait]
 impl AutoDelete for MockNetwork {
+    fn new_chats(&self) -> bool {
+        self.has(v::NEW_CHAT_TIMER)
+    }
+
+    async fn new_chat_timer(&self, id: &str) -> Result<i32> {
+        self.read(|state| {
+            Self::signed_in(state, id)?;
+            Ok(state.world.account_settings.new_chat_timer)
+        })
+    }
+
+    async fn set_new_chat_timer(&self, id: &str, seconds: i32) -> Result<i32> {
+        self.write(|state| {
+            Self::signed_in(state, id)?;
+            state.world.account_settings.new_chat_timer = seconds.max(0);
+            Ok(seconds.max(0))
+        })
+    }
+
     fn auto_delete_times(&self) -> &'static [i32] {
         match self.inner.pose {
             crm_chat_core::Network::WhatsApp => &[86_400, 604_800, 7_776_000],
@@ -3143,6 +3162,7 @@ impl GroupAdmin for MockNetwork {
             }
             let key = Self::new_chat_key(state, "group");
             let mut chat = new_chat(&key, ChatKind::Group, title, A);
+            chat.auto_delete = state.world.account_settings.new_chat_timer;
             for member in members {
                 let user = user_of(member).to_owned();
                 if !chat.members.contains(&user) {

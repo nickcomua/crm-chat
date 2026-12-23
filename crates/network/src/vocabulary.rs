@@ -103,7 +103,9 @@
 //! | `devices` | [`Devices`](crate::Devices) | yes |
 //! | `ownDetails` | [`OwnProfile`](crate::OwnProfile) | yes |
 //! | `privacy` | [`Privacy`](crate::Privacy) | yes |
+//! | `privacyNames` | [`Privacy::names_people`](crate::Privacy::names_people) | |
 //! | `blockedList` | [`BlockedList`](crate::BlockedList) | yes |
+//! | `newChatTimer` | [`AutoDelete::new_chats`](crate::AutoDelete::new_chats) | yes |
 //! | `storage` | [`Storage`](crate::Storage) | yes |
 //! | `secretChats` | [`SecretChats`](crate::SecretChats) | yes |
 //! | `chatKeys` | [`ChatKeys`](crate::ChatKeys) | yes |
@@ -284,7 +286,9 @@ pub const REPLY_ELSEWHERE: &str = "replyElsewhere";
 pub const DEVICES: &str = "devices";
 pub const OWN_DETAILS: &str = "ownDetails";
 pub const PRIVACY: &str = "privacy";
+pub const PRIVACY_NAMES: &str = "privacyNames";
 pub const BLOCKED_LIST: &str = "blockedList";
+pub const NEW_CHAT_TIMER: &str = "newChatTimer";
 pub const STORAGE: &str = "storage";
 pub const SECRET_CHATS: &str = "secretChats";
 pub const CHAT_KEYS: &str = "chatKeys";
@@ -477,6 +481,7 @@ pub const ALL: &[&str] = &[
     OWN_DETAILS,
     PRIVACY,
     BLOCKED_LIST,
+    NEW_CHAT_TIMER,
     STORAGE,
     SECRET_CHATS,
     CHAT_KEYS,
@@ -512,6 +517,7 @@ pub const ALL: &[&str] = &[
     EDIT_CAPTION,
     SLOW_MODE,
     KIND_RIGHTS,
+    PRIVACY_NAMES,
     LIMIT_MEMBERS,
     ADMIN_RIGHTS,
     MEMBER_TAGS,
@@ -619,6 +625,7 @@ pub const PAGE_FEATURES: &[&str] = &[
     OWN_DETAILS,
     PRIVACY,
     BLOCKED_LIST,
+    NEW_CHAT_TIMER,
     STORAGE,
     SECRET_CHATS,
     CHAT_KEYS,
@@ -781,7 +788,17 @@ impl Capabilities {
             (DEVICES, network.device_list().is_some()),
             (OWN_DETAILS, network.own_profile().is_some()),
             (PRIVACY, network.privacy_rules().is_some()),
+            (
+                PRIVACY_NAMES,
+                network
+                    .privacy_rules()
+                    .is_some_and(|rules| rules.names_people()),
+            ),
             (BLOCKED_LIST, network.blocked_list().is_some()),
+            (
+                NEW_CHAT_TIMER,
+                network.auto_delete().is_some_and(|auto| auto.new_chats()),
+            ),
             (STORAGE, network.storage_use().is_some()),
             (SECRET_CHATS, network.secret_chats().is_some()),
             (CHAT_KEYS, network.chat_keys().is_some()),

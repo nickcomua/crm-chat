@@ -449,7 +449,7 @@ pub fn apply(inner: &Arc<Inner>, client: &Arc<Client>, event: &Event) -> Result<
                 .and_then(|range| range.last_message_timestamp)
                 .filter(|ts| *ts > 0)
                 .map_or(clear.timestamp.as_secs(), crate::timers::seconds);
-            inner.cleared(&chat_id, until)
+            inner.cleared(&chat_id, until, clear.delete_starred)
         }
         Event::DeleteChatUpdate(delete) => {
             let removed = inner
@@ -489,15 +489,16 @@ impl Inner {
     }
 
     /// A chat was emptied, here or on another device: its messages up to
-    /// `until` go, but for those kept after someone deleted them.
-    pub(crate) fn cleared(&self, chat_id: &str, until: i64) -> Result<(), Error> {
+    /// `until` go, but for those kept after someone deleted them, and the
+    /// starred ones unless they go too.
+    pub(crate) fn cleared(&self, chat_id: &str, until: i64, starred: bool) -> Result<(), Error> {
         let updates = self
             .store
             .write(|db| {
                 let Some(mut chat) = db.chat(chat_id)? else {
                     return Ok(Vec::new());
                 };
-                let gone = db.clear_chat(chat_id, until)?;
+                let gone = db.clear_chat(chat_id, until, starred)?;
                 let left = db.newest_incoming(chat_id, i64::from(chat.unread))?.len();
                 chat.unread = chat.unread.min(u32::try_from(left).unwrap_or(u32::MAX));
                 db.put_chat(&chat)?;

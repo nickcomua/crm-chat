@@ -233,6 +233,8 @@ export const FEATURES = [
   'privacy',
   // The blocked people, as a list.
   'blockedList',
+  // The timer new chats start with.
+  'newChatTimer',
   // What the network's files take on this device, and clearing them.
   'storage',
   // Starting and ending an end-to-end encrypted chat beside the usual one.
@@ -396,6 +398,9 @@ const ownFeatures: Readonly<Record<Network, ReadonlyArray<Feature>>> = {
     'stories',
     'suggestMentions',
     'anyReaction',
+    'privacy',
+    'blockedList',
+    'newChatTimer',
     'readBy',
     'starMessages',
     'linkCard',

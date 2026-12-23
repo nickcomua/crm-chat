@@ -1181,11 +1181,7 @@ export const profileRooms = (model: Model, chat: Chat, h: H) => {
       viewTitle.asks,
       group && offers('inviteLinks') && may(model, chatId, 'Invite'),
     ],
-    [
-      'log',
-      viewTitle.log,
-      group && offers('adminLog') && runs(model, chatId),
-    ],
+    ['log', viewTitle.log, group && offers('adminLog') && runs(model, chatId)],
     [
       'common',
       `Groups in common${(info?.common ?? 0) > 0 ? `: ${info?.common}` : ''}`,

@@ -18,7 +18,7 @@ use std::sync::{Arc, Weak};
 use std::time::Duration;
 
 use crm_chat_core::ServiceEvent;
-use whatsapp_rust::prelude::Client;
+use whatsapp_rust::prelude::{Client, Jid};
 use whatsapp_rust::proto_helpers::MessageExt;
 use whatsapp_rust::usync::{
     UsyncContext, UsyncMode, UsyncProtocol, UsyncProtocolKind, UsyncProtocolResult, UsyncQuery,
@@ -191,27 +191,14 @@ impl Inner {
     async fn ask_defaults(&self, client: &Client, chat: &str) -> Result<u32, Error> {
         let mut people = vec![crate::parse_chat(chat)?];
         people.extend(self.own().pn.map(|own| ids::bare(&own)));
-        let query = UsyncQuery::new(
-            UsyncMode::Query,
-            UsyncContext::Interactive,
-            vec![UsyncProtocol::DisappearingMode],
-            people.into_iter().map(UsyncUser::from_jid).collect(),
-        )
-        .map_err(wa_error)?;
-        let answer = client.query_usync(query).await.map_err(wa_error)?;
-        let defaults = answer.users.iter().filter_map(|user| {
-            match user.protocol(UsyncProtocolKind::DisappearingMode)? {
-                UsyncProtocolResult::DisappearingMode(outcome) => outcome.value(),
-                _ => None,
-            }
-        });
-        Ok(shortest(defaults.map(|default| {
-            if default.ephemerality_disabled {
-                0
-            } else {
-                default.duration_seconds
-            }
-        })))
+        Ok(shortest(defaults(client, people).await?.into_iter()))
+    }
+
+    /// This account's own default for new chats, in seconds.
+    pub(crate) async fn own_default(&self, client: &Client) -> Result<u32, Error> {
+        let own = self.own().pn.ok_or(Error::NotLoggedIn)?;
+        let own = defaults(client, vec![ids::bare(&own)]).await?;
+        Ok(shortest(own.into_iter()))
     }
 
     /// Marks the messages whose timer ended by `now`, and tells the page.
@@ -246,6 +233,33 @@ impl Inner {
     }
 }
 
+/// These people's "default message timer", of those who have one.
+async fn defaults(client: &Client, people: Vec<Jid>) -> Result<Vec<u32>, Error> {
+    let query = UsyncQuery::new(
+        UsyncMode::Query,
+        UsyncContext::Interactive,
+        vec![UsyncProtocol::DisappearingMode],
+        people.into_iter().map(UsyncUser::from_jid).collect(),
+    )
+    .map_err(wa_error)?;
+    let answer = client.query_usync(query).await.map_err(wa_error)?;
+    let defaults = answer.users.iter().filter_map(|user| {
+        match user.protocol(UsyncProtocolKind::DisappearingMode)? {
+            UsyncProtocolResult::DisappearingMode(outcome) => outcome.value(),
+            _ => None,
+        }
+    });
+    Ok(defaults
+        .map(|default| {
+            if default.ephemerality_disabled {
+                0
+            } else {
+                default.duration_seconds
+            }
+        })
+        .collect())
+}
+
 async fn ask_group(client: &Client, chat: &str) -> Result<u32, Error> {
     let metadata = client
         .groups()
@@ -258,22 +272,45 @@ async fn ask_group(client: &Client, chat: &str) -> Result<u32, Error> {
         .unwrap_or(0))
 }
 
+/// A timer WhatsApp has.
+fn timer_from(seconds: i32) -> Result<u32, Error> {
+    u32::try_from(seconds)
+        .ok()
+        .filter(|_| seconds == 0 || TIMES.contains(&seconds))
+        .ok_or_else(|| Error::Unsupported("WhatsApp has 24 hours, 7 days and 90 days".into()))
+}
+
 /// The shortest of the timers that are on; 0 when none is.
 fn shortest(timers: impl Iterator<Item = u32>) -> u32 {
     timers.filter(|timer| *timer > 0).min().unwrap_or(0)
 }
 
 impl WhatsApp {
+    /// The timer this account's new chats start with; 0 when it is off.
+    pub async fn new_chat_timer(&self) -> Result<i32, Error> {
+        let client = self.ready_client().await?;
+        let timer = self.inner.own_default(&client).await?;
+        Ok(i32::try_from(timer).unwrap_or(i32::MAX))
+    }
+
+    /// Changes that timer to one of [`TIMES`], or 0. A private chat without
+    /// messages takes it with its first one; a group made here when it is
+    /// made.
+    pub async fn set_new_chat_timer(&self, seconds: i32) -> Result<i32, Error> {
+        let timer = timer_from(seconds)?;
+        let client = self.ready_client().await?;
+        client
+            .set_default_disappearing_mode(timer)
+            .await
+            .map_err(wa_error)?;
+        Ok(seconds)
+    }
+
     /// Sets how long new messages of a chat stay ([`TIMES`]; 0: for ever),
     /// for everyone in it.
     pub async fn set_chat_timer(&self, chat_id: &str, seconds: i32) -> Result<(), Error> {
         self.inner.may_send(Some(chat_id))?;
-        let timer = u32::try_from(seconds)
-            .ok()
-            .filter(|_| seconds == 0 || TIMES.contains(&seconds))
-            .ok_or_else(|| {
-                Error::Unsupported("WhatsApp has 24 hours, 7 days and 90 days".into())
-            })?;
+        let timer = timer_from(seconds)?;
         let client = self.ready_client().await?;
         let chat = crate::parse_chat(chat_id)?;
         let kind = ids::chat_kind(&chat, &self.inner.own().jids())

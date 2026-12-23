@@ -141,8 +141,7 @@ export const starUpdates = (steps: {
   FailedStar: (
     $: Step,
     { chatId, messageId, starred, error }: Of<'FailedStar'>,
-  ): Step =>
-    showStar($, chatId, messageId, !starred).evolve({ notice: error }),
+  ): Step => showStar($, chatId, messageId, !starred).evolve({ notice: error }),
   ClickedStarred: ($: Step): Step =>
     forAccount(
       steps.closeMenus($),
@@ -257,13 +256,15 @@ export const starredDialog = (model: Model, h: Html.H<Message>) => {
                 ),
               ),
             ),
-          h.div.class('mt-2 flex justify-end').children(
-            h.button
-              .class(primaryButton)
-              .attrs({ type: 'button' })
-              .on('click', Message.ClosedStarred())
-              .children('Close'),
-          ),
+          h.div
+            .class('mt-2 flex justify-end')
+            .children(
+              h.button
+                .class(primaryButton)
+                .attrs({ type: 'button' })
+                .on('click', Message.ClosedStarred())
+                .children('Close'),
+            ),
         ),
     )
 }

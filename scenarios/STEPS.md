@@ -614,6 +614,7 @@ account does them, and they are UI-only steps on the mock.
 | `B sees A by a name with {text}` / `… without {text}` | B's `People::person_of_chat` of the chat with A | the mock's `person` as B |
 | `A changes A's birthday to 29 February` / `A's birthday is 29 February` / `A's old birthday is put back` | `OwnProfile::change_details`, without a year / `own_details` | the same page's fields |
 | `A lets nobody see A's bio` / `A always lets B see A's bio` / `A's old privacy is put back` | `Privacy::set_privacy` of the bio, B by A's `person_of_chat` | "Privacy" → Bio: the list, and "Name someone" |
+| `A sets auto-delete in new chats to 1 day` / `A's old timer for new chats is put back` | `AutoDelete::set_new_chat_timer`, and read again | "Disappearing messages in new chats" |
 | `A's blocked people name B` / `… do not name B` / `A unblocks B from the list` | `BlockedList::blocked`, every page / `unblock` | "Blocked people" |
 | `A clears the files of the chat with B` / `A clears all files` | `Storage::clear_storage` | "Storage" → Clear, and yes |
 | `the chat with B takes no space on A's device` | `Storage::storage` does not list the chat | the page's list does not |

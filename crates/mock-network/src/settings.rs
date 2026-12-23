@@ -76,6 +76,8 @@ pub struct AccountSettings {
     cleared: BTreeMap<String, BTreeSet<i32>>,
     /// The secret chats that ended.
     ended: BTreeSet<String>,
+    /// After how many seconds new chats delete messages; 0: never.
+    pub(crate) new_chat_timer: i32,
 }
 
 impl Default for AccountSettings {
@@ -133,6 +135,7 @@ impl Default for AccountSettings {
             dead: BTreeSet::new(),
             themes: BTreeMap::new(),
             cleared: BTreeMap::new(),
+            new_chat_timer: 0,
             ended: BTreeSet::new(),
         }
     }
@@ -222,6 +225,29 @@ struct Held {
     /// Everyone else deleted it: it is nowhere but here.
     only_here: bool,
     date: i32,
+}
+
+/// WhatsApp's settings on its page: a new account's audiences.
+const WHATSAPP_PRIVACY: [(PrivacyKey, Audience); 7] = [
+    (PrivacyKey::LastSeen, Audience::Everyone),
+    (PrivacyKey::Online, Audience::Everyone),
+    (PrivacyKey::Photo, Audience::Everyone),
+    (PrivacyKey::Bio, Audience::Everyone),
+    (PrivacyKey::ReadReceipts, Audience::Everyone),
+    (PrivacyKey::Groups, Audience::Everyone),
+    (PrivacyKey::Calls, Audience::Everyone),
+];
+
+fn names_people(pose: crm_chat_core::Network) -> bool {
+    crate::poses::has(pose, crm_chat_network::vocabulary::PRIVACY_NAMES)
+}
+
+/// The settings of the network the mock poses as.
+fn privacy_of(pose: crm_chat_core::Network) -> &'static [(PrivacyKey, Audience)] {
+    match pose {
+        crm_chat_core::Network::WhatsApp => &WHATSAPP_PRIVACY,
+        _ => &PRIVACY,
+    }
 }
 
 impl State {
@@ -375,20 +401,25 @@ impl State {
 
     fn privacy_setting(&self, key: PrivacyKey, first: Audience) -> PrivacySetting {
         let rule = self.world.account_settings.privacy.get(&key);
-        let names = |users: &[String]| users.iter().map(|user| named(user)).collect();
+        let who = |users: &[String]| users.iter().map(|user| named(user)).collect();
         let by_number = key == PrivacyKey::FoundByNumber;
+        let whatsapp = self.pose == crm_chat_core::Network::WhatsApp;
+        let calls = whatsapp && key == PrivacyKey::Calls;
+        let names = names_people(self.pose) && !by_number;
         PrivacySetting {
             key,
             audience: rule.map_or(first, |rule| rule.audience),
-            choices: if by_number {
+            choices: if by_number || calls {
                 vec![Audience::Everyone, Audience::Contacts]
+            } else if key == PrivacyKey::ReadReceipts {
+                vec![Audience::Everyone, Audience::Nobody]
             } else {
                 vec![Audience::Everyone, Audience::Contacts, Audience::Nobody]
             },
-            always: rule.map(|rule| names(&rule.always)).unwrap_or_default(),
-            never: rule.map(|rule| names(&rule.never)).unwrap_or_default(),
-            names_always: !by_number,
-            names_never: !by_number,
+            always: rule.map(|rule| who(&rule.always)).unwrap_or_default(),
+            never: rule.map(|rule| who(&rule.never)).unwrap_or_default(),
+            names_always: names,
+            names_never: names,
             also: String::new(),
             note: String::new(),
         }
@@ -583,10 +614,14 @@ impl OwnProfile for MockNetwork {
 
 #[async_trait]
 impl Privacy for MockNetwork {
+    fn names_people(&self) -> bool {
+        names_people(self.inner.pose)
+    }
+
     async fn privacy(&self, id: &str) -> Result<Vec<PrivacySetting>> {
         self.read(|state| {
             Self::signed_in(state, id)?;
-            Ok(PRIVACY
+            Ok(privacy_of(state.pose)
                 .iter()
                 .map(|(key, first)| state.privacy_setting(*key, *first))
                 .collect())
@@ -608,7 +643,10 @@ impl Privacy for MockNetwork {
         self.write(|state| {
             Self::signed_in(state, id)?;
             state.refuse("privacy")?;
-            let (_, first) = PRIVACY
+            if !names_people(state.pose) && (!rule.always.is_empty() || !rule.never.is_empty()) {
+                return Err(Error::new("People are named for this on the phone only"));
+            }
+            let (_, first) = privacy_of(state.pose)
                 .iter()
                 .find(|(known, _)| *known == key)
                 .ok_or_else(|| Error::new("No such setting here"))?;
@@ -1091,7 +1129,7 @@ mod tests {
     use super::*;
     use crm_chat_core::{Connection, SendOptions};
     use crm_chat_network::peer::Peer;
-    use crm_chat_network::{Network, People};
+    use crm_chat_network::{AutoDelete, GroupAdmin, Network, People};
 
     async fn online(name: &str) -> (MockNetwork, std::path::PathBuf) {
         let root = std::env::temp_dir().join(format!(
@@ -1182,6 +1220,32 @@ mod tests {
         );
         network.unblock(A, "user:c").await.unwrap();
         assert!(network.blocked(A, None).await.unwrap().blocked.is_empty());
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    #[tokio::test]
+    async fn whatsapp_names_nobody_and_new_groups_take_the_timer() {
+        let root =
+            std::env::temp_dir().join(format!("crm-chat-mock-new-chats-{}", std::process::id()));
+        let network = MockNetwork::posing_as(root.clone(), crm_chat_core::Network::WhatsApp);
+        network.restore().await.unwrap();
+        for setting in network.privacy(A).await.unwrap() {
+            assert!(!setting.names_always && !setting.names_never);
+        }
+        let named = PrivacyRule {
+            audience: Audience::Nobody,
+            always: vec!["user:b".into()],
+            never: vec![],
+        };
+        let set = network.set_privacy(A, PrivacyKey::Photo, named);
+        assert!(set.await.is_err());
+        let timer = network.set_new_chat_timer(A, 86_400).await.unwrap();
+        assert_eq!(network.new_chat_timer(A).await.unwrap(), timer);
+        let group = network
+            .create_group(A, "Short", &["user:b".to_owned()])
+            .await
+            .unwrap();
+        assert_eq!(group.auto_delete, timer);
         let _ = std::fs::remove_dir_all(root);
     }
 
