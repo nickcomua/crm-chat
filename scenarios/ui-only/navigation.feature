@@ -16,6 +16,27 @@ Feature: Moving around
     When A returns to the app
     Then the chat list shows
 
+  Scenario: A line marks where the unread messages begin
+    Given A has the chat with B open
+    And B sends "read before"
+    When A goes back to the chats
+    And B sends 3 numbered messages "new"
+    Then the chat with B shows 3 unread
+    When A has the chat with B open
+    Then the unread messages are marked above "new 1", at the end
+    When A sends "answered" to the chat with B
+    Then no message is marked unread
+
+  # More than a screen of them: the chat opens where they begin.
+  Scenario: A chat with many unread messages opens where they begin
+    Given A has the chat with B open
+    And B sends "read before"
+    When A goes back to the chats
+    And B sends 40 numbered messages "many"
+    Then the chat with B shows 40 unread
+    When A has the chat with B open
+    Then the unread messages are marked above "many 1", in view
+
   @shell:android
   Scenario: The phone's Back closes a profile, the chat staying open
     Given A has the chat with B open

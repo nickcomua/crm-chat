@@ -39,6 +39,7 @@ pub const COMMANDS: &[&str] = &[
     "begin_login",
     "submit",
     "submit_code",
+    "submit_email",
     "submit_password",
     "poll",
     // The account's state.
@@ -167,8 +168,15 @@ pub const COMMANDS: &[&str] = &[
     "delete_own_photo",
     "add_chat_photo",
     "delete_chat_photo",
+    "transcribe",
+    "speech_allowance",
     "carrier_texts",
     "set_carrier_texts",
+    // Groups and channels (`crm_chat_network::commands`).
+    "write_rule",
+    "set_role",
+    "set_refused",
+    "set_slow_mode",
     "own_bio",
     "own_bio_now",
     "set_own_bio",

@@ -640,7 +640,7 @@ export const requestsList = (model: Model, h: Html.H<Message>) =>
                     .attrs({ type: 'button' })
                     .on(
                       'click',
-                      Message.ClickedDeleteRequest({ chatId: face.id }),
+                      Message.AskedDeleteRequest({ chatId: face.id }),
                     )
                     .children('Delete'),
                 ),

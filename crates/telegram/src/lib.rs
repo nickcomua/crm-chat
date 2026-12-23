@@ -54,9 +54,11 @@ mod push;
 mod quit;
 mod renewal;
 mod rich;
+mod rights;
 mod rt;
 mod schedule;
 mod search;
+mod speech;
 mod stickers;
 mod threads;
 mod typing;
@@ -136,6 +138,9 @@ enum Phase {
     Opening,
     WaitPhone,
     WaitCode,
+    WaitEmail,
+    /// With the address as Telegram shows it, most of it hidden.
+    WaitEmailCode(String),
     /// With the person's own hint, which may be empty.
     WaitPassword(String),
     WaitQr(String),
@@ -161,6 +166,9 @@ struct Slot {
     closed: bool,
 }
 
+/// Taken by one call at a time.
+type Turn = std::sync::Arc<tokio::sync::Mutex<()>>;
+
 struct Shared {
     slots: Mutex<std::collections::HashMap<i32, Slot>>,
     ids: Mutex<std::collections::HashMap<String, i32>>,
@@ -173,11 +181,17 @@ struct Shared {
     /// The live locations each client has to move, as TDLib last listed
     /// them (`places.rs`).
     live_shares: Mutex<std::collections::HashMap<i32, Vec<places::Share>>>,
+    /// What each account is in its groups and channels (`rights.rs`).
+    standings: Mutex<rights::Standings>,
     /// Saved Messages topics TDLib sent, per client (`profile.rs`).
     saved_topics: Mutex<std::collections::HashMap<i32, profile::Topics>>,
     /// Each client's active stories by the chat that posted them, as TDLib
     /// last sent them (`people.rs`).
     stories: Mutex<people::ActiveStories>,
+    /// The free tries of Telegram's speech recogniser each client has, as
+    /// TDLib last named them (`speech.rs`).
+    speech_trials:
+        Mutex<std::collections::HashMap<i32, tdlib_rs::types::UpdateSpeechRecognitionTrial>>,
     /// Who each phone number asked about is, per client (`people.rs`): a
     /// number is asked of Telegram once.
     phones: Mutex<people::Phones>,
@@ -205,6 +219,8 @@ struct Shared {
     /// The FCM token Telegram refused for good for each account's session
     /// in this process (`push::REFUSED`): it is not asked again.
     refused: Mutex<std::collections::HashMap<String, PushAddress>>,
+    /// Held while a chat is being muted or unmuted (`Client::set_muted`).
+    muting: Mutex<std::collections::HashMap<(i32, i64), Turn>>,
     /// Accounts logging in again from their own session (`clone.rs`).
     cloning: Mutex<std::collections::HashSet<String>>,
     /// Those whose old session is closed and whose new one is not open yet:
@@ -221,6 +237,7 @@ impl Shared {
     fn new() -> Self {
         Self {
             slots: Mutex::new(std::collections::HashMap::new()),
+            standings: Mutex::default(),
             ids: Mutex::new(std::collections::HashMap::new()),
             me: Mutex::new(std::collections::HashMap::new()),
             live_shares: Mutex::default(),
@@ -228,6 +245,7 @@ impl Shared {
             folders: Mutex::new(std::collections::HashMap::new()),
             saved_topics: Mutex::new(std::collections::HashMap::new()),
             stories: Mutex::default(),
+            speech_trials: Mutex::default(),
             phones: Mutex::default(),
             history: Mutex::new(history::Seen::default()),
             backfill: Mutex::new(backfill::Registry::default()),
@@ -238,6 +256,7 @@ impl Shared {
             notifications: Mutex::new(std::collections::HashMap::new()),
             registered: Mutex::new(std::collections::HashMap::new()),
             refused: Mutex::new(std::collections::HashMap::new()),
+            muting: Mutex::default(),
             cloning: Mutex::new(std::collections::HashSet::new()),
             switching: Mutex::new(std::collections::HashSet::new()),
             renewed: tokio::sync::Mutex::new(std::collections::HashMap::new()),
@@ -256,7 +275,17 @@ async fn handle_update(shared: &Shared, client_id: i32, update: Update) {
         Update::ChatActiveStories(update) => {
             people::record(shared, client_id, update.active_stories);
         }
+        Update::SpeechRecognitionTrial(trial) => {
+            shared
+                .speech_trials
+                .lock()
+                .expect("speech trials")
+                .insert(client_id, trial);
+        }
         update => {
+            if let Some(chat_id) = rights::record(shared, client_id, &update) {
+                live::rights_changed(shared, client_id, chat_id);
+            }
             if let Some(update) = push::record(shared, client_id, update) {
                 live::record(shared, client_id, update);
             }
@@ -304,8 +333,8 @@ pub async fn prove_application_credentials(api_id: i32, api_hash: &str) -> Resul
     let _ = std::fs::remove_dir_all(&root);
     match step {
         Ok(AuthStep::Qr { .. } | AuthStep::Authorized { .. } | AuthStep::Password { .. }) => Ok(()),
-        Ok(AuthStep::Code { .. }) => {
-            Err("Telegram asked for a phone code during a QR check".into())
+        Ok(AuthStep::Code { .. } | AuthStep::Email { .. } | AuthStep::EmailCode { .. }) => {
+            Err("Telegram asked for a code during a QR check".into())
         }
         Ok(AuthStep::Window { .. } | AuthStep::Emoji { .. }) => {
             Err("Telegram has no login window".into())
@@ -478,12 +507,17 @@ fn phase_from_authorization(state: AuthorizationState) -> Phase {
         AuthorizationState::Closed
         | AuthorizationState::Closing
         | AuthorizationState::LoggingOut => Phase::Closed,
-        AuthorizationState::WaitRegistration(_)
-        | AuthorizationState::WaitEmailAddress(_)
-        | AuthorizationState::WaitEmailCode(_)
-        | AuthorizationState::WaitPremiumPurchase(_) => {
+        AuthorizationState::WaitEmailAddress(_) => Phase::WaitEmail,
+        AuthorizationState::WaitEmailCode(wait) => {
+            Phase::WaitEmailCode(wait.code_info.email_address_pattern)
+        }
+        AuthorizationState::WaitRegistration(_) => {
             Phase::Failed("Create your Telegram account in an official app first.".into())
         }
+        AuthorizationState::WaitPremiumPurchase(_) => Phase::Failed(
+            "Telegram asks for Telegram Premium to send this number a code. Log in by QR code, or in an official app first."
+                .into(),
+        ),
     }
 }
 
@@ -634,10 +668,33 @@ impl Client {
         self.step_after_request(id, client_id, seen).await
     }
 
+    /// The code Telegram sent: to the account's e-mail address where the
+    /// login stands there, else to its app or phone.
     pub async fn submit_code(&self, id: &str, code: &str) -> Result<AuthStep, String> {
         let client_id = self.client_id(id)?;
         let seen = self.phase(client_id);
-        functions::check_authentication_code(code.to_owned(), client_id)
+        if matches!(seen, Phase::WaitEmailCode(_)) {
+            let code = types::EmailAddressAuthenticationCode {
+                code: code.trim().to_owned(),
+            };
+            functions::check_authentication_email_code(
+                enums::EmailAddressAuthentication::Code(code),
+                client_id,
+            )
+            .await
+        } else {
+            functions::check_authentication_code(code.to_owned(), client_id).await
+        }
+        .map_err(public_error)?;
+        self.step_after_request(id, client_id, seen).await
+    }
+
+    /// The e-mail address Telegram sends this account's codes to from now
+    /// on; it sends one there at once.
+    pub async fn submit_email(&self, id: &str, address: &str) -> Result<AuthStep, String> {
+        let client_id = self.client_id(id)?;
+        let seen = self.phase(client_id);
+        functions::set_authentication_email_address(address.trim().to_owned(), client_id)
             .await
             .map_err(public_error)?;
         self.step_after_request(id, client_id, seen).await
@@ -1499,7 +1556,7 @@ impl Client {
                     functions::get_chat(td_chat_id, client_id).await
                 {
                     let chat = mute::with_default(chat, me, client_id).await;
-                    previews.extend(chat_preview(id, chat, me));
+                    previews.extend(chat_preview(&self.shared, client_id, id, chat, me));
                 }
             }
         }
@@ -1801,6 +1858,11 @@ impl Client {
     async fn step_from_phase(&self, id: &str, client_id: i32) -> Result<AuthStep, String> {
         match self.phase(client_id) {
             Phase::WaitCode => Ok(AuthStep::Code { id: id.to_owned() }),
+            Phase::WaitEmail => Ok(AuthStep::Email { id: id.to_owned() }),
+            Phase::WaitEmailCode(address) => Ok(AuthStep::EmailCode {
+                id: id.to_owned(),
+                address,
+            }),
             Phase::WaitPassword(hint) => Ok(AuthStep::Password {
                 id: id.to_owned(),
                 hint,
@@ -2037,14 +2099,21 @@ fn list_position(chat: &types::Chat) -> Option<&types::ChatPosition> {
 }
 
 /// `me` is the account's own user id, which tells Saved Messages apart.
-fn chat_preview(account_id: &str, chat: types::Chat, me: i64) -> Option<ChatPreview> {
-    let row = chat_row(account_id, chat, me);
+fn chat_preview(
+    shared: &Shared,
+    client_id: i32,
+    account_id: &str,
+    chat: types::Chat,
+    me: i64,
+) -> Option<ChatPreview> {
+    let row = rights::row(shared, client_id, account_id, chat, me);
     // A chat with nothing to show and no place in a list (one left, or
     // never opened) is not a row.
     (!row.text.is_empty() || !row.draft.is_empty() || row.order != "0").then_some(row)
 }
 
-/// A chat as a list row, whatever it holds.
+/// A chat as a list row, whatever it holds, without what the account may
+/// write in it: [`rights::row`] says that too.
 fn chat_row(account_id: &str, chat: types::Chat, me: i64) -> ChatPreview {
     let kind = chat_kind(&chat.r#type, me);
     let title = chat_title(&chat, &kind);
@@ -2483,6 +2552,43 @@ mod tests {
             phase_from_authorization(AuthorizationState::Ready),
             Phase::Ready
         ));
+    }
+
+    /// A login that wants an e-mail address, or the code sent to one, is
+    /// asked for it: only an account that does not exist yet is sent to an
+    /// official app.
+    #[test]
+    fn a_login_by_email_asks_for_the_address_and_its_code() {
+        let step = |state: AuthorizationState| {
+            let client = client_with_slot(77, phase_from_authorization(state));
+            tokio::runtime::Runtime::new()
+                .expect("runtime")
+                .block_on(client.step_from_phase("a", 77))
+        };
+        let email = AuthorizationState::WaitEmailAddress(
+            types::AuthorizationStateWaitEmailAddress::default(),
+        );
+        assert_eq!(step(email), Ok(AuthStep::Email { id: "a".into() }));
+        let code = AuthorizationState::WaitEmailCode(types::AuthorizationStateWaitEmailCode {
+            allow_apple_id: false,
+            allow_google_id: false,
+            code_info: types::EmailAddressAuthenticationCodeInfo {
+                email_address_pattern: "a***@example.com".into(),
+                length: 6,
+            },
+            email_address_reset_state: None,
+        });
+        assert_eq!(
+            step(code),
+            Ok(AuthStep::EmailCode {
+                id: "a".into(),
+                address: "a***@example.com".into(),
+            })
+        );
+        let premium = AuthorizationState::WaitPremiumPurchase(
+            types::AuthorizationStateWaitPremiumPurchase::default(),
+        );
+        assert!(step(premium).expect_err("Premium").contains("Premium"));
     }
 
     fn client_with_slot(client_id: i32, phase: Phase) -> Client {

@@ -206,6 +206,20 @@ impl Network for Accounts {
         Ok(Accounts::send_media(self, id, chat_id, upload).await?)
     }
 
+    /// A GIF as phones have it is an MP4, and Discord shows that as a video.
+    fn arrives_as(&self, kind: MediaKind) -> MediaKind {
+        match kind {
+            MediaKind::Animation => MediaKind::Video,
+            kind => kind,
+        }
+    }
+
+    /// Discord blanks what an MP4 says of itself (its `meta` box becomes
+    /// zeros), and keeps the picture and the sound (seen 2026-12-23).
+    fn keeps_bytes(&self, kind: MediaKind) -> bool {
+        !matches!(kind, MediaKind::Video | MediaKind::Animation)
+    }
+
     fn sendable(&self) -> &'static [MediaKind] {
         &[
             MediaKind::Photo,
@@ -248,6 +262,11 @@ impl Network for Accounts {
     #[cfg(feature = "testing")]
     async fn drop_connections(&self, id: &str) -> Result<()> {
         Ok(Accounts::drop_connections(self, id).await?)
+    }
+
+    #[cfg(feature = "testing")]
+    async fn lose_network(&self, id: &str, lost: bool) -> Result<()> {
+        Ok(Accounts::lose_network(self, id, lost).await?)
     }
 
     fn edits(&self) -> Option<&dyn Edits> {
@@ -447,6 +466,10 @@ impl Edits for Accounts {
 impl Polls for Accounts {
     fn quizzes(&self) -> bool {
         false
+    }
+
+    fn counts_answers(&self) -> bool {
+        true
     }
 
     async fn send_poll(

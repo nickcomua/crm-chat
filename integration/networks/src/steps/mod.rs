@@ -9,7 +9,7 @@ use std::sync::LazyLock;
 use std::time::Duration;
 
 use anyhow::{anyhow, bail, Context as _, Result};
-use crm_chat_core::{Activity, PersonAction, Relation};
+use crm_chat_core::{Activity, MemberRight, PersonAction, Relation};
 use futures::future::LocalBoxFuture;
 use regex::Regex;
 
@@ -28,6 +28,7 @@ pub mod own_photos;
 pub mod people;
 pub mod places;
 pub mod push;
+pub mod rights;
 pub mod stories;
 
 /// What a step's sentence gave its binding.
@@ -239,6 +240,10 @@ fn table() -> Vec<Binding> {
         bind!("A is in the channel {text}", a::in_channel),
         bind!("A is logged out", login::logged_out),
         bind!("A's account has a password", login::has_password),
+        bind!(
+            "A's account logs in by e-mail, with no address yet",
+            login::wants_email
+        ),
         bind!("A is online", a::online),
         bind!("A goes offline", a::offline),
         bind!("A comes online", a::comes_online),
@@ -506,6 +511,54 @@ fn table() -> Vec<Binding> {
             login::asked,
             login::Ask::Code,
             true
+        ),
+        bind!(
+            "A is asked for its e-mail address",
+            login::asked,
+            login::Ask::Email,
+            false
+        ),
+        bind!(
+            "A is asked for its e-mail address again, told it was wrong",
+            login::asked,
+            login::Ask::Email,
+            true
+        ),
+        bind!(
+            "A enters a wrong e-mail address",
+            login::enters,
+            login::Ask::Email,
+            false
+        ),
+        bind!(
+            "A enters its e-mail address",
+            login::enters,
+            login::Ask::Email,
+            true
+        ),
+        bind!(
+            "A is asked for the code sent to its e-mail address",
+            login::asked,
+            login::Ask::EmailCode,
+            false
+        ),
+        bind!(
+            "A is asked for the code sent to its e-mail address again, told it was wrong",
+            login::asked,
+            login::Ask::EmailCode,
+            true
+        ),
+        bind!(
+            "A enters the code sent to its e-mail address",
+            login::enters,
+            login::Ask::EmailCode,
+            true
+        ),
+        bind!(
+            "A enters a wrong code from its e-mail",
+            login::enters,
+            login::Ask::EmailCode,
+            false
         ),
         bind!(
             "A is asked for its password",
@@ -1308,6 +1361,55 @@ fn table() -> Vec<Binding> {
         bind!(
             "A cannot write in the channel {text}",
             features::cannot_write
+        ),
+        // What may be written where (steps/rights.rs).
+        bind!(
+            "B makes A an admin of the channel {text} who may post",
+            rights::role,
+            true
+        ),
+        bind!(
+            "B makes A a plain member of the channel {text}",
+            rights::role,
+            false
+        ),
+        bind!(
+            "A is a plain member of B's group {text}",
+            rights::in_bs_group
+        ),
+        bind!(
+            "B lets only admins write in the group {text}",
+            rights::refuses,
+            &MemberRight::SENDING
+        ),
+        bind!(
+            "B lets everyone write in the group {text}",
+            rights::refuses,
+            &[]
+        ),
+        bind!(
+            "B lets nobody send photos in the group {text}",
+            rights::refuses,
+            &[MemberRight::Photos]
+        ),
+        bind!(
+            "B sets slow mode of {n} seconds in the group {text}",
+            rights::slow
+        ),
+        bind!(
+            "A cannot write in the group {text}",
+            rights::cannot_write
+        ),
+        bind!("A cannot send a {kind} to {chat}", rights::cannot_send),
+        bind!(
+            "A has to wait before the next message in the group {text}",
+            rights::waits,
+            true
+        ),
+        bind!(
+            "A may write again in the group {text}",
+            rights::waits,
+            false
         ),
         // People and Delete chat (steps/people.rs).
         bind!("B is among the people A found", people::b_found),

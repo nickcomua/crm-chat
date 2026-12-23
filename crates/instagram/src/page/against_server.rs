@@ -220,6 +220,34 @@ async fn a_reconnect_brings_what_came_meanwhile_over_one_socket() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn reading_and_marking_on_another_device_shows_here_at_once() {
+    let (root, server) = (root(), Instagram::with_chats(3).await);
+    logged_in(&root);
+    let accounts = accounts(&root, &server);
+    accounts.restore().await.unwrap();
+    ready(&accounts).await;
+    server.asked();
+    server.say("1000", "one", false);
+    server.say("1000", "two", false);
+    until("the messages", async || {
+        unread(&accounts, "1000").await == 2
+    })
+    .await;
+    server.read("1000");
+    until("the read", async || unread(&accounts, "1000").await == 0).await;
+    server.mark_unread("1000", true);
+    until("the mark", async || unread(&accounts, "1000").await == 1).await;
+    server.read("1000");
+    until("the mark gone", async || {
+        unread(&accounts, "1000").await == 0
+    })
+    .await;
+    assert_eq!(server.counts(), asked(&[]), "told live, not read again");
+    accounts.close().await;
+    std::fs::remove_dir_all(root).unwrap();
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn a_position_instagram_forgot_reads_back_to_the_known_chats_only() {
     let (root, server) = (root(), Instagram::with_chats(400).await);
     logged_in(&root);
@@ -801,6 +829,71 @@ async fn people_stories_and_posts_are_the_web_clients_queries() {
         of_chat.unwrap().unwrap().chat_id.as_deref(),
         Some("acc:1000")
     );
+    accounts.close().await;
+    std::fs::remove_dir_all(root).unwrap();
+}
+
+/// Without a network a text shows as being sent; the network back, each
+/// goes out once, in the order written.
+#[tokio::test(flavor = "multi_thread")]
+async fn texts_written_without_a_network_go_out_once_it_is_back() {
+    let (root, server) = (root(), Instagram::with_chats(3).await);
+    logged_in(&root);
+    let accounts = accounts(&root, &server);
+    accounts.restore().await.unwrap();
+    ready(&accounts).await;
+    accounts.lose_network("acc", true).await.unwrap();
+    let send = async |chat: &str, text: &str| {
+        accounts
+            .send_message("acc", chat, text, None)
+            .await
+            .unwrap()
+    };
+    let one = send("acc:1000", "one").await;
+    assert_eq!(one.sending, Some(core::Sending::Pending));
+    until("the loss", async || {
+        is(&accounts, core::Connection::WaitingForNetwork).await
+    })
+    .await;
+    let two = send("acc:1000", "two").await;
+    assert_eq!(two.sending, Some(core::Sending::Pending));
+    accounts
+        .messages("acc", "acc:1000", None)
+        .await
+        .unwrap_err();
+    assert_eq!(server.texts("1000"), ["hello"]);
+
+    // The client is gone before the account says it waits: another chat's waits too.
+    let live = accounts.live("acc").await.unwrap();
+    live.connection(core::Connection::Ready);
+    let three = send("acc:1001", "three").await;
+    assert_eq!(three.sending, Some(core::Sending::Pending));
+
+    accounts.lose_network("acc", false).await.unwrap();
+    let mut told = Vec::new();
+    until("all sent", async || {
+        for event in accounts.updates("acc", true).await.unwrap() {
+            match event {
+                core::LiveEvent::Sent {
+                    old_id, message, ..
+                } => {
+                    assert_eq!(message.sending, None);
+                    told.push(old_id);
+                }
+                core::LiveEvent::SendFailed { message, .. } => panic!("{:?}", message.sending),
+                _ => {}
+            }
+        }
+        told.len() == 3
+    })
+    .await;
+    told.retain(|id| *id != three.id);
+    assert_eq!(told, [one.id, two.id]);
+    assert_eq!(server.texts("1001"), ["hello", "three"]);
+    assert_eq!(server.texts("1000"), ["hello", "one", "two"]);
+    let page = accounts.messages("acc", "acc:1000", None).await.unwrap();
+    assert!(page.iter().all(|message| message.sending.is_none()));
+    ready(&accounts).await;
     accounts.close().await;
     std::fs::remove_dir_all(root).unwrap();
 }

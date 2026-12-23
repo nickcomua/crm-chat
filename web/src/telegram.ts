@@ -240,6 +240,16 @@ const decodeAuth = async (value: unknown): Promise<AuthResult> => {
   if (value['_tag'] === 'Code') {
     return { _tag: 'Code', id: stringField(value, 'id') }
   }
+  if (value['_tag'] === 'Email') {
+    return { _tag: 'Email', id: stringField(value, 'id') }
+  }
+  if (value['_tag'] === 'EmailCode') {
+    return {
+      _tag: 'EmailCode',
+      id: stringField(value, 'id'),
+      address: stringField(value, 'address'),
+    }
+  }
   if (value['_tag'] === 'Password') {
     return { _tag: 'Password', id: stringField(value, 'id') }
   }
@@ -280,7 +290,18 @@ export const desktopFailure = (error: unknown): string => {
         : isRecord(error) && typeof error['message'] === 'string'
           ? error['message']
           : ''
-  if (message.includes('PHONE_CODE_INVALID')) {
+  if (message.includes('EMAIL_NOT_ALLOWED')) {
+    return 'Telegram does not take this e-mail address. Enter another one.'
+  }
+  if (message.includes('EMAIL_INVALID')) {
+    return 'The e-mail address is incorrect. Try again.'
+  }
+  if (message.includes('EMAIL_VERIFY_EXPIRED')) {
+    return 'The code expired. Cancel and start again.'
+  }
+  // A code from an app, a phone or an e-mail (PHONE_CODE_INVALID,
+  // CODE_INVALID).
+  if (message.includes('CODE_INVALID')) {
     return 'The code is incorrect. Try again.'
   }
   if (message.includes('PHONE_CODE_EXPIRED')) {
@@ -1863,6 +1884,8 @@ const liveEvent = (value: unknown): Array<LiveEvent> => {
         typeof value['messageId'] === 'string'
         ? [LiveEvent.Opened({ chatId, messageId: value['messageId'] })]
         : []
+    case 'Rules':
+      return typeof chatId === 'string' ? [LiveEvent.Rules({ chatId })] : []
     case 'Preview':
       return decodeFace(value['preview']).map(face =>
         LiveEvent.Preview({ face }),
@@ -1994,6 +2017,10 @@ export type Account = typeof Account.Type
 
 export const AuthResult = UiSchema.TaggedEnum({
   Code: { id: Schema.String },
+  // An e-mail address to send the codes to, then the code sent there; the
+  // address shows with most of it hidden.
+  Email: { id: Schema.String },
+  EmailCode: { id: Schema.String, address: Schema.String },
   Password: { id: Schema.String },
   Qr: { id: Schema.String, image: Schema.String },
   // The network's own login page, open in a window of its own (Messenger,
@@ -2127,6 +2154,12 @@ export const submitCode = async (
   code: string,
 ): Promise<AuthResult> =>
   decodeAuth(await accountCall(id, 'submit_code', { code }))
+
+export const submitEmail = async (
+  id: string,
+  address: string,
+): Promise<AuthResult> =>
+  decodeAuth(await accountCall(id, 'submit_email', { address }))
 
 export const submitPassword = async (
   id: string,

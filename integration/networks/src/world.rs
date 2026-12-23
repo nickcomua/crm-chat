@@ -195,6 +195,8 @@ pub struct World {
     /// A lost its network ("A loses its network") and it has not come back
     /// yet: what A sends meanwhile stays unsent.
     pub network_lost: bool,
+    /// What A sent and the network had not taken yet, with its chat.
+    pub waiting: Mutex<Vec<(String, Message)>>,
     /// When A last came online (restore).
     pub online_at: Instant,
     /// What A had the moment `restore()` returned, before anything waited
@@ -256,6 +258,9 @@ pub struct World {
     pub people_found: Option<Vec<crm_chat_core::Person>>,
     /// B as A's account last showed them (people scenarios).
     pub b_person: Option<crm_chat_core::Person>,
+    /// A blocked B, their friend: whether the block ended the friendship,
+    /// it is made again once B is unblocked (`steps::people::befriend_again`).
+    pub was_friend: bool,
     /// The groups this scenario made (`A makes a group … with B`), by alias.
     pub made_groups: Vec<String>,
     pub translation: Option<String>,
@@ -378,6 +383,7 @@ impl World {
             aid: run.a_id.clone(),
             online: false,
             network_lost: false,
+            waiting: Mutex::default(),
             online_at: Instant::now(),
             restored: None,
             a_log: Log::default(),
@@ -409,6 +415,7 @@ impl World {
             contact_matches: None,
             people_found: None,
             b_person: None,
+            was_friend: false,
             made_groups: Vec::new(),
             translation: None,
             pages: Vec::new(),
@@ -586,8 +593,28 @@ impl World {
     }
 
     /// A's newest page of a chat (kept for "before its history loads").
+    /// While the network is lost and it cannot be read, what a page would
+    /// still show: the lines it had, and what A wrote since.
     pub async fn history(&self, chat_id: &str) -> Result<Vec<Message>> {
-        let page = self.a.messages(&self.aid, chat_id, None).await?;
+        let page = match self.a.messages(&self.aid, chat_id, None).await {
+            Ok(page) => page,
+            Err(error) if self.network_lost => {
+                let kept = self.kept.lock().unwrap_or_else(|e| e.into_inner());
+                let mut page = kept.get(chat_id).cloned().unwrap_or_default();
+                let waiting = self.waiting.lock().unwrap_or_else(|e| e.into_inner());
+                page.extend(
+                    waiting
+                        .iter()
+                        .filter(|(chat, _)| chat == chat_id)
+                        .map(|(_, message)| message.clone()),
+                );
+                if page.is_empty() {
+                    return Err(error.into());
+                }
+                return Ok(page);
+            }
+            Err(error) => return Err(error.into()),
+        };
         self.kept
             .lock()
             .unwrap_or_else(|e| e.into_inner())

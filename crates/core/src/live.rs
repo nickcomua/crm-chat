@@ -94,6 +94,9 @@ pub enum LiveEvent {
     },
     /// Secret media was opened (here or on another device): its timer runs.
     Opened { chat_id: String, message_id: String },
+    /// What may be written in the chat changed, or how long until the next
+    /// message: the page asks again (`WriteRules`).
+    Rules { chat_id: String },
     /// The chat-list row changed (last message, unread, receipt, draft).
     Preview { preview: ChatPreview },
     /// A user's presence; `chat_id` is their private chat.

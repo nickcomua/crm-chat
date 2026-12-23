@@ -120,6 +120,32 @@ impl Client {
     }
 }
 
+/// Scheduled messages went from TDLib's list, not by this client's doing or
+/// maybe so: they are asked for once more. TDLib reads the list anew after
+/// every reconnect, and an answer from before a message was scheduled takes
+/// the message off again. It does not notice, and the message would be
+/// missing here until the next reconnect. One that Telegram still has comes
+/// back into the list; for one this client deleted TDLib asks nothing.
+pub(crate) fn look_again(client_id: i32, td_chat_id: i64, ids: &[i64]) {
+    let Ok(runtime) = tokio::runtime::Handle::try_current() else {
+        return;
+    };
+    for id in ids
+        .iter()
+        .copied()
+        .filter(|id| crate::live::is_scheduled_id(*id))
+    {
+        runtime.spawn(async move {
+            if functions::get_message(td_chat_id, id, client_id)
+                .await
+                .is_ok()
+            {
+                crate::diag!("a scheduled message was missing from the list: read again");
+            }
+        });
+    }
+}
+
 /// How far back [`went_out`] looks.
 const OWN_TAIL: i32 = 50;
 

@@ -6,6 +6,7 @@ use std::sync::atomic::AtomicI64;
 
 use futures_util::{SinkExt, StreamExt};
 use serde_json::{json, Value};
+use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::{TcpListener, TcpStream};
 use tokio::sync::{broadcast, watch};
 use tokio_tungstenite::tungstenite::Message as WsMessage;
@@ -24,6 +25,9 @@ struct Gateway {
     say: broadcast::Sender<Option<Value>>,
     /// While true, a `READY` stays on its way.
     slow: watch::Sender<bool>,
+    /// The texts posted to chat `5`, and how many more answers get lost.
+    posted: Arc<Mutex<Vec<String>>>,
+    lose_answers: Arc<AtomicI64>,
     port: u16,
 }
 
@@ -35,6 +39,8 @@ impl Gateway {
             asked: Arc::default(),
             say: broadcast::channel(16).0,
             slow: watch::Sender::new(false),
+            posted: Arc::default(),
+            lose_answers: Arc::default(),
             port: listener.local_addr().expect("an address").port(),
         };
         let serving = gateway.clone();
@@ -47,7 +53,75 @@ impl Gateway {
         gateway
     }
 
+    /// REST: the messages of chat `5`, and nothing else.
+    async fn answer(&self, mut stream: TcpStream) {
+        let mut held = Vec::new();
+        let (head, body) = loop {
+            let mut piece = [0u8; 4096];
+            let read = stream.read(&mut piece).await.unwrap_or(0);
+            held.extend_from_slice(&piece[..read]);
+            let text = String::from_utf8_lossy(&held).into_owned();
+            if let Some((head, body)) = text.split_once("\r\n\r\n") {
+                let length = head.lines().find_map(|line| {
+                    let (name, value) = line.split_once(": ")?;
+                    let length = name.eq_ignore_ascii_case("content-length");
+                    length.then(|| value.parse::<usize>().ok())?
+                });
+                if body.len() >= length.unwrap_or(0) {
+                    break (head.to_owned(), body.to_owned());
+                }
+            }
+            if read == 0 {
+                return;
+            }
+        };
+        let message = |at: usize, text: &String| {
+            let id = snowflake::parse_id(&snowflake::generate_nonce()).unwrap() + at as u64;
+            json!({ "id": id.to_string(), "channel_id": "5", "content": text, "type": 0,
+                "timestamp": "2026-12-22T10:00:00.000000+00:00", "edited_timestamp": null,
+                "author": { "id": "1", "username": "tester", "discriminator": "0",
+                    "global_name": null, "avatar": null },
+                "attachments": [], "embeds": [], "mentions": [], "mention_roles": [],
+                "mention_everyone": false, "tts": false, "pinned": false })
+        };
+        let (status, answer) = if head.starts_with("POST /api/v9/channels/5/messages ") {
+            let body: Value = serde_json::from_str(&body).expect("JSON");
+            let text = body["content"].as_str().expect("a text").to_owned();
+            self.posted.lock().unwrap().push(text.clone());
+            if self.lose_answers.fetch_sub(1, Ordering::SeqCst) > 0 {
+                return;
+            }
+            ("200 OK", message(0, &text))
+        } else if head.starts_with("GET /api/v9/channels/5/messages") {
+            let posted = self.posted.lock().unwrap();
+            let page: Vec<Value> = posted
+                .iter()
+                .enumerate()
+                .rev()
+                .map(|(at, text)| message(at, text))
+                .collect();
+            ("200 OK", json!(page))
+        } else {
+            (
+                "404 Not Found",
+                json!({ "code": 0, "message": "404: Not Found" }),
+            )
+        };
+        let answer = answer.to_string();
+        let head = format!(
+            "HTTP/1.1 {status}\r\ncontent-type: application/json\r\ncontent-length: {}\r\nconnection: close\r\n\r\n",
+            answer.len()
+        );
+        let _ = stream.write_all((head + &answer).as_bytes()).await;
+        let _ = stream.shutdown().await;
+    }
+
     async fn serve(&self, stream: TcpStream) {
+        let mut start = [0u8; 512];
+        let read = stream.peek(&mut start).await.unwrap_or(0);
+        if String::from_utf8_lossy(&start[..read]).contains("/api/v9/") {
+            return self.answer(stream).await;
+        }
         let mut said = self.say.subscribe();
         let Ok(mut ws) = tokio_tungstenite::accept_async(stream).await else {
             return;
@@ -276,6 +350,85 @@ fn who_is_done_during_a_look_is_not_left_waiting() {
         until(&rt, Connection::Ready).await;
         assert_eq!(gateway.asked(), ["identify"]);
         assert!(!rt.paused());
+        accounts.close().await;
+        let _ = tokio::fs::remove_dir_all(&root).await;
+    });
+}
+
+/// The ids `Sent` replaced, once there are `wanted`.
+async fn sent(accounts: &Accounts, wanted: usize) -> Vec<String> {
+    let mut told = Vec::new();
+    for _ in 0..2_000 {
+        for event in accounts.updates("dc-1", true).await.expect("updates") {
+            match event {
+                LiveEvent::Sent {
+                    old_id, message, ..
+                } => {
+                    assert_eq!(message.sending, None);
+                    told.push(old_id);
+                }
+                LiveEvent::SendFailed { message, .. } => panic!("{:?}", message.sending),
+                _ => {}
+            }
+        }
+        if told.len() >= wanted {
+            break;
+        }
+        tokio::time::sleep(SOON).await;
+    }
+    told
+}
+
+/// Without a network a text shows as being sent; the network back, each
+/// goes out once, in the order written.
+#[test]
+fn texts_written_without_a_network_go_out_once_it_is_back() {
+    block_on(async {
+        let root = saved_account("outbox").await;
+        let (gateway, now) = (Gateway::new().await, Arc::new(AtomicI64::new(1_000)));
+        let accounts = gateway.accounts(&root, &now);
+        let rt = open(&accounts).await;
+        until(&rt, Connection::Ready).await;
+        accounts.lose_network("dc-1", true).await.expect("lost");
+        let mut ids = Vec::new();
+        for text in ["one", "two", "one"] {
+            let shown = accounts.send_message("dc-1", "dc-1:5", text, None).await;
+            let shown = shown.expect("waits");
+            assert_eq!(shown.sending, Some(crm_chat_core::Sending::Pending));
+            ids.push(shown.id);
+        }
+        until(&rt, Connection::WaitingForNetwork).await;
+        assert!(gateway.posted.lock().unwrap().is_empty());
+
+        accounts.lose_network("dc-1", false).await.expect("back");
+        assert_eq!(sent(&accounts, 3).await, ids);
+        assert_eq!(*gateway.posted.lock().unwrap(), ["one", "two", "one"]);
+        until(&rt, Connection::Ready).await;
+        let page = accounts.messages("dc-1", "dc-1:5", None).await;
+        let page = page.expect("a page");
+        assert_eq!(page.len(), 3);
+        assert!(page.iter().all(|message| message.sending.is_none()));
+        accounts.close().await;
+        let _ = tokio::fs::remove_dir_all(&root).await;
+    });
+}
+
+/// Discord took the text and its answer was lost: it is found in the chat,
+/// not sent again.
+#[test]
+fn a_text_whose_answer_was_lost_is_not_sent_twice() {
+    block_on(async {
+        let root = saved_account("lost-answer").await;
+        let (gateway, now) = (Gateway::new().await, Arc::new(AtomicI64::new(1_000)));
+        let accounts = gateway.accounts(&root, &now);
+        let rt = open(&accounts).await;
+        until(&rt, Connection::Ready).await;
+        gateway.lose_answers.store(1, Ordering::SeqCst);
+        let shown = accounts.send_message("dc-1", "dc-1:5", "once", None).await;
+        let shown = shown.expect("waits");
+        assert_eq!(shown.sending, Some(crm_chat_core::Sending::Pending));
+        assert_eq!(sent(&accounts, 1).await, [shown.id]);
+        assert_eq!(*gateway.posted.lock().unwrap(), ["once"]);
         accounts.close().await;
         let _ = tokio::fs::remove_dir_all(&root).await;
     });

@@ -31,6 +31,7 @@ use crm_chat_core::{
     MessageActions, Network, NewPoll, Person, PersonAction, PhotoPage, Poll, Reaction, Receipt,
     Relation, Reply, Sender, TopicInfo, TopicPage, Upload,
 };
+use crm_chat_network::outbox::{Attempt, Outbox};
 use crm_chat_network::pace::{self, wall_clock, Clock, Pacer};
 use crm_chat_network::renewal;
 use sha2::{Digest, Sha256};
@@ -546,6 +547,8 @@ struct AccountRuntime {
     pacer: Pacer,
     /// The person wants it now (`Accounts::try_again`).
     retry_now: Arc<Notify>,
+    /// Texts written while Discord cannot be reached.
+    outbox: Arc<Outbox>,
 }
 
 impl AccountRuntime {
@@ -576,6 +579,7 @@ impl AccountRuntime {
             handle: format!("@{}", session.username),
             pacer,
             retry_now: Arc::new(Notify::new()),
+            outbox: Arc::default(),
             title: session
                 .display_name
                 .filter(|name| !name.is_empty())
@@ -1504,18 +1508,196 @@ impl AccountRuntime {
                     message,
                 });
             }
-            if let Ok(chats) = rt.chats().await {
-                if let Some(chat) = chats.iter().find(|c| c.id == raw_chat_id) {
-                    let mut preview = {
-                        let mut inner = rt.inner.lock().expect("discord account lock");
-                        convert_preview(&rt.id, chat, &mut inner)
-                    };
-                    preview.thread = thread_tag;
-                    rt.push_event(LiveEvent::Preview { preview });
-                    rt.start_counts();
+            rt.show_preview(&raw_chat_id, thread_tag).await;
+        });
+    }
+
+    /// The chat's row as it is now.
+    async fn show_preview(self: &Arc<Self>, raw_chat_id: &str, thread_tag: Option<String>) {
+        if let Ok(chats) = self.chats().await {
+            if let Some(chat) = chats.iter().find(|c| c.id == raw_chat_id) {
+                let mut preview = {
+                    let mut inner = self.inner.lock().expect("discord account lock");
+                    convert_preview(&self.id, chat, &mut inner)
+                };
+                preview.thread = thread_tag;
+                self.push_event(LiveEvent::Preview { preview });
+                self.start_counts();
+            }
+        }
+    }
+
+    fn connection(&self) -> Connection {
+        self.inner.lock().expect("discord account lock").connection
+    }
+
+    /// Whether Discord ended the login, or the app closed the account.
+    fn gone(&self) -> bool {
+        self.logged_out.load(Ordering::Relaxed)
+            || self.inner.lock().expect("discord account lock").closed
+    }
+
+    /// The newest message known of a chat or topic; without one, the id of
+    /// a message a minute old.
+    fn last_id(&self, target: &ResolvedTarget) -> u64 {
+        let inner = self.inner.lock().expect("discord account lock");
+        let known = inner
+            .last_messages
+            .get(target.key())
+            .and_then(|message| snowflake::parse_id(&message.id).ok());
+        known.unwrap_or_else(|| {
+            let now = snowflake::parse_id(&snowflake::generate_nonce()).unwrap_or(0);
+            now.saturating_sub(60_000 << 22)
+        })
+    }
+
+    /// Takes a message this account just sent into the chat list, and answers
+    /// its page messages.
+    fn sent(&self, target: &ResolvedTarget, sent: &dmodel::Message) -> Vec<Message> {
+        let mut inner = self.inner.lock().expect("discord account lock");
+        let parts = convert_message(sent, target.thread_tag.clone(), &mut inner);
+        inner
+            .last_messages
+            .insert(target.key().to_owned(), parts[0].clone());
+        if target.forum_topic.is_some() {
+            inner
+                .last_messages
+                .insert(target.raw_chat_id.clone(), parts[0].clone());
+        }
+        parts
+    }
+
+    async fn clear_draft(&self, target: &ResolvedTarget) {
+        let drafts = {
+            let mut inner = self.inner.lock().expect("discord account lock");
+            let cleared = inner.drafts.remove(&target.draft_key).is_some();
+            cleared.then(|| inner.drafts.clone())
+        };
+        if let Some(drafts) = drafts {
+            let _ = save_drafts(&self.dir, &drafts).await;
+        }
+    }
+
+    /// Keeps a text until Discord can be reached, and sends it then.
+    fn queue(self: &Arc<Self>, text: Outgoing) -> Message {
+        let chat_id = text.target.base_chat_id.clone();
+        let shown = self.outbox.put(
+            &chat_id,
+            text.target.thread_tag.as_deref(),
+            &text.text,
+            text.reply_to.as_deref(),
+        );
+        let (outbox, weak, id) = (
+            Arc::clone(&self.outbox),
+            Arc::downgrade(self),
+            shown.id.clone(),
+        );
+        tokio::spawn(async move {
+            let (raw_chat_id, thread) = (
+                text.target.raw_chat_id.clone(),
+                text.target.thread_tag.clone(),
+            );
+            let text = tokio::sync::Mutex::new(text);
+            let attempt = || async {
+                match weak.upgrade() {
+                    Some(rt) => rt.attempt(&mut *text.lock().await).await,
+                    None => Attempt::Ended,
                 }
+            };
+            let told = outbox
+                .deliver(&chat_id, &id, attempt, tokio::time::sleep)
+                .await;
+            if let (Some(event), Some(rt)) = (told, weak.upgrade()) {
+                rt.push_event(event);
+                rt.show_preview(&raw_chat_id, thread).await;
             }
         });
+        shown
+    }
+
+    async fn attempt(&self, text: &mut Outgoing) -> Attempt {
+        if self.inner.lock().expect("discord account lock").closed {
+            return Attempt::Ended;
+        }
+        if self.paused() {
+            return Attempt::Held;
+        }
+        let client = match self.opened() {
+            Ok(client) => client,
+            Err(error) if self.logged_out.load(Ordering::Relaxed) => {
+                return Attempt::Refused(error)
+            }
+            Err(_) => return Attempt::Unreached,
+        };
+        if text.unsure {
+            // The answer was lost, maybe not the text: Discord's history
+            // says, once the connection stands again.
+            if self.connection() != Connection::Ready {
+                return Attempt::Unreached;
+            }
+            match text.arrived(client).await {
+                Ok(Some(sent)) => {
+                    return Attempt::Sent(Box::new(self.sent(&text.target, &sent).remove(0)))
+                }
+                Ok(None) => text.unsure = false,
+                Err(crate::Error::Unreachable(_) | crate::Error::Http(_)) => {
+                    return Attempt::Unreached
+                }
+                Err(error) => return Attempt::Refused(error.to_string()),
+            }
+        }
+        if let Err(error) = self.ask_before_stranger(client, &text.target).await {
+            return Attempt::Refused(error);
+        }
+        // What is newer from here on may be this one.
+        text.after = self.last_id(&text.target);
+        match text.send(client).await {
+            Ok(sent) => Attempt::Sent(Box::new(self.sent(&text.target, &sent).remove(0))),
+            Err(crate::Error::Unreachable(_)) => Attempt::Unreached,
+            Err(crate::Error::Http(_)) => {
+                text.unsure = true;
+                Attempt::Unreached
+            }
+            Err(crate::Error::ActionRequired(_)) => Attempt::Held,
+            Err(error) => Attempt::Refused(error.to_string()),
+        }
+    }
+}
+
+/// A text on its way to Discord.
+struct Outgoing {
+    target: ResolvedTarget,
+    text: String,
+    reply_to: Option<String>,
+    nonce: String,
+    /// The newest message of the chat when it was last tried.
+    after: u64,
+    /// It went out, and no answer came: it may have arrived.
+    unsure: bool,
+}
+
+impl Outgoing {
+    async fn send(&self, client: &Client) -> crate::Result<dmodel::Message> {
+        client
+            .send_text_as(
+                &self.nonce,
+                &self.target.discord_target,
+                &self.text,
+                self.reply_to.as_deref(),
+            )
+            .await
+    }
+
+    /// The text in its chat's newest messages, if it did arrive.
+    async fn arrived(&self, client: &Client) -> crate::Result<Option<dmodel::Message>> {
+        let page = client
+            .history(&self.target.discord_target, None, HISTORY_LIMIT)
+            .await?;
+        Ok(page.messages.into_iter().find(|message| {
+            message.outgoing
+                && message.text == self.text
+                && snowflake::parse_id(&message.id).is_ok_and(|id| id > self.after)
+        }))
     }
 }
 
@@ -1614,6 +1796,16 @@ struct ResolvedTarget {
     draft_key: String,
     forum_topic: Option<(String, String)>,
     thread_tag: Option<String>,
+}
+
+impl ResolvedTarget {
+    /// What `last_messages` calls it.
+    fn key(&self) -> &str {
+        match &self.forum_topic {
+            Some((_, topic)) => topic,
+            None => &self.raw_chat_id,
+        }
+    }
 }
 
 fn valid_account_id(id: &str) -> Result<(), String> {
@@ -2191,30 +2383,14 @@ async fn send_files(
         .map_err(|err| err.to_string())
 }
 
-/// Takes a message just sent into the chat list, and answers its page
+/// Takes in a message just sent, tells the page, and answers its page
 /// messages.
 fn sent_message(
     rt: &Arc<AccountRuntime>,
     target: &ResolvedTarget,
     sent: &dmodel::Message,
 ) -> Vec<Message> {
-    let parts = {
-        let mut inner = rt.inner.lock().expect("discord account lock");
-        let parts = convert_message(sent, target.thread_tag.clone(), &mut inner);
-        let key = target
-            .forum_topic
-            .as_ref()
-            .map(|(_, tid)| tid.clone())
-            .unwrap_or_else(|| target.raw_chat_id.clone());
-        inner.last_messages.insert(key, parts[0].clone());
-        if target.forum_topic.is_some() {
-            inner
-                .last_messages
-                .insert(target.raw_chat_id.clone(), parts[0].clone());
-        }
-        parts
-    };
-
+    let parts = rt.sent(target, sent);
     rt.schedule_sent_confirmation(target, parts.clone());
     parts
 }
@@ -2639,6 +2815,16 @@ impl Accounts {
             .map_err(|err| err.to_string())
     }
 
+    /// Takes the network from the account, or gives it back
+    /// (`Network::lose_network`).
+    #[cfg(any(test, feature = "testing"))]
+    pub(crate) async fn lose_network(&self, id: &str, lost: bool) -> Result<(), String> {
+        let rt = self.active(id).await?;
+        rt.opened()?
+            .lose_network(lost)
+            .map_err(|err| err.to_string())
+    }
+
     /// How the account's connection stands.
     /// The person wants the account connected now, or did what Discord asked
     /// on its page: the app looks at once.
@@ -2781,6 +2967,14 @@ impl Accounts {
 
         // Keep chronological order explicit; a message's files stay in theirs.
         messages.sort_by_key(|m| snowflake::parse_id(base_id(&m.id)).unwrap_or(0));
+        if before.is_none() {
+            let waiting = rt.outbox.of(&target.base_chat_id);
+            messages.extend(
+                waiting
+                    .into_iter()
+                    .filter(|m| m.thread == target.thread_tag),
+            );
+        }
         Ok(messages)
     }
 
@@ -2824,7 +3018,8 @@ impl Accounts {
     }
 
     /// Sends a text, as a reply to `reply_to` when given; the chat's draft
-    /// goes.
+    /// goes. While Discord cannot be reached it waits, marked as being
+    /// sent, and goes once it can.
     pub async fn send_message(
         &self,
         id: &str,
@@ -2838,42 +3033,42 @@ impl Accounts {
         if trimmed.is_empty() {
             return Err("message is empty".to_owned());
         }
-        let client = rt.connected().await?;
-        rt.ask_before_stranger(&client, &target).await?;
-        let sent = match reply_to {
-            Some(reply_id) if !reply_id.is_empty() => client
-                .reply_text(&target.discord_target, base_id(reply_id), trimmed)
-                .await
-                .map_err(|err| err.to_string())?,
-            _ => client
-                .send_text(&target.discord_target, trimmed)
-                .await
-                .map_err(|err| err.to_string())?,
+        let mut text = Outgoing {
+            text: trimmed.to_owned(),
+            reply_to: reply_to
+                .filter(|reply| !reply.is_empty())
+                .map(|reply| base_id(reply).to_owned()),
+            nonce: snowflake::generate_nonce(),
+            after: rt.last_id(&target),
+            unsure: false,
+            target,
         };
-
-        let (core_msg, updated_drafts) = {
-            let mut inner = rt.inner.lock().expect("discord account lock");
-            let core_msg = convert_message(&sent, target.thread_tag.clone(), &mut inner).remove(0);
-            let key = target
-                .forum_topic
-                .as_ref()
-                .map(|(_, tid)| tid.clone())
-                .unwrap_or_else(|| target.raw_chat_id.clone());
-            inner.last_messages.insert(key, core_msg.clone());
-            if target.forum_topic.is_some() {
-                inner
-                    .last_messages
-                    .insert(target.raw_chat_id.clone(), core_msg.clone());
+        let waits = rt.outbox.waits(&text.target.base_chat_id)
+            || rt.connection() == Connection::WaitingForNetwork;
+        if !waits {
+            match rt.connected().await {
+                Ok(client) => {
+                    rt.ask_before_stranger(&client, &text.target).await?;
+                    match text.send(&client).await {
+                        Ok(sent) => {
+                            let sent = rt.sent(&text.target, &sent).remove(0);
+                            rt.clear_draft(&text.target).await;
+                            rt.schedule_sent_confirmation(&text.target, vec![sent.clone()]);
+                            return Ok(sent);
+                        }
+                        Err(crate::Error::Unreachable(_)) => {}
+                        Err(crate::Error::Http(_)) => text.unsure = true,
+                        Err(error) => return Err(error.to_string()),
+                    }
+                }
+                Err(error) if rt.gone() || rt.paused() => return Err(error),
+                Err(_) => {}
             }
-            let cleared = inner.drafts.remove(&target.draft_key).is_some();
-            let drafts_snapshot = cleared.then(|| inner.drafts.clone());
-            (core_msg, drafts_snapshot)
-        };
-        if let Some(drafts) = updated_drafts {
-            let _ = save_drafts(&rt.dir, &drafts).await;
+        } else if rt.paused() {
+            return Err(pace::paused_text("Discord"));
         }
-        rt.schedule_sent_confirmation(&target, vec![core_msg.clone()]);
-        Ok(core_msg)
+        rt.clear_draft(&text.target).await;
+        Ok(rt.queue(text))
     }
 
     /// Replaces the text of one of this account's messages.

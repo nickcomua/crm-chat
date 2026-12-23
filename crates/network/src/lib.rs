@@ -64,10 +64,13 @@ use crm_chat_core::{
 
 pub mod browser;
 pub mod capabilities;
+pub mod commands;
 pub mod error;
+mod groups;
 pub mod login;
 pub mod markup;
 pub mod notices;
+pub mod outbox;
 pub mod pace;
 mod parts;
 pub mod paste;
@@ -76,18 +79,21 @@ pub mod peer;
 pub mod people;
 mod recent;
 pub mod renewal;
+pub mod speech;
 #[cfg(any(test, feature = "testing"))]
 pub mod testing;
 pub mod vocabulary;
 
 pub use capabilities::*;
 pub use error::{Error, Result};
+pub use groups::*;
 pub use login::{
     BrowserIdentity, Keys, LoginInput, LoginKind, LoginMethod, LoginPage, WindowCookie, WindowLogin,
 };
 pub use markup::Markup;
 pub use people::*;
 pub use recent::Recent;
+pub use speech::*;
 pub use vocabulary::Capabilities;
 
 /// `Send + Sync` on native targets, nothing on the Telegram browser build
@@ -459,7 +465,7 @@ pub trait Network: MaybeSendSync {
     }
 
     /// The kind a file sent as `kind` is once it is in the chat, on a network
-    /// without that kind of its own (Instagram: a GIF is a video).
+    /// without that kind of its own (Instagram, Discord: a GIF is a video).
     fn arrives_as(&self, kind: MediaKind) -> MediaKind {
         kind
     }
@@ -568,6 +574,18 @@ pub trait Network: MaybeSendSync {
     async fn drop_connections(&self, id: &str) -> Result<()> {
         let _ = id;
         Err(Error::new("dropping connections is not on this network"))
+    }
+
+    /// Takes the network from account `id` (`lost`) until it is given back,
+    /// without telling the client either time: nothing it sends arrives
+    /// meanwhile. By default the connections drop once, and may come back
+    /// at once.
+    #[cfg(any(test, feature = "testing"))]
+    async fn lose_network(&self, id: &str, lost: bool) -> Result<()> {
+        if lost {
+            self.drop_connections(id).await?;
+        }
+        Ok(())
     }
 
     // Capabilities (decision 2): `None` unless the network has the trait.
@@ -725,6 +743,19 @@ pub trait Network: MaybeSendSync {
     /// [`CarrierTexts`] (`carrierTexts`); named apart from its
     /// `carrier_texts` method.
     fn carrier_text(&self) -> Option<&dyn CarrierTexts> {
+        None
+    }
+
+    /// [`SpeechToText`] (`speechToText`): the network's own recogniser.
+    fn speech(&self) -> Option<&dyn SpeechToText> {
+        None
+    }
+    /// [`WriteRules`] (`writeRules`).
+    fn write_rules(&self) -> Option<&dyn WriteRules> {
+        None
+    }
+    /// [`Moderation`] (`moderation`).
+    fn moderation(&self) -> Option<&dyn Moderation> {
         None
     }
 

@@ -215,6 +215,10 @@ pub enum LiveEvent {
         /// Unix seconds.
         date: i64,
     },
+    /// This account marked the chat as unread on another device.
+    MarkedUnread {
+        chat_id: String,
+    },
     Connection {
         state: Connection,
     },

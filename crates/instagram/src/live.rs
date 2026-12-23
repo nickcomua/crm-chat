@@ -307,6 +307,7 @@ enum Link {
 
 impl Link {
     async fn connect(url: &Url, http: &Http) -> Result<Self, Error> {
+        http.reachable()?;
         #[cfg(test)]
         if url.scheme() == "ws" {
             return crate::fake::Plain::connect(url).await.map(Self::Plain);

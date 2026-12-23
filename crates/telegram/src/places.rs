@@ -15,8 +15,9 @@ use crm_chat_core::{
     ChatPreview, Contact, Degrees, LiveLocation, LivePoint, LiveShare, Location, NewLocation,
 };
 
+use crate::rights::row;
 use crate::schedule::SendOptions;
-use crate::{chat_row, chat_tdlib_id, enrich, message_from_td, public_error, rt, Client, Message};
+use crate::{chat_tdlib_id, enrich, message_from_td, public_error, rt, Client, Message};
 
 /// How long Telegram lets a live location run, in seconds; `FOREVER` too.
 const LIVE_MIN: i32 = 60;
@@ -430,7 +431,13 @@ impl Client {
         let enums::Chat::Chat(chat) = functions::create_private_chat(user, false, client_id)
             .await
             .map_err(public_error)?;
-        Ok(Some(chat_row(id, chat, self.me_id(client_id).await)))
+        Ok(Some(row(
+            &self.shared,
+            client_id,
+            id,
+            chat,
+            self.me_id(client_id).await,
+        )))
     }
 }
 

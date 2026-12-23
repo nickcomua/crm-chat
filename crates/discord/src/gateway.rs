@@ -222,6 +222,10 @@ async fn until_a_look(
     }
 }
 
+/// The longest `backoff_secs` gets: with the network back, the account is
+/// connected again within half a minute.
+const LONGEST_BACKOFF: u64 = 15;
+
 /// How long to wait before connecting again: `backoff_secs` and up to as
 /// much again, by `spread` (0 to 1), so that a client is not back at a round
 /// second and many do not come back together after an outage.
@@ -261,7 +265,11 @@ async fn run_gateway_loop(
             .await
             .map(|s| s.locale)
             .unwrap_or_else(|| "en-US".to_owned());
-        let ws = match connect_gateway_ws(&full_url, &identity, &locale).await {
+        let connected = match rest.reachable() {
+            Ok(()) => connect_gateway_ws(&full_url, &identity, &locale).await,
+            Err(away) => Err(away),
+        };
+        let ws = match connected {
             Ok(ws) => {
                 backoff_secs = 1;
                 ws
@@ -281,7 +289,7 @@ async fn run_gateway_loop(
                     continue;
                 }
                 tokio::time::sleep(reconnect_wait(backoff_secs, rand::random())).await;
-                backoff_secs = (backoff_secs * 2).min(30);
+                backoff_secs = (backoff_secs * 2).min(LONGEST_BACKOFF);
                 continue;
             }
         };
@@ -340,7 +348,7 @@ async fn run_gateway_loop(
                     resume_url = None;
                 }
                 tokio::time::sleep(reconnect_wait(backoff_secs, rand::random())).await;
-                backoff_secs = (backoff_secs * 2).min(30);
+                backoff_secs = (backoff_secs * 2).min(LONGEST_BACKOFF);
             }
         }
     }

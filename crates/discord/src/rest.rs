@@ -74,7 +74,10 @@ pub struct RestClient {
     /// Gateway, or an answer here). Nothing is asked for the account then.
     asks: watch::Sender<Option<String>>,
     /// `API_BASE`; the tests have their own.
-    api_base: String,
+    pub(crate) api_base: String,
+    /// The network half took the network away (`Network::lose_network`).
+    #[cfg(any(test, feature = "testing"))]
+    lost: Arc<std::sync::atomic::AtomicBool>,
 }
 
 /// Discord's code for "you need to verify your account in order to perform
@@ -107,7 +110,25 @@ impl RestClient {
             store: None,
             asks: watch::Sender::new(None),
             api_base: API_BASE.to_owned(),
+            #[cfg(any(test, feature = "testing"))]
+            lost: Arc::default(),
         })
+    }
+
+    /// Takes the network away, or gives it back: meanwhile every request
+    /// and every new Gateway connection fails as unreachable.
+    #[cfg(any(test, feature = "testing"))]
+    pub(crate) fn lose_network(&self, lost: bool) {
+        self.lost.store(lost, std::sync::atomic::Ordering::SeqCst);
+    }
+
+    /// Fails while the network is taken away (tests only).
+    pub(crate) fn reachable(&self) -> Result<()> {
+        #[cfg(any(test, feature = "testing"))]
+        if self.lost.load(std::sync::atomic::Ordering::SeqCst) {
+            return Err(Error::Unreachable("the network is away".to_owned()));
+        }
+        Ok(())
     }
 
     /// Creates an authenticated REST client bound to a [`Session`].
@@ -131,6 +152,8 @@ impl RestClient {
             store: None,
             asks: watch::Sender::new(None),
             api_base: API_BASE.to_owned(),
+            #[cfg(any(test, feature = "testing"))]
+            lost: Arc::default(),
         })
     }
 
@@ -402,12 +425,14 @@ impl RestClient {
     }
 
     /// Sends a plain text message or reply (`POST /api/v9/channels/{id}/messages`).
+    /// Tried again, it goes under the same `nonce`.
     pub async fn send_text(
         &self,
         target_id: &str,
         content: &str,
         reply_to_message_id: Option<&str>,
         forum_id: Option<&str>,
+        nonce: &str,
     ) -> Result<WireMessage> {
         let (parsed_forum, channel_id) = snowflake::parse_target_id(target_id)?;
         let guild_id = forum_id
@@ -436,7 +461,7 @@ impl RestClient {
         });
         let body = CreateMessageRequest {
             content: Some(content.to_owned()),
-            nonce: snowflake::generate_nonce(),
+            nonce: nonce.to_owned(),
             tts: false,
             flags: None,
             message_reference,
@@ -671,6 +696,7 @@ impl RestClient {
                 Error::Media("Discord returned no attachment upload slot".to_owned())
             })?;
 
+        self.reachable()?;
         let put_resp = self
             .raw_http
             .put(&target.upload_url)
@@ -730,6 +756,7 @@ impl RestClient {
             url.to_owned()
         };
 
+        self.reachable()?;
         let first = self
             .raw_http
             .get(&effective_url)
@@ -1109,7 +1136,8 @@ impl RestClient {
                 req = req.json(payload);
             }
 
-            let resp = req.send().await?;
+            self.reachable()?;
+            let resp = req.send().await.map_err(Error::unanswered)?;
             self.absorb_response_metadata(route_key, &resp).await;
 
             let status = resp.status();

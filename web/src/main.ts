@@ -90,7 +90,7 @@ import {
 } from './linkMedia'
 import * as LinkMedia from './linkMediaUpdates'
 import { makeLivePolls } from './livePolls'
-import { Login, LoginKeys, LoginMethod } from './login'
+import { Login, LoginAnswer, LoginKeys, LoginMethod, asksAnswer } from './login'
 import { loginCancels, loginScreen } from './loginView'
 import { isLottie } from './lottie'
 import { urlOf } from './mediaFacts'
@@ -186,6 +186,7 @@ import {
   setOnline,
   showable,
   submitCode,
+  submitEmail,
   submitPassword,
   savedMessages,
   setBackgroundDownload,
@@ -196,7 +197,10 @@ import { inAndroidApp, telegramApp } from './telegramApp'
 import { topicModel } from './topicSchema'
 import * as Topics from './topics'
 import { activityHandlers, activitySubscriptions } from './typing'
+import { UnreadMark, markOf, markPage } from './unreadMark'
 import { canRecordVideoNotes } from './videoRecorder'
+import * as WritingRules from './writing'
+import { Writing } from './writingSchema'
 
 export { Message }
 
@@ -361,6 +365,8 @@ export const Model = Schema.Struct({
   ownPhotos: Schema.Option(OwnPhotosPanel),
   // Whether each account may send SMS and MMS (carriage.ts).
   carrierTexts: CarrierStates,
+  // What may be written in the open chat (writing.ts).
+  writing: Writing,
   // The panel with the account's own bio (ownBio.ts).
   ownBio: Schema.Option(OwnBioPanel),
   // Who or what each chat is, as last heard: its profile opens with it, and
@@ -530,6 +536,8 @@ export const Model = Schema.Struct({
   // scroll it back to the newest.
   threadAtEnd: Schema.Boolean,
   endNonce: Schema.Number,
+  // The open chat's "Unread messages" line (unreadMark.ts).
+  unreadMark: Schema.Option(UnreadMark),
   // Where the open thread scrolls to: a message, highlighted.
   jump: Schema.Option(
     Schema.Struct({
@@ -675,14 +683,21 @@ const openChatStep = (
   if (Option.contains(model.maybeOpenChatId, id)) {
     return $.evolve(closedMenus)
   }
+  // Read here in ghost mode, a message is not new again.
+  const unread = (face?.unread ?? 0) - (model.ghostReads[id] ?? 0)
+  const mark = load ? markOf(id, unread) : Option.none()
   const opened = storeDraft($).evolve({
     maybeOpenChatId: Option.some(id),
     draft: draftFor(model, id),
     // A recording, a reply, an edit, a selection and a search belong to
     // the chat they were started in.
     recording: Option.none(),
+    writing: WritingRules.noWriting,
     ...leftChat,
     ...closedMenus,
+    unreadMark: known
+      ? Option.map(mark, found => markPage(found, face.lines))
+      : mark,
   })
   if (model.fixturePreview || model.selectedAccountId === '') {
     return opened
@@ -756,6 +771,7 @@ const noStickers = {
 /** What belongs to the open chat and goes when another one opens. */
 const leftChat = {
   threadAtEnd: true,
+  unreadMark: Option.none(),
   profile: Option.none(),
   // A round video plays in its thread: it stops when the chat is left.
   roundVideo: Option.none(),
@@ -895,17 +911,27 @@ export const BeginNetworkLogin = Command.make(
       ),
     ),
 )
+const answerTo = {
+  Code: submitCode,
+  Email: submitEmail,
+  EmailCode: submitCode,
+  Password: submitPassword,
+} as const satisfies Record<LoginAnswer, unknown>
+
+const nothingTyped: Readonly<Record<LoginAnswer, string>> = {
+  Code: 'Enter the code',
+  Email: 'Enter your e-mail address',
+  EmailCode: 'Enter the code',
+  Password: 'Enter your password',
+}
+
 export const SubmitAnswer = Command.make(
   'SubmitAnswer',
   {
-    args: { id: Schema.String, answer: Secret, password: Schema.Boolean },
+    args: { id: Schema.String, answer: Secret, step: LoginAnswer },
   },
-  ({ id, answer, password }) =>
-    Effect.tryPromise(() =>
-      password
-        ? submitPassword(id, Redacted.value(answer))
-        : submitCode(id, Redacted.value(answer)),
-    ).pipe(
+  ({ id, answer, step }) =>
+    Effect.tryPromise(() => answerTo[step](id, Redacted.value(answer))).pipe(
       Effect.map(result =>
         Message.SucceededAuthenticate({ result, sourceId: id }),
       ),
@@ -1451,33 +1477,39 @@ export const sendDraft = (
           }),
         )
   }
+  // Slow mode: what is typed waits in the field.
+  if (WritingRules.mustWait(model, chatId)) {
+    return $
+  }
   const replyTo = replyFor(model, chatId)
   // sendMessage clears the Telegram draft (clear_draft), so only this tab's
   // copy needs clearing.
-  return $.evolve({
-    draft: '',
-    draftTaken: taken => taken + 1,
-    composerTool: 'Closed',
-    reply: Option.none(),
-    // Back to the newest messages, where this one goes.
-    jump: Option.none(),
-    error: '',
-    faces: current =>
-      current.map(item =>
-        item.id === chatId && item.draft !== undefined
-          ? { ...item, draft: '' }
-          : item,
-      ),
-  }).run(
-    SendMessage.make({
-      accountId: model.selectedAccountId,
-      chatId,
-      text,
-      fixture: model.fixturePreview,
-      ...(replyTo === undefined ? {} : { replyTo }),
-      ...(options === undefined ? {} : { options }),
-    }),
-  )
+  return WritingRules.wrote($, chatId)
+    .evolve({
+      draft: '',
+      draftTaken: taken => taken + 1,
+      composerTool: 'Closed',
+      reply: Option.none(),
+      // Back to the newest messages, where this one goes.
+      jump: Option.none(),
+      error: '',
+      faces: current =>
+        current.map(item =>
+          item.id === chatId && item.draft !== undefined
+            ? { ...item, draft: '' }
+            : item,
+        ),
+    })
+    .run(
+      SendMessage.make({
+        accountId: model.selectedAccountId,
+        chatId,
+        text,
+        fixture: model.fixturePreview,
+        ...(replyTo === undefined ? {} : { replyTo }),
+        ...(options === undefined ? {} : { options }),
+      }),
+    )
 }
 
 /**
@@ -1550,11 +1582,18 @@ const startRecording = (
   $: Component.Step<Model, Message, never>,
   kind: 'Voice' | 'Video',
   held: boolean,
-): Component.Step<Model, Message, never> =>
-  $.model.fixturePreview ||
-  Option.isNone($.model.maybeOpenChatId) ||
-  Option.isSome($.model.recording)
-    ? $
+): Component.Step<Model, Message, never> => {
+  const { model } = $
+  if (
+    model.fixturePreview ||
+    Option.isNone(model.maybeOpenChatId) ||
+    Option.isSome(model.recording)
+  ) {
+    return $
+  }
+  const right = kind === 'Voice' ? 'Voice' : 'RoundVideo'
+  return !WritingRules.takes(model, model.maybeOpenChatId.value, right)
+    ? $.evolve({ notice: WritingRules.refusal(right) })
     : pauseAudio(pauseRoundVideo($)).evolve({
         recording: Option.some({
           kind,
@@ -1568,6 +1607,7 @@ const startRecording = (
         }),
         error: '',
       })
+}
 /** The composer text for a chat: its saved draft, or empty. */
 const draftFor = (model: Model, chatId: string): string =>
   model.faces.find(item => item.id === chatId)?.draft ?? ''
@@ -2048,8 +2088,16 @@ const previewFiles = (
     }),
   })
   // Nothing can be written there: the bar in the composer's place says why.
-  if (Carriage.closedChat(model, model.maybeOpenChatId.value) !== undefined) {
+  const chatId = model.maybeOpenChatId.value
+  if (WritingRules.closedChat(model, chatId) !== undefined) {
     return next
+  }
+  // Nor what the group does not take.
+  const refused = files
+    .map(WritingRules.rightOfFile)
+    .find(kind => !WritingRules.takes(model, chatId, kind))
+  if (refused !== undefined) {
+    return next.evolve({ notice: WritingRules.refusal(refused) })
   }
   // The chat's network may take photos and no other file, or neither.
   const taken = files.filter(file => canHere(model, featureOfFile(file)))
@@ -2057,13 +2105,13 @@ const previewFiles = (
     taken.length === files.length
       ? next
       : next.evolve({
-          notice: `${networkName[networkOfChat(model, model.maybeOpenChatId.value)]} does not take such a file from here`,
+          notice: `${networkName[networkOfChat(model, chatId)]} does not take such a file from here`,
         })
   return taken.length === 0
     ? said
     : said.run(
         SendPreview.OpenSendPreview.make({
-          chatId: model.maybeOpenChatId.value,
+          chatId,
           files: taken,
         }),
       )
@@ -2606,7 +2654,8 @@ const applyLive = (
       ) {
         return $
       }
-      const next = $.evolve({
+      // Slow mode counts from the account's own message, sent anywhere.
+      const next = (line.mine ? WritingRules.wrote($, chatId) : $).evolve({
         faces: faces =>
           faces.some(face => face.id === chatId)
             ? appendLine(faces, chatId, line)
@@ -2642,7 +2691,12 @@ const applyLive = (
     }
     case 'SendFailed': {
       const { chatId, oldId, line } = event
-      return tookNewId($, chatId, oldId, line).evolve({
+      return tookNewId(
+        WritingRules.notSent($, chatId),
+        chatId,
+        oldId,
+        line,
+      ).evolve({
         error: `Could not send a message: ${line.failed?.error ?? 'Telegram refused it'}.`,
         faces: faces => settled($.model, faces, chatId, oldId, line),
       })
@@ -2827,6 +2881,8 @@ const applyLive = (
           })),
       })
     }
+    case 'Rules':
+      return WritingRules.ruleChanged($, event.chatId)
     case 'Preview': {
       const { face } = event
       const next = $.evolve({
@@ -3664,10 +3720,15 @@ const toSent = (
   $: Component.Step<Model, Message, never>,
   id: string,
 ): Component.Step<Model, Message, never> => {
+  if (!Option.contains($.model.maybeOpenChatId, id)) {
+    return $
+  }
   const left =
     !$.model.threadAtEnd ||
     $.model.faces.find(face => face.id === id)?.newer !== undefined
-  return left && Option.contains($.model.maybeOpenChatId, id) ? toNewest($) : $
+  // Having answered, nothing before the answer is unread.
+  const answered = $.evolve({ unreadMark: Option.none() })
+  return left ? toNewest(answered) : answered
 }
 
 const addSentLine = (
@@ -3752,6 +3813,7 @@ const toNewest = (
     jump: Option.none(),
     endNonce: nonce => nonce + 1,
     threadAtEnd: true,
+    unreadMark: Option.map(mark => ({ ...mark, opensHere: false })),
   })
   if (
     face?.newer === undefined ||
@@ -3811,6 +3873,8 @@ export const update = AppDef.update({
   ...OwnBio.ownBioUpdates,
   // What goes through the phone's carrier (carriage.ts).
   ...Carriage.carriageUpdates,
+  // What may be written in the open chat (writing.ts).
+  ...WritingRules.writingUpdates,
   // The composer's attach menu (attachMenu.ts).
   ...Attach.attachUpdates,
   // The camera, and the files about to be sent (cameraView.ts,
@@ -3884,16 +3948,24 @@ export const update = AppDef.update({
     if (model.status === 'Busy') {
       return $
     }
+    // From the QR code, or back from the code or the password to put the
+    // number right: the login under way is given up, and the number stays in
+    // its field.
+    const { login } = model
+    const begun =
+      login._tag === 'Qr' || login._tag === 'Code' || login._tag === 'Password'
+        ? login.id
+        : undefined
     const next = $.evolve({
       authEntry: 'Phone',
       passkeyNote: false,
       error: '',
-      login: model.login._tag === 'Qr' ? Login.Editing() : model.login,
+      answer: Redacted.make(''),
+      login: begun === undefined ? login : Login.Editing(),
     })
-    if (!model.fixturePreview && model.login._tag === 'Qr') {
-      return next.run(Disconnect.make({ id: model.login.id }))
-    }
-    return next
+    return begun === undefined || model.fixturePreview
+      ? next
+      : next.run(Disconnect.make({ id: begun }))
   },
   ClickedPasskey: $ => $.evolve({ passkeyNote: true }),
   ClickedTheme: $ => {
@@ -3942,16 +4014,13 @@ export const update = AppDef.update({
     if (
       model.fixturePreview ||
       model.status === 'Busy' ||
-      (model.login._tag !== 'Code' && model.login._tag !== 'Password')
+      !asksAnswer(model.login)
     ) {
       return $
     }
     if (Redacted.value(model.answer).trim() === '') {
       return $.evolve({
-        error:
-          model.login._tag === 'Password'
-            ? 'Enter your password'
-            : 'Enter the code',
+        error: nothingTyped[model.login._tag],
       })
     }
     return $.evolve({
@@ -3962,7 +4031,7 @@ export const update = AppDef.update({
       SubmitAnswer.make({
         id: model.login.id,
         answer: model.answer,
-        password: model.login._tag === 'Password',
+        step: model.login._tag,
       }),
     )
   },
@@ -4142,13 +4211,6 @@ export const update = AppDef.update({
           ),
         )
   },
-  // Calls are not implemented: the button says so.
-  ClickedCall: $ =>
-    $.evolve({
-      notice: 'Calls are not supported in this app yet',
-      headerMenuOpen: false,
-      autoDeleteOpen: false,
-    }),
   ClickedEmoji: $ =>
     $.evolve({
       composerTool: tool => (tool === 'Closed' ? 'Emoji' : 'Closed'),
@@ -4765,17 +4827,28 @@ export const update = AppDef.update({
     // Downloaded link media shows as the tab's own items (linkMedia.ts).
     const lines = sharedItems(tab, page)
     const items = more ? [...current.items, ...lines] : lines
-    return loadLineAssets(
-      $.evolve({
-        profile: Option.some({
-          ...withoutNext(current),
-          items,
-          status: 'Loaded' as const,
-          ...(next === undefined ? {} : { next }),
+    const { selectedAccountId } = $.model
+    // A GIF plays in its bubble, so its still is not asked for there; the
+    // grid shows stills.
+    return loadFiles(
+      loadLineAssets(
+        $.evolve({
+          profile: Option.some({
+            ...withoutNext(current),
+            items,
+            status: 'Loaded' as const,
+            ...(next === undefined ? {} : { next }),
+          }),
         }),
-      }),
-      $.model.selectedAccountId,
-      lines,
+        selectedAccountId,
+        lines,
+      ),
+      selectedAccountId,
+      lines.map(({ media }) =>
+        media?.kind === 'animation' && media.thumbFileId !== undefined
+          ? { fileId: media.thumbFileId, mime: 'image/jpeg' }
+          : undefined,
+      ),
     )
   },
   FailedSharedMedia: ($, { chatId, tab }) =>
@@ -5236,8 +5309,8 @@ export const update = AppDef.update({
       return $
     }
     return $.evolve({
-      login:
-        result._tag === 'Code' ? Login.Code(result) : Login.Password(result),
+      // A step of the login is what the network answered.
+      login: result,
       status: 'Ready',
       error: '',
     })
@@ -5293,6 +5366,9 @@ export const update = AppDef.update({
         $,
       )
     const next = Outgoing.turnedUp(claimed, id, lines).evolve({
+      unreadMark: Option.map(mark =>
+        mark.chatId === id ? markPage(mark, lines) : mark,
+      ),
       pinnedBar: bar =>
         older === true
           ? bar
@@ -5414,8 +5490,18 @@ export const update = AppDef.update({
   ScrolledThread: (step, { id, first, atEnd }) => {
     const { model } = step
     // Away from the newest, buttons to the first and newest message show.
+    // Its end once seen, the thread follows new messages, no longer kept
+    // where the unread ones begin.
     const $ =
-      model.threadAtEnd === atEnd ? step : step.evolve({ threadAtEnd: atEnd })
+      model.threadAtEnd === atEnd &&
+      !(atEnd && Option.exists(model.unreadMark, mark => mark.opensHere))
+        ? step
+        : step.evolve({
+            threadAtEnd: atEnd,
+            unreadMark: Option.map(mark =>
+              atEnd ? { ...mark, opensHere: false } : mark,
+            ),
+          })
     const face = model.faces.find(item => item.id === id)
     if (
       first > OLDER_THRESHOLD ||
@@ -5582,6 +5668,9 @@ export const update = AppDef.update({
             onSome: j => j.nonce + 1,
           }),
         }),
+      // Its place is counted back from the newest message, which the thread
+      // has left.
+      unreadMark: Option.filter(mark => mark.messageId !== undefined),
     })
     return markOpenRead(
       loadLineAssets(next, $.model.selectedAccountId, lines),
@@ -6295,6 +6384,12 @@ export const update = AppDef.update({
       return $
     }
     const chatId = model.maybeOpenChatId.value
+    if (!WritingRules.takes(model, chatId, 'Stickers')) {
+      return $.evolve({ notice: WritingRules.refusal('Stickers') })
+    }
+    if (WritingRules.mustWait(model, chatId)) {
+      return $
+    }
     const replyTo = replyFor(model, chatId)
     return $.evolve({
       composerTool: 'Closed',
@@ -6735,6 +6830,7 @@ export const initialModel: Model = {
   stories: initialStories(),
   ownPhotos: Option.none(),
   carrierTexts: {},
+  writing: WritingRules.noWriting,
   ownBio: Option.none(),
   chatInfos: {},
   profile: Option.none(),
@@ -6794,6 +6890,7 @@ export const initialModel: Model = {
   shownEarlier: [],
   threadAtEnd: true,
   endNonce: 0,
+  unreadMark: Option.none(),
   jump: Option.none(),
   seeking: Option.none(),
   settings: { ghost: false, ghostChats: [], streamer: false },
@@ -6956,6 +7053,9 @@ export const backMessage = (model: Model): Option.Option<Message> => {
   if (Option.isSome(model.people.question)) {
     return Option.some(Message.ClosedPersonQuestion())
   }
+  if (Option.isSome(model.people.deletingRequest)) {
+    return Option.some(Message.ClosedDeleteRequest())
+  }
   if (Option.isSome(model.people.newGroup)) {
     return Option.some(Message.ClosedNewGroup())
   }
@@ -7096,6 +7196,7 @@ export const view = (h: Html.H<Message>, model: Model) =>
             Overlays.deleteChatDialog(model, h),
             PeopleView.newGroupDialog(model, h),
             PeopleView.personQuestion(model, h),
+            PeopleView.deleteRequestDialog(model, h),
             Forward.forwardPicker(model, h),
             Forward.forwardTray(model, h),
             Overlays.packDialog(model, h),
@@ -7471,9 +7572,7 @@ const noticeSubscription = (model: Model) =>
 export const subscriptions = ({ model }: { readonly model: Model }) => {
   const id = model.fixturePreview
     ? ''
-    : model.login._tag === 'Qr' ||
-        model.login._tag === 'Code' ||
-        model.login._tag === 'Password'
+    : model.login._tag === 'Qr' || asksAnswer(model.login)
       ? model.login.id
       : (networkLoginId(model.login) ?? '')
   const typing = [
@@ -7481,6 +7580,7 @@ export const subscriptions = ({ model }: { readonly model: Model }) => {
     ...liveSubscriptions(model),
     ...Duplicates.extrasSubscription(model),
     ...tickSubscription(model),
+    ...WritingRules.writingSubscriptions(model),
     ...searchSubscriptions(model),
     ...SenderSearch.memberSearchSubscriptions(model),
     ...noticeSubscription(model),

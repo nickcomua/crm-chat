@@ -118,6 +118,7 @@ Given, where it waits for that state.
 | `A is not in the channel {text}` | A leaves the channel first if it is in it | the mock has A outside the channel |
 | `A is in the channel {text}` | A joins by the channel's public link first if it is not in it | the mock has A in the channel |
 | `A is logged out` | no saved session for A in the run's data directory | the shell opens on the login page |
+| `A's account logs in by e-mail, with no address yet` | the account of `login.email` is used | the mock asks for an e-mail address after the number, and sends the code there |
 | `A's account has a password` | the test account with a two-step password is used | the mock asks for a password after the code |
 | `A is online` | `restore()`, then `connection(A)` until `Ready` | the shell open with A logged in; the Connection status gone |
 | `A goes offline` | `close()`; the client dropped, its data kept | close the shell |
@@ -209,6 +210,10 @@ Given, where it waits for that state.
 | `A is asked for a code` | `AuthStep::Code` | a code field |
 | `A enters a wrong code` / `A enters the code it was sent` | `submit(id, Code(..))`; the real code is read from A elsewhere (Telegram's service chat) | type it |
 | `A is asked for a code again, told it was wrong` | `AuthStep::Code` with an error | the code field again, with the error |
+| `A is asked for its e-mail address` / `... again, told it was wrong` | `AuthStep::Email` (with an error) | the e-mail field (with the error) |
+| `A enters a wrong e-mail address` / `A enters its e-mail address` | `submit(id, Email(..))`: `nobody`, or `login.email.address` | type it |
+| `A is asked for the code sent to its e-mail address` / `... again, told it was wrong` | `AuthStep::EmailCode` (with an error) | the e-mail code field, and the address with most of it hidden (with the error) |
+| `A enters a wrong code from its e-mail` / `A enters the code sent to its e-mail address` | `submit(id, Code(..))`; the real code is read from the file `login.email.code_file` | type it |
 | `A is asked for its password` / `... again, told it was wrong` | `AuthStep::Password` (with an error) | the password field (with the error) |
 | `A enters a wrong password` / `A enters its password` | `submit(id, Password(..))` | type it |
 | `A is asked to open the network's login page` | `AuthStep::Window` (`login_page()`) | the shell's login window opens |
@@ -451,7 +456,7 @@ muted scenarios use messages without mentions.
 | `A sees the newest post of the channel {text}` | the resolved link names that post | the post shows highlighted |
 | `A is shown the title {text} and its member count` | the invite's title and count | "Channel · N subscribers" |
 | `A is told the invite link is broken or has expired` | `resolve` answers "invalid" | "This invite link is broken or has expired." |
-| `A cannot write in the channel {text}` | the chat's permissions: no send | "Replies are off", no message field |
+| `A cannot write in the channel {text}` | the chat's permissions: no send | "Only admins can write here", no message field |
 | `the channel {text} is in the chat list` / `is not in the chat list` | the row in `chat_previews(A)` | the row |
 | `the topic {text} of the forum {text} shows {n} unread`, `the preview of the topic ...` | `Forums` topic row | the topic's row |
 | `B is among the people A found` | a person of B's name among `find_people`'s answer | B's card among the network's results |
@@ -509,6 +514,24 @@ to see A's bio.
 | `the profile of {chat} says {text}` | `Profiles::chat_profile`, else `People::person_of_chat` | the chat's profile shows it, once, its emoji as pictures |
 | `the description of {chat} is {text}` / `the old description of {chat} is put back` | `Profiles::set_description` by A, who needs the right to | the mock's `set_description` as B |
 
+## What may be written where
+
+`scenarios/rights.feature`. A's own rights are what is checked, so B owns the
+channel and the group: the network half makes `Quiet group` with B's account
+and B deletes it at the end; the mock has one made by `own_group`. Where the
+network has `writeRules`, `A cannot write in the channel {text}` reads them
+too.
+
+| Step | Network half | UI half |
+|---|---|---|
+| `B makes A an admin of the channel {text} who may post` / `B makes A a plain member of the channel {text}` | B's `Moderation::set_role`; then A's `WriteRules::write_rule` follows | the mock's `role` |
+| `A is a plain member of B's group {text}` | B's `GroupAdmin::create_group` with A | the mock's `own_group` |
+| `B lets only admins write in the group {text}` / `B lets everyone write …` / `B lets nobody send photos …` | B's `Moderation::set_refused` | the mock's `refused` |
+| `B sets slow mode of {n} seconds in the group {text}` | B's `Moderation::set_slow_mode`; on Telegram a small group becomes another chat | the mock's `slow_mode` |
+| `A cannot write in the group {text}` | the rule and the chat's row are closed, and a message is refused | "Only admins can write here" in the composer's place |
+| `A cannot send a {kind} to {chat}` | the rule refuses that kind and no other thing | a dropped photo: "Photos are not allowed here" |
+| `A has to wait before the next message in the group {text}` / `A may write again in the group {text}` | `WriteRule::next_at` | the countdown in the Send button's place, and it gone |
+
 ## Capability tags
 
 The network half runs a scenario or feature tagged `@late` after the others,
@@ -560,6 +583,7 @@ From the vocabulary:
 | `profilePhotos` | someone's profile photos (a group's too), large | `ProfilePhotos` |
 | `ownBio` | see and change A's own bio | `OwnBio` |
 | `carrierTexts` | messages that go through the phone's carrier (SMS, MMS), only once A allows it | `CarrierTexts` |
+| `speechToText` | turn a voice or round video message into text on the network's own servers | `SpeechToText` |
 | `stories` | the stories of the people the account sees, watched unseen; reply and react | `Stories` |
 | `posts` | the posts on someone's profile | `Posts` |
 | `savedMessages` | A's own notes (Saved Messages, "Message yourself") | `SavedMessages` |
@@ -576,6 +600,8 @@ From the vocabulary:
 | `roundVideo` | send round video messages | `sendable` has `VideoNote` |
 | `push` | take a Web Push address and push to it | `Network::pushes` |
 | `deleteChat` | delete a chat (for the other side too where the row says it can), leave a group | `DeleteChats` |
+| `writeRules` | say what this account may write in a chat: nothing, not this kind, slow mode's wait | `WriteRules` |
+| `moderation` | change what others may do in a group or channel: make an admin, limit, remove, slow mode | `Moderation` |
 | `groupAdmin` | make a group with chosen people, leave it, delete one A owns | `GroupAdmin` |
 | `people` | find people, ask to be friends, follow, block, answer those who ask, a chat with anyone | `People` |
 
@@ -603,6 +629,7 @@ Also in the vocabulary, for behaviour and for the test environment:
 | `deleteForBoth` | the network can delete the chat with B for B too (Telegram; WhatsApp deletes a chat for this account only) |
 | `spareLogin` | the run may lose a session of A: it makes a spare one (`approveLogin` from a second session), or the configuration says `allow_logout` |
 | `loginPhone` | the test configuration has a phone number to log in by (`login.phone`), whose code the run can read |
+| `loginEmail` | the test configuration has an account whose login asks for an e-mail address (`login.email`), and someone who reads its mailbox |
 | `chatTimer` | B's account in the test can set the chat's timer for new messages, and B's app shows when a message goes (WhatsApp, where the sender puts the timer on each message) |
 | `albumMessages` | each photo of an album is a message of its own, counted unread (Telegram; on Discord an album is one message) |
 | `mixedFiles` | one message can hold files of different kinds (Discord) |

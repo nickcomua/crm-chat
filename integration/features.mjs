@@ -2593,7 +2593,7 @@ try {
     // Joining chats and Telegram's links (web/src/join.ts; crates/telegram's
     // join.rs). B sends links into the chat with A; tapped, they open in the
     // app. A public channel A is not in opens with Join channel in place of
-    // "Replies are off"; joined, it is read-only and listed, and its menu's
+    // "Only admins can write here"; joined, it is read-only and listed, and its menu's
     // Leave channel leaves it again. A post link opens the channel at the
     // post. An invite link to B's own private channel ("crm-chat join test",
     // created once) shows what it leads to; Join channel joins and opens it,
@@ -2602,7 +2602,7 @@ try {
     await toNewest()
     const chatMenuButton = page.getByRole('button', { name: 'Chat menu', exact: true })
     const joinButton = page.getByRole('button', { name: 'Join channel', exact: true })
-    const repliesOff = page.getByText('Replies are off', { exact: true })
+    const repliesOff = page.getByText('Only admins can write here', { exact: true })
     const sameTitle = (title, want) =>
       title.includes(want.replace(/[\p{Extended_Pictographic}\u{FE0F}]/gu, '').replace(/\s+/g, ' ').trim())
     const memberOf = async link =>
@@ -2660,13 +2660,13 @@ try {
       if (wasMember === 'true') {
         note('join: A is in every channel listed, so Join is not reachable here')
         check(
-          'a channel A is in opens read-only: "Replies are off"',
+          'a channel A is in opens read-only: "Only admins can write here"',
           await waitFor(async () => (await repliesOff.count()) > 0, 15_000),
         )
       } else if (opened) {
         const offered = await waitFor(async () => (await joinButton.count()) === 1, 15_000)
         check(
-          'not joined, it has Join channel in place of "Replies are off", and no message field',
+          'not joined, it has Join channel in place of "Only admins can write here", and no message field',
           offered && (await repliesOff.count()) === 0 && (await composer.count()) === 0,
         )
         await shot('51-join-public.png')
@@ -2676,7 +2676,7 @@ try {
             async () => (await joinButton.count()) === 0 && (await repliesOff.count()) > 0,
             30_000,
           )
-          check('Join channel joins: Join goes and the channel is read-only ("Replies are off")', joined)
+          check('Join channel joins: Join goes and the channel is read-only ("Only admins can write here")', joined)
           if (await menuButton.isVisible()) {
             check(
               'the joined channel is in the chat list',
@@ -3256,36 +3256,13 @@ try {
   }
 
   if (runs('chatactions')) {
-    // The open chat's Call button and its menu's Auto-delete (main.ts,
+    // The open chat's header and its menu's Auto-delete (main.ts,
     // shellView.ts; crates/telegram/src/chats.rs). Delete chat and Log out
     // are left alone: the test accounts are shared.
     await toNewest()
 
-    // Call: a notice that calls are not supported, and nothing else.
-    const dialogs = page.locator('[role=dialog], dialog')
-    const dialogsBefore = await dialogs.count()
-    const keyBefore = await newestKey()
-    const errorsBefore = (await pageErrors()).length
-    await page.getByRole('button', { name: 'Call', exact: true }).click()
-    const callNotice = page
-      .locator('button[role=status]')
-      .filter({ hasText: 'Calls are not supported in this app yet' })
-    check('Call says calls are not supported yet', await waitFor(async () => (await callNotice.count()) > 0, 5_000))
-    await shot('30-call.png')
-    const after = {
-      dialogs: (await dialogs.count()) - dialogsBefore,
-      sameNewest: (await newestKey()) === keyBefore,
-      chatOpen: await composer.isVisible(),
-      // On a phone: no other app (a dialer) took the screen.
-      leftApp: page.target === 'android' ? await page.leftApp(3_000) : false,
-      errors: (await pageErrors()).slice(errorsBefore).map(event => redact(event.text).slice(0, 160)),
-    }
-    check(
-      'Call does nothing else: no dialog, no message, no error, the chat stays open',
-      after.dialogs === 0 && after.sameNewest && after.errors.length === 0 && after.chatOpen && !after.leftApp,
-      JSON.stringify(after),
-    )
-    check('the notice goes by itself', await waitFor(async () => (await callNotice.count()) === 0, 10_000))
+    // No network's client here calls: nothing offers to.
+    check('Nothing offers a call', (await page.getByRole('button', { name: 'Call', exact: true }).count()) === 0)
 
     // Auto-delete: 1 day, as B sees it too (a private chat shares its
     // timer), then Off again; Off is put back even when a step fails.
@@ -3677,15 +3654,15 @@ try {
       // One A has not joined has Join channel there instead (join.ts).
       const bottom =
         member === 'true'
-          ? (await page.getByText('Replies are off', { exact: true }).count()) > 0
+          ? (await page.getByText('Only admins can write here', { exact: true }).count()) > 0
           : await waitFor(
               async () => (await page.getByRole('button', { name: 'Join channel', exact: true }).count()) === 1,
               15_000,
             )
       check(
         member === 'true'
-          ? 'the channel opens read-only: "Replies are off", no message field'
-          : 'the channel, not joined, opens with Join channel in place of "Replies are off", no message field',
+          ? 'the channel opens read-only: "Only admins can write here", no message field'
+          : 'the channel, not joined, opens with Join channel in place of "Only admins can write here", no message field',
         opened && (await composer.count()) === 0 && bottom,
       )
       await shot('38-forward-channel.png')
