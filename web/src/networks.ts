@@ -292,6 +292,8 @@ export const FEATURES = [
   'pollPhotos',
   // Bots' buttons, keyboards and commands.
   'bots',
+  // Their commands are run, not sent, and take named things.
+  'runCommands',
   // Who has read a message, and when.
   'readBy',
   // A star on a message, and the list of those that have one.
@@ -387,6 +389,7 @@ const ownFeatures: Readonly<Record<Network, ReadonlyArray<Feature>>> = {
         'keepMessages',
         'ownNames',
         'groupEvents',
+        'runCommands',
         // Its reactions are a list of its own.
         'anyReaction',
       ].includes(feature),
@@ -534,6 +537,8 @@ const ownFeatures: Readonly<Record<Network, ReadonlyArray<Feature>>> = {
     'devices',
     'ownDetails',
     'blockedList',
+    'bots',
+    'runCommands',
   ],
   // Signal: voice messages, and this account's own bio (its "about").
   // Muting, pinning and archiving stay on the phone.

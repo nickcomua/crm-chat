@@ -105,6 +105,7 @@ pub const COMMANDS: &[&str] = &[
     "bot_menu",
     "chat_keyboard",
     "start_bot",
+    "run_command",
     "read_by",
     "set_starred",
     "starred",
@@ -436,6 +437,11 @@ async fn call(n: &dyn Network, command: &str, a: &Args<'_>) -> Result<Value> {
                     &a.chat()?,
                     &a.opt::<String>("start")?.unwrap_or_default(),
                 )
+                .await?,
+        ),
+        "run_command" => json(
+            has(n.bots(), v::RUN_COMMANDS)?
+                .run_command(&a.id()?, &a.chat()?, &a.text("text")?)
                 .await?,
         ),
         "read_by" => json(

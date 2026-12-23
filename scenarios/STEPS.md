@@ -767,6 +767,9 @@ From the vocabulary:
 | `anyReaction` | any emoji as a reaction | `any_reaction` |
 | `streaming` | give a file in pieces, for playing while it comes | `Streaming` |
 | `gifs` | saved GIFs and searching for others | `Gifs` |
+| `bots` | buttons and menus under a bot's messages | `Bots` |
+| `startBots` | a bot started with Start, with its commands in a menu | `Bots::starts` |
+| `runCommands` | a bot's command filled in and run, as one call | `Bots::runs_commands` |
 | `quoteReplies` | answer a part of a message | `quotes_parts` |
 | `replyElsewhere` | answer in another chat | `replies_elsewhere` |
 | `muteFor` | mute a chat for a time | `Mute::for_a_time` |

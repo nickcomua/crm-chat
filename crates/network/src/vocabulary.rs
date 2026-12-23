@@ -136,6 +136,8 @@
 //! | `openPolls` | [`Polls::open_polls`](crate::Polls::open_polls) | yes |
 //! | `pollPhotos` | [`Polls::poll_photos`](crate::Polls::poll_photos) | yes |
 //! | `bots` | [`Bots`](crate::Bots) | yes |
+//! | `startBots` | [`Bots::starts`](crate::Bots::starts) | |
+//! | `runCommands` | [`Bots::runs_commands`](crate::Bots::runs_commands) | yes |
 //! | `readBy` | [`Readers`](crate::Readers) | yes |
 //! | `starMessages` | [`Stars`](crate::Stars) | yes |
 //! | `linkCard` | [`LinkCards`](crate::LinkCards) | yes |
@@ -331,6 +333,8 @@ pub const JUMP_TO_DATE: &str = "jumpToDate";
 pub const OPEN_POLLS: &str = "openPolls";
 pub const POLL_PHOTOS: &str = "pollPhotos";
 pub const BOTS: &str = "bots";
+pub const START_BOTS: &str = "startBots";
+pub const RUN_COMMANDS: &str = "runCommands";
 pub const READ_BY: &str = "readBy";
 pub const STAR_MESSAGES: &str = "starMessages";
 pub const LINK_CARD: &str = "linkCard";
@@ -540,6 +544,8 @@ pub const ALL: &[&str] = &[
     OPEN_POLLS,
     POLL_PHOTOS,
     BOTS,
+    START_BOTS,
+    RUN_COMMANDS,
     READ_BY,
     STAR_MESSAGES,
     LINK_CARD,
@@ -695,6 +701,7 @@ pub const PAGE_FEATURES: &[&str] = &[
     OPEN_POLLS,
     POLL_PHOTOS,
     BOTS,
+    RUN_COMMANDS,
     READ_BY,
     STAR_MESSAGES,
     LINK_CARD,
@@ -934,6 +941,11 @@ impl Capabilities {
                 network.polls().is_some_and(|p| p.poll_photos()),
             ),
             (BOTS, network.bots().is_some()),
+            (START_BOTS, network.bots().is_some_and(|bots| bots.starts())),
+            (
+                RUN_COMMANDS,
+                network.bots().is_some_and(|bots| bots.runs_commands()),
+            ),
             (READ_BY, network.readers().is_some()),
             (STAR_MESSAGES, network.stars().is_some()),
             (LINK_CARD, network.link_cards().is_some()),

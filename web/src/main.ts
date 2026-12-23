@@ -1769,6 +1769,12 @@ export const sendDraft = (
   if (WritingRules.mustWait(model, chatId)) {
     return $
   }
+  // A bot's command is run, not sent.
+  const ran =
+    options?.schedule === undefined ? Bots.runDraft($, chatId, text) : undefined
+  if (ran !== undefined) {
+    return ran
+  }
   const answered = Replying.replyArgs(model, chatId)
   const how = { ...withLinkChoice(model, options), ...answered.options }
   const before = Unsent.alike(
@@ -4878,8 +4884,10 @@ export const update = AppDef.update({
         : {}),
     }),
   UpdatedDraft: ($, { value, caret }) =>
-    Suggest.suggest(
-      $.evolve({ draft: value, caret: Option.fromUndefinedOr(caret) }),
+    Bots.typedCommand(
+      Suggest.suggest(
+        $.evolve({ draft: value, caret: Option.fromUndefinedOr(caret) }),
+      ),
     ),
   ClickedPhoneLogin: $ => startLogin($, false),
   ClickedQrLogin: $ =>

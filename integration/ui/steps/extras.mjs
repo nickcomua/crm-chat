@@ -65,6 +65,25 @@ export const extrasSteps = [
     'B is a bot that says it does {text}',
     async (w, a) => w.peer('b', 'be_bot', { menu: { start: true, about: a.text(0), commands: [{ command: '/help', about: 'What I do' }] } }),
   ],
+  [
+    'B is a bot that bans the {text} it is given',
+    async (w, a) =>
+      w.peer('b', 'be_bot', { menu: { commands: [{ command: '/ban', about: 'Sends someone away', options: [{ name: a.text(0), about: 'Who', required: true }] }] } }),
+  ],
+  [
+    'A begins the command {text} and picks it',
+    async (w, a) => {
+      await w.type('/')
+      await w.page.getByRole('listbox', { name: 'Commands' }).getByRole('option', { name: a.text(0) }).click()
+    },
+  ],
+  [
+    'A ends the command with {text}',
+    async (w, a) => {
+      await w.page.keyboard.type(a.text(0))
+      await w.page.keyboard.press('Enter')
+    },
+  ],
   ['A taps Start', async w => w.page.locator('.tg-start-bot').click()],
   [
     "A opens the bot's commands and picks {text}",

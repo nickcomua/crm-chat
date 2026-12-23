@@ -15,6 +15,7 @@
 //! network contract (`crm-chat-network`).
 
 pub mod account;
+pub mod bots;
 pub mod client;
 pub mod embeds;
 pub mod error;

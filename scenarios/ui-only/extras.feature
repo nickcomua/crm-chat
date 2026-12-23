@@ -29,7 +29,15 @@ Feature: What some messages carry besides text and media
     When A taps "Site" under "More here"
     Then A is asked whether to open "https://bots.example/start"
 
-  @needs:bots
+  @needs:runCommands
+  Scenario: A bot's command is filled in and run
+    Given B is a bot that bans the "user" it is given
+    And A has the chat with B open
+    When A begins the command "/ban" and picks it
+    And A ends the command with "Ann"
+    Then A sees "Done: /ban user:Ann" from B in the chat with B
+
+  @needs:bots @needs:startBots
   Scenario: A bot is started, and its commands and keyboard are used
     Given B is a bot that says it does "I count apples"
     And A has the chat with B open

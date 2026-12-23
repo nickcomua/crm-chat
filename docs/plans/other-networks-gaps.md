@@ -169,29 +169,29 @@ Our own client with a normal user's login. See the section on risk below.
 
 | # | Feature | In the real app | Ours now | How | Trait | Size | Risk | Use |
 |---|---|---|---|---|---|---|---|---|
-| D1 | Formatting, names and emoji in texts | **Bold**, @Ann, #channel, server emoji | Raw: `**bold**`, `<@123…>`, `<:name:123…>` (`entities` is empty) | ours; the names are in what we already receive | entities, `CustomEmojis` | M | none | A |
-| D2 | Link cards and bots' cards | Shown | Not read; a card alone looks empty | in the message already | existing preview; cards from [T2] | M | none | A |
-| D3 | Lines such as "Ann joined", "pinned a message", "missed call" | Grey lines | Kind of message is not looked at | in the message already | new: service lines, [L] | S | none | A |
-| D4 | Who is online, own status | Dots, "playing…", custom text | None | the connection sends it | `OnlineStatus` | M | low if only for what is on screen | A |
+| D1 | Formatting, names and emoji in texts | **Bold**, @Ann, #channel, server emoji | Done [N]: formatting, names, channels, times, server emoji (not checked live) | ours; the names are in what we already receive | entities, `CustomEmojis` | M | none | A |
+| D2 | Link cards and bots' cards | Shown | Done [N]: both; a video plays on the site it is from (not checked live) | in the message already | existing preview; cards from [T2] | M | none | A |
+| D3 | Lines such as "Ann joined", "pinned a message", "missed call" | Grey lines | Done [N] (not checked live) | in the message already | new: service lines, [L] | S | none | A |
+| D4 | Who is online, own status | Dots, "playing…", custom text | Done [N]: dots and own status, custom text and what someone plays included (not checked live) | the connection sends it | `OnlineStatus` | M | low if only for what is on screen | A |
 | D5 | Search | In a chat or server, by person, kind, date | Done [G2] by words and by person, on Enter: a chat, a server from inside it, every DM at once. Not checked live. By kind and date: no | site: `messages/search` | `Search`, [T2] | M | one search per press of Enter, not per letter | A |
-| D6 | Jump to an old message | Yes | None beyond what is loaded | documented: messages around an id | `Jump` | S | low | A |
-| D7 | Mute a server or a channel, for a time | Yes, and "only mentions" | A direct chat, for good | site | `Mute`, extended | M | low | A |
-| D8 | All server emoji, who reacted | Full picker, names | Seven fixed ones; no names | site: reactions list | `CustomEmojis`, [T1] | M | low | B |
-| D9 | "@" suggestions | Yes | None | those already seen: ours; others: a search on the connection | [T1] | M | reading many members raises risk: seen ones only | B |
-| D10 | Bots: buttons and slash commands | Yes | None | site: `interactions` | bot buttons from [T2]; commands new | M buttons, L commands | middle: exact form is checked | B |
+| D6 | Jump to an old message | Yes | Done [G2] with D5 (not checked live) | documented: messages around an id | `Jump` | S | low | A |
+| D7 | Mute a server or a channel, for a time | Yes, and "only mentions" | Done [N]: servers, channels and chats, for a time, only mentions (not checked live) | site | `Mute`, extended | M | low | A |
+| D8 | All server emoji, who reacted | Full picker, names | Done [N]: both; emoji of other servers only as Nitro allows (not checked live) | site: reactions list | `CustomEmojis`, [T1] | M | low | B |
+| D9 | "@" suggestions | Yes | Done [N]: those already seen (not checked live) | those already seen: ours; others: a search on the connection | [T1] | M | reading many members raises risk: seen ones only | B |
+| D10 | Bots: buttons and slash commands | Yes | Done [N]: buttons, menus with one choice, commands typed after `/`. Not: forms a bot opens, files or channels in a command, menus for several choices or for people (not checked live) | site: `interactions` | bot buttons from [T2]; commands new | M buttons, L commands | middle: exact form is checked | B |
 | D11 | Voice channels and calls | The heart of Discord | None | protocol, encrypted end to end; no library checked | new: calls | L | middle to high: one more thing that must match | A |
-| D12 | Notifications while the app is closed | Phone push | None | site registers devices; the rest unknown | `pushes` | M | middle | A |
-| D13 | Pins in servers, moderators' delete | By right | Pins in direct chats and groups; own messages only | same calls as now, with a check of rights | `MessagePins`, `Deletes` | S | low | C |
-| D14 | Silent message | `@silent` | None | documented flag | `silent` | S | low | C |
-| D15 | GIF panel | Search, favourites | GIF files only | site: `gifs/search`, `gifs/trending` | [T1] | M | low | B |
-| D16 | Start a thread or a forum post | Yes | Reading and answering only | documented | `Forums` | S | low | B |
-| D17 | Server members, roles, own nickname | A side list | None | site and connection | [L] | M | middle: member lists are what scrapers read | C |
-| D18 | Join and leave a server | By invite | None | site: `invites` | `Joining` | S | **high to join** (often asks for a captcha), low to leave | C |
-| D19 | Message requests | A separate folder | None | site: message requests | `Requests` | S | low | C |
-| D20 | Inbox of mentions, saved messages | Both | None | site: `mentions`, `saved-messages` | `SavedMessages`, new | S | low | C |
-| D21 | Own name and picture, devices, blocked people | Yes | Bio only | site: `auth/sessions` and others | `OwnPhotos`, [T3] | M | middle: changes to an account may ask for the password | C |
-| D22 | Scheduled messages | In the site's scripts, listed as a Nitro extra | None | site: `scheduled-messages` | `Scheduling` | S | low | C |
-| D23 | Notes on people, server events | Yes | None | site | new | S each | low | D |
+| D12 | Notifications while the app is closed | Phone push | Not possible as far as found: the site's scripts name device endpoints only and no web push, and the phone's push needs Discord's own sender | site registers devices; the rest unknown | `pushes` | M | middle | A |
+| D13 | Pins in servers, moderators' delete | By right | Done [N], shown by right (not checked live) | same calls as now, with a check of rights | `MessagePins`, `Deletes` | S | low | C |
+| D14 | Silent message | `@silent` | Done [N] (not checked live) | documented flag | `silent` | S | low | C |
+| D15 | GIF panel | Search, favourites | Done [N]: search, trending and favourites (not checked live) | site: `gifs/search`, `gifs/trending` | [T1] | M | low | B |
+| D16 | Start a thread or a forum post | Yes | Done [N] (not checked live) | documented | `Forums` | S | low | B |
+| D17 | Server members, roles, own nickname | A side list | Done: members [G2]; own nickname, silence, remove, ban, slow mode, what a channel refuses [N]. Giving roles: no (not checked live) | site and connection | [L] | M | middle: member lists are what scrapers read | C |
+| D18 | Join and leave a server | By invite | Done [N]. Not: servers with questions or rules to accept first, friends' invites, making a server (not checked live) | site: `invites` | `Joining` | S | **high to join** (often asks for a captcha), low to leave | C |
+| D19 | Message requests | A separate folder | Done [N] (not checked live) | site: message requests | `Requests` | S | low | C |
+| D20 | Inbox of mentions, saved messages | Both | Done [N]: both (not checked live) | site: `mentions`, `saved-messages` | `SavedMessages`, new | S | low | C |
+| D21 | Own name and picture, devices, blocked people | Yes | Done [N]. Changing the username: no. A login can be ended only where Discord said which one is this one (not checked live) | site: `auth/sessions` and others | `OwnPhotos`, [T3] | M | middle: changes to an account may ask for the password | C |
+| D22 | Scheduled messages | In the site's scripts, listed as a Nitro extra | The app's own Send later [N], which needs the app running. Discord's own: no, its form is unknown and it is a Nitro extra (not checked live) | site: `scheduled-messages` | `Scheduling` | S | low | C |
+| D23 | Notes on people, server events | Yes | Done [N]: both; events are listed and marked, not made (not checked live) | site | new | S each | low | D |
 
 ### Discord: what could not be built
 
@@ -281,6 +281,16 @@ Telegram's library alone, the other networks need their own part.
   (emoji of other servers, big files, scheduled messages) need the
   subscription; going round it is the surest way to lose the account.
   Streaming and activities: far beyond a chat client.
+  Scheduling on the network itself: the form of the call is unknown, and it is a
+  Nitro extra; the app's own Send later stands in, while the app runs.
+  Notifications while the app is closed: the site's scripts name endpoints for
+  phones only, there is no service worker and no web push, and a push to our
+  phone app would have to come from Discord's own sender.
+  Not offered: servers that ask questions or have rules to accept first,
+  invites from friends, making a server, giving roles, changing the username.
+  A login is ended only where Discord said which one is this one, so that this
+  one is never ended by mistake. Files of every kind (photos, videos, music)
+  are one right there: refusing one refuses all.
 
 ## Already there
 
