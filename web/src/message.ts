@@ -67,8 +67,8 @@ import {
 } from './telegram'
 import { topicMessages } from './topicSchema'
 import { unseenMessages } from './unseenSchema'
-import { videoSizeMessages } from './videoSizesSchema'
 import { UnsentText } from './unsentSchema'
+import { videoSizeMessages } from './videoSizesSchema'
 import { writingMessages } from './writingSchema'
 
 export const Secret = Schema.Redacted(Schema.String)
