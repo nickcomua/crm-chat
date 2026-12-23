@@ -1,0 +1,17 @@
+# The browser build (wasm32-unknown-emscripten) has tokio's channels and
+# nothing more of it. Nothing on an ARM machine builds that, so a use of the
+# rest would only show in CI.
+disallowed-methods = [
+    { path = "tokio::time::sleep", reason = "not in the browser build: crate::rt::sleep" },
+    { path = "tokio::time::sleep_until", reason = "not in the browser build: crate::rt::sleep" },
+    { path = "tokio::time::timeout", reason = "not in the browser build: crate::rt::timeout" },
+    { path = "tokio::time::timeout_at", reason = "not in the browser build: crate::rt::timeout" },
+    { path = "tokio::time::interval", reason = "not in the browser build: crate::rt::sleep in a loop" },
+    { path = "tokio::spawn", reason = "not in the browser build: crate::rt::detach" },
+    { path = "tokio::task::spawn_blocking", reason = "not in the browser build: crate::rt::blocking" },
+    { path = "tokio::runtime::Handle::current", reason = "not in the browser build: crate::rt::detach" },
+    { path = "tokio::runtime::Handle::try_current", reason = "not in the browser build: crate::rt::detach" },
+    { path = "tokio::runtime::Runtime::new", reason = "not in the browser build" },
+    { path = "tokio::runtime::Builder::new_multi_thread", reason = "not in the browser build" },
+    { path = "tokio::runtime::Builder::new_current_thread", reason = "not in the browser build" },
+]

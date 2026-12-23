@@ -1,6 +1,7 @@
 //! Opens TDLib, keeps it busy and ends the program while the receive thread
 //! still runs, as the app does when the person quits. For a loop that counts
 //! how often that ends in a crash; no account, no network.
+#[allow(clippy::disallowed_methods)]
 fn main() {
     let wait = std::env::args().nth(1).and_then(|ms| ms.parse().ok());
     let dir = std::env::temp_dir().join(format!("crm-chat-exit-{}", std::process::id()));
