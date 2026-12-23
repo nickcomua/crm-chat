@@ -229,6 +229,7 @@ impl Client {
         known.map_or_else(GroupRules::default, |server| GroupRules {
             refused: refused_by(server.everyone_in(channel).1),
             slow: server.slow(channel),
+            choices: [MemberRight::Text].into_iter().chain(ASKED).collect(),
         })
     }
 
