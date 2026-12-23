@@ -525,6 +525,17 @@ async fn world(network: &MockNetwork, op: &str, body: Value) -> Result<Value> {
             network.peer_b().protect(&place, on)?;
             json!({})
         }
+        "add_pack" => {
+            let pack: String = arg_or(&body, "pack", "test_pack".to_owned())?;
+            network.write(|state| {
+                if !state.world.packs.iter().any(|known| known.id == pack) {
+                    return Err(Error::new(format!("No sticker pack {pack}")));
+                }
+                state.world.installed.insert(pack);
+                Ok(())
+            })?;
+            json!({})
+        }
         "membership" => {
             let place = place(&body, "chat")?;
             let user: String = arg_or(&body, "user", A.to_owned())?;
