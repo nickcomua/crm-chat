@@ -92,6 +92,12 @@ mod web {
             }
             let client =
                 Client::open(DATABASE_ROOT.into()).map_err(|error| JsValue::from_str(&error))?;
+            // Before any account connects: the page tells of ghost mode later.
+            let kept = crm_chat_telegram::blocking(|| {
+                use crm_chat_share::ghost::{Rules, FILE};
+                Rules::read(&PathBuf::from(STICKERS).with_file_name(FILE))
+            });
+            client.ghosts().keep(kept.await.shared());
             CLIENT
                 .with(|cell| cell.set(Arc::new(client)))
                 .map_err(|_| JsValue::from_str("TDLib is already open"))?;

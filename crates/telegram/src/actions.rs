@@ -696,9 +696,10 @@ impl Client {
                 .await
                 .map_err(public_error)?;
             if let Some(last) = chat.last_message {
-                functions::view_messages(td_chat_id, vec![last.id], None, true, client_id)
-                    .await
-                    .map_err(public_error)?;
+                let viewed =
+                    functions::view_messages(td_chat_id, vec![last.id], None, true, client_id);
+                let telling = async { viewed.await.map_err(public_error) };
+                self.telling(id, chat_id, client_id, telling).await?;
             }
         }
         Ok(())
