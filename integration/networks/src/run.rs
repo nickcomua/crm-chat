@@ -5,8 +5,10 @@
 use std::path::{Path, PathBuf};
 use std::sync::atomic::AtomicUsize;
 use std::sync::{Arc, Mutex};
+use std::time::Duration;
 
 use anyhow::{anyhow, Context as _, Result};
+use crm_chat_core::Connection;
 use crm_chat_network::peer::NetworkRun;
 use crm_chat_network::{vocabulary, Capabilities, DialogKind, Network};
 use cucumber::gherkin;
@@ -63,6 +65,10 @@ pub async fn main() -> Result<bool> {
     let mut left_up = Vec::new();
     for entry in pick(&wanted, &root)? {
         let runs = prepare(&entry, &root).await?;
+        let watched = runs
+            .first()
+            .filter(|_| !entry.self_test)
+            .map(|run| tokio::spawn(stop_when_stopped(run.clone())));
         for run in &runs {
             outcomes.push(run_one(run.clone(), &dir, only.as_deref()).await);
         }
@@ -76,6 +82,9 @@ pub async fn main() -> Result<bool> {
             for (what, error) in crate::hands::take_down(run).await {
                 println!("  {what} was not taken down: {error}");
                 left_up.push(format!("{}: {what}", entry.name));
+            }
+            if let Some(watched) = &watched {
+                watched.abort();
             }
             // The accounts are left closed, their sessions written out.
             close(run).await;
@@ -106,6 +115,43 @@ pub async fn main() -> Result<bool> {
     }
     ok &= left_up.is_empty();
     Ok(ok)
+}
+
+/// Ends the whole run as soon as the network stops one of its accounts (a
+/// security check, a ban, a login it ended): nothing more may be asked for a
+/// test account then, not even to tidy up.
+async fn stop_when_stopped(run: Arc<Run>) {
+    loop {
+        let others = [Some(&run.b), run.elsewhere.as_ref(), run.third.as_ref()];
+        let accounts = others
+            .into_iter()
+            .flatten()
+            .map(|other| (&other.network, &other.id))
+            .chain([(&run.a, &run.a_id)]);
+        for (network, id) in accounts {
+            let Ok(state) = network.connection(id).await else {
+                continue;
+            };
+            if stopped(state) {
+                println!("\nSTOPPED: {} says {state:?} of account {id}", run.network);
+                let closing = close(&run);
+                let _ = tokio::time::timeout(Duration::from_secs(10), closing).await;
+                std::process::exit(3);
+            }
+        }
+        tokio::time::sleep(Duration::from_secs(2)).await;
+    }
+}
+
+fn stopped(state: Connection) -> bool {
+    matches!(
+        state,
+        Connection::ActionRequired
+            | Connection::LoggedOut
+            | Connection::Banned
+            | Connection::Refused
+            | Connection::Replaced
+    )
 }
 
 /// Closes every account a network's runs opened (they share them).
@@ -165,6 +211,20 @@ async fn pass(
                 let pause = std::env::var("CRM_CHAT_PAUSE").ok();
                 if let Some(seconds) = pause.and_then(|pause| pause.parse().ok()) {
                     tokio::time::sleep(std::time::Duration::from_secs(seconds)).await;
+                }
+            })
+        })
+        // One that failed without a network, or with B blocked, does not
+        // leave the next one so.
+        .after(|_, _, _, _, world| {
+            Box::pin(async {
+                let Some(world) = world else { return };
+                if world.network_lost {
+                    let _ = world.a.lose_network(&world.aid, false).await;
+                    let _ = world.a.network_changed(&world.aid).await;
+                }
+                if let Err(error) = steps::people::befriend_again(world).await {
+                    println!("  A and B are not friends again: {error:#}");
                 }
             })
         })

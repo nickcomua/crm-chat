@@ -119,7 +119,8 @@ fn clients() -> Vec<(Network, Handler)> {
 
 /// Telegram's contract commands with no command of their own in `lib.rs`:
 /// the shell answers them through Telegram's trait
-/// (`crm_chat_telegram::Telegram`), as the dispatcher does a registered
+/// (`crm_chat_telegram::Telegram`), beside the newer ones
+/// (`crm_chat_network::commands::COMMANDS`), as the dispatcher does a registered
 /// network's. Telegram is not registered (its login and files are the
 /// shell's own), so these are listed here. All are in `telegram-contract`.
 pub(crate) const TELEGRAM_ON_TRAIT: &[&str] = &[
@@ -137,6 +138,8 @@ pub(crate) const TELEGRAM_ON_TRAIT: &[&str] = &[
     "delete_own_photo",
     "add_chat_photo",
     "delete_chat_photo",
+    "transcribe",
+    "speech_allowance",
     "own_bio",
     "own_bio_now",
     "set_own_bio",
@@ -149,10 +152,7 @@ pub(crate) const TELEGRAM_ON_TRAIT: &[&str] = &[
     "create_group",
     "leave_group",
     "delete_group",
-    "write_rule",
-    "set_role",
-    "set_refused",
-    "set_slow_mode",
+    "confirm_qr",
 ];
 
 /// The contract command a `telegram_<command>` of [`TELEGRAM_ON_TRAIT`] is.
@@ -160,6 +160,7 @@ fn telegram_on_trait(command: &str) -> Option<&'static str> {
     let rest = command.strip_prefix("telegram_")?;
     TELEGRAM_ON_TRAIT
         .iter()
+        .chain(crm_chat_network::commands::COMMANDS)
         .find(|known| **known == rest)
         .copied()
 }
@@ -288,6 +289,7 @@ pub(crate) const COMMAND_SOURCES: &[&str] = &[
     include_str!("later.rs"),
     include_str!("background.rs"),
     include_str!("share.rs"),
+    include_str!("export.rs"),
 ];
 
 #[cfg(test)]
@@ -306,7 +308,10 @@ mod tests {
 
     #[test]
     fn telegram_people_go_through_its_trait() {
-        for command in super::TELEGRAM_ON_TRAIT {
+        for command in super::TELEGRAM_ON_TRAIT
+            .iter()
+            .chain(crm_chat_network::commands::COMMANDS)
+        {
             assert!(
                 crate::contract::COMMANDS.contains(command),
                 "{command} is no contract command"

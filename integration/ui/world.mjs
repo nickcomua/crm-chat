@@ -269,6 +269,9 @@ export class World {
     process.env.CRM_CHAT_MOCK_PORT = String(this.options.port)
     process.env.CRM_CHAT_MOCK_ROOT = this.mockRoot
     process.env.CRM_CHAT_MOCK_ALSO = this.also ?? ''
+    // Where "Save chat to files" goes, in place of the system's dialog
+    // (desktop/src/export.rs).
+    process.env.CRM_CHAT_EXPORT_FOLDER = join(this.options.profile, 'exports')
     // A scenario may have the mock pose as another network than the run's
     // (steps/first-login.mjs); each scenario has a process of its own.
     process.env.CRM_CHAT_MOCK_AS = this.pose

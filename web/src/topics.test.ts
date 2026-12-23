@@ -447,6 +447,7 @@ const channelOpen: Model = UiStruct.evolve(signedIn, {
     face('a:5', { forum: true }),
     face('a:6', {
       history: 'Loaded',
+      closed: 'AdminsOnly',
       lines: [
         line('1048576', 'Old news', { comments: 0 }),
         line('2097152', 'Big news', { comments: 2 }),

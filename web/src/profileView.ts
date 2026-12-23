@@ -20,8 +20,11 @@ import {
   durationLabel,
   presenceLabel,
 } from './chatFace'
+import { chatKeyButton } from './chatKey'
+import { exportButton } from './export'
 import type { Chat } from './generated/core'
 import { closeIcon, showInChatIcon } from './icons'
+import { chatThemeRow } from './look'
 import { type Model, loadedFile } from './main'
 import { avatar, file, gridPicture, listen, stillOf } from './mediaView'
 import { Message } from './message'
@@ -31,6 +34,7 @@ import { chatPhotosOn } from './ownPhotos'
 import { profilePerson } from './peopleView'
 import { bioOf, bioRow } from './profileBio'
 import { emojiText, veiled } from './richText'
+import { shortcutButton } from './shareIn'
 import { SIDE_SCROLL } from './sideScroll'
 import { PRESS_WHOLE, postsGrid } from './storiesView'
 
@@ -551,6 +555,10 @@ export const profilePanel = (model: Model, h: Html.H<Message>) => {
         // A private chat's person: what the account is to them, and
         // their buttons (peopleView.ts).
         chat.kind === 'Dialog' ? profilePerson(model, chat.id, h) : null,
+        chat.kind === 'Dialog' ? chatKeyButton(model, chat.id, h) : null,
+        chat.kind === 'Dialog' ? chatThemeRow(model, chat.id, h) : null,
+        exportButton(model, chat.id, h),
+        shortcutButton(model, chat.id, h),
         // Their other accounts, once joined (addressBookView.ts).
         alsoOn(model, chat.id, h),
         topic === undefined

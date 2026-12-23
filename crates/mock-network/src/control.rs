@@ -259,10 +259,17 @@ struct SettingsChange {
 async fn world(network: &MockNetwork, op: &str, body: Value) -> Result<Value> {
     if let Some(answer) = crate::carriage::world_op(network, op, &body)
         .or_else(|| crate::groups::world_op(network, op, &body))
+        .or_else(|| crate::service::world_op(network, op, &body))
     {
         return answer;
     }
     if let Some(answer) = crate::sims::world_op(network, op, &body) {
+        return answer;
+    }
+    if let Some(answer) = crate::settings::world_op(network, op, &body) {
+        return answer;
+    }
+    if let Some(answer) = crate::speech::world_op(network, op, &body) {
         return answer;
     }
     let account: Option<String> = arg_or(&body, "account", None)?;
@@ -472,10 +479,14 @@ async fn world(network: &MockNetwork, op: &str, body: Value) -> Result<Value> {
             })?;
             json!({})
         }
-        // The same for A's next edit, deletion, pin, reaction or own bio.
+        // The same for A's next edit, deletion, pin, reaction, own bio or setting.
         "refuse" => {
             let what: String = arg(&body, "what")?;
-            if !["edit", "delete", "pin", "react", "bio"].contains(&what.as_str()) {
+            if ![
+                "edit", "delete", "pin", "react", "bio", "device", "details", "privacy",
+                "password", "email", "proxy", "storage", "speech",
+            ]
+            .contains(&what.as_str()) {
                 return Err(Error::new(format!("Cannot refuse {what:?}")));
             }
             let error: String = arg_or(&body, "error", "The network said no".to_owned())?;

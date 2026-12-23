@@ -25,6 +25,7 @@ import {
   Reply,
   SavedTopic,
   Sender,
+  ServiceEvent,
   type SharedTab,
   StoredFace,
   TopicInfo,
@@ -364,6 +365,8 @@ export const TdMessage = Schema.Struct({
   linkPreview: Schema.optional(LinkPreview),
   linkMedia: Schema.optional(LinkMedia),
   carriage: Schema.optional(Carriage),
+  service: Schema.optional(ServiceEvent),
+  unshown: Schema.optional(Schema.String),
 })
 export type TdMessage = typeof TdMessage.Type
 
@@ -421,6 +424,8 @@ export const lineFrom = (message: TdMessage): ChatLine => ({
     : { linkPreview: message.linkPreview }),
   ...(message.linkMedia === undefined ? {} : { linkMedia: message.linkMedia }),
   ...(message.carriage === undefined ? {} : { carriage: message.carriage }),
+  ...(message.service === undefined ? {} : { service: message.service }),
+  ...(message.unshown === undefined ? {} : { unshown: message.unshown }),
 })
 
 /**
@@ -1885,6 +1890,8 @@ const liveEvent = (value: unknown): Array<LiveEvent> => {
         typeof value['messageId'] === 'string'
         ? [LiveEvent.Opened({ chatId, messageId: value['messageId'] })]
         : []
+    case 'Rules':
+      return typeof chatId === 'string' ? [LiveEvent.Rules({ chatId })] : []
     case 'Preview':
       return decodeFace(value['preview']).map(face =>
         LiveEvent.Preview({ face }),
