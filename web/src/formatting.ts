@@ -13,6 +13,7 @@ import { type Model, replaceInDraft } from './main'
 import { MARKS } from './marks'
 import { Message } from './message'
 import { type Markup, markupOf, networkOfChat } from './networks'
+import { SIDE_SCROLL } from './sideScroll'
 import type { Caret } from './suggestSchema'
 
 type Step = Component.Step<Model, Message, never>
@@ -241,7 +242,7 @@ export const formattingBar = (model: Model, h: Html.H<Message>) => {
     return null
   }
   const bar = h.div.class(
-    'tg-formatting mx-auto mb-2 flex w-fit max-w-[calc(100%-1.5rem)] items-center gap-0.5 overflow-x-auto rounded-xl bg-tg-panel p-1 shadow-tg-edge',
+    `tg-formatting mx-auto mb-2 flex w-fit max-w-[calc(100%-1.5rem)] items-center gap-0.5 overflow-x-auto rounded-xl bg-tg-panel p-1 shadow-tg-edge ${SIDE_SCROLL}`,
   )
   if (link === undefined) {
     return bar

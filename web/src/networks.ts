@@ -517,6 +517,8 @@ const ownFeatures: Readonly<Record<Network, ReadonlyArray<Feature>>> = {
     'groupMembers',
     'writeRules',
     'moderation',
+    'slowMode',
+    'limitMembers',
     'silent',
     'requests',
     'suggestMentions',
