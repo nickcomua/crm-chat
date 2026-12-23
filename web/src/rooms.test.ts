@@ -445,6 +445,8 @@ test("what may be written in one topic is that topic's own, where rules are the 
                 color: 0,
                 unread: 0,
                 mentions: 0,
+                order: '1',
+                readOutbox: '',
                 pinned: false,
                 muted: false,
               },
