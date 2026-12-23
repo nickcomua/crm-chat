@@ -15,6 +15,7 @@
 //! - `contacts`: contacts sent in a message.
 //! - `convert`: Signal's messages to and from the kit's.
 //! - `erase`: deleting for this account only, messages and whole chats.
+//! - `folders`: chat folders, and notes on people.
 //! - `groups`: changing a group.
 //! - `history`: the older messages a phone passes on when it links this
 //!   device.
@@ -49,6 +50,8 @@ mod contacts;
 mod convert;
 #[cfg(feature = "agpl-signal")]
 mod erase;
+#[cfg(feature = "agpl-signal")]
+mod folders;
 #[cfg(feature = "agpl-signal")]
 mod groups;
 #[cfg(feature = "agpl-signal")]

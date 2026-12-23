@@ -8,8 +8,8 @@ use std::time::Duration;
 
 use crm_chat_account_kit::fake::{Server, ACTION_PAGE, INVITE};
 use crm_chat_core::{
-    Activity, AuthStep, ChatPreview, Connection, Contact, EntityKind, LiveEvent, MediaKind,
-    Message, NewPoll, Receipt, SendOptions, Sending, SharedKind, Upload,
+    Activity, AuthStep, ChatPreview, Connection, Contact, EntityKind, FolderRules, LiveEvent,
+    MediaKind, Message, NewPoll, Receipt, SendOptions, Sending, SharedKind, Upload,
 };
 use crm_chat_network::peer::{AccountPeer, Conversation, Peer, PeerMedia};
 use crm_chat_network::{vocabulary, BrowserIdentity, LoginMethod, Network, WindowLogin};
@@ -412,6 +412,67 @@ async fn a_group_is_come_into_by_its_link_and_kept_quiet_by_its_admin() {
     let rules = pair.a.write_rules().expect("rules");
     let rule = rules.write_rule("a", "a:g").await.expect("asked");
     assert_eq!(rule.closed, None);
+}
+
+#[tokio::test]
+async fn a_folder_holds_its_chats_until_it_is_deleted() {
+    let pair = pair().await;
+    pair.send("hello").await;
+    let folders = pair.a.edit_folders().expect("folders");
+    let rules = |title: &str| FolderRules {
+        title: title.into(),
+        chats: vec!["a:b".into()],
+        ..FolderRules::default()
+    };
+    assert!(folders.save_folder("a", None, &rules(" ")).await.is_err());
+    let work = folders.save_folder("a", None, &rules("Work")).await;
+    let work = work.expect("made");
+    let home = folders.save_folder("a", None, &rules("Home")).await;
+    let home = home.expect("made");
+    let of_b = || async {
+        let rows = pair.a.chat_previews("a").await.expect("list");
+        let row = rows.into_iter().find(|row| row.id == "a:b");
+        row.expect("the chat").folders
+    };
+    assert_eq!(of_b().await, [work, home]);
+    let ordered = folders.order_folders("a", &[home, work]).await;
+    ordered.expect("ordered");
+    assert_eq!(of_b().await, [home, work]);
+    let told = folders.folder_rules("a", home).await;
+    assert_eq!(told.expect("asked"), rules("Home"));
+    // A page that opens now gets them first.
+    let first = pair.a.updates("a", true).await.expect("events");
+    let titles = first.iter().find_map(|event| match event {
+        LiveEvent::Folders { folders } => Some(
+            folders
+                .iter()
+                .map(|one| one.title.clone())
+                .collect::<Vec<_>>(),
+        ),
+        _ => None,
+    });
+    assert_eq!(titles.expect("the folders"), ["Home", "Work"]);
+    folders.delete_folder("a", home).await.expect("deleted");
+    assert_eq!(of_b().await, [work]);
+    assert!(folders.folder_rules("a", home).await.is_err());
+}
+
+#[tokio::test]
+async fn a_note_on_a_person_and_the_groups_both_are_in() {
+    let pair = pair().await;
+    let related = pair.a.related().expect("related");
+    related.set_note("a", "a:b", " tall ").await.expect("noted");
+    let profile = pair
+        .a
+        .profiles()
+        .expect("profiles")
+        .chat_profile("a", "a:b");
+    assert_eq!(profile.await.expect("asked").note, "tall");
+    let common = related
+        .common_groups("a", "a:b", None)
+        .await
+        .expect("asked");
+    assert_eq!((common.total, &*common.chats[0].id), (1, "a:g"));
 }
 
 #[tokio::test]

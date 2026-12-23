@@ -5,9 +5,9 @@
 use std::sync::Arc;
 
 use crm_chat_core::{
-    Activity, ChatProfile, Contact, ContactMatch, DetailChange, DeviceList, Entity, GroupRules,
-    MemberPage, MemberRight, Named, OwnDetails, Person, PersonAction, PhotoPage, PostPage, Role,
-    Sender, SimCard, StickerPack, Story, StoryAuthor, WriteRule,
+    Activity, ChatProfile, Contact, ContactMatch, DetailChange, DeviceList, Entity, FolderRules,
+    GroupRules, MemberPage, MemberRight, Named, OwnDetails, Person, PersonAction, PhotoPage,
+    PostPage, Role, Sender, SimCard, StickerPack, Story, StoryAuthor, WriteRule,
 };
 use crm_chat_network::pace::{paused_text, Pacer};
 use crm_chat_network::{Error, Result};
@@ -110,6 +110,26 @@ impl Client for Guard {
         self.client()?
             .set_sticker_pack_installed(set, installed)
             .await
+    }
+
+    async fn save_folder(&self, key: Option<&str>, rules: &FolderRules) -> Result<String> {
+        self.client()?.save_folder(key, rules).await
+    }
+
+    async fn delete_folder(&self, key: &str) -> Result<()> {
+        self.client()?.delete_folder(key).await
+    }
+
+    async fn order_folders(&self, keys: &[String]) -> Result<()> {
+        self.client()?.order_folders(keys).await
+    }
+
+    async fn common_groups(&self, chat: &str) -> Result<Vec<String>> {
+        self.client()?.common_groups(chat).await
+    }
+
+    async fn set_note(&self, chat: &str, text: &str) -> Result<()> {
+        self.client()?.set_note(chat, text).await
     }
 
     async fn set_timer(&self, chat: &str, after: u32) -> Result<()> {

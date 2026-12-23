@@ -7,13 +7,15 @@ use std::path::Path;
 use std::sync::{Arc, Mutex};
 
 use crm_chat_core::{
-    Activity, ChatKind, Contact, Entity, GroupRules, InviteInfo, MediaKind, MemberRight, Network,
-    Person, Role, Sender, StickerItem, StickerPack, StickerSpec, Story, StoryAuthor, WriteRule,
+    Activity, ChatKind, ChatProfile, Contact, Entity, FolderRules, GroupRules, InviteInfo,
+    MediaKind, MemberRight, Network, Person, Role, Sender, StickerItem, StickerPack, StickerSpec,
+    Story, StoryAuthor, WriteRule,
 };
 use crm_chat_network::{Error, LoginKind, LoginMethod, LoginPage, Markup, Result, WindowLogin};
 use serde_json::json;
 use tokio::sync::{mpsc, watch};
 
+use crate::folders::Folder;
 use crate::model::{Media, Message, Reaction, Reply};
 use crate::polls::Vote;
 use crate::protocol::{
@@ -57,6 +59,8 @@ const FEATURES: Features = Features {
     link_hosts: &["fake.example/join"],
     moderation: true,
     write_rules: true,
+    folders: true,
+    related: true,
     people: true,
     stories: true,
     ..Features::NONE
@@ -103,6 +107,8 @@ struct World {
     history: Vec<Message>,
     /// Only admins write in the group.
     quiet: bool,
+    /// The notes on people: whose, on whom.
+    notes: BTreeMap<(String, String), String>,
     /// Who added the network's one sticker pack.
     packs: std::collections::BTreeSet<String>,
     refuse: bool,
@@ -794,6 +800,52 @@ impl Client for FakeClient {
 
     async fn describe_group(&self, _: &str, _: &str) -> Result<()> {
         Ok(())
+    }
+
+    async fn save_folder(&self, key: Option<&str>, rules: &FolderRules) -> Result<String> {
+        let mut all = self.hub.folders();
+        let key = key.map_or_else(|| files::random_hex(8), str::to_owned);
+        let folder = Folder {
+            key: key.clone(),
+            rules: rules.clone(),
+        };
+        match all.iter_mut().find(|known| known.key == key) {
+            Some(known) => *known = folder,
+            None => all.push(folder),
+        }
+        self.hub.set_folders(all)?;
+        Ok(key)
+    }
+
+    async fn delete_folder(&self, key: &str) -> Result<()> {
+        let mut all = self.hub.folders();
+        all.retain(|folder| folder.key != key);
+        self.hub.set_folders(all)
+    }
+
+    async fn order_folders(&self, keys: &[String]) -> Result<()> {
+        let mut all = self.hub.folders();
+        all.sort_by_key(|folder| keys.iter().position(|key| *key == folder.key));
+        self.hub.set_folders(all)
+    }
+
+    async fn common_groups(&self, _: &str) -> Result<Vec<String>> {
+        Ok(vec!["g".into()])
+    }
+
+    async fn set_note(&self, chat: &str, text: &str) -> Result<()> {
+        let whose = (self.hub.me().to_owned(), chat.to_owned());
+        self.server.world().notes.insert(whose, text.to_owned());
+        Ok(())
+    }
+
+    async fn profile(&self, chat: &str) -> Result<ChatProfile> {
+        let whose = (self.hub.me().to_owned(), chat.to_owned());
+        let note = self.server.world().notes.get(&whose).cloned();
+        Ok(ChatProfile {
+            note: note.unwrap_or_default(),
+            ..ChatProfile::default()
+        })
     }
 
     async fn set_role(&self, _: &str, _: &str, _: Role) -> Result<()> {

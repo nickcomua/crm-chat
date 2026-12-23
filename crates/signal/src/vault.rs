@@ -23,6 +23,7 @@ use rand::RngCore;
 use sha2::Sha256;
 
 use crate::convert::BASE64;
+use crate::folders;
 use crate::wire;
 
 /// The fields of a manifest that change with a write.
@@ -42,6 +43,23 @@ pub struct Vault {
 pub struct Manifest {
     pub read: ManifestRecord,
     bytes: Vec<u8>,
+}
+
+/// A record to write.
+pub struct Write {
+    /// The one it comes in the place of; `None`: a new folder.
+    pub old: Option<Vec<u8>>,
+    /// Its id from now on.
+    pub id: Vec<u8>,
+    record: Vec<u8>,
+}
+
+impl Write {
+    pub fn new(old: Option<Vec<u8>>, record: Vec<u8>) -> Self {
+        let mut id = vec![0; 16];
+        rand::rng().fill_bytes(&mut id);
+        Self { old, id, record }
+    }
 }
 
 fn failed(error: impl std::fmt::Display) -> Error {
@@ -139,18 +157,15 @@ impl Vault {
         Ok(records)
     }
 
-    /// Puts `record` in the place of the one with the id `old`. Answers its
-    /// new id and the new version; `None` when another device wrote first.
-    pub async fn replace(
+    /// Writes the records, all or none. Answers the new version; `None`
+    /// when another device wrote first.
+    pub async fn write(
         &self,
         manifest: &Manifest,
-        old: &[u8],
-        record: &[u8],
+        records: &[Write],
         device: u32,
-    ) -> Result<Option<(Vec<u8>, u64)>> {
-        let mut id = vec![0; 16];
-        rand::rng().fill_bytes(&mut id);
-        let write = replacement(&self.key, manifest, old, &id, record, device);
+    ) -> Result<Option<u64>> {
+        let write = operation(&self.key, manifest, records, device);
         let write = write.ok_or_else(unreadable)?;
         let version = write.manifest.as_ref().map_or(0, |list| list.version);
         let path = "/v1/storage".to_owned();
@@ -158,26 +173,40 @@ impl Vault {
         match status {
             409 => Ok(None),
             404 => Err(failed("Signal does not know it")),
-            _ => Ok(Some((id, version))),
+            _ => Ok(Some(version)),
         }
     }
 }
 
-/// The write that puts `record` under a new id in the place of `old`.
-fn replacement(
+/// The write that puts each record under its new id, in the place of its
+/// old one.
+fn operation(
     key: &[u8; 32],
     manifest: &Manifest,
-    old: &[u8],
-    id: &[u8],
-    record: &[u8],
+    records: &[Write],
     device: u32,
 ) -> Option<WriteOperation> {
     let version = manifest.read.version + 1;
-    let listed = wire::values(&manifest.bytes, IDENTIFIERS)?;
-    let is_old = |entry: &[u8]| wire::values(entry, 1).is_some_and(|raw| raw == [old]);
-    let entry = listed.into_iter().find(|entry| is_old(entry))?;
-    let entry = wire::set_value(entry, 1, id)?;
-    let list = wire::change_list(&manifest.bytes, IDENTIFIERS, is_old, Some(&entry))?;
+    let mut list = manifest.bytes.clone();
+    let mut insert_item = Vec::with_capacity(records.len());
+    for Write { old, id, record } in records {
+        let is_old = |entry: &[u8]| {
+            let old = old.as_deref();
+            old.is_some_and(|old| wire::values(entry, 1).is_some_and(|raw| raw == [old]))
+        };
+        let entry = match old {
+            Some(_) => {
+                let mut listed = wire::values(&list, IDENTIFIERS)?.into_iter();
+                wire::set_value(listed.find(|entry| is_old(entry))?, 1, id)?
+            }
+            None => wire::set_number(&wire::set_value(&[], 1, id)?, 2, folders::KIND.into())?,
+        };
+        list = wire::change_list(&list, IDENTIFIERS, is_old, Some(&entry))?;
+        insert_item.push(StorageItem {
+            key: id.clone(),
+            value: seal(&item_key(key, id, &manifest.read.record_ikm), record)?,
+        });
+    }
     let list = wire::set_number(&list, VERSION, version)?;
     let list = wire::set_number(&list, DEVICE, device.into())?;
     Some(WriteOperation {
@@ -185,11 +214,8 @@ fn replacement(
             version,
             value: seal(&manifest_key(key, version), &list)?,
         }),
-        insert_item: vec![StorageItem {
-            key: id.to_vec(),
-            value: seal(&item_key(key, id, &manifest.read.record_ikm), record)?,
-        }],
-        delete_key: vec![old.to_vec()],
+        insert_item,
+        delete_key: records.iter().filter_map(|one| one.old.clone()).collect(),
         clear_all: false,
     })
 }
@@ -264,13 +290,21 @@ mod tests {
                 })),
             };
             let bytes = record.encode_to_vec();
-            let write = replacement(&key, &manifest, &[1; 16], &[9; 16], &bytes, 3);
+            let change = |old: Option<u8>, id: u8| Write {
+                old: old.map(|old| vec![old; 16]),
+                id: vec![id; 16],
+                record: bytes.clone(),
+            };
+            let changes = [change(Some(1), 9), change(None, 8)];
+            let write = operation(&key, &manifest, &changes, 3);
             let write = write.expect("a write");
             assert_eq!(write.delete_key, [[1; 16]]);
             let list = StorageService::decrypt_manifest(&theirs, &write.manifest.expect("a list"));
             let list = list.expect("the library reads it");
             assert_eq!((list.version, list.source_device), (42, 3));
-            assert_eq!(list.identifiers, [id(2), id(9)]);
+            let folder = Identifier { r#type: 8, ..id(8) };
+            assert_eq!(list.identifiers, [id(2), id(9), folder]);
+            assert_eq!(write.insert_item.len(), 2);
             let item = &write.insert_item[0];
             let read = StorageService::decrypt_item(&theirs, item, Some(&secret));
             assert_eq!(read.expect("the library reads it"), record);
@@ -281,7 +315,7 @@ mod tests {
                 Some(bytes)
             );
             // A record that is not listed is not written over.
-            assert!(replacement(&key, &manifest, &[3; 16], &[9; 16], b"", 3).is_none());
+            assert!(operation(&key, &manifest, &[change(Some(3), 9)], 3).is_none());
         }
     }
 }
