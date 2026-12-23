@@ -22,7 +22,11 @@ const pinned = told({
   text: 'Bob pinned a message',
   service: { _tag: 'Pinned', messageId: '1' },
 })
-const checklist = told({ id: '3', text: 'Checklist', unshown: 'Checklist' })
+const unshown = told({
+  id: '3',
+  text: 'Interactive message',
+  unshown: 'Interactive message',
+})
 
 const opened: Model = UiStruct.evolve(initialModel, {
   login: { _tag: 'Closed' },
@@ -41,7 +45,7 @@ const opened: Model = UiStruct.evolve(initialModel, {
       preview: '',
       unread: 0,
       receipt: 'none',
-      lines: [left, pinned, checklist],
+      lines: [left, pinned, unshown],
       history: 'Loaded',
     },
   ],
@@ -69,6 +73,6 @@ test('service lines and unshown kinds are named in the thread', () => {
       .expect(HtmlLocator.role('button', { name: 'Bob pinned a message' }))
       .toExist()
       .expect(HtmlLocator.role('region', { name: 'Open chat' }))
-      .toHaveText(/Checklist \(not shown in this app yet\)/)
+      .toHaveText(/Interactive message \(not shown in this app yet\)/)
   }).pipe(Effect.scoped, Effect.runSync)
 })

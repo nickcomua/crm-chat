@@ -292,11 +292,24 @@ pub async fn restarts(w: &mut World, _: Args) -> Result<()> {
 
 pub async fn restarts_while_uploading(w: &mut World, a: Args) -> Result<()> {
     let message = a.msg(0)?;
-    let since = w.action_at;
+    let since = w.upload_at;
     eventually!(Duration::from_secs(60), {
-        let uploading = w.a_events(since).iter().any(|event| {
-            matches!(event, LiveEvent::Progress { upload: true, complete: false, done, total, .. } if done < total)
-        });
+        // By the last word of it: one that is over is not in the middle.
+        let uploading = w
+            .a_events(since)
+            .iter()
+            .rev()
+            .find_map(|event| match event {
+                LiveEvent::Progress {
+                    upload: true,
+                    complete,
+                    done,
+                    total,
+                    ..
+                } => Some(!complete && done < total),
+                _ => None,
+            })
+            .unwrap_or(false);
         let pending = match w.find(&message).await {
             Ok((_, found)) => found.sending == Some(Sending::Pending),
             Err(_) => false,
@@ -348,8 +361,9 @@ pub async fn has_open(w: &mut World, a: Args) -> Result<()> {
         w.a.mark_read(&w.aid, &chat, &ids).await?;
     }
     if !w.ghost {
-        if let Some(status) = w.a.online_status() {
-            status.set_online(&w.aid, true).await?;
+        let told = w.a.set_in_use(&w.aid, true).await;
+        if w.a.online_status().is_some() {
+            told?;
         }
     }
     Ok(())
@@ -629,6 +643,7 @@ pub async fn sends_media(w: &mut World, a: Args, size: Size) -> Result<()> {
     let network = w.a.clone();
     let id = w.aid.clone();
     let started = Instant::now();
+    w.upload_at = Instant::now();
     w.uploads.push(tokio::spawn(async move {
         let _ = network.send_media(&id, &chat, upload).await;
     }));
@@ -637,6 +652,17 @@ pub async fn sends_media(w: &mut World, a: Args, size: Size) -> Result<()> {
         chat: Some(a.chat(chat_at)?),
     };
     eventually!(Duration::from_secs(60), {
+        // Where a file has no row before it is up, its progress shows it on
+        // its way. Only for a document, which the restart in the middle of an
+        // upload sends: a later look at A's last video must find the new one.
+        let uploading = megabytes.is_some()
+            && kind == Kind::Document
+            && w.a_events(w.upload_at)
+                .iter()
+                .any(|event| matches!(event, LiveEvent::Progress { upload: true, .. }));
+        if uploading {
+            return Ok(());
+        }
         let (_, found) = w.find(&message).await?;
         ensure!(
             found.date as i64 >= now() as i64 - 120,

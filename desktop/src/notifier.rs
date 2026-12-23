@@ -7,8 +7,6 @@
 //! answer is applied to one `notices::Shown`: what notifications are up.
 //! The groups go back to Kotlin, which posts them as before. A test build
 //! reads the state through `test_shown_notices` (`mock.rs`).
-//!
-//! Networks not on the trait keep `push.rs`'s `with_accounts!`.
 
 // Only Android has a push service; the desktop builds it for its tests and
 // for `test_shown_notices`.

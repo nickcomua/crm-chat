@@ -12,6 +12,7 @@ import type { View } from 'effect/ui'
 import type { Html } from 'effect/ui/html'
 
 import { alsoOn } from './addressBookView'
+import { profileAside } from './asideView'
 import {
   type ChatLine,
   type Entity,
@@ -575,6 +576,8 @@ export const profilePanel = (model: Model, h: Html.H<Message>) => {
         // A private chat's person: what the account is to them, and
         // their buttons (peopleView.ts).
         chat.kind === 'Dialog' ? profilePerson(model, chat.id, h) : null,
+        // What they say about now, a note on them, a group's events.
+        profileAside(model, chat, h),
         chat.kind === 'Dialog' ? chatKeyButton(model, chat.id, h) : null,
         chat.kind === 'Dialog' ? chatThemeRow(model, chat.id, h) : null,
         exportButton(model, chat.id, h),

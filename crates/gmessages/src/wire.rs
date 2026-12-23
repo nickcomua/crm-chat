@@ -210,6 +210,11 @@ pub enum Action {
     LeaveGroup = 19,
     Ping = 22,
     DeleteMessage = 23,
+    /// Sends a message that failed again.
+    Resend = 25,
+    /// Fetches an MMS that waits at the carrier.
+    #[expect(dead_code, reason = "waits for a button on a message")]
+    FetchMessage = 27,
     /// Pictures of contacts, by the contact's id.
     ContactFaces = 29,
     FullSizeImage = 36,
@@ -353,25 +358,16 @@ pub struct Typing {
 }
 
 #[derive(Clone, PartialEq, Message)]
-pub struct Change {
-    #[prost(string, tag = "1")]
-    pub conversation: String,
-    #[prost(int32, optional, tag = "12")]
-    pub folder: Option<i32>,
-}
-
-#[derive(Clone, PartialEq, Message)]
 pub struct UpdateConversation {
-    #[prost(message, optional, tag = "1")]
-    pub change: Option<Change>,
-    /// 1 delete, 2 unblock, 5 mute, 6 unmute, 7 block, 14 mark unread.
+    /// 1 delete, 2 unblock, 3 take from the archive, 4 archive, 5 mute,
+    /// 6 unmute, 7 block, 14 mark unread, 17 rename.
     #[prost(int32, tag = "2")]
     pub action: i32,
     #[prost(string, tag = "3")]
     pub conversation: String,
     #[prost(message, optional, tag = "5")]
     pub block: Option<Block>,
-    /// Which one again, with every action but the change above.
+    /// Which one again, with every action.
     #[prost(message, optional, tag = "6")]
     pub about: Option<About>,
 }
@@ -505,6 +501,25 @@ pub struct Faces {
 
 #[derive(Clone, PartialEq, Message)]
 pub struct DeleteMessage {
+    #[prost(string, tag = "2")]
+    pub message: String,
+}
+
+#[derive(Clone, PartialEq, Message)]
+pub struct Resend {
+    #[prost(string, tag = "2")]
+    pub message: String,
+    /// "Try again as RCS".
+    #[prost(bool, tag = "3")]
+    pub as_rcs: bool,
+}
+
+#[derive(Clone, PartialEq, Message)]
+#[cfg_attr(
+    not(test),
+    expect(dead_code, reason = "waits for a button on a message")
+)]
+pub struct FetchMessage {
     #[prost(string, tag = "2")]
     pub message: String,
 }
@@ -727,6 +742,37 @@ pub struct Status {
     pub status: i32,
     #[prost(string, tag = "4")]
     pub error: String,
+    /// In words, such as who has read it in a group.
+    #[prost(string, tag = "5")]
+    pub words: String,
+    /// It went, or came, end-to-end encrypted.
+    #[prost(bool, tag = "6")]
+    pub encrypted: bool,
+}
+
+/// The card of a link in the text.
+#[derive(Clone, PartialEq, Message)]
+pub struct Link {
+    #[prost(string, tag = "1")]
+    pub address: String,
+    #[prost(string, tag = "3")]
+    pub title: String,
+    #[prost(string, tag = "4")]
+    pub about: String,
+    #[prost(string, tag = "6")]
+    pub site: String,
+}
+
+/// A message whose words were changed: it comes as a new one that says
+/// which it stands for.
+#[derive(Clone, PartialEq, Message)]
+pub struct Edited {
+    #[prost(bool, tag = "1")]
+    pub edited: bool,
+    /// Which one it was at first; the newest version's id once
+    /// `convert::complete` has seen it.
+    #[prost(message, optional, tag = "3")]
+    pub which: Option<OtherId>,
 }
 
 #[derive(Clone, PartialEq, Message)]
@@ -803,6 +849,16 @@ pub struct Reacted {
     pub people: Vec<String>,
 }
 
+/// Whom a line such as "Ann added Bob" is about: ids of the conversation's
+/// people.
+#[derive(Clone, PartialEq, Message)]
+pub struct Concerns {
+    #[prost(string, repeated, tag = "1")]
+    pub who: Vec<String>,
+    #[prost(string, tag = "2")]
+    pub by: String,
+}
+
 /// A message, SMS, MMS or RCS.
 #[derive(Clone, PartialEq, Message)]
 pub struct Text {
@@ -824,18 +880,24 @@ pub struct Text {
     pub kind: i64,
     #[prost(string, tag = "12")]
     pub temporary: String,
+    #[prost(message, optional, tag = "13")]
+    pub link: Option<Link>,
     #[prost(string, optional, tag = "14")]
     pub subject: Option<String>,
     #[prost(message, repeated, tag = "19")]
     pub reactions: Vec<Reacted>,
     #[prost(message, optional, tag = "21")]
     pub reply: Option<ReplyTo>,
+    #[prost(message, optional, tag = "22")]
+    pub about: Option<Concerns>,
     #[prost(message, optional, tag = "23")]
     pub other_conversation: Option<OtherId>,
     #[prost(message, optional, tag = "24")]
     pub other_id: Option<OtherId>,
     #[prost(message, optional, tag = "25")]
     pub person: Option<Person>,
+    #[prost(message, optional, tag = "28")]
+    pub edited: Option<Edited>,
 }
 
 // Updates.

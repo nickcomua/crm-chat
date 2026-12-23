@@ -339,6 +339,7 @@ export const desktopFailure = (error: unknown): string => {
 export const TdMessage = Schema.Struct({
   id: Schema.String,
   text: Schema.String,
+  typed: Schema.optional(Schema.String),
   entities: Schema.optional(Schema.Array(Entity)),
   bigEmoji: Schema.optional(BigEmoji),
   outgoing: Schema.Boolean,
@@ -390,6 +391,7 @@ export const lineFrom = (message: TdMessage): ChatLine => ({
   id: message.id,
   date: message.date,
   text: message.media === undefined ? message.text : message.media.caption,
+  ...(message.typed === undefined ? {} : { typed: message.typed }),
   ...(message.entities === undefined || message.entities.length === 0
     ? {}
     : { entities: message.entities }),
@@ -602,6 +604,9 @@ export const MessageActions = Schema.Struct({
   canReply: Schema.Boolean,
   canTranslate: Schema.Boolean,
   canPin: Schema.Boolean,
+  // The chat's other messages that go when this one is deleted: on the
+  // network they are one, which only goes whole.
+  goesWith: Schema.optional(Schema.Array(Schema.String)),
   // Its picture or file can become another; who read it can be asked.
   canReplace: Schema.optional(Schema.Boolean),
   canSeeReaders: Schema.optional(Schema.Boolean),
@@ -2036,6 +2041,8 @@ const liveEvent = (value: unknown): Array<LiveEvent> => {
             }),
           ]
         : []
+    case 'Contacts':
+      return [LiveEvent.Contacts()]
     case 'Trouble':
       return typeof value['text'] === 'string'
         ? [
@@ -2262,6 +2269,9 @@ export const decodeFace = (value: unknown): Array<StoredFace> => {
           ? receipt
           : 'none',
       lines: [],
+      ...(typeof value['by'] === 'string' && value['by'] !== ''
+        ? { by: value['by'] }
+        : {}),
       ...(typeof draft === 'string' && draft !== '' ? { draft } : {}),
       ...(value['date'] > 0 ? { date: value['date'] } : {}),
       ...(typeof photo === 'number' ? { photo } : {}),

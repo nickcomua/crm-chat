@@ -303,6 +303,8 @@ export const roomMessages = {
     then: RoomThen,
     face: Schema.optional(StoredFace),
     link: Schema.optional(Schema.String),
+    // The topic it made.
+    topicId: Schema.optional(Schema.Number),
   },
   // Another account's folders, or the one to make a channel with.
   PickedRoomAccount: { accountId: Schema.String },

@@ -14,8 +14,8 @@ use crm_chat_account_kit::{
     Outgoing, Protocol, Sent,
 };
 use crm_chat_core::{
-    Activity, Carriage, Closed, MediaKind, Person, PersonAction, PhotoPage, Sending as Fate,
-    SimCard,
+    Activity, Carriage, Closed, Contact, ContactMatch, MediaKind, Person, PersonAction, PhotoPage,
+    Sending as Fate, SimCard,
 };
 use crm_chat_network::{Error, LoginKind, LoginPage, Result, WindowLogin};
 use crm_chat_web_session::Browser;
@@ -57,6 +57,9 @@ const NO_ANSWER: &str =
 const ELSEWHERE: &str =
     "Google Messages is open in another browser. Chats go on here once you send something";
 
+/// A larger contact stays a file.
+const CARD_LIMIT: i64 = 2_000_000;
+
 const CARRIER_OFF: &str = "This would go as SMS or MMS, which your carrier may charge for. Allow SMS and MMS for this account first";
 const RCS_OFF: &str = "RCS is off on your phone or not connected yet, so this would go as SMS or MMS, which your carrier may charge for. Turn RCS on in Google Messages on the phone, or allow SMS and MMS for this account";
 const NO_REPLIES: &str = "This sender takes no answers";
@@ -94,6 +97,7 @@ static FEATURES: Features = Features {
     // SMS and MMS, which the phone's carrier may charge for.
     carrier_texts: true,
     sim_cards: true,
+    phone_book: true,
     ..Features::NONE
 };
 
@@ -119,6 +123,8 @@ pub fn accounts_with(
 // What is done about a conversation, by the phone's numbers.
 const DELETE: i32 = 1;
 const UNBLOCK: i32 = 2;
+const UNARCHIVE: i32 = 3;
+const ARCHIVE: i32 = 4;
 const MUTE: i32 = 5;
 const UNMUTE: i32 = 6;
 const BLOCK: i32 = 7;
@@ -259,6 +265,9 @@ impl Protocol for GoogleMessages {
             elsewhere: AtomicBool::new(false),
             silent: AtomicBool::new(false),
             book: tokio::sync::Mutex::default(),
+            book_changed: tokio::sync::Notify::new(),
+            cards: Mutex::default(),
+            cards_came: tokio::sync::Notify::new(),
             held_faces: Mutex::default(),
         }))
     }
@@ -315,6 +324,11 @@ pub(crate) struct Phone {
     /// The page was told that the phone does not answer.
     silent: AtomicBool,
     pub(crate) book: tokio::sync::Mutex<Option<Book>>,
+    /// The phone said that its contacts changed.
+    pub(crate) book_changed: tokio::sync::Notify,
+    /// Contacts that came as messages, not read yet: chat and message.
+    cards: Mutex<Vec<(String, String)>>,
+    cards_came: tokio::sync::Notify,
     /// Pictures of people that came and are not written to a file yet.
     pub(crate) held_faces: Mutex<HashMap<String, Vec<u8>>>,
 }
@@ -757,11 +771,14 @@ impl Phone {
             }
             let state = message.status.as_ref().map_or(0, |status| status.status);
             match convert::state(state) {
-                State::Notice | State::Deleted => {}
+                State::Deleted => {}
                 state => {
                     let kept = convert::message(&self.hub, row.as_ref(), &message)?;
                     let mut replaces = self.copy_of(&message).await?.map(str::to_owned);
-                    rows.extend(kept.into_iter().map(|row| (row, state, replaces.take())));
+                    for mut row in kept {
+                        self.with_card(&mut row)?;
+                        rows.push((row, state, replaces.take()));
+                    }
                 }
             }
         }
@@ -800,7 +817,7 @@ impl Phone {
         let status = text.status.as_ref().map_or(0, |status| status.status);
         let state = convert::state(status);
         match state {
-            State::Notice => return Ok(()),
+            State::Notice if crate::service::line(None, &text).is_none() => return Ok(()),
             State::Deleted => return self.forget(&chat, &id),
             _ => {}
         }
@@ -818,7 +835,12 @@ impl Phone {
         let messages = convert::message(hub, row.as_ref(), &text)?;
         let mut replaces = self.copy_of(&text).await?;
         let at = text.at / 1000;
-        for message in messages {
+        for mut message in messages {
+            self.with_card(&mut message)?;
+            if message.edited {
+                // Its words before stay with it.
+                hub.edited(&chat, &message.id, &message.text, Vec::new())?;
+            }
             hub.message(message, replaces.take())?;
         }
         if matches!(state, State::Delivered | State::Read) {
@@ -906,11 +928,21 @@ impl Phone {
             tracing::debug!("the chats were not fetched: {error}");
             tokio::time::sleep(self.pace.ping).await;
         }
-        if let Err(error) = self.chat_faces().await {
-            tracing::debug!("the contacts' pictures were not fetched: {error}");
-        }
+        self.contacts_and_faces(false).await;
         loop {
-            tokio::time::sleep(self.pace.ping).await;
+            tokio::select! {
+                () = tokio::time::sleep(self.pace.ping) => {}
+                () = self.book_changed.notified() => {
+                    // Several changes come as several words.
+                    tokio::time::sleep(self.pace.settle).await;
+                    self.contacts_and_faces(true).await;
+                    continue;
+                }
+                () = self.cards_came.notified() => {
+                    self.read_cards().await;
+                    continue;
+                }
+            }
             let was_silent = self.silent.load(Ordering::Relaxed);
             let answer: Result<wire::Empty> =
                 self.ask(Action::Ping, &wire::Ping { active: true }).await;
@@ -924,6 +956,74 @@ impl Phone {
                 }
             }
         }
+    }
+
+    /// `changed`: the phone says that something about them did.
+    async fn contacts_and_faces(&self, changed: bool) {
+        if let Err(error) = self.refresh_contacts().await {
+            tracing::debug!("the contacts were not fetched: {error}");
+        }
+        if let Err(error) = self.chat_faces(changed).await {
+            tracing::debug!("the contacts' pictures were not fetched: {error}");
+        }
+    }
+
+    /// A contact that came is read before it is shown as one; what was read
+    /// of it stays when its message comes again.
+    fn with_card(&self, row: &mut Message) -> Result<()> {
+        if !row.media.as_ref().is_some_and(convert::is_card) {
+            return Ok(());
+        }
+        let known = self.hub.find_message(&row.chat, &row.id)?;
+        match known.filter(|known| !known.contacts.is_empty()) {
+            Some(known) => {
+                row.contacts = known.contacts;
+                row.media = None;
+            }
+            None => {
+                lock(&self.cards).push((row.chat.clone(), row.id.clone()));
+                self.cards_came.notify_one();
+            }
+        }
+        Ok(())
+    }
+
+    async fn read_cards(&self) {
+        let cards = std::mem::take(&mut *lock(&self.cards));
+        for (chat, id) in cards {
+            if let Err(error) = self.read_card(&chat, &id).await {
+                // It stays a file, which can be saved.
+                tracing::debug!("a contact was not read: {error}");
+            }
+        }
+    }
+
+    async fn read_card(&self, chat: &str, id: &str) -> Result<()> {
+        let Some(mut row) = self.hub.find_message(chat, id)? else {
+            return Ok(());
+        };
+        let Some(media) = row.media.take().filter(convert::is_card) else {
+            return Ok(());
+        };
+        if media.size > CARD_LIMIT {
+            return Ok(());
+        }
+        let Some(source) = self.hub.file_source(media.file)? else {
+            return Ok(());
+        };
+        let bytes = self.download(&source).await?;
+        let text = String::from_utf8_lossy(&bytes);
+        let name = media.name.trim_end_matches(".vcf");
+        row.contacts = text
+            .split("BEGIN:VCARD")
+            .skip(1)
+            .map(|card| Contact::from_vcard(name, card))
+            .filter(|contact| !contact.shown().is_empty())
+            .collect();
+        if row.contacts.is_empty() {
+            return Ok(());
+        }
+        self.hub.old_message(row)
     }
 
     async fn upload(&self, file: OutFile) -> Result<wire::Part> {
@@ -953,6 +1053,11 @@ impl Phone {
             ..Default::default()
         })
     }
+}
+
+/// Whether an id is one of ours, in that form, and none of the phone's.
+fn uuid_like(id: &str) -> bool {
+    id.len() == 36 && id.bytes().filter(|b| *b == b'-').count() == 4
 }
 
 /// The temporary id of a message, in the web client's form. The same message
@@ -1011,7 +1116,7 @@ impl Client for Phone {
         let reply = message
             .reply
             .filter(|to| convert::way_of(to) == Some(Carriage::Rcs))
-            .map(|to| convert::whole(&to.id).to_owned());
+            .map(|to| convert::phone_id(&to));
         let at = now();
         lock(&self.sent).insert(id.clone(), Sending::Handing(None));
         let answer = self.hand_over(&way, &id, parts, reply).await;
@@ -1049,12 +1154,34 @@ impl Client for Phone {
         })
     }
 
+    async fn resend(&self, message: &Message) -> Result<bool> {
+        if message.id.starts_with("local-") || uuid_like(&message.id) {
+            // The phone never had it.
+            return Ok(false);
+        }
+        self.awake().await?;
+        let way = self.way_out(&message.chat).await?;
+        let rcs = convert::way_of(message) == Some(Carriage::Rcs);
+        if way.only_rcs && !rcs {
+            return Err(Error::new(CARRIER_OFF));
+        }
+        self.tell(
+            Action::Resend,
+            &wire::Resend {
+                message: convert::phone_id(message),
+                as_rcs: way.only_rcs,
+            },
+        )
+        .await?;
+        Ok(true)
+    }
+
     async fn read(&self, chat: &str, newest: &Message, _read: &[Message]) -> Result<()> {
         self.tell(
             Action::MarkRead,
             &wire::MarkRead {
                 conversation: chat.to_owned(),
-                message: convert::whole(&newest.id).to_owned(),
+                message: convert::phone_id(newest),
             },
         )
         .await
@@ -1069,7 +1196,7 @@ impl Client for Phone {
         }
         let other = message.reactions.iter().any(|r| r.mine && r.emoji != emoji);
         let request = wire::React {
-            message: convert::whole(&message.id).to_owned(),
+            message: convert::phone_id(message),
             emoji: Some(convert::emoji(emoji)),
             action: match (add, other) {
                 (false, _) => 2,
@@ -1095,7 +1222,7 @@ impl Client for Phone {
                 continue;
             }
             let request = wire::DeleteMessage {
-                message: id.to_owned(),
+                message: convert::phone_id(message),
             };
             let answer: wire::Success2 = self.ask(Action::DeleteMessage, &request).await?;
             if !answer.success {
@@ -1148,15 +1275,8 @@ impl Client for Phone {
     }
 
     async fn set_archived(&self, chat: &str, archived: bool) -> Result<()> {
-        self.change(wire::UpdateConversation {
-            change: Some(wire::Change {
-                conversation: chat.to_owned(),
-                folder: Some(if archived { 2 } else { 1 }),
-            }),
-            conversation: chat.to_owned(),
-            ..Default::default()
-        })
-        .await
+        self.act(chat, if archived { ARCHIVE } else { UNARCHIVE }, None)
+            .await
     }
 
     /// The phone's "Delete", for this phone only. A group of RCS is left
@@ -1251,6 +1371,10 @@ impl Client for Phone {
 
     async fn set_carrier_texts(&self, on: bool) -> Result<()> {
         sims::allow_carrier(&self.hub, on)
+    }
+
+    async fn phone_book(&self) -> Result<Vec<ContactMatch>> {
+        self.phone_contacts().await
     }
 
     async fn sim_cards(&self, chat: &str) -> Result<Vec<SimCard>> {
@@ -1455,7 +1579,6 @@ impl Phone {
     /// whom it is with, where the action is about them too.
     async fn act(&self, chat: &str, action: i32, number: Option<String>) -> Result<()> {
         self.change(wire::UpdateConversation {
-            change: None,
             action,
             conversation: chat.to_owned(),
             block: (action == BLOCK).then_some(wire::Block { yes: true }),

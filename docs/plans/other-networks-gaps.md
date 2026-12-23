@@ -193,6 +193,20 @@ Our own client with a normal user's login. See the section on risk below.
 | D22 | Scheduled messages | In the site's scripts, listed as a Nitro extra | None | site: `scheduled-messages` | `Scheduling` | S | low | C |
 | D23 | Notes on people, server events | Yes | None | site | new | S each | low | D |
 
+### Discord: what could not be built
+
+- **D12, notifications while the app is closed.** The site's scripts only name
+  the addresses `DEVICES`, `DEVICES_SYNC` and `DEVICES_SYNC_TOKEN`; nothing in
+  them calls one, and the site has no service worker and no push subscription.
+  A phone push needs a token for Discord's own sender, which only its phone
+  app has, given by a session that says it is Chrome
+  (`android-native-push.md` calls that a high risk).
+- **D22, scheduled messages.** The scripts have the address and the Nitro
+  extra (`SCHEDULED_MESSAGES`), but not what is sent there. It is not guessed
+  and not gone round: the app's own "Send later" is offered.
+- **D18, joining:** a server that asks questions, or has rules to accept
+  after joining, is joined in Discord's own app.
+
 ### Discord: what raises the risk
 
 Discord forbids using a user's login in any other application, whatever that

@@ -427,7 +427,7 @@ export const roomSteps = [
     async (w, a) => {
       await w.open({ kind: 'channel', name: a.text(1) })
       await w.world('views', { chat: { channel: a.text(1) }, text: a.text(0), views: 1234 })
-      await w.page.locator('.tg-message', { hasText: a.text(0) }).locator('.tg-views').getByText('1.2K').waitFor({ timeout: DEFAULT })
+      await w.page.locator('.tg-message', { hasText: a.text(0) }).locator('.tg-views', { hasText: '1.2K' }).waitFor({ timeout: DEFAULT })
     },
   ],
   [

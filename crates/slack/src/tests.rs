@@ -227,6 +227,9 @@ async fn the_chats_and_threads_come_and_the_login_is_kept() {
     let answered = all[1].reply.as_ref().expect("in the thread");
     assert_eq!(answered.message_id, ts(20));
     assert_eq!(answered.text, "What to plant?");
+    let garden = setup.row("C1", |row| row.text == "Beans").await;
+    assert_eq!(garden.by.as_deref(), Some("Name of ann"));
+    assert_eq!(ann.by, None, "a chat of two names nobody");
 
     // The next start needs no login, and catches up; a chat that is gone
     // from Slack's list goes here too.

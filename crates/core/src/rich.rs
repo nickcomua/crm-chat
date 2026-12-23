@@ -63,6 +63,26 @@ pub struct BigEmoji {
     pub height: i32,
 }
 
+/// Custom emoji of one place, to write with.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct EmojiPack {
+    pub id: String,
+    pub title: String,
+    pub emoji: Vec<PackEmoji>,
+}
+
+/// One of an [`EmojiPack`].
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PackEmoji {
+    pub emoji: CustomEmoji,
+    /// What it is searched by.
+    pub name: String,
+    /// The text that writes it in a message.
+    pub insert: String,
+}
+
 /// A custom emoji's sticker, for drawing it inline.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]

@@ -42,7 +42,9 @@ page says what is to come of it, and who does what.
 | `groupAdmin` | `GroupAdmin` | make a group with chosen people, leave it |
 | `requests` | `Requests` | strangers' chats; `answer_request` accepts or turns down |
 | `people` | `People` | find, befriend or follow, those who ask, a chat with anyone |
+| `blocking` | `People::blocks` | block and unblock; not Instagram, Messenger, TikTok |
 | `matchContacts` | `MatchContacts` | which contacts are on the network |
+| `phoneBook` | `PhoneBook` | the contacts of the phone the account is on (Google Messages); `LiveEvent::Contacts` when they change |
 | `profilePhotos` | `ProfilePhotos` | photos, large |
 | `ownPhotos` | `OwnPhotos` | set, add, change and delete the account's own photos and a group's or channel's |
 | `ownBio` | `OwnBio` | see and change the account's own bio; the network's length limit comes with it |

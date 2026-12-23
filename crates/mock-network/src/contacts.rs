@@ -11,7 +11,7 @@ use crate::people::{person, DIRECTORY};
 use crate::world::{Who, A};
 use crate::MockNetwork;
 
-fn digits(phone: &str) -> String {
+pub(crate) fn digits(phone: &str) -> String {
     phone.chars().filter(char::is_ascii_digit).collect()
 }
 

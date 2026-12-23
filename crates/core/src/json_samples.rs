@@ -34,6 +34,7 @@ fn sample_message() -> crate::Message {
                 },
             },
         ],
+        typed: None,
         big_emoji: Some(crate::BigEmoji {
             file_id: 7,
             mime: "application/x-tgsticker".to_owned(),
@@ -217,6 +218,7 @@ fn sample_preview() -> crate::ChatPreview {
     crate::ChatPreview {
         id: "-1001".to_owned(),
         text: "hello".to_owned(),
+        by: Some("Ann".to_owned()),
         date: 1_700_000_001,
         unread: 2,
         receipt: crate::Receipt::Read,
@@ -261,6 +263,7 @@ fn sample_topic_info() -> crate::TopicInfo {
         general: false,
         closed: true,
         hidden: false,
+        posts: false,
     }
 }
 
@@ -564,6 +567,7 @@ pub(crate) fn samples() -> Vec<(&'static str, String)> {
                 can_reply: true,
                 can_translate: true,
                 can_pin: false,
+                goes_with: Vec::new(),
                 can_replace: false,
                 can_see_readers: true,
                 reactions: vec!["👍".to_owned()],
@@ -804,6 +808,7 @@ pub(crate) fn samples() -> Vec<(&'static str, String)> {
                     text: "Discord wants a phone number.".to_owned(),
                     page: Some("https://discord.com/channels/@me".to_owned()),
                 },
+                crate::LiveEvent::Contacts,
             ]),
         ),
         (

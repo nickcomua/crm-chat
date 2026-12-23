@@ -10,7 +10,7 @@ use crm_chat_network::{Error, Network, Result};
 use serde_json::Value;
 use tauri::Manager;
 
-struct Shell(tauri::AppHandle);
+pub(crate) struct Shell(pub(crate) tauri::AppHandle);
 
 impl crm_chat_share::Hub for Shell {
     /// A registered network, or Telegram's own client, whose commands

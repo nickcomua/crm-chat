@@ -1382,7 +1382,7 @@ impl Joining for Accounts {
         crate::rooms::HOSTS
     }
 
-    fn opens_channels(&self) -> bool {
+    fn public_channels(&self) -> bool {
         false
     }
 
@@ -1475,6 +1475,7 @@ mod tests {
                 "profilePhotos",
                 "ownPhotos",
                 "ownBio",
+                "invites",
                 "groupMembers",
                 "writeRules",
                 "moderation",

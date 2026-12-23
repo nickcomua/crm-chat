@@ -485,6 +485,7 @@ impl Accounts {
             can_reply: known,
             can_translate: false,
             can_pin: false,
+            goes_with: Vec::new(),
             reactions: if known {
                 REACTIONS.map(str::to_owned).to_vec()
             } else {

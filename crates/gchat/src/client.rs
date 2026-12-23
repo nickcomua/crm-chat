@@ -157,6 +157,10 @@ impl Protocol for GoogleChat {
         crm_chat_core::Network::GoogleChat
     }
 
+    fn blocks(&self) -> bool {
+        false
+    }
+
     fn features(&self) -> &'static Features {
         &FEATURES
     }

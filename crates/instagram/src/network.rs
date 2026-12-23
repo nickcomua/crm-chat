@@ -655,6 +655,10 @@ impl Requests for Accounts {
 #[cfg_attr(not(target_os = "emscripten"), crm_chat_network::async_trait)]
 #[cfg_attr(target_os = "emscripten", crm_chat_network::async_trait(?Send))]
 impl People for Accounts {
+    fn blocks(&self) -> bool {
+        false
+    }
+
     async fn find_people(&self, id: &str, query: &str) -> Result<Vec<Person>> {
         Ok(Accounts::find_people(self, id, query).await?)
     }

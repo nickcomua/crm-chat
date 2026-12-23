@@ -14,6 +14,7 @@ import type { Html } from 'effect/ui/html'
 
 import type { AccountChooser } from './accountManagerSchema'
 import { accountSettingsOn } from './accountPanel'
+import { ownStatusOn } from './aside'
 import { carrierSwitch } from './carriage'
 import {
   type Connection,
@@ -225,6 +226,17 @@ const accountRow = (model: Model, account: Account, h: Html.H<Message>) => {
                     Message.ClickedOwnPhotos({ accountId: account.id }),
                   )
                   .children('Photos'),
+            // As what it is shown (aside.ts).
+            removes || !ownStatusOn(model, account)
+              ? null
+              : h.button
+                  .class(`${actionClass} shrink-0 text-tg-primary`)
+                  .attrs({ type: 'button', 'aria-label': `Status of ${named}` })
+                  .on(
+                    'click',
+                    Message.OpenedOwnStatus({ accountId: account.id }),
+                  )
+                  .children('Status'),
             // Its own bio (ownBio.ts).
             removes || !ownBioOn(model, account)
               ? null

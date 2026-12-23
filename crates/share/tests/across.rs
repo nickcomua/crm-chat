@@ -159,12 +159,7 @@ async fn every_kind_of_media_arrives_byte_for_byte() {
     let there = hub.there().await;
     for ((one, other), kind) in here.iter().zip(&there).zip(kinds) {
         let (one, other) = (one.media.as_ref().unwrap(), other.media.as_ref().unwrap());
-        // WhatsApp's client sends no round videos: one goes as a video.
-        let arrives = match kind {
-            MediaKind::VideoNote => MediaKind::Video,
-            kind => kind,
-        };
-        assert_eq!(other.kind, arrives);
+        assert_eq!(other.kind, kind);
         assert_eq!((other.width, other.height), (one.width, one.height));
         assert_eq!(other.caption, one.caption);
         assert_eq!(
@@ -194,7 +189,7 @@ async fn an_album_stays_together() {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn an_album_goes_one_by_one_where_the_network_sends_none() {
-    let hub = two("album-apart", Name::WhatsApp).await;
+    let hub = two("album-apart", Name::Messenger).await;
     let kinds = [MediaKind::Photo, MediaKind::Video];
     hub.b()
         .send_album_specs(&Place::Direct, &kinds.map(of))
@@ -208,6 +203,17 @@ async fn an_album_goes_one_by_one_where_the_network_sends_none() {
         .collect();
     assert_eq!(arrived, kinds);
     assert!(there.iter().all(|message| message.album.is_none()));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_round_video_is_a_video_where_the_network_has_none() {
+    let hub = two("round", Name::Messenger).await;
+    hub.sends(&of(MediaKind::VideoNote));
+    let answer = hub.forward(&hub.here().await).await;
+    assert_eq!(answer["failed"], json!([]));
+    let there = hub.there().await;
+    let media = there[0].media.as_ref().expect("a video");
+    assert_eq!(media.kind, MediaKind::Video);
 }
 
 /// B sends a venue and a contact, and A asks a poll.

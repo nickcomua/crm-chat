@@ -53,8 +53,10 @@ pub async fn provision(
     a: Account<'_>,
     b: Account<'_>,
 ) -> Result<bool> {
-    let wants_channel =
-        config.channel_links("Test channel").public.is_none() && b.network.joining().is_some();
+    let wants_channel = config.channel_links("Test channel").public.is_none()
+        && b.network
+            .joining()
+            .is_some_and(|joining| joining.public_channels());
     let wants_forum = !config.aliases.contains_key("Test forum") && a.network.forums().is_some();
     let wants_mention = config.mention.is_empty() && a.network.profiles().is_some();
     if !(wants_channel || wants_forum || wants_mention) {

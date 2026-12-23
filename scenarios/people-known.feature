@@ -13,6 +13,7 @@ Feature: People A knows
     When A looks for B's number on the network
     Then B is among the people A found
 
+  @needs:blocking
   Scenario: Blocking B, and unblocking
     Given B is not blocked
     When A blocks B

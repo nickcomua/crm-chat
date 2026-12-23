@@ -41,7 +41,7 @@ Feature: Looking after groups, channels and folders
     When A takes "Renamed" off the name of the group "Own group"
     Then B sees the group "Own group" by its old name
 
-  @needs:groupAdmin @needs:members @needs:moderation @needs:inviteLinks @needs:join
+  @needs:groupAdmin @needs:members @needs:moderation @needs:inviteLinks @needs:invites
   Scenario: An admin lets in who came by an invite link
     Given A has the group "Own group" of its own with B in it
     When A removes B from the group "Own group"
@@ -53,7 +53,7 @@ Feature: Looking after groups, channels and folders
     When A ends that invite link of the group "Own group"
     Then that invite link of the group "Own group" has ended
 
-  @needs:groupAdmin @needs:inviteLinks @needs:join
+  @needs:groupAdmin @needs:inviteLinks @needs:invites
   Scenario: A link into a group says where it leads
     Given A has the group "Own group" of its own with B in it
     When A opens the invite link to the group "Own group"

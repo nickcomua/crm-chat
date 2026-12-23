@@ -892,11 +892,23 @@ async fn the_mock_has_every_capability() {
     for name in vocabulary::ALL.iter().copied() {
         // Pasted keys are Slack's alone, tested against its own fake server;
         // Telegram, which it poses as here, is searched as one types.
-        if [vocabulary::LOGIN_KEYS, vocabulary::SEARCH_ON_ENTER].contains(&name) {
+        // Its stars are Saved Messages.
+        if [
+            vocabulary::LOGIN_KEYS,
+            vocabulary::SEARCH_ON_ENTER,
+            vocabulary::STAR_MESSAGES,
+        ]
+        .contains(&name)
+        {
             continue;
         }
         // A phone's own texts have these, and Telegram does not.
-        if [vocabulary::CARRIER_TEXTS, vocabulary::SIM_CARDS].contains(&name) {
+        let phone = [
+            vocabulary::CARRIER_TEXTS,
+            vocabulary::SIM_CARDS,
+            vocabulary::PHONE_BOOK,
+        ];
+        if phone.contains(&name) {
             assert!(!names.has(name));
             assert!(crate::poses::has(
                 crm_chat_core::Network::GoogleMessages,

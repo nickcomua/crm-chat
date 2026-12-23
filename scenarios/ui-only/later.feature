@@ -43,3 +43,18 @@ Feature: Reminders and snoozed chats, kept on this device
     And A restarts the app
     And 61 minutes pass for the app
     Then a notification reminds A of the chat with B once
+
+  @needs:noSchedule
+  Scenario: A text to send later goes at its time, on a network that cannot schedule
+    When A writes "happy birthday" to B, to be sent in 1 hour
+    Then the chat with B shows no message "happy birthday" yet
+    When 61 minutes pass for the app
+    Then B receives "happy birthday"
+
+  @needs:noSchedule
+  Scenario: A text whose time passed while the app was closed is not sent by itself
+    When A writes "too late" to B, to be sent in 1 hour
+    And 180 minutes pass for the app
+    Then the chat list says a message was not sent
+    When A sends the text that was not sent now
+    Then B receives "too late"

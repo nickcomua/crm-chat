@@ -244,7 +244,8 @@ impl MockPeer {
         })
     }
 
-    /// Answers the message `to`, or only its part `quote`.
+    /// Answers the message whose text is `to` (as in `Peer::reply`), or only
+    /// its part `quote`.
     pub fn reply_to_part(
         &self,
         place: &Place,
@@ -257,12 +258,15 @@ impl MockPeer {
             let (key, thread) = self.resolve(state, place)?;
             let mut content = Content::written(state.pose, text);
             content.reply_to = Some(self.find(state, &key, to, false)?);
-            content.extra.quote = quote.map(|part| crm_chat_core::Quote {
-                position: to
+            if let Some(part) = quote {
+                let at = to
                     .find(&part)
-                    .map_or(0, |at| to[..at].encode_utf16().count() as i32),
-                text: part,
-            });
+                    .ok_or_else(|| bad(format!("{part:?} is not in the message {to:?}")))?;
+                content.extra.quote = Some(crm_chat_core::Quote {
+                    position: to[..at].encode_utf16().count() as i32,
+                    text: part,
+                });
+            }
             state
                 .post(self.who(), &key, thread, content)
                 .map(|id| id.to_string())

@@ -67,6 +67,7 @@ pub const COMMANDS: &[&str] = &[
     "people_phone",
     "people_forget",
     "people_matching",
+    "people_account",
     "people_join",
     "people_split",
     "people_dismiss",

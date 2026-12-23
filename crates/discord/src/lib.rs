@@ -14,23 +14,37 @@
 //! `crm-chat-core`, with no shell in it), and [`network`] puts it behind the
 //! network contract (`crm-chat-network`).
 
+pub mod account;
 pub mod client;
+pub mod embeds;
 pub mod error;
 pub mod gateway;
+pub mod gifs;
+pub mod inbox;
+pub mod joining;
 pub mod model;
 pub mod network;
 pub mod page;
 pub mod polls;
+pub mod presence;
 pub mod properties;
 pub mod proto;
 pub mod qr;
+pub mod quiet;
 pub mod remote_auth;
+pub mod requests;
 pub mod rest;
+pub mod rules;
 mod search;
+pub mod server;
+pub mod service;
 pub mod session;
+pub mod settings;
 pub mod snowflake;
 pub mod stickers;
 pub mod strangers;
+pub mod text;
+pub mod threads;
 pub mod tls;
 pub mod voice;
 pub mod window_login;

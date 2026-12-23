@@ -7,6 +7,7 @@ import { acrossMessages } from './across'
 import { activityMessages } from './activity'
 import { addressBookMessages } from './addressBookState'
 import { appLockMessages } from './appLockSchema'
+import { asideMessages } from './asideSchema'
 import { attachMessages } from './attach'
 import { autoLoadMessages } from './autoLoadSchema'
 import { backupMessages } from './backupSchema'
@@ -26,6 +27,7 @@ import {
 } from './chatFace'
 import { chatKeyMessages } from './chatKeySchema'
 import { cloneMessages } from './cloneLoginSchema'
+import { emojiPackMessages } from './emojiPacksSchema'
 import { exportMessages } from './exportSchema'
 import { extrasMessages } from './extrasSchema'
 import { finderMessages } from './finderSchema'
@@ -156,6 +158,9 @@ export const Message = UiSchema.TaggedEnum({
   ...ownPhotoMessages,
   // The account's own bio (ownBioSchema.ts).
   ...ownBioMessages,
+  // The panels of aside.ts (asideSchema.ts).
+  ...asideMessages,
+  ...emojiPackMessages,
   // Bots, checklists, effects and long posts (extrasSchema.ts).
   ...extrasMessages,
   ...linkCardMessages,
@@ -513,6 +518,7 @@ export const Message = UiSchema.TaggedEnum({
       Schema.Struct({
         canForAll: Schema.Boolean,
         canForSelf: Schema.Boolean,
+        goesWith: Schema.Array(Schema.String),
       }),
     ),
   },

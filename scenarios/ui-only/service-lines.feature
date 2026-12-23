@@ -10,5 +10,5 @@ Feature: Grey lines and messages that cannot be shown
     Then the group "Test group" tells that B "left"
 
   Scenario: A kind of message the app cannot show is named
-    When B sends a message of the kind "Checklist" to the chat with A
-    Then the chat with B names a message of the kind "Checklist"
+    When B sends a message of the kind "Interactive message" to the chat with A
+    Then the chat with B names a message of the kind "Interactive message"

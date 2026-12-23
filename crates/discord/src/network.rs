@@ -21,19 +21,21 @@
 //! - The servers' own stickers ([`Stickers`](crm_chat_network::Stickers)),
 //!   and Discord's forward ([`Forwards`](crm_chat_network::Forwards)):
 //!   `stickers.rs`.
-//! - Not here, though the page asked the old commands for them (which
-//!   answered nothing): online status (the gateway's presences are not read
-//!   yet) and played marks (Discord has none).
+//! - Muting and what a server tells of, the servers' emoji, whom "@" names,
+//!   who reacted, GIFs, online status and message requests:
+//!   `page/servers.rs`.
+//! - Not here: played marks (Discord has none).
 
 use crm_chat_core::{
     Account, Activity, AuthStep, BioText, Chat, ChatPreview, Connection, ForumTopic, FoundChat,
-    FoundMessage, LiveEvent, MediaKind, MemberPage, Message, MessageActions, NewPoll, Person,
-    PersonAction, PhotoPage, PushAddress, SendOptions, Sender, TopicInfo, TopicPage, Upload,
+    FoundMessage, LiveEvent, MediaKind, MemberPage, Message, MessageActions, NewPoll, NoticeGroup,
+    Person, PersonAction, PhotoPage, PushAddress, SendOptions, Sender, TopicInfo, TopicPage,
+    Upload,
 };
 use crm_chat_network::{
     chats_named, Albums, DeleteChats, Deletes, Edits, Error, Forums, GroupAdmin, GroupMembers,
-    Jump, LoginInput, LoginKind, LoginMethod, LoginPage, MarkUnread, MessagePins, Mute, Network,
-    OwnBio, People, Polls, ProfilePhotos, Result, Search, Typing, WindowLogin,
+    Joining, Jump, LoginInput, LoginKind, LoginMethod, LoginPage, MarkUnread, MessagePins, Mute,
+    Network, OwnBio, People, Polls, ProfilePhotos, Result, Search, Typing, WindowLogin,
 };
 
 use crate::page::{valid_id, Accounts};
@@ -47,10 +49,6 @@ const MADE_IN_DISCORD: &str = "Discord servers and their channels are made in Di
 impl Network for Accounts {
     fn network(&self) -> crm_chat_core::Network {
         crm_chat_core::Network::Discord
-    }
-
-    fn any_reaction(&self) -> bool {
-        true
     }
 
     async fn restore(&self) -> Result<Vec<Account>> {
@@ -146,17 +144,16 @@ impl Network for Accounts {
         Ok(Accounts::updates(self, id, first).await?)
     }
 
-    /// Discord has neither silent nor scheduled sends: `options` is not
-    /// read.
+    /// "@silent"; no other of the `options` is read.
     async fn send_message(
         &self,
         id: &str,
         chat_id: &str,
         text: &str,
         reply_to: Option<&str>,
-        _options: &SendOptions,
+        options: &SendOptions,
     ) -> Result<Message> {
-        Ok(Accounts::send_message(self, id, chat_id, text, reply_to).await?)
+        Ok(Accounts::send_message(self, id, chat_id, text, reply_to, options.silent).await?)
     }
 
     async fn mark_read(&self, id: &str, chat_id: &str, message_ids: &[String]) -> Result<()> {
@@ -178,8 +175,8 @@ impl Network for Accounts {
         Ok(Accounts::set_draft(self, id, chat_id, text).await?)
     }
 
-    /// Only one's own messages are edited and deleted; pins in DMs and
-    /// group DMs.
+    /// One's own messages are edited and deleted, and in a server others'
+    /// deleted and all pinned by right.
     async fn message_actions(
         &self,
         id: &str,
@@ -209,6 +206,10 @@ impl Network for Accounts {
 
     async fn upload_abort(&self, id: &str, part: &str) -> Result<()> {
         Ok(Accounts::upload_abort(self, id, part).await?)
+    }
+
+    fn tells_service(&self) -> bool {
+        true
     }
 
     async fn send_media(&self, id: &str, chat_id: &str, upload: Upload) -> Result<Message> {
@@ -278,6 +279,18 @@ impl Network for Accounts {
         Ok(Accounts::lose_network(self, id, lost).await?)
     }
 
+    fn write_rules(&self) -> Option<&dyn crm_chat_network::WriteRules> {
+        Some(self)
+    }
+
+    fn moderation(&self) -> Option<&dyn crm_chat_network::Moderation> {
+        Some(self)
+    }
+
+    fn own_names(&self) -> Option<&dyn crm_chat_network::OwnNames> {
+        Some(self)
+    }
+
     fn edits(&self) -> Option<&dyn Edits> {
         Some(self)
     }
@@ -311,6 +324,95 @@ impl Network for Accounts {
     }
 
     fn mute(&self) -> Option<&dyn Mute> {
+        Some(self)
+    }
+
+    fn online_status(&self) -> Option<&dyn crm_chat_network::OnlineStatus> {
+        Some(self)
+    }
+
+    fn requests(&self) -> Option<&dyn crm_chat_network::Requests> {
+        Some(self)
+    }
+
+    /// `page/servers.rs`, as the next.
+    fn custom_emojis(&self) -> Option<&dyn crm_chat_network::CustomEmojis> {
+        Some(self)
+    }
+
+    /// `page/account.rs`, as the next.
+    fn device_list(&self) -> Option<&dyn crm_chat_network::Devices> {
+        Some(self)
+    }
+
+    fn own_profile(&self) -> Option<&dyn crm_chat_network::OwnProfile> {
+        Some(self)
+    }
+
+    fn blocked_list(&self) -> Option<&dyn crm_chat_network::BlockedList> {
+        Some(self)
+    }
+
+    fn own_photos(&self) -> Option<&dyn crm_chat_network::OwnPhotos> {
+        Some(self)
+    }
+
+    fn mentions_inbox(&self) -> Option<&dyn crm_chat_network::MentionsInbox> {
+        Some(self)
+    }
+
+    fn kept(&self) -> Option<&dyn crm_chat_network::KeptMessages> {
+        Some(self)
+    }
+
+    fn person_notes(&self) -> Option<&dyn crm_chat_network::PersonNotes> {
+        Some(self)
+    }
+
+    fn events(&self) -> Option<&dyn crm_chat_network::GroupEvents> {
+        Some(self)
+    }
+
+    fn name_people(&self) -> Option<&dyn crm_chat_network::NamePeople> {
+        Some(self)
+    }
+
+    fn reactors(&self) -> Option<&dyn crm_chat_network::WhoReacted> {
+        Some(self)
+    }
+
+    fn gifs(&self) -> Option<&dyn crm_chat_network::Gifs> {
+        Some(self)
+    }
+
+    fn sends_silently(&self) -> bool {
+        true
+    }
+
+    fn mentions(&self) -> bool {
+        true
+    }
+
+    fn formatting(&self) -> bool {
+        true
+    }
+
+    fn any_reaction(&self) -> bool {
+        true
+    }
+
+    /// Without the chats this account set Discord not to tell of.
+    async fn notices(&self, id: &str) -> Result<Vec<NoticeGroup>> {
+        let mut told = Vec::new();
+        for group in crm_chat_network::notices::from_chats(self, id).await? {
+            if self.told_of(id, &group.chat_id).await {
+                told.push(group);
+            }
+        }
+        Ok(told)
+    }
+
+    fn joining(&self) -> Option<&dyn Joining> {
         Some(self)
     }
 
@@ -405,21 +507,16 @@ impl Jump for Accounts {
     }
 }
 
-/// Muting a DM or group DM for good, as Discord's "Mute Conversation".
-#[cfg_attr(not(target_os = "emscripten"), crm_chat_network::async_trait)]
-#[cfg_attr(target_os = "emscripten", crm_chat_network::async_trait(?Send))]
-impl Mute for Accounts {
-    async fn set_muted(&self, id: &str, chat_id: &str, muted: bool) -> Result<()> {
-        Ok(Accounts::set_muted(self, id, chat_id, muted).await?)
-    }
-}
-
 /// "Close DM" and leaving a group DM: for this account only.
 #[cfg_attr(not(target_os = "emscripten"), crm_chat_network::async_trait)]
 #[cfg_attr(target_os = "emscripten", crm_chat_network::async_trait(?Send))]
 impl DeleteChats for Accounts {
     async fn delete_chat(&self, id: &str, chat_id: &str, revoke: bool) -> Result<()> {
         Ok(Accounts::delete_chat(self, id, chat_id, revoke).await?)
+    }
+
+    fn forgets_history(&self) -> bool {
+        false
     }
 }
 
@@ -672,6 +769,19 @@ impl Forums for Accounts {
     async fn create_topic(&self, _id: &str, _chat_id: &str, _name: &str) -> Result<TopicInfo> {
         Err(Error::new(MADE_IN_DISCORD))
     }
+
+    fn starts_threads(&self) -> bool {
+        true
+    }
+
+    async fn start_thread(
+        &self,
+        id: &str,
+        chat_id: &str,
+        thread: &crm_chat_core::NewThread,
+    ) -> Result<ForumTopic> {
+        self.thread_started(id, chat_id, thread).await
+    }
 }
 
 #[cfg(test)]
@@ -711,22 +821,45 @@ mod tests {
                 "polls",
                 "albums",
                 "stickers",
+                "silent",
                 "mute",
                 "markUnread",
                 "photos",
                 "files",
                 "voice",
                 "ghost",
+                "presence",
                 "search",
                 "wholeSearch",
                 "searchOnEnter",
+                "requests",
                 "deleteChat",
                 "groupAdmin",
                 "people",
                 "profilePhotos",
+                "ownPhotos",
                 "ownBio",
+                "invites",
                 "groupMembers",
-                "anyReaction"
+                "writeRules",
+                "moderation",
+                "suggestMentions",
+                "whoReacted",
+                "anyReaction",
+                "gifs",
+                "muteFor",
+                "noticeLevels",
+                "emojiPacks",
+                "ownStatus",
+                "startThreads",
+                "mentionsInbox",
+                "keepMessages",
+                "personNotes",
+                "groupEvents",
+                "ownNames",
+                "devices",
+                "ownDetails",
+                "blockedList",
             ]
         );
         for name in [
@@ -740,18 +873,14 @@ mod tests {
             "loginWindow",
             "groups",
             "forward",
+            "presence",
+            "customEmoji",
+            "serviceLines",
             "jump",
         ] {
             assert!(capabilities.has(name), "{name}");
         }
-        for name in [
-            "push",
-            "readReceipts",
-            "presence",
-            "listened",
-            "silent",
-            "largeFiles",
-        ] {
+        for name in ["push", "readReceipts", "listened", "largeFiles"] {
             assert!(!capabilities.has(name), "{name}");
         }
     }

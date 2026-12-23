@@ -31,8 +31,12 @@ pub fn table() -> &'static BTreeMap<String, Pose> {
 }
 
 /// What only a phone's own texts have; Telegram, which is not in the table
-/// for having all the rest, has neither.
-const PHONE_ONLY: &[&str] = &[vocabulary::CARRIER_TEXTS, vocabulary::SIM_CARDS];
+/// for having all the rest, has none of it.
+const PHONE_ONLY: &[&str] = &[
+    vocabulary::CARRIER_TEXTS,
+    vocabulary::SIM_CARDS,
+    vocabulary::PHONE_BOOK,
+];
 /// What Telegram does another way: it has Saved Messages for stars.
 const NOT_TELEGRAMS: &[&str] = &[vocabulary::SEARCH_ON_ENTER, vocabulary::STAR_MESSAGES];
 
