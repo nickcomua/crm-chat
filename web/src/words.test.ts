@@ -16,13 +16,21 @@ const languages = { uk: ukrainian, ru: russian }
 
 /** The files whose texts all go through `t`; the others follow. */
 const MOVED = [
+  'accountPanel',
   'appLock',
   'autoLoad',
+  'dates',
+  'detailsPage',
+  'devicesPage',
   'export',
   'languages',
   'look',
+  'newChatsPage',
   'panelParts',
+  'passwordPage',
+  'privacyPage',
   'proxy',
+  'storagePage',
 ]
 
 beforeEach(async () => {
@@ -200,6 +208,19 @@ const read = () => {
   return { uses, wrong }
 }
 
+/** Whether what stands here is shown: a child, or a label by its name. */
+const shown = (node: ts.Node): boolean => {
+  const { parent } = node
+  return ts.isConditionalExpression(parent) && parent.condition !== node
+    ? shown(parent)
+    : ts.isCallExpression(parent)
+      ? nameOf(parent.expression) === 'children'
+      : ts.isPropertyAssignment(parent) &&
+        /^['"]?(act|alt|aria-label|label|placeholder|title)['"]?$/u.test(
+          parent.name.getText(),
+        )
+}
+
 /** A text for people that `t` does not know of. */
 const bare = (file: string): ReadonlyArray<string> => {
   const source = sources[`./${file}.ts`] ?? ''
@@ -226,7 +247,10 @@ const bare = (file: string): ReadonlyArray<string> => {
       : ts.isTemplateExpression(node)
         ? node.head.text + node.templateSpans.map(s => s.literal.text).join('')
         : ''
-    if (/^[A-Z][a-z’']*[ .…?]|[a-z,] [a-z]+ [a-z]/u.test(text)) {
+    if (
+      /^[A-Z][a-z’']*[ .…?]|[a-z,] [a-z]+ [a-z]/u.test(text) ||
+      (/^[A-Z][a-z]+$/u.test(text) && shown(node))
+    ) {
       found.push(`${file}: ${text}`)
     }
     ts.forEachChild(node, visit)

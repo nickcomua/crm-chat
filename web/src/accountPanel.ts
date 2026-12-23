@@ -42,6 +42,7 @@ import { spamPage } from './spamPage'
 import { SpamChat } from './spamSchema'
 import { storagePage } from './storagePage'
 import { accountCall, desktopFailure } from './telegram'
+import { english, t } from './words'
 
 type Step = Component.Step<Model, Message, never>
 type Of<T extends Message['_tag']> = Extract<Message, { readonly _tag: T }>
@@ -55,26 +56,30 @@ const pages: Readonly<
   >
 > = {
   Details: {
-    name: 'Name and username',
+    name: english('Name and username'),
     needs: 'ownDetails',
     load: 'own_details',
   },
-  Privacy: { name: 'Privacy', needs: 'privacy', load: 'privacy' },
+  Privacy: { name: english('Privacy'), needs: 'privacy', load: 'privacy' },
   NewChats: {
-    name: 'Disappearing messages in new chats',
+    name: english('Disappearing messages in new chats'),
     needs: 'newChatTimer',
     load: 'new_chat_timer',
   },
-  Blocked: { name: 'Blocked people', needs: 'blockedList', load: 'blocked' },
-  Spam: { name: 'Spam', needs: 'reportSpam', load: 'spam_chats' },
-  Devices: { name: 'Devices', needs: 'devices', load: 'devices' },
+  Blocked: {
+    name: english('Blocked people'),
+    needs: 'blockedList',
+    load: 'blocked',
+  },
+  Spam: { name: english('Spam'), needs: 'reportSpam', load: 'spam_chats' },
+  Devices: { name: english('Devices'), needs: 'devices', load: 'devices' },
   Password: {
-    name: 'Password and login e-mail',
+    name: english('Password and login e-mail'),
     needs: 'accountPassword',
     load: 'password_state',
   },
-  Passkeys: { name: 'Passkeys', needs: 'passkeys', load: 'passkeys' },
-  Storage: { name: 'Storage', needs: 'storage', load: 'storage' },
+  Passkeys: { name: english('Passkeys'), needs: 'passkeys', load: 'passkeys' },
+  Storage: { name: english('Storage'), needs: 'storage', load: 'storage' },
 }
 
 const pageNames: ReadonlyArray<Exclude<AccountPage, 'Menu'>> = [
@@ -141,7 +146,7 @@ const keep =
     Option.match(Schema.decodeUnknownOption(schema)(value), {
       onNone: () => ({
         ...panel,
-        note: 'The network answered something unexpected.',
+        note: t('The network answered something unexpected.'),
       }),
       onSome: known => ({ ...panel, ...put(panel, known) }),
     })
@@ -209,7 +214,7 @@ const answers: Readonly<
   })),
   find_people: keep(Schema.Array(Named), (_, value) => ({
     found: value,
-    note: value.length === 0 ? 'Nobody was found.' : '',
+    note: value.length === 0 ? t('Nobody was found.') : '',
   })),
   storage,
   clear_storage: storage,
@@ -455,7 +460,7 @@ const menu = (
               )
               .attrs({ type: 'button' })
               .on('click', Message.OpenedAccountPage({ page }))
-              .children(pages[page].name),
+              .children(t(pages[page].name)),
           ),
         )
 }
@@ -498,20 +503,20 @@ const question = (panel: AccountPanel, h: Html.H<Message>) => {
   return h.div
     .key(`ask-${asking.questions.length}`)
     .class('flex flex-col gap-3')
-    .attrs({ role: 'alertdialog', 'aria-label': 'Are you sure?' })
+    .attrs({ role: 'alertdialog', 'aria-label': t('Are you sure?') })
     .children(
       h.p.class('m-0 text-[15px] break-words').children(asking.questions[0]),
       h.div
         .class('flex justify-end gap-1')
         .children(
           panelButton(
-            'Cancel',
+            t('Cancel'),
             Message.AnsweredAccountQuestion({ yes: false }),
             false,
             h,
           ),
           dangerButton(
-            last ? asking.act : 'Continue',
+            last ? asking.act : t('Continue'),
             Message.AnsweredAccountQuestion({ yes: true }),
             false,
             h,
@@ -528,8 +533,8 @@ export const accountPanelDialog = (model: Model, h: Html.H<Message>) => {
   }
   const name =
     panel.page === 'Menu'
-      ? `Settings of ${panel.title}`
-      : pages[panel.page].name
+      ? t('Settings of {account}', { account: panel.title })
+      : t(pages[panel.page].name)
   const back = Option.getOrUndefined(accountPanelBack(model))
   const goesBack = back !== undefined && back._tag !== 'ClosedAccountSettings'
   return h.div
@@ -549,9 +554,11 @@ export const accountPanelDialog = (model: Model, h: Html.H<Message>) => {
         })
         .children(
           h.div.class('flex items-center gap-2').children(
-            goesBack ? panelButton('Back', back, false, h) : null,
+            goesBack ? panelButton(t('Back'), back, false, h) : null,
             h.h2
-              .class('m-0 min-w-0 flex-1 truncate text-[18px] font-semibold')
+              .class(
+                'm-0 min-w-0 flex-1 text-[18px] leading-snug font-semibold break-words',
+              )
               .children(name),
             h.button
               .class(
@@ -559,7 +566,7 @@ export const accountPanelDialog = (model: Model, h: Html.H<Message>) => {
               )
               .attrs({
                 type: 'button',
-                'aria-label': 'Close account settings',
+                'aria-label': t('Close account settings'),
               })
               .on('click', Message.ClosedAccountSettings())
               .children(closeIcon(h)),

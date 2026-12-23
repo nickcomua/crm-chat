@@ -99,7 +99,8 @@ not a way to leave work.
 - No text is put together in the call, and none is said before the language is
   known.
 - In a file that was moved over, no text for people is left outside `t`. The
-  test guesses what is a text, so it can miss a single word.
+  test guesses what is a text: a single word is only seen where it is plainly
+  shown (a label, a button, a child), so it can still miss one.
 
 ## The UI scenarios
 
@@ -135,12 +136,52 @@ the English rest with the wrong voice until then.
 - The texts that must match something outside the app, such as the names of
   menus in another network's site a person is told to press.
 
+## Words that are the same everywhere
+
+For whoever moves a file: the same thing has one word in the whole app. These
+words too are a machine's choice, for a speaker to confirm or change; a change
+is made in all of the file at once.
+
+Never translated: the names of networks and apps (Telegram, WhatsApp, Discord,
+Messenger, Instagram, Signal, TikTok, Google Messages), SOCKS5, HTTP, MTProto,
+QR, GIF.
+
+| English | Ukrainian | Russian |
+| --- | --- | --- |
+| account | обліковий запис | аккаунт |
+| device | пристрій | устройство |
+| to log in / to log out | увійти / вийти | войти / выйти |
+| login code | код для входу | код для входа |
+| password | пароль | пароль |
+| PIN | PIN-код | PIN-код |
+| passkey | ключ доступу | ключ доступа |
+| recovery e-mail | пошта для відновлення | почта для восстановления |
+| login e-mail | пошта для входу | почта для входа |
+| username | ім’я користувача | имя пользователя |
+| proxy | проксі | прокси |
+| disappearing messages | зникомі повідомлення | исчезающие сообщения |
+| self-destructing media | самознищувані медіа | самоуничтожающиеся медиа |
+| read receipts | сповіщення про прочитання | отчёты о прочтении |
+| last seen | час останнього відвідування | время последнего посещения |
+| to block / to unblock | заблокувати / розблокувати | заблокировать / разблокировать |
+| stories | історії | истории |
+| sticker | стікер | стикер |
+| ghost mode | режим привида | режим призрака |
+| streamer mode | режим стримера | режим стримера |
+
+"This app" is "ця програма" and "это приложение". A person is addressed as
+"ви" / "вы", in small letters. A button says what it does as a verb without a
+person: "Зберегти", "Сохранить". A name put into a sentence stands after a
+colon or in quotes («Lost Phone»), as we cannot decline it.
+
 ## The order of the rest
 
 1. *Done:* the mechanism, the choice, App lock, Look, what loads by itself,
    saving a chat, proxies, and the parts of the settings' panels.
-2. The account's pages (devices, details, privacy, password, storage) and
-   `dates.ts`.
+2. *Done:* the account's pages (devices, details, privacy, new chats,
+   password, passkeys, storage) and `dates.ts`. Spam is with the rest. What
+   comes from Rust on these pages (a privacy setting's note, why the network
+   said no) is still English, and so are the units of sizes ("12 MB").
 3. The rest of the page, a file at a time, once all branches are in. A file
    joins `MOVED` in the test when it is done.
 4. Rust: an error with fixed words is looked up with `t` where the page shows

@@ -186,4 +186,277 @@ export const words: Words = {
   'Close proxies': 'Закрыть список прокси',
   "For all your {network} accounts, and for {network} only: other networks, maps, links and a phone's push service go without it. While the proxy does not answer, {network} stays offline. That was checked on Linux, connection by connection, and not yet on a phone.":
     'Для всех ваших аккаунтов {network} и только для {network}: другие сети, карты, ссылки и служба push-уведомлений телефона работают без него. Пока прокси не отвечает, {network} остаётся офлайн. Это проверено на Linux, соединение за соединением, но ещё не на телефоне.',
+
+  // The panels of an account.
+  Back: 'Назад',
+  Save: 'Сохранить',
+  Continue: 'Продолжить',
+  'Are you sure?': 'Вы уверены?',
+  'Nobody was found.': 'Никого не найдено.',
+  'Settings of {account}': 'Настройки: {account}',
+  'Close account settings': 'Закрыть настройки аккаунта',
+  'Name and username': 'Имя и имя пользователя',
+  Privacy: 'Конфиденциальность',
+  'Disappearing messages in new chats': 'Исчезающие сообщения в новых чатах',
+  'Blocked people': 'Заблокированные люди',
+  Spam: 'Спам',
+  Devices: 'Устройства',
+  'Password and login e-mail': 'Пароль и почта для входа',
+  Passkeys: 'Ключи доступа',
+  Storage: 'Хранилище',
+
+  // Days and timers.
+  'today at {time}': 'сегодня в {time}',
+  'Off##timer': 'Выключено',
+  '{count} years': {
+    one: '{count} год',
+    few: '{count} года',
+    many: '{count} лет',
+    other: '{count} года',
+  },
+  '{count} months': {
+    one: '{count} месяц',
+    few: '{count} месяца',
+    many: '{count} месяцев',
+    other: '{count} месяца',
+  },
+  '{count} weeks': {
+    one: '{count} неделя',
+    few: '{count} недели',
+    many: '{count} недель',
+    other: '{count} недели',
+  },
+  '{count} days': {
+    one: '{count} день',
+    few: '{count} дня',
+    many: '{count} дней',
+    other: '{count} дня',
+  },
+  '{count} hours': {
+    one: '{count} час',
+    few: '{count} часа',
+    many: '{count} часов',
+    other: '{count} часа',
+  },
+  '{count} minutes': {
+    one: '{count} минута',
+    few: '{count} минуты',
+    many: '{count} минут',
+    other: '{count} минуты',
+  },
+  '{count} seconds': {
+    one: '{count} секунда',
+    few: '{count} секунды',
+    many: '{count} секунд',
+    other: '{count} секунды',
+  },
+  'Delete messages after': 'Удалять сообщения через',
+  'For chats that begin from now on, for everyone in them. This app keeps what it received.':
+    'Для чатов, которые начнутся с этого момента, и для всех их участников. Это приложение хранит то, что получило.',
+
+  // Devices.
+  'Unknown device': 'Неизвестное устройство',
+  'This app': 'Это приложение',
+  'Last used {when}': 'Последняя активность: {when}',
+  'logged in {day}': 'вход: {day}',
+  'Not confirmed yet. If this was not you, log it out and change your password.':
+    'Ещё не подтверждено. Если это были не вы, завершите этот сеанс и смените пароль.',
+  'Log out': 'Выйти',
+  'Log out {device}': 'Выйти на устройстве {device}',
+  'Log out {device}? It will have to log in again to use this account.':
+    'Выйти из аккаунта на устройстве «{device}»? Чтобы пользоваться им дальше, там придётся войти снова.',
+  '{device} loses this account at once, with anything not sent from it and its secret chats. This cannot be taken back. Log it out?':
+    'Устройство «{device}» сразу потеряет этот аккаунт вместе с неотправленным и секретными чатами. Отменить это нельзя. Выйти?',
+  'The other device shows a QR code when it logs in. Scan it with any QR reader and put the link it holds here. Whoever has that link gets into the account, so use only one from your own device.':
+    'При входе другое устройство показывает QR-код. Отсканируйте его любым сканером и вставьте сюда ссылку из него. Кто имеет эту ссылку, тот получит доступ к аккаунту, поэтому используйте только ссылку со своего устройства.',
+  'Login link': 'Ссылка для входа',
+  'Let it in': 'Разрешить вход',
+  'The device that shows this code will read and write everything in this account. Is it yours?':
+    'Устройство, которое показывает этот код, сможет читать и писать всё в этом аккаунте. Оно ваше?',
+  'Log in a new device': 'Войти на новом устройстве',
+  'Log out all other devices': 'Выйти на всех других устройствах',
+  'Log out every device but this one?':
+    'Выйти на всех устройствах, кроме этого?',
+  'All of them lose this account at once, with anything not sent from them and their secret chats. This cannot be taken back. Log them all out?':
+    'Все они сразу потеряют этот аккаунт вместе с неотправленным и секретными чатами. Отменить это нельзя. Выйти на всех?',
+  'Log out all': 'Выйти на всех',
+  'Unused devices': 'Неиспользуемые устройства',
+  'Log out after': 'Выходить через',
+
+  // The own details.
+  Name: 'Имя',
+  'Last name': 'Фамилия',
+  'A name has at most {limit} characters.':
+    'В имени может быть не больше {limit} символов.',
+  'Save the name': 'Сохранить имя',
+  Username: 'Имя пользователя',
+  'Whoever knows it finds this account without its number. Leave it empty to have none.':
+    'Кто его знает, найдёт этот аккаунт без номера. Оставьте поле пустым, если оно вам не нужно.',
+  'Whoever knows it finds this account without its number, at {link}. Leave it empty to have none.':
+    'Кто его знает, найдёт этот аккаунт без номера по адресу {link}. Оставьте поле пустым, если оно вам не нужно.',
+  'Save the username': 'Сохранить имя пользователя',
+  'Give up the username {username}? Anyone may take it then.':
+    'Отказаться от имени пользователя {username}? Тогда его сможет занять кто угодно.',
+  'Give it up': 'Отказаться',
+  Birthday: 'День рождения',
+  Day: 'День',
+  Month: 'Месяц',
+  'Year (may be left out)': 'Год (необязательно)',
+  'Remove the birthday': 'Убрать день рождения',
+  'Save the birthday': 'Сохранить день рождения',
+  'Colour of the name': 'Цвет имени',
+  'Colour {number}': 'Цвет {number}',
+  Number: 'Номер',
+  'It is changed in the network’s own app: a mistake there would lose the account.':
+    'Его меняют в собственном приложении сети: из-за ошибки можно потерять аккаунт.',
+
+  // Who may see and reach the account.
+  'Last seen': 'Время последнего посещения',
+  'Online now': 'Сейчас онлайн',
+  'Profile photo': 'Фото профиля',
+  Bio: 'О себе',
+  'Phone number': 'Номер телефона',
+  'Finding you by your number': 'Поиск вас по номеру',
+  'Your name on forwarded messages': 'Ваше имя в пересланных сообщениях',
+  'Writing to you first': 'Кто может написать вам первым',
+  Calls: 'Звонки',
+  'Adding you to groups': 'Добавление вас в группы',
+  'Voice and video messages': 'Голосовые и видеосообщения',
+  'Read receipts': 'Отчёты о прочтении',
+  Stories: 'Истории',
+  Everyone: 'Все',
+  Contacts: 'Контакты',
+  Nobody: 'Никто',
+  'Always allowed': 'Всегда разрешено',
+  'Never allowed': 'Никогда не разрешено',
+  'No one is named.': 'Никто не указан.',
+  'Remove {person}': 'Убрать: {person}',
+  'Name someone': 'Добавить исключение',
+  'Name, username or number': 'Имя, имя пользователя или номер',
+  Find: 'Найти',
+  Found: 'Найдено',
+  'Always##allowed': 'Всегда',
+  'Never##allowed': 'Никогда',
+  'Always allow {person}': 'Всегда разрешать: {person}',
+  'Never allow {person}': 'Никогда не разрешать: {person}',
+  'No one is blocked.': 'Никто не заблокирован.',
+  'They cannot write to you, call you or see when you were last here.':
+    'Они не могут писать вам, звонить и видеть, когда вы были здесь в последний раз.',
+  Unblock: 'Разблокировать',
+  'Unblock {person}': 'Разблокировать: {person}',
+  'Show more': 'Показать ещё',
+
+  // Storage.
+  Photos: 'Фото',
+  Videos: 'Видео',
+  Music: 'Музыка',
+  Files: 'Файлы',
+  'Small pictures and stickers': 'Маленькие изображения и стикеры',
+  Other: 'Другое',
+  Everything: 'Всё',
+  'Unused for 3 days': 'Не использованное 3 дня',
+  'Unused for a week': 'Не использованное неделю',
+  'Unused for a month': 'Не использованное месяц',
+  '{what}: the files are deleted from this device and loaded again when you open them. Messages stay, and so does everything that is only here.':
+    '{what}: файлы будут удалены с этого устройства и загружены снова, когда вы их откроете. Сообщения останутся, как и всё, что есть только здесь.',
+  '{what}: the files not opened lately are deleted from this device and loaded again when you open them. Messages stay, and so does everything that is only here.':
+    '{what}: файлы, которые давно не открывали, будут удалены с этого устройства и загружены снова, когда вы их откроете. Сообщения останутся, как и всё, что есть только здесь.',
+  Clear: 'Очистить',
+  'Clear##what': 'Что очищать',
+  'Clear {what}': 'Очистить: {what}',
+  '{files} of files that can be loaded again, {messages} of messages.':
+    '{files} — файлы, которые можно загрузить снова, {messages} — сообщения.',
+  'Clearing never deletes what is only on this device: deleted messages that were kept, saved self-destructing media and your songs ({size}).':
+    'Очистка никогда не удаляет то, что есть только на этом устройстве: сохранённые удалённые сообщения, сохранённые самоуничтожающиеся медиа и ваши песни ({size}).',
+  'Clearing never deletes what is only on this device: deleted messages that were kept, saved self-destructing media and your songs.':
+    'Очистка никогда не удаляет то, что есть только на этом устройстве: сохранённые удалённые сообщения, сохранённые самоуничтожающиеся медиа и ваши песни.',
+  'Clear all files': 'Очистить все файлы',
+  'All chats': 'Все чаты',
+  'By kind': 'По типу',
+  'By chat': 'По чатам',
+  'Nothing.': 'Ничего.',
+
+  // The password, the e-mail addresses and the passkeys.
+  'If you forget it and have no recovery address, the account can be lost for good. Have you written it down?':
+    'Если вы его забудете и у вас нет адреса для восстановления, аккаунт можно потерять навсегда. Вы его записали?',
+  'New password': 'Новый пароль',
+  'The same again': 'Ещё раз',
+  'Hint, seen by whoever logs in': 'Подсказка, её видит каждый, кто входит',
+  'It is asked after the login code on every new device. The recovery address gets a code if you forget it.':
+    'Его спрашивают после кода для входа на каждом новом устройстве. Если вы его забудете, код придёт на адрес для восстановления.',
+  'Recovery e-mail': 'Почта для восстановления',
+  'Set password': 'Установить пароль',
+  'Set the password without a recovery address? Nobody can bring it back then.':
+    'Установить пароль без адреса для восстановления? Тогда его никто не сможет восстановить.',
+  'Set this password? Every new login will ask for it.':
+    'Установить этот пароль? Его будут спрашивать при каждом новом входе.',
+  'The old password stops working at once.':
+    'Старый пароль сразу перестанет действовать.',
+  'Password now': 'Текущий пароль',
+  'Change password': 'Изменить пароль',
+  'Change the password? Every new login will ask for the new one.':
+    'Изменить пароль? При каждом новом входе будут спрашивать новый.',
+  'Without it, whoever can read your login code gets into the account.':
+    'Без него в аккаунт попадёт любой, кто может прочитать ваш код для входа.',
+  'Turn the password off?': 'Отключить пароль?',
+  'The login code alone will open the account. Turn it off?':
+    'Для входа будет достаточно одного кода. Отключить?',
+  'A code goes to the new address. Until it is confirmed, the old one stays.':
+    'На новый адрес придёт код. Пока он не подтверждён, действует старый.',
+  'Send the code': 'Отправить код',
+  'Use {email} to recover the password?':
+    'Восстанавливать пароль через {email}?',
+  'Whoever reads {email} can replace the password. Is the address right, and yours?':
+    'Кто читает {email}, тот может заменить пароль. Адрес верный и ваш?',
+  'A code went to the recovery address. With it you can set a new password.':
+    'На адрес для восстановления отправлен код. С ним можно установить новый пароль.',
+  'A code went to {to}. With it you can set a new password.':
+    'Код отправлен на {to}. С ним можно установить новый пароль.',
+  Code: 'Код',
+  'Set the new password': 'Установить новый пароль',
+  'Replace the forgotten password with this one?':
+    'Заменить забытый пароль на этот?',
+  'Login codes go to this address. The old one works until the new one is confirmed.':
+    'На этот адрес приходят коды для входа. Старый действует, пока новый не подтверждён.',
+  'New login e-mail': 'Новая почта для входа',
+  'Change the login e-mail to {email}?': 'Изменить почту для входа на {email}?',
+  'Without {email} you may not be able to log in again. Is the address right, and yours?':
+    'Без {email} вы, возможно, не сможете войти снова. Адрес верный и ваш?',
+  'A code went to the new address. The login e-mail changes once you enter it.':
+    'На новый адрес отправлен код. Почта для входа изменится, как только вы его введёте.',
+  'A code went to {to}. The login e-mail changes once you enter it.':
+    'Код отправлен на {to}. Почта для входа изменится, как только вы его введёте.',
+  Confirm: 'Подтвердить',
+  'Enter the code sent to the address.': 'Введите код, отправленный на адрес.',
+  'Enter the code sent to {to}.': 'Введите код, отправленный на {to}.',
+  'The password is on.': 'Пароль включён.',
+  'The password is on. Hint: {hint}': 'Пароль включён. Подсказка: {hint}',
+  'There is no password: the login code alone opens the account.':
+    'Пароля нет: для входа достаточно одного кода.',
+  'Change recovery e-mail': 'Изменить почту для восстановления',
+  'Add recovery e-mail': 'Добавить почту для восстановления',
+  'Forgot password?': 'Забыли пароль?',
+  'Send a code to the recovery address?':
+    'Отправить код на адрес для восстановления?',
+  'Set a password': 'Установить пароль',
+  'It has no recovery address: if you forget it, nobody can bring it back.':
+    'Адреса для восстановления нет: если вы забудете пароль, его никто не сможет восстановить.',
+  'The recovery address {to} waits for its code.':
+    'Адрес для восстановления {to} ждёт кода.',
+  'Enter the code': 'Ввести код',
+  'Drop the address': 'Убрать адрес',
+  'Login e-mail': 'Почта для входа',
+  None: 'Нет',
+  'Change login e-mail': 'Изменить почту для входа',
+  'This account has no passkeys. They are added in the network’s own app.':
+    'У этого аккаунта нет ключей доступа. Их добавляют в собственном приложении сети.',
+  'Each opens the account without a code. New ones are added in the network’s own app.':
+    'Каждый открывает аккаунт без кода. Новые добавляют в собственном приложении сети.',
+  'Added {day}': 'Добавлен {day}',
+  'last used {day}': 'последнее использование: {day}',
+  'never used': 'не использовался',
+  'Remove the passkey {name}?': 'Убрать ключ доступа «{name}»?',
+  'It will not open the account any more, and cannot be put back from here. Remove it?':
+    'Он больше не будет открывать аккаунт, и вернуть его отсюда нельзя. Убрать?',
+  'Remove the passkey {name}': 'Убрать ключ доступа {name}',
 }

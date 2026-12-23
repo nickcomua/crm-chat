@@ -55,7 +55,8 @@ export const languageSettings = (model: Model, h: Html.H<Message>) => {
       panelSelect(
         {
           // English too, for who got into a language they do not read.
-          label: language === 'en' ? 'Language' : `${t('Language')} (Language)`,
+          label:
+            language === 'en' ? t('Language') : `${t('Language')} (Language)`,
           value: language,
           options: Language.literals.map(id => [id, names[id]] as const),
         },

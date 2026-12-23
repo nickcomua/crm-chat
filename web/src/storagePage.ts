@@ -17,24 +17,25 @@ import {
   panelLoading,
   panelSelect,
 } from './panelParts'
+import { english, t, tCount } from './words'
 
 type H = Html.H<Message>
 
 const kindName: Readonly<Record<StorageKind, string>> = {
-  photos: 'Photos',
-  videos: 'Videos',
-  voice: 'Voice and video messages',
-  music: 'Music',
-  files: 'Files',
-  small: 'Small pictures and stickers',
-  other: 'Other',
+  photos: english('Photos'),
+  videos: english('Videos'),
+  voice: english('Voice and video messages'),
+  music: english('Music'),
+  files: english('Files'),
+  small: english('Small pictures and stickers'),
+  other: english('Other'),
 }
 
 const ages: ReadonlyArray<readonly [string, string]> = [
-  ['0', 'Everything'],
-  ['3', 'Unused for 3 days'],
-  ['7', 'Unused for a week'],
-  ['30', 'Unused for a month'],
+  ['0', english('Everything')],
+  ['3', english('Unused for 3 days')],
+  ['7', english('Unused for a week')],
+  ['30', english('Unused for a month')],
 ]
 
 export const storagePage = (panel: AccountPanel, h: H) => {
@@ -55,9 +56,17 @@ export const storagePage = (panel: AccountPanel, h: H) => {
       command: 'clear_storage',
       args: { clear: { ...which, unusedDays } },
       questions: [
-        `${what}: the ${unusedDays === 0 ? 'files are' : 'files not opened lately are'} deleted from this device and loaded again when you open them. Messages stay, and so does everything that is only here.`,
+        unusedDays === 0
+          ? t(
+              '{what}: the files are deleted from this device and loaded again when you open them. Messages stay, and so does everything that is only here.',
+              { what },
+            )
+          : t(
+              '{what}: the files not opened lately are deleted from this device and loaded again when you open them. Messages stay, and so does everything that is only here.',
+              { what },
+            ),
       ],
-      act: 'Clear',
+      act: t('Clear'),
     })
   const row = (
     key: string,
@@ -73,14 +82,14 @@ export const storagePage = (panel: AccountPanel, h: H) => {
         h.span.class('min-w-0 flex-1 truncate text-[15px]').children(name),
         h.span
           .class('text-[13px] text-tg-muted tabular-nums')
-          .attrs({ title: `${count} files` })
+          .attrs({ title: tCount(count, '{count} file', '{count} files') })
           .children(byteSize(size)),
         dangerButton(
-          'Clear',
+          t('Clear'),
           message,
           panel.busy || size === 0,
           h,
-          `Clear ${name}`,
+          t('Clear {what}', { what: name }),
         ),
       )
   return h.div
@@ -90,49 +99,59 @@ export const storagePage = (panel: AccountPanel, h: H) => {
       h.p
         .class('tg-storage-total m-0 text-[15px]')
         .children(
-          `${byteSize(all)} of files that can be loaded again, ${byteSize(use.database)} of messages.`,
+          t(
+            '{files} of files that can be loaded again, {messages} of messages.',
+            { files: byteSize(all), messages: byteSize(use.database) },
+          ),
         ),
       h.p
         .class('tg-storage-kept m-0 text-[13px] text-tg-muted')
         .children(
-          `Clearing never deletes what is only on this device: deleted messages that were kept, saved self-destructing media and your songs${use.onlyHere > 0 ? ` (${byteSize(use.onlyHere)})` : ''}.`,
+          use.onlyHere > 0
+            ? t(
+                'Clearing never deletes what is only on this device: deleted messages that were kept, saved self-destructing media and your songs ({size}).',
+                { size: byteSize(use.onlyHere) },
+              )
+            : t(
+                'Clearing never deletes what is only on this device: deleted messages that were kept, saved self-destructing media and your songs.',
+              ),
         ),
       panelSelect(
         {
-          label: 'Clear',
+          label: t('Clear##what'),
           value: panel.fields['age'] ?? '0',
-          options: ages,
+          options: ages.map(([days, name]) => [days, t(name)] as const),
           disabled: panel.busy,
         },
         value => Message.UpdatedAccountField({ field: 'age', value }),
         h,
       ),
       dangerButton(
-        'Clear all files',
-        clear('All chats', {}),
+        t('Clear all files'),
+        clear(t('All chats'), {}),
         panel.busy || all === 0,
         h,
       ),
-      panelHeading('By kind', h),
+      panelHeading(t('By kind'), h),
       h.ul
         .class('m-0 list-none p-0')
-        .attrs({ 'aria-label': 'By kind' })
+        .attrs({ 'aria-label': t('By kind') })
         .children(
           use.parts.map(part =>
             row(
               part.kind,
-              kindName[part.kind],
+              t(kindName[part.kind]),
               part.size,
               part.count,
-              clear(kindName[part.kind], { kinds: [part.kind] }),
+              clear(t(kindName[part.kind]), { kinds: [part.kind] }),
             ),
           ),
         ),
-      panelHeading('By chat', h),
-      use.chats.length === 0 ? panelHint('Nothing.', h) : null,
+      panelHeading(t('By chat'), h),
+      use.chats.length === 0 ? panelHint(t('Nothing.'), h) : null,
       h.ul
         .class('m-0 list-none p-0')
-        .attrs({ 'aria-label': 'By chat' })
+        .attrs({ 'aria-label': t('By chat') })
         .children(
           use.chats.map(chat =>
             row(

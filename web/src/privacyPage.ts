@@ -21,30 +21,31 @@ import {
   panelLoading,
   panelSelect,
 } from './panelParts'
+import { english, t } from './words'
 
 type H = Html.H<Message>
 
 const settingName: Readonly<Record<PrivacyKey, string>> = {
-  lastSeen: 'Last seen',
-  online: 'Online now',
-  photo: 'Profile photo',
-  bio: 'Bio',
-  birthday: 'Birthday',
-  number: 'Phone number',
-  foundByNumber: 'Finding you by your number',
-  forwards: 'Your name on forwarded messages',
-  messages: 'Writing to you first',
-  calls: 'Calls',
-  groups: 'Adding you to groups',
-  voice: 'Voice and video messages',
-  readReceipts: 'Read receipts',
-  stories: 'Stories',
+  lastSeen: english('Last seen'),
+  online: english('Online now'),
+  photo: english('Profile photo'),
+  bio: english('Bio'),
+  birthday: english('Birthday'),
+  number: english('Phone number'),
+  foundByNumber: english('Finding you by your number'),
+  forwards: english('Your name on forwarded messages'),
+  messages: english('Writing to you first'),
+  calls: english('Calls'),
+  groups: english('Adding you to groups'),
+  voice: english('Voice and video messages'),
+  readReceipts: english('Read receipts'),
+  stories: english('Stories'),
 }
 
 const audienceName: Readonly<Record<Audience, string>> = {
-  everyone: 'Everyone',
-  contacts: 'Contacts',
-  nobody: 'Nobody',
+  everyone: english('Everyone'),
+  contacts: english('Contacts'),
+  nobody: english('Nobody'),
 }
 
 const list = (people: ReadonlyArray<Named> | undefined) => people ?? []
@@ -54,7 +55,7 @@ const summary = (setting: PrivacySetting): string => {
   const { length: always } = list(setting.always)
   const { length: never } = list(setting.never)
   return [
-    audienceName[setting.audience],
+    t(audienceName[setting.audience]),
     ...(always > 0 ? [`+${always}`] : []),
     ...(never > 0 ? [`−${never}`] : []),
   ].join(' ')
@@ -92,10 +93,10 @@ const exceptions = (
   h: H,
 ) => {
   const people = list(setting[which])
-  const title = which === 'always' ? 'Always allowed' : 'Never allowed'
+  const title = which === 'always' ? t('Always allowed') : t('Never allowed')
   return h.section.key(which).children(
     panelHeading(title, h),
-    people.length === 0 ? panelHint('No one is named.', h) : null,
+    people.length === 0 ? panelHint(t('No one is named.'), h) : null,
     h.ul
       .class('m-0 list-none p-0')
       .attrs({ 'aria-label': title })
@@ -109,11 +110,11 @@ const exceptions = (
                 .class('min-w-0 flex-1 truncate text-[15px]')
                 .children(person.name),
               panelButton(
-                'Remove',
+                t('Remove'),
                 set(setting, { [which]: without(people, person.user) }),
                 panel.busy,
                 h,
-                `Remove ${person.name}`,
+                t('Remove {person}', { person: person.name }),
               ),
             ),
         ),
@@ -135,10 +136,10 @@ const finder = (setting: PrivacySetting, panel: AccountPanel, h: H) => {
     .key('find')
     .class('flex flex-col gap-2')
     .children(
-      panelHeading('Name someone', h),
+      panelHeading(t('Name someone'), h),
       panelField(
         {
-          label: 'Name, username or number',
+          label: t('Name, username or number'),
           value: query,
           disabled: panel.busy,
         },
@@ -147,7 +148,7 @@ const finder = (setting: PrivacySetting, panel: AccountPanel, h: H) => {
       ),
       h.div.class('flex justify-end').children(
         panelButton(
-          'Find',
+          t('Find'),
           Message.AskedAccountCall({
             command: 'find_people',
             args: { query: query.trim() },
@@ -160,7 +161,7 @@ const finder = (setting: PrivacySetting, panel: AccountPanel, h: H) => {
       ),
       h.ul
         .class('m-0 list-none p-0')
-        .attrs({ 'aria-label': 'Found' })
+        .attrs({ 'aria-label': t('Found') })
         .children(
           panel.found.map(person =>
             h.li
@@ -172,20 +173,20 @@ const finder = (setting: PrivacySetting, panel: AccountPanel, h: H) => {
                   .children(person.name),
                 setting.namesAlways
                   ? panelButton(
-                      'Always',
+                      t('Always##allowed'),
                       add(person, 'always'),
                       panel.busy,
                       h,
-                      `Always allow ${person.name}`,
+                      t('Always allow {person}', { person: person.name }),
                     )
                   : null,
                 setting.namesNever
                   ? panelButton(
-                      'Never',
+                      t('Never##allowed'),
                       add(person, 'never'),
                       panel.busy,
                       h,
-                      `Never allow ${person.name}`,
+                      t('Never allow {person}', { person: person.name }),
                     )
                   : null,
               ),
@@ -201,16 +202,16 @@ const settingPage = (setting: PrivacySetting, panel: AccountPanel, h: H) =>
     .children(
       setting.choices.length === 0
         ? panelHint(
-            `${settingName[setting.key]}: ${audienceName[setting.audience]}`,
+            `${t(settingName[setting.key])}: ${t(audienceName[setting.audience])}`,
             h,
           )
         : panelSelect(
             {
-              label: settingName[setting.key],
+              label: t(settingName[setting.key]),
               value: setting.audience,
               options: setting.choices.map(choice => [
                 choice,
-                audienceName[choice],
+                t(audienceName[choice]),
               ]),
               disabled: panel.busy,
             },
@@ -253,7 +254,7 @@ export const privacyPage = (panel: AccountPanel, h: H) => {
             .children(
               h.span
                 .class('min-w-0 flex-1 font-medium')
-                .children(settingName[setting.key]),
+                .children(t(settingName[setting.key])),
               h.span.class('text-tg-muted').children(summary(setting)),
             ),
         ),
@@ -270,14 +271,16 @@ export const blockedPage = (panel: AccountPanel, h: H) => {
     .class('flex flex-col gap-2')
     .children(
       page.blocked.length === 0
-        ? panelHint('No one is blocked.', h)
+        ? panelHint(t('No one is blocked.'), h)
         : panelHint(
-            'They cannot write to you, call you or see when you were last here.',
+            t(
+              'They cannot write to you, call you or see when you were last here.',
+            ),
             h,
           ),
       h.ul
         .class('m-0 list-none p-0')
-        .attrs({ 'aria-label': 'Blocked people' })
+        .attrs({ 'aria-label': t('Blocked people') })
         .children(
           page.blocked.map(person =>
             h.li
@@ -288,7 +291,7 @@ export const blockedPage = (panel: AccountPanel, h: H) => {
                   .class('min-w-0 flex-1 truncate text-[15px]')
                   .children(person.name),
                 panelButton(
-                  'Unblock',
+                  t('Unblock'),
                   Message.AskedAccountCall({
                     command: 'unblock',
                     args: { user: person.user },
@@ -297,7 +300,7 @@ export const blockedPage = (panel: AccountPanel, h: H) => {
                   }),
                   panel.busy,
                   h,
-                  `Unblock ${person.name}`,
+                  t('Unblock {person}', { person: person.name }),
                 ),
               ),
           ),
@@ -305,7 +308,7 @@ export const blockedPage = (panel: AccountPanel, h: H) => {
       page.next === undefined
         ? null
         : panelButton(
-            'Show more',
+            t('Show more'),
             Message.AskedAccountCall({
               command: 'blocked',
               args: { from: page.next },
