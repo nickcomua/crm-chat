@@ -57,20 +57,9 @@ fn read(root: &Path) -> Result<ProxyList, String> {
 
 /// Whole or not at all, and for this user only: it may hold a password.
 fn write(root: &Path, list: &ProxyList) -> std::io::Result<()> {
-    use std::io::Write;
     std::fs::create_dir_all(root)?;
-    let part = root.join(".proxies.json.part");
-    let mut options = std::fs::OpenOptions::new();
-    options.write(true).create(true).truncate(true);
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::OpenOptionsExt;
-        options.mode(0o600);
-    }
-    let mut file = options.open(&part)?;
-    file.write_all(&serde_json::to_vec(list).expect("a list serializes"))?;
-    file.sync_all()?;
-    std::fs::rename(part, path(root))
+    let bytes = serde_json::to_vec(list).expect("a list serializes");
+    crm_chat_network::whole::write(&path(root), &bytes)
 }
 
 fn is_secret(secret: &str) -> bool {
@@ -177,6 +166,10 @@ impl Client {
         if let Some(proxy) = list.in_use() {
             td_proxy(proxy)?;
         }
+        // One list at a time, until every client goes by it: a list that is
+        // refused brings the one before it back.
+        static SETTING: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+        let _one = SETTING.lock().await;
         let root = self.root.clone();
         let before = {
             let list = list.clone();
@@ -453,6 +446,33 @@ mod tests {
         }
         std::fs::write(path(&root), "{").unwrap();
         assert!(read(&root).is_err());
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn a_list_that_cannot_be_written_leaves_the_one_before() {
+        let root = std::env::temp_dir().join(format!("crm-chat-proxies-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let list = |servers: usize| ProxyList {
+            proxies: vec![proxy(ProxyKind::Socks5, "192.0.2.1"); servers],
+            using: None,
+        };
+        std::thread::scope(|scope| {
+            for servers in 1..9 {
+                let (root, list) = (&root, &list);
+                scope.spawn(move || {
+                    for _ in 0..10 {
+                        write(root, &list(servers)).unwrap();
+                    }
+                });
+            }
+        });
+        let kept = read(&root).expect("one whole list");
+        assert!(!kept.proxies.is_empty());
+        std::fs::create_dir(root.join(format!(".proxies.json.{}.tmp", std::process::id())))
+            .unwrap();
+        assert!(write(&root, &list(0)).is_err());
+        assert_eq!(read(&root), Ok(kept));
         let _ = std::fs::remove_dir_all(&root);
     }
 }

@@ -136,7 +136,8 @@ pub async fn retry(entry: Entry, failed_id: i64, client_id: i32) -> Option<crate
     // Moved, not copied: the file keeps its bytes as written, and the old
     // directory is left with only its record.
     let copied = blocking(move || -> std::io::Result<()> {
-        std::fs::create_dir_all(&to)?;
+        // Beside the old one, which must be there.
+        std::fs::create_dir(&to)?;
         std::fs::rename(from.join(&names[0]), to.join(&names[0]))?;
         if from.join(&names[1]).is_file() {
             std::fs::rename(from.join(&names[1]), to.join(&names[1]))?;

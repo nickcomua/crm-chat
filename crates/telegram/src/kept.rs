@@ -134,9 +134,10 @@ pub async fn keep(
         file_path(root, account, kept_id),
         record_path(root, account, chat_id, message_id),
     );
+    let account = root.join(account);
     // The file first, then the record that points at it.
     blocking(move || -> std::io::Result<()> {
-        std::fs::create_dir_all(dir)?;
+        crm_chat_network::whole::make_inside(&account, &dir)?;
         std::fs::write(file, bytes)?;
         std::fs::write(record, json)
     })

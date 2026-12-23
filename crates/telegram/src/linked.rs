@@ -95,8 +95,9 @@ pub async fn save(
         directory(account_dir),
         record_path(account_dir, chat_id, message_id),
     );
+    let account = account_dir.to_owned();
     blocking(move || -> std::io::Result<()> {
-        std::fs::create_dir_all(dir)?;
+        crm_chat_network::whole::make_inside(&account, &dir)?;
         std::fs::write(record, json)
     })
     .await
@@ -295,8 +296,9 @@ async fn stage_copy(
         dir.clone(),
         dir.join(&file),
     );
+    let account = account_dir.to_owned();
     blocking(move || -> std::io::Result<()> {
-        std::fs::create_dir_all(&made)?;
+        crm_chat_network::whole::make_inside(&account, &made)?;
         // A second name for the kept file where the disk allows, else a
         // copy: the kept file stays either way.
         let placed = std::fs::hard_link(&source, &target)
