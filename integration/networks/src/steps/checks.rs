@@ -493,8 +493,25 @@ pub async fn same_pages(w: &mut World, a: Args) -> Result<()> {
         (Some(first), Some(last)) => (first.date, last.date),
         _ => bail!("A has no pages"),
     };
+    let theirs = seen(w, &b_pages);
+    // Where the devices themselves keep the history (Messenger's encrypted
+    // chats) B's may begin later, as after B deleted the chat: that far back
+    // there is nothing to compare.
+    let whole = b_pages.len() <= n;
+    let oldest = match theirs.first().filter(|_| whole) {
+        Some(first) if first.date > oldest => {
+            ensure!(
+                theirs.len() >= a_pages.first().map_or(0, Vec::len),
+                "B has only {} messages of the chat to compare A's with",
+                theirs.len()
+            );
+            first.date
+        }
+        _ => oldest,
+    };
+    let mine: Vec<Seen> = mine.into_iter().filter(|s| s.date >= oldest).collect();
     // Over the same time (B's pages were read later, and reach further).
-    let theirs: Vec<Seen> = seen(w, &b_pages)
+    let theirs: Vec<Seen> = theirs
         .into_iter()
         .filter(|s| s.date >= oldest - 2 && s.date <= newest + 2)
         .collect();
