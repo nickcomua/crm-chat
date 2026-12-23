@@ -24,6 +24,7 @@ import {
   withOutgoing,
 } from './outgoing'
 import { forget, keepSend } from './outgoingKept'
+import { LoadSpeech } from './speechUpdates'
 import type * as Telegram from './telegram'
 import { rowsOf } from './threadView'
 
@@ -300,6 +301,7 @@ test('a client that uploads before there is a message moves its ring', () => {
         sending: key,
       }),
     )
+    s.resolve(LoadSpeech, Message.AskedNothingMore())
     expect(shown(s.model).map(line => line.id)).toEqual(['3EB0'])
   })
 })
@@ -360,10 +362,12 @@ test('a refusal the network told as a message of its own shows once', () => {
           }),
         }),
       ),
-    ).resolve(
-      SendMedia,
-      Message.FailedSend({ id: chat, text: '', error: 'No', sending: key }),
     )
+      .resolve(
+        SendMedia,
+        Message.FailedSend({ id: chat, text: '', error: 'No', sending: key }),
+      )
+      .resolve(LoadSpeech, Message.AskedNothingMore())
     expect(shown(s.model).map(line => line.id)).toEqual(['local-1'])
   })
 })

@@ -1,10 +1,3 @@
-/**
- * Commands for what a person does to messages and chats beyond sending:
- * reply, edit, delete, react, forward, translate, search, the chat list's
- * pins and archive, stickers, and the account's online status (typing
- * status is `typing.ts`).
- * Each calls the Telegram client (`telegram.ts`) and reports a Message.
- */
 import * as Effect from 'effect/Effect'
 import * as Schema from 'effect/Schema'
 import { Command } from 'effect/ui'
@@ -34,6 +27,14 @@ import {
   registerPush,
   takeNotifiedChat,
 } from './push'
+/**
+ * Commands for what a person does to messages and chats beyond sending:
+ * reply, edit, delete, react, forward, translate, search, the chat list's
+ * pins and archive, stickers, and the account's online status (typing
+ * status is `typing.ts`).
+ * Each calls the Telegram client (`telegram.ts`) and reports a Message.
+ */
+import { SendOptions } from './sendOptions'
 import {
   ForwardTarget,
   StickerItem,
@@ -101,9 +102,11 @@ export const LoadAround = Command.make(
       accountId: Schema.String,
       chatId: Schema.String,
       messageId: Schema.String,
+      // Where the unread messages begin, not a message to show.
+      unread: Schema.optional(Schema.Boolean),
     },
   },
-  ({ accountId, chatId, messageId }) =>
+  ({ accountId, chatId, messageId, unread }) =>
     Effect.tryPromise(() => loadAround(accountId, chatId, messageId)).pipe(
       Effect.match({
         onSuccess: messages =>
@@ -115,6 +118,7 @@ export const LoadAround = Command.make(
             // Whether newer messages follow is learnt by paging on: the
             // first empty page joins the thread to the newest again.
             newest: false,
+            ...(unread === true ? { unread } : {}),
           }),
         onFailure: () => Message.FailedAround({ id: chatId, messageId }),
       }),
@@ -808,11 +812,18 @@ export const SendSticker = Command.make(
       chatId: Schema.String,
       sticker: StickerItem,
       replyTo: Schema.optional(Schema.String),
+      options: Schema.optional(SendOptions),
     },
   },
-  ({ accountId, chatId, sticker, replyTo }) =>
+  ({ accountId, chatId, sticker, replyTo, options }) =>
     Effect.tryPromise(() =>
-      sendAnySticker(accountId, chatId, { accountId, sticker }, replyTo),
+      sendAnySticker(
+        accountId,
+        chatId,
+        { accountId, sticker },
+        replyTo,
+        options,
+      ),
     ).pipe(
       Effect.match({
         onSuccess: message =>
@@ -839,7 +850,18 @@ export const SendAlbum = Command.make(
   {
     args: { ...albumArgs, sending: outgoingKey, alone: outgoingAlone },
   },
-  ({ accountId, chatId, files, caption, replyTo, batch, sending, alone }) =>
+  ({
+    accountId,
+    chatId,
+    files,
+    caption,
+    replyTo,
+    options,
+    covered,
+    batch,
+    sending,
+    alone,
+  }) =>
     Effect.tryPromise(async () => {
       if (sending !== undefined) {
         keepSend(
@@ -854,7 +876,7 @@ export const SendAlbum = Command.make(
         files,
         caption,
         replyTo,
-        batch,
+        { batch, covered, options },
       )
       forget(sending === undefined ? [] : [sending])
       return messages

@@ -28,16 +28,14 @@
 //! [`sendable`]: Network::sendable
 
 use crm_chat_core::{
-    Account, AuthStep, Chat, ChatPreview, Connection, FoundChat, FoundMessage, LiveEvent, MediaKind, MemberPage, Message, MessageActions, Person,
-    PersonAction, PhotoPage,
-    PushAddress, SendOptions, Sender, Upload,
+    Account, AuthStep, Chat, ChatPreview, Connection, FoundChat, FoundMessage, LiveEvent,
+    MediaKind, MemberPage, Message, MessageActions, Person, PersonAction, PhotoPage, PushAddress,
+    SendOptions, Sender, Upload,
 };
 use crm_chat_network::paste::{self, Wanted};
 use crm_chat_network::{
-    chats_named, Deletes, Error, GroupAdmin, GroupMembers, LoginInput, LoginKind, LoginMethod, LoginPage, Network, People,
-    ProfilePhotos, Resend,
-    Result, Search,
-    WindowLogin,
+    chats_named, Deletes, Error, GroupAdmin, GroupMembers, LoginInput, LoginKind, LoginMethod,
+    LoginPage, Network, People, ProfilePhotos, Resend, Result, Search, WindowLogin,
 };
 
 use crate::page::{self, valid_id, Accounts};
@@ -192,9 +190,9 @@ impl Network for Accounts {
                     .await?
                     .ok_or_else(|| paste::refused(wanted.name))
             }
-            LoginMethod::Qr | LoginMethod::Phone { .. } => {
-                Err(Error::new("TikTok logs in on its own page, or with a pasted session"))
-            }
+            LoginMethod::Qr | LoginMethod::Phone { .. } => Err(Error::new(
+                "TikTok logs in on its own page, or with a pasted session",
+            )),
         }
     }
 
@@ -414,7 +412,12 @@ impl Search for Accounts {
         Ok(Accounts::search_messages(self, id, None, query, None).await?)
     }
 
-    async fn search_chat_messages(&self, id: &str, chat_id: &str, query: &str) -> Result<Vec<Message>> {
+    async fn search_chat_messages(
+        &self,
+        id: &str,
+        chat_id: &str,
+        query: &str,
+    ) -> Result<Vec<Message>> {
         self.search_chat_from(id, chat_id, query, None).await
     }
 
@@ -466,7 +469,6 @@ impl Resend for Accounts {
     }
 }
 
-
 /// Who the people in the chats are, as TikTok's IM names them. Finding
 /// anyone else and following are TikTok's signed web calls, never tried from
 /// this app (no live runs on TikTok): they say so.
@@ -475,7 +477,9 @@ impl Resend for Accounts {
 impl People for Accounts {
     async fn find_people(&self, id: &str, _query: &str) -> Result<Vec<Person>> {
         valid_id(id)?;
-        Err(Error::new("Finding people on TikTok is not here yet: search in TikTok itself"))
+        Err(Error::new(
+            "Finding people on TikTok is not here yet: search in TikTok itself",
+        ))
     }
 
     async fn person(&self, id: &str, user: &str) -> Result<Person> {
@@ -486,9 +490,17 @@ impl People for Accounts {
         Ok(Accounts::person_of_chat(self, id, chat_id).await?)
     }
 
-    async fn relate(&self, id: &str, _user: &str, _action: PersonAction, _note: &str) -> Result<Person> {
+    async fn relate(
+        &self,
+        id: &str,
+        _user: &str,
+        _action: PersonAction,
+        _note: &str,
+    ) -> Result<Person> {
         valid_id(id)?;
-        Err(Error::new("Following and blocking on TikTok are done in TikTok itself for now"))
+        Err(Error::new(
+            "Following and blocking on TikTok are done in TikTok itself for now",
+        ))
     }
 
     async fn people_asking(&self, id: &str) -> Result<Vec<Person>> {
@@ -529,7 +541,12 @@ impl ProfilePhotos for Accounts {
         Ok(Accounts::profile_photos(self, id, user).await?)
     }
 
-    async fn chat_photos(&self, id: &str, _chat_id: &str, _from: Option<&str>) -> Result<PhotoPage> {
+    async fn chat_photos(
+        &self,
+        id: &str,
+        _chat_id: &str,
+        _from: Option<&str>,
+    ) -> Result<PhotoPage> {
         valid_id(id)?;
         Ok(PhotoPage::default())
     }
@@ -591,7 +608,18 @@ mod tests {
         assert!(network.sendable().is_empty());
         let capabilities = network.capabilities();
         // The page's row for TikTok (`web/src/networks.ts`).
-        assert_eq!(capabilities.page_features(), ["ghost", "search", "groupAdmin", "people", "profilePhotos", "groupMembers", "resend"]);
+        assert_eq!(
+            capabilities.page_features(),
+            [
+                "ghost",
+                "search",
+                "groupAdmin",
+                "people",
+                "profilePhotos",
+                "groupMembers",
+                "resend"
+            ]
+        );
         for name in ["delete", "resend", "loginWindow", "readReceipts", "groups"] {
             assert!(capabilities.has(name), "{name}");
         }

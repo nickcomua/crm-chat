@@ -21,7 +21,7 @@ import { places } from './places.mjs'
 // --- helpers ---------------------------------------------------------------
 
 const B_USER = w => w.b
-const nameOf = user => ({ a: 'A', b: 'B', c: 'C' })[user] ?? user
+export const nameOf = user => ({ a: 'A', b: 'B', c: 'C' })[user] ?? user
 
 /** The mock's record of a chat as A's network has it (A elsewhere's view). */
 const recordA = (w, chat) => w.view(chat, 'elsewhere')
@@ -140,7 +140,7 @@ const tick = async box => {
 }
 
 /** The bubble of a message in the open chat (opening its chat first), now. */
-const bubbleNow = async (w, msg, fallbackChat = undefined) => {
+export const bubbleNow = async (w, msg, fallbackChat = undefined) => {
   const chat = msg.chat ?? fallbackChat ?? w.openChat ?? w.lastChat ?? { kind: 'direct' }
   await w.open(chat)
   const thread = await w.thread()
@@ -294,7 +294,7 @@ const animatedGif = (side = 32, frames = 2) => {
  * is a GIF file, as a user picks one: the mock's GIF sample is Telegram's
  * MP4 copy, which the page rightly sends as a video.
  */
-const sampleFile = async (w, kind, megabytes) => {
+export const sampleFile = async (w, kind, megabytes) => {
   const sample = kind.media === 'animation' ? { name: 'animation.gif', data: animatedGif().toString('base64') } : await w.world('sample', { kind: kind.media })
   let bytes = Buffer.from(sample.data, 'base64')
   if (megabytes !== undefined) {
@@ -309,13 +309,13 @@ const sampleFile = async (w, kind, megabytes) => {
 }
 
 /** Opens Send's menu (a right click on Send) with `text` typed. */
-const sendMenu = async (w, chat, text) => {
+export const sendMenu = async (w, chat, text) => {
   await w.open(chat)
   await w.type(text)
   await w.page.getByRole('button', { name: 'Send', exact: true }).rightClick()
 }
 
-const openSettings = async w => {
+export const openSettings = async w => {
   const open = w.page.getByRole('dialog', { name: 'Settings', exact: true })
   if ((await open.count()) > 0) return open
   await w.back()
@@ -1212,6 +1212,7 @@ export const shared = [
       await withRow(w, a.chat(0), a.bound(), row => row !== undefined && row.badge === n, `${showChat(a.chat(0))} shows ${n} unread`, n === 0)
     },
   ],
+  ['{chat} has a photo in the chat list', async (w, a) => withRow(w, a.chat(0), a.bound(), row => row?.photo === true, `${showChat(a.chat(0))} shows a photo`)],
   [
     '{chat} is {state}',
     async (w, a) => {
@@ -2008,14 +2009,26 @@ const votedBy = (mark, user, option, poll) => {
   return mine.some(v => v === option || String(v) === option || (index >= 0 && Number(v) === index))
 }
 
-export const sendKind = async (w, kind, chat, megabytes) => {
+export const sendKind = async (w, kind, chat, megabytes, { asFile = false, covered = false, timer = kind.viewOnce ? 0 : undefined } = {}) => {
   if (kind.media === 'voice' && megabytes === undefined) return recordVoice(w, chat, 3)
   if (kind.media === 'videoNote') return recordRound(w, chat, 3)
   if (kind.media === 'sticker') throw new Error('a sticker is sent from the Stickers tab, not as a file')
   await w.open(chat)
   const file = await sampleFile(w, kind, megabytes)
   w.notes.sent = file
-  await attachFiles(w.page, file.path)
+  await attachFiles(w.page, file.path, { send: false })
+  // The choices under the picked files (web/src/sendPreviewView.ts).
+  const preview = w.page.locator('.tg-send-preview')
+  if (asFile) await preview.getByRole('checkbox', { name: 'Send as a file, nothing made smaller' }).click()
+  if (covered) await preview.getByRole('checkbox', { name: 'Covered until a tap' }).click()
+  if (timer !== undefined) {
+    await preview.locator('select').evaluate((el, value) => {
+      el.value = value
+      el.dispatchEvent(new Event('input', { bubbles: true }))
+      el.dispatchEvent(new Event('change', { bubbles: true }))
+    }, String(timer))
+  }
+  await preview.getByRole('button', { name: 'Send', exact: true }).click()
   w.actionDone = Date.now()
 }
 
@@ -2111,7 +2124,7 @@ const pinMessage = async (w, msg, on) => {
   if ((await confirm.count()) > 0) await confirm.first().click()
 }
 
-const pollBubble = async (w, question) => {
+export const pollBubble = async (w, question) => {
   const chat = w.openChat ?? w.lastChat ?? { kind: 'direct' }
   await w.open(chat)
   return (
@@ -2160,7 +2173,7 @@ const pollShows = async (w, question, bound, test) => {
   )
 }
 
-const pollAtB = async (w, question, bound, test, what) => {
+export const pollAtB = async (w, question, bound, test, what) => {
   await eventually(
     bound,
     async () => {

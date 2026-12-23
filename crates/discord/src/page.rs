@@ -1987,6 +1987,7 @@ fn convert_message(
         chat_id: String::new(),
         sender: r.sender.clone(),
         text: r.text.clone(),
+        quoted: false,
     });
 
     let first = Message {
@@ -2030,8 +2031,11 @@ fn convert_message(
         link_preview: None,
         link_media: None,
         carriage: None,
+        extras: None,
         service: None,
         unshown: None,
+        views: None,
+        author: None,
     };
     let mut parts = Vec::with_capacity(msg.media.len().max(1));
     for (at, file) in msg.media.iter().enumerate().skip(1) {
@@ -2095,6 +2099,8 @@ fn convert_preview(
         folders: Vec::new(),
         marked_unread: inner.marked.contains(&chat.id),
         read_outbox: String::new(),
+        read_inbox: String::new(),
+        reactions: 0,
         auto_delete: 0,
         can_delete_for_all: false,
         forum: chat.kind == dmodel::ChatKind::Forum,
@@ -2108,6 +2114,7 @@ fn convert_preview(
         },
         carriage: None,
         closed: None,
+        badge: None,
         sim: None,
     }
 }
@@ -3016,9 +3023,9 @@ impl Accounts {
         let mut inner = rt.inner.lock().expect("discord account lock");
         let mut shown: Vec<Message> = messages
             .iter()
-            .map(|message| convert_message(message, target.thread_tag.clone(), &mut inner))
+            .flat_map(|message| convert_message(message, target.thread_tag.clone(), &mut inner))
             .collect();
-        shown.sort_by_key(|message| snowflake::parse_id(&message.id).unwrap_or(0));
+        shown.sort_by_key(|message| snowflake::parse_id(base_id(&message.id)).unwrap_or(0));
         shown
     }
 
@@ -3076,7 +3083,7 @@ impl Accounts {
             .iter()
             .map(|message| FoundMessage {
                 chat_id: format!("{id}:{}", message.chat_id),
-                message: convert_message(message, None, &mut inner),
+                message: convert_message(message, None, &mut inner).remove(0),
             })
             .collect())
     }
@@ -3370,6 +3377,8 @@ impl Accounts {
                 .into_iter()
                 .map(ToOwned::to_owned)
                 .collect(),
+                can_replace: false,
+                can_see_readers: false,
         })
     }
 
@@ -4720,7 +4729,11 @@ mod tests {
         assert_eq!(inner.part_ids("unseen").len(), MAX_FILES);
 
         // One file, or none, is no album.
-        let one = convert_message(&with_files("", vec![three_files().remove(0)]), None, &mut inner);
+        let one = convert_message(
+            &with_files("", vec![three_files().remove(0)]),
+            None,
+            &mut inner,
+        );
         assert_eq!((one.len(), &one[0].album), (1, &None));
         let none = convert_message(&with_files("hi", Vec::new()), None, &mut inner);
         assert_eq!((none.len(), none[0].text.as_str()), (1, "hi"));

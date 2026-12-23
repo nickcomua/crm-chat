@@ -231,7 +231,7 @@ impl Cli {
             Some("send") => {
                 let chat = self.chat_id(words.get(1))?;
                 let message = wa
-                    .send_text(&chat, &rest(2), None)
+                    .send_text(&chat, &rest(2), None, None)
                     .await
                     .map_err(|error| error.to_string())?;
                 println!("sent {}", message.id);
@@ -240,7 +240,7 @@ impl Cli {
                 let chat = self.chat_id(words.get(1))?;
                 let to = words.get(2).ok_or("which message?")?;
                 let message = wa
-                    .send_text(&chat, &rest(3), Some(to))
+                    .send_text(&chat, &rest(3), Some(to), None)
                     .await
                     .map_err(|error| error.to_string())?;
                 println!("sent {}", message.id);
@@ -338,7 +338,13 @@ fn print_update(update: &Update) {
             chat_id,
             message_id,
             text,
+            ..
         } => println!("[{chat_id}] {message_id} edited: {text}"),
+        Update::Pinned {
+            chat_id,
+            message_id,
+            pinned,
+        } => println!("[{chat_id}] {message_id} pinned: {pinned}"),
         Update::Poll {
             chat_id,
             message_id,

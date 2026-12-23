@@ -6,6 +6,7 @@
 use tdlib_rs::enums::{self, ChatList};
 use tdlib_rs::{functions, types};
 
+use crm_chat_core::{ForwardHow, SendOptions, SharedPage, Upload};
 pub use crm_chat_core::{MessageActions, Translation};
 
 use super::{chat_tdlib_id, enrich, message_from_td, public_error, Client, Message};
@@ -16,23 +17,45 @@ const TAKEN_IN: std::time::Duration = std::time::Duration::from_secs(3);
 /// Reactions offered at most, as one row in Telegram's menu.
 const REACTION_ROW: usize = 8;
 
-/// Telegram's forward of messages, in order, as TDLib queued them.
+/// Telegram's forward of messages, in order, as TDLib queued them. One that
+/// Telegram does not let be sent again without its sender is left out; none
+/// at all is an error.
 pub(crate) async fn forward(
     from: i64,
     ids: Vec<i64>,
     to: i64,
+    how: &ForwardHow,
     client_id: i32,
 ) -> Result<Vec<Message>, String> {
-    let enums::Messages::Messages(sent) =
-        functions::forward_messages(to, None, from, ids, None, false, false, client_id)
-            .await
-            .map_err(public_error)?;
-    Ok(sent
+    // Captions go only with the sender (`remove_caption` needs `send_copy`).
+    let copy = how.hide_sender || how.hide_caption;
+    let options = crate::schedule::send_options(&SendOptions {
+        silent: how.silent,
+        ..SendOptions::default()
+    });
+    let enums::Messages::Messages(sent) = functions::forward_messages(
+        to,
+        None,
+        from,
+        ids,
+        options,
+        copy,
+        how.hide_caption,
+        client_id,
+    )
+    .await
+    .map_err(public_error)?;
+    let asked = sent.messages.len();
+    let sent: Vec<Message> = sent
         .messages
         .into_iter()
         .flatten()
         .map(message_from_td)
-        .collect())
+        .collect();
+    if sent.is_empty() && asked > 0 {
+        return Err("Telegram does not let this message be sent on".into());
+    }
+    Ok(sent)
 }
 
 pub(crate) fn message_id(message_id: &str) -> Result<i64, String> {
@@ -40,6 +63,9 @@ pub(crate) fn message_id(message_id: &str) -> Result<i64, String> {
         .parse::<i64>()
         .map_err(|_| "message id is not a Telegram id".to_owned())
 }
+
+/// Pinned messages asked for at once.
+const PINS_PAGE: i32 = 50;
 
 fn plain(text: &str) -> types::FormattedText {
     types::FormattedText {
@@ -50,7 +76,7 @@ fn plain(text: &str) -> types::FormattedText {
 
 /// A reaction as Telegram spells it: its reactions carry no emoji
 /// presentation selector (U+FE0F), so "❤️" is "❤".
-fn reaction_emoji(emoji: &str) -> String {
+pub(crate) fn reaction_emoji(emoji: &str) -> String {
     emoji.chars().filter(|c| *c != '\u{fe0f}').collect()
 }
 
@@ -64,6 +90,9 @@ fn emoji_of(reactions: &[types::AvailableReaction]) -> impl Iterator<Item = Stri
             _ => None,
         })
 }
+
+/// Telegram's muted "forever" is any time past a year.
+pub(crate) const FOREVER: i32 = 366 * 24 * 60 * 60;
 
 impl Client {
     /// Replaces the text of this account's message (or a media caption).
@@ -125,6 +154,26 @@ impl Client {
         message_ids: &[String],
         to_chat_id: &str,
     ) -> Result<Vec<Message>, String> {
+        self.forward_how(
+            id,
+            from_chat_id,
+            message_ids,
+            to_chat_id,
+            &ForwardHow::default(),
+        )
+        .await
+    }
+
+    /// The same as `how` says: without whose they were, without the words
+    /// under pictures and files, without sound.
+    pub async fn forward_how(
+        &self,
+        id: &str,
+        from_chat_id: &str,
+        message_ids: &[String],
+        to_chat_id: &str,
+        how: &ForwardHow,
+    ) -> Result<Vec<Message>, String> {
         let client_id = self.ready_client(id)?;
         let from = chat_tdlib_id(id, from_chat_id)?;
         let to = chat_tdlib_id(id, to_chat_id)?;
@@ -154,15 +203,15 @@ impl Client {
                 continue;
             };
             if !plain.is_empty() {
-                sent.extend(forward(from, std::mem::take(&mut plain), to, client_id).await?);
+                sent.extend(forward(from, std::mem::take(&mut plain), to, how, client_id).await?);
             }
             sent.extend(
-                crate::linked::send_copies(&account_dir, from, message, &link, to, client_id)
+                crate::linked::send_copies(&account_dir, from, message, &link, to, how, client_id)
                     .await?,
             );
         }
         if !plain.is_empty() {
-            sent.extend(forward(from, plain, to, client_id).await?);
+            sent.extend(forward(from, plain, to, how, client_id).await?);
         }
         enrich::enrich(&mut sent, to, client_id).await;
         Ok(sent)
@@ -267,6 +316,8 @@ impl Client {
             can_translate: translatable || properties.can_be_copied,
             can_pin: properties.can_be_pinned,
             reactions,
+            can_replace: properties.can_edit_media,
+            can_see_readers: properties.can_get_viewers || properties.can_get_read_date,
         })
     }
 
@@ -459,6 +510,101 @@ impl Client {
         .map_err(public_error)
     }
 
+    /// Pins a message and tells the members with a notification.
+    pub async fn pin_with_notice(
+        &self,
+        id: &str,
+        chat_id: &str,
+        message: &str,
+    ) -> Result<(), String> {
+        let client_id = self.ready_client(id)?;
+        let td_chat_id = chat_tdlib_id(id, chat_id)?;
+        functions::pin_chat_message(td_chat_id, message_id(message)?, false, false, client_id)
+            .await
+            .map_err(public_error)
+    }
+
+    /// A page of the pinned messages of a chat, or of its topic, newest
+    /// first.
+    pub async fn pinned_messages(
+        &self,
+        id: &str,
+        chat_id: &str,
+        from: Option<&str>,
+    ) -> Result<SharedPage, String> {
+        let client_id = self.ready_client(id)?;
+        let td_chat_id = chat_tdlib_id(id, chat_id)?;
+        let from = from.map(message_id).transpose()?.unwrap_or(0);
+        functions::get_chat(td_chat_id, client_id)
+            .await
+            .map_err(public_error)?;
+        let enums::FoundChatMessages::FoundChatMessages(found) = functions::search_chat_messages(
+            td_chat_id,
+            crate::threads::topic_of(chat_id),
+            String::new(),
+            None,
+            from,
+            0,
+            PINS_PAGE,
+            Some(enums::SearchMessagesFilter::Pinned),
+            client_id,
+        )
+        .await
+        .map_err(public_error)?;
+        let mut messages: Vec<Message> = found.messages.into_iter().map(message_from_td).collect();
+        enrich::enrich(&mut messages, td_chat_id, client_id).await;
+        Ok(SharedPage {
+            messages,
+            next: (found.next_from_message_id != 0).then(|| found.next_from_message_id.to_string()),
+        })
+    }
+
+    /// Takes every pin off a chat, or off its topic.
+    pub async fn unpin_all(&self, id: &str, chat_id: &str) -> Result<(), String> {
+        let client_id = self.ready_client(id)?;
+        let td_chat_id = chat_tdlib_id(id, chat_id)?;
+        match crate::threads::Thread::of(chat_id) {
+            Some(crate::threads::Thread::Topic(topic)) => {
+                functions::unpin_all_forum_topic_messages(td_chat_id, topic, client_id).await
+            }
+            Some(_) => return Err("Comments have no pinned messages of their own".into()),
+            None => functions::unpin_all_chat_messages(td_chat_id, client_id).await,
+        }
+        .map_err(public_error)
+    }
+
+    /// Puts another picture or file in a sent message.
+    pub async fn replace_media(
+        &self,
+        id: &str,
+        chat_id: &str,
+        message: &str,
+        upload: Upload,
+    ) -> Result<Message, String> {
+        let client_id = self.ready_client(id)?;
+        let td_chat_id = chat_tdlib_id(id, chat_id)?;
+        let td_message_id = message_id(message)?;
+        let part = upload.part.clone();
+        let mut staged = match crate::media::stage(upload, &self.root.join(id)).await {
+            Ok(staged) => staged,
+            Err(error) => {
+                self.drop_parts(id, part.as_slice()).await;
+                return Err(error);
+            }
+        };
+        // A sent message cannot become one that disappears.
+        staged.self_destruct = None;
+        let content = crate::media::content(&staged, client_id).await;
+        let edited =
+            functions::edit_message_media(td_chat_id, td_message_id, content, client_id).await;
+        // TDLib answers once Telegram has the new file.
+        crate::outbox::forget(staged.dir).await;
+        let enums::Message::Message(edited) = edited.map_err(public_error)?;
+        let mut edited = vec![message_from_td(edited)];
+        enrich::enrich(&mut edited, td_chat_id, client_id).await;
+        edited.pop().ok_or_else(|| "REQUEST_FAILED".to_owned())
+    }
+
     /// Pins or unpins a chat in the list it is in (the main list or the
     /// Archive).
     pub async fn set_pinned(
@@ -515,8 +661,6 @@ impl Client {
         let enums::Chat::Chat(chat) = functions::get_chat(td_chat_id, client_id)
             .await
             .map_err(public_error)?;
-        // Telegram's "forever" is any time past a year.
-        const FOREVER: i32 = 366 * 24 * 60 * 60;
         let settings = types::ChatNotificationSettings {
             use_default_mute_for: false,
             mute_for: if muted { FOREVER } else { 0 },
@@ -634,6 +778,8 @@ mod tests {
             can_translate: false,
             can_pin: true,
             reactions: vec!["👍".into()],
+            can_replace: false,
+            can_see_readers: false,
         };
         assert_eq!(
             serde_json::to_value(&actions).unwrap(),

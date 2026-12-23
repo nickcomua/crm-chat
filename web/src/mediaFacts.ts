@@ -70,14 +70,28 @@ const songSize = async (file: File): Promise<Size> => {
   }
 }
 
+const covers = new WeakMap<File, number>()
+
+/** The moment of a video, in seconds, its still is of: chosen in the media
+ *  editor, before anything asks for the file's facts. */
+export const setCover = (file: File, at: number): void => {
+  covers.set(file, at)
+}
+
 /** Without a still a sent video shows as an empty box at the other side. */
 const drawStill = async (
   video: HTMLVideoElement,
+  cover: number | undefined,
 ): Promise<Still | undefined> => {
   // A moment in, past a possibly black first frame.
   await new Promise<void>(resolve => {
     video.onseeked = () => resolve()
-    video.currentTime = Math.min(0.5, (video.duration || 0) / 2)
+    const length = video.duration || 0
+    video.currentTime =
+      cover === undefined
+        ? Math.min(0.5, length / 2)
+        : // At its very end some players have no picture.
+          Math.max(0, Math.min(cover, length - 0.05))
   })
   const scale = Math.min(
     1,
@@ -171,7 +185,7 @@ const videoFacts = (file: File): Facts => {
             letGo(other)
           }
         }
-        return drawStill(video)
+        return drawStill(video, covers.get(file))
       })
       .catch(() => {
         for (const video of videos) {

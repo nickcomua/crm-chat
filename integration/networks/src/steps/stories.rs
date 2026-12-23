@@ -33,6 +33,8 @@ pub struct Seen {
     pub told: usize,
     /// The photo A added (`own_photos.rs`).
     pub new_photo: Option<super::own_photos::NewPhoto>,
+    /// What the network answered when A had it read a voice message.
+    pub read_by_network: Option<std::result::Result<crm_chat_core::Transcript, String>>,
     /// The bios and descriptions as they were (`bio.rs`).
     pub bios: super::bio::Bios,
 }

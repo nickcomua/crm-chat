@@ -49,6 +49,10 @@ impl Network for Accounts {
         crm_chat_core::Network::Discord
     }
 
+    fn any_reaction(&self) -> bool {
+        true
+    }
+
     async fn restore(&self) -> Result<Vec<Account>> {
         Ok(Accounts::restore(self).await?)
     }
@@ -721,7 +725,8 @@ mod tests {
                 "people",
                 "profilePhotos",
                 "ownBio",
-                "groupMembers"
+                "groupMembers",
+                "anyReaction"
             ]
         );
         for name in [

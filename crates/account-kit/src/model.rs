@@ -2,7 +2,9 @@
 //! ids. Times are Unix milliseconds. [`crate::Hub`] turns these into the
 //! page's model.
 
-use crm_chat_core::{Carriage, ChatKind, Closed, Entity, MediaKind, Sending, ServiceEvent, SimCard};
+use crm_chat_core::{
+    Carriage, ChatKind, Closed, Entity, MediaKind, Sending, ServiceEvent, SimCard,
+};
 use serde::{Deserialize, Serialize};
 
 /// A chat as kept.

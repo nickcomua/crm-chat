@@ -30,6 +30,7 @@ import { Message } from './message'
 import { movedRow } from './messageRows'
 import * as Kept from './outgoingKept'
 import { Outgoing } from './outgoingSchema'
+import type { SendOptions } from './sendOptions'
 import { kindForFile } from './telegram'
 import { withinAfter } from './upload'
 
@@ -98,10 +99,13 @@ type Picked = {
   readonly kind: MediaKind
   readonly caption: string
   readonly replyTo?: string | undefined
+  readonly options?: SendOptions | undefined
   readonly duration?: number | undefined
   readonly waveform?: ReadonlyArray<number> | undefined
   readonly side?: number | undefined
   readonly still?: Blob | undefined
+  readonly covered?: boolean | undefined
+  readonly timer?: number | undefined
 }
 
 /** The message a file is on its way as. */
@@ -127,14 +131,17 @@ const lineOf = (
     mime: picked.file.type,
     size: picked.file.size,
     caption: picked.caption,
-    secret: false,
-    spoiler: false,
+    secret: picked.timer !== undefined,
+    spoiler: picked.covered === true,
+    ...(picked.timer === undefined
+      ? {}
+      : { destruct: { after: picked.timer, left: 0 } }),
     ...(picked.waveform === undefined ? {} : { waveform: picked.waveform }),
   }
   const answered =
     picked.replyTo === undefined || model === undefined
       ? undefined
-      : lineIn(model, chatId, picked.replyTo)
+      : lineIn(model, picked.options?.replyChat ?? chatId, picked.replyTo)
   return {
     id,
     date,
@@ -150,7 +157,11 @@ const lineOf = (
           reply: {
             messageId: picked.replyTo,
             sender: answered.mine ? 'You' : (answered.sender?.name ?? ''),
-            text: answered.text,
+            text: picked.options?.quote?.text ?? answered.text,
+            ...(picked.options?.replyChat === undefined
+              ? {}
+              : { chatId: picked.options.replyChat }),
+            ...(picked.options?.quote === undefined ? {} : { quoted: true }),
           },
         }),
   }
@@ -265,7 +276,8 @@ export const sendFiles = (
     file,
     kind: kindForFile(file),
     caption: index === 0 ? args.caption : '',
-    ...(index === 0 ? { replyTo: args.replyTo } : {}),
+    covered: args.covered,
+    ...(index === 0 ? { replyTo: args.replyTo, options: args.options } : {}),
   }))
   const lines = picked.map((item, index) =>
     lineOf($.model, args.chatId, `${key}-${index}`, item, key),

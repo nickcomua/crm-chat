@@ -55,7 +55,9 @@ pub fn parse_target_id(target: &str) -> Result<(Option<u64>, u64)> {
     if let Some((forum_raw, suffix)) = target.split_once('~') {
         let forum_id = parse_id(forum_raw)?;
         let topic_raw = suffix.strip_prefix('t').ok_or_else(|| {
-            Error::InvalidInput(format!("expected `~t<topic_id>` suffix in target {target:?}"))
+            Error::InvalidInput(format!(
+                "expected `~t<topic_id>` suffix in target {target:?}"
+            ))
         })?;
         let topic_id = parse_id(topic_raw)?;
         Ok((Some(forum_id), topic_id))
@@ -91,10 +93,7 @@ mod tests {
     #[test]
     fn target_id_parsing() {
         assert_eq!(parse_target_id("123456789").unwrap(), (None, 123_456_789));
-        assert_eq!(
-            parse_target_id("111~t222").unwrap(),
-            (Some(111), 222)
-        );
+        assert_eq!(parse_target_id("111~t222").unwrap(), (Some(111), 222));
         assert!(parse_target_id("111~x222").is_err());
         assert!(parse_target_id("not-a-number").is_err());
     }

@@ -2,7 +2,7 @@
 
 use serde::{Deserialize, Serialize};
 
-use crate::Entity;
+use crate::{Entity, Media, Sender, Upload};
 
 /// A poll message's poll (TDLib's `poll`), its options in the order they
 /// are shown.
@@ -44,6 +44,14 @@ pub struct Poll {
     /// When it closes by itself (Unix seconds); 0 when it does not.
     #[serde(default, skip_serializing_if = "is_zero")]
     pub close_date: i32,
+    /// More about it, under the question, and its picture or video.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub about: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub media: Option<Media>,
+    /// This account may add an option (`Polls::add_poll_option`).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub can_add: bool,
 }
 
 /// One answer of a poll.
@@ -64,6 +72,11 @@ pub struct PollOption {
     /// A vote for it is on its way.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub pending: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub media: Option<Media>,
+    /// Who added it after the poll was made.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub by: Option<Sender>,
 }
 
 fn is_zero(value: &i32) -> bool {
@@ -90,4 +103,16 @@ pub struct NewPoll {
     /// How long it takes votes, in seconds; 0 until it is closed.
     #[serde(default)]
     pub duration: i32,
+    /// Others may add options of their own.
+    #[serde(default)]
+    pub open: bool,
+    /// More about it, under the question.
+    #[serde(default)]
+    pub about: String,
+    /// A picture for the whole poll, and one for each of `options`, in their
+    /// order; none where one has none.
+    #[serde(default)]
+    pub photo: Option<Upload>,
+    #[serde(default)]
+    pub option_photos: Vec<Option<Upload>>,
 }

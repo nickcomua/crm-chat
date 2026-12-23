@@ -6,10 +6,10 @@ use crm_chat_core::{
     MediaKind, Message, MessageActions, PushAddress, SendOptions, Sender, Upload,
 };
 use crm_chat_network::{
-    async_trait, Archive, CarrierTexts, DeleteChats, Deletes, Edits, Error, GroupAdmin, GroupMembers, Jump, LoginInput,
-    LoginKind, LoginMethod, LoginPage, MarkUnread, MatchContacts, Mute, Network, OwnBio, OwnPhotos,
-    People, PinChats, Posts, ProfilePhotos, Profiles, Requests, Resend, Result, Search, SimCards, Stories,
-    Typing, WindowLogin,
+    async_trait, Archive, CarrierTexts, DeleteChats, Deletes, Edits, Error, GroupAdmin,
+    GroupMembers, Jump, LoginInput, LoginKind, LoginMethod, LoginPage, MarkUnread, MatchContacts,
+    Mute, Network, OwnBio, OwnPhotos, People, PinChats, Posts, ProfilePhotos, Profiles, Requests,
+    Resend, Result, Search, SimCards, Stories, Typing, WindowLogin,
 };
 
 use crate::accounts::{local, valid_id, Accounts};
@@ -168,6 +168,8 @@ impl<P: Protocol> Network for Accounts<P> {
             } else {
                 Vec::new()
             },
+            can_replace: false,
+            can_see_readers: false,
         })
     }
 
@@ -215,6 +217,10 @@ impl<P: Protocol> Network for Accounts<P> {
 
     fn delivery_receipts(&self) -> bool {
         self.protocol.features().delivery_receipts
+    }
+
+    fn any_reaction(&self) -> bool {
+        self.protocol.features().any_reaction
     }
 
     fn groups(&self) -> bool {

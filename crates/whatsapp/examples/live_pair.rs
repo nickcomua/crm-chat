@@ -46,6 +46,7 @@ fn chat_of(update: &Update) -> Option<&str> {
         Update::Message { message } | Update::Sent { message } => Some(&message.chat_id),
         Update::Edited { chat_id, .. }
         | Update::Poll { chat_id, .. }
+        | Update::Pinned { chat_id, .. }
         | Update::Deleted { chat_id, .. }
         | Update::Expired { chat_id, .. }
         | Update::Reactions { chat_id, .. }
@@ -124,6 +125,9 @@ fn describe(update: &Update) -> String {
         Update::Edited {
             message_id, text, ..
         } => format!("edited {message_id}: {text}"),
+        Update::Pinned {
+            message_id, pinned, ..
+        } => format!("pinned {message_id}: {pinned}"),
         Update::Poll {
             message_id, poll, ..
         } => format!("{} votes on {message_id}", poll.total),
@@ -464,7 +468,7 @@ impl Pair {
         let sent = self
             .a
             .whatsapp
-            .send_text(&chat, "crm-chat live test: a text from A", None)
+            .send_text(&chat, "crm-chat live test: a text from A", None, None)
             .await
             .map_err(|e| e.to_string())?;
         println!("  A sent {}", sent.id);
@@ -499,7 +503,7 @@ impl Pair {
         let sent = self
             .b
             .whatsapp
-            .send_text(&chat, "crm-chat live test: B replies", Some(&first))
+            .send_text(&chat, "crm-chat live test: B replies", Some(&first), None)
             .await
             .map_err(|e| e.to_string())?;
         let peer = self.a.peer.clone();
@@ -583,7 +587,12 @@ impl Pair {
                     .send_photo(&chat, &path, "crm-chat live test: a photo", None)
                     .await
             }
-            MediaKind::Voice => sender.whatsapp.send_voice(&chat, &path, Vec::new(), None).await,
+            MediaKind::Voice => {
+                sender
+                    .whatsapp
+                    .send_voice(&chat, &path, Vec::new(), None)
+                    .await
+            }
             _ => sender.whatsapp.send_file(&chat, &path, "", None).await,
         }
         .map_err(|e| e.to_string())?;
@@ -631,7 +640,7 @@ impl Pair {
         let sent = self
             .a
             .whatsapp
-            .send_text(&chat, "crm-chat live test: a note to self", None)
+            .send_text(&chat, "crm-chat live test: a note to self", None, None)
             .await
             .map_err(|e| e.to_string())?;
         let row = self.a.whatsapp.chat(&chat).map_err(|e| e.to_string())?;

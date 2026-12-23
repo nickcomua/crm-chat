@@ -68,7 +68,7 @@ async fn row(network: &MockNetwork, chat_id: &str) -> ChatPreview {
 
 /// Waits until nothing A sent there is on its way, as a network takes a
 /// moment, and answers A's history.
-async fn settled(network: &MockNetwork, chat_id: &str) -> Vec<Message> {
+pub(crate) async fn settled(network: &MockNetwork, chat_id: &str) -> Vec<Message> {
     for _ in 0..100 {
         let messages = network.messages(A, chat_id, None).await.expect("history");
         if messages.iter().all(|m| m.sending != Some(Sending::Pending)) {
@@ -898,7 +898,10 @@ async fn the_mock_has_every_capability() {
         // A phone's own texts have these, and Telegram does not.
         if [vocabulary::CARRIER_TEXTS, vocabulary::SIM_CARDS].contains(&name) {
             assert!(!names.has(name));
-            assert!(crate::poses::has(crm_chat_core::Network::GoogleMessages, name));
+            assert!(crate::poses::has(
+                crm_chat_core::Network::GoogleMessages,
+                name
+            ));
             continue;
         }
         assert!(names.has(name), "the mock lacks {name}");
