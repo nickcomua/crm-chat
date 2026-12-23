@@ -1782,7 +1782,9 @@ impl State {
         let chat = self.chat_mut(key)?;
         let id = chat.next_id;
         chat.next_id += ID_STEP;
-        let expires = (chat.auto_delete > 0).then(|| now + chat.auto_delete);
+        // A grey line tells what happened to the chat; its timer is for messages.
+        let expires =
+            (chat.auto_delete > 0 && content.service.is_none()).then(|| now + chat.auto_delete);
         chat.messages.push(Msg {
             id,
             from: user.clone(),
