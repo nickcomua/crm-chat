@@ -61,6 +61,7 @@
 //! | `ownPhotos` | [`OwnPhotos`](crate::OwnPhotos) | yes |
 //! | `ownBio` | [`OwnBio`](crate::OwnBio) | yes |
 //! | `carrierTexts` | [`CarrierTexts`](crate::CarrierTexts) | yes |
+//! | `speechToText` | [`SpeechToText`](crate::SpeechToText) | yes |
 //! | `writeRules` | [`WriteRules`](crate::WriteRules) | yes |
 //! | `moderation` | [`Moderation`](crate::Moderation) | yes |
 //! | `stories` | [`Stories`](crate::Stories) | yes |
@@ -179,6 +180,7 @@ pub const PROFILE_PHOTOS: &str = "profilePhotos";
 pub const OWN_PHOTOS: &str = "ownPhotos";
 pub const OWN_BIO: &str = "ownBio";
 pub const CARRIER_TEXTS: &str = "carrierTexts";
+pub const SPEECH_TO_TEXT: &str = "speechToText";
 pub const WRITE_RULES: &str = "writeRules";
 pub const MODERATION: &str = "moderation";
 pub const STORIES: &str = "stories";
@@ -261,7 +263,7 @@ pub const TEST_ONLY: [&str; 10] = [
 ];
 
 /// Every name, in the table's order.
-pub const ALL: [&str; 89] = [
+pub const ALL: [&str; 90] = [
     EDIT,
     DELETE,
     DELETE_FOR_ALL,
@@ -312,6 +314,7 @@ pub const ALL: [&str; 89] = [
     OWN_PHOTOS,
     OWN_BIO,
     CARRIER_TEXTS,
+    SPEECH_TO_TEXT,
     WRITE_RULES,
     MODERATION,
     STORIES,
@@ -355,7 +358,7 @@ pub const ALL: [&str; 89] = [
 
 /// The page's `FEATURES` (`web/src/networks.ts`), in its order: the names
 /// the page's feature list is made of.
-pub const PAGE_FEATURES: [&str; 50] = [
+pub const PAGE_FEATURES: [&str; 51] = [
     POLLS,
     ALBUMS,
     LOCATIONS,
@@ -389,6 +392,7 @@ pub const PAGE_FEATURES: [&str; 50] = [
     OWN_PHOTOS,
     OWN_BIO,
     CARRIER_TEXTS,
+    SPEECH_TO_TEXT,
     WRITE_RULES,
     MODERATION,
     STORIES,
@@ -417,7 +421,7 @@ impl Capabilities {
     pub fn of<N: Network + ?Sized>(network: &N) -> Self {
         let sendable = network.sendable();
         let logins = network.login_kinds();
-        let pairs: [(&'static str, bool); 89] = [
+        let pairs: [(&'static str, bool); 90] = [
             (EDIT, network.edits().is_some()),
             (DELETE, network.deletes().is_some()),
             (
@@ -476,6 +480,7 @@ impl Capabilities {
             (OWN_PHOTOS, network.own_photos().is_some()),
             (OWN_BIO, network.bio().is_some()),
             (CARRIER_TEXTS, network.carrier_text().is_some()),
+            (SPEECH_TO_TEXT, network.speech().is_some()),
             (WRITE_RULES, network.write_rules().is_some()),
             (MODERATION, network.moderation().is_some()),
             (STORIES, network.story_feed().is_some()),

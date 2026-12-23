@@ -32,7 +32,7 @@ pub(crate) async fn forward(
         .collect())
 }
 
-fn message_id(message_id: &str) -> Result<i64, String> {
+pub(crate) fn message_id(message_id: &str) -> Result<i64, String> {
     message_id
         .parse::<i64>()
         .map_err(|_| "message id is not a Telegram id".to_owned())

@@ -64,6 +64,7 @@ mod rt;
 mod schedule;
 mod search;
 mod secrets;
+mod speech;
 mod stickers;
 mod storage;
 mod themes;
@@ -192,6 +193,10 @@ struct Shared {
     stories: Mutex<people::ActiveStories>,
     /// The themes a chat can have (`themes.rs`), per TDLib client.
     chat_themes: Mutex<std::collections::HashMap<i32, Vec<types::EmojiChatTheme>>>,
+    /// The free tries of Telegram's speech recogniser each client has, as
+    /// TDLib last named them (`speech.rs`).
+    speech_trials:
+        Mutex<std::collections::HashMap<i32, tdlib_rs::types::UpdateSpeechRecognitionTrial>>,
     /// Who each phone number asked about is, per client (`people.rs`): a
     /// number is asked of Telegram once.
     phones: Mutex<people::Phones>,
@@ -246,6 +251,7 @@ impl Shared {
             saved_topics: Mutex::new(std::collections::HashMap::new()),
             stories: Mutex::default(),
             chat_themes: Mutex::default(),
+            speech_trials: Mutex::default(),
             phones: Mutex::default(),
             history: Mutex::new(history::Seen::default()),
             backfill: Mutex::new(backfill::Registry::default()),
@@ -281,6 +287,13 @@ async fn handle_update(shared: &Shared, client_id: i32, update: Update) {
                 .lock()
                 .expect("chat themes")
                 .insert(client_id, update.chat_themes);
+        }
+        Update::SpeechRecognitionTrial(trial) => {
+            shared
+                .speech_trials
+                .lock()
+                .expect("speech trials")
+                .insert(client_id, trial);
         }
         update => {
             if let Some(update) = push::record(shared, client_id, update) {

@@ -594,6 +594,7 @@ From the vocabulary:
 | `passkeys` | list and remove A's passkeys | `Passkeys` |
 | `chatThemes` | a look both people of a chat see | `ChatThemes` |
 | `carrierTexts` | messages that go through the phone's carrier (SMS, MMS), only once A allows it | `CarrierTexts` |
+| `speechToText` | turn a voice or round video message into text on the network's own servers | `SpeechToText` |
 | `stories` | the stories of the people the account sees, watched unseen; reply and react | `Stories` |
 | `posts` | the posts on someone's profile | `Posts` |
 | `savedMessages` | A's own notes (Saved Messages, "Message yourself") | `SavedMessages` |

@@ -265,6 +265,9 @@ async fn world(network: &MockNetwork, op: &str, body: Value) -> Result<Value> {
     if let Some(answer) = crate::settings::world_op(network, op, &body) {
         return answer;
     }
+    if let Some(answer) = crate::speech::world_op(network, op, &body) {
+        return answer;
+    }
     let account: Option<String> = arg_or(&body, "account", None)?;
     Ok(match op {
         "reset" => {
@@ -477,7 +480,7 @@ async fn world(network: &MockNetwork, op: &str, body: Value) -> Result<Value> {
             let what: String = arg(&body, "what")?;
             if ![
                 "edit", "delete", "pin", "react", "bio", "device", "details", "privacy",
-                "password", "email", "proxy", "storage",
+                "password", "email", "proxy", "storage", "speech",
             ]
             .contains(&what.as_str()) {
                 return Err(Error::new(format!("Cannot refuse {what:?}")));

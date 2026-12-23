@@ -53,6 +53,9 @@ pub const COMMANDS: &[&str] = &[
     "chat_themes",
     "chat_theme",
     "set_chat_theme",
+    // Voice messages as text (`speech.rs`).
+    "transcribe",
+    "speech_allowance",
 ];
 
 /// The page's arguments.
@@ -232,6 +235,16 @@ async fn call(n: &dyn Network, command: &str, a: &Args<'_>) -> Result<Value> {
         "set_chat_theme" => json(
             themes()?
                 .set_chat_theme(&a.id()?, &a.chat()?, a.opt::<String>("theme")?.as_deref())
+                .await?,
+        ),
+        "transcribe" => json(
+            has(n.speech(), v::SPEECH_TO_TEXT)?
+                .transcribe(&a.id()?, &a.chat()?, &a.text("messageId")?)
+                .await?,
+        ),
+        "speech_allowance" => json(
+            has(n.speech(), v::SPEECH_TO_TEXT)?
+                .speech_allowance(&a.id()?)
                 .await?,
         ),
         _ => Err(Error::new(format!("no such network command: {command}"))),

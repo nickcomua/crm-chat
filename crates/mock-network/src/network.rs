@@ -1380,6 +1380,10 @@ impl Network for MockNetwork {
     fn bio(&self) -> Option<&dyn crm_chat_network::OwnBio> {
         self.has(v::OWN_BIO).then_some(self as _)
     }
+    /// `speech.rs`.
+    fn speech(&self) -> Option<&dyn crm_chat_network::SpeechToText> {
+        self.has(v::SPEECH_TO_TEXT).then_some(self as _)
+    }
     /// `carriage.rs`.
     fn carrier_text(&self) -> Option<&dyn crm_chat_network::CarrierTexts> {
         self.has(v::CARRIER_TEXTS).then_some(self as _)

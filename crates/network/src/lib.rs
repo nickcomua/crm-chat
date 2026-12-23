@@ -80,6 +80,7 @@ pub mod people;
 mod recent;
 pub mod renewal;
 pub mod settings;
+pub mod speech;
 #[cfg(any(test, feature = "testing"))]
 pub mod testing;
 pub mod vocabulary;
@@ -97,6 +98,7 @@ pub use settings::{
     AccountPassword, BlockedList, ChatKeys, ChatThemes, Devices, OwnProfile, Passkeys, Privacy,
     Proxies, SecretChats, Storage,
 };
+pub use speech::*;
 pub use vocabulary::Capabilities;
 
 /// `Send + Sync` on native targets, nothing on the Telegram browser build
@@ -749,6 +751,10 @@ pub trait Network: MaybeSendSync {
         None
     }
 
+    /// [`SpeechToText`] (`speechToText`): the network's own recogniser.
+    fn speech(&self) -> Option<&dyn SpeechToText> {
+        None
+    }
     /// [`WriteRules`] (`writeRules`).
     fn write_rules(&self) -> Option<&dyn WriteRules> {
         None
