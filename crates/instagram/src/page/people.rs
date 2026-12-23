@@ -283,6 +283,46 @@ impl Accounts {
         }
     }
 
+    /// Who is in a group, this account last. Instagram's inbox names no
+    /// admins.
+    pub async fn group_members(&self, id: &str, chat_id: &str) -> Result<core::MemberPage, String> {
+        let live = self.live(id).await?;
+        let thread = super::local(id, chat_id)?;
+        let mut people = {
+            let overview = lock(&live.overview);
+            let chat = overview.chats.iter().find(|chat| chat.id == thread);
+            let chat = chat.filter(|chat| chat.kind == ChatKind::Group);
+            let chat = chat.ok_or("This group is not in the list any more")?;
+            chat.members.clone()
+        };
+        let me = {
+            let overview = lock(&live.overview);
+            crate::model::User {
+                id: overview.user_id.clone(),
+                username: overview.username.clone(),
+                name: overview.name.clone(),
+                picture: None,
+            }
+        };
+        people.push(me);
+        let member = |user: crate::model::User| core::GroupMember {
+            person: live.person(&IgUser {
+                pk: user.id,
+                username: user.username,
+                full_name: Some(user.name),
+                profile_pic_url: user.picture,
+                ..IgUser::default()
+            }),
+            ..core::GroupMember::default()
+        };
+        let mut members: Vec<_> = people.into_iter().map(member).collect();
+        for member in &mut members {
+            // The inbox does not say who is followed; their own profile does.
+            member.person.actions.clear();
+        }
+        Ok(core::MemberPage::whole(members))
+    }
+
     /// Follows, unfollows, takes a request back or answers one.
     pub async fn relate(
         &self,

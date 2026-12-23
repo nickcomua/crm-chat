@@ -269,6 +269,92 @@ impl Accounts {
         Ok(against(&stored(&client).await?, &sent))
     }
 
+    /// The server's switches with `codes`, as WhatsApp answers them for
+    /// connected account `id`: the code and its value.
+    pub async fn server_switches(
+        &self,
+        id: &str,
+        codes: &[u32],
+    ) -> Result<Vec<(u32, String)>, String> {
+        let client = self
+            .connected_client(id)
+            .await
+            .ok_or("the account is not connected")?;
+        let query = InfoQuery::get_ref(
+            "abt",
+            whatsapp_rust::jid_utils::server_jid(),
+            Some(NodeContent::Nodes(vec![NodeBuilder::new("props")
+                .attr("protocol", "1")
+                .build()])),
+        )
+        .with_timeout(REGISTER_TIMEOUT);
+        let answer = client
+            .send_iq(query)
+            .await
+            .map_err(|error| error.to_string())?
+            .to_owned_node();
+        let mut found = Vec::new();
+        let props = answer.get_optional_child("props");
+        if let Some(NodeContent::Nodes(all)) = props.and_then(|props| props.content.as_ref()) {
+            log::info!("whatsapp: the server named {} switches", all.len());
+            for prop in all {
+                let mut attrs = prop.attrs();
+                let code = attrs
+                    .optional_string("config_code")
+                    .and_then(|code| code.parse().ok());
+                let value = attrs.optional_string("config_value");
+                if let (Some(code), Some(value)) = (code, value) {
+                    if codes.contains(&code) {
+                        found.push((code, value.into_owned()));
+                    }
+                }
+            }
+        }
+        Ok(found)
+    }
+
+    /// Tells WhatsApp that connected account `id` is in the background
+    /// (`passive`) or not.
+    pub async fn set_passive(&self, id: &str, passive: bool) -> Result<(), String> {
+        let client = self
+            .connected_client(id)
+            .await
+            .ok_or("the account is not connected")?;
+        client
+            .set_passive(passive)
+            .await
+            .map_err(|error| error.to_string())
+    }
+
+    /// Gives WhatsApp a `config` node made of `attributes`, and what it
+    /// answers, without showing either.
+    pub async fn register_push_config(
+        &self,
+        id: &str,
+        attributes: Vec<(&'static str, String)>,
+    ) -> Result<String, String> {
+        let client = self
+            .connected_client(id)
+            .await
+            .ok_or("the account is not connected")?;
+        let mut config = NodeBuilder::new("config");
+        for (name, value) in attributes {
+            config = config.attr(name, value);
+        }
+        let config = config.build();
+        let query = InfoQuery::set_ref(
+            NAMESPACE,
+            whatsapp_rust::jid_utils::server_jid(),
+            Some(NodeContent::Nodes(vec![config.clone()])),
+        )
+        .with_timeout(REGISTER_TIMEOUT);
+        client
+            .send_iq(query)
+            .await
+            .map(|answer| against(&answer.to_owned_node(), &config))
+            .map_err(|error| error.to_string())
+    }
+
     /// The key WhatsApp signs its Web Pushes with, base64url.
     pub async fn push_server_key(&self, id: &str) -> Result<String, String> {
         let client = self

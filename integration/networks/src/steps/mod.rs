@@ -21,6 +21,7 @@ pub mod a;
 pub mod b;
 pub mod bio;
 pub mod checks;
+pub mod closed;
 pub mod contacts;
 pub mod features;
 pub mod login;
@@ -29,6 +30,7 @@ pub mod people;
 pub mod places;
 pub mod push;
 pub mod rights;
+pub mod settings;
 pub mod speech;
 pub mod stories;
 
@@ -225,6 +227,17 @@ fn table() -> Vec<Binding> {
             "A deletes the new photo of {chat}",
             own_photos::deletes_from_chat
         ),
+        // The account's settings (settings.rs).
+        bind!("A changes A's last name to {text}", settings::last_name),
+        bind!("A's old name is put back", settings::details_back),
+        bind!("A changes A's birthday to 29 February", settings::birthday),
+        bind!("A's old birthday is put back", settings::details_back),
+        bind!("A lets nobody see A's bio", settings::nobody_sees_bio),
+        bind!("A always lets B see A's bio", settings::b_always_sees_bio),
+        bind!("A's old privacy is put back", settings::privacy_back),
+        bind!("A unblocks B from the list", settings::unblocks_from_list),
+        bind!("A clears the files of the chat with B", settings::clears_chat),
+        bind!("A clears all files", settings::clears_all),
         // Bios and descriptions (bio.rs).
         bind!("B's bio is {text}", bio::b_has),
         bind!("B's old bio is put back", bio::b_puts_back),
@@ -407,6 +420,10 @@ fn table() -> Vec<Binding> {
         bind!("A removes the sticker pack {text}", a::sticker_pack, false),
         bind!("A turns ghost mode on", a::ghost, true),
         bind!("A turns ghost mode off", a::ghost, false),
+        bind!("A always uses ghost mode with B", a::ghost_with_b, true),
+        bind!("A never uses ghost mode with B", a::ghost_with_b, false),
+        bind!("A turns ghost mode on in {chat}", a::ghost_here, true),
+        bind!("A turns ghost mode off in {chat}", a::ghost_here, false),
         bind!("A turns the background download on", a::background, true),
         bind!("A turns the background download off", a::background, false),
         bind!(
@@ -675,6 +692,10 @@ fn table() -> Vec<Binding> {
             "B sends a {kind} with the caption {text}",
             b::sends_media,
             b::Media::Caption
+        ),
+        bind!(
+            "B sends a {kind} and a {kind} with the caption {text}",
+            b::sends_two_files
         ),
         bind!("B sends an album of {n} photos", b::sends_album),
         bind!("B sends a sticker from the pack {text}", b::sends_sticker),
@@ -999,6 +1020,23 @@ fn table() -> Vec<Binding> {
         ),
         bind!("A sees B's profile photos", stories::sees_photos),
         bind!("A sees B's posts", stories::sees_posts),
+        bind!(
+            "A's devices list this app, and it cannot be ended",
+            settings::this_device
+        ),
+        bind!("B sees A by a name with {text}", settings::seen_name, true),
+        bind!("B sees A by a name without {text}", settings::seen_name, false),
+        bind!("A's birthday is 29 February", settings::birthday_is),
+        bind!("A's blocked people name B", settings::blocked_names_b, true),
+        bind!("A's blocked people do not name B", settings::blocked_names_b, false),
+        bind!(
+            "the chat with B takes no space on A's device",
+            settings::chat_takes_nothing
+        ),
+        bind!(
+            "A is told whether A's account has a password",
+            settings::told_password
+        ),
         bind!("the profile of {chat} says {text}", bio::profile_has),
         bind!("A is told the bio is too long", bio::a_told_too_long),
         bind!("A's bio is still {text}", bio::a_still_has),
@@ -1265,6 +1303,15 @@ fn table() -> Vec<Binding> {
             "A marks {chat} read from its notification",
             push::marks_read
         ),
+        // The closed app that stays connected.
+        bind!("A closes the app, which stays connected", closed::closes),
+        bind!("A comes back to the app", closed::comes_back),
+        bind!("the closed app sleeps for {n} seconds", closed::sleeps),
+        bind!("the closed app shows {text} in {chat}", closed::shows),
+        bind!(
+            "the closed app shows nothing of {chat}",
+            closed::shows_nothing
+        ),
         // Feature checks.
         bind!(
             "{chat} shows the pinned message {text}",
@@ -1366,6 +1413,9 @@ fn table() -> Vec<Binding> {
             "A cannot write in the channel {text}",
             features::cannot_write
         ),
+        // Grey lines (steps/features.rs).
+        bind!("{chat} tells that A {text}", features::tells, true),
+        bind!("{chat} tells that B {text}", features::tells, false),
         // What may be written where (steps/rights.rs).
         bind!(
             "B makes A an admin of the channel {text} who may post",

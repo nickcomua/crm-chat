@@ -284,7 +284,8 @@ const transcribe = ($: Step, entry: SpeechEntry): Step => {
   }))
   return source === 'network'
     ? next.run(TranscribeByNetwork.make({ place }))
-    : next.run(TranscribeHere.make({
+    : next.run(
+        TranscribeHere.make({
           place,
           fileId,
           ...(language === undefined ? {} : { language }),

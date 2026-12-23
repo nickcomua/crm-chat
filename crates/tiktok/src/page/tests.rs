@@ -378,6 +378,29 @@ async fn shows_chats_history_and_names() {
 }
 
 #[tokio::test]
+async fn a_message_is_found_on_this_device() {
+    use crm_chat_network::Search;
+    let tiktok = TikTok::start(vec![body(1, BO, "Счёт за март"), body(2, 1, "оплатил счёт"), body(3, BO, "спасибо")]).await;
+    let root = tiktok.saved();
+    let accounts = tiktok.accounts(&root.0);
+    ready(&accounts).await;
+    accounts.messages("a", PAGE_CHAT, None).await.unwrap();
+    accounts.messages("a", PAGE_CHAT, Some("t2")).await.unwrap();
+    let search: &dyn Search = &accounts;
+    let found = search.search_messages("a", "СЧЁТ").await.unwrap();
+    assert_eq!(
+        found.iter().map(|found| (found.chat_id.as_str(), found.message.id.as_str())).collect::<Vec<_>>(),
+        [(PAGE_CHAT, "t2"), (PAGE_CHAT, "t1")]
+    );
+    let from = |sender: &'static str| search.search_chat_from("a", PAGE_CHAT, "", Some(sender));
+    assert_eq!(from("me").await.unwrap().len(), 1);
+    assert_eq!(from(format!("user:{BO}").leak()).await.unwrap().len(), 2);
+    assert!(search.search_messages("a", " ").await.unwrap().is_empty());
+    assert_eq!(search.chat_members("a", PAGE_CHAT, "bo").await.unwrap()[0].name, "Bo");
+    assert_eq!(search.search_chats("a", "bo").await.unwrap().len(), 1);
+}
+
+#[tokio::test]
 async fn a_sent_message_becomes_tiktoks() {
     let tiktok = TikTok::start(vec![body(1, BO, "hi")]).await;
     let root = tiktok.saved();

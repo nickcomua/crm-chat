@@ -546,24 +546,37 @@ impl Client {
 
     /// Reply from a notification: sends `text` to the chat and marks what it
     /// answers read, as the reply shows it was.
-    pub async fn reply_from_notice(&self, id: &str, group: i32, text: &str) -> Result<(), String> {
+    /// The chat stays unread for the other side where `ghost` says so of it.
+    pub async fn reply_from_notice(
+        &self,
+        id: &str,
+        group: i32,
+        text: &str,
+        ghost: &(dyn Fn(&str) -> bool + Send + Sync),
+    ) -> Result<(), String> {
         let client_id = self.open_for_push(id).await?;
         let Some((chat_id, _)) = self.group_messages(client_id, group) else {
             return Err("the notification is gone".into());
         };
         let chat = format!("{id}:{chat_id}");
         self.send_message(id, &chat, text, None).await?;
-        self.read_notice(id, group).await
+        self.read_notice(id, group, ghost).await
     }
 
-    /// Mark read from a notification: the chat's messages it showed.
-    pub async fn read_notice(&self, id: &str, group: i32) -> Result<(), String> {
+    /// Mark read from a notification: the chat's messages it showed. Where
+    /// `ghost` says so of the chat, only the notification goes.
+    pub async fn read_notice(
+        &self,
+        id: &str,
+        group: i32,
+        ghost: &(dyn Fn(&str) -> bool + Send + Sync),
+    ) -> Result<(), String> {
         let client_id = self.open_for_push(id).await?;
         let Some((chat_id, message_ids)) = self.group_messages(client_id, group) else {
             return Ok(());
         };
-        if !message_ids.is_empty() {
-            let chat = format!("{id}:{chat_id}");
+        let chat = format!("{id}:{chat_id}");
+        if !message_ids.is_empty() && !ghost(&chat) {
             let ids = message_ids.iter().map(i64::to_string).collect::<Vec<_>>();
             self.mark_read(id, &chat, &ids).await?;
         }
@@ -757,6 +770,12 @@ async fn notice_text(client_id: i32, kind: NotificationType) -> (String, String)
     match kind {
         NotificationType::NewMessage(new) => {
             let sender = sender_name(client_id, &new.message.sender_id).await;
+            let mut told = [crate::message_from_td(new.message.clone())];
+            if new.show_preview && told[0].service.is_some() {
+                crate::enrich::enrich(&mut told, new.message.chat_id, client_id).await;
+                let [line] = told;
+                return (String::new(), line.text);
+            }
             let text = if new.show_preview {
                 crate::rich::preview_text(new.message.content)
             } else {

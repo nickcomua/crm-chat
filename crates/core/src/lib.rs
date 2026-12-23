@@ -29,14 +29,16 @@ mod push;
 mod rich;
 mod schedule;
 mod search;
+mod settings;
 mod speech;
+mod service;
 mod stickers;
 mod threads;
 mod typing;
 
 pub use actions::{MessageActions, Translation};
 pub use bio::{BioRule, BioText};
-pub use carriage::{Carriage, Closed};
+pub use carriage::{Carriage, Closed, SimCard};
 pub use details::{DetailsFile, DetailsForward, DetailsPeer, MessageDetails};
 pub use groups::{AdminRight, MemberRight, Role, WriteRule};
 pub use join::{InviteInfo, Joined, LinkTarget, Membership};
@@ -47,7 +49,8 @@ pub use media::{waveform_samples, Destruct, Media, MediaKind, Upload, UploadThum
 pub use message::{Forward, Message, Reaction, Reply, Sender, Sending};
 pub use origin::{ForwardOrigin, ForwardTarget};
 pub use people::{
-    ContactMatch, Person, PersonAction, PhotoPage, Post, PostPage, Relation, Story, StoryAuthor,
+    ContactMatch, GroupMember, MemberPage, MemberRole, Person, PersonAction, PhotoPage, Post,
+    PostPage, Relation, Story, StoryAuthor,
 };
 pub use places::{
     map_link, Contact, Degrees, LiveLocation, LivePoint, LiveShare, Location, NewLocation,
@@ -59,7 +62,14 @@ pub use push::{FcmToken, Notice, NoticeGroup, PushAddress, WebPushAddress};
 pub use rich::{BigEmoji, CustomEmoji, Entity, EntityKind};
 pub use schedule::{Schedule, SendOptions};
 pub use search::{FoundChat, FoundMessage};
+pub use settings::{
+    Audience, Birthday, BlockedPage, ChatKey, ChatTheme, DetailChange, DetailKey, Device,
+    DeviceList, EmailCode, KeyState, NameColour, Named, OwnDetails, Passkey, PasswordChange,
+    PasswordState, PrivacyKey, PrivacyRule, PrivacySetting, Proxy, ProxyKind, ProxyList,
+    StorageChat, StorageClear, StorageKind, StoragePart, StorageUse, ThemeColours,
+};
 pub use speech::{SpeechAllowance, SpokenWord, Transcript};
+pub use service::ServiceEvent;
 pub use stickers::{StickerFit, StickerFormat, StickerItem, StickerPack, StickerSpec};
 pub use threads::{CommentThread, ForumTopic, TopicInfo, TopicPage, TopicState};
 pub use typing::{Activity, ChatActivity};

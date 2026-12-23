@@ -33,8 +33,8 @@ use std::collections::HashMap;
 use std::time::Duration;
 
 use crm_chat_core::{
-    ChatPreview, Contact, ContactMatch, Message, Person, PersonAction, PhotoPage, Post, PostPage,
-    Relation, Story, StoryAuthor,
+    ChatPreview, Contact, ContactMatch, GroupMember, MemberPage, MemberRole, Message, Person,
+    PersonAction, PhotoPage, Post, PostPage, Relation, Story, StoryAuthor,
 };
 use tdlib_rs::enums::{self, ChatType, MessageContent};
 use tdlib_rs::{functions, types};
@@ -55,6 +55,8 @@ pub(crate) type Phones = HashMap<(i32, String), Option<i64>>;
 const FOUND_LIMIT: i32 = 20;
 /// Photos per page.
 const PHOTO_PAGE: i32 = 20;
+/// Members of a supergroup per page; Telegram gives 200 at most.
+const MEMBER_PAGE: i32 = 100;
 /// Profile stories per page.
 const POST_PAGE: i32 = 20;
 /// Pages of active stories asked for at most in one go.
@@ -94,7 +96,7 @@ fn who(user: &str) -> Result<Who, String> {
         .map_err(|_| "This is nobody on Telegram".to_owned())
 }
 
-fn chat_ref(chat_id: i64) -> String {
+pub(crate) fn chat_ref(chat_id: i64) -> String {
     format!("chat:{chat_id}")
 }
 
@@ -203,6 +205,19 @@ fn person_of_chat(account: &str, chat: &types::Chat, username: String) -> Person
             .map(|mini| mini.data.clone()),
         chat_id: Some(format!("{account}:{}", chat.id)),
         ..Person::default()
+    }
+}
+
+/// What a member is in their group; `None` for who is not in it.
+fn role_of(status: &enums::ChatMemberStatus) -> Option<MemberRole> {
+    match status {
+        enums::ChatMemberStatus::Creator(creator) => creator.is_member.then_some(MemberRole::Owner),
+        enums::ChatMemberStatus::Administrator(_) => Some(MemberRole::Admin),
+        enums::ChatMemberStatus::Member(_) => Some(MemberRole::Member),
+        enums::ChatMemberStatus::Restricted(restricted) => {
+            restricted.is_member.then_some(MemberRole::Member)
+        }
+        enums::ChatMemberStatus::Left | enums::ChatMemberStatus::Banned(_) => None,
     }
 }
 
@@ -452,6 +467,66 @@ impl Client {
         let mut person = self.user_person(id, client_id, user, true).await?;
         person.chat_id = Some(format!("{id}:{td_chat_id}"));
         Ok(Some(person))
+    }
+
+    /// A page of a group's members, as Telegram's apps ask for a
+    /// supergroup's (recent ones first); a basic group has them all in one.
+    /// Who left or was banned is not a member.
+    pub async fn group_members(
+        &self,
+        id: &str,
+        chat_id: &str,
+        from: Option<&str>,
+    ) -> Result<MemberPage, String> {
+        let client_id = self.ready_client(id)?;
+        let td_chat_id = crate::chat_tdlib_id(id, chat_id)?;
+        let enums::Chat::Chat(chat) = functions::get_chat(td_chat_id, client_id)
+            .await
+            .map_err(public_error)?;
+        let offset: i32 = from.and_then(|from| from.parse().ok()).unwrap_or(0);
+        let (found, more) = match chat.r#type {
+            ChatType::BasicGroup(group) => {
+                let enums::BasicGroupFullInfo::BasicGroupFullInfo(full) =
+                    functions::get_basic_group_full_info(group.basic_group_id, client_id)
+                        .await
+                        .map_err(public_error)?;
+                (full.members, false)
+            }
+            ChatType::Supergroup(group) if !group.is_channel => {
+                let enums::ChatMembers::ChatMembers(page) = functions::get_supergroup_members(
+                    group.supergroup_id,
+                    None,
+                    offset,
+                    MEMBER_PAGE,
+                    client_id,
+                )
+                .await
+                .map_err(public_error)?;
+                let asked = offset.saturating_add(MEMBER_PAGE);
+                let more = !page.members.is_empty() && asked < page.total_count;
+                (page.members, more)
+            }
+            _ => return Err("Telegram lists the members of groups only".into()),
+        };
+        let mut members = Vec::new();
+        for member in found {
+            let Some(role) = role_of(&member.status) else {
+                continue;
+            };
+            let person = match member.member_id {
+                enums::MessageSender::User(user) => {
+                    self.user_person(id, client_id, user.user_id, false).await?
+                }
+                enums::MessageSender::Chat(chat) => {
+                    self.poster(id, client_id, chat.chat_id).await?
+                }
+            };
+            members.push(GroupMember { person, role });
+        }
+        Ok(MemberPage {
+            next: more.then(|| offset.saturating_add(MEMBER_PAGE).to_string()),
+            ..MemberPage::whole(members)
+        })
     }
 
     /// Adds to the contacts, takes out of them, blocks or unblocks.

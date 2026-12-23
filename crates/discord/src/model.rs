@@ -63,6 +63,9 @@ pub struct ChatPreview {
     /// Participant user IDs for a Dialog or Group.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub recipient_ids: Vec<String>,
+    /// Who has a group DM.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub owner_id: Option<String>,
     /// Topics inside a Forum; empty for Dialogs and Groups.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub topics: Vec<Topic>,
@@ -248,6 +251,9 @@ pub enum LiveEvent {
         /// The message's poll as Discord sent it.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         poll: Option<Box<twilight_model::poll::Poll>>,
+        /// The whole message as it is now, when Discord sent all of it.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        message: Option<Box<Message>>,
     },
     /// Someone voted for a poll's answer (`added`), or took it back.
     PollVote {
@@ -737,6 +743,18 @@ impl ClientStateCache {
         }
     }
 
+    /// Someone came into a group DM, or left it.
+    pub fn recipient(&mut self, channel: &str, user: &WireUser, here: bool) {
+        let who = sender_from_wire(user);
+        if let Some(chat) = self.dialogs_and_groups.get_mut(channel) {
+            chat.recipient_ids.retain(|id| *id != who.id);
+            if here {
+                chat.recipient_ids.push(who.id.clone());
+            }
+        }
+        self.users.insert(who.id.clone(), who);
+    }
+
     fn build_private_chat(&self, ch: &WirePrivateChannel, self_id: &str) -> Option<ChatPreview> {
         let kind = match ch.kind {
             ChannelType::Private => ChatKind::Dialog,
@@ -821,6 +839,7 @@ impl ClientStateCache {
             muted: self.muted_targets.contains(&ch.id),
             icon_url,
             recipient_ids,
+            owner_id: ch.owner_id.clone(),
             topics: Vec::new(),
         })
     }
@@ -904,6 +923,7 @@ impl ClientStateCache {
             muted: forum_muted,
             icon_url: forum_icon_url(&guild.id, guild.icon_hash()),
             recipient_ids: Vec::new(),
+            owner_id: None,
             topics,
         }
     }
@@ -1151,6 +1171,16 @@ mod tests {
         let group = chats.iter().find(|c| c.id == "101").unwrap();
         assert_eq!(group.kind, ChatKind::Group);
         assert_eq!(group.title, "Crew");
+        assert_eq!(group.recipient_ids, ["20", "30"]);
+
+        let bob = r#"{ "id": "30", "username": "bob", "discriminator": "0", "avatar": null }"#;
+        let bob: WireUser = serde_json::from_str(bob).unwrap();
+        cache.recipient("101", &bob, false);
+        let now = |cache: &ClientStateCache| cache.dialogs_and_groups["101"].recipient_ids.clone();
+        assert_eq!(now(&cache), ["20"]);
+        cache.recipient("101", &bob, true);
+        cache.recipient("101", &bob, true);
+        assert_eq!(now(&cache), ["20", "30"]);
 
         let forum = chats.iter().find(|c| c.id == "200").unwrap();
         assert_eq!(forum.kind, ChatKind::Forum);

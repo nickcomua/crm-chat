@@ -6,9 +6,9 @@ use crm_chat_core::{
     MediaKind, Message, MessageActions, PushAddress, SendOptions, Sender, Upload,
 };
 use crm_chat_network::{
-    async_trait, Archive, CarrierTexts, DeleteChats, Deletes, Edits, Error, GroupAdmin, Jump, LoginInput,
+    async_trait, Archive, CarrierTexts, DeleteChats, Deletes, Edits, Error, GroupAdmin, GroupMembers, Jump, LoginInput,
     LoginKind, LoginMethod, LoginPage, MarkUnread, MatchContacts, Mute, Network, OwnBio, OwnPhotos,
-    People, PinChats, Posts, ProfilePhotos, Profiles, Requests, Resend, Result, Search, Stories,
+    People, PinChats, Posts, ProfilePhotos, Profiles, Requests, Resend, Result, Search, SimCards, Stories,
     Typing, WindowLogin,
 };
 
@@ -80,6 +80,10 @@ impl<P: Protocol> Network for Accounts<P> {
 
     async fn try_again(&self, id: &str) -> Result<()> {
         Accounts::try_again(self, id).await
+    }
+
+    async fn stay_hidden(&self, id: &str, hidden: bool) -> Result<()> {
+        self.live(id)?.hub.hide(hidden)
     }
 
     async fn chat_previews(&self, id: &str) -> Result<Vec<ChatPreview>> {
@@ -290,12 +294,20 @@ impl<P: Protocol> Network for Accounts<P> {
         self.protocol.features().own_photos.then_some(self as _)
     }
 
+    fn member_lists(&self) -> Option<&dyn GroupMembers> {
+        self.protocol.features().group_members.then_some(self as _)
+    }
+
     fn bio(&self) -> Option<&dyn OwnBio> {
         self.protocol.features().own_bio.map(|_| self as _)
     }
 
     fn carrier_text(&self) -> Option<&dyn CarrierTexts> {
         self.protocol.features().carrier_texts.then_some(self as _)
+    }
+
+    fn sims(&self) -> Option<&dyn SimCards> {
+        self.protocol.features().sim_cards.then_some(self as _)
     }
 
     fn story_feed(&self) -> Option<&dyn Stories> {
@@ -403,6 +415,10 @@ impl<P: Protocol> Jump for Accounts<P> {
 /// Search in what this device holds; none of these networks is asked.
 #[async_trait]
 impl<P: Protocol> Search for Accounts<P> {
+    fn whole(&self) -> bool {
+        false
+    }
+
     async fn search_chats(&self, id: &str, query: &str) -> Result<Vec<FoundChat>> {
         let query = query.trim().to_lowercase();
         if query.is_empty() {

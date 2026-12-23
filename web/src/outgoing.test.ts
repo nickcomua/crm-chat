@@ -26,6 +26,7 @@ import {
 import { forget, keepSend } from './outgoingKept'
 import { LoadSpeech } from './speechUpdates'
 import type * as Telegram from './telegram'
+import { rowsOf } from './threadView'
 
 const { removeConnection } = vi.hoisted(() => ({
   removeConnection: vi.fn(async (_id: string) => undefined),
@@ -175,6 +176,50 @@ test.each(networks)('%s: a file shows before the network has it', network => {
     )
     expect(shown(s.model).map(item => item.id)).toEqual(['m1'])
     expect(s.model.outgoing).toEqual([])
+  })
+})
+
+/** The keys of the thread's rows, as they are drawn. */
+const rowsShown = (model: Model) =>
+  rowsOf(shown(model), model.messageRows).map(row => row.key)
+
+test('a message keeps its row as its id changes, so its video plays on', () => {
+  story(s => {
+    s.given(on('telegram')).send(recorded).keepPending(SendMedia)
+    const before = rowsShown(s.model)
+    // The client's own id, then the network's.
+    s.resolve(
+      SendMedia,
+      Message.SentMessage({
+        id: chat,
+        line: { ...theirs('tmp'), sending: true },
+        sending: keyOf(s.model),
+      }),
+    )
+    expect(rowsShown(s.model)).toEqual(before)
+    s.send(
+      news(LiveEvent.Sent({ chatId: chat, oldId: 'tmp', line: theirs('m1') })),
+    )
+    expect(shown(s.model).map(line => line.id)).toEqual(['m1'])
+    expect(rowsShown(s.model)).toEqual(before)
+  })
+})
+
+test('a message that came as news first keeps the row too, and no two share one', () => {
+  story(s => {
+    s.given(on('discord')).send(recorded).keepPending(SendMedia)
+    const before = rowsShown(s.model)
+    const key = keyOf(s.model)
+    s.send(news(LiveEvent.NewLine({ chatId: chat, line: theirs('m1') })))
+    expect(rowsShown(s.model)).toEqual(before)
+    // It was another device's: ours is the next one.
+    s.resolve(
+      SendMedia,
+      Message.SentMessage({ id: chat, line: theirs('m2'), sending: key }),
+    )
+    const rows = rowsShown(s.model)
+    expect(rows).toHaveLength(2)
+    expect(new Set(rows).size).toBe(2)
   })
 })
 
@@ -705,5 +750,23 @@ test.each([
       s.resolve(LoadFile, Message.LoadedFile({ key: 'me:7', url: 'served:7' }))
       expect(s.model.files['me:7']).toBe('served:7')
     }
+  })
+})
+
+test("one chat's sent message hides no message of another with its number", () => {
+  story(s => {
+    s.given(on('googlemessages')).send(
+      news(LiveEvent.Sent({ chatId: 'me:2', oldId: '1', line: theirs('9') })),
+    )
+    s.send(
+      news(
+        LiveEvent.NewLine({
+          chatId: chat,
+          line: { ...theirs('1'), mine: false },
+        }),
+      ),
+    )
+    s.resolve(MarkRead, quiet)
+    expect(shown(s.model).map(line => line.id)).toEqual(['1'])
   })
 })

@@ -5,7 +5,7 @@ use std::collections::BTreeSet;
 use std::io::{Seek, SeekFrom, Write};
 use std::net::SocketAddr;
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicU16, Ordering};
+use std::sync::atomic::{AtomicU16, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::{Duration, Instant};
 
@@ -17,8 +17,8 @@ use crm_chat_core::{
     DetailsPeer, ForumTopic, Forward, ForwardTarget, FoundChat, FoundMessage, InviteInfo, Joined,
     LinkTarget, LiveEvent, Location, MediaKind, Membership, Message, MessageActions,
     MessageDetails, NewPoll, NoticeGroup, Presence, PushAddress, SavedTopic, Schedule, SendOptions,
-    Sender, SharedCount, SharedKind, SharedPage, StickerItem, StickerPack, StickerSpec, TopicInfo,
-    TopicPage, Translation, Upload,
+    Sender, ServiceEvent, SharedCount, SharedKind, SharedPage, StickerItem, StickerPack,
+    StickerSpec, TopicInfo, TopicPage, Translation, Upload,
 };
 use crm_chat_network::capabilities::*;
 use crm_chat_network::paste::{self, Wanted};
@@ -42,6 +42,8 @@ pub(crate) struct Inner {
     pub state: Mutex<State>,
     /// Woken on every change, for `updates` and the control port's waits.
     pub changed: Notify,
+    /// Counts the changes, for `news`.
+    pub changes: AtomicU64,
     pub pose: crm_chat_core::Network,
     /// What it sends, as that network does.
     pub sendable: &'static [MediaKind],
@@ -153,6 +155,7 @@ impl MockNetwork {
             inner: Arc::new(Inner {
                 state: Mutex::new(state),
                 changed: Notify::new(),
+                changes: AtomicU64::new(1),
                 pose: network,
                 sendable,
                 control_port: AtomicU16::new(0),
@@ -238,12 +241,17 @@ impl MockNetwork {
                 });
             });
         }
+        self.inner.changes.fetch_add(1, Ordering::SeqCst);
         self.inner.changed.notify_waiters();
     }
 
     /// A send from A's device: where the page hears of it before the answer
     /// (`Sends::tells_first`), the answer waits a moment, so it does.
     pub(crate) async fn send<T>(&self, change: impl FnOnce(&mut State) -> Result<T>) -> Result<T> {
+        let slow = self.write(|state| Ok(state.rt.slow_sends.pop_front()))?;
+        if let Some(slow) = slow {
+            tokio::time::sleep(slow).await;
+        }
         let answer = self.write(change);
         if crate::manners::Sends::of(self.inner.pose).tells_first() {
             tokio::time::sleep(ANSWERS_AFTER).await;
@@ -337,6 +345,9 @@ impl MockNetwork {
     /// Lets account `id` (or every account) connect again.
     pub fn network_back(&self, id: Option<&str>) {
         let _ = self.write(|state| {
+            if state.behind_dead_proxy() {
+                return Ok(());
+            }
             let accounts: Vec<String> = state
                 .rt
                 .sessions
@@ -495,6 +506,10 @@ impl MockNetwork {
                 path.to_string_lossy().into_owned(),
                 Self::big(state, file_id).filter(|_| !here),
             ))
+        })?;
+        self.write(|state| {
+            state.comes_back(id, file_id);
+            Ok(())
         })?;
         if let Some(total) = big {
             self.transfer(id, file_id, total, false).await;
@@ -844,9 +859,10 @@ impl Network for MockNetwork {
     async fn network_changed(&self, id: &str) -> Result<()> {
         self.write(|state| {
             state.session(id)?;
+            let cut = state.behind_dead_proxy();
             if let Some(rt) = state.rt.sessions.get_mut(id) {
                 if rt.open {
-                    rt.dropped = false;
+                    rt.dropped = cut;
                     rt.opened_at = Instant::now();
                 }
             }
@@ -1215,6 +1231,28 @@ impl Network for MockNetwork {
         Duration::from_millis(200)
     }
 
+    async fn news(&self, seen: u64, wait: Duration) -> Option<u64> {
+        if !self.has_news() {
+            return None;
+        }
+        let end = Instant::now() + wait;
+        loop {
+            let notified = self.inner.changed.notified();
+            tokio::pin!(notified);
+            notified.as_mut().enable();
+            let now = self.inner.changes.load(Ordering::SeqCst);
+            let left = end.saturating_duration_since(Instant::now());
+            if now != seen || left.is_zero() {
+                return Some(now);
+            }
+            let _ = tokio::time::timeout(left, notified).await;
+        }
+    }
+
+    fn has_news(&self) -> bool {
+        self.has(v::NEWS)
+    }
+
     fn pushes(&self) -> bool {
         self.has(v::PUSH)
     }
@@ -1232,8 +1270,23 @@ impl Network for MockNetwork {
     fn sends_silently(&self) -> bool {
         self.has(v::SILENT)
     }
+    fn tells_service(&self) -> bool {
+        self.has(v::SERVICE_LINES)
+    }
     fn ghost(&self) -> bool {
         self.has(v::GHOST)
+    }
+
+    async fn stay_hidden(&self, id: &str, hidden: bool) -> Result<()> {
+        self.write(|state| {
+            let session = state
+                .world
+                .sessions
+                .get_mut(id)
+                .ok_or_else(|| bad(format!("No account {id}")))?;
+            session.hidden = hidden;
+            Ok(())
+        })
     }
 
     async fn set_ghost(&self, id: &str, on: bool) -> Result<()> {
@@ -1244,6 +1297,7 @@ impl Network for MockNetwork {
                 .get_mut(id)
                 .ok_or_else(|| bad(format!("No account {id}")))?;
             session.ghost = on;
+            session.hidden = on;
             Ok(())
         })
     }
@@ -1368,6 +1422,10 @@ impl Network for MockNetwork {
     fn own_photos(&self) -> Option<&dyn crm_chat_network::OwnPhotos> {
         self.has(v::OWN_PHOTOS).then_some(self as _)
     }
+    /// `people.rs`.
+    fn member_lists(&self) -> Option<&dyn crm_chat_network::GroupMembers> {
+        self.has(v::GROUP_MEMBERS).then_some(self as _)
+    }
     /// `bio.rs`.
     fn bio(&self) -> Option<&dyn crm_chat_network::OwnBio> {
         self.has(v::OWN_BIO).then_some(self as _)
@@ -1380,12 +1438,50 @@ impl Network for MockNetwork {
     fn carrier_text(&self) -> Option<&dyn crm_chat_network::CarrierTexts> {
         self.has(v::CARRIER_TEXTS).then_some(self as _)
     }
+    /// `sims.rs`.
+    fn sims(&self) -> Option<&dyn crm_chat_network::SimCards> {
+        self.has(v::SIM_CARDS).then_some(self as _)
+    }
     /// `groups.rs`.
     fn write_rules(&self) -> Option<&dyn crm_chat_network::WriteRules> {
         self.has(v::WRITE_RULES).then_some(self as _)
     }
     fn moderation(&self) -> Option<&dyn crm_chat_network::Moderation> {
         self.has(v::MODERATION).then_some(self as _)
+    }
+    // `settings.rs`.
+    fn device_list(&self) -> Option<&dyn crm_chat_network::Devices> {
+        self.has(v::DEVICES).then_some(self as _)
+    }
+    fn own_profile(&self) -> Option<&dyn crm_chat_network::OwnProfile> {
+        self.has(v::OWN_DETAILS).then_some(self as _)
+    }
+    fn privacy_rules(&self) -> Option<&dyn crm_chat_network::Privacy> {
+        self.has(v::PRIVACY).then_some(self as _)
+    }
+    fn blocked_list(&self) -> Option<&dyn crm_chat_network::BlockedList> {
+        self.has(v::BLOCKED_LIST).then_some(self as _)
+    }
+    fn storage_use(&self) -> Option<&dyn crm_chat_network::Storage> {
+        self.has(v::STORAGE).then_some(self as _)
+    }
+    fn secret_chats(&self) -> Option<&dyn crm_chat_network::SecretChats> {
+        self.has(v::SECRET_CHATS).then_some(self as _)
+    }
+    fn chat_keys(&self) -> Option<&dyn crm_chat_network::ChatKeys> {
+        self.has(v::CHAT_KEYS).then_some(self as _)
+    }
+    fn through_proxies(&self) -> Option<&dyn crm_chat_network::Proxies> {
+        self.has(v::PROXY).then_some(self as _)
+    }
+    fn account_password(&self) -> Option<&dyn crm_chat_network::AccountPassword> {
+        self.has(v::ACCOUNT_PASSWORD).then_some(self as _)
+    }
+    fn passkey_list(&self) -> Option<&dyn crm_chat_network::Passkeys> {
+        self.has(v::PASSKEYS).then_some(self as _)
+    }
+    fn chat_looks(&self) -> Option<&dyn crm_chat_network::ChatThemes> {
+        self.has(v::CHAT_THEMES).then_some(self as _)
     }
     fn joining(&self) -> Option<&dyn Joining> {
         self.has(v::JOIN).then_some(self as _)
@@ -1735,6 +1831,8 @@ impl OnlineStatus for MockNetwork {
                     .members
                     .iter()
                     .find(|m| m.as_str() != A)
+                    // Who is hidden from is hidden too, as on Telegram.
+                    .filter(|other| !state.world.a_hidden_from.contains(*other))
                     .map_or(Presence::Hidden, |other| state.presence(other)),
                 _ => Presence::Hidden,
             })
@@ -1749,6 +1847,28 @@ impl OnlineStatus for MockNetwork {
                 state.world.a_seen = state.now();
             }
             Ok(())
+        })
+    }
+
+    fn hides_online(&self) -> bool {
+        self.has(v::HIDE_ONLINE)
+    }
+
+    async fn hide_online(&self, id: &str, chat_id: &str, hidden: bool) -> Result<bool> {
+        let (key, _) = self.chat(id, chat_id)?;
+        self.write(|state| {
+            let chat = state.chat(&key)?;
+            let other = match chat.kind {
+                ChatKind::Dialog => chat.members.iter().find(|m| m.as_str() != A).cloned(),
+                _ => None,
+            }
+            .ok_or_else(|| bad("This is no chat with one person"))?;
+            let from = &mut state.world.a_hidden_from;
+            Ok(if hidden {
+                from.insert(other)
+            } else {
+                from.remove(&other)
+            })
         })
     }
 }
@@ -1831,6 +1951,8 @@ impl AutoDelete for MockNetwork {
         let (key, _) = self.chat(id, chat_id)?;
         self.write(|state| {
             state.chat_mut(&key)?.auto_delete = seconds.max(0);
+            let seconds = seconds.max(0);
+            state.tell_line(Who::device(id), &key, ServiceEvent::Timer { seconds })?;
             state.refresh(&key);
             Ok(())
         })
@@ -1839,6 +1961,14 @@ impl AutoDelete for MockNetwork {
 
 #[async_trait]
 impl Search for MockNetwork {
+    fn whole(&self) -> bool {
+        self.has(v::WHOLE_SEARCH)
+    }
+
+    fn on_enter(&self) -> bool {
+        self.has(v::SEARCH_ON_ENTER)
+    }
+
     async fn search_chats(&self, id: &str, query: &str) -> Result<Vec<FoundChat>> {
         let query = query.to_lowercase();
         self.read(|state| {
@@ -2901,6 +3031,7 @@ impl LinkSlot for MockSlot {
             });
         }
         drop(state);
+        self.network.inner.changes.fetch_add(1, Ordering::SeqCst);
         self.network.inner.changed.notify_waiters();
     }
 

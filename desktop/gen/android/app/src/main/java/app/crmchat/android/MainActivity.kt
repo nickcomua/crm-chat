@@ -29,6 +29,7 @@ import androidx.core.content.ContextCompat
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
+import androidx.core.view.WindowInsetsControllerCompat
 import androidx.lifecycle.Lifecycle
 
 class MainActivity : TauriActivity() {
@@ -37,6 +38,11 @@ class MainActivity : TauriActivity() {
   private val contactPick = ContactPick(this) { contact -> tellPage("crm:contact", contact) }
   private val addressBook =
     PhoneContacts(this) { detail -> tellPage("crm:phone-contacts", detail) }
+
+  private val folderSave =
+    FolderSave(this) { event, done -> tellPage(event, done.toString()) }
+  private val fingerprint =
+    Fingerprint(this) { passed -> tellPage("crm:fingerprint", passed.toString()) }
 
   override fun onCreate(savedInstanceState: Bundle?) {
     // The test build (debug, app.crmchat.android.test) lets the integration
@@ -64,6 +70,10 @@ class MainActivity : TauriActivity() {
       WindowInsetsCompat.CONSUMED
     }
     noteChat(intent)
+    // Not again when Android makes the activity anew for the same share.
+    if (savedInstanceState == null) {
+      ShareIn.note(this, intent)
+    }
     askForNotifications()
     Pushes.setUp(this, ::sayNoDistributor)
     LiveShareService.stopped = { tellPage("crm:sharing-stopped", "null") }
@@ -83,6 +93,9 @@ class MainActivity : TauriActivity() {
    */
   override fun onNewIntent(intent: Intent) {
     super.onNewIntent(intent)
+    if (ShareIn.note(this, intent)) {
+      tellPage("crm:shared", "null")
+    }
     if (noteChat(intent)) {
       page?.evaluateJavascript(
         "document.dispatchEvent(new CustomEvent('crm:notified-chat'))",
@@ -246,6 +259,8 @@ class MainActivity : TauriActivity() {
   override fun onStart() {
     super.onStart()
     TelegramPush.shown(true)
+    AppLock.back()
+    StayConnected.shown(this, true)
     if (reloadOnStart) {
       reloadOnStart = false
       reloadPage()
@@ -254,14 +269,17 @@ class MainActivity : TauriActivity() {
     tellPage(true)
     PushWork.refresh(this)
     Reminders.check(this)
+    StayConnected.askOnce(this)
   }
 
   override fun onStop() {
     tellPage(false)
     TelegramPush.shown(false)
+    AppLock.left(applicationContext)
     // Accounts added or logged out while the app was open.
     Pushes.sync(this)
     PushWork.refresh(this)
+    StayConnected.shown(this, false)
     super.onStop()
   }
 
@@ -278,6 +296,7 @@ class MainActivity : TauriActivity() {
   }
 
   override fun onDestroy() {
+    AppLock.closed(applicationContext)
     // The page and its player go with the activity.
     if (isFinishing) {
       addressBook.close()
@@ -387,6 +406,12 @@ class MainActivity : TauriActivity() {
       Pushes.setNative(applicationContext, native)
     }
 
+    /** Whether WhatsApp stays connected while the app is closed (StayConnected.kt). */
+    @JavascriptInterface
+    fun setStayConnected(on: Boolean) {
+      StayConnected.set(applicationContext, on)
+    }
+
     /** One contact from the phone's list (ContactPick.kt), as `crm:contact`. */
     @JavascriptInterface
     fun pickContact() {
@@ -472,6 +497,70 @@ class MainActivity : TauriActivity() {
     @JavascriptInterface
     fun nothingPlaying() {
       runOnUiThread { PlaybackService.close(applicationContext) }
+    }
+
+    /** A video on the whole screen: the phone's own bars go, or are back. */
+    @JavascriptInterface
+    fun fullScreen(full: Boolean) {
+      runOnUiThread {
+        val bars = WindowCompat.getInsetsController(window, window.decorView)
+        if (full) {
+          bars.systemBarsBehavior =
+            WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+          bars.hide(WindowInsetsCompat.Type.systemBars())
+        } else {
+          bars.show(WindowInsetsCompat.Type.systemBars())
+        }
+      }
+    }
+
+    /** What another app shared, once, as JSON; "" when nothing (ShareIn.kt). */
+    @JavascriptInterface
+    fun takeShared(): String = ShareIn.take(applicationContext)
+
+    /** The next part of a shared file, base64; "" at its end, "!" if unreadable. */
+    @JavascriptInterface
+    fun readShared(index: Int): String = ShareIn.read(applicationContext, index)
+
+    /** Asks for a chat's icon on the home screen (Shortcuts.kt). */
+    @JavascriptInterface
+    fun addShortcut(chat: String, title: String, picture: String): Boolean =
+      Shortcuts.add(this@MainActivity, chat, title, picture)
+
+    /** Asks for the folder a chat is saved in (FolderSave.kt). */
+    @JavascriptInterface
+    fun pickFolder() {
+      runOnUiThread { folderSave.pick() }
+    }
+
+    /** Moves the saved chat there. */
+    @JavascriptInterface
+    fun saveFolder(path: String) {
+      folderSave.save(path)
+    }
+
+    /** Whether the app lock can ask for a fingerprint (Fingerprint.kt). */
+    @JavascriptInterface
+    fun fingerprintReady(): Boolean = fingerprint.ready()
+
+    /** Asks for it; the answer comes as `crm:fingerprint`. */
+    @JavascriptInterface
+    fun askFingerprint() {
+      runOnUiThread { fingerprint.ask() }
+    }
+
+    /** How the app lock stands, for notifications (AppLock.kt). */
+    @JavascriptInterface
+    fun lockState(hides: Boolean, locked: Boolean, idle: Int) {
+      AppLock.told(applicationContext, hides, locked, idle)
+    }
+
+    /** With an app lock, the list of recent apps has no picture of the page. */
+    @JavascriptInterface
+    fun coverRecents(cover: Boolean) {
+      if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+        runOnUiThread { setRecentsScreenshotEnabled(!cover) }
+      }
     }
 
     /** Streamer mode: hides the app from screenshots and screen capture. */

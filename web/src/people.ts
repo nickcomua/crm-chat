@@ -11,6 +11,8 @@
  * - Those who ask the account to be friends, and those it asked, wait with
  *   the message requests, with the same buttons.
  * - A private chat's profile shows its person's buttons.
+ * - A group's profile lists who is in it (`groupMembers`), each opening
+ *   their private chat (membersView.ts).
  * - New group: people picked from the account's private chats, a title,
  *   Create (`groupAdmin`).
  *
@@ -75,6 +77,23 @@ export const Person = Schema.Struct({
 })
 export type Person = typeof Person.Type
 
+/** Someone in a group (`GroupMember` in crates/core). */
+export const GroupMember = Schema.Struct({
+  ...Person.fields,
+  role: Schema.optional(Schema.Literals(['admin', 'owner'])),
+})
+export type GroupMember = typeof GroupMember.Type
+
+/** The members a group's open profile lists, and where more begin. */
+export const Members = Schema.Struct({
+  chatId: Schema.String,
+  list: Schema.Array(GroupMember),
+  status: Schema.Literals(['Loading', 'Loaded', 'Failed']),
+  error: Schema.optional(Schema.String),
+  next: Schema.optional(Schema.String),
+})
+export type Members = typeof Members.Type
+
 /** One account's answer to "Search on networks". */
 export const Found = Schema.Struct({
   accountId: Schema.String,
@@ -130,6 +149,8 @@ export const PeopleState = Schema.Struct({
   question: Schema.Option(PersonQuestion),
   // The message request (its chat) about to be deleted: asked first.
   deletingRequest: Schema.Option(Schema.String),
+  // Who is in the group whose profile was opened last.
+  members: Schema.Option(Members),
 })
 export type PeopleState = typeof PeopleState.Type
 
@@ -144,6 +165,7 @@ export const noPeople: PeopleState = {
   newGroup: Option.none(),
   question: Option.none(),
   deletingRequest: Option.none(),
+  members: Option.none(),
 }
 
 /** The page's messages for people (spread into `Message`). */
@@ -185,6 +207,15 @@ export const peopleMessages = {
     people: Schema.optional(Schema.Array(Person)),
   },
   LoadedPersonOfChat: { chatId: Schema.String, person: Person },
+  // Who is in a group: a page of them, or why not; and the next page.
+  LoadedGroupMembers: {
+    chatId: Schema.String,
+    members: Schema.Array(GroupMember),
+    next: Schema.optional(Schema.String),
+    more: Schema.Boolean,
+  },
+  FailedGroupMembers: { chatId: Schema.String, error: Schema.String },
+  ClickedMoreMembers: {},
   // A message request's Delete, and how it went.
   // The request's Delete asks first; the dialog's Delete deletes.
   AskedDeleteRequest: { chatId: Schema.String },
@@ -261,11 +292,38 @@ export const personOfChat = async (
     failed,
   )
 
+const decodeMembers = Schema.decodeUnknownOption(
+  Schema.Struct({
+    members: Schema.Array(GroupMember),
+    next: Schema.optional(Schema.String),
+  }),
+)
+
+export const groupMembers = async (
+  id: string,
+  chatId: string,
+  from: string | undefined,
+) =>
+  Option.getOrThrowWith(
+    decodeMembers(
+      await accountCall(id, 'group_members', {
+        chatId,
+        ...(from === undefined ? {} : { from }),
+      }),
+    ),
+    failed,
+  )
+
 export const personChat = async (
   id: string,
   user: string,
 ): Promise<StoredFace> => {
-  const face = decodeFace(await accountCall(id, 'person_chat', { user }))[0]
+  return faceOf(await accountCall(id, 'person_chat', { user }))
+}
+
+/** The chat's row a call answered with. */
+export const faceOf = (answer: unknown): StoredFace => {
+  const [face] = decodeFace(answer)
   if (face === undefined) {
     throw failed()
   }
@@ -402,6 +460,30 @@ export const LoadPersonOfChat = Command.make(
             ? Message.CompletedQuietly()
             : Message.LoadedPersonOfChat({ chatId, person }),
         onFailure: () => Message.CompletedQuietly(),
+      }),
+    ),
+)
+
+export const LoadGroupMembers = Command.make(
+  'LoadGroupMembers',
+  {
+    args: {
+      accountId: Schema.String,
+      chatId: Schema.String,
+      from: Schema.optional(Schema.String),
+    },
+  },
+  ({ accountId, chatId, from }) =>
+    Effect.tryPromise(() => groupMembers(accountId, chatId, from)).pipe(
+      Effect.match({
+        onSuccess: page =>
+          Message.LoadedGroupMembers({
+            chatId,
+            ...page,
+            more: from !== undefined,
+          }),
+        onFailure: error =>
+          Message.FailedGroupMembers({ chatId, error: reason(error) }),
       }),
     ),
 )
@@ -589,6 +671,37 @@ export const loadPersonOfChat = (step: Step, chatId: string): Step => {
     : step.run(LoadPersonOfChat.make({ accountId: account.id, chatId }))
 }
 
+/** The members the page has of a group, with nothing said of how it went. */
+const membersOf = (state: PeopleState, chatId: string) =>
+  Option.match(state.members, {
+    onNone: () => ({ chatId, list: [] }),
+    onSome: known =>
+      known.chatId === chatId
+        ? {
+            chatId,
+            list: known.list,
+            ...(known.next === undefined ? {} : { next: known.next }),
+          }
+        : { chatId, list: [] },
+  })
+
+/**
+ * A group's members, asked for anew each time they are shown: people come
+ * and go. Those already here stay in sight meanwhile.
+ */
+export const loadMembers = (step: Step, chatId: string): Step => {
+  const account = accountOfChat(step.model.accounts, chatId)
+  return account === undefined || step.model.fixturePreview
+    ? step
+    : evolvePeople(step, state => ({
+        ...state,
+        members: Option.some({
+          ...membersOf(state, chatId),
+          status: 'Loading' as const,
+        }),
+      })).run(LoadGroupMembers.make({ accountId: account.id, chatId }))
+}
+
 /** The accounts New group may make a group on. */
 export const groupAccounts = (model: Model) => accountsWith(model, 'groupAdmin')
 
@@ -598,6 +711,13 @@ export type PeopleSteps = {
     step: Step,
     face: StoredFace,
     messageId: string | undefined,
+  ) => Step
+  readonly loadFiles: (
+    step: Step,
+    accountId: string,
+    files: ReadonlyArray<
+      { readonly fileId: number; readonly mime: string } | undefined
+    >,
   ) => Step
 }
 
@@ -669,7 +789,11 @@ export const peopleHandlers = (steps: PeopleSteps) => ({
     }
     return face === undefined
       ? idle.evolve({ notice: error ?? 'Could not open the chat' })
-      : steps.openChat(idle.evolve({ query: '' }), face, undefined)
+      : steps.openChat(
+          idle.evolve({ query: '', chatKey: Option.none() }),
+          face,
+          undefined,
+        )
   },
   ClickedPersonAction: (
     $: Step,
@@ -746,6 +870,73 @@ export const peopleHandlers = (steps: PeopleSteps) => ({
       ...state,
       ofChat: { ...state.ofChat, [chatId]: person },
     })),
+  LoadedGroupMembers: (
+    $: Step,
+    { chatId, members, next, more }: Of<'LoadedGroupMembers'>,
+  ): Step => {
+    const { people, accounts } = $.model
+    const account = accountOfChat(accounts, chatId)
+    const known = Option.getOrUndefined(people.members)
+    if (known?.chatId !== chatId || account === undefined) {
+      return $
+    }
+    const before = more ? known.list : []
+    const seen = new Set(before.map(member => member.user))
+    const added = members.filter(member => !seen.has(member.user))
+    return steps.loadFiles(
+      evolvePeople($, state => ({
+        ...state,
+        members: Option.some({
+          chatId,
+          list: [...before, ...added],
+          status: 'Loaded' as const,
+          ...(next === undefined ? {} : { next }),
+        }),
+      })),
+      account.id,
+      added.map(({ photo }) =>
+        photo === undefined ? undefined : { fileId: photo, mime: 'image/jpeg' },
+      ),
+    )
+  },
+  FailedGroupMembers: (
+    $: Step,
+    { chatId, error }: Of<'FailedGroupMembers'>,
+  ): Step =>
+    Option.exists($.model.people.members, known => known.chatId === chatId)
+      ? evolvePeople($, state => ({
+          ...state,
+          members: Option.some({
+            ...membersOf(state, chatId),
+            status: 'Failed' as const,
+            error,
+          }),
+        }))
+      : $,
+  ClickedMoreMembers: ($: Step): Step =>
+    Option.match($.model.people.members, {
+      onNone: () => $,
+      onSome: known => {
+        const account = accountOfChat($.model.accounts, known.chatId)
+        return known.next === undefined ||
+          known.status === 'Loading' ||
+          account === undefined
+          ? $
+          : evolvePeople($, state => ({
+              ...state,
+              members: Option.some({
+                ...membersOf(state, known.chatId),
+                status: 'Loading' as const,
+              }),
+            })).run(
+              LoadGroupMembers.make({
+                accountId: account.id,
+                chatId: known.chatId,
+                from: known.next,
+              }),
+            )
+      },
+    }),
   AskedDeleteRequest: ($: Step, { chatId }: Of<'AskedDeleteRequest'>): Step =>
     evolvePeople($, state => ({
       ...state,

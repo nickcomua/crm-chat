@@ -38,9 +38,11 @@ import {
 } from './icons'
 import { linkMediaBlock } from './linkMediaView'
 import { linkPreviewCard } from './linkPreviewView'
+import { chatStyle } from './look'
 import { type Model, customEmojiShown, isServerId, loadedFile } from './main'
 import { albumCell, mediaBubble, mediaLayout } from './mediaView'
 import { Message } from './message'
+import { type MessageRow, rowOf } from './messageRows'
 import { canInChat, networkOfChat, selectedNetwork } from './networks'
 import { isOutgoing, withOutgoing } from './outgoing'
 import { locationView } from './placesView'
@@ -60,9 +62,26 @@ const inAlbum = (line: ChatLine): boolean =>
   line.album !== undefined &&
   (line.media?.kind === 'photo' || line.media?.kind === 'video')
 
-/** Lines as rows: consecutive photos and videos of one album share one. */
-export const rowsOf = (lines: ReadonlyArray<ChatLine>): Array<Row> => {
+/**
+ * Lines as rows: consecutive photos and videos of one album share one. A
+ * message whose id changed keeps its row's key (messageRows.ts), unless
+ * another row has it: the send it was taken for shows again after all.
+ */
+export const rowsOf = (
+  lines: ReadonlyArray<ChatLine>,
+  moved: ReadonlyArray<MessageRow> = [],
+): Array<Row> => {
   const rows: Array<{ key: string; lines: Array<ChatLine> }> = []
+  const named = new Map(moved.map(({ id, row }) => [id, row]))
+  const taken = new Set(moved.length === 0 ? [] : lines.map(line => line.id))
+  const keyOf = (id: string): string => {
+    const row = named.get(id)
+    if (row === undefined || taken.has(row)) {
+      return id
+    }
+    taken.add(row)
+    return row
+  }
   lines.forEach((line, index) => {
     const last = rows.at(-1)
     const previous = last?.lines.at(-1)
@@ -77,7 +96,10 @@ export const rowsOf = (lines: ReadonlyArray<ChatLine>): Array<Row> => {
       last.lines.push(line)
       return
     }
-    rows.push({ key: line.id ?? `#${index}`, lines: [line] })
+    rows.push({
+      key: line.id === undefined ? `#${index}` : keyOf(line.id),
+      lines: [line],
+    })
   })
   return rows
 }
@@ -142,7 +164,12 @@ const senderColor = (id: string): string => {
 const isLastInGroup = (rows: ReadonlyArray<Row>, index: number): boolean => {
   const line = rows[index]?.lines[0]
   const next = rows[index + 1]?.lines[0]
-  return line !== undefined && (next === undefined || next.mine !== line.mine)
+  return (
+    line !== undefined &&
+    (next === undefined ||
+      next.mine !== line.mine ||
+      next.service !== undefined)
+  )
 }
 
 const isFirstInGroup = (rows: ReadonlyArray<Row>, index: number): boolean => {
@@ -151,6 +178,7 @@ const isFirstInGroup = (rows: ReadonlyArray<Row>, index: number): boolean => {
   return (
     line !== undefined &&
     (previous === undefined ||
+      previous.service !== undefined ||
       previous.mine !== line.mine ||
       previous.sender?.id !== line.sender?.id)
   )
@@ -664,6 +692,11 @@ const textBubble = (
 ): ReadonlyArray<View.Input<Message>> => [
   ...headerOf(chat, line, first, h),
   line.caption === undefined ? null : fixtureCaption(line.caption, h),
+  line.unshown === undefined
+    ? null
+    : h.div
+        .class('tg-unshown text-tg-bubble-meta italic')
+        .children(`${line.unshown} (not shown in this app yet)`),
   line.linkPreview?.aboveText === true
     ? linkPreviewCard(model, chat.id, line, h)
     : null,
@@ -675,7 +708,7 @@ const textBubble = (
     )
     .children(
       ...richText(
-        line.text,
+        line.text === line.unshown ? '' : line.text,
         withLinks(line.text, line.entities),
         customEmojiShown(model),
         h,
@@ -715,7 +748,13 @@ const albumBubble = (
       .class('flex gap-[2px]')
       .children(
         ...cells.map(line => {
-          const cell = h.div.key(line.id ?? `${row}`).class('contents')
+          const cell = h.div
+            .key(
+              line.id === undefined
+                ? `${row}`
+                : rowOf(model.messageRows, line.id),
+            )
+            .class('contents')
           // Each photo has its own menu: Save and Reply act on it.
           return (
             line.id !== undefined &&
@@ -843,6 +882,28 @@ const wayBefore = (
   return undefined
 }
 
+const dayPill = (date: number, h: Html.H<Message>) =>
+  h.div
+    .class(
+      'mx-auto mt-2 mb-[0.625rem] w-fit rounded-full bg-tg-pill px-[0.625rem] py-1 text-[14px] font-medium text-white',
+    )
+    .children(dayLabel(date))
+
+const serviceClass =
+  'tg-service mx-auto my-1 block w-fit max-w-[90%] rounded-2xl border-0 bg-tg-pill px-[0.625rem] py-1 text-center text-[13px] text-white [overflow-wrap:anywhere]'
+
+/** What happened in the chat, as a grey line; a pin's goes to its message. */
+const serviceLine = (chatId: string, line: ChatLine, h: Html.H<Message>) => {
+  const pinned = line.service?.messageId ?? ''
+  return pinned === ''
+    ? h.div.class(serviceClass).children(...emojiText(line.text, h))
+    : h.button
+        .class(`${serviceClass} cursor-pointer`)
+        .attrs({ type: 'button' })
+        .on('click', Message.ClickedQuote({ chatId, messageId: pinned }))
+        .children(...emojiText(line.text, h))
+}
+
 /** One row of the thread: a day pill when the day changes, then the bubble. */
 const rowView = (
   model: Model,
@@ -864,6 +925,12 @@ const rowView = (
   const newDay =
     line.date !== undefined &&
     (previous?.date === undefined || dayOf(previous.date) !== dayOf(line.date))
+  if (line.service !== undefined) {
+    return [
+      newDay && line.date !== undefined ? dayPill(line.date, h) : null,
+      serviceLine(chat.id, line, h),
+    ]
+  }
   // RCS or the carrier, where the messages before it went the other way.
   const turn =
     line.carriage === undefined ? '' : turnOf(line, wayBefore(rows, index))
@@ -971,13 +1038,7 @@ const rowView = (
           { preventDefault: true },
         )
   return [
-    newDay && line.date !== undefined
-      ? h.div
-          .class(
-            'mx-auto mt-2 mb-[0.625rem] w-fit rounded-full bg-tg-pill px-[0.625rem] py-1 text-[14px] font-medium text-white',
-          )
-          .children(dayLabel(line.date))
-      : null,
+    newDay && line.date !== undefined ? dayPill(line.date, h) : null,
     unreadFrom
       ? h.div
           .class(
@@ -1090,7 +1151,7 @@ export const threadView = (
     if (face.history === 'Failed') {
       return h.div
         .class('flex min-h-0 flex-1 flex-col items-center justify-center gap-3')
-        .attr('role', 'alert')
+        .attrs({ role: 'alert', style: chatStyle(model, chat.id) })
         .children(
           h.p.class(statePill).children('Could not load messages'),
           h.button
@@ -1104,6 +1165,7 @@ export const threadView = (
     }
     return h.div
       .class('flex min-h-0 flex-1 flex-col items-center justify-center')
+      .attrs({ style: chatStyle(model, chat.id) })
       .children(
         h.p
           .class(`${statePill} max-w-80 text-center`)
@@ -1118,7 +1180,7 @@ export const threadView = (
         restoreOffer(model, chat.id, face, h),
       )
   }
-  const rows = rowsOf(lines)
+  const rows = rowsOf(lines, model.messageRows)
   const jump = Option.getOrUndefined(
     Option.filter(model.jump, current => current.chatId === chat.id),
   )
@@ -1135,7 +1197,10 @@ export const threadView = (
       ? undefined
       : rows.find(row => row.lines.some(line => line.id === mark.messageId))
   const detached = face.newer !== undefined
-  return h.div.class('relative flex min-h-0 flex-1 flex-col').children(
+  const thread = h.div
+    .class('relative flex min-h-0 flex-1 flex-col')
+    .attrs({ style: chatStyle(model, chat.id) })
+  return thread.children(
     VirtualList(h, {
       key: `thread:${chat.id}`,
       props: {

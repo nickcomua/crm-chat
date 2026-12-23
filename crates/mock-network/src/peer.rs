@@ -305,6 +305,12 @@ impl MockPeer {
         self.network.write(|state| {
             let (key, _) = self.resolve(state, place)?;
             state.chat_mut(&key)?.auto_delete = seconds.max(0);
+            let seconds = seconds.max(0);
+            state.tell_line(
+                self.who(),
+                &key,
+                crm_chat_core::ServiceEvent::Timer { seconds },
+            )?;
             state.refresh(&key);
             Ok(())
         })
@@ -476,7 +482,13 @@ fn view_of(state: &State, peer: &MockPeer, key: &str, thread: Option<&str>) -> R
         .and_then(|o| chat.users.get(o))
         .and_then(|m| m.activity);
     let presence = match (chat.kind, &other) {
-        (ChatKind::Dialog, Some(other)) => Some(state.presence(other)),
+        (ChatKind::Dialog, Some(other)) => Some(
+            if other == crate::world::A && state.world.a_hidden_from.contains(peer.user) {
+                crm_chat_core::Presence::Hidden
+            } else {
+                state.presence(other)
+            },
+        ),
         _ => None,
     };
     Ok(PeerView {

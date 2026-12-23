@@ -458,6 +458,20 @@ impl Fake {
                 let found = world.chats.iter().find(|one| one["id"] == field("channel"));
                 json!({ "channel": found.ok_or("channel_not_found")? })
             }
+            "conversations.members" => {
+                let world = self.world();
+                let found = world.chats.iter().find(|one| one["id"] == field("channel"));
+                let people = found.ok_or("channel_not_found")?["people"].clone();
+                let from: usize = field("cursor").parse().unwrap_or(0);
+                let all = people.as_array().cloned().unwrap_or_default();
+                let next = if from + 2 < all.len() {
+                    (from + 2).to_string()
+                } else {
+                    String::new()
+                };
+                let some: Vec<Value> = all.into_iter().skip(from).take(2).collect();
+                json!({ "members": some, "response_metadata": { "next_cursor": next } })
+            }
             "conversations.history" => self.history(with),
             "conversations.replies" => {
                 let parent = field("ts");

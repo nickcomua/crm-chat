@@ -182,6 +182,8 @@ Given, where it waits for that state.
 | `A deletes the scheduled {text}` | `Scheduling` delete | Scheduled messages, Delete |
 | `A adds the sticker pack {text}` / `A removes the sticker pack {text}` | `Stickers` add / remove | open the pack from a sticker, Add / Remove |
 | `A turns ghost mode on` / `off` | `set_ghost(A, true / false)`; on, up to 30 s until B no longer sees A online (A was online a moment before) | Settings, Ghost mode |
+| `A always uses ghost mode with B` / `A never uses ghost mode with B` | kept by the run as the app keeps it: the steps after ask for no read, played or typing mark (always) or for all of them (never); with ghost mode on, the network only stays hidden (`stay_hidden`). Where the network has `hideOnline`, B goes on its list or off it (`hide_online`), and off it again after the scenario | the menu of the chat with B, With them, Always / Never |
+| `A turns ghost mode on in {chat}` / `off in {chat}` | kept by the run in the same way, for that chat: it goes before B's switch and Settings | the chat's menu, Ghost mode here |
 | `A turns the background download on` / `off` | `Backfill` for every chat, on / off | Settings, "Download all chats in the background" |
 | `A sets auto-delete in {chat} to 1 day` / `A turns auto-delete off in {chat}` | `AutoDelete` 86400 / 0 | the chat menu's Auto-delete, 1 day / Off |
 | `A opens the link to the channel {text}` / `... to the newest post of the channel {text}` / `A opens the invite link to the channel {text}` / `A opens a broken invite link` | `Joining` resolve | open the link from a message |
@@ -256,6 +258,7 @@ and A's typing and online status.
 | `B sends a {kind}` | `Peer::send_media(sample of that kind)` | the mock delivers that kind with the sample's bytes |
 | `B sends a {kind} of {n} MB` / `B sends a voice message of {n} seconds` | as above, with a generated file / voice sample | the same |
 | `B sends a {kind} with the caption {text}` | `Peer::send_media(kind, caption)` | the same |
+| `B sends a {kind} and a {kind} with the caption {text}` | `Peer::send_album` of the two, the words with the first: one message on Discord | the same |
 | `B sends an album of {n} photos` | `Peer::send_album` | the same |
 | `B sends a sticker from the pack {text}` | `Peer::send_sticker` | the same |
 | `B sends a poll {text} with the options {text} in {chat}` | `Peer::send_poll` (public, single answer) | the same |
@@ -411,6 +414,17 @@ and A's typing and online status.
 | `A replies {text} from the notification for {chat}` | `reply_from_notice(A, chat, text)` (the shell's Reply calls it) | the notification's Reply, type, send |
 | `A marks {chat} read from its notification` | `read_from_notice(A, chat)` (the shell's Mark read calls it) | the notification's Mark read |
 
+The closed app that stays connected (`news`, `closed-app.feature`) is
+Android's service; no other shell has one, and the UI half skips these:
+
+| Step | Network half |
+|---|---|
+| `A closes the app, which stays connected` | `set_online(A, false)`; the time and `news`' count are kept |
+| `A comes back to the app` | both are forgotten |
+| `the closed app shows {text} in {chat} within {s} seconds` | `news` answers, and 0.3 s later `notices::unread_since` has {text} in {chat}'s group; counted from the end of the action before it. Nothing is looked for without news |
+| `the closed app shows nothing of {chat}` | `notices::unread_since` has no group for {chat} |
+| `the closed app sleeps for {n} seconds` | the whole process is stopped (SIGSTOP) for that long, as in a phone's deep sleep; B's client sleeps with it |
+
 In the UI half every notification check reads the shell's notifier state:
 the notifications the shell has decided to show, per account and chat, with
 their title and lines, which the test reads on every shell (web, desktop,
@@ -527,6 +541,34 @@ recogniser (`crates/speech/src/posed.rs`).
 | `A has the network read {msg}` | `SpeechToText::transcribe` | Settings → Transcription → the network's servers, then the message's button |
 | `A has the network's text, or its reason` | the text, not made on the device, or an error that says why | the mock's text under the message |
 
+## Grey lines
+
+`scenarios/service-lines.feature` (`serviceLines`), and `ui-only/` for a kind
+of message the client cannot show.
+
+| Step | Network half | UI half |
+|---|---|---|
+| `{chat} tells that A {text}` / `{chat} tells that B {text}` | a message with `Message::service` whose words are "You …" or B's name and the text | a grey line in the thread |
+
+## The account's settings
+
+`scenarios/settings.feature`. Each scenario puts back what it changed; when a
+step before that fails, the network half does so at the run's end. Ending a
+login and changing a password or an e-mail are not in this list: no real
+account does them, and they are UI-only steps on the mock.
+
+| Step | Network half | UI half |
+|---|---|---|
+| `A's devices list this app, and it cannot be ended` | `Devices::devices`: the first is `current` and not `can_end` | Settings → Accounts → "Settings of …" → Devices: the first row says "This app" and has no Log out |
+| `A changes A's last name to {text}` / `A's old name is put back` | `OwnProfile::change_details` | "Name and username", the field, Save |
+| `B sees A by a name with {text}` / `… without {text}` | B's `People::person_of_chat` of the chat with A | the mock's `person` as B |
+| `A changes A's birthday to 29 February` / `A's birthday is 29 February` / `A's old birthday is put back` | `OwnProfile::change_details`, without a year / `own_details` | the same page's fields |
+| `A lets nobody see A's bio` / `A always lets B see A's bio` / `A's old privacy is put back` | `Privacy::set_privacy` of the bio, B by A's `person_of_chat` | "Privacy" → Bio: the list, and "Name someone" |
+| `A's blocked people name B` / `… do not name B` / `A unblocks B from the list` | `BlockedList::blocked`, every page / `unblock` | "Blocked people" |
+| `A clears the files of the chat with B` / `A clears all files` | `Storage::clear_storage` | "Storage" → Clear, and yes |
+| `the chat with B takes no space on A's device` | `Storage::storage` does not list the chat | the page's list does not |
+| `A is told whether A's account has a password` | `AccountPassword::password_state` answers | the page says it is on, or that there is none |
+
 ## What may be written where
 
 `scenarios/rights.feature`. A's own rights are what is checked, so B owns the
@@ -578,6 +620,8 @@ From the vocabulary:
 | `markUnread` | mark a chat unread by hand | `MarkUnread` |
 | `autoDelete` | a chat timer that deletes new messages | `AutoDelete` |
 | `search` | search messages in a chat, across chats, by sender | `Search` |
+| `wholeSearch` | the search asks the network itself, not this device's messages alone | `Search::whole` |
+| `searchOnEnter` | the network is searched on Enter only, not while typing | `Search::on_enter` |
 | `polls` | polls: send, vote, retract | `Polls` |
 | `quizzes` | quizzes: send, answer | `Polls::quizzes` |
 | `closePolls` | the author closes a poll before its time | `Polls::closes` |
@@ -595,7 +639,20 @@ From the vocabulary:
 | `profile` | a chat's shared media, files, voice messages and links | `Profiles` |
 | `profilePhotos` | someone's profile photos (a group's too), large | `ProfilePhotos` |
 | `ownBio` | see and change A's own bio | `OwnBio` |
+| `groupMembers` | who is in a group | `GroupMembers` |
+| `devices` | see where A is logged in, and log a device out | `Devices` |
+| `ownDetails` | see and change A's own name, username, birthday and colour | `OwnProfile` |
+| `privacy` | who may see and reach A | `Privacy` |
+| `blockedList` | list the people A blocked | `BlockedList` |
+| `storage` | what A's files take on the device, and clear them | `Storage` |
+| `secretChats` | start and end an end-to-end encrypted chat beside the usual one | `SecretChats` |
+| `chatKeys` | an encrypted chat's key, to compare | `ChatKeys` |
+| `proxy` | connect through a proxy | `Proxies` |
+| `accountPassword` | the password beside the login code, its recovery address, the login's e-mail | `AccountPassword` |
+| `passkeys` | list and remove A's passkeys | `Passkeys` |
+| `chatThemes` | a look both people of a chat see | `ChatThemes` |
 | `carrierTexts` | messages that go through the phone's carrier (SMS, MMS), only once A allows it | `CarrierTexts` |
+| `simCards` | which of the phone's SIM cards a chat goes by | `SimCards` |
 | `speechToText` | turn a voice or round video message into text on the network's own servers | `SpeechToText` |
 | `stories` | the stories of the people the account sees, watched unseen; reply and react | `Stories` |
 | `posts` | the posts on someone's profile | `Posts` |
@@ -608,7 +665,9 @@ From the vocabulary:
 | `approveLogin` | approve a QR login from a logged-in session | `ApproveLogin` |
 | `cloneLogin` | log an account in once more from its own session, which the new one replaces in the app | `CloneLogin` |
 | `silent` | send without sound | `Network::sends_silently` |
+| `serviceLines` | tell what happened in a chat among its messages | `Network::tells_service` |
 | `ghost` | read, play and type without telling the other side | `Network::ghost` |
+| `hideOnline` | the online status hidden from one person only | `OnlineStatus::hides_online` |
 | `voice` | send voice messages (B sending one needs it too) | `sendable` has `Voice` |
 | `roundVideo` | send round video messages | `sendable` has `VideoNote` |
 | `push` | take a Web Push address and push to it | `Network::pushes` |
@@ -624,6 +683,7 @@ Also in the vocabulary, for behaviour and for the test environment:
 |---|---|
 | `secondSession` | hold a second session of A at the same time ("A elsewhere") |
 | `loginQr`, `loginCode`, `loginPassword`, `loginWindow`, `loginKeys` | log in that way (`LoginMethod::Qr`, `Phone` then a code, a password after it, `Window`, `Keys`: a pasted session or Slack's keys) |
+| `news` | say that something happened in an account, so an app that stays connected while closed can notify by itself (`Network::news`; WhatsApp, which sends no pushes) |
 | `nativePush` | take an FCM token minted for the network's own sender (`fcm_sender()`), so pushes come through Google's connection instead of a UnifiedPush distributor |
 | `pushContent` | push the message itself, so `pushed()` shows it without connecting |
 | `readPush` | push when a chat is read or a message deleted elsewhere, so notifications come down without a new message |
@@ -644,6 +704,8 @@ Also in the vocabulary, for behaviour and for the test environment:
 | `loginPhone` | the test configuration has a phone number to log in by (`login.phone`), whose code the run can read |
 | `loginEmail` | the test configuration has an account whose login asks for an e-mail address (`login.email`), and someone who reads its mailbox |
 | `chatTimer` | B's account in the test can set the chat's timer for new messages, and B's app shows when a message goes (WhatsApp, where the sender puts the timer on each message) |
+| `albumMessages` | each photo of an album is a message of its own, counted unread (Telegram; on Discord an album is one message) |
+| `mixedFiles` | one message can hold files of different kinds (Discord) |
 | `mediaCaptions` | words sent with a photo are its caption (Instagram sends them as a message of their own, after the photo) |
 
 The UI-only suite also uses `@shell:web`, `@shell:desktop` and

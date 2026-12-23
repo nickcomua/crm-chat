@@ -219,6 +219,7 @@ async fn pass(
         .after(|_, _, _, _, world| {
             Box::pin(async {
                 let Some(world) = world else { return };
+                steps::a::shows_b_again(world).await;
                 if world.network_lost {
                     let _ = world.a.lose_network(&world.aid, false).await;
                     let _ = world.a.network_changed(&world.aid).await;

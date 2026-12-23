@@ -233,7 +233,11 @@ test('a message in a language that is missing is read once it is here', () => {
 
 test('a message heard in the wrong language is read again in the one chosen', () => {
   const both = settings({
-    languages: [row('en', { here: true }), row('ru', { here: true }), row('de')],
+    languages: [
+      row('en', { here: true }),
+      row('ru', { here: true }),
+      row('de'),
+    ],
   })
   Effect.gen(function* () {
     const s = yield* Story.make(App, {})

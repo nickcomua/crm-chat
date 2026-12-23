@@ -27,6 +27,8 @@
 //! | `markUnread` | [`MarkUnread`](crate::MarkUnread) | yes |
 //! | `autoDelete` | [`AutoDelete`](crate::AutoDelete) | yes |
 //! | `search` | [`Search`](crate::Search) | yes |
+//! | `wholeSearch` | [`Search::whole`](crate::Search::whole) | yes |
+//! | `searchOnEnter` | [`Search::on_enter`](crate::Search::on_enter) | yes |
 //! | `jump` | [`Jump`](crate::Jump) | |
 //! | `polls` | [`Polls`](crate::Polls) | yes |
 //! | `quizzes` | [`Polls::quizzes`](crate::Polls::quizzes) | |
@@ -42,6 +44,7 @@
 //! | `comments` | [`Comments`](crate::Comments) | |
 //! | `join` | [`Joining`](crate::Joining) | |
 //! | `groupAdmin` | [`GroupAdmin`](crate::GroupAdmin) | yes |
+//! | `groupMembers` | [`GroupMembers`](crate::GroupMembers) | yes |
 //! | `profile` | [`Profiles`](crate::Profiles) | yes |
 //! | `savedMessages` | [`SavedMessages`](crate::SavedMessages) | yes |
 //! | `savedTopics` | [`SavedTopics`](crate::SavedTopics) | yes |
@@ -53,7 +56,7 @@
 //! | `kept` | [`DeletedMessages`](crate::DeletedMessages) | yes |
 //! | `secretMedia` | [`SecretMedia`](crate::SecretMedia) | |
 //! | `listened` | [`Listened`](crate::Listened) | |
-//! | `approveLogin` | [`ApproveLogin`](crate::ApproveLogin) | |
+//! | `approveLogin` | [`ApproveLogin`](crate::ApproveLogin) | yes |
 //! | `cloneLogin` | [`CloneLogin`](crate::CloneLogin) | |
 //! | `people` | [`People`](crate::People) | yes |
 //! | `matchContacts` | [`MatchContacts`](crate::MatchContacts) | yes |
@@ -61,18 +64,32 @@
 //! | `ownPhotos` | [`OwnPhotos`](crate::OwnPhotos) | yes |
 //! | `ownBio` | [`OwnBio`](crate::OwnBio) | yes |
 //! | `carrierTexts` | [`CarrierTexts`](crate::CarrierTexts) | yes |
+//! | `simCards` | [`SimCards`](crate::SimCards) | yes |
 //! | `speechToText` | [`SpeechToText`](crate::SpeechToText) | yes |
 //! | `writeRules` | [`WriteRules`](crate::WriteRules) | yes |
 //! | `moderation` | [`Moderation`](crate::Moderation) | yes |
 //! | `stories` | [`Stories`](crate::Stories) | yes |
 //! | `posts` | [`Posts`](crate::Posts) | yes |
+//! | `devices` | [`Devices`](crate::Devices) | yes |
+//! | `ownDetails` | [`OwnProfile`](crate::OwnProfile) | yes |
+//! | `privacy` | [`Privacy`](crate::Privacy) | yes |
+//! | `blockedList` | [`BlockedList`](crate::BlockedList) | yes |
+//! | `storage` | [`Storage`](crate::Storage) | yes |
+//! | `secretChats` | [`SecretChats`](crate::SecretChats) | yes |
+//! | `chatKeys` | [`ChatKeys`](crate::ChatKeys) | yes |
+//! | `proxy` | [`Proxies`](crate::Proxies) | yes |
+//! | `accountPassword` | [`AccountPassword`](crate::AccountPassword) | yes |
+//! | `passkeys` | [`Passkeys`](crate::Passkeys) | yes |
+//! | `chatThemes` | [`ChatThemes`](crate::ChatThemes) | yes |
 //! | `silent` | [`Network::sends_silently`] | yes |
+//! | `serviceLines` | [`Network::tells_service`] | no |
 //! | `ghost` | [`Network::ghost`] | yes |
 //! | `photos` | `MediaKind::Photo` in [`Network::sendable`] | yes |
 //! | `files` | `MediaKind::Document` in [`Network::sendable`] | yes |
 //! | `voice` | `MediaKind::Voice` in [`Network::sendable`] | yes |
 //! | `roundVideo` | `MediaKind::VideoNote` in [`Network::sendable`] | yes |
 //! | `push` | [`Network::pushes`] | |
+//! | `news` | [`Network::has_news`] | |
 //! | `nativePush` | [`Network::fcm_sender`] is `Some` | |
 //! | `pushContent` | [`Network::push_content`] | |
 //! | `readPush` | [`Network::read_push`] | |
@@ -91,20 +108,24 @@
 //! | `loginWindow` | `LoginKind::Window` in [`Network::login_kinds`] | |
 //! | `loginKeys` | `LoginKind::Keys` in [`Network::login_kinds`] | |
 //!
-//! Nine names are not the network's but the test run's ([`TEST_ONLY`]):
+//! Some names are not the network's but the test run's ([`TEST_ONLY`]):
 //! `secondSession` (the run has a second session of A, "A elsewhere"),
 //! `thirdAccount` (the run has a third account, for strangers),
 //! `peerOffline` (B going offline takes all of B offline: no other device
 //! of B's stays online to receive for it, as a WhatsApp account's phone
 //! does), `customEmojiText` (the run is configured with a text B can
 //! send that carries a custom emoji, the alias `:test-custom-emoji:`; on
-//! Telegram only a Premium account can send one), `deleteForBoth` (the
+//! Telegram only a Premium account can send one), `chatTimer` (B can set the
+//! chat's timer for new messages), `deleteForBoth` (the
 //! network can delete a chat for B too, which only a chat's row says:
 //! `can_delete_for_all`), `spareLogin` (the run may lose a session of A: it
 //! can make a spare one, or `allow_logout`), `loginPhone` (the run knows a
 //! number to log in by), `loginEmail` (the account of that number, or another,
-//! logs in by a code sent to an e-mail address) and `mediaCaptions` (words sent with a photo stay with
-//! it; Instagram sends them as a message of their own). The network-half
+//! logs in by a code sent to an e-mail address), `mediaCaptions` (words sent
+//! with a photo stay with it; Instagram sends them as a message of their own),
+//! `chatTimer` (B can set the chat's timer in the test), `albumMessages` (each
+//! photo of an album is a message of its own) and `mixedFiles` (one message
+//! can hold files of different kinds). The network-half
 //! configuration adds them (`peer::NetworkRun`), never
 //! [`Capabilities::of`].
 //!
@@ -134,6 +155,8 @@ pub const MUTE: &str = "mute";
 pub const MARK_UNREAD: &str = "markUnread";
 pub const AUTO_DELETE: &str = "autoDelete";
 pub const SEARCH: &str = "search";
+pub const WHOLE_SEARCH: &str = "wholeSearch";
+pub const SEARCH_ON_ENTER: &str = "searchOnEnter";
 pub const JUMP: &str = "jump";
 pub const POLLS: &str = "polls";
 pub const QUIZZES: &str = "quizzes";
@@ -167,19 +190,35 @@ pub const MATCH_CONTACTS: &str = "matchContacts";
 pub const PROFILE_PHOTOS: &str = "profilePhotos";
 pub const OWN_PHOTOS: &str = "ownPhotos";
 pub const OWN_BIO: &str = "ownBio";
+pub const GROUP_MEMBERS: &str = "groupMembers";
 pub const CARRIER_TEXTS: &str = "carrierTexts";
+pub const SIM_CARDS: &str = "simCards";
 pub const SPEECH_TO_TEXT: &str = "speechToText";
 pub const WRITE_RULES: &str = "writeRules";
 pub const MODERATION: &str = "moderation";
 pub const STORIES: &str = "stories";
 pub const POSTS: &str = "posts";
+pub const DEVICES: &str = "devices";
+pub const OWN_DETAILS: &str = "ownDetails";
+pub const PRIVACY: &str = "privacy";
+pub const BLOCKED_LIST: &str = "blockedList";
+pub const STORAGE: &str = "storage";
+pub const SECRET_CHATS: &str = "secretChats";
+pub const CHAT_KEYS: &str = "chatKeys";
+pub const PROXY: &str = "proxy";
+pub const ACCOUNT_PASSWORD: &str = "accountPassword";
+pub const PASSKEYS: &str = "passkeys";
+pub const CHAT_THEMES: &str = "chatThemes";
 pub const SILENT: &str = "silent";
+pub const SERVICE_LINES: &str = "serviceLines";
 pub const GHOST: &str = "ghost";
+pub const HIDE_ONLINE: &str = "hideOnline";
 pub const PHOTOS: &str = "photos";
 pub const FILES: &str = "files";
 pub const VOICE: &str = "voice";
 pub const ROUND_VIDEO: &str = "roundVideo";
 pub const PUSH: &str = "push";
+pub const NEWS: &str = "news";
 pub const NATIVE_PUSH: &str = "nativePush";
 pub const PUSH_CONTENT: &str = "pushContent";
 pub const READ_PUSH: &str = "readPush";
@@ -225,8 +264,14 @@ pub const MEDIA_CAPTIONS: &str = "mediaCaptions";
 /// own timer shows (`Message::expires`).
 pub const CHAT_TIMER: &str = "chatTimer";
 
+/// Test-only: each photo of an album is a message of its own, counted unread.
+/// On Discord an album is one message.
+pub const ALBUM_MESSAGES: &str = "albumMessages";
+/// Test-only: one message can hold files of different kinds.
+pub const MIXED_FILES: &str = "mixedFiles";
+
 /// The names a test run adds, never a network.
-pub const TEST_ONLY: [&str; 10] = [
+pub const TEST_ONLY: &[&str] = &[
     SECOND_SESSION,
     THIRD_ACCOUNT,
     PEER_OFFLINE,
@@ -237,10 +282,12 @@ pub const TEST_ONLY: [&str; 10] = [
     LOGIN_PHONE,
     LOGIN_EMAIL,
     MEDIA_CAPTIONS,
+    ALBUM_MESSAGES,
+    MIXED_FILES,
 ];
 
 /// Every name, in the table's order.
-pub const ALL: [&str; 79] = [
+pub const ALL: &[&str] = &[
     EDIT,
     DELETE,
     DELETE_FOR_ALL,
@@ -257,6 +304,8 @@ pub const ALL: [&str; 79] = [
     MARK_UNREAD,
     AUTO_DELETE,
     SEARCH,
+    WHOLE_SEARCH,
+    SEARCH_ON_ENTER,
     JUMP,
     POLLS,
     QUIZZES,
@@ -290,19 +339,35 @@ pub const ALL: [&str; 79] = [
     PROFILE_PHOTOS,
     OWN_PHOTOS,
     OWN_BIO,
+    GROUP_MEMBERS,
     CARRIER_TEXTS,
+    SIM_CARDS,
     SPEECH_TO_TEXT,
     WRITE_RULES,
     MODERATION,
     STORIES,
     POSTS,
+    DEVICES,
+    OWN_DETAILS,
+    PRIVACY,
+    BLOCKED_LIST,
+    STORAGE,
+    SECRET_CHATS,
+    CHAT_KEYS,
+    PROXY,
+    ACCOUNT_PASSWORD,
+    PASSKEYS,
+    CHAT_THEMES,
     SILENT,
+    SERVICE_LINES,
     GHOST,
+    HIDE_ONLINE,
     PHOTOS,
     FILES,
     VOICE,
     ROUND_VIDEO,
     PUSH,
+    NEWS,
     NATIVE_PUSH,
     PUSH_CONTENT,
     READ_PUSH,
@@ -324,7 +389,7 @@ pub const ALL: [&str; 79] = [
 
 /// The page's `FEATURES` (`web/src/networks.ts`), in its order: the names
 /// the page's feature list is made of.
-pub const PAGE_FEATURES: [&str; 39] = [
+pub const PAGE_FEATURES: &[&str] = &[
     POLLS,
     ALBUMS,
     LOCATIONS,
@@ -345,8 +410,12 @@ pub const PAGE_FEATURES: [&str; 39] = [
     AUTO_DELETE,
     FIRST_MESSAGE,
     GHOST,
+    HIDE_ONLINE,
+    PRESENCE,
     KEPT,
     SEARCH,
+    WHOLE_SEARCH,
+    SEARCH_ON_ENTER,
     PROFILE,
     SAVED_TOPICS,
     REQUESTS,
@@ -357,13 +426,27 @@ pub const PAGE_FEATURES: [&str; 39] = [
     PROFILE_PHOTOS,
     OWN_PHOTOS,
     OWN_BIO,
+    GROUP_MEMBERS,
     CARRIER_TEXTS,
+    SIM_CARDS,
     SPEECH_TO_TEXT,
     WRITE_RULES,
     MODERATION,
     STORIES,
     POSTS,
     RESEND,
+    APPROVE_LOGIN,
+    DEVICES,
+    OWN_DETAILS,
+    PRIVACY,
+    BLOCKED_LIST,
+    STORAGE,
+    SECRET_CHATS,
+    CHAT_KEYS,
+    PROXY,
+    ACCOUNT_PASSWORD,
+    PASSKEYS,
+    CHAT_THEMES,
 ];
 
 /// The capabilities a network has, by name.
@@ -375,7 +458,7 @@ impl Capabilities {
     pub fn of<N: Network + ?Sized>(network: &N) -> Self {
         let sendable = network.sendable();
         let logins = network.login_kinds();
-        let pairs: [(&'static str, bool); 79] = [
+        let pairs = [
             (EDIT, network.edits().is_some()),
             (DELETE, network.deletes().is_some()),
             (
@@ -395,6 +478,14 @@ impl Capabilities {
             (MARK_UNREAD, network.mark_unread().is_some()),
             (AUTO_DELETE, network.auto_delete().is_some()),
             (SEARCH, network.search().is_some()),
+            (
+                WHOLE_SEARCH,
+                network.search().is_some_and(|search| search.whole()),
+            ),
+            (
+                SEARCH_ON_ENTER,
+                network.search().is_some_and(|search| search.on_enter()),
+            ),
             (JUMP, network.jump().is_some()),
             (POLLS, network.polls().is_some()),
             (QUIZZES, network.polls().is_some_and(|p| p.quizzes())),
@@ -433,19 +524,40 @@ impl Capabilities {
             (PROFILE_PHOTOS, network.photos_of().is_some()),
             (OWN_PHOTOS, network.own_photos().is_some()),
             (OWN_BIO, network.bio().is_some()),
+            (GROUP_MEMBERS, network.member_lists().is_some()),
             (CARRIER_TEXTS, network.carrier_text().is_some()),
+            (SIM_CARDS, network.sims().is_some()),
             (SPEECH_TO_TEXT, network.speech().is_some()),
             (WRITE_RULES, network.write_rules().is_some()),
             (MODERATION, network.moderation().is_some()),
             (STORIES, network.story_feed().is_some()),
             (POSTS, network.posts_of().is_some()),
+            (DEVICES, network.device_list().is_some()),
+            (OWN_DETAILS, network.own_profile().is_some()),
+            (PRIVACY, network.privacy_rules().is_some()),
+            (BLOCKED_LIST, network.blocked_list().is_some()),
+            (STORAGE, network.storage_use().is_some()),
+            (SECRET_CHATS, network.secret_chats().is_some()),
+            (CHAT_KEYS, network.chat_keys().is_some()),
+            (PROXY, network.through_proxies().is_some()),
+            (ACCOUNT_PASSWORD, network.account_password().is_some()),
+            (PASSKEYS, network.passkey_list().is_some()),
+            (CHAT_THEMES, network.chat_looks().is_some()),
             (SILENT, network.sends_silently()),
+            (SERVICE_LINES, network.tells_service()),
             (GHOST, network.ghost()),
+            (
+                HIDE_ONLINE,
+                network
+                    .online_status()
+                    .is_some_and(|online| online.hides_online()),
+            ),
             (PHOTOS, sendable.contains(&MediaKind::Photo)),
             (FILES, sendable.contains(&MediaKind::Document)),
             (VOICE, sendable.contains(&MediaKind::Voice)),
             (ROUND_VIDEO, sendable.contains(&MediaKind::VideoNote)),
             (PUSH, network.pushes()),
+            (NEWS, network.has_news()),
             (NATIVE_PUSH, network.fcm_sender().is_some()),
             (PUSH_CONTENT, network.push_content()),
             (READ_PUSH, network.read_push()),
@@ -507,7 +619,8 @@ impl Capabilities {
     /// page's order.
     pub fn page_features(&self) -> Vec<&'static str> {
         PAGE_FEATURES
-            .into_iter()
+            .iter()
+            .copied()
             .filter(|name| self.has(name))
             .collect()
     }
@@ -523,7 +636,7 @@ mod tests {
     fn names_are_unique() {
         assert_eq!(ALL.iter().collect::<BTreeSet<_>>().len(), ALL.len());
         for name in PAGE_FEATURES {
-            assert!(ALL.contains(&name), "{name} is not in the vocabulary");
+            assert!(ALL.contains(name), "{name} is not in the vocabulary");
         }
     }
 
@@ -554,16 +667,16 @@ mod tests {
         let capabilities = Capabilities::of(&Bare::default());
         assert_eq!(
             capabilities.names().collect::<Vec<_>>(),
-            ["files", "loginQr", "photos"]
+            ["files", "ghost", "loginQr", "photos"]
         );
         // The trait's own: a network that takes neither says so.
-        assert_eq!(capabilities.page_features(), ["photos", "files"]);
+        assert_eq!(capabilities.page_features(), ["photos", "files", "ghost"]);
     }
 
     #[test]
     fn a_network_with_everything_has_every_name() {
         let capabilities = Capabilities::of(&Everything::default());
-        for name in ALL {
+        for name in ALL.iter().copied() {
             assert!(capabilities.has(name), "{name} missing");
         }
         assert_eq!(capabilities.page_features(), PAGE_FEATURES);
@@ -572,7 +685,7 @@ mod tests {
     #[test]
     fn test_only_names_come_from_the_run() {
         for name in TEST_ONLY {
-            assert!(!ALL.contains(&name), "{name} is a network's name");
+            assert!(!ALL.contains(name), "{name} is a network's name");
         }
         let network = Capabilities::of(&Everything::default());
         assert!(!network.has(SECOND_SESSION));

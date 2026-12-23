@@ -42,6 +42,8 @@ import {
 export { fileKey }
 import { accountChooser, accountsWith, forAccount } from './accountManager'
 import { AccountChooser, SettingsTab } from './accountManagerSchema'
+import * as Accounts from './accountPanel'
+import { AccountPanel } from './accountPanelSchema'
 import { encryptedChat } from './accountTrouble'
 import {
   ForwardPicker,
@@ -52,15 +54,26 @@ import {
 import { ActivityState, noActivity, received } from './activity'
 import { AddressBookState, initialAddressBook } from './addressBookState'
 import * as AddressBook from './addressBookView'
+import * as Lock from './appLock'
+import { AppLock } from './appLockSchema'
 import { AttachMenuState } from './attach'
 import * as Attach from './attachMenu'
 import { PlayAudio } from './audioPlayer'
+import {
+  type Loads,
+  choseAutoLoad,
+  loadsNow,
+  mobileDataSubscription,
+} from './autoLoad'
+import { AutoLoad } from './autoLoadSchema'
 import * as Backup from './backup'
 import { BackupDialog, BackupState } from './backupSchema'
 import { CameraState } from './camera'
 import * as Camera from './cameraView'
 import * as Carriage from './carriage'
 import { CarrierStates } from './carriageSchema'
+import * as ChatKeys from './chatKey'
+import { ChatKeyPanel } from './chatKeySchema'
 import * as Clone from './cloneLogin'
 import { CloneDialog } from './cloneLoginSchema'
 import * as Commands from './commands'
@@ -71,8 +84,12 @@ import { deletedPanel } from './deletedView'
 import * as Details from './details'
 import { diag } from './diag'
 import * as Duplicates from './duplicates'
+import * as Export from './export'
+import { ExportPanel } from './exportSchema'
 import { filesIn } from './filesIn'
 import * as Forward from './forward'
+import * as Ghost from './ghost'
+import { PersonGhost, isGhost } from './ghost'
 import { moonIcon, sunIcon } from './icons'
 import * as Join from './join'
 import { InviteDialog, Membership, Requests, noRequests } from './joinLink'
@@ -92,6 +109,15 @@ import * as LinkMedia from './linkMediaUpdates'
 import { makeLivePolls } from './livePolls'
 import { Login, LoginAnswer, LoginKeys, LoginMethod, asksAnswer } from './login'
 import { loginCancels, loginScreen } from './loginView'
+import {
+  byHand,
+  lookStyle,
+  lookSubscriptions,
+  lookUpdates,
+  startTheme,
+  storedPicture,
+} from './look'
+import { ChatLooks, Look } from './lookSchema'
 import { isLottie } from './lottie'
 import { MediaEditorState } from './mediaEditor'
 import {
@@ -108,6 +134,7 @@ import {
   chatSearchKey,
   senderSearchFields,
 } from './messageInfo'
+import { MessageRow, movedRow } from './messageRows'
 import { canLogIn, choosesNetwork } from './networkLogin'
 import {
   Network,
@@ -146,6 +173,8 @@ import * as Places from './placesView'
 import { PLAYBACK_RATES, adjacentTrack, currentPlayer, trackOf } from './player'
 import { PollState, initialPolls } from './poll'
 import * as Polls from './pollView'
+import * as Proxies from './proxy'
+import { ProxyPanel } from './proxySchema'
 import { type CustomShown, customEmojiIds, markdownOf } from './richText'
 import * as Scheduling from './schedule'
 import { ScheduleState, initialSchedule } from './scheduled'
@@ -153,7 +182,11 @@ import { SendOptions } from './sendOptions'
 import { SendPreviewState, batchesOf } from './sendPreview'
 import * as SendPreview from './sendPreviewView'
 import * as SenderSearch from './senderSearch'
+import * as ShareIn from './shareIn'
+import { Shared } from './shareInSchema'
 import { chatShell, folderTabs, loadingShell } from './shellView'
+import * as Sims from './sims'
+import { SimPick } from './simsSchema'
 import { LOGIN_KEYS, givesKeys, takesKeys } from './slackLogin'
 import { SpeechState, initialSpeech } from './speech'
 import * as Speech from './speechUpdates'
@@ -206,6 +239,7 @@ import { topicModel } from './topicSchema'
 import * as Topics from './topics'
 import { activityHandlers, activitySubscriptions } from './typing'
 import { UnreadMark, markOf, markPage } from './unreadMark'
+import * as Unsent from './unsentTexts'
 import { canRecordVideoNotes } from './videoRecorder'
 import * as WritingRules from './writing'
 import { Writing } from './writingSchema'
@@ -218,6 +252,10 @@ export const Settings = Schema.Struct({
   ghost: Schema.Boolean,
   // ...or only in these chats.
   ghostChats: Schema.Array(Schema.String),
+  // A person's own switch, by each private chat with them (ghost.ts).
+  ghostPeople: Schema.optional(Schema.Record(Schema.String, PersonGhost)),
+  // Whom a network shows no online status, and whether this app asked.
+  ghostHidden: Schema.optional(Schema.Record(Schema.String, Schema.Boolean)),
   // Hide the app from screen capture where the shell can.
   streamer: Schema.Boolean,
   // Download every chat's whole history in the background.
@@ -225,6 +263,9 @@ export const Settings = Schema.Struct({
   // Android notifications through Google's FCM where a network sends
   // them, instead of a UnifiedPush distributor (Sunup).
   nativePush: Schema.optional(Schema.Boolean),
+  // The Android app stays connected to WhatsApp, which sends it no
+  // pushes, while it is closed. On unless turned off.
+  stayConnected: Schema.optional(Schema.Boolean),
   // The browser shows new messages as notifications while the site is
   // closed (Web Push, docs/plans/web-push.md). Not in the apps.
   notify: Schema.optional(Schema.Boolean),
@@ -233,6 +274,10 @@ export const Settings = Schema.Struct({
   onePerPerson: Schema.optional(Schema.Boolean),
   // The phone's address book was imported: read again while allowed.
   phoneContacts: Schema.optional(Schema.Boolean),
+  // Colours, background, text size, night by itself (look.ts).
+  look: Schema.optional(Look),
+  // What a chat loads before a tap (autoLoad.ts).
+  autoLoad: Schema.optional(AutoLoad),
 })
 export type Settings = typeof Settings.Type
 
@@ -337,6 +382,8 @@ export const Model = Schema.Struct({
   ),
   headerTool: Schema.Literals(['Closed', 'Search']),
   autoDeleteOpen: Schema.Boolean,
+  // The chat menu's "Ghost mode with …", its three answers shown.
+  ghostMenuOpen: Schema.Boolean,
   // The open chat's Delete chat dialog: the chat, and whether "Also delete
   // for" is ticked.
   deletingChat: Schema.Option(
@@ -377,10 +424,30 @@ export const Model = Schema.Struct({
   ownPhotos: Schema.Option(OwnPhotosPanel),
   // Whether each account may send SMS and MMS (carriage.ts).
   carrierTexts: CarrierStates,
+  // The choice of a SIM card for a chat (sims.ts).
+  simPick: Schema.Option(SimPick),
   // What may be written in the open chat (writing.ts).
   writing: Writing,
   // The panel with the account's own bio (ownBio.ts).
   ownBio: Schema.Option(OwnBioPanel),
+  // An account's settings on its network (accountPanel.ts).
+  accountPanel: Schema.Option(AccountPanel),
+  // The person's own background picture, and the looks networks keep for
+  // chats (look.ts).
+  wallpaper: Schema.String,
+  chatLooks: ChatLooks,
+  // What another app shared, until a chat is picked (shareIn.ts).
+  shared: Schema.Option(Shared),
+  // The chat being saved to files (export.ts).
+  exporting: Schema.Option(ExportPanel),
+  // The PIN over the app (appLock.ts).
+  appLock: AppLock,
+  // The device is on mobile data (autoLoad.ts).
+  mobileData: Schema.Boolean,
+  // A chat's encryption (chatKey.ts).
+  chatKey: Schema.Option(ChatKeyPanel),
+  // A network's proxies (proxy.ts).
+  proxyPanel: Schema.Option(ProxyPanel),
   // Who or what each chat is, as last heard: its profile opens with it, and
   // asks again.
   chatInfos: Schema.Record(Schema.String, ProfileInfo),
@@ -416,10 +483,16 @@ export const Model = Schema.Struct({
   // People on the networks: found, asking, a chat's person, New group
   // (people.ts).
   people: PeopleState,
-  // Temporary ids of sent messages that already got their server id.
+  // Temporary ids of sent messages that already got their server id
+  // (`Outgoing.inChat`).
   replacedIds: Schema.Array(Schema.String),
+  /** Messages that keep the row they had under an earlier id. */
+  messageRows: Schema.Array(MessageRow),
   // Files on their way out, and those that failed (outgoing.ts).
   outgoing: Schema.Array(OutgoingSend),
+  /** Accounts that had a text on its way when the app closed, not looked for
+   *  yet (unsentTexts.ts). */
+  unsentOf: Schema.Array(Schema.String),
   // How often each account's login was renewed since the page loaded.
   renewals: Schema.Record(Schema.String, Schema.Number),
   // Each account's connection to Telegram.
@@ -443,6 +516,8 @@ export const Model = Schema.Struct({
     // The accounts that have not answered yet, and those that could not.
     waiting: Schema.Array(Schema.String),
     failed: Schema.Array(Schema.String),
+    // Enter was pressed for it: the networks that wait for that are asked.
+    entered: Schema.optional(Schema.Boolean),
     chats: Schema.Array(
       Schema.Struct({ face: StoredFace, global: Schema.Boolean }),
     ),
@@ -1071,16 +1146,30 @@ export const SendMessage = Command.make(
       replyTo: Schema.optional(Schema.String),
       // Without sound, or scheduled (schedule.ts).
       options: Schema.optional(SendOptions),
+      // How many just like it the chat has (unsentTexts.ts).
+      before: Schema.optional(Schema.Number),
     },
   },
-  ({ accountId, chatId, text, fixture, replyTo, options }) =>
+  ({ accountId, chatId, text, fixture, replyTo, options, before }) =>
     Effect.tryPromise(async (): Promise<ChatLine> => {
       if (!fixture) {
-        // As the network answered: on its way until `Sent` (Telegram), or
-        // already sent (Messenger), which nothing tells of again.
-        return lineFrom(
-          await sendMessage(accountId, chatId, text, replyTo, options),
-        )
+        const key = Unsent.keepText({
+          accountId,
+          chatId,
+          text,
+          replyTo,
+          schedule: options?.schedule,
+          before,
+        })
+        try {
+          // As the network answered: on its way until `Sent` (Telegram), or
+          // already sent (Messenger), which nothing tells of again.
+          return lineFrom(
+            await sendMessage(accountId, chatId, text, replyTo, options),
+          )
+        } finally {
+          Unsent.forgetTexts([key])
+        }
       }
       // The fixture preview has no Telegram; the line only stays in this tab.
       const date = Math.floor(Date.now() / 1000)
@@ -1494,8 +1583,18 @@ export const sendDraft = (
     return $
   }
   const replyTo = replyFor(model, chatId)
-  // sendMessage clears the Telegram draft (clear_draft), so only this tab's
-  // copy needs clearing.
+  const before = Unsent.alike(
+    model.faces.find(face => face.id === chatId)?.lines ?? [],
+    text,
+    Math.floor(Date.now() / 1000),
+  )
+  // Sending clears the network's draft, so only this tab's copy needs
+  // clearing. Scheduling may not: that draft goes now, not at the next pause,
+  // which an app that closes does not reach.
+  const drafted =
+    !model.fixturePreview &&
+    options?.schedule !== undefined &&
+    (model.faces.find(face => face.id === chatId)?.draft ?? '') !== ''
   return WritingRules.wrote($, chatId)
     .evolve({
       draft: '',
@@ -1520,8 +1619,66 @@ export const sendDraft = (
         fixture: model.fixturePreview,
         ...(replyTo === undefined ? {} : { replyTo }),
         ...(options === undefined ? {} : { options }),
+        ...(before === 0 ? {} : { before }),
       }),
+      ...(drafted
+        ? [
+            SaveDraft.make({
+              accountId: model.selectedAccountId,
+              chatId,
+              text: '',
+            }),
+          ]
+        : []),
     )
+}
+
+/**
+ * A text that did not go is back in its chat's message field, above what was
+ * written since: in the field when that chat is open, else as its draft.
+ */
+const backInField = (
+  $: Component.Step<Model, Message, never>,
+  {
+    id,
+    text,
+    replyTo,
+  }: {
+    readonly id: string
+    readonly text: string
+    readonly replyTo?: string | undefined
+  },
+): Component.Step<Model, Message, never> => {
+  const { model } = $
+  // A draft that is the text itself was kept before it was sent.
+  const above = (draft: string) =>
+    draft.trim() === ''
+      ? text
+      : draft === text || draft.startsWith(`${text}\n`)
+        ? draft
+        : `${text}\n${draft}`
+  const inField =
+    Option.contains(model.maybeOpenChatId, id) && Option.isNone(model.editing)
+  if (inField) {
+    return $.evolve({
+      draft: above,
+      reply: reply =>
+        Option.isNone(reply) && replyTo !== undefined
+          ? Option.some({ chatId: id, messageId: replyTo })
+          : reply,
+    })
+  }
+  const draft = above(draftFor(model, id))
+  const kept = $.evolve({
+    faces: faces =>
+      faces.map(face => (face.id === id ? { ...face, draft } : face)),
+  })
+  const owner = model.accounts.find(account =>
+    account.chats.some(chat => chat.id === id),
+  )
+  return model.fixturePreview || owner === undefined
+    ? kept
+    : kept.run(SaveDraft.make({ accountId: owner.id, chatId: id, text: draft }))
 }
 
 /**
@@ -1650,19 +1807,25 @@ type WantedFile = { readonly fileId: number; readonly mime: string }
 // Larger files wait for a tap.
 const AUTO_PHOTO_BYTES = 6 * 1024 * 1024
 const AUTO_ANIMATION_BYTES = 8 * 1024 * 1024
-/** The file a bubble loads by itself: the image it shows before any tap. */
-export const autoFile = (media: Media): WantedFile | undefined => {
+/**
+ * The file a bubble loads by itself: the image it shows before any tap.
+ * Where the person wants no photos or GIFs that way, their thumbnail.
+ */
+export const autoFile = (
+  media: Media,
+  loads: Loads = { photos: true, gifs: true },
+): WantedFile | undefined => {
   const thumb =
     media.thumbFileId === undefined
       ? undefined
       : { fileId: media.thumbFileId, mime: 'image/jpeg' }
   switch (media.kind) {
     case 'photo':
-      return media.size <= AUTO_PHOTO_BYTES
+      return loads.photos && media.size <= AUTO_PHOTO_BYTES
         ? { fileId: media.fileId, mime: 'image/jpeg' }
         : thumb
     case 'animation':
-      return media.size <= AUTO_ANIMATION_BYTES
+      return loads.gifs && media.size <= AUTO_ANIMATION_BYTES
         ? { fileId: media.fileId, mime: media.mime }
         : thumb
     case 'sticker':
@@ -1751,7 +1914,7 @@ const retryFiles = (
     wanted,
   )
 }
-const lineFiles = (lines: ReadonlyArray<ChatLine>) =>
+const lineFiles = (lines: ReadonlyArray<ChatLine>, loads: Loads) =>
   lines.flatMap(line => [
     // Telegram's animation of a one-emoji message.
     line.bigEmoji === undefined
@@ -1760,16 +1923,16 @@ const lineFiles = (lines: ReadonlyArray<ChatLine>) =>
     ...(line.media === undefined
       ? []
       : [
-          autoFile(line.media),
+          autoFile(line.media, loads),
           // An animated sticker plays from its TGS file once it is here.
           isLottie(line.media.mime)
             ? { fileId: line.media.fileId, mime: line.media.mime }
             : undefined,
         ]),
     // A link preview's picture, or the stills of its media.
-    ...(line.linkPreview?.media ?? []).map(autoFile),
+    ...(line.linkPreview?.media ?? []).map(media => autoFile(media, loads)),
     // Media downloaded from a link: its stills.
-    ...(line.linkMedia?.media ?? []).map(autoFile),
+    ...(line.linkMedia?.media ?? []).map(media => autoFile(media, loads)),
   ])
 
 // The emoji panel's Recent section, as Telegram's: this many, kept here.
@@ -1826,7 +1989,7 @@ const loadLineAssets = (
   Speech.findKeptTexts(
     LinkMedia.recogniseLinks(
       askCustomEmoji(
-        loadFiles($, accountId, lineFiles(lines)),
+        loadFiles($, accountId, lineFiles(lines, loadsNow($.model))),
         accountId,
         lines,
       ),
@@ -1912,8 +2075,13 @@ const markOpenRead = (
   const ids = lines.flatMap(line =>
     !line.mine && line.id !== undefined ? [line.id] : [],
   )
-  // Lines of a chat that is not open are read when it opens.
-  if (model.fixturePreview || !Option.contains(model.maybeOpenChatId, chatId)) {
+  // Lines of a chat that is not open are read when it opens, and nobody sees
+  // the ones that come while the app is locked: they are read once it opens.
+  if (
+    model.appLock.locked ||
+    model.fixturePreview ||
+    !Option.contains(model.maybeOpenChatId, chatId)
+  ) {
     return $
   }
   const skipped = readSkipped(model, chatId, lines, ids)
@@ -1967,6 +2135,29 @@ const ghostRead = (
     : $.evolve({ ghostReads: reads => ({ ...reads, [chatId]: unread }) })
 }
 
+/** The lock's answers: once it opens, the open chat is seen, so it is read. */
+const readsOnUnlock =
+  <M>(
+    update: (
+      $: Component.Step<Model, Message, never>,
+      message: M,
+    ) => Component.Step<Model, Message, never>,
+  ) =>
+  (
+    $: Component.Step<Model, Message, never>,
+    message: M,
+  ): Component.Step<Model, Message, never> => {
+    const next = update($, message)
+    const open = next.model.faces.find(({ id }) =>
+      Option.contains(next.model.maybeOpenChatId, id),
+    )
+    return $.model.appLock.locked &&
+      !next.model.appLock.locked &&
+      open !== undefined
+      ? markOpenRead(next, open.id, open.lines)
+      : next
+  }
+
 /**
  * Why the open chat's `lines` are not marked read, or nothing when they
  * are: '' when there is nothing to read (only this account's own lines).
@@ -1984,14 +2175,14 @@ const readSkipped = (
     return 'no account selected'
   }
   // Ghost mode sends no read receipts.
-  if (model.settings.ghost) {
-    return 'ghost mode is on everywhere'
-  }
-  if (model.settings.ghostChats.includes(chatId)) {
-    return 'ghost mode is on in this chat'
-  }
-  if (Topics.ghostThread(model, chatId)) {
-    return 'ghost mode is on in the chat of this thread'
+  const ghost = Ghost.ghostWhy(model, chatId)
+  if (ghost !== undefined) {
+    return {
+      everywhere: 'ghost mode is on everywhere',
+      chat: 'ghost mode is on in this chat',
+      thread: 'ghost mode is on in the chat of this thread',
+      person: 'ghost mode is on with this person',
+    }[ghost]
   }
   return ids.length > 0 ? undefined : 'incoming lines without ids'
 }
@@ -2163,13 +2354,6 @@ const nowPlayingArgs = (model: Model, { track, ...player }: Player) => {
     next: adjacentTrack(model, track, 1) !== undefined,
   }
 }
-
-/** Whether ghost mode is on for a chat: everywhere, or in that chat. */
-export const isGhost = (model: Model, chatId: string): boolean =>
-  model.settings.ghost ||
-  model.settings.ghostChats.includes(chatId) ||
-  // A forum topic, or a post's comments, of a chat in ghost mode.
-  Topics.ghostThread(model, chatId)
 
 /** Adds a line at a thread's end, unless the thread already has it. */
 const appendLine = (
@@ -2377,6 +2561,9 @@ const loadProfileTab = (
     return next
   }
   const accountId = model.selectedAccountId
+  if (profile.tab === 'members') {
+    return People.loadMembers(next, profile.chatId)
+  }
   if (profile.tab === 'posts') {
     return Stories.loadPosts(next, profile.chatId)
   }
@@ -2413,30 +2600,36 @@ const countShared = (
 const firstProfileTab = (
   model: Model,
   chatId: string,
-  saved: boolean,
-): SharedTab | undefined =>
-  saved && canInChat(model, chatId, 'savedTopics')
-    ? 'chats'
-    : canInChat(model, chatId, 'profile')
-      ? 'media'
-      : !saved && canInChat(model, chatId, 'posts')
-        ? 'posts'
-        : undefined
+  kind: 'Dialog' | 'Group' | 'Channel' | 'Saved' | undefined,
+): SharedTab | undefined => {
+  const saved = kind === 'Saved'
+  if (saved && canInChat(model, chatId, 'savedTopics')) {
+    return 'chats'
+  }
+  if (kind === 'Group' && canInChat(model, chatId, 'groupMembers')) {
+    return 'members'
+  }
+  return canInChat(model, chatId, 'profile')
+    ? 'media'
+    : !saved && canInChat(model, chatId, 'posts')
+      ? 'posts'
+      : undefined
+}
 
 /**
- * Opens a chat's profile on its first tab (Chats in Saved Messages, Media
- * elsewhere), asking the network who the chat is and what its tabs hold.
+ * Opens a chat's profile on its first tab (Chats in Saved Messages, Members
+ * in a group, Media elsewhere), asking the network who the chat is and what its tabs hold.
  */
 const openProfile = (
   $: Component.Step<Model, Message, never>,
   chatId: string,
 ): Component.Step<Model, Message, never> => {
   const { model } = $
-  const saved =
-    model.accounts
-      .flatMap(account => account.chats)
-      .find(chat => chat.id === chatId)?.kind === 'Saved'
-  const tab = firstProfileTab(model, chatId, saved)
+  const kind = model.accounts
+    .flatMap(account => account.chats)
+    .find(chat => chat.id === chatId)?.kind
+  const saved = kind === 'Saved'
+  const tab = firstProfileTab(model, chatId, kind)
   const known = model.chatInfos[chatId]
   const profile: ProfileState = {
     chatId,
@@ -2590,7 +2783,9 @@ const tookNewId = (
   line: ChatLine,
 ): Component.Step<Model, Message, never> => {
   const { id } = line
-  const next = $.evolve({ replacedIds: ids => [...ids, oldId].slice(-200) })
+  const next = $.evolve({
+    replacedIds: ids => [...ids, Outgoing.inChat(chatId, oldId)].slice(-200),
+  })
   if (id === undefined || id === oldId) {
     return next
   }
@@ -2612,7 +2807,10 @@ const tookNewId = (
     $.model.messageMenu,
     open => open.chatId === chatId && open.messageId === oldId,
   )
+  // One the thread shows already, as news of the chat, has its row.
+  const shown = lineIn($.model, chatId, id) !== undefined
   const moved = next.evolve({
+    messageRows: rows => (shown ? rows : movedRow(rows, oldId, id)),
     audio: player,
     roundVideo: player,
     reply: named,
@@ -2670,7 +2868,8 @@ const applyLive = (
       )
       if (
         known ||
-        (line.id !== undefined && $.model.replacedIds.includes(line.id))
+        (line.id !== undefined &&
+          $.model.replacedIds.includes(Outgoing.inChat(chatId, line.id)))
       ) {
         return $
       }
@@ -3038,6 +3237,7 @@ const closedMenus = {
   menuOpen: false,
   headerMenuOpen: false,
   autoDeleteOpen: false,
+  ghostMenuOpen: false,
 } as const
 const phoneForLogin = (model: Model) => {
   const typed = Redacted.value(model.phone).trim()
@@ -3601,8 +3801,16 @@ const loggedOut = (
   const { [accountId]: _trouble, ...trouble } = model.trouble
   const { [accountId]: _page, ...actionPages } = model.actionPages
   const { [accountId]: _backup, ...backups } = model.backups
+  // Ghost mode was kept by the chats that go.
+  const settings = Ghost.mapGhostChats(model.settings, id =>
+    id.startsWith(`${accountId}:`) ? undefined : id,
+  )
+  const quiet =
+    JSON.stringify(settings) === JSON.stringify(model.settings)
+      ? $
+      : storeSettings($, settings)
   const next = Outgoing.forgetAccount(
-    Places.forgetShares($, accountId),
+    Places.forgetShares(quiet, accountId),
     accountId,
   ).evolve({
     accounts: remaining,
@@ -3758,7 +3966,10 @@ const addSentLine = (
   localUrl: string | undefined,
 ): Component.Step<Model, Message, never> => {
   // The live update already swapped this temporary id for the server's.
-  if (line.id !== undefined && $.model.replacedIds.includes(line.id)) {
+  if (
+    line.id !== undefined &&
+    $.model.replacedIds.includes(Outgoing.inChat(id, line.id))
+  ) {
     return $
   }
   const local =
@@ -3880,7 +4091,7 @@ export const update = AppDef.update({
   ...activityHandlers,
   ...Join.joinHandlers({ openChat: openForwardTarget, loadFiles }),
   // People on the networks (people.ts).
-  ...People.peopleHandlers({ openChat: openForwardTarget }),
+  ...People.peopleHandlers({ openChat: openForwardTarget, loadFiles }),
   // Profile photos, stories and posts (stories.ts).
   ...Stories.storyUpdates({
     viewGallery: (step, chatId, messageId) =>
@@ -3891,8 +4102,18 @@ export const update = AppDef.update({
   ...OwnPhotos.ownPhotoUpdates({ loadFiles }),
   // The account's own bio (ownBio.ts).
   ...OwnBio.ownBioUpdates,
+  ...Accounts.accountPanelUpdates,
+  ...Proxies.proxyUpdates,
+  ...ChatKeys.chatKeyUpdates,
+  ...Lock.appLockUpdates,
+  AnsweredLock: readsOnUnlock(Lock.appLockUpdates.AnsweredLock),
+  AnsweredFingerprint: readsOnUnlock(Lock.appLockUpdates.AnsweredFingerprint),
+  ...Export.exportUpdates,
+  ...ShareIn.shareInUpdates({ openChat: openChatStep, previewFiles }),
+  ...lookUpdates({ storeSettings }),
   // What goes through the phone's carrier (carriage.ts).
   ...Carriage.carriageUpdates,
+  ...Sims.simUpdates,
   // What may be written in the open chat (writing.ts).
   ...WritingRules.writingUpdates,
   // The composer's attach menu (attachMenu.ts).
@@ -4001,7 +4222,9 @@ export const update = AppDef.update({
     } catch {
       // The toggle still applies to this view when storage is blocked.
     }
-    return $.evolve({ theme })
+    const settings = byHand($.model.settings)
+    const next = $.evolve({ theme })
+    return settings === $.model.settings ? next : storeSettings(next, settings)
   },
   // The open chat stays open: a folder only changes the list beside it.
   ClickedFolder: ($, { folder }) => $.evolve({ folder }),
@@ -4219,6 +4442,7 @@ export const update = AppDef.update({
     $.evolve({
       headerMenuOpen: open => !open,
       autoDeleteOpen: false,
+      ghostMenuOpen: false,
       menuOpen: false,
     }),
   // The search's field takes the focus as it opens.
@@ -5022,39 +5246,49 @@ export const update = AppDef.update({
     if (own !== undefined) {
       return own
     }
-    const { model } = $
     const failed = $.evolve({ error })
-    if (text === '') {
-      return failed
-    }
-    const above = (draft: string) =>
-      draft.trim() === '' ? text : `${text}\n${draft}`
-    const inField =
-      Option.contains(model.maybeOpenChatId, id) && Option.isNone(model.editing)
-    if (inField) {
-      return failed.evolve({
-        draft: above,
-        reply: reply =>
-          Option.isNone(reply) && replyTo !== undefined
-            ? Option.some({ chatId: id, messageId: replyTo })
-            : reply,
-      })
-    }
-    const draft = above(draftFor(model, id))
-    const kept = failed.evolve({
-      faces: faces =>
-        faces.map(face => (face.id === id ? { ...face, draft } : face)),
-    })
-    const owner = model.accounts.find(account =>
-      account.chats.some(chat => chat.id === id),
-    )
-    return model.fixturePreview || owner === undefined
-      ? kept
-      : kept.run(
-          SaveDraft.make({ accountId: owner.id, chatId: id, text: draft }),
-        )
+    return text === '' ? failed : backInField(failed, { id, text, replyTo })
   },
-  ClickedAutoDelete: $ => $.evolve({ autoDeleteOpen: open => !open }),
+  FoundUnsent: ($, { unsent }) =>
+    unsent
+      .reduceRight<Component.Step<Model, Message, never>>(
+        (step, { chatId, text, replyTo }) =>
+          backInField(step, { id: chatId, text, replyTo }),
+        $,
+      )
+      .evolve({
+        notice: current =>
+          Unsent.unsentNotice(
+            unsent,
+            chatId =>
+              $.model.accounts
+                .flatMap(account => account.chats)
+                .find(chat => chat.id === chatId)?.title ?? 'a chat',
+          ) || current,
+      }),
+  ClickedAutoDelete: $ =>
+    $.evolve({ autoDeleteOpen: open => !open, ghostMenuOpen: false }),
+  ClickedGhostWith: $ =>
+    $.evolve({ ghostMenuOpen: open => !open, autoDeleteOpen: false }),
+  ChoseGhostWith: ($, { chatId, choice }) =>
+    storeSettings($.evolve(closedMenus), {
+      ...$.model.settings,
+      ghostPeople: Ghost.chooseGhostWith($.model, chatId, choice),
+    }),
+  FoundOnlineChange: ($, { accountId, chatId, hidden }) =>
+    $.run(
+      Ghost.HideOnline.make({
+        accountId,
+        chatId,
+        hidden,
+        kept: !hidden && $.model.settings.ghostHidden?.[chatId] === false,
+      }),
+    ),
+  HidOnline: ($, { chatId, hidden, changed }) =>
+    storeSettings(
+      $,
+      Ghost.withHidden($.model.settings, chatId, hidden, changed),
+    ),
   // Shown at once and set in Telegram; the chat's next preview confirms it.
   ClickedAutoDeleteChoice: ($, { seconds }) => {
     const { model } = $
@@ -5224,10 +5458,12 @@ export const update = AppDef.update({
           )
           // A notification that started the app opens its chat.
           .run(Commands.TakeNotifiedChat.make())
+          .pipe(ShareIn.askShared)
           .pipe(step => registerPush(step, accounts))
           // A restored account's message requests are asked for too.
           .pipe(Join.startRequests)
           .pipe(People.startAsking)
+          .pipe(Unsent.findUnsent)
           // And each account's people with stories.
           .pipe(Stories.startStories)
       )
@@ -5356,17 +5592,19 @@ export const update = AppDef.update({
   },
   SucceededRefresh: ($, { account, faces }) =>
     loadOwnPhoto(
-      People.startAsking(
-        Stories.startStories(
-          Join.startRequests(
-            $.evolve({
-              accounts: Array.map(current =>
-                current.id === account.id ? account : current,
-              ),
-              status: 'Ready',
-              faces: current =>
-                faces === undefined ? current : mergeFaces(current, faces),
-            }),
+      Unsent.findUnsent(
+        People.startAsking(
+          Stories.startStories(
+            Join.startRequests(
+              $.evolve({
+                accounts: Array.map(current =>
+                  current.id === account.id ? account : current,
+                ),
+                status: 'Ready',
+                faces: current =>
+                  faces === undefined ? current : mergeFaces(current, faces),
+              }),
+            ),
           ),
         ),
       ),
@@ -6104,7 +6342,10 @@ export const update = AppDef.update({
     ),
   SwipedBack: $ => Topics.back($, threadSteps),
   // As a folder does: the open chat stays.
-  ClickedArchive: $ => $.evolve({ archiveOpen: open => !open, ...closedMenus }),
+  // The Archive has no search field: what was searched for would hide its
+  // chats unseen.
+  ClickedArchive: $ =>
+    $.evolve({ archiveOpen: open => !open, query: '', ...closedMenus }),
   OpenedChatMenu: ($, { chatId, x, y }) =>
     $.evolve({ ...closedMenus, chatMenu: Option.some({ chatId, x, y }) }),
   ClosedChatMenu: $ => $.evolve({ chatMenu: Option.none() }),
@@ -6134,8 +6375,9 @@ export const update = AppDef.update({
         })),
   ScrolledChatListEnd: $ =>
     $.model.fixturePreview ? $ : moreChatsStep($, false),
-  // The list's query paused: ask Telegram for chats and messages.
-  SearchPaused: ($, { query }) => {
+  // The list's query paused, or Enter was pressed: ask the networks for
+  // chats and messages.
+  SearchPaused: ($, { query, entered }) => {
     const { model } = $
     const trimmed = query.trim()
     if (
@@ -6148,8 +6390,31 @@ export const update = AppDef.update({
     }
     // The list itself is searched by name on every network; the rest only
     // where the network's client searches (`searchNote` in shellView.ts).
-    const waiting = Duplicates.shownAccounts(model)
-      .filter(account => can(account.network, 'search', model.reportedFeatures))
+    const searched = Duplicates.shownAccounts(model).filter(account =>
+      can(account.network, 'search', model.reportedFeatures),
+    )
+    const onEnter = (account: Account) =>
+      can(account.network, 'searchOnEnter', model.reportedFeatures)
+    // Enter after the pause: only those that waited for it are left to ask.
+    if (entered === true && model.search.query === trimmed) {
+      const late = searched.filter(onEnter).map(account => account.id)
+      return model.search.entered === true || late.length === 0
+        ? $
+        : $.evolve({
+            search: search => ({
+              ...search,
+              entered: true,
+              status: 'Loading' as const,
+              waiting: [...search.waiting, ...late],
+            }),
+          }).run(
+            ...late.map(accountId =>
+              Commands.SearchTelegram.make({ accountId, query: trimmed }),
+            ),
+          )
+    }
+    const waiting = searched
+      .filter(account => entered === true || !onEnter(account))
       .map(account => account.id)
     return moreChatsStep($, true)
       .evolve({
@@ -6158,6 +6423,7 @@ export const update = AppDef.update({
           status: waiting.length === 0 ? 'Done' : 'Loading',
           waiting,
           failed: [],
+          entered: entered === true,
           chats: [],
           messages: [],
         },
@@ -6184,7 +6450,7 @@ export const update = AppDef.update({
     )
     const next = $.evolve({
       search: {
-        query,
+        ...search,
         status: waiting.length === 0 ? ('Done' as const) : ('Loading' as const),
         waiting,
         failed: failed === true ? [...search.failed, accountId] : search.failed,
@@ -6295,7 +6561,7 @@ export const update = AppDef.update({
           : {}),
       }),
     }),
-  ChatSearchPaused: ($, { chatId, query }) => {
+  ChatSearchPaused: ($, { chatId, query, entered }) => {
     const { model } = $
     const trimmed = query.trim()
     const { sender } = model.chatSearch
@@ -6305,7 +6571,12 @@ export const update = AppDef.update({
       trimmed !== model.chatSearch.query.trim() ||
       !Option.contains(model.maybeOpenChatId, chatId) ||
       model.fixturePreview ||
-      model.selectedAccountId === ''
+      model.selectedAccountId === '' ||
+      // This network is asked once Enter is pressed. "from:" without words
+      // was chosen, not typed.
+      (entered !== true &&
+        trimmed !== '' &&
+        canInChat(model, chatId, 'searchOnEnter'))
     ) {
       return $
     }
@@ -6434,8 +6705,18 @@ export const update = AppDef.update({
     )
   },
   // A sticker in a chat opens its pack, as in Telegram.
-  // Telegram's links open in the app (join.ts), any other outside.
-  ClickedLink: ($, { url }) => Join.clickedLink($, url),
+  // Telegram's links open in the app (join.ts), any other outside; one that
+  // may be a proxy's is read by the network first.
+  ClickedLink: ($, { url }) =>
+    Option.match(Proxies.proxyLinkOf($.model, url), {
+      onNone: () => Join.clickedLink($, url),
+      onSome: network => $.run(Proxies.ReadProxyLink.make({ network, url })),
+    }),
+  ReadProxyLink: ($, { network, url, proxy }) =>
+    Option.match(proxy, {
+      onNone: () => Join.clickedLink($, url),
+      onSome: found => Proxies.openProxyLink($, network, found),
+    }),
   LoadedCustomEmoji: ($, { accountId, ids, emoji }) => {
     const found = new Map(emoji.map(item => [item.id, item]))
     const next = $.evolve({
@@ -6556,6 +6837,9 @@ export const update = AppDef.update({
         : [...ghostChats, chatId],
     })
   },
+  ChangedMobileData: ($, { mobile }) => $.evolve({ mobileData: mobile }),
+  ChoseAutoLoad: ($, { what, when }) =>
+    storeSettings($, choseAutoLoad($.model.settings, what, when)),
   ToggledStreamer: $ => {
     const streamer = !$.model.settings.streamer
     return storeSettings($, { ...$.model.settings, streamer }).run(
@@ -6594,6 +6878,12 @@ export const update = AppDef.update({
     return Clone.askCloneWanted(
       storeSettings($, { ...$.model.settings, nativePush }),
     ).run(Commands.SetPushMode.make({ native: nativePush }))
+  },
+  ToggledStayConnected: $ => {
+    const stayConnected = $.model.settings.stayConnected === false
+    return storeSettings($, { ...$.model.settings, stayConnected }).run(
+      Commands.SetStayConnected.make({ on: stayConnected }),
+    )
   },
   ToggledBackgroundDownload: $ => {
     const download = $.model.settings.download !== true
@@ -6703,12 +6993,19 @@ export const update = AppDef.update({
     }),
   ChangedVisibility: ($, { visible, at }) => {
     const { model } = $
-    const next = $.evolve({
+    const next = Lock.lockOnVisibility(
+      $.evolve({
+        visible,
+        hiddenSince: visible
+          ? Option.none()
+          : Option.orElse(model.hiddenSince, () => Option.some(at)),
+      }),
       visible,
-      hiddenSince: visible
-        ? Option.none()
-        : Option.orElse(model.hiddenSince, () => Option.some(at)),
-    })
+      Option.match(model.hiddenSince, {
+        onNone: () => 0,
+        onSome: since => at - since,
+      }),
+    )
     // Back after a while: the device may have slept, been frozen in the
     // background or changed networks, leaving dead connections behind.
     const away = Option.match(model.hiddenSince, {
@@ -6849,6 +7146,7 @@ export const initialModel: Model = {
   recording: Option.none(),
   headerTool: 'Closed',
   autoDeleteOpen: false,
+  ghostMenuOpen: false,
   deletingChat: Option.none(),
   loggingOut: Option.none(),
   faces: [],
@@ -6861,8 +7159,18 @@ export const initialModel: Model = {
   stories: initialStories(),
   ownPhotos: Option.none(),
   carrierTexts: {},
+  simPick: Option.none(),
   writing: WritingRules.noWriting,
   ownBio: Option.none(),
+  accountPanel: Option.none(),
+  proxyPanel: Option.none(),
+  mobileData: false,
+  exporting: Option.none(),
+  shared: Option.none(),
+  wallpaper: '',
+  chatLooks: { themes: {}, ofChat: {} },
+  appLock: Lock.noLock,
+  chatKey: Option.none(),
   chatInfos: {},
   profile: Option.none(),
   roundVideo: Option.none(),
@@ -6876,7 +7184,9 @@ export const initialModel: Model = {
   requests: noRequests,
   people: noPeople,
   replacedIds: [],
+  messageRows: [],
   outgoing: [],
+  unsentOf: [],
   connection: {},
   trouble: {},
   actionPages: {},
@@ -7011,6 +7321,10 @@ export const NOTIFIED_CHAT_EVENT = 'crm:notified-chat'
  * thing open, as a tap on it would, or none when nothing is open.
  */
 export const backMessage = (model: Model): Option.Option<Message> => {
+  // Nothing behind the lock is closed; the shell does its own Back.
+  if (model.appLock.locked) {
+    return Option.none()
+  }
   if (model.starting) {
     return Option.none()
   }
@@ -7050,8 +7364,22 @@ export const backMessage = (model: Model): Option.Option<Message> => {
   if (Option.isSome(bioBack)) {
     return bioBack
   }
-  if (Option.isSome(model.profile)) {
-    return Option.some(Message.ClosedProfile())
+  if (Option.isSome(model.shared)) {
+    return Option.some(Message.ClosedShared())
+  }
+  if (Option.isSome(model.exporting)) {
+    return Option.some(Message.ClosedExport())
+  }
+  if (Option.isSome(model.chatKey)) {
+    return Option.some(Message.ClosedChatKey())
+  }
+  const proxyBack = Proxies.proxyBack(model)
+  if (Option.isSome(proxyBack)) {
+    return proxyBack
+  }
+  const panelBack = Accounts.accountPanelBack(model)
+  if (Option.isSome(panelBack)) {
+    return panelBack
   }
   // A poll's or a scheduled message's dialog or menu (pollView.ts,
   // schedule.ts).
@@ -7138,6 +7466,11 @@ export const backMessage = (model: Model): Option.Option<Message> => {
   if (model.menuOpen) {
     return Option.some(Message.ClickedMenu())
   }
+  // Menus and dialogs show over the profile, what the chat has open beside
+  // it, or under it on a phone.
+  if (Option.isSome(model.profile)) {
+    return Option.some(Message.ClosedProfile())
+  }
   if (Option.isSome(model.recording)) {
     return Option.some(Message.ClickedCancelRecording())
   }
@@ -7195,11 +7528,26 @@ const themeToggle = (model: Model, h: Html.H<Message>) =>
     .on('click', Message.ClickedTheme())
     .children(model.theme === 'Night' ? sunIcon(h) : moonIcon(h))
 
+/**
+ * The whole page. Behind the lock the app stays as it was, a recording or a
+ * song going on, but nothing of it is drawn, read out or reached by a key.
+ */
 export const view = (h: Html.H<Message>, model: Model) =>
+  h.div.class(model.theme === 'Night' ? 'theme-night' : 'theme-day').children(
+    h.div
+      .key('app')
+      .class(model.appLock.locked ? 'hidden' : 'contents')
+      .attrs(model.appLock.locked ? { inert: '' } : {})
+      .children(appView(h, model)),
+    model.appLock.locked ? Lock.lockScreen(model, h) : null,
+  )
+
+const appView = (h: Html.H<Message>, model: Model) =>
   h.div
     .class(
       `app-wallpaper relative min-h-dvh ${model.theme === 'Night' ? 'theme-night' : 'theme-day'}`,
     )
+    .attrs({ style: lookStyle(model) })
     .children(
       !model.starting && showLogin(model) ? themeToggle(model, h) : null,
       model.error === ''
@@ -7238,6 +7586,10 @@ export const view = (h: Html.H<Message>, model: Model) =>
             accountChooser(model, h),
             OwnPhotos.ownPhotosDialog(model, h),
             OwnBio.ownBioDialog(model, h),
+            Accounts.accountPanelDialog(model, h),
+            ChatKeys.chatKeyDialog(model, h),
+            Export.exportDialog(model, h),
+            ShareIn.sharedDialog(model, h),
             Overlays.firstLoadDialog(model, h),
             Details.detailsDialog(model, h),
             deletedPanel(model, h),
@@ -7261,6 +7613,9 @@ export const view = (h: Html.H<Message>, model: Model) =>
             AddressBook.contactsPanel(model, h),
             Later.laterPicker(model, h),
           ]),
+      // Opened from the settings, so over them, and over the login: a network
+      // may be reached only through a proxy.
+      Proxies.proxyDialog(model, h),
       // The player sits outside the thread, so playback survives scrolling.
       Option.match(model.audio, {
         onNone: () => null,
@@ -7633,6 +7988,7 @@ export const subscriptions = ({ model }: { readonly model: Model }) => {
     ...Places.placesSubscriptions(model),
     ...Speech.speechSubscriptions(model),
     ...onlineSubscriptions(model),
+    ...Ghost.ghostSubscriptions(model),
     // "typing…" sent and shown (typing.ts); never sent in ghost mode.
     ...activitySubscriptions(model, isGhost),
     HtmlSubscription.onVisibility(visible =>
@@ -7652,8 +8008,16 @@ export const subscriptions = ({ model }: { readonly model: Model }) => {
             NOTIFIED_CHAT_EVENT,
             Message.NotifiedChat(),
           ),
+          HtmlSubscription.onCustomEvent(
+            ShareIn.SHARED_EVENT,
+            Message.SharedIn(),
+          ),
         ]),
     ...networkChanges(model),
+    mobileDataSubscription,
+    ...lookSubscriptions(model),
+    ...Export.exportSubscriptions(model),
+    ...Lock.appLockSubscriptions(model),
     ...backgroundDownloads(model),
     ...firstLoadPopup(model),
     ...Later.laterSubscriptions(model),
@@ -7704,18 +8068,22 @@ export const App = AppDef.make({
   init: $ =>
     $.set(
       UiStruct.evolve(initialModel, {
-        theme: () => storedTheme(),
+        theme: () => startTheme(storedSettings(), storedTheme()),
         settings: () => storedSettings(),
+        wallpaper: () => storedPicture(),
         recentEmoji: () => storedRecentEmoji(),
         stories: () => initialStories(storedSeen()),
         outgoing: () => Outgoing.restored(),
+        unsentOf: () => Unsent.accountsWithTexts(),
         starting: () => true,
         status: () => 'Busy' as const,
         inApp: () => inApp(),
         androidApp: () => inAndroidApp(),
+        appLock: () => Lock.restoredLock(),
       }),
     ).pipe(next => {
       const shell = [
+        ...Lock.lockStarts(next.model.appLock),
         ...(next.model.settings.streamer
           ? [Commands.SetSecure.make({ secure: true })]
           : []),
@@ -7725,6 +8093,9 @@ export const App = AppDef.make({
           ? [
               Commands.SetPushMode.make({
                 native: next.model.settings.nativePush === true,
+              }),
+              Commands.SetStayConnected.make({
+                on: next.model.settings.stayConnected !== false,
               }),
             ]
           : []),

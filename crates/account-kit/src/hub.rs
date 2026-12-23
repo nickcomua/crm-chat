@@ -7,10 +7,13 @@ use std::sync::{Arc, Mutex, MutexGuard, OnceLock};
 use std::time::Duration;
 
 use crm_chat_core as core;
-use crm_chat_core::{Activity, ChatActivity, Connection, LiveEvent, ReadMark, Receipt, Sending};
+use crm_chat_core::{
+    Activity, ChatActivity, Connection, GroupMember, LiveEvent, Person, ReadMark, Receipt,
+    Relation, Sending,
+};
 use crm_chat_network::pace::Pacer;
 use crm_chat_network::{Error, Result};
-use tokio::sync::Notify;
+use tokio::sync::{watch, Notify};
 
 use crate::files::{private_dir, safe_name};
 use crate::model::{Chat, Media, Message, Reaction, Reply};
@@ -35,7 +38,12 @@ struct Inner {
     notify: Notify,
     /// Whether the network wants the person first; [`Hub::ready`] ends that.
     pacer: OnceLock<Arc<Pacer>>,
+    /// The account stays hidden ([`Hub::hidden`]).
+    hidden: watch::Sender<bool>,
 }
+
+/// What the store keeps [`Hub::hidden`] under.
+const HIDDEN: &str = "stays hidden";
 
 /// One account's chats, as its client fills them in. Cheap to clone.
 #[derive(Clone)]
@@ -52,6 +60,7 @@ impl Hub {
             });
             store.put_message(&message)?;
         }
+        let hidden = store.kept(HIDDEN)?.is_some_and(|kept| kept == "1");
         Ok(Self(Arc::new(Inner {
             account: account.to_owned(),
             dir: dir.to_owned(),
@@ -64,6 +73,7 @@ impl Hub {
             }),
             notify: Notify::new(),
             pacer: OnceLock::new(),
+            hidden: watch::Sender::new(hidden),
         })))
     }
 
@@ -202,6 +212,41 @@ impl Hub {
 
     pub fn chats(&self) -> Result<Vec<Chat>> {
         self.state().store.chats()
+    }
+
+    /// People of a group as this device knows them: their names and
+    /// pictures, and the private chat with each (one that says who it is
+    /// with in `extra["with"]`). A client with more to say of them puts it
+    /// over this.
+    pub fn members(&self, users: &[String]) -> Result<Vec<GroupMember>> {
+        let mut direct = std::collections::HashMap::new();
+        for row in self.chats()? {
+            if let Some(with) = row.extra["with"].as_str() {
+                if !row.group && !row.left {
+                    direct.insert(with.to_owned(), row.id.clone());
+                }
+            }
+        }
+        let mut members = Vec::new();
+        for user in users {
+            let person = Person {
+                user: user.clone(),
+                name: self.name_of(user).unwrap_or_else(|| "Someone".to_owned()),
+                photo: self.find_file(&format!("person/{user}"))?,
+                relation: if user == self.me() {
+                    Relation::Me
+                } else {
+                    Relation::None
+                },
+                chat_id: direct.get(user).cloned(),
+                ..Person::default()
+            };
+            members.push(GroupMember {
+                person,
+                ..GroupMember::default()
+            });
+        }
+        Ok(members)
     }
 
     /// The name of a person, for messages and typing.
@@ -352,7 +397,8 @@ impl Hub {
             let Some(mut message) = state.store.message(chat, id)? else {
                 continue;
             };
-            if message.expired {
+            // A grey line stays as it was.
+            if message.expired || message.service.is_some() {
                 continue;
             }
             message.expired = true;
@@ -531,6 +577,20 @@ impl Hub {
         self.state().store.keep(key, value)
     }
 
+    /// Whether the account stays hidden (`Network::stay_hidden`): while it
+    /// does, its client tells the network nothing that shows it as online
+    /// or in use. Kept over restarts; a client that says such a thing by
+    /// itself waits for the changes here.
+    pub fn hidden(&self) -> watch::Receiver<bool> {
+        self.0.hidden.subscribe()
+    }
+
+    pub(crate) fn hide(&self, hidden: bool) -> Result<()> {
+        self.keep(HIDDEN, if hidden { "1" } else { "" })?;
+        self.0.hidden.send_replace(hidden);
+        Ok(())
+    }
+
     // What the account asks.
 
     pub(crate) fn file_path(&self, id: i32, name: &str) -> PathBuf {
@@ -597,7 +657,11 @@ impl Hub {
         let unread = state.store.unread(&chat.id, chat.read_in)?.max(chat.unread);
         Ok(core::ChatPreview {
             id: self.page_id(&chat.id),
-            text: last.as_ref().map(Message::summary).unwrap_or_default(),
+            text: match last.as_ref() {
+                // With the names of those it tells of.
+                Some(last) if last.service.is_some() => self.shown(state, last)?.text,
+                last => last.map(Message::summary).unwrap_or_default(),
+            },
             date: i32::try_from(at / 1000).unwrap_or(0),
             unread,
             receipt,
@@ -622,6 +686,7 @@ impl Hub {
             mentions: 0,
             carriage: chat.carriage,
             closed: chat.closed,
+            sim: chat.sim.clone(),
         })
     }
 
@@ -639,7 +704,18 @@ impl Hub {
                 name: name(&message.sender)?,
             })
         };
-        Ok(core::Message {
+        let mut service = message.service.clone();
+        if let Some(core::ServiceEvent::Added { who } | core::ServiceEvent::Removed { who }) =
+            service.as_mut()
+        {
+            for person in who {
+                if person.name.is_empty() {
+                    person.name = name(&person.id)?;
+                }
+                person.id = format!("user:{}", person.id);
+            }
+        }
+        let mut shown = core::Message {
             id: message.id.clone(),
             text: message.text.clone(),
             entities: message.entities.clone(),
@@ -657,8 +733,15 @@ impl Hub {
             expired: message.expired,
             reactions: shown_reactions(&message.reactions),
             carriage: message.carriage,
+            service,
+            unshown: message.unshown.clone(),
             ..core::Message::default()
-        })
+        };
+        if let (true, Some(kind)) = (shown.text.is_empty(), &shown.unshown) {
+            shown.text = kind.clone();
+        }
+        shown.tell("");
+        Ok(shown)
     }
 
     fn shown_reply(&self, state: &State, chat: &str, reply: &Reply) -> Result<core::Reply> {
@@ -787,7 +870,7 @@ impl Batch<'_> {
             *media = sent.clone();
         }
         message.expired |= known.as_ref().is_some_and(|known| known.expired);
-        if known.as_ref() == Some(&message) {
+        if temporary.is_none() && known.as_ref() == Some(&message) {
             return Ok(());
         }
         state.store.put_message(&message)?;
