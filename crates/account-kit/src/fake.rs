@@ -7,13 +7,16 @@ use std::path::Path;
 use std::sync::{Arc, Mutex};
 
 use crm_chat_core::{
-    Activity, ChatKind, Contact, Entity, GroupRules, InviteInfo, MediaKind, MemberRight, Network,
-    Person, Role, Sender, StickerItem, StickerPack, StickerSpec, Story, StoryAuthor, WriteRule,
+    Activity, ChatKind, ChatProfile, Contact, EditRule, Entity, FolderRules, GroupRules,
+    InviteInfo, InviteLink, MediaKind, MemberFilter, MemberRight, Network, Person, Role, Sender,
+    StickerItem, StickerPack, StickerSpec, Story, StoryAuthor, WriteRule,
 };
 use crm_chat_network::{Error, LoginKind, LoginMethod, LoginPage, Markup, Result, WindowLogin};
 use serde_json::json;
 use tokio::sync::{mpsc, watch};
 
+use crate::care::EVERY_RIGHT;
+use crate::folders::Folder;
 use crate::model::{Media, Message, Reaction, Reply};
 use crate::polls::Vote;
 use crate::protocol::{
@@ -56,7 +59,11 @@ const FEATURES: Features = Features {
     invites: true,
     link_hosts: &["fake.example/join"],
     moderation: true,
+    group_care: true,
+    who_reacted: true,
     write_rules: true,
+    folders: true,
+    related: true,
     people: true,
     stories: true,
     ..Features::NONE
@@ -101,8 +108,14 @@ struct World {
     seen: BTreeMap<String, usize>,
     files: BTreeMap<String, Vec<u8>>,
     history: Vec<Message>,
+    /// The group's link: which one it is, and whether an admin lets each one in.
+    link: Option<(usize, bool)>,
+    /// Who asks to come into the group.
+    knocks: Vec<String>,
     /// Only admins write in the group.
     quiet: bool,
+    /// The notes on people: whose, on whom.
+    notes: BTreeMap<(String, String), String>,
     /// Who added the network's one sticker pack.
     packs: std::collections::BTreeSet<String>,
     refuse: bool,
@@ -190,6 +203,11 @@ impl Server {
         if let Some(online) = self.world().online.get(who) {
             let _ = online.send(wire);
         }
+    }
+
+    /// Someone asks to come into the group.
+    pub fn knock(&self, who: &str) {
+        self.world().knocks.push(who.to_owned());
     }
 
     /// Puts `count` old messages from `b` in the group, a second apart.
@@ -796,6 +814,52 @@ impl Client for FakeClient {
         Ok(())
     }
 
+    async fn save_folder(&self, key: Option<&str>, rules: &FolderRules) -> Result<String> {
+        let mut all = self.hub.folders();
+        let key = key.map_or_else(|| files::random_hex(8), str::to_owned);
+        let folder = Folder {
+            key: key.clone(),
+            rules: rules.clone(),
+        };
+        match all.iter_mut().find(|known| known.key == key) {
+            Some(known) => *known = folder,
+            None => all.push(folder),
+        }
+        self.hub.set_folders(all)?;
+        Ok(key)
+    }
+
+    async fn delete_folder(&self, key: &str) -> Result<()> {
+        let mut all = self.hub.folders();
+        all.retain(|folder| folder.key != key);
+        self.hub.set_folders(all)
+    }
+
+    async fn order_folders(&self, keys: &[String]) -> Result<()> {
+        let mut all = self.hub.folders();
+        all.sort_by_key(|folder| keys.iter().position(|key| *key == folder.key));
+        self.hub.set_folders(all)
+    }
+
+    async fn common_groups(&self, _: &str) -> Result<Vec<String>> {
+        Ok(vec!["g".into()])
+    }
+
+    async fn set_note(&self, chat: &str, text: &str) -> Result<()> {
+        let whose = (self.hub.me().to_owned(), chat.to_owned());
+        self.server.world().notes.insert(whose, text.to_owned());
+        Ok(())
+    }
+
+    async fn profile(&self, chat: &str) -> Result<ChatProfile> {
+        let whose = (self.hub.me().to_owned(), chat.to_owned());
+        let note = self.server.world().notes.get(&whose).cloned();
+        Ok(ChatProfile {
+            note: note.unwrap_or_default(),
+            ..ChatProfile::default()
+        })
+    }
+
     async fn set_role(&self, _: &str, _: &str, _: Role) -> Result<()> {
         Ok(())
     }
@@ -815,6 +879,70 @@ impl Client for FakeClient {
 
     async fn set_refused(&self, _: &str, refused: &[MemberRight]) -> Result<()> {
         self.server.world().quiet = refused.contains(&MemberRight::Text);
+        Ok(())
+    }
+
+    async fn roster(&self, _: &str, filter: MemberFilter) -> Result<Vec<(String, Role)>> {
+        if filter == MemberFilter::Banned {
+            return Ok(vec![("z".into(), Role::Banned { until: 0 })]);
+        }
+        let admin = Role::Admin {
+            rights: EVERY_RIGHT.to_vec(),
+        };
+        Ok(vec![("b".into(), Role::Member), ("a".into(), admin)])
+    }
+
+    async fn own_role(&self, chat: &str) -> Result<Role> {
+        let all = self.roster(chat, MemberFilter::All).await?.into_iter();
+        let mut mine = all.filter(|(who, _)| who == self.hub.me());
+        Ok(mine.next().map_or(Role::Left, |(_, role)| role))
+    }
+
+    async fn edit_rule(&self, _: &str) -> Result<EditRule> {
+        Ok(EditRule {
+            title: true,
+            ..EditRule::default()
+        })
+    }
+
+    async fn set_title(&self, _: &str, _: &str) -> Result<()> {
+        Ok(())
+    }
+
+    async fn group_link(&self, _: &str) -> Result<Option<InviteLink>> {
+        let world = self.server.world();
+        Ok(world.link.map(|(number, asks)| InviteLink {
+            link: format!("{INVITE}{number}"),
+            asks,
+            waiting: world.knocks.len() as i32,
+            main: true,
+            ..InviteLink::default()
+        }))
+    }
+
+    async fn rule_link(&self, chat: &str, asks: bool) -> Result<InviteLink> {
+        {
+            let mut world = self.server.world();
+            let number = world.link.map_or(1, |(number, _)| number);
+            world.link = Some((number, asks));
+        }
+        Ok(self.group_link(chat).await?.expect("just made"))
+    }
+
+    async fn renew_link(&self, _: &str) -> Result<()> {
+        if let Some((number, _)) = &mut self.server.world().link {
+            *number += 1;
+        }
+        Ok(())
+    }
+
+    async fn join_asks(&self, _: &str) -> Result<Vec<(String, i64)>> {
+        let asks = self.server.world().knocks.clone();
+        Ok(asks.into_iter().map(|who| (who, 1)).collect())
+    }
+
+    async fn answer_ask(&self, _: &str, user: &str, _accept: bool) -> Result<()> {
+        self.server.world().knocks.retain(|who| who != user);
         Ok(())
     }
 

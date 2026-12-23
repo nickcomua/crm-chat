@@ -10,11 +10,13 @@
 //! - `archive`: the archive a phone makes of its messages.
 //! - `asks`: strangers let in or turned down, and blocking.
 //! - `calls`: the lines about calls.
+//! - `care`: a group as its admins see it.
 //! - `client`: a thread per account on which presage runs (its futures stay
 //!   on one thread).
 //! - `contacts`: contacts sent in a message.
 //! - `convert`: Signal's messages to and from the kit's.
 //! - `erase`: deleting for this account only, messages and whole chats.
+//! - `folders`: chat folders, and notes on people.
 //! - `groups`: changing a group.
 //! - `history`: the older messages a phone passes on when it links this
 //!   device.
@@ -42,6 +44,8 @@ mod asks;
 #[cfg(feature = "agpl-signal")]
 mod calls;
 #[cfg(feature = "agpl-signal")]
+mod care;
+#[cfg(feature = "agpl-signal")]
 mod client;
 #[cfg(feature = "agpl-signal")]
 mod contacts;
@@ -49,6 +53,8 @@ mod contacts;
 mod convert;
 #[cfg(feature = "agpl-signal")]
 mod erase;
+#[cfg(feature = "agpl-signal")]
+mod folders;
 #[cfg(feature = "agpl-signal")]
 mod groups;
 #[cfg(feature = "agpl-signal")]

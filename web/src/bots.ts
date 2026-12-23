@@ -179,9 +179,8 @@ export const openedBotChat = ($: Step, chatId: string): Step => {
     model.fixturePreview ||
     account === undefined ||
     (kind !== 'Dialog' && kind !== 'Group') ||
-    !canInChat(model, chatId, 'bots') ||
-    // Asked for once a command is begun.
-    canInChat(model, chatId, 'runCommands')
+    // Where commands are run, they are asked for once one is begun.
+    !canInChat(model, chatId, 'startBots')
   ) {
     return $
   }

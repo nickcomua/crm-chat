@@ -4,10 +4,10 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use crm_chat_core::{
-    Activity, BioRule, ChatProfile, Contact, ContactMatch, DetailChange, DeviceList, Entity,
-    GroupRules, LinkPreview, MediaKind, MemberPage, MemberRight, Named, Network, OwnDetails,
-    Person, PersonAction, PhotoPage, PostPage, Role, Sender, SimCard, StickerPack, StickerSpec,
-    Story, StoryAuthor, WriteRule,
+    Activity, BioRule, ChatProfile, Contact, ContactMatch, DetailChange, DeviceList, EditRule,
+    Entity, FolderRules, GroupRules, InviteLink, LinkPreview, MediaKind, MemberFilter, MemberPage,
+    MemberRight, Named, Network, OwnDetails, Person, PersonAction, PhotoPage, PostPage, Role,
+    Sender, SimCard, StickerPack, StickerSpec, Story, StoryAuthor, WriteRule,
 };
 pub use crm_chat_network::async_trait;
 use crm_chat_network::paste::Wanted;
@@ -70,6 +70,12 @@ pub struct Features {
     pub delete: Option<DeleteScope>,
     pub typing: bool,
     pub mute: bool,
+    /// A mute can end by itself ([`Client::mute_for`]).
+    pub mute_for: bool,
+    /// It is known who gave each reaction.
+    pub who_reacted: bool,
+    /// The times offered for [`Client::set_timer`], in seconds.
+    pub timers: &'static [i32],
     pub archive: bool,
     pub read_receipts: bool,
     pub delivery_receipts: bool,
@@ -100,6 +106,9 @@ pub struct Features {
     pub link_hosts: &'static [&'static str],
     /// Groups have admins, who say what the rest may do.
     pub moderation: bool,
+    /// What a group's people are, its name, its link and those who ask to
+    /// come in can be looked after ([`crate::care`]).
+    pub group_care: bool,
     /// Not everyone may write in every group ([`Client::write_rule`]).
     pub write_rules: bool,
     /// People can be found, befriended and written to.
@@ -110,6 +119,11 @@ pub struct Features {
     pub photos: bool,
     /// The account's own photos, and a group's, can be set and deleted.
     pub own_photos: bool,
+    /// Chats are sorted into folders ([`crate::folders`]).
+    pub folders: bool,
+    /// The groups shared with a person are known, and the account can keep
+    /// a note on them, which [`Client::profile`] tells.
+    pub related: bool,
     /// The account's own bio can be changed, to one this rule takes.
     pub own_bio: Option<BioRule>,
     /// Where the account is logged in can be seen.
@@ -150,6 +164,9 @@ impl Features {
         delete: None,
         typing: false,
         mute: false,
+        mute_for: false,
+        who_reacted: false,
+        timers: &[86_400, 604_800, 2_678_400],
         archive: false,
         read_receipts: false,
         delivery_receipts: false,
@@ -165,11 +182,14 @@ impl Features {
         invites: false,
         link_hosts: &[],
         moderation: false,
+        group_care: false,
         write_rules: false,
         people: false,
         match_contacts: false,
         photos: false,
         own_photos: false,
+        folders: false,
+        related: false,
         own_bio: None,
         devices: false,
         own_details: false,
@@ -429,6 +449,12 @@ pub trait Client: Send + Sync {
         Err(Error::new("Chats cannot be muted here"))
     }
 
+    /// Mutes the chat for so many seconds from now; the client ends it here.
+    async fn mute_for(&self, chat: &str, seconds: u32) -> Result<()> {
+        let _ = (chat, seconds);
+        Err(Error::unsupported(v::MUTE_FOR))
+    }
+
     async fn set_archived(&self, chat: &str, archived: bool) -> Result<()> {
         let _ = (chat, archived);
         Err(Error::new("Chats cannot be archived here"))
@@ -505,6 +531,39 @@ pub trait Client: Send + Sync {
     async fn set_timer(&self, chat: &str, after: u32) -> Result<()> {
         let _ = (chat, after);
         Err(Error::unsupported(v::AUTO_DELETE))
+    }
+
+    /// Changes the folder with this key, or makes one for `None`; answers
+    /// its key. The chats in the rules are the client's own ids. The hub is
+    /// told ([`Hub::set_folders`]), here and in the two below.
+    async fn save_folder(&self, key: Option<&str>, rules: &FolderRules) -> Result<String> {
+        let _ = (key, rules);
+        Err(Error::unsupported(v::EDIT_FOLDERS))
+    }
+
+    /// The chats in it stay.
+    async fn delete_folder(&self, key: &str) -> Result<()> {
+        let _ = key;
+        Err(Error::unsupported(v::EDIT_FOLDERS))
+    }
+
+    /// All the folders, in their new order.
+    async fn order_folders(&self, keys: &[String]) -> Result<()> {
+        let _ = keys;
+        Err(Error::unsupported(v::EDIT_FOLDERS))
+    }
+
+    /// The groups the other side of a private chat is in too, as chats.
+    async fn common_groups(&self, chat: &str) -> Result<Vec<String>> {
+        let _ = chat;
+        Err(Error::unsupported(v::RELATED))
+    }
+
+    /// The account's own note on the other side of a private chat; ""
+    /// removes it.
+    async fn set_note(&self, chat: &str, text: &str) -> Result<()> {
+        let _ = (chat, text);
+        Err(Error::unsupported(v::RELATED))
     }
 
     /// The account's contacts on this network.
@@ -595,6 +654,60 @@ pub trait Client: Send + Sync {
     async fn set_refused(&self, chat: &str, refused: &[MemberRight]) -> Result<()> {
         let _ = (chat, refused);
         Err(Error::unsupported(v::MODERATION))
+    }
+
+    /// A group's people and what each is, those of `filter` at least; the
+    /// banned ones only where they are asked for.
+    async fn roster(&self, chat: &str, filter: MemberFilter) -> Result<Vec<(String, Role)>> {
+        let _ = (chat, filter);
+        Err(Error::unsupported(v::MEMBERS))
+    }
+
+    /// What this account is in the group.
+    async fn own_role(&self, chat: &str) -> Result<Role> {
+        let _ = chat;
+        Err(Error::unsupported(v::MEMBERS))
+    }
+
+    /// What this account may change of the group.
+    async fn edit_rule(&self, chat: &str) -> Result<EditRule> {
+        let _ = chat;
+        Err(Error::unsupported(v::EDIT_CHAT))
+    }
+
+    async fn set_title(&self, chat: &str, title: &str) -> Result<()> {
+        let _ = (chat, title);
+        Err(Error::unsupported(v::EDIT_CHAT))
+    }
+
+    /// The group's link, where it lets people in now.
+    async fn group_link(&self, chat: &str) -> Result<Option<InviteLink>> {
+        let _ = chat;
+        Err(Error::unsupported(v::INVITE_LINKS))
+    }
+
+    /// Has the group's link let people in, making one where there is none;
+    /// `asks`: an admin lets each one in.
+    async fn rule_link(&self, chat: &str, asks: bool) -> Result<InviteLink> {
+        let _ = (chat, asks);
+        Err(Error::unsupported(v::INVITE_LINKS))
+    }
+
+    /// Another link in the place of the group's, which ends.
+    async fn renew_link(&self, chat: &str) -> Result<()> {
+        let _ = chat;
+        Err(Error::unsupported(v::INVITE_LINKS))
+    }
+
+    /// Who asks to come in, and since when (Unix seconds).
+    async fn join_asks(&self, chat: &str) -> Result<Vec<(String, i64)>> {
+        let _ = chat;
+        Err(Error::unsupported(v::INVITE_LINKS))
+    }
+
+    async fn answer_ask(&self, chat: &str, user: &str, accept: bool) -> Result<()> {
+        let _ = (chat, user, accept);
+        Err(Error::unsupported(v::INVITE_LINKS))
     }
 
     /// What this account may write in the chat.

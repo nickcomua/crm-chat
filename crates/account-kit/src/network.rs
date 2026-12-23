@@ -3,15 +3,17 @@
 
 use crm_chat_core::{
     Account, Activity, AuthStep, ChatPreview, Connection, FoundChat, FoundMessage, LiveEvent,
-    MediaKind, Message, MessageActions, PushAddress, SendOptions, Sender, StickerSpec, Upload,
+    MediaKind, Mentionable, Message, MessageActions, PushAddress, Reactor, ReactorPage,
+    SendOptions, Sender, SharedPage, StickerSpec, Upload,
 };
 use crm_chat_network::{
-    async_trait, Albums, Archive, AutoDelete, BlockedList, CarrierTexts, Contacts, DeleteChats,
-    Deletes, Devices, Edits, Error, Forwards, GroupAdmin, GroupMembers, Joining, Jump, LoginInput,
-    LoginKind, LoginMethod, LoginPage, MarkUnread, Markup, MatchContacts, MessagePins, Moderation,
-    Mute, Network, OwnBio, OwnPhotos, OwnProfile, People, PhoneBook, PinChats, Polls, Posts,
-    ProfilePhotos, Profiles, Requests, Resend, Result, SavedMessages, Search, SimCards, Stickers,
-    Stories, Typing, WindowLogin, WriteRules,
+    async_trait, user_id, Albums, Archive, AutoDelete, BlockedList, CarrierTexts, Contacts,
+    DeleteChats, Deletes, Devices, EditChat, EditFolders, Edits, Error, Forwards, GroupAdmin,
+    GroupMembers, InviteLinks, Joining, Jump, LoginInput, LoginKind, LoginMethod, LoginPage,
+    MarkUnread, Markup, MatchContacts, Members, MessagePins, Moderation, Mute, NamePeople, Network,
+    OwnBio, OwnPhotos, OwnProfile, People, PhoneBook, PinChats, Polls, Posts, ProfilePhotos,
+    Profiles, Related, Requests, Resend, Result, SavedMessages, Search, SimCards, Stickers,
+    Stories, Typing, WhoReacted, WindowLogin, WriteRules,
 };
 
 use crate::accounts::{local, valid_id, Accounts};
@@ -358,6 +360,34 @@ impl<P: Protocol> Network for Accounts<P> {
         self.protocol.features().write_rules.then_some(self as _)
     }
 
+    fn edit_folders(&self) -> Option<&dyn EditFolders> {
+        self.protocol.features().folders.then_some(self as _)
+    }
+
+    fn related(&self) -> Option<&dyn Related> {
+        self.protocol.features().related.then_some(self as _)
+    }
+
+    fn members_of(&self) -> Option<&dyn Members> {
+        self.protocol.features().group_care.then_some(self as _)
+    }
+
+    fn edit_chat(&self) -> Option<&dyn EditChat> {
+        self.protocol.features().group_care.then_some(self as _)
+    }
+
+    fn invites(&self) -> Option<&dyn InviteLinks> {
+        self.protocol.features().group_care.then_some(self as _)
+    }
+
+    fn name_people(&self) -> Option<&dyn NamePeople> {
+        self.protocol.features().mentions.then_some(self as _)
+    }
+
+    fn reactors(&self) -> Option<&dyn WhoReacted> {
+        self.protocol.features().who_reacted.then_some(self as _)
+    }
+
     fn people(&self) -> Option<&dyn People> {
         self.protocol.features().people.then_some(self as _)
     }
@@ -506,6 +536,34 @@ impl<P: Protocol> MessagePins for Accounts<P> {
         let message = Self::sent(&live, local(id, chat_id)?, message)?;
         live.client.pin_message(&message, pinned).await
     }
+
+    fn many_pins(&self) -> bool {
+        true
+    }
+
+    /// All of them at once: there are few.
+    async fn pinned_messages(
+        &self,
+        id: &str,
+        chat_id: &str,
+        from: Option<&str>,
+    ) -> Result<SharedPage> {
+        let live = self.live(id)?;
+        let row = live.hub.find_chat(local(id, chat_id)?)?;
+        let mut messages = Vec::new();
+        for pin in row.iter().flat_map(|row| row.pins.iter().rev()) {
+            if let Some(message) = live.hub.find_message(local(id, chat_id)?, pin)? {
+                messages.push(live.hub.showing(&message)?);
+            }
+        }
+        if from.is_some() {
+            messages.clear();
+        }
+        Ok(SharedPage {
+            messages,
+            next: None,
+        })
+    }
 }
 
 #[async_trait]
@@ -514,6 +572,10 @@ impl<P: Protocol> AutoDelete for Accounts<P> {
         let live = self.live(id)?;
         let after = u32::try_from(seconds).unwrap_or(0);
         live.client.set_timer(local(id, chat_id)?, after).await
+    }
+
+    fn auto_delete_times(&self) -> &'static [i32] {
+        self.protocol.features().timers
     }
 }
 
@@ -524,6 +586,91 @@ impl<P: Protocol> Mute for Accounts<P> {
         let chat = local(id, chat_id)?;
         live.client.set_muted(chat, muted).await?;
         live.hub.chat(chat, |row| row.muted = muted)
+    }
+
+    fn for_a_time(&self) -> bool {
+        self.protocol.features().mute_for
+    }
+
+    async fn mute_for(&self, id: &str, chat_id: &str, seconds: u32) -> Result<()> {
+        let live = self.live(id)?;
+        let chat = local(id, chat_id)?;
+        live.client.mute_for(chat, seconds).await?;
+        live.hub.chat(chat, |row| row.muted = seconds > 0)
+    }
+}
+
+#[async_trait]
+impl<P: Protocol> NamePeople for Accounts<P> {
+    async fn mentionable(&self, id: &str, chat_id: &str, query: &str) -> Result<Vec<Mentionable>> {
+        let live = self.live(id)?;
+        let chat = local(id, chat_id)?;
+        let query = query.trim().to_lowercase();
+        let people = live.client.members(chat).await?.unwrap_or_default();
+        let begins = |name: &str| {
+            let name = name.to_lowercase();
+            name.starts_with(&query) || name.split_whitespace().any(|word| word.starts_with(&query))
+        };
+        let named = people.into_iter().filter(|one| !one.name.trim().is_empty());
+        let mut found: Vec<Sender> = named.filter(|one| begins(&one.name)).collect();
+        found.sort_by_key(|one| one.name.to_lowercase());
+        found.truncate(FOUND);
+        let ids: Vec<String> = found
+            .iter()
+            .map(|one| user_id(&one.id).to_owned())
+            .collect();
+        let known = live.hub.members(&ids)?.into_iter();
+        Ok(found
+            .into_iter()
+            .zip(known)
+            .map(|(one, known)| Mentionable {
+                insert: format!("@{}", one.name),
+                user: one.id,
+                name: one.name,
+                username: String::new(),
+                photo: known.person.photo,
+            })
+            .collect())
+    }
+}
+
+/// From what this device keeps of the message.
+#[async_trait]
+impl<P: Protocol> WhoReacted for Accounts<P> {
+    async fn who_reacted(
+        &self,
+        id: &str,
+        chat_id: &str,
+        message_id: &str,
+        emoji: Option<&str>,
+        _from: Option<&str>,
+    ) -> Result<ReactorPage> {
+        let live = self.live(id)?;
+        let message = live
+            .hub
+            .find_message(local(id, chat_id)?, message_id)?
+            .ok_or_else(|| Error::new("The message is not there any more"))?;
+        let given = message.reactions.iter().rev();
+        let given: Vec<_> = given
+            .filter(|one| emoji.is_none_or(|emoji| emoji == one.emoji))
+            .collect();
+        let ids: Vec<String> = given.iter().map(|one| one.who.clone()).collect();
+        let known = live.hub.members(&ids)?.into_iter().zip(&given);
+        let people: Vec<Reactor> = known
+            .map(|(known, one)| Reactor {
+                id: format!("user:{}", one.who),
+                name: known.person.name,
+                photo: known.person.photo,
+                emoji: one.emoji.clone(),
+                custom: None,
+                date: 0,
+            })
+            .collect();
+        Ok(ReactorPage {
+            total: i32::try_from(people.len()).unwrap_or(i32::MAX),
+            people,
+            next: None,
+        })
     }
 }
 

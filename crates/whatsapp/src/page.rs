@@ -974,7 +974,6 @@ impl Accounts {
     ) -> Result<core::AuthStep, String> {
         let options = Options {
             pair_phone: Some(whole_number(phone)?),
-            ..Options::default()
         };
         let live = self.start_with(id, options).await?;
         lock(&live.login).by_code = true;

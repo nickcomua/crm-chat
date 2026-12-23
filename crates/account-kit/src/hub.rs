@@ -16,6 +16,7 @@ use crm_chat_network::{Error, Result};
 use tokio::sync::{watch, Notify};
 
 use crate::files::{private_dir, safe_name};
+use crate::folders::{self, Folder};
 use crate::model::{Chat, Media, Message, Reaction, Reply};
 use crate::protocol::Identity;
 use crate::store::Store;
@@ -28,6 +29,7 @@ pub(crate) struct State {
     pub events: VecDeque<LiveEvent>,
     pub connection: Connection,
     pub closed: bool,
+    pub folders: Vec<Folder>,
 }
 
 struct Inner {
@@ -42,6 +44,8 @@ struct Inner {
     hidden: watch::Sender<bool>,
 }
 
+/// What the store keeps [`Hub::folders`] under.
+const FOLDERS: &str = "folders";
 /// What the store keeps [`Hub::hidden`] under.
 const HIDDEN: &str = "stays hidden";
 
@@ -60,6 +64,9 @@ impl Hub {
             });
             store.put_message(&message)?;
         }
+        let folders = store.kept(FOLDERS)?;
+        let folders = folders.and_then(|kept| serde_json::from_str(&kept).ok());
+        let folders = folders.unwrap_or_default();
         let hidden = store.kept(HIDDEN)?.is_some_and(|kept| kept == "1");
         Ok(Self(Arc::new(Inner {
             account: account.to_owned(),
@@ -70,6 +77,7 @@ impl Hub {
                 events: VecDeque::new(),
                 connection: Connection::Connecting,
                 closed: false,
+                folders,
             }),
             notify: Notify::new(),
             pacer: OnceLock::new(),
@@ -117,7 +125,7 @@ impl Hub {
         self.0.notify.notify_waiters();
     }
 
-    fn page_id(&self, chat: &str) -> String {
+    pub(crate) fn page_id(&self, chat: &str) -> String {
         format!("{}:{chat}", self.0.account)
     }
 
@@ -217,6 +225,32 @@ impl Hub {
 
     pub fn chats(&self) -> Result<Vec<Chat>> {
         self.state().store.chats()
+    }
+
+    /// The account's folders, in its order.
+    pub fn folders(&self) -> Vec<Folder> {
+        self.state().folders.clone()
+    }
+
+    /// All the account's folders, in its order: as the network has them now.
+    pub fn set_folders(&self, folders: Vec<Folder>) -> Result<()> {
+        let mut state = self.state();
+        if state.folders == folders {
+            return Ok(());
+        }
+        let kept = serde_json::to_string(&folders);
+        let kept = kept.map_err(|error| Error::new(error.to_string()))?;
+        state.store.keep(FOLDERS, &kept)?;
+        self.emit(&mut state, shown_folders(&folders));
+        let old = std::mem::replace(&mut state.folders, folders);
+        for chat in state.store.chats()?.iter().filter(|chat| chat.listed()) {
+            let preview = self.preview(&state, chat)?;
+            let waits = preview.unread > 0 || chat.marked_unread;
+            if folders::of_chat(&old, chat, waits) != preview.folders {
+                self.emit(&mut state, LiveEvent::Preview { preview });
+            }
+        }
+        Ok(())
     }
 
     /// People of a group as this device knows them: their names and
@@ -752,6 +786,9 @@ impl Hub {
             events.push(LiveEvent::Connection {
                 state: state.connection,
             });
+            if !state.folders.is_empty() {
+                events.push(shown_folders(&state.folders));
+            }
         }
         events.extend(state.events.drain(..));
         Ok(events)
@@ -807,7 +844,7 @@ impl Hub {
             // Seconds, as the other networks' rows, which share the list.
             order: (at / 1000).max(1).to_string(),
             muted: chat.muted,
-            folders: Vec::new(),
+            folders: folders::of_chat(&state.folders, chat, unread > 0 || chat.marked_unread),
             marked_unread: chat.marked_unread,
             read_outbox: ReadMark::until(chat.read_out / 1000),
             auto_delete: chat.timer,
@@ -923,6 +960,12 @@ impl Hub {
             text,
             quoted: false,
         })
+    }
+}
+
+fn shown_folders(folders: &[Folder]) -> LiveEvent {
+    LiveEvent::Folders {
+        folders: folders.iter().map(Folder::shown).collect(),
     }
 }
 

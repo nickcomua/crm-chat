@@ -20,10 +20,10 @@ use crm_chat_account_kit::{
     Outgoing, Protocol, Sent,
 };
 use crm_chat_core::{
-    Activity, BioRule, ChatProfile, Contact, ContactMatch, DetailChange, DeviceList, Entity,
-    GroupRules, MediaKind, MemberPage, MemberRight, MemberRole, Named, OwnDetails, Person,
-    PersonAction, PhotoPage, Role, Sender, ServiceEvent, StickerPack, StickerSpec, Story,
-    StoryAuthor, WriteRule,
+    Activity, BioRule, ChatProfile, Contact, ContactMatch, DetailChange, DeviceList, EditRule,
+    Entity, FolderRules, GroupRules, InviteLink, MediaKind, MemberFilter, MemberPage, MemberRight,
+    MemberRole, Named, OwnDetails, Person, PersonAction, PhotoPage, Role, Sender, ServiceEvent,
+    StickerPack, StickerSpec, Story, StoryAuthor, WriteRule,
 };
 use crm_chat_network::{Error, LoginKind, LoginMethod, Markup, Result};
 use futures::future::LocalBoxFuture;
@@ -119,7 +119,14 @@ static FEATURES: Features = Features {
     groups: true,
     invites: true,
     link_hosts: &["signal.group", "sgnl:"],
+    folders: true,
+    related: true,
     moderation: true,
+    group_care: true,
+    mute_for: true,
+    who_reacted: true,
+    // As Signal's own apps offer.
+    timers: &[30, 300, 3_600, 28_800, 86_400, 604_800, 2_419_200],
     write_rules: true,
     stories: true,
     stickers: Some(StickerSpec::SIGNAL),
@@ -491,6 +498,11 @@ impl Client for SignalClient {
             .await
     }
 
+    async fn mute_for(&self, chat: &str, seconds: u32) -> Result<()> {
+        let until = chrono::Utc::now().timestamp_millis() + i64::from(seconds) * 1000;
+        self.share(chat, Change::Muted(until)).await
+    }
+
     async fn set_archived(&self, chat: &str, archived: bool) -> Result<()> {
         self.share(chat, Change::Archived(archived)).await
     }
@@ -657,6 +669,90 @@ impl Client for SignalClient {
             .await
     }
 
+    async fn save_folder(&self, key: Option<&str>, rules: &FolderRules) -> Result<String> {
+        let (key, rules) = (key.map(str::to_owned), rules.clone());
+        self.on(move |worker| async move { worker.save_folder(key, rules).await })
+            .await
+    }
+
+    async fn delete_folder(&self, key: &str) -> Result<()> {
+        let key = key.to_owned();
+        self.on(move |worker| async move { worker.delete_folder(&key).await })
+            .await
+    }
+
+    async fn order_folders(&self, keys: &[String]) -> Result<()> {
+        let keys = keys.to_vec();
+        self.on(move |worker| async move { worker.order_folders(&keys).await })
+            .await
+    }
+
+    async fn common_groups(&self, chat: &str) -> Result<Vec<String>> {
+        let chat = chat.to_owned();
+        self.on(move |worker| async move { worker.common_groups(&chat).await })
+            .await
+    }
+
+    async fn set_note(&self, chat: &str, text: &str) -> Result<()> {
+        let (chat, text) = (chat.to_owned(), text.to_owned());
+        self.on(move |worker| async move { worker.set_note(&chat, &text).await })
+            .await
+    }
+
+    async fn roster(&self, chat: &str, filter: MemberFilter) -> Result<Vec<(String, Role)>> {
+        let chat = chat.to_owned();
+        self.on(move |worker| async move { worker.roster(&chat, filter).await })
+            .await
+    }
+
+    async fn own_role(&self, chat: &str) -> Result<Role> {
+        let chat = chat.to_owned();
+        self.on(move |worker| async move { worker.own_role(&chat).await })
+            .await
+    }
+
+    async fn edit_rule(&self, chat: &str) -> Result<EditRule> {
+        let chat = chat.to_owned();
+        self.on(move |worker| async move { worker.edit_rule(&chat).await })
+            .await
+    }
+
+    async fn set_title(&self, chat: &str, title: &str) -> Result<()> {
+        let (chat, title) = (chat.to_owned(), title.to_owned());
+        self.on(move |worker| async move { worker.set_title(&chat, &title).await })
+            .await
+    }
+
+    async fn group_link(&self, chat: &str) -> Result<Option<InviteLink>> {
+        let chat = chat.to_owned();
+        self.on(move |worker| async move { worker.group_link(&chat).await })
+            .await
+    }
+
+    async fn rule_link(&self, chat: &str, asks: bool) -> Result<InviteLink> {
+        let chat = chat.to_owned();
+        self.on(move |worker| async move { worker.rule_link(&chat, asks).await })
+            .await
+    }
+
+    async fn renew_link(&self, chat: &str) -> Result<()> {
+        let chat = chat.to_owned();
+        self.on(move |worker| async move { worker.renew_link(&chat).await })
+            .await
+    }
+
+    async fn join_asks(&self, chat: &str) -> Result<Vec<(String, i64)>> {
+        let chat = chat.to_owned();
+        self.on(move |worker| async move { worker.join_asks(&chat).await })
+            .await
+    }
+
+    async fn answer_ask(&self, chat: &str, user: &str, accept: bool) -> Result<()> {
+        let (chat, user) = (chat.to_owned(), user.to_owned());
+        self.on(move |worker| async move { worker.answer_ask(&chat, &user, accept).await })
+            .await
+    }
+
     async fn write_rule(&self, chat: &str) -> Result<WriteRule> {
         let chat = chat.to_owned();
         self.on(move |worker| async move { worker.write_rule(&chat).await })
@@ -764,7 +860,12 @@ impl Client for SignalClient {
         let chat = chat.to_owned();
         self.on(move |worker| async move {
             let Thread::Group(key) = worker.thread(&chat)? else {
-                return Ok(ChatProfile::default());
+                let common = worker.common_groups(&chat).await?.len();
+                return Ok(ChatProfile {
+                    note: phone::note(&worker.hub, &chat),
+                    common: i32::try_from(common).unwrap_or(i32::MAX),
+                    ..ChatProfile::default()
+                });
             };
             let group = worker.store.group(key).await;
             let group = group.map_err(|error| Error::new(error.to_string()))?;
@@ -1451,6 +1552,7 @@ impl Worker {
     pub(crate) async fn people(&self) -> Result<()> {
         let failed = |error: StoreError| Error::new(error.to_string());
         let mut contacts = Vec::new();
+        let nicknames = phone::nicknames(&self.hub);
         for contact in self.store.contacts().await.map_err(failed)?.flatten() {
             let id = ServiceId::from(Aci::from(contact.uuid));
             let key = self.store.profile_key(&id).await.map_err(failed)?;
@@ -1469,7 +1571,9 @@ impl Worker {
                 )?;
             }
             let named = profile.as_ref().and_then(|p| p.name.as_ref());
+            let row = chat_id(&Thread::Contact(id));
             let title = [
+                nicknames.get(&row).cloned().unwrap_or_default(),
                 contact.name.clone(),
                 named.map(ToString::to_string).unwrap_or_default(),
                 contact
