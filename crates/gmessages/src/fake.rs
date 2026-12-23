@@ -321,8 +321,11 @@ impl Fake {
 
     // The test's hand on the phone.
 
+    /// The phone has this conversation now, in place of an older state of it.
     pub fn have(&self, conversation: wire::Conversation) {
-        self.world().conversations.push(conversation);
+        let mut world = self.world();
+        world.conversations.retain(|one| one.id != conversation.id);
+        world.conversations.push(conversation);
     }
 
     pub fn had(&self, text: wire::Text) {

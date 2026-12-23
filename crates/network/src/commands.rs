@@ -798,12 +798,15 @@ async fn call(n: &dyn Network, command: &str, a: &Args<'_>) -> Result<Value> {
                 .await?,
         ),
         "add_member" => {
-            let (id, chat, user) = (a.id()?, a.chat()?, a.text("userId")?);
             match n.joining() {
-                Some(joining) => joining.add_member(&id, &chat, &user).await?,
+                Some(joining) => {
+                    joining
+                        .add_member(&a.id()?, &a.chat()?, &a.text("userId")?)
+                        .await?
+                }
                 None => {
                     has(n.group_admin(), v::GROUP_ADMIN)?
-                        .add_to_group(&id, &chat, &user)
+                        .add_to_group(&a.id()?, &a.chat()?, &a.text("userId")?)
                         .await?
                 }
             }
