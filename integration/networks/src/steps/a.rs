@@ -883,9 +883,16 @@ fn searched_for(w: &World, query: &str, from_b: bool) -> Vec<String> {
         .collect()
 }
 
-/// A real network's search finds a message a few seconds after it was
-/// sent: searches again until it finds all of `texts`, then takes what it
-/// finds.
+/// How long a network may take to find a message it was just sent (Discord
+/// took more than half a minute, live).
+const INDEXED: Duration = Duration::from_secs(120);
+/// The longest wait between two searches. Discord refuses more than a few in
+/// a row.
+const SEARCH_AGAIN: Duration = Duration::from_secs(8);
+
+/// A real network's search finds a message some time after it was sent:
+/// searches again, less and less often, until it finds all of `texts` or
+/// [`INDEXED`] is over, then takes what it finds.
 async fn search_settled<F, Fut>(
     w: &World,
     texts: &[String],
@@ -895,18 +902,20 @@ where
     F: Fn() -> Fut,
     Fut: std::future::Future<Output = Result<Vec<(String, crm_chat_core::Message)>>>,
 {
-    let settled = eventually!(crate::world::ARRIVAL, {
-        let found = search().await?;
-        let missing = texts
-            .iter()
-            .filter(|text| !found.iter().any(|(_, m)| w.is(&m.text, text)))
-            .count();
-        ensure!(missing == 0, "{missing} not found yet");
-        Ok(found)
-    });
-    match settled {
-        Ok(found) => Ok(found),
-        Err(_) => search().await,
+    let deadline = Instant::now() + INDEXED;
+    let mut wait = Duration::from_secs(1);
+    loop {
+        let answer = search().await;
+        let all = answer.as_ref().is_ok_and(|found| {
+            texts
+                .iter()
+                .all(|text| found.iter().any(|(_, m)| w.is(&m.text, text)))
+        });
+        if all || Instant::now() >= deadline {
+            return answer;
+        }
+        tokio::time::sleep(wait).await;
+        wait = (wait * 2).min(SEARCH_AGAIN);
     }
 }
 
