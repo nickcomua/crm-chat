@@ -432,6 +432,27 @@ export const canSubmit = (panel: Aside): boolean =>
   (panel._tag !== 'Thread' ||
     (panel.name.trim() !== '' && (!panel.post || panel.text.trim() !== '')))
 
+/**
+ * The note on someone is another one than was read. The open panel shows
+ * it, but for what the person wrote there.
+ */
+export const noteChanged = (
+  $: Step,
+  accountId: string,
+  { user, text }: { readonly user: string; readonly text: string },
+): Step =>
+  change($, 'Note', panel =>
+    panel.accountId !== accountId || panel.user !== user
+      ? panel
+      : panel.status === 'Loading'
+        ? { ...panel, ...loaded, text, was: text }
+        : {
+            ...panel,
+            was: text,
+            text: panel.text === panel.was ? text : panel.text,
+          },
+  )
+
 const submit = ($: Step, panel: Aside): Step => {
   switch (panel._tag) {
     case 'Status':
@@ -706,6 +727,7 @@ export const asideUpdates = (steps: Steps) => ({
       user,
       title: name,
       text: '',
+      was: '',
     })
     return $.model.fixturePreview
       ? next
@@ -714,7 +736,7 @@ export const asideUpdates = (steps: Steps) => ({
   LoadedNote: ($: Step, { user, text }: Of<'LoadedNote'>): Step =>
     change($, 'Note', panel =>
       panel.user === user && panel.status === 'Loading'
-        ? { ...panel, ...loaded, text }
+        ? { ...panel, ...loaded, text, was: text }
         : panel,
     ),
   OpenedOwnName: ($: Step, { chatId, title }: Of<'OpenedOwnName'>): Step => {

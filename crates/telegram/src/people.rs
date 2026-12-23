@@ -467,13 +467,19 @@ impl Client {
     }
 
     /// What this account wrote about someone, for itself; "" for nothing.
+    /// TDLib answers with what it kept, however old, and asks Telegram
+    /// behind it (`UserManager::load_user_full`): after a start that may be
+    /// a note since removed. `updateUserFullInfo` then sets it right.
     pub async fn person_note(&self, id: &str, user: &str) -> Result<String, String> {
         let client_id = self.ready_client(id)?;
+        let user = noted(user)?;
+        self.shared.told.asks_note(client_id, user);
         let enums::UserFullInfo::UserFullInfo(full) =
-            functions::get_user_full_info(noted(user)?, client_id)
+            functions::get_user_full_info(user, client_id)
                 .await
                 .map_err(public_error)?;
-        Ok(full.note.map(|note| note.text).unwrap_or_default())
+        let note = full.note.map(|note| note.text).unwrap_or_default();
+        Ok(self.shared.told.note_answered(client_id, user, note))
     }
 
     pub async fn set_person_note(&self, id: &str, user: &str, text: &str) -> Result<(), String> {

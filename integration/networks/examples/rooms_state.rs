@@ -140,11 +140,13 @@ async fn state(net: &dyn crm_chat_network::Network, direct: &str, channel: &str)
         .person_of_chat(&id, direct)
         .await?
         .ok_or_else(|| anyhow!("the network does not say who B is"))?;
-    let note = net
+    let notes = net
         .person_notes()
-        .ok_or_else(|| anyhow!("the network has no notes on people"))?
-        .person_note(&id, &b.user)
-        .await?;
+        .ok_or_else(|| anyhow!("the network has no notes on people"))?;
+    // The first answer may be what the client kept from its last run.
+    notes.person_note(&id, &b.user).await?;
+    tokio::time::sleep(Duration::from_secs(10)).await;
+    let note = notes.person_note(&id, &b.user).await?;
     let message = net
         .message_pins()
         .ok_or_else(|| anyhow!("the network has no pinMessages"))?

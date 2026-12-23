@@ -747,6 +747,8 @@ export const LiveEvent = UiSchema.TaggedEnum({
   },
   Connection: { state: Connection },
   Folders: { folders: Schema.Array(Folder) },
+  // The account's note on someone is another one than was read (aside.ts).
+  PersonNote: { user: Schema.String, text: Schema.String },
   Pinned: {
     chatId: Schema.String,
     messageId: Schema.String,

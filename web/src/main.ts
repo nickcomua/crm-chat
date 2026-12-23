@@ -3407,6 +3407,8 @@ const applyLive = (
     }
     case 'Contacts':
       return AddressBook.readAccountBook($, accountId)
+    case 'PersonNote':
+      return AsidePanels.noteChanged($, accountId, event)
     case 'Trouble':
       return $.evolve({
         trouble: trouble => ({ ...trouble, [accountId]: event.text }),

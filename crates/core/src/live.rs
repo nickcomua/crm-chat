@@ -140,6 +140,9 @@ pub enum LiveEvent {
         #[serde(skip_serializing_if = "Option::is_none")]
         page: Option<String>,
     },
+    /// The account's own note on someone (`PersonNotes`) is another one than
+    /// was read: changed on another device, or the first answer was old.
+    PersonNote { user: String, text: String },
     /// The contacts of the phone the account is on changed (`phoneBook`).
     Contacts,
     /// How far a download or upload is: `done` of `total` bytes.
