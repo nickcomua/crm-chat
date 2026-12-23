@@ -231,6 +231,7 @@ test('an old note is set right in the open panel, but for what is written', () =
     s.send(Message.ClosedAside())
     // Told before the answer, which is then the older one.
     s.send(Message.OpenedNote({ chatId: 'a:b' }))
+    s.keepPending(LoadNote)
     told('a', '20', 'New')
     s.resolve(LoadNote, Message.LoadedNote({ user: '20', text: 'Old' }))
     expect(panel()).toMatchObject({ text: 'New', status: 'Loaded' })
