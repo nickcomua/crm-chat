@@ -3019,9 +3019,9 @@ impl Accounts {
         let mut inner = rt.inner.lock().expect("discord account lock");
         let mut shown: Vec<Message> = messages
             .iter()
-            .map(|message| convert_message(message, target.thread_tag.clone(), &mut inner))
+            .flat_map(|message| convert_message(message, target.thread_tag.clone(), &mut inner))
             .collect();
-        shown.sort_by_key(|message| snowflake::parse_id(&message.id).unwrap_or(0));
+        shown.sort_by_key(|message| snowflake::parse_id(base_id(&message.id)).unwrap_or(0));
         shown
     }
 
@@ -3079,7 +3079,7 @@ impl Accounts {
             .iter()
             .map(|message| FoundMessage {
                 chat_id: format!("{id}:{}", message.chat_id),
-                message: convert_message(message, None, &mut inner),
+                message: convert_message(message, None, &mut inner).remove(0),
             })
             .collect())
     }
