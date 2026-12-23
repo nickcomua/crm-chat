@@ -737,7 +737,7 @@ impl Client for SignalClient {
                 ids.filter(|id| *id != worker.me)
                     .map(|id| Sender {
                         id: format!("user:{id}"),
-                        name: worker.hub.name_of(&id.to_string()).unwrap_or_default(),
+                        name: worker.hub.known_as(&id.to_string()).unwrap_or_default(),
                     })
                     .collect()
             });
@@ -1101,7 +1101,7 @@ impl Worker {
     /// Someone's name, for words about them.
     pub(crate) fn name(&self, who: Uuid) -> String {
         self.hub
-            .name_of(&who.to_string())
+            .known_as(&who.to_string())
             .unwrap_or_else(|| "someone".to_owned())
     }
 
@@ -1114,7 +1114,7 @@ impl Worker {
             self.note_timer(&thread).await?;
         }
         let sender = content.metadata.sender.raw_uuid().to_string();
-        if self.hub.name_of(&sender).is_none() || self.nameless_group(content) {
+        if self.hub.known_as(&sender).is_none() || self.nameless_group(content) {
             // presage fetches a new person's or group's details by itself.
             tokio::time::timeout(PROFILE_WAIT, self.named_soon(&sender))
                 .await
@@ -1138,7 +1138,7 @@ impl Worker {
     async fn named_soon(&self, who: &str) -> Result<()> {
         loop {
             self.people().await?;
-            if self.hub.name_of(who).is_some() {
+            if self.hub.known_as(who).is_some() {
                 return Ok(());
             }
             tokio::time::sleep(Duration::from_millis(500)).await;
@@ -1616,7 +1616,7 @@ impl Worker {
         for who in self.store.changed() {
             let name = self
                 .hub
-                .name_of(&who)
+                .known_as(&who)
                 .unwrap_or_else(|| "someone".to_owned());
             let text = format!("Your safety number with {name} changed: they may have a new phone");
             self.hub.trouble(&text);

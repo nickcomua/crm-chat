@@ -90,7 +90,7 @@ impl Worker {
             let who = who.to_string();
             let row = self.hub.find_chat(&who)?;
             let row = row.unwrap_or_else(|| Chat {
-                title: self.hub.name_of(&who).unwrap_or_default(),
+                title: self.hub.known_as(&who).unwrap_or_default(),
                 ..Chat::new(&who)
             });
             Ok(StoryAuthor {
@@ -103,7 +103,7 @@ impl Worker {
     }
 
     pub(crate) async fn stories_of(&self, user: &str) -> Result<Vec<core::Story>> {
-        let name = |who: Uuid| self.hub.name_of(&who.to_string()).unwrap_or_default();
+        let name = |who: Uuid| self.hub.known_as(&who.to_string()).unwrap_or_default();
         let mut shown = Vec::new();
         for story in self.others_stories().await? {
             let author = Uuid::from(story.sender);

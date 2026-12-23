@@ -945,10 +945,11 @@ async fn capabilities_follow_the_features() {
         vocabulary::SEARCH,
         vocabulary::JUMP,
         vocabulary::RESEND,
+        vocabulary::POLLS,
     ] {
         assert!(has.has(name), "{name}");
     }
-    assert!(!has.has(vocabulary::POLLS) && !has.has(vocabulary::SCHEDULED));
+    assert!(!has.has(vocabulary::SCHEDULED));
 }
 
 /// The network wants the person on its own site first: the account holds

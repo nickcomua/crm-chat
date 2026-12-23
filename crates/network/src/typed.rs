@@ -95,7 +95,9 @@ fn end(run: &str, mark: &str) -> Option<usize> {
             .take_while(|char| mark.starts_with(*char))
             .count();
         let at = at + if mark.len() == 2 { more } else { 0 };
-        if at > 0 && !line[..at].ends_with(char::is_whitespace) {
+        // A row of backticks has no code in it.
+        let empty = mark == "`" && line[..at].bytes().all(|byte| byte == b'`');
+        if at > 0 && !empty && !line[..at].ends_with(char::is_whitespace) {
             return Some(at);
         }
         from = at + mark.len();

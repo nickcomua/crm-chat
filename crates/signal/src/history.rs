@@ -879,7 +879,7 @@ impl Worker {
 
     async fn import(&self, packed: &[u8]) -> Result<usize> {
         let broken = |error: std::io::Error| Error::new(format!("the archive is broken: {error}"));
-        let known = |who: Uuid| self.hub.name_of(&who.to_string());
+        let known = |who: Uuid| self.hub.known_as(&who.to_string());
         let mut reading = Reading::new(self.me, &known);
         let mut waiting = Vec::new();
         let mut count = 0;
@@ -913,7 +913,7 @@ impl Worker {
         self.keep_old(&reading, waiting)?;
         let Reading { tallies, names, .. } = reading;
         for (who, name) in names {
-            if self.hub.name_of(&who.to_string()).is_none() {
+            if self.hub.known_as(&who.to_string()).is_none() {
                 self.hub.person(&who.to_string(), &name)?;
             }
         }

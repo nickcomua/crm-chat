@@ -231,7 +231,7 @@ impl Hub {
         for user in users {
             let person = Person {
                 user: user.clone(),
-                name: self.name_of(user).unwrap_or_else(|| "Someone".to_owned()),
+                name: self.known_as(user).unwrap_or_else(|| "Someone".to_owned()),
                 photo: self.find_file(&format!("person/{user}"))?,
                 relation: if user == self.me() {
                     Relation::Me
@@ -254,10 +254,16 @@ impl Hub {
         self.batch(|batch| batch.person(id, name))
     }
 
-    /// The name of a person, this account's own user among them.
+    /// The name the network gave for a person.
     pub fn name_of(&self, person: &str) -> Option<String> {
-        let known = self.state().store.name(person).ok().flatten();
-        known.or_else(|| (person == self.me()).then(|| self.title().to_owned()))
+        self.state().store.name(person).ok().flatten()
+    }
+
+    /// [`Hub::name_of`], and the account's title for its own user where the
+    /// network gave none.
+    pub fn known_as(&self, person: &str) -> Option<String> {
+        self.name_of(person)
+            .or_else(|| (person == self.me()).then(|| self.title().to_owned()))
     }
 
     /// A message that has just come or been sent from another device.

@@ -199,7 +199,7 @@ impl<P: Protocol> Polls for Accounts<P> {
             if who == live.hub.me() {
                 "You".to_owned()
             } else {
-                live.hub.name_of(who).unwrap_or_default()
+                live.hub.known_as(who).unwrap_or_default()
             }
         };
         Ok(voters.map(name).collect())
