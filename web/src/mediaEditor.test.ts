@@ -15,6 +15,7 @@ import {
   videoEdited,
 } from './mediaEditorView'
 import { untouched } from './pictureEdit'
+import { plainHow } from './sendHow'
 import { DropPictures } from './sendPreviewView'
 
 const photo = new File(['x'], 'a.jpg', { type: 'image/jpeg' })
@@ -57,7 +58,12 @@ const previewing: Model = UiStruct.evolve(initialModel, {
   selectedAccountId: 'a',
   connection: { a: 'Ready' },
   maybeOpenChatId: Option.some('a:1'),
-  sendPreview: Option.some({ chatId: 'a:1', items: [item], caption: '' }),
+  sendPreview: Option.some({
+    chatId: 'a:1',
+    items: [item],
+    caption: '',
+    how: plainHow,
+  }),
 })
 const editing: Model = UiStruct.evolve(previewing, {
   mediaEditor: Option.some(editor),

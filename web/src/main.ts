@@ -50,12 +50,15 @@ import {
   ForwardRun,
   ShelfState,
   emptyShelfState,
+  plainForward,
 } from './across'
 import { ActivityState, noActivity, received } from './activity'
 import { AddressBookState, initialAddressBook } from './addressBookState'
 import * as AddressBook from './addressBookView'
 import * as Lock from './appLock'
 import { AppLock } from './appLockSchema'
+import { mediaOf } from './articleSchema'
+import * as Articles from './articleView'
 import { AttachMenuState } from './attach'
 import * as Attach from './attachMenu'
 import { PlayAudio } from './audioPlayer'
@@ -68,8 +71,10 @@ import {
 import { AutoLoad } from './autoLoadSchema'
 import * as Backup from './backup'
 import { BackupDialog, BackupState } from './backupSchema'
+import * as Bots from './bots'
 import { CameraState } from './camera'
 import * as Camera from './cameraView'
+import * as Cards from './cardsView'
 import * as Carriage from './carriage'
 import { CarrierStates } from './carriageSchema'
 import * as ChatKeys from './chatKey'
@@ -84,9 +89,13 @@ import { deletedPanel } from './deletedView'
 import * as Details from './details'
 import { diag } from './diag'
 import * as Duplicates from './duplicates'
+import * as Effects from './effects'
 import * as Export from './export'
 import { ExportPanel } from './exportSchema'
+import { type Extras, ExtrasState, initialExtras } from './extrasSchema'
 import { filesIn } from './filesIn'
+import { finderBack, finderDialog, finderUpdates } from './finder'
+import { Finder } from './finderSchema'
 import * as Forward from './forward'
 import * as Ghost from './ghost'
 import { PersonGhost, isGhost } from './ghost'
@@ -99,6 +108,12 @@ import { LaterState, initialLater } from './laterState'
 import { LibraryState, initialLibrary } from './library'
 import * as Library from './libraryUpdates'
 import { libraryDialog } from './libraryView'
+import {
+  linkCardSubscriptions,
+  linkCardUpdates,
+  withLinkChoice,
+} from './linkCard'
+import { LinkCardState, initialLinkCard } from './linkCardSchema'
 import {
   LinkMediaState,
   initialLinkMedia,
@@ -168,19 +183,25 @@ import { hasPaste, isPasting } from './pasteLogin'
 import * as People from './people'
 import { PeopleState, noPeople } from './people'
 import * as PeopleView from './peopleView'
+import * as Pins from './pins'
+import { PinsState, initialPins } from './pinsSchema'
 import { PlacesState, initialPlaces } from './places'
 import * as Places from './placesView'
 import { PLAYBACK_RATES, adjacentTrack, currentPlayer, trackOf } from './player'
-import { PollState, initialPolls } from './poll'
+import { PollState, initialPolls, pollMedia } from './poll'
 import * as Polls from './pollView'
 import * as Proxies from './proxy'
 import { ProxyPanel } from './proxySchema'
+import { replaceUpdates } from './replaceMedia'
 import { type CustomShown, customEmojiIds, markdownOf } from './richText'
 import * as Rooms from './rooms'
 import { Rooms as RoomsState } from './roomsSchema'
 import * as RoomsView from './roomsView'
+import { rosterDialog, rosterUpdates } from './roster'
+import { Roster } from './rosterSchema'
 import * as Scheduling from './schedule'
 import { ScheduleState, initialSchedule } from './scheduled'
+import { type SendHow, plainHow } from './sendHow'
 import { SendOptions } from './sendOptions'
 import { SendPreviewState, batchesOf } from './sendPreview'
 import * as SendPreview from './sendPreviewView'
@@ -435,6 +456,18 @@ export const Model = Schema.Struct({
   rooms: RoomsState,
   // The panel with the account's own bio (ownBio.ts).
   ownBio: Schema.Option(OwnBioPanel),
+  // Bots' menus and keyboards, checklists, effects, the open article
+  // (extrasSchema.ts).
+  extras: ExtrasState,
+  // The composer's link's card (linkCard.ts).
+  linkCard: LinkCardState,
+  // The open chat's pinned messages (pins.ts), a list of people (roster.ts),
+  // the search with filters (finder.ts), and messages getting another file,
+  // by chat/message (replaceMedia.ts).
+  pins: PinsState,
+  roster: Schema.Option(Roster),
+  finder: Schema.Option(Finder),
+  replacing: Schema.Array(Schema.String),
   // An account's settings on its network (accountPanel.ts).
   accountPanel: Schema.Option(AccountPanel),
   // The person's own background picture, and the looks networks keep for
@@ -801,8 +834,9 @@ const openChatStep = (
   const dialog = model.accounts.some(account =>
     account.chats.some(chat => chat.id === id && chat.kind === 'Dialog'),
   )
+  const asked = Bots.openedBotChat(opened, id)
   const presence = closeNotifications(
-    dialog ? opened.run(LoadPresence.make({ accountId, chatId: id })) : opened,
+    dialog ? asked.run(LoadPresence.make({ accountId, chatId: id })) : asked,
     accountId,
     id,
   )
@@ -1236,6 +1270,8 @@ export const SendMedia = Command.make(
     waveform,
     side,
     still,
+    covered,
+    timer,
     batch,
     sending,
     alone,
@@ -1253,7 +1289,7 @@ export const SendMedia = Command.make(
         file,
         caption,
         replyTo,
-        { duration, waveform, side, still, batch },
+        { duration, waveform, side, still, covered, timer, batch },
       )
       forget(sending === undefined ? [] : [sending])
       return message
@@ -1532,6 +1568,24 @@ const mergeFaces = (
  * Sends the composer's text (or saves an edit); without sound or scheduled
  * with `options` (the Send button's menu, schedule.ts).
  */
+/** Sends a text of the page's own making (a bot's key or command), past the
+ *  composer and what is written in it. */
+const sendText = (
+  $: Component.Step<Model, Message, never>,
+  chatId: string,
+  text: string,
+  replyTo: string | undefined,
+): Component.Step<Model, Message, never> =>
+  $.evolve({ jump: Option.none(), error: '' }).run(
+    SendMessage.make({
+      accountId: accountIdOf($.model, chatId),
+      chatId,
+      text,
+      fixture: $.model.fixturePreview,
+      ...(replyTo === undefined ? {} : { replyTo }),
+    }),
+  )
+
 export const sendDraft = (
   $: Component.Step<Model, Message, never>,
   options?: SendOptions,
@@ -1588,6 +1642,7 @@ export const sendDraft = (
     return $
   }
   const replyTo = replyFor(model, chatId)
+  const how = withLinkChoice(model, options)
   const before = Unsent.alike(
     model.faces.find(face => face.id === chatId)?.lines ?? [],
     text,
@@ -1606,6 +1661,7 @@ export const sendDraft = (
       draftTaken: taken => taken + 1,
       composerTool: 'Closed',
       reply: Option.none(),
+      linkCard: () => initialLinkCard,
       // Back to the newest messages, where this one goes.
       jump: Option.none(),
       error: '',
@@ -1623,7 +1679,7 @@ export const sendDraft = (
         text,
         fixture: model.fixturePreview,
         ...(replyTo === undefined ? {} : { replyTo }),
-        ...(options === undefined ? {} : { options }),
+        ...(how === undefined ? {} : { options: how }),
         ...(before === 0 ? {} : { before }),
       }),
       ...(drafted
@@ -1919,6 +1975,21 @@ const retryFiles = (
     wanted,
   )
 }
+/** The files a card, a die or the start of a long post shows. */
+const extrasFiles = (
+  extras: Extras | undefined,
+  loads: Loads,
+): ReadonlyArray<WantedFile | undefined> => [
+  ...(extras?.card?.media ?? [])
+    // Paid media not paid for has no file.
+    .filter(media => media.fileId !== 0)
+    .map(media => autoFile(media, loads)),
+  ...[...(extras?.dice?.rolling ?? []), ...(extras?.dice?.stops ?? [])],
+  ...mediaOf(extras?.article?.blocks.slice(0, 8) ?? []).map(media =>
+    autoFile(media, loads),
+  ),
+]
+
 const lineFiles = (lines: ReadonlyArray<ChatLine>, loads: Loads) =>
   lines.flatMap(line => [
     // Telegram's animation of a one-emoji message.
@@ -1936,8 +2007,13 @@ const lineFiles = (lines: ReadonlyArray<ChatLine>, loads: Loads) =>
         ]),
     // A link preview's picture, or the stills of its media.
     ...(line.linkPreview?.media ?? []).map(media => autoFile(media, loads)),
+    ...(line.poll === undefined
+      ? []
+      : pollMedia(line.poll).map(media => autoFile(media, loads))),
     // Media downloaded from a link: its stills.
     ...(line.linkMedia?.media ?? []).map(media => autoFile(media, loads)),
+    // A card's pictures, a die's, those of a long post.
+    ...extrasFiles(line.extras, loads),
   ])
 
 // The emoji panel's Recent section, as Telegram's: this many, kept here.
@@ -2259,16 +2335,20 @@ const sendFiles = (
   chatId: string,
   files: ReadonlyArray<File>,
   caption: string,
+  how: SendHow = plainHow,
 ): Component.Step<Model, Message, never> => {
   const { model } = $
   const replyTo = replyFor(model, chatId)
   const accountId = model.selectedAccountId
   batches += 1
   const batch = String(batches)
+  // As a file: whatever it is, its bytes go as they are.
+  const kindOf = (file: File) => (how.asFile ? 'document' : kindForFile(file))
   const parts = batchesOf(files, {
-    albums: canHere(model, 'albums'),
+    // What goes away after a look goes alone: no album does.
+    albums: canHere(model, 'albums') && how.timer === '',
     visual: file => {
-      const kind = kindForFile(file)
+      const kind = kindOf(file)
       return kind === 'photo' || kind === 'video'
     },
   })
@@ -2280,11 +2360,17 @@ const sendFiles = (
         caption: index === 0 ? caption : '',
         ...(index === 0 && replyTo !== undefined ? { replyTo } : {}),
         ...(parts.length > 1 ? { batch } : {}),
+        ...(how.covered ? { covered: true } : {}),
       }
       const [file] = part.files
       return part.album || file === undefined
         ? Outgoing.sendFiles(step, { ...first, files: part.files })
-        : Outgoing.sendFile(step, { ...first, kind: kindForFile(file), file })
+        : Outgoing.sendFile(step, {
+            ...first,
+            kind: kindOf(file),
+            file,
+            ...(how.timer === '' ? {} : { timer: how.timer }),
+          })
     },
     $.evolve({ draft: '', error: '', reply: Option.none() }),
   )
@@ -2855,6 +2941,41 @@ const tookNewId = (
     : moved
 }
 
+/** A message pinned or not, in its thread and the bar. */
+const showPinned = (
+  $: Component.Step<Model, Message, never>,
+  chatId: string,
+  messageId: string,
+  pinned: boolean,
+): Component.Step<Model, Message, never> => {
+  const line = lineIn($.model, chatId, messageId)
+  return $.evolve({
+    messageMenu: Option.none(),
+    faces: faces =>
+      mapLines(faces, chatId, lines =>
+        lines.map(known =>
+          known.id === messageId ? { ...known, pinned } : known,
+        ),
+      ),
+    pinnedBar: bar =>
+      pinned && line !== undefined
+        ? { ...bar, [chatId]: { ...line, pinned: true } }
+        : bar[chatId]?.id === messageId
+          ? Object.fromEntries(
+              Object.entries(bar).filter(([id]) => id !== chatId),
+            )
+          : bar,
+  })
+}
+
+/** The media viewer on the pictures opened with `Stories.openGallery`. */
+const viewGallery = (
+  $: Component.Step<Model, Message, never>,
+  chatId: string,
+  messageId: string,
+): Component.Step<Model, Message, never> =>
+  viewMedia($, chatId, messageId, false, true)
+
 /** Applies one real-time change to the faces and presence. */
 const applyLive = (
   $: Component.Step<Model, Message, never>,
@@ -2916,10 +3037,15 @@ const applyLive = (
               KeepSecret.make({ accountId, chatId, messageId: line.id ?? '' }),
             )
           : next
+      const effect = line.extras?.effect
+      const played =
+        open && effect !== undefined
+          ? Effects.playEffect(keeping, { loadFiles }, chatId, effect)
+          : keeping
       return markOpenRead(
         accountId === $.model.selectedAccountId
-          ? loadLineAssets(keeping, accountId, [line])
-          : keeping,
+          ? loadLineAssets(played, accountId, [line])
+          : played,
         chatId,
         [line],
       )
@@ -3003,6 +3129,34 @@ const applyLive = (
     // The place itself changed already (`applyPlacesLive`).
     case 'Location':
       return $
+    case 'Extras': {
+      const { chatId, messageId, extras } = event
+      const next = $.evolve({
+        faces: faces =>
+          mapLines(faces, chatId, lines =>
+            lines.map(line =>
+              line.id !== messageId
+                ? line
+                : {
+                    ...Struct.omit(line, ['extras']),
+                    ...(extras === undefined ? {} : { extras }),
+                  },
+            ),
+          ),
+      })
+      return accountId === $.model.selectedAccountId
+        ? loadLineAssets(
+            next,
+            accountId,
+            next.model.faces
+              .filter(face => face.id === chatId)
+              .flatMap(face => face.lines)
+              .filter(line => line.id === messageId),
+          )
+        : next
+    }
+    case 'Keyboard':
+      return Bots.gotKeyboard($, event.chatId, event.keyboard)
     case 'WasEdited': {
       const { chatId, messageId } = event
       return $.evolve({
@@ -3061,7 +3215,10 @@ const applyLive = (
         .find(face => face.id === chatId)
         ?.lines.find(known => known.id === messageId)
       const shown = $.model.pinnedBar[chatId]?.id === messageId
-      const next = $.evolve({
+      const open =
+        accountId === $.model.selectedAccountId &&
+        Option.contains($.model.maybeOpenChatId, chatId)
+      const next = (open ? Pins.loadPins($, chatId) : $).evolve({
         faces: faces =>
           mapLines(faces, chatId, lines =>
             lines.map(known =>
@@ -4164,14 +4321,32 @@ export const update = AppDef.update({
   ...People.peopleHandlers({ openChat: openForwardTarget, loadFiles }),
   // Profile photos, stories and posts (stories.ts).
   ...Stories.storyUpdates({
-    viewGallery: (step, chatId, messageId) =>
-      viewMedia(step, chatId, messageId, false, true),
+    viewGallery,
     loadFiles,
   }),
   // The account's own photos and a group's (ownPhotos.ts).
   ...OwnPhotos.ownPhotoUpdates({ loadFiles }),
   // The account's own bio (ownBio.ts).
   ...OwnBio.ownBioUpdates,
+  // Bots' buttons, keyboards and commands (bots.ts).
+  ...Bots.botUpdates({
+    send: (step, chatId, text, replyTo) =>
+      sendText(step, chatId, text, replyTo),
+  }),
+  // Cards and checklists (cardsView.ts), effects (effects.ts), long posts
+  // (articleView.ts).
+  ...linkCardUpdates,
+  ...Pins.pinUpdates({ jumpTo, showPinned }),
+  ...rosterUpdates,
+  ...finderUpdates({
+    jumpTo,
+    openFace: (step, face) => openForwardTarget(step, face, undefined),
+    send: (step, chatId, text) => sendText(step, chatId, text, undefined),
+  }),
+  ...replaceUpdates({ loadAssets: loadLineAssets }),
+  ...Cards.cardUpdates({ viewGallery }),
+  ...Effects.effectUpdates({ loadFiles }),
+  ...Articles.articleUpdates({ viewGallery, loadAssets: loadLineAssets }),
   ...Accounts.accountPanelUpdates,
   ...Proxies.proxyUpdates,
   ...ChatKeys.chatKeyUpdates,
@@ -4209,6 +4384,7 @@ export const update = AppDef.update({
   // Polls (pollView.ts), the Send button's menu and scheduled messages
   // (schedule.ts).
   ...Polls.pollUpdates,
+  ...Polls.pollMoreUpdates({ viewGallery }),
   // Locations (placesView.ts) and contacts (contactsView.ts).
   ...Places.placesUpdates({
     sentLine: (step, chatId, line) => sentLine(step, chatId, line, undefined),
@@ -5706,7 +5882,8 @@ export const update = AppDef.update({
       .reduce<Component.Step<Model, Message, never>>(
         (step, line) =>
           Outgoing.cameIn(step, $.model.selectedAccountId, id, line),
-        $,
+        // The others pinned there, for its bar to step through (pins.ts).
+        older === true || pinned === undefined ? $ : Pins.loadPins($, id),
       )
     const next = Outgoing.turnedUp(claimed, id, lines).evolve({
       unreadMark: Option.map(mark =>
@@ -6251,7 +6428,7 @@ export const update = AppDef.update({
     })
     return model.fixturePreview || model.selectedAccountId === ''
       ? next
-      : next.run(
+      : (had ? next : Effects.playReaction(next, chatId, emoji)).run(
           Commands.React.make({
             accountId: model.selectedAccountId,
             chatId,
@@ -6338,6 +6515,7 @@ export const update = AppDef.update({
         ),
         query: '',
         picked: [],
+        how: plainForward,
       }),
     })
     // The picker offers Saved Messages, which the list lacks until
@@ -7122,37 +7300,18 @@ export const update = AppDef.update({
         )
   },
   ClickedPinMessage: ($, { chatId, messageId, pinned }) => {
-    const { model } = $
-    const line = lineIn(model, chatId, messageId)
-    const next = $.evolve({
-      messageMenu: Option.none(),
-      faces: faces =>
-        mapLines(faces, chatId, lines =>
-          lines.map(known =>
-            known.id === messageId ? { ...known, pinned } : known,
-          ),
-        ),
-      pinnedBar: bar =>
-        pinned && line !== undefined
-          ? { ...bar, [chatId]: { ...line, pinned: true } }
-          : bar[chatId]?.id === messageId
-            ? Object.fromEntries(
-                Object.entries(bar).filter(([id]) => id !== chatId),
-              )
-            : bar,
-    })
-    return model.fixturePreview || model.selectedAccountId === ''
+    const next = showPinned($, chatId, messageId, pinned)
+    return $.model.fixturePreview || $.model.selectedAccountId === ''
       ? next
       : next.run(
           Commands.SetMessagePinned.make({
-            accountId: model.selectedAccountId,
+            accountId: $.model.selectedAccountId,
             chatId,
             messageId,
             pinned,
           }),
         )
   },
-  ClickedPinnedBar: ($, { chatId, messageId }) => jumpTo($, chatId, messageId),
   LoadedPinned: ($, { chatId, line }) =>
     $.evolve({
       pinnedBar: bar =>
@@ -7244,6 +7403,12 @@ export const initialModel: Model = {
   writing: WritingRules.noWriting,
   rooms: Rooms.noRooms,
   ownBio: Option.none(),
+  extras: initialExtras,
+  linkCard: initialLinkCard,
+  pins: initialPins,
+  roster: Option.none(),
+  finder: Option.none(),
+  replacing: [],
   accountPanel: Option.none(),
   proxyPanel: Option.none(),
   mobileData: false,
@@ -7440,6 +7605,16 @@ export const backMessage = (model: Model): Option.Option<Message> => {
   const overAll = Library.libraryBack(model)
   if (Option.isSome(overAll)) {
     return overAll
+  }
+  const botsBack = Option.firstSomeOf([
+    Bots.botsBack(model),
+    Articles.articleBack(model),
+    Pins.pinsBack(model),
+    Option.map(model.roster, () => Message.ClosedRoster()),
+    finderBack(model),
+  ])
+  if (Option.isSome(botsBack)) {
+    return botsBack
   }
   // Over the settings.
   const bioBack = OwnBio.ownBioBack(model)
@@ -7674,6 +7849,12 @@ const appView = (h: Html.H<Message>, model: Model) =>
             RoomsView.roomDialog(model, h),
             OwnPhotos.ownPhotosDialog(model, h),
             OwnBio.ownBioDialog(model, h),
+            Articles.articleReader(model, h),
+            Pins.pinDialogs(model, h),
+            rosterDialog(model, h),
+            finderDialog(model, h),
+            Bots.botDialogs(model, h),
+            Effects.effectOverlay(model, h),
             Accounts.accountPanelDialog(model, h),
             ChatKeys.chatKeyDialog(model, h),
             Export.exportDialog(model, h),
@@ -8059,6 +8240,7 @@ export const subscriptions = ({ model }: { readonly model: Model }) => {
     ...WritingRules.writingSubscriptions(model),
     ...Rooms.roomSubscriptions(model),
     ...searchSubscriptions(model),
+    ...linkCardSubscriptions(model),
     ...SenderSearch.memberSearchSubscriptions(model),
     ...noticeSubscription(model),
     // Files pasted or dropped into the open chat (filesIn.ts); a dialog over

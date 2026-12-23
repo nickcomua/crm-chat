@@ -11,21 +11,23 @@ use std::sync::Mutex;
 
 use async_trait::async_trait;
 use crm_chat_core::{
-    Account, Activity, AuthStep, BackupCheck, BackupMethod, BackupState, BioText, BlockedPage,
-    Chat, ChatKey, ChatKind, ChatPreview, ChatProfile, ChatTheme, ClearRule, CommentThread,
-    Connection, Contact, ContactMatch, CustomEmoji, DetailChange, DeviceList, EditRule,
-    FolderRules, ForumTopic, Forward, ForwardTarget, FoundChat, FoundMessage, GroupRules,
-    InviteLink, JoinAsk, Joined, LinkRules, LinkTarget, LiveEvent, LivePoint, LiveShare, MediaKind,
-    MemberFilter, MemberPage, MemberRight, Membership, Message, MessageDetails, NamedChats,
+    Account, Activity, Article, AuthStep, BackupCheck, BackupMethod, BackupState, BioText,
+    BlockedPage, BotMenu, ButtonAnswer, Chat, ChatKey, ChatKeyboard, ChatKind, ChatPreview,
+    ChatProfile, ChatTheme, ClearRule, CommentThread, Connection, Contact, ContactMatch,
+    CustomEmoji, DetailChange, DeviceList, EditRule, FolderRules, ForumTopic, Forward,
+    ForwardTarget, FoundChat, FoundMessage, GroupRules, InviteLink, JoinAsk, Joined, LinkCard,
+    LinkPreview, LinkRules, LinkTarget, LiveEvent, LivePoint, LiveShare, MediaKind, MemberFilter,
+    MemberPage, MemberRight, Membership, Message, MessageDetails, MessageEffect, NamedChats,
     NewLocation, NewPoll, OwnDetails, Passkey, PasswordChange, PasswordState, Person, PersonAction,
     PhotoPage, PostPage, Presence, PrivacyKey, PrivacyRule, PrivacySetting, Proxy, ProxyKind,
-    ProxyList, PushAddress, Receipt, Reply, Role, Roster, SavedTopic, Schedule, SendOptions,
-    Sender, SharedCount, SharedKind, SharedPage, SpeechAllowance, StickerItem, StickerPack,
-    StorageClear, StorageUse, Story, StoryAuthor, TopicInfo, TopicPage, Transcript, Translation,
-    Upload, WriteRule,
+    ProxyList, PushAddress, ReadBy, Receipt, Reply, Role, Roster, SavedTopic, Schedule,
+    SendOptions, Sender, SharedCount, SharedKind, SharedPage, SpeechAllowance, StickerItem,
+    StickerPack, StorageClear, StorageUse, Story, StoryAuthor, TopicInfo, TopicPage, Transcript,
+    Translation, Upload, WriteRule,
 };
 
 use crate::capabilities::*;
+use crate::extras::*;
 use crate::groups::*;
 use crate::people::*;
 use crate::rooms::*;
@@ -673,12 +675,45 @@ impl Network for Everything {
     fn approve_login(&self) -> Option<&dyn ApproveLogin> {
         Some(self)
     }
+    fn bots(&self) -> Option<&dyn Bots> {
+        Some(self)
+    }
+    fn readers(&self) -> Option<&dyn Readers> {
+        Some(self)
+    }
+    fn link_cards(&self) -> Option<&dyn LinkCards> {
+        Some(self)
+    }
+    fn checklists(&self) -> Option<&dyn Checklists> {
+        Some(self)
+    }
+    fn effects(&self) -> Option<&dyn Effects> {
+        Some(self)
+    }
+    fn articles(&self) -> Option<&dyn Articles> {
+        Some(self)
+    }
+    fn covers_media(&self) -> bool {
+        true
+    }
+    fn view_once(&self) -> bool {
+        true
+    }
+    fn media_timer(&self) -> bool {
+        true
+    }
+    fn dice(&self) -> &'static [&'static str] {
+        &["🎲"]
+    }
 }
 
 #[async_trait]
 impl Edits for Everything {
     async fn edit_message(&self, _: &str, _: &str, _: &str, _: &str) -> Result<Message> {
         Err(no())
+    }
+    fn replaces_media(&self) -> bool {
+        true
     }
 }
 
@@ -709,6 +744,12 @@ impl Forwards for Everything {
     }
     async fn forward_target(&self, _: &str, _: &Forward) -> Result<ForwardTarget> {
         Err(no())
+    }
+    fn hides_sender(&self) -> bool {
+        true
+    }
+    fn hides_caption(&self) -> bool {
+        true
     }
 }
 
@@ -753,6 +794,12 @@ impl MessagePins for Everything {
     }
     async fn set_message_pinned(&self, _: &str, _: &str, _: &str, _: bool) -> Result<()> {
         Err(no())
+    }
+    fn many_pins(&self) -> bool {
+        true
+    }
+    fn pin_notice(&self) -> bool {
+        true
     }
 }
 
@@ -821,6 +868,12 @@ impl Search for Everything {
     async fn chat_members(&self, _: &str, _: &str, _: &str) -> Result<Vec<Sender>> {
         Err(no())
     }
+    fn search_filters(&self) -> bool {
+        true
+    }
+    fn public_posts(&self) -> bool {
+        true
+    }
 }
 
 #[async_trait]
@@ -830,6 +883,9 @@ impl Jump for Everything {
     }
     async fn messages_after(&self, _: &str, _: &str, _: &str) -> Result<Vec<Message>> {
         Err(no())
+    }
+    fn by_date(&self) -> bool {
+        true
     }
 }
 
@@ -845,6 +901,78 @@ impl Polls for Everything {
         Err(no())
     }
     async fn stop_poll(&self, _: &str, _: &str, _: &str) -> Result<()> {
+        Err(no())
+    }
+    fn open_polls(&self) -> bool {
+        true
+    }
+    fn poll_photos(&self) -> bool {
+        true
+    }
+}
+
+#[async_trait]
+impl Bots for Everything {
+    async fn press_button(&self, _: &str, _: &str, _: &str, _: &str) -> Result<ButtonAnswer> {
+        Err(no())
+    }
+    async fn bot_menu(&self, _: &str, _: &str) -> Result<BotMenu> {
+        Err(no())
+    }
+    async fn chat_keyboard(&self, _: &str, _: &str) -> Result<Option<ChatKeyboard>> {
+        Err(no())
+    }
+    async fn start_bot(&self, _: &str, _: &str, _: &str) -> Result<Message> {
+        Err(no())
+    }
+}
+
+#[async_trait]
+impl Readers for Everything {
+    async fn read_by(&self, _: &str, _: &str, _: &str) -> Result<ReadBy> {
+        Err(no())
+    }
+}
+
+#[async_trait]
+impl LinkCards for Everything {
+    async fn link_card(
+        &self,
+        _: &str,
+        _: &str,
+        _: &str,
+        _: &LinkCard,
+    ) -> Result<Option<LinkPreview>> {
+        Err(no())
+    }
+    fn layouts(&self) -> bool {
+        true
+    }
+}
+
+#[async_trait]
+impl Checklists for Everything {
+    async fn mark_task(&self, _: &str, _: &str, _: &str, _: i32, _: bool) -> Result<()> {
+        Err(no())
+    }
+    async fn add_task(&self, _: &str, _: &str, _: &str, _: &str) -> Result<()> {
+        Err(no())
+    }
+}
+
+#[async_trait]
+impl Effects for Everything {
+    async fn message_effects(&self, _: &str) -> Result<Vec<MessageEffect>> {
+        Err(no())
+    }
+    async fn message_effect(&self, _: &str, _: &str) -> Result<MessageEffect> {
+        Err(no())
+    }
+}
+
+#[async_trait]
+impl Articles for Everything {
+    async fn article(&self, _: &str, _: &str) -> Result<Option<Article>> {
         Err(no())
     }
 }

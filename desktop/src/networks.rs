@@ -195,7 +195,8 @@ pub(crate) const TELEGRAM_ON_TRAIT: &[&str] = &[
     "set_topic_muted",
 ];
 
-/// The contract command a `telegram_<command>` of [`TELEGRAM_ON_TRAIT`] is.
+/// The contract command a `telegram_<command>` of [`TELEGRAM_ON_TRAIT`] or
+/// `crm_chat_network::commands` is.
 fn telegram_on_trait(command: &str) -> Option<&'static str> {
     let rest = command.strip_prefix("telegram_")?;
     TELEGRAM_ON_TRAIT

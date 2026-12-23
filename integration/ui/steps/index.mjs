@@ -12,6 +12,7 @@ import { carrier } from './carrier.mjs'
 import { sims } from './sims.mjs'
 import { chatListSteps } from './chat-list.mjs'
 import { contactSteps } from './contacts.mjs'
+import { extrasSteps } from './extras.mjs'
 import { firstLogin } from './first-login.mjs'
 import { googleMessages } from './google-messages.mjs'
 import { heavySteps } from './heavy.mjs'
@@ -22,6 +23,7 @@ import { ownPhotoSteps } from './own-photos.mjs'
 import { pasting } from './paste.mjs'
 import { rightsSteps } from './rights.mjs'
 import { roomSteps, roomUiSteps } from './rooms.mjs'
+import { sendingSteps } from './sending.mjs'
 import { serviceLineSteps, serviceLineUiSteps } from './service-lines.mjs'
 import { shared } from './shared.mjs'
 import { sharing } from './sharing.mjs'
@@ -85,8 +87,8 @@ const make = (sentence, run, origin) => ({
 
 /** Every binding, shared first. */
 export const bindings = [
-  ...[...shared, ...stories, ...ownPhotoSteps, ...bioSteps, ...settingsSteps, ...rightsSteps, ...roomSteps, ...serviceLineSteps, ...speechSteps].map(([sentence, run]) => make(sentence, run, 'shared')),
-  ...[...uiOnly, ...bioUiSteps, ...serviceLineUiSteps, ...roomUiSteps, ...settingsUiSteps, ...ownAppSteps, ...laterSteps, ...offersSteps, ...contactSteps, ...sharing, ...googleMessages, ...carrier, ...sims, ...firstLogin, ...pasting, ...heavySteps, ...chatListSteps, ...speechUi, ...editorSteps].map(([sentence, run]) => make(sentence, run, 'ui-only')),
+  ...[...shared, ...stories, ...ownPhotoSteps, ...bioSteps, ...settingsSteps, ...rightsSteps, ...roomSteps, ...sendingSteps, ...serviceLineSteps, ...speechSteps].map(([sentence, run]) => make(sentence, run, 'shared')),
+  ...[...uiOnly, ...bioUiSteps, ...serviceLineUiSteps, ...roomUiSteps, ...settingsUiSteps, ...ownAppSteps, ...laterSteps, ...extrasSteps, ...offersSteps, ...contactSteps, ...sharing, ...googleMessages, ...carrier, ...sims, ...firstLogin, ...pasting, ...heavySteps, ...chatListSteps, ...speechUi, ...editorSteps].map(([sentence, run]) => make(sentence, run, 'ui-only')),
 ]
 
 /** The bindings a step's text matches. */

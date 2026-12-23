@@ -90,6 +90,27 @@
 //! | `accountPassword` | [`AccountPassword`](crate::AccountPassword) | yes |
 //! | `passkeys` | [`Passkeys`](crate::Passkeys) | yes |
 //! | `chatThemes` | [`ChatThemes`](crate::ChatThemes) | yes |
+//! | `replaceMedia` | [`Edits::replaces_media`](crate::Edits::replaces_media) | yes |
+//! | `hideForwardSender` | [`Forwards::hides_sender`](crate::Forwards::hides_sender) | yes |
+//! | `hideForwardCaption` | [`Forwards::hides_caption`](crate::Forwards::hides_caption) | yes |
+//! | `manyPins` | [`MessagePins::many_pins`](crate::MessagePins::many_pins) | yes |
+//! | `pinNotice` | [`MessagePins::pin_notice`](crate::MessagePins::pin_notice) | yes |
+//! | `searchFilters` | [`Search::search_filters`](crate::Search::search_filters) | yes |
+//! | `publicPosts` | [`Search::public_posts`](crate::Search::public_posts) | yes |
+//! | `jumpToDate` | [`Jump::by_date`](crate::Jump::by_date) | yes |
+//! | `openPolls` | [`Polls::open_polls`](crate::Polls::open_polls) | yes |
+//! | `pollPhotos` | [`Polls::poll_photos`](crate::Polls::poll_photos) | yes |
+//! | `bots` | [`Bots`](crate::Bots) | yes |
+//! | `readBy` | [`Readers`](crate::Readers) | yes |
+//! | `linkCard` | [`LinkCards`](crate::LinkCards) | yes |
+//! | `linkCardLayout` | [`LinkCards::layouts`](crate::LinkCards::layouts) | yes |
+//! | `checklists` | [`Checklists`](crate::Checklists) | yes |
+//! | `messageEffects` | [`Effects`](crate::Effects) | yes |
+//! | `articles` | [`Articles`](crate::Articles) | yes |
+//! | `mediaCover` | [`Network::covers_media`] | yes |
+//! | `viewOnce` | [`Network::view_once`] | yes |
+//! | `mediaTimer` | [`Network::media_timer`] | yes |
+//! | `dice` | [`Network::dice`] | yes |
 //! | `silent` | [`Network::sends_silently`] | yes |
 //! | `serviceLines` | [`Network::tells_service`] | no |
 //! | `ghost` | [`Network::ghost`] | yes |
@@ -227,6 +248,27 @@ pub const PROXY: &str = "proxy";
 pub const ACCOUNT_PASSWORD: &str = "accountPassword";
 pub const PASSKEYS: &str = "passkeys";
 pub const CHAT_THEMES: &str = "chatThemes";
+pub const REPLACE_MEDIA: &str = "replaceMedia";
+pub const HIDE_FORWARD_SENDER: &str = "hideForwardSender";
+pub const HIDE_FORWARD_CAPTION: &str = "hideForwardCaption";
+pub const MANY_PINS: &str = "manyPins";
+pub const PIN_NOTICE: &str = "pinNotice";
+pub const SEARCH_FILTERS: &str = "searchFilters";
+pub const PUBLIC_POSTS: &str = "publicPosts";
+pub const JUMP_TO_DATE: &str = "jumpToDate";
+pub const OPEN_POLLS: &str = "openPolls";
+pub const POLL_PHOTOS: &str = "pollPhotos";
+pub const BOTS: &str = "bots";
+pub const READ_BY: &str = "readBy";
+pub const LINK_CARD: &str = "linkCard";
+pub const LINK_CARD_LAYOUT: &str = "linkCardLayout";
+pub const CHECKLISTS: &str = "checklists";
+pub const MESSAGE_EFFECTS: &str = "messageEffects";
+pub const ARTICLES: &str = "articles";
+pub const MEDIA_COVER: &str = "mediaCover";
+pub const VIEW_ONCE: &str = "viewOnce";
+pub const MEDIA_TIMER: &str = "mediaTimer";
+pub const DICE: &str = "dice";
 pub const SILENT: &str = "silent";
 pub const SERVICE_LINES: &str = "serviceLines";
 pub const GHOST: &str = "ghost";
@@ -385,6 +427,27 @@ pub const ALL: &[&str] = &[
     ACCOUNT_PASSWORD,
     PASSKEYS,
     CHAT_THEMES,
+    REPLACE_MEDIA,
+    HIDE_FORWARD_SENDER,
+    HIDE_FORWARD_CAPTION,
+    MANY_PINS,
+    PIN_NOTICE,
+    SEARCH_FILTERS,
+    PUBLIC_POSTS,
+    JUMP_TO_DATE,
+    OPEN_POLLS,
+    POLL_PHOTOS,
+    BOTS,
+    READ_BY,
+    LINK_CARD,
+    LINK_CARD_LAYOUT,
+    CHECKLISTS,
+    MESSAGE_EFFECTS,
+    ARTICLES,
+    MEDIA_COVER,
+    VIEW_ONCE,
+    MEDIA_TIMER,
+    DICE,
     SILENT,
     SERVICE_LINES,
     GHOST,
@@ -483,6 +546,27 @@ pub const PAGE_FEATURES: &[&str] = &[
     ACCOUNT_PASSWORD,
     PASSKEYS,
     CHAT_THEMES,
+    REPLACE_MEDIA,
+    HIDE_FORWARD_SENDER,
+    HIDE_FORWARD_CAPTION,
+    MANY_PINS,
+    PIN_NOTICE,
+    SEARCH_FILTERS,
+    PUBLIC_POSTS,
+    JUMP_TO_DATE,
+    OPEN_POLLS,
+    POLL_PHOTOS,
+    BOTS,
+    READ_BY,
+    LINK_CARD,
+    LINK_CARD_LAYOUT,
+    CHECKLISTS,
+    MESSAGE_EFFECTS,
+    ARTICLES,
+    MEDIA_COVER,
+    VIEW_ONCE,
+    MEDIA_TIMER,
+    DICE,
 ];
 
 /// The capabilities a network has, by name.
@@ -599,6 +683,54 @@ impl Capabilities {
             (ACCOUNT_PASSWORD, network.account_password().is_some()),
             (PASSKEYS, network.passkey_list().is_some()),
             (CHAT_THEMES, network.chat_looks().is_some()),
+            (
+                REPLACE_MEDIA,
+                network.edits().is_some_and(|e| e.replaces_media()),
+            ),
+            (
+                HIDE_FORWARD_SENDER,
+                network.forwards().is_some_and(|f| f.hides_sender()),
+            ),
+            (
+                HIDE_FORWARD_CAPTION,
+                network.forwards().is_some_and(|f| f.hides_caption()),
+            ),
+            (
+                MANY_PINS,
+                network.message_pins().is_some_and(|p| p.many_pins()),
+            ),
+            (
+                PIN_NOTICE,
+                network.message_pins().is_some_and(|p| p.pin_notice()),
+            ),
+            (
+                SEARCH_FILTERS,
+                network.search().is_some_and(|s| s.search_filters()),
+            ),
+            (
+                PUBLIC_POSTS,
+                network.search().is_some_and(|s| s.public_posts()),
+            ),
+            (JUMP_TO_DATE, network.jump().is_some_and(|j| j.by_date())),
+            (OPEN_POLLS, network.polls().is_some_and(|p| p.open_polls())),
+            (
+                POLL_PHOTOS,
+                network.polls().is_some_and(|p| p.poll_photos()),
+            ),
+            (BOTS, network.bots().is_some()),
+            (READ_BY, network.readers().is_some()),
+            (LINK_CARD, network.link_cards().is_some()),
+            (
+                LINK_CARD_LAYOUT,
+                network.link_cards().is_some_and(|l| l.layouts()),
+            ),
+            (CHECKLISTS, network.checklists().is_some()),
+            (MESSAGE_EFFECTS, network.effects().is_some()),
+            (ARTICLES, network.articles().is_some()),
+            (MEDIA_COVER, network.covers_media()),
+            (VIEW_ONCE, network.view_once()),
+            (MEDIA_TIMER, network.media_timer()),
+            (DICE, !network.dice().is_empty()),
             (SILENT, network.sends_silently()),
             (SERVICE_LINES, network.tells_service()),
             (GHOST, network.ghost()),

@@ -839,7 +839,17 @@ export const SendAlbum = Command.make(
   {
     args: { ...albumArgs, sending: outgoingKey, alone: outgoingAlone },
   },
-  ({ accountId, chatId, files, caption, replyTo, batch, sending, alone }) =>
+  ({
+    accountId,
+    chatId,
+    files,
+    caption,
+    replyTo,
+    covered,
+    batch,
+    sending,
+    alone,
+  }) =>
     Effect.tryPromise(async () => {
       if (sending !== undefined) {
         keepSend(
@@ -854,7 +864,7 @@ export const SendAlbum = Command.make(
         files,
         caption,
         replyTo,
-        batch,
+        { batch, covered },
       )
       forget(sending === undefined ? [] : [sending])
       return messages

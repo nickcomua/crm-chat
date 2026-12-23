@@ -15,12 +15,18 @@ use crate::{chat_tdlib_id, enrich, message_from_td, public_error, Client, Messag
 
 /// TDLib's send options; none when the message goes at once with sound.
 pub(crate) fn send_options(options: &SendOptions) -> Option<types::MessageSendOptions> {
-    if !options.silent && options.schedule.is_none() {
+    let effect = options
+        .effect
+        .as_deref()
+        .and_then(|effect| effect.parse::<i64>().ok())
+        .unwrap_or(0);
+    if !options.silent && options.schedule.is_none() && effect == 0 {
         return None;
     }
     Some(types::MessageSendOptions {
         disable_notification: options.silent,
         scheduling_state: options.schedule.map(scheduling_state),
+        effect_id: effect,
         ..types::MessageSendOptions::default()
     })
 }
@@ -214,7 +220,7 @@ mod tests {
     fn a_silent_send_disables_the_notification_only() {
         let options = send_options(&SendOptions {
             silent: true,
-            schedule: None,
+            ..SendOptions::default()
         })
         .expect("options");
         assert!(options.disable_notification);
@@ -228,6 +234,7 @@ mod tests {
             schedule: Some(Schedule::At {
                 date: 1_800_000_000,
             }),
+            ..SendOptions::default()
         })
         .expect("options");
         assert!(!at.disable_notification);
@@ -260,6 +267,8 @@ mod tests {
                 schedule: Some(Schedule::At {
                     date: 1_800_000_000
                 }),
+                link: None,
+                effect: None,
             }
         );
         let online: SendOptions = serde_json::from_value(serde_json::json!({

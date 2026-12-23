@@ -27,9 +27,12 @@ import {
 import { chatKeyMessages } from './chatKeySchema'
 import { cloneMessages } from './cloneLoginSchema'
 import { exportMessages } from './exportSchema'
+import { extrasMessages } from './extrasSchema'
+import { finderMessages } from './finderSchema'
 import { joinMessages } from './joinLink'
 import { Snooze, laterMessages } from './laterState'
 import { libraryMessages } from './library'
+import { linkCardMessages } from './linkCardSchema'
 import { linkMediaMessages } from './linkMedia'
 import { LoginMethod } from './login'
 import { lookMessages } from './lookSchema'
@@ -40,10 +43,13 @@ import { outgoingKey } from './outgoingSchema'
 import { ownBioMessages } from './ownBioSchema'
 import { ownPhotoMessages } from './ownPhotosSchema'
 import { peopleMessages } from './people'
+import { pinMessages } from './pinsSchema'
 import { contactMessages, placesMessages } from './places'
 import { pollMessages } from './poll'
 import { proxyMessages } from './proxySchema'
+import { replaceMediaMessages } from './replaceMediaSchema'
 import { roomMessages } from './roomsSchema'
+import { rosterMessages } from './rosterSchema'
 import { scheduleMessages } from './scheduled'
 import { sendPreviewMessages } from './sendPreview'
 import { shareInMessages } from './shareInSchema'
@@ -140,6 +146,13 @@ export const Message = UiSchema.TaggedEnum({
   ...ownPhotoMessages,
   // The account's own bio (ownBioSchema.ts).
   ...ownBioMessages,
+  // Bots, checklists, effects and long posts (extrasSchema.ts).
+  ...extrasMessages,
+  ...linkCardMessages,
+  ...pinMessages,
+  ...rosterMessages,
+  ...finderMessages,
+  ...replaceMediaMessages,
   // An account's settings on its network (accountPanelSchema.ts).
   ...accountPanelMessages,
   // Shared in from another app, and home-screen icons (shareIn.ts).

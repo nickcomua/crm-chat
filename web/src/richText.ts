@@ -188,8 +188,15 @@ const wrap = (
     // #hashtag, $cashtag or /command is no address: t.me has a stranger there.
     case 'mention': {
       const run = text.slice(entity.offset, entity.offset + entity.length)
+      // A tag is looked for, a bot's command is sent to it (finder.ts).
       if (!run.startsWith('@')) {
-        return [h.span.class(`tg-mention ${ACCENT}`).children(...content)]
+        return [
+          h.span
+            .class(`tg-mention ${ACCENT} cursor-pointer`)
+            .attrs({ role: 'button', tabindex: '0' })
+            .on('click', Message.ClickedTag({ tag: run }))
+            .children(...content),
+        ]
       }
       const url = `https://t.me/${run.slice(1)}`
       return [

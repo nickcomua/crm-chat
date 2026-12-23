@@ -308,23 +308,23 @@ Accessor, then trait, then name. The names in **bold** are the page's
 
 | Accessor | Trait | Name |
 |---|---|---|
-| `edits` | `Edits` | `edit` |
+| `edits` | `Edits` (`replace_media`) | `edit`; **`replaceMedia`** where `replaces_media` |
 | `deletes` | `Deletes` | `delete`; `deleteForAll` where `Deletes::for_all` |
 | `delete_chats` | `DeleteChats` | `deleteChat` |
-| `forwards` | `Forwards` | `forward` |
+| `forwards` | `Forwards` (`forward_how`) | `forward`; **`hideForwardSender`**, **`hideForwardCaption`** |
 | `resending` | `Resend` | `resend` |
 | `albums` | `Albums` | `albums` |
 | `typing` | `Typing` | `typing` |
 | `online_status` | `OnlineStatus` | `presence` |
-| `message_pins` | `MessagePins` | `pinMessages` |
+| `message_pins` | `MessagePins` (`pinned_messages`, `unpin_all`, `pin_with_notice`) | `pinMessages`; **`manyPins`**, **`pinNotice`** |
 | `pin_chats` | `PinChats` | **`pinChats`** |
 | `archive` | `Archive` | **`archive`** |
 | `mute` | `Mute` | **`mute`** |
 | `mark_unread` | `MarkUnread` | **`markUnread`** |
 | `auto_delete` | `AutoDelete` | **`autoDelete`** |
-| `search` | `Search` (`whole` and `on_enter` say how it is asked: the names `wholeSearch`, `searchOnEnter`) | **`search`** |
-| `jump` | `Jump` (`messages_around`, `messages_after`) | `jump` |
-| `polls` | `Polls` (`quizzes` and `closes` say what they can: the names `quizzes`, `closePolls`) | **`polls`** |
+| `search` | `Search` (`find_messages` takes a `SearchQuery`: kind, sender, days, public posts; `whole` and `on_enter` say how it is asked: the names `wholeSearch`, `searchOnEnter`) | **`search`**; **`searchFilters`**, **`publicPosts`** |
+| `jump` | `Jump` (`messages_around`, `messages_after`, `message_at`) | `jump`; **`jumpToDate`** where `by_date` |
+| `polls` | `Polls` (`quizzes` and `closes` say what they can: the names `quizzes`, `closePolls`; `add_poll_option`, `poll_voters_page`) | **`polls`**; **`openPolls`**, **`pollPhotos`** |
 | `locations` | `Locations` (a point or a named place; without it the page's goes out as text with a map link) | **`locations`** |
 | `live_locations` | `LiveLocations` (`live_shares` lists what this device shares; whatever moves or stops them asks it each time) | **`liveLocations`** |
 | `contacts` | `Contacts` (the network's own list, `contact_chat`; without it a contact goes out as text) | **`contacts`** |
@@ -348,6 +348,12 @@ Accessor, then trait, then name. The names in **bold** are the page's
 | `secret_media` | `SecretMedia` (`open_secret`, `keep`) | `secretMedia` |
 | `listened` | `Listened` (`open_content`) | `listened` |
 | `approve_login` | `ApproveLogin` (`confirm_qr`; `this_session` and `end_session`, unsupported by default) | `approveLogin` |
+| `bots` | `Bots` (buttons, the keyboard, the menu, Start) | **`bots`** |
+| `readers` | `Readers` (who read a message, when) | **`readBy`** |
+| `link_cards` | `LinkCards` (the card before sending) | **`linkCard`**; **`linkCardLayout`** where `layouts` |
+| `checklists` | `Checklists` (`mark_task`, `add_task`) | **`checklists`** |
+| `effects` | `Effects` (`message_effects`, `reaction_animation`) | **`messageEffects`** |
+| `articles` | `Articles` (a page behind a link, a long post whole) | **`articles`** |
 | `clone_logins` | `CloneLogin` (`clone_wanted`, `clone_login`, `clone_password`, `clone_cancel`) | `cloneLogin` |
 
 Some names come from behaviours rather than traits:
@@ -357,6 +363,17 @@ Some names come from behaviours rather than traits:
 - **`voice`** when `MediaKind::Voice` is in `sendable`.
 - **`roundVideo`** when `MediaKind::VideoNote` is in `sendable`.
 - `push` from `pushes`.
+- **`mediaCover`**, **`viewOnce`** and **`mediaTimer`** from `covers_media`,
+  `view_once` and `media_timer`: what `Upload` may ask for.
+- **`dice`** when `dice()` names an emoji that is thrown.
+
+What a message carries beside text and media is `Message::extras`
+(`crates/core/src/extras.rs`): buttons, a card, a checklist, a die, an
+effect, a long post. A network fills what it has; the page draws it whatever
+the network. A card says why it is locked and never pays.
+
+A capability's commands are answered in `crates/network/src/commands.rs` for
+every shell; `desktop/src/contract.rs` lists them too.
 
 `Capabilities::page_features()` gives the network's row of `featuresOf`,
 in the page's order. A test reads `web/src/networks.ts` and checks that

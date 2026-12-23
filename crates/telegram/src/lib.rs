@@ -26,13 +26,16 @@ macro_rules! diag {
 pub(crate) use diag;
 
 mod actions;
+mod article;
 mod backfill;
 mod bio;
+mod bots;
 mod chats;
 mod clone;
 mod details;
 mod devices;
 mod enrich;
+mod extras;
 mod history;
 mod join;
 mod kept;
@@ -59,6 +62,7 @@ mod proxy_trace;
 mod push;
 #[cfg(not(target_os = "emscripten"))]
 mod quit;
+mod readers;
 mod refusals;
 mod renewal;
 mod rich;
@@ -234,6 +238,9 @@ struct Shared {
     live: Mutex<live::Queues>,
     /// Bumped whenever `live` gains an update, to wake pollers.
     live_tick: watch::Sender<u64>,
+    /// The effects a message can be sent with, as TDLib last listed them,
+    /// per client (`extras.rs`).
+    effects: Mutex<std::collections::HashMap<i32, Vec<i64>>>,
     /// Notification groups per TDLib client (`push.rs`), kept only with
     /// `push`.
     notifications: Mutex<push::Notifications>,
@@ -268,6 +275,7 @@ impl Shared {
             ids: Mutex::new(std::collections::HashMap::new()),
             me: Mutex::new(std::collections::HashMap::new()),
             live_shares: Mutex::default(),
+            effects: Mutex::default(),
             connection: Mutex::new(std::collections::HashMap::new()),
             folders: Mutex::new(std::collections::HashMap::new()),
             saved_topics: Mutex::new(std::collections::HashMap::new()),
@@ -971,11 +979,17 @@ impl Client {
         functions::get_chat(td_chat_id, client_id)
             .await
             .map_err(public_error)?;
-        let content = enums::InputMessageContent::InputMessageText(types::InputMessageText {
-            text: rich::typed(text, client_id).await,
-            link_preview_options: None,
-            clear_draft: true,
-        });
+        let content = match extras::thrown(text) {
+            Some(emoji) => enums::InputMessageContent::InputMessageDice(types::InputMessageDice {
+                emoji: emoji.to_owned(),
+                clear_draft: true,
+            }),
+            None => enums::InputMessageContent::InputMessageText(types::InputMessageText {
+                text: rich::typed(text, client_id).await,
+                link_preview_options: options.link.as_ref().map(link_preview::options_of),
+                clear_draft: true,
+            }),
+        };
         let enums::Message::Message(sent) = functions::send_message(
             td_chat_id,
             threads::topic_of(chat_id),
@@ -2268,9 +2282,15 @@ fn draft_text(draft: types::DraftMessage) -> String {
 }
 
 fn message_from_td(message: types::Message) -> Message {
-    let service = service::event_of(&message.content, &sender_ref(&message.sender_id));
-    let unshown = service::unshown(&message.content).map(str::to_owned);
     let comments = comments_of(&message);
+    let extras = extras::extras_of(&message);
+    // What is drawn as a card, a checklist or a post needs no line.
+    let drawn = extras.as_deref().is_some_and(extras::are_it);
+    let service =
+        service::event_of(&message.content, &sender_ref(&message.sender_id)).filter(|_| !drawn);
+    let unshown = service::unshown(&message.content)
+        .filter(|_| !drawn)
+        .map(str::to_owned);
     let destruct = message
         .self_destruct_type
         .as_ref()
@@ -2390,6 +2410,7 @@ fn message_from_td(message: types::Message) -> Message {
         text: content_text(message.content),
         outgoing: message.is_outgoing,
         date: message.date,
+        extras,
     };
     // Again with the names, once `enrich` knows them.
     told.tell("");
@@ -2516,10 +2537,13 @@ fn content_text(content: MessageContent) -> String {
         // A kind this client cannot show: what it says, else its name. A
         // service message has no text of its own: `Message::tell` gives it
         // words, once names are known.
-        content => service::said(&content)
-            .or(service::unshown(&content))
-            .unwrap_or_default()
-            .to_owned(),
+        content => match extras::label(&content) {
+            label if label.is_empty() => service::said(&content)
+                .or(service::unshown(&content))
+                .unwrap_or_default()
+                .to_owned(),
+            label => label,
+        },
     }
 }
 

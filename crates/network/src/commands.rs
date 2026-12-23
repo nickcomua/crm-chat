@@ -54,6 +54,29 @@ pub const COMMANDS: &[&str] = &[
     "chat_themes",
     "chat_theme",
     "set_chat_theme",
+    // Sending and reading messages (`capabilities.rs`, `extras.rs`).
+    "replace_media",
+    "forward_how",
+    "pinned_messages",
+    "unpin_all",
+    "pin_with_notice",
+    "find_messages",
+    "message_at",
+    "poll_voters_page",
+    "add_poll_option",
+    "press_button",
+    "bot_menu",
+    "chat_keyboard",
+    "start_bot",
+    "read_by",
+    "link_card",
+    "mark_task",
+    "add_task",
+    "message_effects",
+    "message_effect",
+    "reaction_animation",
+    "article",
+    "whole_message",
     // Voice messages as text (`speech.rs`).
     "transcribe",
     "speech_allowance",
@@ -122,6 +145,10 @@ impl Args<'_> {
 
     fn chat(&self) -> Result<String> {
         self.text("chatId")
+    }
+
+    fn message(&self) -> Result<String> {
+        self.text("messageId")
     }
 }
 
@@ -272,6 +299,143 @@ async fn call(n: &dyn Network, command: &str, a: &Args<'_>) -> Result<Value> {
                 .set_chat_theme(&a.id()?, &a.chat()?, a.opt::<String>("theme")?.as_deref())
                 .await?,
         ),
+        "replace_media" => json(
+            has(n.edits(), v::EDIT)?
+                .replace_media(&a.id()?, &a.chat()?, &a.message()?, a.req("upload")?)
+                .await?,
+        ),
+        "forward_how" => json(
+            has(n.forwards(), v::FORWARD)?
+                .forward_how(
+                    &a.id()?,
+                    &a.text("fromChatId")?,
+                    &a.req::<Vec<String>>("messageIds")?,
+                    &a.text("toChatId")?,
+                    &a.req("how")?,
+                )
+                .await?,
+        ),
+        "pinned_messages" => json(
+            has(n.message_pins(), v::PIN_MESSAGES)?
+                .pinned_messages(&a.id()?, &a.chat()?, a.opt::<String>("from")?.as_deref())
+                .await?,
+        ),
+        "unpin_all" => json(
+            has(n.message_pins(), v::PIN_MESSAGES)?
+                .unpin_all(&a.id()?, &a.chat()?)
+                .await?,
+        ),
+        "pin_with_notice" => json(
+            has(n.message_pins(), v::PIN_MESSAGES)?
+                .pin_with_notice(&a.id()?, &a.chat()?, &a.message()?)
+                .await?,
+        ),
+        "find_messages" => json(
+            has(n.search(), v::SEARCH)?
+                .find_messages(&a.id()?, &a.req("query")?)
+                .await?,
+        ),
+        "message_at" => json(
+            has(n.jump(), v::JUMP)?
+                .message_at(&a.id()?, &a.chat()?, a.req("date")?)
+                .await?,
+        ),
+        "poll_voters_page" => json(
+            has(n.polls(), v::POLLS)?
+                .poll_voters_page(
+                    &a.id()?,
+                    &a.chat()?,
+                    &a.message()?,
+                    a.req("optionId")?,
+                    a.opt::<String>("from")?.as_deref(),
+                )
+                .await?,
+        ),
+        "add_poll_option" => json(
+            has(n.polls(), v::POLLS)?
+                .add_poll_option(&a.id()?, &a.chat()?, &a.message()?, &a.text("text")?)
+                .await?,
+        ),
+        "press_button" => json(
+            has(n.bots(), v::BOTS)?
+                .press_button(&a.id()?, &a.chat()?, &a.message()?, &a.text("button")?)
+                .await?,
+        ),
+        "bot_menu" => json(
+            has(n.bots(), v::BOTS)?
+                .bot_menu(&a.id()?, &a.chat()?)
+                .await?,
+        ),
+        "chat_keyboard" => json(
+            has(n.bots(), v::BOTS)?
+                .chat_keyboard(&a.id()?, &a.chat()?)
+                .await?,
+        ),
+        "start_bot" => json(
+            has(n.bots(), v::BOTS)?
+                .start_bot(
+                    &a.id()?,
+                    &a.chat()?,
+                    &a.opt::<String>("start")?.unwrap_or_default(),
+                )
+                .await?,
+        ),
+        "read_by" => json(
+            has(n.readers(), v::READ_BY)?
+                .read_by(&a.id()?, &a.chat()?, &a.message()?)
+                .await?,
+        ),
+        "link_card" => json(
+            has(n.link_cards(), v::LINK_CARD)?
+                .link_card(
+                    &a.id()?,
+                    &a.chat()?,
+                    &a.text("text")?,
+                    &a.opt("choice")?.unwrap_or_default(),
+                )
+                .await?,
+        ),
+        "mark_task" => json(
+            has(n.checklists(), v::CHECKLISTS)?
+                .mark_task(
+                    &a.id()?,
+                    &a.chat()?,
+                    &a.message()?,
+                    a.req("task")?,
+                    a.req("done")?,
+                )
+                .await?,
+        ),
+        "add_task" => json(
+            has(n.checklists(), v::CHECKLISTS)?
+                .add_task(&a.id()?, &a.chat()?, &a.message()?, &a.text("text")?)
+                .await?,
+        ),
+        "message_effects" => json(
+            has(n.effects(), v::MESSAGE_EFFECTS)?
+                .message_effects(&a.id()?)
+                .await?,
+        ),
+        "message_effect" => json(
+            has(n.effects(), v::MESSAGE_EFFECTS)?
+                .message_effect(&a.id()?, &a.text("effect")?)
+                .await?,
+        ),
+        "reaction_animation" => json(
+            has(n.effects(), v::MESSAGE_EFFECTS)?
+                .reaction_animation(&a.id()?, &a.text("emoji")?)
+                .await?,
+        ),
+        "article" => json(
+            has(n.articles(), v::ARTICLES)?
+                .article(&a.id()?, &a.text("url")?)
+                .await?,
+        ),
+        "whole_message" => json(
+            has(n.articles(), v::ARTICLES)?
+                .whole_message(&a.id()?, &a.chat()?, &a.message()?)
+                .await?,
+        ),
         "hide_online" => json(
             has(n.online_status(), v::HIDE_ONLINE)?
                 .hide_online(&a.id()?, &a.chat()?, a.req("hidden")?)
@@ -279,7 +443,7 @@ async fn call(n: &dyn Network, command: &str, a: &Args<'_>) -> Result<Value> {
         ),
         "transcribe" => json(
             has(n.speech(), v::SPEECH_TO_TEXT)?
-                .transcribe(&a.id()?, &a.chat()?, &a.text("messageId")?)
+                .transcribe(&a.id()?, &a.chat()?, &a.message()?)
                 .await?,
         ),
         "speech_allowance" => json(
@@ -503,6 +667,10 @@ mod tests {
             "rules": {}, "accept": true, "to": 0, "everyone": false, "folder": 1,
             "folders": [1], "chatIds": ["a:b"], "archived": false, "topicId": 1,
             "closed": true, "pinned": true, "muted": true,
+            "messageId": "1", "fromChatId": "a:b", "toChatId": "a:c", "messageIds": ["1"],
+            "how": {"hideSender": true}, "text": "t", "query": {"text": "x"}, "date": 5,
+            "optionId": 0, "button": "0.0", "task": 1, "done": true, "effect": "1", "emoji": "🎲",
+            "upload": {"kind": "photo", "name": "a.jpg", "data": ""},
         }));
         for command in COMMANDS {
             // A day to one command, a page's mark to the other.

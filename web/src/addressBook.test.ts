@@ -8,19 +8,6 @@ import { expect, test } from 'vitest'
 
 // First, as in the app: addressBookView.ts and main.ts import each other.
 import './main'
-import type { StoredFace } from './chatFace'
-import { StoreSettings } from './commands'
-import { EmojiField } from './emojiField'
-import { SwipeGestures } from './gestures'
-import {
-  App,
-  LoadHistory,
-  LoadPresence,
-  Message,
-  type Model,
-  backMessage,
-  initialModel,
-} from './main'
 import {
   type Book,
   type Joined,
@@ -39,6 +26,20 @@ import {
   ImportPhoneContacts,
   ReadVcfFiles,
 } from './addressBookView'
+import { LoadBots } from './botCalls'
+import type { StoredFace } from './chatFace'
+import { StoreSettings } from './commands'
+import { EmojiField } from './emojiField'
+import { SwipeGestures } from './gestures'
+import {
+  App,
+  LoadHistory,
+  LoadPresence,
+  Message,
+  type Model,
+  backMessage,
+  initialModel,
+} from './main'
 import { RecordButton } from './recordButton'
 
 const face = (id: string, extra: Partial<StoredFace> = {}): StoredFace => ({
@@ -99,7 +100,10 @@ const base: Model = UiStruct.evolve(initialModel, {
   ],
 })
 
-const withPeople = (people: Partial<Model['addressBook']>, model = base): Model =>
+const withPeople = (
+  people: Partial<Model['addressBook']>,
+  model = base,
+): Model =>
   UiStruct.evolve(model, {
     addressBook: current => ({ ...current, loaded: true, ...people }),
   })
@@ -480,10 +484,9 @@ test("the chat's header switches between a joined person's networks", () => {
       Message.ClickedMember({ member: annOnTelegram }),
     )
     expect(Option.getOrUndefined(s.model.maybeOpenChatId)).toBe('t:1')
-    s.resolve(LoadPresence, quiet).resolve(
-      LoadHistory,
-      Message.FailedHistory({ id: 'gone' }),
-    )
+    s.resolve(LoadPresence, quiet)
+      .resolve(LoadBots, Message.CompletedQuietly())
+      .resolve(LoadHistory, Message.FailedHistory({ id: 'gone' }))
   }).pipe(Effect.scoped, Effect.runSync)
 })
 

@@ -2030,6 +2030,7 @@ fn convert_message(
         link_preview: None,
         link_media: None,
         carriage: None,
+        extras: None,
         service: None,
         unshown: None,
         views: None,
@@ -3373,6 +3374,8 @@ impl Accounts {
                 .into_iter()
                 .map(ToOwned::to_owned)
                 .collect(),
+                can_replace: false,
+                can_see_readers: false,
         })
     }
 

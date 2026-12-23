@@ -100,6 +100,9 @@ pub struct Message {
     /// The way it went, where the network has more than one.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub carriage: Option<crate::Carriage>,
+    /// Buttons, a card, a checklist, a die, an effect, a long post.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub extras: Option<Box<crate::Extras>>,
     /// Not something somebody wrote but what happened in the chat, shown as
     /// a grey line; its words are in `text` (`service.rs`).
     #[serde(default, skip_serializing_if = "Option::is_none")]

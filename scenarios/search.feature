@@ -34,3 +34,18 @@ Feature: Searching messages
     And the search finds "marker 4713 from B" in the group "Test group"
     When A searches the group "Test group" for messages from B
     Then the newest message the search finds is "marker 4713 from B"
+
+  @needs:searchFilters
+  Scenario: Finding only messages of a kind, and only of some days
+    Given B sends "needle 4715 https://telegram.org/faq"
+    And B sends "needle 4715 plain"
+    When A looks for "Links" with "needle 4715" in the chat with B
+    Then A finds "needle 4715 https://telegram.org/faq" and not "needle 4715 plain"
+    When A looks for "needle 4715" of before today in the chat with B
+    Then A finds nothing
+
+  @needs:jumpToDate
+  Scenario: Going to a day in the calendar
+    Given B sends "written today"
+    When A goes to today in the calendar of the chat with B
+    Then A is at the first message of today

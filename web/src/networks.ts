@@ -227,6 +227,48 @@ export const FEATURES = [
   'passkeys',
   // A look both people of a chat see.
   'chatThemes',
+  // Putting another picture or file in a sent message.
+  'replaceMedia',
+  // Forwarding without the name of who wrote it.
+  'hideForwardSender',
+  // And without the words under a picture.
+  'hideForwardCaption',
+  // Several pinned messages in a chat, and all of them in a list.
+  'manyPins',
+  // Pinning with a notification to everyone.
+  'pinNotice',
+  // Searching by kind, sender and date, to the last message.
+  'searchFilters',
+  // Posts of public channels the account is not in.
+  'publicPosts',
+  // A chat's calendar: jump to a day.
+  'jumpToDate',
+  // Polls that take options from those who vote.
+  'openPolls',
+  // Pictures in polls.
+  'pollPhotos',
+  // Bots' buttons, keyboards and commands.
+  'bots',
+  // Who has read a message, and when.
+  'readBy',
+  // The card of a link before sending, and sending without it.
+  'linkCard',
+  // That card big or small, over the text or under it.
+  'linkCardLayout',
+  // Ticking and adding to checklists.
+  'checklists',
+  // Messages with an effect.
+  'messageEffects',
+  // Long posts and pages read in the app.
+  'articles',
+  // A covered photo or video.
+  'mediaCover',
+  // A photo or video to be seen once.
+  'viewOnce',
+  // One that goes some seconds after it is opened.
+  'mediaTimer',
+  // A die, dart or ball thrown by sending its emoji.
+  'dice',
 ] as const
 export const Feature = Schema.Literals(FEATURES)
 export type Feature = typeof Feature.Type

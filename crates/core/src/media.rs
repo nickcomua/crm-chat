@@ -75,7 +75,7 @@ pub struct Destruct {
 }
 
 /// A file the page chose to send.
-#[derive(Debug, Clone, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Upload {
     pub kind: MediaKind,
@@ -100,6 +100,9 @@ pub struct Upload {
     /// video notes only.
     #[serde(default)]
     pub self_destruct: Option<i32>,
+    /// Covered until it is tapped. Photos, videos and GIFs only.
+    #[serde(default)]
+    pub spoiler: bool,
     /// A voice note's waveform, Telegram's packed base64 (see
     /// `encode_waveform`); empty for none.
     #[serde(default)]
@@ -139,7 +142,7 @@ pub fn waveform_samples(packed: &[u8]) -> Vec<u8> {
 }
 
 /// A thumbnail the page made for an upload.
-#[derive(Debug, Clone, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 pub struct UploadThumbnail {
     /// JPEG bytes, base64.
     pub data: String,

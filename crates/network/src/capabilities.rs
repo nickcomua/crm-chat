@@ -18,11 +18,11 @@ use std::path::PathBuf;
 use async_trait::async_trait;
 use crm_chat_core::{
     Activity, AuthStep, BackupCheck, BackupMethod, BackupState, Chat, ChatPreview, ChatProfile,
-    CommentThread, Contact, CustomEmoji, ForumTopic, Forward, ForwardTarget, FoundChat,
-    FoundMessage, Joined, LinkTarget, LivePoint, LiveShare, Membership, Message, MessageDetails,
-    NewLocation, NewPoll, Presence, SavedTopic, Schedule, SendOptions, Sender, SharedCount,
-    SharedKind, SharedPage, SimCard, StickerItem, StickerPack, TopicIcon, TopicInfo, TopicPage,
-    Translation, Upload,
+    CommentThread, Contact, CustomEmoji, ForumTopic, Forward, ForwardHow, ForwardTarget, FoundChat,
+    FoundMessage, FoundPage, Joined, LinkTarget, LivePoint, LiveShare, Membership, Message,
+    MessageDetails, NewLocation, NewPoll, PeoplePage, PersonAt, Presence, SavedTopic, Schedule,
+    SearchQuery, SendOptions, Sender, SharedCount, SharedKind, SharedPage, SimCard, StickerItem,
+    StickerPack, TopicIcon, TopicInfo, TopicPage, Translation, Upload,
 };
 
 use crate::{Error, MaybeSendSync, Result};
@@ -40,6 +40,26 @@ pub trait Edits: MaybeSendSync {
         message: &str,
         text: &str,
     ) -> Result<Message>;
+
+    /// Puts another picture or file in a sent message, with the words
+    /// `upload.caption` under it; answers the message as it is now. A
+    /// message says whether it can be done
+    /// ([`MessageActions::can_replace`](crm_chat_core::MessageActions)).
+    async fn replace_media(
+        &self,
+        id: &str,
+        chat_id: &str,
+        message: &str,
+        upload: Upload,
+    ) -> Result<Message> {
+        let _ = (id, chat_id, message, upload);
+        Err(Error::unsupported("replaceMedia"))
+    }
+
+    /// Whether [`replace_media`](Self::replace_media) does (`replaceMedia`).
+    fn replaces_media(&self) -> bool {
+        false
+    }
 }
 
 /// Deleting messages (`delete`).
@@ -82,6 +102,36 @@ pub trait Forwards: MaybeSendSync {
         message_ids: &[String],
         to_chat_id: &str,
     ) -> Result<Vec<Message>>;
+
+    /// Forwards as `how` says. Only what
+    /// [`hides_sender`](Self::hides_sender) and
+    /// [`hides_caption`](Self::hides_caption) allow can be asked.
+    async fn forward_how(
+        &self,
+        id: &str,
+        from_chat_id: &str,
+        message_ids: &[String],
+        to_chat_id: &str,
+        how: &ForwardHow,
+    ) -> Result<Vec<Message>> {
+        if how.hide_sender || how.hide_caption {
+            return Err(Error::unsupported("hideForwardSender"));
+        }
+        self.forward_messages(id, from_chat_id, message_ids, to_chat_id)
+            .await
+    }
+
+    /// Whether a forward can leave out whose the message was
+    /// (`hideForwardSender`).
+    fn hides_sender(&self) -> bool {
+        false
+    }
+
+    /// Whether it can then leave out the words under a picture too
+    /// (`hideForwardCaption`).
+    fn hides_caption(&self) -> bool {
+        false
+    }
 
     /// Whether the network itself forwards this message. One it refuses (its
     /// chat protects its content, it was sent to be seen once) is still the
@@ -168,6 +218,63 @@ pub trait MessagePins: MaybeSendSync {
         message: &str,
         pinned: bool,
     ) -> Result<()>;
+
+    /// A chat's pinned messages, newest first, a page at a time. By default
+    /// the one [`pinned_message`](Self::pinned_message) knows.
+    async fn pinned_messages(
+        &self,
+        id: &str,
+        chat_id: &str,
+        from: Option<&str>,
+    ) -> Result<SharedPage> {
+        let messages = match from {
+            Some(_) => Vec::new(),
+            None => self
+                .pinned_message(id, chat_id)
+                .await?
+                .into_iter()
+                .collect(),
+        };
+        Ok(SharedPage {
+            messages,
+            next: None,
+        })
+    }
+
+    /// Takes every pin off. By default one by one.
+    async fn unpin_all(&self, id: &str, chat_id: &str) -> Result<()> {
+        // Each page is asked anew: what was on it is no longer pinned.
+        for _ in 0..100 {
+            let page = self.pinned_messages(id, chat_id, None).await?;
+            if page.messages.is_empty() {
+                break;
+            }
+            for message in &page.messages {
+                self.set_message_pinned(id, chat_id, &message.id, false)
+                    .await?;
+            }
+        }
+        Ok(())
+    }
+
+    /// Pins a message and tells the members with a notification, which
+    /// [`set_message_pinned`](Self::set_message_pinned) does without. By
+    /// default unsupported.
+    async fn pin_with_notice(&self, id: &str, chat_id: &str, message: &str) -> Result<()> {
+        let _ = (id, chat_id, message);
+        Err(Error::unsupported("pinNotice"))
+    }
+
+    /// Whether a chat can have several pinned messages, and
+    /// [`pinned_messages`](Self::pinned_messages) lists them (`manyPins`).
+    fn many_pins(&self) -> bool {
+        false
+    }
+
+    /// Whether [`pin_with_notice`](Self::pin_with_notice) does (`pinNotice`).
+    fn pin_notice(&self) -> bool {
+        false
+    }
 }
 
 /// Pinned chats in the chat list (`pinChats`).
@@ -285,6 +392,26 @@ pub trait Search: MaybeSendSync {
 
     /// A group's members whose name matches, for "from" in search.
     async fn chat_members(&self, id: &str, chat_id: &str, query: &str) -> Result<Vec<Sender>>;
+
+    /// Messages by words, kind, sender and date, a page at a time, to the
+    /// last one there is.
+    async fn find_messages(&self, id: &str, query: &SearchQuery) -> Result<FoundPage> {
+        let _ = (id, query);
+        Err(Error::unsupported("searchFilters"))
+    }
+
+    /// Whether [`find_messages`](Self::find_messages) does
+    /// (`searchFilters`).
+    fn search_filters(&self) -> bool {
+        false
+    }
+
+    /// Whether it finds posts of public channels the account is not in
+    /// (`publicPosts`). Never spends money: when only a paid search is left,
+    /// [`FoundPage::refusal`] says so.
+    fn public_posts(&self) -> bool {
+        false
+    }
 }
 
 /// Opening history at a message rather than at the newest (`jump`): a
@@ -296,6 +423,19 @@ pub trait Jump: MaybeSendSync {
         -> Result<Vec<Message>>;
 
     async fn messages_after(&self, id: &str, chat_id: &str, after: &str) -> Result<Vec<Message>>;
+
+    /// The first message of a day, for a calendar: the first at or after
+    /// `date` (Unix seconds), else the last before it; `None` in an empty
+    /// chat.
+    async fn message_at(&self, id: &str, chat_id: &str, date: i32) -> Result<Option<String>> {
+        let _ = (id, chat_id, date);
+        Err(Error::unsupported("jumpToDate"))
+    }
+
+    /// Whether [`message_at`](Self::message_at) does (`jumpToDate`).
+    fn by_date(&self) -> bool {
+        false
+    }
 }
 
 /// Polls and quizzes (`polls`).
@@ -339,6 +479,56 @@ pub trait Polls: MaybeSendSync {
     ) -> Result<Vec<String>>;
 
     async fn stop_poll(&self, id: &str, chat_id: &str, message: &str) -> Result<()>;
+
+    /// Who chose an option and when, a page at a time. By default everyone
+    /// [`poll_voters`](Self::poll_voters) names.
+    async fn poll_voters_page(
+        &self,
+        id: &str,
+        chat_id: &str,
+        message: &str,
+        option_id: i32,
+        from: Option<&str>,
+    ) -> Result<PeoplePage> {
+        if from.is_some() {
+            return Ok(PeoplePage::default());
+        }
+        let names = self.poll_voters(id, chat_id, message, option_id).await?;
+        let person = |name| PersonAt {
+            who: Sender {
+                id: String::new(),
+                name,
+            },
+            at: 0,
+        };
+        Ok(PeoplePage {
+            people: names.into_iter().map(person).collect(),
+            next: None,
+        })
+    }
+
+    /// Adds an option to a poll that takes them
+    /// ([`Poll::can_add`](crm_chat_core::Poll::can_add)).
+    async fn add_poll_option(
+        &self,
+        id: &str,
+        chat_id: &str,
+        message: &str,
+        text: &str,
+    ) -> Result<()> {
+        let _ = (id, chat_id, message, text);
+        Err(Error::unsupported("openPolls"))
+    }
+
+    /// Whether a poll can take options from those who vote (`openPolls`).
+    fn open_polls(&self) -> bool {
+        false
+    }
+
+    /// Whether a poll and its options can have pictures (`pollPhotos`).
+    fn poll_photos(&self) -> bool {
+        false
+    }
 }
 
 /// Sending a location or a venue (`locations`). A network without it still

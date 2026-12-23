@@ -4,12 +4,19 @@ import { Mount, type View } from 'effect/ui'
 import type { Html } from 'effect/ui/html'
 import { VirtualList } from 'effect/ui/kit'
 
-import { accountsWith } from './accountManager'
+import { accountName, accountsWith } from './accountManager'
 import { accountTroubles, emptyListText } from './accountTrouble'
 import { activityLabel } from './activity'
 import { oneRowEach, rowFace, rowGhostReads, sameRow } from './addressBookState'
 import { mergedPeople, networkSwitch } from './addressBookView'
 import { attachButton } from './attachMenu'
+import {
+  botKeyboard,
+  commandList,
+  composerBotButtons,
+  keyboardHint,
+  startBar,
+} from './bots'
 import { buildLabel } from './build'
 import { carriageMark, carriageStatus, composerHint } from './carriage'
 import { durationLabel, faceFor, facesById, kindStatus } from './chatFace'
@@ -55,6 +62,7 @@ import {
 } from './icons'
 import { joinBar, joinable, requestsButton, requestsList } from './join'
 import { dueRow, isSnoozed } from './later'
+import { linkCardBar } from './linkCard'
 import type { Model } from './main'
 import { avatar } from './mediaView'
 import { Message } from './message'
@@ -81,12 +89,12 @@ import {
   composerBar,
   composerPanel,
   connectionStatus,
-  pinnedBar,
   previewText,
   selectionHeader,
 } from './overlays'
 import { groupAccounts } from './people'
 import { networkSearch } from './peopleView'
+import { pinnedBar } from './pins'
 import { sharingBar, sharingList } from './placesView'
 import { playerSlot } from './player'
 import { canCreatePoll, pollIcon } from './pollView'
@@ -1159,6 +1167,26 @@ const searchResults = (
             )
             .children(searchNote(model))
         : null,
+      // The same words by kind and day, to the last message (finder.ts).
+      ...(current && search.status === 'Done'
+        ? accountsWith(model, 'searchFilters').map((account, _, all) =>
+            h.button
+              .key(`finder${account.id}`)
+              .class(
+                'tg-more-search block w-full cursor-pointer border-0 bg-transparent px-4 py-2 text-left text-[14px] font-medium text-tg-primary hover:bg-tg-hover',
+              )
+              .attrs({ type: 'button' })
+              .on(
+                'click',
+                Message.ClickedFinder({ chatId: '', accountId: account.id }),
+              )
+              .children(
+                all.length === 1
+                  ? 'All messages, by kind and day'
+                  : `All messages in ${accountName(model, account)}, by kind and day`,
+              ),
+          )
+        : []),
       // Then the networks themselves, once asked (peopleView.ts).
       networkSearch(model, h),
     )
@@ -1985,11 +2013,25 @@ export const chatShell = (model: Model, h: Html.H<Message>) => {
                     slot('round-recorder', roundRecorder(model, h)),
                     closed || joinable(model, chat.id)
                       ? null
+                      : slot('commands', commandList(model, chat, h)),
+                    closed || joinable(model, chat.id)
+                      ? null
                       : slot('composer-bar', composerBar(model, chat, h)),
                     slot('sim', simBar(model, chat.id, h)),
+                    closed || joinable(model, chat.id)
+                      ? null
+                      : slot('link-card', linkCardBar(model, chat, h)),
                     // A group or channel the account is not in: Join takes
                     // the composer's place (join.ts).
                     joinBar(model, chat, h) ??
+                      // A bot not started yet: Start (bots.ts).
+                      startBar(
+                        model,
+                        chat,
+                        composerRowClass,
+                        composerClass,
+                        h,
+                      ) ??
                       (closed
                         ? h.div
                             .key('composer')
@@ -2035,9 +2077,9 @@ export const chatShell = (model: Model, h: Html.H<Message>) => {
                                               tabindex: '0',
                                               'aria-label': 'Message',
                                               'aria-multiline': 'true',
-                                              'data-placeholder': composerHint(
-                                                face.carriage,
-                                              ),
+                                              'data-placeholder':
+                                                keyboardHint(model, chat) ??
+                                                composerHint(face.carriage),
                                               enterkeyhint: 'send',
                                             })
                                             .onMount(
@@ -2066,6 +2108,7 @@ export const chatShell = (model: Model, h: Html.H<Message>) => {
                                                 ),
                                               ),
                                             ),
+                                      ...composerBotButtons(model, chat, h),
                                       iconButton(
                                         'Emoji',
                                         model.composerTool === 'Emoji',
@@ -2114,6 +2157,7 @@ export const chatShell = (model: Model, h: Html.H<Message>) => {
                     closed || joinable(model, chat.id)
                       ? null
                       : slot('composer-panel', composerPanel(model, h)),
+                    slot('bot-keyboard', botKeyboard(model, chat, h)),
                   )
               )
             },
