@@ -296,6 +296,13 @@ pub trait Polls: MaybeSendSync {
         true
     }
 
+    /// `Poll::total` counts the answers chosen, not the people: someone who
+    /// chose two counts twice, and the shares add up to 100% (Discord says
+    /// no more than each answer's count).
+    fn counts_answers(&self) -> bool {
+        false
+    }
+
     /// A poll's author can close it before its time.
     fn closes(&self) -> bool {
         true

@@ -469,7 +469,7 @@ pub trait Network: MaybeSendSync {
     }
 
     /// The kind a file sent as `kind` is once it is in the chat, on a network
-    /// without that kind of its own (Instagram: a GIF is a video).
+    /// without that kind of its own (Instagram, Discord: a GIF is a video).
     fn arrives_as(&self, kind: MediaKind) -> MediaKind {
         kind
     }

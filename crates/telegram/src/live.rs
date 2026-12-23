@@ -401,6 +401,7 @@ pub fn record(shared: &Shared, client_id: i32, update: Update) {
                     .collect::<Vec<_>>()
             };
             let (kept_ids, expired) = (taken(true), taken(false));
+            crate::schedule::look_again(client_id, update.chat_id, &update.message_ids);
             kept.extend(changes);
             Some(LiveEvent::Deleted {
                 chat_id: chat(update.chat_id),
@@ -788,7 +789,7 @@ pub async fn poll(
 
 /// Whether a TDLib message id is a scheduled message's (TDLib's
 /// `MessageId::SCHEDULED_MASK`).
-fn is_scheduled_id(id: i64) -> bool {
+pub(crate) fn is_scheduled_id(id: i64) -> bool {
     id & 4 != 0
 }
 

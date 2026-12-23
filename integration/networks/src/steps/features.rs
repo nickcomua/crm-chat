@@ -592,11 +592,21 @@ async fn poll(w: &World, question: &str) -> Result<crm_chat_core::Poll> {
     message.poll.ok_or_else(|| anyhow!("not a poll"))
 }
 
+/// The scenarios count people. A network that counts the answers of a
+/// multiple-answer poll (`Polls::counts_answers`) shows other numbers for the
+/// same votes: the most chosen answer's count stands for the people then (in
+/// a scenario they all chose it).
+fn people_of(w: &World, poll: &crm_chat_core::Poll) -> Option<i32> {
+    let counts = w.a.polls().is_some_and(|polls| polls.counts_answers());
+    (counts && poll.multiple).then(|| poll.options.iter().map(|o| o.voters).max().unwrap_or(0))
+}
+
 pub async fn poll_votes(w: &mut World, a: Args) -> Result<()> {
     let n = a.n(1)? as i32;
     eventually!(a.bound(), {
         let poll = poll(w, a.text(0)).await?;
-        ensure!(poll.total == n, "the poll shows {} votes", poll.total);
+        let votes = people_of(w, &poll).unwrap_or(poll.total);
+        ensure!(votes == n, "the poll shows {votes} votes");
         Ok(())
     })
 }
@@ -610,12 +620,21 @@ pub async fn poll_share(w: &mut World, a: Args) -> Result<()> {
             .iter()
             .find(|o| o.text == a.text(1))
             .ok_or_else(|| anyhow!("no option {:?}", a.text(1)))?;
-        ensure!(
-            option.percent == n,
-            "{:?} is at {}%",
-            a.text(1),
-            option.percent
-        );
+        let share = match people_of(w, &poll) {
+            Some(people) => {
+                ensure!(
+                    option.percent == option.voters * 100 / poll.total.max(1),
+                    "{:?} is at {}% with {} of {} answers",
+                    a.text(1),
+                    option.percent,
+                    option.voters,
+                    poll.total
+                );
+                option.voters * 100 / people.max(1)
+            }
+            None => option.percent,
+        };
+        ensure!(share == n, "{:?} is at {share}%", a.text(1));
         Ok(())
     })
 }
