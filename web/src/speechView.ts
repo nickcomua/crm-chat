@@ -147,7 +147,7 @@ const readAgain = (
   return h.select
     .key('again')
     .class(
-      'mt-1 block max-w-full cursor-pointer border-0 bg-transparent p-0 text-[12px] text-tg-muted outline-offset-2 group-[.bubble-out]/bubble:text-tg-bubble-meta',
+      'mt-1 block max-w-full cursor-pointer appearance-none border-0 bg-transparent p-0 text-[12px] text-tg-muted outline-offset-2 group-[.bubble-out]/bubble:text-tg-bubble-meta',
     )
     .attr('aria-label', 'Transcribe again as')
     .value('')
