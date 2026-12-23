@@ -74,7 +74,11 @@ accounts A and B, at c8c85b3d (`rooms.feature` 11 of 11, `rights.feature` 3 of
 through the capability; the page was checked on the mock only, where all of
 these scenarios pass at 742b6b7d. "Live, at 2e2072a8": the scenario of
 `scenarios/live-only/rooms.feature`, which only the network half runs, passed
-there (9 of its 11). "Mock only": not tried on Telegram.
+there (9 of its 11; the other two at ae9ca05c). "Mock only": not tried on Telegram.
+
+The public channel's lookup failed once, at 2e2072a8, with an error that was
+not kept, and took 20 s when it passed. The cause is not known. TDLib sits out
+a wait of up to 60 s by itself and tells nobody, so a slow lookup may be one.
 
 | Item | What | Scenario | State |
 |---|---|---|---|
@@ -83,9 +87,9 @@ there (9 of its 11). "Mock only": not tried on Telegram.
 | 16 | a post's author | A signed post says who wrote it (live-only) | live, at 2e2072a8 |
 | 17 | make and delete a folder | A folder is made and deleted | live |
 | 17 | order of folders | Folders are put in another order (live-only) | live, at 2e2072a8 |
-| 17 | a link to share a folder | A folder's link shows what is in it, until it is ended (live-only) | failed live at 2e2072a8: Telegram did not know the new folder yet (`FILTER_ID_INVALID`). The link is now asked for again for some seconds; not repeated live yet |
+| 17 | a link to share a folder | A folder's link shows what is in it, until it is ended (live-only) | live, at ae9ca05c, after a mend: Telegram does not know a new folder at once, so its link is asked for again for some seconds |
 | 18 | how many are online | A group says how many are online in it (live-only) | live, at 2e2072a8 |
-| 18 | badges | A verified person has a badge after the name; A public channel has its badge, and channels like it are named (live-only) | mock only: the live scenario failed at 2e2072a8 before it came to the badge, as Telegram's lookup of the channel's name gave an error that was not kept. Its cause is not known; the error is told now |
+| 18 | badges | A verified person has a badge after the name; A public channel has its badge, and channels like it are named (live-only) | Verified on a channel: live, at ae9ca05c; on a person, and Premium: mock only |
 | 19 | make a channel, change a name | A group gets another name; the channel of item 16's scenario | live |
 | 19 | change a description | B reads the description A gives a group (live-only) | live, at 2e2072a8 |
 | 19 | a public address | none | mock only, on purpose (above) |
@@ -98,5 +102,5 @@ there (9 of its 11). "Mock only": not tried on Telegram.
 | 24 | make, rename, pin and close a topic | A forum's topic is made, renamed, pinned and closed | live |
 | 24 | mute a topic, its icon | a topic is muted by itself and given an icon (live-only) | live, at 2e2072a8 |
 | 25 | groups in common, a note | A person's profile names the groups A shares with them; A note on B stays with B (`found.feature`) | groups in common: live; the note: live, after a restart too (742b6b7d); that an old one is corrected while the panel is open: unit and page tests only |
-| 25 | similar channels | with the badge, item 18 (live-only) | mock only: that scenario failed before it |
+| 25 | similar channels | with the badge, item 18 (live-only) | live, at ae9ca05c |
 | 25 | birthday | none | mock only, on purpose (above) |
