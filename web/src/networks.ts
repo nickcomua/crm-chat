@@ -309,6 +309,8 @@ export const FEATURES = [
   'pollPhotos',
   // Bots' buttons, keyboards and commands.
   'bots',
+  // A bot is started, has commands in a menu and may show a keyboard.
+  'startBots',
   // Their commands are run, not sent, and take named things.
   'runCommands',
   // Who has read a message, and when.

@@ -1371,6 +1371,11 @@ impl Bots for Accounts {
     async fn start_bot(&self, _id: &str, _chat_id: &str, _start: &str) -> Result<Message> {
         Err(Error::unsupported("starting a bot"))
     }
+
+    /// A business shows its buttons under its messages, and nothing else.
+    fn starts(&self) -> bool {
+        false
+    }
 }
 
 // `albums.rs`.

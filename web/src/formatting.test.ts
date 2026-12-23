@@ -103,7 +103,7 @@ test('a link is asked for its address, and the text stays when it is given up', 
 test('a network without marks offers none', () => {
   Effect.gen(function* () {
     const s = yield* Story.make(App, {})
-    s.given(having('signal'))
+    s.given(having('linkedin'))
       .send(Message.UpdatedDraft({ value: 'words' }))
       .send(Message.MovedCaret({ start: 0, end: 5 }))
     expect(formats(s.model, 'bold')).toBe(false)

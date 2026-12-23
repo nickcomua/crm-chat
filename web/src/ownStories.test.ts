@@ -49,11 +49,11 @@ test('nothing is sent while the network does not say who sees it', () => {
     const s = yield* Story.make(App, {})
     s.given(seeded)
       .send(Message.ClickedAddStory())
-      .send(Message.UpdatedStoryText({ value: ' hello ' }))
       .resolve(
         LoadStoryAudience,
         Message.LoadedStoryAudience({ accountId: 'w', audience }),
       )
+      .send(Message.UpdatedStoryText({ value: ' hello ' }))
       .send(Message.SubmittedStory())
     expect(draft(s.model)?.chosen).toBe('')
     expect(s.pending).toEqual([])
@@ -117,7 +117,7 @@ test('one’s own story says who saw it, and is taken down', () => {
       }),
     ).send(Message.ClickedDeleteStory())
     // Twice is once.
-    s.send(Message.ClickedDeleteStory())
+    s.keepPending(DeleteStory).send(Message.ClickedDeleteStory())
     expect(s.pending).toHaveLength(1)
     s.resolve(
       DeleteStory,

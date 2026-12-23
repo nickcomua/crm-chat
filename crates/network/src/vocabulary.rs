@@ -759,6 +759,7 @@ pub const PAGE_FEATURES: &[&str] = &[
     OPEN_POLLS,
     POLL_PHOTOS,
     BOTS,
+    START_BOTS,
     RUN_COMMANDS,
     READ_BY,
     STAR_MESSAGES,
