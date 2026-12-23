@@ -90,6 +90,34 @@ test('the first link of a text is what its card is of', () => {
   })
 })
 
+test('a card is offered in another size only where it has one', () => {
+  const offers = (resizable: boolean) =>
+    Effect.gen(function* () {
+      const text = 'see https://a.example'
+      const s = yield* HtmlScene.make(App, {})
+      s.given(
+        UiStruct.evolve(open([]), {
+          draft: text,
+          linkCard: state => ({
+            ...state,
+            key: 'a:1\u0000https://a.example',
+            card: Option.some({
+              url: 'https://a.example',
+              title: 'A page',
+              resizable,
+            }),
+          }),
+        }),
+      )
+        .expectMount(SwipeGestures({ back: true, reply: true }))
+        .expectMount(EmojiField({ text }))
+        .expect(HtmlLocator.role('button', { name: 'Larger' }))
+        .toHaveCount(resizable ? 1 : 0)
+    }).pipe(Effect.scoped, Effect.runSync)
+  offers(true)
+  offers(false)
+})
+
 test('a link asks for its card, and an answer to an earlier choice is dropped', () => {
   Effect.gen(function* () {
     const s = yield* Story.make(App, {})
