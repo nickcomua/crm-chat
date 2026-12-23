@@ -78,6 +78,7 @@
 //! | `passkeys` | [`Passkeys`](crate::Passkeys) | yes |
 //! | `chatThemes` | [`ChatThemes`](crate::ChatThemes) | yes |
 //! | `silent` | [`Network::sends_silently`] | yes |
+//! | `serviceLines` | [`Network::tells_service`] | no |
 //! | `ghost` | [`Network::ghost`] | yes |
 //! | `photos` | `MediaKind::Photo` in [`Network::sendable`] | yes |
 //! | `files` | `MediaKind::Document` in [`Network::sendable`] | yes |
@@ -197,6 +198,7 @@ pub const ACCOUNT_PASSWORD: &str = "accountPassword";
 pub const PASSKEYS: &str = "passkeys";
 pub const CHAT_THEMES: &str = "chatThemes";
 pub const SILENT: &str = "silent";
+pub const SERVICE_LINES: &str = "serviceLines";
 pub const GHOST: &str = "ghost";
 pub const PHOTOS: &str = "photos";
 pub const FILES: &str = "files";
@@ -263,7 +265,7 @@ pub const TEST_ONLY: [&str; 10] = [
 ];
 
 /// Every name, in the table's order.
-pub const ALL: [&str; 90] = [
+pub const ALL: [&str; 91] = [
     EDIT,
     DELETE,
     DELETE_FOR_ALL,
@@ -331,6 +333,7 @@ pub const ALL: [&str; 90] = [
     PASSKEYS,
     CHAT_THEMES,
     SILENT,
+    SERVICE_LINES,
     GHOST,
     PHOTOS,
     FILES,
@@ -421,7 +424,7 @@ impl Capabilities {
     pub fn of<N: Network + ?Sized>(network: &N) -> Self {
         let sendable = network.sendable();
         let logins = network.login_kinds();
-        let pairs: [(&'static str, bool); 90] = [
+        let pairs: [(&'static str, bool); 91] = [
             (EDIT, network.edits().is_some()),
             (DELETE, network.deletes().is_some()),
             (
@@ -497,6 +500,7 @@ impl Capabilities {
             (PASSKEYS, network.passkey_list().is_some()),
             (CHAT_THEMES, network.chat_looks().is_some()),
             (SILENT, network.sends_silently()),
+            (SERVICE_LINES, network.tells_service()),
             (GHOST, network.ghost()),
             (PHOTOS, sendable.contains(&MediaKind::Photo)),
             (FILES, sendable.contains(&MediaKind::Document)),

@@ -6,6 +6,7 @@
 
 use std::collections::HashMap;
 
+use crm_chat_core::ServiceEvent;
 use tdlib_rs::{enums, functions};
 
 use super::{sender_ref, Message};
@@ -15,9 +16,20 @@ const REPLY_TEXT: usize = 120;
 
 /// Names looked up during one call, by `user:<id>` or `chat:<id>`.
 #[derive(Default)]
-pub struct Names(HashMap<String, String>);
+pub struct Names(HashMap<String, String>, Option<String>);
 
 impl Names {
+    /// This account, as a `Sender::id`.
+    async fn me(&mut self, client_id: i32) -> String {
+        if self.1.is_none() {
+            self.1 = match functions::get_me(client_id).await {
+                Ok(enums::User::User(me)) => Some(format!("user:{}", me.id)),
+                Err(_) => None,
+            };
+        }
+        self.1.clone().unwrap_or_default()
+    }
+
     /// A user's full name, or a chat's title; "" when TDLib does not know it.
     pub async fn of(&mut self, reference: &str, client_id: i32) -> String {
         if let Some(name) = self.0.get(reference) {
@@ -26,16 +38,7 @@ impl Names {
         let name = match reference.split_once(':') {
             Some(("user", id)) => match id.parse::<i64>() {
                 Ok(id) => match functions::get_user(id, client_id).await {
-                    Ok(enums::User::User(user)) => {
-                        let name = format!("{} {}", user.first_name, user.last_name)
-                            .trim()
-                            .to_owned();
-                        if name.is_empty() {
-                            "Deleted Account".to_owned()
-                        } else {
-                            name
-                        }
-                    }
+                    Ok(enums::User::User(user)) => crate::service::full_name(&user),
                     Err(_) => String::new(),
                 },
                 Err(_) => String::new(),
@@ -118,6 +121,19 @@ async fn enrich_one(
         if forward.from.is_empty() && !forward.source.is_empty() {
             forward.from = names.of(&forward.source, client_id).await;
         }
+    }
+    if message.service.is_some() {
+        if let Some(ServiceEvent::Added { who } | ServiceEvent::Removed { who }) =
+            message.service.as_mut()
+        {
+            for person in who {
+                person.name = names.of(&person.id, client_id).await;
+            }
+        }
+        message.tell(&names.me(client_id).await);
+        // A pin's `reply` is the pinned message: the line says enough.
+        message.reply = None;
+        return;
     }
     let Some(reply) = message.reply.as_mut() else {
         return;

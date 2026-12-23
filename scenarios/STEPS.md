@@ -513,6 +513,15 @@ to see A's bio.
 | `the profile of {chat} says {text}` | `Profiles::chat_profile`, else `People::person_of_chat` | the chat's profile shows it, once, its emoji as pictures |
 | `the description of {chat} is {text}` / `the old description of {chat} is put back` | `Profiles::set_description` by A, who needs the right to | the mock's `set_description` as B |
 
+## Grey lines
+
+`scenarios/service-lines.feature` (`serviceLines`), and `ui-only/` for a kind
+of message the client cannot show.
+
+| Step | Network half | UI half |
+|---|---|---|
+| `{chat} tells that A {text}` / `{chat} tells that B {text}` | a message with `Message::service` whose words are "You …" or B's name and the text | a grey line in the thread |
+
 ## The account's settings
 
 `scenarios/settings.feature`. Each scenario puts back what it changed; when a
@@ -624,6 +633,7 @@ From the vocabulary:
 | `approveLogin` | approve a QR login from a logged-in session | `ApproveLogin` |
 | `cloneLogin` | log an account in once more from its own session, which the new one replaces in the app | `CloneLogin` |
 | `silent` | send without sound | `Network::sends_silently` |
+| `serviceLines` | tell what happened in a chat among its messages | `Network::tells_service` |
 | `ghost` | read, play and type without telling the other side | `Network::ghost` |
 | `voice` | send voice messages (B sending one needs it too) | `sendable` has `Voice` |
 | `roundVideo` | send round video messages | `sendable` has `VideoNote` |

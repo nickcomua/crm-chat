@@ -220,6 +220,7 @@ pub mod poses;
 pub mod samples;
 mod settings;
 mod speech;
+mod service;
 mod stories;
 mod world;
 

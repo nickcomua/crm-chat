@@ -490,6 +490,12 @@ pub trait Network: MaybeSendSync {
         false
     }
 
+    /// What happens in a chat (who joined, what was pinned, a missed call)
+    /// is among its messages, as [`Message::service`] (`serviceLines`).
+    fn tells_service(&self) -> bool {
+        false
+    }
+
     /// The network can read, play and type without telling the other side,
     /// when [`set_ghost`](Self::set_ghost) turns it on (`ghost`).
     fn ghost(&self) -> bool {
