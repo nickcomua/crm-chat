@@ -214,12 +214,17 @@ async fn pass(
                 }
             })
         })
-        // One that failed without a network does not leave the next one so.
+        // One that failed without a network, or with B blocked, does not
+        // leave the next one so.
         .after(|_, _, _, _, world| {
             Box::pin(async {
-                if let Some(world) = world.filter(|world| world.network_lost) {
+                let Some(world) = world else { return };
+                if world.network_lost {
                     let _ = world.a.lose_network(&world.aid, false).await;
                     let _ = world.a.network_changed(&world.aid).await;
+                }
+                if let Err(error) = steps::people::befriend_again(world).await {
+                    println!("  A and B are not friends again: {error:#}");
                 }
             })
         })

@@ -167,11 +167,70 @@ pub async fn relates(w: &mut World, _: Args, action: PersonAction) -> Result<()>
         person.relation,
         person.actions
     );
+    if action == PersonAction::Block && person.relation == Relation::Friend {
+        w.was_friend = true;
+    }
     let after = people(w.a.as_ref())?
         .relate(&w.aid, &person.user, action, "")
         .await?;
     w.b_person = Some(after);
+    if action == PersonAction::Unblock {
+        befriend_again(w).await?;
+    }
     Ok(())
+}
+
+/// Gives back the friendship a block ended (Discord's block does): A asks
+/// and B accepts. Without it Discord takes no message between the two, so
+/// every later scenario would fail.
+pub(crate) async fn befriend_again(w: &mut World) -> Result<()> {
+    if !std::mem::take(&mut w.was_friend) {
+        return Ok(());
+    }
+    let mut b = b_now(w).await?;
+    if b.actions.contains(&PersonAction::Unblock) {
+        b = people(w.a.as_ref())?
+            .relate(&w.aid, &b.user, PersonAction::Unblock, "")
+            .await?;
+    }
+    if b.relation == Relation::Friend {
+        return Ok(());
+    }
+    let asked = people(w.a.as_ref())?
+        .relate(&w.aid, &b.user, PersonAction::Add, "")
+        .await
+        .context("A and B are friends no more: asking B again")?;
+    w.b_person = Some(asked);
+    let other = w.b_other.clone();
+    let theirs = people(other.network.as_ref())?;
+    let direct = other
+        .direct
+        .as_deref()
+        .ok_or_else(|| anyhow!("B's chat with A is not known"))?;
+    eventually!(crate::world::ARRIVAL, {
+        let a = theirs
+            .person_of_chat(&other.id, direct)
+            .await?
+            .ok_or_else(|| anyhow!("B's network does not say who the chat with A is with"))?;
+        ensure!(
+            a.actions.contains(&PersonAction::Accept),
+            "A is {:?} to B",
+            a.relation
+        );
+        theirs
+            .relate(&other.id, &a.user, PersonAction::Accept, "")
+            .await?;
+        Ok(())
+    })?;
+    eventually!(crate::world::ARRIVAL, {
+        let now = b_now(w).await?;
+        ensure!(
+            now.relation == Relation::Friend,
+            "B is {:?} to A, not a friend again",
+            now.relation
+        );
+        Ok(())
+    })
 }
 
 /// A as B's account knows them.
