@@ -23,6 +23,7 @@ mod history;
 mod ids;
 mod limits;
 mod live;
+mod mentions;
 pub mod model;
 pub mod network;
 mod ogg;
@@ -727,7 +728,12 @@ impl WhatsApp {
         )
         .map_err(wa_error)?;
         let seconds = self.inner.timer_of(&client, chat_id, kind).await?;
-        let edited = timers::put(wa::Message::text(text), seconds)?;
+        let edited = self
+            .inner
+            .name_people(&client, chat_id, kind, wa::Message::text(text))
+            .await;
+        let text = content::text_of(&edited);
+        let edited = timers::put(edited, seconds)?;
         client
             .edit_message(whatsapp_rust::EditRequest::new(reference, edited))
             .await
@@ -736,7 +742,7 @@ impl WhatsApp {
             .inner
             .store
             .write(|db| {
-                db.edit_message(chat_id, message_id, text)?;
+                db.edit_message(chat_id, message_id, &text)?;
                 let row = db
                     .message(chat_id, message_id)?
                     .unwrap_or_else(|| row.clone());
@@ -1326,6 +1332,10 @@ impl WhatsApp {
             }
             Err(error) => return Err(error),
         };
+        let message = self
+            .inner
+            .name_people(&client, chat_id, kind, message)
+            .await;
         let message = timers::put(message, seconds)?;
         let options = whatsapp_rust::SendOptions::default().with_message_id(id.clone());
         let sent = match client

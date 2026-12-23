@@ -230,7 +230,7 @@ pub(crate) fn preview(account: &str, chat: &model::Chat) -> core::ChatPreview {
         forum: false,
         thread: None,
         scheduled: false,
-        mentions: 0,
+        mentions: i32::try_from(chat.mentions).unwrap_or(i32::MAX),
         carriage: None,
         closed: (chat.kind == model::ChatKind::Channel).then_some(core::Closed::AdminsOnly),
         badge: None,

@@ -6,6 +6,7 @@ use whatsapp_rust::waproto::whatsapp as wa;
 
 use crate::content;
 use crate::ids;
+use crate::mentions;
 use crate::model::{Chat, ChatKind, Message, Reaction, Reply, Sender, SAVED_MESSAGES};
 use crate::store::{ChatRow, Db, MessageRow};
 use crate::{places, polls};
@@ -110,10 +111,14 @@ pub fn chat(db: &Db<'_>, row: &ChatRow) -> rusqlite::Result<Chat> {
             "Deleted message".to_owned()
         }
         Some(message) => match &message.edited_text {
-            Some(text) if !text.is_empty() => content::formatted(text).0,
-            _ => codec::message_decode(&message.body)
-                .map(|body| content::summary(&body))
-                .unwrap_or_default(),
+            Some(text) if !text.is_empty() => mentions::shown(db, text, None)?.0,
+            _ => match codec::message_decode(&message.body) {
+                Ok(body) => match content::text_of(&body) {
+                    text if text.is_empty() => content::summary(&body),
+                    text => mentions::shown(db, &text, Some(&mentions::listed(&body)))?.0,
+                },
+                Err(_) => String::new(),
+            },
         },
         None => String::new(),
     };
@@ -126,6 +131,7 @@ pub fn chat(db: &Db<'_>, row: &ChatRow) -> rusqlite::Result<Chat> {
             .as_ref()
             .map_or(row.last_ts, |message| message.ts.max(row.last_ts)),
         unread: row.unread,
+        mentions: db.unread_mentions(&row.id, row.unread)?,
         marked_unread: row.marked_unread,
         pinned: row.pinned > 0,
         archived: row.archived,
@@ -172,7 +178,10 @@ pub fn message(db: &Db<'_>, row: &MessageRow, kind: ChatKind) -> rusqlite::Resul
     let (text, entities) = if text.is_empty() {
         (content::line_of(&body).unwrap_or_default(), Vec::new())
     } else {
-        content::formatted(&text)
+        let listed = mentions::listed(&body);
+        // An edit may name others, and does not keep whom.
+        let listed = row.edited_text.is_none().then_some(listed.as_slice());
+        mentions::shown(db, &text, listed)?
     };
     let sender = if kind == ChatKind::Group && !row.from_me && !row.sender.is_empty() {
         Some(Sender {
@@ -186,7 +195,7 @@ pub fn message(db: &Db<'_>, row: &MessageRow, kind: ChatKind) -> rusqlite::Resul
         Some((message_id, author, text)) => Some(Reply {
             message_id,
             sender: quoted_author(db, row, kind, &author)?,
-            text: content::formatted(&text).0,
+            text: mentions::shown(db, &text, None)?.0,
         }),
         None => None,
     };
@@ -204,7 +213,7 @@ pub fn message(db: &Db<'_>, row: &MessageRow, kind: ChatKind) -> rusqlite::Resul
         album: content::album(&body),
         edited: row.edited_text.is_some(),
         earlier: if row.edited_text.is_some() {
-            vec![content::formatted(&content::text_of(&body)).0]
+            vec![mentions::shown(db, &content::text_of(&body), Some(&mentions::listed(&body)))?.0]
         } else {
             Vec::new()
         },

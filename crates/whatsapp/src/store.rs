@@ -123,6 +123,12 @@ CREATE TABLE IF NOT EXISTS picture (
     at INTEGER NOT NULL,
     change INTEGER NOT NULL DEFAULT 0
 );
+-- Messages that name this account (`mentions.rs`).
+CREATE TABLE IF NOT EXISTS mention (
+    chat TEXT NOT NULL,
+    message TEXT NOT NULL,
+    PRIMARY KEY (chat, message)
+) WITHOUT ROWID;
 CREATE TABLE IF NOT EXISTS sticker (
     hash TEXT PRIMARY KEY,
     ts INTEGER NOT NULL,
@@ -385,6 +391,8 @@ impl Db<'_> {
         self.0.execute("DELETE FROM draft WHERE chat = ?1", [id])?;
         self.0.execute("DELETE FROM timer WHERE chat = ?1", [id])?;
         self.0
+            .execute("DELETE FROM mention WHERE chat = ?1", [id])?;
+        self.0
             .execute("DELETE FROM reaction WHERE chat = ?1", [id])?;
         self.0
             .execute("DELETE FROM message WHERE chat = ?1", [id])?;
@@ -407,7 +415,7 @@ impl Db<'_> {
             "UPDATE OR IGNORE reaction SET chat = ?2 WHERE chat = ?1",
             params![from, into],
         )?;
-        for table in ["draft", "file", "vote", "timer", "picture"] {
+        for table in ["draft", "file", "vote", "timer", "picture", "mention"] {
             self.0.execute(
                 &format!("UPDATE OR IGNORE {table} SET chat = ?2 WHERE chat = ?1"),
                 params![from, into],
@@ -456,6 +464,7 @@ impl Db<'_> {
         )?;
         if changed > 0 {
             crate::timers::note(self, message)?;
+            crate::mentions::note(self, message)?;
             self.0.execute(
                 "UPDATE chat SET last_ts = max(last_ts, ?2) WHERE id = ?1",
                 params![message.chat, message.ts],
@@ -710,6 +719,31 @@ impl Db<'_> {
         )?;
         let ids = statement.query_map(params![chat, limit], |row| row.get(0))?;
         ids.collect()
+    }
+
+    /// Notes a message that names this account.
+    pub fn note_mention(&self, chat: &str, message: &str) -> rusqlite::Result<()> {
+        self.0.execute(
+            "INSERT OR IGNORE INTO mention (chat, message) VALUES (?1, ?2)",
+            [chat, message],
+        )?;
+        Ok(())
+    }
+
+    /// How many of a chat's `unread` newest messages from others name this
+    /// account.
+    pub fn unread_mentions(&self, chat: &str, unread: u32) -> rusqlite::Result<u32> {
+        if unread == 0 {
+            return Ok(0);
+        }
+        self.0.query_row(
+            "SELECT count(*) FROM (SELECT id, deleted FROM message \
+             WHERE chat = ?1 AND from_me = 0 ORDER BY ts DESC, rowid DESC LIMIT ?2) AS new \
+             JOIN mention ON mention.chat = ?1 AND mention.message = new.id \
+             WHERE new.deleted = 0",
+            params![chat, unread],
+            |row| row.get(0),
+        )
     }
 
     /// Whether the other side wrote in a chat, or nothing of it is kept here.
@@ -1258,7 +1292,7 @@ impl Db<'_> {
             "DELETE FROM reaction; DELETE FROM vote; DELETE FROM message; DELETE FROM chat; \
              DELETE FROM name; DELETE FROM alias; DELETE FROM meta; DELETE FROM draft; \
              DELETE FROM file; DELETE FROM sticker; DELETE FROM timer; \
-             DELETE FROM chat_timer; DELETE FROM picture;",
+             DELETE FROM chat_timer; DELETE FROM picture; DELETE FROM mention;",
         )
     }
 }

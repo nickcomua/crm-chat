@@ -296,6 +296,7 @@
       "loginQr",
       "markUnread",
       "matchContacts",
+      "mentions",
       "mute",
       "news",
       "ownBio",

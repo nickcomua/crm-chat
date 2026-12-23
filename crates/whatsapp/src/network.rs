@@ -213,6 +213,10 @@ impl Network for Accounts {
         Some(StickerSpec::WHATSAPP)
     }
 
+    fn mentions(&self) -> bool {
+        true
+    }
+
     fn formatting(&self) -> bool {
         true
     }

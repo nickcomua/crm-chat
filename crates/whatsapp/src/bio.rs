@@ -25,7 +25,7 @@ use crm_chat_core::{
     BioRule, BioText, GroupMember, MemberPage, MemberRole, SharedCount, SharedKind, SharedPage,
 };
 use crm_chat_network::Recent;
-use whatsapp_rust::prelude::Jid;
+use whatsapp_rust::prelude::{Client, Jid};
 use whatsapp_rust::serde_json::{json, Value};
 use whatsapp_rust::{
     GroupDescription, MexDoc, MexOperation, PreviousDescription, TextStatusExpiry,
@@ -34,6 +34,7 @@ use whatsapp_rust::{
 use crate::ids;
 use crate::page::{local, Accounts};
 use crate::people::person;
+use crate::session::Inner;
 use crate::{wa_error, ChatKind, Error, WhatsApp};
 
 /// An about: one line of 139 characters.
@@ -232,6 +233,31 @@ impl WhatsApp {
             return Ok(found);
         }
         let client = self.ready_client().await?;
+        self.inner.group(&client, group).await
+    }
+
+    async fn set_group_description(&self, group: &Jid, text: &str) -> Result<(), Error> {
+        let text = match text.trim() {
+            "" => None,
+            text => Some(GroupDescription::new(text).map_err(wa_error)?),
+        };
+        let client = self.ready_client().await?;
+        client
+            .groups()
+            .set_description(group.clone(), text, PreviousDescription::Resolve)
+            .await
+            .map_err(wa_error)?;
+        self.inner.asked_for.forget(group);
+        Ok(())
+    }
+}
+
+impl Inner {
+    async fn group(&self, client: &Client, group: &Jid) -> Result<Group, Error> {
+        let key = ids::bare(group).to_string();
+        if let Some(found) = self.asked_for.groups.get(&key) {
+            return Ok(found);
+        }
         let found = client
             .groups()
             .fetch_metadata(group)
@@ -252,23 +278,23 @@ impl WhatsApp {
             description: found.description.unwrap_or_default(),
             members: found.participants.into_iter().map(member).collect(),
         };
-        self.inner.asked_for.groups.keep(&key, found.clone());
+        self.asked_for.groups.keep(&key, found.clone());
         Ok(found)
     }
 
-    async fn set_group_description(&self, group: &Jid, text: &str) -> Result<(), Error> {
-        let text = match text.trim() {
-            "" => None,
-            text => Some(GroupDescription::new(text).map_err(wa_error)?),
-        };
-        let client = self.ready_client().await?;
-        client
-            .groups()
-            .set_description(group.clone(), text, PreviousDescription::Resolve)
-            .await
-            .map_err(wa_error)?;
-        self.inner.asked_for.forget(group);
-        Ok(())
+    /// Who is in a group: each by phone number where WhatsApp gives it, and
+    /// as the group knows them.
+    pub(crate) async fn members(
+        &self,
+        client: &Client,
+        group: &Jid,
+    ) -> Result<Vec<(Jid, Jid)>, Error> {
+        let found = self.group(client, group).await?;
+        Ok(found
+            .members
+            .into_iter()
+            .map(|one| (one.jid, one.in_group))
+            .collect())
     }
 }
 

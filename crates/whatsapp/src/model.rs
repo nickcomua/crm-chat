@@ -56,6 +56,9 @@ pub struct Chat {
     pub date: i64,
     /// Unread incoming messages, as WhatsApp counts them.
     pub unread: u32,
+    /// How many of the unread messages name this account.
+    #[serde(default)]
+    pub mentions: u32,
     /// Marked unread by hand.
     pub marked_unread: bool,
     /// Pinned to the top of the chat list.

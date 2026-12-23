@@ -620,7 +620,7 @@ fn on_message(
                     }));
                 }
                 Effect::Edited(message_id, text) => {
-                    let (text, entities) = content::formatted(&text);
+                    let (text, entities) = crate::mentions::shown(db, &text, None)?;
                     updates.push(Update::Edited {
                         chat_id: chat_id.clone(),
                         message_id,
