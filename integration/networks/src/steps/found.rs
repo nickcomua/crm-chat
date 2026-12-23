@@ -143,6 +143,14 @@ pub async fn sets_status(w: &mut World, a: Args) -> Result<()> {
         kind: kind(a.text(0))?,
         text: a.text(1).to_owned(),
     };
+    if !wanted.text.is_empty() {
+        let before = status(w)?.own_status(&w.aid).await?;
+        ensure!(
+            before.text.is_empty() || before.text == wanted.text,
+            "A has words of its own beside its status; the scenario would lose them"
+        );
+        println!("  A was shown as {:?} before", before.kind);
+    }
     status(w)?.set_own_status(&w.aid, &wanted).await?;
     Ok(())
 }
