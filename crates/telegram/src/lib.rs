@@ -159,6 +159,11 @@ enum Phase {
     Failed(String),
 }
 
+/// TDLib's types are large: with this, decoding them seldom needs a stack of
+/// its own (third_party/tdlib-rs, payload.rs).
+#[cfg(not(target_os = "emscripten"))]
+const STACK: usize = 8 * 1024 * 1024;
+
 struct Slot {
     directory: PathBuf,
     api_id: i32,
@@ -595,6 +600,7 @@ impl Client {
             .map_err(|_| "could not create the TDLib directory".to_owned())?;
         let runtime = tokio::runtime::Builder::new_multi_thread()
             .worker_threads(2)
+            .thread_stack_size(STACK)
             .enable_time()
             .build()
             .map_err(|_| "could not start the Telegram runtime".to_owned())?;
@@ -609,6 +615,7 @@ impl Client {
         quit::prepare();
         let receiver = std::thread::Builder::new()
             .name("tdlib-receive".into())
+            .stack_size(STACK)
             .spawn(move || {
                 let mut open = quit::Open::default();
                 while !quit::quitting() {
