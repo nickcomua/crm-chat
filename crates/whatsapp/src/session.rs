@@ -449,6 +449,11 @@ impl Inner {
             }));
             return Ok(());
         }
+        // From here on it is the real WhatsApp. A unit test once asked it for
+        // a pairing code.
+        if cfg!(test) {
+            return Err(Error::Io("a unit test reaches no network".into()));
+        }
         self.titles_fetched.store(false, Ordering::Relaxed);
         self.load_limits()?;
         let path = self.dir.join(SESSION_DB);
