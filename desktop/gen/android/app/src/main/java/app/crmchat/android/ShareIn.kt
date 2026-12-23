@@ -31,8 +31,11 @@ object ShareIn {
   /** Takes a share; false for any other intent. */
   @Synchronized
   fun note(context: Context, intent: Intent?): Boolean {
+    if (intent == null) {
+      return false
+    }
     val uris =
-      when (intent?.action) {
+      when (intent.action) {
         Intent.ACTION_SEND ->
           listOfNotNull(
             IntentCompat.getParcelableExtra(intent, Intent.EXTRA_STREAM, Uri::class.java),
