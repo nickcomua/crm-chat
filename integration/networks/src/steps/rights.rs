@@ -5,7 +5,7 @@
 use std::time::Duration;
 
 use anyhow::{anyhow, ensure, Context as _, Result};
-use crm_chat_core::{AdminRight, MemberRight, Role, SendOptions, WriteRule};
+use crm_chat_core::{AdminRight, MemberRight, Message, Role, SendOptions, Sending, WriteRule};
 use crm_chat_network::Moderation;
 
 use super::Args;
@@ -100,6 +100,13 @@ pub async fn slow(w: &mut World, a: Args) -> Result<()> {
     })
 }
 
+/// Whether a message was not taken: said at once, or shown in its row.
+pub(super) fn refused<E>(sent: std::result::Result<Message, E>) -> bool {
+    sent.map_or(true, |message| {
+        matches!(message.sending, Some(Sending::Failed { .. }))
+    })
+}
+
 pub async fn cannot_write(w: &mut World, a: Args) -> Result<()> {
     let chat = ChatRef::Group(a.text(0).to_owned());
     eventually!(a.bound(), {
@@ -114,7 +121,7 @@ pub async fn cannot_write(w: &mut World, a: Args) -> Result<()> {
     let sent =
         w.a.send_message(&w.aid, &id, "refused", None, &SendOptions::default())
             .await;
-    ensure!(sent.is_err(), "the network took a message all the same");
+    ensure!(refused(sent), "the network took a message all the same");
     Ok(())
 }
 

@@ -405,7 +405,10 @@ pub async fn b_cannot_write(w: &mut World, a: Args) -> Result<()> {
         .network
         .send_message(&b.id, &id, &w.tag("refused"), None, &SendOptions::default())
         .await;
-    ensure!(sent.is_err(), "the network took a message all the same");
+    ensure!(
+        super::rights::refused(sent),
+        "the network took a message all the same"
+    );
     Ok(())
 }
 
