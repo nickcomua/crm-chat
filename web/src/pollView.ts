@@ -1254,18 +1254,20 @@ export const pollDialog = (model: Model, h: Html.H<Message>) => {
                 h.div
                   .class('text-[13px] text-tg-muted')
                   .children('Tap the circle by the correct answer.'),
-                h.input
-                  .class(fieldClass)
-                  .attrs({
-                    type: 'text',
-                    placeholder: 'Explanation (optional)',
-                    'aria-label': 'Explanation',
-                    maxlength: String(EXPLANATION_MAX),
-                  })
-                  .value(draft.explanation)
-                  .on('input', ({ value }) =>
-                    Message.UpdatedQuizExplanation({ value }),
-                  ),
+                rules.explains
+                  ? h.input
+                      .class(fieldClass)
+                      .attrs({
+                        type: 'text',
+                        placeholder: 'Explanation (optional)',
+                        'aria-label': 'Explanation',
+                        maxlength: String(EXPLANATION_MAX),
+                      })
+                      .value(draft.explanation)
+                      .on('input', ({ value }) =>
+                        Message.UpdatedQuizExplanation({ value }),
+                      )
+                  : null,
               )
           : null,
         draft.error === ''

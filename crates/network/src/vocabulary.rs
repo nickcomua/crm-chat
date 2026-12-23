@@ -35,6 +35,7 @@
 //! | `jump` | [`Jump`](crate::Jump) | |
 //! | `polls` | [`Polls`](crate::Polls) | yes |
 //! | `quizzes` | [`Polls::quizzes`](crate::Polls::quizzes) | |
+//! | `explainQuizzes` | [`Polls::explains`](crate::Polls::explains) | |
 //! | `closePolls` | [`Polls::closes`](crate::Polls::closes) | |
 //! | `locations` | [`Locations`](crate::Locations) | yes |
 //! | `liveLocations` | [`LiveLocations`](crate::LiveLocations) | yes |
@@ -234,6 +235,7 @@ pub const SEARCH_ON_ENTER: &str = "searchOnEnter";
 pub const JUMP: &str = "jump";
 pub const POLLS: &str = "polls";
 pub const QUIZZES: &str = "quizzes";
+pub const EXPLAIN_QUIZZES: &str = "explainQuizzes";
 pub const CLOSE_POLLS: &str = "closePolls";
 pub const LOCATIONS: &str = "locations";
 pub const LIVE_LOCATIONS: &str = "liveLocations";
@@ -457,6 +459,7 @@ pub const ALL: &[&str] = &[
     JUMP,
     POLLS,
     QUIZZES,
+    EXPLAIN_QUIZZES,
     CLOSE_POLLS,
     LOCATIONS,
     LIVE_LOCATIONS,
@@ -789,6 +792,10 @@ impl Capabilities {
             (JUMP, network.jump().is_some()),
             (POLLS, network.polls().is_some()),
             (QUIZZES, network.polls().is_some_and(|p| p.quizzes())),
+            (
+                EXPLAIN_QUIZZES,
+                network.polls().is_some_and(|p| p.explains()),
+            ),
             (CLOSE_POLLS, network.polls().is_some_and(|p| p.closes())),
             (LOCATIONS, network.locations().is_some()),
             (LIVE_LOCATIONS, network.live_locations().is_some()),

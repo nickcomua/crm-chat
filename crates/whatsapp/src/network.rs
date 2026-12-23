@@ -806,7 +806,8 @@ impl GroupEvents for Accounts {
 #[cfg_attr(not(target_os = "emscripten"), crm_chat_network::async_trait)]
 #[cfg_attr(target_os = "emscripten", crm_chat_network::async_trait(?Send))]
 impl Polls for Accounts {
-    fn quizzes(&self) -> bool {
+    // A quiz has its right answer and no words to explain it.
+    fn explains(&self) -> bool {
         false
     }
 

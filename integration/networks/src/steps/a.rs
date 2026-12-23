@@ -1046,19 +1046,22 @@ pub async fn votes(w: &mut World, a: Args, count: usize) -> Result<()> {
     Ok(())
 }
 
-pub async fn creates_poll(w: &mut World, a: Args) -> Result<()> {
+/// A makes a poll with several answers, or a quiz with one right.
+pub async fn creates_poll(w: &mut World, a: Args, quiz: bool) -> Result<()> {
     let polls =
         w.a.polls()
             .ok_or_else(|| anyhow!("the network has no polls"))?;
-    let chat_ref = a.chat(2)?;
+    let chat_ref = a.chat(if quiz { 3 } else { 2 })?;
     let chat = w.a_chat(&chat_ref).await?;
+    let options = options(a.text(1));
+    let right = |option: &String| quiz && option == a.text(2);
     let poll = NewPoll {
         question: w.tag(a.text(0)),
-        options: options(a.text(1)),
+        correct: options.iter().position(right).map(|place| place as i32),
+        options,
         anonymous: false,
-        multiple: true,
-        quiz: false,
-        correct: None,
+        multiple: !quiz,
+        quiz,
         explanation: String::new(),
         duration: 0,
         open: false,

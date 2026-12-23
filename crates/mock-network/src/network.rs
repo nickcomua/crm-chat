@@ -2454,6 +2454,10 @@ impl Polls for MockNetwork {
         self.has(v::QUIZZES)
     }
 
+    fn explains(&self) -> bool {
+        self.has(v::EXPLAIN_QUIZZES)
+    }
+
     fn closes(&self) -> bool {
         self.has(v::CLOSE_POLLS)
     }

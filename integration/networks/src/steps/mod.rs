@@ -465,7 +465,13 @@ fn table() -> Vec<Binding> {
         bind!("A takes back its vote in the poll {text}", a::votes, 0),
         bind!(
             "A creates a multiple-answer poll {text} with the options {text} in {chat}",
-            a::creates_poll
+            a::creates_poll,
+            false
+        ),
+        bind!(
+            "A creates a quiz {text} with the options {text}, the right one {text}, in {chat}",
+            a::creates_poll,
+            true
         ),
         bind!("A closes the poll {text}", a::closes_poll),
         bind!("A sends the location {text} to {chat}", places::a_sends, false),
@@ -836,12 +842,17 @@ fn table() -> Vec<Binding> {
         bind!(
             "B sends a poll {text} with the options {text} in {chat}",
             b::sends_poll,
-            false
+            2
+        ),
+        bind!(
+            "B sends a quiz {text} with the options {text}, the right one {text}, in {chat}",
+            b::sends_poll,
+            3
         ),
         bind!(
             "B sends a quiz {text} with the options {text}, the right one {text}, explained {text}, in {chat}",
             b::sends_poll,
-            true
+            4
         ),
         bind!("B sends the location {text}", places::b_sends, false),
         bind!("B sends the place {text} at {text}", places::b_sends, true),

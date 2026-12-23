@@ -810,6 +810,23 @@ export const shared = [
       await dialog.getByRole('button', { name: 'Create', exact: true }).click()
     },
   ],
+  [
+    'A creates a quiz {text} with the options {text}, the right one {text}, in {chat}',
+    async (w, a) => {
+      await chatMenuAction(w, a.chat(3), 'Create poll')
+      w.pollChats = { ...w.pollChats, [a.text(0)]: a.chat(3) }
+      const dialog = w.page.getByRole('dialog', { name: /poll|quiz/i })
+      await dialog.getByRole('textbox', { name: 'Question' }).fill(a.text(0))
+      const options = list(a.text(1))
+      for (const [i, option] of options.entries()) {
+        await dialog.getByRole('textbox', { name: `Option ${i + 1}` }).fill(option)
+      }
+      await dialog.getByRole('switch', { name: 'Quiz mode' }).click()
+      const place = options.indexOf(a.text(2)) + 1
+      await dialog.getByRole('radio', { name: `Correct answer: option ${place}` }).click()
+      await dialog.getByRole('button', { name: 'Create', exact: true }).click()
+    },
+  ],
   ...places,
   ...contactsShared,
   ['A closes the poll {text}', async (w, a) => pollAction(w, a.text(0), 'Stop poll', true)],
@@ -1121,6 +1138,17 @@ export const shared = [
       // B's side votes and reads the poll in the chat B sent it in.
       w.pollChats = { ...w.pollChats, [a.text(0)]: a.chat(2) }
       await w.peer('b', 'send_poll', { chat: mockChat(a.chat(2)), poll: { question: a.text(0), options: list(a.text(1)) } })
+    },
+  ],
+  [
+    'B sends a quiz {text} with the options {text}, the right one {text}, in {chat}',
+    async (w, a) => {
+      const options = list(a.text(1))
+      w.pollChats = { ...w.pollChats, [a.text(0)]: a.chat(3) }
+      await w.peer('b', 'send_poll', {
+        chat: mockChat(a.chat(3)),
+        poll: { question: a.text(0), options, quiz: true, correct: options.indexOf(a.text(2)) },
+      })
     },
   ],
   [

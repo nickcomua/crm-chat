@@ -536,6 +536,11 @@ pub trait Polls: MaybeSendSync {
         true
     }
 
+    /// A quiz can carry a word on its answer, shown once it was answered.
+    fn explains(&self) -> bool {
+        self.quizzes()
+    }
+
     /// `Poll::total` counts the answers chosen, not the people: someone who
     /// chose two counts twice, and the shares add up to 100% (Discord says
     /// no more than each answer's count).

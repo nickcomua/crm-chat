@@ -89,6 +89,26 @@ pub fn poll_of(
     Ok(Some(count(poll, &row.id, &votes, view::now())))
 }
 
+/// A quiz's right option: its place among the options. Named by its text,
+/// or by the text's hash alone.
+fn right_answer(poll: &wa::message::PollCreationMessage) -> Option<usize> {
+    if poll.poll_type != Some(wa::message::PollType::QUIZ) {
+        return None;
+    }
+    let answer = poll.correct_answer.as_option()?;
+    names(poll).position(|name| {
+        answer.option_name.as_deref() == Some(name)
+            || answer
+                .option_hash
+                .as_deref()
+                .is_some_and(|known| known.eq_ignore_ascii_case(&hash(name)))
+    })
+}
+
+fn is_quiz(poll: &wa::message::PollCreationMessage) -> bool {
+    poll.poll_type == Some(wa::message::PollType::QUIZ)
+}
+
 fn count(
     poll: &wa::message::PollCreationMessage,
     id: &str,
@@ -125,13 +145,25 @@ fn count(
         seconds => seconds,
     };
     let closed = end > 0 && end <= now;
+    let quiz = is_quiz(poll);
+    let voted = options.iter().any(|option| option.chosen);
+    // The answer comes with the question; it is told once there is no more
+    // guessing, as WhatsApp's apps do.
+    let correct = right_answer(poll)
+        .filter(|_| voted || closed)
+        .map(small)
+        .into_iter()
+        .collect();
     Poll {
         id: id.to_owned(),
         question: poll.name.clone().unwrap_or_default(),
         total: small(total),
-        multiple: poll.selectable_options_count != Some(1),
+        multiple: !quiz && poll.selectable_options_count != Some(1),
+        quiz,
+        correct,
         closed,
-        revocable: !closed && options.iter().any(|option| option.chosen),
+        // An answer in a quiz stands.
+        revocable: !closed && voted && !quiz,
         close_date: i32::try_from(end).unwrap_or(0),
         options,
         ..Poll::default()
@@ -303,18 +335,32 @@ pub fn apply_history(
     Ok(())
 }
 
-/// A new poll's question and options, or why WhatsApp would not take it.
-fn checked(poll: &NewPoll) -> Result<(String, Vec<String>), Error> {
-    let no = |why: String| Err(Error::Unsupported(why));
-    if poll.quiz || poll.duration > 0 {
-        return no("WhatsApp has no quizzes and no polls that close by themselves here".into());
+/// A new poll as WhatsApp takes it.
+#[derive(Debug, PartialEq, Eq)]
+struct Asked {
+    question: String,
+    options: Vec<String>,
+    /// How many options one may choose.
+    most: usize,
+    /// A quiz's right option: its place in `options`.
+    right: Option<usize>,
+}
+
+/// A new poll, or why WhatsApp would not take it.
+fn checked(poll: &NewPoll) -> Result<Asked, Error> {
+    let no = |why: &str| Err(Error::Unsupported(why.to_owned()));
+    if poll.duration > 0 {
+        return no("WhatsApp has no polls that close by themselves here");
+    }
+    if poll.quiz && !poll.explanation.trim().is_empty() {
+        return no("a quiz on WhatsApp has no explanation");
     }
     if poll.anonymous {
-        return no("WhatsApp shows who voted".into());
+        return no("WhatsApp shows who voted");
     }
     let question = poll.question.trim().to_owned();
     if question.is_empty() || question.chars().count() > QUESTION_MAX {
-        return no(format!(
+        return no(&format!(
             "a poll's question has 1 to {QUESTION_MAX} characters"
         ));
     }
@@ -325,21 +371,39 @@ fn checked(poll: &NewPoll) -> Result<(String, Vec<String>), Error> {
         .filter(|option| !option.is_empty())
         .collect();
     if !(2..=OPTIONS_MAX).contains(&options.len()) {
-        return no(format!("a poll has 2 to {OPTIONS_MAX} options"));
+        return no(&format!("a poll has 2 to {OPTIONS_MAX} options"));
     }
     if options
         .iter()
         .any(|option| option.chars().count() > OPTION_MAX)
     {
-        return no(format!("an option has at most {OPTION_MAX} characters"));
+        return no(&format!("an option has at most {OPTION_MAX} characters"));
     }
     // Votes name an option by its text alone.
     for (place, option) in options.iter().enumerate() {
         if options[..place].contains(option) {
-            return no("two options are the same".into());
+            return no("two options are the same");
         }
     }
-    Ok((question, options))
+    // Its place is counted with the empty options, which are left out.
+    let right = poll
+        .correct
+        .filter(|_| poll.quiz)
+        .and_then(|place| poll.options.get(usize::try_from(place).ok()?))
+        .and_then(|right| options.iter().position(|option| option == right.trim()));
+    if poll.quiz && right.is_none() {
+        return no("a quiz needs its right answer");
+    }
+    Ok(Asked {
+        question,
+        most: if poll.multiple && !poll.quiz {
+            options.len()
+        } else {
+            1
+        },
+        options,
+        right,
+    })
 }
 
 fn author_key(chat: &str, poll: &str) -> String {
@@ -354,18 +418,26 @@ pub fn remember_author(db: &Db<'_>, chat: &str, poll: &str, author: &Jid) -> rus
 
 /// A new poll's message with a fresh secret, in the version WhatsApp Web
 /// writes: v3 when one option may be chosen, else the first.
-fn asking(question: String, options: Vec<String>, most: usize) -> wa::Message {
+fn asking(asked: Asked) -> wa::Message {
     let mut poll = wa::message::PollCreationMessage::default();
-    poll.name = Some(question);
-    poll.selectable_options_count = Some(u32::try_from(most).unwrap_or(1));
+    poll.name = Some(asked.question);
+    poll.selectable_options_count = Some(u32::try_from(asked.most).unwrap_or(1));
     poll.poll_content_type = Some(wa::message::PollContentType::TEXT);
-    for name in options {
+    if let Some(right) = asked.right.and_then(|place| asked.options.get(place)) {
+        // A quiz names its right option twice, by its text and by the hash.
+        let mut answer = wa::message::poll_creation_message::Option::default();
+        answer.option_name = Some(right.clone());
+        answer.option_hash = Some(hash(right));
+        poll.poll_type = Some(wa::message::PollType::QUIZ);
+        poll.correct_answer = MessageField::some(answer);
+    }
+    for name in asked.options {
         let mut option = wa::message::poll_creation_message::Option::default();
         option.option_name = Some(name);
         poll.options.push(option);
     }
     let mut message = wa::Message::default();
-    if most == 1 {
+    if asked.most == 1 {
         message.poll_creation_message_v3 = MessageField::some(poll);
     } else {
         message.poll_creation_message = MessageField::some(poll);
@@ -400,9 +472,7 @@ impl WhatsApp {
     }
 
     pub async fn send_poll(&self, chat_id: &str, poll: &NewPoll) -> Result<Message, Error> {
-        let (question, options) = checked(poll)?;
-        let most = if poll.multiple { options.len() } else { 1 };
-        self.send_asking(chat_id, asking(question, options, most), "poll")
+        self.send_asking(chat_id, asking(checked(poll)?), "poll")
             .await
     }
 
@@ -469,6 +539,11 @@ impl WhatsApp {
         let not_a_poll = || Error::Unsupported("this poll cannot be voted in here".into());
         let asked = creation(&body).ok_or_else(not_a_poll)?;
         let secret = secret(&body).ok_or_else(not_a_poll)?;
+        if is_quiz(asked) && self.voted(chat_id, poll)? {
+            return Err(Error::Unsupported(
+                "an answer in a quiz cannot be changed".into(),
+            ));
+        }
         let options: Vec<&str> = names(asked).collect();
         let chosen: Vec<String> = choices
             .iter()
@@ -510,6 +585,15 @@ impl WhatsApp {
             });
         }
         Ok(())
+    }
+
+    /// Whether this account has a vote in the poll.
+    fn voted(&self, chat_id: &str, poll: &str) -> Result<bool, Error> {
+        let votes = self.inner.store.read(|db| db.votes(chat_id, poll));
+        Ok(votes
+            .map_err(store_error)?
+            .iter()
+            .any(|(voter, chosen)| voter == ME && !chosen.is_empty()))
     }
 
     /// Who chose the option with this place, by name.
@@ -676,14 +760,72 @@ mod tests {
     #[test]
     fn a_new_poll_can_carry_a_timer_and_be_voted_in() {
         for (most, single) in [(1, true), (2, false)] {
-            let options = vec!["Pizza".into(), "Sushi".into()];
-            let message = timers::put(asking("Lunch?".into(), options, most), 86_400).unwrap();
+            let asked = Asked {
+                question: "Lunch?".into(),
+                options: vec!["Pizza".into(), "Sushi".into()],
+                most,
+                right: None,
+            };
+            let message = timers::put(asking(asked), 86_400).unwrap();
             assert_eq!(message.get_ephemeral_expiration(), Some(86_400));
             assert_eq!(message.poll_creation_message_v3.is_set(), single);
             let poll = creation(&message).unwrap();
             assert_eq!(names(poll).collect::<Vec<_>>(), ["Pizza", "Sushi"]);
             assert_eq!(poll.selectable_options_count, Some(most as u32));
             assert_eq!(secret(&message).map(<[u8]>::len), Some(32));
+        }
+    }
+
+    #[test]
+    fn a_quiz_tells_its_answer_once_one_was_given() {
+        let new = NewPoll {
+            question: "Sky?".into(),
+            // The dialog's empty field is not counted.
+            options: vec![" ".into(), "Red".into(), "Blue".into()],
+            quiz: true,
+            multiple: true,
+            correct: Some(2),
+            ..NewPoll::default()
+        };
+        let message = asking(checked(&new).unwrap());
+        let poll = creation(&message).unwrap();
+        assert_eq!(poll.selectable_options_count, Some(1));
+        let answer = poll.correct_answer.as_option().unwrap();
+        assert_eq!(answer.option_name.as_deref(), Some("Blue"));
+        assert_eq!(answer.option_hash.as_deref(), Some(hash("Blue").as_str()));
+
+        let vote = |who: &str, option: &str| (who.to_owned(), vec![hash(option)]);
+        let shown = count(poll, "P1", &[vote(CHAT, "Blue")], 0);
+        assert!(shown.quiz && !shown.multiple);
+        assert!(shown.correct.is_empty());
+        let shown = count(poll, "P1", &[vote(CHAT, "Blue"), vote(ME, "Red")], 0);
+        assert_eq!(shown.correct, [1]);
+        assert!(shown.options[0].chosen && !shown.revocable);
+
+        // Known by the hash alone, and told when the time is over.
+        let mut late = poll.clone();
+        let mut answer = wa::message::poll_creation_message::Option::default();
+        answer.option_hash = Some(hash("Red").to_uppercase());
+        late.correct_answer = MessageField::some(answer);
+        late.end_time = Some(10);
+        assert_eq!(count(&late, "P1", &[], 11).correct, [0]);
+        assert!(count(&late, "P1", &[], 9).correct.is_empty());
+
+        for refused in [
+            NewPoll {
+                correct: None,
+                ..new.clone()
+            },
+            NewPoll {
+                correct: Some(0),
+                ..new.clone()
+            },
+            NewPoll {
+                explanation: "why".into(),
+                ..new.clone()
+            },
+        ] {
+            assert!(checked(&refused).is_err());
         }
     }
 
@@ -696,7 +838,12 @@ mod tests {
         };
         assert_eq!(
             checked(&poll(&["Pizza", " ", "Sushi "])).unwrap(),
-            ("Lunch?".to_owned(), vec!["Pizza".into(), "Sushi".into()])
+            Asked {
+                question: "Lunch?".into(),
+                options: vec!["Pizza".into(), "Sushi".into()],
+                most: 1,
+                right: None,
+            }
         );
         assert!(checked(&poll(&["Pizza"])).is_err());
         assert!(checked(&poll(&["Pizza", "Pizza"])).is_err());

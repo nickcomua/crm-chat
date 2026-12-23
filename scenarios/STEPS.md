@@ -193,6 +193,7 @@ Given, where it waits for that state.
 | `A votes {text} in the poll {text}` | `Polls` vote | tap the option |
 | `A votes {text} and {text} in the poll {text}` | `Polls` vote with both options | tick both, Vote |
 | `A takes back its vote in the poll {text}` | `Polls` retract | the poll's menu, Retract vote |
+| `A creates a quiz {text} with the options {text}, the right one {text}, in {chat}` | `Polls` create (a quiz) | the chat menu's Create poll, with Quiz mode |
 | `A creates a multiple-answer poll {text} with the options {text} in {chat}` | `Polls` create (multiple answers) (options are the comma-separated list) | the chat menu's Create poll |
 | `A closes the poll {text}` | `Polls` stop | the poll's menu, Stop poll |
 | `A adds the option {text} to the poll {text}` | `Polls::add_poll_option` | the poll's "+ Add an option" |
@@ -291,6 +292,7 @@ and A's typing and online status.
 | `B sends an album of {n} photos` | `Peer::send_album` | the same |
 | `B sends a sticker from the pack {text}` | `Peer::send_sticker` | the same |
 | `B sends a poll {text} with the options {text} in {chat}` | `Peer::send_poll` (public, single answer) | the same |
+| `B sends a quiz {text} with the options {text}, the right one {text}, in {chat}` | `Peer::send_poll` as a quiz | the same |
 | `B sends a poll {text} with the options {text} that others may add to in {chat}` | `Peer::send_poll` with `open` | the same |
 | `B sends a quiz {text} with the options {text}, the right one {text}, explained {text}, in {chat}` | `Peer::send_quiz` | the same |
 | `B sends the location {text}` / `B sends the place {text} at {text}` | B's `Locations` | the mock delivers it |
@@ -742,6 +744,7 @@ From the vocabulary:
 | `searchOnEnter` | the network is searched on Enter only, not while typing | `Search::on_enter` |
 | `polls` | polls: send, vote, retract | `Polls` |
 | `quizzes` | quizzes: send, answer | `Polls::quizzes` |
+| `explainQuizzes` | a quiz carries a word on its answer | `Polls::explains` |
 | `closePolls` | the author closes a poll before its time | `Polls::closes` |
 | `locations` | send a location or a named place | `Locations` |
 | `liveLocations` | share a location that moves, and stop it | `LiveLocations` |
