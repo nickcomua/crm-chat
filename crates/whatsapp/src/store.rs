@@ -163,6 +163,21 @@ CREATE TABLE IF NOT EXISTS room (
     quiet INTEGER NOT NULL,
     place INTEGER NOT NULL
 ) WITHOUT ROWID;
+-- A channel's posts (`channels.rs`): the id each was sent under, for those
+-- kept by the server's number, and the server's counts.
+CREATE TABLE IF NOT EXISTS post (
+    chat TEXT NOT NULL,
+    message TEXT NOT NULL,
+    sent_as TEXT NOT NULL,
+    PRIMARY KEY (chat, message)
+) WITHOUT ROWID;
+CREATE TABLE IF NOT EXISTS tally (
+    chat TEXT NOT NULL,
+    message TEXT NOT NULL,
+    what TEXT NOT NULL,
+    count INTEGER NOT NULL,
+    PRIMARY KEY (chat, message, what)
+) WITHOUT ROWID;
 -- What happened, for the messages without a body (`service.rs`), as JSON;
 -- `loud` where it is the chat's last message.
 CREATE TABLE IF NOT EXISTS service (
@@ -179,7 +194,69 @@ CREATE TABLE IF NOT EXISTS sticker (
     received INTEGER NOT NULL DEFAULT 0,
     body BLOB NOT NULL
 );
+-- Sticker packs (`packs.rs`): `at` when it was last read, `added` when this
+-- device added it (NULL: only seen), `body` the message it came as (NULL:
+-- one of WhatsApp's own).
+CREATE TABLE IF NOT EXISTS sticker_pack (
+    id TEXT PRIMARY KEY,
+    title TEXT NOT NULL,
+    at INTEGER NOT NULL,
+    added INTEGER,
+    body BLOB
+) WITHOUT ROWID;
+CREATE TABLE IF NOT EXISTS pack_sticker (
+    pack TEXT NOT NULL,
+    place INTEGER NOT NULL,
+    hash TEXT NOT NULL,
+    emoji TEXT NOT NULL,
+    PRIMARY KEY (pack, place)
+) WITHOUT ROWID;
+CREATE INDEX IF NOT EXISTS pack_sticker_by_hash ON pack_sticker (hash);
+-- The pack a sticker's own file names, '' for none.
+CREATE TABLE IF NOT EXISTS sticker_from (
+    hash TEXT PRIMARY KEY,
+    pack TEXT NOT NULL
+) WITHOUT ROWID;
+-- Every label WhatsApp told of (`lists.rs`), by its own id: a `LabelEditAction`.
+CREATE TABLE IF NOT EXISTS label (
+    number INTEGER PRIMARY KEY,
+    id TEXT NOT NULL UNIQUE,
+    body BLOB NOT NULL
+);
+-- The chats with a label, by the label's own id.
+CREATE TABLE IF NOT EXISTS labelled (
+    label TEXT NOT NULL,
+    chat TEXT NOT NULL,
+    PRIMARY KEY (label, chat)
+) WITHOUT ROWID;
+CREATE INDEX IF NOT EXISTS labelled_by_chat ON labelled (chat);
+-- Words kept for answers (`quick.rs`), each a `QuickReplyAction`.
+CREATE TABLE IF NOT EXISTS quick_reply (
+    id TEXT PRIMARY KEY,
+    body BLOB NOT NULL
+) WITHOUT ROWID;
 "#;
+
+/// A sticker pack as stored.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PackRow {
+    pub id: String,
+    pub title: String,
+    pub at: i64,
+    pub added: bool,
+    /// The message it came as; none for one of WhatsApp's own.
+    pub body: Option<Vec<u8>>,
+}
+
+fn pack_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<PackRow> {
+    Ok(PackRow {
+        id: row.get(0)?,
+        title: row.get(1)?,
+        at: row.get(2)?,
+        added: row.get(3)?,
+        body: row.get(4)?,
+    })
+}
 
 /// One chat as stored.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -441,6 +518,10 @@ impl Db<'_> {
         self.0.execute("DELETE FROM room WHERE chat = ?1", [id])?;
         self.0.execute("DELETE FROM reader WHERE chat = ?1", [id])?;
         self.0.execute("DELETE FROM star WHERE chat = ?1", [id])?;
+        self.0.execute("DELETE FROM post WHERE chat = ?1", [id])?;
+        self.0.execute("DELETE FROM tally WHERE chat = ?1", [id])?;
+        self.0
+            .execute("DELETE FROM labelled WHERE chat = ?1", [id])?;
         self.0
             .execute("DELETE FROM reaction WHERE chat = ?1", [id])?;
         self.0
@@ -466,7 +547,7 @@ impl Db<'_> {
         )?;
         for table in [
             "draft", "file", "vote", "timer", "picture", "mention", "service", "pin", "reader",
-            "star",
+            "star", "labelled",
         ] {
             self.0.execute(
                 &format!("UPDATE OR IGNORE {table} SET chat = ?2 WHERE chat = ?1"),
@@ -551,6 +632,17 @@ impl Db<'_> {
         self.0.execute(
             "DELETE FROM reaction WHERE chat = ?1 AND message IN \
              (SELECT id FROM message WHERE chat = ?1 AND ts < ?2)",
+            params![chat, ts],
+        )?;
+        self.0.execute(
+            "DELETE FROM reader WHERE chat = ?1 AND message IN \
+             (SELECT id FROM message WHERE chat = ?1 AND ts < ?2)",
+            params![chat, ts],
+        )?;
+        // Whom a status went to (`statuses.rs`).
+        self.0.execute(
+            "DELETE FROM meta WHERE key IN \
+             (SELECT 'status-to:' || id FROM message WHERE chat = ?1 AND ts < ?2)",
             params![chat, ts],
         )?;
         self.0.execute(
@@ -766,6 +858,15 @@ impl Db<'_> {
         )? > 0)
     }
 
+    /// Another content for a message, which does not count as an edit.
+    /// Whether the message is here.
+    pub fn set_body(&self, chat: &str, id: &str, body: &[u8]) -> rusqlite::Result<bool> {
+        Ok(self.0.execute(
+            "UPDATE message SET body = ?3 WHERE chat = ?1 AND id = ?2",
+            params![chat, id, body],
+        )? > 0)
+    }
+
     /// Marks messages deleted, keeping what was received. Returns the ids
     /// that were here.
     pub fn mark_deleted(&self, chat: &str, ids: &[String]) -> rusqlite::Result<Vec<String>> {
@@ -885,7 +986,8 @@ impl Db<'_> {
         let mut found = Vec::new();
         for id in ids {
             for table in [
-                "timer", "reaction", "vote", "service", "pin", "mention", "reader", "star",
+                "timer", "reaction", "vote", "service", "pin", "mention", "reader", "star", "post",
+                "tally",
             ] {
                 self.0.execute(
                     &format!("DELETE FROM {table} WHERE chat = ?1 AND message = ?2"),
@@ -1077,6 +1179,117 @@ impl Db<'_> {
              ON CONFLICT (chat) DO UPDATE SET quiet = ?2, place = ?3",
             params![chat, quiet, place],
         )?;
+        Ok(())
+    }
+
+    // --- A channel's posts ---
+
+    /// The newest or the oldest number the server gave a post here.
+    fn number(&self, chat: &str, which: &str) -> rusqlite::Result<Option<i64>> {
+        self.0.query_row(
+            &format!("SELECT {which}(server_id) FROM message WHERE chat = ?1"),
+            [chat],
+            |row| row.get(0),
+        )
+    }
+
+    pub fn newest_number(&self, chat: &str) -> rusqlite::Result<Option<i64>> {
+        self.number(chat, "max")
+    }
+
+    pub fn oldest_number(&self, chat: &str) -> rusqlite::Result<Option<i64>> {
+        self.number(chat, "min")
+    }
+
+    /// The post with the server's number.
+    pub fn numbered(&self, chat: &str, number: i64) -> rusqlite::Result<Option<String>> {
+        self.0
+            .query_row(
+                "SELECT id FROM message WHERE chat = ?1 AND server_id = ?2",
+                params![chat, number],
+                |row| row.get(0),
+            )
+            .optional()
+    }
+
+    /// The posts here with a lower number.
+    pub fn numbered_below(&self, chat: &str, number: i64) -> rusqlite::Result<Vec<String>> {
+        let mut statement = self
+            .0
+            .prepare("SELECT id FROM message WHERE chat = ?1 AND server_id < ?2")?;
+        let rows = statement.query_map(params![chat, number], |row| row.get(0))?;
+        rows.collect()
+    }
+
+    pub fn set_server_id(&self, chat: &str, id: &str, number: i64) -> rusqlite::Result<()> {
+        self.0.execute(
+            "UPDATE message SET server_id = ?3 WHERE chat = ?1 AND id = ?2",
+            params![chat, id, number],
+        )?;
+        Ok(())
+    }
+
+    pub fn set_sent_as(&self, chat: &str, id: &str, sent_as: &str) -> rusqlite::Result<()> {
+        self.0.execute(
+            "INSERT INTO post (chat, message, sent_as) VALUES (?1, ?2, ?3) \
+             ON CONFLICT (chat, message) DO UPDATE SET sent_as = ?3",
+            [chat, id, sent_as],
+        )?;
+        Ok(())
+    }
+
+    /// The id a post kept by its number was sent under.
+    pub fn sent_as(&self, chat: &str, id: &str) -> rusqlite::Result<Option<String>> {
+        self.0
+            .query_row(
+                "SELECT sent_as FROM post WHERE chat = ?1 AND message = ?2",
+                [chat, id],
+                |row| row.get(0),
+            )
+            .optional()
+    }
+
+    /// The post sent under this id.
+    pub fn sent_under(&self, chat: &str, sent_as: &str) -> rusqlite::Result<Option<String>> {
+        self.0
+            .query_row(
+                "SELECT message FROM post WHERE chat = ?1 AND sent_as = ?2",
+                [chat, sent_as],
+                |row| row.get(0),
+            )
+            .optional()
+    }
+
+    /// The server's counts of a post, in the order of their names.
+    pub fn tallies(&self, chat: &str, message: &str) -> rusqlite::Result<Vec<(String, u64)>> {
+        let mut statement = self.0.prepare_cached(
+            "SELECT what, count FROM tally WHERE chat = ?1 AND message = ?2 ORDER BY what",
+        )?;
+        let rows = statement.query_map([chat, message], |row| {
+            let count: i64 = row.get(1)?;
+            Ok((row.get(0)?, u64::try_from(count).unwrap_or(0)))
+        })?;
+        rows.collect()
+    }
+
+    pub fn set_tallies(
+        &self,
+        chat: &str,
+        message: &str,
+        counts: &[(String, u64)],
+    ) -> rusqlite::Result<()> {
+        self.0.execute(
+            "DELETE FROM tally WHERE chat = ?1 AND message = ?2",
+            [chat, message],
+        )?;
+        for (what, count) in counts {
+            let count = i64::try_from(*count).unwrap_or(i64::MAX);
+            self.0.execute(
+                "INSERT OR REPLACE INTO tally (chat, message, what, count) \
+                 VALUES (?1, ?2, ?3, ?4)",
+                params![chat, message, what, count],
+            )?;
+        }
         Ok(())
     }
 
@@ -1334,6 +1547,16 @@ impl Db<'_> {
             .map_or(seconds, |(seconds, _)| seconds))
     }
 
+    /// Takes off the mutes that ended by `now`; answers their chats.
+    pub fn end_mutes(&self, now: i64) -> rusqlite::Result<Vec<String>> {
+        let mut statement = self.0.prepare_cached(
+            "UPDATE chat SET muted_until = 0 WHERE muted_until > 0 AND muted_until <= ?1 \
+             RETURNING id",
+        )?;
+        let rows = statement.query_map([now], |row| row.get(0))?;
+        rows.collect()
+    }
+
     /// Marks the messages whose timer ended by `now` deleted by it. Answers
     /// them by chat; one deleted by hand before keeps that mark.
     pub fn expire(&self, now: i64) -> rusqlite::Result<Vec<(String, Vec<String>)>> {
@@ -1513,7 +1736,8 @@ impl Db<'_> {
              VALUES (?1, ?2, coalesce(?3, 0), ?4, ?5) \
              ON CONFLICT (hash) DO UPDATE SET ts = max(ts, ?2), \
                  favorite = coalesce(?3, favorite), received = max(received, ?4), \
-                 body = CASE WHEN ?4 THEN ?5 ELSE body END",
+                 body = CASE WHEN ?4 OR (favorite = 0 AND received = 0) \
+                     THEN ?5 ELSE body END",
             params![hash, ts, favorite, received, body],
         )?;
         Ok(())
@@ -1539,6 +1763,126 @@ impl Db<'_> {
             .optional()
     }
 
+    // --- Sticker packs (`packs.rs`) ---
+
+    /// Keeps a pack as it is now, with its stickers' hashes and emoji in
+    /// order; whether it is added stays.
+    pub fn put_pack(
+        &self,
+        id: &str,
+        title: &str,
+        at: i64,
+        body: Option<&[u8]>,
+        stickers: &[(String, String)],
+    ) -> rusqlite::Result<()> {
+        self.0.execute(
+            "INSERT INTO sticker_pack (id, title, at, body) VALUES (?1, ?2, ?3, ?4) \
+             ON CONFLICT (id) DO UPDATE SET title = ?2, at = ?3, body = ?4",
+            params![id, title, at, body],
+        )?;
+        self.0
+            .execute("DELETE FROM pack_sticker WHERE pack = ?1", [id])?;
+        let mut put = self.0.prepare_cached(
+            "INSERT INTO pack_sticker (pack, place, hash, emoji) VALUES (?1, ?2, ?3, ?4)",
+        )?;
+        for (place, (hash, emoji)) in stickers.iter().enumerate() {
+            put.execute(params![
+                id,
+                i64::try_from(place).unwrap_or(i64::MAX),
+                hash,
+                emoji
+            ])?;
+        }
+        Ok(())
+    }
+
+    pub fn pack(&self, id: &str) -> rusqlite::Result<Option<PackRow>> {
+        self.0
+            .query_row(
+                "SELECT id, title, at, added IS NOT NULL, body FROM sticker_pack WHERE id = ?1",
+                [id],
+                pack_row,
+            )
+            .optional()
+    }
+
+    /// The packs added on this device, the newest first.
+    pub fn added_packs(&self) -> rusqlite::Result<Vec<PackRow>> {
+        self.0
+            .prepare(
+                "SELECT id, title, at, 1, body FROM sticker_pack \
+                 WHERE added IS NOT NULL ORDER BY added DESC, id",
+            )?
+            .query_map([], pack_row)?
+            .collect()
+    }
+
+    /// The id of a pack here with this title.
+    pub fn pack_titled(&self, title: &str) -> rusqlite::Result<Option<String>> {
+        self.0
+            .query_row(
+                "SELECT id FROM sticker_pack WHERE title = ?1 \
+                 ORDER BY added IS NULL, at DESC LIMIT 1",
+                [title],
+                |row| row.get(0),
+            )
+            .optional()
+    }
+
+    /// Adds a pack (`added`: when), or takes it off the added ones.
+    pub fn set_pack_added(&self, id: &str, added: Option<i64>) -> rusqlite::Result<()> {
+        self.0.execute(
+            "UPDATE sticker_pack SET added = ?2 WHERE id = ?1",
+            params![id, added],
+        )?;
+        Ok(())
+    }
+
+    /// A pack's stickers' hashes and emoji, in its order.
+    pub fn pack_stickers(&self, id: &str) -> rusqlite::Result<Vec<(String, String)>> {
+        self.0
+            .prepare_cached("SELECT hash, emoji FROM pack_sticker WHERE pack = ?1 ORDER BY place")?
+            .query_map([id], |row| Ok((row.get(0)?, row.get(1)?)))?
+            .collect()
+    }
+
+    /// The pack a sticker is from: one that has it, else what its file says
+    /// ("" when that names none).
+    pub fn pack_of(&self, hash: &str) -> rusqlite::Result<Option<String>> {
+        self.0
+            .prepare_cached(
+                "SELECT pack FROM (\
+                     SELECT s.pack, 0 AS place FROM pack_sticker s \
+                     JOIN sticker_pack p ON p.id = s.pack \
+                     WHERE s.hash = ?1 AND (p.body IS NULL OR p.added IS NOT NULL) \
+                     UNION ALL SELECT pack, 1 FROM sticker_from WHERE hash = ?1\
+                 ) ORDER BY place LIMIT 1",
+            )?
+            .query_row([hash], |row| row.get(0))
+            .optional()
+    }
+
+    pub fn set_pack_of(&self, hash: &str, pack: &str) -> rusqlite::Result<()> {
+        self.0.execute(
+            "INSERT INTO sticker_from (hash, pack) VALUES (?1, ?2) \
+             ON CONFLICT (hash) DO UPDATE SET pack = ?2",
+            [hash, pack],
+        )?;
+        Ok(())
+    }
+
+    /// A pack sent as a message that has this sticker's file.
+    pub fn sent_pack_with(&self, hash: &str) -> rusqlite::Result<Option<String>> {
+        self.0
+            .query_row(
+                "SELECT p.id FROM pack_sticker s JOIN sticker_pack p ON p.id = s.pack \
+                 WHERE s.hash = ?1 AND p.body IS NOT NULL ORDER BY p.at DESC LIMIT 1",
+                [hash],
+                |row| row.get(0),
+            )
+            .optional()
+    }
+
     /// Every message stored after row `after`: its row, time and content.
     pub fn bodies_after(
         &self,
@@ -1553,6 +1897,94 @@ impl Db<'_> {
                 Ok((row.get(0)?, row.get(1)?, row.get(2)?))
             })?
             .collect()
+    }
+
+    // --- Labels ---
+
+    /// Keeps a label; answers its number here, which it has from now on.
+    pub fn put_label(&self, id: &str, body: &[u8]) -> rusqlite::Result<i32> {
+        self.0.query_row(
+            "INSERT INTO label (id, body) VALUES (?1, ?2) \
+             ON CONFLICT (id) DO UPDATE SET body = ?2 RETURNING number",
+            params![id, body],
+            |row| row.get(0),
+        )
+    }
+
+    /// Each label's number, id and body.
+    pub fn labels(&self) -> rusqlite::Result<Vec<(i32, String, Vec<u8>)>> {
+        let mut query = self
+            .0
+            .prepare_cached("SELECT number, id, body FROM label ORDER BY number")?;
+        let rows = query.query_map([], |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)))?;
+        rows.collect()
+    }
+
+    pub fn label_number(&self, id: &str) -> rusqlite::Result<Option<i32>> {
+        self.0
+            .query_row("SELECT number FROM label WHERE id = ?1", [id], |row| {
+                row.get(0)
+            })
+            .optional()
+    }
+
+    /// A label may be told of after its chats are.
+    pub fn set_labelled(&self, id: &str, chat: &str, has: bool) -> rusqlite::Result<()> {
+        self.0.execute(
+            if has {
+                "INSERT OR IGNORE INTO labelled (label, chat) VALUES (?1, ?2)"
+            } else {
+                "DELETE FROM labelled WHERE label = ?1 AND chat = ?2"
+            },
+            params![id, chat],
+        )?;
+        Ok(())
+    }
+
+    /// The chats with the label of this number.
+    pub fn labelled(&self, number: i32) -> rusqlite::Result<Vec<String>> {
+        let mut query = self.0.prepare_cached(
+            "SELECT chat FROM labelled JOIN label ON label.id = labelled.label \
+             WHERE number = ?1 ORDER BY chat",
+        )?;
+        let rows = query.query_map([number], |row| row.get(0))?;
+        rows.collect()
+    }
+
+    /// The numbers of a chat's labels.
+    pub fn labels_of(&self, chat: &str) -> rusqlite::Result<Vec<i32>> {
+        let mut query = self.0.prepare_cached(
+            "SELECT number FROM labelled JOIN label ON label.id = labelled.label \
+             WHERE chat = ?1",
+        )?;
+        let rows = query.query_map([chat], |row| row.get(0))?;
+        rows.collect()
+    }
+
+    // --- Quick replies ---
+
+    pub fn put_quick_reply(&self, id: &str, body: &[u8]) -> rusqlite::Result<()> {
+        self.0.execute(
+            "INSERT INTO quick_reply (id, body) VALUES (?1, ?2) \
+             ON CONFLICT (id) DO UPDATE SET body = ?2",
+            params![id, body],
+        )?;
+        Ok(())
+    }
+
+    pub fn delete_quick_reply(&self, id: &str) -> rusqlite::Result<()> {
+        self.0
+            .execute("DELETE FROM quick_reply WHERE id = ?1", [id])?;
+        Ok(())
+    }
+
+    /// Each one's id and body.
+    pub fn quick_replies(&self) -> rusqlite::Result<Vec<(String, Vec<u8>)>> {
+        let mut query = self
+            .0
+            .prepare_cached("SELECT id, body FROM quick_reply ORDER BY id")?;
+        let rows = query.query_map([], |row| Ok((row.get(0)?, row.get(1)?)))?;
+        rows.collect()
     }
 
     // --- This store's own facts ---
@@ -1583,7 +2015,10 @@ impl Db<'_> {
              DELETE FROM file; DELETE FROM sticker; DELETE FROM timer; \
              DELETE FROM chat_timer; DELETE FROM picture; DELETE FROM mention; \
              DELETE FROM service; DELETE FROM pin; DELETE FROM reader; \
-             DELETE FROM star; DELETE FROM room;",
+             DELETE FROM star; DELETE FROM room; DELETE FROM post; DELETE FROM tally; \
+             DELETE FROM sticker_pack; DELETE FROM pack_sticker; DELETE FROM sticker_from; \
+             DELETE FROM label; DELETE FROM labelled; \
+             DELETE FROM quick_reply;",
         )
     }
 }
@@ -1621,6 +2056,24 @@ mod tests {
                 assert!(db.chat("c")?.is_some());
                 assert_eq!(db.page("c", None, 9)?.len(), 3);
                 assert_eq!(db.clear_chat("c", 2, true)?, ["starred"]);
+                Ok(())
+            })
+            .unwrap();
+    }
+
+    #[test]
+    fn a_mute_ends_once_and_one_for_good_stays() {
+        Store::memory()
+            .write(|db| {
+                for (id, until) in [("hour", 100), ("later", 200), ("always", -1)] {
+                    let (mut chat, _) = db.ensure_chat(id, ChatKind::Dialog)?;
+                    chat.muted_until = until;
+                    db.put_chat(&chat)?;
+                }
+                assert!(db.end_mutes(99)?.is_empty());
+                assert_eq!(db.end_mutes(100)?, ["hour"]);
+                assert!(db.end_mutes(100)?.is_empty());
+                assert_eq!(db.chat("always")?.unwrap().muted_until, -1);
                 Ok(())
             })
             .unwrap();

@@ -441,7 +441,7 @@ mod tests {
             id: id.into(),
             username: format!("{name}.user"),
             name: name.into(),
-            picture: None,
+            ..crate::model::User::default()
         }
     }
 
@@ -450,6 +450,8 @@ mod tests {
             id: id.into(),
             kind,
             title: "Title".into(),
+            untitled: false,
+            picture: None,
             members,
             text: String::new(),
             date: 0,
@@ -461,6 +463,8 @@ mod tests {
             read_at_ms: 0,
             last_outgoing: false,
             last_by: String::new(),
+            mentions: 0,
+            admins: None,
             legacy_id: legacy.into(),
         }
     }

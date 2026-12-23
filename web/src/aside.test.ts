@@ -8,7 +8,9 @@ import { expect, test } from 'vitest'
 import {
   Come,
   DropMention,
+  JoinCommunityGroup,
   KeepMessage,
+  LoadCommunity,
   LoadFound,
   LoadNote,
   LoadNoticeLevel,
@@ -16,6 +18,8 @@ import {
   LoadOwnStatus,
   LoadPlans,
   LoadPosts,
+  MakeCommunity,
+  MakePlan,
   MuteFor,
   SetNote,
   SetNoticeLevel,
@@ -25,6 +29,8 @@ import {
   asideBack,
   foundTabs,
 } from './aside'
+import { PlanField } from './asideSchema'
+import { LiveEvent } from './chatFace'
 // main.ts first: the page's modules import each other.
 import { App, Message, type Model, initialModel } from './main'
 
@@ -115,7 +121,10 @@ test('a chat says what it tells of, and a mute for a time closes the panel', () 
 test('mentions come by pages, and one is taken off the list', () => {
   story((s, panel) => {
     const page = { accountId: 'a', tab: 'Mentions' as const }
+    s.send(Message.ClickedMenu())
     s.send(Message.OpenedFound(page))
+    // The main menu it was chosen from is gone, also once the list closes.
+    expect(s.model.menuOpen).toBe(false)
     s.resolve(
       LoadFound,
       Message.LoadedFound({
@@ -200,6 +209,43 @@ test('a note is on the person of the chat', () => {
   })
 })
 
+test('an old note is set right in the open panel, but for what is written', () => {
+  story((s, panel) => {
+    const told = (accountId: string, user: string, text: string) =>
+      s.send(
+        Message.ReceivedLive({
+          accountId,
+          events: [LiveEvent.PersonNote({ user, text })],
+        }),
+      )
+    s.given(
+      UiStruct.evolve(seeded, {
+        people: {
+          ...seeded.people,
+          ofChat: { 'a:b': { user: '20', name: 'B', relation: 'friend' } },
+        },
+      }),
+    )
+    s.send(Message.OpenedNote({ chatId: 'a:b' }))
+    s.resolve(LoadNote, Message.LoadedNote({ user: '20', text: 'Old' }))
+    told('a', '21', 'Of someone else')
+    told('other', '20', 'Of another account')
+    expect(panel()).toMatchObject({ text: 'Old' })
+    told('a', '20', '')
+    expect(panel()).toMatchObject({ text: '' })
+    s.send(Message.UpdatedAsideText({ value: 'Mine' }))
+    told('a', '20', 'From the phone')
+    expect(panel()).toMatchObject({ text: 'Mine' })
+    s.send(Message.ClosedAside())
+    // Told before the answer, which is then the older one.
+    s.send(Message.OpenedNote({ chatId: 'a:b' }))
+    s.keepPending(LoadNote)
+    told('a', '20', 'New')
+    s.resolve(LoadNote, Message.LoadedNote({ user: '20', text: 'Old' }))
+    expect(panel()).toMatchObject({ text: 'New', status: 'Loaded' })
+  })
+})
+
 test('the own name in a group is read, changed and taken off', () => {
   story((s, panel) => {
     s.send(Message.OpenedOwnName({ chatId: 'a:g', title: 'Den' }))
@@ -239,6 +285,98 @@ test('coming to an event is counted at once', () => {
   })
 })
 
+test('an event needs a name and a time, and an end only when it has one', () => {
+  story((s, panel) => {
+    s.send(Message.OpenedNewPlan({ chatId: 'a:g' }))
+    const write = (fields: Partial<Record<typeof PlanField.Type, string>>) => {
+      for (const field of PlanField.literals) {
+        const value = fields[field]
+        if (value !== undefined) {
+          s.send(Message.UpdatedPlanField({ field, value }))
+        }
+      }
+      s.send(Message.SubmittedAside())
+    }
+    write({ date: '2030-05-01', time: '18:00' })
+    write({ name: ' Supper ', time: '' })
+    expect(args(s, 'MakePlan')).toEqual([])
+    write({ time: '18:00', endTime: '20:00', place: 'The old mill' })
+    const start = new Date(2030, 4, 1, 18).getTime() / 1000
+    expect(args(s, 'MakePlan')).toEqual([
+      {
+        accountId: 'a',
+        chatId: 'a:g',
+        title: 'Supper',
+        description: '',
+        place: 'The old mill',
+        start,
+        end: start + 7200,
+      },
+    ])
+    s.resolve(MakePlan, Message.FailedAside({ error: 'Not now' }))
+    expect(panel()).toMatchObject({ error: 'Not now', status: 'Loaded' })
+    write({ endTime: '' })
+    s.resolve(MakePlan, Message.MadePlan({ chatId: 'a:g' }))
+    expect(panel()).toMatchObject({ _tag: 'Plans' })
+    s.resolve(LoadPlans, Message.LoadedPlans({ chatId: 'a:g', events: [] }))
+  })
+})
+
+test('a community is made of a group, and another group of it is joined', () => {
+  story((s, panel) => {
+    const alone = { own: [], mayMake: true }
+    s.send(Message.OpenedCommunity({ chatId: 'a:g' }))
+    s.resolve(
+      LoadCommunity,
+      Message.LoadedCommunity({ chatId: 'a:g', place: alone }),
+    )
+    s.send(Message.ChoseCommunityForm({ form: 'Community' }))
+    s.send(Message.SubmittedAside())
+    expect(args(s, 'MakeCommunity')).toEqual([])
+    s.send(Message.UpdatedAsideName({ value: ' Roof ' }))
+    s.send(Message.UpdatedAsideText({ value: 'Up there' }))
+    s.send(Message.SubmittedAside())
+    expect(args(s, 'MakeCommunity')).toEqual([
+      {
+        accountId: 'a',
+        chatId: 'a:g',
+        title: 'Roof',
+        description: 'Up there',
+      },
+    ])
+    s.resolve(MakeCommunity, Message.ChangedCommunity({ chatId: 'a:g' }))
+    expect(panel()).toMatchObject({ form: 'None', status: 'Loading' })
+    const group = { members: 2, announcements: false }
+    s.resolve(
+      LoadCommunity,
+      Message.LoadedCommunity({
+        chatId: 'a:g',
+        place: {
+          community: {
+            id: 'a:r',
+            title: 'Roof',
+            runs: true,
+            groups: [
+              { ...group, id: 'a:g', title: 'Den', joined: true },
+              { ...group, id: 'a:h', title: 'Attic', joined: false },
+            ],
+          },
+          own: [],
+          mayMake: false,
+        },
+      }),
+    )
+    s.send(Message.ClickedCommunityGroup({ group: 'a:h' }))
+    expect(args(s, 'JoinCommunityGroup')).toEqual([
+      { accountId: 'a', chatId: 'a:g', group: 'a:h' },
+    ])
+    // Its admins have to let the account in.
+    s.resolve(JoinCommunityGroup, Message.EnteredGroup({}))
+    expect(Option.isNone(s.model.aside)).toBe(true)
+    expect(s.model.notice).toBe('Request sent')
+  })
+})
+
 test('a post needs a title and a text, a thread only its name', () => {
   story((s, panel) => {
     s.send(Message.OpenedPosts({ chatId: 'a:g~t11', title: 'ideas' }))
@@ -264,6 +402,34 @@ test('a post needs a title and a text, a thread only its name', () => {
     s.resolve(StartThread, Message.FailedAside({ error: 'Not allowed here' }))
     expect(panel()).toMatchObject({ name: ' Tea ', error: 'Not allowed here' })
   })
+})
+
+test('where an account has a note only, nothing is offered to be shown as', () => {
+  Effect.gen(function* () {
+    const s = yield* HtmlScene.make(App, {})
+    s.given(
+      UiStruct.evolve(seeded, {
+        accounts: accounts =>
+          accounts.map(account => ({
+            ...account,
+            network: 'instagram' as const,
+          })),
+        aside: Option.some({
+          _tag: 'Status' as const,
+          accountId: 'a',
+          status: 'Loaded' as const,
+          error: '',
+          title: 'Me',
+          kind: 'online' as const,
+          text: 'Tea',
+        }),
+      }),
+    )
+      .expect(HtmlLocator.role('radio', { name: 'Away' }))
+      .toBeAbsent()
+      .expect(HtmlLocator.role('textbox', { name: 'Status text' }))
+      .toHaveValue('Tea')
+  }).pipe(Effect.scoped, Effect.runSync)
 })
 
 test('Back closes the panel, and the dialog says what it is', () => {

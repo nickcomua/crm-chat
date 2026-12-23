@@ -10,8 +10,8 @@
 
 use async_trait::async_trait;
 use crm_chat_core::{
-    BioText, ChatPreview, Contact, ContactMatch, MemberPage, Message, Person, PersonAction,
-    PhotoPage, PostPage, Story, StoryAuthor, Upload,
+    BioText, ChatPreview, Contact, ContactMatch, MemberPage, Message, NewStory, Person,
+    PersonAction, PhotoPage, PostPage, ReadBy, Story, StoryAudience, StoryAuthor, Upload,
 };
 
 use crate::{MaybeSendSync, Result};
@@ -78,6 +78,15 @@ pub trait PhoneBook: MaybeSendSync {
     /// `relation` is `Friend`. Those without it are no contacts but people
     /// the account has a chat with, by their number.
     async fn phone_book(&self, id: &str) -> Result<Vec<ContactMatch>>;
+}
+
+/// Whom the account writes to most, as the network counts it
+/// (`topPeople`).
+#[cfg_attr(not(target_os = "emscripten"), async_trait)]
+#[cfg_attr(target_os = "emscripten", async_trait(?Send))]
+pub trait TopPeople: MaybeSendSync {
+    /// A handful, the most written to first.
+    async fn top_people(&self, id: &str) -> Result<Vec<Person>>;
 }
 
 /// Someone's profile photos, large (`profilePhotos`).
@@ -183,6 +192,26 @@ pub trait Stories: MaybeSendSync {
 
     /// Gives a story an emoji; "" takes it back.
     async fn react_to_story(&self, id: &str, user: &str, story: &str, emoji: &str) -> Result<()>;
+}
+
+/// Stories of one's own (`postStories`). The ones up are among
+/// [`Stories::story_authors`], under the person whose relation is
+/// [`Relation::Me`](crm_chat_core::Relation::Me).
+#[cfg_attr(not(target_os = "emscripten"), async_trait)]
+#[cfg_attr(target_os = "emscripten", async_trait(?Send))]
+pub trait OwnStories: MaybeSendSync {
+    /// Who a story can go to, and what the account has chosen.
+    async fn story_audience(&self, id: &str) -> Result<StoryAudience>;
+
+    /// Puts a story up; answers it. One with no words and no file, or for
+    /// nobody, is an error.
+    async fn post_story(&self, id: &str, story: NewStory) -> Result<Story>;
+
+    /// Takes one down, for everyone.
+    async fn delete_story(&self, id: &str, story: &str) -> Result<()>;
+
+    /// Who saw one, as far as the network says.
+    async fn story_viewers(&self, id: &str, story: &str) -> Result<ReadBy>;
 }
 
 /// The posts on someone's profile (`posts`).

@@ -303,6 +303,19 @@ decrypts both `aesgcm` so framed and `aes128gcm` (RFC 8291):
     encrypted push notifications" (its PR #351).
   - Instagram: `/api/v1/web/push/register/` on instagram.com,
     `crates/instagram/src/push.rs`.
+  - Google Messages: `Registration/RegisterRefresh` at Google's relay, the
+    call that renews the login, as Messages for web gives its browser's
+    subscription: field 13 → 23 = {1: 3, 102: {1: `messages_web`, 2: the
+    endpoint, 3: `p256dh`, 4: `auth`}}, an empty 102 to forget it
+    (`crates/gmessages/src/relay.rs`; kept and given by the account kit,
+    `crates/account-kit/src/push.rs`). Its addresses are made for the page's
+    public key (`Network::push_key`), so nobody but Google can push to them.
+    **Switched off**: `googlemessages` is not in `WOKEN` (`Pushes.kt`), so
+    no account registers. Read in the page's code on 2026-12-23 and never
+    tried live: whether
+    Google sends to an address that is not a browser's, how soon, and what a
+    push holds are not known. A push only wakes the account; the phone must be
+    on for the account to learn what came.
 
   WhatsApp, Messenger and Instagram are sent an address only when it
   changed since they were last given one, and none is asked to forget it.

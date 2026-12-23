@@ -38,6 +38,8 @@ import { newChatsPage } from './newChatsPage'
 import { dangerButton, panelButton, panelNote } from './panelParts'
 import { passkeysPage, passwordPage } from './passwordPage'
 import { blockedPage, privacyPage } from './privacyPage'
+import { spamPage } from './spamPage'
+import { SpamChat } from './spamSchema'
 import { storagePage } from './storagePage'
 import { accountCall, desktopFailure } from './telegram'
 
@@ -64,6 +66,7 @@ const pages: Readonly<
     load: 'new_chat_timer',
   },
   Blocked: { name: 'Blocked people', needs: 'blockedList', load: 'blocked' },
+  Spam: { name: 'Spam', needs: 'reportSpam', load: 'spam_chats' },
   Devices: { name: 'Devices', needs: 'devices', load: 'devices' },
   Password: {
     name: 'Password and login e-mail',
@@ -79,6 +82,7 @@ const pageNames: ReadonlyArray<Exclude<AccountPage, 'Menu'>> = [
   'Privacy',
   'NewChats',
   'Blocked',
+  'Spam',
   'Devices',
   'Password',
   'Passkeys',
@@ -200,6 +204,9 @@ const answers: Readonly<
       ],
     }),
   })),
+  spam_chats: keep(Schema.Array(SpamChat), (_, value) => ({
+    spam: Option.some(value),
+  })),
   find_people: keep(Schema.Array(Named), (_, value) => ({
     found: value,
     note: value.length === 0 ? 'Nobody was found.' : '',
@@ -225,6 +232,7 @@ const reloads: ReadonlySet<string> = new Set([
   'set_idle_days',
   'confirm_qr',
   'unblock',
+  'not_spam',
 ])
 
 // The handlers.
@@ -243,6 +251,7 @@ const fresh = (accountId: string, title: string): AccountPanel => ({
   privacy: Option.none(),
   newChatTimer: Option.none(),
   blocked: Option.none(),
+  spam: Option.none(),
   storage: Option.none(),
   password: Option.none(),
   passkeys: Option.none(),
@@ -469,6 +478,8 @@ const pageView = (
       return newChatsPage(model, panel, h)
     case 'Blocked':
       return blockedPage(panel, h)
+    case 'Spam':
+      return spamPage(panel, h)
     case 'Storage':
       return storagePage(panel, h)
     case 'Password':

@@ -276,7 +276,10 @@ impl Client {
 /// A page of the search with filters.
 const FOUND_PAGE: i32 = 50;
 /// A day, in seconds.
-const DAY: i32 = 86_400;
+const HOUR: i32 = 3_600;
+
+/// How many messages are looked at on either side of a day's start.
+const NEAR: i32 = 40;
 
 /// Whether a query for public posts is one word with its `#` or `$`, which
 /// Telegram finds by the tag itself.
@@ -284,6 +287,10 @@ fn is_tag(text: &str) -> bool {
     text.strip_prefix(['#', '$'])
         .is_some_and(|word| !word.is_empty() && !word.contains([' ', '#', '$']))
 }
+
+/// What an account without Premium is told where words are looked for.
+const WORDS_NEED_PREMIUM: &str =
+    "Telegram searches public posts by words for Premium accounts only. Search for a #hashtag.";
 
 /// Why no more public posts are found.
 fn posts_refusal(limits: Option<&types::PublicPostSearchLimits>) -> String {
@@ -317,10 +324,16 @@ impl Client {
                 (found.messages, found.next_offset)
             } else {
                 // 0 Stars: a search that costs is never bought here.
-                let enums::FoundPublicPosts::FoundPublicPosts(found) =
-                    functions::search_public_posts(text, offset, FOUND_PAGE, 0, client_id)
-                        .await
-                        .map_err(public_error)?;
+                let answer =
+                    functions::search_public_posts(text, offset, FOUND_PAGE, 0, client_id).await;
+                let enums::FoundPublicPosts::FoundPublicPosts(found) = match answer {
+                    Ok(found) => found,
+                    Err(error) if error.message == "PREMIUM_ACCOUNT_REQUIRED" => {
+                        page.refusal = WORDS_NEED_PREMIUM.into();
+                        return Ok(page);
+                    }
+                    Err(error) => return Err(public_error(error)),
+                };
                 if found.are_limits_exceeded {
                     page.refusal = posts_refusal(found.search_limits.as_ref());
                 }
@@ -467,51 +480,85 @@ impl Client {
                 Err(error) => Err(public_error(error)),
             }
         };
-        let (from, offset) = match last_until(date.saturating_sub(1)).await? {
-            // The one after it, if there is one.
-            Some(before) => (before, -1),
-            // The chat began later: look further until something is there,
-            // then at what is before that.
-            None => {
-                let now = crate::places::now();
-                let mut step = DAY;
-                loop {
-                    let until = date.saturating_add(step);
-                    if let Some(found) = last_until(until).await? {
-                        break (found, 0);
-                    }
-                    if until >= now {
-                        return Ok(None);
-                    }
-                    step = step.saturating_mul(4);
+        let topic = crate::threads::topic_of(chat_id);
+        let near = |from: i64, offset: i32, limit: i32| {
+            let topic = topic.clone();
+            async move {
+                if topic.is_none() {
+                    return history(td_chat_id, from, offset, limit, client_id).await;
                 }
+                let enums::FoundChatMessages::FoundChatMessages(found) =
+                    functions::search_chat_messages(
+                        td_chat_id,
+                        topic,
+                        String::new(),
+                        None,
+                        from,
+                        offset,
+                        limit,
+                        None,
+                        client_id,
+                    )
+                    .await
+                    .map_err(public_error)?;
+                Ok(found.messages.into_iter().map(message_from_td).collect())
             }
         };
-        let topic = crate::threads::topic_of(chat_id);
-        let limit = if offset < 0 { 2 } else { 100 };
-        let near = if topic.is_some() {
-            let enums::FoundChatMessages::FoundChatMessages(found) =
-                functions::search_chat_messages(
-                    td_chat_id,
-                    topic,
-                    String::new(),
-                    None,
-                    from.id,
-                    offset,
-                    limit,
-                    None,
-                    client_id,
-                )
-                .await
-                .map_err(public_error)?;
-            found.messages.into_iter().map(message_from_td).collect()
-        } else {
-            let mut near = history(td_chat_id, from.id, offset, limit, client_id).await?;
-            near.push(message_from_td(from));
-            near
+        let of_day = |messages: &[Message]| messages.iter().any(|message| message.date >= date);
+        // Most often the one right after the day before's last.
+        let before = last_until(date.saturating_sub(1)).await?;
+        if let Some(before) = &before {
+            let after = sorted(near(before.id, -NEAR, NEAR + 1).await?);
+            if of_day(&after) {
+                return Ok(first_at(&after, date));
+            }
+        }
+        // TDLib may answer with less than there is, the first message alone
+        // too: that nothing is of the day is known by the date only.
+        let dated = |until: i32| async move {
+            Ok::<_, String>(last_until(until).await?.map(|found| (found.date, found)))
         };
-        Ok(first_at(&sorted(near), date))
+        let Some(first) = first_since(date, crate::places::now(), dated).await? else {
+            return Ok(before.map(|message| message.id.to_string()));
+        };
+        // Those of the same second, or of the topic.
+        let mut around = near(first.id, -NEAR, 2 * NEAR).await?;
+        if topic.is_none() {
+            around.push(message_from_td(first));
+        }
+        Ok(first_at(&sorted(around), date))
     }
+}
+
+/// The first at or after `date`, by asking for the last until some moment:
+/// first ever later, until there is one, then ever closer to `date`.
+async fn first_since<T, F>(
+    date: i32,
+    now: i32,
+    last_until: impl Fn(i32) -> F,
+) -> Result<Option<T>, String>
+where
+    F: std::future::Future<Output = Result<Option<(i32, T)>, String>>,
+{
+    let mut step = HOUR;
+    let (mut at, mut first) = loop {
+        let until = date.saturating_add(step);
+        match last_until(until).await? {
+            Some((at, found)) if at >= date => break (at, found),
+            _ if until >= now => return Ok(None),
+            _ => step = step.saturating_mul(4),
+        }
+    };
+    // Nothing of `date` or later is sent before `low`.
+    let mut low = date;
+    while low < at {
+        let middle = low + (at - low) / 2;
+        match last_until(middle).await? {
+            Some((earlier, found)) if earlier >= date => (at, first) = (earlier, found),
+            _ => low = middle + 1,
+        }
+    }
+    Ok(Some(first))
 }
 
 /// Of messages oldest first, the first at or after `date`, else the last.
@@ -571,7 +618,7 @@ async fn history(
 
 #[cfg(test)]
 mod tests {
-    use super::{first_at, is_tag, posts_refusal, sender_of, sorted};
+    use super::{first_at, first_since, is_tag, posts_refusal, sender_of, sorted};
     use crate::Message;
     use tdlib_rs::{enums, types};
 
@@ -587,6 +634,27 @@ mod tests {
         assert_eq!(first_at(&page, 21).as_deref(), Some("3"));
         assert_eq!(first_at(&page, 99).as_deref(), Some("3"));
         assert_eq!(first_at(&[], 1), None);
+    }
+
+    #[tokio::test]
+    async fn a_day_is_found_by_its_date_alone() {
+        const DAY: i32 = 86_400;
+        let sent = [5, DAY - 1, DAY + 70, DAY + 71, 2 * DAY, 9 * DAY];
+        let asked = std::cell::Cell::new(0);
+        let last_until = |until: i32| {
+            asked.set(asked.get() + 1);
+            let last = sent.iter().rev().find(|at| **at <= until);
+            let last = last.map(|at| (*at, *at));
+            async move { Ok(last) }
+        };
+        let now = 10 * DAY;
+        let first = |date| first_since(date, now, last_until);
+        assert_eq!(first(0).await, Ok(Some(5)));
+        assert_eq!(first(DAY).await, Ok(Some(DAY + 70)));
+        assert_eq!(first(2 * DAY).await, Ok(Some(2 * DAY)));
+        assert_eq!(first(3 * DAY).await, Ok(Some(9 * DAY)));
+        assert!(asked.get() < 80, "{}", asked.get());
+        assert_eq!(first(9 * DAY + 1).await, Ok(None));
     }
 
     #[test]

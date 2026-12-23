@@ -16,6 +16,9 @@
 //! write in it and what this account is there, from the group's own answer
 //! and from the notices that change it ([`learn`]).
 
+use std::collections::HashMap;
+use std::sync::{Mutex, PoisonError};
+
 use crm_chat_core as core;
 use crm_chat_core::{
     AdminRight, Closed, EditRule, GroupRules, InviteInfo, InviteLink, JoinAsk, Joined, LinkRules,
@@ -23,6 +26,8 @@ use crm_chat_core::{
 };
 use whatsapp_rust::prelude::{Client, Jid};
 use whatsapp_rust::wacore::stanza::groups::GroupNotificationAction;
+use whatsapp_rust::waproto::protobuf::MessageField;
+use whatsapp_rust::waproto::whatsapp as wa;
 use whatsapp_rust::{
     GroupError, GroupSubject, IqError, JoinGroupResult, MemberAddMode, MembershipApprovalMode,
     ParticipantChangeResponse,
@@ -35,13 +40,15 @@ use crate::people::{person, Someone};
 use crate::service::is_own;
 use crate::session::{store_error, Inner};
 use crate::store::Db;
-use crate::{ids, view, wa_error, ChatKind, Error, Update, WhatsApp};
+use crate::{channels, ids, view, wa_error, ChatKind, Error, Update, WhatsApp};
 
 /// Where WhatsApp's links lead.
 pub(crate) const HOSTS: &[&str] = &[
     "chat.whatsapp.com",
     "wa.me",
     "api.whatsapp.com",
+    "whatsapp.com/channel",
+    "www.whatsapp.com/channel",
     "whatsapp:",
 ];
 
@@ -79,6 +86,15 @@ pub(crate) fn closed(quiet: bool, place: Place) -> Option<Closed> {
         Place::Out => Some(Closed::NotMember),
         Place::Member if quiet => Some(Closed::AdminsOnly),
         Place::Unknown | Place::Member | Place::Admin => None,
+    }
+}
+
+/// The same for any chat: in a channel only its admins write.
+pub(crate) fn closed_in(chat: &str, quiet: bool, place: Place) -> Option<Closed> {
+    if channels::is(chat) {
+        (place != Place::Admin).then_some(Closed::AdminsOnly)
+    } else {
+        closed(quiet, place)
     }
 }
 
@@ -128,10 +144,15 @@ pub(crate) fn unknown(inner: &Inner, group: &Jid, error: &GroupError) -> Result<
     Ok(())
 }
 
-fn keep(db: &Db<'_>, chat: &str, quiet: bool, place: Place) -> rusqlite::Result<Vec<Update>> {
+pub(crate) fn keep(
+    db: &Db<'_>,
+    chat: &str,
+    quiet: bool,
+    place: Place,
+) -> rusqlite::Result<Vec<Update>> {
     let (was_quiet, was) = db.room(chat)?;
     db.set_room(chat, quiet, place)?;
-    if closed(was_quiet, was) == closed(quiet, place) {
+    if closed_in(chat, was_quiet, was) == closed_in(chat, quiet, place) {
         return Ok(Vec::new());
     }
     let mut updates: Vec<Update> = chat_update(db, chat)?.into_iter().collect();
@@ -226,6 +247,49 @@ fn admin_error(error: GroupError) -> Error {
     }
 }
 
+/// The invites WhatsApp gave for those who could not be added: by group and
+/// person, the code and when it ends (Unix seconds).
+#[derive(Default)]
+pub(crate) struct Invites(Mutex<HashMap<(String, String), (String, i64)>>);
+
+impl Invites {
+    fn lock(&self) -> std::sync::MutexGuard<'_, HashMap<(String, String), (String, i64)>> {
+        self.0.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// Keeps what came with a refusal to add `who`.
+    fn learn(&self, group: &Jid, who: &Jid, answers: &[ParticipantChangeResponse]) {
+        let given = answers.iter().find_map(|one| one.add_request.as_ref());
+        if let Some(given) = given {
+            let ends = i64::try_from(given.expiration).unwrap_or(i64::MAX);
+            self.lock()
+                .insert(place_of(group, who), (given.code.clone(), ends));
+        }
+    }
+
+    fn of(&self, group: &Jid, who: &Jid, now: i64) -> Option<(String, i64)> {
+        let found = self.lock().get(&place_of(group, who)).cloned();
+        found.filter(|(_, ends)| *ends == 0 || *ends > now)
+    }
+}
+
+fn place_of(group: &Jid, who: &Jid) -> (String, String) {
+    (ids::bare(group).to_string(), ids::bare(who).to_string())
+}
+
+/// The message that invites someone to a group.
+fn inviting(group: &Jid, name: String, (code, ends): (String, i64)) -> wa::Message {
+    let mut invite = wa::message::GroupInviteMessage::default();
+    invite.group_jid = Some(ids::bare(group).to_string());
+    invite.invite_code = Some(code);
+    invite.invite_expiration = Some(ends);
+    invite.group_name = Some(name);
+    invite.caption = Some("Invitation to join my WhatsApp group".into());
+    let mut message = wa::Message::default();
+    message.group_invite_message = MessageField::some(invite);
+    message
+}
+
 /// An answer about each of the people: the first that says no.
 fn taken(answers: &[ParticipantChangeResponse]) -> Result<(), Error> {
     let refused = answers.iter().find(|answer| !answer.is_ok());
@@ -236,8 +300,8 @@ fn taken(answers: &[ParticipantChangeResponse]) -> Result<(), Error> {
     Err(Error::Unsupported(
         match why {
             // They let only some people add them: the phone offers to send
-            // them the link instead.
-            "403" => "They choose who may add them to groups. Send them the invite link.",
+            // them an invite instead.
+            "403" => "They choose who may add them to groups. Send them an invite.",
             "408" => "They left this group a short time ago. Send them the invite link.",
             "409" => return Ok(()),
             "404" => "They are not in this group",
@@ -258,7 +322,7 @@ fn role_of(role: MemberRole) -> Role {
 }
 
 impl Inner {
-    fn own_place(&self, group: &Group) -> Option<MemberRole> {
+    pub(crate) fn own_place(&self, group: &Group) -> Option<MemberRole> {
         let own = self.own();
         let own: Vec<Jid> = own.jids().into_iter().map(ids::bare).collect();
         let is_own = |jid: &Jid| own.contains(&ids::bare(jid));
@@ -277,7 +341,7 @@ impl Inner {
         self.place_room(group, |_| (known.quiet, place))
     }
 
-    fn place_room(
+    pub(crate) fn place_room(
         &self,
         group: &Jid,
         change: impl FnOnce((bool, Place)) -> (bool, Place),
@@ -320,14 +384,19 @@ impl WhatsApp {
                 log::warn!("whatsapp: who may write in a group: {error}");
             }
         }
+        if channels::is(chat_id) {
+            if let Err(error) = self.look_into(chat_id).await {
+                log::warn!("whatsapp: who may write in a channel: {error}");
+            }
+        }
         let closed = self
             .inner
             .store
             .read(|db| db.room(chat_id))
-            .map(|(quiet, place)| closed(quiet, place))
+            .map(|(quiet, place)| closed_in(chat_id, quiet, place))
             .map_err(store_error)?;
-        let channel = jid.to_string().ends_with("@newsletter");
-        Ok(match closed.or(channel.then_some(Closed::AdminsOnly)) {
+        Ok(match closed {
+            None if channels::is(chat_id) => channels::admin_rule(),
             Some(Closed::AdminsOnly) => WriteRule::of(&MemberRight::SENDING, &[]),
             closed => WriteRule {
                 closed,
@@ -381,7 +450,31 @@ impl WhatsApp {
             .await
             .map_err(admin_error)?;
         self.inner.asked_for.forget(group);
+        self.inner.invites.learn(group, &who, &answers);
         taken(&answers)
+    }
+
+    /// Sends one who could not be added the invite WhatsApp gave for them.
+    async fn invite_member(&self, group: &Jid, user: &str) -> Result<(), Error> {
+        let who = ids::parse(user).ok_or_else(|| Error::NoChat(user.to_owned()))?;
+        let given = self.inner.invites.of(group, &who, view::now());
+        let given = given.ok_or_else(|| {
+            Error::Unsupported(
+                "WhatsApp gave no invite for them. Send them the group's invite link.".into(),
+            )
+        })?;
+        let id = ids::bare(group).to_string();
+        let name = self
+            .inner
+            .store
+            .read(|db| db.chat(&id))
+            .map_err(store_error)?
+            .map(|chat| chat.title)
+            .unwrap_or_default();
+        let chat = ids::bare(&who).to_string();
+        self.send(&chat, inviting(group, name, given))
+            .await
+            .map(|_| ())
     }
 
     async fn set_title(&self, group: &Jid, title: &str) -> Result<(), Error> {
@@ -401,7 +494,7 @@ impl WhatsApp {
     }
 
     /// The group's row under its name, there from now on if it was not.
-    fn list_group(&self, group: &Jid, title: &str) -> Result<crate::Chat, Error> {
+    pub(crate) fn list_group(&self, group: &Jid, title: &str) -> Result<crate::Chat, Error> {
         let id = ids::bare(group).to_string();
         let chat = self
             .inner
@@ -571,6 +664,40 @@ impl WhatsApp {
         Ok((info, member.then_some(found.id)))
     }
 
+    /// Takes the invite a group's admin sent in a message. Whether this
+    /// account is in the group now; else an admin has to let it in.
+    pub(crate) async fn join_invited(
+        &self,
+        group: &str,
+        code: &str,
+        ends: i64,
+        admin: &str,
+        title: &str,
+    ) -> Result<bool, Error> {
+        let broken = || Error::Unsupported("This invite is broken".into());
+        let group = ids::parse(group).filter(ids::is_group).ok_or_else(broken)?;
+        let admin = ids::parse(admin).ok_or_else(broken)?;
+        let client = self.ready_client().await?;
+        let joined = client
+            .groups()
+            .join_with_invite_v4(&group, code, ends, ids::bare(&admin))
+            .await;
+        match joined {
+            Ok(JoinGroupResult::Joined(group)) => {
+                self.inner.asked_for.forget(&group);
+                self.list_group(&group, title)?;
+                self.inner
+                    .place_room(&group, |(quiet, _)| (quiet, Place::Member))?;
+                Ok(true)
+            }
+            Ok(JoinGroupResult::PendingApproval(_)) => Ok(false),
+            Err(error) if code_of(&error) == Some(409) => {
+                Err(Error::Unsupported("You are in this group already".into()))
+            }
+            Err(error) => Err(link_error(&error)),
+        }
+    }
+
     async fn join(&self, link: &str) -> Result<Option<crate::Chat>, Error> {
         let code = invite_code(link).ok_or_else(|| {
             Error::Unsupported("This invite link is broken or has expired.".into())
@@ -597,7 +724,7 @@ impl WhatsApp {
 
 impl Accounts {
     /// The group a chat id names, on its account.
-    async fn room(
+    pub(crate) async fn room(
         &self,
         id: &str,
         chat_id: &str,
@@ -674,6 +801,18 @@ impl Accounts {
     }
 
     pub async fn edit_rule(&self, id: &str, chat_id: &str) -> Result<EditRule, String> {
+        let chat = local(id, chat_id)?;
+        if channels::is(chat) {
+            let live = self.live(id).await?;
+            let place = live.whatsapp.look_into(chat).await;
+            let may = place.map_err(|error| error.to_string())? == Place::Admin;
+            return Ok(EditRule {
+                title: may,
+                description: may,
+                public_name: false,
+                photo: false,
+            });
+        }
         let (live, group) = self.room(id, chat_id).await?;
         let known = live.whatsapp.group(&group).await;
         let known = known.map_err(|error| error.to_string())?;
@@ -691,6 +830,12 @@ impl Accounts {
     }
 
     pub async fn set_title(&self, id: &str, chat_id: &str, title: &str) -> Result<(), String> {
+        let chat = local(id, chat_id)?;
+        if channels::is(chat) {
+            let live = self.live(id).await?;
+            let set = live.whatsapp.change_channel(chat, Some(title), None).await;
+            return set.map_err(|error| error.to_string());
+        }
         let (live, group) = self.room(id, chat_id).await?;
         let set = live.whatsapp.set_title(&group, title).await;
         set.map_err(|error| error.to_string())
@@ -806,11 +951,14 @@ impl Accounts {
         answered.map_err(|error| error.to_string())
     }
 
-    /// Whether this account is in a chat. WhatsApp lists only chats it is,
-    /// or was, in; there is none to join but by its link.
+    /// Whether this account is in a chat. But for channels, WhatsApp lists
+    /// only chats it is, or was, in; there is none to join but by its link.
     pub async fn membership(&self, id: &str, chat_id: &str) -> Result<Membership, String> {
         let live = self.live(id).await?;
         let chat = local(id, chat_id)?;
+        if channels::is(chat) {
+            return self.in_channel(&live, chat).await;
+        }
         let place = live.whatsapp.inner.store.read(|db| db.room(chat));
         let (_, place) = place.map_err(|error| store_error(error).to_string())?;
         Ok(Membership {
@@ -819,9 +967,13 @@ impl Accounts {
         })
     }
 
-    /// An invite link's group, or the chat with a number.
+    /// An invite link's group, a channel or a post in it, or the chat with
+    /// a number.
     pub async fn open_link(&self, id: &str, url: &str) -> Result<LinkTarget, String> {
         let live = self.live(id).await?;
+        if let Some(found) = self.open_channel_link(id, &live, url).await? {
+            return Ok(found);
+        }
         if let Some(code) = invite_code(url) {
             let (invite, inside) = match live.whatsapp.invite(url, &code).await {
                 Ok(found) => found,
@@ -859,6 +1011,10 @@ impl Accounts {
     }
 
     pub async fn invite_link(&self, id: &str, chat_id: &str) -> Result<String, String> {
+        let chat = local(id, chat_id)?;
+        if channels::is(chat) {
+            return self.channel_link(&self.live(id).await?, chat).await;
+        }
         let (live, group) = self.room(id, chat_id).await?;
         let link = live.whatsapp.link(&group, false).await;
         link.map_err(|error| error.to_string())
@@ -869,6 +1025,13 @@ impl Accounts {
         let user = crm_chat_network::user_id(user);
         let added = live.whatsapp.add_member(&group, user).await;
         added.map_err(|error| error.to_string())
+    }
+
+    pub async fn invite_member(&self, id: &str, chat_id: &str, user: &str) -> Result<(), String> {
+        let (live, group) = self.room(id, chat_id).await?;
+        let user = crm_chat_network::user_id(user);
+        let sent = live.whatsapp.invite_member(&group, user).await;
+        sent.map_err(|error| error.to_string())
     }
 }
 

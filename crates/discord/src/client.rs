@@ -23,6 +23,7 @@ use crate::snowflake;
 
 /// How long a profile is good for without asking Discord again.
 const PROFILE_GOOD_FOR: Duration = Duration::from_secs(60);
+const COMMANDS_GOOD_FOR: Duration = Duration::from_secs(10 * 60);
 const DEFAULT_READY_TIMEOUT: Duration = Duration::from_secs(30);
 
 /// One logged-in Discord account connected via REST v9 and optionally Gateway v9.
@@ -33,6 +34,8 @@ pub struct Client {
     gateway: Option<GatewayHandle>,
     /// Profiles asked for lately: one is often opened twice in a row.
     profiles: Recent<serde_json::Value>,
+    /// The bots' commands of a server or chat (`bots.rs`).
+    pub(crate) command_index: Recent<serde_json::Value>,
 }
 
 impl Client {
@@ -127,6 +130,7 @@ impl Client {
             state,
             gateway: Some(gateway),
             profiles: Recent::new(PROFILE_GOOD_FOR),
+            command_index: Recent::new(COMMANDS_GOOD_FOR),
         })
     }
 
@@ -165,6 +169,7 @@ impl Client {
             state,
             gateway: None,
             profiles: Recent::new(PROFILE_GOOD_FOR),
+            command_index: Recent::new(COMMANDS_GOOD_FOR),
         })
     }
 

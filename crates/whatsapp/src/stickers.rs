@@ -2,8 +2,8 @@
 //! sent or used lately (its messages and the phone's history), sending one,
 //! and forwarding a message as WhatsApp does.
 //!
-//! WhatsApp has no sticker packs for a linked device to list, so the page
-//! gets two lists in their place. A sticker is kept as the message it would
+//! The page gets the two lists as packs, before the added packs
+//! (`packs.rs`). A sticker is kept as the message it would
 //! be sent in, by the hash of its file.
 
 use whatsapp_rust::prelude::MessageBuilderExt;
@@ -29,14 +29,14 @@ pub(crate) const RECEIVED: (&str, &str) = ("received", "Received");
 const SHOWN: i64 = 200;
 
 /// Where the search for stickers among the stored messages got to.
-const SEEN: &str = "stickers_seen";
+const SEEN: &str = "stickers_and_packs_seen";
 const BATCH: i64 = 500;
 
-fn hex(bytes: &[u8]) -> String {
+pub(crate) fn hex(bytes: &[u8]) -> String {
     bytes.iter().map(|byte| format!("{byte:02x}")).collect()
 }
 
-fn message_with(sticker: wa::message::StickerMessage) -> wa::Message {
+pub(crate) fn message_with(sticker: wa::message::StickerMessage) -> wa::Message {
     let mut message = wa::Message::default();
     message.sticker_message = MessageField::some(sticker);
     message
@@ -132,8 +132,9 @@ pub(crate) fn recent(db: &Db<'_>, stickers: &[wa::StickerMetadata]) -> rusqlite:
     Ok(())
 }
 
-/// Finds the stickers in the messages stored since the last time.
-fn gather(db: &Db<'_>) -> rusqlite::Result<()> {
+/// Finds the stickers and the packs in the messages stored since the last
+/// time.
+pub(crate) fn gather(db: &Db<'_>) -> rusqlite::Result<()> {
     let mut seen: i64 = db
         .meta(SEEN)?
         .and_then(|seen| seen.parse().ok())
@@ -147,6 +148,8 @@ fn gather(db: &Db<'_>) -> rusqlite::Result<()> {
         for (_, at, body) in &bodies {
             if let Some((hash, sticker)) = sticker_in(body) {
                 db.put_sticker(&hash, *at, None, true, &sticker)?;
+            } else if let Ok(message) = codec::message_decode(body) {
+                crate::packs::keep_sent(db, &message, *at)?;
             }
         }
         db.set_meta(SEEN, &seen.to_string())?;
@@ -158,12 +161,35 @@ fn moves(webp: &[u8]) -> bool {
     webp.get(12..16) == Some(b"VP8X") && webp.get(20).is_some_and(|flags| flags & 0x02 != 0)
 }
 
-/// One sticker of a list.
+/// One sticker of a list or a pack.
+#[derive(Debug, Clone)]
 pub(crate) struct Listed {
     pub file_id: i64,
+    /// What it stands for, where its pack says.
+    pub emoji: String,
     pub mime: String,
     pub width: u32,
     pub height: u32,
+}
+
+/// The sticker kept by this hash as a list shows it.
+pub(crate) fn listed(db: &Db<'_>, hash: &str, body: &[u8]) -> rusqlite::Result<Option<Listed>> {
+    let Ok(message) = codec::message_decode(body) else {
+        return Ok(None);
+    };
+    let Some(sticker) = message.sticker_message.as_option() else {
+        return Ok(None);
+    };
+    Ok(Some(Listed {
+        file_id: db.file_id(CHAT, hash)?,
+        emoji: String::new(),
+        mime: sticker
+            .mimetype
+            .clone()
+            .unwrap_or_else(|| "image/webp".into()),
+        width: sticker.width.unwrap_or(512),
+        height: sticker.height.unwrap_or(512),
+    }))
 }
 
 impl WhatsApp {
@@ -173,25 +199,11 @@ impl WhatsApp {
             .store
             .write(|db| {
                 gather(db)?;
-                let mut listed = Vec::new();
+                let mut found = Vec::new();
                 for (hash, body) in db.stickers(favorite, SHOWN)? {
-                    let Ok(message) = codec::message_decode(&body) else {
-                        continue;
-                    };
-                    let Some(sticker) = message.sticker_message.as_option() else {
-                        continue;
-                    };
-                    listed.push(Listed {
-                        file_id: db.file_id(CHAT, &hash)?,
-                        mime: sticker
-                            .mimetype
-                            .clone()
-                            .unwrap_or_else(|| "image/webp".into()),
-                        width: sticker.width.unwrap_or(512),
-                        height: sticker.height.unwrap_or(512),
-                    });
+                    found.extend(listed(db, &hash, &body)?);
                 }
-                Ok(listed)
+                Ok(found)
             })
             .map_err(store_error)
     }

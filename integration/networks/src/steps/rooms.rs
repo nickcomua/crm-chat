@@ -9,7 +9,8 @@ use std::time::Duration;
 
 use anyhow::{anyhow, bail, ensure, Context as _, Result};
 use crm_chat_core::{
-    AdminRight, FolderRules, ForumTopic, Joined, LinkRules, Member, MemberFilter, Message, Role,
+    AdminRight, Audience, CardKind, FolderRules, ForumTopic, Joined, LinkRules, Member,
+    MemberFilter, Message, PrivacyKey, PrivacyRule, Role,
 };
 use crm_chat_network::{user_id, Joining, Moderation, PinChats};
 
@@ -54,6 +55,13 @@ async fn b_user(w: &World) -> Result<String> {
         .context("B's user id")
 }
 
+/// Whether a member is B. Instagram's messages know people by another id
+/// than its members' list does: then the name says it.
+fn is_b(w: &World, member: &Member, user: &str) -> bool {
+    user_id(&member.user.id) == user_id(user)
+        || (!w.b_name().is_empty() && !member.own && member.user.name == w.b_name())
+}
+
 /// `A has the group … of its own with B in it`, the forum, the channel.
 pub async fn own(w: &mut World, a: Args, own: Own) -> Result<()> {
     if !w.online {
@@ -69,7 +77,14 @@ pub async fn own(w: &mut World, a: Args, own: Own) -> Result<()> {
     if w.b_chat(&chat).await.is_err() {
         let user = b_user(w).await?;
         let id = w.a_chat(&chat).await?;
-        joins(w)?.add_member(&w.aid, &id, &user).await?;
+        match w.a.joining() {
+            Some(joining) => joining.add_member(&w.aid, &id, &user).await?,
+            None => {
+                has(w.a.group_admin(), "groupAdmin")?
+                    .add_to_group(&w.aid, &id, &user)
+                    .await?;
+            }
+        }
         eventually!(HEARD, { w.b_chat(&chat).await })?;
     }
     Ok(())
@@ -86,7 +101,8 @@ async fn members(w: &World, chat: &ChatRef) -> Result<Vec<Member>> {
 
 pub async fn counts(w: &mut World, a: Args) -> Result<()> {
     let chat = group(&a, 0);
-    let wanted = usize::try_from(a.n(1)?)?;
+    // Where a group is three people or more, C is in it too.
+    let wanted = usize::try_from(a.n(1)?)? + usize::from(w.run.groups.has_c(a.text(0)));
     eventually!(HEARD, {
         let known = members(w, &chat).await?;
         ensure!(known.len() == wanted, "it has {}", known.len());
@@ -115,7 +131,7 @@ pub async fn b_is(w: &mut World, a: Args, wanted: As) -> Result<()> {
         let known = members(w, &chat).await?;
         let b = known
             .iter()
-            .find(|member| user_id(&member.user.id) == user_id(&user))
+            .find(|member| is_b(w, member, &user))
             .ok_or_else(|| anyhow!("B is not in it"))?;
         ensure!(
             matches!(b.role, Role::Admin { .. }) == admin && (admin || b.role == Role::Member),
@@ -136,9 +152,7 @@ pub async fn b_is_out(w: &mut World, a: Args) -> Result<()> {
     let user = b_user(w).await?;
     eventually!(HEARD, {
         let known = members(w, &chat).await?;
-        let inside = known
-            .iter()
-            .any(|member| user_id(&member.user.id) == user_id(&user));
+        let inside = known.iter().any(|member| is_b(w, member, &user));
         ensure!(!inside, "B is still among its members");
         Ok(())
     })
@@ -163,12 +177,75 @@ pub async fn makes_admin(w: &mut World, a: Args, called: bool) -> Result<()> {
     Ok(())
 }
 
+
 pub async fn makes_plain(w: &mut World, a: Args) -> Result<()> {
     set_role(w, &group(&a, 0), Role::Member).await
 }
 
 pub async fn removes(w: &mut World, a: Args) -> Result<()> {
     set_role(w, &group(&a, 0), Role::Left).await
+}
+
+/// B's setting, whichever group: it is noted first, to be put back.
+pub async fn b_is_shy(w: &mut World, _: Args) -> Result<()> {
+    let b = &w.b_other;
+    let privacy = has(b.network.privacy_rules(), "privacy")?;
+    let before = privacy.privacy(&b.id).await?;
+    let before = before.into_iter().find(|one| one.key == PrivacyKey::Groups);
+    let before = before.context("nobody is asked who may add them to groups")?;
+    w.run.up.lock().await.b_privacy.get_or_insert(before);
+    let nobody = PrivacyRule {
+        audience: Audience::Nobody,
+        always: Vec::new(),
+        never: Vec::new(),
+    };
+    privacy
+        .set_privacy(&b.id, PrivacyKey::Groups, nobody)
+        .await?;
+    Ok(())
+}
+
+pub async fn cannot_add(w: &mut World, a: Args) -> Result<()> {
+    let user = b_user(w).await?;
+    let id = w.a_chat(&group(&a, 0)).await?;
+    let added = joins(w)?.add_member(&w.aid, &id, &user).await;
+    ensure!(added.is_err(), "B was added");
+    b_is_out(w, a).await
+}
+
+pub async fn invites_b(w: &mut World, a: Args) -> Result<()> {
+    let user = b_user(w).await?;
+    let id = w.a_chat(&group(&a, 0)).await?;
+    joins(w)?.invite_member(&w.aid, &id, &user).await?;
+    Ok(())
+}
+
+/// B presses the button of the newest invite A sent; the setting is put
+/// back then.
+pub async fn b_takes_invite(w: &mut World, a: Args) -> Result<()> {
+    let title = w.alias(a.text(0));
+    let (message, button) = eventually!(HEARD, {
+        let known = w.b_messages(&ChatRef::Direct).await?;
+        let invite = known.iter().rev().find_map(|message| {
+            let extras = message.extras.as_ref()?;
+            let card = extras.card.as_ref()?;
+            let ours = card.kind == CardKind::Invite && card.title == title && !message.outgoing;
+            let button = extras.buttons.iter().flatten().next()?;
+            ours.then(|| (message.id.clone(), button.id.clone()))
+        });
+        invite.ok_or_else(|| anyhow!("B has no invite to take"))
+    })?;
+    let chat = w.b_chat(&ChatRef::Direct).await?;
+    let b = &w.b_other;
+    has(b.network.bots(), "bots")?
+        .press_button(&b.id, &chat, &message, &button)
+        .await?;
+    let before = w.run.up.lock().await.b_privacy.clone();
+    if let Some(before) = before {
+        super::settings::put_privacy_back(b.network.as_ref(), &b.id, &before).await?;
+        w.run.up.lock().await.b_privacy = None;
+    }
+    Ok(())
 }
 
 pub async fn log_names_b(w: &mut World, a: Args) -> Result<()> {
@@ -467,35 +544,6 @@ pub async fn shares(w: &mut World, a: Args) -> Result<()> {
             "it is not among the {} groups",
             shared.total
         );
-        Ok(())
-    })
-}
-
-/// A's note about B: the step's first text, or none.
-pub async fn notes(w: &mut World, a: Args) -> Result<()> {
-    let direct = w.a_chat(&ChatRef::Direct).await?;
-    if !a.text(0).is_empty() {
-        let profile = has(w.a.profiles(), "profile")?
-            .chat_profile(&w.aid, &direct)
-            .await?;
-        ensure!(
-            profile.note.is_empty(),
-            "A has a note about B already; the scenario would lose it"
-        );
-    }
-    has(w.a.related(), "related")?
-        .set_note(&w.aid, &direct, a.text(0))
-        .await?;
-    Ok(())
-}
-
-pub async fn has_note(w: &mut World, a: Args) -> Result<()> {
-    let direct = w.a_chat(&ChatRef::Direct).await?;
-    eventually!(HEARD, {
-        let profile = has(w.a.profiles(), "profile")?
-            .chat_profile(&w.aid, &direct)
-            .await?;
-        ensure!(profile.note == a.text(0), "the note is {:?}", profile.note);
         Ok(())
     })
 }

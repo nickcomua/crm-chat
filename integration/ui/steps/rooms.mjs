@@ -9,15 +9,15 @@ import { DEFAULT, eventually } from '../world.mjs'
 const group = name => ({ kind: 'group', name })
 const panel = (w, name) => w.page.getByRole('dialog', { name, exact: true })
 const profile = w => w.page.getByRole('complementary', { name: 'Profile' })
-const press = async (within, name) => within.getByRole('button', { name, exact: true }).click()
-const fill = async (within, label, text) => within.getByRole('textbox', { name: label, exact: true }).fill(text)
+export const press = async (within, name) => within.getByRole('button', { name, exact: true }).click()
+export const fill = async (within, label, text) => within.getByRole('textbox', { name: label, exact: true }).fill(text)
 
 /** What the mock knows of a chat. */
 const room = (w, chat) => w.world('room', { chat })
 const groupRoom = (w, title) => room(w, { group: title })
 
 /** A dialog that is open and done asking. */
-const settled = async (w, name) => {
+export const settled = async (w, name) => {
   const dialog = panel(w, name)
   await dialog.waitFor({ timeout: DEFAULT })
   await eventually(DEFAULT, async () => (await dialog.getAttribute('aria-busy')) === 'false', `${name} is loaded`)
@@ -25,7 +25,7 @@ const settled = async (w, name) => {
 }
 
 /** Closes whichever panel is open, and the profile under it. */
-const leave = async w => {
+export const leave = async w => {
   const dialog = w.page.locator('.tg-room')
   if ((await dialog.count()) > 0) {
     await press(dialog, 'Close')
@@ -54,7 +54,7 @@ const tick = async box => {
   if (!(await box.evaluate(el => el.checked))) await box.click()
 }
 
-const menu = async (w, entry) => {
+export const menu = async (w, entry) => {
   await leave(w)
   await w.back()
   await w.page.getByRole('button', { name: 'Menu', exact: true }).click()
@@ -62,7 +62,7 @@ const menu = async (w, entry) => {
 }
 
 /** Saves the open form: it goes once the network took it. */
-const saved = async (w, name, button = 'Save') => {
+export const saved = async (w, name, button = 'Save') => {
   await press(panel(w, name), button)
   await panel(w, name).waitFor({ state: 'detached', timeout: DEFAULT })
 }
@@ -99,6 +99,9 @@ const theLink = dialog => dialog.getByRole('list', { name: 'Invite links', exact
 const pickRole = (dialog, role) => dialog.getByRole('combobox', { name: 'What they are here', exact: true }).selectOption(role)
 
 // Topics.
+
+/** The panel of what the members may do. */
+const RULES = 'What members may do'
 
 const topicNamed = async (w, forum, name) => {
   await leave(w)
@@ -153,6 +156,7 @@ export const roomSteps = [
   ['B is a member of the group {text}', async (w, a) => bIs(w, a.text(0), [])],
   ['B is an admin of the group {text}', async (w, a) => bIs(w, a.text(0), ['admin'])],
   ['B is an admin of the group {text} called {text}', async (w, a) => bIs(w, a.text(0), ['admin', a.text(1)])],
+
   [
     'B is not in the group {text}',
     async (w, a) => {
@@ -194,6 +198,36 @@ export const roomSteps = [
     async (w, a) => {
       await changeB(w, a.text(0))
       await saved(w, 'Member', 'Remove from group')
+    },
+  ],
+  ['B lets nobody add them to the group {text}', async (w, a) => w.world('shy', { chat: group(a.text(0)), user: 'b' })],
+  [
+    'A cannot add B to the group {text}',
+    async (w, a) => {
+      const members = await openPanel(w, group(a.text(0)), 'Manage members', 'Members')
+      await press(members, 'Add people')
+      const dialog = await settled(w, 'Add people')
+      await tick(dialog.getByRole('checkbox', { name: 'B', exact: true }))
+      await press(dialog, 'Add')
+      await dialog.getByRole('alert').getByText(/choose who may add them/).waitFor({ timeout: DEFAULT })
+      const { members: inside } = await groupRoom(w, a.text(0))
+      if (inside.includes('b')) throw new Error('B was added')
+    },
+  ],
+  [
+    'A sends B an invite to the group {text}',
+    async w => {
+      await press(await settled(w, 'Add people'), 'Send an invite')
+      await settled(w, 'Members')
+      await leave(w)
+    },
+  ],
+  [
+    'B takes the invite to the group {text}',
+    async (w, a) => {
+      const { messages } = await w.view({ kind: 'direct' })
+      if (!messages.some(m => m.text === `Group invite: ${a.text(0)}`)) throw new Error('B has no invite')
+      await w.world('take_invite', { chat: group(a.text(0)), user: 'b' })
     },
   ],
   [
@@ -407,22 +441,6 @@ export const roomSteps = [
     },
   ],
   [
-    'A notes {text} about B',
-    async (w, a) => {
-      await fill(await openPanel(w, { kind: 'direct' }, 'Add a note', 'Note'), 'Only you see this note', a.text(0))
-      await saved(w, 'Note')
-    },
-  ],
-  [
-    'A deletes the note about B',
-    async w => {
-      await fill(await openPanel(w, { kind: 'direct' }, 'Change the note', 'Note'), 'Only you see this note', '')
-      await saved(w, 'Note')
-    },
-  ],
-  ['the profile of B has the note {text}', async (w, a) => profile(w).getByText(a.text(0), { exact: true }).waitFor({ timeout: DEFAULT })],
-  ['the profile of B has no note', async w => profile(w).getByRole('button', { name: 'Add a note', exact: true }).waitFor({ timeout: DEFAULT })],
-  [
     'the post {text} in the channel {text} says how many saw it',
     async (w, a) => {
       await w.open({ kind: 'channel', name: a.text(1) })
@@ -455,6 +473,8 @@ export const roomSteps = [
 
 const chosenBar = w => w.page.getByRole('toolbar', { name: 'Chosen chats', exact: true })
 
+const CATALOGUE = 'https://wa.me/c/99966000002'
+
 export const roomUiSteps = [
   [
     'the network says that B is {text}',
@@ -469,6 +489,18 @@ export const roomUiSteps = [
       await w.page.locator(place).getByRole('img', { name: a.text(0), exact: true }).first().waitFor({ timeout: DEFAULT })
     }
   }],
+  [
+    'B is a business at {text}, open {text}',
+    async (w, a) => w.world('shop', { chat: 'direct', shop: { address: a.text(0), hours: [a.text(1)], catalogue: CATALOGUE } }),
+  ],
+  [
+    'the profile of B says {text}',
+    async (w, a) => {
+      await openProfile(w, { kind: 'direct' })
+      await profile(w).getByText(a.text(0), { exact: true }).waitFor({ timeout: DEFAULT })
+    },
+  ],
+  ['the profile of B leads to its catalogue', async w => profile(w).locator(`a[href="${CATALOGUE}"]`).waitFor({ timeout: DEFAULT })],
   ['{n} more people are online in the group {text}', async (w, a) => w.world('headcount', { chat: { group: a.text(1) }, online: a.n(0) })],
   [
     'the group {text} says {text}',
@@ -496,4 +528,20 @@ export const roomUiSteps = [
     },
   ],
   ['no chat is unread', async w => eventually(DEFAULT, async () => (await w.rows()).every(row => row.badge === 0), 'no row counts unread messages')],
+  [
+    'A sets slow mode of {text} in the topic {text} of the forum {text}',
+    async (w, a) => {
+      const change = w.page.getByRole('button', { name: `Change topic ${a.text(1)}`, exact: true })
+      await w.open(group(a.text(2)))
+      await change.click()
+      const dialog = await settled(w, RULES)
+      await dialog.getByText(a.text(1), { exact: true }).waitFor({ timeout: DEFAULT })
+      await dialog.getByRole('combobox', { name: 'Slow mode: between two messages of one', exact: true }).selectOption({ label: a.text(0) })
+      await saved(w, RULES)
+    },
+  ],
+  [
+    'the forum {text} has slow mode of {n} seconds',
+    async (w, a) => eventually(DEFAULT, async () => (await w.world('rights', { chat: { group: a.text(0) } })).slow === a.n(1), 'slow mode is set'),
+  ],
 ]

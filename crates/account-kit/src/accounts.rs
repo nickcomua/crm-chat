@@ -9,16 +9,17 @@ use crm_chat_core as core;
 use crm_chat_core::{AuthStep, Connection, LiveEvent, Sending, Upload};
 use crm_chat_network::pace::{self, Pacer};
 use crm_chat_network::renewal;
-use crm_chat_network::{paste, Error, LoginMethod, Result, WindowLogin};
+use crm_chat_network::typed::{mention_names, typed};
+use crm_chat_network::{paste, Error, LoginMethod, Markup, Result, WindowLogin};
 use tokio::sync::{watch, Notify};
 use tokio::task::JoinHandle;
 
 use crate::files::{self, failed, BASE64};
 use crate::guard::Guard;
 use crate::hub::Hub;
-use crate::model::{Chat, Media, Message, Reply};
+use crate::model::{part_id, Chat, Media, Message, Reply};
 use crate::protocol::{
-    Client, DeleteScope, End, Identity, LoginDesk, OutFile, Outgoing, Protocol, Sent, Shown,
+    Client, DeleteScope, End, Identity, LoginDesk, OutFile, Outgoing, Protocol, Shown,
 };
 
 /// Marks a directory as an account: its [`Identity`].
@@ -52,6 +53,8 @@ pub(crate) struct Live {
     pub hub: Hub,
     pub client: Arc<dyn Client>,
     kick: Arc<Notify>,
+    /// The account's push address is another now ([`crate::push`]).
+    pub(crate) push_changed: Arc<Notify>,
     pacer: Arc<Pacer>,
     task: JoinHandle<()>,
     /// Chats whose newest messages were fetched on this connection.
@@ -85,6 +88,8 @@ pub struct Accounts<P> {
     failed: Mutex<HashMap<String, Error>>,
     /// The accounts the person logs in again for, by the login's id.
     again: Mutex<HashMap<String, String>>,
+    /// The logins that are to work beside the network's website.
+    beside: Mutex<HashSet<String>>,
     /// The logins that renewed an account here, by the id each had.
     renewed: Mutex<HashMap<String, String>>,
     /// Opening, logging in and out happen one at a time.
@@ -147,6 +152,7 @@ async fn drive(
     client: Arc<dyn Client>,
     hub: Hub,
     kick: Arc<Notify>,
+    push_changed: Arc<Notify>,
     fresh: Arc<Mutex<HashSet<String>>>,
     pacer: Arc<Pacer>,
     network: &'static str,
@@ -160,6 +166,7 @@ async fn drive(
         let end = tokio::select! {
             end = client.run() => Some(end),
             () = kick.notified() => None,
+            () = crate::push::register(client.as_ref(), hub.dir(), &push_changed) => None,
         };
         match end {
             None => {
@@ -207,12 +214,13 @@ impl<P: Protocol> Accounts<P> {
             logins: Mutex::default(),
             failed: Mutex::default(),
             again: Mutex::default(),
+            beside: Mutex::default(),
             renewed: Mutex::default(),
             gate: tokio::sync::Mutex::default(),
         }
     }
 
-    fn dir(&self, id: &str) -> Result<PathBuf> {
+    pub(crate) fn dir(&self, id: &str) -> Result<PathBuf> {
         valid_id(id)?;
         Ok(self.root.join(id))
     }
@@ -251,6 +259,7 @@ impl<P: Protocol> Accounts<P> {
         let _ = std::fs::remove_dir_all(dir.join("parts"));
         let client = self.protocol.open(&dir, hub.clone()).await?;
         let kick = Arc::new(Notify::new());
+        let push_changed = Arc::new(Notify::new());
         let fresh = Arc::default();
         let pacer = Arc::new(Pacer::open(&dir, pace::wall_clock()));
         hub.watch_action(Arc::clone(&pacer));
@@ -259,6 +268,7 @@ impl<P: Protocol> Accounts<P> {
             client.clone(),
             hub.clone(),
             kick.clone(),
+            Arc::clone(&push_changed),
             Arc::clone(&fresh),
             Arc::clone(&pacer),
             network,
@@ -272,6 +282,7 @@ impl<P: Protocol> Accounts<P> {
             hub,
             client,
             kick,
+            push_changed,
             pacer,
             task,
             fresh,
@@ -379,6 +390,15 @@ impl<P: Protocol> Accounts<P> {
         lock(&self.again).insert(id.to_owned(), account.to_owned());
     }
 
+    pub fn logs_in_beside(&self, id: &str, beside: bool) {
+        let mut all = lock(&self.beside);
+        if beside {
+            all.insert(id.to_owned());
+        } else {
+            all.remove(id);
+        }
+    }
+
     /// Forgets the login `id`, and what is known of how it went.
     fn give_up(&self, id: &str) {
         if let Some(login) = lock(&self.logins).remove(id) {
@@ -395,8 +415,12 @@ impl<P: Protocol> Accounts<P> {
         if let Some(old) = old {
             Self::stop(&old).await;
         }
+        let pushes_to = crate::push::push_address(&dir);
         let opened = match crate::renewal::swap(&dir, &from) {
-            Ok(()) => self.start(id).await,
+            Ok(()) => {
+                crate::push::carry(&dir, pushes_to);
+                self.start(id).await
+            }
             Err(error) => Err(failed("The new login could not be saved", error)),
         };
         let live = match opened {
@@ -469,6 +493,7 @@ impl<P: Protocol> Accounts<P> {
         let _gate = self.gate.lock().await;
         self.give_up(id);
         lock(&self.again).remove(id);
+        lock(&self.beside).remove(id);
         let live = lock(&self.live).remove(id);
         if let Some(live) = live {
             match tokio::time::timeout(LOGOUT_WAIT, live.client.logout()).await {
@@ -510,7 +535,11 @@ impl<P: Protocol> Accounts<P> {
         }
         files::private_dir(&dir)?;
         let (sender, mut shown) = watch::channel(None);
-        let desk = LoginDesk { dir, shown: sender };
+        let desk = LoginDesk {
+            dir,
+            shown: sender,
+            beside: lock(&self.beside).contains(id),
+        };
         let protocol = Arc::clone(&self.protocol);
         // On its own, so it goes on between polls.
         let task = tokio::spawn(async move { protocol.login(method, desk).await });
@@ -591,6 +620,7 @@ impl<P: Protocol> Accounts<P> {
             None => self.start(id).await?,
         };
         lock(&self.again).remove(id);
+        lock(&self.beside).remove(id);
         let id = renewed.as_deref().unwrap_or(id);
         Ok(AuthStep::Authorized {
             account: self.account(id, &live)?,
@@ -621,7 +651,11 @@ impl<P: Protocol> Accounts<P> {
             files::private_dir(&dir)?;
             let waiting = Shown::Emoji(String::new());
             let (sender, shown) = watch::channel(Some(waiting.clone()));
-            let desk = LoginDesk { dir, shown: sender };
+            let desk = LoginDesk {
+                dir,
+                shown: sender,
+                beside: lock(&self.beside).contains(id),
+            };
             let protocol = Arc::clone(&self.protocol);
             let task = tokio::spawn(async move { protocol.after_window(login, desk).await });
             lock(&self.logins).insert(id.to_owned(), Login { shown, task });
@@ -787,58 +821,113 @@ impl<P: Protocol> Accounts<P> {
             .collect()
     }
 
-    /// Sends `outgoing`, whose row (`message`) is already kept as pending.
+    /// Sends `outgoing`, whose rows (`messages`: one, or an album's, in
+    /// order) are already kept as pending.
     async fn deliver(
         &self,
         live: &Live,
-        mut message: Message,
+        messages: Vec<Message>,
         outgoing: Outgoing,
-    ) -> Result<core::Message> {
-        let old = message.id.clone();
-        let chat = message.chat.clone();
-        match live.client.send(outgoing).await {
-            Ok(Sent {
-                id,
-                at,
-                pending,
-                extra,
-            }) => {
-                // The network's own copy may have come in first.
-                if let Some(arrived) = live.hub.find_message(&chat, &id)? {
-                    return live.hub.replaced(&chat, &old, &arrived);
+    ) -> Result<Vec<core::Message>> {
+        let hub = &live.hub;
+        let sent = live.client.send(outgoing).await;
+        let mut shown = Vec::with_capacity(messages.len());
+        for (index, mut message) in messages.into_iter().enumerate() {
+            let old = message.id.clone();
+            let chat = message.chat.clone();
+            match &sent {
+                Ok(sent) => {
+                    message.id = part_id(&sent.id, index);
+                    // The network's own copy may have come in first.
+                    if let Some(arrived) = hub.find_message(&chat, &message.id)? {
+                        shown.push(hub.replaced(&chat, &old, &arrived)?);
+                        continue;
+                    }
+                    message.at = sent.at;
+                    message.extra = sent.extra.clone();
+                    message.link = sent.link.clone().filter(|_| index == 0);
+                    message.album = message.album.map(|_| sent.id.clone());
+                    message.sending = sent.pending.then_some(Sending::Pending);
+                    hub.message(message.clone(), Some(&old))?;
                 }
-                message.id = id;
-                message.at = at;
-                message.extra = extra;
-                message.sending = pending.then_some(Sending::Pending);
-                live.hub.message(message.clone(), Some(&old))?;
+                Err(error) => {
+                    message.sending = Some(Sending::Failed {
+                        error: error.to_string(),
+                        retry: true,
+                    });
+                    hub.failed(&chat, &old, error.text(), true)?;
+                }
             }
-            Err(error) => {
-                message.sending = Some(Sending::Failed {
-                    error: error.to_string(),
-                    retry: true,
-                });
-                live.hub.failed(&chat, &old, error.text(), true)?;
-            }
+            shown.push(hub.shown(&hub.state(), &message)?);
         }
-        let state = live.hub.state();
-        live.hub.shown(&state, &message)
+        Ok(shown)
     }
 
-    async fn send(
+    /// The people of a chat this device has names for.
+    pub(crate) async fn members(live: &Live, chat: &str) -> Result<Vec<core::Sender>> {
+        if let Some(mut members) = live.client.members(chat).await? {
+            members.retain(|person| !person.name.is_empty());
+            return Ok(members);
+        }
+        let state = live.hub.state();
+        let mut members = Vec::new();
+        for person in state.store.senders(chat)? {
+            let name = state.store.name(&person)?.unwrap_or_default();
+            if !name.is_empty() {
+                members.push(core::Sender {
+                    id: format!("user:{person}"),
+                    name,
+                });
+            }
+        }
+        Ok(members)
+    }
+
+    /// A typed text as [`Outgoing`] has it: the marks out of it where the
+    /// network takes them so, and the people it names in a group found.
+    pub(crate) async fn typed(
         &self,
         live: &Live,
         chat: &str,
         text: &str,
-        reply_to: Option<&str>,
-        file: Option<OutFile>,
-    ) -> Result<core::Message> {
+    ) -> Result<(String, Vec<core::Entity>)> {
+        let features = self.protocol.features();
+        if features.markup != Markup::Signal {
+            return Ok((text.to_owned(), Vec::new()));
+        }
+        let (text, mut entities) = typed(text);
+        let group = live.hub.find_chat(chat)?.is_some_and(|row| row.group);
+        if features.mentions && group && text.contains('@') {
+            let people = Self::members(live, chat).await?;
+            mention_names(&text, &mut entities, &people);
+        }
+        Ok((text, entities))
+    }
+
+    /// Sends one message: a text, a file with its caption, or an album,
+    /// which has a row for each of its files. Answers the rows.
+    pub(crate) async fn send(
+        &self,
+        live: &Live,
+        chat: &str,
+        draft: Draft,
+    ) -> Result<Vec<core::Message>> {
+        let Draft {
+            text,
+            entities,
+            reply_to,
+            files,
+            forwarded,
+            contacts,
+            poll,
+            once,
+        } = draft;
         let mut row = live
             .hub
             .find_chat(chat)?
             .ok_or_else(|| Error::new("Not a chat of this account"))?;
         let reply = match reply_to {
-            Some(id) => Self::wanted(live, chat, &[id.to_owned()])?.pop(),
+            Some(id) => Self::wanted(live, chat, &[id])?.pop(),
             None => None,
         };
         if reply.as_ref().is_some_and(|m| m.sending.is_some()) {
@@ -848,45 +937,50 @@ impl<P: Protocol> Accounts<P> {
             .duration_since(std::time::UNIX_EPOCH)
             .map_or(0, |d| i64::try_from(d.as_millis()).unwrap_or(0));
         let local = format!("local-{}", files::random_hex(16));
-        let media = file
-            .as_ref()
-            .map(|file| keep_sent(&live.hub, &local, file))
-            .transpose()?;
-        let message = Message {
+        let mut messages = vec![Message {
             id: local.clone(),
             chat: chat.to_owned(),
             // Never above a message already there, whatever the clocks say.
             at: now.max(row.date + 1),
             outgoing: true,
             sender: live.hub.me().to_owned(),
-            text: text.to_owned(),
-            media,
+            text,
+            entities,
             reply: reply.as_ref().map(|to| Reply {
                 id: to.id.clone(),
                 sender: to.sender.clone(),
                 text: to.summary(),
             }),
+            album: (files.len() > 1).then(|| local.clone()),
+            forwarded,
+            contacts,
+            poll,
+            once,
             sending: Some(Sending::Pending),
             ..Message::default()
-        };
+        }];
+        for (index, file) in files.iter().enumerate() {
+            let media = Some(keep_sent(&live.hub, &part_id(&local, index), file)?);
+            if index == 0 {
+                messages[0].media = media;
+            } else {
+                messages.push(messages[0].part(index, media));
+            }
+        }
         {
             let mut state = live.hub.state();
             row.draft.clear();
             row.quiet = false;
-            row.read_in = row.read_in.max(message.at);
+            row.read_in = row.read_in.max(messages[0].at);
             row.unread = 0;
             state.store.put_chat(&row)?;
-            state.store.put_message(&message)?;
+            for message in &messages {
+                state.store.put_message(message)?;
+            }
             live.hub.refresh(&mut state, chat)?;
         }
-        let outgoing = Outgoing {
-            chat: chat.to_owned(),
-            local,
-            text: text.to_owned(),
-            reply,
-            file,
-        };
-        self.deliver(live, message, outgoing).await
+        let outgoing = outgoing(&messages[0], reply, files);
+        self.deliver(live, messages, outgoing).await
     }
 
     pub async fn send_message(
@@ -901,8 +995,15 @@ impl<P: Protocol> Accounts<P> {
         if text.is_empty() {
             return Err(Error::new("There is nothing to send"));
         }
-        self.send(&live, local(id, chat_id)?, text, reply_to, None)
-            .await
+        let chat = local(id, chat_id)?;
+        let (text, entities) = self.typed(&live, chat, text).await?;
+        let draft = Draft {
+            text,
+            entities,
+            reply_to: reply_to.map(str::to_owned),
+            ..Draft::default()
+        };
+        self.send(&live, chat, draft).await.and_then(first)
     }
 
     pub async fn send_media(
@@ -917,11 +1018,66 @@ impl<P: Protocol> Accounts<P> {
         if !features.sendable.contains(&upload.kind) {
             return Err(Error::new("This kind of file cannot be sent here"));
         }
-        let caption = upload.caption.clone();
+        let once = match upload.self_destruct {
+            None => false,
+            Some(0) if features.view_once => true,
+            Some(_) => return Err(Error::new("Files cannot be sent to be seen once here")),
+        };
+        // A sticker's is its emoji, which nobody wrote.
+        let caption = if upload.kind == core::MediaKind::Sticker {
+            String::new()
+        } else {
+            upload.caption.clone()
+        };
         let reply_to = upload.reply_to.clone();
-        let file = self.out_file(&live, upload)?;
-        self.send(&live, chat, caption.trim(), reply_to.as_deref(), Some(file))
-            .await
+        let files = vec![self.out_file(&live, upload)?];
+        let (text, entities) = self.typed(&live, chat, caption.trim()).await?;
+        let draft = Draft {
+            text,
+            entities,
+            reply_to,
+            files,
+            once,
+            ..Draft::default()
+        };
+        self.send(&live, chat, draft).await.and_then(first)
+    }
+
+    /// Several files as one message, under the first one's caption.
+    pub async fn send_album(
+        &self,
+        id: &str,
+        chat_id: &str,
+        uploads: Vec<Upload>,
+    ) -> Result<Vec<core::Message>> {
+        let live = self.live(id)?;
+        let chat = local(id, chat_id)?;
+        let features = self.protocol.features();
+        if uploads.is_empty() || uploads.len() > features.album {
+            return Err(Error::new("This many files cannot be sent together here"));
+        }
+        if uploads
+            .iter()
+            .any(|one| !features.sendable.contains(&one.kind))
+        {
+            return Err(Error::new("This kind of file cannot be sent here"));
+        }
+        let captioned = uploads.iter().find(|one| !one.caption.trim().is_empty());
+        let caption = captioned.map_or_else(String::new, |one| one.caption.trim().to_owned());
+        let reply_to = uploads[0].reply_to.clone();
+        let mut files = Vec::with_capacity(uploads.len());
+        for upload in uploads {
+            files.push(self.out_file(&live, upload)?);
+        }
+        let (text, entities) = self.typed(&live, chat, &caption).await?;
+        let draft = Draft {
+            text,
+            entities,
+            reply_to,
+            files,
+            ..Draft::default()
+        };
+        self.send(&live, chat, draft).await
     }
 
     /// An upload's file as a network takes it: its bytes from the part the
@@ -964,70 +1120,95 @@ impl<P: Protocol> Accounts<P> {
             duration: upload.duration,
             waveform: unpack_waveform(&upload.waveform),
             thumb,
+            source: serde_json::Value::Null,
         };
         Ok(file)
+    }
+
+    /// The files of `messages`, to send again: fetched where they are not
+    /// here yet.
+    pub(crate) async fn out_files(
+        &self,
+        live: &Live,
+        messages: &[Message],
+    ) -> Result<Vec<OutFile>> {
+        let mut files = Vec::new();
+        for media in messages.iter().filter_map(|message| message.media.as_ref()) {
+            let path = self.path_of(live, media.file).await?;
+            let source = live.hub.file_source(media.file)?;
+            let sticker = media.kind == core::MediaKind::Sticker;
+            files.push(OutFile {
+                kind: media.kind,
+                name: media.name.clone(),
+                mime: media.mime.clone(),
+                bytes: std::fs::read(path)
+                    .map_err(|error| failed("The file could not be read", error))?,
+                width: media.width,
+                height: media.height,
+                duration: media.duration,
+                waveform: media.waveform.clone(),
+                thumb: None,
+                source: source.filter(|_| sticker).unwrap_or_default(),
+            });
+        }
+        Ok(files)
     }
 
     /// Sends failed messages again, from what was kept of them.
     pub async fn resend(&self, id: &str, chat_id: &str, message_ids: &[String]) -> Result<()> {
         let live = self.live(id)?;
         let chat = local(id, chat_id)?;
-        for mut message in Self::wanted(&live, chat, message_ids)? {
-            if !message.failed() {
+        let mut again: Vec<Vec<Message>> = Vec::new();
+        for message in Self::wanted(&live, chat, message_ids)? {
+            let taken = again.iter().flatten().any(|known| known.id == message.id);
+            if !message.failed() || taken {
                 continue;
             }
+            // An album goes whole.
+            again.push(match &message.album {
+                None => vec![message],
+                Some(album) => live.hub.state().store.album(chat, album)?,
+            });
+        }
+        for mut messages in again {
             // Before it is asked for: the network may say that it went out
             // before the asking has come back.
-            let before = message.clone();
-            message.sending = Some(Sending::Pending);
-            live.hub.message(message.clone(), None)?;
-            match live.client.resend(&message).await {
+            let before = messages.clone();
+            for message in &mut messages {
+                message.sending = Some(Sending::Pending);
+                live.hub.message(message.clone(), None)?;
+            }
+            let files = match live.client.resend(&messages[0]).await {
                 Ok(true) => continue,
-                Ok(false) => {}
+                Ok(false) => self.out_files(&live, &messages).await,
+                Err(error) => Err(error),
+            };
+            let files = match files {
+                Ok(files) => files,
                 Err(error) => {
-                    let now = live.hub.find_message(chat, &before.id)?;
-                    if now.is_some_and(|now| now.sending == Some(Sending::Pending)) {
-                        live.hub.message(before, None)?;
+                    for message in before {
+                        let now = live.hub.find_message(chat, &message.id)?;
+                        if now.is_some_and(|now| now.sending == Some(Sending::Pending)) {
+                            live.hub.message(message, None)?;
+                        }
                     }
                     return Err(error);
                 }
-            }
-            let file = match &message.media {
-                None => None,
-                Some(media) => {
-                    let path = self.path_of(&live, media.file).await?;
-                    Some(OutFile {
-                        kind: media.kind,
-                        name: media.name.clone(),
-                        mime: media.mime.clone(),
-                        bytes: std::fs::read(path)
-                            .map_err(|error| failed("The file could not be read", error))?,
-                        width: media.width,
-                        height: media.height,
-                        duration: media.duration,
-                        waveform: media.waveform.clone(),
-                        thumb: None,
-                    })
-                }
             };
-            let reply = match &message.reply {
+            {
+                let mut state = live.hub.state();
+                for message in &messages {
+                    state.store.put_message(message)?;
+                }
+                live.hub.refresh(&mut state, chat)?;
+            }
+            let first = &messages[0];
+            let reply = match &first.reply {
                 Some(reply) => live.hub.find_message(chat, &reply.id)?,
                 None => None,
             };
-            message.sending = Some(Sending::Pending);
-            {
-                let mut state = live.hub.state();
-                state.store.put_message(&message)?;
-                live.hub.refresh(&mut state, chat)?;
-            }
-            let outgoing = Outgoing {
-                chat: chat.to_owned(),
-                local: message.id.clone(),
-                text: message.text.clone(),
-                reply,
-                file,
-            };
-            self.deliver(&live, message, outgoing).await?;
+            let outgoing = outgoing(first, reply, files);
+            self.deliver(&live, messages, outgoing).await?;
         }
         Ok(())
     }
@@ -1075,7 +1256,7 @@ impl<P: Protocol> Accounts<P> {
     }
 
     /// A message the network has.
-    fn sent(live: &Live, chat: &str, message_id: &str) -> Result<Message> {
+    pub(crate) fn sent(live: &Live, chat: &str, message_id: &str) -> Result<Message> {
         let message = Self::wanted(live, chat, &[message_id.to_owned()])?
             .pop()
             .ok_or_else(|| Error::new("The message is not there any more"))?;
@@ -1102,8 +1283,9 @@ impl<P: Protocol> Accounts<P> {
         if text.is_empty() && message.media.is_none() {
             return Err(Error::new("There is nothing to send"));
         }
-        live.client.edit(&message, text).await?;
-        live.hub.edited(chat, message_id, text, Vec::new())?;
+        let (text, entities) = self.typed(&live, chat, text).await?;
+        live.client.edit(&message, &text, &entities).await?;
+        live.hub.edited(chat, message_id, &text, entities)?;
         let edited = Self::sent(&live, chat, message_id)?;
         let state = live.hub.state();
         live.hub.shown(&state, &edited)
@@ -1130,7 +1312,9 @@ impl<P: Protocol> Accounts<P> {
                 ));
             }
             let own_only = scope == Some(DeleteScope::Own);
-            if (everyone || own_only) && sent.iter().any(|message| !message.outgoing) {
+            let others = sent.iter().any(|message| !message.outgoing);
+            let may = everyone && others && live.client.may_delete_others(chat).await?;
+            if (everyone || own_only) && others && !may {
                 return Err(Error::new(
                     "Only your own messages can be deleted for everyone",
                 ));
@@ -1153,7 +1337,7 @@ impl<P: Protocol> Accounts<P> {
     // Files.
 
     /// A file's path on this device, fetched first when it is not here.
-    async fn path_of(&self, live: &Live, file_id: i32) -> Result<PathBuf> {
+    pub(crate) async fn path_of(&self, live: &Live, file_id: i32) -> Result<PathBuf> {
         let row = live
             .hub
             .state()
@@ -1246,9 +1430,47 @@ pub(crate) fn write_file(path: &Path, bytes: &[u8]) -> Result<()> {
         .map_err(|error| failed("The file could not be kept", error))
 }
 
+/// What goes out: a text, a file with its caption, an album or a contact.
+#[derive(Default)]
+pub(crate) struct Draft {
+    pub text: String,
+    pub entities: Vec<core::Entity>,
+    pub reply_to: Option<String>,
+    pub files: Vec<OutFile>,
+    pub forwarded: bool,
+    pub contacts: Vec<core::Contact>,
+    pub poll: Option<crate::polls::Ballot>,
+    /// The file is to be seen once.
+    pub once: bool,
+}
+
+/// A message as the network takes it, from its first row and its files.
+fn outgoing(first: &Message, reply: Option<Message>, files: Vec<OutFile>) -> Outgoing {
+    let mut files = files.into_iter();
+    Outgoing {
+        chat: first.chat.clone(),
+        local: first.id.clone(),
+        text: first.text.clone(),
+        entities: first.entities.clone(),
+        forwarded: first.forwarded,
+        once: first.once,
+        contacts: first.contacts.clone(),
+        poll: first.poll.clone(),
+        reply,
+        file: files.next(),
+        more: files.collect(),
+    }
+}
+
+/// The only row of a message that is no album.
+pub(crate) fn first(rows: Vec<core::Message>) -> Result<core::Message> {
+    let row = rows.into_iter().next();
+    row.ok_or_else(|| Error::new("Nothing was sent"))
+}
+
 /// Keeps a file being sent, so it shows at once and can be sent again.
 fn keep_sent(hub: &Hub, local: &str, file: &OutFile) -> Result<Media> {
-    let number = hub.file(local, &file.name, &serde_json::Value::Null)?;
+    let number = hub.file(local, &file.name, &file.source)?;
     write_file(
         &hub.file_path(number, &files::safe_name(&file.name)),
         &file.bytes,

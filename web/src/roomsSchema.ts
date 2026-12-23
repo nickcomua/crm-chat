@@ -124,6 +124,14 @@ export const TopicIcon = Schema.Struct({
 })
 export type TopicIcon = typeof TopicIcon.Type
 
+/** Words kept to be sent again, by the name typed after a "/". */
+export const QuickReply = Schema.Struct({
+  id: Schema.String,
+  shortcut: Schema.String,
+  text: Schema.String,
+})
+export type QuickReply = typeof QuickReply.Type
+
 export const EditRule = Schema.Struct({
   title: Schema.Boolean,
   description: Schema.Boolean,
@@ -153,11 +161,12 @@ export const RoomView = Schema.Literals([
   'clear',
   'common',
   'similar',
-  'note',
   'folders',
   'folder',
   'channel',
   'topic',
+  'replies',
+  'reply',
 ])
 export type RoomView = typeof RoomView.Type
 
@@ -172,14 +181,21 @@ export const roomParts = {
   log: Schema.Array(AdminAction),
   chats: Schema.Array(NamedChat),
   icons: Schema.Array(TopicIcon),
+  replies: Schema.Array(QuickReply),
   // A form's fields and ticks, by name.
   fields: Schema.Record(Schema.String, Schema.String),
   picks: Schema.Array(Schema.String),
 }
 
+const RefusedPerson = Schema.Struct({
+  // Their private chat, and them.
+  chat: Schema.String,
+  user: Schema.String,
+})
+
 export const RoomPanel = Schema.Struct({
   accountId: Schema.String,
-  // '' for what is the account's own: folders, a new channel.
+  // '' for what is the account's own: folders, a new channel, quick replies.
   chatId: Schema.String,
   title: Schema.String,
   view: RoomView,
@@ -196,6 +212,9 @@ export const RoomPanel = Schema.Struct({
   link: Schema.optional(Schema.String),
   folder: Schema.optional(Schema.Number),
   topic: Schema.optional(Schema.Number),
+  reply: Schema.optional(QuickReply),
+  // Who the network did not let be added, to be sent an invite.
+  refused: Schema.optional(RefusedPerson),
   // The fields as they came, to send only what changed.
   was: Schema.Record(Schema.String, Schema.String),
   ...roomParts,
@@ -212,6 +231,7 @@ export const RoomPart = Schema.Struct({
   log: Schema.optional(roomParts.log),
   chats: Schema.optional(roomParts.chats),
   icons: Schema.optional(roomParts.icons),
+  replies: Schema.optional(roomParts.replies),
   fields: Schema.optional(roomParts.fields),
   picks: Schema.optional(roomParts.picks),
 })
@@ -287,6 +307,7 @@ export const roomMessages = {
     link: Schema.optional(Schema.String),
     folder: Schema.optional(Schema.Number),
     topic: Schema.optional(Schema.Number),
+    reply: Schema.optional(QuickReply),
   },
   LoadedRoom: {
     view: RoomView,
@@ -298,6 +319,9 @@ export const roomMessages = {
     part: RoomPart,
   },
   FailedRoom: { error: Schema.String },
+  RefusedRoomPerson: { error: Schema.String, person: RefusedPerson },
+  ClickedInviteRefused: {},
+  InvitedRefused: { chat: Schema.String },
   ChangedRoom: {
     chatId: Schema.String,
     then: RoomThen,
@@ -306,7 +330,8 @@ export const roomMessages = {
     // The topic it made.
     topicId: Schema.optional(Schema.Number),
   },
-  // Another account's folders, or the one to make a channel with.
+  // Another account's folders or quick replies, or the one to make a channel
+  // with.
   PickedRoomAccount: { accountId: Schema.String },
   EditedRoomField: { name: Schema.String, value: Schema.String },
   ToggledRoomPick: { pick: Schema.String },

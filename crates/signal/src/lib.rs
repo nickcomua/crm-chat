@@ -7,23 +7,90 @@
 //! See `docs/plans/new-networks.md`.
 //!
 //! - [`accounts`]: the network, on the shared account kit.
+//! - `archive`: the archive a phone makes of its messages.
+//! - `asks`: strangers let in or turned down, and blocking.
+//! - `calls`: the lines about calls.
+//! - `care`: a group as its admins see it.
 //! - `client`: a thread per account on which presage runs (its futures stay
 //!   on one thread).
+//! - `contacts`: contacts sent in a message.
 //! - `convert`: Signal's messages to and from the kit's.
+//! - `erase`: deleting for this account only, messages and whole chats.
+//! - `folders`: chat folders, and notes on people.
+//! - `groups`: changing a group.
+//! - `history`: the older messages a phone passes on when it links this
+//!   device.
+//! - `lines`: what happened in a chat, as grey lines.
+//! - `members`: into a group and out of it.
+//! - `phone`: what the account's devices share of each chat.
+//! - `pins`: pinned messages.
+//! - `polls`: polls.
+//! - `profile`: the account's own name, "about" and picture; its devices.
+//! - `rights`: what this account may do in a group.
+//! - `rooms`: groups made and looked after, and their links.
+//! - `stickers`: packs, and stickers of them.
 //! - `store`: what presage keeps (keys, sessions, contacts, groups), in
 //!   `signal.db` in the account's directory.
+//! - `stories`: the stories of others, read without a word to them.
 //! - `timer`: disappearing messages, which stay here marked expired.
+//! - `usernames`: finding someone by username.
+//! - `vault`: Signal's storage service, which holds what they share.
+//! - `wire`: one field of an encoded record changed, the rest left.
 
+#[cfg(feature = "agpl-signal")]
+mod archive;
+#[cfg(feature = "agpl-signal")]
+mod asks;
+#[cfg(feature = "agpl-signal")]
+mod calls;
+#[cfg(feature = "agpl-signal")]
+mod care;
 #[cfg(feature = "agpl-signal")]
 mod client;
 #[cfg(feature = "agpl-signal")]
+mod contacts;
+#[cfg(feature = "agpl-signal")]
 mod convert;
+#[cfg(feature = "agpl-signal")]
+mod erase;
+#[cfg(feature = "agpl-signal")]
+mod folders;
+#[cfg(feature = "agpl-signal")]
+mod groups;
+#[cfg(feature = "agpl-signal")]
+mod history;
+#[cfg(feature = "agpl-signal")]
+mod lines;
+#[cfg(feature = "agpl-signal")]
+mod members;
 #[cfg(feature = "agpl-signal")]
 mod people;
 #[cfg(feature = "agpl-signal")]
+mod phone;
+#[cfg(feature = "agpl-signal")]
+mod pins;
+#[cfg(feature = "agpl-signal")]
+mod polls;
+#[cfg(feature = "agpl-signal")]
+mod profile;
+#[cfg(feature = "agpl-signal")]
+mod rights;
+#[cfg(feature = "agpl-signal")]
+mod rooms;
+#[cfg(feature = "agpl-signal")]
+mod stickers;
+#[cfg(feature = "agpl-signal")]
 mod store;
 #[cfg(feature = "agpl-signal")]
+mod stories;
+#[cfg(feature = "agpl-signal")]
 mod timer;
+#[cfg(feature = "agpl-signal")]
+mod usernames;
+#[cfg(feature = "agpl-signal")]
+mod vault;
+#[cfg(feature = "agpl-signal")]
+mod wire;
 
 #[cfg(feature = "agpl-signal")]
 pub use client::{accounts, Signal};

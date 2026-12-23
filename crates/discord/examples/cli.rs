@@ -68,6 +68,14 @@ enum Command {
         limit: u8,
     },
 
+    /// Discord's own search, asked once: how many messages it finds, and when they were sent.
+    Search {
+        text: String,
+        /// Only this Dialog, Group or Topic; every DM and group DM without it.
+        #[arg(long)]
+        chat: Option<String>,
+    },
+
     /// Stream live updates from Gateway v9 (new messages, edits, deletes, reactions, read states, typing).
     Listen {
         /// Optional Forum ID to subscribe to lazily via op 37.
@@ -305,6 +313,18 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
             }
             client.disconnect();
         }
+        Command::Search { text, chat } => {
+            let client = Client::open_rest(&session_dir).await?;
+            let found = match &chat {
+                Some(chat) => client.search(chat, false, &text, None).await?,
+                None => client.search_everywhere(&text).await?,
+            };
+            println!("{} found", found.len());
+            for message in &found {
+                println!("     [{}] sent at {}", message.id, message.date);
+            }
+        }
+
         Command::History {
             target_id,
             before,
@@ -329,6 +349,21 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
                     println!(
                         "     media[{idx}] {:?} {} ({}, {} bytes) url={}",
                         media.kind, media.filename, media.mime, media.size, media.url
+                    );
+                }
+                for embed in &msg.embeds {
+                    let video = embed.video.as_ref();
+                    println!(
+                        "     embed {} url={} site={} video={} proxied={}",
+                        embed.kind,
+                        embed.url.as_deref().unwrap_or("-"),
+                        embed
+                            .provider
+                            .as_ref()
+                            .and_then(|site| site.name.as_deref())
+                            .unwrap_or("-"),
+                        video.is_some(),
+                        video.is_some_and(|video| video.proxy_url.is_some()),
                     );
                 }
                 if !msg.reactions.is_empty() {
@@ -520,7 +555,9 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
 /// The chat an event belongs to; `None` for the connection's own events.
 fn event_chat(event: &LiveEvent) -> Option<&str> {
     match event {
-        LiveEvent::Connection { .. } => None,
+        LiveEvent::Connection { .. } | LiveEvent::Interaction { .. } | LiveEvent::Note { .. } => {
+            None
+        }
         LiveEvent::Message { chat_id, .. }
         | LiveEvent::Edited { chat_id, .. }
         | LiveEvent::PollVote { chat_id, .. }
@@ -538,6 +575,9 @@ fn event_chat(event: &LiveEvent) -> Option<&str> {
 fn print_live_event(event: &LiveEvent) {
     match event {
         LiveEvent::Connection { state } => println!("[connection] {state:?}"),
+        LiveEvent::Interaction { nonce, outcome } => {
+            println!("[interaction] {nonce}: {outcome:?}");
+        }
         LiveEvent::Message {
             chat_id,
             topic_id,
@@ -560,6 +600,8 @@ fn print_live_event(event: &LiveEvent) {
         ),
         LiveEvent::Row { chat_id } => println!("[row] chat={chat_id}"),
         LiveEvent::Rules { chat_id } => println!("[rules] chat={chat_id}"),
+        // Not its words: they are private.
+        LiveEvent::Note { user_id, .. } => println!("[note] on={user_id}"),
         LiveEvent::There { chat_id } => println!("[there] chat={chat_id}"),
         LiveEvent::Deleted {
             chat_id,

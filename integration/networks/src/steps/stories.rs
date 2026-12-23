@@ -41,7 +41,7 @@ pub struct Seen {
 
 /// B's user on A's network: the network's answer for the chat with B, else
 /// the one A's stories row has by B's name.
-async fn b_user(w: &World) -> Result<String> {
+pub(super) async fn b_user(w: &World) -> Result<String> {
     let direct = w.a_chat(&ChatRef::Direct).await?;
     if let Some(people) = w.a.people() {
         if let Some(person) = people.person_of_chat(&w.aid, &direct).await? {

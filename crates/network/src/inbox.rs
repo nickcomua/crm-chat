@@ -2,9 +2,9 @@
 //! it kept, notes on people, and what its groups plan.
 
 use async_trait::async_trait;
-use crm_chat_core::{NotedPage, PlannedEvent};
+use crm_chat_core::{NewEvent, NotedPage, PlannedEvent};
 
-use crate::{MaybeSendSync, Result};
+use crate::{Error, MaybeSendSync, Result};
 
 /// The messages that mention the account, from all its chats
 /// (`mentionsInbox`).
@@ -41,9 +41,12 @@ pub trait KeptMessages: MaybeSendSync {
 #[cfg_attr(not(target_os = "emscripten"), async_trait)]
 #[cfg_attr(target_os = "emscripten", async_trait(?Send))]
 pub trait PersonNotes: MaybeSendSync {
-    /// The note on a user, "" for none.
+    /// The note on a user, "" for none. Where the client answers from what
+    /// it kept and the network says otherwise, `LiveEvent::PersonNote`
+    /// follows.
     async fn person_note(&self, id: &str, user: &str) -> Result<String>;
 
+    /// "" removes it.
     async fn set_person_note(&self, id: &str, user: &str, text: &str) -> Result<()>;
 }
 
@@ -56,4 +59,16 @@ pub trait GroupEvents: MaybeSendSync {
 
     /// Says the account comes, or no longer does.
     async fn join_event(&self, id: &str, chat_id: &str, event: &str, come: bool) -> Result<()>;
+
+    /// Whether [`make_event`](Self::make_event) works (`makeEvents`).
+    fn makes_events(&self) -> bool {
+        false
+    }
+
+    /// Plans something in the group, for everyone in it to see. By default
+    /// unsupported.
+    async fn make_event(&self, id: &str, chat_id: &str, event: &NewEvent) -> Result<()> {
+        let _ = (id, chat_id, event);
+        Err(Error::unsupported("makeEvents"))
+    }
 }

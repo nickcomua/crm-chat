@@ -299,14 +299,14 @@ pub struct Live {
 }
 
 /// What a session runs over: the gateway, or a test's plain socket.
-enum Link {
+pub(crate) enum Link {
     Gateway(Socket),
     #[cfg(test)]
     Plain(crate::fake::Plain),
 }
 
 impl Link {
-    async fn connect(url: &Url, http: &Http) -> Result<Self, Error> {
+    pub(crate) async fn connect(url: &Url, http: &Http) -> Result<Self, Error> {
         http.reachable()?;
         #[cfg(test)]
         if url.scheme() == "ws" {
@@ -315,7 +315,7 @@ impl Link {
         Socket::connect(url, http).await.map(Self::Gateway)
     }
 
-    async fn send(&mut self, frames: &[Frame]) -> Result<(), Error> {
+    pub(crate) async fn send(&mut self, frames: &[Frame]) -> Result<(), Error> {
         match self {
             Self::Gateway(socket) => socket.send(frames).await,
             #[cfg(test)]
@@ -323,7 +323,7 @@ impl Link {
         }
     }
 
-    async fn receive(&mut self) -> Result<Option<Vec<Frame>>, Error> {
+    pub(crate) async fn receive(&mut self) -> Result<Option<Vec<Frame>>, Error> {
         match self {
             Self::Gateway(socket) => socket.receive().await,
             #[cfg(test)]
@@ -331,7 +331,7 @@ impl Link {
         }
     }
 
-    async fn close(self) {
+    pub(crate) async fn close(self) {
         match self {
             Self::Gateway(socket) => socket.close().await,
             #[cfg(test)]

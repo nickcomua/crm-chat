@@ -332,7 +332,6 @@ impl Client {
                 {
                     profile.bio = full.bio.map(|bio| bio.text).unwrap_or_default();
                     profile.birthday = full.birthdate.as_ref().and_then(crate::rooms::birthday_of);
-                    profile.note = full.note.map(|note| note.text).unwrap_or_default();
                     profile.common = full.group_in_common_count;
                 }
             }

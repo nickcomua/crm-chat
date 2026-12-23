@@ -18,6 +18,8 @@ export const StoryPerson = Schema.Struct({
   photo: Schema.optional(Schema.Number),
   mini: Schema.optional(Schema.String),
   chatId: Schema.optional(Schema.String),
+  // `me`: this account itself, whose stories are its own.
+  relation: Schema.optional(Schema.String),
 })
 export type StoryPerson = typeof StoryPerson.Type
 
@@ -31,6 +33,49 @@ export const StoryAuthor = Schema.Struct({
 })
 export type StoryAuthor = typeof StoryAuthor.Type
 
+/** Whether the stories are the account's own. */
+export const isOwn = (author: StoryAuthor): boolean =>
+  author.person.relation === 'me'
+
+/** Who saw a story of one's own, or why the network does not say. */
+export const StoryViewers = Schema.Struct({
+  names: Schema.Array(Schema.String),
+  refusal: Schema.String,
+})
+export type StoryViewers = typeof StoryViewers.Type
+
+/** Who a story of one's own can go to (crates/core's `StoryAudience`). */
+export const StoryAudience = Schema.Struct({
+  choices: Schema.Array(
+    Schema.Struct({
+      id: Schema.String,
+      label: Schema.String,
+      picks: Schema.Boolean,
+    }),
+  ),
+  // The account's choice; left out where the network does not tell it.
+  chosen: Schema.optional(Schema.String),
+  people: Schema.Array(
+    Schema.Struct({ id: Schema.String, name: Schema.String }),
+  ),
+})
+export type StoryAudience = typeof StoryAudience.Type
+
+/** A story being written (ownStories.ts). */
+export const StoryDraft = Schema.Struct({
+  accountId: Schema.String,
+  status: Schema.Literals(['Loading', 'Ready', 'Posting']),
+  text: Schema.String,
+  file: Schema.optional(Schema.instanceOf(File)),
+  audience: StoryAudience,
+  // The choice's id, '' for none yet, and the people picked with it.
+  chosen: Schema.String,
+  picked: Schema.Array(Schema.String),
+  // Why it could not be put up.
+  note: Schema.String,
+})
+export type StoryDraft = typeof StoryDraft.Type
+
 /** A story, shown. */
 export const StoryItem = Schema.Struct({
   line: ChatLine,
@@ -38,6 +83,11 @@ export const StoryItem = Schema.Struct({
   canReply: Schema.Boolean,
   canReact: Schema.Boolean,
   link: Schema.String,
+  // The only emoji it takes, where the network does not take the usual ones.
+  reactions: Schema.optional(Schema.Array(Schema.String)),
+  // One's own, which can be taken down from here.
+  canDelete: Schema.optional(Schema.Boolean),
+  viewers: Schema.optional(StoryViewers),
   // The emoji this account gave it here.
   reaction: Schema.optional(Schema.String),
 })
@@ -108,6 +158,8 @@ export const StoriesState = Schema.Struct({
   // Local only: no network is told.
   seen: Schema.Record(Schema.String, Schema.Number),
   viewer: Schema.Option(StoryViewer),
+  // The story being written.
+  draft: Schema.Option(StoryDraft),
   gallery: Schema.Option(Gallery),
   posts: Schema.Option(PostsState),
   // A profile's photos on their way, by chat.
@@ -140,6 +192,7 @@ export const initialStories = (
   authors: [],
   seen,
   viewer: Option.none(),
+  draft: Option.none(),
   gallery: Option.none(),
   posts: Option.none(),
   photosFor: Option.none(),
@@ -154,8 +207,9 @@ export const watched = (stories: StoriesState, author: StoryAuthor): boolean =>
   author.newest
 
 /**
- * One account's authors put among the others': its earlier ones out, the
- * newest first, unwatched before watched (as Telegram's row).
+ * One account's authors put among the others': its earlier ones out, one's
+ * own before the rest, the newest first, unwatched before watched (as
+ * Telegram's row).
  */
 export const mergeAuthors = (
   stories: StoriesState,
@@ -167,6 +221,7 @@ export const mergeAuthors = (
     ...fresh,
   ].sort(
     (one: StoryAuthor, other: StoryAuthor) =>
+      Number(isOwn(other)) - Number(isOwn(one)) ||
       Number(watched(stories, one)) - Number(watched(stories, other)) ||
       other.newest - one.newest,
   )
@@ -207,6 +262,24 @@ export const storyMessages = {
     emoji: Schema.String,
   },
   FailedStoryReaction: { error: Schema.String },
+  // A story of one's own: who saw it, and taking it down.
+  LoadedStoryViewers: { storyId: Schema.String, viewers: StoryViewers },
+  ClickedDeleteStory: {},
+  DeletedStory: { accountId: Schema.String, storyId: Schema.String },
+  FailedStoryDeletion: { error: Schema.String },
+  // Putting one up (ownStories.ts).
+  ClickedAddStory: {},
+  ChangedStoryAccount: { accountId: Schema.String },
+  LoadedStoryAudience: { accountId: Schema.String, audience: StoryAudience },
+  UpdatedStoryText: { value: Schema.String },
+  ChoseStoryFile: { files: Schema.Array(Schema.instanceOf(File)) },
+  RemovedStoryFile: {},
+  ChoseStoryAudience: { id: Schema.String },
+  ToggledStoryPerson: { user: Schema.String },
+  SubmittedStory: {},
+  PostedStory: { accountId: Schema.String },
+  FailedStoryDraft: { accountId: Schema.String, error: Schema.String },
+  ClosedStoryDraft: {},
   // The profile's photo: its photos, large.
   ClickedProfilePhotos: {},
   LoadedProfilePhotos: {

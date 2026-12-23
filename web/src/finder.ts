@@ -25,6 +25,7 @@ import { Message } from './message'
 import { accountIdOf, canInChat } from './networks'
 import { dialogBackdrop, previewText, primaryButton } from './overlays'
 import { emojiText } from './richText'
+import { SIDE_SCROLL } from './sideScroll'
 import {
   accountCall,
   decodeFace,
@@ -456,7 +457,7 @@ export const finderDialog = (model: Model, h: Html.H<Message>) => {
             .children('Find'),
         ),
         h.div
-          .class('flex shrink-0 gap-1.5 overflow-x-auto')
+          .class(`flex shrink-0 gap-1.5 overflow-x-auto ${SIDE_SCROLL}`)
           .attrs({ role: 'tablist', 'aria-label': 'Where' })
           .children(
             ...scopes.map(scope =>
@@ -467,7 +468,7 @@ export const finderDialog = (model: Model, h: Html.H<Message>) => {
           ? null
           : h.div
               .key('kinds')
-              .class('flex shrink-0 gap-1.5 overflow-x-auto')
+              .class(`flex shrink-0 gap-1.5 overflow-x-auto ${SIDE_SCROLL}`)
               .attrs({ role: 'tablist', 'aria-label': 'Kind' })
               .children(
                 ...KINDS.map(([kind, label]) =>

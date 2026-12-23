@@ -11,7 +11,7 @@
 //! behind; the next run that makes a group takes down every group of A's
 //! titled so first.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Mutex;
 use std::time::Duration;
 
@@ -55,6 +55,8 @@ pub struct Groups {
     /// Groups a scenario made and left (B too): their titles, by alias,
     /// for the checks after; nothing is left to take down.
     left: Mutex<BTreeMap<String, String>>,
+    /// The aliases of those C had to be in for the network to make them.
+    with_c: Mutex<BTreeSet<String>>,
     /// Leftovers of earlier runs were looked for.
     swept: Mutex<bool>,
 }
@@ -78,6 +80,12 @@ impl Groups {
             .get(alias)
             .map(|made| made.title.clone())
             .or_else(|| self.left_lock().get(alias).cloned())
+    }
+
+    /// Whether C is in the group made for `alias` too.
+    pub fn has_c(&self, alias: &str) -> bool {
+        let with_c = self.with_c.lock().unwrap_or_else(|e| e.into_inner());
+        with_c.contains(alias)
     }
 
     fn left_lock(&self) -> std::sync::MutexGuard<'_, BTreeMap<String, String>> {
@@ -151,10 +159,13 @@ impl Groups {
                 let _ = third.network.restore().await;
                 crate::world::ready(third.network.as_ref(), &third.id, run.connect).await;
                 let c_user = admin.own_user_id(&third.id).await.context("C's user id")?;
-                a_admin
+                let made = a_admin
                     .create_group(&run.a_id, &title, &[b_user, c_user])
                     .await
-                    .with_context(|| format!("making the group {title:?}"))?
+                    .with_context(|| format!("making the group {title:?}"))?;
+                let mut with_c = self.with_c.lock().unwrap_or_else(|e| e.into_inner());
+                with_c.insert(alias.to_owned());
+                made
             }
         };
         anyhow::ensure!(

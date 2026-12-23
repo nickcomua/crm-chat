@@ -66,6 +66,7 @@ pub mod browser;
 pub mod capabilities;
 pub mod chat_view;
 pub mod commands;
+pub mod communities;
 pub mod error;
 pub mod extras;
 mod groups;
@@ -82,6 +83,7 @@ pub mod paste;
 #[cfg(any(test, feature = "testing"))]
 pub mod peer;
 pub mod people;
+pub mod quick;
 mod recent;
 pub mod renewal;
 mod rooms;
@@ -89,10 +91,12 @@ pub mod settings;
 pub mod speech;
 #[cfg(any(test, feature = "testing"))]
 pub mod testing;
+pub mod typed;
 pub mod vocabulary;
 
 pub use capabilities::*;
 pub use chat_view::*;
+pub use communities::*;
 pub use error::{Error, Result};
 pub use extras::*;
 pub use groups::*;
@@ -102,11 +106,12 @@ pub use login::{
 };
 pub use markup::Markup;
 pub use people::*;
+pub use quick::*;
 pub use recent::Recent;
 pub use rooms::*;
 pub use settings::{
     AccountPassword, BlockedList, ChatKeys, ChatThemes, Devices, OwnProfile, Passkeys, Privacy,
-    Proxies, SecretChats, Storage,
+    Proxies, SecretChats, SpamReports, Storage,
 };
 pub use speech::*;
 pub use vocabulary::Capabilities;
@@ -205,6 +210,14 @@ pub trait Network: MaybeSendSync {
     /// default nothing.
     fn logs_in_again(&self, id: &str, account: &str) {
         let _ = (id, account);
+    }
+
+    /// Says, before [`Self::begin_login`], whether the login `id` is to be
+    /// one that works while the network's own website is open too, for a
+    /// network that has only one website at a time (Google Messages). By
+    /// default nothing: such networks need no other kind of login.
+    fn logs_in_beside(&self, id: &str, beside: bool) {
+        let _ = (id, beside);
     }
 
     /// Answers the step the network asked for (a code, a password); answers
@@ -476,6 +489,14 @@ pub trait Network: MaybeSendSync {
         false
     }
 
+    /// The key a Web Push address for this network is made for, its server's
+    /// public one (VAPID's `applicationServerKey`, base64url): a push
+    /// service then takes the network's pushes only. `None`, the default:
+    /// the network has none, or does without.
+    fn push_key(&self) -> Option<&'static str> {
+        None
+    }
+
     /// The FCM sender (Firebase project number) the network sends from when
     /// it is given an FCM token: the app mints a token for this sender and
     /// hands it to [`set_push_address`](Self::set_push_address) as
@@ -634,7 +655,11 @@ pub trait Network: MaybeSendSync {
     /// Text hidden until it is tapped, both ways (`spoilers`): with
     /// formatting, where the network has a mark for it.
     fn spoilers(&self) -> bool {
-        self.formatting() && matches!(self.markup(), Markup::Telegram | Markup::Discord)
+        self.formatting()
+            && matches!(
+                self.markup(),
+                Markup::Telegram | Markup::Discord | Markup::Signal
+            )
     }
 
     /// The marks for formatting in the texts it sends. A network whose
@@ -901,6 +926,15 @@ pub trait Network: MaybeSendSync {
     fn events(&self) -> Option<&dyn GroupEvents> {
         None
     }
+    /// [`Communities`] (`communities`).
+    fn communities(&self) -> Option<&dyn Communities> {
+        None
+    }
+
+    /// [`QuickReplies`] (`quickReplies`).
+    fn keeps_replies(&self) -> Option<&dyn QuickReplies> {
+        None
+    }
     /// [`GroupMembers`] (`groupMembers`); named apart from its
     /// `group_members` method.
     fn member_lists(&self) -> Option<&dyn GroupMembers> {
@@ -914,6 +948,11 @@ pub trait Network: MaybeSendSync {
 
     /// [`PhoneBook`] (`phoneBook`).
     fn address_book(&self) -> Option<&dyn PhoneBook> {
+        None
+    }
+    /// [`TopPeople`] (`topPeople`); named apart from its `top_people`
+    /// method.
+    fn top_people_of(&self) -> Option<&dyn TopPeople> {
         None
     }
     /// [`SpeechToText`] (`speechToText`): the network's own recogniser.
@@ -967,6 +1006,10 @@ pub trait Network: MaybeSendSync {
     fn story_feed(&self) -> Option<&dyn Stories> {
         None
     }
+    /// [`OwnStories`] (`postStories`).
+    fn own_stories(&self) -> Option<&dyn OwnStories> {
+        None
+    }
     /// [`Posts`] (`posts`).
     fn posts_of(&self) -> Option<&dyn Posts> {
         None
@@ -988,6 +1031,10 @@ pub trait Network: MaybeSendSync {
     }
     /// [`BlockedList`] (`blockedList`).
     fn blocked_list(&self) -> Option<&dyn BlockedList> {
+        None
+    }
+    /// [`SpamReports`] (`reportSpam`).
+    fn spam_reports(&self) -> Option<&dyn SpamReports> {
         None
     }
     /// [`Storage`] (`storage`).

@@ -239,17 +239,41 @@ impl Store {
         Ok(self.page(chat, None, 1)?.pop())
     }
 
-    /// How many received messages are newer than `read`.
-    /// Lines of what happened in the chat are not; a call is.
+    /// The rows of one album, in order.
+    pub fn album(&self, chat: &str, album: &str) -> Result<Vec<Message>> {
+        let mut rows = self.list(
+            "SELECT body FROM messages
+             WHERE chat = ?1 AND gone = 0 AND json_extract(body, '$.album') = ?2",
+            params![chat, album],
+        )?;
+        rows.sort_by_key(|row| (row.id.len(), row.id.clone()));
+        Ok(rows)
+    }
+
+    /// How many received messages are newer than `read`, an album being one.
+    /// Of the grey lines only a missed call waits to be seen.
     pub fn unread(&self, chat: &str, read: i64) -> Result<i32> {
         self.db
             .prepare_cached(
                 "SELECT count(*) FROM messages
                  WHERE chat = ?1 AND gone = 0 AND outgoing = 0 AND at > ?2
+                   AND coalesce(json_extract(body, '$.album'), id) = id
                    AND coalesce(json_extract(body, '$.service._tag'), 'Call') = 'Call'",
             )
             .and_then(|mut query| query.query_row(params![chat, read], |row| row.get(0)))
             .map_err(sql)
+    }
+
+    /// How many received messages newer than `read` mention `me`.
+    pub fn mentions(&self, chat: &str, read: i64, me: &str) -> Result<i32> {
+        let unread = self.list(
+            "SELECT body FROM messages
+             WHERE chat = ?1 AND gone = 0 AND outgoing = 0 AND at > ?2
+               AND body LIKE '%mentionName%'",
+            params![chat, read],
+        )?;
+        let mine = unread.iter().filter(|message| message.mentions(me));
+        Ok(i32::try_from(mine.count()).unwrap_or(i32::MAX))
     }
 
     /// The newest messages holding `text`, newest first; in one chat, from

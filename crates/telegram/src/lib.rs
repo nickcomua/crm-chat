@@ -395,7 +395,7 @@ pub async fn prove_application_credentials(api_id: i32, api_hash: &str) -> Resul
         Ok(AuthStep::Code { .. } | AuthStep::Email { .. } | AuthStep::EmailCode { .. }) => {
             Err("Telegram asked for a code during a QR check".into())
         }
-        Ok(AuthStep::Window { .. } | AuthStep::Emoji { .. }) => {
+        Ok(AuthStep::Window { .. } | AuthStep::Emoji { .. } | AuthStep::PairCode { .. }) => {
             Err("Telegram has no login window".into())
         }
         Err(error) => Err(error),
@@ -1000,11 +1000,18 @@ impl Client {
                 emoji: emoji.to_owned(),
                 clear_draft: true,
             }),
-            None => enums::InputMessageContent::InputMessageText(types::InputMessageText {
-                text: rich::typed(text, client_id).await,
-                link_preview_options: options.link.as_ref().map(link_preview::options_of),
-                clear_draft: true,
-            }),
+            None => {
+                let text = rich::typed(text, client_id).await;
+                let link_preview_options = match &options.link {
+                    Some(choice) => Some(link_preview::options_for(choice, &text, client_id).await),
+                    None => None,
+                };
+                enums::InputMessageContent::InputMessageText(types::InputMessageText {
+                    text,
+                    link_preview_options,
+                    clear_draft: true,
+                })
+            }
         };
         let enums::Message::Message(sent) = functions::send_message(
             td_chat_id,
@@ -2273,6 +2280,7 @@ fn chat_row(account_id: &str, chat: types::Chat, me: i64) -> ChatPreview {
         reactions: chat.unread_reaction_count.max(0),
         badge: None,
         sim: None,
+        encrypted: false,
     }
 }
 
@@ -3027,6 +3035,7 @@ mod tests {
             reactions: 0,
             badge: None,
             sim: None,
+            encrypted: false,
         };
         assert_eq!(
             serde_json::to_value(&preview).unwrap(),

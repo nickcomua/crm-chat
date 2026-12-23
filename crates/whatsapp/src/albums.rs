@@ -93,6 +93,10 @@ pub(crate) fn inner_mut(message: &mut wa::Message) -> &mut wa::Message {
         let wrapper = message.view_once_message_v2.get_or_insert_default();
         return inner_mut(wrapper.message.get_or_insert_default());
     }
+    if wrapped(&message.ephemeral_message) {
+        let wrapper = message.ephemeral_message.get_or_insert_default();
+        return inner_mut(wrapper.message.get_or_insert_default());
+    }
     message
 }
 

@@ -717,6 +717,14 @@ async fn handle_dispatch(
                 }
             }
         }
+        "USER_NOTE_UPDATE" => {
+            if let (Some(user), Some(note)) = (data["id"].as_str(), data["note"].as_str()) {
+                let _ = event_tx.send(LiveEvent::Note {
+                    user_id: user.to_owned(),
+                    text: note.to_owned(),
+                });
+            }
+        }
         "RELATIONSHIP_REMOVE" => {
             if let Ok(relationship) = serde_json::from_value::<WireRelationship>(data) {
                 let mut state = state.write().await;
@@ -742,6 +750,14 @@ async fn handle_dispatch(
             let _ = event_tx.send(LiveEvent::Connection {
                 state: ConnectionState::Ready,
             });
+        }
+        "INTERACTION_SUCCESS"
+        | "INTERACTION_FAILURE"
+        | "INTERACTION_MODAL_CREATE"
+        | "INTERACTION_IFRAME_MODAL_CREATE" => {
+            if let Some(ended) = crate::bots::heard(event_name, &data) {
+                let _ = event_tx.send(ended);
+            }
         }
         "MESSAGE_CREATE" => {
             // The names people chose, which the message's type leaves out.

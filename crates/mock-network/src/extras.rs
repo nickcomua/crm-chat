@@ -15,16 +15,20 @@
 //! | `extras` | `{chat}` | each message: `{id, text, extras, pressed, linkCard, pinNotice, media}` |
 //!
 //! A link to `https://cards.example/…` has a card, one to
-//! `https://cards.example/article/…` an article too; no other link has.
+//! `https://cards.example/article/…` an article too. So has one to
+//! `https://telegram.org/…`, a page real networks know; its `blog/…` has an
+//! article and a picture, shown big unless it is chosen small. A page of
+//! `https://en.wikipedia.org/wiki/…` has a picture too, small unless it is
+//! chosen big. No other link has a card.
 //! `/world/refuse` with `button`, `task`, `media` or `search` has the network
 //! say no to the next one.
 
 use async_trait::async_trait;
 use crm_chat_core::{
     Article, BigEmoji, Block, BotMenu, ButtonAnswer, ButtonDoes, ChatKeyboard, ChatKind, Checklist,
-    ChecklistTask, Dice, Extras, FoundMessage, FoundPage, LinkCard, LinkPreview, LiveEvent, Media,
-    MediaKind, Message, MessageEffect, PeoplePage, PersonAt, ReadBy, RichLine, SearchQuery,
-    SendOptions, Sender, SharedPage, Upload,
+    ChecklistTask, CommandOption, Dice, Extras, FoundMessage, FoundPage, LinkCard, LinkPreview,
+    LiveEvent, Media, MediaKind, Message, MessageEffect, PeoplePage, PersonAt, ReadBy, RichLine,
+    SearchQuery, SendOptions, Sender, SharedPage, Upload,
 };
 use crm_chat_network::{
     Articles, Bots, Checklists, Effects, Error, LinkCards, Readers, Result, Stars,
@@ -87,7 +91,7 @@ fn first_link(text: &str) -> Option<&str> {
 }
 
 /// The card of `text`'s link, or of the one `choice` names.
-pub(crate) fn card_of(text: &str, choice: Option<&LinkCard>) -> Option<LinkPreview> {
+fn card_of(text: &str, choice: Option<&LinkCard>) -> Option<LinkPreview> {
     let choice = choice.cloned().unwrap_or_default();
     if choice.off {
         return None;
@@ -100,18 +104,25 @@ pub(crate) fn card_of(text: &str, choice: Option<&LinkCard>) -> Option<LinkPrevi
     // The second is a page a real network has a card of too.
     let path = url
         .strip_prefix("https://cards.example/")
-        .or_else(|| url.strip_prefix("https://telegram.org/"))?;
+        .or_else(|| url.strip_prefix("https://telegram.org/"))
+        .or_else(|| url.strip_prefix(WIKI))?;
     Some(LinkPreview {
         url: url.to_owned(),
         display_url: url.trim_start_matches("https://").to_owned(),
         site: "Cards".into(),
         title: format!("Card {path}"),
         description: "A page made up for the tests".into(),
-        large: choice.large.unwrap_or(false),
+        large: choice.large.unwrap_or_else(|| is_blog(url)),
         above_text: choice.above,
-        article: path.starts_with("article/"),
+        article: path.starts_with("article/") || is_blog(url),
         ..LinkPreview::default()
     })
+}
+
+const WIKI: &str = "https://en.wikipedia.org/wiki/";
+
+fn is_blog(url: &str) -> bool {
+    url.starts_with("https://telegram.org/blog/")
 }
 
 /// The article behind a link with one.
@@ -157,9 +168,18 @@ impl State {
         })
     }
 
+    /// [`card_of`], with the picture its page has.
+    pub(crate) fn card(&mut self, text: &str, choice: Option<&LinkCard>) -> Option<LinkPreview> {
+        let mut card = card_of(text, choice)?;
+        if is_blog(&card.url) || card.url.starts_with(WIKI) {
+            card.media = vec![sample(self, MediaKind::Photo)];
+        }
+        Some(card)
+    }
+
     /// What a new text of A's carries besides itself.
     pub(crate) fn dress_content(&mut self, content: &mut Content, options: &SendOptions) {
-        content.link_preview = card_of(&content.text, options.link.as_ref());
+        content.link_preview = self.card(&content.text, options.link.as_ref());
         content.link_card = options.link.clone();
         content.extras.effect = options.effect.clone();
         let sides = DICE.iter().find(|(emoji, _)| content.text.trim() == *emoji);
@@ -524,6 +544,42 @@ impl Bots for MockNetwork {
         })
         .await
     }
+
+    fn starts(&self) -> bool {
+        self.has(crm_chat_network::vocabulary::START_BOTS)
+    }
+
+    fn runs_commands(&self) -> bool {
+        self.has(crm_chat_network::vocabulary::RUN_COMMANDS)
+    }
+
+    /// The bot says what it was asked to do.
+    async fn run_command(&self, id: &str, chat_id: &str, text: &str) -> Result<ButtonAnswer> {
+        let (key, thread) = self.chat(id, chat_id)?;
+        self.write(|state| {
+            state.refuse("button")?;
+            let menu = state.chat(&key)?.bot.clone().unwrap_or_default();
+            let fits = |name: &str| {
+                let rest = text.strip_prefix(name);
+                rest.is_some_and(|rest| rest.is_empty() || rest.starts_with(' '))
+            };
+            let command = menu.commands.iter().find(|one| fits(&one.command));
+            let command = command.ok_or_else(|| bad("No bot here has this command"))?;
+            let missing = |option: &&CommandOption| {
+                option.required && !text.contains(&format!(" {}:", option.name))
+            };
+            if let Some(option) = command.options.iter().find(missing) {
+                let needs = format!("{} also needs {}", command.command, option.name);
+                return Err(bad(needs));
+            }
+            let bot = Who {
+                user: crate::world::B,
+                account: None,
+            };
+            state.post(bot, &key, thread, Content::text(&format!("Done: {text}")))?;
+            Ok(ButtonAnswer::default())
+        })
+    }
 }
 
 impl State {
@@ -597,7 +653,7 @@ impl LinkCards for MockNetwork {
         choice: &LinkCard,
     ) -> Result<Option<LinkPreview>> {
         self.chat(id, chat_id)?;
-        Ok(card_of(text, Some(choice)))
+        self.write(|state| Ok(state.card(text, Some(choice))))
     }
 
     fn layouts(&self) -> bool {
@@ -944,6 +1000,23 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn a_command_is_run_with_what_it_needs() {
+        let world = online("command").await;
+        let who = json!({"name": "user", "about": "Who", "required": true});
+        world.b(
+            "be_bot",
+            json!({"menu": {"commands": [{"command": "/ban", "about": "Out", "options": [who]}]}}),
+        );
+        let bots = world.0.bots().expect("bots");
+        let wrong = bots.run_command(A, "a:b", "/ban").await;
+        assert!(wrong.expect_err("more").to_string().contains("user"));
+        assert!(bots.run_command(A, "a:b", "/bank").await.is_err());
+        let done = bots.run_command(A, "a:b", "/ban user:Ann").await;
+        done.expect("done");
+        assert_eq!(world.last().await.text, "Done: /ban user:Ann");
+    }
+
+    #[tokio::test]
     async fn a_bot_is_started_by_its_link_and_shows_a_keyboard() {
         let world = online("bot").await;
         world.b(
@@ -1050,6 +1123,15 @@ mod tests {
         let sent = world.say_with(text, with(big)).await.link_preview;
         let sent = sent.expect("a card");
         assert!(sent.large && sent.above_text);
+        // B's link has its card too.
+        world.b("send_extras", json!({"text": text}));
+        let theirs = world.last().await.link_preview;
+        assert_eq!(theirs.expect("a card").title, "Card one");
+        // A page with a picture, which a card can show big.
+        let blog = "https://telegram.org/blog/folders";
+        let card = cards.link_card(A, "a:b", blog, &usual).await.expect("ok");
+        let card = card.expect("a card");
+        assert!(card.article && card.media.len() == 1);
     }
 
     #[tokio::test]

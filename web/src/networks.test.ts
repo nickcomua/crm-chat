@@ -1,5 +1,6 @@
 import * as Effect from 'effect/Effect'
 import * as Option from 'effect/Option'
+import * as Redacted from 'effect/Redacted'
 import { UiStruct } from 'effect/ui'
 import { HtmlLocator, HtmlScene } from 'effect/ui/html/testing'
 import { Locator, Story } from 'effect/ui/testing'
@@ -38,7 +39,7 @@ import { byOrder } from './overlays'
 import { phoneLabel } from './profileView'
 import { RecordButton } from './recordButton'
 import { SLACK_APP_PAGE } from './slackLogin'
-import type { Account } from './telegram'
+import type { Account, AuthResult } from './telegram'
 import { isRead } from './threadView'
 
 const nth = (locator: Locator.Locator, index: number): Locator.Locator =>
@@ -112,13 +113,15 @@ describe('the network table', () => {
     expect(NETWORKS.filter(network => can(network, 'contacts'))).toEqual([
       'telegram',
       'whatsapp',
+      'googlemessages',
     ])
     for (const network of NETWORKS.filter(known => known !== 'telegram')) {
       // Only Telegram's client shares live locations.
       expect(can(network, 'liveLocations')).toBe(false)
-      // Their own lists: WhatsApp's favourites, Discord's servers'.
+      // Their own lists: WhatsApp's favourites, Discord's servers',
+      // Instagram's panel.
       expect(can(network, 'stickers')).toBe(
-        network === 'discord' || network === 'whatsapp',
+        ['discord', 'whatsapp', 'instagram'].includes(network),
       )
     }
   })
@@ -544,6 +547,44 @@ describe('Add account', () => {
     }).pipe(Effect.scoped, Effect.runSync)
   })
 
+  test('WhatsApp gives a code to type on the phone, for a number', () => {
+    const answer = (result: AuthResult) =>
+      Message.SucceededAuthenticate({ result, sourceId: '' })
+    Effect.gen(function* () {
+      const s = yield* Story.make(App, {})
+      const qr = { _tag: 'Qr', id: 'wa-1', image: 'data:,' } as const
+      s.given(UiStruct.evolve(withWhatsApp, { login: () => Login.Choosing() }))
+        .send(Message.ClickedNetwork({ network: 'whatsapp' }))
+        .resolve(BeginNetworkLogin, answer(qr))
+        // The QR code's login goes, and nothing begins without a number.
+        .send(Message.ClickedNetwork({ network: 'whatsapp', method: 'Phone' }))
+        .resolve(Disconnect, Message.CompletedDisconnect())
+        .send(Message.ClickedPhoneLogin())
+      expect(s.model.error).toBe('Enter your phone number')
+      const code = { _tag: 'PairCode', id: 'wa-2', code: 'ABCD2345' } as const
+      s.send(Message.UpdatedPhone({ value: Redacted.make('+1 555 000 1111') }))
+        .send(Message.ClickedPhoneLogin())
+        .resolve(BeginNetworkLogin, answer(code))
+      expect(s.model.login).toEqual(
+        Login.Network({
+          network: 'whatsapp',
+          method: 'Phone',
+          id: 'wa-2',
+          code: 'ABCD2345',
+        }),
+      )
+      const shown = yield* HtmlScene.make(App, {})
+      shown
+        .given(s.model)
+        .expect(HtmlLocator.role('status'))
+        .toHaveText('ABCD-2345')
+        .expect(HtmlLocator.role('region', { name: 'WhatsApp login' }))
+        .toHaveText(/Link with phone number instead/)
+        .expect(HtmlLocator.role('button', { name: 'Use a QR code instead' }))
+        .toExist()
+    }).pipe(Effect.scoped, Effect.runSync)
+  })
+
   // The app's shell has Messenger's client (desktop/src/messenger.rs).
   const withMessenger = UiStruct.evolve(adding(true), {
     networks: () => ['telegram', 'messenger'] as const,
@@ -801,6 +842,8 @@ describe('Add account', () => {
         )
         .expect(again)
         .toBeAbsent()
+        .expect(HtmlLocator.role('button', { name: /log in as a tablet/ }))
+        .toExist()
       const waiting = yield* HtmlScene.make(App, {})
       waiting
         .given(at({ emoji: '' }))
@@ -856,6 +899,27 @@ describe('Add account', () => {
         Message.FailedAuthenticate({ error: 'No window', sourceId: '' }),
       )
       expect(s.model.error).toBe('No window')
+      // As a tablet, beside Messages for web; and so again when tried again.
+      const beside = Login.Network({
+        network: 'googlemessages',
+        method: 'Window',
+        again: 'gm-old',
+        beside: true,
+      })
+      for (const said of [{ beside: true }, {}]) {
+        s.send(
+          Message.ClickedNetwork({
+            network: 'googlemessages',
+            method: 'Window',
+            ...said,
+          }),
+        )
+        expect(s.model.login).toEqual(beside)
+        s.resolve(
+          BeginNetworkLogin,
+          Message.FailedAuthenticate({ error: 'No window', sourceId: '' }),
+        )
+      }
     }).pipe(Effect.scoped, Effect.runSync)
   })
 

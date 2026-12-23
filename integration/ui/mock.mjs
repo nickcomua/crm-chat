@@ -68,7 +68,9 @@ export class Host {
   }
 
   async start() {
-    const deadline = Date.now() + 15_000
+    // Unoptimised, it works for some 5 s before it listens, and a busy
+    // machine makes several times that of it.
+    const deadline = Date.now() + 60_000
     for (;;) {
       this.log = ''
       this.child = spawn(this.binary, ['--root', this.root, '--port', String(this.port)], {

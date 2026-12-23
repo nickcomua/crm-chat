@@ -108,9 +108,9 @@ missing.set('news', 'the closed app is checked in the network half')
 // does: Telegram's page has no login window.
 if (pose === 'telegram') missing.set('loginWindow', "the page's Telegram login has no login window (the mock poses as Telegram)")
 // These networks' logins are the shell's own modules' (desktop/src/networks.rs)
-// and reach the real network wherever the mock does not stand in for them: no
-// scenario starts one, whatever the pose. Telegram and Signal cover the login.
-if (['whatsapp', 'messenger', 'instagram', 'tiktok'].includes(pose)) {
+// and open the network's page: no scenario starts one, whatever the pose.
+// Telegram, WhatsApp and Signal cover the login.
+if (['messenger', 'instagram', 'tiktok'].includes(pose)) {
   for (const name of [...names].filter(name => name.startsWith('login') || name === 'cloneLogin' || name === 'approveLogin')) {
     missing.set(name, `no scenario starts a ${pose} login: it is a real network's`)
   }

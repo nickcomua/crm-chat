@@ -351,16 +351,26 @@ fn print_update(update: &Update) {
             message_ids,
         } => println!("[{chat_id}] played: {}", message_ids.join(", ")),
         Update::Rules { chat_id } => println!("[{chat_id}] what may be written changed"),
+        Update::Views {
+            chat_id,
+            message_id,
+            views,
+        } => println!("[{chat_id}] {views} saw {message_id}"),
         Update::Pinned {
             chat_id,
             message_id,
             pinned,
         } => println!("[{chat_id}] {message_id} pinned: {pinned}"),
-        Update::Starred {
-            chat_id,
-            message_id,
-            starred,
-        } => println!("[{chat_id}] {message_id} starred: {starred}"),
+        Update::Extras { message } => println!(
+            "[{}] {} starred: {}, {} rows of buttons",
+            message.chat_id,
+            message.id,
+            message.starred,
+            message.buttons.len()
+        ),
+        Update::Media { message } => {
+            println!("[{}] the pack of {} is known", message.chat_id, message.id)
+        }
         Update::Poll {
             chat_id,
             message_id,
@@ -409,6 +419,7 @@ fn print_update(update: &Update) {
             message_ids,
         } => println!("[{chat_id}] expired: {}", message_ids.join(", ")),
         Update::ChatRemoved { chat_id } => println!("chat removed: {chat_id}"),
+        Update::Folders { folders } => println!("lists: {}", folders.len()),
         Update::History {
             chats,
             messages,
@@ -463,8 +474,8 @@ fn chat_line(chat: &Chat) -> String {
     if chat.unread > 0 || chat.marked_unread {
         flags.push(format!("{} unread", chat.unread));
     }
-    if chat.is_community {
-        flags.push("community".to_owned());
+    if !chat.listed() {
+        flags.push("in no list".to_owned());
     }
     if let Some(community) = &chat.community {
         flags.push(format!("in {community}"));

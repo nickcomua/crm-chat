@@ -19,14 +19,18 @@
 //! - Read receipts both ways: `mark_read` tells Instagram the chat is seen,
 //!   and the other side's seen mark comes as the chat's `read_outbox` (`@`
 //!   and Unix seconds: Instagram's message ids are not numbers).
-//! - Group chats, made and left ([`GroupAdmin`]; Instagram deletes none);
+//! - Group chats, made, named and left, their people and admins changed
+//!   (`network/groups.rs`; Instagram deletes none, and changes a group's
+//!   picture by a call of the phone app's only);
 //!   voice messages are sendable; a message's link can be
 //!   downloaded ([`LinkDownloads`]).
 //! - Chat actions as the web inbox's menus do them: "Delete chat" hides
 //!   the chat for this account alone, mute, pin, mark unread, edit (15
-//!   minutes) and unsend, and the message requests. No typing (the web
-//!   sends it over MQTT, which this crate does not speak), drafts or
-//!   Archive.
+//!   minutes) and unsend, and the message requests. No drafts or Archive.
+//! - In a chat (`network/chats.rs`): up to three pinned messages, forwards,
+//!   people named in groups, and typing both ways, over two gateway sockets
+//!   beside the one for changes (`typing.rs`). Stickers of Instagram's own
+//!   panel; its GIF search is not known.
 
 use std::path::PathBuf;
 
@@ -37,11 +41,17 @@ use crm_chat_core::{
 };
 use crm_chat_network::paste::{self, Wanted};
 use crm_chat_network::{
-    chats_named, notices, DeleteChats, Deletes, Edits, Error, GroupAdmin, GroupMembers,
-    LinkDownloads, LinkSlot, LoginInput, LoginKind, LoginMethod, LoginPage, MarkUnread, Mute,
-    Network, People, PinChats, Posts, ProfilePhotos, Requests, Result, Search, Stories,
+    chats_named, notices, DeleteChats, Deletes, EditChat, Edits, Error, Forwards, Gifs, GroupAdmin,
+    GroupMembers, LinkDownloads, LinkSlot, LoginInput, LoginKind, LoginMethod, LoginPage,
+    MarkUnread, Members, MessagePins, Moderation, Mute, NamePeople, Network, OnlineStatus, People,
+    PinChats, Posts, ProfilePhotos, Requests, Result, Search, Stickers, Stories, Translate, Typing,
     WindowLogin,
 };
+
+mod chats;
+mod groups;
+mod stickers;
+mod themes;
 
 use crate::page::{valid_id, Accounts, LinkTarget};
 use crate::{BrowserIdentity, Cookie, CookieJar, REQUIRED_COOKIES};
@@ -139,6 +149,14 @@ impl Network for Accounts {
     }
 
     fn any_reaction(&self) -> bool {
+        true
+    }
+
+    fn tells_service(&self) -> bool {
+        true
+    }
+
+    fn mentions(&self) -> bool {
         true
     }
 
@@ -414,6 +432,54 @@ impl Network for Accounts {
         Some(self)
     }
 
+    fn stickers(&self) -> Option<&dyn Stickers> {
+        Some(self)
+    }
+
+    fn gifs(&self) -> Option<&dyn Gifs> {
+        Some(self)
+    }
+
+    fn members_of(&self) -> Option<&dyn Members> {
+        Some(self)
+    }
+
+    fn edit_chat(&self) -> Option<&dyn EditChat> {
+        Some(self)
+    }
+
+    fn moderation(&self) -> Option<&dyn Moderation> {
+        Some(self)
+    }
+
+    fn translation(&self) -> Option<&dyn Translate> {
+        Some(self)
+    }
+
+    fn chat_looks(&self) -> Option<&dyn crm_chat_network::ChatThemes> {
+        Some(self)
+    }
+
+    fn online_status(&self) -> Option<&dyn OnlineStatus> {
+        Some(self)
+    }
+
+    fn typing(&self) -> Option<&dyn Typing> {
+        Some(self)
+    }
+
+    fn name_people(&self) -> Option<&dyn NamePeople> {
+        Some(self)
+    }
+
+    fn forwards(&self) -> Option<&dyn Forwards> {
+        Some(self)
+    }
+
+    fn message_pins(&self) -> Option<&dyn MessagePins> {
+        Some(self)
+    }
+
     fn pin_chats(&self) -> Option<&dyn PinChats> {
         Some(self)
     }
@@ -479,6 +545,10 @@ impl GroupAdmin for Accounts {
 
     fn deletes_groups(&self) -> bool {
         false
+    }
+
+    async fn add_to_group(&self, id: &str, chat_id: &str, user: &str) -> Result<()> {
+        Ok(Accounts::add_to_group(self, id, chat_id, user).await?)
     }
 }
 
@@ -651,14 +721,10 @@ impl Requests for Accounts {
 
 /// Instagram's search box, profile cards and follows. Who asked to follow
 /// this account comes from the activity feed's follow requests; there is
-/// no list of whom it asked. Blocking is not offered.
+/// no list of whom it asked, and none known of whom it blocked.
 #[cfg_attr(not(target_os = "emscripten"), crm_chat_network::async_trait)]
 #[cfg_attr(target_os = "emscripten", crm_chat_network::async_trait(?Send))]
 impl People for Accounts {
-    fn blocks(&self) -> bool {
-        false
-    }
-
     async fn find_people(&self, id: &str, query: &str) -> Result<Vec<Person>> {
         Ok(Accounts::find_people(self, id, query).await?)
     }
@@ -691,7 +757,7 @@ impl People for Accounts {
     }
 }
 
-/// As the inbox lists a group.
+/// As the inbox lists a group; who its admins are is asked once.
 #[cfg_attr(not(target_os = "emscripten"), crm_chat_network::async_trait)]
 #[cfg_attr(target_os = "emscripten", crm_chat_network::async_trait(?Send))]
 impl GroupMembers for Accounts {
@@ -713,11 +779,9 @@ impl ProfilePhotos for Accounts {
         Ok(Accounts::profile_photos(self, id, user, from).await?)
     }
 
-    /// Instagram's groups have no photo of their own here.
-    async fn chat_photos(&self, id: &str, chat_id: &str, _from: Option<&str>) -> Result<PhotoPage> {
-        crate::page::valid_id(id)?;
-        let _ = chat_id;
-        Ok(PhotoPage::default())
+    /// A group's own photo.
+    async fn chat_photos(&self, id: &str, chat_id: &str, from: Option<&str>) -> Result<PhotoPage> {
+        Ok(Accounts::chat_photos(self, id, chat_id, from).await?)
     }
 }
 
@@ -818,6 +882,7 @@ mod tests {
         assert_eq!(
             capabilities.page_features(),
             [
+                "stickers",
                 "pinChats",
                 "mute",
                 "markUnread",
@@ -825,6 +890,7 @@ mod tests {
                 "files",
                 "voice",
                 "ghost",
+                "presence",
                 "search",
                 "requests",
                 "deleteChat",
@@ -832,9 +898,17 @@ mod tests {
                 "people",
                 "profilePhotos",
                 "groupMembers",
+                "moderation",
+                "members",
+                "editChat",
                 "stories",
                 "posts",
-                "anyReaction"
+                "suggestMentions",
+                "anyReaction",
+                "gifs",
+                "ownNote",
+                "chatThemes",
+                "manyPins"
             ]
         );
         for name in [
@@ -846,10 +920,26 @@ mod tests {
             "linkMedia",
             "edit",
             "delete",
+            "serviceLines",
+            "pinMessages",
+            "blocking",
+            "forward",
+            "mentions",
+            "typing",
+            "translate",
         ] {
             assert!(capabilities.has(name), "{name}");
         }
-        for name in ["typing", "silent", "readPush", "wholeSearch"] {
+        for name in [
+            "recordingStatus",
+            "silent",
+            "readPush",
+            "wholeSearch",
+            "stickerPacks",
+            "saveGifs",
+            "groupRules",
+            "invites",
+        ] {
             assert!(!capabilities.has(name), "{name}");
         }
         let page = network.login_page().expect("a login window");

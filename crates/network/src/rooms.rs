@@ -122,6 +122,19 @@ pub trait ClearHistory: MaybeSendSync {
 pub trait EditFolders: MaybeSendSync {
     async fn folder_rules(&self, id: &str, folder: i32) -> Result<FolderRules>;
 
+    /// Whether a folder can take whole kinds of chat, and leave some out of
+    /// them (`folderKinds`). Otherwise it has the chats chosen for it. By
+    /// default it can.
+    fn takes_kinds(&self) -> bool {
+        true
+    }
+
+    /// Whether [`folder_link`](Self::folder_link) works (`shareFolders`).
+    /// By default it does.
+    fn shares(&self) -> bool {
+        true
+    }
+
     /// Changes `folder`, or makes one for `None`; answers its id.
     async fn save_folder(&self, id: &str, folder: Option<i32>, rules: &FolderRules) -> Result<i32>;
 
@@ -131,17 +144,15 @@ pub trait EditFolders: MaybeSendSync {
     /// All the folders, in their new order.
     async fn order_folders(&self, id: &str, folders: &[i32]) -> Result<()>;
 
-    /// A link that gives others the folder with its chats. By default
-    /// unsupported.
+    /// A link that gives others the folder with its chats.
     async fn folder_link(&self, id: &str, folder: i32) -> Result<String> {
         let _ = (id, folder);
         Err(crate::Error::unsupported("folderLink"))
     }
 }
 
-/// What a profile leads to (`related`): the groups both are in, channels
-/// like this one, and this account's own note on a person. A profile's
-/// birthday and note come with `ChatProfile`.
+/// What a profile leads to (`related`): the groups both are in, and
+/// channels like this one. A profile's birthday comes with `ChatProfile`.
 #[cfg_attr(not(target_os = "emscripten"), async_trait)]
 #[cfg_attr(target_os = "emscripten", async_trait(?Send))]
 pub trait Related: MaybeSendSync {
@@ -156,11 +167,5 @@ pub trait Related: MaybeSendSync {
     async fn similar_channels(&self, id: &str, chat_id: &str) -> Result<NamedChats> {
         let _ = (id, chat_id);
         Ok(NamedChats::default())
-    }
-
-    /// Only this account sees it; "" removes it. By default unsupported.
-    async fn set_note(&self, id: &str, chat_id: &str, text: &str) -> Result<()> {
-        let _ = (id, chat_id, text);
-        Err(crate::Error::unsupported("note"))
     }
 }

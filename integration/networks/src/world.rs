@@ -246,6 +246,9 @@ pub struct World {
     pub uploads: Vec<JoinHandle<()>>,
     /// When A began sending its last big file.
     pub upload_at: Instant,
+    /// The app was started again while A's file went up, and the network had
+    /// no message of it yet: the page keeps such a file, not the network.
+    pub upload_unlisted: bool,
     /// When the last action started.
     pub action_at: Instant,
     /// When the last action returned (a push is counted from it).
@@ -424,6 +427,7 @@ impl World {
             sent_bytes: HashMap::new(),
             uploads: Vec::new(),
             upload_at: Instant::now(),
+            upload_unlisted: false,
             action_at: Instant::now(),
             action_done: Instant::now(),
             woken: false,
@@ -755,11 +759,12 @@ impl World {
     /// Whether a message is of a kind the scenarios name, as the network
     /// shows that kind.
     pub fn is_kind(&self, message: &Message, kind: Kind) -> bool {
-        let shown = self.a.arrives_as(kind.media());
-        message
-            .media
-            .as_ref()
-            .is_some_and(|media| media.kind == shown && (kind != Kind::ViewOnce || media.secret))
+        // A GIF of the network's own panel is a GIF even where one from the
+        // phone comes as a video (Discord).
+        let shown = [kind.media(), self.a.arrives_as(kind.media())];
+        message.media.as_ref().is_some_and(|media| {
+            shown.contains(&media.kind) && (kind != Kind::ViewOnce || media.secret)
+        })
     }
 
     // B's side.

@@ -48,7 +48,7 @@ fn window(url: &str, names: &[&str]) -> WindowLogin {
 
 impl Setup {
     /// The window is through: the login goes on without it.
-    async fn window_done(&self, id: &str) {
+    pub(crate) async fn window_done(&self, id: &str) {
         let step = self.network.begin_login(id, LoginMethod::Window).await;
         assert!(matches!(step, Ok(AuthStep::Window { .. })));
         let mut login = window(&format!("{}/web/config", self.fake.address), &ALL);
@@ -142,6 +142,17 @@ async fn the_emoji_tapped_on_the_phone_pairs_and_the_chats_come() {
         .await;
         again.close().await;
     }
+}
+
+#[tokio::test]
+async fn beside_messages_for_web_it_is_listed_as_a_tablet() {
+    let setup = Setup::new(Fake::start().await).await;
+    setup.network.logs_in_beside("a", true);
+    setup.log_in("a").await;
+    assert_eq!(setup.fake.listed(), Some((true, 2)));
+    // Only where it was asked for.
+    setup.log_in("b").await;
+    assert_eq!(setup.fake.listed(), Some((false, 1)));
 }
 
 #[tokio::test]

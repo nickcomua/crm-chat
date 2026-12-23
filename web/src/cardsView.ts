@@ -253,6 +253,8 @@ const KINDS: Record<Card['kind'], string> = {
   Bill: 'Bill',
   PaidMedia: 'Paid media',
   Game: 'Game',
+  Event: 'Event',
+  Invite: 'Group invite',
   Other: '',
 }
 
