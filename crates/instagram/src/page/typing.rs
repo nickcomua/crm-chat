@@ -1,7 +1,7 @@
 //! "typing…" for the page, and this account's own to the others.
 
 use std::collections::{HashMap, HashSet};
-use std::sync::{Arc, Mutex, Weak};
+use std::sync::{Arc, Weak};
 use std::time::Duration;
 
 use crm_chat_core as core;
