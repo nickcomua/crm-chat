@@ -793,7 +793,15 @@ pub struct Content {
 impl Content {
     /// Text with its markdown made entities.
     pub fn text(source: &str) -> Self {
-        let (text, entities) = format::parse(source);
+        Self::parsed(format::parse(source))
+    }
+
+    /// Text a person writes on `network`, with its marks made entities.
+    pub fn written(network: crm_chat_core::Network, source: &str) -> Self {
+        Self::parsed(format::parse_on(network, source))
+    }
+
+    fn parsed((text, entities): (String, Vec<Entity>)) -> Self {
         Self {
             text,
             entities,
@@ -2346,7 +2354,7 @@ impl State {
     }
 
     pub fn edit(&mut self, who: Who, key: &str, id: u64, source: &str) -> Result<Message> {
-        let (text, entities) = format::parse(source);
+        let (text, entities) = format::parse_on(self.pose, source);
         {
             let chat = self.chat_mut(key)?;
             let m = chat.msg_mut(id)?;

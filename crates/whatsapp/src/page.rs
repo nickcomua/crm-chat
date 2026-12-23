@@ -119,7 +119,7 @@ pub(crate) fn local<'a>(account: &str, chat_id: &'a str) -> Result<&'a str, Stri
         .ok_or_else(|| "chat is not this account's".to_owned())
 }
 
-fn base64_encode(bytes: &[u8]) -> String {
+pub(crate) fn base64_encode(bytes: &[u8]) -> String {
     base64::engine::general_purpose::STANDARD.encode(bytes)
 }
 
@@ -230,7 +230,7 @@ pub(crate) fn preview(account: &str, chat: &model::Chat) -> core::ChatPreview {
         forum: false,
         thread: None,
         scheduled: false,
-        mentions: 0,
+        mentions: i32::try_from(chat.mentions).unwrap_or(i32::MAX),
         carriage: None,
         read_inbox: String::new(),
         reactions: 0,
@@ -370,6 +370,26 @@ impl Live {
             }
             None => None,
         };
+        let link_preview = match &message.card {
+            Some(card) => {
+                let file = match card.picture {
+                    Some(_) => Some(
+                        self.whatsapp
+                            .inner
+                            .store
+                            .write(|db| {
+                                let chat = format!("{}{}", crate::cards::CARD, message.chat_id);
+                                db.file_id(&chat, &message.id)
+                            })
+                            .map_err(|error| error.to_string())?,
+                    ),
+                    None => None,
+                };
+                let file = file.and_then(|file| i32::try_from(file).ok());
+                Some(crate::cards::shown(card, file))
+            }
+            None => None,
+        };
         // What this client cannot draw yet still says what it was.
         let text = match (&message.unsupported, message.text.is_empty(), &media) {
             (Some(kind), true, None) => format!("{}: not supported here yet", label(kind)),
@@ -378,6 +398,9 @@ impl Live {
         Ok(core::Message {
             id: message.id.clone(),
             text,
+            entities: message.entities.clone(),
+            service: message.service.clone(),
+            pinned: message.pinned,
             outgoing: message.outgoing,
             date: clamp(message.date),
             media,
@@ -400,6 +423,7 @@ impl Live {
             reactions: reactions(&message.reactions),
             poll: message.poll.clone(),
             location: message.location.clone(),
+            link_preview,
             contacts: message.contacts.clone(),
             deleted: message.deleted,
             expired: message.expired,
@@ -478,14 +502,24 @@ impl Live {
                 chat_id,
                 message_id,
                 text,
+                entities,
             } => vec![core::LiveEvent::Edited {
                 chat_id: namespaced(id, &chat_id),
                 message_id,
                 text,
-                entities: Vec::new(),
+                entities,
                 media: None,
                 poll: None,
                 link_preview: None,
+            }],
+            Update::Pinned {
+                chat_id,
+                message_id,
+                pinned,
+            } => vec![core::LiveEvent::Pinned {
+                chat_id: namespaced(id, &chat_id),
+                message_id,
+                pinned,
             }],
             Update::Poll {
                 chat_id,
@@ -1081,12 +1115,13 @@ impl Accounts {
         chat_id: &str,
         text: &str,
         reply_to: Option<&str>,
+        link: Option<&core::LinkCard>,
     ) -> Result<core::Message, String> {
         let live = self.live(id).await?;
         let chat = local(id, chat_id)?;
         let sent = live
             .whatsapp
-            .send_text(chat, text, reply_to)
+            .send_text(chat, text, reply_to, link)
             .await
             .map_err(|error| error.to_string())?;
         live.message(&sent)
@@ -1337,6 +1372,35 @@ impl Accounts {
             .map_err(|error| error.to_string())
     }
 
+    /// The chat's pinned messages, the newest pin first.
+    pub async fn pinned_messages(
+        &self,
+        id: &str,
+        chat_id: &str,
+    ) -> Result<Vec<core::Message>, String> {
+        let live = self.live(id).await?;
+        let pinned = live
+            .whatsapp
+            .pinned_messages(local(id, chat_id)?)
+            .map_err(|error| error.to_string())?;
+        pinned.iter().map(|message| live.message(message)).collect()
+    }
+
+    /// Pins a message for everyone in its chat, or takes its pin off.
+    pub async fn set_message_pinned(
+        &self,
+        id: &str,
+        chat_id: &str,
+        message_id: &str,
+        pinned: bool,
+    ) -> Result<(), String> {
+        let live = self.live(id).await?;
+        live.whatsapp
+            .set_message_pinned(local(id, chat_id)?, message_id, pinned)
+            .await
+            .map_err(|error| error.to_string())
+    }
+
     /// Replaces the text of one of this account's messages.
     pub async fn edit_message(
         &self,
@@ -1524,6 +1588,11 @@ impl Accounts {
             .ok_or("FILE_NOT_FOUND")?;
         if let Some(key) = chat.strip_prefix(crate::pictures::PHOTO) {
             return self.picture_path(id, key, &message).await;
+        }
+        if let Some(chat) = chat.strip_prefix(crate::cards::CARD) {
+            return self
+                .card_path(id, chat, &message, &self.dir(id).join(FILES))
+                .await;
         }
         // The page shows how far it is, under the file's id.
         let reporting = live.clone();

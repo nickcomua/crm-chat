@@ -407,7 +407,7 @@ and A's typing and online status.
 | `B receives A's photo as a file, with the bytes A sent` | the newest file from A is a document with that hash | the mock's upload |
 | `B sees A's photo covered` | `media.spoiler` | the same |
 | `B sees that A's photo can be seen once` / `goes {n} seconds after opening` | `media.secret`, `destruct.after` 0 (or none) / {n} | the same |
-| `B receives {text} without a link card` / `with the link card above` | no `link_preview` / its `above_text` | the same |
+| `B receives {text} with a link card` / `without a link card` / `with the link card above` | a `link_preview` with a title / none / its `above_text` | the same |
 | `B receives {text} with an effect` | `extras.effect` | the same |
 | `A and B see the same number on the die` | `extras.dice.value`, above 0 and the same for both | B's record and the die in the page |
 | `B sees another picture in place of A's photo` | the message's file has other bytes, and it is still one message | the mock's record |
@@ -596,6 +596,7 @@ of message the client cannot show.
 | Step | Network half | UI half |
 |---|---|---|
 | `{chat} tells that A {text}` / `{chat} tells that B {text}` | a message with `Message::service` whose words are "You …" or B's name and the text | a grey line in the thread |
+| `B leaves the group {text}` | B's client leaves a group the scenario made | the mock tells that B left |
 
 ## The account's settings
 
@@ -793,7 +794,8 @@ Also in the vocabulary, for behaviour and for the test environment:
 | `groups` | group chats with several members |
 | `mentions` | mark a message that mentions A |
 | `requests` | keep a stranger's first message among message requests |
-| `formatting` | bold, spoilers and other formatting in text |
+| `formatting` | bold, italic and other formatting in text |
+| `spoilers` | text hidden until it is tapped |
 | `draftSync` | keep a chat's draft with the network, so A's other devices have it |
 | `largeFiles` | files of 70 MB both ways |
 | `thirdAccount` | the test environment has a third account that has never written to A, to play B as a stranger (message requests) |

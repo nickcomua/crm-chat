@@ -7,9 +7,7 @@ use tdlib_rs::{functions, types};
 
 pub use crm_chat_core::{StickerItem, StickerPack};
 
-use super::{
-    chat_tdlib_id, enrich, message_from_td, public_error, Client, Message, SendOptions,
-};
+use super::{chat_tdlib_id, enrich, message_from_td, public_error, Client, Message, SendOptions};
 
 /// Recent stickers shown at most.
 const RECENT: usize = 30;

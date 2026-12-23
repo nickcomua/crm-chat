@@ -200,7 +200,7 @@ impl MockPeer {
 
     /// Sends text (markdown is parsed), maybe without sound.
     pub fn send_text(&self, place: &Place, text: &str, silent: bool) -> Result<String> {
-        let mut content = Content::text(text);
+        let mut content = Content::written(self.network.inner.pose, text);
         content.silent = silent;
         self.post(place, content)
     }
@@ -255,7 +255,7 @@ impl MockPeer {
         self.network.write(|state| {
             self.check_online(state)?;
             let (key, thread) = self.resolve(state, place)?;
-            let mut content = Content::text(text);
+            let mut content = Content::written(state.pose, text);
             content.reply_to = Some(self.find(state, &key, to, false)?);
             content.extra.quote = quote.map(|part| crm_chat_core::Quote {
                 position: to
@@ -491,7 +491,7 @@ fn media_content(state: &mut State, kind: MediaKind, spec: &MediaSpec) -> Result
     if kind == MediaKind::Voice {
         media.waveform = (0..32u8).map(|i| (i * 7) % 32).collect();
     }
-    let mut content = Content::text(&spec.caption);
+    let mut content = Content::written(state.pose, &spec.caption);
     media.caption = content.text.clone();
     content.media = Some(media);
     Ok(content)
@@ -648,6 +648,7 @@ impl Peer for MockPeer {
     async fn reply(&self, chat: &Conversation, to: &str, text: &str) -> Result<String> {
         self.reply_to_part(&Place::from(chat), to, None, text)
     }
+
     async fn edit(&self, chat: &Conversation, text: &str, new_text: &str) -> Result<()> {
         let place = Place::from(chat);
         self.network.write(|state| {

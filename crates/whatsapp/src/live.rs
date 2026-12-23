@@ -4,6 +4,7 @@
 
 use std::sync::Arc;
 
+use crm_chat_core::ServiceEvent;
 use whatsapp_rust::prelude::{Client, Event, InboundMessage, Jid};
 use whatsapp_rust::types::presence::{ChatActivity, PresenceStatus, ReceiptType};
 use whatsapp_rust::wacore::stanza::groups::GroupNotificationAction;
@@ -17,7 +18,7 @@ use crate::model::{Activity, ChatKind, Receipt, Update};
 use crate::session::{store_error, Inner};
 use crate::store::{ChatRow, Db, MessageRow};
 use crate::view::{self, ME};
-use crate::{polls, Error};
+use crate::{pins, polls, service, Error};
 
 /// Where one message came from, as the store keeps it.
 pub struct Incoming<'a> {
@@ -36,6 +37,8 @@ pub enum Effect {
     Inserted(MessageRow),
     /// The reactions of the message with this id changed.
     Reacted(String),
+    /// The message with this id was pinned, or its pin taken off.
+    Pinned(String, bool),
     /// The votes of the poll with this id changed.
     Voted(String),
     /// The message with this id got this text.
@@ -100,6 +103,13 @@ pub fn apply_content(
             let text = content::text_of(message);
             if db.edit_message(chat_id, target, &text)? {
                 Effect::Edited(target.to_owned(), text)
+            } else {
+                Effect::Nothing
+            }
+        }
+        Content::Pin(pin) => {
+            if pins::keep(db, chat_id, &pin, incoming.ts)? {
+                Effect::Pinned(pin.message.to_owned(), pin.pinned)
             } else {
                 Effect::Nothing
             }
@@ -248,10 +258,40 @@ pub fn apply(inner: &Arc<Inner>, client: &Arc<Client>, event: &Event) -> Result<
                     .clone()
                     .unwrap_or_else(|| format!("at{}", update.timestamp.as_secs()))
             });
-            inner.picture_changed(&update.jid, id.as_deref())
+            inner.picture_changed(&update.jid, id.as_deref())?;
+            service::on_picture(inner, update)
         }
+        Event::IncomingCall(call) => {
+            inner.calls.heard(&call.action);
+            Ok(())
+        }
+        Event::MissedCall(call) => {
+            service::on_missed(inner, &call.from, &call.call_id, call.timestamp.as_secs())
+        }
+        Event::CallEndedElsewhere(call) => service::on_elsewhere(
+            inner,
+            &call.from,
+            &call.call_id,
+            call.timestamp.as_secs(),
+            call.outcome,
+        ),
+        Event::CallLogSync(call) => service::on_logged(
+            inner,
+            &call.call_creator_jid,
+            &call.call_id,
+            call.from_me,
+            &call.record,
+        ),
+        Event::CallLogHistory(call) => match (&call.call_creator_jid, call.from_me) {
+            (Some(creator), Some(from_me)) => {
+                let id = call.record.call_id.clone().unwrap_or_default();
+                service::on_logged(inner, creator, &id, from_me, &call.record)
+            }
+            _ => Ok(()),
+        },
         Event::GroupUpdate(update) => {
             inner.asked_for.forget(&update.group_jid);
+            service::on_group(inner, update)?;
             match &*update.action {
                 GroupNotificationAction::Subject { subject, .. } => {
                     let subject = subject.clone();
@@ -608,6 +648,22 @@ fn on_message(
                     chat_id: chat_id.clone(),
                     message_id,
                 }),
+                Effect::Pinned(message_id, pinned) => {
+                    updates.push(Update::Pinned {
+                        chat_id: chat_id.clone(),
+                        message_id: message_id.clone(),
+                        pinned,
+                    });
+                    if pinned {
+                        let line = service::Line {
+                            id: format!("pin:{id}"),
+                            by: Some(info.source.sender.clone()),
+                            ts,
+                            event: ServiceEvent::Pinned { message_id },
+                        };
+                        updates.extend(service::told(db, &chat_id, kind, &line)?);
+                    }
+                }
                 Effect::Voted(message_id) => {
                     let poll = match db.message(&chat_id, &message_id)? {
                         Some(row) => view::message(db, &row, kind)?.poll,
@@ -619,11 +675,15 @@ fn on_message(
                         poll: Box::new(poll),
                     }));
                 }
-                Effect::Edited(message_id, text) => updates.push(Update::Edited {
-                    chat_id: chat_id.clone(),
-                    message_id,
-                    text,
-                }),
+                Effect::Edited(message_id, text) => {
+                    let (text, entities) = crate::mentions::shown(db, &text, None)?;
+                    updates.push(Update::Edited {
+                        chat_id: chat_id.clone(),
+                        message_id,
+                        text,
+                        entities,
+                    });
+                }
                 Effect::Deleted(message_ids) => {
                     // An unread message deleted is not counted any more.
                     let unread = db.newest_incoming(&chat_id, i64::from(chat.unread))?;
@@ -649,7 +709,19 @@ fn on_message(
                     });
                     changed = true;
                 }
-                Effect::Timer => changed = true,
+                Effect::Timer => {
+                    let (seconds, _) = db.chat_timer(&chat_id)?.unwrap_or_default();
+                    let line = service::Line {
+                        id: format!("timer:{id}"),
+                        by: Some(info.source.sender.clone()),
+                        ts,
+                        event: ServiceEvent::Timer {
+                            seconds: i32::try_from(seconds).unwrap_or(i32::MAX),
+                        },
+                    };
+                    updates.extend(service::told(db, &chat_id, kind, &line)?);
+                    changed = true;
+                }
                 Effect::Nothing => {}
             }
             if inserted || new || changed {

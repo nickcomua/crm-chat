@@ -252,10 +252,9 @@ pub async fn plays_middle(w: &mut World, a: Args) -> Result<()> {
         let (_, found) = w.find(&message).await?;
         let media = found.media.ok_or_else(|| anyhow!("it has no file"))?;
         ensure!(media.kind == MediaKind::Video, "it is no video");
-        let streaming = w
-            .a
-            .streaming()
-            .ok_or_else(|| anyhow!("the network gives no pieces of a file"))?;
+        let streaming =
+            w.a.streaming()
+                .ok_or_else(|| anyhow!("the network gives no pieces of a file"))?;
         let total = streaming
             .file_piece(&w.aid, media.file_id, 0, 1)
             .await?
@@ -263,13 +262,21 @@ pub async fn plays_middle(w: &mut World, a: Args) -> Result<()> {
         let middle = streaming
             .file_piece(&w.aid, media.file_id, total / 2, PIECE)
             .await?;
-        ensure!(!middle.bytes.is_empty(), "nothing at {} of {total}", total / 2);
+        ensure!(
+            !middle.bytes.is_empty(),
+            "nothing at {} of {total}",
+            total / 2
+        );
         Ok((media.file_id, total, middle.bytes))
     })?;
     let path = w.a.file_path(&w.aid, file).await?;
     let whole = tokio::fs::read(&path).await?;
     let from = usize::try_from(total / 2)?;
-    ensure!(whole.len() as u64 == total, "{} of {total} bytes", whole.len());
+    ensure!(
+        whole.len() as u64 == total,
+        "{} of {total} bytes",
+        whole.len()
+    );
     ensure!(
         whole.get(from..from + piece.len()) == Some(&piece[..]),
         "the piece is not that part of the file"

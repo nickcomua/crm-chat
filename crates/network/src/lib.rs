@@ -622,10 +622,16 @@ pub trait Network: MaybeSendSync {
         false
     }
 
-    /// Bold, spoilers and other formatting in text, both ways
+    /// Bold and other formatting in text, both ways
     /// (`formatting`).
     fn formatting(&self) -> bool {
         false
+    }
+
+    /// Text hidden until it is tapped, both ways (`spoilers`): with
+    /// formatting, where the network has a mark for it.
+    fn spoilers(&self) -> bool {
+        self.formatting() && matches!(self.markup(), Markup::Telegram | Markup::Discord)
     }
 
     /// The marks for formatting in the texts it sends. A network whose

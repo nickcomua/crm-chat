@@ -644,28 +644,10 @@ pub async fn background_stops(w: &mut World, a: Args) -> Result<()> {
     Ok(())
 }
 
-/// Whether a message mentions A.
-fn mentions_a(w: &World, m: &Message) -> bool {
-    let mention = &w.run.config.mention;
-    m.entities
-        .iter()
-        .any(|e| matches!(e.kind, EntityKind::Mention | EntityKind::MentionName { .. }))
-        || (!mention.is_empty() && m.text.contains(mention.as_str()))
-}
-
 pub async fn unread_mention(w: &mut World, a: Args, present: bool) -> Result<()> {
-    // `ChatPreview` has no mention count: the unread messages are looked at.
     let chat = a.chat(0)?;
     check!(!present, a.bound(), {
-        let row = w.row(&chat).await?;
-        let history = w.history(&row.id).await?;
-        let unread = usize::try_from(row.unread).unwrap_or(0);
-        let found = history
-            .iter()
-            .rev()
-            .filter(|m| !m.outgoing)
-            .take(unread)
-            .any(|m| mentions_a(w, m));
+        let found = w.row(&chat).await?.mentions > 0;
         ensure!(
             found == present,
             "{chat} shows {}unread mention",

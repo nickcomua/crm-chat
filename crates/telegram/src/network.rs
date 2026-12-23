@@ -51,10 +51,10 @@ use crm_chat_network::{
     EditChat, EditFolders, Edits, Effects, Error, FilePiece, Forums, Forwards, Gifs, GroupAdmin,
     GroupMembers, Hashtags, InviteLinks, Joining, Jump, LinkCards, Listened, LiveLocations,
     Locations, LoginInput, LoginKind, LoginMethod, MarkUnread, MatchContacts, Members, MessagePins,
-    Moderation, Mute, NamePeople, Network, OnlineStatus, OwnBio, OwnPhotos, People, PinChats, Polls,
-    Posts, ProfilePhotos, Profiles, QuickReaction, Readers, Related, Resend, Result, SavedMessages,
-    SavedTopics, Scheduling, Search, SecretMedia, SpeechToText, Stickers, Stories, Streaming,
-    Translate, Typing, Unseen, WhoReacted, WriteRules,
+    Moderation, Mute, NamePeople, Network, OnlineStatus, OwnBio, OwnPhotos, People, PinChats,
+    Polls, Posts, ProfilePhotos, Profiles, QuickReaction, Readers, Related, Resend, Result,
+    SavedMessages, SavedTopics, Scheduling, Search, SecretMedia, SpeechToText, Stickers, Stories,
+    Streaming, Translate, Typing, Unseen, WhoReacted, WriteRules,
 };
 
 use crate::Client;
