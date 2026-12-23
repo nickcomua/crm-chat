@@ -780,6 +780,14 @@ channel of its own.
 | `A mutes the topic {text} in the forum {text}` / `the topic {text} in the forum {text} is muted, and the forum is not` | `Forums::set_topic_muted`; `ForumTopic::muted` and the forum's row |
 | `A gives the topic {text} in the forum {text} an icon` / `the topic {text} in the forum {text} has that icon` | `Forums::topic_icons`, `edit_topic`; `TopicInfo::emoji` |
 
+`scenarios/live-only/looks.feature` (`steps/live_looks.rs`):
+
+| Step | Network half |
+|---|---|
+| `A gives {chat} the network's first theme` / `A gives {chat} its usual look` | `ChatThemes::set_chat_theme` with the first of `chat_themes`, or with none |
+| `{chat} has the network's first theme` / `{chat} has its usual look` | `ChatThemes::chat_theme` |
+| `B reads A's note {text}` | `OnlineStatus::status_text` of the chat with A, in B's app |
+
 ## Capability tags
 
 The network half runs a scenario or feature tagged `@late` after the others,
