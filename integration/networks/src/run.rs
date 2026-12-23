@@ -376,13 +376,15 @@ pub async fn prepare(entry: &Entry, root: &Path) -> Result<Vec<Arc<Run>>> {
     } else {
         config
     };
-    // Where people are named by their number (WhatsApp), A's is A's handle.
+    // Where people are named by their number (WhatsApp) or their username
+    // (Discord), A's is A's handle.
     let mut config = config;
     if config.mention.is_empty() && a.mentions() {
         let accounts = a.restore().await?;
         let own = accounts.iter().find(|account| account.id == a_id);
-        if let Some(number) = own.and_then(|account| account.handle.strip_prefix('+')) {
-            config.mention = format!("@{number}");
+        let handle = own.map_or("", |account| account.handle.as_str());
+        if let Some(name) = handle.strip_prefix(['+', '@']) {
+            config.mention = format!("@{name}");
         }
     }
     let elsewhere_id = match &elsewhere {

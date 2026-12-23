@@ -687,26 +687,30 @@ export const appLockSettings = (model: Model, h: H) => {
                   lock.canFingerprint
                     ? h.label
                         .class(
-                          'flex cursor-pointer items-center justify-between gap-3 text-[15px]',
+                          'flex cursor-pointer items-center gap-3 text-[15px]',
                         )
                         .children(
-                          'Open with fingerprint',
                           h.input
+                            .class(
+                              'size-[1.1rem] shrink-0 accent-[var(--tg-primary)]',
+                            )
                             .attrs({ type: 'checkbox' })
                             .prop('checked', stored.fingerprint)
                             .on('change', Message.ToggledFingerprint()),
+                          'Open with fingerprint',
                         )
                     : null,
                   h.label
-                    .class(
-                      'flex cursor-pointer items-center justify-between gap-3 text-[15px]',
-                    )
+                    .class('flex cursor-pointer items-center gap-3 text-[15px]')
                     .children(
-                      'Show names and text in notifications while locked',
                       h.input
+                        .class(
+                          'size-[1.1rem] shrink-0 accent-[var(--tg-primary)]',
+                        )
                         .attrs({ type: 'checkbox' })
                         .prop('checked', stored.showWords === true)
                         .on('change', Message.ToggledLockWords()),
+                      'Show names and text in notifications while locked',
                     ),
                   h.div
                     .class('flex flex-wrap gap-1')
