@@ -34,6 +34,7 @@ import { finderMessages } from './finderSchema'
 import { formattingMessages } from './formattingSchema'
 import { gifMessages } from './gifsSchema'
 import { joinMessages } from './joinLink'
+import { languageMessages } from './languageSchema'
 import { Snooze, laterMessages } from './laterState'
 import { libraryMessages } from './library'
 import { linkCardMessages } from './linkCardSchema'
@@ -179,6 +180,7 @@ export const Message = UiSchema.TaggedEnum({
   ...exportMessages,
   // How the app looks (look.ts).
   ...lookMessages,
+  ...languageMessages,
   // The PIN over the app (appLock.ts).
   ...appLockMessages,
   // What loads by itself (autoLoad.ts).

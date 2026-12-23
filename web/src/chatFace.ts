@@ -76,6 +76,8 @@ export const LinkPreview = Schema.Struct({
   media: Schema.optional(Schema.Array(Media)),
   // The media full width, rather than a small picture beside the text.
   large: Schema.optional(Schema.Boolean),
+  // It can be of the other size too: some pages have one alone.
+  resizable: Schema.optional(Schema.Boolean),
   mediaAbove: Schema.optional(Schema.Boolean),
   aboveText: Schema.optional(Schema.Boolean),
   // The page can be read in the app (articleView.ts).
@@ -584,6 +586,10 @@ export const Presence = UiSchema.TaggedEnum({
   LastMonth: {},
   LongAgo: {},
   Hidden: {},
+  // Nobody's is told, as this account's own is off on the network, or as
+  // whether it is could not be read.
+  Off: {},
+  Unread: {},
 })
 export type Presence = typeof Presence.Type
 
@@ -624,6 +630,10 @@ export const presenceLabel = (
       return 'last seen a long time ago'
     case 'Hidden':
       return ''
+    case 'Off':
+      return 'not shown: your online status is off'
+    case 'Unread':
+      return 'online status could not be read'
   }
 }
 

@@ -205,7 +205,7 @@ export const linkCardBar = (model: Model, chat: Chat, h: Html.H<Message>) => {
       ...(off || !canInChat(model, chat.id, 'linkCardLayout')
         ? []
         : [
-            (card.media ?? []).length === 0
+            card.resizable !== true
               ? null
               : chip(
                   large ? 'Smaller' : 'Larger',

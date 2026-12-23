@@ -11,7 +11,7 @@ use tokio::time::Instant;
 
 use super::list::Reading;
 use super::{local, lock, namespaced, Accounts, ChatKind, Live};
-use crate::presence::{Seen, Told};
+use crate::presence::{Seen, Setting, Told};
 use crate::{Client, Error};
 
 /// The pause before the stream is opened, and before it is opened again,
@@ -35,6 +35,8 @@ struct State {
     /// Whom the page asked for, by the ids messages know them by.
     watched: HashSet<String>,
     seen: HashMap<String, Seen>,
+    /// Why nothing is told of anybody.
+    untold: Option<core::Presence>,
 }
 
 impl State {
@@ -52,8 +54,18 @@ impl State {
             }) => core::Presence::Offline {
                 was_online: i32::try_from(*last).unwrap_or(i32::MAX),
             },
-            _ => core::Presence::Hidden,
+            _ => self.untold.clone().unwrap_or(core::Presence::Hidden),
         }
+    }
+
+    /// How many of those asked for `told` names, and how many are active.
+    fn asked_for(&self, told: &Told) -> (usize, usize) {
+        let named = told
+            .seen
+            .iter()
+            .filter(|seen| self.watched.contains(&seen.user));
+        let active = named.clone().filter(|seen| seen.active).count();
+        (named.count(), active)
     }
 }
 
@@ -118,8 +130,18 @@ async fn wanted(live: &Weak<Live>) -> bool {
 /// One stream, from its opening to its end: an error when it ended without
 /// a word.
 async fn stream(live: &Weak<Live>, client: &Client, on: &mut bool) -> Result<End, Error> {
-    if !*on && client.activity_is_off().await? {
-        return Ok(End::Off);
+    if !*on {
+        let untold = match client.activity_setting().await? {
+            Setting::On => None,
+            Setting::Off => Some(core::Presence::Off),
+            Setting::Unread => Some(core::Presence::Unread),
+        };
+        if let Some(untold) = untold {
+            if let Some(account) = live.upgrade() {
+                account.nobody_told(untold);
+            }
+            return Ok(End::Off);
+        }
     }
     *on = true;
     let Some(activity) = live.upgrade().map(|account| account.activity.clone()) else {
@@ -131,6 +153,7 @@ async fn stream(live: &Weak<Live>, client: &Client, on: &mut bool) -> Result<End
     let mut watching = HashSet::new();
     let mut named = Instant::now();
     let mut any = false;
+    let mut opened = false;
     loop {
         // What is asked for is looked at before each wait: `asked` may have
         // been told of it while this was busy.
@@ -143,12 +166,21 @@ async fn stream(live: &Weak<Live>, client: &Client, on: &mut bool) -> Result<End
         }
         // The gateway takes changes once it has started the stream.
         if stream.started() {
+            if !opened {
+                opened = true;
+                diag!(
+                    "the activity stream opened, telling of this account: {}",
+                    stream.tells()
+                );
+            }
             if online != said {
                 stream.say_active(online).await?;
+                diag!("said to be active: {online}");
                 said = online;
             }
             if !watched.is_empty() && (watched != watching || named.elapsed() > AGAIN) {
                 stream.watch(&watched).await?;
+                diag!("{} people are asked for", watched.len());
                 watching = watched;
                 named = Instant::now();
             }
@@ -168,6 +200,14 @@ async fn stream(live: &Weak<Live>, client: &Client, on: &mut bool) -> Result<End
                 };
                 for told in told {
                     any = true;
+                    let active = told.seen.iter().filter(|seen| seen.active).count();
+                    let (named, there) = lock(&activity.state).asked_for(&told);
+                    diag!(
+                        "told of {} people, {active} active, the whole list: {}; \
+                         of those asked for {named}, {there} active",
+                        told.seen.len(),
+                        told.all
+                    );
                     account.saw(told);
                 }
             }
@@ -179,13 +219,33 @@ async fn stream(live: &Weak<Live>, client: &Client, on: &mut bool) -> Result<End
 }
 
 impl Live {
-    /// The private chat's person, by the id messages know them by.
-    fn person_in(&self, chat: &str) -> Option<String> {
+    /// The private chat's person: their user id, and the id messages know
+    /// them by ("" when the list does not say).
+    fn person_in(&self, chat: &str) -> Option<(String, String)> {
         let overview = lock(&self.overview);
         let mut chats = overview.chats.iter();
         let chat = chats.find(|row| row.id == chat && row.kind != ChatKind::Group)?;
         let person = chat.members.first()?;
-        (!person.interop.is_empty()).then(|| person.interop.clone())
+        Some((person.id.clone(), person.interop.clone()))
+    }
+
+    /// The id messages know someone of a chat by, which a list kept by an
+    /// earlier version lacks: from the chat then, and kept in the list.
+    async fn messaging_id(&self, chat: &str, user: &str) -> String {
+        let Ok(client) = self.client() else {
+            return String::new();
+        };
+        let interop = client.interop_of(chat, user).await.unwrap_or_default();
+        if interop.is_empty() {
+            diag!("who is active: a chat does not say whom to ask for");
+        } else {
+            let mut overview = lock(&self.overview);
+            let members = overview.chats.iter_mut().flat_map(|chat| &mut chat.members);
+            for member in members.filter(|member| member.id == user) {
+                member.interop.clone_from(&interop);
+            }
+        }
+        interop
     }
 
     fn saw(&self, told: Told) {
@@ -214,6 +274,16 @@ impl Live {
             }
         }
         self.tell_status(&changed);
+    }
+
+    /// Nothing will be told of anybody: whoever was asked for shows why.
+    fn nobody_told(&self, why: core::Presence) {
+        let asked: Vec<String> = {
+            let mut state = lock(&self.activity.state);
+            state.untold = Some(why);
+            state.watched.iter().cloned().collect()
+        };
+        self.tell_status(&asked);
     }
 
     fn nobody_active(&self) {
@@ -257,9 +327,20 @@ impl Accounts {
     /// is found out comes as an event.
     pub async fn presence(&self, id: &str, chat_id: &str) -> Result<core::Presence, String> {
         let live = self.live(id).await?;
-        let Some(person) = live.person_in(local(id, chat_id)?) else {
+        let chat = local(id, chat_id)?;
+        let Some((user, mut person)) = live.person_in(chat) else {
             return Ok(core::Presence::Hidden);
         };
+        // Nothing is told of anybody: no need to find out whom to ask for.
+        if let Some(why) = lock(&live.activity.state).untold.clone() {
+            return Ok(why);
+        }
+        if person.is_empty() {
+            person = live.messaging_id(chat, &user).await;
+        }
+        if person.is_empty() {
+            return Ok(core::Presence::Hidden);
+        }
         let mut state = lock(&live.activity.state);
         let known = state.of(&person);
         if state.watched.insert(person) {

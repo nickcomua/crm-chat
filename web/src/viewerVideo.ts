@@ -172,9 +172,9 @@ const MUTED_PATH = 'M4 9.5h3.5L12 5.5v13l-4.5-4H4zM16 9.5l5 5M21 9.5l-5 5'
 // The player fits the viewer's box (its `--tg-viewer-*`, or the screen),
 // and is never smaller than its controls need: a very small video has them
 // under it, not squeezed over its picture. With a mouse there is the volume
-// bar too, and the small window's button.
+// bar too.
 const ROOT =
-  'tg-viewer-video relative flex w-fit min-h-[min(15rem,var(--tg-viewer-h,100dvh))] min-w-[min(18.5rem,var(--tg-viewer-w,100vw))] [@media(hover:hover)]:min-w-[min(29rem,var(--tg-viewer-w,100vw))] max-h-[var(--tg-viewer-h,100dvh)] max-w-[var(--tg-viewer-w,100vw)] items-center justify-center outline-none select-none [-webkit-tap-highlight-color:transparent]'
+  'tg-viewer-video relative flex w-fit min-h-[min(15rem,var(--tg-viewer-h,100dvh))] min-w-[min(22rem,var(--tg-viewer-w,100vw))] [@media(hover:hover)]:min-w-[min(29rem,var(--tg-viewer-w,100vw))] max-h-[var(--tg-viewer-h,100dvh)] max-w-[var(--tg-viewer-w,100vw)] items-center justify-center outline-none select-none [-webkit-tap-highlight-color:transparent]'
 const VIDEO =
   'tg-viewer-media block max-h-[var(--tg-viewer-h,100dvh)] max-w-[var(--tg-viewer-w,100vw)] object-contain'
 const BIG_PLAY =
@@ -193,7 +193,7 @@ const SEEK = [
   '[&::-moz-range-track]:h-1 [&::-moz-range-track]:rounded-full [&::-moz-range-track]:[background:var(--tg-seek,rgba(255,255,255,0.22))]',
   '[&::-moz-range-thumb]:size-3.5 [&::-moz-range-thumb]:rounded-full [&::-moz-range-thumb]:border-0 [&::-moz-range-thumb]:bg-white',
 ].join(' ')
-const ROW = 'flex items-center gap-1'
+const ROW = 'flex items-center gap-1 max-[350px]:gap-0'
 const BUTTON =
   'flex size-10 shrink-0 cursor-pointer items-center justify-center rounded-full border-0 bg-transparent p-0 text-white hover:bg-white/15'
 const TIME =

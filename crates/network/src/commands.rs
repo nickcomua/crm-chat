@@ -174,6 +174,7 @@ pub const COMMANDS: &[&str] = &[
     "set_topic_closed",
     "set_topic_pinned",
     "set_topic_muted",
+    "count_online",
 ];
 
 /// The page's arguments.
@@ -986,6 +987,11 @@ async fn call(n: &dyn Network, command: &str, a: &Args<'_>) -> Result<Value> {
                 .set_topic_muted(&a.id()?, &a.chat()?, a.req("topicId")?, a.req("muted")?)
                 .await?,
         ),
+        "count_online" => json(
+            has(n.profiles(), v::PROFILE)?
+                .count_online(&a.id()?, &a.chat()?, a.req("on")?)
+                .await?,
+        ),
         "story_audience" => json(
             has(n.own_stories(), v::POST_STORIES)?
                 .story_audience(&a.id()?)
@@ -1036,6 +1042,7 @@ mod tests {
             "keep": true,
             "event": "1",
             "come": true,
+            "on": true,
             "thread": {"name": "Lunch"},
             "status": {"kind": "away", "text": ""},
             "device": "d",

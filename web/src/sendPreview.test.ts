@@ -193,6 +193,23 @@ test('photos picked to go as files, covered or with a timer are sent so', () => 
   }).pipe(Effect.scoped, Effect.runSync)
 })
 
+test('a picture is not offered as a file where it would be shown as one', () => {
+  Effect.gen(function* () {
+    const s = yield* Story.make(App, {})
+    s.given(openOn('discord'))
+      .send(Message.OpenedSendPreview({ chatId: 'a:1', items: items([photo]) }))
+      .send(Message.ChoseSendHow({ how: { ...plainHow, asFile: true } }))
+      .send(Message.ClickedSendFiles())
+    expect(argsOf(s, 'SendMedia')).toMatchObject([{ kind: 'photo' }])
+    s.resolve(DropPictures, Message.CompletedQuietly())
+      .resolve(LookAtOutgoing, Message.SawOutgoing({ id: '' }))
+      .resolve(
+        SendMedia,
+        Message.FailedSend({ id: 'a:1', text: '', error: 'test' }),
+      )
+  }).pipe(Effect.scoped, Effect.runSync)
+})
+
 test('a network without albums gets the photos one by one, as one batch', () => {
   Effect.gen(function* () {
     const s = yield* Story.make(App, {})

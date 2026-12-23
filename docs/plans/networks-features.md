@@ -28,7 +28,7 @@ only the next login shows. Every "yes" in its rows is *unverified* until then
 | Discord | mute | yes, checked live (muted, unmuted, seen from a fresh login): the DM's notification override, as the web client sets it |
 | Discord | pinChats | later: Discord's private-channel ordering is client-side only; would be this device's own |
 | Discord | markUnread | yes, checked live: a manual ack just before the newest message, as the web client's "Mark Unread" |
-| Discord | requests | later: incoming friend requests are listed by `people_asking`; message requests (spam inbox) are not modelled yet |
+| Discord | requests | yes, on the mock only: message requests, accepted or refused (a live check needs a stranger). Friend requests are listed by `people_asking` |
 | Discord | groupAdmin | yes (was there): group DMs |
 | Discord | people | yes: find among friends and known users, profile, add friend / accept / decline / cancel / remove, block / unblock, open a DM. Friend requests are sent only on a tap, as the web client sends them (`PUT /users/@me/relationships/{id}` with its "User Profile" context). Checked live: the profile popout. Not checked live: friend requests and blocking (the spare accounts are already friends; unfriending them to test was not worth the account-flag risk) |
 | Discord | matchContacts | no: Discord's contact sync is phone-app only and a known account-flag trigger |
@@ -36,7 +36,7 @@ only the next login shows. Every "yes" in its rows is *unverified* until then
 | Discord | stories | no: Discord has none |
 | Discord | posts | no: Discord has none |
 | Discord | typing, edit, delete, forward, polls | yes (were there) |
-| Discord | presence | later: needs the gateway's presence events wired to the page |
+| Discord | presence | yes, checked live both ways; an account goes offline at once only after a normal close of the connection |
 | Signal | deleteChat | later: a linked device deletes through a sync message (DeleteForMe), not built yet |
 | Signal | archive, mute, pinChats, markUnread | later: kept in Signal's storage service, which presage does not write yet |
 | Signal | requests | later: message requests need the profile-sharing state presage does not expose |
@@ -473,6 +473,37 @@ each after its fix. No security check.
 - Discord changes one's picture only from a session that is connected to its
   gateway; one that only calls the REST API is answered "Unknown Session".
 
+The features added since were run live the same day, in small blocks with pauses:
+search, formatting, mentions, silent messages, GIFs, notes on people, own
+status, pictures, the list of the blocked, one file of several taken away, and
+others. Each scenario passes; 13 of the first 39 did so only after a fix. No
+captcha and no refused login. What the live runs found in the app, all mended:
+
+- A group DM never showed that a message names the account: Discord counts
+  every message of a DM as a mention.
+- An app that ended without a goodbye left the account shown as online.
+- A group's new picture, and a friend's, were not learned while running.
+- A silent message was not marked as one when received.
+- Right after a restart, what is known of a person (a note on them, say) was
+  asked for before the connection stood, and was missing.
+- Discord finds a new message late, by half a minute or more, and refuses
+  searches that come too often.
+
+Not tried, as the test accounts share no server and none is to be made: a
+server's rules, moderation, invites, nicknames, emoji and threads. No scenario
+covers bots' buttons and commands, message requests or server events.
+
+Later that day the 41 scenarios that the new features made possible were
+started in blocks. No security check. What failed was mended and run again,
+and passed, except:
+
+- the two about mentions in a group DM: the app never showed "@" for one
+  (6d28f748), not run live since;
+- "The blocked are listed and let go", kept for last, as it ends a friendship.
+
+What stays on the mock only, and why: `other-networks-gaps.md`, "Discord: on
+the mock only".
+
 ### Messenger, live on 2026-12-23
 
 One full run, all in the encrypted chat of the spare accounts, then only the
@@ -509,3 +540,8 @@ security check came.
   picture, and a message sent while the network was lost goes out once.
 - Not checked: posts (B has none) and a bio with words in it (both accounts'
   are empty, and Instagram's cannot be set here).
+
+The features added on 2026-12-23 were tried the same day, each once, and once
+more where the cause had changed. The runs stopped for the day at the second
+call Instagram refused; no security check came. Item by item:
+`other-networks-gaps.md`, "Instagram: what the live runs showed".

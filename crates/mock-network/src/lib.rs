@@ -133,6 +133,7 @@
 //! | `refuse_send` | `{times?: 1, error?, atOnce?: false}` | `{}`: the network says no to A's next `times` sends; `atOnce`: as an error of the send, whichever network it is |
 //! | `slow_send` | `{seconds, times?: 1}` | `{}`: A's next `times` sends take that long to reach the network; an app that closes meanwhile never sent them |
 //! | `refuse` | `{what: "edit"\|"delete"\|"pin"\|"react"\|"bio"\|"button"\|"task"\|"speech"\|"media"\|"search"\|…, error?}` | `{}`: the same for A's next edit, deletion, pin, reaction or own bio, or a setting (`settings.rs`) |
+//! | `add_pack` | `{pack?: "test_pack"}` | `{}`: A has the sticker pack |
 //! | `protect` | `{chat, on?: true}` | `{}`: the chat's messages may not be forwarded |
 //! | `carriage` | `{chat, carriage?: "Rcs"\|"Sms"\|"Mms", noReplies?}` | `{}`: the way the chat's messages go, and whether its sender takes answers (`carriage.rs`) |
 //! | `rcs` | `{on}` | `{}`: RCS is on on the phone, or off (`carriage.rs`) |

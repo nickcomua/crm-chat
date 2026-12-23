@@ -35,6 +35,7 @@ import {
   panelSelect,
 } from './panelParts'
 import { hashOf, newCode, newHashes, plainCode, waitAfter } from './pinHash'
+import { english, t } from './words'
 
 type H = Html.H<Message>
 type Step = Component.Step<Model, Message, never>
@@ -204,7 +205,9 @@ const isPin = (pin: string): boolean => /^\d{4,12}$/u.test(pin)
 
 const minutes = (ms: number): string => {
   const seconds = Math.ceil(ms / 1000)
-  return seconds < 60 ? `${seconds} s` : `${Math.ceil(seconds / 60)} min`
+  return seconds < 60
+    ? t('{count} s', { count: seconds })
+    : t('{count} min', { count: Math.ceil(seconds / 60) })
 }
 
 const tries = ($: Step, written: AppLock['entry'], recovery: boolean): Step => {
@@ -260,9 +263,9 @@ export const appLockUpdates = {
       return tries($, pin, false)
     }
     return !isPin(Redacted.value(pin))
-      ? withLock($, { note: 'A PIN is 4 to 12 digits.' })
+      ? withLock($, { note: t('A PIN is 4 to 12 digits.') })
       : Redacted.value(pin) !== Redacted.value(again)
-        ? withLock($, { note: 'The two are not the same.' })
+        ? withLock($, { note: t('The two are not the same.') })
         : withLock($, { busy: true, note: '' }).run(MakeLock.make({ pin }))
   },
   // Not kept before the code was written down: closing the page now leaves
@@ -331,16 +334,24 @@ export const appLockUpdates = {
     if (waits) {
       return withLock($, {
         ...idle,
-        note: `Too many wrong tries. Wait ${minutes(stored.value.waitUntil - at)}.`,
+        note: t('Too many wrong tries. Wait {time}.', {
+          time: minutes(stored.value.waitUntil - at),
+        }),
       })
     }
     const wrong = stored.value.wrong + 1
     const wait = waitAfter(wrong)
-    const what = locked && recovering ? 'code' : 'PIN'
+    const what =
+      locked && recovering
+        ? t('That is not the code.')
+        : t('That is not the PIN.')
     return store(
       withLock($, {
         ...idle,
-        note: `That is not the ${what}.${wait === 0 ? '' : ` Wait ${minutes(wait)} before the next try.`}`,
+        note:
+          wait === 0
+            ? what
+            : `${what} ${t('Wait {time} before the next try.', { time: minutes(wait) })}`,
       }),
       Option.some({
         ...stored.value,
@@ -494,15 +505,21 @@ export const lockScreen = (model: Model, h: H) => {
     .class(
       'tg-lock fixed inset-0 z-200 flex flex-col items-center justify-center gap-4 bg-tg-panel p-6 text-tg-text',
     )
-    .attrs({ role: 'dialog', 'aria-modal': 'true', 'aria-label': 'App locked' })
+    .attrs({
+      role: 'dialog',
+      'aria-modal': 'true',
+      'aria-label': t('App locked'),
+    })
     .children(
-      h.h1.class('m-0 text-[22px] font-semibold').children('Locked'),
+      h.h1.class('m-0 text-[22px] font-semibold').children(t('Locked')),
       lock.broken
         ? h.p
             .class('m-0 max-w-[24rem] text-center text-[15px]')
             .attr('role', 'alert')
             .children(
-              'The saved lock cannot be read, so the app stays shut. Nothing was deleted. The only way in is to delete the app’s data on this device yourself: that logs it out, and what is only here, such as kept deleted messages, is lost.',
+              t(
+                'The saved lock cannot be read, so the app stays shut. Nothing was deleted. The only way in is to delete the app’s data on this device yourself: that logs it out, and what is only here, such as kept deleted messages, is lost.',
+              ),
             )
         : h.div
             .key(recovering ? 'recovery' : 'pin')
@@ -511,7 +528,7 @@ export const lockScreen = (model: Model, h: H) => {
               h.label
                 .class('flex flex-col gap-1 text-[13px] text-tg-muted')
                 .children(
-                  recovering ? 'Recovery code' : 'PIN',
+                  recovering ? t('Recovery code') : t('PIN'),
                   h.input
                     .class(
                       'block w-full rounded-lg border-2 border-tg-border bg-transparent px-3 py-2 text-center text-[20px] text-tg-text outline-none focus:border-tg-primary',
@@ -537,24 +554,26 @@ export const lockScreen = (model: Model, h: H) => {
                     ),
                 ),
               panelNote(lock.note, h),
-              panelButton('Unlock', Message.TriedLock(), lock.busy, h),
+              panelButton(t('Unlock'), Message.TriedLock(), lock.busy, h),
               fingerprint
                 ? panelButton(
-                    'Use fingerprint',
+                    t('Use fingerprint'),
                     Message.AskedFingerprint(),
                     lock.busy,
                     h,
                   )
                 : null,
               panelButton(
-                recovering ? 'Use the PIN' : 'Forgot the PIN?',
+                recovering ? t('Use the PIN') : t('Forgot the PIN?'),
                 Message.ToggledRecovery(),
                 lock.busy,
                 h,
               ),
               recovering
                 ? panelHint(
-                    'The code was shown when the lock was made. It opens the app and takes the lock away; nothing is deleted. Without the PIN and the code the only way left is to delete the app’s data on this device yourself: that logs it out, and what is only here, such as kept deleted messages, is lost.',
+                    t(
+                      'The code was shown when the lock was made. It opens the app and takes the lock away; nothing is deleted. Without the PIN and the code the only way left is to delete the app’s data on this device yourself: that logs it out, and what is only here, such as kept deleted messages, is lost.',
+                    ),
                     h,
                   )
                 : null,
@@ -563,11 +582,11 @@ export const lockScreen = (model: Model, h: H) => {
 }
 
 const idles: ReadonlyArray<readonly [string, string]> = [
-  ['0', 'As soon as I leave the app'],
-  ['1', 'After 1 minute'],
-  ['5', 'After 5 minutes'],
-  ['60', 'After 1 hour'],
-  ['-1', 'Only at the start and by hand'],
+  ['0', english('As soon as I leave the app')],
+  ['1', english('After 1 minute')],
+  ['5', english('After 5 minutes')],
+  ['60', english('After 1 hour')],
+  ['-1', english('Only at the start and by hand')],
 ]
 
 const secretField = (
@@ -596,9 +615,9 @@ export const appLockSettings = (model: Model, h: H) => {
   return h.section
     .key('app-lock')
     .class('flex flex-col gap-2 px-3 py-2')
-    .attrs({ 'aria-label': 'App lock' })
+    .attrs({ 'aria-label': t('App lock') })
     .children(
-      panelHeading('App lock', h),
+      panelHeading(t('App lock'), h),
       code !== undefined
         ? h.div
             .key('code')
@@ -607,21 +626,23 @@ export const appLockSettings = (model: Model, h: H) => {
               h.p
                 .class('m-0 text-[15px]')
                 .children(
-                  'Write this recovery code down and keep it away from this device. It is the only way in when you forget the PIN, and it is not shown again.',
+                  t(
+                    'Write this recovery code down and keep it away from this device. It is the only way in when you forget the PIN, and it is not shown again.',
+                  ),
                 ),
               h.p
                 .class(
                   'tg-lock-code m-0 text-center font-mono text-[17px] select-text',
                 )
-                .attrs({ 'aria-label': 'Recovery code' })
+                .attrs({ 'aria-label': t('Recovery code') })
                 .children(Redacted.value(code)),
               panelButton(
-                'I wrote it down, turn the lock on',
+                t('I wrote it down, turn the lock on'),
                 Message.WroteDownCode(),
                 false,
                 h,
               ),
-              panelButton('Cancel', Message.RemovedLock(), false, h),
+              panelButton(t('Cancel'), Message.RemovedLock(), false, h),
             )
         : lock.form !== 'None'
           ? h.div
@@ -629,26 +650,26 @@ export const appLockSettings = (model: Model, h: H) => {
               .class('flex flex-col gap-2')
               .children(
                 secretField(
-                  lock.form === 'New' ? 'New PIN' : 'PIN',
+                  lock.form === 'New' ? t('New PIN') : t('PIN'),
                   'pin',
                   lock,
                   h,
                 ),
                 lock.form === 'New'
-                  ? secretField('New PIN again', 'again', lock, h)
+                  ? secretField(t('New PIN again'), 'again', lock, h)
                   : null,
                 panelNote(lock.note, h),
                 h.div
                   .class('flex justify-end gap-1')
                   .children(
                     panelButton(
-                      'Cancel',
+                      t('Cancel'),
                       Message.OpenedLockForm({ form: 'None' }),
                       lock.busy,
                       h,
                     ),
                     panelButton(
-                      lock.form === 'New' ? 'Save PIN' : 'Turn off',
+                      lock.form === 'New' ? t('Save PIN') : t('Turn off'),
                       Message.SavedLock(),
                       lock.busy,
                       h,
@@ -661,11 +682,13 @@ export const appLockSettings = (model: Model, h: H) => {
                 .class('flex flex-col items-start gap-1')
                 .children(
                   panelHint(
-                    'A PIN keeps out someone who picks up this device. It does not encrypt the files on it, and while it is locked, notifications say only that there is a new message.',
+                    t(
+                      'A PIN keeps out someone who picks up this device. It does not encrypt the files on it, and while it is locked, notifications say only that there is a new message.',
+                    ),
                     h,
                   ),
                   panelButton(
-                    'Set a PIN',
+                    t('Set a PIN'),
                     Message.OpenedLockForm({ form: 'New' }),
                     false,
                     h,
@@ -677,9 +700,11 @@ export const appLockSettings = (model: Model, h: H) => {
                 .children(
                   panelSelect(
                     {
-                      label: 'Lock',
+                      label: t('Lock##when'),
                       value: String(stored.idle),
-                      options: idles,
+                      options: idles.map(
+                        ([id, name]) => [id, t(name)] as const,
+                      ),
                     },
                     value => Message.ChoseLockIdle({ idle: Number(value) }),
                     h,
@@ -697,7 +722,7 @@ export const appLockSettings = (model: Model, h: H) => {
                             .attrs({ type: 'checkbox' })
                             .prop('checked', stored.fingerprint)
                             .on('change', Message.ToggledFingerprint()),
-                          'Open with fingerprint',
+                          t('Open with fingerprint'),
                         )
                     : null,
                   h.label
@@ -710,14 +735,14 @@ export const appLockSettings = (model: Model, h: H) => {
                         .attrs({ type: 'checkbox' })
                         .prop('checked', stored.showWords === true)
                         .on('change', Message.ToggledLockWords()),
-                      'Show names and text in notifications while locked',
+                      t('Show names and text in notifications while locked'),
                     ),
                   h.div
                     .class('flex flex-wrap gap-1')
                     .children(
-                      panelButton('Lock now', Message.LockedApp(), false, h),
+                      panelButton(t('Lock now'), Message.LockedApp(), false, h),
                       dangerButton(
-                        'Turn the lock off',
+                        t('Turn the lock off'),
                         Message.OpenedLockForm({ form: 'Remove' }),
                         false,
                         h,

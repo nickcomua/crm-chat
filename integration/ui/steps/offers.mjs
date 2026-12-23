@@ -258,7 +258,11 @@ export const offersSteps = [
         const sample = await w.world('sample', { kind: 'photo' })
         const paths = ['one', 'two'].map(name => join(w.options.profile, `${name}-${sample.name}`))
         for (const path of paths) await writeFile(path, Buffer.from(sample.data, 'base64'))
-        await attachFiles(w.page, paths)
+        await attachFiles(w.page, paths, { send: false })
+        const preview = w.page.locator('.tg-send-preview')
+        await preview.getByRole('button', { name: 'Send', exact: true }).waitFor({ timeout: DEFAULT })
+        one('sending a picture as a file', (await preview.getByRole('checkbox', { name: 'Send as a file, nothing made smaller' }).count()) > 0, 'pictureFiles')
+        await preview.getByRole('button', { name: 'Send', exact: true }).click()
         const sent = await eventually(DEFAULT, async () => {
           const mine = (await w.thread()).messages.filter(m => m.mine && m.media.some(kind => kind === 'photo' || kind === 'album'))
           const album = mine.some(m => m.media.includes('album'))
