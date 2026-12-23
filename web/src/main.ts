@@ -93,6 +93,12 @@ import { makeLivePolls } from './livePolls'
 import { Login, LoginKeys, LoginMethod } from './login'
 import { loginCancels, loginScreen } from './loginView'
 import { isLottie } from './lottie'
+import { MediaEditorState } from './mediaEditor'
+import {
+  mediaEditorBack,
+  mediaEditorDialog,
+  mediaEditorUpdates,
+} from './mediaEditorView'
 import { urlOf } from './mediaFacts'
 import { mediaViewer, viewerItems } from './mediaView'
 import { AudioTrack, Message, Secret } from './message'
@@ -245,6 +251,8 @@ export const Model = Schema.Struct({
   // with their caption (sendPreviewView.ts).
   camera: CameraState,
   sendPreview: SendPreviewState,
+  // A photo or video of them being edited (mediaEditorView.ts).
+  mediaEditor: MediaEditorState,
   // The music library (library.ts).
   library: LibraryState,
   // Polls: ticks before Vote, the new-poll dialog (pollView.ts).
@@ -3829,6 +3837,7 @@ export const update = AppDef.update({
   // sendPreviewView.ts).
   ...Camera.cameraUpdates(previewFiles),
   ...SendPreview.sendPreviewUpdates(sendFiles),
+  ...mediaEditorUpdates,
   // The music library (libraryUpdates.ts).
   ...Library.libraryUpdates({
     openChat: openChatStep,
@@ -6707,6 +6716,7 @@ export const initialModel: Model = {
   attachMenu: Option.none(),
   camera: Option.none(),
   sendPreview: Option.none(),
+  mediaEditor: Option.none(),
   library: initialLibrary,
   polls: initialPolls,
   places: initialPlaces,
@@ -7031,8 +7041,9 @@ export const backMessage = (model: Model): Option.Option<Message> => {
   if (Option.isSome(model.recording)) {
     return Option.some(Message.ClickedCancelRecording())
   }
-  const overChat = Option.orElse(SendPreview.sendPreviewBack(model), () =>
-    Camera.cameraBack(model),
+  const overChat = mediaEditorBack(model).pipe(
+    Option.orElse(() => SendPreview.sendPreviewBack(model)),
+    Option.orElse(() => Camera.cameraBack(model)),
   )
   if (Option.isSome(overChat)) {
     return overChat
@@ -7135,6 +7146,7 @@ export const view = (h: Html.H<Message>, model: Model) =>
             Overlays.noticeToast(model, h),
             Camera.cameraDialog(model, h),
             SendPreview.sendPreviewDialog(model, h),
+            mediaEditorDialog(model, h),
             libraryDialog(model, h),
             Polls.pollDialog(model, h),
             Polls.stopPollDialog(model, h),

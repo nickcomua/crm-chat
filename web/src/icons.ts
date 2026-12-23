@@ -543,3 +543,16 @@ export const networkIcon = <Message>(
       ),
     )
 }
+
+export const pencilIcon = <Message>(h: Html.H<Message>) =>
+  strokeIcon(h, 'M4 20l1-4.5L16 4.5l3.5 3.5L8.5 19 4 20zM13.5 7l3.5 3.5')
+
+/** A quarter turn clockwise. */
+export const turnIcon = <Message>(h: Html.H<Message>) =>
+  strokeIcon(h, 'M19.5 12a7.5 7.5 0 1 1-2.2-5.3L19.5 9M19.5 4v5h-5')
+
+export const mirrorIcon = <Message>(h: Html.H<Message>) =>
+  strokeIcon(h, 'M12 3v18M9 7v10H3.5zM15 7v10h5.5z')
+
+export const undoIcon = <Message>(h: Html.H<Message>) =>
+  strokeIcon(h, 'M8.5 5L4 9.5 8.5 14M4 9.5h10a5.5 5.5 0 0 1 0 11h-3')

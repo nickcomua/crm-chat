@@ -27,6 +27,7 @@ import { Snooze, laterMessages } from './laterState'
 import { libraryMessages } from './library'
 import { linkMediaMessages } from './linkMedia'
 import { LoginMethod } from './login'
+import { mediaEditorMessages } from './mediaEditor'
 import { messageInfoMessages } from './messageInfo'
 import { Network, ReportedFeatures } from './networks'
 import { outgoingKey } from './outgoingSchema'
@@ -76,6 +77,8 @@ export const Message = UiSchema.TaggedEnum({
   // The camera (camera.ts), and the files about to be sent (sendPreview.ts).
   ...cameraMessages,
   ...sendPreviewMessages,
+  // The media editor (mediaEditor.ts).
+  ...mediaEditorMessages,
   // The music library (library.ts), and the system's media buttons
   // (nowPlaying.ts).
   ...libraryMessages,
