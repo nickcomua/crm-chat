@@ -908,6 +908,25 @@ pub trait Joining: MaybeSendSync {
         true
     }
 
+    /// Whether a channel has invite links of its own, which say what they
+    /// lead to before anyone joins (`channelInvites`). Without them its one
+    /// link opens it.
+    fn channel_invites(&self) -> bool {
+        self.public_channels()
+    }
+
+    /// Whether a channel's owner makes a follower an admin at once, who may
+    /// post then (`channelAdmins`).
+    fn channel_admins(&self) -> bool {
+        self.public_channels()
+    }
+
+    /// Whether photos, videos and files can be posted in a channel
+    /// (`channelMedia`), not only words.
+    fn channel_media(&self) -> bool {
+        self.public_channels()
+    }
+
     async fn membership(&self, id: &str, chat_id: &str) -> Result<Membership>;
 
     /// What a link in a message opens: a chat, a message, an invite.

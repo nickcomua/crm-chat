@@ -348,6 +348,9 @@ impl WhatsApp {
     /// Deletes a chat on every device of the account; a group is left
     /// first. The other side keeps theirs.
     pub async fn delete_chat(&self, chat_id: &str) -> Result<(), Error> {
+        if crate::channels::is(chat_id) {
+            return self.unfollow(chat_id).await;
+        }
         let client = self.ready_client().await?;
         let jid = parse_chat(chat_id)?;
         if ids::chat_kind(&jid, &self.inner.own().jids()) == Some(ChatKind::Group) {
@@ -372,6 +375,11 @@ impl WhatsApp {
     /// Empties a chat on every device of the account; it stays in the list,
     /// and the other side keeps theirs. What others deleted before is kept.
     pub async fn clear_chat(&self, chat_id: &str) -> Result<(), Error> {
+        if crate::channels::is(chat_id) {
+            return Err(Error::Unsupported(
+                "A channel's posts are WhatsApp's to keep: they cannot be cleared".into(),
+            ));
+        }
         let client = self.ready_client().await?;
         let target = self.app_state_jid(&client, chat_id).await?;
         let newest = self
@@ -396,6 +404,11 @@ impl WhatsApp {
     /// Mutes a chat for so many seconds from now, on every device of the
     /// account.
     pub async fn mute_for(&self, chat_id: &str, seconds: u32) -> Result<(), Error> {
+        if crate::channels::is(chat_id) {
+            return Err(Error::Unsupported(
+                "WhatsApp mutes a channel for good or not at all".into(),
+            ));
+        }
         let client = self.ready_client().await?;
         let target = self.app_state_jid(&client, chat_id).await?;
         let until = now() + i64::from(seconds);

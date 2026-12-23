@@ -291,9 +291,7 @@ pub(crate) fn preview(account: &str, chat: &model::Chat) -> core::ChatPreview {
         carriage: None,
         read_inbox: String::new(),
         reactions: 0,
-        closed: chat
-            .closed
-            .or((chat.kind == model::ChatKind::Channel).then_some(core::Closed::AdminsOnly)),
+        closed: chat.closed,
         badge: None,
         sim: None,
     }
@@ -305,7 +303,7 @@ pub(crate) fn account_of(id: &str, whatsapp: &WhatsApp) -> Option<core::Account>
         .chats()
         .unwrap_or_default()
         .into_iter()
-        .filter(|chat| !chat.is_community)
+        .filter(model::Chat::listed)
         .map(|chat| core::Chat {
             id: namespaced(id, &chat.id),
             title: chat.title,
@@ -512,6 +510,9 @@ impl Live {
             edited: message.edited,
             earlier: message.earlier.clone(),
             reactions: reactions(&message.reactions),
+            views: message
+                .views
+                .map(|views| i32::try_from(views).unwrap_or(i32::MAX)),
             poll: message.poll.clone(),
             location: message.location.clone(),
             link_preview,
@@ -526,7 +527,7 @@ impl Live {
 
     fn preview_of(&self, chat_id: &str) -> Option<core::LiveEvent> {
         let chat = self.whatsapp.chat(chat_id).ok()?;
-        (!chat.is_community).then(|| core::LiveEvent::Preview {
+        chat.listed().then(|| core::LiveEvent::Preview {
             preview: preview(&self.id, &chat),
         })
     }
@@ -705,6 +706,15 @@ impl Live {
                 reactions: reactions(&list),
                 comments: None,
             }],
+            Update::Views {
+                chat_id,
+                message_id,
+                views,
+            } => vec![core::LiveEvent::Views {
+                chat_id: namespaced(id, &chat_id),
+                message_id,
+                views: i32::try_from(views).unwrap_or(i32::MAX),
+            }],
             // Ticks follow the chat's `readOutbox`; the other side playing a
             // voice message shows on the message itself.
             Update::Receipt {
@@ -723,12 +733,12 @@ impl Live {
                 message_ids,
             } => opened(id, &chat_id, message_ids).collect(),
             Update::Chat { chat } => {
-                if chat.is_community {
-                    Vec::new()
-                } else {
+                if chat.listed() {
                     vec![core::LiveEvent::Preview {
                         preview: preview(id, &chat),
                     }]
+                } else {
+                    Vec::new()
                 }
             }
             Update::ChatRemoved { .. } => Vec::new(),
@@ -753,7 +763,7 @@ impl Live {
                 .chats()
                 .unwrap_or_default()
                 .iter()
-                .filter(|chat| !chat.is_community)
+                .filter(|chat| chat.listed())
                 .map(|chat| core::LiveEvent::Preview {
                     preview: preview(id, chat),
                 })
@@ -1164,7 +1174,7 @@ impl Accounts {
             .chats()
             .map_err(|error| error.to_string())?
             .iter()
-            .filter(|chat| !chat.is_community)
+            .filter(|chat| chat.listed())
             .map(|chat| preview(id, chat))
             .collect())
     }
@@ -1179,6 +1189,9 @@ impl Accounts {
     ) -> Result<Vec<core::Message>, String> {
         let live = self.live(id).await?;
         let chat = local(id, chat_id)?;
+        if before.is_none() && crate::channels::is(chat) {
+            live.whatsapp.open_channel(chat).await;
+        }
         let limit = if before.is_some() {
             OLDER_PAGE
         } else {
@@ -2132,7 +2145,7 @@ mod tests {
             archived: false,
             muted: false,
             community: None,
-            is_community: false,
+            hidden: false,
             draft: "soon".into(),
             read_outbox: 1_699_999_000,
             receipt: model::Receipt::Delivered,

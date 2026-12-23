@@ -333,7 +333,7 @@ Accessor, then trait, then name. The names in **bold** are the page's
 | `custom_emojis` | `CustomEmojis` | `customEmoji` |
 | `forums` | `Forums` | `forums` |
 | `comments` | `Comments` | `comments` |
-| `joining` | `Joining` (`set_public_name` too: a public name, unsupported by default) | `invites`; `join` with `public_channels` |
+| `joining` | `Joining` (`set_public_name` too: a public name, unsupported by default) | `invites`; `join` with `public_channels`, and with it `channelInvites`, `channelAdmins`, `channelMedia` unless the network says no |
 | `group_admin` | `GroupAdmin` (`own_user_id`, `create_group`, `leave_group`, `delete_group`, `deletes_groups`) | `groupAdmin` |
 | `profiles` | `Profiles` (`set_username` too, unsupported by default) | `profile` |
 | `saved` | `SavedMessages` | **`savedMessages`** |

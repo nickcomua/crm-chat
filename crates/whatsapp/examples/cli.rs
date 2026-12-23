@@ -468,8 +468,8 @@ fn chat_line(chat: &Chat) -> String {
     if chat.unread > 0 || chat.marked_unread {
         flags.push(format!("{} unread", chat.unread));
     }
-    if chat.is_community {
-        flags.push("community".to_owned());
+    if !chat.listed() {
+        flags.push("in no list".to_owned());
     }
     if let Some(community) = &chat.community {
         flags.push(format!("in {community}"));

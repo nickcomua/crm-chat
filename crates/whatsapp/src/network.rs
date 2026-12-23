@@ -1482,12 +1482,32 @@ impl Joining for Accounts {
         crate::rooms::HOSTS
     }
 
-    fn public_channels(&self) -> bool {
+    fn channel_invites(&self) -> bool {
         false
     }
 
-    async fn join_chat(&self, _: &str, _: &str) -> Result<Joined> {
-        Err(Error::new("A WhatsApp group is joined by its invite link"))
+    fn channel_admins(&self) -> bool {
+        false
+    }
+
+    fn channel_media(&self) -> bool {
+        false
+    }
+
+    fn makes_channels(&self) -> bool {
+        true
+    }
+
+    /// A channel is public from the start, by a link of WhatsApp's.
+    async fn set_public_name(&self, id: &str, chat_id: &str, _: &str) -> Result<String> {
+        if !crate::channels::is(chat_id) {
+            return Err(Error::new("A WhatsApp group has no public name"));
+        }
+        Ok(Accounts::invite_link(self, id, chat_id).await?)
+    }
+
+    async fn join_chat(&self, id: &str, chat_id: &str) -> Result<Joined> {
+        Ok(Accounts::join_chat(self, id, chat_id).await?)
     }
 
     async fn join_by_invite(&self, id: &str, link: &str) -> Result<Joined> {
@@ -1506,7 +1526,7 @@ impl Joining for Accounts {
         channel: bool,
     ) -> Result<ChatPreview> {
         if channel {
-            return Err(Error::unsupported("newChannel"));
+            return Ok(Accounts::create_channel(self, id, title, description).await?);
         }
         let made = Accounts::create_group(self, id, title, &[]).await?;
         if !description.trim().is_empty() {
@@ -1588,6 +1608,7 @@ mod tests {
                 "groupMembers",
                 "writeRules",
                 "moderation",
+                "newChannel",
                 "members",
                 "editChat",
                 "inviteLinks",
@@ -1612,6 +1633,7 @@ mod tests {
             ]
         );
         for name in [
+            "join",
             "loginQr",
             "loginPairCode",
             "stickerPacks",
@@ -1633,6 +1655,9 @@ mod tests {
             assert!(capabilities.has(name), "{name}");
         }
         for name in [
+            "channelInvites",
+            "channelAdmins",
+            "channelMedia",
             "push",
             "pushContent",
             "loginCode",

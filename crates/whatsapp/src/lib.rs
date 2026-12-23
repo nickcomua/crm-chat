@@ -21,6 +21,7 @@ mod albums;
 mod bio;
 mod buttons;
 mod cards;
+mod channels;
 mod content;
 mod details;
 mod events;
@@ -278,6 +279,9 @@ impl WhatsApp {
 
     /// Leaves a group; its chat goes from here.
     pub async fn leave_group(&self, chat_id: &str) -> Result<(), Error> {
+        if channels::is(chat_id) {
+            return self.unfollow(chat_id).await;
+        }
         let client = self.ready_client().await?;
         let jid = self.group_jid(chat_id)?;
         client
@@ -289,8 +293,12 @@ impl WhatsApp {
     }
 
     /// Takes a group down as far as WhatsApp allows, which has no deleting
-    /// a group: its admin removes every other member, then leaves it.
+    /// a group: its admin removes every other member, then leaves it. A
+    /// channel of one's own is deleted.
     pub async fn delete_group(&self, chat_id: &str) -> Result<(), Error> {
+        if channels::is(chat_id) {
+            return self.delete_channel(chat_id).await;
+        }
         let client = self.ready_client().await?;
         let jid = self.group_jid(chat_id)?;
         let metadata = client
@@ -403,52 +411,13 @@ impl WhatsApp {
         let chat = chat.ok_or_else(|| Error::NoChat(chat_id.to_owned()))?;
         let jid = parse_chat(chat_id)?;
         if chat.kind == ChatKind::Channel {
-            let before = oldest
-                .and_then(|row| row.server_id)
-                .and_then(|id| u64::try_from(id).ok());
-            let posts = client
-                .newsletter()
-                .get_messages(jid, OLDER_PAGE, before)
-                .await
-                .map_err(wa_error)?;
-            let stored = self
-                .inner
-                .store
-                .write(|db| {
-                    let mut stored = 0;
-                    for post in &posts {
-                        let Some(message) = &post.message else {
-                            continue;
-                        };
-                        let id = post.server_id.to_string();
-                        let incoming = live::Incoming {
-                            id: &id,
-                            sender: "",
-                            from_me: post.is_sender,
-                            ts: i64::try_from(post.timestamp).unwrap_or(0),
-                            receipt: Receipt::None,
-                            server_id: i64::try_from(post.server_id).ok(),
-                        };
-                        if let live::Effect::Inserted(_) =
-                            live::apply_content(db, chat_id, ChatKind::Channel, &incoming, message)?
-                        {
-                            stored += 1;
-                        }
-                    }
-                    if posts.is_empty() {
-                        let mut chat = chat.clone();
-                        chat.history_complete = true;
-                        db.put_chat(&chat)?;
-                    }
-                    Ok(stored)
-                })
-                .map_err(store_error)?;
+            let (stored, more) = self.older_posts(&client, &chat, jid).await?;
             self.inner.emit(Update::History {
                 chats: 1,
                 messages: stored,
                 progress: None,
             });
-            return Ok(!posts.is_empty());
+            return Ok(more);
         }
         if chat.history_complete {
             return Ok(false);
@@ -742,6 +711,9 @@ impl WhatsApp {
     /// Puts this account's reaction on a message; "" takes it back.
     pub async fn react(&self, chat_id: &str, message_id: &str, emoji: &str) -> Result<(), Error> {
         self.inner.may_send(Some(chat_id))?;
+        if channels::is(chat_id) {
+            return self.react_to_post(chat_id, message_id, emoji).await;
+        }
         let client = self.ready_client().await?;
         let row = self.message_row(chat_id, message_id)?;
         let chat = parse_chat(chat_id)?;
@@ -800,6 +772,10 @@ impl WhatsApp {
         let edited = content::rewritten(&body, text).ok_or_else(|| {
             Error::Unsupported("WhatsApp edits only texts, and words under a file".into())
         })?;
+        if channels::is(chat_id) {
+            let text = content::text_of(&edited);
+            return self.edit_post(chat_id, message_id, &text, edited).await;
+        }
         let chat = parse_chat(chat_id)?;
         let kind = ids::chat_kind(&chat, &self.inner.own().jids())
             .ok_or_else(|| Error::NoChat(chat_id.to_owned()))?;
@@ -905,6 +881,10 @@ impl WhatsApp {
             let client = self.ready_client().await?;
             let chat = parse_chat(chat_id)?;
             for message_id in message_ids {
+                if channels::is(chat_id) {
+                    self.take_down_post(chat_id, message_id).await?;
+                    continue;
+                }
                 let row = self.message_row(chat_id, message_id)?;
                 let sender = match row.sender.as_str() {
                     "" => None,
@@ -1048,6 +1028,10 @@ impl WhatsApp {
         if row.from_me || row.receipt == Receipt::Played {
             return Ok(());
         }
+        // A channel is told of nobody.
+        if channels::is(chat_id) {
+            return self.inner.played(chat_id, &[message_id.to_owned()]);
+        }
         let client = self.ready_client().await?;
         client
             .mark_as_played(
@@ -1083,6 +1067,9 @@ impl WhatsApp {
     /// state mutation, which the account's other devices take too. WhatsApp
     /// does not send one's own mutation back, so the chat is changed here.
     pub async fn set_muted(&self, chat_id: &str, muted: bool) -> Result<(), Error> {
+        if channels::is(chat_id) {
+            return self.mute_channel(chat_id, muted).await;
+        }
         let client = self.ready_client().await?;
         let jid = self.app_state_jid(&client, chat_id).await?;
         let actions = client.chat_actions();
@@ -1212,6 +1199,10 @@ impl WhatsApp {
     /// Tells a chat this account is typing, recording a voice message, or
     /// stopped (WhatsApp's chat state).
     pub async fn set_activity(&self, chat_id: &str, activity: Activity) -> Result<(), Error> {
+        // Nobody sees an admin of a channel type.
+        if channels::is(chat_id) {
+            return Ok(());
+        }
         let client = self.ready_client().await?;
         let jid = self.app_state_jid(&client, chat_id).await?;
         let state = match activity {
@@ -1413,6 +1404,9 @@ impl WhatsApp {
         media_type: MediaType,
     ) -> Result<(MessageId, whatsapp_rust::upload::UploadResponse), Error> {
         self.inner.may_write(chat_id)?;
+        if channels::is(chat_id) {
+            return Err(channels::only_words());
+        }
         let client = self.ready_client().await?;
         let id = client.generate_message_id();
         let file_id = self
@@ -1463,6 +1457,9 @@ impl WhatsApp {
         message: wa::Message,
         id: Option<MessageId>,
     ) -> Result<Message, Error> {
+        if channels::is(chat_id) {
+            channels::may_post(&message)?;
+        }
         let client = self.inner.client()?;
         let jid = parse_chat(chat_id)?;
         let own = self.inner.own();
@@ -1586,11 +1583,15 @@ impl WhatsApp {
     }
 
     /// Stores a message this account wrote and tells the page.
-    fn keep(&self, chat_id: &str, kind: ChatKind, row: MessageRow) -> Result<Message, Error> {
+    fn keep(&self, chat_id: &str, kind: ChatKind, mut row: MessageRow) -> Result<Message, Error> {
         let (message, chat) = self
             .inner
             .store
             .write(|db| {
+                // The channel may have told of the post already.
+                if let Some(known) = db.sent_under(chat_id, &row.id)? {
+                    row.id = known;
+                }
                 db.insert_message(&row)?;
                 if let Some(mut chat) = db.chat(chat_id)? {
                     chat.unread = 0;
@@ -1610,6 +1611,9 @@ impl WhatsApp {
         });
         if let Some(chat) = chat {
             self.inner.emit(Update::Chat { chat });
+        }
+        if kind == ChatKind::Channel && message.receipt == Receipt::Sent {
+            self.learn_number(chat_id);
         }
         Ok(message)
     }
@@ -1728,18 +1732,24 @@ fn actions_on(row: &MessageRow, now: i64) -> crm_chat_core::MessageActions {
     }
     let words =
         codec::message_decode(&row.body).is_ok_and(|body| content::rewritten(&body, "").is_some());
+    let channel = channels::is(&row.chat);
+    let window = if channel {
+        channels::EDIT_WINDOW
+    } else {
+        EDIT_WINDOW
+    };
     crm_chat_core::MessageActions {
-        can_edit: row.from_me && words && now <= row.ts + EDIT_WINDOW,
+        can_edit: row.from_me && words && now <= row.ts + window,
         can_delete_for_all: row.from_me,
         can_delete_for_self: true,
-        can_reply: true,
+        can_reply: !channel,
         can_translate: false,
         goes_with: Vec::new(),
         // Channels have no pins.
-        can_pin: !row.chat.ends_with("@newsletter"),
+        can_pin: !channel,
         reactions: crm_chat_network::usual_reactions(),
         can_replace: false,
-        can_see_readers: row.from_me && row.server_id.is_none(),
+        can_see_readers: row.from_me && !channel,
     }
 }
 

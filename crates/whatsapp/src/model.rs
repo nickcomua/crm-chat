@@ -76,11 +76,11 @@ pub struct Chat {
     /// A community's group (or its announcement group): the community's id.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub community: Option<String>,
-    /// A community itself. The phone shows a community as a folder of its
-    /// groups; this client keeps it out of the chat list's messages (it has
-    /// none of its own) and reports it so the page can decide later.
+    /// In no list: a community itself (the phone shows it as a folder of its
+    /// groups; it has no messages of its own), or a channel this account
+    /// looked into and does not follow (`channels.rs`).
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-    pub is_community: bool,
+    pub hidden: bool,
     /// What is typed but not sent, on this device (WhatsApp syncs none).
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub draft: String,
@@ -103,6 +103,13 @@ pub struct Chat {
     /// or one it is no longer in.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub closed: Option<crm_chat_core::Closed>,
+}
+
+impl Chat {
+    /// Whether it is in the chat list.
+    pub fn listed(&self) -> bool {
+        !self.hidden
+    }
 }
 
 fn no_receipt() -> Receipt {
@@ -280,6 +287,9 @@ pub struct Message {
     pub reply: Option<Reply>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub reactions: Vec<Reaction>,
+    /// How many saw a channel's post, where the server tells.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub views: Option<u32>,
     /// Messages sent together as an album share this id: the album's first
     /// message.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -464,6 +474,12 @@ pub enum Update {
         chat_id: String,
         message_id: String,
         reactions: Vec<Reaction>,
+    },
+    /// How many saw a channel's post now.
+    Views {
+        chat_id: String,
+        message_id: String,
+        views: u32,
     },
     /// Outgoing messages got further: delivered, read or played.
     Receipt {

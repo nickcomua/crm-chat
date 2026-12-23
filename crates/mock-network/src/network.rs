@@ -3161,6 +3161,18 @@ impl Joining for MockNetwork {
         self.has(v::JOIN)
     }
 
+    fn channel_invites(&self) -> bool {
+        self.has(v::CHANNEL_INVITES)
+    }
+
+    fn channel_admins(&self) -> bool {
+        self.has(v::CHANNEL_ADMINS)
+    }
+
+    fn channel_media(&self) -> bool {
+        self.has(v::CHANNEL_MEDIA)
+    }
+
     fn makes_channels(&self) -> bool {
         true
     }

@@ -92,6 +92,9 @@
 //! | `adminLog` | [`Moderation::logs_admins`](crate::Moderation::logs_admins) | yes |
 //! | `manyLinks` | [`InviteLinks::many_links`](crate::InviteLinks::many_links) | yes |
 //! | `newChannel` | [`Joining::makes_channels`](crate::Joining::makes_channels) | yes |
+//! | `channelInvites` | [`Joining::channel_invites`](crate::Joining::channel_invites) | |
+//! | `channelAdmins` | [`Joining::channel_admins`](crate::Joining::channel_admins) | |
+//! | `channelMedia` | [`Joining::channel_media`](crate::Joining::channel_media) | |
 //! | `members` | [`Members`](crate::Members) | yes |
 //! | `editChat` | [`EditChat`](crate::EditChat) | yes |
 //! | `inviteLinks` | [`InviteLinks`](crate::InviteLinks) | yes |
@@ -293,6 +296,9 @@ pub const MEMBER_TAGS: &str = "memberTags";
 pub const ADMIN_LOG: &str = "adminLog";
 pub const MANY_LINKS: &str = "manyLinks";
 pub const NEW_CHANNEL: &str = "newChannel";
+pub const CHANNEL_INVITES: &str = "channelInvites";
+pub const CHANNEL_ADMINS: &str = "channelAdmins";
+pub const CHANNEL_MEDIA: &str = "channelMedia";
 pub const MEMBERS: &str = "members";
 pub const EDIT_CHAT: &str = "editChat";
 pub const INVITE_LINKS: &str = "inviteLinks";
@@ -511,6 +517,9 @@ pub const ALL: &[&str] = &[
     WRITE_RULES,
     MODERATION,
     NEW_CHANNEL,
+    CHANNEL_INVITES,
+    CHANNEL_ADMINS,
+    CHANNEL_MEDIA,
     MEMBERS,
     EDIT_CHAT,
     INVITE_LINKS,
@@ -883,6 +892,24 @@ impl Capabilities {
                 network
                     .joining()
                     .is_some_and(|joining| joining.makes_channels()),
+            ),
+            (
+                CHANNEL_INVITES,
+                network
+                    .joining()
+                    .is_some_and(|joining| joining.channel_invites()),
+            ),
+            (
+                CHANNEL_ADMINS,
+                network
+                    .joining()
+                    .is_some_and(|joining| joining.channel_admins()),
+            ),
+            (
+                CHANNEL_MEDIA,
+                network
+                    .joining()
+                    .is_some_and(|joining| joining.channel_media()),
             ),
             (MEMBERS, network.members_of().is_some()),
             (EDIT_CHAT, network.edit_chat().is_some()),

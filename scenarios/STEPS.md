@@ -839,6 +839,9 @@ From the vocabulary:
 | `editFolders` | make, change, order, share and delete folders | `EditFolders` |
 | `related` | name the groups shared with someone and channels like this one; keep a note about someone | `Related` |
 | `newChannel` | make a channel | `Joining::makes_channels` |
+| `channelInvites` | give a channel an invite link that says what it leads to before one joins (a WhatsApp channel has one link, which opens it) | `Joining::channel_invites` |
+| `channelAdmins` | make a channel's follower an admin at once (on WhatsApp they have to accept it first) | `Joining::channel_admins` |
+| `channelMedia` | post photos, videos and files in a channel | `Joining::channel_media` |
 | `orderPins` | put pinned chats in another order | `PinChats::orders` |
 | `manageTopics` | rename, close, pin and mute a forum's topics, with an icon | `Forums::manages` |
 | `groupAdmin` | make a group with chosen people, leave it, delete one A owns | `GroupAdmin` |

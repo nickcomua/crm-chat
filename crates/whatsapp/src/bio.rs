@@ -354,6 +354,12 @@ impl Accounts {
                 profile.bio = found.description;
                 profile.members = i32::try_from(found.members.len()).unwrap_or(i32::MAX);
             }
+            Some(ChatKind::Channel) => {
+                let found = live.whatsapp.channel_facts(&jid.to_string()).await;
+                let found = found.map_err(|error| error.to_string())?;
+                profile.bio = found.description.unwrap_or_default();
+                profile.members = i32::try_from(found.subscriber_count).unwrap_or(i32::MAX);
+            }
             _ => {}
         }
         Ok(profile)
@@ -379,8 +385,14 @@ impl Accounts {
         Ok(MemberPage::whole(members))
     }
 
-    /// Gives a group a description; WhatsApp says who may.
+    /// Gives a group or a channel a description; WhatsApp says who may.
     pub async fn set_description(&self, id: &str, chat_id: &str, text: &str) -> Result<(), String> {
+        let chat = local(id, chat_id)?;
+        if crate::channels::is(chat) {
+            let live = self.live(id).await?;
+            let set = live.whatsapp.change_channel(chat, None, Some(text)).await;
+            return set.map_err(|error| error.to_string());
+        }
         let group = ids::parse(local(id, chat_id)?)
             .filter(ids::is_group)
             .ok_or("Only a group's description can be changed here")?;

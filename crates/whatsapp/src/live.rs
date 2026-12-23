@@ -7,7 +7,7 @@ use std::sync::Arc;
 use crm_chat_core::ServiceEvent;
 use whatsapp_rust::prelude::{Client, Event, Jid};
 use whatsapp_rust::types::events::UnavailableType;
-use whatsapp_rust::types::message::MessageInfo;
+use whatsapp_rust::types::message::{EditAttribute, MessageInfo};
 use whatsapp_rust::types::presence::{ChatActivity, PresenceStatus, ReceiptType};
 use whatsapp_rust::wacore::stanza::groups::GroupNotificationAction;
 use whatsapp_rust::waproto::codec;
@@ -17,10 +17,11 @@ use whatsapp_rust::GroupHierarchy;
 use crate::content::{self, Content};
 use crate::ids;
 use crate::model::{Activity, ChatKind, Receipt, Update};
+use crate::rooms::Place;
 use crate::session::{store_error, Inner};
 use crate::store::{ChatRow, Db, MessageRow};
 use crate::view::{self, ME};
-use crate::{events, pins, polls, service, Error};
+use crate::{channels, events, pins, polls, service, Error};
 
 /// Where one message came from, as the store keeps it.
 pub struct Incoming<'a> {
@@ -423,6 +424,7 @@ pub fn apply(inner: &Arc<Inner>, client: &Arc<Client>, event: &Event) -> Result<
             }
             Ok(())
         }
+        Event::NewsletterLiveUpdate(update) => channels::on_counts(inner, update),
         Event::ChatPresence(update) => on_activity(inner, update),
         Event::Presence(update) => on_presence(inner, update),
         Event::PinUpdate(pin) => {
@@ -696,6 +698,23 @@ fn on_message(
                 };
                 db.set_push_name(who, &info.push_name)?;
             }
+            let number = info
+                .newsletter_server_id
+                .and_then(|number| i64::try_from(number).ok());
+            if kind == ChatKind::Channel {
+                let (target, edit) = match content::classify(message) {
+                    Content::Edit { key, .. } => (key.id.as_deref(), &EditAttribute::AdminEdit),
+                    Content::Revoke { key } => (key.id.as_deref(), &EditAttribute::AdminRevoke),
+                    _ => (None, &info.edit),
+                };
+                let sent_as = target.unwrap_or(info.id.as_str());
+                // A change has a number of its own, or its post's.
+                let number = number.filter(|_| target.is_none());
+                if let Some(told) = channels::again(db, &chat_id, number, sent_as, edit, message)? {
+                    updates.extend(told);
+                    return Ok((updates, false));
+                }
+            }
             let id = match (kind, info.newsletter_server_id) {
                 (ChatKind::Channel, Some(server_id)) => server_id.to_string(),
                 _ => info.id.as_str().to_owned(),
@@ -711,12 +730,19 @@ fn on_message(
                 } else {
                     Receipt::None
                 },
-                server_id: info
-                    .newsletter_server_id
-                    .and_then(|server_id| i64::try_from(server_id).ok()),
+                server_id: number,
             };
             let effect = apply_content(db, &chat_id, kind, &incoming, message)?;
             let inserted = matches!(effect, Effect::Inserted(_));
+            if inserted && kind == ChatKind::Channel {
+                if id != info.id.as_str() {
+                    db.set_sent_as(&chat_id, &id, info.id.as_str())?;
+                }
+                // Only looked into here, and followed on the phone since.
+                if db.room(&chat_id)?.1 == Place::Out {
+                    db.set_room(&chat_id, true, Place::Member)?;
+                }
+            }
             if inserted && matches!(kind, ChatKind::Dialog | ChatKind::Saved) {
                 crate::timers::learn_from(db, &chat_id, message, ts)?;
             }
@@ -901,7 +927,7 @@ pub async fn refresh_titles(inner: &Arc<Inner>, client: &Arc<Client>) -> Result<
         .list_participating()
         .await
         .map_err(|error| Error::WhatsApp(error.to_string()))?;
-    let channels = client
+    let followed = client
         .newsletter()
         .list_subscribed()
         .await
@@ -930,19 +956,7 @@ pub async fn refresh_titles(inner: &Arc<Inner>, client: &Arc<Client>) -> Result<
                     updates.extend(chat_update(db, &id)?);
                 }
             }
-            for channel in &channels {
-                let id = ids::bare(&channel.jid).to_string();
-                let (mut chat, new) = db.ensure_chat(&id, ChatKind::Channel)?;
-                let before = chat.clone();
-                chat.title = channel.name.clone();
-                if let Some(muted) = channel.muted {
-                    chat.muted_until = if muted { -1 } else { 0 };
-                }
-                if new || chat != before {
-                    db.put_chat(&chat)?;
-                    updates.extend(chat_update(db, &id)?);
-                }
-            }
+            updates.extend(channels::keep_followed(db, &followed)?);
             Ok(updates)
         })
         .map_err(store_error)?;

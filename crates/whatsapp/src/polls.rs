@@ -7,6 +7,8 @@
 //! A person has two ids (number and LID), and the vote may have been made
 //! under either, so both are tried.
 
+use std::collections::HashMap;
+
 use crm_chat_core::{NewPoll, Poll, PollOption};
 use whatsapp_rust::prelude::{Client, Jid};
 use whatsapp_rust::proto_helpers::MessageExt;
@@ -23,8 +25,8 @@ use crate::model::Update;
 use crate::store::{Db, MessageRow};
 use crate::view::{self, ME};
 use crate::{
-    ids, parse_chat, store_error, timers, wa_error, ChatKind, Error, Message, Receipt, WhatsApp,
-    ACK_WAIT,
+    channels, ids, parse_chat, store_error, timers, wa_error, ChatKind, Error, Message, Receipt,
+    WhatsApp, ACK_WAIT,
 };
 
 /// WhatsApp's limits, as its apps have them.
@@ -66,7 +68,7 @@ fn hash(option: &str) -> String {
     hex(&compute_option_hash(option))
 }
 
-fn hex(bytes: &[u8]) -> String {
+pub(crate) fn hex(bytes: &[u8]) -> String {
     bytes.iter().map(|byte| format!("{byte:02x}")).collect()
 }
 
@@ -86,7 +88,30 @@ pub fn poll_of(
         return Ok(None);
     };
     let votes = db.votes(&row.chat, &row.id)?;
-    Ok(Some(count(poll, &row.id, &votes, view::now())))
+    let shown = count(poll, &row.id, &votes, view::now());
+    if channels::is(&row.chat) {
+        let counts = channels::votes(db, &row.chat, &row.id)?;
+        return Ok(Some(recount(shown, &counts)));
+    }
+    Ok(Some(shown))
+}
+
+/// A channel's poll: its server counts the votes and tells no names. How
+/// many people voted is not told either, so the votes are summed.
+fn recount(mut poll: Poll, counts: &HashMap<String, u64>) -> Poll {
+    let of = |option: &PollOption| {
+        let told = counts.get(&hash(&option.text)).copied().unwrap_or(0);
+        told.max(u64::from(option.chosen))
+    };
+    let small = |count: u64| i32::try_from(count).unwrap_or(i32::MAX);
+    let total: u64 = poll.options.iter().map(of).sum();
+    for option in &mut poll.options {
+        let voters = of(option);
+        option.voters = small(voters);
+        option.percent = (voters * 100).checked_div(total).map_or(0, small);
+    }
+    poll.total = small(total);
+    poll
 }
 
 /// A quiz's right option: its place among the options. Named by its text,
@@ -486,10 +511,15 @@ impl WhatsApp {
         what: &str,
     ) -> Result<Message, Error> {
         self.inner.may_write(chat_id)?;
+        if channels::is(chat_id) {
+            // Nothing is encrypted there, so there is no secret to send.
+            let mut message = message;
+            message.message_context_info = MessageField::none();
+            return self.send(chat_id, message).await;
+        }
         let client = self.ready_client().await?;
         let jid = parse_chat(chat_id)?;
         let kind = ids::chat_kind(&jid, &self.inner.own().jids())
-            .filter(|kind| *kind != ChatKind::Channel)
             .ok_or_else(|| Error::Unsupported(format!("no {what}s in this chat")))?;
         let seconds = self.inner.timer_of(&client, chat_id, kind).await?;
         let author = self.poll_author(&client, &jid, kind).await?;
@@ -538,7 +568,6 @@ impl WhatsApp {
         let body = codec::message_decode(&row.body).map_err(wa_error)?;
         let not_a_poll = || Error::Unsupported("this poll cannot be voted in here".into());
         let asked = creation(&body).ok_or_else(not_a_poll)?;
-        let secret = secret(&body).ok_or_else(not_a_poll)?;
         if is_quiz(asked) && self.voted(chat_id, poll)? {
             return Err(Error::Unsupported(
                 "an answer in a quiz cannot be changed".into(),
@@ -555,6 +584,14 @@ impl WhatsApp {
                     .ok_or_else(|| Error::Unsupported("no such option".into()))
             })
             .collect::<Result<_, _>>()?;
+        if channels::is(chat_id) {
+            let hashes: Vec<[u8; 32]> = chosen
+                .iter()
+                .map(|option| compute_option_hash(option))
+                .collect();
+            return self.vote_in_post(chat_id, poll, &hashes).await;
+        }
+        let secret = secret(&body).ok_or_else(not_a_poll)?;
         let author = self
             .inner
             .store
@@ -598,6 +635,11 @@ impl WhatsApp {
 
     /// Who chose the option with this place, by name.
     pub fn poll_voters(&self, chat_id: &str, poll: &str, place: i32) -> Result<Vec<String>, Error> {
+        if channels::is(chat_id) {
+            return Err(Error::Unsupported(
+                "WhatsApp does not tell who voted in a channel".into(),
+            ));
+        }
         let row = self.message_row(chat_id, poll)?;
         let body = codec::message_decode(&row.body).map_err(wa_error)?;
         let Some(option) = creation(&body).and_then(|asked| {

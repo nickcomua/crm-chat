@@ -163,6 +163,21 @@ CREATE TABLE IF NOT EXISTS room (
     quiet INTEGER NOT NULL,
     place INTEGER NOT NULL
 ) WITHOUT ROWID;
+-- A channel's posts (`channels.rs`): the id each was sent under, for those
+-- kept by the server's number, and the server's counts.
+CREATE TABLE IF NOT EXISTS post (
+    chat TEXT NOT NULL,
+    message TEXT NOT NULL,
+    sent_as TEXT NOT NULL,
+    PRIMARY KEY (chat, message)
+) WITHOUT ROWID;
+CREATE TABLE IF NOT EXISTS tally (
+    chat TEXT NOT NULL,
+    message TEXT NOT NULL,
+    what TEXT NOT NULL,
+    count INTEGER NOT NULL,
+    PRIMARY KEY (chat, message, what)
+) WITHOUT ROWID;
 -- What happened, for the messages without a body (`service.rs`), as JSON;
 -- `loud` where it is the chat's last message.
 CREATE TABLE IF NOT EXISTS service (
@@ -485,6 +500,8 @@ impl Db<'_> {
         self.0.execute("DELETE FROM room WHERE chat = ?1", [id])?;
         self.0.execute("DELETE FROM reader WHERE chat = ?1", [id])?;
         self.0.execute("DELETE FROM star WHERE chat = ?1", [id])?;
+        self.0.execute("DELETE FROM post WHERE chat = ?1", [id])?;
+        self.0.execute("DELETE FROM tally WHERE chat = ?1", [id])?;
         self.0
             .execute("DELETE FROM reaction WHERE chat = ?1", [id])?;
         self.0
@@ -949,7 +966,8 @@ impl Db<'_> {
         let mut found = Vec::new();
         for id in ids {
             for table in [
-                "timer", "reaction", "vote", "service", "pin", "mention", "reader", "star",
+                "timer", "reaction", "vote", "service", "pin", "mention", "reader", "star", "post",
+                "tally",
             ] {
                 self.0.execute(
                     &format!("DELETE FROM {table} WHERE chat = ?1 AND message = ?2"),
@@ -1141,6 +1159,117 @@ impl Db<'_> {
              ON CONFLICT (chat) DO UPDATE SET quiet = ?2, place = ?3",
             params![chat, quiet, place],
         )?;
+        Ok(())
+    }
+
+    // --- A channel's posts ---
+
+    /// The newest or the oldest number the server gave a post here.
+    fn number(&self, chat: &str, which: &str) -> rusqlite::Result<Option<i64>> {
+        self.0.query_row(
+            &format!("SELECT {which}(server_id) FROM message WHERE chat = ?1"),
+            [chat],
+            |row| row.get(0),
+        )
+    }
+
+    pub fn newest_number(&self, chat: &str) -> rusqlite::Result<Option<i64>> {
+        self.number(chat, "max")
+    }
+
+    pub fn oldest_number(&self, chat: &str) -> rusqlite::Result<Option<i64>> {
+        self.number(chat, "min")
+    }
+
+    /// The post with the server's number.
+    pub fn numbered(&self, chat: &str, number: i64) -> rusqlite::Result<Option<String>> {
+        self.0
+            .query_row(
+                "SELECT id FROM message WHERE chat = ?1 AND server_id = ?2",
+                params![chat, number],
+                |row| row.get(0),
+            )
+            .optional()
+    }
+
+    /// The posts here with a lower number.
+    pub fn numbered_below(&self, chat: &str, number: i64) -> rusqlite::Result<Vec<String>> {
+        let mut statement = self
+            .0
+            .prepare("SELECT id FROM message WHERE chat = ?1 AND server_id < ?2")?;
+        let rows = statement.query_map(params![chat, number], |row| row.get(0))?;
+        rows.collect()
+    }
+
+    pub fn set_server_id(&self, chat: &str, id: &str, number: i64) -> rusqlite::Result<()> {
+        self.0.execute(
+            "UPDATE message SET server_id = ?3 WHERE chat = ?1 AND id = ?2",
+            params![chat, id, number],
+        )?;
+        Ok(())
+    }
+
+    pub fn set_sent_as(&self, chat: &str, id: &str, sent_as: &str) -> rusqlite::Result<()> {
+        self.0.execute(
+            "INSERT INTO post (chat, message, sent_as) VALUES (?1, ?2, ?3) \
+             ON CONFLICT (chat, message) DO UPDATE SET sent_as = ?3",
+            [chat, id, sent_as],
+        )?;
+        Ok(())
+    }
+
+    /// The id a post kept by its number was sent under.
+    pub fn sent_as(&self, chat: &str, id: &str) -> rusqlite::Result<Option<String>> {
+        self.0
+            .query_row(
+                "SELECT sent_as FROM post WHERE chat = ?1 AND message = ?2",
+                [chat, id],
+                |row| row.get(0),
+            )
+            .optional()
+    }
+
+    /// The post sent under this id.
+    pub fn sent_under(&self, chat: &str, sent_as: &str) -> rusqlite::Result<Option<String>> {
+        self.0
+            .query_row(
+                "SELECT message FROM post WHERE chat = ?1 AND sent_as = ?2",
+                [chat, sent_as],
+                |row| row.get(0),
+            )
+            .optional()
+    }
+
+    /// The server's counts of a post, in the order of their names.
+    pub fn tallies(&self, chat: &str, message: &str) -> rusqlite::Result<Vec<(String, u64)>> {
+        let mut statement = self.0.prepare_cached(
+            "SELECT what, count FROM tally WHERE chat = ?1 AND message = ?2 ORDER BY what",
+        )?;
+        let rows = statement.query_map([chat, message], |row| {
+            let count: i64 = row.get(1)?;
+            Ok((row.get(0)?, u64::try_from(count).unwrap_or(0)))
+        })?;
+        rows.collect()
+    }
+
+    pub fn set_tallies(
+        &self,
+        chat: &str,
+        message: &str,
+        counts: &[(String, u64)],
+    ) -> rusqlite::Result<()> {
+        self.0.execute(
+            "DELETE FROM tally WHERE chat = ?1 AND message = ?2",
+            [chat, message],
+        )?;
+        for (what, count) in counts {
+            let count = i64::try_from(*count).unwrap_or(i64::MAX);
+            self.0.execute(
+                "INSERT OR REPLACE INTO tally (chat, message, what, count) \
+                 VALUES (?1, ?2, ?3, ?4)",
+                params![chat, message, what, count],
+            )?;
+        }
         Ok(())
     }
 
@@ -1778,7 +1907,7 @@ impl Db<'_> {
              DELETE FROM file; DELETE FROM sticker; DELETE FROM timer; \
              DELETE FROM chat_timer; DELETE FROM picture; DELETE FROM mention; \
              DELETE FROM service; DELETE FROM pin; DELETE FROM reader; \
-             DELETE FROM star; DELETE FROM room; \
+             DELETE FROM star; DELETE FROM room; DELETE FROM post; DELETE FROM tally; \
              DELETE FROM sticker_pack; DELETE FROM pack_sticker; DELETE FROM sticker_from;",
         )
     }

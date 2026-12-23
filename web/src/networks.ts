@@ -436,6 +436,7 @@ const ownFeatures: Readonly<Record<Network, ReadonlyArray<Feature>>> = {
     'groupMembers',
     'writeRules',
     'moderation',
+    'newChannel',
     'members',
     'editChat',
     'inviteLinks',

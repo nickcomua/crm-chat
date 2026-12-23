@@ -12,8 +12,8 @@
 use crm_chat_core as core;
 use whatsapp_rust::prelude::Jid;
 
-use crate::ids;
 use crate::page::{base64_decode, local, part_path, Accounts};
+use crate::{channels, ids};
 
 /// A JPEG's first bytes.
 const JPEG: [u8; 3] = [0xFF, 0xD8, 0xFF];
@@ -106,8 +106,18 @@ impl Accounts {
         chat_id: &str,
         photo: core::Upload,
     ) -> Result<core::PhotoPage, String> {
-        let jid = group(ids::parse(local(id, chat_id)?))?;
+        let jid = ids::parse(local(id, chat_id)?);
         let bytes = self.photo_bytes(id, &photo).await?;
+        if let Some(channel) = jid.as_ref().filter(|jid| channels::is(&jid.to_string())) {
+            self.photo_client(id)
+                .await?
+                .newsletter()
+                .set_picture(channel, &bytes)
+                .await
+                .map_err(|error| error.to_string())?;
+            return self.chat_photos(id, chat_id, None).await;
+        }
+        let jid = group(jid)?;
         self.photo_client(id)
             .await?
             .groups()
@@ -124,7 +134,17 @@ impl Accounts {
         chat_id: &str,
         _: &str,
     ) -> Result<core::PhotoPage, String> {
-        let jid = group(ids::parse(local(id, chat_id)?))?;
+        let jid = ids::parse(local(id, chat_id)?);
+        if let Some(channel) = jid.as_ref().filter(|jid| channels::is(&jid.to_string())) {
+            self.photo_client(id)
+                .await?
+                .newsletter()
+                .remove_picture(channel)
+                .await
+                .map_err(|error| error.to_string())?;
+            return self.chat_photos(id, chat_id, None).await;
+        }
+        let jid = group(jid)?;
         self.photo_client(id)
             .await?
             .groups()

@@ -535,7 +535,9 @@ impl WhatsApp {
             message.extended_text_message = MessageField::some(words);
         }
         let mut uploaded = None;
-        if let Some(picture) = &made.picture {
+        // A channel's files go up unencrypted, by a way of their own.
+        let picture = made.picture.as_ref();
+        if let Some(picture) = picture.filter(|_| !crate::channels::is(chat_id)) {
             let sent = self.upload(chat_id, picture.big.clone(), MediaType::LinkThumbnail);
             match sent.await {
                 Ok(sent) => uploaded = Some(sent),

@@ -40,13 +40,15 @@ use crate::people::{person, Someone};
 use crate::service::is_own;
 use crate::session::{store_error, Inner};
 use crate::store::Db;
-use crate::{ids, view, wa_error, ChatKind, Error, Update, WhatsApp};
+use crate::{channels, ids, view, wa_error, ChatKind, Error, Update, WhatsApp};
 
 /// Where WhatsApp's links lead.
 pub(crate) const HOSTS: &[&str] = &[
     "chat.whatsapp.com",
     "wa.me",
     "api.whatsapp.com",
+    "whatsapp.com/channel",
+    "www.whatsapp.com/channel",
     "whatsapp:",
 ];
 
@@ -84,6 +86,15 @@ pub(crate) fn closed(quiet: bool, place: Place) -> Option<Closed> {
         Place::Out => Some(Closed::NotMember),
         Place::Member if quiet => Some(Closed::AdminsOnly),
         Place::Unknown | Place::Member | Place::Admin => None,
+    }
+}
+
+/// The same for any chat: in a channel only its admins write.
+pub(crate) fn closed_in(chat: &str, quiet: bool, place: Place) -> Option<Closed> {
+    if channels::is(chat) {
+        (place != Place::Admin).then_some(Closed::AdminsOnly)
+    } else {
+        closed(quiet, place)
     }
 }
 
@@ -133,10 +144,15 @@ pub(crate) fn unknown(inner: &Inner, group: &Jid, error: &GroupError) -> Result<
     Ok(())
 }
 
-fn keep(db: &Db<'_>, chat: &str, quiet: bool, place: Place) -> rusqlite::Result<Vec<Update>> {
+pub(crate) fn keep(
+    db: &Db<'_>,
+    chat: &str,
+    quiet: bool,
+    place: Place,
+) -> rusqlite::Result<Vec<Update>> {
     let (was_quiet, was) = db.room(chat)?;
     db.set_room(chat, quiet, place)?;
-    if closed(was_quiet, was) == closed(quiet, place) {
+    if closed_in(chat, was_quiet, was) == closed_in(chat, quiet, place) {
         return Ok(Vec::new());
     }
     let mut updates: Vec<Update> = chat_update(db, chat)?.into_iter().collect();
@@ -368,14 +384,19 @@ impl WhatsApp {
                 log::warn!("whatsapp: who may write in a group: {error}");
             }
         }
+        if channels::is(chat_id) {
+            if let Err(error) = self.look_into(chat_id).await {
+                log::warn!("whatsapp: who may write in a channel: {error}");
+            }
+        }
         let closed = self
             .inner
             .store
             .read(|db| db.room(chat_id))
-            .map(|(quiet, place)| closed(quiet, place))
+            .map(|(quiet, place)| closed_in(chat_id, quiet, place))
             .map_err(store_error)?;
-        let channel = jid.to_string().ends_with("@newsletter");
-        Ok(match closed.or(channel.then_some(Closed::AdminsOnly)) {
+        Ok(match closed {
+            None if channels::is(chat_id) => channels::admin_rule(),
             Some(Closed::AdminsOnly) => WriteRule::of(&MemberRight::SENDING, &[]),
             closed => WriteRule {
                 closed,
@@ -780,6 +801,18 @@ impl Accounts {
     }
 
     pub async fn edit_rule(&self, id: &str, chat_id: &str) -> Result<EditRule, String> {
+        let chat = local(id, chat_id)?;
+        if channels::is(chat) {
+            let live = self.live(id).await?;
+            let place = live.whatsapp.look_into(chat).await;
+            let may = place.map_err(|error| error.to_string())? == Place::Admin;
+            return Ok(EditRule {
+                title: may,
+                description: may,
+                public_name: false,
+                photo: false,
+            });
+        }
         let (live, group) = self.room(id, chat_id).await?;
         let known = live.whatsapp.group(&group).await;
         let known = known.map_err(|error| error.to_string())?;
@@ -797,6 +830,12 @@ impl Accounts {
     }
 
     pub async fn set_title(&self, id: &str, chat_id: &str, title: &str) -> Result<(), String> {
+        let chat = local(id, chat_id)?;
+        if channels::is(chat) {
+            let live = self.live(id).await?;
+            let set = live.whatsapp.change_channel(chat, Some(title), None).await;
+            return set.map_err(|error| error.to_string());
+        }
         let (live, group) = self.room(id, chat_id).await?;
         let set = live.whatsapp.set_title(&group, title).await;
         set.map_err(|error| error.to_string())
@@ -912,11 +951,14 @@ impl Accounts {
         answered.map_err(|error| error.to_string())
     }
 
-    /// Whether this account is in a chat. WhatsApp lists only chats it is,
-    /// or was, in; there is none to join but by its link.
+    /// Whether this account is in a chat. But for channels, WhatsApp lists
+    /// only chats it is, or was, in; there is none to join but by its link.
     pub async fn membership(&self, id: &str, chat_id: &str) -> Result<Membership, String> {
         let live = self.live(id).await?;
         let chat = local(id, chat_id)?;
+        if channels::is(chat) {
+            return self.in_channel(&live, chat).await;
+        }
         let place = live.whatsapp.inner.store.read(|db| db.room(chat));
         let (_, place) = place.map_err(|error| store_error(error).to_string())?;
         Ok(Membership {
@@ -925,9 +967,13 @@ impl Accounts {
         })
     }
 
-    /// An invite link's group, or the chat with a number.
+    /// An invite link's group, a channel or a post in it, or the chat with
+    /// a number.
     pub async fn open_link(&self, id: &str, url: &str) -> Result<LinkTarget, String> {
         let live = self.live(id).await?;
+        if let Some(found) = self.open_channel_link(id, &live, url).await? {
+            return Ok(found);
+        }
         if let Some(code) = invite_code(url) {
             let (invite, inside) = match live.whatsapp.invite(url, &code).await {
                 Ok(found) => found,
@@ -965,6 +1011,10 @@ impl Accounts {
     }
 
     pub async fn invite_link(&self, id: &str, chat_id: &str) -> Result<String, String> {
+        let chat = local(id, chat_id)?;
+        if channels::is(chat) {
+            return self.channel_link(&self.live(id).await?, chat).await;
+        }
         let (live, group) = self.room(id, chat_id).await?;
         let link = live.whatsapp.link(&group, false).await;
         link.map_err(|error| error.to_string())
