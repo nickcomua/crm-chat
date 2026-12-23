@@ -21,7 +21,7 @@ use crm_chat_account_kit::{
 use crm_chat_core::{
     Activity, BioRule, ChatProfile, Contact, ContactMatch, DetailChange, DeviceList, Entity,
     MediaKind, Named, OwnDetails, Person, PersonAction, PhotoPage, Sender, ServiceEvent,
-    StickerPack, StickerSpec,
+    StickerPack, StickerSpec, Story, StoryAuthor,
 };
 use crm_chat_network::{Error, LoginKind, LoginMethod, Markup, Result};
 use futures::future::LocalBoxFuture;
@@ -112,6 +112,7 @@ static FEATURES: Features = Features {
     delete_chat: true,
     contacts: true,
     polls: true,
+    stories: true,
     stickers: Some(StickerSpec::SIGNAL),
     view_once: true,
     delete: Some(DeleteScope::Everyone),
@@ -573,6 +574,32 @@ impl Client for SignalClient {
             .await
     }
 
+    async fn story_authors(&self) -> Result<Vec<StoryAuthor>> {
+        self.on(move |worker| async move { worker.story_authors().await })
+            .await
+    }
+
+    async fn stories(&self, user: &str) -> Result<Vec<Story>> {
+        let user = user.to_owned();
+        self.on(move |worker| async move { worker.stories_of(&user).await })
+            .await
+    }
+
+    async fn reply_to_story(&self, _user: &str, story: &str, text: &str) -> Result<Message> {
+        let (story, text) = (story.to_owned(), text.trim().to_owned());
+        if text.is_empty() {
+            return Err(Error::new("There is nothing to send"));
+        }
+        self.on(move |worker| async move { worker.answer_story(&story, &text).await })
+            .await
+    }
+
+    async fn react_to_story(&self, _user: &str, story: &str, emoji: &str) -> Result<()> {
+        let (story, emoji) = (story.to_owned(), emoji.to_owned());
+        self.on(move |worker| async move { worker.like_story(&story, &emoji).await })
+            .await
+    }
+
     async fn find_people(&self, query: &str) -> Result<Vec<Person>> {
         let query = query.to_owned();
         self.on(move |worker| async move {
@@ -942,7 +969,7 @@ impl Worker {
     }
 
     /// Makes sure a thread has its chat.
-    fn open_chat(&self, thread: &Thread) -> Result<()> {
+    pub(crate) fn open_chat(&self, thread: &Thread) -> Result<()> {
         let id = chat_id(thread);
         if self.hub.find_chat(&id)?.is_some() {
             return Ok(());

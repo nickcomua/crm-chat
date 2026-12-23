@@ -674,7 +674,7 @@ impl ContentsStore for SignalStore {
     }
 }
 
-/// Stories are not shown by this app; they are kept only as presage asks.
+/// Stories, as presage keeps them for a day (`stories.rs` shows them).
 impl StoriesStore for SignalStore {
     async fn save_story(&mut self, story: &Story) -> Result<()> {
         let key = story_key(&story.sender, story.timestamp);

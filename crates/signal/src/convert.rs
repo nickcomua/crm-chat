@@ -30,6 +30,7 @@ use crate::lines;
 use crate::pins::{self, Pinning};
 use crate::polls::{self, Polling};
 use crate::stickers;
+use crate::stories;
 
 pub const BASE64: base64::engine::GeneralPurpose = base64::engine::general_purpose::STANDARD;
 
@@ -365,7 +366,9 @@ fn data_facts(
             target: millis(delete.target_sent_timestamp),
         }];
     }
-    if let Some(reaction) = &data.reaction {
+    // One to a story is a message of its own, further down.
+    let reaction = data.reaction.as_ref();
+    if let Some(reaction) = reaction.filter(|_| !data.has_story_context()) {
         let Some(target_author) = reaction.parse_target_author_aci() else {
             return Vec::new();
         };
@@ -413,6 +416,11 @@ fn data_facts(
         text = question;
         poll = Some(ballot);
     }
+    if let Some(reaction) = &data.reaction {
+        if !reaction.remove() {
+            text = reaction.emoji().to_owned();
+        }
+    }
     let shared: Vec<_> = data.contact.iter().map(contacts::read).collect();
     if text.is_empty() && files.is_empty() && shared.is_empty() {
         text = other(data);
@@ -433,6 +441,8 @@ fn data_facts(
             text,
         }
     });
+    let story = stories::answered(data);
+    let reply = reply.or_else(|| story.map(|(time, author)| to_story(time, author)));
     let timer = data.expire_timer.filter(|seconds| *seconds > 0);
     vec![Fact::Message {
         message: Box::new(Message {
@@ -457,6 +467,15 @@ fn data_facts(
     }]
 }
 
+/// What an answer to a story shows above it.
+pub fn to_story(time: u64, author: Uuid) -> Reply {
+    Reply {
+        id: message_id(time, author),
+        sender: author.to_string(),
+        text: "Story".to_owned(),
+    }
+}
+
 /// Words for what this app does not draw; empty when there is nothing to say.
 fn other(data: &DataMessage) -> String {
     if data.payment.is_some() || data.gift_badge.is_some() {
@@ -465,7 +484,7 @@ fn other(data: &DataMessage) -> String {
     String::new()
 }
 
-fn kind(pointer: &AttachmentPointer) -> MediaKind {
+pub fn kind(pointer: &AttachmentPointer) -> MediaKind {
     let flags = pointer.flags();
     if flags & AttachmentPointerFlags::VoiceMessage as u32 != 0 {
         MediaKind::Voice
@@ -683,7 +702,7 @@ pub fn whole(id: &str) -> &str {
     id.split_once('/').map_or(id, |(whole, _)| whole)
 }
 
-fn media(
+pub fn media(
     hub: &Hub,
     pointer: &AttachmentPointer,
     kind: MediaKind,
@@ -800,6 +819,43 @@ mod tests {
             revision: Some(1),
             group_change: None,
         })
+    }
+
+    #[test]
+    fn an_answer_to_a_story_is_a_message_that_says_so() {
+        let context = data_message::StoryContext {
+            author_aci_binary: Some(ME.as_bytes().to_vec()),
+            sent_timestamp: Some(9),
+            ..Default::default()
+        };
+        let answer = |body: Option<&str>, emoji: Option<&str>| DataMessage {
+            body: body.map(str::to_owned),
+            reaction: emoji.map(|emoji| data_message::Reaction {
+                emoji: Some(emoji.to_owned()),
+                target_author_aci: Some(ME.to_string()),
+                target_sent_timestamp: Some(9),
+                ..Default::default()
+            }),
+            story_context: Some(context.clone()),
+            ..Default::default()
+        };
+        for (data, text) in [
+            (answer(Some("nice"), None), "nice"),
+            (answer(None, Some("🔥")), "🔥"),
+        ] {
+            let Fact::Message { message, .. } = only(facts(&content(ANN, data.clone()))) else {
+                panic!("a message");
+            };
+            let reply = message.reply.expect("to the story");
+            assert_eq!((&*message.text, &*reply.text), (text, "Story"));
+            assert_eq!(reply.id, message_id(9, ME));
+            // In a group it is seen with the story only.
+            let data = DataMessage {
+                group_v2: group(),
+                ..data
+            };
+            assert_eq!(facts(&content(ANN, data)), vec![]);
+        }
     }
 
     fn only(facts: Vec<Fact>) -> Fact {

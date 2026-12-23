@@ -25,6 +25,7 @@
 //! - `stickers`: packs, and stickers of them.
 //! - `store`: what presage keeps (keys, sessions, contacts, groups), in
 //!   `signal.db` in the account's directory.
+//! - `stories`: the stories of others, read without a word to them.
 //! - `timer`: disappearing messages, which stay here marked expired.
 //! - `usernames`: finding someone by username.
 //! - `vault`: Signal's storage service, which holds what they share.
@@ -64,6 +65,8 @@ mod rights;
 mod stickers;
 #[cfg(feature = "agpl-signal")]
 mod store;
+#[cfg(feature = "agpl-signal")]
+mod stories;
 #[cfg(feature = "agpl-signal")]
 mod timer;
 #[cfg(feature = "agpl-signal")]
