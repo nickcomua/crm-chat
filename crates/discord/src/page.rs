@@ -1365,6 +1365,35 @@ impl AccountRuntime {
             // For who waits for it (`Client::press`).
             dmodel::LiveEvent::Interaction { .. } => {}
             dmodel::LiveEvent::Row { chat_id } => needs_preview_chat = Some((chat_id, None)),
+            dmodel::LiveEvent::Topic { chat_id, topic_id } => {
+                let topic = match self.client() {
+                    Ok(client) => {
+                        let state = client.state().read().await;
+                        state.topic(&chat_id, &topic_id).cloned()
+                    }
+                    Err(_) => None,
+                };
+                if let Some(topic) = topic {
+                    let mut inner = self.inner.lock().expect("discord account lock");
+                    let row = convert_topic(&topic, &mut inner);
+                    emitted.push(LiveEvent::Topic {
+                        chat_id: format!("{}:{chat_id}", self.id),
+                        topic_id: row.info.id,
+                        info: Some(row.info),
+                        state: None,
+                    });
+                }
+            }
+            dmodel::LiveEvent::TopicGone { chat_id, topic_id } => {
+                let mut inner = self.inner.lock().expect("discord account lock");
+                inner.last_messages.remove(&topic_id);
+                let number = inner.topic_num(&topic_id);
+                emitted.push(LiveEvent::TopicGone {
+                    chat_id: format!("{}:{chat_id}", self.id),
+                    topic_id: number,
+                });
+                needs_preview_chat = Some((chat_id, None));
+            }
             dmodel::LiveEvent::Deleted {
                 chat_id,
                 topic_id,

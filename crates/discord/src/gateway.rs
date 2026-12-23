@@ -982,8 +982,21 @@ async fn handle_dispatch(
                 state.write().await.recipient(channel, &user, here);
             }
         }
-        // Left, removed from, or ended: the DM or group DM goes.
-        "CHANNEL_DELETE" => {
+        // Left, removed from, or ended: the DM or group DM goes; a server's
+        // channel goes with its threads.
+        "CHANNEL_DELETE" | "THREAD_DELETE" => {
+            if let (Some(server), Some(channel)) =
+                (data["guild_id"].as_str(), data["id"].as_str())
+            {
+                let gone = state.write().await.forget_channel(server, channel);
+                for topic_id in gone {
+                    let _ = event_tx.send(LiveEvent::TopicGone {
+                        chat_id: server.to_owned(),
+                        topic_id,
+                    });
+                }
+                return;
+            }
             if let Ok(ch) = serde_json::from_value::<WirePrivateChannel>(data) {
                 if matches!(
                     ch.kind,
@@ -1010,6 +1023,10 @@ async fn handle_dispatch(
             if let Ok(gch) = serde_json::from_value::<WireGuildChannel>(data) {
                 state.write().await.upsert_guild_topic(&gch);
                 if let Some(chat_id) = gch.guild_id {
+                    let _ = event_tx.send(LiveEvent::Topic {
+                        chat_id: chat_id.clone(),
+                        topic_id: gch.id,
+                    });
                     let _ = event_tx.send(LiveEvent::Rules { chat_id });
                 }
             }
@@ -1037,6 +1054,22 @@ async fn handle_dispatch(
             if let Ok(server) = serde_json::from_value::<ReadyGuild>(data) {
                 state.write().await.hear_server(&server);
                 let _ = event_tx.send(LiveEvent::Row { chat_id: server.id });
+            }
+        }
+        // Another name, picture or owner.
+        "GUILD_UPDATE" => {
+            state.write().await.hear_server_details(&data);
+            if let Some(server) = data["id"].as_str() {
+                for event in [
+                    LiveEvent::Row {
+                        chat_id: server.to_owned(),
+                    },
+                    LiveEvent::Rules {
+                        chat_id: server.to_owned(),
+                    },
+                ] {
+                    let _ = event_tx.send(event);
+                }
             }
         }
         // An outage takes no server off the list.

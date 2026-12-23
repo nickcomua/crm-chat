@@ -267,6 +267,62 @@ impl Server {
 }
 
 impl crate::model::ClientStateCache {
+    /// Takes in a server's own changes (`GUILD_UPDATE`): what it is called,
+    /// its picture and its owner. What the event leaves out stays.
+    pub fn hear_server_details(&mut self, data: &Value) {
+        // Beside each other, or in `properties` as READY has them.
+        let own = match &data["properties"] {
+            Value::Null => data,
+            own => own,
+        };
+        let id = text(&data["id"]);
+        let name = own["name"].as_str();
+        if let Some(server) = self.servers.get_mut(&id) {
+            if let Some(name) = name {
+                name.clone_into(&mut server.title);
+            }
+            if let Some(owner) = own["owner_id"].as_str() {
+                owner.clone_into(&mut server.owner);
+            }
+        }
+        if let Some(forum) = self.forums.get_mut(&id) {
+            if let Some(name) = name {
+                name.clone_into(&mut forum.title);
+            }
+            if let Some(icon) = own.get("icon") {
+                forum.icon_url = crate::model::forum_icon_url(&id, icon.as_str());
+            }
+        }
+        if let Some(name) = name {
+            for stickers in self.stickers.iter_mut().filter(|own| own.server == id) {
+                name.clone_into(&mut stickers.title);
+            }
+        }
+    }
+
+    /// Forgets a channel or thread that was deleted, and a channel's threads
+    /// with it: Discord names only the channel. Answers those the lists had.
+    pub fn forget_channel(&mut self, server: &str, channel: &str) -> Vec<String> {
+        let mut gone = vec![channel.to_owned()];
+        if let Some(known) = self.servers.get_mut(server) {
+            let threads = known
+                .places
+                .iter()
+                .filter(|(_, place)| place.thread && place.parent.as_deref() == Some(channel));
+            gone.extend(threads.map(|(id, _)| id.clone()));
+            known.places.retain(|id, _| !gone.contains(id));
+        }
+        self.topic_to_forum.retain(|id, _| !gone.contains(id));
+        let Some(forum) = self.forums.get_mut(server) else {
+            return Vec::new();
+        };
+        gone.retain(|id| forum.topics.iter().any(|topic| topic.id == *id));
+        forum.topics.retain(|topic| !gone.contains(&topic.id));
+        forum.mentions = forum.topics.iter().map(|topic| topic.mentions).sum();
+        self.quieten();
+        gone
+    }
+
     /// Takes in what the Gateway says changed of a server: a role, its emoji,
     /// or this account's roles in it.
     pub fn hear_server_change(&mut self, event: &str, data: &Value) {
@@ -380,6 +436,27 @@ mod tests {
         }
         // One not heard of is not closed.
         assert!(plain.may_write("5", "99"));
+    }
+
+    #[test]
+    fn a_servers_new_name_and_a_deleted_channel_are_heard() {
+        let mut state = crate::model::ClientStateCache::default();
+        state.add_server(&guild(), "5", &[]);
+        state.hear_server_details(&json!({"id": "1", "name": "Cave", "owner_id": "5", "icon": "ab"}));
+        assert_eq!(state.forums["1"].title, "Cave");
+        assert!(state.forums["1"].icon_url.is_some());
+        assert_eq!(state.servers["1"].rights("5", "12"), u64::MAX);
+        // What is left out stays; a picture taken off is sent as null.
+        state.hear_server_details(&json!({"id": "1", "icon": null}));
+        assert_eq!(state.forums["1"].title, "Cave");
+        assert_eq!(state.forums["1"].icon_url, None);
+        // A channel takes its threads along.
+        assert_eq!(state.forget_channel("1", "11"), ["11", "20"]);
+        assert_eq!(state.forget_channel("1", "11"), Vec::<String>::new());
+        let left = state.forum_topics("1");
+        let left: Vec<_> = left.iter().map(|topic| topic.name.as_str()).collect();
+        assert_eq!(left, ["general", "secret"]);
+        assert_eq!(state.resolve_route("20", None), ("20".to_owned(), None));
     }
 
     #[test]

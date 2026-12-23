@@ -2024,6 +2024,10 @@ const liveEvent = (value: unknown): Array<LiveEvent> => {
           ]
         : []
     }
+    case 'TopicGone':
+      return typeof chatId === 'string' && typeof value['topicId'] === 'number'
+        ? [LiveEvent.TopicGone({ chatId, topicId: value['topicId'] })]
+        : []
     case 'Topic': {
       const info = Schema.decodeUnknownOption(TopicInfo)(value['info'])
       const state = Schema.decodeUnknownOption(TopicState)(value['state'])

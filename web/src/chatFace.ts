@@ -776,6 +776,8 @@ export const LiveEvent = UiSchema.TaggedEnum({
     info: Schema.optional(TopicInfo),
     state: Schema.optional(TopicState),
   },
+  // It was deleted.
+  TopicGone: { chatId: Schema.String, topicId: Schema.Number },
   Connection: { state: Connection },
   Folders: { folders: Schema.Array(Folder) },
   // The account's note on someone is another one than was read (aside.ts).

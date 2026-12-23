@@ -492,6 +492,10 @@ pub(crate) fn samples() -> Vec<(&'static str, String)> {
                         unread_at_least: true,
                     }),
                 },
+                crate::LiveEvent::TopicGone {
+                    chat_id: "1".to_owned(),
+                    topic_id: 5,
+                },
                 crate::LiveEvent::Connection {
                     state: crate::Connection::WaitingForNetwork,
                 },

@@ -359,6 +359,16 @@ pub enum LiveEvent {
     Row {
         chat_id: String,
     },
+    /// A server's channel or thread is new, or called otherwise.
+    Topic {
+        chat_id: String,
+        topic_id: String,
+    },
+    /// A server's channel or thread was deleted.
+    TopicGone {
+        chat_id: String,
+        topic_id: String,
+    },
     /// A button or command this account used came to an end.
     Interaction {
         nonce: String,

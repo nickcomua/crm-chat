@@ -3666,6 +3666,8 @@ const applyLive = (
     // A forum topic renamed, pinned, read or muted (topics.ts).
     case 'Topic':
       return Topics.topicEvent($, accountId, event)
+    case 'TopicGone':
+      return Topics.topicGone($, event, threadSteps)
     case 'HistoryProgress': {
       const { chatId, loaded, total, wait } = event
       return $.evolve({

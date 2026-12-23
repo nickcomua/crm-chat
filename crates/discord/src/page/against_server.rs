@@ -906,6 +906,72 @@ fn unread_counts_say_when_there_may_be_more() {
     });
 }
 
+/// A server renamed and its channels renamed, made and deleted elsewhere: the
+/// page is told of each.
+#[test]
+fn a_server_changed_on_another_device_is_told() {
+    block_on(async {
+        let root = saved_account("changed-server").await;
+        let (gateway, now) = (Gateway::new().await, Arc::new(AtomicI64::new(1_000)));
+        let channel = |id: &str, kind: u8, name: &str| {
+            json!({ "id": id, "type": kind, "name": name, "position": 0, "guild_id": "30",
+                "last_message_id": null })
+        };
+        let mut thread = channel("33", 11, "aside");
+        thread["parent_id"] = json!("32");
+        *gateway.ready.lock().unwrap() = json!({
+            "guilds": [{ "id": "30",
+                "properties": { "id": "30", "name": "Club", "icon": null, "owner_id": "1" },
+                "channels": [channel("31", 0, "general"), channel("32", 0, "plans")],
+                "threads": [thread] }],
+        });
+        let accounts = gateway.accounts(&root, &now);
+        let rt = open(&accounts).await;
+        until(&rt, Connection::Ready).await;
+        accounts.updates("dc-1", true).await.expect("updates");
+
+        let told = async |name: &str, data: Value, wanted: &str| {
+            let event = json!({ "op": 0, "s": 3, "t": name, "d": data });
+            gateway.say.send(Some(event)).expect("connected");
+            for _ in 0..1_000 {
+                let events = accounts.updates("dc-1", true).await.expect("updates");
+                let events = events.into_iter().filter_map(|event| match event {
+                    LiveEvent::Preview { preview } => Some(format!("chat {}", preview.title)),
+                    LiveEvent::Topic { info, .. } => Some(format!("topic {}", info?.name)),
+                    LiveEvent::TopicGone { .. } => Some("gone".to_owned()),
+                    _ => None,
+                });
+                let events: Vec<String> = events.collect();
+                if events.iter().any(|event| event == wanted) {
+                    return events;
+                }
+            }
+            panic!("not told: {wanted}");
+        };
+        told("GUILD_UPDATE", json!({ "id": "30", "name": "Den" }), "chat Den").await;
+        told(
+            "CHANNEL_UPDATE",
+            channel("31", 0, "lobby"),
+            "topic lobby",
+        )
+        .await;
+        told(
+            "CHANNEL_CREATE",
+            channel("34", 0, "photos"),
+            "topic photos",
+        )
+        .await;
+        // The channel's thread goes with it.
+        told("CHANNEL_DELETE", channel("32", 0, "plans"), "gone").await;
+        let page = accounts.forum_topics("dc-1", "dc-1:30", None).await;
+        let left = page.expect("topics").topics;
+        let left: Vec<_> = left.iter().map(|topic| topic.info.name.as_str()).collect();
+        assert_eq!(left, ["lobby", "photos"]);
+        accounts.close().await;
+        let _ = tokio::fs::remove_dir_all(&root).await;
+    });
+}
+
 /// The server's newest message.
 async fn last_of(accounts: &Accounts) -> String {
     let page = accounts.forum_topics("dc-1", "dc-1:30", None).await;

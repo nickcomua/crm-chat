@@ -688,6 +688,39 @@ export const topicEvent = (
   )
 }
 
+/**
+ * A topic was deleted: it leaves the lists it is in (a channel's posts have
+ * one of their own), and who had it open sees the list.
+ */
+export const topicGone = (
+  step: Step,
+  { chatId, topicId }: Extract<LiveEvent, { readonly _tag: 'TopicGone' }>,
+  steps: Steps,
+): Step => {
+  const id = topicThreadId(chatId, topicId)
+  const without = step.evolve({
+    topics: lists =>
+      Object.fromEntries(
+        Object.entries(lists).map(([key, list]) =>
+          baseChatId(key) === chatId &&
+          list.topics.some(topic => topic.id === topicId)
+            ? [
+                key,
+                {
+                  ...list,
+                  topics: list.topics.filter(topic => topic.id !== topicId),
+                  total: Math.max(0, list.total - 1),
+                },
+              ]
+            : [key, list],
+        ),
+      ),
+  })
+  return Option.contains(step.model.maybeOpenChatId, id)
+    ? steps.openChat(without, topicListId(chatId))
+    : without
+}
+
 // ---------------------------------------------------------------------------
 // Back
 

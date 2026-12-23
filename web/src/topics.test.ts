@@ -439,6 +439,18 @@ test('a live message reaches its open topic and its row in the list', () => {
       Message.LoadedTopic({ chatId: 'a:5', topic: topic(7, 'Fresh') }),
     )
     expect(s.model.topics['a:5']?.topics).toHaveLength(3)
+
+    // Deleted on another device: the open one gives way to the list.
+    s.send(
+      Message.ReceivedLive({
+        accountId: 'a',
+        events: [LiveEvent.TopicGone({ chatId: 'a:5', topicId: 3 })],
+      }),
+    )
+    const left = s.model.topics['a:5']
+    expect(left?.topics.map(item => item.id)).not.toContain(3)
+    expect(left?.topics).toHaveLength(2)
+    expect(Option.getOrUndefined(s.model.maybeOpenChatId)).toBe('a:5~topics')
   }).pipe(Effect.scoped, Effect.runSync)
 })
 
