@@ -287,7 +287,7 @@ impl Inner {
     pub(crate) fn may_write(&self, chat_id: &str) -> Result<(), Error> {
         let room = self.store.read(|db| db.room(chat_id));
         let (quiet, place) = room.map_err(store_error)?;
-        match crate::rooms::closed(quiet, place) {
+        match crate::rooms::closed_in(chat_id, quiet, place) {
             Some(why) => Err(crate::rooms::refusal(why)),
             None => self.may_send(Some(chat_id)),
         }

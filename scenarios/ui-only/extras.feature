@@ -29,7 +29,15 @@ Feature: What some messages carry besides text and media
     When A taps "Site" under "More here"
     Then A is asked whether to open "https://bots.example/start"
 
-  @needs:bots
+  @needs:runCommands
+  Scenario: A bot's command is filled in and run
+    Given B is a bot that bans the "user" it is given
+    And A has the chat with B open
+    When A begins the command "/ban" and picks it
+    And A ends the command with "Ann"
+    Then A sees "Done: /ban user:Ann" from B in the chat with B
+
+  @needs:bots @needs:startBots
   Scenario: A bot is started, and its commands and keyboard are used
     Given B is a bot that says it does "I count apples"
     And A has the chat with B open
@@ -41,6 +49,14 @@ Feature: What some messages carry besides text and media
     When B shows a keyboard with the keys "Red, Green"
     And A taps the key "Green"
     Then B has "Green" exactly once
+
+  @needs:bots
+  Scenario: An event is a card to say whether one comes
+    Given B sends the event "Dinner" at "The old mill" with the answers "Going, Maybe"
+    And A has the chat with B open
+    Then A sees the card "Event: Dinner" that says "The old mill"
+    When A taps "Going" under "Dinner"
+    Then B was told of the button "Going" once
 
   Scenario: A gift, a bill and paid media are cards to look at
     Given B sends A a gift "Teddy bear", a bill "Two tickets" and paid media "Behind the scenes"

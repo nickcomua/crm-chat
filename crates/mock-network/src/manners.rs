@@ -80,9 +80,12 @@ impl Sends {
 }
 
 /// Whether a forwarded message says whose it was (`Forwards::names_origin`):
-/// WhatsApp and Discord say only that it was forwarded.
+/// WhatsApp, Discord and Instagram say only that it was forwarded.
 pub fn names_origin(pose: Network) -> bool {
-    !matches!(pose, Network::WhatsApp | Network::Discord)
+    !matches!(
+        pose,
+        Network::WhatsApp | Network::Discord | Network::Instagram
+    )
 }
 
 // An odd factor and its inverse modulo 2^63: ids in no order.

@@ -3,15 +3,18 @@ import * as Option from 'effect/Option'
 import type { View } from 'effect/ui'
 import type { Html } from 'effect/ui/html'
 
-import { canSubmit, foundTabs } from './aside'
+import { canSubmit, foundTabs, onlyNote } from './aside'
 import type {
   Aside,
+  CommunityGroup,
   FoundTab,
   NoticeLevel,
+  PlanFields,
   PlannedEvent,
   StatusKind,
 } from './asideSchema'
 import { faceFor } from './chatFace'
+import { dateField, dateTimeRow, timeField } from './dateTimeRow'
 import { closeIcon } from './icons'
 import type { Model } from './main'
 import { Message } from './message'
@@ -340,24 +343,29 @@ const buttons = (panel: Aside, label: string, h: H) =>
         .children(panel.status === 'Busy' ? 'Saving…' : label),
     )
 
-const status = (panel: Panel<'Status'>, h: H) => {
+const status = (model: Model, panel: Panel<'Status'>, h: H) => {
   const waits = panel.status !== 'Loaded'
   return [
-    h.div
-      .key('kinds')
-      .attrs({ role: 'radiogroup', 'aria-label': 'Shown as' })
-      .children(
-        ...KINDS.map(([kind, label, detail]) =>
-          choice(
-            label,
-            detail,
-            panel.kind === kind && panel.status !== 'Loading',
-            waits,
-            Message.ChoseStatusKind({ kind }),
-            h,
+    onlyNote(model, panel.accountId)
+      ? h.p
+          .key('about')
+          .class('m-0 text-[13px] text-tg-muted')
+          .children('Others see it beside your name for a day.')
+      : h.div
+          .key('kinds')
+          .attrs({ role: 'radiogroup', 'aria-label': 'Shown as' })
+          .children(
+            ...KINDS.map(([kind, label, detail]) =>
+              choice(
+                label,
+                detail,
+                panel.kind === kind && panel.status !== 'Loading',
+                waits,
+                Message.ChoseStatusKind({ kind }),
+                h,
+              ),
+            ),
           ),
-        ),
-      ),
     h.input
       .key('words')
       .class(fieldClass)
@@ -455,7 +463,78 @@ const planned = (panel: Panel<'Plans'>, event: PlannedEvent, h: H) =>
       ),
     )
 
-const plans = (panel: Panel<'Plans'>, h: H) => [
+const planInput = (
+  panel: Panel<'NewPlan'>,
+  field: keyof PlanFields,
+  label: string,
+  h: H,
+) => {
+  const type =
+    field === 'date' || field === 'endDate'
+      ? 'date'
+      : field === 'time' || field === 'endTime'
+        ? 'time'
+        : 'text'
+  return h.input
+    .key(field)
+    .class(
+      type === 'date' ? dateField : type === 'time' ? timeField : fieldClass,
+    )
+    .attrs({
+      type,
+      'aria-label': label,
+      ...(type === 'text' ? { placeholder: label, maxlength: '100' } : {}),
+    })
+    .disabled(panel.status === 'Busy')
+    .value(panel.fields[field])
+    .on('input', ({ value }) => Message.UpdatedPlanField({ field, value }))
+}
+
+const newPlan = (panel: Panel<'NewPlan'>, h: H) => [
+  planInput(panel, 'name', 'Name of the event', h),
+  h.h3.key('starts').class(headingClass).children('Starts'),
+  h.div
+    .key('start')
+    .class(dateTimeRow)
+    .children(
+      planInput(panel, 'date', 'Start date', h),
+      planInput(panel, 'time', 'Start time', h),
+    ),
+  h.h3.key('ends').class(headingClass).children('Ends (may be empty)'),
+  h.div
+    .key('end')
+    .class(dateTimeRow)
+    .children(
+      planInput(panel, 'endDate', 'End date', h),
+      planInput(panel, 'endTime', 'End time', h),
+    ),
+  planInput(panel, 'place', 'Where (may be empty)', h),
+  h.textarea
+    .key('about')
+    .class(
+      `${fieldClass} max-h-[40dvh] min-h-[5rem] resize-none [field-sizing:content]`,
+    )
+    .attrs({
+      'aria-label': 'About the event',
+      placeholder: 'About (may be empty)',
+    })
+    .disabled(panel.status === 'Busy')
+    .value(panel.fields.about)
+    .on('input', ({ value }) =>
+      Message.UpdatedPlanField({ field: 'about', value }),
+    ),
+  buttons(panel, 'Create', h),
+]
+
+const plans = (model: Model, panel: Panel<'Plans'>, h: H) => [
+  canInChat(model, panel.chatId, 'makeEvents')
+    ? h.button
+        .key('new')
+        .class(`${linkClass} self-start`)
+        .attrs({ type: 'button' })
+        .on('click', Message.OpenedNewPlan({ chatId: panel.chatId }))
+        .children('New event')
+    : null,
   panel.events.length === 0
     ? panel.status === 'Loaded'
       ? h.div.key('none').children(empty('Nothing is planned', h))
@@ -466,6 +545,181 @@ const plans = (panel: Panel<'Plans'>, h: H) => [
         .attr('aria-label', 'Events')
         .children(...panel.events.map(event => planned(panel, event, h))),
 ]
+
+const communityGroup = (
+  panel: Panel<'Community'>,
+  group: CommunityGroup,
+  h: H,
+) => {
+  const facts = [
+    group.announcements ? 'Announcements' : '',
+    group.members === undefined
+      ? ''
+      : group.members === 1
+        ? '1 member'
+        : `${group.members} members`,
+  ].filter(fact => fact !== '')
+  return h.li.key(group.id).children(
+    h.button
+      .class(rowClass)
+      .attrs({
+        type: 'button',
+        'aria-label': `${group.joined ? 'Open' : 'Join'} ${group.title}`,
+      })
+      .disabled(panel.status !== 'Loaded')
+      .on('click', Message.ClickedCommunityGroup({ group: group.id }))
+      .children(
+        h.span
+          .class('min-w-0 flex-1')
+          .children(
+            h.span
+              .class('block truncate')
+              .children(...emojiText(group.title, h)),
+            facts.length === 0
+              ? null
+              : h.span
+                  .class('block text-[13px] text-tg-muted')
+                  .children(facts.join(' · ')),
+          ),
+        group.joined
+          ? null
+          : h.span
+              .class('shrink-0 font-semibold text-tg-primary')
+              .children('Join'),
+      ),
+  )
+}
+
+/** The form for a new community or group, or the question before the end. */
+const communityForm = (panel: Panel<'Community'>, h: H) => {
+  const busy = panel.status === 'Busy'
+  if (panel.form === 'End') {
+    return [
+      h.p
+        .key('ask')
+        .class('m-0 text-[15px]')
+        .children(
+          'Its groups stay, each on its own. The group for announcements goes away for everyone. This cannot be taken back.',
+        ),
+      buttons(panel, 'End the community', h),
+    ]
+  }
+  const label =
+    panel.form === 'Group' ? 'Name of the group' : 'Name of the community'
+  return [
+    h.input
+      .key('name')
+      .class(fieldClass)
+      .attrs({
+        type: 'text',
+        maxlength: '100',
+        'aria-label': label,
+        placeholder: label,
+      })
+      .disabled(busy)
+      .value(panel.name)
+      .on('input', ({ value }) => Message.UpdatedAsideName({ value })),
+    panel.form === 'Group'
+      ? null
+      : textField(
+          'About the community',
+          'About (may be empty)',
+          panel.text,
+          busy,
+          h,
+        ),
+    buttons(panel, 'Create', h),
+  ]
+}
+
+const community = (panel: Panel<'Community'>, h: H) => {
+  if (panel.form !== 'None') {
+    return communityForm(panel, h)
+  }
+  const { community: roof, own, mayMake } = panel.place
+  const action = (label: string, message: Message) =>
+    h.button
+      .key(label)
+      .class(`${linkClass} self-start`)
+      .attrs({ type: 'button' })
+      .disabled(panel.status !== 'Loaded')
+      .on('click', message)
+      .children(label)
+  if (panel.status === 'Loading' || panel.status === 'Failed') {
+    return []
+  }
+  if (roof === undefined) {
+    return [
+      h.div
+        .key('none')
+        .children(
+          empty(
+            mayMake
+              ? 'This group is in no community'
+              : 'This group is in no community. Its admins can put it into one.',
+            h,
+          ),
+        ),
+      mayMake
+        ? action(
+            'New community with this group',
+            Message.ChoseCommunityForm({ form: 'Community' }),
+          )
+        : null,
+      ...own.map(one =>
+        h.button
+          .key(one.id)
+          .class(`${linkClass} self-start`)
+          .attrs({ type: 'button' })
+          .disabled(panel.status !== 'Loaded')
+          .on('click', Message.ClickedPutInCommunity({ community: one.id }))
+          .children('Put into ', ...emojiText(one.title, h)),
+      ),
+    ]
+  }
+  const stays = roof.groups.some(
+    group => group.id === panel.chatId && group.announcements,
+  )
+  return [
+    h.h3
+      .key('title')
+      .class('m-0 px-3 text-[17px] font-semibold wrap-anywhere')
+      .children(...emojiText(roof.title, h)),
+    roof.description === undefined
+      ? null
+      : h.p
+          .key('about')
+          .class('m-0 px-3 text-[14px] wrap-anywhere whitespace-pre-wrap')
+          .children(...emojiText(roof.description, h)),
+    h.ul
+      .key('groups')
+      .class('m-0 flex list-none flex-col p-0')
+      .attr('aria-label', 'Groups of the community')
+      .children(...roof.groups.map(group => communityGroup(panel, group, h))),
+    ...(roof.runs
+      ? [
+          action('New group', Message.ChoseCommunityForm({ form: 'Group' })),
+          stays
+            ? null
+            : action(
+                'Take this group out',
+                Message.ClickedTakeOutOfCommunity(),
+              ),
+          action(
+            'End the community',
+            Message.ChoseCommunityForm({ form: 'End' }),
+          ),
+        ]
+      : []),
+  ]
+}
+
+const communityTitle: Readonly<Record<Panel<'Community'>['form'], string>> = {
+  None: 'Community',
+  Community: 'New community',
+  Group: 'New group in the community',
+  End: 'End the community',
+}
 
 const posts = (panel: Panel<'Posts'>, h: H) => [
   h.button
@@ -540,6 +794,10 @@ const titleOf = (panel: Aside): string => {
       return `Your name in ${panel.title}`
     case 'Plans':
       return 'Events'
+    case 'NewPlan':
+      return 'New event'
+    case 'Community':
+      return communityTitle[panel.form]
     case 'Posts':
       return panel.title
     case 'Thread':
@@ -558,13 +816,17 @@ const contents = (
     case 'Found':
       return found(model, panel, h)
     case 'Status':
-      return status(panel, h)
+      return status(model, panel, h)
     case 'Note':
       return note(panel, h)
     case 'OwnName':
       return ownName(panel, h)
     case 'Plans':
-      return plans(panel, h)
+      return plans(model, panel, h)
+    case 'NewPlan':
+      return newPlan(panel, h)
+    case 'Community':
+      return community(panel, h)
     case 'Posts':
       return posts(panel, h)
     case 'Thread':
@@ -677,6 +939,9 @@ export const profileAside = (
       : null,
     chat.kind !== 'Dialog' && canInChat(model, chat.id, 'groupEvents')
       ? profileRow('Events', Message.OpenedPlans({ chatId: chat.id }), h)
+      : null,
+    chat.kind === 'Group' && canInChat(model, chat.id, 'communities')
+      ? profileRow('Community', Message.OpenedCommunity({ chatId: chat.id }), h)
       : null,
   ]
   return rows.every(row => row === null)

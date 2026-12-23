@@ -84,10 +84,13 @@ const devicesName = async (w, name, there) => {
 
 // Own details.
 
-const saveNames = async (w, last) => {
+/** The last name, or the only one: `write` makes the new one of the old. */
+const saveNames = async (w, write) => {
   await openPage(w, 'Details')
-  w.notes.lastName ??= await field(w, 'Last name').inputValue()
-  await field(w, 'Last name').fill(last)
+  const last = field(w, 'Last name')
+  const name = (await last.count()) > 0 ? last : field(w, 'Name')
+  w.notes.oldName ??= await name.inputValue()
+  await name.fill(write(w.notes.oldName))
   await button(w, 'Save the name').click()
   await fine(w)
   await closePanel(w)
@@ -165,8 +168,8 @@ export const settingsSteps = [
       await closePanel(w)
     },
   ],
-  ["A changes A's last name to {text}", async (w, a) => saveNames(w, a.text(0))],
-  ["A's old name is put back", async w => saveNames(w, w.notes.lastName)],
+  ["A adds {text} to A's name", async (w, a) => saveNames(w, old => `${old} ${a.text(0)}`.trim())],
+  ["A's old name is put back", async w => saveNames(w, old => old)],
   [
     'B sees A by a name with {text}',
     async (w, a) =>

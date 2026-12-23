@@ -38,6 +38,22 @@ pub struct NewThread {
     pub text: String,
 }
 
+/// Something new for a group to plan.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct NewEvent {
+    pub title: String,
+    #[serde(default)]
+    pub description: String,
+    /// Where, in words.
+    #[serde(default)]
+    pub place: String,
+    /// Unix seconds.
+    pub start: i32,
+    #[serde(default)]
+    pub end: Option<i32>,
+}
+
 /// Something a group plans.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]

@@ -3,13 +3,15 @@
 
 use crm_chat_core::{
     Account, Activity, AuthStep, ChatPreview, Connection, FoundChat, FoundMessage, LiveEvent,
-    MediaKind, Message, MessageActions, PushAddress, SendOptions, Sender, Upload,
+    MediaKind, Message, MessageActions, PushAddress, SendOptions, Sender, StickerSpec, Upload,
 };
 use crm_chat_network::{
-    async_trait, Archive, CarrierTexts, DeleteChats, Deletes, Edits, Error, GroupAdmin,
-    GroupMembers, Jump, LoginInput, LoginKind, LoginMethod, LoginPage, MarkUnread, MatchContacts,
-    Mute, Network, OwnBio, OwnPhotos, People, PhoneBook, PinChats, Posts, ProfilePhotos, Profiles,
-    Requests, Resend, Result, Search, SimCards, Stories, Typing, WindowLogin,
+    async_trait, Albums, Archive, AutoDelete, BlockedList, CarrierTexts, Contacts, DeleteChats,
+    Deletes, Devices, Edits, Error, Forwards, GroupAdmin, GroupMembers, Joining, Jump, LoginInput,
+    LoginKind, LoginMethod, LoginPage, MarkUnread, Markup, MatchContacts, MessagePins, Moderation,
+    Mute, Network, OwnBio, OwnPhotos, OwnProfile, People, PhoneBook, PinChats, Polls, Posts,
+    ProfilePhotos, Profiles, Requests, Resend, Result, SavedMessages, Search, SimCards, Stickers,
+    Stories, Typing, WindowLogin, WriteRules,
 };
 
 use crate::accounts::{local, valid_id, Accounts};
@@ -151,18 +153,21 @@ impl<P: Protocol> Network for Accounts<P> {
             .find_message(local(id, chat_id)?, message_id)?
             .ok_or_else(|| Error::new("The message is not there any more"))?;
         let features = self.protocol.features();
-        // An expired one is with nobody else any more.
-        let sent = message.sending.is_none() && !message.expired;
+        // An expired one is with nobody else any more, and a grey line is no
+        // message.
+        let sent = message.sending.is_none() && !message.expired && message.service.is_none();
+        let words = message.poll.is_none() && message.contacts.is_empty();
+        let can_pin = features.pin_messages && sent && live.client.may_pin(&message.chat).await?;
         let own_only = features.delete == Some(DeleteScope::Own);
+        let for_all = features.delete.is_some_and(DeleteScope::for_all) && sent;
         Ok(MessageActions {
-            can_edit: features.edit && sent && message.outgoing,
-            can_delete_for_all: features.delete.is_some_and(DeleteScope::for_all)
-                && sent
-                && message.outgoing,
+            can_edit: features.edit && sent && message.outgoing && words,
+            can_delete_for_all: for_all
+                && (message.outgoing || live.client.may_delete_others(&message.chat).await?),
             can_delete_for_self: features.delete.is_some() && !(own_only && sent),
             can_reply: sent,
             can_translate: false,
-            can_pin: false,
+            can_pin,
             goes_with: Vec::new(),
             reactions: if sent {
                 REACTIONS.map(str::to_owned).to_vec()
@@ -228,6 +233,22 @@ impl<P: Protocol> Network for Accounts<P> {
         true
     }
 
+    fn markup(&self) -> Markup {
+        self.protocol.features().markup
+    }
+
+    fn formatting(&self) -> bool {
+        self.markup() != Markup::Plain
+    }
+
+    fn mentions(&self) -> bool {
+        self.protocol.features().mentions
+    }
+
+    fn view_once(&self) -> bool {
+        self.protocol.features().view_once
+    }
+
     fn upload_limit(&self) -> Option<u64> {
         self.protocol.features().upload_limit
     }
@@ -239,6 +260,10 @@ impl<P: Protocol> Network for Accounts<P> {
 
     fn edits(&self) -> Option<&dyn Edits> {
         self.protocol.features().edit.then_some(self as _)
+    }
+
+    fn albums(&self) -> Option<&dyn Albums> {
+        (self.protocol.features().album > 0).then_some(self as _)
     }
 
     fn deletes(&self) -> Option<&dyn Deletes> {
@@ -265,6 +290,42 @@ impl<P: Protocol> Network for Accounts<P> {
         Some(self)
     }
 
+    fn forwards(&self) -> Option<&dyn Forwards> {
+        self.protocol.features().forward.then_some(self as _)
+    }
+
+    fn saved(&self) -> Option<&dyn SavedMessages> {
+        self.protocol.features().saved.then_some(self as _)
+    }
+
+    fn message_pins(&self) -> Option<&dyn MessagePins> {
+        self.protocol.features().pin_messages.then_some(self as _)
+    }
+
+    fn auto_delete(&self) -> Option<&dyn AutoDelete> {
+        self.protocol.features().auto_delete.then_some(self as _)
+    }
+
+    fn contacts(&self) -> Option<&dyn Contacts> {
+        self.protocol.features().contacts.then_some(self as _)
+    }
+
+    fn polls(&self) -> Option<&dyn Polls> {
+        self.protocol.features().polls.then_some(self as _)
+    }
+
+    fn stickers(&self) -> Option<&dyn Stickers> {
+        self.protocol.features().stickers.map(|_| self as _)
+    }
+
+    fn sticker_spec(&self) -> Option<StickerSpec> {
+        self.protocol.features().stickers
+    }
+
+    fn tells_service(&self) -> bool {
+        self.protocol.features().service_lines
+    }
+
     fn pin_chats(&self) -> Option<&dyn PinChats> {
         self.protocol.features().pin.then_some(self as _)
     }
@@ -285,6 +346,18 @@ impl<P: Protocol> Network for Accounts<P> {
         self.protocol.features().groups.then_some(self as _)
     }
 
+    fn joining(&self) -> Option<&dyn Joining> {
+        self.protocol.features().invites.then_some(self as _)
+    }
+
+    fn moderation(&self) -> Option<&dyn Moderation> {
+        self.protocol.features().moderation.then_some(self as _)
+    }
+
+    fn write_rules(&self) -> Option<&dyn WriteRules> {
+        self.protocol.features().write_rules.then_some(self as _)
+    }
+
     fn people(&self) -> Option<&dyn People> {
         self.protocol.features().people.then_some(self as _)
     }
@@ -295,6 +368,18 @@ impl<P: Protocol> Network for Accounts<P> {
 
     fn photos_of(&self) -> Option<&dyn ProfilePhotos> {
         self.protocol.features().photos.then_some(self as _)
+    }
+
+    fn device_list(&self) -> Option<&dyn Devices> {
+        self.protocol.features().devices.then_some(self as _)
+    }
+
+    fn own_profile(&self) -> Option<&dyn OwnProfile> {
+        self.protocol.features().own_details.then_some(self as _)
+    }
+
+    fn blocked_list(&self) -> Option<&dyn BlockedList> {
+        self.protocol.features().blocked_list.then_some(self as _)
     }
 
     fn own_photos(&self) -> Option<&dyn OwnPhotos> {
@@ -352,6 +437,21 @@ impl<P: Protocol> Edits for Accounts<P> {
 }
 
 #[async_trait]
+impl<P: Protocol> Albums for Accounts<P> {
+    async fn send_album(
+        &self,
+        id: &str,
+        chat_id: &str,
+        uploads: Vec<Upload>,
+    ) -> Result<Vec<Message>> {
+        if uploads.iter().any(|one| one.options.schedule.is_some()) {
+            return Err(Error::unsupported(crm_chat_network::vocabulary::SCHEDULED));
+        }
+        Accounts::send_album(self, id, chat_id, uploads).await
+    }
+}
+
+#[async_trait]
 impl<P: Protocol> Deletes for Accounts<P> {
     async fn delete_messages(
         &self,
@@ -376,6 +476,44 @@ impl<P: Protocol> Typing for Accounts<P> {
     async fn chat_action(&self, id: &str, chat_id: &str, action: Activity) -> Result<()> {
         let live = self.live(id)?;
         live.client.typing(local(id, chat_id)?, action).await
+    }
+}
+
+#[async_trait]
+impl<P: Protocol> MessagePins for Accounts<P> {
+    async fn pinned_message(&self, id: &str, chat_id: &str) -> Result<Option<Message>> {
+        let live = self.live(id)?;
+        let Some(row) = live.hub.find_chat(local(id, chat_id)?)? else {
+            return Ok(None);
+        };
+        // One that was deleted since is no longer there.
+        for pin in row.pins.iter().rev() {
+            if let Some(message) = live.hub.find_message(&row.id, pin)? {
+                return live.hub.showing(&message).map(Some);
+            }
+        }
+        Ok(None)
+    }
+
+    async fn set_message_pinned(
+        &self,
+        id: &str,
+        chat_id: &str,
+        message: &str,
+        pinned: bool,
+    ) -> Result<()> {
+        let live = self.live(id)?;
+        let message = Self::sent(&live, local(id, chat_id)?, message)?;
+        live.client.pin_message(&message, pinned).await
+    }
+}
+
+#[async_trait]
+impl<P: Protocol> AutoDelete for Accounts<P> {
+    async fn set_auto_delete(&self, id: &str, chat_id: &str, seconds: i32) -> Result<()> {
+        let live = self.live(id)?;
+        let after = u32::try_from(seconds).unwrap_or(0);
+        live.client.set_timer(local(id, chat_id)?, after).await
     }
 }
 
@@ -495,17 +633,8 @@ impl<P: Protocol> Search for Accounts<P> {
         let live = self.live(id)?;
         let chat = local(id, chat_id)?;
         let query = query.trim().to_lowercase();
-        let state = live.hub.state();
-        let mut members = Vec::new();
-        for person in state.store.senders(chat)? {
-            let name = state.store.name(&person)?.unwrap_or_default();
-            if !name.is_empty() && name.to_lowercase().contains(&query) {
-                members.push(Sender {
-                    id: format!("user:{person}"),
-                    name,
-                });
-            }
-        }
+        let mut members = Self::members(&live, chat).await?;
+        members.retain(|person| person.name.to_lowercase().contains(&query));
         Ok(members)
     }
 }

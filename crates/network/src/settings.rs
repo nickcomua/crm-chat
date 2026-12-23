@@ -53,6 +53,12 @@ pub trait Devices: MaybeSendSync {
 pub trait OwnProfile: MaybeSendSync {
     async fn own_details(&self, id: &str) -> Result<OwnDetails>;
 
+    /// Whether a last name, a username and a birthday can be changed too
+    /// (`moreDetails`), not the name alone. By default they cannot.
+    fn more_details(&self) -> bool {
+        false
+    }
+
     /// Changes one of [`OwnDetails::can`]; answers them as they are then.
     /// What the network refuses (a username someone has) is an error in
     /// words, and nothing changed.

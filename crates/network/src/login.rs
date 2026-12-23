@@ -14,7 +14,8 @@
 //! [`WindowLogin`] until the network says the person is in, or that it goes
 //! on without the window: Google Messages answers `AuthStep::Emoji` then,
 //! first with no emoji while the phone has not answered, and `poll` says
-//! the rest.
+//! the rest. WhatsApp, asked with a phone number, answers
+//! `AuthStep::PairCode`: a code to type in its app there.
 
 use std::collections::BTreeMap;
 
@@ -28,7 +29,8 @@ pub enum LoginMethod {
     /// A QR code to scan with the network's app (Telegram, WhatsApp,
     /// Discord).
     Qr,
-    /// A phone number; the network then wants a code (Telegram).
+    /// A phone number; the network then wants a code (Telegram), or gives
+    /// one to type on that phone (WhatsApp, `LoginKind::PairCode`).
     Phone { phone: String },
     /// The network's own login page in a window of the shell (Messenger,
     /// Instagram, TikTok).
@@ -58,6 +60,9 @@ pub enum LoginKind {
     Qr,
     /// [`LoginMethod::Phone`], then a code (`loginCode`).
     Code,
+    /// [`LoginMethod::Phone`], then a code to type on the phone
+    /// (`loginPairCode`).
+    PairCode,
     /// A password after the code (`loginPassword`).
     Password,
     /// [`LoginMethod::Window`] (`loginWindow`).

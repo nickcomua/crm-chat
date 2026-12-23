@@ -15,7 +15,9 @@ import { App, Message, type Model, initialModel } from './main'
 import { FEATURES } from './networks'
 import { RecordButton } from './recordButton'
 import {
+  AddToRoom,
   ChangeRoom,
+  InviteToRoom,
   LoadRoom,
   OrderPinned,
   birthdayLabel,
@@ -140,6 +142,32 @@ test('a member becomes an admin with the rights ticked, and goes back', () => {
     s.resolve(ChangeRoom, Message.ChangedRoom({ chatId: 'a:g', then: 'Back' }))
     expect(Option.getOrThrow(s.model.rooms.panel).view).toBe('members')
     s.resolve(LoadRoom, Message.FailedRoom({ error: '' }))
+  }).pipe(Effect.scoped, Effect.runSync)
+})
+
+test('one who may not be added is sent an invite, and those before are in', () => {
+  Effect.gen(function* () {
+    const s = yield* Story.make(App, {})
+    s.given(asRole({ _tag: 'Owner' }))
+      .send(Message.OpenedRoom({ view: 'add', chatId: 'a:g' }))
+      .send(Message.ToggledRoomPick({ pick: 'a:1' }))
+      .send(Message.ToggledRoomPick({ pick: 'a:2' }))
+      .send(Message.SubmittedRoom())
+    s.resolve(
+      AddToRoom,
+      Message.RefusedRoomPerson({
+        error: 'They choose who may add them',
+        person: { chat: 'a:2', user: 'user:2' },
+      }),
+    )
+    expect(Option.getOrThrow(s.model.rooms.panel)).toMatchObject({
+      picks: ['a:2'],
+      note: 'They choose who may add them',
+      status: 'Loaded',
+    })
+    s.send(Message.ClickedInviteRefused())
+    s.resolve(InviteToRoom, Message.InvitedRefused({ chat: 'a:2' }))
+    expect(Option.isNone(s.model.rooms.panel)).toBe(true)
   }).pipe(Effect.scoped, Effect.runSync)
 })
 

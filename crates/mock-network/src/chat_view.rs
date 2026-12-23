@@ -412,6 +412,10 @@ impl Streaming for MockNetwork {
 
 #[async_trait]
 impl Gifs for MockNetwork {
+    fn saves(&self) -> bool {
+        self.has(crm_chat_network::vocabulary::SAVE_GIFS)
+    }
+
     async fn saved_gifs(&self, id: &str) -> Result<Vec<GifItem>> {
         self.read(|state| {
             Self::signed_in(state, id)?;

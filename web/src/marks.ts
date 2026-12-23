@@ -38,4 +38,11 @@ export const MARKS: Readonly<
     quote: ['> ', ''],
     link: ['[', ')'],
   },
+  signal: {
+    bold: ['**', '**'],
+    italic: ['__', '__'],
+    strike: ['~~', '~~'],
+    spoiler: ['||', '||'],
+    code: ['`', '`'],
+  },
 }

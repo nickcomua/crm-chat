@@ -39,6 +39,7 @@ pub fn markup_of(network: crm_chat_core::Network) -> Markup {
         crm_chat_core::Network::Telegram => Markup::Telegram,
         crm_chat_core::Network::WhatsApp => Markup::WhatsApp,
         crm_chat_core::Network::Discord => Markup::Discord,
+        crm_chat_core::Network::Signal => Markup::Signal,
         _ => Markup::Plain,
     }
 }

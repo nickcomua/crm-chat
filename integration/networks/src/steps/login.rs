@@ -17,6 +17,8 @@ use crate::world::{unix_now, Login, World, CONNECT};
 pub enum How {
     Qr,
     Phone,
+    /// With the number too; the code is typed on the phone.
+    PairCode,
     Window,
 }
 
@@ -116,7 +118,7 @@ pub async fn begin(w: &mut World, _: Args, how: How) -> Result<()> {
     let login = login(w)?;
     let method = match how {
         How::Qr => LoginMethod::Qr,
-        How::Phone => LoginMethod::Phone {
+        How::Phone | How::PairCode => LoginMethod::Phone {
             phone: login
                 .phone
                 .clone()
@@ -163,6 +165,22 @@ pub async fn shown_qr(w: &mut World, a: Args, different: bool) -> Result<()> {
             );
         }
         Ok(())
+    })
+}
+
+/// The code WhatsApp gives for the phone. Nothing types it there: the login
+/// goes with the run.
+pub async fn shown_pair_code(w: &mut World, a: Args) -> Result<()> {
+    eventually!(a.bound(), {
+        let login = w.login.as_mut().ok_or_else(|| anyhow!("not logging in"))?;
+        if let Ok(AuthStep::PairCode { code, .. }) = &login.last {
+            // Not the code itself: it lets a device in.
+            ensure!(code.len() >= 8, "the code has {} characters", code.len());
+            return Ok(());
+        }
+        let answer = login.network.poll(&login.id).await;
+        record(login, answer);
+        bail!("A is shown no code to type on its phone")
     })
 }
 

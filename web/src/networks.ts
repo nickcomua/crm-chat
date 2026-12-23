@@ -169,6 +169,8 @@ export const FEATURES = [
   'ownBio',
   // Joining by an invite link, which the app opens itself.
   'invites',
+  // An invite of one's own for someone who may not be added to a group.
+  'inviteMembers',
   // Who is in a group, for its profile.
   'groupMembers',
   // Messages through the phone's carrier (SMS, MMS), allowed by the person.
@@ -181,8 +183,10 @@ export const FEATURES = [
   'speechToText',
   // What may be written in a chat: only admins, no photos, slow mode.
   'writeRules',
-  // Running a group or channel: admins, limits, bans, slow mode.
+  // Running a group or channel: who is an admin and who is in it.
   'moderation',
+  // Its admins say what plain members may do.
+  'groupRules',
   // New channel.
   'newChannel',
   // Who is in a group or channel, with each one's part in it.
@@ -193,9 +197,12 @@ export const FEATURES = [
   'inviteLinks',
   // Emptying a chat: all of it, or a range of days.
   'clearHistory',
-  // Making folders and changing them.
+  // Making folders and changing them; whole kinds of chat in one, and a link
+  // that gives it to others.
   'editFolders',
-  // Groups in common, similar channels and a note on a person.
+  'folderKinds',
+  'shareFolders',
+  // Groups in common, and similar channels.
   'related',
   // The order of the pinned chats.
   'orderPins',
@@ -203,6 +210,8 @@ export const FEATURES = [
   'manageTopics',
   // Stories, always seen unseen.
   'stories',
+  // Putting up a story of one's own, and who saw it.
+  'postStories',
   // The posts on someone's profile.
   'posts',
   // Sending a refused message again.
@@ -222,8 +231,9 @@ export const FEATURES = [
   'anyReaction',
   // Videos that play while they are coming.
   'streaming',
-  // Saved GIFs, and searching for others.
+  // Searching for GIFs, and GIFs saved with the account.
   'gifs',
+  'saveGifs',
   // Answering a part of a message, and answering in another chat.
   'quoteReplies',
   'replyElsewhere',
@@ -234,6 +244,8 @@ export const FEATURES = [
   'emojiPacks',
   // Being shown as away, busy or not there, with a few words.
   'ownStatus',
+  // A few words only, for a day.
+  'ownNote',
   // Threads anyone may start in a forum's topic.
   'startThreads',
   // What the account finds again: mentions of it, messages it kept, its
@@ -242,6 +254,11 @@ export const FEATURES = [
   'keepMessages',
   'personNotes',
   'groupEvents',
+  'makeEvents',
+  // Groups kept together under one name.
+  'communities',
+  // Words kept to be sent again, put in after a "/".
+  'quickReplies',
   // Another name for oneself in one group.
   'ownNames',
   // Letting a new device in by the QR code it shows.
@@ -292,6 +309,8 @@ export const FEATURES = [
   'pollPhotos',
   // Bots' buttons, keyboards and commands.
   'bots',
+  // Their commands are run, not sent, and take named things.
+  'runCommands',
   // Who has read a message, and when.
   'readBy',
   // A star on a message, and the list of those that have one.
@@ -339,6 +358,7 @@ export const Markup = Schema.Literals([
   'telegram',
   'whatsapp',
   'discord',
+  'signal',
 ])
 export type Markup = typeof Markup.Type
 
@@ -382,12 +402,18 @@ const ownFeatures: Readonly<Record<Network, ReadonlyArray<Feature>>> = {
         'noticeLevels',
         'emojiPacks',
         'ownStatus',
+        // And only Instagram.
+        'ownNote',
         'startThreads',
         'mentionsInbox',
         'keepMessages',
-        'personNotes',
         'ownNames',
         'groupEvents',
+        'runCommands',
+        'makeEvents',
+        'communities',
+        'quickReplies',
+        'inviteMembers',
         // Its reactions are a list of its own.
         'anyReaction',
       ].includes(feature),
@@ -425,20 +451,32 @@ const ownFeatures: Readonly<Record<Network, ReadonlyArray<Feature>>> = {
     'ownPhotos',
     'ownBio',
     'invites',
+    'inviteMembers',
     'groupMembers',
     'writeRules',
     'moderation',
+    'newChannel',
+    'groupRules',
     'members',
     'editChat',
     'inviteLinks',
     'clearHistory',
+    'editFolders',
     'stories',
+    'postStories',
     'suggestMentions',
     'anyReaction',
+    'muteFor',
+    'groupEvents',
+    'makeEvents',
+    'communities',
+    'quickReplies',
+    'ownDetails',
     'privacy',
     'blockedList',
     'newChatTimer',
     'manyPins',
+    'bots',
     'readBy',
     'starMessages',
     'linkCard',
@@ -446,15 +484,19 @@ const ownFeatures: Readonly<Record<Network, ReadonlyArray<Feature>>> = {
   ],
   // Instagram: voice messages, pinning, muting, marking chats unread, message
   // requests, deleting (hiding) chats, its groups, people and follows, profile
-  // photos, stories (seen unseen) and posts. Next: stickers.
+  // photos, stories (seen unseen), posts, up to three pinned messages,
+  // Instagram's own stickers, its groups' names, people and admins, its chat
+  // themes' colours, and notes.
   instagram: [
     'photos',
     'files',
+    'stickers',
     'pinChats',
     'mute',
     'markUnread',
     'voice',
     'ghost',
+    'presence',
     'search',
     'requests',
     'deleteChat',
@@ -462,9 +504,17 @@ const ownFeatures: Readonly<Record<Network, ReadonlyArray<Feature>>> = {
     'people',
     'profilePhotos',
     'groupMembers',
+    'moderation',
+    'members',
+    'editChat',
     'stories',
     'posts',
+    'suggestMentions',
     'anyReaction',
+    'gifs',
+    'ownNote',
+    'chatThemes',
+    'manyPins',
   ],
   // Messenger: voice messages, archiving, muting, marking chats unread,
   // message requests, deleting chats, people (search, cards, friend
@@ -514,12 +564,16 @@ const ownFeatures: Readonly<Record<Network, ReadonlyArray<Feature>>> = {
     'groupMembers',
     'writeRules',
     'moderation',
+    'slowMode',
+    'limitMembers',
+    'groupRules',
     'silent',
     'requests',
     'suggestMentions',
     'whoReacted',
     'anyReaction',
     'gifs',
+    'saveGifs',
     'muteFor',
     'noticeLevels',
     'emojiPacks',
@@ -533,6 +587,8 @@ const ownFeatures: Readonly<Record<Network, ReadonlyArray<Feature>>> = {
     'devices',
     'ownDetails',
     'blockedList',
+    'bots',
+    'runCommands',
   ],
   // Signal: voice messages, and this account's own bio (its "about").
   // Muting, pinning and archiving stay on the phone.
@@ -647,6 +703,7 @@ const ownMarkup: Partial<Record<Network, Markup>> = {
   telegram: 'telegram',
   whatsapp: 'whatsapp',
   discord: 'discord',
+  signal: 'signal',
 }
 
 /** The marks a network's texts are formatted with. */

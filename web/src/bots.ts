@@ -136,6 +136,38 @@ export const SendOwnPhone = Command.make(
     ),
 )
 
+/** Has a bot do what a command says (`runCommands`): no message goes. */
+export const RunBotCommand = Command.make(
+  'RunBotCommand',
+  { args: { ...inChat, text: Schema.String } },
+  ({ accountId, chatId, text }) =>
+    Effect.tryPromise(async () =>
+      Option.getOrThrowWith(
+        Schema.decodeUnknownOption(ButtonAnswer)(
+          await accountCall(accountId, 'run_command', { chatId, text }),
+        ),
+        () => Error('The bot answered something unexpected.'),
+      ),
+    ).pipe(
+      Effect.match({
+        onSuccess: answer =>
+          Message.AnsweredBotButton({
+            chatId,
+            messageId: '',
+            button: text,
+            answer,
+          }),
+        // The command is back in the field, to be put right.
+        onFailure: error =>
+          Message.FailedSend({
+            id: chatId,
+            text,
+            error: desktopFailure(error.cause),
+          }),
+      }),
+    ),
+)
+
 // Opening a chat, and what arrives.
 
 /** A chat opened: what its bots offer, and the keyboard they show. */
@@ -147,12 +179,73 @@ export const openedBotChat = ($: Step, chatId: string): Step => {
     model.fixturePreview ||
     account === undefined ||
     (kind !== 'Dialog' && kind !== 'Group') ||
-    !canInChat(model, chatId, 'bots')
+    !canInChat(model, chatId, 'bots') ||
+    // Asked for once a command is begun.
+    canInChat(model, chatId, 'runCommands')
   ) {
     return $
   }
   return $.run(LoadBots.make({ accountId: account.id, chatId }))
 }
+
+const NO_MENU: BotMenu = { commands: [], about: '', start: false }
+
+/** A command is being typed: which there are, where they are run. */
+export const typedCommand = ($: Step): Step => {
+  const { model } = $
+  const chatId = Option.getOrUndefined(model.maybeOpenChatId)
+  if (
+    chatId === undefined ||
+    model.fixturePreview ||
+    !model.draft.startsWith('/') ||
+    !canInChat(model, chatId, 'runCommands')
+  ) {
+    return $
+  }
+  const menu = model.extras.menus[chatId]
+  // Each command begun asks again: there may be new ones, or the last
+  // question failed.
+  return menu !== undefined && model.draft !== '/'
+    ? $
+    : evolveExtras($, state => ({
+        ...state,
+        menus: { ...state.menus, [chatId]: menu ?? NO_MENU },
+      })).run(LoadBots.make({ accountId: accountIdOf(model, chatId), chatId }))
+}
+
+type BotCommand = BotMenu['commands'][number]
+
+/** The command a text has a bot run: the longest that fits. */
+export const commandIn = (
+  menu: BotMenu | undefined,
+  text: string,
+): BotCommand | undefined =>
+  menu?.commands
+    .filter(({ command }) => text === command || text.startsWith(`${command} `))
+    .sort((one, other) => other.command.length - one.command.length)[0]
+
+/** Runs what is in the field if it is a command that is run, not sent. */
+export const runDraft = (
+  $: Step,
+  chatId: string,
+  text: string,
+): Step | undefined =>
+  $.model.fixturePreview ||
+  !canInChat($.model, chatId, 'runCommands') ||
+  commandIn($.model.extras.menus[chatId], text) === undefined
+    ? undefined
+    : $.evolve({
+        draft: '',
+        draftTaken: taken => taken + 1,
+        error: '',
+        jump: Option.none(),
+      }).run(
+        RunBotCommand.make({
+          accountId: accountIdOf($.model, chatId),
+          chatId,
+          text,
+        }),
+      )
 
 /** A bot showed a keyboard, or took it away. */
 export const gotKeyboard = (
@@ -203,6 +296,13 @@ export type BotSteps = {
 const isGroup = (model: Model, chatId: string): boolean =>
   accountOfChat(model.accounts, chatId)?.chats.find(chat => chat.id === chatId)
     ?.kind === 'Group'
+
+const writeDraft = ($: Step, draft: string): Step =>
+  $.evolve({
+    draft,
+    draftTaken: taken => taken + 1,
+    composerFocus: focus => focus + 1,
+  })
 
 /** The handlers, spread into `main.ts`'s update. */
 export const botUpdates = (steps: BotSteps) => ({
@@ -363,14 +463,28 @@ export const botUpdates = (steps: BotSteps) => ({
   ClickedCommand: ($: Step, { command }: Of<'ClickedCommand'>): Step =>
     Option.match($.model.maybeOpenChatId, {
       onNone: () => $,
-      onSome: chatId =>
-        steps.send(
-          $.evolve({ draft: '', draftTaken: taken => taken + 1 }),
-          chatId,
-          command,
-          undefined,
-        ),
+      onSome: chatId => {
+        const takes =
+          $.model.extras.menus[chatId]?.commands.find(
+            known => known.command === command,
+          )?.options ?? []
+        // One that takes something is filled in first.
+        return takes.length > 0
+          ? writeDraft(
+              $,
+              `${command} ${takes[0]?.required === true ? `${takes[0].name}:` : ''}`,
+            )
+          : (runDraft($, chatId, command) ??
+              steps.send(
+                $.evolve({ draft: '', draftTaken: taken => taken + 1 }),
+                chatId,
+                command,
+                undefined,
+              ))
+      },
     }),
+  ClickedCommandOption: ($: Step, { name }: Of<'ClickedCommandOption'>): Step =>
+    writeDraft($, `${$.model.draft.trimEnd()} ${name}:`),
   ClickedStartBot: ($: Step, { chatId }: Of<'ClickedStartBot'>): Step => {
     const start = $.model.extras.starts[chatId] ?? ''
     const menu = $.model.extras.menus[chatId]
@@ -500,17 +614,63 @@ export const fittingCommands = (
   menu: BotMenu | undefined,
   draft: string,
 ): BotMenu['commands'] =>
-  menu === undefined || !/^\/\S*$/.test(draft)
+  menu === undefined || !/^\/.*$/.test(draft)
     ? []
     : menu.commands.filter(({ command }) =>
         command.toLowerCase().startsWith(draft.toLowerCase()),
       )
 
+/** What the command in the field takes and does not have yet. */
+const commandOptions = (
+  command: BotCommand | undefined,
+  draft: string,
+  h: Html.H<Message>,
+) => {
+  const open = (command?.options ?? []).filter(
+    ({ name }) => !draft.includes(` ${name}:`),
+  )
+  return command === undefined || open.length === 0
+    ? null
+    : h.div
+        .class(`tg-commands ${barClass} max-h-[14rem] overflow-y-auto py-1`)
+        .attrs({
+          role: 'group',
+          'aria-label': `What ${command.command} takes`,
+        })
+        .children(
+          ...open.map(({ name, about, required, choices }) =>
+            h.button
+              .key(name)
+              .class(
+                'flex w-full cursor-pointer items-baseline gap-3 border-0 bg-transparent px-4 py-1.5 text-left text-[15px] text-inherit hover:bg-tg-hover',
+              )
+              .attrs({ type: 'button' })
+              .on('click', Message.ClickedCommandOption({ name }))
+              .children(
+                h.span
+                  .class('shrink-0 font-semibold')
+                  .children(required ? `${name} (needed)` : name),
+                h.span
+                  .class('min-w-0 truncate text-tg-muted')
+                  .children(
+                    ...emojiText(
+                      choices === undefined || choices.length === 0
+                        ? about
+                        : `${about}: ${choices.join(', ')}`,
+                      h,
+                    ),
+                  ),
+              ),
+          ),
+        )
+}
+
 /** The bot's commands, over the composer while one is being typed. */
 export const commandList = (model: Model, chat: Chat, h: Html.H<Message>) => {
-  const found = fittingCommands(model.extras.menus[chat.id], model.draft)
+  const menu = model.extras.menus[chat.id]
+  const found = fittingCommands(menu, model.draft)
   return found.length === 0
-    ? null
+    ? commandOptions(commandIn(menu, model.draft), model.draft, h)
     : h.div
         .class(`tg-commands ${barClass} max-h-[14rem] overflow-y-auto py-1`)
         .attrs({ role: 'listbox', 'aria-label': 'Commands' })

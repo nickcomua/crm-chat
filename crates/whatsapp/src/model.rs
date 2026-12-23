@@ -76,11 +76,11 @@ pub struct Chat {
     /// A community's group (or its announcement group): the community's id.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub community: Option<String>,
-    /// A community itself. The phone shows a community as a folder of its
-    /// groups; this client keeps it out of the chat list's messages (it has
-    /// none of its own) and reports it so the page can decide later.
+    /// In no list: a community itself (the phone shows it as a folder of its
+    /// groups; it has no messages of its own), or a channel this account
+    /// looked into and does not follow (`channels.rs`).
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-    pub is_community: bool,
+    pub hidden: bool,
     /// What is typed but not sent, on this device (WhatsApp syncs none).
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub draft: String,
@@ -103,6 +103,16 @@ pub struct Chat {
     /// or one it is no longer in.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub closed: Option<crm_chat_core::Closed>,
+    /// The account's lists it is in, by their numbers here (`lists.rs`).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub folders: Vec<i32>,
+}
+
+impl Chat {
+    /// Whether it is in the chat list.
+    pub fn listed(&self) -> bool {
+        !self.hidden
+    }
 }
 
 fn no_receipt() -> Receipt {
@@ -224,6 +234,9 @@ pub struct Media {
     /// Shown once, then gone ("view once").
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub view_once: bool,
+    /// The pack a sticker is from (`packs.rs`), once it is known.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub set: Option<String>,
 }
 
 /// A link's card in a message (`cards.rs`).
@@ -277,6 +290,9 @@ pub struct Message {
     pub reply: Option<Reply>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub reactions: Vec<Reaction>,
+    /// How many saw a channel's post, where the server tells.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub views: Option<u32>,
     /// Messages sent together as an album share this id: the album's first
     /// message.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -306,8 +322,14 @@ pub struct Message {
     pub card: Option<Card>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub contacts: Vec<crm_chat_core::Contact>,
-    /// Something this client does not show yet (an event, a group
-    /// invite…): its WhatsApp name, so the page can say so.
+    /// An event or an invite to a group, as a card.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub about: Option<crm_chat_core::Card>,
+    /// The buttons under it, in rows (`WhatsApp::press_button`).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub buttons: Vec<Vec<crm_chat_core::MessageButton>>,
+    /// Something this client does not show yet (a call, a shop…): its
+    /// WhatsApp name, so the page can say so.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub unsupported: Option<String>,
 }
@@ -404,11 +426,19 @@ pub enum Update {
         message_id: String,
         pinned: bool,
     },
-    /// This account starred a message, or took its star off.
-    Starred {
-        chat_id: String,
-        message_id: String,
-        starred: bool,
+    /// A message is as before but for its star, its card or its buttons:
+    /// this account starred it, or someone answered the event it is.
+    Extras {
+        message: Box<Message>,
+    },
+    /// A message is as before but for its media: the pack of the sticker it
+    /// is became known.
+    Media {
+        message: Box<Message>,
+    },
+    /// The account's lists changed: all of them, in their order.
+    Folders {
+        folders: Vec<crm_chat_core::Folder>,
     },
     /// A poll's votes changed.
     Poll {
@@ -451,6 +481,12 @@ pub enum Update {
         chat_id: String,
         message_id: String,
         reactions: Vec<Reaction>,
+    },
+    /// How many saw a channel's post now.
+    Views {
+        chat_id: String,
+        message_id: String,
+        views: u32,
     },
     /// Outgoing messages got further: delivered, read or played.
     Receipt {

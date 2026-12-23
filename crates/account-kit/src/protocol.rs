@@ -4,13 +4,15 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use crm_chat_core::{
-    Activity, BioRule, ChatProfile, Contact, ContactMatch, MediaKind, MemberPage, Network, Person,
-    PersonAction, PhotoPage, PostPage, SimCard, Story, StoryAuthor,
+    Activity, BioRule, ChatProfile, Contact, ContactMatch, DetailChange, DeviceList, Entity,
+    GroupRules, LinkPreview, MediaKind, MemberPage, MemberRight, Named, Network, OwnDetails,
+    Person, PersonAction, PhotoPage, PostPage, Role, Sender, SimCard, StickerPack, StickerSpec,
+    Story, StoryAuthor, WriteRule,
 };
 pub use crm_chat_network::async_trait;
 use crm_chat_network::paste::Wanted;
 use crm_chat_network::{
-    vocabulary as v, Error, LoginKind, LoginMethod, LoginPage, Result, WindowLogin,
+    vocabulary as v, Error, LoginKind, LoginMethod, LoginPage, Markup, Result, WindowLogin,
 };
 use serde::{Deserialize, Serialize};
 use tokio::sync::watch;
@@ -42,6 +44,28 @@ pub struct Features {
     pub login: &'static [LoginKind],
     pub sendable: &'static [MediaKind],
     pub upload_limit: Option<u64>,
+    /// How the texts given to [`Client::send`] and [`Client::edit`] are
+    /// formatted. With [`Markup::Signal`] the marks are out of the text and
+    /// in the entities.
+    pub markup: Markup,
+    /// People can be named in a group's message, and it is marked as
+    /// mentioning them.
+    pub mentions: bool,
+    /// How many files go as one message; 0 where each is its own.
+    pub album: usize,
+    /// A photo or video can be sent to be seen once.
+    pub view_once: bool,
+    /// A contact can be sent, and the account has a list of them.
+    pub contacts: bool,
+    /// Polls can be sent, voted in and closed ([`crate::polls`]).
+    pub polls: bool,
+    /// Stickers can be sent, and the account has packs of them; what a
+    /// sticker of another network is made into.
+    pub stickers: Option<StickerSpec>,
+    /// Messages can be sent on to other chats.
+    pub forward: bool,
+    /// The account has a chat with itself ([`Client::saved_chat`]).
+    pub saved: bool,
     pub edit: bool,
     pub delete: Option<DeleteScope>,
     pub typing: bool,
@@ -49,6 +73,13 @@ pub struct Features {
     pub archive: bool,
     pub read_receipts: bool,
     pub delivery_receipts: bool,
+    /// Messages can be pinned in their chat ([`Client::pin_message`]).
+    pub pin_messages: bool,
+    /// What happened in a chat comes as [`Message::service`].
+    pub service_lines: bool,
+    /// A chat's new messages can be set to go after a while
+    /// ([`Client::set_timer`]).
+    pub auto_delete: bool,
     /// Any emoji is a reaction, not only the ones offered.
     pub any_reaction: bool,
     /// Chats can be pinned to the top of the list.
@@ -62,6 +93,15 @@ pub struct Features {
     pub requests: bool,
     /// Groups can be made and left.
     pub groups: bool,
+    /// Groups have invite links, and people are added to them.
+    pub invites: bool,
+    /// Where those links lead, as
+    /// [`Joining::link_hosts`](crm_chat_network::Joining::link_hosts).
+    pub link_hosts: &'static [&'static str],
+    /// Groups have admins, who say what the rest may do.
+    pub moderation: bool,
+    /// Not everyone may write in every group ([`Client::write_rule`]).
+    pub write_rules: bool,
     /// People can be found, befriended and written to.
     pub people: bool,
     /// The network finds the person's contacts by number or address.
@@ -72,6 +112,13 @@ pub struct Features {
     pub own_photos: bool,
     /// The account's own bio can be changed, to one this rule takes.
     pub own_bio: Option<BioRule>,
+    /// Where the account is logged in can be seen.
+    pub devices: bool,
+    /// The account's own name can be changed.
+    pub own_details: bool,
+    /// Whom the account blocked can be seen, and let go with
+    /// [`Client::relate`].
+    pub blocked_list: bool,
     /// The network says who is in a group.
     pub group_members: bool,
     pub stories: bool,
@@ -90,6 +137,15 @@ impl Features {
         login: &[],
         sendable: &[],
         upload_limit: None,
+        markup: Markup::Plain,
+        mentions: false,
+        album: 0,
+        view_once: false,
+        contacts: false,
+        polls: false,
+        stickers: None,
+        forward: false,
+        saved: false,
         edit: false,
         delete: None,
         typing: false,
@@ -97,17 +153,27 @@ impl Features {
         archive: false,
         read_receipts: false,
         delivery_receipts: false,
+        pin_messages: false,
+        service_lines: false,
+        auto_delete: false,
         any_reaction: false,
         pin: false,
         mark_unread: false,
         delete_chat: false,
         requests: false,
         groups: false,
+        invites: false,
+        link_hosts: &[],
+        moderation: false,
+        write_rules: false,
         people: false,
         match_contacts: false,
         photos: false,
         own_photos: false,
         own_bio: None,
+        devices: false,
+        own_details: false,
+        blocked_list: false,
         group_members: false,
         stories: false,
         posts: false,
@@ -250,6 +316,9 @@ pub struct OutFile {
     pub waveform: Vec<u8>,
     /// A JPEG still, and its size.
     pub thumb: Option<(Vec<u8>, i32, i32)>,
+    /// What the client named the file with ([`Hub::file`]) when it is a
+    /// sticker of the network's own; null for any other file.
+    pub source: serde_json::Value,
 }
 
 /// A message going out.
@@ -261,8 +330,21 @@ pub struct Outgoing {
     pub local: String,
     /// The text, or the file's caption.
     pub text: String,
+    /// The text's formatting and mentions, where [`Features::markup`] takes
+    /// them out of it.
+    pub entities: Vec<Entity>,
+    /// It was somebody's message before.
+    pub forwarded: bool,
+    /// The file is to be seen once ([`Features::view_once`]).
+    pub once: bool,
+    /// Someone's name and numbers, instead of a text ([`Features::contacts`]).
+    pub contacts: Vec<Contact>,
+    /// A poll, whose question is the text ([`Features::polls`]).
+    pub poll: Option<crate::polls::Ballot>,
     pub reply: Option<Message>,
     pub file: Option<OutFile>,
+    /// An album's other files ([`Features::album`]).
+    pub more: Vec<OutFile>,
 }
 
 /// What the network said to a sent message.
@@ -273,6 +355,8 @@ pub struct Sent {
     /// The network has only taken it in; [`Hub::message`] with
     /// `replaces: Some(id)`, or [`Hub::failed`], ends it.
     pub pending: bool,
+    /// The card the message got for a link in it.
+    pub link: Option<LinkPreview>,
     pub extra: serde_json::Value,
 }
 
@@ -315,12 +399,21 @@ pub trait Client: Send + Sync {
 
     async fn react(&self, message: &Message, emoji: &str, add: bool) -> Result<()>;
 
-    async fn edit(&self, message: &Message, text: &str) -> Result<()> {
-        let _ = (message, text);
+    /// `entities` as [`Outgoing::entities`].
+    async fn edit(&self, message: &Message, text: &str, entities: &[Entity]) -> Result<()> {
+        let _ = (message, text, entities);
         Err(Error::new("Messages cannot be edited here"))
     }
 
-    /// Deletes `messages`; for everyone when `everyone` (own ones only).
+    /// Whether this account may delete what others wrote in the chat, for
+    /// everyone in it.
+    async fn may_delete_others(&self, chat: &str) -> Result<bool> {
+        let _ = chat;
+        Ok(false)
+    }
+
+    /// Deletes `messages`; for everyone when `everyone` (own ones, and those
+    /// of others where [`Self::may_delete_others`]).
     async fn delete(&self, messages: &[Message], everyone: bool) -> Result<()> {
         let _ = (messages, everyone);
         Err(Error::new("Messages cannot be deleted here"))
@@ -358,6 +451,79 @@ pub trait Client: Send + Sync {
         Err(Error::unsupported(v::DELETE_CHAT))
     }
 
+    /// Pins a message in its chat for everyone, or takes the pin off; the
+    /// hub is told ([`Hub::set_pinned`]).
+    async fn pin_message(&self, message: &Message, pinned: bool) -> Result<()> {
+        let _ = (message, pinned);
+        Err(Error::unsupported(v::PIN_MESSAGES))
+    }
+
+    /// Whether this account may pin messages in the chat, where the network
+    /// has pins.
+    async fn may_pin(&self, chat: &str) -> Result<bool> {
+        let _ = chat;
+        Ok(true)
+    }
+
+    /// Votes in a poll; the hub is told afterwards.
+    async fn vote(&self, message: &Message, vote: &crate::polls::Vote) -> Result<()> {
+        let _ = (message, vote);
+        Err(Error::unsupported(v::POLLS))
+    }
+
+    /// Closes the account's own poll; the hub is told afterwards.
+    async fn close_poll(&self, message: &Message) -> Result<()> {
+        let _ = message;
+        Err(Error::unsupported(v::POLLS))
+    }
+
+    /// The account's packs, without their stickers. A sticker's file is
+    /// named ([`Hub::file`]) with the pack's id as `set` in its source.
+    async fn sticker_packs(&self) -> Result<Vec<StickerPack>> {
+        Err(Error::unsupported(v::STICKERS))
+    }
+
+    /// A pack with its stickers, whether the account has it or not.
+    async fn sticker_pack(&self, set: &str) -> Result<StickerPack> {
+        let _ = set;
+        Err(Error::unsupported(v::STICKERS))
+    }
+
+    /// The same by the pack's public name.
+    async fn sticker_pack_named(&self, name: &str) -> Result<StickerPack> {
+        let _ = name;
+        Err(Error::unsupported(v::STICKERS))
+    }
+
+    async fn set_sticker_pack_installed(&self, set: &str, installed: bool) -> Result<()> {
+        let _ = (set, installed);
+        Err(Error::unsupported(v::STICKERS))
+    }
+
+    /// Sets after how many seconds the chat's new messages go, 0 for never;
+    /// the hub is told ([`Chat::timer`](crate::model::Chat)).
+    async fn set_timer(&self, chat: &str, after: u32) -> Result<()> {
+        let _ = (chat, after);
+        Err(Error::unsupported(v::AUTO_DELETE))
+    }
+
+    /// The account's contacts on this network.
+    async fn contacts(&self) -> Result<Vec<Contact>> {
+        Err(Error::unsupported(v::CONTACTS))
+    }
+
+    /// The chat with a contact, by its `user` or its number, which the hub
+    /// has when this answers; `None` when they are not on this network.
+    async fn contact_chat(&self, contact: &Contact) -> Result<Option<String>> {
+        let _ = contact;
+        Err(Error::unsupported(v::CONTACTS))
+    }
+
+    /// The chat with oneself, which the hub has when this answers.
+    async fn saved_chat(&self) -> Result<String> {
+        Err(Error::unsupported(v::SAVED_MESSAGES))
+    }
+
     /// Lets a stranger's chat in, or turns it down.
     async fn answer_request(&self, chat: &str, accept: bool) -> Result<()> {
         let _ = (chat, accept);
@@ -379,6 +545,69 @@ pub trait Client: Send + Sync {
     async fn leave_group(&self, chat: &str) -> Result<()> {
         let _ = chat;
         Err(Error::unsupported(v::GROUP_ADMIN))
+    }
+
+    /// "" removes the description.
+    async fn describe_group(&self, chat: &str, text: &str) -> Result<()> {
+        let _ = (chat, text);
+        Err(Error::unsupported("setDescription"))
+    }
+
+    /// Adds someone to a group, or invites them where they have to agree.
+    async fn add_member(&self, chat: &str, user: &str) -> Result<()> {
+        let _ = (chat, user);
+        Err(Error::unsupported(v::JOIN))
+    }
+
+    /// The link that lets people into a group; made where there is none.
+    async fn invite_link(&self, chat: &str) -> Result<String> {
+        let _ = chat;
+        Err(Error::unsupported(v::JOIN))
+    }
+
+    /// What an invite link leads to; `None` for any other link.
+    async fn open_invite(&self, url: &str) -> Result<Option<crate::rooms::Invite>> {
+        let _ = url;
+        Err(Error::unsupported(v::JOIN))
+    }
+
+    /// Comes into a group, whose chat the hub has when this answers;
+    /// `None` when an admin has to agree first.
+    async fn join_by_invite(&self, url: &str) -> Result<Option<String>> {
+        let _ = url;
+        Err(Error::unsupported(v::JOIN))
+    }
+
+    /// Makes someone an admin or a member; `Role::Left` and
+    /// `Role::Banned` put them out.
+    async fn set_role(&self, chat: &str, user: &str, role: Role) -> Result<()> {
+        let _ = (chat, user, role);
+        Err(Error::unsupported(v::MODERATION))
+    }
+
+    /// What plain members may not do now.
+    async fn group_rules(&self, chat: &str) -> Result<GroupRules> {
+        let _ = chat;
+        Err(Error::unsupported(v::MODERATION))
+    }
+
+    /// All that plain members may not do.
+    async fn set_refused(&self, chat: &str, refused: &[MemberRight]) -> Result<()> {
+        let _ = (chat, refused);
+        Err(Error::unsupported(v::MODERATION))
+    }
+
+    /// What this account may write in the chat.
+    async fn write_rule(&self, chat: &str) -> Result<WriteRule> {
+        let _ = chat;
+        Ok(WriteRule::default())
+    }
+
+    /// The people in a group, as `user:<id>`, but for this account. `None`:
+    /// only those who wrote something this device holds are known.
+    async fn members(&self, chat: &str) -> Result<Option<Vec<Sender>>> {
+        let _ = chat;
+        Ok(None)
     }
 
     async fn profile(&self, chat: &str) -> Result<ChatProfile> {
@@ -474,6 +703,30 @@ pub trait Client: Send + Sync {
     async fn set_own_bio(&self, text: &str) -> Result<()> {
         let _ = text;
         Err(Error::unsupported(v::OWN_BIO))
+    }
+
+    /// Where the account is logged in, this device too.
+    async fn devices(&self) -> Result<DeviceList> {
+        Err(Error::unsupported(v::DEVICES))
+    }
+
+    /// Logs another device out.
+    async fn end_device(&self, device: &str) -> Result<()> {
+        let _ = device;
+        Err(Error::new("Other devices are logged out on your phone"))
+    }
+
+    async fn own_details(&self) -> Result<OwnDetails> {
+        Err(Error::unsupported(v::OWN_DETAILS))
+    }
+
+    async fn change_details(&self, change: DetailChange) -> Result<OwnDetails> {
+        let _ = change;
+        Err(Error::unsupported(v::OWN_DETAILS))
+    }
+
+    async fn blocked(&self) -> Result<Vec<Named>> {
+        Err(Error::unsupported(v::BLOCKED_LIST))
     }
 
     async fn story_authors(&self) -> Result<Vec<StoryAuthor>> {

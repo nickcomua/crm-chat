@@ -22,6 +22,9 @@ pub enum Markup {
     WhatsApp,
     /// Discord's Markdown.
     Discord,
+    /// Telegram's marks, which leave the text before it goes
+    /// ([`typed`](crate::typed::typed)); no links or quotes.
+    Signal,
 }
 
 impl Markup {
@@ -32,6 +35,7 @@ impl Markup {
             Self::Telegram => "telegram",
             Self::WhatsApp => "whatsapp",
             Self::Discord => "discord",
+            Self::Signal => "signal",
         }
     }
 }
@@ -51,14 +55,14 @@ fn marks(kind: &EntityKind, to: Markup) -> Option<&'static str> {
         (Markup::Plain, _) => return None,
         (Markup::WhatsApp, EntityKind::Bold) => "*",
         (_, EntityKind::Bold) => "**",
-        (Markup::Telegram, EntityKind::Italic) => "__",
+        (Markup::Telegram | Markup::Signal, EntityKind::Italic) => "__",
         (Markup::Discord, EntityKind::Italic) => "*",
         (_, EntityKind::Italic) => "_",
         (Markup::Discord, EntityKind::Underline) => "__",
         (Markup::Telegram, EntityKind::Underline) => "<u>",
         (Markup::WhatsApp, EntityKind::Strike) => "~",
         (_, EntityKind::Strike) => "~~",
-        (Markup::Telegram | Markup::Discord, EntityKind::Spoiler) => "||",
+        (Markup::Telegram | Markup::Discord | Markup::Signal, EntityKind::Spoiler) => "||",
         (_, EntityKind::Code) => "`",
         (_, EntityKind::Pre) => "```",
         _ => return None,
@@ -161,12 +165,13 @@ pub fn write(text: &str, entities: &[Entity], to: Markup) -> String {
 }
 
 /// The characters and formatting of a text whose marks are still in it.
-/// Telegram's texts come without marks, and are answered as they are.
+/// Telegram's and Signal's texts come without marks, and are answered as
+/// they are.
 pub fn read(text: &str, from: Markup) -> (String, Vec<Entity>) {
     let mut plain = Plain::default();
     let mut entities = Vec::new();
     match from {
-        Markup::Plain | Markup::Telegram => plain.push_str(text),
+        Markup::Plain | Markup::Telegram | Markup::Signal => plain.push_str(text),
         Markup::WhatsApp | Markup::Discord => {
             blocks(text, from, &mut plain, &mut entities);
         }
