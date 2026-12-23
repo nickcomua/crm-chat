@@ -147,6 +147,10 @@ impl Network for Accounts {
         Ok(Accounts::send_message(self, id, chat_id, text, reply_to, link).await?)
     }
 
+    fn ghosts(&self) -> Option<&crm_chat_network::Ghosts> {
+        Some(&self.ghosts)
+    }
+
     async fn mark_read(&self, id: &str, chat_id: &str, message_ids: &[String]) -> Result<()> {
         Ok(Accounts::mark_read(self, id, chat_id, message_ids).await?)
     }
