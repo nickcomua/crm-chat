@@ -137,6 +137,21 @@ pub trait OnlineStatus: MaybeSendSync {
     /// Whether the account shows as online, as an app in the foreground
     /// does.
     async fn set_online(&self, id: &str, online: bool) -> Result<()>;
+
+    /// The network keeps a list of people who never see this account online
+    /// ([`hide_online`](Self::hide_online), `hideOnline`). By default its
+    /// online status is one for everybody.
+    fn hides_online(&self) -> bool {
+        false
+    }
+
+    /// Puts the person of a private chat on that list, or takes them off
+    /// it. Answers whether that changed anything: someone the person had put
+    /// there themselves is not the app's to take off again.
+    async fn hide_online(&self, id: &str, chat_id: &str, hidden: bool) -> Result<bool> {
+        let _ = (id, chat_id, hidden);
+        Err(crate::Error::unsupported(crate::vocabulary::HIDE_ONLINE))
+    }
 }
 
 /// Pinned messages in a chat (`pinMessages`).

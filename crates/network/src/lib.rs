@@ -485,19 +485,30 @@ pub trait Network: MaybeSendSync {
         false
     }
 
-    /// The network can read, play and type without telling the other side,
-    /// when [`set_ghost`](Self::set_ghost) turns it on (`ghost`).
+    /// The network can read, play and type without telling the other side
+    /// (`ghost`). Every network can: nothing is told that nobody asks for.
+    /// Which chats and people ghost mode is on for is the app's to know
+    /// (`web/src/ghost.ts`, `crates/share/src/ghost.rs`): there it asks for
+    /// no read marks, played marks and typing. What a client says by itself
+    /// is [`stay_hidden`](Self::stay_hidden).
     fn ghost(&self) -> bool {
-        false
+        true
     }
 
-    /// Turns ghost mode on or off for account `id`: while on, the network
-    /// sends no read receipts, played marks, typing or online status of its
-    /// own accord (the page, for its part, does not ask for them). A test
-    /// switches it here. By default unsupported.
+    /// Whether account `id` stays hidden: while it does, the client shows
+    /// it to nobody as online or active of its own accord (Discord's status,
+    /// LinkedIn's heartbeats). Kept by the client for its next start, which
+    /// has no page yet. By default there is nothing to stop.
+    async fn stay_hidden(&self, id: &str, hidden: bool) -> Result<()> {
+        let _ = (id, hidden);
+        Ok(())
+    }
+
+    /// Turns ghost mode on or off for the whole of account `id`, as a test
+    /// does: [`stay_hidden`](Self::stay_hidden), and a network that would
+    /// tell anything else by itself stops that too.
     async fn set_ghost(&self, id: &str, on: bool) -> Result<()> {
-        let _ = (id, on);
-        Err(Error::unsupported(vocabulary::GHOST))
+        self.stay_hidden(id, on).await
     }
 
     /// Read receipts both ways: `mark_read` shows the other side its

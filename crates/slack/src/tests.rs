@@ -742,3 +742,18 @@ async fn a_chat_is_marked_unread_where_slack_keeps_the_mark() {
     assert_eq!(asked.last().unwrap()["ts"], "10.000099");
     assert!(setup.row("D1", |row| row.marked_unread).await.marked_unread);
 }
+
+/// Ghost mode asks for no read mark and no typing; what the client does by
+/// itself (it connects, hears, reads histories and sends) tells neither.
+#[tokio::test]
+async fn in_ghost_mode_nothing_is_told() {
+    let setup = Setup::online(with_ann().await).await;
+    setup.network.set_ghost("a", true).await.expect("ghost");
+    setup.fake.post("D1", said("ann", 40, "seen?"));
+    setup.held("D1", |all| all.len() == 2).await;
+    setup.say("D1", "a word", None).await;
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    for told in ["conversations.mark", "users.setPresence", "users.setActive"] {
+        assert!(setup.fake.calls(told).is_empty(), "{told}");
+    }
+}

@@ -1012,6 +1012,14 @@ impl OnlineStatus for Telegram {
         let online = online && !self.ghost_on(id);
         Ok(self.client.set_online(id, online).await?)
     }
+
+    fn hides_online(&self) -> bool {
+        true
+    }
+
+    async fn hide_online(&self, id: &str, chat_id: &str, hidden: bool) -> Result<bool> {
+        Ok(self.client.hide_online(id, chat_id, hidden).await?)
+    }
 }
 
 /// In ghost mode secret media is kept without opening it: Telegram's timer

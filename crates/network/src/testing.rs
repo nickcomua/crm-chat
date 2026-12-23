@@ -666,6 +666,9 @@ impl OnlineStatus for Everything {
     async fn set_online(&self, _: &str, _: bool) -> Result<()> {
         Err(no())
     }
+    fn hides_online(&self) -> bool {
+        true
+    }
 }
 
 #[async_trait]
@@ -1302,11 +1305,10 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn ghost_and_dropping_connections_are_unsupported_by_default() {
+    async fn every_network_has_ghost_mode_and_drops_no_connection_by_itself() {
         let network = Bare::default();
-        assert!(!network.ghost());
-        let error = network.set_ghost("b", true).await.expect_err("no ghost");
-        assert!(error.text().contains("ghost"), "{error}");
+        assert!(network.ghost());
+        network.set_ghost("b", true).await.expect("ghost");
         assert!(network.drop_connections("b").await.is_err());
         assert!(network.network_changed("b").await.is_ok());
     }

@@ -587,6 +587,23 @@ export const Message = UiSchema.TaggedEnum({
   ClosedSettings: {},
   ToggledGhost: {},
   ToggledGhostChat: { chatId: Schema.String },
+  // The switch of the person a chat is with (ghost.ts).
+  ClickedGhostWith: {},
+  ChoseGhostWith: {
+    chatId: Schema.String,
+    choice: Schema.Literals(['General', 'Always', 'Never']),
+  },
+  // Someone the online status is to be hidden from, or shown again to.
+  FoundOnlineChange: {
+    accountId: Schema.String,
+    chatId: Schema.String,
+    hidden: Schema.Boolean,
+  },
+  HidOnline: {
+    chatId: Schema.String,
+    hidden: Schema.Boolean,
+    changed: Schema.Boolean,
+  },
   ToggledStreamer: {},
   ToggledBackgroundDownload: {},
   ToggledNativePush: {},

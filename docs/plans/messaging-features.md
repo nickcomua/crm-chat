@@ -486,6 +486,21 @@ Settings (the menu's Settings, kept in `localStorage` on the device):
   Sending a message shows the account online for a moment: Telegram's
   servers do that by themselves, for five minutes, and the client says
   offline again as soon as the message is sent (`docs/plans/tdlib-online.md`).
+- **With one person** (`web/src/ghost.ts`): the chat's menu and the profile
+  have "Ghost mode with them": as in Settings, Always or Never. It holds in
+  every private chat with that person, on each network their contact is
+  merged from. "Ghost mode here" on a chat or a topic goes before it, and it
+  goes before Settings. Merging contacts keeps the choice (Always, when the
+  two differ); splitting one leaves it with both.
+  The page also gives the shell the rules (`ghost_rules`, kept in
+  `.ghost.json` next to the accounts), so that Reply and Mark as read in a
+  notification follow them while no page is open.
+- **Online with one person**: only Telegram lets it differ
+  (`hideOnline`: `OnlineStatus::hide_online` edits its "Last seen &
+  online" exceptions). Telegram then hides theirs as well. Only whom the app
+  put on that list comes off it again. On other networks the online status
+  is one for everybody, and the menu says so. WhatsApp has such a list too,
+  for last seen only, sent as a whole; the app does not edit it.
 - Ghost mode also covers what is played: a voice or round video message,
   in the thread or full screen, is not reported. The 🔥 Open pill of a
   self-destructing message (which tells Telegram and starts its timer) says

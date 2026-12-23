@@ -121,6 +121,10 @@ impl Network for Accounts {
         Ok(Accounts::try_again(self, id).await?)
     }
 
+    async fn stay_hidden(&self, id: &str, hidden: bool) -> Result<()> {
+        Ok(Accounts::stay_hidden(self, id, hidden).await?)
+    }
+
     async fn chat_previews(&self, id: &str) -> Result<Vec<ChatPreview>> {
         Ok(Accounts::chat_previews(self, id).await?)
     }
@@ -690,6 +694,7 @@ mod tests {
                 "photos",
                 "files",
                 "voice",
+                "ghost",
                 "search",
                 "wholeSearch",
                 "searchOnEnter",
@@ -721,7 +726,6 @@ mod tests {
             "readReceipts",
             "presence",
             "listened",
-            "ghost",
             "silent",
             "largeFiles",
         ] {

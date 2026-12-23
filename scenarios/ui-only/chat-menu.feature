@@ -86,6 +86,14 @@ Feature: Menus, Details and Settings
     When A switches Ghost mode off in Settings
     Then Ghost mode is off
 
+  @needs:ghost
+  Scenario: A person's ghost mode is one switch, in the menu and the profile
+    Given A always uses ghost mode with B
+    When A opens the profile of the chat with B
+    Then the profile marks ghost mode with them "Always", and says what goes before what
+    When A chooses "As in Settings" for ghost mode in the profile
+    Then the chat menu says ghost mode with them is "As in Settings"
+
   @needs:firstMessage
   Scenario: Settings show the background download's progress, and its end
     When A switches "Download all chats in the background" on in Settings

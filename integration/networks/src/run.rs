@@ -168,6 +168,13 @@ async fn pass(
                 }
             })
         })
+        .after(|_, _, _, _, world| {
+            Box::pin(async {
+                if let Some(world) = world {
+                    steps::a::shows_b_again(world).await;
+                }
+            })
+        })
         .with_cli(cucumber::cli::Opts::<_, _, _, cucumber::cli::Empty>::default())
         .given(any.clone(), steps::dispatch)
         .when(any.clone(), steps::dispatch)

@@ -2639,6 +2639,30 @@ impl Accounts {
     }
 
     /// How the account's connection stands.
+    /// Whether the account shows as online (`Network::stay_hidden`), now and
+    /// after a restart.
+    pub async fn stay_hidden(&self, id: &str, hidden: bool) -> Result<(), String> {
+        let rt = self.active(id).await?;
+        let changed = SessionStore::new(&rt.dir)
+            .hide(hidden)
+            .await
+            .map_err(|err| err.to_string())?;
+        if !changed {
+            return Ok(());
+        }
+        if let Some(client) = rt.client.get() {
+            client.presence_changed();
+            return Ok(());
+        }
+        // One that is connecting may have read it before it changed.
+        tokio::spawn(async move {
+            if let Ok(client) = rt.connected().await {
+                client.presence_changed();
+            }
+        });
+        Ok(())
+    }
+
     /// The person wants the account connected now, or did what Discord asked
     /// on its page: the app looks at once.
     pub async fn try_again(&self, id: &str) -> Result<(), String> {

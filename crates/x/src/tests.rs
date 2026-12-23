@@ -653,3 +653,18 @@ async fn people_are_found_followed_and_blocked_and_requests_answered() {
     deletes.delete_chat("a", "a:1-7", false).await.unwrap();
     assert_eq!(setup.fake.calls("1-7/delete").len(), 1);
 }
+
+/// Ghost mode asks for no read mark and no typing; what the client does by
+/// itself (it connects, hears, reads histories and sends) tells neither.
+#[tokio::test]
+async fn in_ghost_mode_nothing_is_told() {
+    let setup = Setup::online(with_ann().await).await;
+    setup.network.set_ghost("a", true).await.expect("ghost");
+    setup.fake.had(said(CHAT, 11, ANN, "seen?"));
+    setup.held(CHAT, |all| !all.is_empty()).await;
+    setup.say(CHAT, "a word", None).await;
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    for told in ["mark_read", "TypingNotification", "update_last_seen"] {
+        assert!(setup.fake.calls(told).is_empty(), "{told}");
+    }
+}

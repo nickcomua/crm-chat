@@ -734,3 +734,47 @@ async fn people_requests_marks_and_deletes() {
 }
 
 const CONVERSATION_PATH: &str = "POST /voyager/api/voyagerMessagingDashMessengerConversations/";
+
+/// Ghost mode asks for no read mark and no typing; what the client does by
+/// itself (it connects, hears, reads histories and sends) tells neither.
+/// The heartbeats, which show the account as active, stop.
+#[tokio::test]
+async fn in_ghost_mode_nothing_is_told() {
+    let setup = Setup::online(with_ann().await).await;
+    let beats = || setup.fake.calls("action=sendHeartbeat");
+    until("a heartbeat", || async {
+        (!beats().is_empty()).then_some(())
+    })
+    .await;
+    setup.network.set_ghost("a", true).await.expect("ghost");
+    until("the last heartbeat", || async {
+        (beats().last()?.body["isLastHeartbeat"] == true).then_some(())
+    })
+    .await;
+    let quiet = beats().len();
+    setup.fake.post(said("2-ann", "m11", "ann", 11, "seen?"));
+    setup.held("2-ann", |all| all.len() == 2).await;
+    setup.say("2-ann", "a word", None).await;
+    // More than a minute of the test's.
+    tokio::time::sleep(Duration::from_millis(1_500)).await;
+    assert_eq!(beats().len(), quiet, "no heartbeats");
+    assert!(setup.fake.calls("ids=List(").is_empty(), "no read mark");
+    assert!(setup.fake.calls("action=typing").is_empty());
+
+    // The next start is hidden from its first moment.
+    setup.network.close().await;
+    let network = network(&setup.fake, &setup.root);
+    network.restore().await.expect("restored");
+    until("the connection", || async {
+        (network.connection("a").await.ok()? == Connection::Ready).then_some(())
+    })
+    .await;
+    tokio::time::sleep(Duration::from_millis(700)).await;
+    assert_eq!(beats().len(), quiet, "nor after a restart");
+    network.set_ghost("a", false).await.expect("ghost off");
+    until("heartbeats again", || async {
+        (beats().last()?.body["isFirstHeartbeat"] == true).then_some(())
+    })
+    .await;
+    network.close().await;
+}

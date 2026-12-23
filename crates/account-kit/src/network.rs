@@ -82,6 +82,10 @@ impl<P: Protocol> Network for Accounts<P> {
         Accounts::try_again(self, id).await
     }
 
+    async fn stay_hidden(&self, id: &str, hidden: bool) -> Result<()> {
+        self.live(id)?.hub.hide(hidden)
+    }
+
     async fn chat_previews(&self, id: &str) -> Result<Vec<ChatPreview>> {
         Accounts::chat_previews(self, id).await
     }

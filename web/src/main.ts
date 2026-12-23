@@ -73,6 +73,8 @@ import { diag } from './diag'
 import * as Duplicates from './duplicates'
 import { filesIn } from './filesIn'
 import * as Forward from './forward'
+import * as Ghost from './ghost'
+import { PersonGhost, isGhost } from './ghost'
 import { moonIcon, sunIcon } from './icons'
 import * as Join from './join'
 import { InviteDialog, Membership, Requests, noRequests } from './joinLink'
@@ -210,6 +212,10 @@ export const Settings = Schema.Struct({
   ghost: Schema.Boolean,
   // ...or only in these chats.
   ghostChats: Schema.Array(Schema.String),
+  // A person's own switch, by each private chat with them (ghost.ts).
+  ghostPeople: Schema.optional(Schema.Record(Schema.String, PersonGhost)),
+  // Whom a network shows no online status, and whether this app asked.
+  ghostHidden: Schema.optional(Schema.Record(Schema.String, Schema.Boolean)),
   // Hide the app from screen capture where the shell can.
   streamer: Schema.Boolean,
   // Download every chat's whole history in the background.
@@ -325,6 +331,8 @@ export const Model = Schema.Struct({
   ),
   headerTool: Schema.Literals(['Closed', 'Search']),
   autoDeleteOpen: Schema.Boolean,
+  // The chat menu's "Ghost mode with …", its three answers shown.
+  ghostMenuOpen: Schema.Boolean,
   // The open chat's Delete chat dialog: the chat, and whether "Also delete
   // for" is ticked.
   deletingChat: Schema.Option(
@@ -2037,14 +2045,14 @@ const readSkipped = (
     return 'no account selected'
   }
   // Ghost mode sends no read receipts.
-  if (model.settings.ghost) {
-    return 'ghost mode is on everywhere'
-  }
-  if (model.settings.ghostChats.includes(chatId)) {
-    return 'ghost mode is on in this chat'
-  }
-  if (Topics.ghostThread(model, chatId)) {
-    return 'ghost mode is on in the chat of this thread'
+  const ghost = Ghost.ghostWhy(model, chatId)
+  if (ghost !== undefined) {
+    return {
+      everywhere: 'ghost mode is on everywhere',
+      chat: 'ghost mode is on in this chat',
+      thread: 'ghost mode is on in the chat of this thread',
+      person: 'ghost mode is on with this person',
+    }[ghost]
   }
   return ids.length > 0 ? undefined : 'incoming lines without ids'
 }
@@ -2208,13 +2216,6 @@ const nowPlayingArgs = (model: Model, { track, ...player }: Player) => {
     next: adjacentTrack(model, track, 1) !== undefined,
   }
 }
-
-/** Whether ghost mode is on for a chat: everywhere, or in that chat. */
-export const isGhost = (model: Model, chatId: string): boolean =>
-  model.settings.ghost ||
-  model.settings.ghostChats.includes(chatId) ||
-  // A forum topic, or a post's comments, of a chat in ghost mode.
-  Topics.ghostThread(model, chatId)
 
 /** Adds a line at a thread's end, unless the thread already has it. */
 const appendLine = (
@@ -3090,6 +3091,7 @@ const closedMenus = {
   menuOpen: false,
   headerMenuOpen: false,
   autoDeleteOpen: false,
+  ghostMenuOpen: false,
 } as const
 const phoneForLogin = (model: Model) => {
   const typed = Redacted.value(model.phone).trim()
@@ -3653,8 +3655,16 @@ const loggedOut = (
   const { [accountId]: _trouble, ...trouble } = model.trouble
   const { [accountId]: _page, ...actionPages } = model.actionPages
   const { [accountId]: _backup, ...backups } = model.backups
+  // Ghost mode was kept by the chats that go.
+  const settings = Ghost.mapGhostChats(model.settings, id =>
+    id.startsWith(`${accountId}:`) ? undefined : id,
+  )
+  const quiet =
+    JSON.stringify(settings) === JSON.stringify(model.settings)
+      ? $
+      : storeSettings($, settings)
   const next = Outgoing.forgetAccount(
-    Places.forgetShares($, accountId),
+    Places.forgetShares(quiet, accountId),
     accountId,
   ).evolve({
     accounts: remaining,
@@ -4266,6 +4276,7 @@ export const update = AppDef.update({
     $.evolve({
       headerMenuOpen: open => !open,
       autoDeleteOpen: false,
+      ghostMenuOpen: false,
       menuOpen: false,
     }),
   // The search's field takes the focus as it opens.
@@ -5089,7 +5100,29 @@ export const update = AppDef.update({
                 .find(chat => chat.id === chatId)?.title ?? 'a chat',
           ) || current,
       }),
-  ClickedAutoDelete: $ => $.evolve({ autoDeleteOpen: open => !open }),
+  ClickedAutoDelete: $ =>
+    $.evolve({ autoDeleteOpen: open => !open, ghostMenuOpen: false }),
+  ClickedGhostWith: $ =>
+    $.evolve({ ghostMenuOpen: open => !open, autoDeleteOpen: false }),
+  ChoseGhostWith: ($, { chatId, choice }) =>
+    storeSettings($.evolve(closedMenus), {
+      ...$.model.settings,
+      ghostPeople: Ghost.chooseGhostWith($.model, chatId, choice),
+    }),
+  FoundOnlineChange: ($, { accountId, chatId, hidden }) =>
+    $.run(
+      Ghost.HideOnline.make({
+        accountId,
+        chatId,
+        hidden,
+        kept: !hidden && $.model.settings.ghostHidden?.[chatId] === false,
+      }),
+    ),
+  HidOnline: ($, { chatId, hidden, changed }) =>
+    storeSettings(
+      $,
+      Ghost.withHidden($.model.settings, chatId, hidden, changed),
+    ),
   // Shown at once and set in Telegram; the chat's next preview confirms it.
   ClickedAutoDeleteChoice: ($, { seconds }) => {
     const { model } = $
@@ -6909,6 +6942,7 @@ export const initialModel: Model = {
   recording: Option.none(),
   headerTool: 'Closed',
   autoDeleteOpen: false,
+  ghostMenuOpen: false,
   deletingChat: Option.none(),
   loggingOut: Option.none(),
   faces: [],
@@ -7692,6 +7726,7 @@ export const subscriptions = ({ model }: { readonly model: Model }) => {
       : []),
     ...Places.placesSubscriptions(model),
     ...onlineSubscriptions(model),
+    ...Ghost.ghostSubscriptions(model),
     // "typing…" sent and shown (typing.ts); never sent in ghost mode.
     ...activitySubscriptions(model, isGhost),
     HtmlSubscription.onVisibility(visible =>

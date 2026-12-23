@@ -381,6 +381,10 @@ pub struct PackData {
 pub struct SessionData {
     pub account: String,
     pub ghost: bool,
+    /// The app has the account stay hidden (`Network::stay_hidden`): it
+    /// does not show online. What the app asks for is told all the same.
+    #[serde(default)]
+    pub hidden: bool,
     pub push: Option<PushAddress>,
     /// Reads this device made without telling the network (ghost mode).
     pub local_read: BTreeMap<String, u64>,
@@ -441,6 +445,9 @@ pub struct World {
     /// Whether B and C are online (A's is its sessions').
     pub online: BTreeMap<String, bool>,
     /// When A was last online.
+    /// Who never sees A online (`OnlineStatus::hide_online`).
+    #[serde(default)]
+    pub a_hidden_from: BTreeSet<String>,
     pub a_seen: i32,
     pub files: BTreeMap<i32, FileData>,
     pub packs: Vec<PackData>,
@@ -1005,7 +1012,7 @@ impl State {
                     .world
                     .sessions
                     .get(account)
-                    .is_some_and(|s| !s.ghost && !s.logged_out)
+                    .is_some_and(|s| !s.ghost && !s.hidden && !s.logged_out)
         })
     }
 

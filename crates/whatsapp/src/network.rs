@@ -972,6 +972,8 @@ mod tests {
                 "photos",
                 "files",
                 "voice",
+                "ghost",
+                "presence",
                 "kept",
                 "search",
                 "profile",
@@ -1008,7 +1010,6 @@ mod tests {
         for name in [
             "pushContent",
             "loginCode",
-            "ghost",
             "silent",
             "draftSync",
             "stickerPacks",

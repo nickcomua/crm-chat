@@ -176,6 +176,8 @@ pub const COMMANDS: &[&str] = &[
     "set_role",
     "set_refused",
     "set_slow_mode",
+    // Ghost mode with one person.
+    "hide_online",
     "own_bio",
     "own_bio_now",
     "set_own_bio",

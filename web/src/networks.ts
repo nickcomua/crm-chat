@@ -133,6 +133,10 @@ export const FEATURES = [
   'firstMessage',
   // Ghost mode here: no read receipts, typing or online status.
   'ghost',
+  // One person at a time sees no online status of this account.
+  'hideOnline',
+  // Whether the other side is online, or when it last was.
+  'presence',
   // Deleted messages: what others deleted, kept on this device.
   'kept',
   // Searching the messages: a chat's, and every chat's from the list's search.
@@ -213,7 +217,7 @@ const ownFeatures: Readonly<Record<Network, ReadonlyArray<Feature>>> = {
   // "Message yourself" as Saved Messages, muting, pinning, archiving and
   // marking chats unread, its sticker lists, deleting chats, groups, people by
   // number, pictures and abouts (its own too) and status updates (crates/whatsapp/src/people.rs).
-  // Next: autoDelete (disappearing messages), ghost (read receipts).
+  // Next: autoDelete (disappearing messages).
   whatsapp: [
     'photos',
     'files',
@@ -228,6 +232,8 @@ const ownFeatures: Readonly<Record<Network, ReadonlyArray<Feature>>> = {
     'pinChats',
     'markUnread',
     'kept',
+    'ghost',
+    'presence',
     'search',
     'profile',
     'deleteChat',
@@ -242,7 +248,7 @@ const ownFeatures: Readonly<Record<Network, ReadonlyArray<Feature>>> = {
   ],
   // Instagram: voice messages, pinning, muting, marking chats unread, message
   // requests, deleting (hiding) chats, its groups, people and follows, profile
-  // photos, stories (seen unseen) and posts. Next: stickers, ghost.
+  // photos, stories (seen unseen) and posts. Next: stickers.
   instagram: [
     'photos',
     'files',
@@ -250,6 +256,7 @@ const ownFeatures: Readonly<Record<Network, ReadonlyArray<Feature>>> = {
     'mute',
     'markUnread',
     'voice',
+    'ghost',
     'search',
     'requests',
     'deleteChat',
@@ -270,6 +277,7 @@ const ownFeatures: Readonly<Record<Network, ReadonlyArray<Feature>>> = {
     'mute',
     'markUnread',
     'voice',
+    'ghost',
     'search',
     'requests',
     'deleteChat',
@@ -289,6 +297,7 @@ const ownFeatures: Readonly<Record<Network, ReadonlyArray<Feature>>> = {
     'mute',
     'markUnread',
     'voice',
+    'ghost',
     'search',
     'wholeSearch',
     'searchOnEnter',
@@ -305,6 +314,7 @@ const ownFeatures: Readonly<Record<Network, ReadonlyArray<Feature>>> = {
     'photos',
     'files',
     'voice',
+    'ghost',
     'search',
     'profile',
     'ownBio',
@@ -319,6 +329,7 @@ const ownFeatures: Readonly<Record<Network, ReadonlyArray<Feature>>> = {
     'mute',
     'archive',
     'markUnread',
+    'ghost',
     'search',
     'profile',
     'deleteChat',
@@ -329,7 +340,7 @@ const ownFeatures: Readonly<Record<Network, ReadonlyArray<Feature>>> = {
     'resend',
   ],
   // Google Chat: text, files, reactions, edits and deletes.
-  googlechat: ['photos', 'files', 'search', 'profile', 'resend'],
+  googlechat: ['photos', 'files', 'ghost', 'search', 'profile', 'resend'],
   // Slack: files and voice messages; muting is this device's own.
   // Its bio is the title in the profile.
   slack: [
@@ -337,6 +348,7 @@ const ownFeatures: Readonly<Record<Network, ReadonlyArray<Feature>>> = {
     'files',
     'voice',
     'mute',
+    'ghost',
     'search',
     'profile',
     'ownBio',
@@ -349,6 +361,7 @@ const ownFeatures: Readonly<Record<Network, ReadonlyArray<Feature>>> = {
     'photos',
     'files',
     'mute',
+    'ghost',
     'search',
     'profile',
     'groupMembers',
@@ -356,12 +369,21 @@ const ownFeatures: Readonly<Record<Network, ReadonlyArray<Feature>>> = {
   ],
   // X: text, photos, videos, reactions. Its encrypted chats (X Chat) are
   // listed, and to be read in X.
-  x: ['photos', 'search', 'profile', 'ownBio', 'groupMembers', 'resend'],
+  x: [
+    'photos',
+    'ghost',
+    'search',
+    'profile',
+    'ownBio',
+    'groupMembers',
+    'resend',
+  ],
   // TikTok: text, replies and reactions. The client cannot send photos,
   // videos, files or voice messages yet: the shell says so
   // (crates/tiktok/src/page.rs). Groups, who the people in the chats are,
   // and their pictures. Next: those, then mute, pinChats, stickers.
   tiktok: [
+    'ghost',
     'search',
     'groupAdmin',
     'people',

@@ -48,6 +48,10 @@ async fn preview_of(w: &World, chat: &ChatRef) -> Result<String> {
 pub async fn shows_unread(w: &mut World, a: Args) -> Result<()> {
     let chat = a.chat(0)?;
     let n = a.n(1)? as i32;
+    // The page shows it read; the network was not told.
+    if n == 0 && w.read_here.contains(&w.a_chat(&chat).await?) {
+        return Ok(());
+    }
     // "0 unread" is a negative: it must stay so.
     check!(n == 0, a.bound(), {
         let unread = unread_of(w, &chat).await?;

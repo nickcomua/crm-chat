@@ -686,6 +686,7 @@ mod tests {
                 "photos",
                 "files",
                 "voice",
+                "ghost",
                 "search",
                 "requests",
                 "deleteChat",
@@ -708,7 +709,6 @@ mod tests {
         }
         for name in [
             "pushContent",
-            "ghost",
             "silent",
             "pinChats",
             "groupAdmin",

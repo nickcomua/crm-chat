@@ -816,6 +816,7 @@ mod tests {
                 "photos",
                 "files",
                 "voice",
+                "ghost",
                 "search",
                 "requests",
                 "deleteChat",
@@ -839,7 +840,7 @@ mod tests {
         ] {
             assert!(capabilities.has(name), "{name}");
         }
-        for name in ["typing", "ghost", "silent", "readPush", "wholeSearch"] {
+        for name in ["typing", "silent", "readPush", "wholeSearch"] {
             assert!(!capabilities.has(name), "{name}");
         }
         let page = network.login_page().expect("a login window");

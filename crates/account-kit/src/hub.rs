@@ -13,7 +13,7 @@ use crm_chat_core::{
 };
 use crm_chat_network::pace::Pacer;
 use crm_chat_network::{Error, Result};
-use tokio::sync::Notify;
+use tokio::sync::{watch, Notify};
 
 use crate::files::{private_dir, safe_name};
 use crate::model::{Chat, Media, Message, Reaction, Reply};
@@ -38,7 +38,12 @@ struct Inner {
     notify: Notify,
     /// Whether the network wants the person first; [`Hub::ready`] ends that.
     pacer: OnceLock<Arc<Pacer>>,
+    /// The account stays hidden ([`Hub::hidden`]).
+    hidden: watch::Sender<bool>,
 }
+
+/// What the store keeps [`Hub::hidden`] under.
+const HIDDEN: &str = "stays hidden";
 
 /// One account's chats, as its client fills them in. Cheap to clone.
 #[derive(Clone)]
@@ -55,6 +60,7 @@ impl Hub {
             });
             store.put_message(&message)?;
         }
+        let hidden = store.kept(HIDDEN)?.is_some_and(|kept| kept == "1");
         Ok(Self(Arc::new(Inner {
             account: account.to_owned(),
             dir: dir.to_owned(),
@@ -67,6 +73,7 @@ impl Hub {
             }),
             notify: Notify::new(),
             pacer: OnceLock::new(),
+            hidden: watch::Sender::new(hidden),
         })))
     }
 
@@ -567,6 +574,20 @@ impl Hub {
 
     pub fn keep(&self, key: &str, value: &str) -> Result<()> {
         self.state().store.keep(key, value)
+    }
+
+    /// Whether the account stays hidden (`Network::stay_hidden`): while it
+    /// does, its client tells the network nothing that shows it as online
+    /// or in use. Kept over restarts; a client that says such a thing by
+    /// itself waits for the changes here.
+    pub fn hidden(&self) -> watch::Receiver<bool> {
+        self.0.hidden.subscribe()
+    }
+
+    pub(crate) fn hide(&self, hidden: bool) -> Result<()> {
+        self.keep(HIDDEN, if hidden { "1" } else { "" })?;
+        self.0.hidden.send_replace(hidden);
+        Ok(())
     }
 
     // What the account asks.

@@ -17,19 +17,14 @@ import {
   closedBar,
   composerHint,
 } from './carriage'
-import {
-  Presence,
-  durationLabel,
-  faceFor,
-  facesById,
-  kindStatus,
-  presenceLabel,
-} from './chatFace'
+import { durationLabel, faceFor, facesById, kindStatus } from './chatFace'
 import { deletedMenuItem } from './deletedView'
 import { shownAccounts } from './duplicates'
 import { EmojiField } from './emojiField'
 import type { Chat } from './generated/core'
 import { type SwipeEvent, SwipeGestures } from './gestures'
+import { ghostWhy, ghostWith } from './ghost'
+import { ghostChoiceLabel, ghostMenuEntries, hasGhostPerson } from './ghostView'
 import {
   archiveIcon,
   backIcon,
@@ -98,6 +93,7 @@ import { networkSearch } from './peopleView'
 import { sharingBar, sharingList } from './placesView'
 import { playerSlot } from './player'
 import { canCreatePoll, pollIcon } from './pollView'
+import { personStatus } from './presence'
 import { profilePanel } from './profileView'
 import { RecordButton, type RecordGesture, recordHint } from './recordButton'
 import { remembered } from './remembered'
@@ -1561,10 +1557,7 @@ export const chatShell = (model: Model, h: Html.H<Message>) => {
                                                   ) !== ''
                                                 ? carriageStatus(face.carriage)
                                                 : chat.kind === 'Dialog'
-                                                  ? presenceLabel(
-                                                      model.presence[chat.id] ??
-                                                        Presence.Recently(),
-                                                    )
+                                                  ? personStatus(model, chat.id)
                                                   : // A topic's forum, or how many comments.
                                                     (threadStatus(
                                                       model,
@@ -1757,7 +1750,10 @@ export const chatShell = (model: Model, h: Html.H<Message>) => {
                                                 ? 'true'
                                                 : 'false',
                                           })
-                                          .disabled(model.settings.ghost)
+                                          .disabled(
+                                            ghostWhy(model, chat.id) ===
+                                              'everywhere',
+                                          )
                                           .on(
                                             'click',
                                             Message.ToggledGhostChat({
@@ -1767,7 +1763,8 @@ export const chatShell = (model: Model, h: Html.H<Message>) => {
                                           .children(
                                             ...menuLabel(
                                               ghostIcon(h),
-                                              model.settings.ghost
+                                              ghostWhy(model, chat.id) ===
+                                                'everywhere'
                                                 ? 'Ghost mode is on everywhere'
                                                 : model.settings.ghostChats.includes(
                                                       chat.id,
@@ -1777,6 +1774,63 @@ export const chatShell = (model: Model, h: Html.H<Message>) => {
                                               h,
                                             ),
                                           ),
+                                    !canHere(model, 'ghost') ||
+                                      !hasGhostPerson(chat)
+                                      ? null
+                                      : h.div.class('relative').children(
+                                          h.button
+                                            .class(
+                                              `${menuItemClass} justify-between`,
+                                            )
+                                            .attrs({
+                                              'aria-label':
+                                                'Ghost mode with them',
+                                              'aria-haspopup': 'menu',
+                                              'aria-expanded':
+                                                model.ghostMenuOpen
+                                                  ? 'true'
+                                                  : 'false',
+                                            })
+                                            .on(
+                                              'click',
+                                              Message.ClickedGhostWith(),
+                                            )
+                                            .children(
+                                              ...menuLabel(
+                                                ghostIcon(h),
+                                                'With them',
+                                                h,
+                                              ),
+                                              h.span
+                                                .class(
+                                                  'ml-auto text-[13px] text-[#9a9aa8]',
+                                                )
+                                                .children(
+                                                  ghostChoiceLabel(
+                                                    ghostWith(model, chat.id),
+                                                  ),
+                                                ),
+                                            ),
+                                          model.ghostMenuOpen
+                                            ? h.div
+                                                .class(
+                                                  `${menuClass} absolute right-full -top-1.5 z-40 mr-1 w-40 py-1.5 ${subMenuBelow}`,
+                                                )
+                                                .attrs({
+                                                  role: 'menu',
+                                                  'aria-label':
+                                                    'Ghost mode with them',
+                                                })
+                                                .children(
+                                                  ghostMenuEntries(
+                                                    model,
+                                                    chat,
+                                                    menuItemClass,
+                                                    h,
+                                                  ),
+                                                )
+                                            : null,
+                                        ),
                                     !canDeleteChat(model, chat)
                                       ? null
                                       : h.button

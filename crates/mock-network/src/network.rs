@@ -1240,6 +1240,18 @@ impl Network for MockNetwork {
         self.has(v::GHOST)
     }
 
+    async fn stay_hidden(&self, id: &str, hidden: bool) -> Result<()> {
+        self.write(|state| {
+            let session = state
+                .world
+                .sessions
+                .get_mut(id)
+                .ok_or_else(|| bad(format!("No account {id}")))?;
+            session.hidden = hidden;
+            Ok(())
+        })
+    }
+
     async fn set_ghost(&self, id: &str, on: bool) -> Result<()> {
         self.write(|state| {
             let session = state
@@ -1248,6 +1260,7 @@ impl Network for MockNetwork {
                 .get_mut(id)
                 .ok_or_else(|| bad(format!("No account {id}")))?;
             session.ghost = on;
+            session.hidden = on;
             Ok(())
         })
     }
@@ -1739,6 +1752,8 @@ impl OnlineStatus for MockNetwork {
                     .members
                     .iter()
                     .find(|m| m.as_str() != A)
+                    // Who is hidden from is hidden too, as on Telegram.
+                    .filter(|other| !state.world.a_hidden_from.contains(*other))
                     .map_or(Presence::Hidden, |other| state.presence(other)),
                 _ => Presence::Hidden,
             })
@@ -1753,6 +1768,28 @@ impl OnlineStatus for MockNetwork {
                 state.world.a_seen = state.now();
             }
             Ok(())
+        })
+    }
+
+    fn hides_online(&self) -> bool {
+        self.has(v::HIDE_ONLINE)
+    }
+
+    async fn hide_online(&self, id: &str, chat_id: &str, hidden: bool) -> Result<bool> {
+        let (key, _) = self.chat(id, chat_id)?;
+        self.write(|state| {
+            let chat = state.chat(&key)?;
+            let other = match chat.kind {
+                ChatKind::Dialog => chat.members.iter().find(|m| m.as_str() != A).cloned(),
+                _ => None,
+            }
+            .ok_or_else(|| bad("This is no chat with one person"))?;
+            let from = &mut state.world.a_hidden_from;
+            Ok(if hidden {
+                from.insert(other)
+            } else {
+                from.remove(&other)
+            })
         })
     }
 }

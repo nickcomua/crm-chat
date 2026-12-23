@@ -23,7 +23,7 @@ use uuid::Uuid;
 use crate::convert::{self, list_of, text_of, time_of};
 use crate::stream::{Heard, Stream};
 use crate::urn;
-use crate::web::{self, quoted, Failed, Web, SITE};
+use crate::web::{self, quoted, Beat, Failed, Web, SITE};
 
 pub const LOGIN_PAGE: &str = "https://www.linkedin.com/login";
 /// Whose cookies are the session.
@@ -333,17 +333,33 @@ impl Online {
         }
     }
 
+    /// The heartbeats show the account as active: an account that stays
+    /// hidden sends none, and ends those it was sending.
     async fn beat(&self, session: &str) -> Failed {
-        let mut first = true;
+        let mut hidden = self.hub.hidden();
+        let mut beating = false;
         loop {
-            match self.web.beat(session, &self.mailbox(), first).await {
-                Err(failed @ (Failed::LoggedOut | Failed::Action(_))) => return failed,
-                Err(failed) => {
-                    tracing::debug!("a heartbeat was not taken: {}", Error::from(failed));
+            let hide = *hidden.borrow_and_update();
+            let beat = match (hide, beating) {
+                (false, false) => Some(Beat::First),
+                (false, true) => Some(Beat::Further),
+                (true, true) => Some(Beat::Last),
+                (true, false) => None,
+            };
+            if let Some(beat) = beat {
+                match self.web.beat(session, &self.mailbox(), beat).await {
+                    Err(failed @ (Failed::LoggedOut | Failed::Action(_))) => return failed,
+                    Err(failed) => {
+                        tracing::debug!("a heartbeat was not taken: {}", Error::from(failed));
+                    }
+                    Ok(()) => beating = beat != Beat::Last,
                 }
-                Ok(()) => first = false,
             }
-            tokio::time::sleep(self.second * 60).await;
+            tokio::select! {
+                // One that was not taken is said again, the last one too.
+                () = tokio::time::sleep(self.second * 60) => {}
+                _ = hidden.changed() => {}
+            }
         }
     }
 

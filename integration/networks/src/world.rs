@@ -220,6 +220,13 @@ pub struct World {
     pub background: Option<HashSet<String>>,
     pub elsewhere: Option<Arc<AccountPeer>>,
     pub ghost: bool,
+    /// B's own switch: always, never, or as `ghost` says.
+    pub ghost_with_b: Option<bool>,
+    /// B's chat, once this scenario has put B on the network's list of who
+    /// never sees A online: taken off it again after.
+    pub hidden_from_b: Option<String>,
+    /// Chats A read in ghost mode, where only the page knows it did.
+    pub read_here: HashSet<String>,
     /// B went offline (`B goes offline`): its session is closed, so what
     /// it has cannot be read, and nothing reaches it.
     pub b_offline: bool,
@@ -394,6 +401,9 @@ impl World {
             background: None,
             elsewhere,
             ghost: false,
+            ghost_with_b: None,
+            hidden_from_b: None,
+            read_here: HashSet::new(),
             b_offline: false,
             sent_in: HashMap::new(),
             b_sent_in: HashMap::new(),
@@ -525,6 +535,22 @@ impl World {
 
     pub async fn previews(&self) -> Result<Vec<ChatPreview>> {
         Ok(self.a.chat_previews(&self.aid).await?)
+    }
+
+    /// Whether ghost mode is on in A's chat (`web/src/ghost.ts`): B's own
+    /// switch goes before Settings.
+    pub async fn ghost_in(&self, chat_id: &str) -> bool {
+        match self.ghost_with_b {
+            Some(with_b)
+                if self
+                    .a_chat(&ChatRef::Direct)
+                    .await
+                    .is_ok_and(|id| id == chat_id) =>
+            {
+                with_b
+            }
+            _ => self.ghost,
+        }
     }
 
     /// A's id of a chat.

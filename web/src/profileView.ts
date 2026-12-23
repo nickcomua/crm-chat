@@ -15,12 +15,11 @@ import { alsoOn } from './addressBookView'
 import {
   type ChatLine,
   type Entity,
-  Presence,
   type SharedTab,
   durationLabel,
-  presenceLabel,
 } from './chatFace'
 import type { Chat } from './generated/core'
+import { ghostSection } from './ghostView'
 import { closeIcon, showInChatIcon } from './icons'
 import { type Model, loadedFile } from './main'
 import { avatar, file, gridPicture, listen, stillOf } from './mediaView'
@@ -30,6 +29,7 @@ import { accountOfChat, canInChat } from './networks'
 import { previewText } from './overlays'
 import { chatPhotosOn } from './ownPhotos'
 import { profilePerson } from './peopleView'
+import { personStatus } from './presence'
 import { bioOf, bioRow } from './profileBio'
 import { emojiText, veiled } from './richText'
 import { SIDE_SCROLL } from './sideScroll'
@@ -455,7 +455,7 @@ export const profilePanel = (model: Model, h: Html.H<Message>) => {
   const info = profile.info
   const subtitle =
     chat.kind === 'Dialog'
-      ? presenceLabel(model.presence[chat.id] ?? Presence.Recently())
+      ? personStatus(model, chat.id)
       : chat.kind === 'Saved'
         ? ''
         : info !== undefined && info.members > 0
@@ -563,6 +563,7 @@ export const profilePanel = (model: Model, h: Html.H<Message>) => {
         chat.kind === 'Dialog' ? profilePerson(model, chat.id, h) : null,
         // Their other accounts, once joined (addressBookView.ts).
         alsoOn(model, chat.id, h),
+        ghostSection(model, chat, h),
         topic === undefined
           ? null
           : h.div

@@ -332,6 +332,14 @@ const switchIn = async (w, label, on) => {
   await w.page.getByRole('button', { name: 'Close settings' }).click()
 }
 
+/** The person's own switch, in the menu of the chat with them. */
+export const ghostWithB = async (w, choice) => {
+  await w.open({ kind: 'direct' })
+  await w.chatMenu()
+  await w.entry('Ghost mode with them').click()
+  await w.page.getByRole('menuitemradio', { name: choice, exact: true }).click()
+}
+
 const rowAction = async (w, chat, name) => {
   await w.rowMenu(chat)
   await w.entry(name, w.page.getByRole('menu', { name: 'Chat actions' })).click()
@@ -823,6 +831,8 @@ export const shared = [
   ['A removes the sticker pack {text}', async (w, a) => stickerPack(w, a.text(0), false)],
   ['A turns ghost mode on', async w => switchIn(w, 'Ghost mode', true)],
   ['A turns ghost mode off', async w => switchIn(w, 'Ghost mode', false)],
+  ['A always uses ghost mode with B', async w => ghostWithB(w, 'Always')],
+  ['A never uses ghost mode with B', async w => ghostWithB(w, 'Never')],
   ['A turns the background download on', async w => switchIn(w, 'Download all chats in the background', true)],
   ['A turns the background download off', async w => switchIn(w, 'Download all chats in the background', false)],
   ['A sets auto-delete in {chat} to 1 day', async (w, a) => autoDelete(w, a.chat(0), '1 day')],

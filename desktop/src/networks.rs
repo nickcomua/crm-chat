@@ -154,6 +154,7 @@ pub(crate) const TELEGRAM_ON_TRAIT: &[&str] = &[
     "set_role",
     "set_refused",
     "set_slow_mode",
+    "hide_online",
 ];
 
 /// The contract command a `telegram_<command>` of [`TELEGRAM_ON_TRAIT`] is.

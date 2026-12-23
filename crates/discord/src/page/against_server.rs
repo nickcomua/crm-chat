@@ -21,6 +21,10 @@ struct Gateway {
     /// What a `READY` says is required, and what the client sent.
     required: Arc<Mutex<Option<&'static str>>>,
     asked: Arc<Mutex<Vec<&'static str>>>,
+    /// The statuses the client gave itself, and the REST calls that tell
+    /// something of the person: read marks and typing.
+    statuses: Arc<Mutex<Vec<String>>>,
+    told: Arc<Mutex<Vec<String>>>,
     /// A dispatch for the open connection, or none to hang up.
     say: broadcast::Sender<Option<Value>>,
     /// While true, a `READY` stays on its way.
@@ -39,6 +43,8 @@ impl Gateway {
         let gateway = Self {
             required: Arc::default(),
             asked: Arc::default(),
+            statuses: Arc::default(),
+            told: Arc::default(),
             say: broadcast::channel(16).0,
             slow: watch::Sender::new(false),
             posted: Arc::default(),
@@ -78,6 +84,10 @@ impl Gateway {
                 return;
             }
         };
+        let line = head.lines().next().unwrap_or_default();
+        if line.contains("/ack") || line.contains("/typing") {
+            self.told.lock().unwrap().push(line.to_owned());
+        }
         let message = |at: usize, text: &String| {
             let id = snowflake::parse_id(&snowflake::generate_nonce()).unwrap() + at as u64;
             json!({ "id": id.to_string(), "channel_id": "5", "content": text, "type": 0,
@@ -160,6 +170,12 @@ impl Gateway {
                     let Ok(frame) = serde_json::from_slice::<Value>(&frame.into_data()) else {
                         continue;
                     };
+                    let status = match frame["op"].as_u64() {
+                        Some(2) => frame["d"]["presence"]["status"].as_str(),
+                        Some(3) => frame["d"]["status"].as_str(),
+                        _ => None,
+                    };
+                    self.statuses.lock().unwrap().extend(status.map(str::to_owned));
                     let answer = match frame["op"].as_u64() {
                         Some(2) => {
                             // Read first: who hears the question may change it.
@@ -479,6 +495,53 @@ fn a_message_is_found_by_discords_own_search() {
         assert_eq!(asked[0], asked[1]);
         assert!(asked[0].contains("&content=a%20needle&author_id=1 "));
         assert!(asked[2].contains(r#""content":"needle""#));
+        accounts.close().await;
+        let _ = tokio::fs::remove_dir_all(&root).await;
+    });
+}
+
+#[test]
+fn in_ghost_mode_nothing_is_told() {
+    block_on(async {
+        let root = saved_account("ghost").await;
+        let (gateway, now) = (Gateway::new().await, Arc::new(AtomicI64::new(1_000)));
+        let accounts = gateway.accounts(&root, &now);
+        let rt = open(&accounts).await;
+        until(&rt, Connection::Ready).await;
+        let shows = async |wanted: &[&str]| {
+            for _ in 0..1_000 {
+                if gateway.statuses.lock().unwrap().len() >= wanted.len() {
+                    break;
+                }
+                tokio::time::sleep(SOON).await;
+            }
+            assert_eq!(*gateway.statuses.lock().unwrap(), wanted);
+        };
+        shows(&["unknown"]).await;
+        accounts.stay_hidden("dc-1", true).await.expect("hidden");
+        shows(&["unknown", "invisible"]).await;
+
+        // It hears, reads the history and sends: no read mark, no typing.
+        accounts
+            .send_message("dc-1", "dc-1:5", "a word", None)
+            .await
+            .expect("sent");
+        accounts
+            .messages("dc-1", "dc-1:5", None)
+            .await
+            .expect("the history");
+        tokio::time::sleep(A_MOMENT).await;
+        assert_eq!(*gateway.told.lock().unwrap(), Vec::<String>::new());
+        accounts.close().await;
+
+        // The next start is invisible from its first moment, and going back
+        // is a new connection with the person's own status.
+        let accounts = gateway.accounts(&root, &now);
+        let rt = open(&accounts).await;
+        until(&rt, Connection::Ready).await;
+        shows(&["unknown", "invisible", "invisible"]).await;
+        accounts.stay_hidden("dc-1", false).await.expect("shown");
+        shows(&["unknown", "invisible", "invisible", "unknown"]).await;
         accounts.close().await;
         let _ = tokio::fs::remove_dir_all(&root).await;
     });

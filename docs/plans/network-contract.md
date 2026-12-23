@@ -555,6 +555,11 @@ These decisions are settled. They bring `crates/network` in line with
    network with `ghost()` sends no receipts, played marks, typing or online
    status of its own accord while ghost mode is on. The page, for its part,
    still does not ask for them.
+   Every network has `ghost()` (default true). `stay_hidden(id, hidden)`
+   is the online status alone: a client whose connection itself shows the
+   account online (Discord, LinkedIn) stops that, and marks and typing are
+   still sent when asked for, as a chat outside ghost mode needs. By default
+   `set_ghost` calls it.
 5. **Network loss in the network half.** With the `testing` feature,
    `Network::drop_connections(id)` (default: unsupported) cuts an account's
    connections silently, so the client must notice by itself. This is
