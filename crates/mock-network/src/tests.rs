@@ -866,7 +866,7 @@ async fn a_world_can_start_with_a_logged_in_twice() {
 async fn the_mock_has_every_capability() {
     let network = mock("capabilities");
     let names = network.capabilities();
-    for name in vocabulary::ALL {
+    for name in vocabulary::ALL.iter().copied() {
         // Pasted keys are Slack's alone, tested against its own fake server.
         if name == vocabulary::LOGIN_KEYS {
             continue;
