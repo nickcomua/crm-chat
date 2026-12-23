@@ -229,6 +229,31 @@ test('Up puts the last own message in the field once the network allows it', () 
   }).pipe(Effect.scoped, Effect.runSync)
 })
 
+test('Up does not edit the message before one that is still being sent', () => {
+  const last = open.faces.find(face => face.id === 'a:1')?.lines.at(-1)
+  const after = (line: Partial<ChatLine>): Model => ({
+    ...open,
+    faces: open.faces.map(face =>
+      face.id === 'a:1' && last !== undefined
+        ? {
+            ...face,
+            lines: [
+              ...face.lines,
+              { ...last, id: '3145729', mine: true, ...line },
+            ],
+          }
+        : face,
+    ),
+  })
+  const up = { key: 'ArrowUp', editable: true }
+  expect(press(after({}), up)).toBeUndefined()
+  expect(press(after({ id: undefined }), up)).toBeUndefined()
+  // One that failed is not on its way.
+  expect(
+    press(after({ failed: { error: 'refused', retry: false } }), up),
+  ).toEqual(Message.PressedEditLast())
+})
+
 test('the settings change a shortcut by pressing new keys, and say of a clash', () => {
   Effect.gen(function* () {
     const s = yield* HtmlScene.make(App, {})

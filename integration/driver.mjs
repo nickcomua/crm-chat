@@ -1452,6 +1452,8 @@ const KEYS = {
   ArrowDown: '\uE015',
   ArrowLeft: '\uE012',
   ArrowRight: '\uE014',
+  End: '\uE010',
+  Home: '\uE011',
   Shift: '\uE008',
   Control: '\uE009',
   Alt: '\uE00A',

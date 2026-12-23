@@ -63,6 +63,7 @@ Feature: The media viewer
     And A has the chat with B open
     Then the message field is empty
 
+  @needs:streaming
   Scenario: A video kept in two sizes goes on from the same place in the other
     Given B sends a long video kept in two sizes
     When A opens B's last video
@@ -179,7 +180,9 @@ Feature: The media viewer
     When A taps the controls' Pause
     Then it is paused
 
-  @needs:largeFiles
+  # Where the network gives a file by pieces the video plays at once instead
+  # (chat-view.feature).
+  @needs:largeFiles @needs:noStreaming
   Scenario: A big video shows its download progress over the preview, then plays
     Given B sends a video of 70 MB
     When A opens B's last video
