@@ -340,7 +340,11 @@ export const accountChooser = (model: Model, h: Html.H<Message>) => {
     return null
   }
   const title =
-    chooser.what._tag === 'SavedMessages' ? 'Saved messages of' : 'Open with'
+    chooser.what._tag === 'SavedMessages'
+      ? 'Saved messages of'
+      : chooser.what._tag === 'Starred'
+        ? 'Starred messages of'
+        : 'Open with'
   return h.div
     .class(
       'fixed inset-0 z-100 flex items-center justify-center bg-black/45 p-4',

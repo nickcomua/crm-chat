@@ -17,6 +17,7 @@
 // limit lets the compiler prove them `Send`.
 #![recursion_limit = "256"]
 
+mod albums;
 mod bio;
 mod cards;
 mod content;
@@ -37,13 +38,16 @@ mod pins;
 mod places;
 mod polls;
 mod presence;
+mod privacy;
 mod progress;
 mod push;
 pub mod qr;
 mod renewal;
+mod rooms;
 mod search;
 mod service;
 mod session;
+mod stars;
 mod stickers;
 mod store;
 mod timers;
@@ -63,6 +67,7 @@ use whatsapp_rust::waproto::codec;
 use whatsapp_rust::waproto::whatsapp as wa;
 use whatsapp_rust::{GroupCreateOptions, GroupParticipantOptions};
 
+pub use albums::{Moving, Showing};
 pub use model::*;
 
 use progress::Counting;
@@ -236,6 +241,9 @@ impl WhatsApp {
         }
         let mut options = GroupCreateOptions::new(title);
         options.participants = participants;
+        // As WhatsApp's own apps do; a group without one is better than none.
+        let timer = self.inner.own_default(&client).await.unwrap_or(0);
+        options.ephemeral_expiration = Some(timer).filter(|timer| *timer > 0);
         let made = client
             .groups()
             .create_group(options)
@@ -255,6 +263,7 @@ impl WhatsApp {
                     .unwrap_or_else(|| title.to_owned());
                 row.last_ts = row.last_ts.max(view::now());
                 db.put_chat(&row)?;
+                db.found_chat_timer(&id, timer, 0)?;
                 view::chat(db, &row)
             })
             .map_err(store_error)?;
@@ -485,7 +494,7 @@ impl WhatsApp {
             Some(context) => wa::Message::text_with_context(text, context),
             None => wa::Message::text(text),
         };
-        self.inner.may_send(Some(chat_id))?;
+        self.inner.may_write(chat_id)?;
         let id = self.put_card(chat_id, &mut message, link).await;
         let sent = self.send_as(chat_id, message, id).await?;
         // What was typed is sent: the chat's draft goes, as on the phone.
@@ -498,8 +507,7 @@ impl WhatsApp {
         &self,
         chat_id: &str,
         path: &Path,
-        caption: &str,
-        reply_to: Option<&str>,
+        showing: &Showing<'_>,
     ) -> Result<Message, Error> {
         let data = tokio::fs::read(path)
             .await
@@ -516,10 +524,10 @@ impl WhatsApp {
         let size =
             imagesize::blob_size(&data).map_err(|error| Error::Unsupported(error.to_string()))?;
         let mut options = ImageOptions::default().with_mimetype(mime);
-        if !caption.is_empty() {
-            options = options.with_caption(caption);
+        if !showing.caption.is_empty() {
+            options = options.with_caption(showing.caption);
         }
-        if let Some(context) = self.quote(chat_id, reply_to)? {
+        if let Some(context) = self.quote(chat_id, showing.reply_to)? {
             options = options.with_context_info(Box::new(context));
         }
         let (id, upload) = self.upload(chat_id, data, MediaType::Image).await?;
@@ -528,7 +536,8 @@ impl WhatsApp {
             image.width = u32::try_from(size.width).ok();
             image.height = u32::try_from(size.height).ok();
         }
-        self.send_as(chat_id, message, Some(id)).await
+        self.send_as(chat_id, showing.dress(message), Some(id))
+            .await
     }
 
     /// Sends any file as a document, under its own file name.
@@ -591,15 +600,13 @@ impl WhatsApp {
             .await
     }
 
-    /// Sends an MP4 video with an optional caption; with `gif`, one the
-    /// other side plays as a looping GIF.
+    /// Sends an MP4 video, as a video, a GIF or a round video message.
     pub async fn send_video(
         &self,
         chat_id: &str,
         path: &Path,
-        caption: &str,
-        reply_to: Option<&str>,
-        gif: bool,
+        showing: &Showing<'_>,
+        moving: Moving,
     ) -> Result<Message, Error> {
         let data = tokio::fs::read(path)
             .await
@@ -610,17 +617,31 @@ impl WhatsApp {
             ));
         }
         let mut options = VideoOptions::default().with_mimetype("video/mp4");
-        if gif {
+        if moving == Moving::Gif {
             options = options.with_gif_playback(true);
         }
-        if !caption.is_empty() {
-            options = options.with_caption(caption);
+        if !showing.caption.is_empty() && moving != Moving::Round {
+            options = options.with_caption(showing.caption);
         }
-        if let Some(context) = self.quote(chat_id, reply_to)? {
+        if showing.seconds > 0 {
+            options = options.with_duration_seconds(showing.seconds);
+        }
+        if let Some(still) = &showing.still {
+            options = options.with_jpeg_thumbnail(still.clone());
+        }
+        if let Some(context) = self.quote(chat_id, showing.reply_to)? {
             options = options.with_context_info(Box::new(context));
         }
         let (id, upload) = self.upload(chat_id, data, MediaType::Video).await?;
-        self.send_as(chat_id, media::video_message(upload, options), Some(id))
+        let mut message = media::video_message(upload, options);
+        if let Some(video) = message.video_message.as_option_mut() {
+            video.width = Some(showing.width).filter(|width| *width > 0);
+            video.height = Some(showing.height).filter(|height| *height > 0);
+        }
+        if moving == Moving::Round {
+            message.ptv_message = std::mem::take(&mut message.video_message);
+        }
+        self.send_as(chat_id, showing.dress(message), Some(id))
             .await
     }
 
@@ -659,6 +680,35 @@ impl WhatsApp {
         let (id, upload) = self.upload(chat_id, data, MediaType::Audio).await?;
         self.send_as(chat_id, media::audio_message(upload, options), Some(id))
             .await
+    }
+
+    /// Who read a message of this account's, and when, as their receipts
+    /// told this device; those that came before it was linked are the
+    /// phone's word. People who turned read receipts off never show in a
+    /// private chat.
+    pub fn read_by(
+        &self,
+        chat_id: &str,
+        message_id: &str,
+    ) -> Result<Vec<crm_chat_core::PersonAt>, Error> {
+        self.message_row(chat_id, message_id)?;
+        self.inner
+            .store
+            .read(|db| {
+                db.readers(chat_id, message_id)?
+                    .into_iter()
+                    .map(|(id, at)| {
+                        Ok(crm_chat_core::PersonAt {
+                            who: crm_chat_core::Sender {
+                                name: view::person_name(db, &id)?,
+                                id,
+                            },
+                            at: i32::try_from(at).unwrap_or(i32::MAX),
+                        })
+                    })
+                    .collect()
+            })
+            .map_err(store_error)
     }
 
     /// Puts this account's reaction on a message; "" takes it back.
@@ -700,7 +750,8 @@ impl WhatsApp {
         Ok(())
     }
 
-    /// Replaces the text of one of this account's text messages (WhatsApp
+    /// Replaces the text of one of this account's messages, or the words
+    /// under its photo, video or file (WhatsApp
     /// takes edits for 15 minutes after the send). The earlier text stays
     /// here ([`Message::earlier`]).
     pub async fn edit_text(
@@ -718,11 +769,9 @@ impl WhatsApp {
             ));
         }
         let body = codec::message_decode(&row.body).map_err(wa_error)?;
-        if content::media_of(&body).is_some() {
-            return Err(Error::Unsupported(
-                "this client edits only text messages on WhatsApp".into(),
-            ));
-        }
+        let edited = content::rewritten(&body, text).ok_or_else(|| {
+            Error::Unsupported("WhatsApp edits only texts, and words under a file".into())
+        })?;
         let chat = parse_chat(chat_id)?;
         let kind = ids::chat_kind(&chat, &self.inner.own().jids())
             .ok_or_else(|| Error::NoChat(chat_id.to_owned()))?;
@@ -734,10 +783,7 @@ impl WhatsApp {
         )
         .map_err(wa_error)?;
         let seconds = self.inner.timer_of(&client, chat_id, kind).await?;
-        let edited = self
-            .inner
-            .name_people(&client, chat_id, kind, wa::Message::text(text))
-            .await;
+        let edited = self.inner.name_people(&client, chat_id, kind, edited).await;
         let text = content::text_of(&edited);
         let edited = timers::put(edited, seconds)?;
         client
@@ -966,6 +1012,24 @@ impl WhatsApp {
             self.inner.emit(Update::Chat { chat });
         }
         Ok(())
+    }
+
+    /// Tells the sender of a voice or video message that it was played, once.
+    pub async fn mark_played(&self, chat_id: &str, message_id: &str) -> Result<(), Error> {
+        let row = self.message_row(chat_id, message_id)?;
+        if row.from_me || row.receipt == Receipt::Played {
+            return Ok(());
+        }
+        let client = self.ready_client().await?;
+        client
+            .mark_as_played(
+                &parse_chat(chat_id)?,
+                ids::parse(&row.sender).as_ref(),
+                &[message_id],
+            )
+            .await
+            .map_err(wa_error)?;
+        self.inner.played(chat_id, &[message_id.to_owned()])
     }
 
     /// Keeps what is typed in a chat but not sent, on this device: WhatsApp
@@ -1305,7 +1369,7 @@ impl WhatsApp {
         data: Vec<u8>,
         media_type: MediaType,
     ) -> Result<(MessageId, whatsapp_rust::upload::UploadResponse), Error> {
-        self.inner.may_send(Some(chat_id))?;
+        self.inner.may_write(chat_id)?;
         let client = self.ready_client().await?;
         let id = client.generate_message_id();
         let file_id = self
@@ -1361,7 +1425,7 @@ impl WhatsApp {
         let own = self.inner.own();
         let kind =
             ids::chat_kind(&jid, &own.jids()).ok_or_else(|| Error::NoChat(chat_id.to_owned()))?;
-        self.inner.may_send(Some(chat_id))?;
+        self.inner.may_write(chat_id)?;
         // A first message to a person makes the dialog.
         self.inner
             .store
@@ -1400,21 +1464,7 @@ impl WhatsApp {
         };
         // Written to the socket is not taken by the server: an account closed
         // at once could lose it.
-        let ack = self
-            .inner
-            .acks
-            .wait(sent.message_id.as_str(), ACK_WAIT)
-            .await;
-        if let Some(code) = ack.as_ref().and_then(|ack| ack.refused.as_ref()) {
-            if code == limits::STRANGER_REFUSED {
-                if let Some(restricted) = self.inner.ask_time_lock(&client).await {
-                    return Err(restricted);
-                }
-            }
-            return Err(Error::WhatsApp(format!(
-                "WhatsApp refused the message (error {code})"
-            )));
-        }
+        let ack = self.taken(&client, sent.message_id.as_str()).await?;
         if ack.is_none() && !client.is_logged_in() {
             // The connection dropped before the server said it has it: it
             // may never have got out. Kept as pending and sent again under
@@ -1438,6 +1488,27 @@ impl WhatsApp {
                 body: codec::message_to_vec(&sent.message),
             },
         )
+    }
+
+    /// Waits for the server's word on a message: an error when it refused
+    /// it, `None` when it did not answer in time.
+    async fn taken(
+        &self,
+        client: &Arc<whatsapp_rust::prelude::Client>,
+        id: &str,
+    ) -> Result<Option<session::Ack>, Error> {
+        let ack = self.inner.acks.wait(id, ACK_WAIT).await;
+        if let Some(code) = ack.as_ref().and_then(|ack| ack.refused.as_ref()) {
+            if code == limits::STRANGER_REFUSED {
+                if let Some(restricted) = self.inner.ask_time_lock(client).await {
+                    return Err(restricted);
+                }
+            }
+            return Err(Error::WhatsApp(format!(
+                "WhatsApp refused the message (error {code})"
+            )));
+        }
+        Ok(ack)
     }
 
     /// Keeps a message the client cannot send now (it is not connected):
@@ -1607,10 +1678,10 @@ fn actions_on(row: &MessageRow, now: i64) -> crm_chat_core::MessageActions {
             can_see_readers: false,
         };
     }
-    let text =
-        codec::message_decode(&row.body).is_ok_and(|body| content::media_of(&body).is_none());
+    let words =
+        codec::message_decode(&row.body).is_ok_and(|body| content::rewritten(&body, "").is_some());
     crm_chat_core::MessageActions {
-        can_edit: row.from_me && text && now <= row.ts + EDIT_WINDOW,
+        can_edit: row.from_me && words && now <= row.ts + EDIT_WINDOW,
         can_delete_for_all: row.from_me,
         can_delete_for_self: true,
         can_reply: true,
@@ -1620,7 +1691,7 @@ fn actions_on(row: &MessageRow, now: i64) -> crm_chat_core::MessageActions {
         can_pin: !row.chat.ends_with("@newsletter"),
         reactions: crm_chat_network::usual_reactions(),
         can_replace: false,
-        can_see_readers: false,
+        can_see_readers: row.from_me && row.server_id.is_none(),
     }
 }
 
@@ -1656,7 +1727,7 @@ mod tests {
         photo.image_message = whatsapp_rust::waproto::protobuf::MessageField::some(
             wa::message::ImageMessage::default(),
         );
-        assert_eq!(of(&row(true, photo), 1_000), (false, true));
+        assert_eq!(of(&row(true, photo), 1_000), (true, true));
     }
 
     fn media(kind: MediaKind, mime: &str, name: &str) -> Media {

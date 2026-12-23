@@ -27,7 +27,7 @@ Feature: Channels, topics and comments
     When A opens the invite link to the channel "Test channel"
     Then A is shown the title "Test channel" and its member count
 
-  @needs:join
+  @needs:invites
   Scenario: A broken invite link says so
     When A opens a broken invite link
     Then A is told the invite link is broken or has expired

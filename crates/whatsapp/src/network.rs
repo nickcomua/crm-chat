@@ -30,18 +30,22 @@
 use std::time::Duration;
 
 use crm_chat_core::{
-    Account, Activity, AuthStep, BioText, Chat, ChatPreview, ChatProfile, Connection, Contact,
-    ContactMatch, Forward, ForwardTarget, FoundChat, FoundMessage, LiveEvent, MediaKind,
-    MemberPage, Message, MessageActions, NewLocation, NewPoll, NoticeGroup, Person, PersonAction,
-    PhotoPage, Presence, PushAddress, SendOptions, Sender, SharedCount, SharedKind, SharedPage,
-    StickerItem, StickerPack, StickerSpec, Story, StoryAuthor, Upload,
+    Account, Activity, AuthStep, BioText, BlockedPage, Chat, ChatPreview, ChatProfile, ClearRule,
+    Connection, Contact, ContactMatch, EditRule, Forward, ForwardTarget, FoundChat, FoundMessage,
+    GroupRules, InviteLink, JoinAsk, Joined, LinkRules, LinkTarget, LiveEvent, MediaKind,
+    MemberFilter, MemberPage, MemberRight, Membership, Mentionable, Message, MessageActions,
+    NewLocation, NewPoll, NoticeGroup, Person, PersonAction, PhotoPage, Presence, PrivacyKey,
+    PrivacyRule, PrivacySetting, PushAddress, ReadBy, Role, Roster, SendOptions, Sender,
+    SharedCount, SharedKind, SharedPage, StickerItem, StickerPack, StickerSpec, Story, StoryAuthor,
+    Upload, WriteRule,
 };
 use crm_chat_network::{
-    Archive, Contacts, DeleteChats, DeletedMessages, Deletes, Edits, Error, Forwards, GroupAdmin,
-    GroupMembers, Jump, LinkCards, Locations, LoginInput, LoginKind, LoginMethod, MarkUnread,
-    Markup, MatchContacts, MessagePins, Mute, Network, OnlineStatus, OwnBio, OwnPhotos, People,
-    PinChats, Polls, ProfilePhotos, Profiles, Result, SavedMessages, Search, Stickers, Stories,
-    Typing,
+    Albums, Archive, AutoDelete, BlockedList, ClearHistory, Contacts, DeleteChats, DeletedMessages,
+    Deletes, EditChat, Edits, Error, Forwards, GroupAdmin, GroupMembers, InviteLinks, Joining,
+    Jump, LinkCards, Listened, Locations, LoginInput, LoginKind, LoginMethod, MarkUnread, Markup,
+    MatchContacts, Members, MessagePins, Moderation, Mute, NamePeople, Network, OnlineStatus,
+    OwnBio, OwnPhotos, People, PinChats, Polls, Privacy, ProfilePhotos, Profiles, Readers, Result,
+    SavedMessages, Search, Stars, Stickers, Stories, Typing, WriteRules,
 };
 
 use crate::page::{Accounts, MAX_UPLOAD_BYTES};
@@ -191,6 +195,7 @@ impl Network for Accounts {
             MediaKind::Audio,
             MediaKind::Document,
             MediaKind::Voice,
+            MediaKind::VideoNote,
             MediaKind::Sticker,
         ]
     }
@@ -202,7 +207,9 @@ impl Network for Accounts {
         const MB: u64 = 1024 * 1024;
         let most = match kind {
             MediaKind::Photo => 16 * MB,
-            MediaKind::Video | MediaKind::Animation | MediaKind::Audio => 64 * MB,
+            MediaKind::Video | MediaKind::Animation | MediaKind::VideoNote | MediaKind::Audio => {
+                64 * MB
+            }
             _ => MAX_UPLOAD_BYTES,
         };
         let voice = mime.is_empty() || mime.contains("ogg") || mime.contains("opus");
@@ -217,6 +224,14 @@ impl Network for Accounts {
 
     fn sticker_spec(&self) -> Option<StickerSpec> {
         Some(StickerSpec::WHATSAPP)
+    }
+
+    fn view_once(&self) -> bool {
+        true
+    }
+
+    fn albums(&self) -> Option<&dyn Albums> {
+        Some(self)
     }
 
     fn tells_service(&self) -> bool {
@@ -369,6 +384,58 @@ impl Network for Accounts {
         Some(self)
     }
 
+    fn readers(&self) -> Option<&dyn Readers> {
+        Some(self)
+    }
+
+    fn privacy_rules(&self) -> Option<&dyn Privacy> {
+        Some(self)
+    }
+
+    fn blocked_list(&self) -> Option<&dyn BlockedList> {
+        Some(self)
+    }
+
+    fn stars(&self) -> Option<&dyn Stars> {
+        Some(self)
+    }
+
+    fn listened(&self) -> Option<&dyn Listened> {
+        Some(self)
+    }
+
+    fn clears_history(&self) -> Option<&dyn ClearHistory> {
+        Some(self)
+    }
+
+    fn auto_delete(&self) -> Option<&dyn AutoDelete> {
+        Some(self)
+    }
+
+    fn joining(&self) -> Option<&dyn Joining> {
+        Some(self)
+    }
+
+    fn members_of(&self) -> Option<&dyn Members> {
+        Some(self)
+    }
+
+    fn edit_chat(&self) -> Option<&dyn EditChat> {
+        Some(self)
+    }
+
+    fn write_rules(&self) -> Option<&dyn WriteRules> {
+        Some(self)
+    }
+
+    fn moderation(&self) -> Option<&dyn Moderation> {
+        Some(self)
+    }
+
+    fn invites(&self) -> Option<&dyn InviteLinks> {
+        Some(self)
+    }
+
     fn message_pins(&self) -> Option<&dyn MessagePins> {
         Some(self)
     }
@@ -409,6 +476,10 @@ impl Network for Accounts {
     }
 
     fn bio(&self) -> Option<&dyn OwnBio> {
+        Some(self)
+    }
+
+    fn name_people(&self) -> Option<&dyn NamePeople> {
         Some(self)
     }
 
@@ -741,7 +812,7 @@ impl Contacts for Accounts {
     }
 }
 
-/// Edits go to this account's text messages, for 15 minutes after the
+/// Edits go to this account's texts and captions, for 15 minutes after the
 /// send (WhatsApp's limit); the earlier text stays here.
 #[cfg_attr(not(target_os = "emscripten"), crm_chat_network::async_trait)]
 #[cfg_attr(target_os = "emscripten", crm_chat_network::async_trait(?Send))]
@@ -754,6 +825,10 @@ impl Edits for Accounts {
         text: &str,
     ) -> Result<Message> {
         Ok(Accounts::edit_message(self, id, chat_id, message, text).await?)
+    }
+
+    fn captions(&self) -> bool {
+        true
     }
 }
 
@@ -919,6 +994,82 @@ impl Typing for Accounts {
     }
 }
 
+/// The blue microphone of a voice message that was played.
+#[cfg_attr(not(target_os = "emscripten"), crm_chat_network::async_trait)]
+#[cfg_attr(target_os = "emscripten", crm_chat_network::async_trait(?Send))]
+impl NamePeople for Accounts {
+    async fn mentionable(&self, id: &str, chat_id: &str, query: &str) -> Result<Vec<Mentionable>> {
+        Ok(Accounts::mentionable(self, id, chat_id, query).await?)
+    }
+}
+
+#[cfg_attr(not(target_os = "emscripten"), crm_chat_network::async_trait)]
+#[cfg_attr(target_os = "emscripten", crm_chat_network::async_trait(?Send))]
+impl Listened for Accounts {
+    async fn open_content(&self, id: &str, chat_id: &str, message_id: &str) -> Result<()> {
+        Ok(Accounts::open_content(self, id, chat_id, message_id).await?)
+    }
+}
+
+/// A chat is emptied on this account's devices only, and as a whole.
+#[cfg_attr(not(target_os = "emscripten"), crm_chat_network::async_trait)]
+#[cfg_attr(target_os = "emscripten", crm_chat_network::async_trait(?Send))]
+impl ClearHistory for Accounts {
+    async fn clear_rule(&self, _id: &str, chat_id: &str) -> Result<ClearRule> {
+        Ok(ClearRule {
+            own: !chat_id.ends_with("@newsletter"),
+            everyone: false,
+            days: false,
+        })
+    }
+
+    async fn clear_history(
+        &self,
+        id: &str,
+        chat_id: &str,
+        from: i64,
+        to: i64,
+        everyone: bool,
+    ) -> Result<()> {
+        if everyone || from != 0 || to != 0 {
+            return Err(Error::new(
+                "WhatsApp empties a whole chat, and for you only",
+            ));
+        }
+        Ok(Accounts::clear_chat(self, id, chat_id).await?)
+    }
+
+    fn for_everyone(&self) -> bool {
+        false
+    }
+}
+
+/// Disappearing messages: a chat's setting, by either side, or in a group by
+/// those who may change it (`timers.rs`).
+#[cfg_attr(not(target_os = "emscripten"), crm_chat_network::async_trait)]
+#[cfg_attr(target_os = "emscripten", crm_chat_network::async_trait(?Send))]
+impl AutoDelete for Accounts {
+    async fn set_auto_delete(&self, id: &str, chat_id: &str, seconds: i32) -> Result<()> {
+        Ok(Accounts::set_auto_delete(self, id, chat_id, seconds).await?)
+    }
+
+    fn auto_delete_times(&self) -> &'static [i32] {
+        &crate::timers::TIMES
+    }
+
+    fn new_chats(&self) -> bool {
+        true
+    }
+
+    async fn new_chat_timer(&self, id: &str) -> Result<i32> {
+        Ok(Accounts::new_chat_timer(self, id).await?)
+    }
+
+    async fn set_new_chat_timer(&self, id: &str, seconds: i32) -> Result<i32> {
+        Ok(Accounts::set_new_chat_timer(self, id, seconds).await?)
+    }
+}
+
 /// Up to three on top of a chat, for thirty days (`pins.rs`).
 #[cfg_attr(not(target_os = "emscripten"), crm_chat_network::async_trait)]
 #[cfg_attr(target_os = "emscripten", crm_chat_network::async_trait(?Send))]
@@ -1013,6 +1164,265 @@ impl GroupAdmin for Accounts {
     }
 }
 
+#[cfg_attr(not(target_os = "emscripten"), crm_chat_network::async_trait)]
+#[cfg_attr(target_os = "emscripten", crm_chat_network::async_trait(?Send))]
+impl Readers for Accounts {
+    async fn read_by(&self, id: &str, chat_id: &str, message: &str) -> Result<ReadBy> {
+        Ok(Accounts::read_by(self, id, chat_id, message).await?)
+    }
+}
+
+// `albums.rs`.
+
+#[cfg_attr(not(target_os = "emscripten"), crm_chat_network::async_trait)]
+#[cfg_attr(target_os = "emscripten", crm_chat_network::async_trait(?Send))]
+impl Albums for Accounts {
+    async fn send_album(
+        &self,
+        id: &str,
+        chat_id: &str,
+        uploads: Vec<Upload>,
+    ) -> Result<Vec<Message>> {
+        Ok(Accounts::send_album(self, id, chat_id, uploads).await?)
+    }
+}
+
+// `privacy.rs`.
+
+#[cfg_attr(not(target_os = "emscripten"), crm_chat_network::async_trait)]
+#[cfg_attr(target_os = "emscripten", crm_chat_network::async_trait(?Send))]
+impl Privacy for Accounts {
+    async fn privacy(&self, id: &str) -> Result<Vec<PrivacySetting>> {
+        Ok(Accounts::privacy(self, id).await?)
+    }
+
+    fn names_people(&self) -> bool {
+        false
+    }
+
+    async fn set_privacy(
+        &self,
+        id: &str,
+        key: PrivacyKey,
+        rule: PrivacyRule,
+    ) -> Result<PrivacySetting> {
+        Ok(Accounts::set_privacy(self, id, key, rule).await?)
+    }
+}
+
+#[cfg_attr(not(target_os = "emscripten"), crm_chat_network::async_trait)]
+#[cfg_attr(target_os = "emscripten", crm_chat_network::async_trait(?Send))]
+impl BlockedList for Accounts {
+    async fn blocked(&self, id: &str, _from: Option<&str>) -> Result<BlockedPage> {
+        Ok(Accounts::blocked(self, id).await?)
+    }
+
+    async fn unblock(&self, id: &str, user: &str) -> Result<()> {
+        Ok(Accounts::unblock(self, id, user).await?)
+    }
+}
+
+// `stars.rs`.
+
+#[cfg_attr(not(target_os = "emscripten"), crm_chat_network::async_trait)]
+#[cfg_attr(target_os = "emscripten", crm_chat_network::async_trait(?Send))]
+impl Stars for Accounts {
+    async fn set_starred(
+        &self,
+        id: &str,
+        chat_id: &str,
+        message: &str,
+        starred: bool,
+    ) -> Result<()> {
+        Ok(Accounts::set_starred(self, id, chat_id, message, starred).await?)
+    }
+
+    async fn starred(&self, id: &str) -> Result<Vec<FoundMessage>> {
+        Ok(Accounts::starred(self, id).await?)
+    }
+}
+
+// `rooms.rs`.
+
+#[cfg_attr(not(target_os = "emscripten"), crm_chat_network::async_trait)]
+#[cfg_attr(target_os = "emscripten", crm_chat_network::async_trait(?Send))]
+impl Members for Accounts {
+    async fn members(
+        &self,
+        id: &str,
+        chat_id: &str,
+        filter: MemberFilter,
+        query: &str,
+        _next: Option<&str>,
+    ) -> Result<Roster> {
+        Ok(Accounts::roster(self, id, chat_id, filter, query).await?)
+    }
+
+    async fn own_role(&self, id: &str, chat_id: &str) -> Result<Role> {
+        Ok(Accounts::own_role(self, id, chat_id).await?)
+    }
+}
+
+#[cfg_attr(not(target_os = "emscripten"), crm_chat_network::async_trait)]
+#[cfg_attr(target_os = "emscripten", crm_chat_network::async_trait(?Send))]
+impl EditChat for Accounts {
+    async fn edit_rule(&self, id: &str, chat_id: &str) -> Result<EditRule> {
+        Ok(Accounts::edit_rule(self, id, chat_id).await?)
+    }
+
+    async fn set_title(&self, id: &str, chat_id: &str, title: &str) -> Result<()> {
+        Ok(Accounts::set_title(self, id, chat_id, title).await?)
+    }
+}
+
+#[cfg_attr(not(target_os = "emscripten"), crm_chat_network::async_trait)]
+#[cfg_attr(target_os = "emscripten", crm_chat_network::async_trait(?Send))]
+impl WriteRules for Accounts {
+    async fn write_rule(&self, id: &str, chat_id: &str) -> Result<WriteRule> {
+        Ok(Accounts::write_rule(self, id, chat_id).await?)
+    }
+}
+
+/// A WhatsApp group has admins, who may do everything, and members.
+#[cfg_attr(not(target_os = "emscripten"), crm_chat_network::async_trait)]
+#[cfg_attr(target_os = "emscripten", crm_chat_network::async_trait(?Send))]
+impl Moderation for Accounts {
+    async fn set_role(&self, id: &str, chat_id: &str, user: &str, role: Role) -> Result<()> {
+        Ok(Accounts::set_role(self, id, chat_id, user, role).await?)
+    }
+
+    async fn group_rules(&self, id: &str, chat_id: &str) -> Result<GroupRules> {
+        Ok(Accounts::group_rules(self, id, chat_id).await?)
+    }
+
+    async fn set_refused(&self, id: &str, chat_id: &str, refused: &[MemberRight]) -> Result<()> {
+        Ok(Accounts::set_refused(self, id, chat_id, refused).await?)
+    }
+
+    async fn set_slow_mode(&self, _: &str, _: &str, _: i32) -> Result<()> {
+        Err(Error::unsupported("slowMode"))
+    }
+
+    fn slows(&self) -> bool {
+        false
+    }
+
+    fn refuses_kinds(&self) -> bool {
+        false
+    }
+
+    fn limits_members(&self) -> bool {
+        false
+    }
+
+    fn chooses_rights(&self) -> bool {
+        false
+    }
+
+    fn tags_members(&self) -> bool {
+        false
+    }
+
+    fn logs_admins(&self) -> bool {
+        false
+    }
+}
+
+/// A group has one link, and "an admin lets each one in" is the group's.
+#[cfg_attr(not(target_os = "emscripten"), crm_chat_network::async_trait)]
+#[cfg_attr(target_os = "emscripten", crm_chat_network::async_trait(?Send))]
+impl InviteLinks for Accounts {
+    async fn invite_links(&self, id: &str, chat_id: &str) -> Result<Vec<InviteLink>> {
+        Ok(Accounts::invite_links(self, id, chat_id).await?)
+    }
+
+    fn many_links(&self) -> bool {
+        false
+    }
+
+    async fn make_link(&self, id: &str, chat_id: &str, rules: &LinkRules) -> Result<InviteLink> {
+        Ok(Accounts::rule_link(self, id, chat_id, rules).await?)
+    }
+
+    async fn change_link(
+        &self,
+        id: &str,
+        chat_id: &str,
+        _link: &str,
+        rules: &LinkRules,
+    ) -> Result<InviteLink> {
+        Ok(Accounts::rule_link(self, id, chat_id, rules).await?)
+    }
+
+    async fn end_link(&self, id: &str, chat_id: &str, _link: &str) -> Result<()> {
+        Ok(Accounts::end_link(self, id, chat_id).await?)
+    }
+
+    async fn join_asks(&self, id: &str, chat_id: &str) -> Result<Vec<JoinAsk>> {
+        Ok(Accounts::join_asks(self, id, chat_id).await?)
+    }
+
+    async fn answer_ask(&self, id: &str, chat_id: &str, user: &str, accept: bool) -> Result<()> {
+        Ok(Accounts::answer_ask(self, id, chat_id, user, accept).await?)
+    }
+}
+
+#[cfg_attr(not(target_os = "emscripten"), crm_chat_network::async_trait)]
+#[cfg_attr(target_os = "emscripten", crm_chat_network::async_trait(?Send))]
+impl Joining for Accounts {
+    async fn membership(&self, id: &str, chat_id: &str) -> Result<Membership> {
+        Ok(Accounts::membership(self, id, chat_id).await?)
+    }
+
+    async fn open_link(&self, id: &str, url: &str) -> Result<LinkTarget> {
+        Ok(Accounts::open_link(self, id, url).await?)
+    }
+
+    fn link_hosts(&self) -> &'static [&'static str] {
+        crate::rooms::HOSTS
+    }
+
+    fn public_channels(&self) -> bool {
+        false
+    }
+
+    async fn join_chat(&self, _: &str, _: &str) -> Result<Joined> {
+        Err(Error::new("A WhatsApp group is joined by its invite link"))
+    }
+
+    async fn join_by_invite(&self, id: &str, link: &str) -> Result<Joined> {
+        Ok(Accounts::join_by_invite(self, id, link).await?)
+    }
+
+    async fn invite_link(&self, id: &str, chat_id: &str) -> Result<String> {
+        Ok(Accounts::invite_link(self, id, chat_id).await?)
+    }
+
+    async fn create_chat(
+        &self,
+        id: &str,
+        title: &str,
+        description: &str,
+        channel: bool,
+    ) -> Result<ChatPreview> {
+        if channel {
+            return Err(Error::unsupported("newChannel"));
+        }
+        let made = Accounts::create_group(self, id, title, &[]).await?;
+        if !description.trim().is_empty() {
+            Accounts::set_description(self, id, &made.id, description).await?;
+        }
+        let rows = Accounts::chat_previews(self, id).await?;
+        rows.into_iter()
+            .find(|row| row.id == made.id)
+            .ok_or_else(|| Error::new("The new group is not listed yet"))
+    }
+
+    async fn add_member(&self, id: &str, chat_id: &str, user_id: &str) -> Result<()> {
+        Ok(Accounts::add_member(self, id, chat_id, user_id).await?)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1039,6 +1449,7 @@ mod tests {
             capabilities.page_features(),
             [
                 "polls",
+                "albums",
                 "locations",
                 "contacts",
                 "stickers",
@@ -1050,6 +1461,8 @@ mod tests {
                 "photos",
                 "files",
                 "voice",
+                "roundVideo",
+                "autoDelete",
                 "ghost",
                 "presence",
                 "kept",
@@ -1062,11 +1475,25 @@ mod tests {
                 "profilePhotos",
                 "ownPhotos",
                 "ownBio",
+                "invites",
                 "groupMembers",
+                "writeRules",
+                "moderation",
+                "members",
+                "editChat",
+                "inviteLinks",
+                "clearHistory",
                 "stories",
+                "suggestMentions",
                 "anyReaction",
+                "privacy",
+                "blockedList",
+                "newChatTimer",
                 "manyPins",
-                "linkCard"
+                "readBy",
+                "starMessages",
+                "linkCard",
+                "viewOnce"
             ]
         );
         for name in [

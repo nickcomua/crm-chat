@@ -169,6 +169,8 @@ Given, where it waits for that state.
 | `A puts another picture in place of {msg}` | `Edits::replace_media` with other bytes | the message's "Replace the file" |
 | `A sees that B read {msg}` | B is in `Readers::read_by` of it | the message's "Who read it" lists B |
 | `A pins {msg}` / `A unpins {msg}` | `MessagePins` | the message's Pin / Unpin |
+| `A stars {msg}` / `A takes the star off {msg}` | `Stars::set_starred`, and the message says so (`Extras::starred`) | the message's Star / Remove star |
+| `A's starred messages have {text}` / `A's starred messages do not have {text}` | `Stars::starred` | the menu's Starred messages |
 | `A pins {msg} and tells everyone` | `MessagePins::pin_with_notice` | the message's Pin, "Notify" ticked |
 | `A unpins all messages in {chat}` | `MessagePins::unpin_all` | the pinned list's "Unpin all", confirmed |
 | `A pins {chat}` / `A unpins {chat}` | `PinChats` | the chat's menu, Pin / Unpin |
@@ -304,7 +306,7 @@ and A's typing and online status.
 | `B reacts {emoji} to {msg}` / `B takes back the reaction {emoji} on {msg}` | `Peer::react` adding / taking back | the same |
 | `B pins {msg}` | `Peer::pin` | the same |
 | `B votes {text} in the poll {text}` | `Peer::vote` | the same |
-| `B reads the chat with A` | `Peer::read` | the mock sends A the read receipt |
+| `B reads the chat with A` / `B reads the group {text}` | `Peer::read` | the mock sends A the read receipt |
 | `B plays {msg}` | `Peer::open_content` | the mock sends A the played receipt |
 | `B starts typing` [`in {chat}`] / `B stops typing` | `Peer::typing(Typing / Cancel)` | the mock sends the activity |
 | `B starts recording a voice message` | `Peer::typing(RecordingVoice)` | the same |
@@ -613,6 +615,7 @@ account does them, and they are UI-only steps on the mock.
 | `B sees A by a name with {text}` / `… without {text}` | B's `People::person_of_chat` of the chat with A | the mock's `person` as B |
 | `A changes A's birthday to 29 February` / `A's birthday is 29 February` / `A's old birthday is put back` | `OwnProfile::change_details`, without a year / `own_details` | the same page's fields |
 | `A lets nobody see A's bio` / `A always lets B see A's bio` / `A's old privacy is put back` | `Privacy::set_privacy` of the bio, B by A's `person_of_chat` | "Privacy" → Bio: the list, and "Name someone" |
+| `A sets auto-delete in new chats to 1 day` / `A's old timer for new chats is put back` | `AutoDelete::set_new_chat_timer`, and read again | "Disappearing messages in new chats" |
 | `A's blocked people name B` / `… do not name B` / `A unblocks B from the list` | `BlockedList::blocked`, every page / `unblock` | "Blocked people" |
 | `A clears the files of the chat with B` / `A clears all files` | `Storage::clear_storage` | "Storage" → Clear, and yes |
 | `the chat with B takes no space on A's device` | `Storage::storage` does not list the chat | the page's list does not |
@@ -670,15 +673,17 @@ one has no tags, log or links that ask.
 | `A has the group {text} of its own with B in it` / `A has the forum {text} of its own` | `Joining::create_chat` and `add_member` (else `GroupAdmin::create_group`) / `Forums::create_forum` | the mock's `own_group` with `owner: "a"` |
 | `A has the channel {text} of its own` | `Joining::create_chat` | Menu → New channel |
 | `the group {text} has {n} members` | `Members::members` | the Members panel, and the header's words |
-| `B is a member of the group {text}` / `B is an admin of the group {text} called {text}` / `B is not in the group {text}` | B's `Member::role` and `tag` there | B's row in the Members panel |
-| `A makes B an admin of the group {text} called {text}` / `A makes B a plain member of the group {text}` / `A removes B from the group {text}` | `Moderation::set_role`, `set_tag` | "Change B" in the Members panel |
+| `B is a member of the group {text}` / `B is an admin of the group {text}` / `B is an admin of the group {text} called {text}` / `B is not in the group {text}` | B's `Member::role` and `tag` there | B's row in the Members panel |
+| `A makes B an admin of the group {text}` / `A makes B an admin of the group {text} called {text}` / `A makes B a plain member of the group {text}` / `A removes B from the group {text}` | `Moderation::set_role`, `set_tag` | "Change B" in the Members panel |
 | `the recent actions in the group {text} name B` | `Moderation::admin_log` | the Recent actions panel |
 | `A puts {text} before the name of the group {text}` / `A takes {text} off the name of the group {text}` | `EditChat::set_title` | Edit group |
 | `B sees {text} before the name of the group {text}` / `B sees the group {text} by its old name` | the title in B's chat list | the open chat's title, and the mock's |
 | `A makes an invite link to the group {text} that asks` / `A ends that invite link of the group {text}` | `InviteLinks::make_link`, `end_link` | the Invite links panel |
+| `A opens the invite link to the group {text}` | `Joining::invite_link`, then `open_link` | open the group's link from a message |
 | `B asks to join the group {text} by that link` | B's `Joining::join_by_invite` answers `Requested` | the mock's `ask_to_join` |
 | `B is among those who ask to join the group {text}` / `A lets B into the group {text}` | `InviteLinks::join_asks`, `answer_ask` | the Requests to join panel |
 | `that invite link of the group {text} has ended` | `InviteLinks::invite_links` | the mock's `room` |
+| `A clears the history of the group {text}` | `ClearHistory::clear_history` for A alone | Clear history, for everyone not ticked |
 | `A clears the history of the group {text} for everyone` / `neither A nor B has {text} in the group {text}` | `ClearHistory::clear_history`; both accounts' messages | Clear history; the page and B's view |
 | `A makes the topic {text} in the forum {text}` / `A renames the topic {text} in the forum {text} to {text}` / `the forum {text} has the topic {text}` | `Forums::create_topic`, `edit_topic`, `forum_topics` | New topic, "Change topic …" |
 | `A pins the topic {text} in the forum {text}` / `A closes the topic {text} in the forum {text}` / `the topic {text} in the forum {text} is pinned` / `… is closed` | `Forums::set_topic_pinned`, `set_topic_closed` | the topic's panel; the mock's `room` |
@@ -797,10 +802,19 @@ From the vocabulary:
 | `deleteChat` | delete a chat (for the other side too where the row says it can), leave a group | `DeleteChats` |
 | `writeRules` | say what this account may write in a chat: nothing, not this kind, slow mode's wait | `WriteRules` |
 | `moderation` | change what others may do in a group or channel: make an admin, limit, remove, slow mode | `Moderation` |
+| `slowMode` | make plain members wait between two messages | `Moderation::slows` |
+| `kindRights` | refuse plain members one kind of message and leave them the others | `Moderation::refuses_kinds` |
+| `limitMembers` | limit one member, or keep them out for good | `Moderation::limits_members` |
+| `adminRights` | choose what each admin may do | `Moderation::chooses_rights` |
+| `memberTags` | put words beside a member's name | `Moderation::tags_members` |
+| `adminLog` | tell what the chat's admins did lately | `Moderation::logs_admins` |
+| `manyLinks` | several invite links to a chat, each with a name, an end and a limit | `InviteLinks::many_links` |
 | `members` | list who is in a group or channel and what they are there | `Members` |
 | `editChat` | change a group's or channel's name | `EditChat` |
 | `inviteLinks` | make, change and end invite links, answer those who ask to join | `InviteLinks` |
+| `editCaption` | change the words under a sent photo, video or file | `Edits::captions` |
 | `clearHistory` | empty a chat, for everyone where it may, or some of its days | `ClearHistory` |
+| `clearForAll` | empty a chat for everyone in it | `ClearHistory::for_everyone` |
 | `editFolders` | make, change, order, share and delete folders | `EditFolders` |
 | `related` | name the groups shared with someone and channels like this one; keep a note about someone | `Related` |
 | `newChannel` | make a channel | `Joining::makes_channels` |

@@ -3,6 +3,7 @@
 //! edit, a deletion, a reaction).
 
 use whatsapp_rust::proto_helpers::MessageExt;
+use whatsapp_rust::waproto::protobuf::MessageField;
 use whatsapp_rust::waproto::whatsapp as wa;
 
 use crate::model::{Media, MediaKind};
@@ -95,6 +96,33 @@ pub fn text_of(message: &wa::Message) -> String {
         return text.to_owned();
     }
     base.get_caption().unwrap_or_default().to_owned()
+}
+
+/// What an edit to `text` sends in place of a message: a text, or the same
+/// photo, video or file with other words under it. `None` for what has no
+/// words (a voice message, a sticker, a poll).
+pub fn rewritten(message: &wa::Message, text: &str) -> Option<wa::Message> {
+    let base = message.get_base_message();
+    let words = Some(text.to_owned());
+    let mut edited = wa::Message::default();
+    if let Some(image) = base.image_message.as_option() {
+        let mut image = image.clone();
+        image.caption = words;
+        edited.image_message = MessageField::some(image);
+    } else if let Some(video) = base.video_message.as_option() {
+        let mut video = video.clone();
+        video.caption = words;
+        edited.video_message = MessageField::some(video);
+    } else if let Some(document) = base.document_message.as_option() {
+        let mut document = document.clone();
+        document.caption = words;
+        edited.document_message = MessageField::some(document);
+    } else if base.text_content().is_some() {
+        edited.conversation = words;
+    } else {
+        return None;
+    }
+    Some(edited)
 }
 
 /// A text as a person reads it, and its formatting: WhatsApp sends
@@ -251,7 +279,8 @@ pub fn unsupported(message: &wa::Message) -> Option<&'static str> {
         (base.event_message.is_set(), "event"),
         (base.group_invite_message.is_set(), "groupInvite"),
         (base.call.is_set() || base.bcall_message.is_set(), "call"),
-        (base.album_message.is_set(), "album"),
+        // Seen once, and only on the phone (`albums::on_phone_only`).
+        (base.view_once_message_v2.is_set(), "viewOnce"),
         (base.interactive_message.is_set(), "interactive"),
     ];
     kinds
@@ -320,6 +349,7 @@ pub fn summary(message: &wa::Message) -> String {
         Some("event") => "Event".into(),
         Some("groupInvite") => "Group invite".into(),
         Some("call") => "Call".into(),
+        Some("viewOnce") => "View-once message".into(),
         Some(_) => "Message".into(),
         None => String::new(),
     }
@@ -436,6 +466,25 @@ mod tests {
             document
         });
         assert_eq!(summary(&file), "report.pdf");
+    }
+
+    #[test]
+    fn an_edit_keeps_the_file_and_changes_its_words() {
+        let mut photo = wa::Message::default();
+        photo.image_message = MessageField::some({
+            let mut image = wa::message::ImageMessage::default();
+            image.width = Some(640);
+            image
+        });
+        let edited = rewritten(&photo, "later").unwrap();
+        assert_eq!(text_of(&edited), "later");
+        assert_eq!(media_of(&edited).unwrap().width, 640);
+        assert_eq!(text_of(&rewritten(&edited, "").unwrap()), "");
+        let edited = rewritten(&wa::Message::text("a"), "b").unwrap();
+        assert_eq!(text_of(&edited), "b");
+        let mut voice = wa::Message::default();
+        voice.audio_message = MessageField::some(wa::message::AudioMessage::default());
+        assert!(rewritten(&voice, "no").is_none());
     }
 
     #[test]

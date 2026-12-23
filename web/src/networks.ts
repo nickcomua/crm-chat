@@ -254,6 +254,8 @@ export const FEATURES = [
   'privacy',
   // The blocked people, as a list.
   'blockedList',
+  // The timer new chats start with.
+  'newChatTimer',
   // What the network's files take on this device, and clearing them.
   'storage',
   // Starting and ending an end-to-end encrypted chat beside the usual one.
@@ -292,6 +294,8 @@ export const FEATURES = [
   'bots',
   // Who has read a message, and when.
   'readBy',
+  // A star on a message, and the list of those that have one.
+  'starMessages',
   // The card of a link before sending, and sending without it.
   'linkCard',
   // That card big or small, over the text or under it.
@@ -310,6 +314,18 @@ export const FEATURES = [
   'mediaTimer',
   // A die, dart or ball thrown by sending its emoji.
   'dice',
+  // A wait between two messages of a group's plain member.
+  'slowMode',
+  // One member limited, or kept out for good.
+  'limitMembers',
+  // What each admin may do, chosen one by one.
+  'adminRights',
+  // Words beside a member's name.
+  'memberTags',
+  // What a chat's admins did lately.
+  'adminLog',
+  // Several invite links, each with a name, an end and a limit.
+  'manyLinks',
 ] as const
 export const Feature = Schema.Literals(FEATURES)
 export type Feature = typeof Feature.Type
@@ -334,7 +350,11 @@ export type Markup = typeof Markup.Type
 export const ReportedFeatures = Schema.Struct({
   network: Network,
   features: Schema.Array(Feature),
+  /** The times Auto-delete offers, in seconds, besides "off". */
+  autoDeleteTimes: Schema.optional(Schema.Array(Schema.Number)),
   markup: Schema.optional(Markup),
+  /** Where its own links lead: hosts, and schemes with their colon. */
+  linkHosts: Schema.optional(Schema.Array(Schema.String)),
 })
 export type ReportedFeatures = typeof ReportedFeatures.Type
 
@@ -345,7 +365,7 @@ export type ReportedFeatures = typeof ReportedFeatures.Type
  * lands.
  */
 const ownFeatures: Readonly<Record<Network, ReadonlyArray<Feature>>> = {
-  // Telegram has no message requests and no carrier, and is searched as one types. Its people, stories and posts (the
+  // Telegram has no message requests, no stars and no carrier, and is searched as one types. Its people, stories and posts (the
   // stories kept on a profile) go through its trait (crates/telegram/src/people.rs).
   telegram: every.filter(
     feature =>
@@ -353,6 +373,8 @@ const ownFeatures: Readonly<Record<Network, ReadonlyArray<Feature>>> = {
         'requests',
         'carrierTexts',
         'simCards',
+        // Saved Messages are its stars.
+        'starMessages',
         'phoneBook',
         'searchOnEnter',
         // What only Discord has here so far.
@@ -373,15 +395,17 @@ const ownFeatures: Readonly<Record<Network, ReadonlyArray<Feature>>> = {
   // "Message yourself" as Saved Messages, muting, pinning, archiving and
   // marking chats unread, its sticker lists, deleting chats, groups, people by
   // number, pictures and abouts (its own too) and status updates (crates/whatsapp/src/people.rs).
-  // Next: autoDelete (disappearing messages).
   whatsapp: [
+    'autoDelete',
     'photos',
     'files',
     'polls',
+    'albums',
     'locations',
     'contacts',
     'stickers',
     'voice',
+    'roundVideo',
     'savedMessages',
     'mute',
     'archive',
@@ -399,9 +423,25 @@ const ownFeatures: Readonly<Record<Network, ReadonlyArray<Feature>>> = {
     'profilePhotos',
     'ownPhotos',
     'ownBio',
+    'invites',
     'groupMembers',
+    'writeRules',
+    'moderation',
+    'members',
+    'editChat',
+    'inviteLinks',
+    'clearHistory',
     'stories',
+    'suggestMentions',
     'anyReaction',
+    'privacy',
+    'blockedList',
+    'newChatTimer',
+    'manyPins',
+    'readBy',
+    'starMessages',
+    'linkCard',
+    'viewOnce',
   ],
   // Instagram: voice messages, pinning, muting, marking chats unread, message
   // requests, deleting (hiding) chats, its groups, people and follows, profile
@@ -617,12 +657,69 @@ export const markupOf = (
   ownMarkup[network] ??
   'plain'
 
+const ownLinkHosts: Partial<Record<Network, ReadonlyArray<string>>> = {
+  telegram: ['t.me', 'telegram.me', 'telegram.dog', 'tg:'],
+  whatsapp: ['chat.whatsapp.com', 'wa.me', 'api.whatsapp.com', 'whatsapp:'],
+  discord: [
+    'discord.gg',
+    ...[
+      'discord.com',
+      'discordapp.com',
+      'ptb.discord.com',
+      'canary.discord.com',
+    ].flatMap(host => [`${host}/invite`, `${host}/channels`]),
+  ],
+}
+
+const isWithin = (path: string, start: string): boolean =>
+  path === start || path.startsWith(`${start}/`)
+
+/**
+ * The network whose link this is, which its client opens in the app: a link
+ * to a chat, a person or a post. The client decides what one leads to; the
+ * page opens every other link outside. A host with a path stands for what is
+ * under that path alone.
+ */
+export const networkOfLink = (
+  url: string,
+  reported: ReadonlyArray<ReportedFeatures> = [],
+): Network | undefined => {
+  const [, scheme, host, path] =
+    /^\s*(?:([a-z][a-z\d+.-]*:)(?:\/\/)?)?(?:www\.)?([^/?#\s]*)([^?#\s]*)/i.exec(
+      url,
+    ) ?? []
+  const at = (scheme ?? 'https:').toLowerCase()
+  const leads = /^https?:$/.test(at)
+    ? `${(host ?? '').toLowerCase()}${path ?? ''}`
+    : at
+  return NETWORKS.find(network =>
+    (
+      reported.find(row => row.network === network)?.linkHosts ??
+      ownLinkHosts[network] ??
+      []
+    ).some(start => isWithin(leads, start)),
+  )
+}
+
 /** Whether a network has one of the page's actions. */
 export const can = (
   network: Network,
   feature: Feature,
   reported: ReadonlyArray<ReportedFeatures> = [],
 ): boolean => featuresOf(network, reported).includes(feature)
+
+/** What Auto-delete offers without the shell's word: Telegram's times. */
+const AUTO_DELETE_TIMES = [86_400, 604_800, 2_678_400]
+
+/** The timers a network's Auto-delete offers, in seconds; 0 is off. */
+export const autoDeleteTimes = (
+  network: Network,
+  reported: ReadonlyArray<ReportedFeatures> = [],
+): ReadonlyArray<number> => [
+  0,
+  ...(reported.find(row => row.network === network)?.autoDeleteTimes ??
+    AUTO_DELETE_TIMES),
+]
 
 type Listed = {
   readonly id: string

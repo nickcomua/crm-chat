@@ -322,7 +322,7 @@ decrypts both `aesgcm` so framed and `aes128gcm` (RFC 8291):
   a group that empties (read on another device, or deleted) takes its
   notification down.
 - The others: once the account is connected and has read its chat list
-  (`caught_up` in `desktop/src/notices.rs`: at most 8 s; WhatsApp gets
+  (`caught_up` in `crates/network/src/notices.rs`: at most 8 s; WhatsApp gets
   2.5 s more, for what it hands over after connecting), every unread chat
   that is not muted gets a notification with its newest unread messages.
   The answer is the account's whole list, so the account's other
