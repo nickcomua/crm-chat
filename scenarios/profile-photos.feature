@@ -14,6 +14,16 @@ Feature: Profile photos and posts
     When A opens the profile photos of the chat with B
     Then A sees B's profile photos
 
+  @needs:profilePhotos @needs:ownPhotos
+  Scenario: The chat list shows the photos of people and groups
+    Given B has a profile photo
+    And A and B are in the group "Test group"
+    Then the chat with B has a photo in the chat list
+    When A adds a photo to the group "Test group"
+    Then the group "Test group" has a photo in the chat list
+    When A deletes the new photo of the group "Test group"
+    Then B no longer sees the new photo of the group "Test group"
+
   @needs:posts
   Scenario: A sees B's posts
     Given B has posts

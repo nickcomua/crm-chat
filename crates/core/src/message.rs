@@ -100,6 +100,9 @@ pub struct Message {
     /// The way it went, where the network has more than one.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub carriage: Option<crate::Carriage>,
+    /// Buttons, a card, a checklist, a die, an effect, a long post.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub extras: Option<Box<crate::Extras>>,
     /// Not something somebody wrote but what happened in the chat, shown as
     /// a grey line; its words are in `text` (`service.rs`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -135,6 +138,9 @@ pub struct Reply {
     pub chat_id: String,
     pub sender: String,
     pub text: String,
+    /// `text` is only the part of the message that was answered.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub quoted: bool,
 }
 
 /// Who a forwarded message is from. `source` is `user:<id>` or

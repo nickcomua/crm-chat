@@ -958,5 +958,6 @@ pub(crate) async fn document(setup: &Setup, caption: &str) -> Upload {
         performer: String::new(),
         reply_to: None,
         options: SendOptions::default(),
+        spoiler: false,
     }
 }

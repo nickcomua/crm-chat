@@ -7,6 +7,7 @@
     ],
     "capabilities": [
       "albums",
+      "anyReaction",
       "closePolls",
       "delete",
       "deleteChat",
@@ -104,6 +105,7 @@
       "Keys"
     ],
     "capabilities": [
+      "anyReaction",
       "delete",
       "deleteChat",
       "deleteForAll",
@@ -169,6 +171,7 @@
       "Keys"
     ],
     "capabilities": [
+      "anyReaction",
       "archive",
       "backup",
       "delete",
@@ -276,6 +279,7 @@
       "Qr"
     ],
     "capabilities": [
+      "anyReaction",
       "archive",
       "contacts",
       "delete",
@@ -284,6 +288,7 @@
       "deliveryReceipts",
       "edit",
       "files",
+      "formatting",
       "forward",
       "ghost",
       "groupAdmin",
@@ -292,10 +297,13 @@
       "jump",
       "kept",
       "largeFiles",
+      "linkCard",
       "locations",
       "loginQr",
+      "manyPins",
       "markUnread",
       "matchContacts",
+      "mentions",
       "mute",
       "news",
       "ownBio",
@@ -303,6 +311,7 @@
       "people",
       "photos",
       "pinChats",
+      "pinMessages",
       "polls",
       "presence",
       "profile",
@@ -311,6 +320,7 @@
       "recordingStatus",
       "savedMessages",
       "search",
+      "serviceLines",
       "stickers",
       "stories",
       "typing",

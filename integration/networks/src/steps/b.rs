@@ -439,6 +439,10 @@ pub async fn sends_poll(w: &mut World, a: Args, quiz: bool) -> Result<()> {
             String::new()
         },
         duration: 0,
+        open: false,
+        about: String::new(),
+        photo: None,
+        option_photos: Vec::new(),
     };
     let chat = a.chat(if quiz { 4 } else { 2 })?;
     w.b.send_poll(&w.b_conversation(&chat)?, &poll).await?;

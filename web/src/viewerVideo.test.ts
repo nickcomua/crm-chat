@@ -198,6 +198,19 @@ const key = (target: Element, name: string) => {
 }
 
 describe('the viewer video player', () => {
+  it('starts where another size of the video was, once it knows its length', () => {
+    const { player, seeks, video, seeked } = setUp()
+    player.update({ src: 'blob:small', from: 42 })
+    expect(seeks).toEqual([])
+    video.dispatchEvent(new Event('loadedmetadata'))
+    expect(seeks).toEqual([42])
+    seeked()
+    // Only once: the metadata of the same file again moves nothing.
+    video.dispatchEvent(new Event('loadedmetadata'))
+    expect(seeks).toEqual([42])
+    player.dispose()
+  })
+
   it('builds a video and Telegram-style controls, and takes them away', () => {
     const { host, video, seek, button, player, events } = setUp()
     expect(video.hasAttribute('playsinline')).toBe(true)

@@ -7,6 +7,7 @@ import { afterEach, beforeEach, expect, test, vi } from 'vitest'
 
 import { type ChatLine, LiveEvent, Presence, type StoredFace } from './chatFace'
 import { EmojiField } from './emojiField'
+import { initialExtras } from './extrasSchema'
 import { SwipeGestures } from './gestures'
 import {
   App,
@@ -91,6 +92,8 @@ const openAnn = (draft = '', extra: Partial<StoredFace> = {}): Model =>
     maybeOpenChatId: Option.some('a:1'),
     draft,
     presence: { 'a:1': Presence.Offline({ wasOnline: unixAt(NOW) - 600 }) },
+    // No effects to send with, already asked for (effects.ts).
+    extras: { ...initialExtras, offered: { a: [] } },
     faces: [
       face('a:1', {
         history: 'Loaded',

@@ -20,7 +20,7 @@ import { type Html, HtmlSubscription } from 'effect/ui/html'
 
 import type { LiveEvent, StoredFace } from './chatFace'
 import { dateField, dateTimeRow, timeField } from './dateTimeRow'
-import { closeIcon, timerIcon, upIcon } from './icons'
+import { bellIcon, closeIcon, timerIcon, upIcon } from './icons'
 import {
   changeLater,
   desktopSettings,
@@ -526,10 +526,13 @@ export const laterSubscriptions = (model: Model) => {
             ),
           ),
         ]),
-    ...(model.settingsOpen && model.inApp && !model.androidApp
+    // At the start too: the notifications ask whether this is the desktop.
+    ...(model.inApp && !model.androidApp
       ? [
-          Subscription.make('desktop-settings', 'read', () =>
-            Stream.succeed(Message.AskedDesktopSettings()),
+          Subscription.make(
+            'desktop-settings',
+            model.settingsOpen ? 'settings' : 'start',
+            () => Stream.succeed(Message.AskedDesktopSettings()),
           ),
         ]
       : []),
@@ -824,6 +827,14 @@ export const desktopSection = (model: Model, h: Html.H<Message>) => {
   return h.div
     .key('desktop')
     .children(
+      switchRow(
+        bellIcon(h),
+        'Notifications',
+        'Shows new messages, but not those of muted and snoozed chats or of the chat you are reading.',
+        model.settings.notices !== false,
+        Message.ToggledNotices(),
+        h,
+      ),
       switchRow(
         closeIcon(h),
         'Keep running when closed',

@@ -3,11 +3,17 @@ import { UiSchema } from 'effect/ui'
 
 import { ChatActivity } from './activity'
 import { Carriage, Closed } from './carriageSchema'
+import { ChatKeyboard, Extras } from './extrasSchema'
 import type { ChatKind } from './generated/core'
 import { Contact, Location } from './places'
 import { Poll } from './poll'
 import { Schedule } from './sendOptions'
 import { SimCard } from './simsSchema'
+
+// `extrasSchema.ts` imports this module: whichever comes first, these are made
+// when they are used.
+const extras = Schema.suspend((): typeof Extras => Extras)
+const keyboard = Schema.suspend((): typeof ChatKeyboard => ChatKeyboard)
 
 export const MediaKind = Schema.Literals([
   'photo',
@@ -72,6 +78,8 @@ export const LinkPreview = Schema.Struct({
   large: Schema.optional(Schema.Boolean),
   mediaAbove: Schema.optional(Schema.Boolean),
   aboveText: Schema.optional(Schema.Boolean),
+  // The page can be read in the app (articleView.ts).
+  article: Schema.optional(Schema.Boolean),
 })
 export type LinkPreview = typeof LinkPreview.Type
 
@@ -102,7 +110,7 @@ export const Reaction = Schema.Struct({
  * A run of a message's text that Telegram marks (crates/telegram's
  * `Entity`): offsets and lengths in UTF-16 code units, as strings index.
  * `type`: bold, italic, underline, strike, spoiler, code, pre, quote, url,
- * textUrl (with `url`), mention, mentionName, email, phone, customEmoji
+ * textUrl (with `url`), mention, mentionName (with `userId`), email, phone, customEmoji
  * (with `id`).
  */
 export const Entity = Schema.Struct({
@@ -111,6 +119,7 @@ export const Entity = Schema.Struct({
   type: Schema.String,
   url: Schema.optional(Schema.String),
   id: Schema.optional(Schema.String),
+  userId: Schema.optional(Schema.String),
 })
 export type Entity = typeof Entity.Type
 
@@ -145,6 +154,8 @@ export const Reply = Schema.Struct({
   chatId: Schema.optional(Schema.String),
   sender: Schema.String,
   text: Schema.String,
+  // The text is the part answered, not the whole message's.
+  quoted: Schema.optional(Schema.Boolean),
 })
 export type Reply = typeof Reply.Type
 
@@ -228,6 +239,9 @@ export const ChatLine = Schema.Struct({
   linkMedia: Schema.optional(LinkMedia),
   // The way it went, where the network has more than one (carriage.ts).
   carriage: Schema.optional(Carriage),
+  // A bot's buttons, a card, a checklist, a die, an effect, a long post
+  // (extrasSchema.ts).
+  extras: Schema.optional(extras),
   // What happened in the chat rather than what somebody wrote: a grey line
   // with `text` as its words (crates/core's `ServiceEvent`).
   service: Schema.optional(ServiceEvent),
@@ -434,6 +448,10 @@ export const StoredFace = Schema.Struct({
   scheduled: Schema.optional(Schema.Boolean),
   // How many of the unread messages mention this account: the row's "@".
   mentions: Schema.optional(Schema.Number),
+  // How many of this account's messages have reactions it has not seen.
+  reactions: Schema.optional(Schema.Number),
+  // The newest message this account has read: the unread ones follow it.
+  readInbox: Schema.optional(Schema.String),
   // The newest of this account's messages the other side has read: the
   // thread's double checks.
   readOutbox: Schema.optional(Schema.String),
@@ -481,6 +499,8 @@ export type ChatFace = {
   readonly canDeleteForAll?: boolean | undefined
   readonly scheduled?: boolean | undefined
   readonly mentions?: number | undefined
+  readonly reactions?: number | undefined
+  readonly readInbox?: string | undefined
   readonly readOutbox?: string | undefined
   readonly history?: HistoryState | undefined
   readonly newer?: 'Idle' | 'Loading' | undefined
@@ -663,6 +683,17 @@ export const LiveEvent = UiSchema.TaggedEnum({
     poll: Schema.optional(Poll),
     // Telegram often adds a link's preview after the message arrives.
     linkPreview: Schema.optional(LinkPreview),
+  },
+  // A message's extras changed: all of them, or none left.
+  Extras: {
+    chatId: Schema.String,
+    messageId: Schema.String,
+    extras: Schema.optional(extras),
+  },
+  // The keyboard a bot shows in a chat; none takes it away.
+  Keyboard: {
+    chatId: Schema.String,
+    keyboard: Schema.optional(keyboard),
   },
   // A live location moved or ended (places.ts).
   Location: {

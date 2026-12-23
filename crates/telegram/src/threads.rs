@@ -940,6 +940,7 @@ mod tests {
                 chat_id: String::new(),
                 sender: String::new(),
                 text: String::new(),
+                quoted: false,
             }),
             ..Message::default()
         }

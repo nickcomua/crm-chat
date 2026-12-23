@@ -1330,6 +1330,7 @@ mod tests {
                     text: "the question".into(),
                     chat_id: String::new(),
                     sender: "Ann".into(),
+                    quoted: false,
                 }),
                 ..message("10", "the answer", false)
             };

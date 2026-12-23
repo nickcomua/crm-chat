@@ -6,7 +6,7 @@ use whatsapp_rust::proto_helpers::MessageExt;
 use whatsapp_rust::waproto::whatsapp as wa;
 
 use crate::model::{Media, MediaKind};
-use crate::{places, polls};
+use crate::{pins, places, polls};
 
 /// What one received message is.
 #[derive(Debug)]
@@ -23,6 +23,8 @@ pub enum Content<'a> {
         key: &'a wa::MessageKey,
         message: &'a wa::Message,
     },
+    /// A message was pinned, or its pin taken off.
+    Pin(pins::Pin<'a>),
     /// A vote in a poll.
     Vote {
         update: &'a wa::message::PollUpdateMessage,
@@ -70,6 +72,9 @@ pub fn classify(message: &wa::Message) -> Content<'_> {
     if let Some(update) = base.poll_update_message.as_option() {
         return Content::Vote { update };
     }
+    if let Some(pin) = pins::of(message) {
+        return Content::Pin(pin);
+    }
     if is_shown(base) {
         Content::Shown
     } else {
@@ -90,6 +95,12 @@ pub fn text_of(message: &wa::Message) -> String {
         return text.to_owned();
     }
     base.get_caption().unwrap_or_default().to_owned()
+}
+
+/// A text as a person reads it, and its formatting: WhatsApp sends
+/// formatting as marks in the text (`*bold*`).
+pub fn formatted(text: &str) -> (String, Vec<crm_chat_core::Entity>) {
+    crm_chat_network::markup::read(text, crm_chat_network::Markup::WhatsApp)
 }
 
 /// A message's media, as the page model describes it.
@@ -284,7 +295,7 @@ pub fn album(message: &wa::Message) -> Option<String> {
 pub fn summary(message: &wa::Message) -> String {
     let text = text_of(message);
     if !text.is_empty() {
-        return text;
+        return formatted(&text).0;
     }
     if let Some(media) = media_of(message) {
         return match media.kind {

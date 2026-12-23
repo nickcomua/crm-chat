@@ -15,7 +15,8 @@ pub enum Markup {
     /// No formatting.
     #[default]
     Plain,
-    /// TDLib's `parseMarkdown`, as Telegram's desktop app takes it.
+    /// TDLib's `parseMarkdown`, as Telegram's desktop app takes it, with
+    /// `<u>underline</u>` and `> quote` besides.
     Telegram,
     /// `*bold*`, `_italic_`, `~strike~`, `` `code` ``, `> quote`.
     WhatsApp,
@@ -23,7 +24,28 @@ pub enum Markup {
     Discord,
 }
 
-/// The marks around a run, `None` for a kind the network cannot mark.
+impl Markup {
+    /// Its name for the page (`Markup` in `web/src/networks.ts`).
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Plain => "plain",
+            Self::Telegram => "telegram",
+            Self::WhatsApp => "whatsapp",
+            Self::Discord => "discord",
+        }
+    }
+}
+
+/// What closes a run opened with this mark.
+fn end_of(mark: &'static str) -> &'static str {
+    if mark == "<u>" {
+        "</u>"
+    } else {
+        mark
+    }
+}
+
+/// The mark before a run, `None` for a kind the network cannot mark.
 fn marks(kind: &EntityKind, to: Markup) -> Option<&'static str> {
     Some(match (to, kind) {
         (Markup::Plain, _) => return None,
@@ -33,6 +55,7 @@ fn marks(kind: &EntityKind, to: Markup) -> Option<&'static str> {
         (Markup::Discord, EntityKind::Italic) => "*",
         (_, EntityKind::Italic) => "_",
         (Markup::Discord, EntityKind::Underline) => "__",
+        (Markup::Telegram, EntityKind::Underline) => "<u>",
         (Markup::WhatsApp, EntityKind::Strike) => "~",
         (_, EntityKind::Strike) => "~~",
         (Markup::Telegram | Markup::Discord, EntityKind::Spoiler) => "||",
@@ -86,7 +109,7 @@ pub fn write(text: &str, entities: &[Entity], to: Markup) -> String {
             continue;
         }
         if entity.kind == EntityKind::Quote {
-            if matches!(to, Markup::WhatsApp | Markup::Discord) {
+            if to != Markup::Plain {
                 let mut at = from;
                 for line in text[from..until].split_inclusive('\n') {
                     starts.push((at, usize::MAX, "> ".into()));
@@ -114,7 +137,7 @@ pub fn write(text: &str, entities: &[Entity], to: Markup) -> String {
             at += line.len();
             if start < end {
                 starts.push((start, end - start, mark.into()));
-                ends.push((end, end - start, mark.into()));
+                ends.push((end, end - start, end_of(mark).into()));
             }
         }
     }
@@ -166,7 +189,10 @@ fn push(entities: &mut Vec<Entity>, start: i32, plain: &str, kind: EntityKind) {
 fn blocks(text: &str, from: Markup, plain: &mut String, entities: &mut Vec<Entity>) {
     let mut rest = text;
     while let Some(open) = rest.find("```") {
-        let Some(length) = rest[open + 3..].find("```").filter(|length| *length > 0) else {
+        let Some(length) = rest[open + 3..]
+            .find("```")
+            .filter(|length| !rest[open + 3..open + 3 + length].trim().is_empty())
+        else {
             break;
         };
         lines(&rest[..open], from, plain, entities);
@@ -238,6 +264,17 @@ fn inline(text: &str, from: Markup, plain: &mut String, entities: &mut Vec<Entit
     let mut before = None;
     'chars: while let Some(char) = text[at..].chars().next() {
         let rest = &text[at..];
+        // An address keeps its characters: what looks like marks in it is
+        // part of it.
+        if (rest.starts_with("https://") || rest.starts_with("http://"))
+            && !before.is_some_and(char::is_alphanumeric)
+        {
+            let length = rest.find(char::is_whitespace).unwrap_or(rest.len());
+            plain.push_str(&rest[..length]);
+            before = rest[..length].chars().last();
+            at += length;
+            continue;
+        }
         for (mark, kind) in marks {
             let Some(inner) = rest.strip_prefix(mark) else {
                 continue;
@@ -387,8 +424,11 @@ mod tests {
         );
         assert_eq!(
             write("one\ntwo\nx", &quote, Markup::Telegram),
-            "one\ntwo\nx"
+            "> one\n> two\nx"
         );
+        assert_eq!(write("one\ntwo\nx", &quote, Markup::Plain), "one\ntwo\nx");
+        let under = [entity(0, 3, EntityKind::Underline)];
+        assert_eq!(write("one two", &under, Markup::Telegram), "<u>one</u> two");
         // A link that is its own text needs no second copy.
         let url = EntityKind::TextUrl {
             url: "https://example.org/".into(),
@@ -448,6 +488,13 @@ mod tests {
     }
 
     #[test]
+    fn an_address_within_marks_is_whole() {
+        let (plain, entities) = read("*see https://example.org/_a_/b* now", Markup::WhatsApp);
+        assert_eq!(plain, "see https://example.org/_a_/b now");
+        assert_eq!(entities, [entity(0, 29, EntityKind::Bold)]);
+    }
+
+    #[test]
     fn what_only_looks_like_a_mark_stays() {
         for text in [
             "snake_case_name",
@@ -458,6 +505,8 @@ mod tests {
             "*open",
             "~",
             "```",
+            "```\n```",
+            "https://example.org/_a_/*b* c",
             "[x](javascript:alert)",
         ] {
             assert_eq!(read(text, Markup::WhatsApp).0, text, "{text}");

@@ -490,6 +490,8 @@ impl Accounts {
             } else {
                 Vec::new()
             },
+            can_replace: false,
+            can_see_readers: false,
         })
     }
 

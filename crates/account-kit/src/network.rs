@@ -168,6 +168,8 @@ impl<P: Protocol> Network for Accounts<P> {
             } else {
                 Vec::new()
             },
+            can_replace: false,
+            can_see_readers: false,
         })
     }
 
@@ -215,6 +217,10 @@ impl<P: Protocol> Network for Accounts<P> {
 
     fn delivery_receipts(&self) -> bool {
         self.protocol.features().delivery_receipts
+    }
+
+    fn any_reaction(&self) -> bool {
+        self.protocol.features().any_reaction
     }
 
     fn groups(&self) -> bool {

@@ -9,7 +9,7 @@ use std::sync::LazyLock;
 use std::time::Duration;
 
 use anyhow::{anyhow, bail, Context as _, Result};
-use crm_chat_core::{Activity, MemberRight, PersonAction, Relation};
+use crm_chat_core::{Activity, MemberRight, PersonAction, Relation, UnseenKind};
 use futures::future::LocalBoxFuture;
 use regex::Regex;
 
@@ -21,6 +21,7 @@ use places::Sort;
 pub mod a;
 pub mod b;
 pub mod bio;
+pub mod chat_view;
 pub mod checks;
 pub mod closed;
 pub mod contacts;
@@ -32,6 +33,7 @@ pub mod places;
 pub mod push;
 pub mod rights;
 pub mod rooms;
+pub mod sending;
 pub mod settings;
 pub mod speech;
 pub mod stories;
@@ -309,6 +311,21 @@ fn table() -> Vec<Binding> {
             a::Size::Seconds
         ),
         bind!(
+            "A sends a photo as a file to {chat}",
+            sending::a_sends,
+            sending::How::AsFile
+        ),
+        bind!(
+            "A sends a covered photo to {chat}",
+            sending::a_sends,
+            sending::How::Covered
+        ),
+        bind!(
+            "A sends a photo to {chat} that goes {n} seconds after opening",
+            sending::a_sends,
+            sending::How::Seconds
+        ),
+        bind!(
             "A sends a sticker from the pack {text} to {chat}",
             a::sends_sticker
         ),
@@ -326,6 +343,65 @@ fn table() -> Vec<Binding> {
             false
         ),
         bind!("A forwards {msg} to {chat}", a::forwards),
+        bind!(
+            "A forwards {msg} to {chat} without its sender",
+            sending::forwards,
+            sending::Forward::NoSender
+        ),
+        bind!(
+            "A forwards {msg} to {chat} without its caption",
+            sending::forwards,
+            sending::Forward::NoCaption
+        ),
+        bind!(
+            "A forwards {msg} to {chat} with the comment {text}",
+            sending::forwards,
+            sending::Forward::Comment
+        ),
+        bind!(
+            "A sends {text} to {chat} without a link card",
+            sending::sends_with,
+            sending::With::NoCard
+        ),
+        bind!(
+            "A sends {text} to {chat} with the link card above",
+            sending::sends_with,
+            sending::With::CardAbove
+        ),
+        bind!(
+            "A sends {text} to {chat} with an effect",
+            sending::sends_with,
+            sending::With::Effect
+        ),
+        bind!("A throws a die in {chat}", sending::throws_die),
+        bind!(
+            "A puts another picture in place of {msg}",
+            sending::replaces
+        ),
+        bind!("A unpins all messages in {chat}", sending::unpins_all),
+        bind!("A pins {msg} and tells everyone", sending::pins_loudly),
+        bind!(
+            "A looks for {text} with {text} in {chat}",
+            sending::looks_for,
+            true
+        ),
+        bind!(
+            "A looks for {text} of before today in {chat}",
+            sending::looks_for,
+            false
+        ),
+        bind!(
+            "A goes to today in the calendar of {chat}",
+            sending::goes_to_today
+        ),
+        bind!(
+            "A adds the option {text} to the poll {text}",
+            sending::adds_option
+        ),
+        bind!(
+            "B sends a poll {text} with the options {text} that others may add to in {chat}",
+            sending::b_sends_open_poll
+        ),
         bind!("A pins {msg}", a::pins_message, true),
         bind!("A unpins {msg}", a::pins_message, false),
         bind!("A pins {chat}", a::pins_chat, true),
@@ -500,6 +576,7 @@ fn table() -> Vec<Binding> {
         bind!("A deletes {chat} for both sides", people::deletes_chat, true),
         bind!("A makes a group {text} with B", people::makes_group),
         bind!("A leaves the group {text}", people::leaves_group),
+        bind!("B leaves the group {text}", people::b_leaves_group),
         bind!("A logs out", a::logs_out),
         // A: login.
         bind!(
@@ -666,6 +743,44 @@ fn table() -> Vec<Binding> {
             "A elsewhere sets the draft {text} in {chat}",
             b::elsewhere_draft
         ),
+        bind!(
+            "A goes through the unseen mentions of {chat}, {text} the last",
+            chat_view::goes_through,
+            UnseenKind::Mention
+        ),
+        bind!(
+            "A goes through the unseen reactions of {chat}, {text} the last",
+            chat_view::goes_through,
+            UnseenKind::Reaction
+        ),
+        bind!("A's double tap reaction is {emoji}", chat_view::set_quick),
+        bind!("A double taps {msg}", chat_view::double_taps),
+        bind!(
+            "A plays {msg} from its middle, with the bytes B sent",
+            chat_view::plays_middle
+        ),
+        bind!("A saves the GIF from B", chat_view::saves_gif),
+        bind!(
+            "A sends the newest saved GIF to {chat}",
+            chat_view::sends_saved_gif
+        ),
+        bind!(
+            "A searches GIFs for {text} and sends the first to {chat}",
+            chat_view::sends_found_gif
+        ),
+        bind!(
+            "A answers only {text} of {msg} with {text}",
+            chat_view::answers_part
+        ),
+        bind!(
+            "A answers {text} in {chat} with {text}",
+            chat_view::answers_elsewhere
+        ),
+        bind!("A starts naming B in {chat}", chat_view::starts_naming),
+        bind!(
+            "A writes {text} to {chat}, with {text} made bold",
+            chat_view::sends_bold
+        ),
         // B: actions (Peer).
         bind!("B sends {text}", b::sends, false),
         bind!("B sends {text} in {chat}", b::sends, true),
@@ -766,6 +881,7 @@ fn table() -> Vec<Binding> {
         bind!("{chat} is {state}", checks::is_state, false),
         bind!("A elsewhere sees {chat} {state}", checks::is_state, true),
         bind!("{chat} is first in the chat list", checks::is_first),
+        bind!("{chat} has a photo in the chat list", checks::row_has_photo),
         bind!("{chat} is in the chat list", checks::in_list, true),
         bind!("{chat} is not in the chat list", checks::in_list, false),
         bind!("A's chat list lists {chat}", checks::lists, false),
@@ -841,11 +957,27 @@ fn table() -> Vec<Binding> {
             checks::unread_mention,
             false
         ),
+        bind!(
+            "{chat} has no unseen mention",
+            chat_view::none_unseen,
+            UnseenKind::Mention
+        ),
+        bind!(
+            "{chat} has no unseen reaction",
+            chat_view::none_unseen,
+            UnseenKind::Reaction
+        ),
+        bind!("A is offered B's name in {chat}", chat_view::offers_name),
+        bind!(
+            "B is among those who reacted to {msg}, with {emoji}",
+            chat_view::among_reactors
+        ),
         // Checks: messages.
         bind!("A sees {text} from B in {chat}", checks::sees, false),
         bind!("A sees {text} from A in {chat}", checks::sees, true),
         bind!("{msg} is from B", checks::is_from_b),
         bind!("{msg} quotes {text}", checks::quotes, false),
+        bind!("{msg} quotes only {text}", chat_view::quotes_only),
         bind!("{msg} quotes a deleted message", checks::quotes, true),
         bind!("{msg} now reads {text}, marked edited", checks::now_reads),
         bind!("{msg} keeps its earlier text {text}", checks::keeps_earlier),
@@ -1086,6 +1218,60 @@ fn table() -> Vec<Binding> {
             features::BGot::Forwarded
         ),
         bind!(
+            "B receives {text} not marked forwarded",
+            sending::b_got_forward,
+            false
+        ),
+        bind!(
+            "B receives {text} with a link card",
+            sending::b_receives_with,
+            sending::With::Card
+        ),
+        bind!(
+            "B receives {text} without a link card",
+            sending::b_receives_with,
+            sending::With::NoCard
+        ),
+        bind!(
+            "B receives {text} with the link card above",
+            sending::b_receives_with,
+            sending::With::CardAbove
+        ),
+        bind!(
+            "B receives {text} with an effect",
+            sending::b_receives_with,
+            sending::With::Effect
+        ),
+        bind!(
+            "B sees another picture in place of A's photo",
+            sending::b_sees_replaced
+        ),
+        bind!("A sees that B read {msg}", sending::a_sees_reader),
+        bind!(
+            "A and B see the same number on the die",
+            sending::same_number
+        ),
+        bind!(
+            "the pinned messages of {chat} are {text}",
+            sending::pinned_are
+        ),
+        bind!("A finds {text} and not {text}", sending::finds, false),
+        bind!("A finds nothing", sending::finds, true),
+        bind!("A is at the first message of today", sending::is_at_today),
+        bind!(
+            "B sees the option {text} in the poll {text}",
+            sending::b_sees_option
+        ),
+        bind!(
+            "A sees that B voted {text} in the poll {text}",
+            sending::a_sees_voter
+        ),
+        bind!(
+            "B receives a photo without a caption",
+            sending::b_got_forward,
+            true
+        ),
+        bind!(
             "B receives {text} sent without sound",
             features::b_receives,
             features::BGot::Silent
@@ -1109,6 +1295,26 @@ fn table() -> Vec<Binding> {
             "B receives a {kind} with the bytes A sent",
             features::b_receives_media,
             features::BMedia::Bytes
+        ),
+        bind!(
+            "B receives A's photo as a file, with the bytes A sent",
+            sending::b_sees,
+            sending::Got::File
+        ),
+        bind!(
+            "B sees A's photo covered",
+            sending::b_sees,
+            sending::Got::Covered
+        ),
+        bind!(
+            "B sees that A's photo can be seen once",
+            sending::b_sees,
+            sending::Got::Once
+        ),
+        bind!(
+            "B sees that A's photo goes {n} seconds after opening",
+            sending::b_sees,
+            sending::Got::Seconds
         ),
         bind!(
             "B receives the poll {text} with the options {text}",

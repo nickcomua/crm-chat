@@ -150,6 +150,21 @@ pub(crate) const TELEGRAM_ON_TRAIT: &[&str] = &[
     "react_to_story",
     "posts",
     "own_user_id",
+    "unseen",
+    "see_all",
+    "mentionable",
+    "hashtags",
+    "who_reacted",
+    "quick_reaction",
+    "set_quick_reaction",
+    "file_piece",
+    "stop_streaming",
+    "video_qualities",
+    "saved_gifs",
+    "save_gif",
+    "unsave_gif",
+    "search_gifs",
+    "send_gif",
     "create_group",
     "leave_group",
     "delete_group",
@@ -195,7 +210,8 @@ pub(crate) const TELEGRAM_ON_TRAIT: &[&str] = &[
     "set_topic_muted",
 ];
 
-/// The contract command a `telegram_<command>` of [`TELEGRAM_ON_TRAIT`] is.
+/// The contract command a `telegram_<command>` of [`TELEGRAM_ON_TRAIT`] or
+/// `crm_chat_network::commands` is.
 fn telegram_on_trait(command: &str) -> Option<&'static str> {
     let rest = command.strip_prefix("telegram_")?;
     TELEGRAM_ON_TRAIT

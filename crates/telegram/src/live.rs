@@ -75,6 +75,9 @@ pub struct Queue {
     events: VecDeque<LiveEvent>,
     /// Chats whose row changed; read fresh from TDLib when polled.
     dirty: HashSet<i64>,
+    /// Messages whose extras (`extras.rs`) may have changed, by chat and
+    /// id; read whole from TDLib when polled.
+    extras: HashSet<(i64, i64)>,
     /// The latest progress of each file moving; TDLib reports many steps
     /// for a big file, the page needs only the newest.
     progress: HashMap<i32, LiveEvent>,
@@ -101,6 +104,7 @@ impl Queue {
     fn is_empty(&self) -> bool {
         self.events.is_empty()
             && self.dirty.is_empty()
+            && self.extras.is_empty()
             && self.progress.is_empty()
             && self.kept.is_empty()
             && self.latest.is_empty()
@@ -181,6 +185,7 @@ pub fn record(shared: &Shared, client_id: i32, update: Update) {
     };
     let chat = |chat_id: i64| format!("{account}:{chat_id}");
     let mut dirty = None;
+    let mut extras = None;
     let mut kept = Vec::new();
     let mut also = None;
     let event = match update {
@@ -324,6 +329,7 @@ pub fn record(shared: &Shared, client_id: i32, update: Update) {
         }
         Update::MessageContent(update) => {
             dirty = Some(update.chat_id);
+            extras = Some((update.chat_id, update.message_id));
             let media = media_from_content(&update.new_content);
             let entities = crate::rich::content_entities(&update.new_content);
             let poll = crate::polls::poll_of(&update.new_content);
@@ -348,10 +354,32 @@ pub fn record(shared: &Shared, client_id: i32, update: Update) {
                 link_preview,
             })
         }
-        Update::MessageEdited(update) => Some(LiveEvent::WasEdited {
+        Update::MessageEdited(update) => {
+            extras = Some((update.chat_id, update.message_id));
+            // A bot that only changed its buttons did not edit: TDLib then
+            // gives no date.
+            (update.edit_date != 0).then(|| LiveEvent::WasEdited {
+                chat_id: chat(update.chat_id),
+                message_id: update.message_id.to_string(),
+            })
+        }
+        Update::ChatReplyMarkup(update) => Some(LiveEvent::Keyboard {
             chat_id: chat(update.chat_id),
-            message_id: update.message_id.to_string(),
+            keyboard: update
+                .reply_markup_message
+                .as_ref()
+                .and_then(crate::extras::keyboard_of),
         }),
+        Update::AvailableMessageEffects(update) => {
+            let mut effects = update.reaction_effect_ids;
+            effects.extend(update.sticker_effect_ids);
+            shared
+                .effects
+                .lock()
+                .expect("effects")
+                .insert(client_id, effects);
+            None
+        }
         Update::ChatOnlineMemberCount(update) => Some(LiveEvent::Headcount {
             chat_id: chat(update.chat_id),
             online: update.online_member_count,
@@ -488,6 +516,22 @@ pub fn record(shared: &Shared, client_id: i32, update: Update) {
             dirty = Some(update.chat_id);
             None
         }
+        // A reaction to a message of this account's came or was seen.
+        Update::ChatUnreadReactionCount(update) => {
+            dirty = Some(update.chat_id);
+            None
+        }
+        Update::MessageUnreadReactions(update) => {
+            dirty = Some(update.chat_id);
+            None
+        }
+        Update::DefaultReactionType(update) => {
+            if let enums::ReactionType::Emoji(emoji) = update.reaction_type {
+                let mut quick = shared.quick.lock().expect("quick");
+                quick.insert(client_id, emoji.emoji);
+            }
+            None
+        }
         Update::MessageMentionRead(update) => {
             dirty = Some(update.chat_id);
             None
@@ -555,7 +599,7 @@ pub fn record(shared: &Shared, client_id: i32, update: Update) {
         Update::ChatAction(update) => crate::typing::event_of(&account, update),
         _ => None,
     };
-    if event.is_none() && dirty.is_none() {
+    if event.is_none() && dirty.is_none() && extras.is_none() {
         return;
     }
     {
@@ -568,6 +612,7 @@ pub fn record(shared: &Shared, client_id: i32, update: Update) {
             queue.push(event);
         }
         queue.kept.extend(kept);
+        queue.extras.extend(extras);
         if let Some(chat_id) = dirty {
             queue.dirty.insert(chat_id);
         }
@@ -592,6 +637,8 @@ async fn settle_uploads(
                 if let Ok(old) = old_id.parse::<i64>() {
                     if let Some(entry) = crate::outbox::find(account_dir, old).await {
                         crate::outbox::forget(entry.staged.dir).await;
+                    } else {
+                        crate::outbox::forget_pictures(account_dir, old).await;
                     }
                 }
                 settled.push(event);
@@ -739,7 +786,7 @@ pub async fn poll(
             rt::sleep(Duration::from_millis(150)).await;
         }
     }
-    let (events, dirty, kept) = {
+    let (events, dirty, extras, kept) = {
         let mut queues = shared.live.lock().expect("live");
         let queue = queues.entry(client_id).or_default();
         let mut events = queue.events.drain(..).collect::<Vec<_>>();
@@ -748,6 +795,7 @@ pub async fn poll(
         (
             events,
             std::mem::take(&mut queue.dirty),
+            std::mem::take(&mut queue.extras),
             std::mem::take(&mut queue.kept),
         )
     };
@@ -772,6 +820,21 @@ pub async fn poll(
             )
             .await;
         }
+    }
+    for event in &mut events {
+        if let LiveEvent::Edited {
+            poll: Some(poll), ..
+        } = event
+        {
+            crate::enrich::name_poll(poll, &mut names, client_id).await;
+        }
+    }
+    for (chat_id, message_id) in extras {
+        events.push(LiveEvent::Extras {
+            chat_id: format!("{account}:{chat_id}"),
+            message_id: message_id.to_string(),
+            extras: crate::extras::now(chat_id, message_id, client_id).await,
+        });
     }
     crate::typing::name_senders(&mut events, client_id).await;
     let me = shared

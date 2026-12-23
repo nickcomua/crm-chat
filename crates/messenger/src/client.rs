@@ -123,6 +123,8 @@ pub(crate) fn actions_on(message: &Message, now_ms: i64) -> crm_chat_core::Messa
         can_translate: false,
         can_pin: false,
         reactions: crm_chat_network::usual_reactions(),
+        can_replace: false,
+        can_see_readers: false,
     }
 }
 

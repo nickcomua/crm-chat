@@ -27,6 +27,7 @@ import {
   ImportPhoneContacts,
   ReadVcfFiles,
 } from './addressBookView'
+import { LoadBots } from './botCalls'
 import { LiveEvent, type StoredFace } from './chatFace'
 import { StoreSettings } from './commands'
 import { EmojiField } from './emojiField'
@@ -484,10 +485,9 @@ test("the chat's header switches between a joined person's networks", () => {
       Message.ClickedMember({ member: annOnTelegram }),
     )
     expect(Option.getOrUndefined(s.model.maybeOpenChatId)).toBe('t:1')
-    s.resolve(LoadPresence, quiet).resolve(
-      LoadHistory,
-      Message.FailedHistory({ id: 'gone' }),
-    )
+    s.resolve(LoadPresence, quiet)
+      .resolve(LoadBots, Message.CompletedQuietly())
+      .resolve(LoadHistory, Message.FailedHistory({ id: 'gone' }))
   }).pipe(Effect.scoped, Effect.runSync)
 })
 

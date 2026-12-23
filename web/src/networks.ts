@@ -205,6 +205,26 @@ export const FEATURES = [
   'posts',
   // Sending a refused message again.
   'resend',
+  // Going to the mentions of the account, and to the reactions to its
+  // messages, that it has not seen: the buttons over the chat.
+  'unseenMentions',
+  'unseenReactions',
+  // Names while "@" is typed, and hashtags written before.
+  'suggestMentions',
+  'hashtags',
+  // Who reacted to a message, one by one.
+  'whoReacted',
+  // The double tap's reaction, kept with the account.
+  'quickReaction',
+  // Any emoji as a reaction, not only those the message's menu lists.
+  'anyReaction',
+  // Videos that play while they are coming.
+  'streaming',
+  // Saved GIFs, and searching for others.
+  'gifs',
+  // Answering a part of a message, and answering in another chat.
+  'quoteReplies',
+  'replyElsewhere',
   // Letting a new device in by the QR code it shows.
   'approveLogin',
   // Where the account is logged in, and ending those logins.
@@ -229,11 +249,63 @@ export const FEATURES = [
   'passkeys',
   // A look both people of a chat see.
   'chatThemes',
+  // Putting another picture or file in a sent message.
+  'replaceMedia',
+  // Forwarding without the name of who wrote it.
+  'hideForwardSender',
+  // And without the words under a picture.
+  'hideForwardCaption',
+  // Several pinned messages in a chat, and all of them in a list.
+  'manyPins',
+  // Pinning with a notification to everyone.
+  'pinNotice',
+  // Searching by kind, sender and date, to the last message.
+  'searchFilters',
+  // Posts of public channels the account is not in.
+  'publicPosts',
+  // A chat's calendar: jump to a day.
+  'jumpToDate',
+  // Polls that take options from those who vote.
+  'openPolls',
+  // Pictures in polls.
+  'pollPhotos',
+  // Bots' buttons, keyboards and commands.
+  'bots',
+  // Who has read a message, and when.
+  'readBy',
+  // The card of a link before sending, and sending without it.
+  'linkCard',
+  // That card big or small, over the text or under it.
+  'linkCardLayout',
+  // Ticking and adding to checklists.
+  'checklists',
+  // Messages with an effect.
+  'messageEffects',
+  // Long posts and pages read in the app.
+  'articles',
+  // A covered photo or video.
+  'mediaCover',
+  // A photo or video to be seen once.
+  'viewOnce',
+  // One that goes some seconds after it is opened.
+  'mediaTimer',
+  // A die, dart or ball thrown by sending its emoji.
+  'dice',
 ] as const
 export const Feature = Schema.Literals(FEATURES)
 export type Feature = typeof Feature.Type
 
 const every: ReadonlyArray<Feature> = FEATURES
+
+/** The marks a network's texts are formatted with, as `Markup` in
+ *  crates/network. */
+export const Markup = Schema.Literals([
+  'plain',
+  'telegram',
+  'whatsapp',
+  'discord',
+])
+export type Markup = typeof Markup.Type
 
 /**
  * A network's row as the desktop or Android shell reads it off the network's
@@ -243,6 +315,7 @@ const every: ReadonlyArray<Feature> = FEATURES
 export const ReportedFeatures = Schema.Struct({
   network: Network,
   features: Schema.Array(Feature),
+  markup: Schema.optional(Markup),
 })
 export type ReportedFeatures = typeof ReportedFeatures.Type
 
@@ -257,6 +330,8 @@ const ownFeatures: Readonly<Record<Network, ReadonlyArray<Feature>>> = {
   // stories kept on a profile) go through its trait (crates/telegram/src/people.rs).
   telegram: every.filter(
     feature =>
+      // Its reactions are a list of its own.
+      feature !== 'anyReaction' &&
       ![
         'requests',
         'carrierTexts',
@@ -297,6 +372,7 @@ const ownFeatures: Readonly<Record<Network, ReadonlyArray<Feature>>> = {
     'ownBio',
     'groupMembers',
     'stories',
+    'anyReaction',
   ],
   // Instagram: voice messages, pinning, muting, marking chats unread, message
   // requests, deleting (hiding) chats, its groups, people and follows, profile
@@ -318,6 +394,7 @@ const ownFeatures: Readonly<Record<Network, ReadonlyArray<Feature>>> = {
     'groupMembers',
     'stories',
     'posts',
+    'anyReaction',
   ],
   // Messenger: voice messages, archiving, muting, marking chats unread,
   // message requests, deleting chats, people (search, cards, friend
@@ -336,6 +413,7 @@ const ownFeatures: Readonly<Record<Network, ReadonlyArray<Feature>>> = {
     'people',
     'profilePhotos',
     'groupMembers',
+    'anyReaction',
   ],
   // Discord: voice messages (the page's Opus in Ogg, sent as Discord's
   // voice message), its servers' stickers, muting, closing a DM, marking
@@ -359,6 +437,7 @@ const ownFeatures: Readonly<Record<Network, ReadonlyArray<Feature>>> = {
     'profilePhotos',
     'ownBio',
     'groupMembers',
+    'anyReaction',
   ],
   // Signal: voice messages, and this account's own bio (its "about").
   // Muting, pinning and archiving stay on the phone.
@@ -371,6 +450,7 @@ const ownFeatures: Readonly<Record<Network, ReadonlyArray<Feature>>> = {
     'profile',
     'ownBio',
     'groupMembers',
+    'anyReaction',
     'resend',
   ],
   // Google Messages: SMS, MMS and RCS through the phone.
@@ -467,6 +547,21 @@ const featuresOf = (
 ): ReadonlyArray<Feature> =>
   reported.find(row => row.network === network)?.features ??
   ownFeatures[network]
+
+const ownMarkup: Partial<Record<Network, Markup>> = {
+  telegram: 'telegram',
+  whatsapp: 'whatsapp',
+  discord: 'discord',
+}
+
+/** The marks a network's texts are formatted with. */
+export const markupOf = (
+  network: Network,
+  reported: ReadonlyArray<ReportedFeatures> = [],
+): Markup =>
+  reported.find(row => row.network === network)?.markup ??
+  ownMarkup[network] ??
+  'plain'
 
 /** Whether a network has one of the page's actions. */
 export const can = (
