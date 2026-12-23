@@ -4,7 +4,7 @@
 
 use anyhow::{anyhow, bail, ensure, Result};
 use crm_chat_core::{
-    ForwardHow, LinkCard, MediaKind, Message, NewPoll, SearchQuery, SendOptions, SharedKind,
+    Block, ForwardHow, LinkCard, MediaKind, Message, NewPoll, SearchQuery, SendOptions, SharedKind,
 };
 use crm_chat_network::peer::Peer as _;
 
@@ -171,7 +171,25 @@ pub enum With {
     Card,
     NoCard,
     CardAbove,
+    BigCard,
+    SmallCard,
     Effect,
+}
+
+/// A card made as `choice` says, as the composer shows it first.
+async fn chosen_card(w: &World, chat: &str, text: &str, choice: LinkCard) -> Result<LinkCard> {
+    let card =
+        w.a.link_cards()
+            .ok_or_else(|| anyhow!("the network has no linkCard"))?
+            .link_card(&w.aid, chat, text, &choice)
+            .await?
+            .ok_or_else(|| anyhow!("the link has no card"))?;
+    ensure!(
+        choice.large.is_none_or(|large| card.large == large),
+        "the card asked for with {choice:?} is large: {}",
+        card.large
+    );
+    Ok(choice)
 }
 
 pub async fn sends_with(w: &mut World, a: Args, with: With) -> Result<()> {
@@ -192,14 +210,14 @@ pub async fn sends_with(w: &mut World, a: Args, with: With) -> Result<()> {
                 above: true,
                 ..LinkCard::default()
             };
-            // The card as the composer shows it first.
-            let card =
-                w.a.link_cards()
-                    .ok_or_else(|| anyhow!("the network has no linkCard"))?
-                    .link_card(&w.aid, &chat, a.text(0), &choice)
-                    .await?;
-            ensure!(card.is_some(), "the link has no card");
-            options.link = Some(choice);
+            options.link = Some(chosen_card(w, &chat, a.text(0), choice).await?);
+        }
+        With::BigCard | With::SmallCard => {
+            let choice = LinkCard {
+                large: Some(matches!(with, With::BigCard)),
+                ..LinkCard::default()
+            };
+            options.link = Some(chosen_card(w, &chat, a.text(0), choice).await?);
         }
         With::Effect => {
             let effects =
@@ -235,6 +253,11 @@ pub async fn b_receives_with(w: &mut World, a: Args, with: With) -> Result<()> {
                 card.as_ref().is_some_and(|card| card.above_text),
                 "its card is {card:?}"
             ),
+            With::BigCard | With::SmallCard => ensure!(
+                card.as_ref()
+                    .is_some_and(|card| card.large == matches!(with, With::BigCard)),
+                "its card is {card:?}"
+            ),
             With::Effect => ensure!(
                 found.extras.is_some_and(|extras| extras.effect.is_some()),
                 "it has no effect"
@@ -248,6 +271,52 @@ pub async fn b_receives_with(w: &mut World, a: Args, with: With) -> Result<()> {
     } else {
         eventually!(a.bound(), { got(w.b_find(&name).await?) })
     }
+}
+
+/// Whether a block of an article, or one inside it, has words.
+fn has_words(block: &Block) -> bool {
+    match block {
+        Block::Heading { text, .. } | Block::Paragraph { text } => !text.is_empty(),
+        _ => false,
+    }
+}
+
+pub async fn reads_page(w: &mut World, a: Args) -> Result<()> {
+    let articles =
+        w.a.articles()
+            .ok_or_else(|| anyhow!("the network has no articles"))?;
+    // A card can come after its message.
+    let card = eventually!(a.bound(), {
+        let (_, found) = w.find_arrived(&a.msg(0)?).await?;
+        found
+            .link_preview
+            .filter(|card| card.article)
+            .ok_or_else(|| anyhow!("its card has no page to read"))
+    })?;
+    let article = articles
+        .article(&w.aid, &card.url)
+        .await?
+        .ok_or_else(|| anyhow!("the network has not that page"))?;
+    ensure!(!article.cut, "the page came cut short");
+    let words = article.blocks.iter().filter(|block| has_words(block));
+    ensure!(
+        words.count() > 1,
+        "no text in its {} blocks",
+        article.blocks.len()
+    );
+    Ok(())
+}
+
+pub async fn reaction_plays(w: &mut World, a: Args) -> Result<()> {
+    let animation =
+        w.a.effects()
+            .ok_or_else(|| anyhow!("the network has no messageEffects"))?
+            .reaction_animation(&w.aid, a.text(0))
+            .await?
+            .ok_or_else(|| anyhow!("the reaction has no animation"))?;
+    let file = w.a.file(&w.aid, animation.file_id).await?;
+    ensure!(!file.is_empty(), "its file is empty");
+    Ok(())
 }
 
 /// Another picture than the sample.
@@ -304,6 +373,13 @@ pub async fn a_sees_reader(w: &mut World, a: Args) -> Result<()> {
             read.refusal
         );
         ensure!(!read.people.is_empty(), "nobody yet");
+        // By name: B, and in a group nobody who was not in it.
+        let name = w.b_name();
+        ensure!(
+            name.is_empty() || read.people.iter().any(|one| one.who.name == name),
+            "B is not among the {} who read it",
+            read.people.len()
+        );
         Ok(())
     })
 }
@@ -450,6 +526,49 @@ pub async fn looks_for(w: &mut World, a: Args, kind: bool) -> Result<()> {
     Ok(())
 }
 
+/// One page and no more: a network counts these searches. One it refuses, for
+/// money or for today, is not asked again.
+pub async fn looks_for_public(w: &mut World, a: Args) -> Result<()> {
+    let query = SearchQuery {
+        text: a.text(0).to_owned(),
+        public: true,
+        ..SearchQuery::default()
+    };
+    let page =
+        w.a.search()
+            .ok_or_else(|| anyhow!("the network has no search"))?
+            .find_messages(&w.aid, &query)
+            .await?;
+    ensure!(page.refusal.is_empty(), "refused: {}", page.refusal);
+    w.found = Some(
+        page.messages
+            .into_iter()
+            .map(|found| (found.chat_id, found.message))
+            .collect(),
+    );
+    Ok(())
+}
+
+pub async fn finds_public(w: &mut World, a: Args) -> Result<()> {
+    let found = w
+        .found
+        .as_ref()
+        .ok_or_else(|| anyhow!("A looked for nothing"))?;
+    let wanted = a.text(0).to_lowercase();
+    let has = |message: &Message| {
+        let caption = message.media.as_ref().map(|media| media.caption.as_str());
+        [message.text.as_str(), caption.unwrap_or_default()]
+            .iter()
+            .any(|text| text.to_lowercase().contains(&wanted))
+    };
+    ensure!(
+        found.iter().any(|(_, message)| has(message)),
+        "none of the {} posts found has {wanted:?}",
+        found.len()
+    );
+    Ok(())
+}
+
 pub async fn finds(w: &mut World, a: Args, nothing: bool) -> Result<()> {
     let found = w
         .found
@@ -513,6 +632,60 @@ pub async fn b_sends_open_poll(w: &mut World, a: Args) -> Result<()> {
     w.b.send_poll(&w.b_conversation(&chat)?, &poll).await?;
     w.sent_in.insert(a.text(0).to_owned(), chat);
     Ok(())
+}
+
+pub async fn creates_poll_with_pictures(w: &mut World, a: Args) -> Result<()> {
+    let chat_ref = a.chat(2)?;
+    let chat = w.a_chat(&chat_ref).await?;
+    let options = super::a::options(a.text(1));
+    let (name, bytes) = w.sample(Kind::Photo, None);
+    let mut pictures = Vec::new();
+    for _ in 0..=options.len() {
+        let caption = String::new();
+        let network = w.a.as_ref();
+        pictures.push(Some(
+            super::a::upload(
+                network,
+                &w.aid,
+                Kind::Photo,
+                name.clone(),
+                &bytes,
+                caption,
+                0,
+            )
+            .await?,
+        ));
+    }
+    let poll = NewPoll {
+        question: w.tag(a.text(0)),
+        photo: pictures.pop().flatten(),
+        option_photos: pictures,
+        options,
+        ..NewPoll::default()
+    };
+    crate::world::within(CONNECT * 5, "sending the poll", async {
+        Ok(polls(w)?
+            .send_poll(&w.aid, &chat, &poll, &SendOptions::default())
+            .await?)
+    })
+    .await?;
+    w.sent_in.insert(a.text(0).to_owned(), chat_ref);
+    Ok(())
+}
+
+pub async fn b_sees_poll_pictures(w: &mut World, a: Args) -> Result<()> {
+    let is_photo = |media: &Option<crm_chat_core::Media>| {
+        media
+            .as_ref()
+            .is_some_and(|media| media.kind == MediaKind::Photo)
+    };
+    eventually!(a.bound(), {
+        let poll = super::features::b_poll(w, a.text(0)).await?;
+        ensure!(is_photo(&poll.media), "the poll has no picture");
+        let without = poll.options.iter().filter(|o| !is_photo(&o.media)).count();
+        ensure!(without == 0, "{without} options have no picture");
+        Ok(())
+    })
 }
 
 fn polls(w: &World) -> Result<&dyn crm_chat_network::Polls> {

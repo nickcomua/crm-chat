@@ -103,6 +103,13 @@ export const extrasSteps = [
     },
   ],
   [
+    'B sends A the story of {text} and a giveaway of {text}',
+    async (w, a) => {
+      await sendExtras(w, { extras: { card: { kind: 'Story', title: a.text(0) } } })
+      await sendExtras(w, { extras: { card: { kind: 'Giveaway', title: 'Giveaway', facts: [{ label: 'Prize', value: a.text(1) }] } } })
+    },
+  ],
+  [
     'B sends the event {text} at {text} with the answers {text}',
     async (w, a) =>
       sendExtras(w, {
@@ -164,18 +171,6 @@ export const extrasSteps = [
   ['the article has {text}', async (w, a) => says(w, dialog(w, 'Article'), a.text(0), a.bound())],
   ['A closes the article', async w => dialog(w, 'Article').getByRole('button', { name: 'Close article' }).click()],
   ['no article is open', async (w, a) => dialog(w, 'Article').waitFor({ state: 'detached', timeout: a.bound() })],
-  [
-    'A looks for public posts with {text}',
-    async (w, a) => {
-      await w.open({ kind: 'direct' })
-      await w.page.getByRole('button', { name: 'Search', exact: true }).click()
-      await w.page.getByRole('button', { name: 'More search options' }).click()
-      const open = dialog(w, 'Find messages')
-      await open.getByRole('tab', { name: 'Public posts', exact: true }).click()
-      await open.getByRole('searchbox', { name: 'Find' }).fill(a.text(0))
-      await open.getByRole('button', { name: 'Find', exact: true }).click()
-    },
-  ],
   [
     'A finds {text} alone',
     async (w, a) => {
