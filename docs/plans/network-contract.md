@@ -355,6 +355,18 @@ Accessor, then trait, then name. The names in **bold** are the page's
 | `effects` | `Effects` (`message_effects`, `reaction_animation`) | **`messageEffects`** |
 | `articles` | `Articles` (a page behind a link, a long post whole) | **`articles`** |
 | `clone_logins` | `CloneLogin` (`clone_wanted`, `clone_login`, `clone_password`, `clone_cancel`) | `cloneLogin` |
+| `unseen_marks` | `Unseen` (`unseen`, `see_all`; `unseen_kinds` says which: `unseenMentions`, `unseenReactions`) | **`unseenMentions`**, **`unseenReactions`** |
+| `name_people` | `NamePeople` (whom "@" may name in a chat, and what goes in the text) | **`suggestMentions`** |
+| `known_hashtags` | `Hashtags` | **`hashtags`** |
+| `reactors` | `WhoReacted` | **`whoReacted`** |
+| `quick_react` | `QuickReaction` (the double tap's, kept with the account; the page keeps one where a network has none) | **`quickReaction`** |
+| `streaming` | `Streaming` (`file_piece`, `stop_streaming`, `video_qualities`) | **`streaming`** |
+| `gifs` | `Gifs` (saved ones, searching, sending) | **`gifs`** |
+
+The last seven are in `crates/network/src/chat_view.rs`. Every shell calls
+them, and `quick_reaction` and the like, through
+`crates/network/src/calls.rs`: one table from a command's name to the
+trait's method, so a new one needs no arm in each shell.
 
 Some names come from behaviours rather than traits:
 
@@ -363,6 +375,12 @@ Some names come from behaviours rather than traits:
 - **`voice`** when `MediaKind::Voice` is in `sendable`.
 - **`roundVideo`** when `MediaKind::VideoNote` is in `sendable`.
 - `push` from `pushes`.
+- **`anyReaction`** from `any_reaction`: any emoji, not only those a
+  message's menu lists.
+- **`quoteReplies`** from `quotes_parts`: a reply may name a part of the
+  message (`SendOptions::quote`).
+- **`replyElsewhere`** from `replies_elsewhere`: a reply may go to another
+  chat (`SendOptions::reply_chat` is the answered message's).
 - **`mediaCover`**, **`viewOnce`** and **`mediaTimer`** from `covers_media`,
   `view_once` and `media_timer`: what `Upload` may ask for.
 - **`dice`** when `dice()` names an emoji that is thrown.

@@ -7,7 +7,7 @@ use tdlib_rs::{functions, types};
 
 pub use crm_chat_core::{StickerItem, StickerPack};
 
-use super::{chat_tdlib_id, enrich, message_from_td, public_error, reply_target, Client, Message};
+use super::{chat_tdlib_id, enrich, message_from_td, public_error, Client, Message, SendOptions};
 
 /// Recent stickers shown at most.
 const RECENT: usize = 30;
@@ -194,8 +194,10 @@ impl Client {
         chat_id: &str,
         sticker: StickerItem,
         reply_to: Option<&str>,
+        options: &SendOptions,
     ) -> Result<Message, String> {
         let client_id = self.ready_client(id)?;
+        let reply = self.reply_target(id, chat_id, reply_to, options).await?;
         let td_chat_id = chat_tdlib_id(id, chat_id)?;
         functions::get_chat(td_chat_id, client_id)
             .await
@@ -214,8 +216,8 @@ impl Client {
         let enums::Message::Message(sent) = functions::send_message(
             td_chat_id,
             crate::threads::topic_of(chat_id),
-            reply_target(reply_to)?,
-            None,
+            reply,
+            crate::schedule::send_options(options),
             content,
             client_id,
         )

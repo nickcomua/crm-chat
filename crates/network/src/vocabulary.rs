@@ -81,6 +81,17 @@
 //! | `manageTopics` | [`Forums::manages`](crate::Forums::manages) | yes |
 //! | `stories` | [`Stories`](crate::Stories) | yes |
 //! | `posts` | [`Posts`](crate::Posts) | yes |
+//! | `unseenMentions` | `UnseenKind::Mention` in [`Unseen`](crate::Unseen) | yes |
+//! | `unseenReactions` | `UnseenKind::Reaction` in [`Unseen`](crate::Unseen) | yes |
+//! | `suggestMentions` | [`NamePeople`](crate::NamePeople) | yes |
+//! | `hashtags` | [`Hashtags`](crate::Hashtags) | yes |
+//! | `whoReacted` | [`WhoReacted`](crate::WhoReacted) | yes |
+//! | `quickReaction` | [`QuickReaction`](crate::QuickReaction) | yes |
+//! | `anyReaction` | [`Network::any_reaction`] | yes |
+//! | `streaming` | [`Streaming`](crate::Streaming) | yes |
+//! | `gifs` | [`Gifs`](crate::Gifs) | yes |
+//! | `quoteReplies` | [`Network::quotes_parts`] | yes |
+//! | `replyElsewhere` | [`Network::replies_elsewhere`] | yes |
 //! | `devices` | [`Devices`](crate::Devices) | yes |
 //! | `ownDetails` | [`OwnProfile`](crate::OwnProfile) | yes |
 //! | `privacy` | [`Privacy`](crate::Privacy) | yes |
@@ -168,7 +179,7 @@
 
 use std::collections::BTreeSet;
 
-use crm_chat_core::MediaKind;
+use crm_chat_core::{MediaKind, UnseenKind};
 
 use crate::{LoginKind, Network, LARGE_FILE};
 
@@ -242,6 +253,17 @@ pub const ORDER_PINS: &str = "orderPins";
 pub const MANAGE_TOPICS: &str = "manageTopics";
 pub const STORIES: &str = "stories";
 pub const POSTS: &str = "posts";
+pub const UNSEEN_MENTIONS: &str = "unseenMentions";
+pub const UNSEEN_REACTIONS: &str = "unseenReactions";
+pub const SUGGEST_MENTIONS: &str = "suggestMentions";
+pub const HASHTAGS: &str = "hashtags";
+pub const WHO_REACTED: &str = "whoReacted";
+pub const QUICK_REACTION: &str = "quickReaction";
+pub const ANY_REACTION: &str = "anyReaction";
+pub const STREAMING: &str = "streaming";
+pub const GIFS: &str = "gifs";
+pub const QUOTE_REPLIES: &str = "quoteReplies";
+pub const REPLY_ELSEWHERE: &str = "replyElsewhere";
 pub const DEVICES: &str = "devices";
 pub const OWN_DETAILS: &str = "ownDetails";
 pub const PRIVACY: &str = "privacy";
@@ -422,6 +444,17 @@ pub const ALL: &[&str] = &[
     MANAGE_TOPICS,
     STORIES,
     POSTS,
+    UNSEEN_MENTIONS,
+    UNSEEN_REACTIONS,
+    SUGGEST_MENTIONS,
+    HASHTAGS,
+    WHO_REACTED,
+    QUICK_REACTION,
+    ANY_REACTION,
+    STREAMING,
+    GIFS,
+    QUOTE_REPLIES,
+    REPLY_ELSEWHERE,
     DEVICES,
     OWN_DETAILS,
     PRIVACY,
@@ -543,6 +576,17 @@ pub const PAGE_FEATURES: &[&str] = &[
     STORIES,
     POSTS,
     RESEND,
+    UNSEEN_MENTIONS,
+    UNSEEN_REACTIONS,
+    SUGGEST_MENTIONS,
+    HASHTAGS,
+    WHO_REACTED,
+    QUICK_REACTION,
+    ANY_REACTION,
+    STREAMING,
+    GIFS,
+    QUOTE_REPLIES,
+    REPLY_ELSEWHERE,
     APPROVE_LOGIN,
     DEVICES,
     OWN_DETAILS,
@@ -587,6 +631,11 @@ impl Capabilities {
     pub fn of<N: Network + ?Sized>(network: &N) -> Self {
         let sendable = network.sendable();
         let logins = network.login_kinds();
+        let unseen = |kind| {
+            network
+                .unseen_marks()
+                .is_some_and(|marks| marks.unseen_kinds().contains(&kind))
+        };
         let pairs = [
             (EDIT, network.edits().is_some()),
             (DELETE, network.deletes().is_some()),
@@ -681,6 +730,17 @@ impl Capabilities {
             ),
             (STORIES, network.story_feed().is_some()),
             (POSTS, network.posts_of().is_some()),
+            (UNSEEN_MENTIONS, unseen(UnseenKind::Mention)),
+            (UNSEEN_REACTIONS, unseen(UnseenKind::Reaction)),
+            (SUGGEST_MENTIONS, network.name_people().is_some()),
+            (HASHTAGS, network.known_hashtags().is_some()),
+            (WHO_REACTED, network.reactors().is_some()),
+            (QUICK_REACTION, network.quick_react().is_some()),
+            (ANY_REACTION, network.any_reaction()),
+            (STREAMING, network.streaming().is_some()),
+            (GIFS, network.gifs().is_some()),
+            (QUOTE_REPLIES, network.quotes_parts()),
+            (REPLY_ELSEWHERE, network.replies_elsewhere()),
             (DEVICES, network.device_list().is_some()),
             (OWN_DETAILS, network.own_profile().is_some()),
             (PRIVACY, network.privacy_rules().is_some()),

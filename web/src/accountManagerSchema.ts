@@ -10,6 +10,7 @@ export const SettingsTab = Schema.Literals([
   'General',
   'Accounts',
   'Contacts',
+  'Shortcuts',
   'Transcription',
 ])
 export type SettingsTab = typeof SettingsTab.Type

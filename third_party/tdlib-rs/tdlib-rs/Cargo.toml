@@ -45,6 +45,10 @@ ureq = { version = "3", optional = true }
 zip = { version = "8", optional = true }
 dirs = "6"
 
+# crm-chat: decoding does not go by the caller's stack (src/payload.rs).
+[target.'cfg(not(target_os = "emscripten"))'.dependencies]
+stacker = "0.1"
+
 [build-dependencies]
 tdlib-rs-gen = { path = "../tdlib-rs-gen", version = "1.4.0" }
 tdlib-rs-parser = { path = "../tdlib-rs-parser", version = "1.4.0" }

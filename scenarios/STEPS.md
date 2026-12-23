@@ -148,6 +148,16 @@ Given, where it waits for that state.
 | `A deletes {msg} for everyone` | `Deletes` (for everyone) | the message's Delete, "for everyone" |
 | `A forgets the deleted messages of {chat}` | `DeletedMessages` clear | the chat menu's Deleted messages, Clear, confirm |
 | `A reacts {emoji} to {msg}` | `react(A, chat, msg, emoji, add: true)` | the message's menu, React {emoji} |
+| `A's double tap reaction is {emoji}` | `QuickReaction::set_quick_reaction` | Settings, that emoji under Double tap reaction |
+| `A starts naming B in {chat}` | nothing: no draft is told | "@" and B's handle typed in the field |
+| `A writes {text} to {chat}, with {text} made bold` | sent with the network's marks around it (`markup::write`) | typed, the word chosen, Bold in the bar over the field, Send |
+| `A answers only {text} of {msg} with {text}` | sent with `SendOptions::quote`, that part and its place | the message's Quote and reply, the part chosen in the dialog, Quote, send |
+| `A answers {text} in {chat} with {text}` | sent to {chat} with `SendOptions::reply_chat`, B's chat | the message's Reply, Reply options, Reply in another chat, {chat}, send |
+| `A plays {msg} from its middle, with the bytes B sent` | `Streaming::file_piece` at half its size, the same as that part of the whole file | opened, plays from the app's streaming address (the desktop app), its position past the middle after a seek there |
+| `A saves the GIF from B` | `Gifs::save_gif` of B's newest GIF | the message's Save GIF, "GIF saved" |
+| `A sends the newest saved GIF to {chat}` | `saved_gifs`, the first to `send_gif` | the panel's GIFs tab, the first saved one |
+| `A searches GIFs for {text} and sends the first to {chat}` | `search_gifs`, the first to `send_gif` | the GIFs tab, the search box, the first found |
+| `A double taps {msg}` | `quick_reaction`, then `react` with it | a double click beside the bubble |
 | `A takes back the reaction {emoji} on {msg}` | `react(A, chat, msg, emoji, add: false)` | tap A's reaction on the message |
 | `A forwards {msg} to {chat}` | `Forwards` | the message's Forward, pick {chat} |
 | `A forwards {msg} to {chat} without its sender` / `without its caption` | `Forwards::forward_how` with `hide_sender` (and `hide_caption`) | the picker's "Hide the sender" / "Leave out captions" first |
@@ -300,6 +310,7 @@ and A's typing and online status.
 | `B starts recording a voice message` | `Peer::typing(RecordingVoice)` | the same |
 | `B goes offline` / `B comes online` | `Peer::go_offline` / `Peer::go_online` (B's client stopped / started) | the mock's presence and delivery for B |
 | `B mentions A in the group {text} with {text}` | `Peer::send` with a mention of A | the same |
+| `A goes through the unseen mentions of {chat}, {text} the last` / `the unseen reactions of ...` | `Unseen::unseen` ends with that message; each one is named to `mark_read` | the chat opened, its "@" (or heart) button pressed until it goes; that message is on the screen |
 | `B asks A to be friends` / `B accepts A's request` | B's own `People::relate` with `Add` / `Accept` about A, found by `names.a` (among those asking B, else `find_people`) | the mock's `/peer/<b>/relate` |
 | `B sets the chat with A to delete new messages after 1 day` / `B sets the chat with A to keep new messages` | B's own test hands (`hands.rs`) set the chat's timer to 86400 / 0; done once A's row has it | the mock's `/peer/b/set_timer` |
 
@@ -330,6 +341,7 @@ and A's typing and online status.
 | `A sees the newest messages of {chat}` | `messages(A, chat)` answers with at least one message | the opened chat shows a bubble with text |
 | `the background download counts more downloaded chats` / `makes no progress for {s} seconds` | `Backfill` events: the count rises / no event and no change in the client's records | Settings' line moves / is gone |
 | `{chat} shows an unread mention` / `no unread mention` | the row's unread mention count | the row's @ mark |
+| `{chat} has no unseen mention` / `no unseen reaction` | `Unseen::unseen` is empty and the row counts none | no such button in the open chat |
 
 ## Checks: messages
 
@@ -338,12 +350,15 @@ and A's typing and online status.
 | `A sees {text} from B in {chat}` | the message is in `messages(A, chat)`, incoming, sender B; with `within`, it also came on A's `updates` in time | {chat} open: the bubble shows (no reload); otherwise the row's line reads it |
 | `A sees {text} from A in {chat}` | as above, `outgoing` | as above, on A's side |
 | `{msg} is from B` | `sender` is B, by name | the bubble's sender name |
+| `{msg} quotes only {text}` | `reply` is a part (`quoted`), of exactly that text | the quote above the text ends so, without what stands before it |
 | `{msg} quotes {text}` / `quotes a deleted message` | `reply` names that message / a deleted one | the quote above the text |
 | `{msg} now reads {text}, marked edited` | `text` and `edited` | the bubble's text and "edited" |
 | `{msg} keeps its earlier text {text}` | `earlier` contains it | "show the original" shows it |
 | `{msg} is gone from {chat}` | not in `messages(A, chat)` | no bubble |
 | `{msg} stays in {chat}, marked deleted` | in history with `deleted` (secret media: `media.destroyed`) | the bubble, marked deleted |
 | `{msg} shows the reaction {emoji} from A` / `from B` | `reactions` has it, chosen by that side | the reaction under the bubble (A's highlighted) |
+| `A is offered B's name in {chat}` | `NamePeople::mentionable` for the start of B's name has B | B is in the list over the field; Enter puts the name in |
+| `B is among those who reacted to {msg}, with {emoji}` | `WhoReacted::who_reacted` lists B with it | the message's menu, Reactions: B's row |
 | `{msg} shows no reactions` | `reactions` empty | none shown |
 | `{msg} shows it was forwarded from B` | `forward` names B; where the network does not say whose it was (WhatsApp, Discord), only that it was forwarded | the "Forwarded from" line |
 | `{msg} shows {text} as bold` / `as a spoiler` | an `Entity` of that kind over that text | bold / veiled text |
@@ -720,6 +735,16 @@ From the vocabulary:
 | `passkeys` | list and remove A's passkeys | `Passkeys` |
 | `chatThemes` | a look both people of a chat see | `ChatThemes` |
 | `carrierTexts` | messages that go through the phone's carrier (SMS, MMS), only once A allows it | `CarrierTexts` |
+| `unseenMentions`, `unseenReactions` | say which messages mention A, or have reactions to A, that A has not seen | `Unseen` |
+| `suggestMentions` | whom "@" may name in a chat | `NamePeople` |
+| `hashtags` | the hashtags A used | `Hashtags` |
+| `whoReacted` | who reacted to a message, and with what | `WhoReacted` |
+| `quickReaction` | the double tap's reaction, kept with the account | `QuickReaction` |
+| `anyReaction` | any emoji as a reaction | `any_reaction` |
+| `streaming` | give a file in pieces, for playing while it comes | `Streaming` |
+| `gifs` | saved GIFs and searching for others | `Gifs` |
+| `quoteReplies` | answer a part of a message | `quotes_parts` |
+| `replyElsewhere` | answer in another chat | `replies_elsewhere` |
 | `simCards` | which of the phone's SIM cards a chat goes by | `SimCards` |
 | `speechToText` | turn a voice or round video message into text on the network's own servers | `SpeechToText` |
 | `stories` | the stories of the people the account sees, watched unseen; reply and react | `Stories` |

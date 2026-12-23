@@ -7,6 +7,7 @@
     ],
     "capabilities": [
       "albums",
+      "anyReaction",
       "closePolls",
       "delete",
       "deleteChat",
@@ -103,6 +104,7 @@
       "Keys"
     ],
     "capabilities": [
+      "anyReaction",
       "delete",
       "deleteChat",
       "deleteForAll",
@@ -168,6 +170,7 @@
       "Keys"
     ],
     "capabilities": [
+      "anyReaction",
       "archive",
       "backup",
       "delete",
@@ -275,6 +278,7 @@
       "Qr"
     ],
     "capabilities": [
+      "anyReaction",
       "archive",
       "autoDelete",
       "clearHistory",

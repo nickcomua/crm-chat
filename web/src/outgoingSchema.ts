@@ -3,6 +3,7 @@
 import * as Schema from 'effect/Schema'
 
 import { ChatLine, MediaKind } from './chatFace'
+import { SendOptions } from './sendOptions'
 
 /** What sending one file takes. */
 export const mediaArgs = {
@@ -12,6 +13,7 @@ export const mediaArgs = {
   file: Schema.instanceOf(File),
   caption: Schema.String,
   replyTo: Schema.optional(Schema.String),
+  options: Schema.optional(SendOptions),
   // A recording's length and waveform, known without reading the file;
   // a round video's side and still.
   duration: Schema.optional(Schema.Number),
@@ -32,6 +34,7 @@ export const albumArgs = {
   files: Schema.Array(Schema.instanceOf(File)),
   caption: Schema.String,
   replyTo: Schema.optional(Schema.String),
+  options: Schema.optional(SendOptions),
   covered: Schema.optional(Schema.Boolean),
   batch: Schema.optional(Schema.String),
 }

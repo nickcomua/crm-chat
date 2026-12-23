@@ -20,6 +20,8 @@ import { openShell } from '../driver.mjs'
 const FILES = 'http://tdfile.localhost/'
 /** At most this much of a file in one answer; a player asks for the rest. */
 const PIECE = 4 * 1024 * 1024
+/** And of one that is still to come. */
+const COMING = 512 * 1024
 
 const INTERNALS = String.raw`
 (() => {
@@ -28,8 +30,10 @@ const INTERNALS = String.raw`
   const page = Math.random().toString(36).slice(2)
   let next = 0
   globalThis.__TAURI_INTERNALS__ = {
-    // The Linux app's address for media is that app's, not this browser's.
+    // The Linux app's addresses for media are that app's, not this
+    // browser's: it plays as the Android app does.
     invoke: (command, args = {}) => command === 'media_server' ? Promise.resolve(null) :
+      command === 'media_stream' ? globalThis.__TAURI_INTERNALS__.invoke('streams', args) :
       new Promise((resolve, reject) => {
         const id = page + ':' + (next += 1)
         calls.set(id, { resolve, reject })
@@ -129,7 +133,10 @@ class Backend {
       if (typeof args.id === 'string' && command.includes('_')) this.networks.set(args.id, command.slice(0, command.indexOf('_')))
       const answer = (ok, value) =>
         page.send('Runtime.evaluate', { expression: `globalThis.__crmAnswer?.(${JSON.stringify(id)}, ${ok}, ${JSON.stringify(value ?? null)})` }).catch(() => undefined)
-      this.invoke(command, args).then(
+      const asked = command === 'streams'
+        ? this.invoke('media_stream', args).then(address => (typeof address === 'string' ? `${FILES}play` : null))
+        : this.invoke(command, args)
+      asked.then(
         value => answer(true, value),
         error => answer(false, error),
       )
@@ -138,9 +145,33 @@ class Backend {
     await page.route(FILES, request => this.file(request))
   }
 
+  /** A part of a file that is still to come, as files.rs `coming` answers. */
+  async coming(name, range) {
+    const [account, file, ...type] = decodeURIComponent(name).split('/')
+    const [, start, end] = /^bytes=(\d+)-(\d*)$/u.exec(range) ?? []
+    const offset = Number(start)
+    const length = Math.min(COMING, end === '' ? COMING : Number(end) - offset + 1)
+    const { data, total } = await this.invoke(`${this.networks.get(account) ?? 'telegram'}_file_piece`, { id: account, fileId: Number(file), offset, length })
+    const body = Buffer.from(data, 'base64')
+    if (body.length === 0) return { status: 416, headers: { 'content-range': `bytes */${total}` }, body }
+    return {
+      status: 206,
+      headers: {
+        'content-type': type.join('/'),
+        'accept-ranges': 'bytes',
+        'content-length': body.length,
+        'content-range': `bytes ${offset}-${offset + body.length - 1}/${total}`,
+      },
+      body,
+    }
+  }
+
   /** A file the page plays by address: its `<account>/<file>/<type>`. */
   async file({ url, headers }) {
-    const [account, file, ...type] = decodeURIComponent(url.slice(FILES.length)).split('/')
+    const name = url.slice(FILES.length)
+    const range = headers.Range ?? headers.range
+    if (name.startsWith('play/') && range !== undefined) return this.coming(name.slice('play/'.length), range)
+    const [account, file, ...type] = decodeURIComponent(name.replace(/^play\//u, '')).split('/')
     // The app finds the account's network itself (lib.rs `file_on_disk`); a
     // command names it, and any other network's turns the account away.
     const path = await this.invoke(`${this.networks.get(account) ?? 'telegram'}_file_path`, { id: account, fileId: Number(file) })

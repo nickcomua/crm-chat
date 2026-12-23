@@ -25,7 +25,9 @@ use std::time::Duration;
 use whatsapp_rust::http::{HttpClient, HttpRequest};
 use whatsapp_rust::prelude::{Client, Jid};
 use whatsapp_rust::request::IqError;
-use whatsapp_rust::{ContactError, ProfilePictureRequest, ProfilePictureTarget, ProfilePictureType};
+use whatsapp_rust::{
+    ContactError, ProfilePictureRequest, ProfilePictureTarget, ProfilePictureType,
+};
 
 use crate::live;
 use crate::session::{store_error, Inner};
@@ -80,7 +82,9 @@ fn numbered(db: &Db<'_>, chat: &str, size: &str, change: i64) -> rusqlite::Resul
 /// The file number of the picture on a chat's row; `None` when it has none.
 pub(crate) fn on_row(db: &Db<'_>, chat: &str, now: i64) -> rusqlite::Result<Option<i64>> {
     let change = match db.picture(chat)? {
-        Some(known) if known.id.as_deref() == Some("") && now - known.at < NONE_KEPT => return Ok(None),
+        Some(known) if known.id.as_deref() == Some("") && now - known.at < NONE_KEPT => {
+            return Ok(None)
+        }
         Some(known) => known.change,
         None => 0,
     };

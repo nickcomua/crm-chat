@@ -57,6 +57,10 @@ impl Network for Accounts {
         crm_chat_core::Network::WhatsApp
     }
 
+    fn any_reaction(&self) -> bool {
+        true
+    }
+
     async fn restore(&self) -> Result<Vec<Account>> {
         Ok(Accounts::restore(self).await?)
     }
@@ -1131,7 +1135,8 @@ mod tests {
                 "ownPhotos",
                 "ownBio",
                 "groupMembers",
-                "stories"
+                "stories",
+                "anyReaction"
             ]
         );
         for name in [

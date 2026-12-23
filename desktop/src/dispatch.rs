@@ -864,11 +864,12 @@ pub(crate) async fn call(network: &dyn Network, command: &str, a: &Args) -> Resu
         ),
         "send_sticker" => json(
             has(n.stickers(), v::STICKERS)?
-                .send_sticker(
+                .send_sticker_as(
                     &a.id()?,
                     &a.chat()?,
                     a.req::<StickerItem>("sticker")?,
                     a.opt::<String>("replyTo")?.as_deref(),
+                    &a.opt::<SendOptions>("options")?.unwrap_or_default(),
                 )
                 .await?,
         ),
@@ -1275,6 +1276,8 @@ pub(crate) struct NetworkFeatures {
     /// The times `autoDelete` offers, in seconds.
     #[serde(rename = "autoDeleteTimes", skip_serializing_if = "<[i32]>::is_empty")]
     pub(crate) auto_delete_times: &'static [i32],
+    /// The marks its texts take (`Markup::name`).
+    pub(crate) markup: &'static str,
 }
 
 /// What a network can do, read off the trait.
@@ -1287,6 +1290,7 @@ pub(crate) fn features_of(network: &dyn Network) -> NetworkFeatures {
         auto_delete_times: network
             .auto_delete()
             .map_or(&[], |auto| auto.auto_delete_times()),
+        markup: network.markup().name(),
     }
 }
 

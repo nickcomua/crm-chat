@@ -15,7 +15,7 @@ import { Command, type Component } from 'effect/ui'
 import type { ChatLine } from './chatFace'
 import type { Model } from './main'
 import { Message } from './message'
-import { Schedule } from './sendOptions'
+import { Schedule, SendOptions } from './sendOptions'
 import { lineFrom, loadMessages, scheduledMessages } from './telegram'
 import type { UnsentText } from './unsentSchema'
 
@@ -39,6 +39,8 @@ export const KeptText = Schema.Struct({
   text: Schema.String,
   replyTo: Schema.optional(Schema.String),
   schedule: Schema.optional(Schedule),
+  /** The part it answers, or the other chat it answers in. */
+  answers: Schema.optional(SendOptions),
   /** How many messages with this text the chat had already (`alike`). */
   before: Schema.optional(Schema.Number),
 })
@@ -223,10 +225,11 @@ export const FindUnsent = Command.make(
       const { missing = [], unseen = new Set<string>() } = last ?? {}
       forgetTexts(last?.looked ?? [])
       return Message.FoundUnsent({
-        unsent: missing.map(({ chatId, text, replyTo, schedule }) => ({
+        unsent: missing.map(({ chatId, text, replyTo, schedule, answers }) => ({
           chatId,
           text,
           ...(replyTo === undefined ? {} : { replyTo }),
+          ...(answers === undefined ? {} : { answers }),
           scheduled: schedule !== undefined,
           sure: !unseen.has(chatId),
         })),

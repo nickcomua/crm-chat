@@ -4,8 +4,11 @@ import * as Schema from 'effect/Schema'
 import * as Stream from 'effect/Stream'
 import { Mount } from 'effect/ui'
 
-/** A finished swipe in the open chat. */
+import { type ReactionEvent, listenForReactions } from './reactionGestures'
+
+/** A finished swipe in the open chat, or a double tap or a reaction pressed. */
 export type SwipeEvent =
+  | ReactionEvent
   | { readonly kind: 'back' }
   | { readonly kind: 'reply'; readonly messageId: string }
 
@@ -145,6 +148,14 @@ export const SwipeGestures = Mount.makeStream(
           start = undefined
           mode = 'none'
         }
+        yield* Effect.acquireRelease(
+          Effect.sync(() =>
+            listenForReactions(node, event => {
+              Queue.offerUnsafe(queue, event)
+            }),
+          ),
+          stop => Effect.sync(stop),
+        )
         yield* Effect.acquireRelease(
           Effect.sync(() => {
             node.addEventListener('touchstart', onStart, { passive: true })

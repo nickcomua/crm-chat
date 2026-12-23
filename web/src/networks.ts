@@ -203,6 +203,26 @@ export const FEATURES = [
   'posts',
   // Sending a refused message again.
   'resend',
+  // Going to the mentions of the account, and to the reactions to its
+  // messages, that it has not seen: the buttons over the chat.
+  'unseenMentions',
+  'unseenReactions',
+  // Names while "@" is typed, and hashtags written before.
+  'suggestMentions',
+  'hashtags',
+  // Who reacted to a message, one by one.
+  'whoReacted',
+  // The double tap's reaction, kept with the account.
+  'quickReaction',
+  // Any emoji as a reaction, not only those the message's menu lists.
+  'anyReaction',
+  // Videos that play while they are coming.
+  'streaming',
+  // Saved GIFs, and searching for others.
+  'gifs',
+  // Answering a part of a message, and answering in another chat.
+  'quoteReplies',
+  'replyElsewhere',
   // Letting a new device in by the QR code it shows.
   'approveLogin',
   // Where the account is logged in, and ending those logins.
@@ -275,6 +295,16 @@ export type Feature = typeof Feature.Type
 
 const every: ReadonlyArray<Feature> = FEATURES
 
+/** The marks a network's texts are formatted with, as `Markup` in
+ *  crates/network. */
+export const Markup = Schema.Literals([
+  'plain',
+  'telegram',
+  'whatsapp',
+  'discord',
+])
+export type Markup = typeof Markup.Type
+
 /**
  * A network's row as the desktop or Android shell reads it off the network's
  * Rust trait (`network_capabilities`, desktop/src/dispatch.rs): only networks
@@ -285,6 +315,7 @@ export const ReportedFeatures = Schema.Struct({
   features: Schema.Array(Feature),
   /** The times Auto-delete offers, in seconds, besides "off". */
   autoDeleteTimes: Schema.optional(Schema.Array(Schema.Number)),
+  markup: Schema.optional(Markup),
 })
 export type ReportedFeatures = typeof ReportedFeatures.Type
 
@@ -299,6 +330,8 @@ const ownFeatures: Readonly<Record<Network, ReadonlyArray<Feature>>> = {
   // stories kept on a profile) go through its trait (crates/telegram/src/people.rs).
   telegram: every.filter(
     feature =>
+      // Its reactions are a list of its own.
+      feature !== 'anyReaction' &&
       !['requests', 'carrierTexts', 'simCards', 'searchOnEnter'].includes(
         feature,
       ),
@@ -335,6 +368,7 @@ const ownFeatures: Readonly<Record<Network, ReadonlyArray<Feature>>> = {
     'ownBio',
     'groupMembers',
     'stories',
+    'anyReaction',
   ],
   // Instagram: voice messages, pinning, muting, marking chats unread, message
   // requests, deleting (hiding) chats, its groups, people and follows, profile
@@ -356,6 +390,7 @@ const ownFeatures: Readonly<Record<Network, ReadonlyArray<Feature>>> = {
     'groupMembers',
     'stories',
     'posts',
+    'anyReaction',
   ],
   // Messenger: voice messages, archiving, muting, marking chats unread,
   // message requests, deleting chats, people (search, cards, friend
@@ -374,6 +409,7 @@ const ownFeatures: Readonly<Record<Network, ReadonlyArray<Feature>>> = {
     'people',
     'profilePhotos',
     'groupMembers',
+    'anyReaction',
   ],
   // Discord: voice messages (the page's Opus in Ogg, sent as Discord's
   // voice message), its servers' stickers, muting, closing a DM, marking
@@ -397,6 +433,7 @@ const ownFeatures: Readonly<Record<Network, ReadonlyArray<Feature>>> = {
     'profilePhotos',
     'ownBio',
     'groupMembers',
+    'anyReaction',
   ],
   // Signal: voice messages, and this account's own bio (its "about").
   // Muting, pinning and archiving stay on the phone.
@@ -409,6 +446,7 @@ const ownFeatures: Readonly<Record<Network, ReadonlyArray<Feature>>> = {
     'profile',
     'ownBio',
     'groupMembers',
+    'anyReaction',
     'resend',
   ],
   // Google Messages: SMS, MMS and RCS through the phone.
@@ -504,6 +542,21 @@ const featuresOf = (
 ): ReadonlyArray<Feature> =>
   reported.find(row => row.network === network)?.features ??
   ownFeatures[network]
+
+const ownMarkup: Partial<Record<Network, Markup>> = {
+  telegram: 'telegram',
+  whatsapp: 'whatsapp',
+  discord: 'discord',
+}
+
+/** The marks a network's texts are formatted with. */
+export const markupOf = (
+  network: Network,
+  reported: ReadonlyArray<ReportedFeatures> = [],
+): Markup =>
+  reported.find(row => row.network === network)?.markup ??
+  ownMarkup[network] ??
+  'plain'
 
 /** Whether a network has one of the page's actions. */
 export const can = (

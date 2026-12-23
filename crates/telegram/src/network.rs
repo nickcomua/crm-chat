@@ -35,24 +35,26 @@ use crm_chat_core::{
     Account, Activity, AdminLog, Article, AuthStep, BigEmoji, BioText, BotMenu, ButtonAnswer, Chat,
     ChatKeyboard, ChatPreview, ChatProfile, ClearRule, CommentThread, Connection, Contact,
     ContactMatch, CustomEmoji, EditRule, FolderRules, ForumTopic, Forward, ForwardHow,
-    ForwardTarget, FoundChat, FoundMessage, FoundPage, GroupRules, InviteLink, JoinAsk, Joined,
-    LinkCard, LinkPreview, LinkRules, LinkTarget, LiveEvent, LivePoint, LiveShare, MediaKind,
-    MemberFilter, MemberPage, MemberRight, Membership, Message, MessageActions, MessageDetails,
-    MessageEffect, NamedChats, NewLocation, NewPoll, NoticeGroup, PeoplePage, Person, PersonAction,
-    PhotoPage, PostPage, Presence, PushAddress, ReadBy, Role, Roster, SavedTopic, Schedule,
-    SearchQuery, SendOptions, Sender, SharedCount, SharedKind, SharedPage, SpeechAllowance,
-    StickerItem, StickerPack, Story, StoryAuthor, TopicIcon, TopicInfo, TopicPage, Transcript,
-    Translation, Upload, WriteRule,
+    ForwardTarget, FoundChat, FoundMessage, FoundPage, GifItem, GifPage, GroupRules, InviteLink,
+    JoinAsk, Joined, LinkCard, LinkPreview, LinkRules, LinkTarget, LiveEvent, LivePoint, LiveShare,
+    MediaKind, MemberFilter, MemberPage, MemberRight, Membership, Mentionable, Message,
+    MessageActions, MessageDetails, MessageEffect, NamedChats, NewLocation, NewPoll, NoticeGroup,
+    PeoplePage, Person, PersonAction, PhotoPage, PostPage, Presence, PushAddress, ReactorPage,
+    ReadBy, Role, Roster, SavedTopic, Schedule, SearchQuery, SendOptions, Sender, SharedCount,
+    SharedKind, SharedPage, SpeechAllowance, StickerItem, StickerPack, Story, StoryAuthor,
+    TopicIcon, TopicInfo, TopicPage, Transcript, Translation, UnseenKind, Upload, VideoQuality,
+    WriteRule,
 };
 use crm_chat_network::{
     Albums, ApproveLogin, Archive, Articles, AutoDelete, Backfill, Bots, Checklists, ClearHistory,
     CloneLogin, Comments, Contacts, CustomEmojis, DeleteChats, DeletedMessages, Deletes, Details,
-    EditChat, EditFolders, Edits, Effects, Error, Forums, Forwards, GroupAdmin, GroupMembers,
-    InviteLinks, Joining, Jump, LinkCards, Listened, LiveLocations, Locations, LoginInput,
-    LoginKind, LoginMethod, MarkUnread, MatchContacts, Members, MessagePins, Moderation, Mute,
-    Network, OnlineStatus, OwnBio, OwnPhotos, People, PinChats, Polls, Posts, ProfilePhotos,
-    Profiles, Readers, Related, Resend, Result, SavedMessages, SavedTopics, Scheduling, Search,
-    SecretMedia, SpeechToText, Stickers, Stories, Translate, Typing, WriteRules,
+    EditChat, EditFolders, Edits, Effects, Error, FilePiece, Forums, Forwards, Gifs, GroupAdmin,
+    GroupMembers, Hashtags, InviteLinks, Joining, Jump, LinkCards, Listened, LiveLocations,
+    Locations, LoginInput, LoginKind, LoginMethod, MarkUnread, MatchContacts, Members, MessagePins,
+    Moderation, Mute, NamePeople, Network, OnlineStatus, OwnBio, OwnPhotos, People, PinChats,
+    Polls, Posts, ProfilePhotos, Profiles, QuickReaction, Readers, Related, Resend, Result,
+    SavedMessages, SavedTopics, Scheduling, Search, SecretMedia, SpeechToText, Stickers, Stories,
+    Streaming, Translate, Typing, Unseen, WhoReacted, WriteRules,
 };
 
 use crate::Client;
@@ -665,6 +667,33 @@ impl Network for Telegram {
     fn own_photos(&self) -> Option<&dyn OwnPhotos> {
         Some(self)
     }
+    fn unseen_marks(&self) -> Option<&dyn Unseen> {
+        Some(self)
+    }
+    fn name_people(&self) -> Option<&dyn NamePeople> {
+        Some(self)
+    }
+    fn known_hashtags(&self) -> Option<&dyn Hashtags> {
+        Some(self)
+    }
+    fn reactors(&self) -> Option<&dyn WhoReacted> {
+        Some(self)
+    }
+    fn quick_react(&self) -> Option<&dyn QuickReaction> {
+        Some(self)
+    }
+    fn streaming(&self) -> Option<&dyn Streaming> {
+        Some(self)
+    }
+    fn gifs(&self) -> Option<&dyn Gifs> {
+        Some(self)
+    }
+    fn quotes_parts(&self) -> bool {
+        true
+    }
+    fn replies_elsewhere(&self) -> bool {
+        true
+    }
     fn speech(&self) -> Option<&dyn SpeechToText> {
         Some(self)
     }
@@ -957,14 +986,101 @@ capability!(Scheduling {
     fn reschedule(&self, id: &str, chat_id: &str, message: &str, schedule: Option<Schedule>) -> ();
 });
 
-capability!(Stickers {
-    fn sticker_packs(&self, id: &str) -> Vec<StickerPack>;
-    fn sticker_pack(&self, id: &str, set: &str) -> StickerPack;
-    fn sticker_pack_named(&self, id: &str, name: &str) -> StickerPack;
-    fn recent_stickers(&self, id: &str) -> Vec<StickerItem>;
-    fn set_sticker_pack_installed(&self, id: &str, set: &str, installed: bool) -> ();
-    fn send_sticker(&self, id: &str, chat_id: &str, sticker: StickerItem, reply_to: Option<&str>) -> Message;
-    fn search_stickers(&self, id: &str, query: &str) -> Vec<StickerItem>;
+#[cfg_attr(not(target_os = "emscripten"), crm_chat_network::async_trait)]
+#[cfg_attr(target_os = "emscripten", crm_chat_network::async_trait(?Send))]
+impl Stickers for Telegram {
+    async fn sticker_packs(&self, id: &str) -> Result<Vec<StickerPack>> {
+        Ok(self.client.sticker_packs(id).await?)
+    }
+    async fn sticker_pack(&self, id: &str, set: &str) -> Result<StickerPack> {
+        Ok(self.client.sticker_pack(id, set).await?)
+    }
+    async fn sticker_pack_named(&self, id: &str, name: &str) -> Result<StickerPack> {
+        Ok(self.client.sticker_pack_named(id, name).await?)
+    }
+    async fn recent_stickers(&self, id: &str) -> Result<Vec<StickerItem>> {
+        Ok(self.client.recent_stickers(id).await?)
+    }
+    async fn set_sticker_pack_installed(&self, id: &str, set: &str, installed: bool) -> Result<()> {
+        Ok(self
+            .client
+            .set_sticker_pack_installed(id, set, installed)
+            .await?)
+    }
+    async fn search_stickers(&self, id: &str, query: &str) -> Result<Vec<StickerItem>> {
+        Ok(self.client.search_stickers(id, query).await?)
+    }
+    async fn send_sticker(
+        &self,
+        id: &str,
+        chat_id: &str,
+        sticker: StickerItem,
+        reply_to: Option<&str>,
+    ) -> Result<Message> {
+        let options = SendOptions::default();
+        self.send_sticker_as(id, chat_id, sticker, reply_to, &options)
+            .await
+    }
+    async fn send_sticker_as(
+        &self,
+        id: &str,
+        chat_id: &str,
+        sticker: StickerItem,
+        reply_to: Option<&str>,
+        options: &SendOptions,
+    ) -> Result<Message> {
+        Ok(self
+            .client
+            .send_sticker(id, chat_id, sticker, reply_to, options)
+            .await?)
+    }
+}
+
+// `chat_view.rs`.
+
+#[cfg_attr(not(target_os = "emscripten"), crm_chat_network::async_trait)]
+#[cfg_attr(target_os = "emscripten", crm_chat_network::async_trait(?Send))]
+impl Unseen for Telegram {
+    fn unseen_kinds(&self) -> &'static [UnseenKind] {
+        &UnseenKind::ALL
+    }
+    async fn unseen(&self, id: &str, chat_id: &str, kind: UnseenKind) -> Result<Vec<String>> {
+        Ok(self.client.unseen(id, chat_id, kind).await?)
+    }
+    async fn see_all(&self, id: &str, chat_id: &str, kind: UnseenKind) -> Result<()> {
+        Ok(self.client.see_all(id, chat_id, kind).await?)
+    }
+}
+
+capability!(NamePeople {
+    fn mentionable(&self, id: &str, chat_id: &str, query: &str) -> Vec<Mentionable>;
+});
+
+capability!(Hashtags {
+    fn hashtags(&self, id: &str, prefix: &str) -> Vec<String>;
+});
+
+capability!(WhoReacted {
+    fn who_reacted(&self, id: &str, chat_id: &str, message_id: &str, emoji: Option<&str>, from: Option<&str>) -> ReactorPage;
+});
+
+capability!(QuickReaction {
+    fn quick_reaction(&self, id: &str) -> String;
+    fn set_quick_reaction(&self, id: &str, emoji: &str) -> ();
+});
+
+capability!(Streaming {
+    fn file_piece(&self, id: &str, file_id: i32, offset: u64, length: u64) -> FilePiece;
+    fn stop_streaming(&self, id: &str, file_id: i32) -> ();
+    fn video_qualities(&self, id: &str, chat_id: &str, message_id: &str) -> Vec<VideoQuality>;
+});
+
+capability!(Gifs {
+    fn saved_gifs(&self, id: &str) -> Vec<GifItem>;
+    fn save_gif(&self, id: &str, chat_id: &str, message_id: &str) -> ();
+    fn unsave_gif(&self, id: &str, gif: &GifItem) -> ();
+    fn search_gifs(&self, id: &str, query: &str, from: Option<&str>) -> GifPage;
+    fn send_gif(&self, id: &str, chat_id: &str, gif: &GifItem, reply_to: Option<&str>, options: &SendOptions) -> Message;
 });
 
 capability!(CustomEmojis {
