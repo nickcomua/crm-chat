@@ -484,7 +484,8 @@ mod tests {
                         .raw(naming("unlink", group))
                         .build()
                 };
-                let roof = |db: &Db<'_>| Ok(db.chat(GROUP)?.and_then(|row| row.community));
+                let roof =
+                    |db: &Db<'_>| db.chat(GROUP).map(|row| row.and_then(|row| row.community));
 
                 learn(db, GROUP, &link("parent_group", ROOF))?;
                 assert_eq!(roof(db)?.as_deref(), Some(ROOF));

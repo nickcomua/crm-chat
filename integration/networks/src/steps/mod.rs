@@ -392,6 +392,24 @@ fn table() -> Vec<Binding> {
             sending::With::CardAbove
         ),
         bind!(
+            "A sends {text} to {chat} with a big link card",
+            sending::sends_with,
+            sending::With::BigCard
+        ),
+        bind!(
+            "A sends {text} to {chat} with a small link card",
+            sending::sends_with,
+            sending::With::SmallCard
+        ),
+        bind!(
+            "A looks for public posts with {text}",
+            sending::looks_for_public
+        ),
+        bind!(
+            "A creates a poll {text} with a picture, and one for each of the options {text}, in {chat}",
+            sending::creates_poll_with_pictures
+        ),
+        bind!(
             "A sends {text} to {chat} with an effect",
             sending::sends_with,
             sending::With::Effect
@@ -1287,6 +1305,26 @@ fn table() -> Vec<Binding> {
             "B receives {text} with the link card above",
             sending::b_receives_with,
             sending::With::CardAbove
+        ),
+        bind!(
+            "B receives {text} with a big link card",
+            sending::b_receives_with,
+            sending::With::BigCard
+        ),
+        bind!(
+            "B receives {text} with a small link card",
+            sending::b_receives_with,
+            sending::With::SmallCard
+        ),
+        bind!("A reads the page of {msg} in the app", sending::reads_page),
+        bind!(
+            "the animation of the reaction {emoji} plays for A",
+            sending::reaction_plays
+        ),
+        bind!("A finds a public post with {text}", sending::finds_public),
+        bind!(
+            "B sees a picture for the poll {text} and for each of its options",
+            sending::b_sees_poll_pictures
         ),
         bind!(
             "B receives {text} with an effect",

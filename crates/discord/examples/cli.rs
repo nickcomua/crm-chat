@@ -540,6 +540,9 @@ fn event_chat(event: &LiveEvent) -> Option<&str> {
 fn print_live_event(event: &LiveEvent) {
     match event {
         LiveEvent::Connection { state } => println!("[connection] {state:?}"),
+        LiveEvent::Interaction { nonce, outcome } => {
+            println!("[interaction] {nonce}: {outcome:?}");
+        }
         LiveEvent::Message {
             chat_id,
             topic_id,

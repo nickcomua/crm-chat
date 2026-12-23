@@ -74,6 +74,12 @@ Feature: Polls and quizzes
     When A adds the option "Forest" to the poll "Where to?"
     Then B sees the option "Forest" in the poll "Where to?"
 
+  @needs:groups @needs:pollPhotos
+  Scenario: A poll with pictures
+    Given A and B are in the group "Test group"
+    When A creates a poll "Which one?" with a picture, and one for each of the options "Left, Right", in the group "Test group"
+    Then B sees a picture for the poll "Which one?" and for each of its options within 60 seconds
+
   @needs:groups
   Scenario: Seeing who voted
     Given A and B are in the group "Test group"

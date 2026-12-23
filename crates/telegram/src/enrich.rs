@@ -155,6 +155,14 @@ async fn enrich_one(
     let Some(reply) = message.reply.as_mut() else {
         return;
     };
+    if reply.message_id.is_empty() {
+        // Its chat is not to be seen from here: only whose it was.
+        if reply.sender.starts_with("user:") || reply.sender.starts_with("chat:") {
+            reply.sender = names.of(&reply.sender, client_id).await;
+        }
+        reply.text = quote_text(&reply.text);
+        return;
+    }
     if reply.chat_id.is_empty() {
         if let Some((sender, text)) = known.get(&reply.message_id) {
             if reply.sender.is_empty() {

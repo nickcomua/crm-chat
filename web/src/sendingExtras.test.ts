@@ -14,12 +14,16 @@ import { PressBotButton, RunBotCommand, commandIn } from './bots'
 import { MarkTask } from './cardsView'
 import type { ChatLine, StoredFace } from './chatFace'
 import { SetMessagePinned } from './commands'
+import { EmojiField } from './emojiField'
 import type { Extras, ExtrasState } from './extrasSchema'
 import { FindDay, FindMessages, dayStart, queryOf } from './finder'
 import type { FinderAsk } from './finderSchema'
+import { SwipeGestures } from './gestures'
 import { LoadLinkCard, firstLink } from './linkCard'
 import { App, Message, type Model, initialModel } from './main'
 import { LoadPins, PinWithNotice, UnpinAll } from './pins'
+import { RecordButton } from './recordButton'
+import { ReplaceMedia } from './replaceMedia'
 import { LoadRoster } from './roster'
 import { sendOptionsArg } from './sendOptions'
 
@@ -396,6 +400,40 @@ test('a page is read in the app, its parts unfold', () => {
       .expect(reader)
       .toBeAbsent()
     expect(LoadArticle).toBeDefined()
+  }).pipe(Effect.scoped, Effect.runSync)
+})
+
+test('a message whose picture is being replaced shows it is on its way', () => {
+  const id = '1048576'
+  const at = { chatId: 'a:1', messageId: id }
+  const mine = { ...line(id, 'A picture'), mine: true }
+  const marks = (model: Model) =>
+    Effect.gen(function* () {
+      const s = yield* HtmlScene.make(App, {})
+      s.given(model)
+        .expectMount(SwipeGestures({ back: true, reply: true }))
+        .expectMount(EmojiField({ text: '' }))
+        .expectMount(RecordButton({}))
+        .expect(HtmlLocator.role('img', { name: 'Sending' }))
+        .toHaveCount(model.replacing.length)
+    }).pipe(Effect.scoped, Effect.runSync)
+  Effect.gen(function* () {
+    const s = yield* Story.make(App, {})
+    s.given(open([mine])).send(
+      Message.ChoseReplacement({
+        ...at,
+        files: [new File(['x'], 'b.png', { type: 'image/png' })],
+      }),
+    )
+    expect(s.model.replacing).toEqual([`a:1/${id}`])
+    marks(s.model)
+    s.resolve(
+      ReplaceMedia,
+      Message.FailedReplaceMedia({ ...at, error: 'Not allowed' }),
+    )
+    expect(s.model.replacing).toEqual([])
+    expect(s.model.notice).toBe('Not allowed')
+    marks(s.model)
   }).pipe(Effect.scoped, Effect.runSync)
 })
 

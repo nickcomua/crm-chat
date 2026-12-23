@@ -47,8 +47,7 @@ Feature: Voice messages as text, on this device
   Scenario: Reading is stopped
     Given A has downloaded "English"
     When B sends a voice message of 3 seconds
-    And A asks for the text of B's last voice message
-    And A stops the reading
+    And A asks for the text of B's last voice message and stops the reading
     Then B's last voice message shows no text
 
   @shell:desktop
