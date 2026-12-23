@@ -1325,7 +1325,7 @@ pub async fn opens_link(w: &mut World, a: Args, which: Link) -> Result<()> {
         // only until something else is posted.
         Link::Post => newest_post_link(w, a.text(0)).await.or(links.post),
         Link::Invite => links.invite,
-        Link::Broken => Some(w.run.config.broken_invite()),
+        Link::Broken => Some(w.run.config.broken_invite(joining.link_hosts())),
     }
     .ok_or_else(|| anyhow!("no {which:?} link to {:?} in the configuration", a.text(0)))?;
     w.link = Some(

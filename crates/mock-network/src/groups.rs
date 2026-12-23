@@ -83,6 +83,23 @@ impl ChatData {
     }
 }
 
+/// An admin's rights where they are not chosen one by one.
+const EVERY_RIGHT: [AdminRight; 6] = [
+    AdminRight::ChangeInfo,
+    AdminRight::DeleteMessages,
+    AdminRight::Invite,
+    AdminRight::Ban,
+    AdminRight::Pin,
+    AdminRight::AddAdmins,
+];
+
+/// What plain members may be refused where writing is one right.
+const WHOLE: [MemberRight; 3] = [
+    MemberRight::Text,
+    MemberRight::Invite,
+    MemberRight::ChangeInfo,
+];
+
 /// `b` of `user:b`, as the trait names people.
 fn user_of(user: &str) -> &str {
     user.strip_prefix("user:").unwrap_or(user)
@@ -210,7 +227,41 @@ impl Moderation for MockNetwork {
         self.has(v::GROUP_RULES)
     }
 
+    fn slows(&self) -> bool {
+        self.has(v::SLOW_MODE)
+    }
+
+    fn refuses_kinds(&self) -> bool {
+        self.has(v::KIND_RIGHTS)
+    }
+
+    fn limits_members(&self) -> bool {
+        self.has(v::LIMIT_MEMBERS)
+    }
+
+    fn chooses_rights(&self) -> bool {
+        self.has(v::ADMIN_RIGHTS)
+    }
+
+    fn tags_members(&self) -> bool {
+        self.has(v::MEMBER_TAGS)
+    }
+
+    fn logs_admins(&self) -> bool {
+        self.has(v::ADMIN_LOG)
+    }
+
     async fn set_role(&self, id: &str, chat_id: &str, user: &str, role: Role) -> Result<()> {
+        let limits = matches!(role, Role::Restricted { .. } | Role::Banned { .. });
+        if limits && !self.limits_members() {
+            return Err(Error::unsupported("limitMembers"));
+        }
+        let role = match role {
+            Role::Admin { .. } if !self.chooses_rights() => Role::Admin {
+                rights: EVERY_RIGHT.to_vec(),
+            },
+            role => role,
+        };
         let right = match role {
             Role::Owner | Role::Admin { .. } => AdminRight::AddAdmins,
             _ => AdminRight::Ban,
@@ -244,13 +295,27 @@ impl Moderation for MockNetwork {
             Ok(GroupRules {
                 refused: rights.refused.clone(),
                 slow: rights.slow,
+                choices: if self.refuses_kinds() {
+                    Vec::new()
+                } else {
+                    WHOLE.to_vec()
+                },
             })
         })
     }
 
     async fn set_refused(&self, id: &str, chat_id: &str, refused: &[MemberRight]) -> Result<()> {
+        let mut refused = refused.to_vec();
+        if !self.refuses_kinds() {
+            // Writing is allowed or not, as a whole.
+            let quiet = refused.contains(&MemberRight::Text);
+            refused.retain(|right| WHOLE[1..].contains(right));
+            if quiet {
+                refused.extend(MemberRight::SENDING);
+            }
+        }
         self.as_admin(id, chat_id, AdminRight::Ban, |state, key| {
-            state.chat_mut(key)?.rights.refused = refused.to_vec();
+            state.chat_mut(key)?.rights.refused = refused;
             state.rights_changed(key);
             Ok(())
         })?;
@@ -258,6 +323,9 @@ impl Moderation for MockNetwork {
     }
 
     async fn set_slow_mode(&self, id: &str, chat_id: &str, seconds: i32) -> Result<()> {
+        if !self.slows() {
+            return Err(Error::unsupported("slowMode"));
+        }
         self.as_admin(id, chat_id, AdminRight::Ban, |state, key| {
             state.chat_mut(key)?.rights.slow = seconds.max(0);
             state.rights_changed(key);
@@ -267,10 +335,16 @@ impl Moderation for MockNetwork {
     }
 
     async fn set_tag(&self, id: &str, chat_id: &str, user: &str, tag: &str) -> Result<()> {
+        if !self.tags_members() {
+            return Err(Error::unsupported("setTag"));
+        }
         self.tag(id, chat_id, user, tag)
     }
 
     async fn admin_log(&self, id: &str, chat_id: &str, next: Option<&str>) -> Result<AdminLog> {
+        if !self.logs_admins() {
+            return Err(Error::unsupported("adminLog"));
+        }
         self.done_lately(id, chat_id, next)
     }
 }

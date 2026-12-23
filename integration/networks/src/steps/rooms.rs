@@ -38,7 +38,6 @@ fn runs(w: &World) -> Result<&dyn Moderation> {
     has(w.a.moderation(), "moderation")
 }
 
-
 fn group(a: &Args, at: usize) -> ChatRef {
     ChatRef::Group(a.text(at).to_owned())
 }
@@ -110,20 +109,21 @@ pub async fn counts(w: &mut World, a: Args) -> Result<()> {
     })
 }
 
-/// B is there as a member, or as an admin with these words beside the name.
-pub async fn b_is(w: &mut World, a: Args, admin: bool) -> Result<()> {
-    let tag = admin.then(|| a.text(1).to_owned());
-    b_has_role(w, &group(&a, 0), admin, tag.as_deref()).await
+/// What B is to be in a group.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum As {
+    Member,
+    Admin,
+    /// An admin with words beside the name.
+    Called,
 }
 
-pub async fn b_is_admin(w: &mut World, a: Args) -> Result<()> {
-    b_has_role(w, &group(&a, 0), true, None).await
-}
-
-async fn b_has_role(w: &World, chat: &ChatRef, admin: bool, tag: Option<&str>) -> Result<()> {
+pub async fn b_is(w: &mut World, a: Args, wanted: As) -> Result<()> {
+    let admin = wanted != As::Member;
+    let chat = group(&a, 0);
     let user = b_user(w).await?;
     eventually!(HEARD, {
-        let known = members(w, chat).await?;
+        let known = members(w, &chat).await?;
         let b = known
             .iter()
             .find(|member| is_b(w, member, &user))
@@ -134,7 +134,7 @@ async fn b_has_role(w: &World, chat: &ChatRef, admin: bool, tag: Option<&str>) -
             b.role
         );
         ensure!(
-            tag.is_none_or(|tag| b.tag == tag),
+            wanted != As::Called || b.tag == a.text(1),
             "B is called {:?}",
             b.tag
         );
@@ -159,20 +159,19 @@ async fn set_role(w: &World, chat: &ChatRef, role: Role) -> Result<()> {
     Ok(runs(w)?.set_role(&w.aid, &id, &user, role).await?)
 }
 
-pub async fn makes_admin(w: &mut World, a: Args) -> Result<()> {
+pub async fn makes_admin(w: &mut World, a: Args, called: bool) -> Result<()> {
     let chat = group(&a, 0);
     let rights = vec![AdminRight::Pin, AdminRight::Invite];
     set_role(w, &chat, Role::Admin { rights }).await?;
+    if !called {
+        return Ok(());
+    }
     let user = b_user(w).await?;
     let id = w.a_chat(&chat).await?;
     runs(w)?.set_tag(&w.aid, &id, &user, a.text(1)).await?;
     Ok(())
 }
 
-pub async fn makes_some_admin(w: &mut World, a: Args) -> Result<()> {
-    let rights = vec![AdminRight::Pin, AdminRight::Invite];
-    set_role(w, &group(&a, 0), Role::Admin { rights }).await
-}
 
 pub async fn makes_plain(w: &mut World, a: Args) -> Result<()> {
     set_role(w, &group(&a, 0), Role::Member).await
@@ -248,6 +247,15 @@ fn link(w: &World) -> Result<String> {
     link.ok_or_else(|| anyhow!("A made no invite link in this scenario"))
 }
 
+/// A opens the group's own link, as one it was sent.
+pub async fn opens_link(w: &mut World, a: Args) -> Result<()> {
+    let id = w.a_chat(&group(&a, 0)).await?;
+    let link = joins(w)?.invite_link(&w.aid, &id).await?;
+    let opened = joins(w)?.open_link(&w.aid, &link).await;
+    w.link = Some(opened.map_err(|error| error.to_string()));
+    Ok(())
+}
+
 pub async fn b_asks(w: &mut World, _: Args) -> Result<()> {
     let link = link(w)?;
     let joined = has(w.b_other.network.joining(), "join")?
@@ -307,12 +315,13 @@ pub async fn link_ended(w: &mut World, a: Args) -> Result<()> {
     })
 }
 
-pub async fn clears(w: &mut World, a: Args) -> Result<()> {
+pub async fn clears(w: &mut World, a: Args, everyone: bool) -> Result<()> {
     let id = w.a_chat(&group(&a, 0)).await?;
     let clears = has(w.a.clears_history(), "clearHistory")?;
     let rule = clears.clear_rule(&w.aid, &id).await?;
-    ensure!(rule.everyone, "A may not clear it for everyone: {rule:?}");
-    clears.clear_history(&w.aid, &id, 0, 0, true).await?;
+    let may = if everyone { rule.everyone } else { rule.own };
+    ensure!(may, "A may not clear it (everyone: {everyone}): {rule:?}");
+    clears.clear_history(&w.aid, &id, 0, 0, everyone).await?;
     Ok(())
 }
 

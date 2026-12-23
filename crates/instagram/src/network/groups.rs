@@ -46,6 +46,30 @@ impl Moderation for Accounts {
         false
     }
 
+    fn slows(&self) -> bool {
+        false
+    }
+
+    fn refuses_kinds(&self) -> bool {
+        false
+    }
+
+    fn limits_members(&self) -> bool {
+        false
+    }
+
+    fn chooses_rights(&self) -> bool {
+        false
+    }
+
+    fn tags_members(&self) -> bool {
+        false
+    }
+
+    fn logs_admins(&self) -> bool {
+        false
+    }
+
     async fn set_role(&self, id: &str, chat_id: &str, user: &str, role: Role) -> Result<()> {
         Ok(Accounts::set_role(self, id, chat_id, user, role).await?)
     }

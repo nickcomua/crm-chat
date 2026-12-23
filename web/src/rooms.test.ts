@@ -17,12 +17,12 @@ import { RecordButton } from './recordButton'
 import {
   ChangeRoom,
   LoadRoom,
-  lookedAfter,
   OrderPinned,
   birthdayLabel,
   dayEdge,
   folderRules,
   headcount,
+  lookedAfter,
   noRooms,
   pinnedBeside,
   placed,

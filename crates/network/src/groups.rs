@@ -24,13 +24,6 @@ pub trait WriteRules: MaybeSendSync {
 #[cfg_attr(not(target_os = "emscripten"), async_trait)]
 #[cfg_attr(target_os = "emscripten", async_trait(?Send))]
 pub trait Moderation: MaybeSendSync {
-    /// Whether there is more to it than admins and who is in it: members
-    /// limited or banned, admins with some rights only, rules, slow mode and
-    /// a log (`groupRules`). Without it [`set_role`](Self::set_role) takes
-    /// an admin, a plain member and `Role::Left`, and refuses the rest.
-    fn rules(&self) -> bool {
-        true
-    }
 
     /// Makes `user` an admin, a plain member again, limited or banned;
     /// `Role::Left` removes someone who may come back.
@@ -46,6 +39,50 @@ pub trait Moderation: MaybeSendSync {
     /// Seconds between two messages of a plain member; 0 turns it off. The
     /// network may take only some numbers.
     async fn set_slow_mode(&self, id: &str, chat_id: &str, seconds: i32) -> Result<()>;
+
+    /// Whether admins say what plain members may do (`groupRules`):
+    /// [`group_rules`](Self::group_rules) and
+    /// [`set_refused`](Self::set_refused). By default they do.
+    fn rules(&self) -> bool {
+        true
+    }
+
+    /// Whether there is a slow mode (`slowMode`). By default there is.
+    fn slows(&self) -> bool {
+        true
+    }
+
+    /// Whether plain members can be refused one kind of message and left
+    /// the others (`kindRights`); otherwise they write or they do not. By
+    /// default they can.
+    fn refuses_kinds(&self) -> bool {
+        true
+    }
+
+    /// Whether one member can be limited, or kept out for good
+    /// (`limitMembers`): `Role::Restricted` and `Role::Banned`. By default
+    /// they can.
+    fn limits_members(&self) -> bool {
+        true
+    }
+
+    /// Whether what an admin may do is chosen for each of them
+    /// (`adminRights`). By default it is.
+    fn chooses_rights(&self) -> bool {
+        true
+    }
+
+    /// Whether [`set_tag`](Self::set_tag) works (`memberTags`). By default
+    /// it does.
+    fn tags_members(&self) -> bool {
+        true
+    }
+
+    /// Whether [`admin_log`](Self::admin_log) works (`adminLog`). By
+    /// default it does.
+    fn logs_admins(&self) -> bool {
+        true
+    }
 
     /// The words beside a member's name; "" removes them. By default
     /// unsupported.

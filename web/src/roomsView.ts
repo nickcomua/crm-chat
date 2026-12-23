@@ -31,6 +31,7 @@ import {
   isRoom,
   may,
   placed,
+  rightsToChoose,
   runs,
   submission,
   viewTitle,
@@ -321,7 +322,7 @@ const membersView = (
             ([filter]) =>
               filter === 'All' ||
               filter === 'Admins' ||
-              canInChat(model, panel.chatId, 'groupRules'),
+              canInChat(model, panel.chatId, 'limitMembers'),
           ).map(([filter, label]) =>
             h.button
               .key(filter)
@@ -369,11 +370,11 @@ const memberView = (
   }
   const channel = kindIn(model, chatId) === 'Channel'
   const role = field(panel, 'role')
-  const rules = canInChat(model, chatId, 'groupRules')
+
   const roles: ReadonlyArray<readonly [string, string]> = [
     ['Member', channel ? 'Subscriber' : 'Member'],
     ...(may(model, chatId, 'AddAdmins') ? [['Admin', 'Admin'] as const] : []),
-    ...(rules && may(model, chatId, 'Ban')
+    ...(may(model, chatId, 'Ban') && canInChat(model, chatId, 'limitMembers')
       ? [
           ...(channel ? [] : [['Restricted', 'Restricted'] as const]),
           ['Banned', 'Banned'] as const,
@@ -398,7 +399,7 @@ const memberView = (
         named(member.user.name, roleWords[member.role._tag], h),
       ),
     select(panel, 'role', 'What they are here', roles, h),
-    rules && role === 'Admin'
+    role === 'Admin' && canInChat(model, chatId, 'adminRights')
       ? ticks(
           panel,
           'What this admin may do',
@@ -416,9 +417,10 @@ const memberView = (
     role === 'Restricted' || role === 'Banned'
       ? select(panel, 'span', 'For how long', SPANS, h)
       : null,
-    !rules ||
+
     channel ||
     role === 'Banned' ||
+    !canInChat(model, chatId, 'memberTags') ||
     !(may(model, chatId, 'Tags') || role === 'Admin')
       ? null
       : text(panel, 'tag', 'Tag beside the name', h),
@@ -486,33 +488,55 @@ const editView = (
   ]
 }
 
-const permissionsView = (panel: RoomPanel, h: H): ReadonlyArray<Child> => [
-  ticks(panel, 'What members may do', MEMBER_RIGHTS, h),
-  select(panel, 'slow', 'Slow mode: between two messages of one', SLOW, h),
+const permissionsView = (
+  model: Model,
+  panel: RoomPanel,
+  h: H,
+): ReadonlyArray<Child> => [
+  ticks(panel, 'What members may do', rightsToChoose(panel), h),
+  canInChat(model, panel.chatId, 'slowMode')
+    ? select(panel, 'slow', 'Slow mode: between two messages of one', SLOW, h)
+    : null,
   submit(panel, 'Save', h),
 ]
 
 // Coming in.
 
-const linkFacts = (link: RoomPanel['links'][number]): string =>
+const linkFacts = (link: RoomPanel['links'][number], many: boolean): string =>
   [
-    link.main ? 'the lasting link' : link.name,
+    !many ? '' : link.main ? 'the lasting link' : link.name,
     link.ended ? 'ended' : link.expires > 0 ? `ends ${day(link.expires)}` : '',
-    link.limit > 0 ? `${link.used} of ${link.limit} came` : `${link.used} came`,
-    link.asks ? 'an admin lets each in' : '',
+    !many
+      ? ''
+      : link.limit > 0
+        ? `${link.used} of ${link.limit} came`
+        : `${link.used} came`,
+    link.asks
+      ? 'an admin lets each in'
+      : many
+        ? ''
+        : 'everyone with it comes in',
   ]
     .filter(part => part !== '')
     .join(' · ')
 
-const linksView = (panel: RoomPanel, h: H): ReadonlyArray<Child> => {
+const linksView = (
+  model: Model,
+  panel: RoomPanel,
+  h: H,
+): ReadonlyArray<Child> => {
   const { chatId } = panel
+  // Otherwise there is one, which can only be made anew.
+  const many = canInChat(model, chatId, 'manyLinks')
   return [
-    button(
-      'New link',
-      Message.OpenedRoom({ view: 'link', chatId }),
-      h,
-      `${textButton} self-start`,
-    ),
+    many
+      ? button(
+          'New link',
+          Message.OpenedRoom({ view: 'link', chatId }),
+          h,
+          `${textButton} self-start`,
+        )
+      : null,
     h.ul
       .key('list')
       .class(listClass)
@@ -529,10 +553,10 @@ const linksView = (panel: RoomPanel, h: H): ReadonlyArray<Child> => {
                 .children(link.link),
               h.span
                 .class('text-[13px] text-tg-muted')
-                .children(linkFacts(link)),
+                .children(linkFacts(link, many)),
               h.span.class('flex gap-1').children(
                 button('Copy', Message.CopiedRoomLink({ link: link.link }), h),
-                link.ended || link.main
+                link.ended || (link.main && many)
                   ? null
                   : button(
                       'Change',
@@ -546,7 +570,7 @@ const linksView = (panel: RoomPanel, h: H): ReadonlyArray<Child> => {
                 link.ended
                   ? null
                   : button(
-                      'End',
+                      many ? 'End' : 'Make another',
                       Message.PressedRoom({
                         calls: [
                           {
@@ -567,29 +591,39 @@ const linksView = (panel: RoomPanel, h: H): ReadonlyArray<Child> => {
   ]
 }
 
-const linkView = (panel: RoomPanel, h: H): ReadonlyArray<Child> => [
-  text(panel, 'name', 'Name (only admins see it)', h),
-  select(
-    panel,
-    'span',
-    'Ends after',
-    [
-      ...(Number(field(panel, 'expires')) > 0
-        ? [
-            [
-              'kept',
-              `As it is: ${day(Number(field(panel, 'expires')))}`,
-            ] as const,
-          ]
-        : []),
-      ...SPANS.map(([value, words]) =>
-        value === '0' ? ([value, 'Never'] as const) : ([value, words] as const),
-      ),
-    ],
-    h,
-  ),
+const linkView = (
+  model: Model,
+  panel: RoomPanel,
+  h: H,
+): ReadonlyArray<Child> => [
+  ...(canInChat(model, panel.chatId, 'manyLinks')
+    ? [
+        text(panel, 'name', 'Name (only admins see it)', h),
+        select(
+          panel,
+          'span',
+          'Ends after',
+          [
+            ...(Number(field(panel, 'expires')) > 0
+              ? [
+                  [
+                    'kept',
+                    `As it is: ${day(Number(field(panel, 'expires')))}`,
+                  ] as const,
+                ]
+              : []),
+            ...SPANS.map(([value, words]) =>
+              value === '0'
+                ? ([value, 'Never'] as const)
+                : ([value, words] as const),
+            ),
+          ],
+          h,
+        ),
+      ]
+    : []),
   ticks(panel, 'Coming in', [['asks', 'An admin lets each one in']], h),
-  panel.picks.includes('asks')
+  panel.picks.includes('asks') || !canInChat(model, panel.chatId, 'manyLinks')
     ? null
     : text(panel, 'limit', 'How many may come (0: any number)', h, {
         type: 'number',
@@ -1010,11 +1044,11 @@ const body = (model: Model, panel: RoomPanel, h: H): ReadonlyArray<Child> => {
     case 'edit':
       return editView(model, panel, h)
     case 'permissions':
-      return permissionsView(panel, h)
+      return permissionsView(model, panel, h)
     case 'links':
-      return linksView(panel, h)
+      return linksView(model, panel, h)
     case 'link':
-      return linkView(panel, h)
+      return linkView(model, panel, h)
     case 'asks':
       return asksView(panel, h)
     case 'log':
@@ -1149,11 +1183,7 @@ export const profileRooms = (model: Model, chat: Chat, h: H) => {
       viewTitle.asks,
       group && offers('inviteLinks') && may(model, chatId, 'Invite'),
     ],
-    [
-      'log',
-      viewTitle.log,
-      group && offers('groupRules') && runs(model, chatId),
-    ],
+    ['log', viewTitle.log, group && offers('adminLog') && runs(model, chatId)],
     [
       'common',
       `Groups in common${(info?.common ?? 0) > 0 ? `: ${info?.common}` : ''}`,

@@ -65,6 +65,8 @@ pub const COMMANDS: &[&str] = &[
     "set_privacy",
     "blocked",
     "unblock",
+    "new_chat_timer",
+    "set_new_chat_timer",
     "storage",
     "clear_storage",
     "start_secret_chat",
@@ -104,6 +106,8 @@ pub const COMMANDS: &[&str] = &[
     "chat_keyboard",
     "start_bot",
     "read_by",
+    "set_starred",
+    "starred",
     "link_card",
     "mark_task",
     "add_task",
@@ -213,6 +217,10 @@ async fn call(n: &dyn Network, command: &str, a: &Args<'_>) -> Result<Value> {
     let details = || has(n.own_profile(), v::OWN_DETAILS);
     let privacy = || has(n.privacy_rules(), v::PRIVACY);
     let blocked = || has(n.blocked_list(), v::BLOCKED_LIST);
+    let timers = || {
+        let auto = n.auto_delete().filter(|auto| auto.new_chats());
+        has(auto, v::NEW_CHAT_TIMER)
+    };
     let storage = || has(n.storage_use(), v::STORAGE);
     let secret = || has(n.secret_chats(), v::SECRET_CHATS);
     let proxies = || has(n.through_proxies(), v::PROXY);
@@ -272,6 +280,12 @@ async fn call(n: &dyn Network, command: &str, a: &Args<'_>) -> Result<Value> {
                 .await?,
         ),
         "unblock" => json(blocked()?.unblock(&a.id()?, &a.text("user")?).await?),
+        "new_chat_timer" => json(timers()?.new_chat_timer(&a.id()?).await?),
+        "set_new_chat_timer" => json(
+            timers()?
+                .set_new_chat_timer(&a.id()?, a.req("seconds")?)
+                .await?,
+        ),
         "storage" => json(storage()?.storage(&a.id()?).await?),
         "clear_storage" => json(
             storage()?
@@ -430,6 +444,12 @@ async fn call(n: &dyn Network, command: &str, a: &Args<'_>) -> Result<Value> {
                 .read_by(&a.id()?, &a.chat()?, &a.message()?)
                 .await?,
         ),
+        "set_starred" => json(
+            has(n.stars(), v::STAR_MESSAGES)?
+                .set_starred(&a.id()?, &a.chat()?, &a.message()?, a.req("starred")?)
+                .await?,
+        ),
+        "starred" => json(has(n.stars(), v::STAR_MESSAGES)?.starred(&a.id()?).await?),
         "link_card" => json(
             has(n.link_cards(), v::LINK_CARD)?
                 .link_card(
@@ -932,6 +952,7 @@ mod tests {
             "topicId": 1,
             "closed": true,
             "pinned": true,
+            "starred": true,
             "muted": true,
             "fromChatId": "a:b",
             "toChatId": "a:c",

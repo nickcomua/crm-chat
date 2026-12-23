@@ -63,6 +63,17 @@ async fn newest(w: &World) -> Result<Message> {
 
 pub async fn b_sees(w: &mut World, a: Args, got: Got) -> Result<()> {
     eventually!(a.bound(), {
+        // B's account may be on linked devices alone, which get no picture.
+        if let Got::Once = got {
+            let told = w.b_messages(&ChatRef::Direct).await?;
+            if told.iter().any(|m| {
+                !m.outgoing
+                    && m.date >= w.started
+                    && m.text == crm_chat_network::vocabulary::VIEW_ONCE_ON_PHONE
+            }) {
+                return Ok(());
+            }
+        }
         let found = newest(w).await?;
         let media = found.media.clone().ok_or_else(|| anyhow!("no file"))?;
         let after = media.destruct.as_ref().map(|d| d.after);
@@ -354,6 +365,36 @@ pub async fn pinned_are(w: &mut World, a: Args) -> Result<()> {
                     .zip(&wanted)
                     .all(|(text, wanted)| w.is(text, wanted)),
             "pinned: {texts:?}"
+        );
+        Ok(())
+    })
+}
+
+fn stars_of(w: &World) -> Result<&dyn crm_chat_network::Stars> {
+    w.a.stars()
+        .ok_or_else(|| anyhow!("the network has no starMessages"))
+}
+
+pub async fn stars(w: &mut World, a: Args, starred: bool) -> Result<()> {
+    let (chat, found) = w.find_arrived(&a.msg(0)?).await?;
+    stars_of(w)?
+        .set_starred(&w.aid, &chat, &found.id, starred)
+        .await?;
+    // The message itself says so too.
+    eventually!(a.bound(), {
+        let now = w.find_arrived(&a.msg(0)?).await?.1;
+        ensure!(now.extras.is_some_and(|e| e.starred) == starred, "not yet");
+        Ok(())
+    })
+}
+
+pub async fn starred(w: &mut World, a: Args, there: bool) -> Result<()> {
+    eventually!(a.bound(), {
+        let found = stars_of(w)?.starred(&w.aid).await?;
+        ensure!(
+            found.iter().any(|one| w.is(&one.message.text, a.text(0))) == there,
+            "{} starred messages",
+            found.len()
         );
         Ok(())
     })

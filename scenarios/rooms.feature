@@ -15,7 +15,7 @@ Feature: Looking after groups, channels and folders
     And B is a member of the group "Own group"
 
   @needs:groupAdmin @needs:members @needs:moderation
-  Scenario: B is an admin for a while and then put out
+  Scenario: B becomes an admin, a member again, and is removed
     Given A has the group "Own group" of its own with B in it
     When A makes B an admin of the group "Own group"
     Then B is an admin of the group "Own group"
@@ -24,16 +24,15 @@ Feature: Looking after groups, channels and folders
     When A removes B from the group "Own group"
     Then B is not in the group "Own group"
 
-  @needs:groupAdmin @needs:members @needs:groupRules
-  Scenario: B becomes an admin, a member again, and is removed
+
+  @needs:groupAdmin @needs:members @needs:moderation @needs:memberTags @needs:adminLog
+  Scenario: An admin has words beside the name, and what admins do is told
     Given A has the group "Own group" of its own with B in it
     When A makes B an admin of the group "Own group" called "cook"
     Then B is an admin of the group "Own group" called "cook"
     And the recent actions in the group "Own group" name B
     When A makes B a plain member of the group "Own group"
     Then B is a member of the group "Own group"
-    When A removes B from the group "Own group"
-    Then B is not in the group "Own group"
 
   @needs:groupAdmin @needs:editChat
   Scenario: A group gets another name
@@ -43,7 +42,7 @@ Feature: Looking after groups, channels and folders
     When A takes "Renamed" off the name of the group "Own group"
     Then B sees the group "Own group" by its old name
 
-  @needs:groupAdmin @needs:members @needs:moderation @needs:inviteLinks @needs:join
+  @needs:groupAdmin @needs:members @needs:moderation @needs:inviteLinks @needs:invites
   Scenario: An admin lets in who came by an invite link
     Given A has the group "Own group" of its own with B in it
     When A removes B from the group "Own group"
@@ -55,13 +54,28 @@ Feature: Looking after groups, channels and folders
     When A ends that invite link of the group "Own group"
     Then that invite link of the group "Own group" has ended
 
-  @needs:groupAdmin @needs:clearHistory
+  @needs:groupAdmin @needs:inviteLinks @needs:invites
+  Scenario: A link into a group says where it leads
+    Given A has the group "Own group" of its own with B in it
+    When A opens the invite link to the group "Own group"
+    Then A is shown the title "Own group" and its member count
+
+  @needs:groupAdmin @needs:clearHistory @needs:clearForAll
   Scenario: A group's history is cleared for everyone
     Given A has the group "Own group" of its own with B in it
     When A sends "soon cleared" to the group "Own group"
     Then B receives "soon cleared" in the group "Own group"
     When A clears the history of the group "Own group" for everyone
     Then neither A nor B has "soon cleared" in the group "Own group"
+
+  @needs:groupAdmin @needs:clearHistory
+  Scenario: A group is emptied for A alone and stays in the list
+    Given A makes a group "Emptied by A" with B
+    When A sends "gone for A" to the group "Emptied by A"
+    Then B receives "gone for A" in the group "Emptied by A"
+    When A clears the history of the group "Emptied by A"
+    Then "gone for A" is gone from the group "Emptied by A"
+    And the group "Emptied by A" is in the chat list
 
   @needs:forums @needs:manageTopics
   Scenario: A forum's topic is made, renamed, pinned and closed

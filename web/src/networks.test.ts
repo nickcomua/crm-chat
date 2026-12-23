@@ -25,6 +25,7 @@ import {
 import {
   NETWORKS,
   accountOfChat,
+  autoDeleteTimes,
   can,
   canHere,
   networkTab,
@@ -154,6 +155,22 @@ describe('the network table', () => {
         ),
       ).toBe(true)
     }).pipe(Effect.scoped, Effect.runSync)
+  })
+
+  test('Auto-delete offers the times the network has', () => {
+    const reported = [
+      {
+        network: 'whatsapp' as const,
+        features: ['autoDelete' as const],
+        autoDeleteTimes: [86_400, 604_800, 7_776_000],
+      },
+    ]
+    expect(autoDeleteTimes('whatsapp', reported)).toEqual([
+      0, 86_400, 604_800, 7_776_000,
+    ])
+    expect(autoDeleteTimes('telegram', reported)).toEqual([
+      0, 86_400, 604_800, 2_678_400,
+    ])
   })
 
   test('a chat belongs to the account its id is namespaced by', () => {

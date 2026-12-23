@@ -5,7 +5,9 @@
 use std::sync::Arc;
 
 use crm_chat_core::ServiceEvent;
-use whatsapp_rust::prelude::{Client, Event, InboundMessage, Jid};
+use whatsapp_rust::prelude::{Client, Event, Jid};
+use whatsapp_rust::types::events::UnavailableType;
+use whatsapp_rust::types::message::MessageInfo;
 use whatsapp_rust::types::presence::{ChatActivity, PresenceStatus, ReceiptType};
 use whatsapp_rust::wacore::stanza::groups::GroupNotificationAction;
 use whatsapp_rust::waproto::codec;
@@ -186,9 +188,16 @@ pub fn apply(inner: &Arc<Inner>, client: &Arc<Client>, event: &Event) -> Result<
     match event {
         Event::Messages(batch) => {
             for inbound in batch.iter() {
-                on_message(inner, client, inbound)?;
+                on_message(inner, client, &inbound.info, &inbound.message)?;
             }
             Ok(())
+        }
+        // To be seen once: WhatsApp gave it to the phone alone. It is told
+        // of, so that nobody waits for it here.
+        Event::UndecryptableMessage(kept)
+            if kept.is_unavailable && kept.unavailable_type == UnavailableType::ViewOnce =>
+        {
+            on_message(inner, client, &kept.info, &crate::albums::on_phone_only())
         }
         Event::Receipt(receipt) => {
             inner.heard_from(&receipt.source, receipt.timestamp.as_secs());
@@ -208,6 +217,18 @@ pub fn apply(inner: &Arc<Inner>, client: &Arc<Client>, event: &Event) -> Result<
                 ReceiptType::Delivered | ReceiptType::Inactive => Receipt::Delivered,
                 ReceiptType::Read => Receipt::Read,
                 ReceiptType::Played => Receipt::Played,
+                ReceiptType::PlayedSelf => {
+                    let ids: Vec<String> = receipt
+                        .message_ids
+                        .iter()
+                        .map(|id| id.as_str().to_owned())
+                        .collect();
+                    let chat_id = inner
+                        .store
+                        .read(|db| view::chat_key(db, &receipt.source.chat))
+                        .map_err(store_error)?;
+                    return inner.played(&chat_id, &ids);
+                }
                 ReceiptType::ReadSelf => {
                     // Messages this read covers may still be on their way:
                     // the offline queue can hand the receipt over first.
@@ -237,6 +258,11 @@ pub fn apply(inner: &Arc<Inner>, client: &Arc<Client>, event: &Event) -> Result<
                 .store
                 .write(|db| {
                     let chat_id = view::chat_key(db, &receipt.source.chat)?;
+                    if state >= Receipt::Read {
+                        // In a private chat the reader is the chat.
+                        let who = view::chat_key(db, &receipt.source.sender)?;
+                        db.read_by(&chat_id, &ids, &who, receipt.timestamp.as_secs())?;
+                    }
                     let changed = db.raise_receipt(&chat_id, &ids, state)?;
                     Ok((!changed.is_empty()).then_some(Update::Receipt {
                         chat_id,
@@ -400,6 +426,10 @@ pub fn apply(inner: &Arc<Inner>, client: &Arc<Client>, event: &Event) -> Result<
                 crate::stickers::favorite(db, &update.filehash, at, &update.action)
             })
             .map_err(store_error),
+        Event::StarUpdate(star) => {
+            let starred = star.action.starred.unwrap_or(false);
+            crate::stars::keep(inner, &star.chat_jid, &star.message_id, starred)
+        }
         Event::ArchiveUpdate(archive) => {
             let archived = archive.action.archived.unwrap_or(false);
             change_chat(inner, &archive.jid, |chat| chat.archived = archived)
@@ -414,6 +444,21 @@ pub fn apply(inner: &Arc<Inner>, client: &Arc<Client>, event: &Event) -> Result<
                     chat.marked_unread = true;
                 }
             })
+        }
+        Event::ClearChatUpdate(clear) => {
+            let chat_id = inner
+                .store
+                .read(|db| view::chat_key(db, &clear.jid))
+                .map_err(store_error)?;
+            // What it covers; the time it was made where it does not say.
+            let until = clear
+                .action
+                .message_range
+                .as_option()
+                .and_then(|range| range.last_message_timestamp)
+                .filter(|ts| *ts > 0)
+                .map_or(clear.timestamp.as_secs(), crate::timers::seconds);
+            inner.cleared(&chat_id, until, clear.delete_starred)
         }
         Event::DeleteChatUpdate(delete) => {
             let removed = inner
@@ -433,6 +478,52 @@ pub fn apply(inner: &Arc<Inner>, client: &Arc<Client>, event: &Event) -> Result<
             Ok(())
         }
         _ => Ok(()),
+    }
+}
+
+impl Inner {
+    /// This account played messages of others, here or on another device.
+    pub(crate) fn played(&self, chat_id: &str, ids: &[String]) -> Result<(), Error> {
+        let message_ids = self
+            .store
+            .write(|db| db.set_played(chat_id, ids))
+            .map_err(store_error)?;
+        if !message_ids.is_empty() {
+            self.emit(Update::Played {
+                chat_id: chat_id.to_owned(),
+                message_ids,
+            });
+        }
+        Ok(())
+    }
+
+    /// A chat was emptied, here or on another device: its messages up to
+    /// `until` go, but for those kept after someone deleted them, and the
+    /// starred ones unless they go too.
+    pub(crate) fn cleared(&self, chat_id: &str, until: i64, starred: bool) -> Result<(), Error> {
+        let updates = self
+            .store
+            .write(|db| {
+                let Some(mut chat) = db.chat(chat_id)? else {
+                    return Ok(Vec::new());
+                };
+                let gone = db.clear_chat(chat_id, until, starred)?;
+                let left = db.newest_incoming(chat_id, i64::from(chat.unread))?.len();
+                chat.unread = chat.unread.min(u32::try_from(left).unwrap_or(u32::MAX));
+                db.put_chat(&chat)?;
+                let mut updates = vec![Update::Deleted {
+                    chat_id: chat_id.to_owned(),
+                    message_ids: gone,
+                    kept: false,
+                }];
+                updates.extend(chat_update(db, chat_id)?);
+                Ok(updates)
+            })
+            .map_err(store_error)?;
+        for update in updates {
+            self.emit(update);
+        }
+        Ok(())
     }
 }
 
@@ -539,13 +630,13 @@ fn on_activity(
 fn on_message(
     inner: &Arc<Inner>,
     client: &Arc<Client>,
-    inbound: &InboundMessage,
+    info: &MessageInfo,
+    message: &wa::Message,
 ) -> Result<(), Error> {
-    let info = &inbound.info;
     let own = inner.own();
     let chat_jid = ids::bare(&info.source.chat);
     if chat_jid == Jid::status_broadcast() {
-        return crate::people::on_status(inner, inbound);
+        return crate::people::on_status(inner, info, message);
     }
     let Some(kind) = ids::chat_kind(&chat_jid, &own.jids()) else {
         return Ok(());
@@ -603,10 +694,10 @@ fn on_message(
                     .newsletter_server_id
                     .and_then(|server_id| i64::try_from(server_id).ok()),
             };
-            let effect = apply_content(db, &chat_id, kind, &incoming, &inbound.message)?;
+            let effect = apply_content(db, &chat_id, kind, &incoming, message)?;
             let inserted = matches!(effect, Effect::Inserted(_));
             if inserted && matches!(kind, ChatKind::Dialog | ChatKind::Saved) {
-                crate::timers::learn_from(db, &chat_id, &inbound.message, ts)?;
+                crate::timers::learn_from(db, &chat_id, message, ts)?;
             }
             if inserted {
                 if from_me {
@@ -621,7 +712,7 @@ fn on_message(
             let mut changed = false;
             match effect {
                 Effect::Inserted(row) => {
-                    if from_me && polls::creation(&inbound.message).is_some() {
+                    if from_me && polls::creation(message).is_some() {
                         polls::remember_author(db, &chat_id, &row.id, &info.source.sender)?;
                     }
                     updates.push(Update::Message {

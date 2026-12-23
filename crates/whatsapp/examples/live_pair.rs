@@ -21,7 +21,9 @@
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
-use crm_chat_whatsapp::{ChatKind, Connection, MediaKind, Message, Options, Update, WhatsApp};
+use crm_chat_whatsapp::{
+    ChatKind, Connection, MediaKind, Message, Options, Showing, Update, WhatsApp,
+};
 use tokio::sync::mpsc::UnboundedReceiver;
 use tokio::time::Instant;
 
@@ -47,6 +49,9 @@ fn chat_of(update: &Update) -> Option<&str> {
         Update::Edited { chat_id, .. }
         | Update::Poll { chat_id, .. }
         | Update::Pinned { chat_id, .. }
+        | Update::Starred { chat_id, .. }
+        | Update::Rules { chat_id }
+        | Update::Played { chat_id, .. }
         | Update::Deleted { chat_id, .. }
         | Update::Expired { chat_id, .. }
         | Update::Reactions { chat_id, .. }
@@ -125,9 +130,16 @@ fn describe(update: &Update) -> String {
         Update::Edited {
             message_id, text, ..
         } => format!("edited {message_id}: {text}"),
+        Update::Played { message_ids, .. } => format!("played {}", message_ids.join(", ")),
+        Update::Rules { .. } => "what may be written changed".to_owned(),
         Update::Pinned {
             message_id, pinned, ..
         } => format!("pinned {message_id}: {pinned}"),
+        Update::Starred {
+            message_id,
+            starred,
+            ..
+        } => format!("starred {message_id}: {starred}"),
         Update::Poll {
             message_id, poll, ..
         } => format!("{} votes on {message_id}", poll.total),
@@ -582,10 +594,11 @@ impl Pair {
         let chat = sender.guard(&sender.peer.clone());
         let sent = match kind {
             MediaKind::Photo => {
-                sender
-                    .whatsapp
-                    .send_photo(&chat, &path, "crm-chat live test: a photo", None)
-                    .await
+                let showing = Showing {
+                    caption: "crm-chat live test: a photo",
+                    ..Showing::default()
+                };
+                sender.whatsapp.send_photo(&chat, &path, &showing).await
             }
             MediaKind::Voice => {
                 sender

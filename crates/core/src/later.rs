@@ -507,7 +507,13 @@ mod tests {
         later.apply(again, NOW + 64).unwrap();
         assert_eq!(later.take_sends(NOW + 64).len(), 1);
         later.sent(&due[0].id, Ok(()));
-        assert_eq!(later, Later { next_id: 1, ..Later::default() });
+        assert_eq!(
+            later,
+            Later {
+                next_id: 1,
+                ..Later::default()
+            }
+        );
     }
 
     #[test]

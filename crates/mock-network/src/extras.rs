@@ -26,7 +26,9 @@ use crm_chat_core::{
     MediaKind, Message, MessageEffect, PeoplePage, PersonAt, ReadBy, RichLine, SearchQuery,
     SendOptions, Sender, SharedPage, Upload,
 };
-use crm_chat_network::{Articles, Bots, Checklists, Effects, Error, LinkCards, Readers, Result};
+use crm_chat_network::{
+    Articles, Bots, Checklists, Effects, Error, LinkCards, Readers, Result, Stars,
+};
 use serde_json::{json, Value};
 
 use crate::control::{arg_or, place};
@@ -182,6 +184,7 @@ impl State {
         if m.deleted || !chat.members.iter().any(|user| user == who.user) {
             extras.buttons.clear();
         }
+        extras.starred = m.starred && !m.deleted && who.user == A;
         extras.found()
     }
 
@@ -544,6 +547,42 @@ impl Readers for MockNetwork {
                 people: state.readers(&key, message)?,
                 refusal: String::new(),
             })
+        })
+    }
+}
+
+#[async_trait]
+impl Stars for MockNetwork {
+    async fn set_starred(
+        &self,
+        id: &str,
+        chat_id: &str,
+        message: &str,
+        starred: bool,
+    ) -> Result<()> {
+        let (key, _) = self.chat(id, chat_id)?;
+        let message = mid(message)?;
+        self.write(|state| {
+            state.chat_mut(&key)?.msg_mut(message)?.starred = starred;
+            state.tell_extras(&key, message);
+            Ok(())
+        })
+    }
+
+    async fn starred(&self, id: &str) -> Result<Vec<FoundMessage>> {
+        self.read(|state| {
+            Self::signed_in(state, id)?;
+            let who = Who::device(id);
+            let mut found: Vec<FoundMessage> = Vec::new();
+            for chat in state.world.chats.values().filter(|c| state.listed(c, A)) {
+                let starred = chat.messages.iter().filter(|m| m.starred && !m.deleted);
+                found.extend(starred.map(|m| FoundMessage {
+                    chat_id: State::chat_id(who, &chat.key, None),
+                    message: state.view_message(chat, m, who),
+                }));
+            }
+            found.sort_by_key(|x| std::cmp::Reverse(x.message.date));
+            Ok(found)
         })
     }
 }
@@ -953,6 +992,35 @@ mod tests {
         assert!(read.people[0].at > 0);
         let none = readers.read_by(A, "a:b", &second.id).await.expect("asked");
         assert!(none.people.is_empty());
+    }
+
+    #[tokio::test]
+    async fn a_star_is_as_own_and_in_the_list_until_it_is_taken_off() {
+        let world = online("stars").await;
+        world.say("Plain").await;
+        let one = world.say("Star me").await;
+        let stars: &dyn Stars = &world.0;
+        world.events().await;
+        stars
+            .set_starred(A, "a:b", &one.id, true)
+            .await
+            .expect("starred");
+        assert!(world.events().await.iter().any(|event| matches!(
+            event,
+            LiveEvent::Extras { extras: Some(extras), .. } if extras.starred
+        )));
+        let found = stars.starred(A).await.expect("the list");
+        assert_eq!(found.len(), 1);
+        assert_eq!(
+            (found[0].chat_id.as_str(), &found[0].message.id),
+            ("a:b", &one.id)
+        );
+        stars
+            .set_starred(A, "a:b", &one.id, false)
+            .await
+            .expect("off");
+        assert!(stars.starred(A).await.expect("the list").is_empty());
+        assert!(world.last().await.extras.is_none());
     }
 
     #[tokio::test]

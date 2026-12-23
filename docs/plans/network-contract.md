@@ -86,7 +86,7 @@ listed at the end).
      any notification not in it comes down.
 
    `notices` has a default made from the unread chats and their history
-   (today's `desktop/src/notices.rs`), which Telegram overrides with TDLib's
+   (`crates/network/src/notices.rs`), which Telegram overrides with TDLib's
    notification groups. Notification scenarios assert on `NoticeGroup`s in
    the network half and on Android's notifications in the UI half.
 7. **Steps reach the other person (B) through one `Peer` interface**:
@@ -153,8 +153,7 @@ network, shell or page uses it yet; the migration (decision 11) is next.
   (with `WindowCookie` and `BrowserIdentity`).
 - `notices.rs`: notifications made from the chat list, moved from
   `desktop/src/notices.rs` with its tests (`group_of`, `unread`, `group`,
-  `incoming`, `from_chats`, `caught_up`, `after_catching_up`). The desktop
-  copy stays until the shell dispatches through the trait.
+  `incoming`, `from_chats`, `caught_up`, `after_catching_up`).
 - `error.rs`: `Error` and `Result`.
 - `peer.rs` (feature `testing`, also built in the crate's own tests):
   `Peer`, `Conversation`, `PeerView`, and `AccountPeer`, the network half's
@@ -350,6 +349,9 @@ Accessor, then trait, then name. The names in **bold** are the page's
 | `approve_login` | `ApproveLogin` (`confirm_qr`; `this_session` and `end_session`, unsupported by default) | `approveLogin` |
 | `bots` | `Bots` (buttons, the keyboard, the menu, Start) | **`bots`** |
 | `readers` | `Readers` (who read a message, when) | **`readBy`** |
+| `privacy_rules` | `Privacy` (`privacy`, `set_privacy`) | **`privacy`**; `privacyNames` where `names_people` |
+| `blocked_list` | `BlockedList` (`blocked`, `unblock`) | **`blockedList`** |
+| `stars` | `Stars` (`set_starred`, `starred`) | **`starMessages`** |
 | `link_cards` | `LinkCards` (the card before sending) | **`linkCard`**; **`linkCardLayout`** where `layouts` |
 | `checklists` | `Checklists` (`mark_task`, `add_task`) | **`checklists`** |
 | `effects` | `Effects` (`message_effects`, `reaction_animation`) | **`messageEffects`** |
