@@ -24,6 +24,13 @@ are in [telegram-gaps.md](telegram-gaps.md).
 
 - 39: making a checklist. Telegram allows it to Premium accounts only.
 - 40: writing long posts with tables. Premium only.
+- 55: a chat background picture set for both people. The background here is only
+  on this device; the shared one changes what the other person sees, and needs
+  its own upload and question.
+- 61: picture in picture on Android. It is an activity of its own
+  there, not the page's button; the desktop has it.
+- 61: sharing from another app into one topic of a forum. The list offers chats
+  only; a topic needs a second step.
 
 ## Telegram, outside the list
 
