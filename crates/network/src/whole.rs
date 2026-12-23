@@ -31,7 +31,8 @@ pub fn write_newest(path: &Path, newest: impl FnOnce() -> Option<Vec<u8>>) -> io
     let Some(bytes) = newest() else {
         return Ok(());
     };
-    // Another process's writer has a name of its own.
+    // Another process's writer has a name of its own; what a killed one
+    // leaves goes with `clear_leftovers`.
     let mut beside = path.as_os_str().to_owned();
     beside.push(format!(".{}.tmp", std::process::id()));
     let beside = PathBuf::from(beside);
@@ -53,6 +54,46 @@ pub fn write_newest(path: &Path, newest: impl FnOnce() -> Option<Vec<u8>>) -> io
         let _ = std::fs::remove_file(&beside);
     }
     written
+}
+
+/// The file that `name` was to become, when it is one of the names
+/// [`write_newest`] gives its temporary files.
+fn meant_for(name: &str) -> Option<&str> {
+    let (file, process) = name.strip_suffix(".tmp")?.rsplit_once('.')?;
+    let ours = !file.is_empty()
+        && !process.is_empty()
+        && process.bytes().all(|byte| byte.is_ascii_digit());
+    ours.then_some(file)
+}
+
+/// Removes what writers that were killed left in `folder`: each may hold a
+/// login, and no later one writes over it. Call it when the folder is
+/// opened, before the first save. A write going on in this process is waited
+/// for and keeps its file.
+pub fn clear_leftovers(folder: &Path) -> io::Result<()> {
+    let entries = match std::fs::read_dir(folder) {
+        Ok(entries) => entries,
+        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(()),
+        Err(error) => return Err(error),
+    };
+    for entry in entries {
+        let entry = entry?;
+        let name = entry.file_name();
+        let Some(file) = name.to_str().and_then(meant_for) else {
+            continue;
+        };
+        if !entry.file_type().is_ok_and(|kind| kind.is_file()) {
+            continue;
+        }
+        let turn = turn(&folder.join(file));
+        let _turn = turn.lock().unwrap_or_else(PoisonError::into_inner);
+        match std::fs::remove_file(entry.path()) {
+            // Renamed by the write that was waited for.
+            Err(error) if error.kind() != io::ErrorKind::NotFound => return Err(error),
+            _ => {}
+        }
+    }
+    Ok(())
 }
 
 /// [`write_newest`] of bytes that are the newest already.
@@ -95,6 +136,59 @@ mod tests {
             }
         });
         assert_eq!(std::fs::read_to_string(&path).unwrap(), "160");
+        assert_eq!(names(&dir), ["session.json"]);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn what_killed_writers_left_is_cleared_and_nothing_else() {
+        let dir = folder("cleared");
+        write(&dir.join("session.json"), b"login").unwrap();
+        for left in ["session.json.12.tmp", "drafts.json.4711.tmp"] {
+            std::fs::write(dir.join(left), b"old login").unwrap();
+        }
+        let others = [
+            ".12.tmp",
+            "notes.tmp",
+            "session.json.12",
+            "session.json.tmp",
+            "session.json.x1.tmp",
+        ];
+        for other in others {
+            std::fs::write(dir.join(other), b"not ours").unwrap();
+        }
+        std::fs::create_dir(dir.join("inside.12.tmp")).unwrap();
+        std::fs::write(dir.join("inside.12.tmp/a.json.12.tmp"), b"deeper").unwrap();
+
+        clear_leftovers(&dir).unwrap();
+        let mut left = names(&dir);
+        left.sort();
+        let mut kept: Vec<&str> = others.to_vec();
+        kept.extend(["inside.12.tmp", "session.json"]);
+        kept.sort_unstable();
+        assert_eq!(left, kept);
+        assert_eq!(std::fs::read(dir.join("session.json")).unwrap(), b"login");
+        assert!(dir.join("inside.12.tmp/a.json.12.tmp").exists());
+
+        let _ = std::fs::remove_dir_all(&dir);
+        clear_leftovers(&dir).expect("no folder, nothing to clear");
+    }
+
+    #[test]
+    fn a_write_going_on_keeps_its_file() {
+        let dir = folder("going-on");
+        let path = dir.join("session.json");
+        std::thread::scope(|scope| {
+            scope.spawn(|| {
+                for round in 0..200 {
+                    write(&path, round.to_string().as_bytes()).expect("written");
+                }
+            });
+            for _ in 0..50 {
+                clear_leftovers(&dir).expect("cleared");
+            }
+        });
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), "199");
         assert_eq!(names(&dir), ["session.json"]);
         let _ = std::fs::remove_dir_all(&dir);
     }
