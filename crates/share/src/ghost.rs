@@ -50,6 +50,11 @@ impl Rules {
         }
     }
 
+    /// As the networks go by them.
+    pub fn shared(self) -> GhostRules {
+        Arc::new(move |chat| self.hold(chat))
+    }
+
     /// Whether ghost mode is on in a chat, or in the chat of a thread.
     pub fn hold(&self, chat_id: &str) -> bool {
         let chat = chat_id.split(THREAD).next().unwrap_or(chat_id);
