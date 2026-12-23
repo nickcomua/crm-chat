@@ -25,6 +25,10 @@ pub enum Error {
     #[error("HTTP transport error: {0}")]
     Http(#[from] wreq::Error),
 
+    /// Nothing of the request left this device: it may be sent again.
+    #[error("Discord cannot be reached: {0}")]
+    Unreachable(String),
+
     #[error("Discord API error (HTTP {status}, code {code:?}): {message}")]
     Api {
         status: u16,
@@ -69,6 +73,17 @@ pub enum Error {
 
     #[error("Media error: {0}")]
     Media(String),
+}
+
+impl Error {
+    /// The error of a request that got no answer.
+    pub(crate) fn unanswered(error: wreq::Error) -> Self {
+        if error.is_connect() {
+            Self::Unreachable(error.to_string())
+        } else {
+            Self::Http(error)
+        }
+    }
 }
 
 pub type Result<T> = std::result::Result<T, Error>;

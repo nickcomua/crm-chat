@@ -273,6 +273,16 @@ const qrEntry = (model: Model, h: Html.H<Message>) =>
       passkeyNote(model, h),
     )
 
+/** The number typed, as it went to Telegram; '' where the login had none. */
+const typedNumber = (model: Model): string => {
+  const typed = Redacted.value(model.phone).trim()
+  return model.authEntry !== 'Phone' || typed === ''
+    ? ''
+    : typed.startsWith('+')
+      ? typed
+      : `${dialFor(model.countryIso)} ${typed}`
+}
+
 type Asked = Readonly<{
   heading: string
   label: string
@@ -320,14 +330,19 @@ const askedText = Login.matchOrElse(
   () => 'Enter the login code Telegram sent to your app or phone.',
 )
 
-const answerView = (model: Model, step: LoginAnswer, h: Html.H<Message>) =>
-  h.div
+const answerView = (model: Model, step: LoginAnswer, h: Html.H<Message>) => {
+  const number = typedNumber(model)
+  return h.div
     .key(step)
     .class('flex w-full flex-col gap-4')
     .children(
       h.p
         .class('text-tg-muted text-center text-[15px] leading-6')
         .children(askedText(model.login)),
+      // The number the code went to: a wrong one is seen here, and put right.
+      number === ''
+        ? null
+        : h.p.class('m-0 text-center text-[16px] font-medium').children(number),
       textField(model, h, {
         id: 'telegram-answer',
         label: asked[step].label,
@@ -345,7 +360,15 @@ const answerView = (model: Model, step: LoginAnswer, h: Html.H<Message>) =>
         primaryClass,
         h,
       ),
+      action(
+        number === '' ? 'Log in by phone number' : 'Change number',
+        Message.ClickedPhoneForm(),
+        model.status === 'Busy',
+        linkClass,
+        h,
+      ),
     )
+}
 
 const headingFor = (model: Model): string => {
   if (asksAnswer(model.login)) {

@@ -3256,36 +3256,13 @@ try {
   }
 
   if (runs('chatactions')) {
-    // The open chat's Call button and its menu's Auto-delete (main.ts,
+    // The open chat's header and its menu's Auto-delete (main.ts,
     // shellView.ts; crates/telegram/src/chats.rs). Delete chat and Log out
     // are left alone: the test accounts are shared.
     await toNewest()
 
-    // Call: a notice that calls are not supported, and nothing else.
-    const dialogs = page.locator('[role=dialog], dialog')
-    const dialogsBefore = await dialogs.count()
-    const keyBefore = await newestKey()
-    const errorsBefore = (await pageErrors()).length
-    await page.getByRole('button', { name: 'Call', exact: true }).click()
-    const callNotice = page
-      .locator('button[role=status]')
-      .filter({ hasText: 'Calls are not supported in this app yet' })
-    check('Call says calls are not supported yet', await waitFor(async () => (await callNotice.count()) > 0, 5_000))
-    await shot('30-call.png')
-    const after = {
-      dialogs: (await dialogs.count()) - dialogsBefore,
-      sameNewest: (await newestKey()) === keyBefore,
-      chatOpen: await composer.isVisible(),
-      // On a phone: no other app (a dialer) took the screen.
-      leftApp: page.target === 'android' ? await page.leftApp(3_000) : false,
-      errors: (await pageErrors()).slice(errorsBefore).map(event => redact(event.text).slice(0, 160)),
-    }
-    check(
-      'Call does nothing else: no dialog, no message, no error, the chat stays open',
-      after.dialogs === 0 && after.sameNewest && after.errors.length === 0 && after.chatOpen && !after.leftApp,
-      JSON.stringify(after),
-    )
-    check('the notice goes by itself', await waitFor(async () => (await callNotice.count()) === 0, 10_000))
+    // No network's client here calls: nothing offers to.
+    check('Nothing offers a call', (await page.getByRole('button', { name: 'Call', exact: true }).count()) === 0)
 
     // Auto-delete: 1 day, as B sees it too (a private chat shares its
     // timer), then Off again; Off is put back even when a step fails.

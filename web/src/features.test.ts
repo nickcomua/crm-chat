@@ -2407,6 +2407,62 @@ const photoLine = (id: string): ChatLine =>
     },
   })
 
+test('a GIF in the profile shows its still, or its first frame where it has none', () => {
+  Effect.gen(function* () {
+    const gif = (id: string, fileId: number, thumbFileId?: number) => {
+      const line = photoLine(id)
+      return {
+        ...line,
+        media: {
+          ...line.media!,
+          kind: 'animation' as const,
+          mime: 'video/mp4',
+          fileId,
+          ...(thumbFileId === undefined ? {} : { thumbFileId }),
+        },
+      }
+    }
+    const story = yield* Story.make(App, {})
+    const opened = UiStruct.evolve(openAnn, {
+      profile: Option.some({
+        chatId: 'a:1',
+        tab: 'gifs' as const,
+        counts: { gifs: 2 },
+        topics: [],
+        items: [],
+        status: 'Loading' as const,
+      }),
+    })
+    const loaded = Message.LoadedSharedMedia({
+      chatId: 'a:1',
+      tab: 'gifs',
+      lines: [gif('3', 41, 42), gif('2', 43)],
+      more: false,
+    })
+    story.given(opened).send(loaded)
+    expect(pendingArgs(story, 'LoadFile').map(({ fileId }) => fileId)).toEqual([
+      41, 43, 42,
+    ])
+    for (const id of [41, 43, 42]) {
+      story.resolve(
+        LoadFile,
+        Message.LoadedFile({ key: `a:${id}`, url: `blob:${id}` }),
+      )
+    }
+    const s = yield* HtmlScene.make(App, {})
+    s.given(story.model)
+      .expectMount(SwipeGestures({ back: true, reply: true }))
+      .expectMount(EmojiField({ text: '' }))
+      .expectMount(RecordButton({}))
+      .expect(Locator.attr('src', 'blob:42'))
+      .toExist()
+      .expect(Locator.attr('src', 'blob:43'))
+      .toExist()
+      .expect(Locator.attr('src', 'blob:41'))
+      .toBeAbsent()
+  }).pipe(Effect.scoped, Effect.runSync)
+})
+
 test("a chat's avatar opens its profile, with its shared media by tab", () => {
   Effect.gen(function* () {
     const s = yield* HtmlScene.make(App, {})
@@ -2964,20 +3020,6 @@ test('an auto-delete timer set on another device shows in the menu', () => {
     // The same timer again asks Telegram nothing.
     s.send(Message.ClickedAutoDeleteChoice({ seconds: 2_678_400 }))
     expect(pendingArgs(s, 'SetAutoDelete')).toEqual([])
-  }).pipe(Effect.scoped, Effect.runSync)
-})
-
-test('the Call button says calls are not supported yet', () => {
-  Effect.gen(function* () {
-    const s = yield* HtmlScene.make(App, {})
-    s.given(openAnn)
-      .expectMount(SwipeGestures({ back: true, reply: true }))
-      .expectMount(EmojiField({ text: '' }))
-      .expectMount(RecordButton({}))
-      .click(HtmlLocator.role('button', { name: 'Call' }))
-      .expect(notice('Calls are not supported in this app yet'))
-      .toExist()
-    expect(s.pending).toEqual([])
   }).pipe(Effect.scoped, Effect.runSync)
 })
 

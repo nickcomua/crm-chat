@@ -81,7 +81,7 @@ after reconnecting.
   refreshes it live). A choice shows at once and is set with
   `setChatMessageAutoDeleteTime`; a refusal puts the old timer back with a
   notice.
-- Calls are not implemented: the header's Call button says so in a notice.
+- Calls are not implemented on any network, so nothing in the page offers one.
 - Log out, in the account's row under Accounts (Settings' account manager,
   `web/src/accountManager.ts`), asks first, then calls TDLib's `logOut`,
   which deletes the account's TDLib data. The account leaves the page, which

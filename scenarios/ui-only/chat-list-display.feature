@@ -72,3 +72,4 @@ Feature: How the chat list and header show state
     Given B is a stranger to A
     When B sends "Hello, we met at the market on Saturday: you asked for the name of the shop with the blue door, and I have found it"
     Then the message request reads "Hello, we met at the market on Saturday: you asked for the name of the shop with the blue door, and I have found it" in full
+    And deleting B's message request asks first, and Cancel leaves it

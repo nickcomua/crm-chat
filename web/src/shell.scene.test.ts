@@ -82,8 +82,9 @@ test('opens a fixture chat, shows a caption, and returns with back', () => {
       .toExist()
       .expect(HtmlLocator.role('button', { name: 'Search' }))
       .toExist()
+      // No network's client here calls, so nothing offers to.
       .expect(HtmlLocator.role('button', { name: 'Call' }))
-      .toExist()
+      .toBeAbsent()
       .expect(HtmlLocator.role('button', { name: 'Back' }))
       .toExist()
     expect(

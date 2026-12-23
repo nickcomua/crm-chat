@@ -71,6 +71,7 @@ mod groups;
 pub mod login;
 pub mod markup;
 pub mod notices;
+pub mod outbox;
 pub mod pace;
 mod parts;
 pub mod paste;
@@ -604,6 +605,18 @@ pub trait Network: MaybeSendSync {
     async fn drop_connections(&self, id: &str) -> Result<()> {
         let _ = id;
         Err(Error::new("dropping connections is not on this network"))
+    }
+
+    /// Takes the network from account `id` (`lost`) until it is given back,
+    /// without telling the client either time: nothing it sends arrives
+    /// meanwhile. By default the connections drop once, and may come back
+    /// at once.
+    #[cfg(any(test, feature = "testing"))]
+    async fn lose_network(&self, id: &str, lost: bool) -> Result<()> {
+        if lost {
+            self.drop_connections(id).await?;
+        }
+        Ok(())
     }
 
     // Capabilities (decision 2): `None` unless the network has the trait.
