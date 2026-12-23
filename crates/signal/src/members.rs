@@ -139,6 +139,7 @@ impl Worker {
             Ok(actions)
         })
         .await
+        .map(drop)
     }
 
     /// Goes out of a group, or turns down its invitation. Out already: fine.

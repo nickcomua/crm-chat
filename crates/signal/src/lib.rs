@@ -22,6 +22,7 @@
 //! - `polls`: polls.
 //! - `profile`: the account's own name, "about" and picture; its devices.
 //! - `rights`: what this account may do in a group.
+//! - `rooms`: groups made and looked after, and their links.
 //! - `stickers`: packs, and stickers of them.
 //! - `store`: what presage keeps (keys, sessions, contacts, groups), in
 //!   `signal.db` in the account's directory.
@@ -61,6 +62,8 @@ mod polls;
 mod profile;
 #[cfg(feature = "agpl-signal")]
 mod rights;
+#[cfg(feature = "agpl-signal")]
+mod rooms;
 #[cfg(feature = "agpl-signal")]
 mod stickers;
 #[cfg(feature = "agpl-signal")]

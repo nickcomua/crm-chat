@@ -5,8 +5,9 @@ use std::sync::Arc;
 
 use crm_chat_core::{
     Activity, BioRule, ChatProfile, Contact, ContactMatch, DetailChange, DeviceList, Entity,
-    LinkPreview, MediaKind, Named, Network, OwnDetails, Person, PersonAction, PhotoPage, PostPage,
-    Sender, SimCard, StickerPack, StickerSpec, Story, StoryAuthor,
+    LinkPreview, MediaKind, MemberRight, Named, Network, OwnDetails, Person, PersonAction,
+    PhotoPage, PostPage, Role, Sender, SimCard, StickerPack, StickerSpec, Story, StoryAuthor,
+    WriteRule,
 };
 pub use crm_chat_network::async_trait;
 use crm_chat_network::paste::Wanted;
@@ -90,6 +91,12 @@ pub struct Features {
     pub requests: bool,
     /// Groups can be made and left.
     pub groups: bool,
+    /// Groups have invite links, and people are added to them.
+    pub invites: bool,
+    /// Groups have admins, who say what the rest may do.
+    pub moderation: bool,
+    /// Not everyone may write in every group ([`Client::write_rule`]).
+    pub write_rules: bool,
     /// People can be found, befriended and written to.
     pub people: bool,
     /// The network finds the person's contacts by number or address.
@@ -145,6 +152,9 @@ impl Features {
         delete_chat: false,
         requests: false,
         groups: false,
+        invites: false,
+        moderation: false,
+        write_rules: false,
         people: false,
         match_contacts: false,
         photos: false,
@@ -504,6 +514,56 @@ pub trait Client: Send + Sync {
     async fn leave_group(&self, chat: &str) -> Result<()> {
         let _ = chat;
         Err(Error::unsupported(v::GROUP_ADMIN))
+    }
+
+    /// "" removes the description.
+    async fn describe_group(&self, chat: &str, text: &str) -> Result<()> {
+        let _ = (chat, text);
+        Err(Error::unsupported("setDescription"))
+    }
+
+    /// Adds someone to a group, or invites them where they have to agree.
+    async fn add_member(&self, chat: &str, user: &str) -> Result<()> {
+        let _ = (chat, user);
+        Err(Error::unsupported(v::JOIN))
+    }
+
+    /// The link that lets people into a group; made where there is none.
+    async fn invite_link(&self, chat: &str) -> Result<String> {
+        let _ = chat;
+        Err(Error::unsupported(v::JOIN))
+    }
+
+    /// What an invite link leads to; `None` for any other link.
+    async fn open_invite(&self, url: &str) -> Result<Option<crate::rooms::Invite>> {
+        let _ = url;
+        Err(Error::unsupported(v::JOIN))
+    }
+
+    /// Comes into a group, whose chat the hub has when this answers;
+    /// `None` when an admin has to agree first.
+    async fn join_by_invite(&self, url: &str) -> Result<Option<String>> {
+        let _ = url;
+        Err(Error::unsupported(v::JOIN))
+    }
+
+    /// Makes someone an admin or a member; `Role::Left` and
+    /// `Role::Banned` put them out.
+    async fn set_role(&self, chat: &str, user: &str, role: Role) -> Result<()> {
+        let _ = (chat, user, role);
+        Err(Error::unsupported(v::MODERATION))
+    }
+
+    /// All that plain members may not do.
+    async fn set_refused(&self, chat: &str, refused: &[MemberRight]) -> Result<()> {
+        let _ = (chat, refused);
+        Err(Error::unsupported(v::MODERATION))
+    }
+
+    /// What this account may write in the chat.
+    async fn write_rule(&self, chat: &str) -> Result<WriteRule> {
+        let _ = chat;
+        Ok(WriteRule::default())
     }
 
     /// The people in a group, as `user:<id>`, but for this account. `None`:

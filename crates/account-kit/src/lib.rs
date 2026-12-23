@@ -38,6 +38,7 @@ mod people;
 pub mod polls;
 mod protocol;
 mod renewal;
+pub mod rooms;
 mod settings;
 mod stickers;
 mod store;

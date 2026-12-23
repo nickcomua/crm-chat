@@ -7,10 +7,11 @@ use crm_chat_core::{
 };
 use crm_chat_network::{
     async_trait, Albums, Archive, AutoDelete, BlockedList, CarrierTexts, Contacts, DeleteChats,
-    Deletes, Devices, Edits, Error, Forwards, GroupAdmin, Jump, LoginInput, LoginKind, LoginMethod,
-    LoginPage, MarkUnread, Markup, MatchContacts, MessagePins, Mute, Network, OwnBio, OwnPhotos,
-    OwnProfile, People, PinChats, Polls, Posts, ProfilePhotos, Profiles, Requests, Resend, Result,
-    SavedMessages, Search, SimCards, Stickers, Stories, Typing, WindowLogin,
+    Deletes, Devices, Edits, Error, Forwards, GroupAdmin, Joining, Jump, LoginInput, LoginKind,
+    LoginMethod, LoginPage, MarkUnread, Markup, MatchContacts, MessagePins, Moderation, Mute,
+    Network, OwnBio, OwnPhotos, OwnProfile, People, PinChats, Polls, Posts, ProfilePhotos,
+    Profiles, Requests, Resend, Result, SavedMessages, Search, SimCards, Stickers, Stories, Typing,
+    WindowLogin, WriteRules,
 };
 
 use crate::accounts::{local, valid_id, Accounts};
@@ -328,6 +329,18 @@ impl<P: Protocol> Network for Accounts<P> {
 
     fn group_admin(&self) -> Option<&dyn GroupAdmin> {
         self.protocol.features().groups.then_some(self as _)
+    }
+
+    fn joining(&self) -> Option<&dyn Joining> {
+        self.protocol.features().invites.then_some(self as _)
+    }
+
+    fn moderation(&self) -> Option<&dyn Moderation> {
+        self.protocol.features().moderation.then_some(self as _)
+    }
+
+    fn write_rules(&self) -> Option<&dyn WriteRules> {
+        self.protocol.features().write_rules.then_some(self as _)
     }
 
     fn people(&self) -> Option<&dyn People> {

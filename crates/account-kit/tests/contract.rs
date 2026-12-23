@@ -6,7 +6,7 @@ use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Duration;
 
-use crm_chat_account_kit::fake::{Server, ACTION_PAGE};
+use crm_chat_account_kit::fake::{Server, ACTION_PAGE, INVITE};
 use crm_chat_core::{
     Activity, AuthStep, ChatPreview, Connection, Contact, EntityKind, LiveEvent, MediaKind,
     Message, NewPoll, Receipt, SendOptions, Sending, SharedKind, Upload,
@@ -361,6 +361,53 @@ async fn a_contact_is_sent_and_sent_on() {
         .forward_messages("a", "a:b", &[sent.id], "a:g")
         .await;
     assert_eq!(again.expect("sent on")[0].contacts, sent.contacts);
+}
+
+#[tokio::test]
+async fn a_group_is_come_into_by_its_link_and_kept_quiet_by_its_admin() {
+    use crm_chat_core::{Closed, Joined, LinkTarget, MemberRight, Role};
+    let pair = pair().await;
+    let joining = pair.a.joining().expect("links");
+    let link = joining.invite_link("a", "a:g").await.expect("a link");
+    let open = |url: String| async move { joining.open_link("a", &url).await.expect("opened") };
+    let LinkTarget::Invite { invite, chat } = open(link).await else {
+        panic!("an invite");
+    };
+    assert_eq!(
+        (invite.member, chat.expect("its chat").id),
+        (true, "a:g".into())
+    );
+    let elsewhere = open("https://example.com".into()).await;
+    assert_eq!(elsewhere, LinkTarget::External);
+    let joined = joining
+        .join_by_invite("a", &format!("{INVITE}new"))
+        .await
+        .expect("joined");
+    let Joined::Joined { chat } = joined else {
+        panic!("in at once");
+    };
+    assert_eq!((&*chat.id, &*chat.title), ("a:new", "new"));
+    let asked = joining.join_by_invite("a", &format!("{INVITE}ask")).await;
+    assert_eq!(asked, Ok(Joined::Requested));
+    assert!(joining.create_chat("a", "News", "", true).await.is_err());
+
+    let moderation = pair.a.moderation().expect("admins");
+    let own = moderation.set_role("a", "a:g", "user:a", Role::Left).await;
+    assert!(own.is_err());
+    let quiet = moderation.set_refused("a", "a:g", &MemberRight::SENDING);
+    quiet.await.expect("quiet");
+    let one = pair.root.join("three");
+    Server::save(&one, "b");
+    let other = pair.server.accounts(&one);
+    use crm_chat_network::Network as _;
+    other.restore().await.expect("restored");
+    ready(&other, "b").await;
+    let rules = other.write_rules().expect("rules");
+    let rule = rules.write_rule("b", "b:g").await.expect("asked");
+    assert_eq!(rule.closed, Some(Closed::AdminsOnly));
+    let rules = pair.a.write_rules().expect("rules");
+    let rule = rules.write_rule("a", "a:g").await.expect("asked");
+    assert_eq!(rule.closed, None);
 }
 
 #[tokio::test]

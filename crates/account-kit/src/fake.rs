@@ -7,8 +7,8 @@ use std::path::Path;
 use std::sync::{Arc, Mutex};
 
 use crm_chat_core::{
-    Activity, Contact, Entity, MediaKind, Network, Person, Sender, StickerItem, StickerPack,
-    StickerSpec, Story, StoryAuthor,
+    Activity, ChatKind, Contact, Entity, InviteInfo, MediaKind, MemberRight, Network, Person, Role,
+    Sender, StickerItem, StickerPack, StickerSpec, Story, StoryAuthor, WriteRule,
 };
 use crm_chat_network::{Error, LoginKind, LoginMethod, LoginPage, Markup, Result, WindowLogin};
 use serde_json::json;
@@ -53,6 +53,9 @@ const FEATURES: Features = Features {
     delete_chat: true,
     requests: true,
     groups: true,
+    invites: true,
+    moderation: true,
+    write_rules: true,
     people: true,
     stories: true,
     ..Features::NONE
@@ -60,6 +63,9 @@ const FEATURES: Features = Features {
 
 /// Where the fake network sends the person.
 pub const ACTION_PAGE: &str = "https://fake.example/checkpoint";
+
+/// Its invite links, before the chat's name.
+pub const INVITE: &str = "https://fake.example/join/";
 
 /// What travels between two clients.
 #[derive(Debug, Clone)]
@@ -94,6 +100,8 @@ struct World {
     seen: BTreeMap<String, usize>,
     files: BTreeMap<String, Vec<u8>>,
     history: Vec<Message>,
+    /// Only admins write in the group.
+    quiet: bool,
     /// Who added the network's one sticker pack.
     packs: std::collections::BTreeSet<String>,
     refuse: bool,
@@ -743,6 +751,66 @@ impl Client for FakeClient {
 
     async fn leave_group(&self, _: &str) -> Result<()> {
         Ok(())
+    }
+
+    async fn invite_link(&self, chat: &str) -> Result<String> {
+        Ok(format!("{INVITE}{chat}"))
+    }
+
+    async fn open_invite(&self, url: &str) -> Result<Option<crate::rooms::Invite>> {
+        let Some(chat) = url.strip_prefix(INVITE) else {
+            return Ok(None);
+        };
+        let known = self.hub.find_chat(chat)?;
+        Ok(Some(crate::rooms::Invite {
+            info: InviteInfo {
+                link: url.to_owned(),
+                title: "Test group".into(),
+                kind: ChatKind::Group,
+                description: String::new(),
+                members: 2,
+                photo: None,
+                mini: None,
+                request: chat == "ask",
+                member: known.is_some(),
+            },
+            chat: known.map(|chat| chat.id),
+        }))
+    }
+
+    async fn join_by_invite(&self, url: &str) -> Result<Option<String>> {
+        let chat = url.strip_prefix(INVITE).unwrap_or_default();
+        if chat == "ask" {
+            return Ok(None);
+        }
+        self.hub.chat(chat, |row| row.title = chat.to_owned())?;
+        Ok(Some(chat.to_owned()))
+    }
+
+    async fn add_member(&self, _: &str, _: &str) -> Result<()> {
+        Ok(())
+    }
+
+    async fn describe_group(&self, _: &str, _: &str) -> Result<()> {
+        Ok(())
+    }
+
+    async fn set_role(&self, _: &str, _: &str, _: Role) -> Result<()> {
+        Ok(())
+    }
+
+    async fn set_refused(&self, _: &str, refused: &[MemberRight]) -> Result<()> {
+        self.server.world().quiet = refused.contains(&MemberRight::Text);
+        Ok(())
+    }
+
+    async fn write_rule(&self, chat: &str) -> Result<WriteRule> {
+        let quiet = chat == "g" && self.server.world().quiet && self.hub.me() != "a";
+        Ok(if quiet {
+            WriteRule::of(&MemberRight::SENDING, &[])
+        } else {
+            WriteRule::default()
+        })
     }
 
     async fn find_people(&self, query: &str) -> Result<Vec<Person>> {

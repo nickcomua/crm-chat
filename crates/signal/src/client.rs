@@ -14,14 +14,15 @@ use std::time::Duration;
 
 use crm_chat_account_kit::model::{Chat, Message};
 use crm_chat_account_kit::polls::Vote;
+use crm_chat_account_kit::rooms::Invite;
 use crm_chat_account_kit::{
     async_trait, Accounts, Client, DeleteScope, End, Features, Hub, Identity, LoginDesk, OutFile,
     Outgoing, Protocol, Sent,
 };
 use crm_chat_core::{
     Activity, BioRule, ChatProfile, Contact, ContactMatch, DetailChange, DeviceList, Entity,
-    MediaKind, Named, OwnDetails, Person, PersonAction, PhotoPage, Sender, ServiceEvent,
-    StickerPack, StickerSpec, Story, StoryAuthor,
+    InviteInfo, MediaKind, MemberRight, Named, OwnDetails, Person, PersonAction, PhotoPage, Role,
+    Sender, ServiceEvent, StickerPack, StickerSpec, Story, StoryAuthor, WriteRule,
 };
 use crm_chat_network::{Error, LoginKind, LoginMethod, Markup, Result};
 use futures::future::LocalBoxFuture;
@@ -112,6 +113,10 @@ static FEATURES: Features = Features {
     delete_chat: true,
     contacts: true,
     polls: true,
+    groups: true,
+    invites: true,
+    moderation: true,
+    write_rules: true,
     stories: true,
     stickers: Some(StickerSpec::SIGNAL),
     view_once: true,
@@ -571,6 +576,66 @@ impl Client for SignalClient {
     async fn set_sticker_pack_installed(&self, set: &str, installed: bool) -> Result<()> {
         let set = set.to_owned();
         self.on(move |worker| async move { worker.keep_pack(&set, installed).await })
+            .await
+    }
+
+    async fn create_group(&self, title: &str, members: &[String]) -> Result<String> {
+        let (title, members) = (title.to_owned(), members.to_vec());
+        self.on(move |worker| async move { worker.new_group(&title, &members).await })
+            .await
+    }
+
+    async fn leave_group(&self, chat: &str) -> Result<()> {
+        let chat = chat.to_owned();
+        self.on(move |worker| async move { worker.leave(worker.group_key(&chat)?).await })
+            .await
+    }
+
+    async fn describe_group(&self, chat: &str, text: &str) -> Result<()> {
+        let (chat, text) = (chat.to_owned(), text.to_owned());
+        self.on(move |worker| async move { worker.describe_group(&chat, &text).await })
+            .await
+    }
+
+    async fn add_member(&self, chat: &str, user: &str) -> Result<()> {
+        let (chat, user) = (chat.to_owned(), user.to_owned());
+        self.on(move |worker| async move { worker.add_member(&chat, &user).await })
+            .await
+    }
+
+    async fn invite_link(&self, chat: &str) -> Result<String> {
+        let chat = chat.to_owned();
+        self.on(move |worker| async move { worker.invite_link(&chat).await })
+            .await
+    }
+
+    async fn open_invite(&self, url: &str) -> Result<Option<Invite>> {
+        let url = url.to_owned();
+        self.on(move |worker| async move { worker.open_invite(&url).await })
+            .await
+    }
+
+    async fn join_by_invite(&self, url: &str) -> Result<Option<String>> {
+        let url = url.to_owned();
+        self.on(move |worker| async move { worker.join_by_invite(&url).await })
+            .await
+    }
+
+    async fn set_role(&self, chat: &str, user: &str, role: Role) -> Result<()> {
+        let (chat, user) = (chat.to_owned(), user.to_owned());
+        self.on(move |worker| async move { worker.set_role(&chat, &user, &role).await })
+            .await
+    }
+
+    async fn set_refused(&self, chat: &str, refused: &[MemberRight]) -> Result<()> {
+        let (chat, refused) = (chat.to_owned(), refused.to_vec());
+        self.on(move |worker| async move { worker.set_refused(&chat, &refused).await })
+            .await
+    }
+
+    async fn write_rule(&self, chat: &str) -> Result<WriteRule> {
+        let chat = chat.to_owned();
+        self.on(move |worker| async move { worker.write_rule(&chat).await })
             .await
     }
 
@@ -1458,7 +1523,8 @@ impl Worker {
                         ..Default::default()
                     })
                 })
-                .await;
+                .await
+                .map(drop);
         }
         let time = self.now();
         let data = DataMessage {
@@ -1575,6 +1641,7 @@ impl Worker {
             return Err(Error::new("What is seen once has no caption on Signal"));
         }
         let source = message.file.as_ref().map(|file| file.source.clone());
+        self.may_write(&self.thread(&message.chat)?).await?;
         let mut attachments = Vec::new();
         for file in message.file.into_iter().chain(message.more) {
             attachments.push(self.upload(file).await?);

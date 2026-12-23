@@ -21,6 +21,7 @@ use presage::libsignal_service::utils::TryIntoE164;
 use presage::libsignal_service::websocket::{SignalWebSocket, Unidentified};
 use presage::libsignal_service::USER_AGENT as AGENT;
 use presage::store::{ContentsStore, StateStore, Thread};
+use tokio::sync::{MappedMutexGuard, MutexGuard};
 
 use crate::client::Worker;
 use crate::convert::chat_id;
@@ -31,7 +32,7 @@ pub(crate) type Groups = GroupsManager<InMemoryCredentialsCache>;
 /// How often a change is made anew when somebody else's came first.
 const TRIES: usize = 3;
 
-fn refused(error: ServiceError) -> Error {
+pub(crate) fn refused(error: ServiceError) -> Error {
     match error {
         // What the group server says to those who are not in the group, and
         // to a member who may not do this.
@@ -111,6 +112,23 @@ impl Worker {
         ))
     }
 
+    /// The manager of groups, made when it is first wanted.
+    pub(crate) async fn kept_groups(&self) -> Result<MappedMutexGuard<'_, Groups>> {
+        let mut kept = self.groups.lock().await;
+        if kept.is_none() {
+            *kept = Some(self.open_groups().await?);
+        }
+        MutexGuard::try_map(kept, Option::as_mut).map_err(|_| not_read())
+    }
+
+    /// A group as Signal's server has it now.
+    pub(crate) async fn read_group(&self, key: [u8; 32]) -> Result<Group> {
+        let mut groups = self.kept_groups().await?;
+        let group = Box::pin(groups.fetch_encrypted_group(&mut rand::rng(), &key)).await;
+        decrypt_group(&key, group.map_err(refused)?)
+            .map_err(|error| Error::new(format!("The group cannot be read: {error}")))
+    }
+
     /// Changes a group on Signal's server as `make` says from how it is
     /// now. Answers how it was before, and the change.
     pub(crate) async fn make_change(
@@ -118,11 +136,7 @@ impl Worker {
         key: [u8; 32],
         make: &impl Fn(&Group, &GroupOperations) -> Result<Actions>,
     ) -> Result<(Group, GroupChange)> {
-        let mut kept = self.groups.lock().await;
-        let groups = match kept.as_mut() {
-            Some(groups) => groups,
-            None => kept.insert(self.open_groups().await?),
-        };
+        let mut groups = self.kept_groups().await?;
         let operations = operations(&key);
         let mut tries = 0;
         loop {
@@ -147,25 +161,18 @@ impl Worker {
         &self,
         key: [u8; 32],
         make: impl Fn(&Group, &GroupOperations) -> Result<Actions>,
-    ) -> Result<()> {
+    ) -> Result<GroupChange> {
         let (_, change) = self.make_change(key, &make).await?;
         // How it is now; the message takes its version from the store.
-        let group = match self.groups.lock().await.as_mut() {
-            Some(groups) => {
-                let asked = groups.fetch_encrypted_group(&mut rand::rng(), &key);
-                Box::pin(asked).await.ok()
-            }
-            None => None,
-        };
-        let group = group
-            .and_then(|group| decrypt_group(&key, group).ok())
-            .ok_or_else(|| {
-                Error::new("The group was changed, but could not be read again. Try again")
-            })?;
+        let group = self.read_group(key).await.map_err(|_| {
+            Error::new("The group was changed, but could not be read again. Try again")
+        })?;
         let saved = self.store.save_group(key, group).await;
         saved.map_err(|error| Error::new(error.to_string()))?;
-        self.tell_change(&Thread::Group(key), change).await?;
-        self.people().await
+        self.tell_change(&Thread::Group(key), change.clone())
+            .await?;
+        self.people().await?;
+        Ok(change)
     }
 
     /// `None` takes the picture away.
@@ -180,11 +187,7 @@ impl Worker {
         let path = match picture {
             None => String::new(),
             Some(picture) => {
-                let mut kept = self.groups.lock().await;
-                let groups = match kept.as_mut() {
-                    Some(groups) => groups,
-                    None => kept.insert(self.open_groups().await?),
-                };
+                let mut groups = self.kept_groups().await?;
                 let sent = groups.upload_avatar(&mut rand::rng(), &key, &picture);
                 Box::pin(sent).await.map_err(refused)?
             }
@@ -196,14 +199,12 @@ impl Worker {
             })
         })
         .await
+        .map(drop)
     }
 
-    /// Tells a group's members, as the store has them, that it changed, and
-    /// puts it in the chat.
-    pub(crate) async fn tell_change(&self, thread: &Thread, change: GroupChange) -> Result<()> {
-        let Thread::Group(key) = thread else {
-            return Ok(());
-        };
+    /// Sends a group's members, as the store has them, its version and
+    /// nothing else; answers when.
+    pub(crate) async fn announce(&self, thread: &Thread) -> u64 {
         let time = self.now();
         let word = DataMessage {
             timestamp: Some(time),
@@ -214,6 +215,16 @@ impl Worker {
         if let Err(error) = self.post_at(thread, word, time).await {
             tracing::warn!("a change to a group was not announced: {error}");
         }
+        time
+    }
+
+    /// Tells a group's members, as the store has them, that it changed, and
+    /// puts it in the chat.
+    pub(crate) async fn tell_change(&self, thread: &Thread, change: GroupChange) -> Result<()> {
+        let Thread::Group(key) = thread else {
+            return Ok(());
+        };
+        let time = self.announce(thread).await;
         let name = |who| self.name(who);
         if let Some((who, events)) = lines::of(key, change, &name) {
             lines::tell_all(&self.hub, &chat_id(thread), time, who, events)?;
