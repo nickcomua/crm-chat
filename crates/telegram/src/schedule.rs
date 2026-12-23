@@ -194,7 +194,7 @@ mod tests {
     fn a_silent_send_disables_the_notification_only() {
         let options = send_options(&SendOptions {
             silent: true,
-            schedule: None,
+            ..SendOptions::default()
         })
         .expect("options");
         assert!(options.disable_notification);
@@ -208,6 +208,7 @@ mod tests {
             schedule: Some(Schedule::At {
                 date: 1_800_000_000,
             }),
+            ..SendOptions::default()
         })
         .expect("options");
         assert!(!at.disable_notification);

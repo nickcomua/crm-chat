@@ -4,7 +4,7 @@ import { Mount, type View } from 'effect/ui'
 import type { Html } from 'effect/ui/html'
 import { VirtualList } from 'effect/ui/kit'
 
-import { accountsWith } from './accountManager'
+import { accountName, accountsWith } from './accountManager'
 import { accountTroubles, emptyListText } from './accountTrouble'
 import { activityLabel } from './activity'
 import { oneRowEach, rowFace, rowGhostReads, sameRow } from './addressBookState'
@@ -1094,6 +1094,26 @@ const searchResults = (
             )
             .children(searchNote(model))
         : null,
+      // The same words by kind and day, to the last message (finder.ts).
+      ...(current && search.status === 'Done'
+        ? accountsWith(model, 'searchFilters').map((account, _, all) =>
+            h.button
+              .key(`finder${account.id}`)
+              .class(
+                'tg-more-search block w-full cursor-pointer border-0 bg-transparent px-4 py-2 text-left text-[14px] font-medium text-tg-primary hover:bg-tg-hover',
+              )
+              .attrs({ type: 'button' })
+              .on(
+                'click',
+                Message.ClickedFinder({ chatId: '', accountId: account.id }),
+              )
+              .children(
+                all.length === 1
+                  ? 'All messages, by kind and day'
+                  : `All messages in ${accountName(model, account)}, by kind and day`,
+              ),
+          )
+        : []),
       // Then the networks themselves, once asked (peopleView.ts).
       networkSearch(model, h),
     )

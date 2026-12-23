@@ -232,6 +232,26 @@ test('results come page after page, and those of a changed search do not', () =>
   }).pipe(Effect.scoped, Effect.runSync)
 })
 
+test('from the chat list, the words typed are looked for in every chat at once', () => {
+  Effect.gen(function* () {
+    const s = yield* Story.make(App, {})
+    s.given({ ...open([]), query: 'tea' })
+      .send(Message.ClickedFinder({ chatId: '', accountId: 'a' }))
+      .resolve(
+        FindMessages,
+        Message.LoadedFinder({
+          ask: { ...ask, chatId: '', scope: 'all', text: 'tea', kind: '' },
+          results: [{ chatId: 'a:1', line: line('2', 'tea') }],
+          faces: [],
+          note: '',
+        }),
+      )
+    const finder = Option.getOrThrow(s.model.finder)
+    expect(finder.ask.scope).toBe('all')
+    expect(finder.results.map(item => item.line.id)).toEqual(['2'])
+  }).pipe(Effect.scoped, Effect.runSync)
+})
+
 test('the calendar goes to a day, and says when there is nothing', () => {
   Effect.gen(function* () {
     const s = yield* Story.make(App, {})

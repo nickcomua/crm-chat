@@ -6,7 +6,7 @@ use anyhow::{anyhow, bail, ensure, Result};
 use crm_chat_core::{
     ForwardHow, LinkCard, MediaKind, Message, NewPoll, SearchQuery, SendOptions, SharedKind,
 };
-use crm_chat_network::Network as _;
+use crm_chat_network::peer::Peer as _;
 
 use super::Args;
 use crate::sentence::{ChatRef, Kind, MsgRef, Side};
@@ -297,7 +297,7 @@ pub async fn same_number(w: &mut World, a: Args) -> Result<()> {
     let number = |messages: Vec<Message>, mine: bool| {
         messages
             .into_iter()
-            .rfind(|m| m.outgoing == mine && m.date >= w.started && !m.sending)
+            .rfind(|m| m.outgoing == mine && m.date >= w.started && m.sending.is_none())
             .and_then(|m| m.extras)
             .and_then(|extras| extras.dice)
             .map(|dice| dice.value)

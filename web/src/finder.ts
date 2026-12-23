@@ -172,23 +172,33 @@ const anyDay = (): Pick<FinderAsk, 'after' | 'before'> => ({
 })
 
 export const finderUpdates = (steps: FinderSteps) => ({
-  ClickedFinder: ($: Step, { chatId }: Of<'ClickedFinder'>): Step =>
-    $.evolve({
-      headerMenuOpen: false,
-      finder: Option.some(
-        newFinder({
-          accountId:
-            chatId === ''
-              ? $.model.selectedAccountId
-              : accountIdOf($.model, chatId),
+  ClickedFinder: (
+    $: Step,
+    { chatId, accountId }: Of<'ClickedFinder'>,
+  ): Step =>
+    // From the chat list the words are there: they are looked for at once.
+    chatId === ''
+      ? search($, {
+          accountId: accountId ?? $.model.selectedAccountId,
           chatId,
-          scope: chatId === '' ? 'all' : 'chat',
-          text: chatId === '' ? $.model.query : $.model.chatSearch.query,
+          scope: 'all',
+          text: $.model.query,
           kind: '',
           ...anyDay(),
+        })
+      : $.evolve({
+          headerMenuOpen: false,
+          finder: Option.some(
+            newFinder({
+              accountId: accountIdOf($.model, chatId),
+              chatId,
+              scope: 'chat',
+              text: $.model.chatSearch.query,
+              kind: '',
+              ...anyDay(),
+            }),
+          ),
         }),
-      ),
-    }),
   ClickedTag: ($: Step, { tag }: Of<'ClickedTag'>): Step => {
     const chatId = Option.getOrElse($.model.maybeOpenChatId, () => '')
     if (chatId === '' || $.model.fixturePreview) {

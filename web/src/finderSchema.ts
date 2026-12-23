@@ -62,7 +62,11 @@ export const newFinder = (ask: FinderAsk): Finder => ({
 })
 
 export const finderMessages = {
-  ClickedFinder: { chatId: Schema.String },
+  // `chatId` "" for every chat of `accountId`.
+  ClickedFinder: {
+    chatId: Schema.String,
+    accountId: Schema.optional(Schema.String),
+  },
   // A #hashtag, $cashtag or /command in a message.
   ClickedTag: { tag: Schema.String },
   ChangedFinder: { ask: FinderAsk },
