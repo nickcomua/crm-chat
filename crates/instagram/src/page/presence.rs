@@ -10,7 +10,7 @@ use tokio::sync::Notify;
 use tokio::time::Instant;
 
 use super::list::Reading;
-use super::{local, lock, namespaced, Accounts, ChatKind, Live};
+use super::{local, lock, namespaced, shown, Accounts, ChatKind, Live};
 use crate::presence::{Seen, Setting, Told};
 use crate::{Client, Error};
 
@@ -35,15 +35,27 @@ struct State {
     /// Whom the page asked for, by the ids messages know them by.
     watched: HashSet<String>,
     seen: HashMap<String, Seen>,
-    /// Why nothing is told of anybody.
-    untold: Option<core::Presence>,
+    /// The account's activity status, once Instagram said.
+    setting: Option<Setting>,
+    /// The chats the page asked about while nothing was told of anybody:
+    /// whom to ask for in them was not found out.
+    unsought: HashSet<String>,
 }
 
 impl State {
     /// Nothing is opened before the page asks for someone or the person is
-    /// to be shown.
+    /// to be shown, nor while the account's activity status is off.
     fn wanted(&self) -> bool {
-        self.online || !self.watched.is_empty()
+        (self.online || !self.watched.is_empty()) && self.untold().is_none()
+    }
+
+    /// Why nothing is told of anybody.
+    fn untold(&self) -> Option<core::Presence> {
+        match self.setting? {
+            Setting::On => None,
+            Setting::Off => Some(core::Presence::Off),
+            Setting::Unread => Some(core::Presence::Unread),
+        }
     }
 
     fn of(&self, user: &str) -> core::Presence {
@@ -54,7 +66,7 @@ impl State {
             }) => core::Presence::Offline {
                 was_online: i32::try_from(*last).unwrap_or(i32::MAX),
             },
-            _ => self.untold.clone().unwrap_or(core::Presence::Hidden),
+            _ => self.untold().unwrap_or(core::Presence::Hidden),
         }
     }
 
@@ -74,8 +86,6 @@ impl State {
 pub(super) fn follow(live: Weak<Live>, client: Arc<Client>) -> Reading {
     Reading(tokio::spawn(async move {
         let mut pause = SOON;
-        // Whether the account's activity status is off is asked once.
-        let mut on = false;
         loop {
             if !wanted(&live).await {
                 return;
@@ -86,9 +96,8 @@ pub(super) fn follow(live: Weak<Live>, client: Arc<Client>) -> Reading {
             let paced = account.pause(pause);
             drop(account);
             tokio::time::sleep(paced).await;
-            match stream(&live, &client, &mut on).await {
-                Ok(End::Off) => return,
-                Ok(End::Again) => pause = SOON,
+            match stream(&live, &client).await {
+                Ok(()) => pause = SOON,
                 // The session's own socket says it to the person.
                 Err(Error::LoggedOut(_) | Error::Checkpoint(_)) => return,
                 Err(error) => {
@@ -102,13 +111,6 @@ pub(super) fn follow(live: Weak<Live>, client: Arc<Client>) -> Reading {
             }
         }
     }))
-}
-
-enum End {
-    /// The account's activity status is off: nothing is told or shown.
-    Off,
-    /// To be opened again.
-    Again,
 }
 
 /// Waits until the stream is of use; false once the account is gone.
@@ -128,26 +130,26 @@ async fn wanted(live: &Weak<Live>) -> bool {
 }
 
 /// One stream, from its opening to its end: an error when it ended without
-/// a word.
-async fn stream(live: &Weak<Live>, client: &Client, on: &mut bool) -> Result<End, Error> {
-    if !*on {
-        let untold = match client.activity_setting().await? {
-            Setting::On => None,
-            Setting::Off => Some(core::Presence::Off),
-            Setting::Unread => Some(core::Presence::Unread),
-        };
-        if let Some(untold) = untold {
-            if let Some(account) = live.upgrade() {
-                account.nobody_told(untold);
-            }
-            return Ok(End::Off);
+/// a word. None is opened while the account's activity status is off.
+async fn stream(live: &Weak<Live>, client: &Client) -> Result<(), Error> {
+    let Some(activity) = live.upgrade().map(|account| account.activity.clone()) else {
+        return Ok(());
+    };
+    // Whether it is off is asked once; the settings say when it changes.
+    let known = lock(&activity.state).setting;
+    if known.is_none() {
+        let read = client.activity_setting().await?;
+        if let Some(account) = live.upgrade() {
+            account.setting_read(read);
         }
     }
-    *on = true;
-    let Some(activity) = live.upgrade().map(|account| account.activity.clone()) else {
-        return Ok(End::Again);
+    let online = {
+        let state = lock(&activity.state);
+        if state.untold().is_some() {
+            return Ok(());
+        }
+        state.online
     };
-    let online = lock(&activity.state).online;
     let mut stream = client.presences(online).await?;
     let mut said = false;
     let mut watching = HashSet::new();
@@ -159,10 +161,14 @@ async fn stream(live: &Weak<Live>, client: &Client, on: &mut bool) -> Result<End
         // been told of it while this was busy.
         let (online, watched) = {
             let state = lock(&activity.state);
+            if state.untold().is_some() {
+                // Turned off meanwhile.
+                return Ok(());
+            }
             (state.online, state.watched.clone())
         };
         if online && !stream.tells() {
-            return Ok(End::Again);
+            return Ok(());
         }
         // The gateway takes changes once it has started the stream.
         if stream.started() {
@@ -196,7 +202,7 @@ async fn stream(live: &Weak<Live>, client: &Client, on: &mut bool) -> Result<End
         match told {
             Ok(Some(told)) => {
                 let Some(account) = live.upgrade() else {
-                    return Ok(End::Again);
+                    return Ok(());
                 };
                 for told in told {
                     any = true;
@@ -211,7 +217,7 @@ async fn stream(live: &Weak<Live>, client: &Client, on: &mut bool) -> Result<End
                     account.saw(told);
                 }
             }
-            Ok(None) | Err(_) if any => return Ok(End::Again),
+            Ok(None) | Err(_) if any => return Ok(()),
             Ok(None) => return Err(Error::Http("the stream closed".into())),
             Err(error) => return Err(error),
         }
@@ -276,14 +282,29 @@ impl Live {
         self.tell_status(&changed);
     }
 
-    /// Nothing will be told of anybody: whoever was asked for shows why.
-    fn nobody_told(&self, why: core::Presence) {
+    /// What Instagram answered to the first asking, unless the setting was
+    /// changed here meanwhile.
+    fn setting_read(&self, read: Setting) {
+        if lock(&self.activity.state).setting.is_none() {
+            self.setting_is(read);
+        }
+    }
+
+    /// The account's activity status is this from now on: whoever was asked
+    /// for shows why nothing is told of them, or no longer does.
+    fn setting_is(&self, setting: Setting) {
         let asked: Vec<String> = {
             let mut state = lock(&self.activity.state);
-            state.untold = Some(why);
+            if state.setting.replace(setting) == Some(setting) {
+                return;
+            }
+            if state.untold().is_some() {
+                state.seen.clear();
+            }
             state.watched.iter().cloned().collect()
         };
         self.tell_status(&asked);
+        self.activity.asked.notify_one();
     }
 
     fn nobody_active(&self) {
@@ -332,8 +353,12 @@ impl Accounts {
             return Ok(core::Presence::Hidden);
         };
         // Nothing is told of anybody: no need to find out whom to ask for.
-        if let Some(why) = lock(&live.activity.state).untold.clone() {
-            return Ok(why);
+        if person.is_empty() {
+            let mut state = lock(&live.activity.state);
+            if let Some(why) = state.untold() {
+                state.unsought.insert(chat.to_owned());
+                return Ok(why);
+            }
         }
         if person.is_empty() {
             person = live.messaging_id(chat, &user).await;
@@ -347,6 +372,36 @@ impl Accounts {
             live.activity.asked.notify_one();
         }
         Ok(known)
+    }
+
+    /// Whether the account shows when it is active, to those Instagram lets
+    /// see it, and sees it of others.
+    pub(crate) async fn activity_shown(&self, id: &str) -> Result<bool, String> {
+        let live = self.live(id).await?;
+        let setting = live.client()?.activity_setting().await.map_err(shown)?;
+        live.setting_is(setting);
+        match setting {
+            Setting::On => Ok(true),
+            Setting::Off => Ok(false),
+            Setting::Unread => Err("Whether your online status is on could not be read".into()),
+        }
+    }
+
+    pub(crate) async fn show_activity(&self, id: &str, on: bool) -> Result<(), String> {
+        let live = self.live(id).await?;
+        let set = live.client()?.set_activity_setting(on).await;
+        set.map_err(shown)?;
+        live.setting_is(if on { Setting::On } else { Setting::Off });
+        if !on {
+            return Ok(());
+        }
+        let unsought = std::mem::take(&mut lock(&live.activity.state).unsought);
+        for chat in unsought {
+            let chat_id = namespaced(id, &chat);
+            let status = self.presence(id, &chat_id).await?;
+            live.push(Some(core::LiveEvent::Status { chat_id, status }));
+        }
+        Ok(())
     }
 
     /// Whether this account shows as active.

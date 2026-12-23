@@ -197,6 +197,7 @@
       "pinMessages",
       "posts",
       "presence",
+      "privacy",
       "profilePhotos",
       "push",
       "pushContent",

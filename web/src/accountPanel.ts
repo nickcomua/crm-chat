@@ -289,25 +289,25 @@ const calls = ($: Step, command: string, args: Args): Step => {
 export const accountPanelUpdates = {
   ClickedAccountSettings: (
     $: Step,
-    { accountId }: Of<'ClickedAccountSettings'>,
+    { accountId, page }: Of<'ClickedAccountSettings'>,
   ): Step => {
     const account = $.model.accounts.find(known => known.id === accountId)
     if (account === undefined || $.model.fixturePreview) {
       return $
     }
     const all = pagesOf($.model, account.network)
-    const [only] = all
+    // One page needs no menu.
+    const wanted = all.length === 1 ? all[0] : all.find(known => known === page)
     const open = $.evolve({
       accountPanel: Option.some(fresh(accountId, account.title)),
     })
-    // One page needs no menu.
-    return only !== undefined && all.length === 1
-      ? calls(
-          withPanel(open, panel => ({ ...panel, page: only })),
-          pages[only].load,
+    return wanted === undefined
+      ? open
+      : calls(
+          withPanel(open, panel => ({ ...panel, page: wanted })),
+          pages[wanted].load,
           {},
         )
-      : open
   },
   ClosedAccountSettings: ($: Step): Step =>
     $.evolve({ accountPanel: Option.none() }),
@@ -473,7 +473,7 @@ const pageView = (
     case 'Details':
       return detailsPage(model, panel, h)
     case 'Privacy':
-      return privacyPage(panel, h)
+      return privacyPage(panel, model.settings.ghost, h)
     case 'NewChats':
       return newChatsPage(model, panel, h)
     case 'Blocked':

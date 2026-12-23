@@ -293,6 +293,7 @@ pub async fn put_back(run: &Run, up: &mut Up, stayed: &mut Vec<(String, String)>
             stayed.push(("who may add B to groups".into(), format!("{error:#}")));
         }
     }
+    super::live_online::put_back(run, up, stayed).await;
     let (details, privacy) = (up.a_details.take(), up.a_privacy.take());
     let new_chats = up.a_new_chats.take();
     if details.is_none() && privacy.is_none() && new_chats.is_none() {

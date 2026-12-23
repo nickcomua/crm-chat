@@ -60,12 +60,12 @@ pub fn photo(file: &str) -> Value {
 }
 
 /// A text in another language: English is left as it is, and one text has no
-/// translation.
+/// translation, by the error a real one came with.
 pub(super) fn translated(variables: &Value) -> Value {
     let text = variables["content"].as_str().unwrap_or_default();
     match text {
         "hello" => json!({"error_code": 9, "translated_text": null}),
-        "???" => json!({"error_code": 1, "translated_text": null}),
+        "???" => json!({"error_code": 10, "translated_text": null}),
         text => json!({"error_code": null, "translated_text": format!(
             "{text} in {}", variables["target_dialect_code"].as_str().unwrap_or_default())}),
     }

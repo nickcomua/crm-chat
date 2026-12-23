@@ -6,7 +6,7 @@ use crm_chat_core as core;
 use super::{base_id, local, lock, namespaced, shown, Accounts, Live, HISTORY_LIMIT};
 use crate::api::chats::MOST_PINS;
 use crate::client::{offline_threading_id, Origin, Outgoing};
-use crate::model::Message;
+use crate::model::{MediaKind, Message};
 
 /// The pause between two messages sent on together.
 const BETWEEN: std::time::Duration = std::time::Duration::from_secs(1);
@@ -15,8 +15,9 @@ const BETWEEN: std::time::Duration = std::time::Duration::from_secs(1);
 #[derive(Debug, Clone, Default)]
 pub(super) struct Body {
     text: String,
-    /// Instagram's ids of its files, "" for one without.
-    files: Vec<String>,
+    /// It has files, which go on by this one's id: Instagram sends on a
+    /// photo or video that is alone in its message, and no other file.
+    file: Option<String>,
     own: bool,
     /// Instagram's own words about the chat.
     service: bool,
@@ -24,10 +25,18 @@ pub(super) struct Body {
 
 impl Body {
     pub(super) fn of(message: &Message) -> Self {
-        let files = message.media.iter().map(|media| media.attachment.clone());
+        let file = message.media.first().map(|media| {
+            let goes = matches!(media.kind, MediaKind::Photo | MediaKind::Video);
+            let goes = goes && message.media.len() == 1;
+            if goes {
+                media.attachment.clone()
+            } else {
+                Default::default()
+            }
+        });
         Self {
             text: message.text.clone(),
-            files: files.collect(),
+            file,
             own: message.outgoing,
             service: message.service.is_some(),
         }
@@ -49,14 +58,14 @@ impl Body {
 
     /// The page message's own file, or the text; `None` when Instagram has
     /// no way known here to send it on (a sticker, a post's card alone).
-    fn part(&self, index: usize) -> Option<What<'_>> {
+    fn part(&self) -> Option<What<'_>> {
         if self.service {
-            None
-        } else if self.files.is_empty() {
-            (!self.text.is_empty()).then_some(What::Text(&self.text))
-        } else {
-            let file = self.files.get(index).filter(|file| !file.is_empty());
-            file.map(|file| What::File(file))
+            return None;
+        }
+        match self.file.as_deref() {
+            None => (!self.text.is_empty()).then_some(What::Text(&self.text)),
+            Some("") => None,
+            Some(file) => Some(What::File(file)),
         }
     }
 }
@@ -64,13 +73,6 @@ impl Body {
 enum What<'a> {
     Text(&'a str),
     File(&'a str),
-}
-
-/// Which page message of an album `<id>#<n>` is; 0 for the first.
-fn part_of(message_id: &str) -> usize {
-    let after = message_id.strip_prefix(base_id(message_id));
-    let index = after.and_then(|after| after.strip_prefix('#'));
-    index.and_then(|index| index.parse().ok()).unwrap_or(0)
 }
 
 /// A pinned message; without its text until somebody asks for it.
@@ -186,8 +188,8 @@ impl Live {
 }
 
 impl Accounts {
-    /// Whether Instagram itself sends a message on: texts and files. The
-    /// app sends the others again as new ones.
+    /// Whether Instagram itself sends a message on: texts, and a photo or
+    /// video alone. The app sends the others again as new ones.
     pub async fn forwards_itself(
         &self,
         id: &str,
@@ -196,7 +198,7 @@ impl Accounts {
     ) -> Result<bool, String> {
         let live = self.live(id).await?;
         let body = live.body(local(id, chat_id)?, message_id).await?;
-        Ok(body.part(part_of(message_id)).is_some())
+        Ok(body.part().is_some())
     }
 
     /// A message's text in another language, by Instagram's translator.
@@ -243,7 +245,7 @@ impl Accounts {
                 thread: &thread,
                 own: body.own,
             };
-            let mut message = match body.part(part_of(message_id)) {
+            let mut message = match body.part() {
                 Some(What::Text(text)) => {
                     let written = Outgoing {
                         from: Some(origin),
@@ -254,7 +256,8 @@ impl Accounts {
                     live.sent(&sent.map_err(shown)?, text, None)
                 }
                 Some(What::File(file)) => {
-                    let sent = client.send_attachment(to, file, None, Some(origin)).await;
+                    let whole = base_id(message_id);
+                    let sent = client.forward_media(to, file, whole, origin).await;
                     let sent = sent.map_err(shown)?;
                     files.push(sent.clone());
                     live.sent(&sent, "", None)
