@@ -611,7 +611,13 @@ async fn a_sticker_of_the_panel_is_sent_by_its_id() {
     let names: Vec<&str> = calls.iter().map(|(name, _)| name.as_str()).collect();
     // The panel is asked for once.
     assert_eq!(names, [stickers::TRAY.name, stickers::SEND.name]);
+    assert_eq!(calls[0].1, json!({"search_query": ""}));
     assert_eq!(calls[1].1["data"]["sticker_id"], "72");
+    assert_eq!(calls[1].1["data"]["ig_thread_igid"], "1000");
+    assert_eq!(
+        calls[1].1["data"]["offline_threading_id"],
+        calls[1].1["send_data"]["offline_threading_id"]
+    );
     assert_eq!(calls[1].1["send_data"]["thread_id"], "1000");
     assert_eq!(calls[1].1["send_data"]["reply_to_message_id"], "mid.1");
     // As the chat has it.
