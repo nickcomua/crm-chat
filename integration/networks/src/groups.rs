@@ -76,6 +76,17 @@ pub fn title_for(alias: &str, nonce: &str) -> String {
     format!("{alias}{MARK}{nonce})")
 }
 
+/// Whether the run `nonce` made the group titled so, itself or in one of its
+/// scenarios, whose number comes after the run's nonce.
+fn is_of_run(title: &str, nonce: &str) -> bool {
+    is_made_title(title)
+        && title.rsplit_once(MARK).is_some_and(|(_, rest)| {
+            rest.trim_end_matches(')')
+                .strip_prefix(nonce)
+                .is_some_and(|number| number.chars().all(|c| c.is_ascii_digit()))
+        })
+}
+
 impl Groups {
     /// The title of the group made for `alias`, if one was.
     pub fn title(&self, alias: &str) -> Option<String> {
@@ -433,7 +444,7 @@ async fn sweep_leftovers(run: &Run) {
     };
     for row in rows {
         let made = matches!(row.kind, ChatKind::Group | ChatKind::Channel);
-        if !made || !is_made_title(&row.title) {
+        if !made || !is_made_title(&row.title) || is_of_run(&row.title, &run.nonce) {
             continue;
         }
         let keep = std::env::var("CRM_CHAT_KEEP_GROUPS").unwrap_or_default();
@@ -450,7 +461,7 @@ async fn sweep_leftovers(run: &Run) {
 
 #[cfg(test)]
 mod tests {
-    use super::{is_kept, is_made_title, title_for};
+    use super::{is_kept, is_made_title, is_of_run, title_for};
 
     #[test]
     fn a_group_another_needs_is_left_alone() {
@@ -460,6 +471,17 @@ mod tests {
         assert!(!is_kept(title, "Other"));
         assert!(!is_kept(title, ""));
         assert!(!is_kept(title, "|"));
+    }
+
+    #[test]
+    fn a_group_of_this_run_is_no_leftover() {
+        assert!(is_of_run("Own group (crm-chat 7avqg)", "7avqg"));
+        // A scenario's own, with its number.
+        assert!(is_of_run("Some days (crm-chat 7avqg0)", "7avqg"));
+        assert!(is_of_run("Some days (crm-chat 7avqg12)", "7avqg"));
+        assert!(!is_of_run("Read by all (crm-chat rcs6t4)", "7avqg"));
+        assert!(!is_of_run("Some days (crm-chat 7avqgx)", "7avqg"));
+        assert!(!is_of_run("Some days", "7avqg"));
     }
 
     #[test]

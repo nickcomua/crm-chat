@@ -72,25 +72,31 @@ State on 2026-12-23. "Live": its scenario passed on Telegram between the test
 accounts A and B, at c8c85b3d (`rooms.feature` 11 of 11, `rights.feature` 3 of
 4) or at 1a60d25b (slow mode, the note). That is the network half, which goes
 through the capability; the page was checked on the mock only, where all of
-these scenarios pass at 742b6b7d. "Mock only": not tried on Telegram.
+these scenarios pass at 742b6b7d. "Live, at 2e2072a8": the scenario of
+`scenarios/live-only/rooms.feature`, which only the network half runs, passed
+there (9 of its 11). "Mock only": not tried on Telegram.
 
 | Item | What | Scenario | State |
 |---|---|---|---|
 | 13 | members in a profile | A group says who is in it | live |
 | 16 | views on channel posts | A post in a channel of one's own says how many saw it | live |
-| 16 | a post's author | none | mock only, not live |
+| 16 | a post's author | A signed post says who wrote it (live-only) | live, at 2e2072a8 |
 | 17 | make and delete a folder | A folder is made and deleted | live |
-| 17 | order of folders, a link to share one | none | mock only, not live |
-| 18 | badges, how many are online | A verified person has a badge after the name; A group says how many of its members are online | mock only, not live |
+| 17 | order of folders | Folders are put in another order (live-only) | live, at 2e2072a8 |
+| 17 | a link to share a folder | A folder's link shows what is in it, until it is ended (live-only) | failed live at 2e2072a8: Telegram did not know the new folder yet (`FILTER_ID_INVALID`). The link is now asked for again for some seconds; not repeated live yet |
+| 18 | how many are online | A group says how many are online in it (live-only) | live, at 2e2072a8 |
+| 18 | badges | A verified person has a badge after the name; A public channel has its badge, and channels like it are named (live-only) | mock only: the live scenario failed at 2e2072a8 before it came to the badge, as Telegram's lookup of the channel's name gave an error that was not kept. Its cause is not known; the error is told now |
 | 19 | make a channel, change a name | A group gets another name; the channel of item 16's scenario | live |
-| 19 | change a description or public address | none | mock only, not live |
+| 19 | change a description | B reads the description A gives a group (live-only) | live, at 2e2072a8 |
+| 19 | a public address | none | mock only, on purpose (above) |
 | 20 | make an admin, tag, remove, recent actions | B becomes an admin, a member again, and is removed | live |
-| 20 | restrict, ban, what members may do, slow mode | none here (`rights.feature` has the writing side of the last two) | what members may do: live (`rights.feature`); slow mode live, at 1a60d25b; restrict and ban mock only |
+| 20 | restrict, ban, what members may do, slow mode | none here (`rights.feature` has the writing side of the last two) | what members may do: live (`rights.feature`); slow mode live, at 1a60d25b; restrict and ban live, at 2e2072a8 (live-only) |
 | 21 | invite links, requests to join | An admin lets in who came by an invite link | live |
 | 22 | clear history | A group's history is cleared for everyone | live |
-| 22 | a range of days | none | mock only, not live |
-| 23 | choose many chats, mark all read, order pinned | Several chats are muted at once; All chats are marked read; Pinned chats are put in another order | order of pinned chats: live; the rest mock only |
+| 22 | a range of days | a part of a group's history is cleared for A alone (live-only) | live, at 2e2072a8 |
+| 23 | choose many chats, mark all read, order pinned | Several chats are muted at once; All chats are marked read; Pinned chats are put in another order | order of pinned chats: live; several muted and marked read: live, at 2e2072a8, in groups of the run only (live-only) |
 | 24 | make, rename, pin and close a topic | A forum's topic is made, renamed, pinned and closed | live |
-| 24 | mute a topic, its icon | none | mock only, not live |
+| 24 | mute a topic, its icon | a topic is muted by itself and given an icon (live-only) | live, at 2e2072a8 |
 | 25 | groups in common, a note | A person's profile names the groups A shares with them; A note on B stays with B (`found.feature`) | groups in common: live; the note: live, after a restart too (742b6b7d); that an old one is corrected while the panel is open: unit and page tests only |
-| 25 | birthday, similar channels | none | mock only, not live |
+| 25 | similar channels | with the badge, item 18 (live-only) | mock only: that scenario failed before it |
+| 25 | birthday | none | mock only, on purpose (above) |

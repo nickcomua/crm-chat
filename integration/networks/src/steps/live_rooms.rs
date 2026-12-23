@@ -213,8 +213,10 @@ pub async fn put_back(run: &Run, up: &mut Up, stayed: &mut Vec<(String, String)>
 
 pub async fn looks_at_channel(w: &mut World, a: Args) -> Result<()> {
     let opened = joins(w)?.open_link(&w.aid, a.text(0)).await?;
-    let LinkTarget::Chat { chat, .. } = opened else {
-        bail!("the link leads to no chat");
+    let chat = match opened {
+        LinkTarget::Chat { chat, .. } => chat,
+        LinkTarget::Notice { reason } => bail!("the link leads to no chat: {reason}"),
+        _ => bail!("the link leads to something else than a chat"),
     };
     ensure!(chat.kind == ChatKind::Channel, "it is a {:?}", chat.kind);
     w.room.looked_at = Some(chat.id);
