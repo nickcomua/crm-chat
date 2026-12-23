@@ -53,6 +53,7 @@ import {
   withinAfter,
 } from './upload'
 import { onWebKitGtk } from './webKitGtk'
+import { type GetPiece, fileOfStream, webStreamUrl } from './webStream'
 
 const isRecord = (value: unknown): value is Record<string, unknown> =>
   typeof value === 'object' && value !== null
@@ -1205,6 +1206,7 @@ export type Known = {
   readonly still?: Blob | undefined
   /** Files picked together: they go out in this order, one after another. */
   readonly batch?: string | undefined
+  readonly options?: SendOptions | undefined
 }
 
 /**
@@ -1283,6 +1285,9 @@ const upload = async (
     ...(thumbnail === undefined ? {} : { thumbnail }),
     ...song,
     ...(replyTo === undefined ? {} : { replyTo }),
+    ...(known.options === undefined
+      ? {}
+      : { options: sendOptionsArg(known.options) }),
   }
 }
 
@@ -1319,10 +1324,13 @@ export const sendAlbum = async (
   caption: string,
   replyTo?: string,
   batch?: string,
+  options?: SendOptions,
 ): Promise<Array<TdMessage>> =>
   messagesFrom(
-    await inOrder(batch, albumOf(id, files, caption, replyTo), uploads =>
-      accountCall(id, 'send_album', { chatId, uploads }),
+    await inOrder(
+      batch,
+      albumOf(id, files, caption, replyTo, options),
+      uploads => accountCall(id, 'send_album', { chatId, uploads }),
     ),
   )
 
@@ -1332,10 +1340,13 @@ const albumOf = async (
   files: ReadonlyArray<File>,
   caption: string,
   replyTo: string | undefined,
+  options: SendOptions | undefined,
 ): Promise<ReadonlyArray<Prepared>> => {
   const settled = await Promise.allSettled(
     files.map((file, index) =>
-      upload(id, kindForFile(file), file, index === 0 ? caption : '', replyTo),
+      upload(id, kindForFile(file), file, index === 0 ? caption : '', replyTo, {
+        options,
+      }),
     ),
   )
   const uploads = settled.flatMap(result =>
@@ -1423,6 +1434,50 @@ const servedMediaUrl = async (
   return typeof base === 'string'
     ? `${base}/${encodeURIComponent(`${id}/${fileId}/${mime}`)}`
     : undefined
+}
+
+/** A piece of a file as it downloads, for the website's player. */
+const filePiece: GetPiece = async (id, fileId, offset, length) => {
+  const piece = await accountCall(id, 'file_piece', { fileId, offset, length })
+  const data = isRecord(piece) ? piece['data'] : undefined
+  const total = isRecord(piece) ? piece['total'] : undefined
+  if (typeof data !== 'string' || typeof total !== 'number') {
+    throw failed()
+  }
+  const bytes = Uint8Array.from(atob(data), char => char.charCodeAt(0))
+  return { bytes: bytes.buffer, total }
+}
+
+/**
+ * Where a video plays from while it downloads, on the networks with
+ * `streaming`: the Linux app's own server (desktop/src/media_stream.rs), the
+ * Android app's `tdfile:` protocol (files.rs), the website's media worker
+ * (webStream.ts). The whole file's address where none of them can.
+ */
+export const playableUrl = async (
+  id: string,
+  fileId: number,
+  mime: string,
+): Promise<string> => {
+  const base = await tauriInvoke()?.('media_stream', { id }).catch(
+    () => undefined,
+  )
+  return typeof base === 'string'
+    ? `${base}/${encodeURIComponent(`${id}/${fileId}/${mime}`)}`
+    : ((tauriInvoke() === undefined
+        ? await webStreamUrl(id, fileId, mime, filePiece)
+        : undefined) ?? fileUrl(id, fileId, mime))
+}
+
+/**
+ * The address to save a file from: a video that plays while it downloads
+ * is saved whole.
+ */
+export const savableUrl = async (url: string): Promise<string> => {
+  const file = fileOfStream(url)
+  return file === undefined
+    ? url
+    : fileBytesUrl(file.account, file.fileId, file.mime)
 }
 
 /** An address the page can show or play a file from. */

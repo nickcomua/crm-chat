@@ -19,6 +19,7 @@ import { ownPhotoSteps } from './own-photos.mjs'
 import { pasting } from './paste.mjs'
 import { shared } from './shared.mjs'
 import { sharing } from './sharing.mjs'
+import { noticeSteps } from './notices.mjs'
 import { shortcutSteps } from './shortcuts.mjs'
 import { stories } from './stories.mjs'
 import { uiOnly } from './ui-only.mjs'
@@ -80,7 +81,7 @@ const make = (sentence, run, origin) => ({
 /** Every binding, shared first. */
 export const bindings = [
   ...[...shared, ...stories, ...ownPhotoSteps, ...bioSteps, ...chatViewSteps].map(([sentence, run]) => make(sentence, run, 'shared')),
-  ...[...uiOnly, ...bioUiSteps, ...laterSteps, ...offersSteps, ...contactSteps, ...sharing, ...googleMessages, ...carrier, ...firstLogin, ...pasting, ...heavySteps, ...chatListSteps, ...shortcutSteps].map(([sentence, run]) => make(sentence, run, 'ui-only')),
+  ...[...uiOnly, ...bioUiSteps, ...laterSteps, ...offersSteps, ...contactSteps, ...sharing, ...googleMessages, ...carrier, ...firstLogin, ...pasting, ...heavySteps, ...chatListSteps, ...shortcutSteps, ...noticeSteps].map(([sentence, run]) => make(sentence, run, 'ui-only')),
 ]
 
 /** The bindings a step's text matches. */

@@ -79,6 +79,7 @@ import { LoadShelf } from './stickerShelf'
 import { ForwardTarget } from './telegram'
 import { albumLayout, rowsOf } from './threadView'
 import { RecordVideo } from './videoRecorder'
+import { LoadVideoSizes, StreamFile } from './videoSizes'
 import { ViewerVideo } from './viewerVideo'
 import { ZoomPhoto } from './viewerZoom'
 
@@ -1860,7 +1861,11 @@ test('one thing plays at a time, and a voice message plays on into the next', ()
     // A video in the viewer pauses it.
     s.send(Message.ClickedViewMedia({ chatId: 'a:1', messageId: '13631488' }))
     expect(Option.getOrUndefined(s.model.audio)?.playing).toBe(false)
-    s.resolve(LoadFile, Message.LoadedFile({ key: 'a:13', url: 'blob:13' }))
+    s.resolve(StreamFile, Message.LoadedFile({ key: 'a:13', url: 'blob:13' }))
+      .resolve(
+        LoadVideoSizes,
+        Message.LoadedVideoSizes({ messageId: '13631488', sizes: [] }),
+      )
       .send(Message.ClosedViewer())
       // The bar steps back to the first; close stops it.
       .send(Message.ClickedPlayerStep({ step: -1 }))

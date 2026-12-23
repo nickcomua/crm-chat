@@ -70,6 +70,8 @@
 //! | `ownPhotos` | [`OwnPhotos`](crate::OwnPhotos) | yes |
 //! | `ownBio` | [`OwnBio`](crate::OwnBio) | yes |
 //! | `carrierTexts` | [`CarrierTexts`](crate::CarrierTexts) | yes |
+//! | `writeRules` | [`WriteRules`](crate::WriteRules) | yes |
+//! | `moderation` | [`Moderation`](crate::Moderation) | yes |
 //! | `stories` | [`Stories`](crate::Stories) | yes |
 //! | `posts` | [`Posts`](crate::Posts) | yes |
 //! | `unseenMentions` | `UnseenKind::Mention` in [`Unseen`](crate::Unseen) | yes |
@@ -194,6 +196,8 @@ pub const PROFILE_PHOTOS: &str = "profilePhotos";
 pub const OWN_PHOTOS: &str = "ownPhotos";
 pub const OWN_BIO: &str = "ownBio";
 pub const CARRIER_TEXTS: &str = "carrierTexts";
+pub const WRITE_RULES: &str = "writeRules";
+pub const MODERATION: &str = "moderation";
 pub const STORIES: &str = "stories";
 pub const POSTS: &str = "posts";
 pub const UNSEEN_MENTIONS: &str = "unseenMentions";
@@ -255,13 +259,17 @@ pub const LOGIN_EMAIL: &str = "loginEmail";
 /// Test-only: words sent with a photo are its caption, not a message of
 /// their own.
 pub const MEDIA_CAPTIONS: &str = "mediaCaptions";
+/// Test-only: B can set the chat's timer for new messages, and a message's
+/// own timer shows (`Message::expires`).
+pub const CHAT_TIMER: &str = "chatTimer";
 
 /// The names a test run adds, never a network.
-pub const TEST_ONLY: [&str; 9] = [
+pub const TEST_ONLY: [&str; 10] = [
     SECOND_SESSION,
     THIRD_ACCOUNT,
     PEER_OFFLINE,
     CUSTOM_EMOJI_TEXT,
+    CHAT_TIMER,
     DELETE_FOR_BOTH,
     SPARE_LOGIN,
     LOGIN_PHONE,
@@ -270,7 +278,7 @@ pub const TEST_ONLY: [&str; 9] = [
 ];
 
 /// Every name, in the table's order.
-pub const ALL: [&str; 96] = [
+pub const ALL: [&str; 98] = [
     EDIT,
     DELETE,
     DELETE_FOR_ALL,
@@ -330,6 +338,8 @@ pub const ALL: [&str; 96] = [
     OWN_PHOTOS,
     OWN_BIO,
     CARRIER_TEXTS,
+    WRITE_RULES,
+    MODERATION,
     STORIES,
     POSTS,
     UNSEEN_MENTIONS,
@@ -371,7 +381,7 @@ pub const ALL: [&str; 96] = [
 
 /// The page's `FEATURES` (`web/src/networks.ts`), in its order: the names
 /// the page's feature list is made of.
-pub const PAGE_FEATURES: [&str; 56] = [
+pub const PAGE_FEATURES: [&str; 58] = [
     POLLS,
     ALBUMS,
     LOCATIONS,
@@ -405,6 +415,8 @@ pub const PAGE_FEATURES: [&str; 56] = [
     OWN_PHOTOS,
     OWN_BIO,
     CARRIER_TEXTS,
+    WRITE_RULES,
+    MODERATION,
     STORIES,
     POSTS,
     RESEND,
@@ -444,7 +456,7 @@ impl Capabilities {
                 .unseen_marks()
                 .is_some_and(|marks| marks.unseen_kinds().contains(&kind))
         };
-        let pairs: [(&'static str, bool); 96] = [
+        let pairs: [(&'static str, bool); 98] = [
             (EDIT, network.edits().is_some()),
             (DELETE, network.deletes().is_some()),
             (
@@ -533,6 +545,8 @@ impl Capabilities {
             (OWN_PHOTOS, network.own_photos().is_some()),
             (OWN_BIO, network.bio().is_some()),
             (CARRIER_TEXTS, network.carrier_text().is_some()),
+            (WRITE_RULES, network.write_rules().is_some()),
+            (MODERATION, network.moderation().is_some()),
             (STORIES, network.story_feed().is_some()),
             (POSTS, network.posts_of().is_some()),
             (UNSEEN_MENTIONS, unseen(UnseenKind::Mention)),

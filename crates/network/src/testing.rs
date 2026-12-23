@@ -14,17 +14,18 @@ use crm_chat_core::{
     Account, Activity, AuthStep, BackupCheck, BackupMethod, BackupState, BioText, Chat, ChatKind,
     ChatPreview, ChatProfile, CommentThread, Connection, Contact, ContactMatch, CustomEmoji,
     EmojiPack, ForumTopic, Forward, ForwardTarget, FoundChat, FoundMessage, GifItem, GifPage,
-    Joined, LinkTarget, LiveEvent, LivePoint, LiveShare, MediaKind, Membership, Mentionable,
+    Joined, LinkTarget, LiveEvent, LivePoint, LiveShare, MediaKind, MemberRight, Membership, Mentionable,
     Message, MessageDetails, NewLocation, NewPoll, NewThread, NotedPage, NoticeLevel, OwnStatus,
     Person, PersonAction, PhotoPage, PlannedEvent, PostPage, Presence, PushAddress, ReactorPage,
-    Receipt, Reply, SavedTopic, Schedule, SendOptions, Sender, SharedCount, SharedKind, SharedPage,
+    Receipt, Reply, Role, SavedTopic, Schedule, SendOptions, Sender, SharedCount, SharedKind, SharedPage,
     StatusKind, StickerItem, StickerPack, Story, StoryAuthor, TopicInfo, TopicPage, Translation,
-    UnseenKind, Upload,
+    UnseenKind, Upload, WriteRule,
 };
 
 use crate::capabilities::*;
 use crate::chat_view::*;
 use crate::inbox::*;
+use crate::groups::*;
 use crate::people::*;
 use crate::{Error, LoginInput, LoginKind, LoginMethod, Network, Result};
 
@@ -373,6 +374,12 @@ impl Network for Everything {
         Some(self)
     }
     fn carrier_text(&self) -> Option<&dyn CarrierTexts> {
+        Some(self)
+    }
+    fn write_rules(&self) -> Option<&dyn WriteRules> {
+        Some(self)
+    }
+    fn moderation(&self) -> Option<&dyn Moderation> {
         Some(self)
     }
     fn unseen_marks(&self) -> Option<&dyn Unseen> {
@@ -1238,6 +1245,26 @@ impl CarrierTexts for Everything {
         Err(no())
     }
     async fn set_carrier_texts(&self, _: &str, _: bool) -> Result<()> {
+        Err(no())
+    }
+}
+
+#[async_trait]
+impl WriteRules for Everything {
+    async fn write_rule(&self, _: &str, _: &str) -> Result<WriteRule> {
+        Err(no())
+    }
+}
+
+#[async_trait]
+impl Moderation for Everything {
+    async fn set_role(&self, _: &str, _: &str, _: &str, _: Role) -> Result<()> {
+        Err(no())
+    }
+    async fn set_refused(&self, _: &str, _: &str, _: &[MemberRight]) -> Result<()> {
+        Err(no())
+    }
+    async fn set_slow_mode(&self, _: &str, _: &str, _: i32) -> Result<()> {
         Err(no())
     }
 }

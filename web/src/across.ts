@@ -1,3 +1,7 @@
+import * as Option from 'effect/Option'
+import * as Schema from 'effect/Schema'
+
+import { ChatLine } from './chatFace'
 /**
  * What reaches over networks (crates/share), as the page asks for it:
  * messages sent on to chats of any account, and the app's own stickers. Also
@@ -7,10 +11,7 @@
  * Both shells answer one command, `across`, with the name of what is wanted
  * and its arguments (desktop/src/share.rs, crates/telegram-web).
  */
-import * as Option from 'effect/Option'
-import * as Schema from 'effect/Schema'
-
-import { ChatLine } from './chatFace'
+import { type SendOptions, sendOptionsArg } from './sendOptions'
 import {
   StickerItem,
   StickerPack,
@@ -35,10 +36,7 @@ const unreadable = () => new Error('REQUEST_FAILED')
 
 /** `value` as `schema`, or a failed request. */
 const readAs = <A>(schema: Schema.Codec<A, unknown>, value: unknown): A =>
-  Option.getOrThrowWith(
-    Schema.decodeUnknownOption(schema)(value),
-    unreadable,
-  )
+  Option.getOrThrowWith(Schema.decodeUnknownOption(schema)(value), unreadable)
 
 // Sending messages on.
 
@@ -191,11 +189,13 @@ export const sendAnySticker = async (
   chatId: string,
   choice: StickerChoice,
   replyTo?: string,
+  options?: SendOptions,
 ): Promise<TdMessage> => {
   const sent = messagesFrom([
     await across('sticker_send', {
       to: at(accountId, chatId),
       ...(replyTo === undefined ? {} : { replyTo }),
+      ...(options === undefined ? {} : { options: sendOptionsArg(options) }),
       ...('key' in choice
         ? { key: choice.key }
         : { from: at(choice.accountId), sticker: choice.sticker }),

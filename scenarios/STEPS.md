@@ -146,6 +146,14 @@ Given, where it waits for that state.
 | `A forgets the deleted messages of {chat}` | `DeletedMessages` clear | the chat menu's Deleted messages, Clear, confirm |
 | `A reacts {emoji} to {msg}` | `react(A, chat, msg, emoji, add: true)` | the message's menu, React {emoji} |
 | `A's double tap reaction is {emoji}` | `QuickReaction::set_quick_reaction` | Settings, that emoji under Double tap reaction |
+| `A starts naming B in {chat}` | nothing: no draft is told | "@" and B's handle typed in the field |
+| `A writes {text} to {chat}, with {text} made bold` | sent with the network's marks around it (`markup::write`) | typed, the word chosen, Bold in the bar over the field, Send |
+| `A answers only {text} of {msg} with {text}` | sent with `SendOptions::quote`, that part and its place | the message's Quote and reply, the part chosen in the dialog, Quote, send |
+| `A answers {text} in {chat} with {text}` | sent to {chat} with `SendOptions::reply_chat`, B's chat | the message's Reply, Reply options, Reply in another chat, {chat}, send |
+| `A plays {msg} from its middle, with the bytes B sent` | `Streaming::file_piece` at half its size, the same as that part of the whole file | opened, plays from the app's streaming address (the desktop app), its position past the middle after a seek there |
+| `A saves the GIF from B` | `Gifs::save_gif` of B's newest GIF | the message's Save GIF, "GIF saved" |
+| `A sends the newest saved GIF to {chat}` | `saved_gifs`, the first to `send_gif` | the panel's GIFs tab, the first saved one |
+| `A searches GIFs for {text} and sends the first to {chat}` | `search_gifs`, the first to `send_gif` | the GIFs tab, the search box, the first found |
 | `A double taps {msg}` | `quick_reaction`, then `react` with it | a double click beside the bubble |
 | `A takes back the reaction {emoji} on {msg}` | `react(A, chat, msg, emoji, add: false)` | tap A's reaction on the message |
 | `A forwards {msg} to {chat}` | `Forwards` | the message's Forward, pick {chat} |
@@ -283,6 +291,7 @@ and A's typing and online status.
 | `B mentions A in the group {text} with {text}` | `Peer::send` with a mention of A | the same |
 | `A goes through the unseen mentions of {chat}, {text} the last` / `the unseen reactions of ...` | `Unseen::unseen` ends with that message; each one is named to `mark_read` | the chat opened, its "@" (or heart) button pressed until it goes; that message is on the screen |
 | `B asks A to be friends` / `B accepts A's request` | B's own `People::relate` with `Add` / `Accept` about A, found by `names.a` (among those asking B, else `find_people`) | the mock's `/peer/<b>/relate` |
+| `B sets the chat with A to delete new messages after 1 day` / `B sets the chat with A to keep new messages` | B's own test hands (`hands.rs`) set the chat's timer to 86400 / 0; done once A's row has it | the mock's `/peer/b/set_timer` |
 
 ## Checks: the chat list, unread, history
 
@@ -319,12 +328,14 @@ and A's typing and online status.
 | `A sees {text} from B in {chat}` | the message is in `messages(A, chat)`, incoming, sender B; with `within`, it also came on A's `updates` in time | {chat} open: the bubble shows (no reload); otherwise the row's line reads it |
 | `A sees {text} from A in {chat}` | as above, `outgoing` | as above, on A's side |
 | `{msg} is from B` | `sender` is B, by name | the bubble's sender name |
+| `{msg} quotes only {text}` | `reply` is a part (`quoted`), of exactly that text | the quote above the text ends so, without what stands before it |
 | `{msg} quotes {text}` / `quotes a deleted message` | `reply` names that message / a deleted one | the quote above the text |
 | `{msg} now reads {text}, marked edited` | `text` and `edited` | the bubble's text and "edited" |
 | `{msg} keeps its earlier text {text}` | `earlier` contains it | "show the original" shows it |
 | `{msg} is gone from {chat}` | not in `messages(A, chat)` | no bubble |
 | `{msg} stays in {chat}, marked deleted` | in history with `deleted` (secret media: `media.destroyed`) | the bubble, marked deleted |
 | `{msg} shows the reaction {emoji} from A` / `from B` | `reactions` has it, chosen by that side | the reaction under the bubble (A's highlighted) |
+| `A is offered B's name in {chat}` | `NamePeople::mentionable` for the start of B's name has B | B is in the list over the field; Enter puts the name in |
 | `B is among those who reacted to {msg}, with {emoji}` | `WhoReacted::who_reacted` lists B with it | the message's menu, Reactions: B's row |
 | `{msg} shows no reactions` | `reactions` empty | none shown |
 | `{msg} shows it was forwarded from B` | `forward` names B; where the network does not say whose it was (WhatsApp, Discord), only that it was forwarded | the "Forwarded from" line |
@@ -384,6 +395,7 @@ and A's typing and online status.
 | `B sees A typing` / `B sees A recording a voice message` / `B no longer sees A typing` | `Peer::activity_of(A)` | the mock's record of A's reports |
 | `B sees no activity from A` | no report at all, not even `Cancel`, for the quiet period | the mock got none |
 | `B sees A online` / `B sees A offline` / `B does not see A online` | `Peer::presence_of(A)` | the mock's record of A's presence |
+| `B's copy of {msg} goes after {n} seconds` / `B's copy of {msg} stays` | the message's `expires` at B: its date and {n} seconds / none | the same of the mock's record |
 | `B sees the chat with A delete new messages after {n} seconds` / `keep new messages` | the chat's auto-delete time at B | the mock's record |
 
 ## Checks: typing, presence, connection
@@ -630,6 +642,7 @@ Also in the vocabulary, for behaviour and for the test environment:
 | `spareLogin` | the run may lose a session of A: it makes a spare one (`approveLogin` from a second session), or the configuration says `allow_logout` |
 | `loginPhone` | the test configuration has a phone number to log in by (`login.phone`), whose code the run can read |
 | `loginEmail` | the test configuration has an account whose login asks for an e-mail address (`login.email`), and someone who reads its mailbox |
+| `chatTimer` | B's account in the test can set the chat's timer for new messages, and B's app shows when a message goes (WhatsApp, where the sender puts the timer on each message) |
 | `mediaCaptions` | words sent with a photo are its caption (Instagram sends them as a message of their own, after the photo) |
 
 The UI-only suite also uses `@shell:web`, `@shell:desktop` and

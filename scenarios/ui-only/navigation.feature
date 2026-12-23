@@ -37,6 +37,16 @@ Feature: Moving around
     When A has the chat with B open
     Then the unread messages are marked above "many 1", in view
 
+  # More than a page of history: the page around the last one read is loaded.
+  Scenario: A chat with more unread messages than a page opens where they begin
+    Given A has the chat with B open
+    And B sends "read before"
+    When A goes back to the chats
+    And B sends 130 numbered messages "lots"
+    Then the chat with B shows 130 unread
+    When A has the chat with B open
+    Then the unread messages are marked above "lots 1", in view
+
   @shell:android
   Scenario: The phone's Back closes a profile, the chat staying open
     Given A has the chat with B open

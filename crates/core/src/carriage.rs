@@ -28,4 +28,18 @@ pub enum Closed {
     /// It goes through the carrier, which the person has not allowed
     /// (`CarrierTexts`).
     CarrierOff,
+    /// Only its admins write: a channel, or a group that says so.
+    AdminsOnly,
+    /// The chat's admins took it from this account.
+    Restricted,
+    /// This account is no longer in the group, or the group is no more.
+    NotMember,
+    /// The topic is closed.
+    TopicClosed,
+    /// This account blocked them.
+    Blocked,
+    /// The other side's account was deleted.
+    Gone,
+    /// They take messages from their contacts only.
+    ContactsOnly,
 }

@@ -1,18 +1,23 @@
-//! The page's commands for the capabilities of [`chat_view`](crate::chat_view),
-//! once for every shell: the desktop's dispatcher and the website's client
-//! hand over what they do not know themselves.
-//!
-//! A command here is a name of the contract (`desktop/src/contract.rs`)
-//! with the page's camelCase arguments; it answers the trait's answer as
-//! JSON, or `Error::unsupported` on a network without the capability.
+//! The commands of the newer capabilities, answered once for every shell:
+//! the desktop's dispatcher (`desktop/src/dispatch.rs`) and the website's
+//! worker (`crates/telegram-web`) both ask here, with the page's camelCase
+//! arguments.
 
+use base64::Engine as _;
 use serde::de::DeserializeOwned;
+use serde::Serialize;
 use serde_json::{Map, Value};
 
 use crate::{vocabulary as v, Error, Network, Result};
 
-/// The commands [`call`] answers.
+/// The commands [`answer`] knows, without a network's prefix. The desktop's
+/// `contract.rs` lists them too, as its `build.rs` cannot read this.
 pub const COMMANDS: &[&str] = &[
+    "write_rule",
+    "set_role",
+    "set_refused",
+    "set_slow_mode",
+    // The chat view.
     "unseen",
     "see_all",
     "mentionable",
@@ -20,6 +25,7 @@ pub const COMMANDS: &[&str] = &[
     "who_reacted",
     "quick_reaction",
     "set_quick_reaction",
+    "file_piece",
     "stop_streaming",
     "video_qualities",
     "saved_gifs",
@@ -45,7 +51,8 @@ pub const COMMANDS: &[&str] = &[
     "start_thread",
 ];
 
-struct Args<'a>(&'a Map<String, Value>);
+/// The page's arguments.
+pub struct Args<'a>(pub &'a Map<String, Value>);
 
 impl Args<'_> {
     fn opt<T: DeserializeOwned>(&self, key: &str) -> Result<Option<T>> {
@@ -67,7 +74,7 @@ impl Args<'_> {
     }
 }
 
-fn json<T: serde::Serialize>(value: T) -> Result<Value> {
+fn json<T: Serialize>(value: T) -> Result<Value> {
     serde_json::to_value(value).map_err(|error| Error::new(error.to_string()))
 }
 
@@ -75,23 +82,44 @@ fn has<'a, T: ?Sized>(capability: Option<&'a T>, name: &str) -> Result<&'a T> {
     capability.ok_or_else(|| Error::unsupported(name))
 }
 
-/// Answers one of [`COMMANDS`]; `None` for any other name.
-pub async fn call<N: Network + ?Sized>(
-    network: &N,
+/// Calls the trait for `command`; `None` when it is none of [`COMMANDS`].
+pub async fn answer(
+    n: &dyn Network,
     command: &str,
     args: &Map<String, Value>,
 ) -> Option<Result<Value>> {
-    if !COMMANDS.contains(&command) {
-        return None;
+    if COMMANDS.contains(&command) {
+        Some(call(n, command, &Args(args)).await)
+    } else {
+        None
     }
-    Some(answer(network, command, &Args(args)).await)
 }
 
-async fn answer<N: Network + ?Sized>(n: &N, command: &str, a: &Args<'_>) -> Result<Value> {
+async fn call(n: &dyn Network, command: &str, a: &Args<'_>) -> Result<Value> {
     let id = &a.text("id")?;
     let chat = || a.text("chatId");
     let message = || a.text("messageId");
     match command {
+        "write_rule" => json(
+            has(n.write_rules(), v::WRITE_RULES)?
+                .write_rule(id, &chat()?)
+                .await?,
+        ),
+        "set_role" => json(
+            has(n.moderation(), v::MODERATION)?
+                .set_role(id, &chat()?, &a.text("user")?, a.req("role")?)
+                .await?,
+        ),
+        "set_refused" => json(
+            has(n.moderation(), v::MODERATION)?
+                .set_refused(id, &chat()?, &a.req::<Vec<_>>("refused")?)
+                .await?,
+        ),
+        "set_slow_mode" => json(
+            has(n.moderation(), v::MODERATION)?
+                .set_slow_mode(id, &chat()?, a.req("seconds")?)
+                .await?,
+        ),
         "unseen" => {
             let kind = a.req("kind")?;
             json(
@@ -139,6 +167,15 @@ async fn answer<N: Network + ?Sized>(n: &N, command: &str, a: &Args<'_>) -> Resu
                 .set_quick_reaction(id, &a.text("emoji")?)
                 .await?,
         ),
+        // For a page that plays by itself what comes (the website's media
+        // worker). The apps' own servers ask the trait.
+        "file_piece" => {
+            let piece = has(n.streaming(), v::STREAMING)?
+                .file_piece(id, a.req("fileId")?, a.req("offset")?, a.req("length")?)
+                .await?;
+            let data = base64::engine::general_purpose::STANDARD.encode(&piece.bytes);
+            Ok(serde_json::json!({ "data": data, "total": piece.total }))
+        }
         "stop_streaming" => json(
             has(n.streaming(), v::STREAMING)?
                 .stop_streaming(id, a.req("fileId")?)
@@ -256,7 +293,7 @@ async fn answer<N: Network + ?Sized>(n: &N, command: &str, a: &Args<'_>) -> Resu
                 .start_thread(id, &chat()?, &a.req("thread")?)
                 .await?,
         ),
-        other => Err(Error::new(format!("{other} is not a command here"))),
+        _ => Err(Error::new(format!("no such network command: {command}"))),
     }
 }
 
@@ -269,9 +306,10 @@ mod tests {
     fn full() -> Map<String, Value> {
         let args = serde_json::json!({
             "id": "a", "chatId": "a:1", "messageId": "1", "kind": "mention",
-            "query": "", "prefix": "", "emoji": "👍", "fileId": 1,
+            "query": "", "user": "u", "role": {"_tag": "Member"}, "refused": [],
+            "prefix": "", "emoji": "👍", "fileId": 1,
             "seconds": 3600, "level": "mentions",
-            "keep": true, "user": "b", "text": "", "event": "1", "come": true,
+            "keep": true, "text": "", "event": "1", "come": true,
             "thread": {"name": "Lunch"},
             "status": {"kind": "away", "text": ""},
             "gif": {"id": "1", "fileId": 1, "mime": "video/mp4", "width": 1, "height": 1},
@@ -282,21 +320,21 @@ mod tests {
     #[tokio::test]
     async fn every_command_reaches_its_capability() {
         for command in COMMANDS {
-            let without = call(&Bare::default(), command, &full()).await;
+            let without = answer(&Bare::default(), command, &full()).await;
             let error = without.expect("a command").expect_err("unsupported");
             assert!(
                 error.to_string().contains("not on this network"),
                 "{command}: {error}"
             );
             // `Everything` has them all, and answers its own error at most.
-            if let Err(error) = call(&Everything::default(), command, &full())
+            if let Err(error) = answer(&Everything::default(), command, &full())
                 .await
                 .expect("a command")
             {
                 assert_eq!(error.to_string(), "not in this test network", "{command}");
             }
         }
-        let none = call(&Everything::default(), "messages", &full()).await;
+        let none = answer(&Everything::default(), "messages", &full()).await;
         assert!(none.is_none());
     }
 
@@ -304,7 +342,7 @@ mod tests {
     async fn a_missing_argument_is_named() {
         let mut args = full();
         args.remove("query");
-        let answer = call(&Everything::default(), "mentionable", &args).await;
+        let answer = answer(&Everything::default(), "mentionable", &args).await;
         let error = answer.expect("a command").expect_err("missing");
         assert!(error.to_string().contains("query"), "{error}");
     }

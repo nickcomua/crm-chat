@@ -466,6 +466,16 @@ fn table() -> Vec<Binding> {
         bind!("A unblocks B", people::relates, PersonAction::Unblock),
         bind!("B asks A to be friends", people::b_relates, PersonAction::Add),
         bind!("B accepts A's request", people::b_relates, PersonAction::Accept),
+        bind!(
+            "B sets the chat with A to delete new messages after 1 day",
+            b::sets_timer,
+            86_400
+        ),
+        bind!(
+            "B sets the chat with A to keep new messages",
+            b::sets_timer,
+            0
+        ),
         bind!("A deletes {chat}", people::deletes_chat, false),
         bind!("A deletes {chat} for both sides", people::deletes_chat, true),
         bind!("A makes a group {text} with B", people::makes_group),
@@ -648,6 +658,32 @@ fn table() -> Vec<Binding> {
         ),
         bind!("A's double tap reaction is {emoji}", chat_view::set_quick),
         bind!("A double taps {msg}", chat_view::double_taps),
+        bind!(
+            "A plays {msg} from its middle, with the bytes B sent",
+            chat_view::plays_middle
+        ),
+        bind!("A saves the GIF from B", chat_view::saves_gif),
+        bind!(
+            "A sends the newest saved GIF to {chat}",
+            chat_view::sends_saved_gif
+        ),
+        bind!(
+            "A searches GIFs for {text} and sends the first to {chat}",
+            chat_view::sends_found_gif
+        ),
+        bind!(
+            "A answers only {text} of {msg} with {text}",
+            chat_view::answers_part
+        ),
+        bind!(
+            "A answers {text} in {chat} with {text}",
+            chat_view::answers_elsewhere
+        ),
+        bind!("A starts naming B in {chat}", chat_view::starts_naming),
+        bind!(
+            "A writes {text} to {chat}, with {text} made bold",
+            chat_view::sends_bold
+        ),
         // B: actions (Peer).
         bind!("B sends {text}", b::sends, false),
         bind!("B sends {text} in {chat}", b::sends, true),
@@ -829,6 +865,7 @@ fn table() -> Vec<Binding> {
             chat_view::none_unseen,
             UnseenKind::Reaction
         ),
+        bind!("A is offered B's name in {chat}", chat_view::offers_name),
         bind!(
             "B is among those who reacted to {msg}, with {emoji}",
             chat_view::among_reactors
@@ -838,6 +875,7 @@ fn table() -> Vec<Binding> {
         bind!("A sees {text} from A in {chat}", checks::sees, true),
         bind!("{msg} is from B", checks::is_from_b),
         bind!("{msg} quotes {text}", checks::quotes, false),
+        bind!("{msg} quotes only {text}", chat_view::quotes_only),
         bind!("{msg} quotes a deleted message", checks::quotes, true),
         bind!("{msg} now reads {text}, marked edited", checks::now_reads),
         bind!("{msg} keeps its earlier text {text}", checks::keeps_earlier),
@@ -1209,6 +1247,12 @@ fn table() -> Vec<Binding> {
             features::b_sees_auto_delete,
             false
         ),
+        bind!(
+            "B's copy of {msg} goes after {n} seconds",
+            features::b_copy_goes,
+            true
+        ),
+        bind!("B's copy of {msg} stays", features::b_copy_goes, false),
         // Checks: typing, presence, connection.
         bind!(
             "A sees B typing in {chat}",

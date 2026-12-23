@@ -264,6 +264,9 @@ export const replyIcon = <Message>(h: Html.H<Message>) =>
     'M10 8.5V5L3.5 11l6.5 6v-3.6c5 0 8.2 1.4 10.5 4.6-.9-4.8-3.8-9-10.5-9.5z',
   )
 
+export const quoteIcon = <Message>(h: Html.H<Message>) =>
+  strokeIcon(h, 'M4 5v14M8.5 7H20M8.5 12H20M8.5 17h7')
+
 export const forwardIcon = <Message>(h: Html.H<Message>) =>
   strokeIcon(
     h,

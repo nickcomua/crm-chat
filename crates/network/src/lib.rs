@@ -63,11 +63,12 @@ use crm_chat_core::{
 };
 
 pub mod browser;
-pub mod calls;
 pub mod capabilities;
 pub mod chat_view;
+pub mod commands;
 pub mod error;
 pub mod inbox;
+mod groups;
 pub mod login;
 pub mod markup;
 pub mod notices;
@@ -88,6 +89,7 @@ pub use capabilities::*;
 pub use chat_view::*;
 pub use error::{Error, Result};
 pub use inbox::*;
+pub use groups::*;
 pub use login::{
     BrowserIdentity, Keys, LoginInput, LoginKind, LoginMethod, LoginPage, WindowCookie, WindowLogin,
 };
@@ -809,6 +811,15 @@ pub trait Network: MaybeSendSync {
     fn events(&self) -> Option<&dyn GroupEvents> {
         None
     }
+    /// [`WriteRules`] (`writeRules`).
+    fn write_rules(&self) -> Option<&dyn WriteRules> {
+        None
+    }
+    /// [`Moderation`] (`moderation`).
+    fn moderation(&self) -> Option<&dyn Moderation> {
+        None
+    }
+
     /// [`OwnBio`] (`ownBio`); named apart from its `own_bio` method.
     fn bio(&self) -> Option<&dyn OwnBio> {
         None

@@ -80,6 +80,8 @@ pub struct Settings {
     pub poll_ms: u64,
     /// How long a (re)connecting account says `Connecting` before `Ready`.
     pub connect_ms: u64,
+    /// How long a piece of a file takes to come (`Streaming::file_piece`).
+    pub piece_ms: u64,
     /// How long a QR code lives before `poll` shows a new one, in seconds.
     pub qr_seconds: i64,
     /// Messages per history page.
@@ -98,6 +100,7 @@ impl Default for Settings {
         Self {
             poll_ms: 25_000,
             connect_ms: 300,
+            piece_ms: 0,
             qr_seconds: 10,
             page: 30,
             code: "12345".into(),
@@ -266,6 +269,9 @@ pub struct ChatData {
     pub carriage: Option<crm_chat_core::Carriage>,
     #[serde(default)]
     pub one_way: bool,
+    /// Who may do what in it (`crate::groups`).
+    #[serde(default)]
+    pub rights: crate::groups::Rights,
     pub last_seq: u64,
     /// The one of A's accounts whose chat it is; all of them otherwise
     /// (`crate::heavy`).
@@ -312,6 +318,7 @@ impl ChatData {
             protected: false,
             carriage: None,
             one_way: false,
+            rights: Default::default(),
             last_seq: 0,
             account: None,
             photo: None,
@@ -1444,7 +1451,7 @@ impl State {
             },
             deleted: m.deleted,
             expired: self.expired(m),
-            expires: None,
+            expires: m.expires,
             pinned: m.pinned,
             thread: m.thread.clone(),
             comments,
@@ -1755,8 +1762,12 @@ impl State {
             return Err(bad(format!("{} is not in this chat", name_of(&user))));
         }
         let comment = thread.as_deref().is_some_and(|t| t.starts_with('c'));
-        if chat.kind == ChatKind::Channel && chat.owner != user && !comment {
+        let posts = chat.may(&user, crm_chat_core::AdminRight::Post);
+        if chat.kind == ChatKind::Channel && !posts && !comment {
             return Err(bad("You cannot write in this channel"));
+        }
+        if !comment {
+            self.takes(key, who, &content)?;
         }
         // A big file too: its client answers for the whole send, upload and all.
         let at_once = self.rt.refuses_at_once || sends.is_some_and(Sends::refuses_at_once);

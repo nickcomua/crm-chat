@@ -1,3 +1,14 @@
+import * as Effect from 'effect/Effect'
+import * as Schema from 'effect/Schema'
+import { Command, type Component } from 'effect/ui'
+
+import { ChatLine, type Media, MediaKind, clockTime, fileKey } from './chatFace'
+import { SendAlbum, isVisual } from './commands'
+import { type Model, SendMedia, lineIn } from './main'
+import { factsOf, urlOf } from './mediaFacts'
+import { Message } from './message'
+import * as Kept from './outgoingKept'
+import { Outgoing } from './outgoingSchema'
 /*
  * Files on their way out: a message with a file shows in its chat at once,
  * on every network, before its network has it.
@@ -18,17 +29,7 @@
  * client's to show after a restart; what none had yet is then marked failed
  * (outgoingKept.ts), and goes once the message turns up after all.
  */
-import * as Effect from 'effect/Effect'
-import * as Schema from 'effect/Schema'
-import { Command, type Component } from 'effect/ui'
-
-import { ChatLine, type Media, MediaKind, clockTime, fileKey } from './chatFace'
-import { SendAlbum, isVisual } from './commands'
-import { type Model, SendMedia, lineIn } from './main'
-import { factsOf, urlOf } from './mediaFacts'
-import { Message } from './message'
-import * as Kept from './outgoingKept'
-import { Outgoing } from './outgoingSchema'
+import type { SendOptions } from './sendOptions'
 import { kindForFile } from './telegram'
 import { withinAfter } from './upload'
 
@@ -93,6 +94,7 @@ type Picked = {
   readonly kind: MediaKind
   readonly caption: string
   readonly replyTo?: string | undefined
+  readonly options?: SendOptions | undefined
   readonly duration?: number | undefined
   readonly waveform?: ReadonlyArray<number> | undefined
   readonly side?: number | undefined
@@ -129,7 +131,7 @@ const lineOf = (
   const answered =
     picked.replyTo === undefined || model === undefined
       ? undefined
-      : lineIn(model, chatId, picked.replyTo)
+      : lineIn(model, picked.options?.replyChat ?? chatId, picked.replyTo)
   return {
     id,
     date,
@@ -145,7 +147,11 @@ const lineOf = (
           reply: {
             messageId: picked.replyTo,
             sender: answered.mine ? 'You' : (answered.sender?.name ?? ''),
-            text: answered.text,
+            text: picked.options?.quote?.text ?? answered.text,
+            ...(picked.options?.replyChat === undefined
+              ? {}
+              : { chatId: picked.options.replyChat }),
+            ...(picked.options?.quote === undefined ? {} : { quoted: true }),
           },
         }),
   }
@@ -260,7 +266,7 @@ export const sendFiles = (
     file,
     kind: kindForFile(file),
     caption: index === 0 ? args.caption : '',
-    ...(index === 0 ? { replyTo: args.replyTo } : {}),
+    ...(index === 0 ? { replyTo: args.replyTo, options: args.options } : {}),
   }))
   const lines = picked.map((item, index) =>
     lineOf($.model, args.chatId, `${key}-${index}`, item, key),
@@ -338,8 +344,7 @@ export const hasAddress = (url: string | undefined): boolean =>
  * address, and not the MP4 Telegram makes of a GIF, which plays as a video.
  */
 export const takesPicked = (url: string | undefined, media: Media): boolean =>
-  !hasAddress(url) &&
-  (media.kind !== 'animation' || media.mime === 'image/gif')
+  !hasAddress(url) && (media.kind !== 'animation' || media.mime === 'image/gif')
 
 /** What the page's own message shows goes on showing in the network's. */
 const withPictures = (

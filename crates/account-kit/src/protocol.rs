@@ -49,6 +49,8 @@ pub struct Features {
     pub archive: bool,
     pub read_receipts: bool,
     pub delivery_receipts: bool,
+    /// Any emoji is a reaction, not only the ones offered.
+    pub any_reaction: bool,
     /// Chats can be pinned to the top of the list.
     pub pin: bool,
     /// A chat can be marked unread.
@@ -89,6 +91,7 @@ impl Features {
         archive: false,
         read_receipts: false,
         delivery_receipts: false,
+        any_reaction: false,
         pin: false,
         mark_unread: false,
         delete_chat: false,

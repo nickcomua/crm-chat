@@ -187,7 +187,7 @@ async fn connection(network: MockNetwork, mut stream: TcpStream) -> std::io::Res
     Ok(())
 }
 
-fn arg<T: DeserializeOwned>(body: &Value, name: &str) -> Result<T> {
+pub(crate) fn arg<T: DeserializeOwned>(body: &Value, name: &str) -> Result<T> {
     serde_json::from_value(body.get(name).cloned().unwrap_or(Value::Null))
         .map_err(|e| Error::new(format!("{name}: {e}")))
 }
@@ -249,6 +249,7 @@ async fn route(network: &MockNetwork, path: &str, body: Value) -> Option<Result<
 #[serde(rename_all = "camelCase", default)]
 struct SettingsChange {
     poll_ms: Option<u64>,
+    piece_ms: Option<u64>,
     connect_ms: Option<u64>,
     qr_seconds: Option<i64>,
     page: Option<usize>,
@@ -257,7 +258,9 @@ struct SettingsChange {
 }
 
 async fn world(network: &MockNetwork, op: &str, body: Value) -> Result<Value> {
-    if let Some(answer) = crate::carriage::world_op(network, op, &body) {
+    if let Some(answer) = crate::carriage::world_op(network, op, &body)
+        .or_else(|| crate::groups::world_op(network, op, &body))
+    {
         return answer;
     }
     let account: Option<String> = arg_or(&body, "account", None)?;
@@ -284,6 +287,9 @@ async fn world(network: &MockNetwork, op: &str, body: Value) -> Result<Value> {
                 let settings = &mut state.world.settings;
                 if let Some(v) = change.poll_ms {
                     settings.poll_ms = v;
+                }
+                if let Some(v) = change.piece_ms {
+                    settings.piece_ms = v;
                 }
                 if let Some(v) = change.connect_ms {
                     settings.connect_ms = v;
@@ -724,6 +730,10 @@ async fn peer_op_inner(peer: &MockPeer, op: &str, body: Value) -> Result<Value> 
         "change_chat" => {
             let change: ChatChange = whole(&body)?;
             peer.change_chat(&chat, &change)?;
+            json!({})
+        }
+        "set_timer" => {
+            peer.set_timer(&chat, arg(&body, "seconds")?)?;
             json!({})
         }
         "approve_qr" => {

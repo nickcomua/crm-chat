@@ -348,7 +348,11 @@ const replyQuote = (chatId: string, line: ChatLine, h: Html.H<Message>) => {
         )
         .children(reply.sender || 'Message'),
       h.span
-        .class('truncate text-[13.5px] leading-[1.25] text-tg-bubble-text')
+        .class(
+          reply.quoted === true
+            ? 'line-clamp-3 text-[13.5px] leading-[1.25] italic text-tg-bubble-text'
+            : 'truncate text-[13.5px] leading-[1.25] text-tg-bubble-text',
+        )
         .children(...emojiText(reply.text || 'Message', h)),
     )
 }

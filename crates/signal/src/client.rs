@@ -91,6 +91,7 @@ static FEATURES: Features = Features {
     photos: true,
     // "About"; the limit as Signal's apps have it (from memory).
     own_bio: Some(BioRule::line(140)),
+    any_reaction: true,
     ..Features::NONE
 };
 

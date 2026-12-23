@@ -415,6 +415,7 @@ impl State {
             chat_id: String::new(),
             sender: quoted.map(|m| self.sender(viewer.me, m.sender)).unwrap_or_default(),
             text: quoted.map_or_else(|| "Earlier message".into(), short_text),
+            quoted: false,
         }
     }
 

@@ -14,6 +14,7 @@ mod carriage;
 mod chat_view;
 mod details;
 mod inbox;
+mod groups;
 mod join;
 mod later;
 mod link_preview;
@@ -44,6 +45,7 @@ pub use chat_view::{
 };
 pub use details::{DetailsFile, DetailsForward, DetailsPeer, MessageDetails};
 pub use inbox::{NewThread, NotedMessage, NotedPage, PlannedEvent};
+pub use groups::{AdminRight, MemberRight, Role, WriteRule};
 pub use join::{InviteInfo, Joined, LinkTarget, Membership};
 pub use later::{Later, LaterChange, LaterFile, Reminder, Snooze, LATER_FILE};
 pub use link_preview::{LinkMedia, LinkPreview};
@@ -359,6 +361,7 @@ mod generated_types {
                 .unwrap_or(""),
             include_str!("actions.rs"),
             include_str!("details.rs"),
+            include_str!("groups.rs"),
             include_str!("join.rs"),
             include_str!("later.rs"),
             include_str!("link_preview.rs"),

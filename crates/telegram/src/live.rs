@@ -454,6 +454,22 @@ pub fn record(shared: &Shared, client_id: i32, update: Update) {
             dirty = Some(update.chat_id);
             None
         }
+        // A reaction to a message of this account's came or was seen.
+        Update::ChatUnreadReactionCount(update) => {
+            dirty = Some(update.chat_id);
+            None
+        }
+        Update::MessageUnreadReactions(update) => {
+            dirty = Some(update.chat_id);
+            None
+        }
+        Update::DefaultReactionType(update) => {
+            if let enums::ReactionType::Emoji(emoji) = update.reaction_type {
+                let mut quick = shared.quick.lock().expect("quick");
+                quick.insert(client_id, emoji.emoji);
+            }
+            None
+        }
         Update::MessageMentionRead(update) => {
             dirty = Some(update.chat_id);
             None

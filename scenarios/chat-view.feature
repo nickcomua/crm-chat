@@ -37,3 +37,48 @@ Feature: What waits for A in a chat
     When B sends "tap me twice"
     And A double taps "tap me twice"
     Then B sees the reaction "👍" from A on "tap me twice"
+
+  @needs:mentions @needs:suggestMentions
+  Scenario: Naming someone while typing
+    When A starts naming B in the group "Test group"
+    Then A is offered B's name in the group "Test group"
+
+  @needs:formatting
+  Scenario: A chosen part of a message is made bold
+    Given A has a chat with B
+    When A writes "make this strong" to the chat with B, with "strong" made bold
+    Then B sees "strong" as bold in "make this strong"
+
+  @needs:quoteReplies
+  Scenario: A part of a message is answered
+    Given A has a chat with B
+    When B sends "tea or coffee tonight"
+    And A answers only "coffee" of "tea or coffee tonight" with "that one, please"
+    Then "that one, please" quotes only "coffee"
+
+  @needs:replyElsewhere
+  Scenario: A message is answered in another chat
+    Given A has a chat with B
+    When B sends "asked in private"
+    And A answers "asked in private" in the group "Test group" with "said to all"
+    Then "said to all" in the group "Test group" quotes "asked in private"
+
+  @needs:gifs
+  Scenario: A GIF of a chat is saved and sent again
+    Given A has a chat with B
+    When B sends a GIF
+    And A saves the GIF from B
+    And A sends the newest saved GIF to the chat with B
+    Then B receives a GIF
+
+  @needs:gifs
+  Scenario: A GIF is searched for and sent
+    Given A has a chat with B
+    When A searches GIFs for "cat" and sends the first to the chat with B
+    Then B receives a GIF
+
+  @needs:streaming
+  Scenario: A video plays before the whole of it is downloaded
+    Given A has a chat with B
+    When B sends a video of 20 MB
+    Then A plays B's last video from its middle, with the bytes B sent

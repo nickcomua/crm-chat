@@ -47,7 +47,7 @@ fn plain(text: &str) -> types::FormattedText {
 
 /// A reaction as Telegram spells it: its reactions carry no emoji
 /// presentation selector (U+FE0F), so "❤️" is "❤".
-fn reaction_emoji(emoji: &str) -> String {
+pub(crate) fn reaction_emoji(emoji: &str) -> String {
     emoji.chars().filter(|c| *c != '\u{fe0f}').collect()
 }
 

@@ -782,6 +782,7 @@ mod web {
                         &text(args, "chatId")?,
                         decoded(args, "sticker")?,
                         optional_text(args, "replyTo"),
+                        &decoded(args, "options").unwrap_or_default(),
                     )
                     .await?,
             ),
@@ -961,21 +962,22 @@ mod web {
                     .restore(api_id(args)?, &text(args, "apiHash")?)
                     .await?,
             ),
-            _ => {
-                // The commands every shell answers through the trait.
-                let network = crm_chat_telegram::Telegram::new(client, 0, "");
-                let answer = match (command.strip_prefix("telegram_"), args.as_object()) {
-                    (Some(command), Some(args)) => {
-                        crm_chat_network::calls::call(&network, command, args).await
-                    }
-                    _ => None,
-                };
-                match answer {
-                    Some(answer) => json(answer.map_err(String::from)?),
-                    None => Err(format!("unknown command {command}")),
-                }
+            _ => on_trait(command, args).await,
+        }
+    }
+
+    /// What Telegram answers through its trait, as the desktop's dispatcher
+    /// does (`crm_chat_network::commands`).
+    async fn on_trait(command: &str, args: &Value) -> Result<String, String> {
+        let telegram = crm_chat_telegram::Telegram::new(client()?, 0, "");
+        let known = command.strip_prefix("telegram_").zip(args.as_object());
+        if let Some((command, args)) = known {
+            let answer = crm_chat_network::commands::answer(&telegram, command, args).await;
+            if let Some(answer) = answer {
+                return json(answer?);
             }
         }
+        Err(format!("unknown command {command}"))
     }
 
     /// One desktop-shell command. `args` is a JSON object string. Resolves

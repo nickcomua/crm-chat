@@ -12,6 +12,8 @@ import { type Html, HtmlCommand, HtmlSubscription } from 'effect/ui/html'
 import { closedChat } from './carriage'
 import type { ChatLine } from './chatFace'
 import { faceFor } from './chatFace'
+import { formats as canFormat } from './formatting'
+import type { FormatKind } from './formattingSchema'
 import {
   type Model,
   backMessage,
@@ -194,6 +196,13 @@ const where =
 const plays = (model: Model) =>
   Option.isSome(model.audio) || Option.isSome(model.roundVideo)
 
+// Only in the message field, on what is chosen there.
+const formats = (kind: FormatKind): Sends =>
+  where(
+    model => writes(model) && canFormat(model, kind),
+    () => Message.ClickedFormat({ kind }),
+  )
+
 const SENDS: Readonly<Record<ShortcutId, Sends>> = {
   search: always(Message.PressedSearchChats),
   searchChat: model =>
@@ -271,6 +280,14 @@ const SENDS: Readonly<Record<ShortcutId, Sends>> = {
     model => writes(model) && canHere(model, 'voice') && model.draft === '',
     Message.ClickedRecordVoice,
   ),
+  bold: formats('bold'),
+  italic: formats('italic'),
+  underline: formats('underline'),
+  strike: formats('strike'),
+  code: formats('code'),
+  spoiler: formats('spoiler'),
+  quote: formats('quote'),
+  link: formats('link'),
   playPause: where(plays, Message.ClickedPlayerToggle),
   nextTrack: where(plays, () => Message.ClickedPlayerStep({ step: 1 })),
   previousTrack: where(plays, () => Message.ClickedPlayerStep({ step: -1 })),
@@ -328,6 +345,7 @@ const UNDER_KEYS = new Set<Message['_tag']>([
   'ClickedSearchByMember',
   'ClickedHeaderMenu',
   'ClickedEmoji',
+  'ClosedLinkField',
   'UpdatedQuery',
   'ClickedArchive',
 ])
