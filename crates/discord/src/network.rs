@@ -334,6 +334,23 @@ impl Network for Accounts {
         Some(self)
     }
 
+    /// `page/account.rs`, as the next.
+    fn device_list(&self) -> Option<&dyn crm_chat_network::Devices> {
+        Some(self)
+    }
+
+    fn own_profile(&self) -> Option<&dyn crm_chat_network::OwnProfile> {
+        Some(self)
+    }
+
+    fn blocked_list(&self) -> Option<&dyn crm_chat_network::BlockedList> {
+        Some(self)
+    }
+
+    fn own_photos(&self) -> Option<&dyn crm_chat_network::OwnPhotos> {
+        Some(self)
+    }
+
     fn mentions_inbox(&self) -> Option<&dyn crm_chat_network::MentionsInbox> {
         Some(self)
     }
@@ -720,8 +737,11 @@ mod tests {
                 "groupAdmin",
                 "people",
                 "profilePhotos",
+                "ownPhotos",
                 "ownBio",
                 "invites",
+                "writeRules",
+                "moderation",
                 "suggestMentions",
                 "whoReacted",
                 "anyReaction",
@@ -734,8 +754,11 @@ mod tests {
                 "mentionsInbox",
                 "keepMessages",
                 "personNotes",
-                "ownNames",
                 "groupEvents",
+                "ownNames",
+                "devices",
+                "ownDetails",
+                "blockedList",
             ]
         );
         for name in [

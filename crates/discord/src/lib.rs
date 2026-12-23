@@ -14,6 +14,7 @@
 //! `crm-chat-core`, with no shell in it), and [`network`] puts it behind the
 //! network contract (`crm-chat-network`).
 
+pub mod account;
 pub mod client;
 pub mod embeds;
 pub mod error;

@@ -83,11 +83,21 @@ pub struct RestClient {
 /// Discord's code for "you need to verify your account in order to perform
 /// this action".
 const VERIFY_FIRST: u64 = 40_002;
+/// Discord's code for "two factor is required for this operation": the
+/// account's password, a code or a passkey, asked for this one request.
+const PASSWORD_FIRST: u64 = 60_003;
 
 /// Whether an answer says the account has to be verified first.
 fn wants_person(body: &str) -> bool {
     serde_json::from_str::<DiscordErrorBody>(body)
         .is_ok_and(|error| error.code == Some(VERIFY_FIRST))
+}
+
+/// Whether a 401 is about this one request: Discord wants the password (or
+/// a code) for it, and the login itself is good.
+fn wants_password(body: &str) -> bool {
+    serde_json::from_str::<DiscordErrorBody>(body)
+        .is_ok_and(|error| error.code == Some(PASSWORD_FIRST))
 }
 
 impl RestClient {
@@ -1223,6 +1233,12 @@ impl RestClient {
                 });
             }
 
+            if auth && wants_password(&body_text) {
+                return Err(Error::Told(
+                    "Discord asks for your password for this. Do it in Discord itself.".to_owned(),
+                ));
+            }
+
             if status == StatusCode::UNAUTHORIZED {
                 // Another client of this account may hold a newer token (READY
                 // rotates it): take the saved one and ask once more before
@@ -1782,5 +1798,22 @@ mod people_tests {
             heard[7].body,
             serde_json::json!({ "bio": "Grows\ntomatoes" })
         );
+    }
+}
+
+#[cfg(test)]
+mod password_tests {
+    use super::wants_password;
+
+    #[test]
+    fn a_password_wanted_for_one_request_is_not_a_lost_login() {
+        assert!(wants_password(
+            r#"{"message": "Two factor is required for this operation", "code": 60003,
+                "mfa": {"ticket": "t", "methods": [{"type": "password"}]}}"#
+        ));
+        assert!(!wants_password(
+            r#"{"message": "401: Unauthorized", "code": 0}"#
+        ));
+        assert!(!wants_password("not JSON"));
     }
 }
