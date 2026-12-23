@@ -56,6 +56,7 @@ fn main() {
         tauri_build::AppManifest::new().permissions_path_pattern(permissions(&[
             "telegram_begin_login",
             "telegram_submit_code",
+            "telegram_submit_email",
             "telegram_submit_password",
             "telegram_clone_wanted",
             "telegram_clone_login",
@@ -92,6 +93,9 @@ fn main() {
             "telegram_link_media",
             "song_link_details",
             "song_link_audio",
+            "export_chat",
+            "export_progress",
+            "stop_export",
             "song_folder",
             "song_folder_file",
             "telegram_open_secret",

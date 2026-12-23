@@ -140,6 +140,8 @@ fn sample_message() -> crate::Message {
             media: Vec::new(),
         }),
         carriage: Some(crate::Carriage::Mms),
+        service: None,
+        unshown: None,
     }
 }
 
@@ -300,10 +302,59 @@ pub(crate) fn samples() -> Vec<(&'static str, String)> {
         ),
         ("account", json(&account)),
         (
+            "write_rule",
+            json(&crate::WriteRule {
+                next_at: 1_790_000_000,
+                slow: 30,
+                ..crate::WriteRule::of(&[crate::MemberRight::Voice], &[])
+            }),
+        ),
+        (
+            "service",
+            json(&crate::Message {
+                id: "5".to_owned(),
+                text: "Ann added Bob".to_owned(),
+                service: Some(crate::ServiceEvent::Added {
+                    who: vec![crate::Sender {
+                        id: "user:43".to_owned(),
+                        name: "Bob".to_owned(),
+                    }],
+                }),
+                ..crate::Message::default()
+            }),
+        ),
+        (
+            "service_events",
+            json(&[
+                crate::ServiceEvent::Joined,
+                crate::ServiceEvent::Pinned {
+                    message_id: "7".to_owned(),
+                },
+                crate::ServiceEvent::Carriage {
+                    carriage: crate::Carriage::Rcs,
+                },
+            ]),
+        ),
+        (
+            "unshown",
+            json(&crate::Message {
+                text: "Checklist".to_owned(),
+                unshown: Some("Checklist".to_owned()),
+                ..crate::Message::default()
+            }),
+        ),
+        (
             "auth_steps",
             json(&[
                 crate::AuthStep::Code {
                     id: "a1".to_owned(),
+                },
+                crate::AuthStep::Email {
+                    id: "a1".to_owned(),
+                },
+                crate::AuthStep::EmailCode {
+                    id: "a1".to_owned(),
+                    address: "a***@example.com".to_owned(),
                 },
                 crate::AuthStep::Password {
                     id: "a1".to_owned(),

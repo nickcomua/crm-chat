@@ -128,6 +128,8 @@ export const PeopleState = Schema.Struct({
   busy: Schema.Array(Schema.String),
   newGroup: Schema.Option(NewGroup),
   question: Schema.Option(PersonQuestion),
+  // The message request (its chat) about to be deleted: asked first.
+  deletingRequest: Schema.Option(Schema.String),
 })
 export type PeopleState = typeof PeopleState.Type
 
@@ -141,6 +143,7 @@ export const noPeople: PeopleState = {
   busy: [],
   newGroup: Option.none(),
   question: Option.none(),
+  deletingRequest: Option.none(),
 }
 
 /** The page's messages for people (spread into `Message`). */
@@ -183,6 +186,9 @@ export const peopleMessages = {
   },
   LoadedPersonOfChat: { chatId: Schema.String, person: Person },
   // A message request's Delete, and how it went.
+  // The request's Delete asks first; the dialog's Delete deletes.
+  AskedDeleteRequest: { chatId: Schema.String },
+  ClosedDeleteRequest: {},
   ClickedDeleteRequest: { chatId: Schema.String },
   DeletedRequest: {
     accountId: Schema.String,
@@ -259,7 +265,12 @@ export const personChat = async (
   id: string,
   user: string,
 ): Promise<StoredFace> => {
-  const face = decodeFace(await accountCall(id, 'person_chat', { user }))[0]
+  return faceOf(await accountCall(id, 'person_chat', { user }))
+}
+
+/** The chat's row a call answered with. */
+export const faceOf = (answer: unknown): StoredFace => {
+  const [face] = decodeFace(answer)
   if (face === undefined) {
     throw failed()
   }
@@ -663,7 +674,11 @@ export const peopleHandlers = (steps: PeopleSteps) => ({
     }
     return face === undefined
       ? idle.evolve({ notice: error ?? 'Could not open the chat' })
-      : steps.openChat(idle.evolve({ query: '' }), face, undefined)
+      : steps.openChat(
+          idle.evolve({ query: '', chatKey: Option.none() }),
+          face,
+          undefined,
+        )
   },
   ClickedPersonAction: (
     $: Step,
@@ -740,14 +755,25 @@ export const peopleHandlers = (steps: PeopleSteps) => ({
       ...state,
       ofChat: { ...state.ofChat, [chatId]: person },
     })),
+  AskedDeleteRequest: ($: Step, { chatId }: Of<'AskedDeleteRequest'>): Step =>
+    evolvePeople($, state => ({
+      ...state,
+      deletingRequest: Option.some(chatId),
+    })),
+  ClosedDeleteRequest: ($: Step): Step =>
+    evolvePeople($, state => ({ ...state, deletingRequest: Option.none() })),
   ClickedDeleteRequest: (
     $: Step,
     { chatId }: Of<'ClickedDeleteRequest'>,
   ): Step => {
     const account = accountOfChat($.model.accounts, chatId)
+    const closed = evolvePeople($, state => ({
+      ...state,
+      deletingRequest: Option.none(),
+    }))
     return $.model.fixturePreview || account === undefined
-      ? $
-      : $.run(DeleteRequest.make({ accountId: account.id, chatId }))
+      ? closed
+      : closed.run(DeleteRequest.make({ accountId: account.id, chatId }))
   },
   DeletedRequest: ($: Step, { chatId, error }: Of<'DeletedRequest'>): Step =>
     error !== undefined

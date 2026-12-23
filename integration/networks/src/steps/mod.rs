@@ -9,7 +9,7 @@ use std::sync::LazyLock;
 use std::time::Duration;
 
 use anyhow::{anyhow, bail, Context as _, Result};
-use crm_chat_core::{Activity, PersonAction, Relation};
+use crm_chat_core::{Activity, MemberRight, PersonAction, Relation};
 use futures::future::LocalBoxFuture;
 use regex::Regex;
 
@@ -28,6 +28,8 @@ pub mod own_photos;
 pub mod people;
 pub mod places;
 pub mod push;
+pub mod rights;
+pub mod settings;
 pub mod stories;
 
 /// What a step's sentence gave its binding.
@@ -223,6 +225,17 @@ fn table() -> Vec<Binding> {
             "A deletes the new photo of {chat}",
             own_photos::deletes_from_chat
         ),
+        // The account's settings (settings.rs).
+        bind!("A changes A's last name to {text}", settings::last_name),
+        bind!("A's old name is put back", settings::details_back),
+        bind!("A changes A's birthday to 29 February", settings::birthday),
+        bind!("A's old birthday is put back", settings::details_back),
+        bind!("A lets nobody see A's bio", settings::nobody_sees_bio),
+        bind!("A always lets B see A's bio", settings::b_always_sees_bio),
+        bind!("A's old privacy is put back", settings::privacy_back),
+        bind!("A unblocks B from the list", settings::unblocks_from_list),
+        bind!("A clears the files of the chat with B", settings::clears_chat),
+        bind!("A clears all files", settings::clears_all),
         // Bios and descriptions (bio.rs).
         bind!("B's bio is {text}", bio::b_has),
         bind!("B's old bio is put back", bio::b_puts_back),
@@ -239,6 +252,10 @@ fn table() -> Vec<Binding> {
         bind!("A is in the channel {text}", a::in_channel),
         bind!("A is logged out", login::logged_out),
         bind!("A's account has a password", login::has_password),
+        bind!(
+            "A's account logs in by e-mail, with no address yet",
+            login::wants_email
+        ),
         bind!("A is online", a::online),
         bind!("A goes offline", a::offline),
         bind!("A comes online", a::comes_online),
@@ -461,6 +478,16 @@ fn table() -> Vec<Binding> {
         bind!("A unblocks B", people::relates, PersonAction::Unblock),
         bind!("B asks A to be friends", people::b_relates, PersonAction::Add),
         bind!("B accepts A's request", people::b_relates, PersonAction::Accept),
+        bind!(
+            "B sets the chat with A to delete new messages after 1 day",
+            b::sets_timer,
+            86_400
+        ),
+        bind!(
+            "B sets the chat with A to keep new messages",
+            b::sets_timer,
+            0
+        ),
         bind!("A deletes {chat}", people::deletes_chat, false),
         bind!("A deletes {chat} for both sides", people::deletes_chat, true),
         bind!("A makes a group {text} with B", people::makes_group),
@@ -496,6 +523,54 @@ fn table() -> Vec<Binding> {
             login::asked,
             login::Ask::Code,
             true
+        ),
+        bind!(
+            "A is asked for its e-mail address",
+            login::asked,
+            login::Ask::Email,
+            false
+        ),
+        bind!(
+            "A is asked for its e-mail address again, told it was wrong",
+            login::asked,
+            login::Ask::Email,
+            true
+        ),
+        bind!(
+            "A enters a wrong e-mail address",
+            login::enters,
+            login::Ask::Email,
+            false
+        ),
+        bind!(
+            "A enters its e-mail address",
+            login::enters,
+            login::Ask::Email,
+            true
+        ),
+        bind!(
+            "A is asked for the code sent to its e-mail address",
+            login::asked,
+            login::Ask::EmailCode,
+            false
+        ),
+        bind!(
+            "A is asked for the code sent to its e-mail address again, told it was wrong",
+            login::asked,
+            login::Ask::EmailCode,
+            true
+        ),
+        bind!(
+            "A enters the code sent to its e-mail address",
+            login::enters,
+            login::Ask::EmailCode,
+            true
+        ),
+        bind!(
+            "A enters a wrong code from its e-mail",
+            login::enters,
+            login::Ask::EmailCode,
+            false
         ),
         bind!(
             "A is asked for its password",
@@ -935,6 +1010,23 @@ fn table() -> Vec<Binding> {
         ),
         bind!("A sees B's profile photos", stories::sees_photos),
         bind!("A sees B's posts", stories::sees_posts),
+        bind!(
+            "A's devices list this app, and it cannot be ended",
+            settings::this_device
+        ),
+        bind!("B sees A by a name with {text}", settings::seen_name, true),
+        bind!("B sees A by a name without {text}", settings::seen_name, false),
+        bind!("A's birthday is 29 February", settings::birthday_is),
+        bind!("A's blocked people name B", settings::blocked_names_b, true),
+        bind!("A's blocked people do not name B", settings::blocked_names_b, false),
+        bind!(
+            "the chat with B takes no space on A's device",
+            settings::chat_takes_nothing
+        ),
+        bind!(
+            "A is told whether A's account has a password",
+            settings::told_password
+        ),
         bind!("the profile of {chat} says {text}", bio::profile_has),
         bind!("A is told the bio is too long", bio::a_told_too_long),
         bind!("A's bio is still {text}", bio::a_still_has),
@@ -1130,6 +1222,12 @@ fn table() -> Vec<Binding> {
             features::b_sees_auto_delete,
             false
         ),
+        bind!(
+            "B's copy of {msg} goes after {n} seconds",
+            features::b_copy_goes,
+            true
+        ),
+        bind!("B's copy of {msg} stays", features::b_copy_goes, false),
         // Checks: typing, presence, connection.
         bind!(
             "A sees B typing in {chat}",
@@ -1288,6 +1386,58 @@ fn table() -> Vec<Binding> {
         bind!(
             "A cannot write in the channel {text}",
             features::cannot_write
+        ),
+        // Grey lines (steps/features.rs).
+        bind!("{chat} tells that A {text}", features::tells, true),
+        bind!("{chat} tells that B {text}", features::tells, false),
+        // What may be written where (steps/rights.rs).
+        bind!(
+            "B makes A an admin of the channel {text} who may post",
+            rights::role,
+            true
+        ),
+        bind!(
+            "B makes A a plain member of the channel {text}",
+            rights::role,
+            false
+        ),
+        bind!(
+            "A is a plain member of B's group {text}",
+            rights::in_bs_group
+        ),
+        bind!(
+            "B lets only admins write in the group {text}",
+            rights::refuses,
+            &MemberRight::SENDING
+        ),
+        bind!(
+            "B lets everyone write in the group {text}",
+            rights::refuses,
+            &[]
+        ),
+        bind!(
+            "B lets nobody send photos in the group {text}",
+            rights::refuses,
+            &[MemberRight::Photos]
+        ),
+        bind!(
+            "B sets slow mode of {n} seconds in the group {text}",
+            rights::slow
+        ),
+        bind!(
+            "A cannot write in the group {text}",
+            rights::cannot_write
+        ),
+        bind!("A cannot send a {kind} to {chat}", rights::cannot_send),
+        bind!(
+            "A has to wait before the next message in the group {text}",
+            rights::waits,
+            true
+        ),
+        bind!(
+            "A may write again in the group {text}",
+            rights::waits,
+            false
         ),
         // People and Delete chat (steps/people.rs).
         bind!("B is among the people A found", people::b_found),

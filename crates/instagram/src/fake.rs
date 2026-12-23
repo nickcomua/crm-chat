@@ -363,9 +363,10 @@ impl Instagram {
         let _ = self.wake.send(Some(change));
     }
 
-    /// This account reads `chat` on another device.
+    /// This account reads `chat` on another device: the two changes
+    /// Instagram then sends the others.
     pub fn read(&self, chat: &str) {
-        let change = {
+        let read = {
             let mut world = self.world();
             let thread = world
                 .threads
@@ -376,11 +377,22 @@ impl Instagram {
             let read_ms = thread.read_ms.to_string();
             Self::change(
                 &mut world,
-                json!({"__typename": "SlideUQPPReadReceipt", "thread_fbid": chat,
-                    "read_receipt": {"participant_fbid": MY_INTEROP,
-                        "watermark_timestamp_ms": read_ms}}),
+                json!({"__typename": "SlideUQPPMarkRead", "thread_fbid": chat,
+                    "read_timestamp_ms": read_ms}),
             )
         };
+        let _ = self.wake.send(Some(read));
+        self.mark_unread(chat, false);
+    }
+
+    /// This account marks `chat` unread on another device, or takes the
+    /// mark away.
+    pub fn mark_unread(&self, chat: &str, unread: bool) {
+        let change = Self::change(
+            &mut self.world(),
+            json!({"__typename": "SlideUQPPIGMarkThreadUnread", "thread_fbid": chat,
+                "marked_as_unread": unread}),
+        );
         let _ = self.wake.send(Some(change));
     }
 
@@ -556,6 +568,27 @@ impl Instagram {
             world.calls.push((name.clone(), variables.clone()));
             let thread = |key: &str| variables[key].as_str().unwrap_or_default().to_owned();
             match name.as_str() {
+                n if n == crate::api::SEND_TEXT.name => {
+                    // One text per id of the sender's, however often it asks.
+                    let id = format!("mid.{}", thread("offline_threading_id"));
+                    let chat = thread("ig_thread_igid");
+                    let text = variables["text"]["sensitive_string_value"].clone();
+                    world.clock_ms += 1_000;
+                    let line = Line {
+                        id: id.clone(),
+                        text: text.as_str().unwrap_or_default().to_owned(),
+                        at_ms: world.clock_ms,
+                        mine: true,
+                    };
+                    if let Some(kept) = world.threads.iter_mut().find(|t| t.id == chat) {
+                        if !kept.lines.iter().any(|kept| kept.id == id) {
+                            kept.lines.push(line);
+                        }
+                    }
+                    let data = json!({"xig_direct_text_send_with_slide_messaging_response":
+                        {"message_id": id, "timestamp_ms": world.clock_ms.to_string()}});
+                    return (200, String::new(), json!({ "data": data }).to_string());
+                }
                 n if n == crate::api::HIDE_THREAD.name => {
                     let gone = thread("thread_fbid");
                     world.threads.retain(|kept| kept.id != gone);

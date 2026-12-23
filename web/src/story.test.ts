@@ -7,6 +7,7 @@ import { expect, test } from 'vitest'
 
 import { LiveEvent, Presence } from './chatFace'
 import { DeleteChosen, TakeNotifiedChat } from './commands'
+import { Login } from './login'
 import {
   App,
   BeginLogin,
@@ -25,6 +26,7 @@ import {
   SaveDraft,
   SendMedia,
   SendMessage,
+  SubmitAnswer,
   initialModel,
 } from './main'
 import { LookAtOutgoing } from './outgoing'
@@ -156,6 +158,39 @@ test('a failed login can be retried', () => {
     )
     expect(s.model.login).toEqual({ _tag: 'Code', id: 'retry' })
     expect(s.model.error).toBe('')
+  }).pipe(Effect.scoped, Effect.runSync)
+})
+
+test('a login by e-mail asks for the address, then the code sent to it', () => {
+  Effect.gen(function* () {
+    const s = yield* Story.make(App, {})
+    const answered = (result: AuthResult) =>
+      Message.SucceededAuthenticate({ sourceId: 'tg', result })
+    s.given(
+      UiStruct.evolve(signedIn, { login: Login.Email({ id: 'tg' }) }),
+    ).send(Message.SubmittedAnswer())
+    expect(s.model.error).toBe('Enter your e-mail address')
+    s.send(Message.UpdatedAnswer({ value: Redacted.make('nobody') }))
+      .send(Message.SubmittedAnswer())
+      .resolve(
+        SubmitAnswer,
+        Message.FailedAuthenticate({ sourceId: 'tg', error: 'Incorrect' }),
+      )
+    // The poll that finds the same step leaves the error standing.
+    s.send(answered(AuthResult.Email({ id: 'tg' })))
+    expect(s.model.error).toBe('Incorrect')
+    const code = { id: 'tg', address: 'a***@example.com' }
+    s.send(Message.UpdatedAnswer({ value: Redacted.make('ann@example.com') }))
+      .send(Message.SubmittedAnswer())
+      .resolve(SubmitAnswer, answered(AuthResult.EmailCode(code)))
+    expect(s.model.login).toEqual(Login.EmailCode(code))
+    expect(s.model.status).toBe('Ready')
+    // Telegram may want its own app's code after that.
+    s.send(Message.UpdatedAnswer({ value: Redacted.make('12345') }))
+      .send(Message.SubmittedAnswer())
+      .resolve(SubmitAnswer, answered(AuthResult.Code({ id: 'tg' })))
+    expect(s.model.login).toEqual(Login.Code({ id: 'tg' }))
+    expect(s.model.status).toBe('Ready')
   }).pipe(Effect.scoped, Effect.runSync)
 })
 

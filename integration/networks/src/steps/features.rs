@@ -505,6 +505,18 @@ pub async fn b_sees_auto_delete(w: &mut World, a: Args, on: bool) -> Result<()> 
     })
 }
 
+/// When B's copy of a message goes: the timer it was sent with.
+pub async fn b_copy_goes(w: &mut World, a: Args, on: bool) -> Result<()> {
+    let message = a.msg(0)?;
+    let want = if on { Some(a.n(1)? as i32) } else { None };
+    eventually!(a.bound(), {
+        let found = w.b_find(&message).await?;
+        let after = found.expires.map(|at| at - found.date);
+        ensure!(after == want, "B's copy goes after {after:?} s");
+        Ok(())
+    })
+}
+
 pub async fn pinned_message(w: &mut World, a: Args, present: bool) -> Result<()> {
     let chat = a.chat(0)?;
     let pins =
@@ -580,11 +592,21 @@ async fn poll(w: &World, question: &str) -> Result<crm_chat_core::Poll> {
     message.poll.ok_or_else(|| anyhow!("not a poll"))
 }
 
+/// The scenarios count people. A network that counts the answers of a
+/// multiple-answer poll (`Polls::counts_answers`) shows other numbers for the
+/// same votes: the most chosen answer's count stands for the people then (in
+/// a scenario they all chose it).
+fn people_of(w: &World, poll: &crm_chat_core::Poll) -> Option<i32> {
+    let counts = w.a.polls().is_some_and(|polls| polls.counts_answers());
+    (counts && poll.multiple).then(|| poll.options.iter().map(|o| o.voters).max().unwrap_or(0))
+}
+
 pub async fn poll_votes(w: &mut World, a: Args) -> Result<()> {
     let n = a.n(1)? as i32;
     eventually!(a.bound(), {
         let poll = poll(w, a.text(0)).await?;
-        ensure!(poll.total == n, "the poll shows {} votes", poll.total);
+        let votes = people_of(w, &poll).unwrap_or(poll.total);
+        ensure!(votes == n, "the poll shows {votes} votes");
         Ok(())
     })
 }
@@ -598,12 +620,21 @@ pub async fn poll_share(w: &mut World, a: Args) -> Result<()> {
             .iter()
             .find(|o| o.text == a.text(1))
             .ok_or_else(|| anyhow!("no option {:?}", a.text(1)))?;
-        ensure!(
-            option.percent == n,
-            "{:?} is at {}%",
-            a.text(1),
-            option.percent
-        );
+        let share = match people_of(w, &poll) {
+            Some(people) => {
+                ensure!(
+                    option.percent == option.voters * 100 / poll.total.max(1),
+                    "{:?} is at {}% with {} of {} answers",
+                    a.text(1),
+                    option.percent,
+                    option.voters,
+                    poll.total
+                );
+                option.voters * 100 / people.max(1)
+            }
+            None => option.percent,
+        };
+        ensure!(share == n, "{:?} is at {share}%", a.text(1));
         Ok(())
     })
 }
@@ -801,9 +832,16 @@ pub async fn invite_broken(w: &mut World, _: Args) -> Result<()> {
 }
 
 pub async fn cannot_write(w: &mut World, a: Args) -> Result<()> {
-    // The trait has no send permission: a channel A does not own is
-    // read-only, and A is not its owner in the test setup.
     let chat = super::a::channel_id(w, a.text(0)).await?;
+    if let Some(rules) = w.a.write_rules() {
+        return eventually!(a.bound(), {
+            let rule = rules.write_rule(&w.aid, &chat).await?;
+            ensure!(rule.closed.is_some(), "A may write: {rule:?}");
+            Ok(())
+        });
+    }
+    // A network that does not tell: a channel A does not own is read-only,
+    // and A is not its owner in the test setup.
     let joining =
         w.a.joining()
             .ok_or_else(|| anyhow!("the network has no join"))?;
@@ -818,4 +856,25 @@ pub async fn cannot_write(w: &mut World, a: Args) -> Result<()> {
         a.text(0)
     );
     Ok(())
+}
+
+/// `{chat} tells that B {text}`: a service line with those words is among
+/// the chat's newest messages.
+pub async fn tells(w: &mut World, a: Args, own: bool) -> Result<()> {
+    let chat = w.a_chat(&a.chat(0)?).await?;
+    let actor = if own { "You" } else { w.b_name() };
+    let line = format!("{actor} {}", a.text(1));
+    eventually!(a.bound(), {
+        let history = w.history(&chat).await?;
+        let told: Vec<_> = history
+            .iter()
+            .filter(|message| message.service.is_some())
+            .map(|message| message.text.as_str())
+            .collect();
+        ensure!(
+            told.contains(&line.as_str()),
+            "no line says {line:?}, only {told:?}"
+        );
+        Ok(())
+    })
 }

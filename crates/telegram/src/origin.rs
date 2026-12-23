@@ -9,7 +9,8 @@ use tdlib_rs::{functions, types};
 pub use crm_chat_core::{ForwardOrigin, ForwardTarget};
 
 use super::chats::is_member;
-use super::{chat_row, origin_name, origin_source, Client, Forward};
+use super::{origin_name, origin_source, Client, Forward};
+use crate::rights::row;
 
 /// Telegram's words for a forward from someone who hides their account.
 pub const HIDDEN_ACCOUNT: &str = "The account was hidden by the user";
@@ -170,7 +171,7 @@ impl Client {
                     .is_ok()
                 {
                     return Ok(ForwardTarget::Message {
-                        chat: chat_row(id, chat, me),
+                        chat: row(&self.shared, client_id, id, chat, me),
                         message_id: message_id.to_string(),
                     });
                 }
@@ -179,7 +180,7 @@ impl Client {
         }
         Ok(match fallback {
             Some(chat) => ForwardTarget::Chat {
-                chat: chat_row(id, chat, me),
+                chat: row(&self.shared, client_id, id, chat, me),
             },
             None => ForwardTarget::Notice {
                 reason: notice(forward, private).to_owned(),

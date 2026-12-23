@@ -69,7 +69,7 @@ export const Webcam = Mount.makeStream(
       Effect.fnUntraced(function* (queue) {
         let camera: MediaStream | undefined
         let recorder: MediaRecorder | undefined
-        let closeSound: (() => void) | undefined
+        let sound: ReturnType<typeof recordableSound> | undefined
         let startedAt = 0
         let closed = false
         // Counts the openings: only the newest one's camera is kept.
@@ -92,9 +92,9 @@ export const Webcam = Mount.makeStream(
             if (recorder?.state === 'recording') {
               // Closed while recording: what was recorded is dropped.
               recorder.onstop = null
-              recorder.stop()
+              sound?.stopRecorder(recorder)
             }
-            closeSound?.()
+            sound?.close()
             off(camera)
           }),
         )
@@ -171,11 +171,11 @@ export const Webcam = Mount.makeStream(
             return
           }
           const chunks: Array<Blob> = []
-          const sound = recordableSound(camera.getAudioTracks())
-          closeSound = sound.close
+          const recorded = recordableSound(camera.getAudioTracks())
+          sound = recorded
           const output = new MediaStream([
             ...camera.getVideoTracks(),
-            ...sound.tracks,
+            ...recorded.tracks,
           ])
           const made = new MediaRecorder(output, {
             mimeType: format,
@@ -187,7 +187,7 @@ export const Webcam = Mount.makeStream(
             }
           }
           made.onstop = () => {
-            sound.close()
+            recorded.close()
             send(
               chunks.length === 0
                 ? { kind: 'failed', error: 'Could not record a video.' }
@@ -216,7 +216,7 @@ export const Webcam = Mount.makeStream(
             if (args.recording && !before.recording) {
               record()
             } else if (!args.recording && recorder?.state === 'recording') {
-              recorder.stop()
+              sound?.stopRecorder(recorder)
             }
           } catch (error) {
             fail(error)

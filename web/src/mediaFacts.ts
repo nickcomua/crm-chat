@@ -4,7 +4,7 @@
  * the message on its way (outgoing.ts) and the upload (telegram.ts) both
  * want it, and a video opened twice at once is slow to open at all.
  */
-import { letGo, opened } from './mediaOpening'
+import { apartFromPage, letGo, opened } from './mediaOpening'
 import { onWebKitGtk, setSilent } from './webKitGtk'
 
 export type Size = {
@@ -56,17 +56,16 @@ const pictureSize = async (file: File): Promise<Size> => {
 
 const songSize = async (file: File): Promise<Size> => {
   const url = URL.createObjectURL(file)
+  const audio = apartFromPage(document.createElement('audio'))
   try {
-    const audio = document.createElement('audio')
     audio.preload = 'metadata'
     audio.src = url
     await opened(audio, 'loadedmetadata')
-    const size = { ...NO_SIZE, duration: lengthOf(audio) }
-    letGo(audio)
-    return size
+    return { ...NO_SIZE, duration: lengthOf(audio) }
   } catch {
     return NO_SIZE
   } finally {
+    letGo(audio)
     URL.revokeObjectURL(url)
   }
 }
@@ -146,7 +145,7 @@ const videoFacts = (file: File): Facts => {
   })
   const videos: Array<HTMLVideoElement> = []
   const open = firstOf(async () => {
-    const video = document.createElement('video')
+    const video = apartFromPage(document.createElement('video'))
     videos.push(video)
     setSilent(video, true)
     video.preload = 'auto'
@@ -174,7 +173,12 @@ const videoFacts = (file: File): Facts => {
         }
         return drawStill(video)
       })
-      .catch(() => undefined)
+      .catch(() => {
+        for (const video of videos) {
+          letGo(video)
+        }
+        return undefined
+      })
       .finally(() => URL.revokeObjectURL(url)),
   }
 }

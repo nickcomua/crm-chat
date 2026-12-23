@@ -195,6 +195,11 @@ mod web {
                 let step = client.submit_code(&id, &text(args, "code")?).await;
                 json(client.renew_login(&id, step).await?)
             }
+            "telegram_submit_email" => {
+                let id = text(args, "id")?;
+                let step = client.submit_email(&id, &text(args, "address")?).await;
+                json(client.renew_login(&id, step).await?)
+            }
             "telegram_submit_password" => {
                 let id = text(args, "id")?;
                 let step = client.submit_password(&id, &text(args, "password")?).await;
@@ -956,8 +961,22 @@ mod web {
                     .restore(api_id(args)?, &text(args, "apiHash")?)
                     .await?,
             ),
-            _ => Err(format!("unknown command {command}")),
+            _ => on_trait(command, args).await,
         }
+    }
+
+    /// What Telegram answers through its trait, as the desktop's dispatcher
+    /// does (`crm_chat_network::commands`).
+    async fn on_trait(command: &str, args: &Value) -> Result<String, String> {
+        let telegram = crm_chat_telegram::Telegram::new(client()?, 0, "");
+        let known = command.strip_prefix("telegram_").zip(args.as_object());
+        if let Some((command, args)) = known {
+            let answer = crm_chat_network::commands::answer(&telegram, command, args).await;
+            if let Some(answer) = answer {
+                return json(answer?);
+            }
+        }
+        Err(format!("unknown command {command}"))
     }
 
     /// One desktop-shell command. `args` is a JSON object string. Resolves

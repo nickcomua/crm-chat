@@ -15,6 +15,7 @@ mod bus;
 mod contract;
 mod discord;
 mod dispatch;
+mod export;
 mod files;
 mod google_check;
 mod instagram;
@@ -139,6 +140,20 @@ async fn telegram_submit_code(
     on_heap(async move {
         let client = client(&app)?;
         let step = client.submit_code(&id, &code).await;
+        client.renew_login(&id, step).await
+    })
+    .await
+}
+
+#[tauri::command]
+async fn telegram_submit_email(
+    app: tauri::AppHandle,
+    id: String,
+    address: String,
+) -> Result<crm_chat_telegram::AuthStep, String> {
+    on_heap(async move {
+        let client = client(&app)?;
+        let step = client.submit_email(&id, &address).await;
         client.renew_login(&id, step).await
     })
     .await
@@ -1473,6 +1488,7 @@ pub fn run() {
             dispatch::network_capabilities,
             telegram_begin_login,
             telegram_submit_code,
+            telegram_submit_email,
             telegram_submit_password,
             telegram_clone_wanted,
             telegram_clone_login,
@@ -1512,6 +1528,9 @@ pub fn run() {
             linkmedia::telegram_link_media,
             songs::song_link_details,
             songs::song_link_audio,
+            export::export_chat,
+            export::export_progress,
+            export::stop_export,
             songs::song_folder,
             songs::song_folder_file,
             telegram_open_secret,

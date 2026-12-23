@@ -67,13 +67,13 @@ pub(crate) async fn song_link_audio(
 ) -> Result<Response, String> {
     on_heap(async move {
         let client = downloader(&app)?;
-        let media = client.resolve(&url).await.map_err(public)?;
-        let item = media
+        let mut media = client.resolve(&url).await.map_err(public)?;
+        let index = media
             .items
             .iter()
-            .find(|item| item.kind != linkmedia::ItemKind::Photo)
+            .position(|item| item.kind != linkmedia::ItemKind::Photo)
             .ok_or("There is nothing to play behind this link.")?;
-        if item.size.is_some_and(|size| size > MAX_SONG) {
+        if media.items[index].size.is_some_and(|size| size > MAX_SONG) {
             return Err("This is too long to play here.".to_owned());
         }
         let dir = app
@@ -83,7 +83,10 @@ pub(crate) async fn song_link_audio(
             .join("songs")
             .join(unique());
         let read = async {
-            let file = client.download(item, &dir, |_| {}).await.map_err(public)?;
+            let file = client
+                .download_from(&url, &mut media, index, &dir, |_| {})
+                .await
+                .map_err(public)?;
             if file.size > MAX_SONG {
                 return Err("This is too long to play here.".to_owned());
             }
@@ -114,7 +117,7 @@ static FOLDER: Mutex<Vec<PathBuf>> = Mutex::new(Vec::new());
 /// none when the dialog is cancelled.
 #[tauri::command]
 pub(crate) async fn song_folder(app: tauri::AppHandle) -> Result<Vec<String>, String> {
-    let Some(folder) = choose_folder(&app).await? else {
+    let Some(folder) = choose_folder(&app, "Add a folder of music", "Add").await? else {
         return Ok(Vec::new());
     };
     let songs = tauri::async_runtime::spawn_blocking(move || songs_in(&folder))
@@ -192,7 +195,11 @@ fn songs_in(folder: &Path) -> Vec<PathBuf> {
 }
 
 #[cfg(target_os = "linux")]
-async fn choose_folder(app: &tauri::AppHandle) -> Result<Option<PathBuf>, String> {
+pub(crate) async fn choose_folder(
+    app: &tauri::AppHandle,
+    title: &'static str,
+    accept: &'static str,
+) -> Result<Option<PathBuf>, String> {
     use gtk::prelude::*;
 
     let (send, receive) = tokio::sync::oneshot::channel();
@@ -200,10 +207,10 @@ async fn choose_folder(app: &tauri::AppHandle) -> Result<Option<PathBuf>, String
     app.run_on_main_thread(move || {
         let parent = window.and_then(|window| window.gtk_window().ok());
         let dialog = gtk::FileChooserNative::new(
-            Some("Add a folder of music"),
+            Some(title),
             parent.as_ref(),
             gtk::FileChooserAction::SelectFolder,
-            Some("Add"),
+            Some(accept),
             Some("Cancel"),
         );
         let chosen = (dialog.run() == gtk::ResponseType::Accept)
@@ -217,8 +224,12 @@ async fn choose_folder(app: &tauri::AppHandle) -> Result<Option<PathBuf>, String
 
 /// A phone's folders are reached through its file picker, song by song.
 #[cfg(not(target_os = "linux"))]
-async fn choose_folder(_app: &tauri::AppHandle) -> Result<Option<PathBuf>, String> {
-    Err("Folders can be added in the desktop app only.".to_owned())
+pub(crate) async fn choose_folder(
+    _app: &tauri::AppHandle,
+    _title: &'static str,
+    _accept: &'static str,
+) -> Result<Option<PathBuf>, String> {
+    Err("Folders can be chosen in the desktop app only.".to_owned())
 }
 
 #[cfg(test)]

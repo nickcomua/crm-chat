@@ -539,7 +539,8 @@ These decisions are settled. They bring `crates/network` in line with
    - `largeFiles` means `upload_limit()` is at least `LARGE_FILE` (70 MB).
 
    `secondSession`, `thirdAccount`, `peerOffline`, `customEmojiText`,
-   `deleteForBoth`, `spareLogin`, `loginPhone` and `mediaCaptions`
+   `chatTimer`, `deleteForBoth`, `spareLogin`, `loginPhone` and
+   `mediaCaptions`
    (`vocabulary::TEST_ONLY`) are never read off a network. The test run
    adds them: `peer::NetworkRun {network, dialog_kinds, second_session,
    third_account, peer_offline, custom_emoji_text, also}.capabilities(network)`,
@@ -682,6 +683,8 @@ A chat is `"direct"` (default), `{"group": title}`, `{"channel": title}`,
   `carrier_texts`,
   `sims` (`cards`), `sim` (`chat`, `sim`: the phone's SIM cards, and the one a chat goes by),
   `phone_book` (`cards`: the contacts on the account's phone, all of them),
+  `speech` (`text`, `left`,
+  `longest`: what the network's own recogniser hears and how often),
   `require_action` (`text`, `page`), `action_done`, `push`, `pushes`
   (long-poll after a sequence number), `file` (path, size, SHA-256),
   `sample`, `link` (public, post, invite, broken), `membership`,

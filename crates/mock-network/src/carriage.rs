@@ -54,6 +54,10 @@ impl State {
         if chat.one_way {
             return Some(Closed::NoReplies);
         }
+        let rule = chat.rule_for(who.user, self.now());
+        if rule.closed.is_some() {
+            return rule.closed;
+        }
         let carrier = self
             .carriage_of(chat)
             .is_some_and(crm_chat_core::Carriage::by_carrier);
@@ -67,10 +71,15 @@ impl State {
 
     /// Refuses what this device would write there, if it is closed.
     pub(crate) fn open_for(&self, key: &str, who: Who) -> Result<()> {
+        if self.secret_ended(key) {
+            return Err(Error::new("This secret chat has ended"));
+        }
         match self.closed_for(self.chat(key)?, who) {
             Some(Closed::NoReplies) => Err(Error::new(NO_REPLIES)),
             Some(Closed::CarrierOff | Closed::RcsOff) => Err(Error::new(CARRIER_OFF)),
-            None => Ok(()),
+            // The chat's own rules are of messages (`crate::groups`): a
+            // reaction may go where none can be written.
+            _ => Ok(()),
         }
     }
 }

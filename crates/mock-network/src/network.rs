@@ -17,8 +17,8 @@ use crm_chat_core::{
     DetailsPeer, ForumTopic, Forward, ForwardTarget, FoundChat, FoundMessage, InviteInfo, Joined,
     LinkTarget, LiveEvent, Location, MediaKind, Membership, Message, MessageActions,
     MessageDetails, NewPoll, NoticeGroup, Presence, PushAddress, SavedTopic, Schedule, SendOptions,
-    Sender, SharedCount, SharedKind, SharedPage, StickerItem, StickerPack, StickerSpec, TopicInfo,
-    TopicPage, Translation, Upload,
+    Sender, ServiceEvent, SharedCount, SharedKind, SharedPage, StickerItem, StickerPack,
+    StickerSpec, TopicInfo, TopicPage, Translation, Upload,
 };
 use crm_chat_network::capabilities::*;
 use crm_chat_network::paste::{self, Wanted};
@@ -337,6 +337,9 @@ impl MockNetwork {
     /// Lets account `id` (or every account) connect again.
     pub fn network_back(&self, id: Option<&str>) {
         let _ = self.write(|state| {
+            if state.behind_dead_proxy() {
+                return Ok(());
+            }
             let accounts: Vec<String> = state
                 .rt
                 .sessions
@@ -495,6 +498,10 @@ impl MockNetwork {
                 path.to_string_lossy().into_owned(),
                 Self::big(state, file_id).filter(|_| !here),
             ))
+        })?;
+        self.write(|state| {
+            state.comes_back(id, file_id);
+            Ok(())
         })?;
         if let Some(total) = big {
             self.transfer(id, file_id, total, false).await;
@@ -721,6 +728,9 @@ impl Network for MockNetwork {
         self.write(|state| {
             Ok(match method {
                 LoginMethod::Qr => state.begin_login(id, "qr"),
+                LoginMethod::Phone { .. } if state.world.settings.email => {
+                    state.begin_login(id, "email")
+                }
                 LoginMethod::Phone { .. } => state.begin_login(id, "code"),
                 LoginMethod::Window => state.begin_login(id, "window"),
                 LoginMethod::Keys { .. } => return Err(Error::unsupported("loginKeys")),
@@ -738,7 +748,27 @@ impl Network for MockNetwork {
                 .map(|l| l.step.clone())
                 .ok_or_else(|| bad("No login under way"))?;
             let answer = match (step.as_str(), input) {
-                ("code", LoginInput::Code { code }) => {
+                ("email", LoginInput::Email { address }) => {
+                    // As Telegram refuses it, and shows it back.
+                    let Some((name, domain)) = address
+                        .trim()
+                        .split_once('@')
+                        .filter(|(name, _)| !name.is_empty())
+                    else {
+                        return Err(bad("EMAIL_INVALID"));
+                    };
+                    let shown: String = name.chars().take(1).collect();
+                    let shown = format!("{shown}***@{domain}");
+                    if let Some(login) = state.world.logins.get_mut(id) {
+                        login.step = "emailCode".into();
+                        login.address.clone_from(&shown);
+                    }
+                    AuthStep::EmailCode {
+                        id: id.into(),
+                        address: shown,
+                    }
+                }
+                ("code" | "emailCode", LoginInput::Code { code }) => {
                     if code.trim() != state.world.settings.code {
                         return Err(bad("The code is wrong. Try again."));
                     }
@@ -821,9 +851,10 @@ impl Network for MockNetwork {
     async fn network_changed(&self, id: &str) -> Result<()> {
         self.write(|state| {
             state.session(id)?;
+            let cut = state.behind_dead_proxy();
             if let Some(rt) = state.rt.sessions.get_mut(id) {
                 if rt.open {
-                    rt.dropped = false;
+                    rt.dropped = cut;
                     rt.opened_at = Instant::now();
                 }
             }
@@ -1209,6 +1240,9 @@ impl Network for MockNetwork {
     fn sends_silently(&self) -> bool {
         self.has(v::SILENT)
     }
+    fn tells_service(&self) -> bool {
+        self.has(v::SERVICE_LINES)
+    }
     fn ghost(&self) -> bool {
         self.has(v::GHOST)
     }
@@ -1349,6 +1383,10 @@ impl Network for MockNetwork {
     fn bio(&self) -> Option<&dyn crm_chat_network::OwnBio> {
         self.has(v::OWN_BIO).then_some(self as _)
     }
+    /// `speech.rs`.
+    fn speech(&self) -> Option<&dyn crm_chat_network::SpeechToText> {
+        self.has(v::SPEECH_TO_TEXT).then_some(self as _)
+    }
     /// `carriage.rs`.
     fn carrier_text(&self) -> Option<&dyn crm_chat_network::CarrierTexts> {
         self.has(v::CARRIER_TEXTS).then_some(self as _)
@@ -1360,6 +1398,47 @@ impl Network for MockNetwork {
     /// `sims.rs`.
     fn sims(&self) -> Option<&dyn crm_chat_network::SimCards> {
         self.has(v::SIM_CARDS).then_some(self as _)
+    }
+    /// `groups.rs`.
+    fn write_rules(&self) -> Option<&dyn crm_chat_network::WriteRules> {
+        self.has(v::WRITE_RULES).then_some(self as _)
+    }
+    fn moderation(&self) -> Option<&dyn crm_chat_network::Moderation> {
+        self.has(v::MODERATION).then_some(self as _)
+    }
+    // `settings.rs`.
+    fn device_list(&self) -> Option<&dyn crm_chat_network::Devices> {
+        self.has(v::DEVICES).then_some(self as _)
+    }
+    fn own_profile(&self) -> Option<&dyn crm_chat_network::OwnProfile> {
+        self.has(v::OWN_DETAILS).then_some(self as _)
+    }
+    fn privacy_rules(&self) -> Option<&dyn crm_chat_network::Privacy> {
+        self.has(v::PRIVACY).then_some(self as _)
+    }
+    fn blocked_list(&self) -> Option<&dyn crm_chat_network::BlockedList> {
+        self.has(v::BLOCKED_LIST).then_some(self as _)
+    }
+    fn storage_use(&self) -> Option<&dyn crm_chat_network::Storage> {
+        self.has(v::STORAGE).then_some(self as _)
+    }
+    fn secret_chats(&self) -> Option<&dyn crm_chat_network::SecretChats> {
+        self.has(v::SECRET_CHATS).then_some(self as _)
+    }
+    fn chat_keys(&self) -> Option<&dyn crm_chat_network::ChatKeys> {
+        self.has(v::CHAT_KEYS).then_some(self as _)
+    }
+    fn through_proxies(&self) -> Option<&dyn crm_chat_network::Proxies> {
+        self.has(v::PROXY).then_some(self as _)
+    }
+    fn account_password(&self) -> Option<&dyn crm_chat_network::AccountPassword> {
+        self.has(v::ACCOUNT_PASSWORD).then_some(self as _)
+    }
+    fn passkey_list(&self) -> Option<&dyn crm_chat_network::Passkeys> {
+        self.has(v::PASSKEYS).then_some(self as _)
+    }
+    fn chat_looks(&self) -> Option<&dyn crm_chat_network::ChatThemes> {
+        self.has(v::CHAT_THEMES).then_some(self as _)
     }
     fn joining(&self) -> Option<&dyn Joining> {
         self.has(v::JOIN).then_some(self as _)
@@ -1805,6 +1884,8 @@ impl AutoDelete for MockNetwork {
         let (key, _) = self.chat(id, chat_id)?;
         self.write(|state| {
             state.chat_mut(&key)?.auto_delete = seconds.max(0);
+            let seconds = seconds.max(0);
+            state.tell_line(Who::device(id), &key, ServiceEvent::Timer { seconds })?;
             state.refresh(&key);
             Ok(())
         })
@@ -2406,8 +2487,8 @@ impl Forums for MockNetwork {
     }
 }
 
-/// A chat A makes, with A in it.
-fn new_chat(key: &str, kind: ChatKind, title: &str, owner: &str) -> ChatData {
+/// A chat its owner makes, with nobody else in it.
+pub(crate) fn new_chat(key: &str, kind: ChatKind, title: &str, owner: &str) -> ChatData {
     let mut chat: ChatData = serde_json::from_value(serde_json::json!({
         "key": key, "kind": kind, "title": title, "username": "", "description": "",
         "dialog": null, "members": [owner], "owner": owner, "messages": [], "next_id": crate::world::ID_STEP,

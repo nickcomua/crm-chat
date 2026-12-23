@@ -38,6 +38,7 @@ import {
 } from './icons'
 import { linkMediaBlock } from './linkMediaView'
 import { linkPreviewCard } from './linkPreviewView'
+import { chatStyle } from './look'
 import { type Model, customEmojiShown, isServerId, loadedFile } from './main'
 import { albumCell, mediaBubble, mediaLayout } from './mediaView'
 import { Message } from './message'
@@ -142,7 +143,12 @@ const senderColor = (id: string): string => {
 const isLastInGroup = (rows: ReadonlyArray<Row>, index: number): boolean => {
   const line = rows[index]?.lines[0]
   const next = rows[index + 1]?.lines[0]
-  return line !== undefined && (next === undefined || next.mine !== line.mine)
+  return (
+    line !== undefined &&
+    (next === undefined ||
+      next.mine !== line.mine ||
+      next.service !== undefined)
+  )
 }
 
 const isFirstInGroup = (rows: ReadonlyArray<Row>, index: number): boolean => {
@@ -151,6 +157,7 @@ const isFirstInGroup = (rows: ReadonlyArray<Row>, index: number): boolean => {
   return (
     line !== undefined &&
     (previous === undefined ||
+      previous.service !== undefined ||
       previous.mine !== line.mine ||
       previous.sender?.id !== line.sender?.id)
   )
@@ -664,6 +671,11 @@ const textBubble = (
 ): ReadonlyArray<View.Input<Message>> => [
   ...headerOf(chat, line, first, h),
   line.caption === undefined ? null : fixtureCaption(line.caption, h),
+  line.unshown === undefined
+    ? null
+    : h.div
+        .class('tg-unshown text-tg-bubble-meta italic')
+        .children(`${line.unshown} (not shown in this app yet)`),
   line.linkPreview?.aboveText === true
     ? linkPreviewCard(model, chat.id, line, h)
     : null,
@@ -675,7 +687,7 @@ const textBubble = (
     )
     .children(
       ...richText(
-        line.text,
+        line.text === line.unshown ? '' : line.text,
         withLinks(line.text, line.entities),
         customEmojiShown(model),
         h,
@@ -843,12 +855,36 @@ const wayBefore = (
   return undefined
 }
 
+const dayPill = (date: number, h: Html.H<Message>) =>
+  h.div
+    .class(
+      'mx-auto mt-2 mb-[0.625rem] w-fit rounded-full bg-tg-pill px-[0.625rem] py-1 text-[14px] font-medium text-white',
+    )
+    .children(dayLabel(date))
+
+const serviceClass =
+  'tg-service mx-auto my-1 block w-fit max-w-[90%] rounded-2xl border-0 bg-tg-pill px-[0.625rem] py-1 text-center text-[13px] text-white [overflow-wrap:anywhere]'
+
+/** What happened in the chat, as a grey line; a pin's goes to its message. */
+const serviceLine = (chatId: string, line: ChatLine, h: Html.H<Message>) => {
+  const pinned = line.service?.messageId ?? ''
+  return pinned === ''
+    ? h.div.class(serviceClass).children(...emojiText(line.text, h))
+    : h.button
+        .class(`${serviceClass} cursor-pointer`)
+        .attrs({ type: 'button' })
+        .on('click', Message.ClickedQuote({ chatId, messageId: pinned }))
+        .children(...emojiText(line.text, h))
+}
+
 /** One row of the thread: a day pill when the day changes, then the bubble. */
 const rowView = (
   model: Model,
   chat: Chat,
   rows: ReadonlyArray<Row>,
   index: number,
+  // The first unread message when the chat was opened: said above it.
+  unreadFrom: boolean,
   h: Html.H<Message>,
 ) => {
   const row = rows[index]
@@ -862,6 +898,12 @@ const rowView = (
   const newDay =
     line.date !== undefined &&
     (previous?.date === undefined || dayOf(previous.date) !== dayOf(line.date))
+  if (line.service !== undefined) {
+    return [
+      newDay && line.date !== undefined ? dayPill(line.date, h) : null,
+      serviceLine(chat.id, line, h),
+    ]
+  }
   // RCS or the carrier, where the messages before it went the other way.
   const turn =
     line.carriage === undefined ? '' : turnOf(line, wayBefore(rows, index))
@@ -969,12 +1011,14 @@ const rowView = (
           { preventDefault: true },
         )
   return [
-    newDay && line.date !== undefined
+    newDay && line.date !== undefined ? dayPill(line.date, h) : null,
+    unreadFrom
       ? h.div
           .class(
-            'mx-auto mt-2 mb-[0.625rem] w-fit rounded-full bg-tg-pill px-[0.625rem] py-1 text-[14px] font-medium text-white',
+            'tg-unread-mark -mx-3 mt-1 mb-2 bg-tg-pill py-1 text-center text-[14px] font-medium text-white md:-mx-4',
           )
-          .children(dayLabel(line.date))
+          .attrs({ role: 'separator', 'aria-label': 'Unread messages' })
+          .children('Unread messages')
       : null,
     turn === ''
       ? null
@@ -1116,8 +1160,19 @@ export const threadView = (
     jump === undefined
       ? undefined
       : rows.find(row => row.lines.some(line => line.id === jump.messageId))
+  const mark = Option.getOrUndefined(
+    Option.filter(model.unreadMark, current => current.chatId === chat.id),
+  )
+  // The row the unread messages begin at (unreadMark.ts).
+  const unreadRow =
+    mark?.messageId === undefined
+      ? undefined
+      : rows.find(row => row.lines.some(line => line.id === mark.messageId))
   const detached = face.newer !== undefined
-  return h.div.class('relative flex min-h-0 flex-1 flex-col').children(
+  const thread = h.div
+    .class('relative flex min-h-0 flex-1 flex-col')
+    .attrs({ style: chatStyle(model, chat.id) })
+  return thread.children(
     VirtualList(h, {
       key: `thread:${chat.id}`,
       props: {
@@ -1134,10 +1189,17 @@ export const threadView = (
         reserveStart: hasOlder(face) ? 240 : 0,
         scrollTo:
           jump === undefined || jumpRow === undefined
-            ? {
-                target: { _tag: 'End' },
-                id: `${chat.id}:end:${model.endNonce}`,
-              }
+            ? unreadRow === undefined || mark?.opensHere !== true
+              ? {
+                  target: { _tag: 'End' },
+                  id: `${chat.id}:end:${model.endNonce}`,
+                }
+              : // Its end, where the unread ones fit the screen.
+                {
+                  target: { _tag: 'Key', key: unreadRow.key },
+                  align: 'start',
+                  id: `${chat.id}:unread:${unreadRow.key}`,
+                }
             : {
                 target: { _tag: 'Key', key: jumpRow.key },
                 align: 'center',
@@ -1180,7 +1242,14 @@ export const threadView = (
                       index === 0
                         ? restoreOffer(model, chat.id, face, h)
                         : null,
-                      ...rowView(model, chat, rows, index, h),
+                      ...rowView(
+                        model,
+                        chat,
+                        rows,
+                        index,
+                        rows[index] === unreadRow,
+                        h,
+                      ),
                     ),
                 ),
               ),

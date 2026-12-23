@@ -72,6 +72,12 @@ Feature: How media shows in the thread
 
  
   @needs:photos
+  @needs:profile
+  Scenario: A GIF the network sent no still of shows in the profile's GIFs tab
+    Given B has sent a GIF with no still
+    When A opens the profile of the chat with B
+    Then the profile's GIFs tab shows each GIF's picture
+
   Scenario: A sent GIF shows
     When A sends a GIF through the paper clip
     Then A's last GIF shows

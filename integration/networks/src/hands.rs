@@ -31,6 +31,11 @@ pub trait Hands: Send + Sync {
     fn seen_by<'a>(&'a self, id: &'a str, story: &'a str) -> BoxFuture<'a, Result<usize>>;
 
     fn take_down<'a>(&'a self, id: &'a str, story: &'a str) -> BoxFuture<'a, Result<()>>;
+
+    /// Sets how long new messages in B's chat with A stay (0: for ever).
+    fn set_timer<'a>(&'a self, _id: &'a str, _seconds: u32) -> BoxFuture<'a, Result<()>> {
+        Box::pin(async { Err(anyhow!("the network's test hooks set no chat timer")) })
+    }
 }
 
 /// B's network with its hands; `a` is A's address as B's chat with A names
@@ -52,6 +57,12 @@ pub struct Up {
     /// A group whose description a scenario changed and has not put back:
     /// its id at A, and what it said.
     pub described: Option<(String, String)>,
+    /// A's name and birthday, and who saw A's bio, before a scenario changed
+    /// them and until it put them back (`steps/settings.rs`).
+    pub a_details: Option<crm_chat_core::OwnDetails>,
+    pub a_privacy: Option<crm_chat_core::PrivacySetting>,
+    /// B's chat with A has a timer that a scenario has not turned off.
+    pub timer: bool,
 }
 
 /// The part of a private chat's id that names the other side
@@ -164,6 +175,15 @@ impl Hands for WhatsAppHands {
                 .map_err(failed)
         })
     }
+
+    fn set_timer<'a>(&'a self, id: &'a str, seconds: u32) -> BoxFuture<'a, Result<()>> {
+        Box::pin(async move {
+            self.network
+                .set_test_timer(id, &self.a, seconds)
+                .await
+                .map_err(failed)
+        })
+    }
 }
 
 pub fn whatsapp(dir: PathBuf, a: String) -> Result<(Arc<dyn Network>, Arc<dyn Hands>)> {
@@ -184,13 +204,20 @@ pub async fn take_down(run: &Run) -> Vec<(String, String)> {
     }
     let mut stayed = Vec::new();
     put_back_bios(run, &mut up, &mut stayed).await;
-    if up.photo.is_none() && up.story.is_none() {
+    crate::steps::settings::put_back(run, &mut up, &mut stayed).await;
+    if up.photo.is_none() && up.story.is_none() && !up.timer {
         return stayed;
     }
     let b = &run.b;
     let _ = b.network.restore().await;
     crate::world::ready(b.network.as_ref(), &b.id, run.connect).await;
     if let Some(hands) = &run.hands {
+        if up.timer {
+            println!("  turning the chat's timer off");
+            if let Err(error) = hands.set_timer(&b.id, 0).await {
+                stayed.push(("the chat's timer".to_owned(), format!("{error:#}")));
+            }
+        }
         if let Some(story) = up.story {
             println!("  taking down B's story");
             if let Err(error) = hands.take_down(&b.id, &story).await {

@@ -81,7 +81,7 @@ after reconnecting.
   refreshes it live). A choice shows at once and is set with
   `setChatMessageAutoDeleteTime`; a refusal puts the old timer back with a
   notice.
-- Calls are not implemented: the header's Call button says so in a notice.
+- Calls are not implemented on any network, so nothing in the page offers one.
 - Log out, in the account's row under Accounts (Settings' account manager,
   `web/src/accountManager.ts`), asks first, then calls TDLib's `logOut`,
   which deletes the account's TDLib data. The account leaves the page, which
@@ -546,6 +546,10 @@ A round video message records in a circle over the thread
   video is closed while its first data comes in (`letGo` in
   `mediaOpening.ts` waits for it). Stacks of both: the page's thread waits
   for GStreamer's, which waits for the page's.
+- **Ending a round video or camera recording in the Linux app.** The sound
+  is stopped before the recorder, and closed after it (`recordableSound` in
+  `videoRecorder.ts`). The other way round WebKitGTK now and then froze the
+  app for good: about once in 100 short recordings under load.
 - **A muted video out of view in the Linux app.** WebKitGTK stops its player,
   and freezes the page the same way when the file is just opening: a video
   just sent, about every second time. So a video that only shows a frame is

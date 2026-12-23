@@ -36,6 +36,7 @@ import { Message } from './message'
 import { canHere } from './networks'
 import { locationIcon, openLocationPicker } from './placesView'
 import { canCreatePoll, pollIcon, pollUpdates } from './pollView'
+import { takes, waitIn } from './writing'
 
 type Step = Component.Step<Model, Message, never>
 
@@ -61,14 +62,18 @@ const ENTRIES: Partial<Record<AttachKey, AttachEntry>> = {
     label: 'Photo or video',
     icon: h => photoIcon(h),
     files: { accept: 'image/*,video/*' },
-    shows: model => canHere(model, 'photos'),
+    shows: (model, chat) =>
+      canHere(model, 'photos') &&
+      (takes(model, chat.id, 'Photos') || takes(model, chat.id, 'Videos')),
   },
 
   // A photo or video taken on the spot (cameraView.ts).
   camera: {
     label: 'Camera',
     icon: h => cameraIcon(h),
-    shows: model => canHere(model, 'photos'),
+    shows: (model, chat) =>
+      canHere(model, 'photos') &&
+      (takes(model, chat.id, 'Photos') || takes(model, chat.id, 'Videos')),
     run: $ => openCamera($),
   },
 
@@ -76,7 +81,8 @@ const ENTRIES: Partial<Record<AttachKey, AttachEntry>> = {
     label: 'File',
     icon: h => fileIcon(h),
     files: {},
-    shows: model => canHere(model, 'files'),
+    shows: (model, chat) =>
+      canHere(model, 'files') && takes(model, chat.id, 'Files'),
   },
 
   // The music library, to choose a song from (libraryView.ts); music files
@@ -84,14 +90,16 @@ const ENTRIES: Partial<Record<AttachKey, AttachEntry>> = {
   music: {
     label: 'Music',
     icon: h => musicIcon(h),
-    shows: model => canHere(model, 'files'),
+    shows: (model, chat) =>
+      canHere(model, 'files') && takes(model, chat.id, 'Music'),
     run: $ => openLibrary($, Option.getOrUndefined($.model.maybeOpenChatId)),
   },
 
   poll: {
     label: 'Poll',
     icon: h => pollIcon(h),
-    shows: (model, chat) => canCreatePoll(model, chat),
+    shows: (model, chat) =>
+      canCreatePoll(model, chat) && takes(model, chat.id, 'Polls'),
     run: $ => pollUpdates.ClickedCreatePoll($),
   },
 
@@ -100,6 +108,7 @@ const ENTRIES: Partial<Record<AttachKey, AttachEntry>> = {
   location: {
     label: 'Location',
     icon: h => locationIcon(h),
+    shows: (model, chat) => takes(model, chat.id, 'Text'),
     run: $ => openLocationPicker($),
   },
 
@@ -107,7 +116,8 @@ const ENTRIES: Partial<Record<AttachKey, AttachEntry>> = {
     label: 'Contact',
     icon: h => contactIcon(h),
     // Hidden where there is no list to pick from.
-    shows: (model, chat) => hasContacts(model, chat.id),
+    shows: (model, chat) =>
+      hasContacts(model, chat.id) && takes(model, chat.id, 'Text'),
     run: $ => openContactPicker($),
   },
 
@@ -205,6 +215,8 @@ export const attachButton = (model: Model, chat: Chat, h: Html.H<Message>) => {
         'aria-haspopup': 'menu',
         'aria-expanded': open ? 'true' : 'false',
       })
+      // Slow mode: nothing goes until the wait is over (writing.ts).
+      .disabled(waitIn(model, chat.id) > 0)
       .on('click', Message.ClickedAttach())
       .children(attachIcon(h)),
     open

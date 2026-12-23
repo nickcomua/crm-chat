@@ -1,0 +1,268 @@
+/**
+ * What the account may write in a chat: why the composer is not there, the
+ * kinds of message the chat refuses, and slow mode's wait.
+ *
+ * A chat's row says when nothing can be written at all; the rest is asked
+ * when the chat opens, and again when the network says it changed. The
+ * network refuses by the same rule; the page only does not offer what
+ * would be refused.
+ */
+import * as Effect from 'effect/Effect'
+import * as Option from 'effect/Option'
+import * as Schedule from 'effect/Schedule'
+import * as Schema from 'effect/Schema'
+import * as Stream from 'effect/Stream'
+import { type Component, Subscription } from 'effect/ui'
+import type { Html } from 'effect/ui/html'
+
+import { closedBar as carrierBar } from './carriage'
+import type { Closed } from './carriageSchema'
+import type { Model } from './main'
+import { Message } from './message'
+import { canInChat } from './networks'
+import { accountCall } from './telegram'
+import { baseChatId, isTopicList } from './topics'
+import { type MemberRight, WriteRule, type Writing } from './writingSchema'
+
+type Step = Component.Step<Model, Message, never>
+type Of<T extends Message['_tag']> = Extract<Message, { readonly _tag: T }>
+
+/** Nothing is known of the open chat: it takes everything. */
+export const noWriting: Writing = {
+  chatId: '',
+  rule: { slow: 0, nextAt: 0 },
+  now: 0,
+  asked: 0,
+}
+
+const seconds = (): number => Math.floor(Date.now() / 1000)
+
+// The rule.
+
+/** The rule of a chat, as far as it is known. */
+const ruleOf = (model: Model, chatId: string): WriteRule =>
+  model.writing.chatId === chatId ? model.writing.rule : noWriting.rule
+
+/** Why nothing can be written in the chat; undefined: it can. */
+export const closedChat = (
+  model: Model,
+  chatId: string,
+): Closed | undefined => {
+  const base = baseChatId(chatId)
+  const face = model.faces.find(known => known.id === base)
+  const why = face?.closed ?? ruleOf(model, chatId).closed
+  if (why !== undefined || face !== undefined) {
+    return why
+  }
+  // A channel whose row has not come yet: most take no posts from readers.
+  const channel = model.accounts.some(account =>
+    account.chats.some(chat => chat.id === base && chat.kind === 'Channel'),
+  )
+  return channel ? 'AdminsOnly' : undefined
+}
+
+/**
+ * Whether a closed chat takes no reactions either: there one may go as a
+ * text of its own, or there is nobody to see it.
+ */
+export const closedToReactions = (why: Closed | undefined): boolean =>
+  why !== undefined &&
+  why !== 'AdminsOnly' &&
+  why !== 'Restricted' &&
+  why !== 'TopicClosed'
+
+/** Whether the chat takes this kind of message from the account. */
+export const takes = (
+  model: Model,
+  chatId: string,
+  kind: MemberRight,
+): boolean => ruleOf(model, chatId).refused?.includes(kind) !== true
+
+/** Seconds until slow mode lets the next message go; 0: now. */
+export const waitIn = (model: Model, chatId: string): number =>
+  model.writing.chatId === chatId
+    ? Math.max(0, model.writing.rule.nextAt - model.writing.now)
+    : 0
+
+/** Seconds until the next message may go, at this moment. */
+export const mustWait = (model: Model, chatId: string): boolean =>
+  ruleOf(model, chatId).nextAt > seconds()
+
+/** The right a picked file needs. */
+export const rightOfFile = (file: Pick<File, 'type'>): MemberRight =>
+  file.type.startsWith('image/')
+    ? 'Photos'
+    : file.type.startsWith('video/')
+      ? 'Videos'
+      : file.type.startsWith('audio/')
+        ? 'Music'
+        : 'Files'
+
+const REFUSED: Record<MemberRight, string> = {
+  Text: 'Text messages are',
+  Photos: 'Photos are',
+  Videos: 'Videos are',
+  Files: 'Files are',
+  Music: 'Music is',
+  Voice: 'Voice messages are',
+  RoundVideo: 'Video messages are',
+  Stickers: 'Stickers and GIFs are',
+  Polls: 'Polls are',
+  Links: 'Link previews are',
+  Invite: 'Adding people is',
+  Pin: 'Pinning is',
+  ChangeInfo: 'Changing the group is',
+  Topics: 'New topics are',
+}
+
+/** What the page says of a kind the chat does not take. */
+export const refusal = (kind: MemberRight): string =>
+  `${REFUSED[kind]} not allowed here`
+
+// The handlers.
+
+/** The network says a chat's rule changed: the open chat asks again. */
+export const ruleChanged = ($: Step, chatId: string): Step =>
+  Option.exists(
+    $.model.maybeOpenChatId,
+    open => baseChatId(open) === baseChatId(chatId),
+  )
+    ? $.evolve({
+        writing: known => ({ ...known, asked: known.asked + 1 }),
+      })
+    : $
+
+/** The account wrote in a chat: slow mode's wait begins. */
+export const wrote = ($: Step, chatId: string): Step => {
+  const { writing } = $.model
+  const now = seconds()
+  return writing.rule.slow === 0 ||
+    baseChatId(writing.chatId) !== baseChatId(chatId)
+    ? $
+    : $.evolve({
+        writing: known => ({
+          ...known,
+          now,
+          rule: {
+            ...known.rule,
+            nextAt: Math.max(known.rule.nextAt, now + known.rule.slow),
+          },
+        }),
+      })
+}
+
+/** A message did not go: slow mode's wait is not what was thought. */
+export const notSent = ($: Step, chatId: string): Step =>
+  $.model.writing.rule.slow === 0 ? $ : ruleChanged($, chatId)
+
+export const writingUpdates = {
+  LoadedWriteRule: (
+    $: Step,
+    { chatId, rule, now }: Of<'LoadedWriteRule'>,
+  ): Step =>
+    Option.contains($.model.maybeOpenChatId, chatId)
+      ? $.evolve({ writing: known => ({ ...known, chatId, rule, now }) })
+      : $,
+  WaitedToWrite: ($: Step, { now }: Of<'WaitedToWrite'>): Step =>
+    $.evolve({ writing: known => ({ ...known, now }) }),
+}
+
+const askWriteRule = (accountId: string, chatId: string) =>
+  Effect.tryPromise(() =>
+    accountCall(accountId, 'write_rule', { chatId }),
+  ).pipe(
+    Effect.flatMap(Schema.decodeUnknownEffect(WriteRule)),
+    Effect.match({
+      onSuccess: rule =>
+        Message.LoadedWriteRule({ chatId, rule, now: seconds() }),
+      // The row's own word stands, and the network refuses the rest.
+      onFailure: () => Message.CompletedQuietly(),
+    }),
+  )
+
+/**
+ * Asks what may be written in the open chat, where its network tells, and
+ * again when that changed; and a tick each second of slow mode's wait.
+ */
+export const writingSubscriptions = (model: Model) => {
+  const chatId = Option.getOrElse(model.maybeOpenChatId, () => '')
+  const accountId = model.selectedAccountId
+  return [
+    ...(chatId === '' ||
+    accountId === '' ||
+    model.fixturePreview ||
+    isTopicList(chatId) ||
+    !canInChat(model, baseChatId(chatId), 'writeRules')
+      ? []
+      : [
+          Subscription.make(
+            'write-rule',
+            [accountId, chatId, model.writing.asked],
+            () => Stream.fromEffect(askWriteRule(accountId, chatId)),
+          ),
+        ]),
+    ...(waitIn(model, chatId) > 0
+      ? [
+          Subscription.make('slow-mode', chatId, () =>
+            Stream.fromEffectSchedule(
+              Effect.sync(() => Message.WaitedToWrite({ now: seconds() })),
+              Schedule.spaced('1 second'),
+            ),
+          ),
+        ]
+      : []),
+  ]
+}
+
+// The views.
+
+const WHY: Record<
+  Exclude<Closed, 'NoReplies' | 'CarrierOff' | 'RcsOff'>,
+  string
+> = {
+  AdminsOnly: 'Only admins can write here',
+  Restricted: 'An admin has stopped you from writing here',
+  NotMember: 'You are no longer in this group',
+  TopicClosed: 'This topic is closed',
+  Blocked: 'You blocked this person',
+  Gone: 'This account was deleted',
+  ContactsOnly: 'This person takes messages only from their contacts',
+}
+
+/** What stands in the composer's place where nothing can be written: why. */
+export const closedBar = (model: Model, chatId: string, h: Html.H<Message>) => {
+  const why = closedChat(model, chatId)
+  return why === undefined
+    ? null
+    : why === 'NoReplies' || why === 'CarrierOff' || why === 'RcsOff'
+      ? carrierBar(model, chatId, h)
+      : h.div
+          .class(
+            'tg-closed-chat flex min-w-0 flex-1 items-center justify-center px-4 py-2 text-center text-[14px] text-tg-muted',
+          )
+          .attrs({ role: 'note' })
+          .children(WHY[why])
+}
+
+/** "0:09", "1:00:00": slow mode's wait. */
+export const waitLabel = (wait: number): string => {
+  const two = (value: number) => String(value).padStart(2, '0')
+  const [hours, minutes] = [Math.floor(wait / 3600), Math.floor(wait / 60) % 60]
+  return hours > 0
+    ? `${hours}:${two(minutes)}:${two(wait % 60)}`
+    : `${minutes}:${two(wait % 60)}`
+}
+
+/** In the Send button's place while slow mode makes one wait. */
+export const waitBadge = (wait: number, h: Html.H<Message>) =>
+  h.div
+    .key('slow-mode')
+    .class(
+      'tg-slow-mode flex h-12 min-w-12 shrink-0 items-center justify-center rounded-full bg-tg-panel px-2 text-[14px] text-tg-muted tabular-nums',
+    )
+    .attrs({
+      role: 'timer',
+      title: 'Slow mode is on: one message at a time',
+      'aria-label': `Slow mode: the next message can go in ${waitLabel(wait)}`,
+    })
+    .children(waitLabel(wait))

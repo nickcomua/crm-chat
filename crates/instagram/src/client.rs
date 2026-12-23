@@ -981,14 +981,27 @@ impl Client {
         text: &str,
         reply_to: Option<&str>,
     ) -> Result<String, Error> {
+        self.send_text_as(&offline_threading_id(), chat_id, text, reply_to)
+            .await
+    }
+
+    /// [`send_text`](Self::send_text) under an id of the caller's
+    /// (`offline_threading_id`): tried again under the same one, a text
+    /// whose answer was lost is not sent twice.
+    pub(crate) async fn send_text_as(
+        &self,
+        otid: &str,
+        chat_id: &str,
+        text: &str,
+        reply_to: Option<&str>,
+    ) -> Result<String, Error> {
         self.show(chat_id);
-        let otid = offline_threading_id();
         let data: api::SendTextData = self
             .graphql(
                 api::SEND_TEXT,
                 &api::SendTextVariables {
                     ig_thread_igid: Some(chat_id),
-                    offline_threading_id: &otid,
+                    offline_threading_id: otid,
                     recipient_igids: None,
                     replied_to_client_context: None,
                     replied_to_item_id: None,
@@ -1354,6 +1367,22 @@ impl Client {
                         / 1000,
                 })
             }
+            api::Mutation::SlideUQPPMarkRead {
+                thread_fbid,
+                read_timestamp_ms,
+            } => Some(LiveEvent::Read {
+                chat_id: thread_fbid,
+                user_id: self.user_id(),
+                date: read_timestamp_ms.parse::<i64>().unwrap_or(0) / 1000,
+            }),
+            // `false` comes along with every read, also one that leaves
+            // newer messages unread: `SlideUQPPMarkRead` tells the two apart.
+            api::Mutation::SlideUQPPIGMarkThreadUnread {
+                thread_fbid,
+                marked_as_unread,
+            } => marked_as_unread.then_some(LiveEvent::MarkedUnread {
+                chat_id: thread_fbid,
+            }),
             api::Mutation::Other => None,
         })
     }

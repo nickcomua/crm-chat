@@ -83,6 +83,10 @@ pub struct Chat {
     /// [`Receipt::None`] when it is incoming or there is none.
     #[serde(default = "no_receipt")]
     pub receipt: Receipt,
+    /// How long new messages stay (seconds): WhatsApp's disappearing
+    /// messages. 0 when off or not known.
+    #[serde(default)]
+    pub auto_delete: u32,
 }
 
 fn no_receipt() -> Receipt {
@@ -238,6 +242,9 @@ pub struct Message {
     /// Nobody deleted it: its disappearing timer ran out (`timers.rs`).
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub expired: bool,
+    /// When its disappearing timer ends (Unix seconds), when it has one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub expires: Option<i64>,
     pub forwarded: bool,
     /// An outgoing message's ticks.
     pub receipt: Receipt,

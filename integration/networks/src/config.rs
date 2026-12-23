@@ -90,6 +90,10 @@
 //!   sessions; only set it for a session that may be lost.
 //! - `login.password_phone`: the number of an account with a two-step
 //!   password (`password`), for "A's account has a password"; else `phone`.
+//! - `login.email`: `{ "phone": "+31…", "address": "…", "code_file":
+//!   "email-code.txt" }`, an account whose login asks for an e-mail address
+//!   (`loginEmail`). Whoever reads the mailbox writes the code to the file
+//!   while the run waits.
 //! - `login.window`: a JSON `WindowLogin` (cookies of a logged-in browser)
 //!   for "the login page hands back A's session".
 //!
@@ -175,6 +179,19 @@ pub struct Login {
     pub password_phone: Option<String>,
     pub code_chat: Option<String>,
     pub window: Option<String>,
+    pub email: Option<EmailLogin>,
+}
+
+/// An account whose login asks for an e-mail address, then sends its code
+/// there.
+#[derive(Debug, Clone, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct EmailLogin {
+    pub phone: String,
+    pub address: String,
+    /// The file (in the network's directory) the code is written to as it
+    /// arrives.
+    pub code_file: String,
 }
 
 /// A channel's links.

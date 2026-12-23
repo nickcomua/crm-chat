@@ -41,8 +41,9 @@ use tdlib_rs::{functions, types};
 
 use crate::media;
 use crate::places::{digits, international, user_id, user_ref};
+use crate::rights::row;
 use crate::schedule::SendOptions;
-use crate::{chat_row, public_error, rich, rt, Client, Shared};
+use crate::{public_error, rich, rt, Client, Shared};
 
 /// Active stories by the chat that posted them, per TDLib client.
 pub(crate) type ActiveStories = HashMap<i32, HashMap<i64, types::ChatActiveStories>>;
@@ -93,7 +94,7 @@ fn who(user: &str) -> Result<Who, String> {
         .map_err(|_| "This is nobody on Telegram".to_owned())
 }
 
-fn chat_ref(chat_id: i64) -> String {
+pub(crate) fn chat_ref(chat_id: i64) -> String {
     format!("chat:{chat_id}")
 }
 
@@ -523,7 +524,13 @@ impl Client {
         let enums::Chat::Chat(chat) = functions::get_chat(chat_id, client_id)
             .await
             .map_err(public_error)?;
-        Ok(chat_row(id, chat, self.me_id(client_id).await))
+        Ok(row(
+            &self.shared,
+            client_id,
+            id,
+            chat,
+            self.me_id(client_id).await,
+        ))
     }
 
     /// The user a number is, asking Telegram once per number: TDLib's own

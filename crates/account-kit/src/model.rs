@@ -3,7 +3,8 @@
 //! page's model.
 
 use crm_chat_core::{
-    Carriage, ChatKind, Closed, Contact, Entity, LinkPreview, Location, MediaKind, Sending, SimCard,
+    Carriage, ChatKind, Closed, Contact, Entity, LinkPreview, Location, MediaKind, Sending,
+    ServiceEvent, SimCard,
 };
 use serde::{Deserialize, Serialize};
 
@@ -152,6 +153,14 @@ pub struct Message {
     /// The contacts it shares.
     #[serde(default)]
     pub contacts: Vec<Contact>,
+    /// What happened in the chat, for a grey line: `sender` did it. The
+    /// people in it need only their id, as `sender` has it; the hub adds
+    /// names and words.
+    #[serde(default)]
+    pub service: Option<ServiceEvent>,
+    /// The name of a kind of message the client cannot show ("Story").
+    #[serde(default)]
+    pub unshown: Option<String>,
     /// What the protocol needs to act on it later (a thread id, …).
     #[serde(default)]
     pub extra: serde_json::Value,
@@ -234,7 +243,11 @@ impl Message {
                 media.name.clone()
             }
             Some(media) => media_label(media.kind).to_owned(),
-            None => String::new(),
+            None => match (&self.service, &self.unshown) {
+                (Some(service), _) => service.words(None, self.outgoing, ""),
+                (None, Some(name)) => name.clone(),
+                (None, None) => String::new(),
+            },
         }
     }
 
