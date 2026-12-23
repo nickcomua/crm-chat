@@ -106,3 +106,47 @@ async fn a_new_login_of_the_account_keeps_its_address() {
     assert_eq!(setup.log_in("b").await.id, "a");
     goes(&setup, said("https://push.example.org/1")).await;
 }
+
+/// A renewal for a command is answered only once the account is closed and
+/// `then` has happened to its folder.
+async fn answered_late(then: impl FnOnce(&std::path::Path)) -> (Setup, std::path::PathBuf) {
+    let fake = Fake::start().await;
+    fake.have(with_ann("7"));
+    fake.brief_tokens();
+    let setup = Setup::paired(fake).await;
+    let dir = setup.root.join("a");
+    setup.fake.hold_renewals(true);
+    let held = setup.fake.renewals_held();
+    let upload = crate::tests::document(&setup, "on its way").await;
+    let network = std::sync::Arc::clone(&setup.network);
+    let command = tokio::spawn(async move { network.send_media("a", "a:7", upload).await });
+    until("a renewal under way", || async {
+        (setup.fake.renewals_held() > held).then_some(())
+    })
+    .await;
+    setup.network.close().await;
+    // The account's own task is over; the command has its turn now.
+    tokio::time::sleep(std::time::Duration::from_millis(200)).await;
+    then(&dir);
+    setup.fake.hold_renewals(false);
+    let ended = tokio::time::timeout(std::time::Duration::from_secs(20), command).await;
+    let _ = ended.expect("the command ends").expect("no panic");
+    tokio::time::sleep(std::time::Duration::from_millis(300)).await;
+    (setup, dir)
+}
+
+#[tokio::test]
+async fn a_late_renewal_does_not_write_over_a_new_login() {
+    let new = b"a new login";
+    let (_setup, dir) = answered_late(|dir| {
+        std::fs::write(dir.join("session.json"), new).unwrap();
+    })
+    .await;
+    assert_eq!(std::fs::read(dir.join("session.json")).unwrap(), new);
+}
+
+#[tokio::test]
+async fn a_late_renewal_does_not_bring_a_removed_account_back() {
+    let (_setup, dir) = answered_late(|dir| std::fs::remove_dir_all(dir).unwrap()).await;
+    assert!(!dir.join("session.json").exists());
+}
