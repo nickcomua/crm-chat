@@ -257,7 +257,9 @@ struct SettingsChange {
 }
 
 async fn world(network: &MockNetwork, op: &str, body: Value) -> Result<Value> {
-    if let Some(answer) = crate::carriage::world_op(network, op, &body) {
+    if let Some(answer) = crate::carriage::world_op(network, op, &body)
+        .or_else(|| crate::groups::world_op(network, op, &body))
+    {
         return answer;
     }
     if let Some(answer) = crate::sims::world_op(network, op, &body) {
@@ -726,6 +728,10 @@ async fn peer_op_inner(peer: &MockPeer, op: &str, body: Value) -> Result<Value> 
         "change_chat" => {
             let change: ChatChange = whole(&body)?;
             peer.change_chat(&chat, &change)?;
+            json!({})
+        }
+        "set_timer" => {
+            peer.set_timer(&chat, arg(&body, "seconds")?)?;
             json!({})
         }
         "approve_qr" => {

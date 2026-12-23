@@ -30,7 +30,7 @@ import {
   songFile,
 } from './libraryStore'
 import type { Model } from './main'
-import { letGo } from './mediaOpening'
+import { apartFromPage, letGo } from './mediaOpening'
 import { type AudioTrack, Message } from './message'
 import { DropPictures } from './sendPreviewView'
 import {
@@ -79,7 +79,7 @@ const coverOf = async (cover: Blob | undefined): Promise<string> => {
 const lengthOf = (file: Blob): Promise<number> =>
   new Promise(resolve => {
     const url = URL.createObjectURL(file)
-    const audio = document.createElement('audio')
+    const audio = apartFromPage(document.createElement('audio'))
     const settle = (seconds: number) => {
       clearTimeout(timer)
       letGo(audio)

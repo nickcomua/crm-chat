@@ -42,8 +42,10 @@ use serde::{Deserialize, Serialize};
 use tokio::sync::Notify;
 use tokio::time::Instant;
 
+use crm_chat_network::outbox::{Attempt, Outbox};
 use crm_chat_network::pace::{self, Clock, Pacer};
 
+use crate::client::offline_threading_id;
 use crate::model::{self, Chat, ChatKind, Media, MediaKind, Message, Reaction, Share};
 use crate::resume::{Older, Position};
 use crate::store::write_private;
@@ -400,6 +402,11 @@ struct Live {
     /// network half's `drop_connections`): it ends as dropped, and the
     /// account connects again after the usual wait.
     cut: Arc<Notify>,
+    /// Texts written while Instagram cannot be reached.
+    outbox: Arc<Outbox>,
+    /// The client whose network the network half took away.
+    #[cfg(any(test, feature = "testing"))]
+    lost: Mutex<Option<Arc<Client>>>,
 }
 
 /// `base`, give or take: the pause between requests the person did not
@@ -789,6 +796,9 @@ impl Live {
             haste,
             restart: Arc::new(Notify::new()),
             cut: Arc::new(Notify::new()),
+            outbox: Arc::default(),
+            #[cfg(any(test, feature = "testing"))]
+            lost: Mutex::default(),
         }
     }
 
@@ -1870,6 +1880,9 @@ impl Accounts {
         for message in page.messages.iter().rev() {
             out.extend(live.page_messages(message)?);
         }
+        if before.is_none() {
+            out.extend(live.outbox.of(chat_id));
+        }
         Ok(out)
     }
 
@@ -1922,7 +1935,9 @@ impl Accounts {
     }
 
     /// Sends a text, as a reply when `reply_to` names a message. The
-    /// message comes back live as `Sent`, keeping its id.
+    /// message comes back live as `Sent`, keeping its id. While Instagram
+    /// cannot be reached it waits, marked as being sent, and goes once it
+    /// can.
     pub async fn send_message(
         &self,
         id: &str,
@@ -1932,12 +1947,25 @@ impl Accounts {
     ) -> Result<core::Message, String> {
         let live = self.live(id).await?;
         let chat = local(id, chat_id)?;
-        let message_id = live
-            .client()?
-            .send_text(chat, text, reply_to.map(base_id))
-            .await
-            .map_err(shown)?;
-        Ok(live.sent(&message_id, text, reply_to))
+        let otid = offline_threading_id();
+        let state = *lock(&live.connection);
+        let waits = live.outbox.waits(chat_id)
+            || matches!(
+                state,
+                core::Connection::Connecting | core::Connection::WaitingForNetwork
+            );
+        if !waits {
+            let sent = live
+                .client()?
+                .send_text_as(&otid, chat, text, reply_to.map(base_id))
+                .await;
+            match sent {
+                Ok(message_id) => return Ok(live.sent(&message_id, text, reply_to)),
+                Err(Error::Http(_)) => {}
+                Err(error) => return Err(shown(error)),
+            }
+        }
+        Ok(live.queue(otid, chat, text, reply_to))
     }
 
     /// The id Direct's messaging knows the account by, as another account
@@ -2121,6 +2149,22 @@ impl Accounts {
         let live = self.live(id).await?;
         live.client()?;
         live.cut.notify_waiters();
+        Ok(())
+    }
+
+    /// Takes the network from account `id`, or gives it back
+    /// (`Network::lose_network`).
+    #[cfg(any(test, feature = "testing"))]
+    pub(crate) async fn lose_network(&self, id: &str, lost: bool) -> Result<(), String> {
+        let live = self.live(id).await?;
+        if lost {
+            let client = live.client()?;
+            client.http().lose_network(true);
+            *lock(&live.lost) = Some(client);
+            live.cut.notify_waiters();
+        } else if let Some(client) = lock(&live.lost).take() {
+            client.http().lose_network(false);
+        }
         Ok(())
     }
 
@@ -2575,6 +2619,58 @@ impl Live {
             can_pin: false,
             reactions: crm_chat_network::usual_reactions(),
         }
+    }
+
+    /// Keeps a text until Instagram can be reached, and sends it then,
+    /// always under the same `otid`.
+    fn queue(
+        self: &Arc<Self>,
+        otid: String,
+        chat: &str,
+        text: &str,
+        reply_to: Option<&str>,
+    ) -> core::Message {
+        let chat_id = namespaced(&self.id, chat);
+        let shown_as = self.outbox.put(&chat_id, None, text, reply_to);
+        diag!("Instagram cannot be reached: a text waits");
+        let (outbox, live) = (self.outbox.clone(), Arc::downgrade(self));
+        let (chat, id) = (chat.to_owned(), shown_as.id.clone());
+        let (text, reply_to) = (text.to_owned(), reply_to.map(str::to_owned));
+        tokio::spawn(async move {
+            let attempt = || async {
+                let Some(live) = live.upgrade() else {
+                    return Attempt::Ended;
+                };
+                let state = *lock(&live.connection);
+                if state == core::Connection::ActionRequired {
+                    return Attempt::Held;
+                }
+                let client = match live.client() {
+                    Ok(client) => client,
+                    Err(error) if state == core::Connection::LoggedOut => {
+                        return Attempt::Refused(error)
+                    }
+                    Err(_) => return Attempt::Unreached,
+                };
+                let sent = client
+                    .send_text_as(&otid, &chat, &text, reply_to.as_deref().map(base_id))
+                    .await;
+                match sent {
+                    Ok(message_id) => {
+                        Attempt::Sent(Box::new(live.sent(&message_id, &text, reply_to.as_deref())))
+                    }
+                    Err(Error::Http(_)) => Attempt::Unreached,
+                    Err(error) => Attempt::Refused(shown(error)),
+                }
+            };
+            let told = outbox
+                .deliver(&chat_id, &id, attempt, tokio::time::sleep)
+                .await;
+            if let (Some(event), Some(live)) = (told, live.upgrade()) {
+                live.push([event]);
+            }
+        });
+        shown_as
     }
 
     /// A message this account just sent, as the page shows it until

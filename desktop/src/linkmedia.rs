@@ -146,11 +146,11 @@ async fn fetch(
 ) -> Result<LinkMedia, String> {
     let site = linkmedia::recognize(&url).ok_or("This link has no media to download.")?;
     let downloader = downloader(app)?;
-    let resolved = downloader.resolve(&url).await.map_err(public)?;
+    let mut resolved = downloader.resolve(&url).await.map_err(public)?;
     let total: u64 = resolved.items.iter().filter_map(|item| item.size).sum();
     let mut media = Vec::with_capacity(resolved.items.len());
     let mut done_before = 0u64;
-    for (index, item) in resolved.items.iter().enumerate() {
+    for index in 0..resolved.items.len() {
         let moved = |progress: linkmedia::Progress| {
             let whole = if total > 0 {
                 total
@@ -160,12 +160,13 @@ async fn fetch(
             report((done_before + progress.done) as i64, whole as i64, false);
         };
         let downloaded = downloader
-            .download(item, staging, moved)
+            .download_from(&url, &mut resolved, index, staging, moved)
             .await
             .map_err(public)?;
         done_before += downloaded.size;
         let (file_id, path) = file(index)?;
         move_file(&downloaded.path, &path).await?;
+        let item = &resolved.items[index];
         media.push(media_of(item, &downloaded, file_id, &resolved));
     }
     let _ = tokio::fs::remove_dir_all(staging).await;

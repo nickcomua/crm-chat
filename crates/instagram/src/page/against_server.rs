@@ -804,3 +804,60 @@ async fn people_stories_and_posts_are_the_web_clients_queries() {
     accounts.close().await;
     std::fs::remove_dir_all(root).unwrap();
 }
+
+/// Without a network a text shows as being sent; the network back, each
+/// goes out once, in the order written.
+#[tokio::test(flavor = "multi_thread")]
+async fn texts_written_without_a_network_go_out_once_it_is_back() {
+    let (root, server) = (root(), Instagram::with_chats(3).await);
+    logged_in(&root);
+    let accounts = accounts(&root, &server);
+    accounts.restore().await.unwrap();
+    ready(&accounts).await;
+    accounts.lose_network("acc", true).await.unwrap();
+    let send = async |text: &str| {
+        accounts
+            .send_message("acc", "acc:1000", text, None)
+            .await
+            .unwrap()
+    };
+    let one = send("one").await;
+    assert_eq!(one.sending, Some(core::Sending::Pending));
+    until("the loss", async || {
+        is(&accounts, core::Connection::WaitingForNetwork).await
+    })
+    .await;
+    let two = send("two").await;
+    assert_eq!(two.sending, Some(core::Sending::Pending));
+    accounts
+        .messages("acc", "acc:1000", None)
+        .await
+        .unwrap_err();
+    assert_eq!(server.texts("1000"), ["hello"]);
+
+    accounts.lose_network("acc", false).await.unwrap();
+    let mut told = Vec::new();
+    until("both sent", async || {
+        for event in accounts.updates("acc", true).await.unwrap() {
+            match event {
+                core::LiveEvent::Sent {
+                    old_id, message, ..
+                } => {
+                    assert_eq!(message.sending, None);
+                    told.push(old_id);
+                }
+                core::LiveEvent::SendFailed { message, .. } => panic!("{:?}", message.sending),
+                _ => {}
+            }
+        }
+        told.len() == 2
+    })
+    .await;
+    assert_eq!(told, [one.id, two.id]);
+    assert_eq!(server.texts("1000"), ["hello", "one", "two"]);
+    let page = accounts.messages("acc", "acc:1000", None).await.unwrap();
+    assert!(page.iter().all(|message| message.sending.is_none()));
+    ready(&accounts).await;
+    accounts.close().await;
+    std::fs::remove_dir_all(root).unwrap();
+}

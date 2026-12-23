@@ -408,7 +408,10 @@ fn queue(live: Arc<Live>, chat: ChatId, text: &str, reply_to: Option<&str>) -> c
                 chat_id,
                 old_id,
                 message: core::Message {
-                    sending: Some(core::Sending::Failed { error, retry: false }),
+                    sending: Some(core::Sending::Failed {
+                        error,
+                        retry: false,
+                    }),
                     ..waiting.unwrap_or_default()
                 },
             },
@@ -457,7 +460,7 @@ fn preview(account: &str, chat: &Chat, read_outbox: i64) -> core::ChatPreview {
         scheduled: false,
         mentions: 0,
         carriage: None,
-        closed: None,
+        closed: (chat.kind == ChatKind::Channel).then_some(core::Closed::AdminsOnly),
         sim: None,
     }
 }

@@ -135,6 +135,34 @@ impl Client {
     ) -> Result<Downloaded> {
         download::download(&self.http, item, dir, &mut progress).await
     }
+
+    /// Downloads item `index` of `media`, which [`Client::resolve`] read from
+    /// `url`, as [`Client::download`] does. If the site refuses the address it
+    /// gave, the link is asked for a new one, a few times; `media` is then
+    /// the new answer.
+    pub async fn download_from(
+        &self,
+        url: &str,
+        media: &mut LinkMedia,
+        index: usize,
+        dir: &Path,
+        mut progress: impl FnMut(Progress) + Send,
+    ) -> Result<Downloaded> {
+        let link = Link { client: self, url };
+        download::download_from(&self.http, &link, media, index, dir, &mut progress).await
+    }
+}
+
+struct Link<'a> {
+    client: &'a Client,
+    url: &'a str,
+}
+
+impl download::Fresh for Link<'_> {
+    async fn fresh(&self) -> Result<LinkMedia> {
+        self.client.youtube.forget_visitor();
+        self.client.resolve(self.url).await
+    }
 }
 
 #[cfg(test)]

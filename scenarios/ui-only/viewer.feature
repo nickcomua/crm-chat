@@ -75,6 +75,12 @@ Feature: The media viewer
       | a long video without sound       |
       | a portrait video                 |
 
+  Scenario: A very small video's controls are not squeezed over it
+    Given B sends a very small video
+    When A opens B's last video
+    Then the clip plays in the viewer, its picture moving on
+    And the viewer's controls have room and leave the video's middle free
+
   Scenario: A video in a channel's post plays
     Given A is in the channel "Test channel"
     And B posts a long video with its index last in the channel "Test channel"

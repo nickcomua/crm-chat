@@ -62,6 +62,8 @@
 //! | `ownBio` | [`OwnBio`](crate::OwnBio) | yes |
 //! | `carrierTexts` | [`CarrierTexts`](crate::CarrierTexts) | yes |
 //! | `simCards` | [`SimCards`](crate::SimCards) | yes |
+//! | `writeRules` | [`WriteRules`](crate::WriteRules) | yes |
+//! | `moderation` | [`Moderation`](crate::Moderation) | yes |
 //! | `stories` | [`Stories`](crate::Stories) | yes |
 //! | `posts` | [`Posts`](crate::Posts) | yes |
 //! | `silent` | [`Network::sends_silently`] | yes |
@@ -89,7 +91,7 @@
 //! | `loginWindow` | `LoginKind::Window` in [`Network::login_kinds`] | |
 //! | `loginKeys` | `LoginKind::Keys` in [`Network::login_kinds`] | |
 //!
-//! Eight names are not the network's but the test run's ([`TEST_ONLY`]):
+//! Nine names are not the network's but the test run's ([`TEST_ONLY`]):
 //! `secondSession` (the run has a second session of A, "A elsewhere"),
 //! `thirdAccount` (the run has a third account, for strangers),
 //! `peerOffline` (B going offline takes all of B offline: no other device
@@ -100,7 +102,8 @@
 //! network can delete a chat for B too, which only a chat's row says:
 //! `can_delete_for_all`), `spareLogin` (the run may lose a session of A: it
 //! can make a spare one, or `allow_logout`), `loginPhone` (the run knows a
-//! number to log in by) and `mediaCaptions` (words sent with a photo stay with
+//! number to log in by), `loginEmail` (the account of that number, or another,
+//! logs in by a code sent to an e-mail address) and `mediaCaptions` (words sent with a photo stay with
 //! it; Instagram sends them as a message of their own). The network-half
 //! configuration adds them (`peer::NetworkRun`), never
 //! [`Capabilities::of`].
@@ -166,6 +169,8 @@ pub const OWN_PHOTOS: &str = "ownPhotos";
 pub const OWN_BIO: &str = "ownBio";
 pub const CARRIER_TEXTS: &str = "carrierTexts";
 pub const SIM_CARDS: &str = "simCards";
+pub const WRITE_RULES: &str = "writeRules";
+pub const MODERATION: &str = "moderation";
 pub const STORIES: &str = "stories";
 pub const POSTS: &str = "posts";
 pub const SILENT: &str = "silent";
@@ -210,24 +215,32 @@ pub const DELETE_FOR_BOTH: &str = "deleteForBoth";
 pub const SPARE_LOGIN: &str = "spareLogin";
 /// Test-only: the run is configured with a phone number to log in by.
 pub const LOGIN_PHONE: &str = "loginPhone";
+/// Test-only: the run is configured with an account that logs in by a code
+/// sent to an e-mail address, which it first asks for.
+pub const LOGIN_EMAIL: &str = "loginEmail";
 /// Test-only: words sent with a photo are its caption, not a message of
 /// their own.
 pub const MEDIA_CAPTIONS: &str = "mediaCaptions";
+/// Test-only: B can set the chat's timer for new messages, and a message's
+/// own timer shows (`Message::expires`).
+pub const CHAT_TIMER: &str = "chatTimer";
 
 /// The names a test run adds, never a network.
-pub const TEST_ONLY: [&str; 8] = [
+pub const TEST_ONLY: [&str; 10] = [
     SECOND_SESSION,
     THIRD_ACCOUNT,
     PEER_OFFLINE,
     CUSTOM_EMOJI_TEXT,
+    CHAT_TIMER,
     DELETE_FOR_BOTH,
     SPARE_LOGIN,
     LOGIN_PHONE,
+    LOGIN_EMAIL,
     MEDIA_CAPTIONS,
 ];
 
 /// Every name, in the table's order.
-pub const ALL: [&str; 77] = [
+pub const ALL: [&str; 79] = [
     EDIT,
     DELETE,
     DELETE_FOR_ALL,
@@ -279,6 +292,8 @@ pub const ALL: [&str; 77] = [
     OWN_BIO,
     CARRIER_TEXTS,
     SIM_CARDS,
+    WRITE_RULES,
+    MODERATION,
     STORIES,
     POSTS,
     SILENT,
@@ -309,7 +324,7 @@ pub const ALL: [&str; 77] = [
 
 /// The page's `FEATURES` (`web/src/networks.ts`), in its order: the names
 /// the page's feature list is made of.
-pub const PAGE_FEATURES: [&str; 37] = [
+pub const PAGE_FEATURES: [&str; 39] = [
     POLLS,
     ALBUMS,
     LOCATIONS,
@@ -344,6 +359,8 @@ pub const PAGE_FEATURES: [&str; 37] = [
     OWN_BIO,
     CARRIER_TEXTS,
     SIM_CARDS,
+    WRITE_RULES,
+    MODERATION,
     STORIES,
     POSTS,
     RESEND,
@@ -358,7 +375,7 @@ impl Capabilities {
     pub fn of<N: Network + ?Sized>(network: &N) -> Self {
         let sendable = network.sendable();
         let logins = network.login_kinds();
-        let pairs: [(&'static str, bool); 77] = [
+        let pairs: [(&'static str, bool); 79] = [
             (EDIT, network.edits().is_some()),
             (DELETE, network.deletes().is_some()),
             (
@@ -418,6 +435,8 @@ impl Capabilities {
             (OWN_BIO, network.bio().is_some()),
             (CARRIER_TEXTS, network.carrier_text().is_some()),
             (SIM_CARDS, network.sims().is_some()),
+            (WRITE_RULES, network.write_rules().is_some()),
+            (MODERATION, network.moderation().is_some()),
             (STORIES, network.story_feed().is_some()),
             (POSTS, network.posts_of().is_some()),
             (SILENT, network.sends_silently()),

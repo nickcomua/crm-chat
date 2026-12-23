@@ -19,6 +19,12 @@
 //! Stream URLs are bound to the requesting IP and expire in about six
 //! hours; they are fetched in byte ranges because one long request is
 //! throttled and cut off.
+//!
+//! Some visitors (the visitor data YouTube hands out) get URLs of which
+//! only the first megabyte is served, and 403 for everything after it. It
+//! goes by the visitor, not by the URL: every URL that visitor is given is
+//! the same. A refused download is asked for again as a new visitor
+//! ([`YouTube::forget_visitor`]).
 
 use std::sync::Mutex;
 
@@ -492,6 +498,13 @@ impl YouTube {
         self.visitor.lock().ok()?.clone()
     }
 
+    /// The next request is a new visitor's.
+    pub(crate) fn forget_visitor(&self) {
+        if let Ok(mut slot) = self.visitor.lock() {
+            *slot = None;
+        }
+    }
+
     fn remember_visitor(&self, player: &PlayerResponse) {
         let Some(visitor) = player.response_context.as_ref().and_then(|c| c.visitor_data.clone()) else {
             return;
@@ -635,6 +648,21 @@ mod tests {
 
     fn link(url: &str) -> Option<YouTubeLink> {
         parse_link(&Url::parse(url).unwrap())
+    }
+
+    #[test]
+    fn a_forgotten_visitor_gives_way_to_the_next() {
+        let answer = |visitor: &str| -> PlayerResponse {
+            serde_json::from_str(&format!(r#"{{"responseContext":{{"visitorData":"{visitor}"}}}}"#)).unwrap()
+        };
+        let youtube = YouTube::default();
+        youtube.remember_visitor(&answer("a"));
+        youtube.remember_visitor(&answer("b"));
+        assert_eq!(youtube.visitor().as_deref(), Some("a"));
+        youtube.forget_visitor();
+        assert_eq!(youtube.visitor(), None);
+        youtube.remember_visitor(&answer("b"));
+        assert_eq!(youtube.visitor().as_deref(), Some("b"));
     }
 
     #[test]

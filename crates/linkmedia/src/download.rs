@@ -12,7 +12,7 @@ use tokio::io::{AsyncReadExt, AsyncWriteExt};
 
 use crate::error::{Error, Result};
 use crate::http::Http;
-use crate::model::{extension, HttpSource, Item, ItemKind, Source};
+use crate::model::{extension, HttpSource, Item, ItemKind, LinkMedia, Source};
 use crate::mp4mux;
 
 /// How far a download is.
@@ -236,6 +236,47 @@ pub(crate) async fn download(
     Ok(Downloaded { path, size, mime })
 }
 
+/// Where a link's media is asked for anew.
+pub(crate) trait Fresh: Sync {
+    fn fresh(&self) -> impl std::future::Future<Output = Result<LinkMedia>> + Send;
+}
+
+/// How often a link is asked for a new address. Of YouTube's new visitors
+/// about one in three was refused (2026-12-22), each apart from the last.
+const FRESH: u32 = 5;
+
+/// Downloads `media`'s item `index` as [`download`] does. An address the
+/// site refuses is replaced by a new one from the link: YouTube gives some
+/// visitors addresses of which it serves the first megabyte only, and answers
+/// 403 for the rest (`youtube`). `media` is then the new answer.
+pub(crate) async fn download_from(
+    http: &Http,
+    link: &impl Fresh,
+    media: &mut LinkMedia,
+    index: usize,
+    dir: &Path,
+    report: &mut (dyn FnMut(Progress) + Send),
+) -> Result<Downloaded> {
+    let mut asked = 0;
+    loop {
+        let Some(item) = media.items.get(index) else {
+            return Err(Error::Request(format!("the link has no file {index}")));
+        };
+        match download(http, item, dir, report).await {
+            Err(error) if error.address_refused() && asked < FRESH => {
+                asked += 1;
+                tokio::time::sleep(Duration::from_millis(500 * u64::from(asked))).await;
+                match link.fresh().await {
+                    // The same files, at other addresses.
+                    Ok(new) if new.items.len() == media.items.len() => *media = new,
+                    _ => return Err(error),
+                }
+            }
+            done => return done,
+        }
+    }
+}
+
 /// The MIME type of a file from its first bytes, for the formats the sites
 /// serve.
 pub(crate) fn sniff(kind: ItemKind, head: &[u8]) -> Option<&'static str> {
@@ -300,6 +341,11 @@ mod tests {
                             range = Some((a.parse::<usize>().unwrap(), b.parse::<usize>().unwrap()));
                         }
                     }
+                    if path == "/refused" {
+                        let refusal = b"HTTP/1.1 403 Forbidden\r\nContent-Length: 0\r\nConnection: close\r\n\r\n";
+                        write.write_all(refusal).await.unwrap();
+                        return;
+                    }
                     let body = &files[path.as_str()];
                     let (status, part, extra) = match range.filter(|_| !ignore_range.contains(&path.as_str())) {
                         Some((a, b)) => {
@@ -319,6 +365,66 @@ mod tests {
             }
         });
         base
+    }
+
+    /// A link whose next answer has the files at `path`.
+    struct Link {
+        base: String,
+        path: &'static str,
+        asked: std::sync::atomic::AtomicU32,
+    }
+
+    fn song(url: String) -> LinkMedia {
+        LinkMedia {
+            site: crate::Site::YouTube,
+            id: "x".into(),
+            url: "https://youtu.be/x".into(),
+            kind: crate::Kind::Audio,
+            title: None,
+            author: None,
+            duration: None,
+            items: vec![Item {
+                kind: ItemKind::Audio,
+                file_name: "song.m4a".into(),
+                mime: "audio/mp4".into(),
+                source: source(url, None, Some(4)).into(),
+                size: None,
+                width: None,
+                height: None,
+                duration: None,
+            }],
+            thumbnail: None,
+            expires_at: None,
+        }
+    }
+
+    impl Fresh for Link {
+        async fn fresh(&self) -> Result<LinkMedia> {
+            self.asked.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+            Ok(song(format!("{}{}", self.base, self.path)))
+        }
+    }
+
+    #[tokio::test]
+    async fn an_address_the_site_refuses_is_asked_for_anew() {
+        let base = serve(HashMap::from([("/song", b"0123456789".to_vec()), ("/refused", vec![])]), &[]).await;
+        let dir = std::env::temp_dir().join(format!("linkmedia-fresh-{}", std::process::id()));
+        let http = Http::new().unwrap();
+        for (path, works, asks) in [("/song", true, 1), ("/refused", false, FRESH)] {
+            let link = Link {
+                base: base.clone(),
+                path,
+                asked: 0.into(),
+            };
+            let mut media = song(format!("{base}/refused"));
+            let done = download_from(&http, &link, &mut media, 0, &dir, &mut |_| {}).await;
+            assert_eq!(link.asked.load(std::sync::atomic::Ordering::Relaxed), asks);
+            match done {
+                Ok(done) => assert_eq!((works, std::fs::read(done.path).unwrap()), (true, b"0123456789".to_vec())),
+                Err(error) => assert!(!works && error.address_refused(), "{error}"),
+            }
+        }
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     fn source(url: String, size: Option<u64>, chunk: Option<u64>) -> HttpSource {

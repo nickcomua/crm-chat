@@ -105,6 +105,14 @@ CREATE TABLE IF NOT EXISTS timer (
     PRIMARY KEY (chat, message)
 );
 CREATE INDEX IF NOT EXISTS timer_by_end ON timer (over, ends);
+-- A chat's disappearing-messages setting: how long a new message stays
+-- (seconds, 0 for ever), and when that was set (Unix seconds, 0 when it was
+-- not said). No row: not known.
+CREATE TABLE IF NOT EXISTS chat_timer (
+    chat TEXT PRIMARY KEY,
+    seconds INTEGER NOT NULL,
+    at INTEGER NOT NULL
+);
 CREATE TABLE IF NOT EXISTS sticker (
     hash TEXT PRIMARY KEY,
     ts INTEGER NOT NULL,
@@ -349,6 +357,8 @@ impl Db<'_> {
         Ok((chat, true))
     }
 
+    /// Its disappearing-messages setting stays: deleting a chat does not
+    /// turn it off.
     pub fn delete_chat(&self, id: &str) -> rusqlite::Result<()> {
         self.0.execute("DELETE FROM draft WHERE chat = ?1", [id])?;
         self.0.execute("DELETE FROM timer WHERE chat = ?1", [id])?;
@@ -381,6 +391,11 @@ impl Db<'_> {
                 params![from, into],
             )?;
         }
+        if let Some((seconds, at)) = self.chat_timer(from)? {
+            self.learn_chat_timer(into, seconds, at)?;
+        }
+        self.0
+            .execute("DELETE FROM chat_timer WHERE chat = ?1", [from])?;
         new.last_ts = new.last_ts.max(old.last_ts);
         new.unread += old.unread;
         new.marked_unread |= old.marked_unread;
@@ -655,19 +670,27 @@ impl Db<'_> {
     }
 
     /// A waiting message went out (`receipt`), dated `ts`: the time the
-    /// server took it. False when it was not waiting.
+    /// server took it, with the content that was sent. False when it was not
+    /// waiting.
     pub fn went_out(
         &self,
         chat: &str,
         id: &str,
         receipt: Receipt,
         ts: i64,
+        body: &[u8],
     ) -> rusqlite::Result<bool> {
-        Ok(self.0.execute(
-            "UPDATE message SET receipt = ?3, ts = ?4 \
+        let changed = self.0.execute(
+            "UPDATE message SET receipt = ?3, ts = ?4, body = ?6 \
              WHERE chat = ?1 AND id = ?2 AND from_me = 1 AND receipt = ?5",
-            params![chat, id, receipt.code(), ts, Receipt::Pending.code()],
-        )? > 0)
+            params![chat, id, receipt.code(), ts, Receipt::Pending.code(), body],
+        )? > 0;
+        if changed {
+            if let Some(row) = self.message(chat, id)? {
+                crate::timers::note(self, &row)?;
+            }
+        }
+        Ok(changed)
     }
 
     // --- Reactions ---
@@ -885,6 +908,43 @@ impl Db<'_> {
         Ok(())
     }
 
+    /// A chat's disappearing-messages setting and when it was set; `None`
+    /// when it is not known.
+    pub fn chat_timer(&self, chat: &str) -> rusqlite::Result<Option<(u32, i64)>> {
+        self.0
+            .query_row(
+                "SELECT seconds, at FROM chat_timer WHERE chat = ?1",
+                [chat],
+                |row| Ok((row.get(0)?, row.get(1)?)),
+            )
+            .optional()
+    }
+
+    /// Keeps a chat's setting as of `at`, unless a later one is known. True
+    /// when the setting is another one now.
+    pub fn learn_chat_timer(&self, chat: &str, seconds: u32, at: i64) -> rusqlite::Result<bool> {
+        let known = self.chat_timer(chat)?;
+        if known.is_some_and(|(_, set)| set > at) {
+            return Ok(false);
+        }
+        self.0.execute(
+            "INSERT INTO chat_timer (chat, seconds, at) VALUES (?1, ?2, ?3) \
+             ON CONFLICT (chat) DO UPDATE SET seconds = ?2, at = ?3",
+            params![chat, seconds, at],
+        )?;
+        Ok(known.map_or(0, |(seconds, _)| seconds) != seconds)
+    }
+
+    /// Keeps a setting that was looked up, unless one became known in the
+    /// meantime. Answers the one that holds.
+    pub fn found_chat_timer(&self, chat: &str, seconds: u32, at: i64) -> rusqlite::Result<u32> {
+        self.0.execute(
+            "INSERT OR IGNORE INTO chat_timer (chat, seconds, at) VALUES (?1, ?2, ?3)",
+            params![chat, seconds, at],
+        )?;
+        Ok(self.chat_timer(chat)?.map_or(seconds, |(seconds, _)| seconds))
+    }
+
     /// Marks the messages whose timer ended by `now` deleted by it. Answers
     /// them by chat; one deleted by hand before keeps that mark.
     pub fn expire(&self, now: i64) -> rusqlite::Result<Vec<(String, Vec<String>)>> {
@@ -1082,7 +1142,8 @@ impl Db<'_> {
         self.0.execute_batch(
             "DELETE FROM reaction; DELETE FROM vote; DELETE FROM message; DELETE FROM chat; \
              DELETE FROM name; DELETE FROM alias; DELETE FROM meta; DELETE FROM draft; \
-             DELETE FROM file; DELETE FROM sticker; DELETE FROM timer;",
+             DELETE FROM file; DELETE FROM sticker; DELETE FROM timer; \
+             DELETE FROM chat_timer;",
         )
     }
 }
@@ -1224,9 +1285,9 @@ mod tests {
                 }
                 let waiting: Vec<String> = db.pending()?.into_iter().map(|row| row.id).collect();
                 assert_eq!(waiting, ["first", "later"]);
-                assert!(db.went_out("c", "first", Receipt::Sent, 30)?);
-                assert!(!db.went_out("c", "first", Receipt::Sent, 40)?, "once");
-                assert!(!db.went_out("c", "sent", Receipt::Sent, 40)?);
+                assert!(db.went_out("c", "first", Receipt::Sent, 30, b"")?);
+                assert!(!db.went_out("c", "first", Receipt::Sent, 40, b"")?, "once");
+                assert!(!db.went_out("c", "sent", Receipt::Sent, 40, b"")?);
                 let first = db.message("c", "first")?.unwrap();
                 assert_eq!((first.receipt, first.ts), (Receipt::Sent, 30));
                 let waiting: Vec<String> = db.pending()?.into_iter().map(|row| row.id).collect();

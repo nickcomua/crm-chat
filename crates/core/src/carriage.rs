@@ -31,6 +31,20 @@ pub enum Closed {
     /// The same, because the phone has no RCS at all now: it is off there, or
     /// not connected yet.
     RcsOff,
+    /// Only its admins write: a channel, or a group that says so.
+    AdminsOnly,
+    /// The chat's admins took it from this account.
+    Restricted,
+    /// This account is no longer in the group, or the group is no more.
+    NotMember,
+    /// The topic is closed.
+    TopicClosed,
+    /// This account blocked them.
+    Blocked,
+    /// The other side's account was deleted.
+    Gone,
+    /// They take messages from their contacts only.
+    ContactsOnly,
 }
 
 /// A SIM card of the phone's that chats can go by.
