@@ -912,6 +912,14 @@ calls:
 
     page in Chromium --DevTools--> the runner --WebDriver--> the app --> the mock
 
+Seen once, cause not found (2026-12-23, b3dd76ad, posing as WhatsApp, three at
+a time, load average 40 to 64): 21 of 40 scenarios failed at their first step
+with `webdriver POST /session: fetch failed (UND_ERR_HEADERS_TIMEOUT)`. The
+mock's app gave WebKitWebDriver no session within 300 s, first now and then,
+later every time. The same features as WhatsApp ran on the desktop shell that
+evening (dddceeaa, 147 scenarios, a shorter work folder) without it. If it
+comes back, look first at the processes under the waiting WebKitWebDriver.
+
 No port is opened, and the page needs no test flag for it. What this tests is
 the page in that browser's engine, size and input. What it does not test is
 the website's own client, storage and downloads: scenarios tagged for the web
