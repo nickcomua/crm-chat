@@ -709,8 +709,22 @@ pub enum Content {
         #[serde(default, deserialize_with = "lenient")]
         xma: Option<Xma>,
     },
-    /// A GIF or sticker from the picker.
-    SlideMessageAnimatedMediaContent,
+    /// A GIF from the picker, or a sticker that moves.
+    SlideMessageAnimatedMediaContent {
+        #[serde(default, deserialize_with = "lenient")]
+        animated_media: Option<Vec<AnimatedMedia>>,
+    },
+    /// A sticker: of Instagram's store, an avatar, one cut out of a photo,
+    /// or one an AI drew.
+    #[serde(
+        alias = "SlideMessageAvatarStickerXMAContent",
+        alias = "SlideMessageCutoutStickerXMAContent",
+        alias = "SlideMessageAIStickerXMAContent"
+    )]
+    SlideMessageStoreStickerContent {
+        #[serde(flatten)]
+        sticker: StickerPicture,
+    },
     /// A service line ("Liked a message", a rename, a call log).
     SlideMessageAdminText {
         /// Set on the log a reaction leaves; the reaction itself is on the
@@ -722,6 +736,29 @@ pub enum Content {
     },
     #[serde(other)]
     Other,
+}
+
+/// A moving picture; the files' addresses are signed and expire.
+#[derive(Debug, Clone, Default, Deserialize)]
+#[serde(default)]
+pub struct AnimatedMedia {
+    pub attachment_mp4_url: Option<String>,
+    pub attachment_webp_url: Option<String>,
+    pub preview_cdn_url: Option<String>,
+    pub preview_width: Option<u32>,
+    pub preview_height: Option<u32>,
+    pub alt_text: Option<String>,
+    pub is_sticker: Option<bool>,
+}
+
+/// A sticker's one picture.
+#[derive(Debug, Clone, Default, Deserialize)]
+#[serde(default)]
+pub struct StickerPicture {
+    pub preview_url: Option<String>,
+    pub preview_width: Option<u32>,
+    pub preview_height: Option<u32>,
+    pub alt_text: Option<String>,
 }
 
 /// A card's contents. Instagram has several kinds (`SlideMessagePortraitXMA`

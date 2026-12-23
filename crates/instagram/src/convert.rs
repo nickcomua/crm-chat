@@ -267,7 +267,12 @@ fn card_words(content: &api::Content) -> Option<String> {
 /// What a message this client cannot show was, in words.
 fn unsupported(message: &api::SlideMessage) -> Option<String> {
     let fallback = match message.content.as_ref()? {
-        api::Content::SlideMessageAnimatedMediaContent => "GIF or sticker",
+        api::Content::SlideMessageAnimatedMediaContent { .. }
+        | api::Content::SlideMessageStoreStickerContent { .. }
+            if media_from(message.content.as_ref()?).is_empty() =>
+        {
+            "GIF or sticker"
+        }
         api::Content::SlideMessageXMAContent { .. }
             if share_from(message.content.as_ref()?).is_none() =>
         {
@@ -285,8 +290,49 @@ fn unsupported(message: &api::SlideMessage) -> Option<String> {
     )
 }
 
+/// A GIF or sticker as a file: the page plays a GIF's MP4 and draws a
+/// sticker's WebP, which may move. `None` without an address for it.
+fn animated_from(animated: &api::AnimatedMedia) -> Option<Media> {
+    let mp4 = filled(&animated.attachment_mp4_url);
+    let webp = filled(&animated.attachment_webp_url);
+    let still = filled(&animated.preview_cdn_url);
+    let sticker = animated.is_sticker == Some(true) || mp4.is_none();
+    let (kind, url, mime) = if sticker {
+        let url = webp.or_else(|| still.clone())?;
+        (MediaKind::Sticker, url, "image/webp")
+    } else {
+        (MediaKind::Animation, mp4?, "video/mp4")
+    };
+    Some(Media {
+        kind,
+        url,
+        preview: still,
+        width: animated.preview_width.unwrap_or_default(),
+        height: animated.preview_height.unwrap_or_default(),
+        duration: 0,
+        name: filled(&animated.alt_text).unwrap_or_default(),
+        mime: mime.to_owned(),
+        size: 0,
+        waveform: Vec::new(),
+    })
+}
+
 fn media_from(content: &api::Content) -> Vec<Media> {
     let (kind, attachments) = match content {
+        api::Content::SlideMessageAnimatedMediaContent { animated_media } => {
+            let animated = animated_media.iter().flatten();
+            return animated.filter_map(animated_from).collect();
+        }
+        api::Content::SlideMessageStoreStickerContent { sticker } => {
+            let picture = api::AnimatedMedia {
+                attachment_webp_url: sticker.preview_url.clone(),
+                preview_width: sticker.preview_width,
+                preview_height: sticker.preview_height,
+                alt_text: sticker.alt_text.clone(),
+                ..api::AnimatedMedia::default()
+            };
+            return animated_from(&picture).into_iter().collect();
+        }
         api::Content::SlideMessageImageContent { attachments } => (MediaKind::Photo, attachments),
         api::Content::SlideMessageVideosContent { video_attachments } => {
             (MediaKind::Video, video_attachments)
@@ -516,6 +562,66 @@ mod tests {
         );
         assert_eq!(song.kind, MediaKind::Audio);
         assert_eq!(song.mime, "audio/mpeg");
+    }
+
+    fn of_content(content: &str) -> Message {
+        let raw: api::SlideMessage = serde_json::from_str(&format!(
+            r#"{{"message_id":"mid.$v","sender_fbid":"17000000000000002","timestamp_ms":"1","content":{content}}}"#
+        ))
+        .unwrap();
+        message_from(&raw, "9", &mut people())
+    }
+
+    #[test]
+    fn a_gif_plays_and_a_sticker_is_drawn() {
+        let gif = of_content(
+            r#"{"__typename":"SlideMessageAnimatedMediaContent","animated_media":[{"preview_cdn_url":"https://scontent.example/g.jpg","alt_text":"a cat","attachment_webp_url":"https://media.example/g.webp","preview_height":200,"preview_width":300,"is_sticker":false,"attachment_mp4_url":"https://media.example/g.mp4"}]}"#,
+        );
+        assert_eq!(gif.unsupported, None);
+        let media = &gif.media[0];
+        assert_eq!(media.kind, MediaKind::Animation);
+        assert_eq!(media.url, "https://media.example/g.mp4");
+        assert_eq!(
+            media.preview.as_deref(),
+            Some("https://scontent.example/g.jpg")
+        );
+        assert_eq!(
+            (media.width, media.height, media.mime.as_str()),
+            (300, 200, "video/mp4")
+        );
+
+        let moving = of_content(
+            r#"{"__typename":"SlideMessageAnimatedMediaContent","animated_media":[{"attachment_webp_url":"https://media.example/s.webp","is_sticker":true,"attachment_mp4_url":"https://media.example/s.mp4"}]}"#,
+        );
+        assert_eq!(moving.media[0].kind, MediaKind::Sticker);
+        assert_eq!(moving.media[0].url, "https://media.example/s.webp");
+
+        for kind in [
+            "SlideMessageStoreStickerContent",
+            "SlideMessageAvatarStickerXMAContent",
+            "SlideMessageCutoutStickerXMAContent",
+            "SlideMessageAIStickerXMAContent",
+        ] {
+            let sticker = of_content(&format!(
+                r#"{{"__typename":"{kind}","alt_text":"Hi","preview_url":"https://media.example/h.webp","preview_height":120,"preview_width":120}}"#
+            ));
+            assert_eq!(sticker.media[0].kind, MediaKind::Sticker, "{kind}");
+            assert_eq!(sticker.media[0].name, "Hi");
+            assert_eq!(sticker.unsupported, None);
+        }
+    }
+
+    #[test]
+    fn a_gif_without_an_address_says_what_it_was() {
+        for media in ["null", "[]", r#"[{"alt_text":"x"}]"#, r#""odd""#] {
+            let gif = of_content(&format!(
+                r#"{{"__typename":"SlideMessageAnimatedMediaContent","animated_media":{media}}}"#
+            ));
+            assert!(gif.media.is_empty());
+            assert_eq!(gif.unsupported.as_deref(), Some("GIF or sticker"));
+        }
+        let listed = of_content(r#"{"__typename":"SlideMessageAnimatedMediaContent"}"#);
+        assert_eq!(listed.unsupported.as_deref(), Some("GIF or sticker"));
     }
 
     #[test]

@@ -178,8 +178,7 @@ pub struct Message {
     /// The id this client gave it when sending, to match the echo.
     pub client_id: Option<String>,
     /// What the message was, when it carries something this client does
-    /// not read (a GIF or sticker):
-    /// Instagram's own words for it when it gave some.
+    /// not read: Instagram's own words for it when it gave some.
     #[serde(default)]
     pub unsupported: Option<String>,
 }
