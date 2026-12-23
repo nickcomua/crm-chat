@@ -629,6 +629,11 @@ impl SlideMessage {
             .unwrap_or_default()
     }
 
+    /// Whether it tells what happened in the chat, and nobody wrote it.
+    pub fn is_service(&self) -> bool {
+        matches!(self.content, Some(Content::SlideMessageAdminText { .. }))
+    }
+
     /// The log line a reaction leaves. It duplicates the reaction already
     /// shown on its target, so chats skip it.
     pub fn is_reaction_log(&self) -> bool {
@@ -886,6 +891,13 @@ impl Uploaded {
 #[derive(Debug, Clone, Deserialize)]
 #[serde(tag = "__typename")]
 pub enum Mutation {
+    /// The other names are of a photo that disappears, an AI's message, and
+    /// a line about the chat.
+    #[serde(
+        alias = "SlideUQPPNewRavenMessage",
+        alias = "SlideUQPPNewGenieMessage",
+        alias = "SlideUQPPAdminTextMessage"
+    )]
     SlideUQPPNewMessage {
         thread_fbid: String,
         message: Box<SlideMessage>,

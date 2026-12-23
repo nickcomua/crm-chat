@@ -160,6 +160,7 @@
       "readReceipts",
       "requests",
       "search",
+      "serviceLines",
       "stories",
       "voice"
     ]

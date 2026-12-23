@@ -7,6 +7,8 @@
 
 use std::collections::HashMap;
 
+use crm_chat_core::ServiceEvent;
+
 use crate::api;
 use crate::model::{Chat, ChatKind, Media, MediaKind, Message, Reaction, Reply, Share, User};
 
@@ -34,6 +36,17 @@ impl People {
         if let Some(interop) = &user.interop_messaging_user_fbid {
             self.users.insert(interop.clone(), user_from(user));
         }
+    }
+
+    /// What a line about the chat calls the person of an interop id: "You"
+    /// for the account itself, "" when unknown.
+    fn called(&self, interop: &str) -> String {
+        if interop == self.me {
+            return crm_chat_core::ChatPreview::ME.to_owned();
+        }
+        let user = self.users.get(interop);
+        user.map(|user| user.shown_name().to_owned())
+            .unwrap_or_default()
     }
 
     /// The Instagram user id of an interop id (itself when unknown).
@@ -168,7 +181,8 @@ pub fn chat_from(thread: &api::Thread, people: &mut People) -> Chat {
         read_at_ms: my_watermark.unwrap_or_default(),
         last_outgoing: newest_shown.is_some_and(|m| m.sender_fbid == people.me),
         last_by: last
-            .filter(|m| !m.is_reaction_log())
+            // A line about the chat names who did it itself.
+            .filter(|m| !m.is_reaction_log() && !m.is_service())
             .and_then(|m| {
                 if m.sender_fbid == people.me {
                     return Some(crm_chat_core::ChatPreview::ME.to_owned());
@@ -420,6 +434,42 @@ pub fn reactions_from(reactions: &[api::MessageReaction], people: &People) -> Ve
     out
 }
 
+/// How Instagram begins a line that leaves out who did it.
+const DEEDS: [&str; 22] = [
+    "added", "accepted", "changed", "created", "declined", "ended", "joined", "left", "liked",
+    "made", "missed", "named", "pinned", "reacted", "removed", "renamed", "sent", "set", "shared",
+    "started", "turned", "unpinned",
+];
+
+/// The words of a line about the chat. Instagram's own mostly name who did
+/// it; one that begins with what was done ("named the group") gets the name
+/// put before it.
+fn service_words(message: &api::SlideMessage, people: &People) -> Option<String> {
+    let Some(api::Content::SlideMessageAdminText { text_fragments, .. }) = &message.content else {
+        return None;
+    };
+    let words: String = text_fragments
+        .iter()
+        .map(|f| f.plaintext.as_str())
+        .collect();
+    let words = [
+        Some(words),
+        message.text_body.clone(),
+        message.igd_snippet.clone(),
+    ]
+    .into_iter()
+    .flatten()
+    .map(|words| words.trim().to_owned())
+    .find(|words| !words.is_empty())?;
+    let deed = words.split_whitespace().next().unwrap_or_default();
+    let name = people.called(&message.sender_fbid);
+    Some(if DEEDS.contains(&deed) && !name.is_empty() {
+        format!("{name} {words}")
+    } else {
+        words
+    })
+}
+
 /// A message of `chat_id`.
 pub fn message_from(message: &api::SlideMessage, chat_id: &str, people: &mut People) -> Message {
     if let Some(user) = message.sender.as_ref().and_then(|s| s.user_dict.as_ref()) {
@@ -435,15 +485,11 @@ pub fn message_from(message: &api::SlideMessage, chat_id: &str, people: &mut Peo
         .clone()
         .or_else(|| match &message.content {
             Some(api::Content::SlideMessageText { text_body }) => text_body.clone(),
-            Some(api::Content::SlideMessageAdminText { text_fragments, .. }) => Some(
-                text_fragments
-                    .iter()
-                    .map(|f| f.plaintext.as_str())
-                    .collect(),
-            ),
             _ => None,
         })
         .unwrap_or_default();
+    let told = service_words(message, people);
+    let text = told.clone().unwrap_or(text);
     let share = message.content.as_ref().and_then(share_from);
     let text = match message.content.as_ref() {
         Some(content) if text.is_empty() && share.is_none() => {
@@ -495,6 +541,7 @@ pub fn message_from(message: &api::SlideMessage, chat_id: &str, people: &mut Peo
             .is_some_and(|h| !h.is_empty()),
         client_id: message.offline_threading_id.clone(),
         unsupported: unsupported(message),
+        service: told.map(|text| ServiceEvent::Note { text }),
     }
 }
 
@@ -609,6 +656,36 @@ mod tests {
             assert_eq!(sticker.media[0].name, "Hi");
             assert_eq!(sticker.unsupported, None);
         }
+    }
+
+    #[test]
+    fn what_happened_in_the_chat_is_a_line_and_not_the_persons_words() {
+        let line = |sender: &str, parts: &str| {
+            let raw: api::SlideMessage = serde_json::from_str(&format!(
+                r#"{{"message_id":"mid.$l","sender_fbid":"{sender}","timestamp_ms":"1","content":{{"__typename":"SlideMessageAdminText","is_reaction_action_log":false,"text_fragments":[{parts}]}}}}"#
+            ))
+            .unwrap();
+            message_from(&raw, "9", &mut people())
+        };
+        let bob = "17000000000000002";
+        let named = line(
+            bob,
+            r#"{"plaintext":"Bob","link_fragment":null},{"plaintext":" named the group Trip."}"#,
+        );
+        assert_eq!(named.text, "Bob named the group Trip.");
+        let note = |text: &str| Some(ServiceEvent::Note { text: text.into() });
+        assert_eq!(named.service, note("Bob named the group Trip."));
+        assert_eq!(named.unsupported, None);
+        // Without a name of its own the line gets it.
+        let left = r#"{"plaintext":"left the group."}"#;
+        assert_eq!(line(bob, left).text, "Bob left the group.");
+        assert_eq!(line("18000000000000001", left).text, "You left the group.");
+        assert_eq!(line("1700", left).text, "left the group.");
+        // Somebody's user name stays the first word.
+        let other = r#"{"plaintext":"bob_test named the group"}"#;
+        assert_eq!(line(bob, other).text, "bob_test named the group");
+        let written = of_content(r#"{"__typename":"SlideMessageText","text_body":"left"}"#);
+        assert_eq!((written.text.as_str(), written.service), ("left", None));
     }
 
     #[test]

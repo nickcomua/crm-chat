@@ -142,6 +142,10 @@ impl Network for Accounts {
         true
     }
 
+    fn tells_service(&self) -> bool {
+        true
+    }
+
     async fn restore(&self) -> Result<Vec<Account>> {
         Ok(Accounts::restore(self).await?)
     }
@@ -846,6 +850,7 @@ mod tests {
             "linkMedia",
             "edit",
             "delete",
+            "serviceLines",
         ] {
             assert!(capabilities.has(name), "{name}");
         }

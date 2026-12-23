@@ -3,6 +3,7 @@
 //! `ChatPreview`, `Media`, `Reaction`, `Reply`, `LiveEvent`), so mapping
 //! into `crates/core` is field to field. Ids are Instagram's, as strings.
 
+use crm_chat_core::ServiceEvent;
 use serde::{Deserialize, Serialize};
 
 /// An Instagram thread in our words. Instagram's broadcast channels are
@@ -181,6 +182,10 @@ pub struct Message {
     /// not read: Instagram's own words for it when it gave some.
     #[serde(default)]
     pub unsupported: Option<String>,
+    /// Not written by the sender but what happened in the chat ("Ann named
+    /// the group"): `text` has the same words.
+    #[serde(default)]
+    pub service: Option<ServiceEvent>,
 }
 
 /// A page of a chat's history, newest first; `cursor` fetches older

@@ -280,6 +280,8 @@ impl Overview {
             .iter()
             .find(|member| member.id == message.sender);
         chat.last_by = match writer {
+            // The line names who did it itself.
+            _ if message.service.is_some() => String::new(),
             _ if message.outgoing => core::ChatPreview::ME.to_owned(),
             Some(writer) => writer.shown_name().to_owned(),
             None => String::new(),
@@ -1127,7 +1129,7 @@ impl Live {
     fn page_messages(&self, message: &Message) -> Result<Vec<core::Message>, String> {
         lock(&self.reactions).insert(message.id.clone(), message.reactions.clone());
         lock(&self.times).insert(message.id.clone(), message.date);
-        if message.outgoing {
+        if message.outgoing && message.service.is_none() {
             lock(&self.mine).insert(message.id.clone(), message.media.is_empty());
         }
         let count = message.media.len().max(1);
@@ -1159,6 +1161,7 @@ impl Live {
             sender: Some(sender),
             edited: message.edited,
             album,
+            service: message.service.clone(),
             ..core::Message::default()
         };
         if message.media.is_empty() {
@@ -2839,6 +2842,7 @@ mod tests {
             edited: false,
             client_id: None,
             unsupported: None,
+            service: None,
         }
     }
 
@@ -3071,6 +3075,29 @@ mod tests {
         assert_eq!(snippet(&gif), "GIF or sticker");
         let photo = message("mid.$p", "900", vec![media(MediaKind::Photo, "u")]);
         assert_eq!(snippet(&photo), "Photo");
+    }
+
+    #[test]
+    fn a_line_about_the_chat_is_grey_and_nobodys_to_change() {
+        let root = temp_root();
+        let live = live(&root);
+        let mut line = message("mid.l", "900", Vec::new());
+        line.outgoing = true;
+        line.text = "You named the group Trip".into();
+        line.service = Some(core::ServiceEvent::Note {
+            text: line.text.clone(),
+        });
+        let shown = live.page_messages(&line).unwrap().remove(0);
+        assert_eq!(shown.service, line.service);
+        assert_eq!(shown.text, "You named the group Trip");
+        let actions = live.actions_on("mid.l", now());
+        assert!(!actions.can_edit && !actions.can_delete_for_all);
+        assert!(lock(&live.overview).message(&line, snippet(&line)));
+        let row = lock(&live.overview).chats[0].clone();
+        assert_eq!(
+            (row.text.as_str(), row.last_by.as_str()),
+            ("You named the group Trip", "")
+        );
     }
 
     #[test]
