@@ -161,6 +161,9 @@ struct Slot {
     closed: bool,
 }
 
+/// Taken by one call at a time.
+type Turn = std::sync::Arc<tokio::sync::Mutex<()>>;
+
 struct Shared {
     slots: Mutex<std::collections::HashMap<i32, Slot>>,
     ids: Mutex<std::collections::HashMap<String, i32>>,
@@ -205,6 +208,8 @@ struct Shared {
     /// The FCM token Telegram refused for good for each account's session
     /// in this process (`push::REFUSED`): it is not asked again.
     refused: Mutex<std::collections::HashMap<String, PushAddress>>,
+    /// Held while a chat is being muted or unmuted (`Client::set_muted`).
+    muting: Mutex<std::collections::HashMap<(i32, i64), Turn>>,
     /// Accounts logging in again from their own session (`clone.rs`).
     cloning: Mutex<std::collections::HashSet<String>>,
     /// Those whose old session is closed and whose new one is not open yet:
@@ -238,6 +243,7 @@ impl Shared {
             notifications: Mutex::new(std::collections::HashMap::new()),
             registered: Mutex::new(std::collections::HashMap::new()),
             refused: Mutex::new(std::collections::HashMap::new()),
+            muting: Mutex::default(),
             cloning: Mutex::new(std::collections::HashSet::new()),
             switching: Mutex::new(std::collections::HashSet::new()),
             renewed: tokio::sync::Mutex::new(std::collections::HashMap::new()),
