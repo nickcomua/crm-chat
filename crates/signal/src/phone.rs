@@ -88,12 +88,28 @@ impl Shared {
         row.marked_unread = self.unread;
         row.muted = self.muted > now;
         row.pinned = self.pinned;
-        row.request = self.stranger() && !row.quiet;
+        row.request = invited(row) || (self.stranger() && !row.quiet);
+    }
+
+    fn change(&mut self, change: Change) {
+        match change {
+            Change::Archived(on) => self.archived = on,
+            Change::Unread(on) => self.unread = on,
+            Change::Muted(until) => self.muted = until,
+            Change::Blocked(on) => self.blocked = on,
+            Change::Accepted => (self.accepted, self.blocked) = (true, false),
+            Change::Pinned(on) => self.pinned = on,
+        }
     }
 
     pub fn stranger(&self) -> bool {
         !self.accepted && !self.blocked
     }
+}
+
+/// Whether the group asks this account in (`Worker::people` says so).
+pub fn invited(row: &Chat) -> bool {
+    row.extra.get("invited").is_some()
 }
 
 /// A change to what the devices share of a chat.
@@ -283,6 +299,24 @@ fn understood(me: Uuid, records: &[(Vec<u8>, Vec<u8>)]) -> Known {
     known
 }
 
+/// The people and groups the records have as blocked.
+fn blocked(records: &[(Vec<u8>, Vec<u8>)]) -> Vec<Thread> {
+    let read = records.iter().filter_map(|(_, bytes)| {
+        match StorageRecord::decode(&**bytes).ok()?.record? {
+            Record::Contact(one) if one.blocked => {
+                let who = Uuid::from_slice(&one.aci_binary).ok();
+                let who = who.or_else(|| one.aci.parse().ok())?;
+                Some(Thread::Contact(Aci::from(who).into()))
+            }
+            Record::GroupV2(one) if one.blocked => {
+                Some(Thread::Group(one.master_key.try_into().ok()?))
+            }
+            _ => None,
+        }
+    });
+    read.collect()
+}
+
 fn unhex(text: &str) -> Vec<u8> {
     text.as_bytes()
         .chunks(2)
@@ -340,6 +374,7 @@ impl Worker {
         let mut new = understood(self.me, &records);
         new.version = Some(manifest.read.version);
         keep(&self.hub, &new)?;
+        self.block_shared(&records).await?;
         let now = chrono::Utc::now().timestamp_millis();
         let ends: Vec<(&String, i64)> = new
             .chats
@@ -392,16 +427,8 @@ impl Worker {
                 *known = hex(&new_id);
             }
             known.version = Some(version);
-            let row = known.chats.entry(chat.to_owned()).or_default();
-            match change {
-                Change::Archived(on) => row.archived = on,
-                Change::Unread(on) => row.unread = on,
-                Change::Muted(until) => row.muted = until,
-                Change::Blocked(on) => row.blocked = on,
-                Change::Accepted => (row.accepted, row.blocked) = (true, false),
-                Change::Pinned(on) => row.pinned = on,
-            }
             keep(&self.hub, &known)?;
+            self.note(chat, change)?;
             let look = sync_message::FetchLatest {
                 r#type: Some(sync_message::fetch_latest::Type::StorageManifest.into()),
             };
@@ -417,6 +444,35 @@ impl Worker {
         ))
     }
 
+    /// Keeps a change here, where the chat's row shows it.
+    pub(crate) fn note(&self, chat: &str, change: Change) -> Result<()> {
+        let mut known = known(&self.hub);
+        let shared = known.chats.entry(chat.to_owned()).or_default();
+        shared.change(change);
+        let shared = shared.clone();
+        keep(&self.hub, &known)?;
+        if known.version.is_none() {
+            return Ok(());
+        }
+        let now = chrono::Utc::now().timestamp_millis();
+        self.hub.chat(chat, |row| shared.put(row, now))
+    }
+
+    /// Whom presage drops messages from: those the devices share as blocked.
+    async fn block_shared(&self, records: &[(Vec<u8>, Vec<u8>)]) -> Result<()> {
+        let failed = |error: crate::store::Error| Error::new(error.to_string());
+        let wanted = blocked(records);
+        let mut store = self.store.clone();
+        let now = store.blocked().await.map_err(failed)?;
+        for thread in now.iter().filter(|thread| !wanted.contains(thread)) {
+            store.set_blocked(thread, false).await.map_err(failed)?;
+        }
+        for thread in wanted.iter().filter(|thread| !now.contains(thread)) {
+            store.set_blocked(thread, true).await.map_err(failed)?;
+        }
+        Ok(())
+    }
+
     /// Something new was said in a chat: it comes out of the archive, as on
     /// the phone, and a stranger's waits to be let in.
     pub(crate) fn said(&self, chat: &str, outgoing: bool) -> Result<()> {
@@ -429,7 +485,8 @@ impl Worker {
         // nor is one this account wrote to.
         let shared = known.chats.get(chat);
         let stranger = shared.map_or(row.request || self.new_here(chat)?, Shared::stranger);
-        let asks = known.version.is_some() && !outgoing && stranger && chat != self.hub.me();
+        let asks = invited(&row)
+            || (known.version.is_some() && !outgoing && stranger && chat != self.hub.me());
         if out || asks != row.request {
             self.hub.chat(chat, |row| {
                 row.archived &= !out;
@@ -528,6 +585,14 @@ mod tests {
             panic!("no contact");
         };
         assert_eq!(ann.note, "from school");
+
+        assert!(blocked(&records).is_empty());
+        records[0].1 = change(&records[0].1, &person(ANN), Change::Blocked(true));
+        records[1].1 = change(&records[1].1, &group, Change::Blocked(true));
+        assert_eq!(blocked(&records), [person(ANN), group]);
+        // Who is let in is blocked no more.
+        records[0].1 = change(&records[0].1, &person(ANN), Change::Accepted);
+        assert!(!understood(ME, &records).chats[&chat_id(&person(ANN))].blocked);
     }
 
     #[test]

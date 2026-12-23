@@ -22,6 +22,7 @@ use presage::store::Thread;
 use serde_json::json;
 use sha2::Digest;
 
+use crate::asks::{self, Answered};
 use crate::calls::{self, Call};
 use crate::contacts;
 use crate::erase::{self, Erased};
@@ -106,6 +107,8 @@ pub enum Fact {
     Pinned(Pinning),
     /// Another device of this account deleted a chat.
     ChatErased(Erased),
+    /// Another device let someone in, turned them down or blocked them.
+    Answered(Answered),
     /// `who` did this in the chat.
     Told {
         thread: Thread,
@@ -250,6 +253,10 @@ fn sync_facts(
         Some(Sync::CallEvent(event)) => {
             let call = calls::read_sync(event);
             call.map(Fact::Call).into_iter().collect()
+        }
+        Some(Sync::MessageRequestResponse(answer)) => {
+            let answer = asks::read(answer);
+            answer.map(Fact::Answered).into_iter().collect()
         }
         Some(Sync::Contacts(_)) => vec![Fact::People],
         Some(Sync::FetchLatest(_) | Sync::Keys(_)) => vec![Fact::Shared],

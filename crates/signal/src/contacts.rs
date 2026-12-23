@@ -88,7 +88,10 @@ impl Worker {
             let phone = self.hub.kept(&people::phone_key(&row.id));
             found.push(Contact {
                 name: row.title,
-                phones: phone.into_iter().filter(|phone| !phone.is_empty()).collect(),
+                phones: phone
+                    .into_iter()
+                    .filter(|phone| !phone.is_empty())
+                    .collect(),
                 user: row.id,
             });
         }

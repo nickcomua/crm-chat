@@ -4,7 +4,7 @@
 //! new by number (its contact discovery service) is not here yet.
 
 use crm_chat_account_kit::model::Chat;
-use crm_chat_core::{Person, Relation};
+use crm_chat_core::{Person, PersonAction, Relation};
 
 /// At most this many are found at once.
 pub const FOUND: usize = 50;
@@ -39,7 +39,17 @@ pub fn matches(chat: &Chat, phone: Option<&str>, query: &str) -> bool {
 }
 
 /// Someone as their chat row has them.
-pub fn person(chat: &Chat, me: &str, phone: Option<String>) -> Person {
+pub fn person(chat: &Chat, me: &str, phone: Option<String>, blocked: bool) -> Person {
+    use PersonAction::{Accept, Block, Decline, Unblock};
+    let (relation, actions) = if chat.id == me {
+        (Relation::Me, Vec::new())
+    } else if blocked {
+        (Relation::Blocked, vec![Unblock])
+    } else if chat.request {
+        (Relation::Asks, vec![Accept, Decline, Block])
+    } else {
+        (Relation::None, vec![Block])
+    };
     Person {
         user: chat.id.clone(),
         name: chat.title.clone(),
@@ -48,11 +58,8 @@ pub fn person(chat: &Chat, me: &str, phone: Option<String>) -> Person {
             .filter(|phone| !phone.is_empty())
             .collect(),
         photo: chat.photo,
-        relation: if chat.id == me {
-            Relation::Me
-        } else {
-            Relation::None
-        },
+        relation,
+        actions,
         chat_id: (!chat.quiet && !chat.left).then(|| chat.id.clone()),
         ..Person::default()
     }
@@ -138,7 +145,7 @@ mod tests {
         let mut ada = row("11111111-1111-4111-8111-111111111111", "Ada Example");
         ada.quiet = true;
         ada.photo = Some(7);
-        let quiet = person(&ada, me, Some("+15550100".to_owned()));
+        let quiet = person(&ada, me, Some("+15550100".to_owned()), false);
         assert_eq!(quiet.name, "Ada Example");
         assert_eq!(quiet.phones, ["+15550100"]);
         assert_eq!(quiet.photo, Some(7));
@@ -146,12 +153,29 @@ mod tests {
         assert_eq!(quiet.chat_id, None);
         ada.quiet = false;
         assert_eq!(
-            person(&ada, me, None).chat_id.as_deref(),
+            person(&ada, me, None, false).chat_id.as_deref(),
             Some(ada.id.as_str())
         );
         assert_eq!(
-            person(&row(me, "Note to Self"), me, None).relation,
+            person(&row(me, "Note to Self"), me, None, false).relation,
             Relation::Me
+        );
+    }
+
+    #[test]
+    fn a_stranger_can_be_let_in_and_anyone_blocked() {
+        use PersonAction::{Accept, Block, Decline, Unblock};
+        let mut ada = row("11111111-1111-4111-8111-111111111111", "Ada Example");
+        let of = |chat: &Chat, blocked| {
+            let person = person(chat, "me", None, blocked);
+            (person.relation, person.actions)
+        };
+        assert_eq!(of(&ada, false), (Relation::None, vec![Block]));
+        assert_eq!(of(&ada, true), (Relation::Blocked, vec![Unblock]));
+        ada.request = true;
+        assert_eq!(
+            of(&ada, false),
+            (Relation::Asks, vec![Accept, Decline, Block])
         );
     }
 }

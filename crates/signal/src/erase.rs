@@ -66,7 +66,10 @@ pub fn read(delete: &sync_message::DeleteForMe) -> Vec<Erased> {
             .collect()
     };
     let whole = delete.conversation_deletes.iter().filter_map(|chat| {
-        let newest = [&chat.most_recent_messages, &chat.most_recent_non_expiring_messages];
+        let newest = [
+            &chat.most_recent_messages,
+            &chat.most_recent_non_expiring_messages,
+        ];
         Some(Erased {
             place: place(chat.conversation.as_ref())?,
             newest: newest.into_iter().flat_map(|list| named(list)).collect(),

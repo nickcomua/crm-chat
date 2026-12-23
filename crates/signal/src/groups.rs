@@ -15,7 +15,7 @@ use presage::libsignal_service::groups_v2::{
 };
 use presage::libsignal_service::prelude::{GroupMasterKey, GroupSecretParams, ServiceError};
 use presage::libsignal_service::proto::group_change::Actions;
-use presage::libsignal_service::proto::DataMessage;
+use presage::libsignal_service::proto::{DataMessage, GroupChange};
 use presage::libsignal_service::push_service::PushService;
 use presage::libsignal_service::utils::TryIntoE164;
 use presage::libsignal_service::USER_AGENT as AGENT;
@@ -52,7 +52,7 @@ pub(crate) fn operations(key: &[u8; 32]) -> GroupOperations {
     ))
 }
 
-fn not_read() -> Error {
+pub(crate) fn not_read() -> Error {
     Error::new("The saved account cannot be read")
 }
 
@@ -96,13 +96,13 @@ impl Worker {
         ))
     }
 
-    /// Changes a group as `make` says from how it is now, tells the members,
-    /// and puts what happened in the chat.
-    pub(crate) async fn change_group(
+    /// Changes a group on Signal's server as `make` says from how it is
+    /// now. Answers how it was before, and the change.
+    pub(crate) async fn make_change(
         &self,
         key: [u8; 32],
-        make: impl Fn(&Group, &GroupOperations) -> Result<Actions>,
-    ) -> Result<()> {
+        make: &impl Fn(&Group, &GroupOperations) -> Result<Actions>,
+    ) -> Result<(Group, GroupChange)> {
         let mut kept = self.groups.lock().await;
         let groups = match kept.as_mut() {
             Some(groups) => groups,
@@ -110,7 +110,7 @@ impl Worker {
         };
         let operations = operations(&key);
         let mut tries = 0;
-        let change = loop {
+        loop {
             tries += 1;
             let group = Box::pin(groups.fetch_encrypted_group(&mut rand::rng(), &key)).await;
             let group = decrypt_group(&key, group.map_err(refused)?)
@@ -119,23 +119,46 @@ impl Worker {
             actions.version = group.version + 1;
             let made = Box::pin(groups.modify_group(&mut rand::rng(), &key, actions)).await;
             match made {
-                Ok(change) => break change,
+                Ok(change) => return Ok((group, change)),
                 Err(error) if came_second(&error) && tries < TRIES => {}
                 Err(error) => return Err(refused(error)),
             }
-        };
+        }
+    }
+
+    /// Changes a group as `make` says from how it is now, tells the members,
+    /// and puts what happened in the chat.
+    pub(crate) async fn change_group(
+        &self,
+        key: [u8; 32],
+        make: impl Fn(&Group, &GroupOperations) -> Result<Actions>,
+    ) -> Result<()> {
+        let (_, change) = self.make_change(key, &make).await?;
         // How it is now; the message takes its version from the store.
-        let group = Box::pin(groups.fetch_encrypted_group(&mut rand::rng(), &key)).await;
-        drop(kept);
+        let group = match self.groups.lock().await.as_mut() {
+            Some(groups) => {
+                let asked = groups.fetch_encrypted_group(&mut rand::rng(), &key);
+                Box::pin(asked).await.ok()
+            }
+            None => None,
+        };
         let group = group
-            .ok()
             .and_then(|group| decrypt_group(&key, group).ok())
             .ok_or_else(|| {
                 Error::new("The group was changed, but could not be read again. Try again")
             })?;
         let saved = self.store.save_group(key, group).await;
         saved.map_err(|error| Error::new(error.to_string()))?;
-        let thread = Thread::Group(key);
+        self.tell_change(&Thread::Group(key), change).await?;
+        self.people().await
+    }
+
+    /// Tells a group's members, as the store has them, that it changed, and
+    /// puts it in the chat.
+    pub(crate) async fn tell_change(&self, thread: &Thread, change: GroupChange) -> Result<()> {
+        let Thread::Group(key) = thread else {
+            return Ok(());
+        };
         let time = self.now();
         let word = DataMessage {
             timestamp: Some(time),
@@ -143,13 +166,13 @@ impl Worker {
         };
         // The change stands even where nobody could be told: they see it
         // with the next message.
-        if let Err(error) = self.post_at(&thread, word, time).await {
+        if let Err(error) = self.post_at(thread, word, time).await {
             tracing::warn!("a change to a group was not announced: {error}");
         }
         let name = |who| self.name(who);
-        if let Some((who, events)) = lines::of(&key, change, &name) {
-            lines::tell_all(&self.hub, &chat_id(&thread), time, who, events)?;
+        if let Some((who, events)) = lines::of(key, change, &name) {
+            lines::tell_all(&self.hub, &chat_id(thread), time, who, events)?;
         }
-        self.people().await
+        Ok(())
     }
 }

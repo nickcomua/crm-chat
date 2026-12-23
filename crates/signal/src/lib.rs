@@ -7,6 +7,7 @@
 //! See `docs/plans/new-networks.md`.
 //!
 //! - [`accounts`]: the network, on the shared account kit.
+//! - `asks`: strangers let in or turned down, and blocking.
 //! - `calls`: the lines about calls.
 //! - `client`: a thread per account on which presage runs (its futures stay
 //!   on one thread).
@@ -15,6 +16,7 @@
 //! - `erase`: deleting for this account only, messages and whole chats.
 //! - `groups`: changing a group.
 //! - `lines`: what happened in a chat, as grey lines.
+//! - `members`: into a group and out of it.
 //! - `phone`: what the account's devices share of each chat.
 //! - `pins`: pinned messages.
 //! - `rights`: what this account may do in a group.
@@ -24,6 +26,8 @@
 //! - `vault`: Signal's storage service, which holds what they share.
 //! - `wire`: one field of an encoded record changed, the rest left.
 
+#[cfg(feature = "agpl-signal")]
+mod asks;
 #[cfg(feature = "agpl-signal")]
 mod calls;
 #[cfg(feature = "agpl-signal")]
@@ -38,6 +42,8 @@ mod erase;
 mod groups;
 #[cfg(feature = "agpl-signal")]
 mod lines;
+#[cfg(feature = "agpl-signal")]
+mod members;
 #[cfg(feature = "agpl-signal")]
 mod people;
 #[cfg(feature = "agpl-signal")]

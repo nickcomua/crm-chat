@@ -18,8 +18,8 @@ use crm_chat_account_kit::{
     Outgoing, Protocol, Sent,
 };
 use crm_chat_core::{
-    Activity, BioRule, ChatProfile, Contact, Entity, MediaKind, Person, PhotoPage, Sender,
-    ServiceEvent,
+    Activity, BioRule, ChatProfile, Contact, Entity, MediaKind, Person, PersonAction, PhotoPage,
+    Sender, ServiceEvent,
 };
 use crm_chat_network::{Error, LoginKind, LoginMethod, Markup, Result};
 use futures::future::LocalBoxFuture;
@@ -111,6 +111,7 @@ static FEATURES: Features = Features {
     archive: true,
     pin: true,
     mark_unread: true,
+    requests: true,
     read_receipts: true,
     delivery_receipts: true,
     people: true,
@@ -539,6 +540,22 @@ impl Client for SignalClient {
             Ok(person)
         })
         .await
+    }
+
+    async fn relate(&self, user: &str, action: PersonAction, _note: &str) -> Result<Person> {
+        let user = user.to_owned();
+        self.on(move |worker| async move {
+            let row = worker.contact(&user)?;
+            worker.relate(&row.id, action).await?;
+            Ok(worker.person_of(&worker.contact(&user)?))
+        })
+        .await
+    }
+
+    async fn answer_request(&self, chat: &str, accept: bool) -> Result<()> {
+        let chat = chat.to_owned();
+        self.on(move |worker| async move { worker.answer(&chat, accept).await })
+            .await
     }
 
     async fn members(&self, chat: &str) -> Result<Option<Vec<Sender>>> {
@@ -978,6 +995,7 @@ impl Worker {
                 ),
                 None => Ok(()),
             },
+            Fact::Answered(answered) => self.answered(answered).await,
             Fact::ChatErased(erased) => self.erased(erased).await,
             Fact::Pinned(pinning) => {
                 self.open_chat(&pinning.thread)?;
@@ -1134,7 +1152,8 @@ impl Worker {
 
     fn person_of(&self, row: &Chat) -> Person {
         let phone = self.hub.kept(&people::phone_key(&row.id));
-        people::person(row, self.hub.me(), phone)
+        let blocked = phone::shared(&self.hub, &row.id).is_some_and(|shared| shared.blocked);
+        people::person(row, self.hub.me(), phone, blocked)
     }
 
     fn find_people(&self, query: &str) -> Result<Vec<Person>> {
@@ -1145,7 +1164,7 @@ impl Worker {
             }
             let phone = self.hub.kept(&people::phone_key(&row.id));
             if people::matches(&row, phone.as_deref(), query) {
-                found.push(people::person(&row, self.hub.me(), phone));
+                found.push(self.person_of(&row));
             }
             if found.len() == people::FOUND {
                 break;
@@ -1198,9 +1217,11 @@ impl Worker {
         for (key, group) in self.store.groups().await.map_err(failed)?.flatten() {
             let left = self.store.is_group_left(key).await.map_err(failed)?;
             let member = group.is_member(&Aci::from(self.me));
+            let invited = !left && !member && self.invited(key).await?;
             let timer = group.disappearing_messages_timer;
             let timer = seconds(timer.map_or(0, |timer| timer.duration));
-            groups.push((key, group.title, group.avatar, left || !member, timer));
+            let out = left || !(member || invited);
+            groups.push((key, group.title, group.avatar, out, invited, timer));
         }
         self.hub.batch(|batch| {
             for (uuid, title, avatar, timer) in contacts {
@@ -1230,7 +1251,7 @@ impl Worker {
                     chat.timer = timer;
                 })?;
             }
-            for (key, title, avatar, left, timer) in groups {
+            for (key, title, avatar, left, invited, timer) in groups {
                 let thread = Thread::Group(key);
                 let photo = if avatar.is_empty() {
                     None
@@ -1242,7 +1263,14 @@ impl Worker {
                     )?)
                 };
                 batch.chat(&chat_id(&thread), |chat| {
+                    let was = phone::invited(chat);
                     chat.extra = chat_extra(&thread);
+                    if invited {
+                        chat.extra["invited"] = json!(true);
+                    }
+                    if was || invited {
+                        chat.request = invited;
+                    }
                     chat.group = true;
                     chat.title = title;
                     chat.photo = photo;
