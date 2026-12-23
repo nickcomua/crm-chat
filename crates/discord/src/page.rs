@@ -3396,8 +3396,8 @@ impl Accounts {
                 .into_iter()
                 .map(ToOwned::to_owned)
                 .collect(),
-                can_replace: false,
-                can_see_readers: false,
+            can_replace: false,
+            can_see_readers: false,
         })
     }
 
