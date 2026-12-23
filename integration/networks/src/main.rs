@@ -6,7 +6,8 @@
 //! `CRM_CHAT_SCENARIOS` overrides the scenario directory,
 //! `CRM_CHAT_PAUSE` waits so many seconds before each scenario, and
 //! `CRM_CHAT_SCENARIO` (substrings, separated by `|`) narrows the scenarios
-//! by name.
+//! by name. `CRM_CHAT_LIST=1` only names the scenarios that would run, and
+//! opens no account; `CRM_CHAT_LOG` prints what the crates log (`logs`).
 //! `CRM_CHAT_PROVISION=1` makes, once, what a network's `network-half.json`
 //! lacks and the scenarios need (the public test channel, the test forum,
 //! A's mention) and writes it in (`provision`).
@@ -15,6 +16,7 @@ use std::process::ExitCode;
 
 #[tokio::main]
 async fn main() -> ExitCode {
+    crm_chat_integration_networks::logs::start();
     match crm_chat_integration_networks::run::main().await {
         Ok(true) => ExitCode::SUCCESS,
         Ok(false) => ExitCode::FAILURE,
