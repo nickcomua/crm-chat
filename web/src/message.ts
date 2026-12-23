@@ -579,6 +579,7 @@ export const Message = UiSchema.TaggedEnum({
   ToggledStreamer: {},
   ToggledBackgroundDownload: {},
   ToggledNativePush: {},
+  ToggledStayConnected: {},
   // Notifications in the browser (Web Push, docs/plans/web-push.md).
   ToggledNotifications: {},
   EnabledNotifications: {},

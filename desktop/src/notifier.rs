@@ -72,6 +72,58 @@ pub(crate) async fn woke(
     Ok(groups)
 }
 
+/// What an app that stays connected shows of an account by itself.
+#[derive(Debug, serde::Serialize)]
+pub(crate) struct UnreadSince {
+    /// The unread chats with a message at the asked time or later.
+    pub groups: Vec<NoticeGroup>,
+    /// The newest of those messages' time, 0 without any.
+    pub newest: i64,
+    /// The group of every unread chat: a notification not in it comes down.
+    pub unread: Vec<i32>,
+}
+
+/// `account`'s unread chats, those with a message at `since` (Unix seconds)
+/// or later whole: what came before that the person has had on screen.
+/// `catch_up` opens the accounts first and waits up to that long.
+pub(crate) async fn unread_since(
+    network: &dyn Network,
+    account: &str,
+    since: i64,
+    catch_up: Option<Duration>,
+) -> Result<UnreadSince> {
+    if let Some(limit) = catch_up {
+        network.restore().await?;
+        notices::caught_up(
+            limit,
+            network.catch_up_grace(),
+            || network.connection(account),
+            tokio::time::sleep,
+        )
+        .await;
+    }
+    // The chat list first: this is asked at every message, and only the
+    // new chats' histories are worth reading.
+    let previews = network.chat_previews(account).await?;
+    let all = notices::unread(&previews);
+    let mut groups = Vec::new();
+    let mut newest = 0;
+    for chat in all.iter().filter(|chat| i64::from(chat.date) >= since) {
+        let messages = network
+            .messages(account, &chat.id, None)
+            .await
+            .unwrap_or_default();
+        newest = newest.max(i64::from(chat.date));
+        groups.push(notices::group(account, chat, &messages));
+    }
+    shown_mut(|shown| shown.apply_notices(account, groups.clone()));
+    Ok(UnreadSince {
+        groups,
+        newest,
+        unread: all.iter().map(|chat| notices::group_of(&chat.id)).collect(),
+    })
+}
+
 /// Reply from a chat's notification; its notification comes down.
 pub(crate) async fn replied(
     network: &dyn Network,
@@ -108,7 +160,32 @@ mod tests {
 
     use crm_chat_network::testing::Bare;
 
-    use super::{read, shown, woke};
+    use super::{read, shown, unread_since, woke};
+
+    #[test]
+    fn a_chat_with_nothing_new_since_the_app_was_open_is_not_shown_but_stays_up() {
+        let network = Bare::default();
+        network.receive("since-a:1", "hello");
+        tauri::async_runtime::block_on(async {
+            let limit = Some(Duration::from_secs(1));
+            let all = unread_since(&network, "since-a", 0, limit)
+                .await
+                .expect("unread");
+            assert_eq!(all.groups.len(), 1);
+            assert_eq!(all.unread, [all.groups[0].group]);
+            // The same second still counts: another message may share it.
+            let same = unread_since(&network, "since-a", all.newest, None)
+                .await
+                .expect("unread");
+            assert_eq!(same.groups.len(), 1);
+            let later = unread_since(&network, "since-a", all.newest + 1, None)
+                .await
+                .expect("unread");
+            assert!(later.groups.is_empty());
+            assert_eq!(later.newest, 0);
+            assert_eq!(later.unread, all.unread);
+        });
+    }
 
     #[test]
     fn a_wake_shows_the_unread_chats_and_reading_takes_one_down() {

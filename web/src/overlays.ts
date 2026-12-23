@@ -1074,6 +1074,16 @@ const generalSettings = (model: Model, h: Html.H<Message>) =>
         )
       : null,
     cloneHint(model, h),
+    model.androidApp
+      ? switchRow(
+          bellIcon(h),
+          'Stay connected to WhatsApp',
+          'WhatsApp sends this app no notifications, so the app keeps a connection open while it is closed and shows them itself. Uses some battery. Off, it looks about every 15 minutes.',
+          model.settings.stayConnected !== false,
+          Message.ToggledStayConnected(),
+          h,
+        )
+      : null,
     desktopSection(model, h),
     // The apps show notifications of their own (Android).
     model.inApp

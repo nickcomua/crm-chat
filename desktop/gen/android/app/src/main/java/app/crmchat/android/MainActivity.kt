@@ -246,6 +246,7 @@ class MainActivity : TauriActivity() {
   override fun onStart() {
     super.onStart()
     TelegramPush.shown(true)
+    StayConnected.shown(this, true)
     if (reloadOnStart) {
       reloadOnStart = false
       reloadPage()
@@ -254,6 +255,7 @@ class MainActivity : TauriActivity() {
     tellPage(true)
     PushWork.refresh(this)
     Reminders.check(this)
+    StayConnected.askOnce(this)
   }
 
   override fun onStop() {
@@ -262,6 +264,7 @@ class MainActivity : TauriActivity() {
     // Accounts added or logged out while the app was open.
     Pushes.sync(this)
     PushWork.refresh(this)
+    StayConnected.shown(this, false)
     super.onStop()
   }
 
@@ -385,6 +388,12 @@ class MainActivity : TauriActivity() {
     @JavascriptInterface
     fun setPushMode(native: Boolean) {
       Pushes.setNative(applicationContext, native)
+    }
+
+    /** Whether WhatsApp stays connected while the app is closed (StayConnected.kt). */
+    @JavascriptInterface
+    fun setStayConnected(on: Boolean) {
+      StayConnected.set(applicationContext, on)
     }
 
     /** One contact from the phone's list (ContactPick.kt), as `crm:contact`. */

@@ -11,6 +11,7 @@ import androidx.core.app.NotificationCompat
 import androidx.core.app.NotificationManagerCompat
 import androidx.core.app.Person
 import androidx.core.app.RemoteInput
+import org.json.JSONArray
 import org.json.JSONObject
 
 /**
@@ -22,6 +23,7 @@ import org.json.JSONObject
 object Notices {
   const val CHANNEL = "messages"
   const val WORK_CHANNEL = "background"
+  const val STAY_CHANNEL = "connected"
   private const val REMINDERS_CHANNEL = "reminders"
 
   /** At most this many messages in a notification (as desktop/src/notices.rs). */
@@ -42,6 +44,9 @@ object Notices {
       NotificationChannel(REMINDERS_CHANNEL, "Reminders", NotificationManager.IMPORTANCE_HIGH),
     )
     manager.createNotificationChannel(
+      NotificationChannel(STAY_CHANNEL, "Connected in the background", NotificationManager.IMPORTANCE_MIN),
+    )
+    manager.createNotificationChannel(
       NotificationChannel(WORK_CHANNEL, "Checking for messages", NotificationManager.IMPORTANCE_MIN),
     )
   }
@@ -60,6 +65,7 @@ object Notices {
     complete: String? = null,
     keep: Set<Int> = emptySet(),
     add: Boolean = false,
+    again: Boolean = true,
   ): Set<Int> {
     val json = try {
       JSONObject(answer)
@@ -76,7 +82,7 @@ object Notices {
     for (index in 0 until groups.length()) {
       groups.optJSONObject(index)?.let {
         shown.add(it.optInt("group"))
-        show(context, it, network, add)
+        show(context, it, network, add, again)
       }
     }
     if (complete != null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
@@ -90,8 +96,23 @@ object Notices {
     return shown
   }
 
-  /** With `add`, the notices join the messages the chat's notification shows. */
-  private fun show(context: Context, group: JSONObject, network: String, add: Boolean) {
+  /** Whether all of `notices` were shown before. */
+  private fun isOld(notices: JSONArray, account: String, id: Int): Boolean {
+    val before = sounded[key(account, id)] ?: return false
+    return (0 until notices.length()).all { (notices.optJSONObject(it)?.optInt("id") ?: 0) <= before }
+  }
+
+  private fun isUp(context: Context, account: String, id: Int): Boolean =
+    Build.VERSION.SDK_INT < Build.VERSION_CODES.M ||
+      context.getSystemService(NotificationManager::class.java)
+        .activeNotifications.any { it.tag == account && it.id == id }
+
+  /**
+   * With `add`, the notices join the messages the chat's notification shows.
+   * Without `again`, one the person swiped away stays away until there is
+   * something new.
+   */
+  private fun show(context: Context, group: JSONObject, network: String, add: Boolean, again: Boolean) {
     // The notification's tag: the registration, which tells the networks'
     // accounts apart.
     val account = Pushes.Instance(network, group.optString("account")).name
@@ -101,6 +122,9 @@ object Notices {
     val silent = Pushes.isSilent(context, group.optString("account"))
     if (silent || notices == null || notices.length() == 0) {
       cancel(context, account, id)
+      return
+    }
+    if (!again && isOld(notices, account, id) && !isUp(context, account, id)) {
       return
     }
     val title = group.optString("title")
