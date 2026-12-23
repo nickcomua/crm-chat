@@ -424,3 +424,78 @@ async fn a_sticker_of_the_panel_is_sent_by_its_id() {
     assert!(refused.await.is_err());
     over(root, accounts).await;
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_groups_name_people_and_admins_are_changed() {
+    let (root, server, accounts) = with_a_group().await;
+    let all = async || {
+        let filter = core::MemberFilter::All;
+        let roster = accounts.roster("acc", "acc:1000", filter, "").await;
+        let members = roster.unwrap().members.into_iter();
+        let members = members.map(|member| {
+            let admin = matches!(member.role, core::Role::Admin { .. });
+            (member.user.id, admin)
+        });
+        members.collect::<Vec<_>>()
+    };
+    let is = |id: &str, admin: bool| (id.to_owned(), admin);
+    assert_eq!(
+        all().await,
+        [is(ME, true), is("5000", false), is("5001", false)]
+    );
+    let role = accounts.own_role("acc", "acc:1000").await.unwrap();
+    assert!(matches!(role, core::Role::Admin { .. }));
+    let found = accounts.roster("acc", "acc:1000", core::MemberFilter::All, "caro");
+    assert_eq!(found.await.unwrap().total, 1);
+
+    accounts
+        .set_title("acc", "acc:1000", " Alps ")
+        .await
+        .unwrap();
+    assert_eq!(row(&accounts, "1000").await.unwrap().title, "Alps");
+    assert_eq!(server.group_now("1000").title, "Alps");
+    assert!(accounts.set_title("acc", "acc:1000", " ").await.is_err());
+    assert!(accounts.set_title("acc", "acc:1001", "No").await.is_err());
+
+    let admin = || core::Role::Admin { rights: Vec::new() };
+    let set = |user: &str, role: core::Role| {
+        let (accounts, user) = (&accounts, user.to_owned());
+        async move { accounts.set_role("acc", "acc:1000", &user, role).await }
+    };
+    server.calls();
+    // By the id messages know her by, too; what she is already asks nothing.
+    set(&chats::interop("5000"), admin()).await.unwrap();
+    set("5000", admin()).await.unwrap();
+    assert_eq!(server.calls().len(), 1);
+    assert_eq!(server.group_now("1000").admins, [ME, "5000"]);
+    assert_eq!(
+        all().await,
+        [is(ME, true), is("5000", true), is("5001", false)]
+    );
+    set("5000", core::Role::Member).await.unwrap();
+    set("5001", core::Role::Left).await.unwrap();
+    assert!(set("5000", core::Role::Banned { until: 0 }).await.is_err());
+    assert!(set("5001", admin()).await.is_err());
+    assert_eq!(all().await, [is(ME, true), is("5000", false)]);
+
+    // Someone this account has a chat with comes in; a stranger does not.
+    let added = accounts.add_to_group("acc", "acc:1000", "51001").await;
+    added.unwrap();
+    assert_eq!(server.group_now("1000").people, ["5000", "51001"]);
+    assert_eq!(people(&accounts).await.len(), 2);
+    let stranger = accounts.add_to_group("acc", "acc:1000", "9999").await;
+    assert!(stranger.is_err());
+
+    // Another admin made her one: the group is read again.
+    server.admins_are("1000", &[ME, "5000"]);
+    server.tell(
+        "SlideUQPPGenericMapAdminsKeyMutation",
+        "1000",
+        json!({"admin_igids": ["5000"]}),
+    );
+    until("she is an admin", async || {
+        all().await.contains(&is("5000", true))
+    })
+    .await;
+    over(root, accounts).await;
+}

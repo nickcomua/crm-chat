@@ -1770,6 +1770,8 @@ fn table() -> Vec<Binding> {
         bind!("the group {text} has {n} members", rooms::counts),
         bind!("B is a member of the group {text}", rooms::b_is, false),
         bind!("B is an admin of the group {text} called {text}", rooms::b_is, true),
+        bind!("B is an admin of the group {text}", rooms::b_is_admin),
+        bind!("A makes B an admin of the group {text}", rooms::makes_some_admin),
         bind!("B is not in the group {text}", rooms::b_is_out),
         bind!("A makes B an admin of the group {text} called {text}", rooms::makes_admin),
         bind!("A makes B a plain member of the group {text}", rooms::makes_plain),

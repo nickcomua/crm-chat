@@ -682,11 +682,17 @@ async fn call(n: &dyn Network, command: &str, a: &Args<'_>) -> Result<Value> {
                 )
                 .await?,
         ),
-        "add_member" => json(
-            has(n.joining(), v::JOIN)?
-                .add_member(&a.id()?, &a.chat()?, &a.text("userId")?)
-                .await?,
-        ),
+        "add_member" => {
+            let (id, chat, user) = (a.id()?, a.chat()?, a.text("userId")?);
+            json(match n.joining() {
+                Some(joining) => joining.add_member(&id, &chat, &user).await?,
+                None => {
+                    has(n.group_admin(), v::GROUP_ADMIN)?
+                        .add_to_group(&id, &chat, &user)
+                        .await?
+                }
+            })
+        }
         "create_topic" => json(
             has(n.forums(), v::FORUMS)?
                 .create_topic(&a.id()?, &a.chat()?, &a.text("name")?)

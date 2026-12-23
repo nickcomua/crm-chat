@@ -317,7 +317,12 @@ const membersView = (
         .class('flex gap-1')
         .attrs({ role: 'tablist', 'aria-label': 'Which members' })
         .children(
-          ...FILTERS.map(([filter, label]) =>
+          ...FILTERS.filter(
+            ([filter]) =>
+              filter === 'All' ||
+              filter === 'Admins' ||
+              canInChat(model, panel.chatId, 'groupRules'),
+          ).map(([filter, label]) =>
             h.button
               .key(filter)
               .class(
@@ -364,10 +369,11 @@ const memberView = (
   }
   const channel = kindIn(model, chatId) === 'Channel'
   const role = field(panel, 'role')
+  const rules = canInChat(model, chatId, 'groupRules')
   const roles: ReadonlyArray<readonly [string, string]> = [
     ['Member', channel ? 'Subscriber' : 'Member'],
     ...(may(model, chatId, 'AddAdmins') ? [['Admin', 'Admin'] as const] : []),
-    ...(may(model, chatId, 'Ban')
+    ...(rules && may(model, chatId, 'Ban')
       ? [
           ...(channel ? [] : [['Restricted', 'Restricted'] as const]),
           ['Banned', 'Banned'] as const,
@@ -392,7 +398,7 @@ const memberView = (
         named(member.user.name, roleWords[member.role._tag], h),
       ),
     select(panel, 'role', 'What they are here', roles, h),
-    role === 'Admin'
+    rules && role === 'Admin'
       ? ticks(
           panel,
           'What this admin may do',
@@ -410,6 +416,7 @@ const memberView = (
     role === 'Restricted' || role === 'Banned'
       ? select(panel, 'span', 'For how long', SPANS, h)
       : null,
+    !rules ||
     channel ||
     role === 'Banned' ||
     !(may(model, chatId, 'Tags') || role === 'Admin')
@@ -1129,7 +1136,7 @@ export const profileRooms = (model: Model, chat: Chat, h: H) => {
       'permissions',
       viewTitle.permissions,
       chat.kind === 'Group' &&
-        offers('moderation') &&
+        offers('groupRules') &&
         may(model, chatId, 'Ban'),
     ],
     [
@@ -1145,7 +1152,7 @@ export const profileRooms = (model: Model, chat: Chat, h: H) => {
     [
       'log',
       viewTitle.log,
-      group && offers('moderation') && runs(model, chatId),
+      group && offers('groupRules') && runs(model, chatId),
     ],
     [
       'common',

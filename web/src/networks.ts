@@ -181,8 +181,10 @@ export const FEATURES = [
   'speechToText',
   // What may be written in a chat: only admins, no photos, slow mode.
   'writeRules',
-  // Running a group or channel: admins, limits, bans, slow mode.
+  // Running a group or channel: who is an admin and who is in it.
   'moderation',
+  // Running one also means limits, bans, rules, slow mode and a log.
+  'groupRules',
   // New channel.
   'newChannel',
   // Who is in a group or channel, with each one's part in it.
@@ -406,8 +408,8 @@ const ownFeatures: Readonly<Record<Network, ReadonlyArray<Feature>>> = {
   ],
   // Instagram: voice messages, pinning, muting, marking chats unread, message
   // requests, deleting (hiding) chats, its groups, people and follows, profile
-  // photos, stories (seen unseen), posts, up to three pinned messages and
-  // Instagram's own stickers.
+  // photos, stories (seen unseen), posts, up to three pinned messages,
+  // Instagram's own stickers, and its groups' names, people and admins.
   instagram: [
     'photos',
     'files',
@@ -424,6 +426,9 @@ const ownFeatures: Readonly<Record<Network, ReadonlyArray<Feature>>> = {
     'people',
     'profilePhotos',
     'groupMembers',
+    'moderation',
+    'members',
+    'editChat',
     'stories',
     'posts',
     'suggestMentions',
@@ -478,6 +483,7 @@ const ownFeatures: Readonly<Record<Network, ReadonlyArray<Feature>>> = {
     'groupMembers',
     'writeRules',
     'moderation',
+    'groupRules',
     'silent',
     'requests',
     'suggestMentions',

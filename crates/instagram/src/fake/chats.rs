@@ -107,6 +107,13 @@ impl Instagram {
         });
     }
 
+    /// Somebody else made these the group's admins.
+    pub fn admins_are(&self, chat: &str, admins: &[&str]) {
+        let mut world = self.world();
+        let group = world.thread(chat).group.as_mut().expect("a group");
+        group.admins = admins.iter().map(|pk| (*pk).to_owned()).collect();
+    }
+
     /// The group as it is now.
     pub fn group_now(&self, chat: &str) -> Group {
         self.world().thread(chat).group.clone().expect("a group")
@@ -207,6 +214,35 @@ impl World {
             n if n == api::UNPIN_MESSAGE.name => {
                 let pins = &mut self.thread(&text("thread_fbid")).pinned;
                 pins.retain(|pin| *pin != text("message_id"));
+            }
+            _ => return self.group_call(name, variables),
+        }
+        true
+    }
+
+    /// Does what a call of `api::groups` asks; false for any other call.
+    fn group_call(&mut self, name: &str, variables: &Value) -> bool {
+        use crate::api::groups as api;
+        let chat = variables["thread_fbid"].as_str().unwrap_or_default();
+        let one = |value: &Value| value.as_str().unwrap_or_default().to_owned();
+        let user = one(&variables["user_igids"][0]);
+        let Some(thread) = self.threads.iter_mut().find(|thread| thread.id == chat) else {
+            return false;
+        };
+        let Some(group) = &mut thread.group else {
+            return false;
+        };
+        match name {
+            n if n == api::ADD_PEOPLE.name => group.people.push(user),
+            n if n == api::REMOVE_PERSON.name => {
+                let gone = one(&variables["user_igid"]);
+                group.people.retain(|person| *person != gone);
+                group.admins.retain(|person| *person != gone);
+            }
+            n if n == api::ADD_ADMIN.name => group.admins.push(user),
+            n if n == api::REMOVE_ADMIN.name => group.admins.retain(|person| *person != user),
+            n if n == crate::api::RENAME_THREAD.name => {
+                group.title = one(&variables["new_title"]);
             }
             _ => return false,
         }

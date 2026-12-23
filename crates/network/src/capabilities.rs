@@ -946,6 +946,14 @@ pub trait GroupAdmin: MaybeSendSync {
     fn deletes_groups(&self) -> bool {
         true
     }
+
+    /// Adds someone to a group, where people join groups in no other way:
+    /// a network with [`Joining`] has
+    /// [`add_member`](Joining::add_member) in place of it.
+    async fn add_to_group(&self, id: &str, chat_id: &str, user: &str) -> Result<()> {
+        let _ = (id, chat_id, user);
+        Err(Error::unsupported("addMember"))
+    }
 }
 
 /// A chat's profile and its shared media tabs (`profile`).

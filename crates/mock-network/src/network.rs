@@ -3260,6 +3260,10 @@ impl GroupAdmin for MockNetwork {
         Ok(format!("user:{A}"))
     }
 
+    async fn add_to_group(&self, id: &str, chat_id: &str, user: &str) -> Result<()> {
+        self.add_member(id, chat_id, user).await
+    }
+
     async fn create_group(&self, id: &str, title: &str, members: &[String]) -> Result<Chat> {
         self.write(|state| {
             Self::signed_in(state, id)?;

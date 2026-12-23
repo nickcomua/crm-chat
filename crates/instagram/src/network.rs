@@ -19,7 +19,9 @@
 //! - Read receipts both ways: `mark_read` tells Instagram the chat is seen,
 //!   and the other side's seen mark comes as the chat's `read_outbox` (`@`
 //!   and Unix seconds: Instagram's message ids are not numbers).
-//! - Group chats, made and left ([`GroupAdmin`]; Instagram deletes none);
+//! - Group chats, made, named and left, their people and admins changed
+//!   (`network/groups.rs`; Instagram deletes none, and changes a group's
+//!   picture by a call of the phone app's only);
 //!   voice messages are sendable; a message's link can be
 //!   downloaded ([`LinkDownloads`]).
 //! - Chat actions as the web inbox's menus do them: "Delete chat" hides
@@ -39,13 +41,14 @@ use crm_chat_core::{
 };
 use crm_chat_network::paste::{self, Wanted};
 use crm_chat_network::{
-    chats_named, notices, DeleteChats, Deletes, Edits, Error, Forwards, GroupAdmin, GroupMembers,
-    LinkDownloads, LinkSlot, LoginInput, LoginKind, LoginMethod, LoginPage, MarkUnread,
-    MessagePins, Mute, NamePeople, Network, People, PinChats, Posts, ProfilePhotos, Requests,
-    Result, Search, Stickers, Stories, Typing, WindowLogin,
+    chats_named, notices, DeleteChats, Deletes, EditChat, Edits, Error, Forwards, GroupAdmin,
+    GroupMembers, LinkDownloads, LinkSlot, LoginInput, LoginKind, LoginMethod, LoginPage,
+    MarkUnread, Members, MessagePins, Moderation, Mute, NamePeople, Network, People, PinChats,
+    Posts, ProfilePhotos, Requests, Result, Search, Stickers, Stories, Typing, WindowLogin,
 };
 
 mod chats;
+mod groups;
 mod stickers;
 
 use crate::page::{valid_id, Accounts, LinkTarget};
@@ -431,6 +434,18 @@ impl Network for Accounts {
         Some(self)
     }
 
+    fn members_of(&self) -> Option<&dyn Members> {
+        Some(self)
+    }
+
+    fn edit_chat(&self) -> Option<&dyn EditChat> {
+        Some(self)
+    }
+
+    fn moderation(&self) -> Option<&dyn Moderation> {
+        Some(self)
+    }
+
     fn typing(&self) -> Option<&dyn Typing> {
         Some(self)
     }
@@ -512,6 +527,10 @@ impl GroupAdmin for Accounts {
 
     fn deletes_groups(&self) -> bool {
         false
+    }
+
+    async fn add_to_group(&self, id: &str, chat_id: &str, user: &str) -> Result<()> {
+        Ok(Accounts::add_to_group(self, id, chat_id, user).await?)
     }
 }
 
@@ -720,7 +739,7 @@ impl People for Accounts {
     }
 }
 
-/// As the inbox lists a group.
+/// As the inbox lists a group; who its admins are is asked once.
 #[cfg_attr(not(target_os = "emscripten"), crm_chat_network::async_trait)]
 #[cfg_attr(target_os = "emscripten", crm_chat_network::async_trait(?Send))]
 impl GroupMembers for Accounts {
@@ -860,6 +879,9 @@ mod tests {
                 "people",
                 "profilePhotos",
                 "groupMembers",
+                "moderation",
+                "members",
+                "editChat",
                 "stories",
                 "posts",
                 "suggestMentions",
@@ -892,6 +914,8 @@ mod tests {
             "wholeSearch",
             "stickerPacks",
             "gifs",
+            "groupRules",
+            "invites",
         ] {
             assert!(!capabilities.has(name), "{name}");
         }

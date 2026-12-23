@@ -146,6 +146,18 @@ export const roomSteps = [
   ],
   ['B is a member of the group {text}', async (w, a) => bIs(w, a.text(0), [])],
   ['B is an admin of the group {text} called {text}', async (w, a) => bIs(w, a.text(0), ['admin', a.text(1)])],
+  ['B is an admin of the group {text}', async (w, a) => bIs(w, a.text(0), ['admin'])],
+  [
+    'A makes B an admin of the group {text}',
+    async (w, a) => {
+      const dialog = await changeB(w, a.text(0))
+      await pickRole(dialog, 'Admin')
+      // Only where an admin may have some rights and not others.
+      const right = dialog.getByRole('checkbox', { name: 'Add people', exact: true })
+      if ((await right.count()) > 0) await tick(right)
+      await saved(w, 'Member')
+    },
+  ],
   [
     'B is not in the group {text}',
     async (w, a) => {

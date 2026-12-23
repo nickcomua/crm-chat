@@ -198,6 +198,7 @@ pub fn chat_from(thread: &api::Thread, people: &mut People) -> Chat {
             })
             .unwrap_or_default(),
         mentions: 0,
+        admins: thread.admin_user_ids.clone(),
         legacy_id: thread.thread_id.clone().unwrap_or_default(),
     }
 }

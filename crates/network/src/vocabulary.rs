@@ -81,6 +81,7 @@
 //! | `speechToText` | [`SpeechToText`](crate::SpeechToText) | yes |
 //! | `writeRules` | [`WriteRules`](crate::WriteRules) | yes |
 //! | `moderation` | [`Moderation`](crate::Moderation) | yes |
+//! | `groupRules` | [`Moderation::rules`](crate::Moderation::rules) | yes |
 //! | `newChannel` | [`Joining::makes_channels`](crate::Joining::makes_channels) | yes |
 //! | `members` | [`Members`](crate::Members) | yes |
 //! | `editChat` | [`EditChat`](crate::EditChat) | yes |
@@ -264,6 +265,7 @@ pub const PHONE_BOOK: &str = "phoneBook";
 pub const SPEECH_TO_TEXT: &str = "speechToText";
 pub const WRITE_RULES: &str = "writeRules";
 pub const MODERATION: &str = "moderation";
+pub const GROUP_RULES: &str = "groupRules";
 pub const NEW_CHANNEL: &str = "newChannel";
 pub const MEMBERS: &str = "members";
 pub const EDIT_CHAT: &str = "editChat";
@@ -468,6 +470,7 @@ pub const ALL: &[&str] = &[
     SPEECH_TO_TEXT,
     WRITE_RULES,
     MODERATION,
+    GROUP_RULES,
     NEW_CHANNEL,
     MEMBERS,
     EDIT_CHAT,
@@ -599,6 +602,7 @@ pub const PAGE_FEATURES: &[&str] = &[
     SPEECH_TO_TEXT,
     WRITE_RULES,
     MODERATION,
+    GROUP_RULES,
     NEW_CHANNEL,
     MEMBERS,
     EDIT_CHAT,
@@ -795,6 +799,10 @@ impl Capabilities {
             (SPEECH_TO_TEXT, network.speech().is_some()),
             (WRITE_RULES, network.write_rules().is_some()),
             (MODERATION, network.moderation().is_some()),
+            (
+                GROUP_RULES,
+                network.moderation().is_some_and(|groups| groups.rules()),
+            ),
             (
                 NEW_CHANNEL,
                 network

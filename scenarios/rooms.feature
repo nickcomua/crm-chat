@@ -15,6 +15,16 @@ Feature: Looking after groups, channels and folders
     And B is a member of the group "Own group"
 
   @needs:groupAdmin @needs:members @needs:moderation
+  Scenario: B is an admin for a while and then put out
+    Given A has the group "Own group" of its own with B in it
+    When A makes B an admin of the group "Own group"
+    Then B is an admin of the group "Own group"
+    When A makes B a plain member of the group "Own group"
+    Then B is a member of the group "Own group"
+    When A removes B from the group "Own group"
+    Then B is not in the group "Own group"
+
+  @needs:groupAdmin @needs:members @needs:groupRules
   Scenario: B becomes an admin, a member again, and is removed
     Given A has the group "Own group" of its own with B in it
     When A makes B an admin of the group "Own group" called "cook"

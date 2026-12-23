@@ -843,6 +843,7 @@ mod tests {
                 "groupMembers",
                 "writeRules",
                 "moderation",
+                "groupRules",
                 "suggestMentions",
                 "whoReacted",
                 "anyReaction",

@@ -192,6 +192,11 @@ const load = async (
         ...page,
       })
     case 'edit': {
+      const rule = await ask(EditRule, accountId, 'edit_rule', { chatId })
+      if (!rule.description && !rule.publicName) {
+        // Only its name: the network may have no profile of it to ask for.
+        return { fields: { title: panel.title, description: '', name: '' } }
+      }
       const about = await chatProfile(accountId, chatId)
       return {
         fields: {

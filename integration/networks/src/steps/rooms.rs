@@ -11,7 +11,7 @@ use anyhow::{anyhow, bail, ensure, Context as _, Result};
 use crm_chat_core::{
     AdminRight, FolderRules, ForumTopic, Joined, LinkRules, Member, MemberFilter, Message, Role,
 };
-use crm_chat_network::{user_id, Joining, Moderation, PinChats};
+use crm_chat_network::{user_id, Moderation, PinChats};
 
 use super::Args;
 use crate::eventually;
@@ -38,9 +38,6 @@ fn runs(w: &World) -> Result<&dyn Moderation> {
     has(w.a.moderation(), "moderation")
 }
 
-fn joins(w: &World) -> Result<&dyn Joining> {
-    has(w.a.joining(), "join")
-}
 
 fn group(a: &Args, at: usize) -> ChatRef {
     ChatRef::Group(a.text(at).to_owned())
@@ -52,6 +49,13 @@ async fn b_user(w: &World) -> Result<String> {
         .own_user_id(&w.b_other.id)
         .await
         .context("B's user id")
+}
+
+/// Whether a member is B. Instagram's messages know people by another id
+/// than its members' list does: then the name says it.
+fn is_b(w: &World, member: &Member, user: &str) -> bool {
+    user_id(&member.user.id) == user_id(user)
+        || (!w.b_name().is_empty() && !member.own && member.user.name == w.b_name())
 }
 
 /// `A has the group … of its own with B in it`, the forum, the channel.
@@ -69,7 +73,14 @@ pub async fn own(w: &mut World, a: Args, own: Own) -> Result<()> {
     if w.b_chat(&chat).await.is_err() {
         let user = b_user(w).await?;
         let id = w.a_chat(&chat).await?;
-        joins(w)?.add_member(&w.aid, &id, &user).await?;
+        match w.a.joining() {
+            Some(joining) => joining.add_member(&w.aid, &id, &user).await?,
+            None => {
+                has(w.a.group_admin(), "groupAdmin")?
+                    .add_to_group(&w.aid, &id, &user)
+                    .await?;
+            }
+        }
         eventually!(HEARD, { w.b_chat(&chat).await })?;
     }
     Ok(())
@@ -86,7 +97,8 @@ async fn members(w: &World, chat: &ChatRef) -> Result<Vec<Member>> {
 
 pub async fn counts(w: &mut World, a: Args) -> Result<()> {
     let chat = group(&a, 0);
-    let wanted = usize::try_from(a.n(1)?)?;
+    // Where a group is three people or more, C is in it too.
+    let wanted = usize::try_from(a.n(1)?)? + usize::from(w.run.groups.has_c(a.text(0)));
     eventually!(HEARD, {
         let known = members(w, &chat).await?;
         ensure!(known.len() == wanted, "it has {}", known.len());
@@ -100,20 +112,32 @@ pub async fn counts(w: &mut World, a: Args) -> Result<()> {
 
 /// B is there as a member, or as an admin with these words beside the name.
 pub async fn b_is(w: &mut World, a: Args, admin: bool) -> Result<()> {
-    let chat = group(&a, 0);
+    let tag = admin.then(|| a.text(1).to_owned());
+    b_has_role(w, &group(&a, 0), admin, tag.as_deref()).await
+}
+
+pub async fn b_is_admin(w: &mut World, a: Args) -> Result<()> {
+    b_has_role(w, &group(&a, 0), true, None).await
+}
+
+async fn b_has_role(w: &World, chat: &ChatRef, admin: bool, tag: Option<&str>) -> Result<()> {
     let user = b_user(w).await?;
     eventually!(HEARD, {
-        let known = members(w, &chat).await?;
+        let known = members(w, chat).await?;
         let b = known
             .iter()
-            .find(|member| user_id(&member.user.id) == user_id(&user))
+            .find(|member| is_b(w, member, &user))
             .ok_or_else(|| anyhow!("B is not in it"))?;
         ensure!(
             matches!(b.role, Role::Admin { .. }) == admin && (admin || b.role == Role::Member),
             "B is {:?}",
             b.role
         );
-        ensure!(!admin || b.tag == a.text(1), "B is called {:?}", b.tag);
+        ensure!(
+            tag.is_none_or(|tag| b.tag == tag),
+            "B is called {:?}",
+            b.tag
+        );
         Ok(())
     })
 }
@@ -123,9 +147,7 @@ pub async fn b_is_out(w: &mut World, a: Args) -> Result<()> {
     let user = b_user(w).await?;
     eventually!(HEARD, {
         let known = members(w, &chat).await?;
-        let inside = known
-            .iter()
-            .any(|member| user_id(&member.user.id) == user_id(&user));
+        let inside = known.iter().any(|member| is_b(w, member, &user));
         ensure!(!inside, "B is still among its members");
         Ok(())
     })
@@ -145,6 +167,11 @@ pub async fn makes_admin(w: &mut World, a: Args) -> Result<()> {
     let id = w.a_chat(&chat).await?;
     runs(w)?.set_tag(&w.aid, &id, &user, a.text(1)).await?;
     Ok(())
+}
+
+pub async fn makes_some_admin(w: &mut World, a: Args) -> Result<()> {
+    let rights = vec![AdminRight::Pin, AdminRight::Invite];
+    set_role(w, &group(&a, 0), Role::Admin { rights }).await
 }
 
 pub async fn makes_plain(w: &mut World, a: Args) -> Result<()> {

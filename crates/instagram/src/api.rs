@@ -8,6 +8,7 @@ use serde::{Deserialize, Serialize};
 use crate::meta::graphql::Operation;
 
 pub mod chats;
+pub mod groups;
 pub mod stickers;
 
 /// The chat list's first page (the main folder) and the sync cursor.
@@ -588,6 +589,9 @@ pub struct Thread {
     pub slide_messages: Option<Connection<SlideMessage>>,
     #[serde(default = "Vec::new")]
     pub slide_read_receipts: Vec<ReadReceipt>,
+    /// A group's admins, by user id.
+    #[serde(default, deserialize_with = "lenient")]
+    pub admin_user_ids: Option<Vec<String>>,
     /// The messages pinned in it; absent from the chat list.
     #[serde(default, deserialize_with = "lenient")]
     pub pinned_messages: Option<Vec<chats::PinnedMessage>>,
@@ -1028,6 +1032,13 @@ pub enum Mutation {
         is_pinned: bool,
     },
     /// Messages pinned in a chat, or their pins taken off, by anyone.
+    /// A group has other admins now. It names some, but not what became of
+    /// them.
+    SlideUQPPGenericMapAdminsKeyMutation {
+        thread_fbid: String,
+        #[serde(default, deserialize_with = "lenient")]
+        message: Option<Box<SlideMessage>>,
+    },
     SlideUQPPPinUnpinMessage {
         thread_fbid: String,
         #[serde(default, deserialize_with = "lenient")]

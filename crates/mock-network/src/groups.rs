@@ -20,7 +20,7 @@ use crm_chat_core::{
     AdminLog, AdminRight, ChatKind, Closed, GroupRules, LiveEvent, MediaKind, MemberRight, Role,
     ServiceEvent, WriteRule,
 };
-use crm_chat_network::{Error, Moderation, Result, WriteRules};
+use crm_chat_network::{vocabulary as v, Error, Moderation, Result, WriteRules};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
@@ -206,6 +206,10 @@ impl MockNetwork {
 
 #[async_trait]
 impl Moderation for MockNetwork {
+    fn rules(&self) -> bool {
+        self.has(v::GROUP_RULES)
+    }
+
     async fn set_role(&self, id: &str, chat_id: &str, user: &str, role: Role) -> Result<()> {
         let right = match role {
             Role::Owner | Role::Admin { .. } => AdminRight::AddAdmins,

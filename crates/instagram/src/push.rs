@@ -464,6 +464,7 @@ mod tests {
             last_outgoing: false,
             last_by: String::new(),
             mentions: 0,
+            admins: None,
             legacy_id: legacy.into(),
         }
     }

@@ -24,6 +24,14 @@ pub trait WriteRules: MaybeSendSync {
 #[cfg_attr(not(target_os = "emscripten"), async_trait)]
 #[cfg_attr(target_os = "emscripten", async_trait(?Send))]
 pub trait Moderation: MaybeSendSync {
+    /// Whether there is more to it than admins and who is in it: members
+    /// limited or banned, admins with some rights only, rules, slow mode and
+    /// a log (`groupRules`). Without it [`set_role`](Self::set_role) takes
+    /// an admin, a plain member and `Role::Left`, and refuses the rest.
+    fn rules(&self) -> bool {
+        true
+    }
+
     /// Makes `user` an admin, a plain member again, limited or banned;
     /// `Role::Left` removes someone who may come back.
     async fn set_role(&self, id: &str, chat_id: &str, user: &str, role: Role) -> Result<()>;

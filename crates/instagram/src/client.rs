@@ -912,7 +912,7 @@ impl Client {
     ) -> Result<HistoryPage, Error> {
         self.show(chat_id);
         let mut people = self.people()?;
-        let mut pinned = None;
+        let (mut pinned, mut admins) = (None, None);
         let connection = match cursor {
             None => {
                 let data: api::ThreadData = self
@@ -939,6 +939,7 @@ impl Client {
                     thread.thread_fbid.clone(),
                     thread.thread_id.clone().unwrap_or_default(),
                 );
+                admins = thread.admin_user_ids;
                 pinned = thread.pinned_messages.map(|pins| {
                     let ids = pins.iter().filter_map(api::chats::PinnedMessage::mid);
                     ids.map(str::to_owned).collect()
@@ -991,6 +992,7 @@ impl Client {
             messages,
             cursor,
             pinned,
+            admins,
         })
     }
 
@@ -1019,27 +1021,25 @@ impl Client {
                 "Instagram makes a group of at least two other people".into(),
             ));
         }
+        // The page knows people by their user ids.
+        let people = self.people()?;
+        let members: Vec<String> = members
+            .iter()
+            .map(|member| people.interop_of(member).unwrap_or(member).to_owned())
+            .collect();
         let otid = offline_threading_id();
         let data: api::CreateGroupData = self
             .graphql(
                 api::CREATE_GROUP,
                 &api::CreateGroupVariables {
-                    recipient_eimu_fbids: members,
+                    recipient_eimu_fbids: &members,
                     offline_threading_id: &otid,
                     entry_point: None,
                 },
             )
             .await?;
         let thread = data.xig_ig_direct_create_thread.id;
-        let _: serde_json::Value = self
-            .graphql(
-                api::RENAME_THREAD,
-                &api::RenameThreadVariables {
-                    thread_fbid: &thread,
-                    new_title: title,
-                },
-            )
-            .await?;
+        self.rename(&thread, title).await?;
         Ok(thread)
     }
 
@@ -1442,6 +1442,10 @@ impl Client {
                 thread_fbid,
                 is_pinned,
             } => (thread_fbid, Some(ChatChange::Pinned(is_pinned)), None),
+            api::Mutation::SlideUQPPGenericMapAdminsKeyMutation {
+                thread_fbid,
+                message,
+            } => (thread_fbid, Some(ChatChange::Admins), message),
             other => return Ok(self.event_from(other, read).await?.into_iter().collect()),
         };
         let line = match line {

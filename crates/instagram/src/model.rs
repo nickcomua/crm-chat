@@ -88,6 +88,10 @@ pub struct Chat {
     /// device was told of. Only while it is unread.
     #[serde(default)]
     pub mentions: i32,
+    /// A group's admins, by user id; `None` until Instagram says, and
+    /// after they changed.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub admins: Option<Vec<String>>,
     /// The thread's long legacy id (`thread_id`), which pushes name it by;
     /// "" when Instagram did not say.
     #[serde(default, skip_serializing_if = "String::is_empty")]
@@ -115,7 +119,13 @@ impl Chat {
                     self.members.push(person);
                 }
             }
-            ChatChange::Left(person) => self.members.retain(|member| member.id != person),
+            ChatChange::Left(person) => {
+                self.members.retain(|member| member.id != person);
+                if let Some(admins) = &mut self.admins {
+                    admins.retain(|admin| *admin != person);
+                }
+            }
+            ChatChange::Admins => self.admins = None,
             ChatChange::Muted(muted) => self.muted = muted,
             ChatChange::Pinned(pinned) => self.pinned = pinned,
         }
@@ -136,6 +146,8 @@ pub enum ChatChange {
     Came(Vec<User>),
     /// This person, by user id, is not in it any more.
     Left(String),
+    /// A group's admins are others now; who, its next reading says.
+    Admins,
     Muted(bool),
     Pinned(bool),
 }
@@ -276,6 +288,8 @@ pub struct HistoryPage {
     /// The chat's pinned messages, by id, on its newest page; `None` where
     /// Instagram did not say.
     pub pinned: Option<Vec<String>>,
+    /// The group's admins, on the same page.
+    pub admins: Option<Vec<String>>,
 }
 
 /// The connection to Instagram's live updates.

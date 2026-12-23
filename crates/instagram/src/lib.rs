@@ -35,6 +35,7 @@ pub mod session;
 mod chats;
 mod client;
 mod convert;
+mod groups;
 mod push;
 pub mod resume;
 mod store;

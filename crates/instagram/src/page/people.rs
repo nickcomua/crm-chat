@@ -322,29 +322,23 @@ impl Accounts {
         }
     }
 
-    /// Who is in a group, this account last. Instagram's inbox names no
-    /// admins.
+    /// Who is in a group, this account last.
     pub async fn group_members(&self, id: &str, chat_id: &str) -> Result<core::MemberPage, String> {
         let live = self.live(id).await?;
         let thread = super::local(id, chat_id)?;
-        let mut people = {
-            let overview = lock(&live.overview);
-            let chat = overview.chats.iter().find(|chat| chat.id == thread);
-            let chat = chat.filter(|chat| chat.kind == ChatKind::Group);
-            let chat = chat.ok_or("This group is not in the list any more")?;
-            chat.members.clone()
+        let mut people = live.group(thread)?.members;
+        people.push(live.myself());
+        // Offline the people are listed all the same.
+        let admins = match live.group_and_admins(thread).await {
+            Ok((_, admins)) => admins,
+            Err(_) => Vec::new(),
         };
-        let me = {
-            let overview = lock(&live.overview);
-            crate::model::User {
-                id: overview.user_id.clone(),
-                username: overview.username.clone(),
-                name: overview.name.clone(),
-                ..crate::model::User::default()
-            }
-        };
-        people.push(me);
         let member = |user: crate::model::User| core::GroupMember {
+            role: if admins.contains(&user.id) {
+                core::MemberRole::Admin
+            } else {
+                core::MemberRole::Member
+            },
             person: live.person(&IgUser {
                 pk: user.id,
                 username: user.username,
@@ -352,7 +346,6 @@ impl Accounts {
                 profile_pic_url: user.picture,
                 ..IgUser::default()
             }),
-            ..core::GroupMember::default()
         };
         let mut members: Vec<_> = people.into_iter().map(member).collect();
         for member in &mut members {

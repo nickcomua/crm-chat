@@ -21,6 +21,7 @@
 //! newest pages are read once, slowly.
 
 mod chats;
+mod groups;
 mod keep;
 mod list;
 mod mentions;
@@ -2957,6 +2958,7 @@ mod tests {
             last_outgoing: false,
             last_by: String::new(),
             mentions: 0,
+            admins: None,
             legacy_id: String::new(),
         }
     }
