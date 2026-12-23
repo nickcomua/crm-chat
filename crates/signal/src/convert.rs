@@ -23,6 +23,7 @@ use serde_json::json;
 use sha2::Digest;
 
 use crate::calls::{self, Call};
+use crate::erase::{self, Erased};
 use crate::lines;
 use crate::pins::{self, Pinning};
 
@@ -95,6 +96,8 @@ pub enum Fact {
         emoji: Option<String>,
     },
     Pinned(Pinning),
+    /// Another device of this account deleted a chat.
+    ChatErased(Erased),
     /// `who` did this in the chat.
     Told {
         thread: Thread,
@@ -232,6 +235,7 @@ fn sync_facts(
                     target: message.sent_timestamp?,
                 })
             })
+            .chain(erase::read(delete).into_iter().map(Fact::ChatErased))
             .collect(),
         Some(Sync::CallEvent(event)) => {
             let call = calls::read_sync(event);
@@ -243,7 +247,7 @@ fn sync_facts(
 }
 
 /// The author an addressable message names.
-fn addressed(message: &AddressableMessage) -> Option<Uuid> {
+pub fn addressed(message: &AddressableMessage) -> Option<Uuid> {
     use addressable_message::Author;
     let id = match message.author.as_ref()? {
         Author::AuthorServiceId(id) => ServiceId::parse_from_service_id_string(id)?,

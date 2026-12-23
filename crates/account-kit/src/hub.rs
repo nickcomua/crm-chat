@@ -417,7 +417,27 @@ impl Hub {
             row.unread = 0;
             row.date = 0;
             row.draft.clear();
+            row.pins.clear();
         })
+    }
+
+    /// The chat was deleted on another device when its newest message was of
+    /// `until`: what came later stays.
+    pub fn forget_chat_until(&self, chat: &str, until: i64) -> Result<()> {
+        let rows = self.state().store.newest_first(chat)?;
+        let (old, new): (Vec<_>, Vec<_>) = rows.into_iter().partition(|row| row.at <= until);
+        if new.is_empty() {
+            return self.forget_chat(chat);
+        }
+        let old: Vec<String> = old.into_iter().map(|row| row.id).collect();
+        self.deleted(chat, &old)
+    }
+
+    /// The newest messages of a chat, at most `most`, the newest first.
+    pub fn newest(&self, chat: &str, most: usize) -> Result<Vec<Message>> {
+        let mut rows = self.state().store.newest_first(chat)?;
+        rows.truncate(most);
+        Ok(rows)
     }
 
     /// A message as the page shows it, without keeping it: for profile

@@ -31,8 +31,8 @@ use presage::libsignal_service::prelude::{
 };
 use presage::libsignal_service::proto::group_change::Actions;
 use presage::libsignal_service::proto::{
-    addressable_message, conversation_identifier, data_message, receipt_message, sync_message,
-    typing_message, AddressableMessage, BodyRange, ConversationIdentifier, DataMessage,
+    data_message, receipt_message, sync_message,
+    typing_message, BodyRange, DataMessage,
     EditMessage, GroupContextV2, ReceiptMessage, SyncMessage, TypingMessage,
 };
 use presage::libsignal_service::protocol::{Aci, ServiceId};
@@ -50,6 +50,7 @@ use crate::convert::{
     self, chat_extra, chat_id, message_id, parse_id, pointer, quote, ranges, read, thread_of,
     whole, with_files, Fact, Place, BASE64,
 };
+use crate::erase;
 use crate::groups::Groups;
 use crate::lines;
 use crate::people;
@@ -97,6 +98,7 @@ static FEATURES: Features = Features {
     saved: true,
     edit: true,
     auto_delete: true,
+    delete_chat: true,
     delete: Some(DeleteScope::Everyone),
     typing: true,
     mute: false,
@@ -418,6 +420,13 @@ impl Client for SignalClient {
             .await
     }
 
+    /// Signal has no deleting of a chat for the others in it.
+    async fn delete_chat(&self, chat: &str, _everyone: bool) -> Result<()> {
+        let chat = chat.to_owned();
+        self.on(move |worker| async move { worker.erase(&chat).await })
+            .await
+    }
+
     async fn saved_chat(&self) -> Result<String> {
         self.on(|worker| async move {
             let thread = Thread::Contact(Aci::from(worker.me).into());
@@ -634,7 +643,7 @@ fn seconds(after: u32) -> i32 {
     i32::try_from(after).unwrap_or(i32::MAX)
 }
 
-fn group_id(key: &[u8; 32]) -> Vec<u8> {
+pub(crate) fn group_id(key: &[u8; 32]) -> Vec<u8> {
     GroupSecretParams::derive_from_master_key(GroupMasterKey::new(*key))
         .get_group_identifier()
         .to_vec()
@@ -874,6 +883,7 @@ impl Worker {
                 ),
                 None => Ok(()),
             },
+            Fact::ChatErased(erased) => self.erased(erased).await,
             Fact::Pinned(pinning) => {
                 self.open_chat(&pinning.thread)?;
                 self.pinned(&pinning)
@@ -974,7 +984,7 @@ impl Worker {
         }
     }
 
-    async fn group_named(&self, id: &[u8]) -> Option<Thread> {
+    pub(crate) async fn group_named(&self, id: &[u8]) -> Option<Thread> {
         let groups = self.store.groups().await.ok()?;
         groups
             .flatten()
@@ -1255,7 +1265,7 @@ impl Worker {
     }
 
     /// Tells the account's other devices.
-    async fn sync(&self, message: SyncMessage) -> Result<()> {
+    pub(crate) async fn sync(&self, message: SyncMessage) -> Result<()> {
         let me = Thread::Contact(Aci::from(self.me).into());
         self.post_at(&me, message, self.now()).await.map(drop)
     }
@@ -1440,33 +1450,13 @@ impl Worker {
                 self.post(&first.chat, data).await?;
             }
         } else {
-            use conversation_identifier::Identifier;
-            let identifier = match self.thread(&first.chat)? {
-                Thread::Contact(id) => Identifier::ThreadServiceId(id.service_id_string()),
-                Thread::Group(key) => Identifier::ThreadGroupId(group_id(&key)),
-            };
             let deletes = sync_message::delete_for_me::MessageDeletes {
-                conversation: Some(ConversationIdentifier {
-                    identifier: Some(identifier),
-                }),
-                messages: targets
-                    .into_iter()
-                    .map(|(time, author)| AddressableMessage {
-                        author: Some(addressable_message::Author::AuthorServiceId(
-                            author.to_string(),
-                        )),
-                        sent_timestamp: Some(time),
-                    })
-                    .collect(),
+                conversation: Some(erase::conversation(&self.thread(&first.chat)?)),
+                messages: targets.into_iter().map(erase::address).collect(),
             };
-            self.sync(SyncMessage {
-                content: Some(sync_message::Content::DeleteForMe(
-                    sync_message::DeleteForMe {
-                        message_deletes: vec![deletes],
-                        ..Default::default()
-                    },
-                )),
-                ..SyncMessage::with_padding(&mut rand::rng())
+            self.sync_deletes(sync_message::DeleteForMe {
+                message_deletes: vec![deletes],
+                ..Default::default()
             })
             .await?;
         }
