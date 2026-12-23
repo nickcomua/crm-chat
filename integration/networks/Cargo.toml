@@ -9,6 +9,11 @@ description = "The network half of the integration test: the shared scenarios (s
 name = "crm-chat-integration-networks"
 path = "src/main.rs"
 
+[features]
+# Signal, whose library is AGPL-3.0-only (crates/signal): only in a runner
+# built here for the owner's own tests, never in one that is given to anyone.
+agpl-signal = ["dep:crm-chat-signal", "crm-chat-signal/agpl-signal", "crm-chat-signal/testing"]
+
 [dependencies]
 anyhow = "1"
 base64 = "0.23"
@@ -18,6 +23,7 @@ crm-chat-discord = { path = "../../crates/discord", features = ["testing"] }
 crm-chat-instagram = { path = "../../crates/instagram", features = ["testing"] }
 crm-chat-messenger = { path = "../../crates/messenger", features = ["testing"] }
 crm-chat-network = { path = "../../crates/network", features = ["testing"] }
+crm-chat-signal = { path = "../../crates/signal", optional = true }
 crm-chat-telegram = { path = "../../crates/telegram", features = ["testing"] }
 crm-chat-whatsapp = { path = "../../crates/whatsapp", features = ["testing"] }
 crm-chat-tiktok = { path = "../../crates/tiktok" }

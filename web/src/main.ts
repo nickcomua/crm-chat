@@ -42,6 +42,8 @@ import {
 export { fileKey }
 import { accountChooser, accountsWith, forAccount } from './accountManager'
 import { AccountChooser, SettingsTab } from './accountManagerSchema'
+import * as Accounts from './accountPanel'
+import { AccountPanel } from './accountPanelSchema'
 import { encryptedChat } from './accountTrouble'
 import {
   ForwardPicker,
@@ -52,15 +54,26 @@ import {
 import { ActivityState, noActivity, received } from './activity'
 import { AddressBookState, initialAddressBook } from './addressBookState'
 import * as AddressBook from './addressBookView'
+import * as Lock from './appLock'
+import { AppLock } from './appLockSchema'
 import { AttachMenuState } from './attach'
 import * as Attach from './attachMenu'
 import { PlayAudio } from './audioPlayer'
+import {
+  type Loads,
+  choseAutoLoad,
+  loadsNow,
+  mobileDataSubscription,
+} from './autoLoad'
+import { AutoLoad } from './autoLoadSchema'
 import * as Backup from './backup'
 import { BackupDialog, BackupState } from './backupSchema'
 import { CameraState } from './camera'
 import * as Camera from './cameraView'
 import * as Carriage from './carriage'
 import { CarrierStates } from './carriageSchema'
+import * as ChatKeys from './chatKey'
+import { ChatKeyPanel } from './chatKeySchema'
 import * as Clone from './cloneLogin'
 import { CloneDialog } from './cloneLoginSchema'
 import * as Commands from './commands'
@@ -71,6 +84,8 @@ import { deletedPanel } from './deletedView'
 import * as Details from './details'
 import { diag } from './diag'
 import * as Duplicates from './duplicates'
+import * as Export from './export'
+import { ExportPanel } from './exportSchema'
 import { filesIn } from './filesIn'
 import * as Formatting from './formatting'
 import { LinkField } from './formattingSchema'
@@ -96,6 +111,15 @@ import * as LinkMedia from './linkMediaUpdates'
 import { makeLivePolls } from './livePolls'
 import { Login, LoginAnswer, LoginKeys, LoginMethod, asksAnswer } from './login'
 import { loginCancels, loginScreen } from './loginView'
+import {
+  byHand,
+  lookStyle,
+  lookSubscriptions,
+  lookUpdates,
+  startTheme,
+  storedPicture,
+} from './look'
+import { ChatLooks, Look } from './lookSchema'
 import { isLottie } from './lottie'
 import { urlOf } from './mediaFacts'
 import { mediaViewer, viewerItems } from './mediaView'
@@ -146,6 +170,8 @@ import * as Places from './placesView'
 import { PLAYBACK_RATES, adjacentTrack, currentPlayer, trackOf } from './player'
 import { PollState, initialPolls } from './poll'
 import * as Polls from './pollView'
+import * as Proxies from './proxy'
+import { ProxyPanel } from './proxySchema'
 import * as Reactions from './reactions'
 import { ReactorList } from './reactionsSchema'
 import { ReplyDialog, ReplyTarget } from './replySchema'
@@ -157,6 +183,8 @@ import { SendOptions } from './sendOptions'
 import { SendPreviewState, batchesOf } from './sendPreview'
 import * as SendPreview from './sendPreviewView'
 import * as SenderSearch from './senderSearch'
+import * as ShareIn from './shareIn'
+import { Shared } from './shareInSchema'
 import { chatShell, loadingShell } from './shellView'
 import * as Shortcuts from './shortcutActions'
 import { ShortcutCapture, ShortcutSettings } from './shortcuts'
@@ -257,6 +285,10 @@ export const Settings = Schema.Struct({
   shortcuts: Schema.optional(ShortcutSettings),
   // A double tap's reaction where the network keeps none (reactions.ts).
   quickReaction: Schema.optional(Schema.String),
+  // Colours, background, text size, night by itself (look.ts).
+  look: Schema.optional(Look),
+  // What a chat loads before a tap (autoLoad.ts).
+  autoLoad: Schema.optional(AutoLoad),
 })
 export type Settings = typeof Settings.Type
 
@@ -405,6 +437,24 @@ export const Model = Schema.Struct({
   writing: Writing,
   // The panel with the account's own bio (ownBio.ts).
   ownBio: Schema.Option(OwnBioPanel),
+  // An account's settings on its network (accountPanel.ts).
+  accountPanel: Schema.Option(AccountPanel),
+  // The person's own background picture, and the looks networks keep for
+  // chats (look.ts).
+  wallpaper: Schema.String,
+  chatLooks: ChatLooks,
+  // What another app shared, until a chat is picked (shareIn.ts).
+  shared: Schema.Option(Shared),
+  // The chat being saved to files (export.ts).
+  exporting: Schema.Option(ExportPanel),
+  // The PIN over the app (appLock.ts).
+  appLock: AppLock,
+  // The device is on mobile data (autoLoad.ts).
+  mobileData: Schema.Boolean,
+  // A chat's encryption (chatKey.ts).
+  chatKey: Schema.Option(ChatKeyPanel),
+  // A network's proxies (proxy.ts).
+  proxyPanel: Schema.Option(ProxyPanel),
   // Who or what each chat is, as last heard: its profile opens with it, and
   // asks again.
   chatInfos: Schema.Record(Schema.String, ProfileInfo),
@@ -1747,19 +1797,25 @@ type WantedFile = { readonly fileId: number; readonly mime: string }
 // Larger files wait for a tap.
 const AUTO_PHOTO_BYTES = 6 * 1024 * 1024
 const AUTO_ANIMATION_BYTES = 8 * 1024 * 1024
-/** The file a bubble loads by itself: the image it shows before any tap. */
-export const autoFile = (media: Media): WantedFile | undefined => {
+/**
+ * The file a bubble loads by itself: the image it shows before any tap.
+ * Where the person wants no photos or GIFs that way, their thumbnail.
+ */
+export const autoFile = (
+  media: Media,
+  loads: Loads = { photos: true, gifs: true },
+): WantedFile | undefined => {
   const thumb =
     media.thumbFileId === undefined
       ? undefined
       : { fileId: media.thumbFileId, mime: 'image/jpeg' }
   switch (media.kind) {
     case 'photo':
-      return media.size <= AUTO_PHOTO_BYTES
+      return loads.photos && media.size <= AUTO_PHOTO_BYTES
         ? { fileId: media.fileId, mime: 'image/jpeg' }
         : thumb
     case 'animation':
-      return media.size <= AUTO_ANIMATION_BYTES
+      return loads.gifs && media.size <= AUTO_ANIMATION_BYTES
         ? { fileId: media.fileId, mime: media.mime }
         : thumb
     case 'sticker':
@@ -1894,7 +1950,7 @@ const retryFiles = (
     wanted,
   )
 }
-const lineFiles = (lines: ReadonlyArray<ChatLine>) =>
+const lineFiles = (lines: ReadonlyArray<ChatLine>, loads: Loads) =>
   lines.flatMap(line => [
     // Telegram's animation of a one-emoji message.
     line.bigEmoji === undefined
@@ -1903,16 +1959,16 @@ const lineFiles = (lines: ReadonlyArray<ChatLine>) =>
     ...(line.media === undefined
       ? []
       : [
-          autoFile(line.media),
+          autoFile(line.media, loads),
           // An animated sticker plays from its TGS file once it is here.
           isLottie(line.media.mime)
             ? { fileId: line.media.fileId, mime: line.media.mime }
             : undefined,
         ]),
     // A link preview's picture, or the stills of its media.
-    ...(line.linkPreview?.media ?? []).map(autoFile),
+    ...(line.linkPreview?.media ?? []).map(media => autoFile(media, loads)),
     // Media downloaded from a link: its stills.
-    ...(line.linkMedia?.media ?? []).map(autoFile),
+    ...(line.linkMedia?.media ?? []).map(media => autoFile(media, loads)),
   ])
 
 // The emoji panel's Recent section, as Telegram's: this many, kept here.
@@ -1967,7 +2023,11 @@ const loadLineAssets = (
   lines: ReadonlyArray<ChatLine>,
 ): Component.Step<Model, Message, never> =>
   LinkMedia.recogniseLinks(
-    askCustomEmoji(loadFiles($, accountId, lineFiles(lines)), accountId, lines),
+    askCustomEmoji(
+      loadFiles($, accountId, lineFiles(lines, loadsNow($.model))),
+      accountId,
+      lines,
+    ),
     lines,
   )
 
@@ -2086,8 +2146,13 @@ export const markOpenRead = (
   ) {
     return $
   }
-  // Lines of a chat that is not open are read when it opens.
-  if (model.fixturePreview || !Option.contains(model.maybeOpenChatId, chatId)) {
+  // Lines of a chat that is not open are read when it opens, and nobody sees
+  // the ones that come while the app is locked: they are read once it opens.
+  if (
+    model.appLock.locked ||
+    model.fixturePreview ||
+    !Option.contains(model.maybeOpenChatId, chatId)
+  ) {
     return $
   }
   const skipped = readSkipped(model, chatId, lines, ids)
@@ -2140,6 +2205,29 @@ const ghostRead = (
     ? $
     : $.evolve({ ghostReads: reads => ({ ...reads, [chatId]: unread }) })
 }
+
+/** The lock's answers: once it opens, the open chat is seen, so it is read. */
+const readsOnUnlock =
+  <M>(
+    update: (
+      $: Component.Step<Model, Message, never>,
+      message: M,
+    ) => Component.Step<Model, Message, never>,
+  ) =>
+  (
+    $: Component.Step<Model, Message, never>,
+    message: M,
+  ): Component.Step<Model, Message, never> => {
+    const next = update($, message)
+    const open = next.model.faces.find(({ id }) =>
+      Option.contains(next.model.maybeOpenChatId, id),
+    )
+    return $.model.appLock.locked &&
+      !next.model.appLock.locked &&
+      open !== undefined
+      ? markOpenRead(next, open.id, open.lines)
+      : next
+  }
 
 /**
  * Why the open chat's `lines` are not marked read, or nothing when they
@@ -4190,6 +4278,15 @@ export const update = AppDef.update({
       : canEdit
         ? startEdit($, chatId, messageId)
         : $.evolve({ notice: 'This message cannot be edited' }),
+  ...Accounts.accountPanelUpdates,
+  ...Proxies.proxyUpdates,
+  ...ChatKeys.chatKeyUpdates,
+  ...Lock.appLockUpdates,
+  AnsweredLock: readsOnUnlock(Lock.appLockUpdates.AnsweredLock),
+  AnsweredFingerprint: readsOnUnlock(Lock.appLockUpdates.AnsweredFingerprint),
+  ...Export.exportUpdates,
+  ...ShareIn.shareInUpdates({ openChat: openChatStep, previewFiles }),
+  ...lookUpdates({ storeSettings }),
   // What goes through the phone's carrier (carriage.ts).
   ...Carriage.carriageUpdates,
   // What may be written in the open chat (writing.ts).
@@ -4297,7 +4394,9 @@ export const update = AppDef.update({
     } catch {
       // The toggle still applies to this view when storage is blocked.
     }
-    return $.evolve({ theme })
+    const settings = byHand($.model.settings)
+    const next = $.evolve({ theme })
+    return settings === $.model.settings ? next : storeSettings(next, settings)
   },
   // The open chat stays open: a folder only changes the list beside it.
   ClickedFolder: ($, { folder }) => $.evolve({ folder }),
@@ -5539,6 +5638,7 @@ export const update = AppDef.update({
           )
           // A notification that started the app opens its chat.
           .run(Commands.TakeNotifiedChat.make())
+          .pipe(ShareIn.askShared)
           .pipe(step => registerPush(step, accounts))
           // A restored account's message requests are asked for too.
           .pipe(Join.startRequests)
@@ -6719,8 +6819,18 @@ export const update = AppDef.update({
     ),
   ClickedSticker: ($, { sticker }) => sendSticker($, sticker),
   // A sticker in a chat opens its pack, as in Telegram.
-  // Telegram's links open in the app (join.ts), any other outside.
-  ClickedLink: ($, { url }) => Join.clickedLink($, url),
+  // Telegram's links open in the app (join.ts), any other outside; one that
+  // may be a proxy's is read by the network first.
+  ClickedLink: ($, { url }) =>
+    Option.match(Proxies.proxyLinkOf($.model, url), {
+      onNone: () => Join.clickedLink($, url),
+      onSome: network => $.run(Proxies.ReadProxyLink.make({ network, url })),
+    }),
+  ReadProxyLink: ($, { network, url, proxy }) =>
+    Option.match(proxy, {
+      onNone: () => Join.clickedLink($, url),
+      onSome: found => Proxies.openProxyLink($, network, found),
+    }),
   LoadedCustomEmoji: ($, { accountId, ids, emoji }) => {
     const found = new Map(emoji.map(item => [item.id, item]))
     const next = $.evolve({
@@ -6842,6 +6952,9 @@ export const update = AppDef.update({
         : [...ghostChats, chatId],
     })
   },
+  ChangedMobileData: ($, { mobile }) => $.evolve({ mobileData: mobile }),
+  ChoseAutoLoad: ($, { what, when }) =>
+    storeSettings($, choseAutoLoad($.model.settings, what, when)),
   ToggledStreamer: $ => {
     const streamer = !$.model.settings.streamer
     return storeSettings($, { ...$.model.settings, streamer }).run(
@@ -6989,12 +7102,19 @@ export const update = AppDef.update({
     }),
   ChangedVisibility: ($, { visible, at }) => {
     const { model } = $
-    const next = $.evolve({
+    const next = Lock.lockOnVisibility(
+      $.evolve({
+        visible,
+        hiddenSince: visible
+          ? Option.none()
+          : Option.orElse(model.hiddenSince, () => Option.some(at)),
+      }),
       visible,
-      hiddenSince: visible
-        ? Option.none()
-        : Option.orElse(model.hiddenSince, () => Option.some(at)),
-    })
+      Option.match(model.hiddenSince, {
+        onNone: () => 0,
+        onSome: since => at - since,
+      }),
+    )
     // Back after a while: the device may have slept, been frozen in the
     // background or changed networks, leaving dead connections behind.
     const away = Option.match(model.hiddenSince, {
@@ -7151,6 +7271,15 @@ export const initialModel: Model = {
   ownBio: Option.none(),
   shortcutCapture: Option.none(),
   listScroll: { id: '', nonce: 0 },
+  accountPanel: Option.none(),
+  proxyPanel: Option.none(),
+  mobileData: false,
+  exporting: Option.none(),
+  shared: Option.none(),
+  wallpaper: '',
+  chatLooks: { themes: {}, ofChat: {} },
+  appLock: Lock.noLock,
+  chatKey: Option.none(),
   chatInfos: {},
   profile: Option.none(),
   roundVideo: Option.none(),
@@ -7308,6 +7437,10 @@ export const NOTIFIED_CHAT_EVENT = 'crm:notified-chat'
  * thing open, as a tap on it would, or none when nothing is open.
  */
 export const backMessage = (model: Model): Option.Option<Message> => {
+  // Nothing behind the lock is closed; the shell does its own Back.
+  if (model.appLock.locked) {
+    return Option.none()
+  }
   if (model.starting) {
     return Option.none()
   }
@@ -7346,6 +7479,23 @@ export const backMessage = (model: Model): Option.Option<Message> => {
   const bioBack = OwnBio.ownBioBack(model)
   if (Option.isSome(bioBack)) {
     return bioBack
+  }
+  if (Option.isSome(model.shared)) {
+    return Option.some(Message.ClosedShared())
+  }
+  if (Option.isSome(model.exporting)) {
+    return Option.some(Message.ClosedExport())
+  }
+  if (Option.isSome(model.chatKey)) {
+    return Option.some(Message.ClosedChatKey())
+  }
+  const proxyBack = Proxies.proxyBack(model)
+  if (Option.isSome(proxyBack)) {
+    return proxyBack
+  }
+  const panelBack = Accounts.accountPanelBack(model)
+  if (Option.isSome(panelBack)) {
+    return panelBack
   }
   if (Option.isSome(model.profile)) {
     return Option.some(Message.ClosedProfile())
@@ -7500,11 +7650,26 @@ const themeToggle = (model: Model, h: Html.H<Message>) =>
     .on('click', Message.ClickedTheme())
     .children(model.theme === 'Night' ? sunIcon(h) : moonIcon(h))
 
+/**
+ * The whole page. Behind the lock the app stays as it was, a recording or a
+ * song going on, but nothing of it is drawn, read out or reached by a key.
+ */
 export const view = (h: Html.H<Message>, model: Model) =>
+  h.div.class(model.theme === 'Night' ? 'theme-night' : 'theme-day').children(
+    h.div
+      .key('app')
+      .class(model.appLock.locked ? 'hidden' : 'contents')
+      .attrs(model.appLock.locked ? { inert: '' } : {})
+      .children(appView(h, model)),
+    model.appLock.locked ? Lock.lockScreen(model, h) : null,
+  )
+
+const appView = (h: Html.H<Message>, model: Model) =>
   h.div
     .class(
       `app-wallpaper relative min-h-dvh ${model.theme === 'Night' ? 'theme-night' : 'theme-day'}`,
     )
+    .attrs({ style: lookStyle(model) })
     .children(
       !model.starting && showLogin(model) ? themeToggle(model, h) : null,
       model.error === ''
@@ -7524,6 +7689,8 @@ export const view = (h: Html.H<Message>, model: Model) =>
         ? null
         : StoriesView.storyViewer(model, h),
       model.starting || showLogin(model) ? null : mediaViewer(model, h),
+      // Over the login too: a network may be reached only through a proxy.
+      Proxies.proxyDialog(model, h),
       ...(model.starting || showLogin(model)
         ? []
         : [
@@ -7545,6 +7712,10 @@ export const view = (h: Html.H<Message>, model: Model) =>
             accountChooser(model, h),
             OwnPhotos.ownPhotosDialog(model, h),
             OwnBio.ownBioDialog(model, h),
+            Accounts.accountPanelDialog(model, h),
+            ChatKeys.chatKeyDialog(model, h),
+            Export.exportDialog(model, h),
+            ShareIn.sharedDialog(model, h),
             Overlays.firstLoadDialog(model, h),
             Details.detailsDialog(model, h),
             deletedPanel(model, h),
@@ -7902,8 +8073,16 @@ export const subscriptions = ({ model }: { readonly model: Model }) => {
             NOTIFIED_CHAT_EVENT,
             Message.NotifiedChat(),
           ),
+          HtmlSubscription.onCustomEvent(
+            ShareIn.SHARED_EVENT,
+            Message.SharedIn(),
+          ),
         ]),
     ...networkChanges(model),
+    mobileDataSubscription,
+    ...lookSubscriptions(model),
+    ...Export.exportSubscriptions(model),
+    ...Lock.appLockSubscriptions(model),
     ...backgroundDownloads(model),
     ...firstLoadPopup(model),
     ...Later.laterSubscriptions(model),
@@ -7954,8 +8133,9 @@ export const App = AppDef.make({
   init: $ =>
     $.set(
       UiStruct.evolve(initialModel, {
-        theme: () => storedTheme(),
+        theme: () => startTheme(storedSettings(), storedTheme()),
         settings: () => storedSettings(),
+        wallpaper: () => storedPicture(),
         recentEmoji: () => storedRecentEmoji(),
         stories: () => initialStories(storedSeen()),
         outgoing: () => Outgoing.restored(),
@@ -7963,9 +8143,11 @@ export const App = AppDef.make({
         status: () => 'Busy' as const,
         inApp: () => inApp(),
         androidApp: () => inAndroidApp(),
+        appLock: () => Lock.restoredLock(),
       }),
     ).pipe(next => {
       const shell = [
+        ...Lock.lockStarts(next.model.appLock),
         ...(next.model.settings.streamer
           ? [Commands.SetSecure.make({ secure: true })]
           : []),

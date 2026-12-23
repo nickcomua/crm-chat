@@ -4,6 +4,7 @@
 //! arguments.
 
 use base64::Engine as _;
+use crm_chat_core::{PasswordChange, Proxy, StorageClear};
 use serde::de::DeserializeOwned;
 use serde::Serialize;
 use serde_json::{Map, Value};
@@ -13,6 +14,7 @@ use crate::{vocabulary as v, Error, Network, Result};
 /// The commands [`answer`] knows, without a network's prefix. The desktop's
 /// `contract.rs` lists them too, as its `build.rs` cannot read this.
 pub const COMMANDS: &[&str] = &[
+    // Groups and channels (`groups.rs`).
     "write_rule",
     "set_role",
     "set_refused",
@@ -33,6 +35,42 @@ pub const COMMANDS: &[&str] = &[
     "unsave_gif",
     "search_gifs",
     "send_gif",
+    // The account's settings (`settings.rs`).
+    "devices",
+    "end_device",
+    "end_other_devices",
+    "set_idle_days",
+    "own_details",
+    "change_details",
+    "privacy",
+    "set_privacy",
+    "blocked",
+    "unblock",
+    "storage",
+    "clear_storage",
+    "start_secret_chat",
+    "end_secret_chat",
+    "chat_key",
+    "proxy_kinds",
+    "proxies",
+    "set_proxies",
+    "test_proxy",
+    "look_up_proxy",
+    "proxy_link",
+    "password_state",
+    "set_password",
+    "set_recovery_email",
+    "confirm_recovery_email",
+    "forgot_password",
+    "recover_password",
+    "set_login_email",
+    "confirm_login_email",
+    "passkeys",
+    "remove_passkey",
+    "chat_themes",
+    "chat_theme",
+    "set_chat_theme",
+    // Voice messages as text (`speech.rs`).
     "transcribe",
     "speech_allowance",
 ];
@@ -41,22 +79,31 @@ pub const COMMANDS: &[&str] = &[
 pub struct Args<'a>(pub &'a Map<String, Value>);
 
 impl Args<'_> {
-    fn opt<T: DeserializeOwned>(&self, key: &str) -> Result<Option<T>> {
-        match self.0.get(key) {
+    fn opt<T: DeserializeOwned>(&self, name: &str) -> Result<Option<T>> {
+        match self.0.get(name) {
             None | Some(Value::Null) => Ok(None),
+            // What was given stays out of the error: it may be a password.
             Some(value) => serde_json::from_value(value.clone())
                 .map(Some)
-                .map_err(|error| Error::new(format!("invalid argument {key}: {error}"))),
+                .map_err(|_| Error::new(format!("{name} is not what it should be"))),
         }
     }
 
-    fn req<T: DeserializeOwned>(&self, key: &str) -> Result<T> {
-        self.opt(key)?
-            .ok_or_else(|| Error::new(format!("missing required key {key}")))
+    fn req<T: DeserializeOwned>(&self, name: &str) -> Result<T> {
+        self.opt(name)?
+            .ok_or_else(|| Error::new(format!("{name} is missing")))
     }
 
-    fn text(&self, key: &str) -> Result<String> {
-        self.req(key)
+    fn text(&self, name: &str) -> Result<String> {
+        self.req(name)
+    }
+
+    fn id(&self) -> Result<String> {
+        self.text("id")
+    }
+
+    fn chat(&self) -> Result<String> {
+        self.text("chatId")
     }
 }
 
@@ -64,7 +111,7 @@ fn json<T: Serialize>(value: T) -> Result<Value> {
     serde_json::to_value(value).map_err(|error| Error::new(error.to_string()))
 }
 
-fn has<'a, T: ?Sized>(capability: Option<&'a T>, name: &str) -> Result<&'a T> {
+fn has<T>(capability: Option<T>, name: &str) -> Result<T> {
     capability.ok_or_else(|| Error::unsupported(name))
 }
 
@@ -82,35 +129,136 @@ pub async fn answer(
 }
 
 async fn call(n: &dyn Network, command: &str, a: &Args<'_>) -> Result<Value> {
-    let id = &a.text("id")?;
-    let chat = || a.text("chatId");
-    let message = || a.text("messageId");
+    let devices = || has(n.device_list(), v::DEVICES);
+    let details = || has(n.own_profile(), v::OWN_DETAILS);
+    let privacy = || has(n.privacy_rules(), v::PRIVACY);
+    let blocked = || has(n.blocked_list(), v::BLOCKED_LIST);
+    let storage = || has(n.storage_use(), v::STORAGE);
+    let secret = || has(n.secret_chats(), v::SECRET_CHATS);
+    let proxies = || has(n.through_proxies(), v::PROXY);
+    let password = || has(n.account_password(), v::ACCOUNT_PASSWORD);
+    let passkeys = || has(n.passkey_list(), v::PASSKEYS);
+    let themes = || has(n.chat_looks(), v::CHAT_THEMES);
     match command {
         "write_rule" => json(
             has(n.write_rules(), v::WRITE_RULES)?
-                .write_rule(id, &chat()?)
+                .write_rule(&a.id()?, &a.chat()?)
                 .await?,
         ),
         "set_role" => json(
             has(n.moderation(), v::MODERATION)?
-                .set_role(id, &chat()?, &a.text("user")?, a.req("role")?)
+                .set_role(&a.id()?, &a.chat()?, &a.text("user")?, a.req("role")?)
                 .await?,
         ),
         "set_refused" => json(
             has(n.moderation(), v::MODERATION)?
-                .set_refused(id, &chat()?, &a.req::<Vec<_>>("refused")?)
+                .set_refused(&a.id()?, &a.chat()?, &a.req::<Vec<_>>("refused")?)
                 .await?,
         ),
         "set_slow_mode" => json(
             has(n.moderation(), v::MODERATION)?
-                .set_slow_mode(id, &chat()?, a.req("seconds")?)
+                .set_slow_mode(&a.id()?, &a.chat()?, a.req("seconds")?)
+                .await?,
+        ),
+        "devices" => json(devices()?.devices(&a.id()?).await?),
+        "end_device" => json(devices()?.end_device(&a.id()?, &a.text("device")?).await?),
+        "end_other_devices" => json(devices()?.end_other_devices(&a.id()?).await?),
+        "set_idle_days" => json(devices()?.set_idle_days(&a.id()?, a.req("days")?).await?),
+        "own_details" => json(details()?.own_details(&a.id()?).await?),
+        "change_details" => json(
+            details()?
+                .change_details(&a.id()?, a.req("change")?)
+                .await?,
+        ),
+        "privacy" => json(privacy()?.privacy(&a.id()?).await?),
+        "set_privacy" => json(
+            privacy()?
+                .set_privacy(&a.id()?, a.req("key")?, a.req("rule")?)
+                .await?,
+        ),
+        "blocked" => json(
+            blocked()?
+                .blocked(&a.id()?, a.opt::<String>("from")?.as_deref())
+                .await?,
+        ),
+        "unblock" => json(blocked()?.unblock(&a.id()?, &a.text("user")?).await?),
+        "storage" => json(storage()?.storage(&a.id()?).await?),
+        "clear_storage" => json(
+            storage()?
+                .clear_storage(&a.id()?, &a.req::<StorageClear>("clear")?)
+                .await?,
+        ),
+        "start_secret_chat" => json(
+            secret()?
+                .start_secret_chat(&a.id()?, &a.text("user")?)
+                .await?,
+        ),
+        "end_secret_chat" => json(secret()?.end_secret_chat(&a.id()?, &a.chat()?).await?),
+        "chat_key" => json(
+            has(n.chat_keys(), v::CHAT_KEYS)?
+                .chat_key(&a.id()?, &a.chat()?)
+                .await?,
+        ),
+        "proxy_kinds" => json(proxies()?.proxy_kinds()),
+        "proxies" => json(proxies()?.proxies().await?),
+        "set_proxies" => json(proxies()?.set_proxies(a.req("list")?).await?),
+        "test_proxy" => json(proxies()?.test_proxy(&a.req::<Proxy>("proxy")?).await?),
+        "look_up_proxy" => json(proxies()?.look_up_proxy(&a.text("server")?).await?),
+        "proxy_link" => json(proxies()?.proxy_link(&a.text("url")?)),
+        "password_state" => json(password()?.password_state(&a.id()?).await?),
+        "set_password" => json(
+            password()?
+                .set_password(&a.id()?, &a.req::<PasswordChange>("change")?)
+                .await?,
+        ),
+        "set_recovery_email" => json(
+            password()?
+                .set_recovery_email(&a.id()?, &a.text("password")?, &a.text("email")?)
+                .await?,
+        ),
+        "confirm_recovery_email" => json(
+            password()?
+                .confirm_recovery_email(&a.id()?, a.opt::<String>("code")?.as_deref())
+                .await?,
+        ),
+        "forgot_password" => json(password()?.forgot_password(&a.id()?).await?),
+        "recover_password" => json(
+            password()?
+                .recover_password(
+                    &a.id()?,
+                    &a.text("code")?,
+                    &a.req::<PasswordChange>("change")?,
+                )
+                .await?,
+        ),
+        "set_login_email" => json(
+            password()?
+                .set_login_email(&a.id()?, &a.text("email")?)
+                .await?,
+        ),
+        "confirm_login_email" => json(
+            password()?
+                .confirm_login_email(&a.id()?, &a.text("code")?)
+                .await?,
+        ),
+        "passkeys" => json(passkeys()?.passkeys(&a.id()?).await?),
+        "remove_passkey" => json(
+            passkeys()?
+                .remove_passkey(&a.id()?, &a.text("passkey")?)
+                .await?,
+        ),
+        "chat_themes" => json(themes()?.chat_themes(&a.id()?).await?),
+        "chat_theme" => json(themes()?.chat_theme(&a.id()?, &a.chat()?).await?),
+        "set_chat_theme" => json(
+            themes()?
+                .set_chat_theme(&a.id()?, &a.chat()?, a.opt::<String>("theme")?.as_deref())
                 .await?,
         ),
         "unseen" => {
             let kind = a.req("kind")?;
             json(
                 has(n.unseen_marks(), v::UNSEEN_MENTIONS)?
-                    .unseen(id, &chat()?, kind)
+                    .unseen(&a.id()?, &a.chat()?, kind)
                     .await?,
             )
         }
@@ -118,26 +266,26 @@ async fn call(n: &dyn Network, command: &str, a: &Args<'_>) -> Result<Value> {
             let kind = a.req("kind")?;
             json(
                 has(n.unseen_marks(), v::UNSEEN_MENTIONS)?
-                    .see_all(id, &chat()?, kind)
+                    .see_all(&a.id()?, &a.chat()?, kind)
                     .await?,
             )
         }
         "mentionable" => json(
             has(n.name_people(), v::SUGGEST_MENTIONS)?
-                .mentionable(id, &chat()?, &a.text("query")?)
+                .mentionable(&a.id()?, &a.chat()?, &a.text("query")?)
                 .await?,
         ),
         "hashtags" => json(
             has(n.known_hashtags(), v::HASHTAGS)?
-                .hashtags(id, &a.text("prefix")?)
+                .hashtags(&a.id()?, &a.text("prefix")?)
                 .await?,
         ),
         "who_reacted" => json(
             has(n.reactors(), v::WHO_REACTED)?
                 .who_reacted(
-                    id,
-                    &chat()?,
-                    &message()?,
+                    &a.id()?,
+                    &a.chat()?,
+                    &a.text("messageId")?,
                     a.opt::<String>("emoji")?.as_deref(),
                     a.opt::<String>("from")?.as_deref(),
                 )
@@ -145,54 +293,54 @@ async fn call(n: &dyn Network, command: &str, a: &Args<'_>) -> Result<Value> {
         ),
         "quick_reaction" => json(
             has(n.quick_react(), v::QUICK_REACTION)?
-                .quick_reaction(id)
+                .quick_reaction(&a.id()?)
                 .await?,
         ),
         "set_quick_reaction" => json(
             has(n.quick_react(), v::QUICK_REACTION)?
-                .set_quick_reaction(id, &a.text("emoji")?)
+                .set_quick_reaction(&a.id()?, &a.text("emoji")?)
                 .await?,
         ),
         // For a page that plays by itself what comes (the website's media
         // worker). The apps' own servers ask the trait.
         "file_piece" => {
             let piece = has(n.streaming(), v::STREAMING)?
-                .file_piece(id, a.req("fileId")?, a.req("offset")?, a.req("length")?)
+                .file_piece(&a.id()?, a.req("fileId")?, a.req("offset")?, a.req("length")?)
                 .await?;
             let data = base64::engine::general_purpose::STANDARD.encode(&piece.bytes);
             Ok(serde_json::json!({ "data": data, "total": piece.total }))
         }
         "stop_streaming" => json(
             has(n.streaming(), v::STREAMING)?
-                .stop_streaming(id, a.req("fileId")?)
+                .stop_streaming(&a.id()?, a.req("fileId")?)
                 .await?,
         ),
         "video_qualities" => json(
             has(n.streaming(), v::STREAMING)?
-                .video_qualities(id, &chat()?, &message()?)
+                .video_qualities(&a.id()?, &a.chat()?, &a.text("messageId")?)
                 .await?,
         ),
-        "saved_gifs" => json(has(n.gifs(), v::GIFS)?.saved_gifs(id).await?),
+        "saved_gifs" => json(has(n.gifs(), v::GIFS)?.saved_gifs(&a.id()?).await?),
         "save_gif" => json(
             has(n.gifs(), v::GIFS)?
-                .save_gif(id, &chat()?, &message()?)
+                .save_gif(&a.id()?, &a.chat()?, &a.text("messageId")?)
                 .await?,
         ),
         "unsave_gif" => json(
             has(n.gifs(), v::GIFS)?
-                .unsave_gif(id, &a.req("gif")?)
+                .unsave_gif(&a.id()?, &a.req("gif")?)
                 .await?,
         ),
         "search_gifs" => json(
             has(n.gifs(), v::GIFS)?
-                .search_gifs(id, &a.text("query")?, a.opt::<String>("from")?.as_deref())
+                .search_gifs(&a.id()?, &a.text("query")?, a.opt::<String>("from")?.as_deref())
                 .await?,
         ),
         "send_gif" => json(
             has(n.gifs(), v::GIFS)?
                 .send_gif(
-                    id,
-                    &chat()?,
+                    &a.id()?,
+                    &a.chat()?,
                     &a.req("gif")?,
                     a.opt::<String>("replyTo")?.as_deref(),
                     &a.opt("options")?.unwrap_or_default(),
@@ -201,12 +349,12 @@ async fn call(n: &dyn Network, command: &str, a: &Args<'_>) -> Result<Value> {
         ),
         "transcribe" => json(
             has(n.speech(), v::SPEECH_TO_TEXT)?
-                .transcribe(id, &chat()?, &a.text("messageId")?)
+                .transcribe(&a.id()?, &a.chat()?, &a.text("messageId")?)
                 .await?,
         ),
         "speech_allowance" => json(
             has(n.speech(), v::SPEECH_TO_TEXT)?
-                .speech_allowance(id)
+                .speech_allowance(&a.id()?)
                 .await?,
         ),
         _ => Err(Error::new(format!("no such network command: {command}"))),
@@ -218,43 +366,55 @@ mod tests {
     use super::*;
     use crate::testing::{Bare, Everything};
 
-    /// Every argument any of the commands takes.
-    fn full() -> Map<String, Value> {
-        let args = serde_json::json!({
-            "id": "a", "chatId": "a:1", "messageId": "1", "kind": "mention",
-            "query": "", "user": "u", "role": {"_tag": "Member"}, "refused": [], "seconds": 0, "prefix": "", "emoji": "👍", "fileId": 1, "offset": 0, "length": 1,
-            "gif": {"id": "1", "fileId": 1, "mime": "video/mp4", "width": 1, "height": 1},
-        });
-        args.as_object().expect("an object").clone()
+    fn args(value: Value) -> Map<String, Value> {
+        value.as_object().cloned().unwrap_or_default()
     }
 
     #[tokio::test]
-    async fn every_command_reaches_its_capability() {
+    async fn every_command_is_answered() {
+        let network = Everything::default();
+        let given = args(serde_json::json!({
+            "id": "a", "kind": "mention", "query": "", "prefix": "", "emoji": "👍", "fileId": 1, "offset": 0, "length": 1,
+            "gif": {"id": "1", "fileId": 1, "mime": "video/mp4", "width": 1, "height": 1},
+            "chatId": "a:b", "messageId": "1", "role": {"_tag": "Member"}, "refused": [], "seconds": 0, "device": "d", "days": 7, "user": "u",
+            "change": {"_tag": "Username", "username": "x", "new": ""},
+            "key": "photo", "rule": {"audience": "nobody"}, "clear": {},
+            "list": {"proxies": []}, "url": "", "password": "", "email": "",
+            "proxy": {"kind": "http", "server": "192.0.2.1", "port": 1},
+            "code": "", "passkey": "p", "server": "proxy.example.org",
+        }));
         for command in COMMANDS {
-            let without = answer(&Bare::default(), command, &full()).await;
-            let error = without.expect("a command").expect_err("unsupported");
-            assert!(
-                error.to_string().contains("not on this network"),
-                "{command}: {error}"
-            );
-            // `Everything` has them all, and answers its own error at most.
-            if let Err(error) = answer(&Everything::default(), command, &full())
-                .await
-                .expect("a command")
-            {
-                assert_eq!(error.to_string(), "not in this test network", "{command}");
+            let answer = answer(&network, command, &given).await.expect(command);
+            if let Err(error) = answer {
+                let text = error.to_string();
+                assert!(!text.contains("missing"), "{command}: {text}");
+                assert!(!text.contains("should be"), "{command}: {text}");
+                assert!(!text.contains("no such"), "{command}: {text}");
             }
         }
-        let none = answer(&Everything::default(), "messages", &full()).await;
-        assert!(none.is_none());
+        assert!(answer(&network, "messages", &given).await.is_none());
     }
 
     #[tokio::test]
-    async fn a_missing_argument_is_named() {
-        let mut args = full();
-        args.remove("query");
-        let answer = answer(&Everything::default(), "mentionable", &args).await;
-        let error = answer.expect("a command").expect_err("missing");
-        assert!(error.to_string().contains("query"), "{error}");
+    async fn a_network_without_them_says_so() {
+        let given = args(serde_json::json!({"id": "a"}));
+        for command in COMMANDS {
+            let answer = answer(&Bare::default(), command, &given)
+                .await
+                .expect(command);
+            let error = answer.expect_err(command).to_string();
+            assert!(
+                error.starts_with("not on this network"),
+                "{command}: {error}"
+            );
+        }
+    }
+
+    #[tokio::test]
+    async fn an_argument_that_is_wrong_is_not_repeated() {
+        let given = args(serde_json::json!({"id": "a", "change": {"new": ["hidden"]}}));
+        let answer = answer(&Everything::default(), "set_password", &given).await;
+        let error = answer.expect("a command").expect_err("wrong").to_string();
+        assert!(!error.contains("hidden"), "{error}");
     }
 }

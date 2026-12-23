@@ -53,7 +53,7 @@
 //! | `kept` | [`DeletedMessages`](crate::DeletedMessages) | yes |
 //! | `secretMedia` | [`SecretMedia`](crate::SecretMedia) | |
 //! | `listened` | [`Listened`](crate::Listened) | |
-//! | `approveLogin` | [`ApproveLogin`](crate::ApproveLogin) | |
+//! | `approveLogin` | [`ApproveLogin`](crate::ApproveLogin) | yes |
 //! | `cloneLogin` | [`CloneLogin`](crate::CloneLogin) | |
 //! | `people` | [`People`](crate::People) | yes |
 //! | `matchContacts` | [`MatchContacts`](crate::MatchContacts) | yes |
@@ -77,7 +77,19 @@
 //! | `gifs` | [`Gifs`](crate::Gifs) | yes |
 //! | `quoteReplies` | [`Network::quotes_parts`] | yes |
 //! | `replyElsewhere` | [`Network::replies_elsewhere`] | yes |
+//! | `devices` | [`Devices`](crate::Devices) | yes |
+//! | `ownDetails` | [`OwnProfile`](crate::OwnProfile) | yes |
+//! | `privacy` | [`Privacy`](crate::Privacy) | yes |
+//! | `blockedList` | [`BlockedList`](crate::BlockedList) | yes |
+//! | `storage` | [`Storage`](crate::Storage) | yes |
+//! | `secretChats` | [`SecretChats`](crate::SecretChats) | yes |
+//! | `chatKeys` | [`ChatKeys`](crate::ChatKeys) | yes |
+//! | `proxy` | [`Proxies`](crate::Proxies) | yes |
+//! | `accountPassword` | [`AccountPassword`](crate::AccountPassword) | yes |
+//! | `passkeys` | [`Passkeys`](crate::Passkeys) | yes |
+//! | `chatThemes` | [`ChatThemes`](crate::ChatThemes) | yes |
 //! | `silent` | [`Network::sends_silently`] | yes |
+//! | `serviceLines` | [`Network::tells_service`] | no |
 //! | `ghost` | [`Network::ghost`] | yes |
 //! | `photos` | `MediaKind::Photo` in [`Network::sendable`] | yes |
 //! | `files` | `MediaKind::Document` in [`Network::sendable`] | yes |
@@ -102,14 +114,15 @@
 //! | `loginWindow` | `LoginKind::Window` in [`Network::login_kinds`] | |
 //! | `loginKeys` | `LoginKind::Keys` in [`Network::login_kinds`] | |
 //!
-//! Nine names are not the network's but the test run's ([`TEST_ONLY`]):
+//! Ten names are not the network's but the test run's ([`TEST_ONLY`]):
 //! `secondSession` (the run has a second session of A, "A elsewhere"),
 //! `thirdAccount` (the run has a third account, for strangers),
 //! `peerOffline` (B going offline takes all of B offline: no other device
 //! of B's stays online to receive for it, as a WhatsApp account's phone
 //! does), `customEmojiText` (the run is configured with a text B can
 //! send that carries a custom emoji, the alias `:test-custom-emoji:`; on
-//! Telegram only a Premium account can send one), `deleteForBoth` (the
+//! Telegram only a Premium account can send one), `chatTimer` (B can set the
+//! chat's timer for new messages), `deleteForBoth` (the
 //! network can delete a chat for B too, which only a chat's row says:
 //! `can_delete_for_all`), `spareLogin` (the run may lose a session of A: it
 //! can make a spare one, or `allow_logout`), `loginPhone` (the run knows a
@@ -195,7 +208,19 @@ pub const STREAMING: &str = "streaming";
 pub const GIFS: &str = "gifs";
 pub const QUOTE_REPLIES: &str = "quoteReplies";
 pub const REPLY_ELSEWHERE: &str = "replyElsewhere";
+pub const DEVICES: &str = "devices";
+pub const OWN_DETAILS: &str = "ownDetails";
+pub const PRIVACY: &str = "privacy";
+pub const BLOCKED_LIST: &str = "blockedList";
+pub const STORAGE: &str = "storage";
+pub const SECRET_CHATS: &str = "secretChats";
+pub const CHAT_KEYS: &str = "chatKeys";
+pub const PROXY: &str = "proxy";
+pub const ACCOUNT_PASSWORD: &str = "accountPassword";
+pub const PASSKEYS: &str = "passkeys";
+pub const CHAT_THEMES: &str = "chatThemes";
 pub const SILENT: &str = "silent";
+pub const SERVICE_LINES: &str = "serviceLines";
 pub const GHOST: &str = "ghost";
 pub const PHOTOS: &str = "photos";
 pub const FILES: &str = "files";
@@ -262,7 +287,7 @@ pub const TEST_ONLY: [&str; 10] = [
 ];
 
 /// Every name, in the table's order.
-pub const ALL: [&str; 90] = [
+pub const ALL: [&str; 102] = [
     EDIT,
     DELETE,
     DELETE_FOR_ALL,
@@ -329,7 +354,19 @@ pub const ALL: [&str; 90] = [
     GIFS,
     QUOTE_REPLIES,
     REPLY_ELSEWHERE,
+    DEVICES,
+    OWN_DETAILS,
+    PRIVACY,
+    BLOCKED_LIST,
+    STORAGE,
+    SECRET_CHATS,
+    CHAT_KEYS,
+    PROXY,
+    ACCOUNT_PASSWORD,
+    PASSKEYS,
+    CHAT_THEMES,
     SILENT,
+    SERVICE_LINES,
     GHOST,
     PHOTOS,
     FILES,
@@ -357,7 +394,7 @@ pub const ALL: [&str; 90] = [
 
 /// The page's `FEATURES` (`web/src/networks.ts`), in its order: the names
 /// the page's feature list is made of.
-pub const PAGE_FEATURES: [&str; 50] = [
+pub const PAGE_FEATURES: [&str; 62] = [
     POLLS,
     ALBUMS,
     LOCATIONS,
@@ -408,6 +445,18 @@ pub const PAGE_FEATURES: [&str; 50] = [
     GIFS,
     QUOTE_REPLIES,
     REPLY_ELSEWHERE,
+    APPROVE_LOGIN,
+    DEVICES,
+    OWN_DETAILS,
+    PRIVACY,
+    BLOCKED_LIST,
+    STORAGE,
+    SECRET_CHATS,
+    CHAT_KEYS,
+    PROXY,
+    ACCOUNT_PASSWORD,
+    PASSKEYS,
+    CHAT_THEMES,
 ];
 
 /// The capabilities a network has, by name.
@@ -424,7 +473,7 @@ impl Capabilities {
                 .unseen_marks()
                 .is_some_and(|marks| marks.unseen_kinds().contains(&kind))
         };
-        let pairs: [(&'static str, bool); 90] = [
+        let pairs: [(&'static str, bool); 102] = [
             (EDIT, network.edits().is_some()),
             (DELETE, network.deletes().is_some()),
             (
@@ -499,7 +548,19 @@ impl Capabilities {
             (GIFS, network.gifs().is_some()),
             (QUOTE_REPLIES, network.quotes_parts()),
             (REPLY_ELSEWHERE, network.replies_elsewhere()),
+            (DEVICES, network.device_list().is_some()),
+            (OWN_DETAILS, network.own_profile().is_some()),
+            (PRIVACY, network.privacy_rules().is_some()),
+            (BLOCKED_LIST, network.blocked_list().is_some()),
+            (STORAGE, network.storage_use().is_some()),
+            (SECRET_CHATS, network.secret_chats().is_some()),
+            (CHAT_KEYS, network.chat_keys().is_some()),
+            (PROXY, network.through_proxies().is_some()),
+            (ACCOUNT_PASSWORD, network.account_password().is_some()),
+            (PASSKEYS, network.passkey_list().is_some()),
+            (CHAT_THEMES, network.chat_looks().is_some()),
             (SILENT, network.sends_silently()),
+            (SERVICE_LINES, network.tells_service()),
             (GHOST, network.ghost()),
             (PHOTOS, sendable.contains(&MediaKind::Photo)),
             (FILES, sendable.contains(&MediaKind::Document)),

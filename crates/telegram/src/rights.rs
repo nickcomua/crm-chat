@@ -260,9 +260,12 @@ pub(crate) fn row(
         let standings = shared.standings.lock().expect("standings");
         rule_in(&chat, standings.of(client_id, &chat.r#type)).closed
     };
+    let words = crate::service::row_words(shared, &chat, me);
+    let row = chat_row(account, chat, me);
     ChatPreview {
         closed,
-        ..chat_row(account, chat, me)
+        text: words.unwrap_or(row.text),
+        ..row
     }
 }
 

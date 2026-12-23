@@ -5,6 +5,14 @@ import * as Stream from 'effect/Stream'
 import { Mount } from 'effect/ui'
 
 import { isStream, letGo } from './mediaOpening'
+import {
+  fullScreenOf,
+  setVolume,
+  shownVolume,
+  smallWindowOf,
+  storeVolume,
+  storedVolume,
+} from './viewerWindow'
 import { isSilent, setSilent } from './webKitGtk'
 
 /**
@@ -219,6 +227,13 @@ const CONTROL_EVENTS = [
   'dblclick',
 ] as const
 
+const FULL_PATH = 'M4 9V4h5M15 4h5v5M20 15v5h-5M9 20H4v-5'
+const LEAVE_FULL_PATH = 'M9 4v5H4M20 9h-5V4M15 20v-5h5M4 15h5v5'
+const SMALL_PATH = 'M3.5 5.5h17v13h-17zM12.5 12.5h5.5v3.5h-5.5z'
+// With a mouse only: a phone has keys for it.
+const VOLUME =
+  'tg-viewer-video-volume hidden h-6 w-20 shrink-0 cursor-pointer accent-white [@media(hover:hover)]:block'
+
 const SVG = 'http://www.w3.org/2000/svg'
 
 const icon = (
@@ -319,8 +334,53 @@ export const attachViewerVideo = (
   const time = element(doc, 'span', TIME)
   const speed = element(doc, 'button', SPEED, { type: 'button' })
   const mute = element(doc, 'button', BUTTON, { type: 'button' })
+  const volume = element(doc, 'input', VOLUME, {
+    type: 'range',
+    min: '0',
+    max: '1',
+    step: '0.05',
+    'aria-label': 'Volume',
+  })
+  const small = smallWindowOf(video)
+  const smallButton = element(doc, 'button', BUTTON, {
+    type: 'button',
+    'aria-label': 'Picture in picture',
+  })
+  smallButton.append(icon(doc, SMALL_PATH, false))
+  const fullButton = element(doc, 'button', BUTTON, { type: 'button' })
+  const showFull = (isFull: boolean) => {
+    fullButton.setAttribute(
+      'aria-label',
+      isFull ? 'Leave full screen' : 'Full screen',
+    )
+    fullButton.replaceChildren(
+      icon(doc, isFull ? LEAVE_FULL_PATH : FULL_PATH, false),
+    )
+    // The viewer's box leaves room for its own bars.
+    for (const [name, size] of [
+      ['--tg-viewer-h', '100dvh'],
+      ['--tg-viewer-w', '100vw'],
+    ] as const) {
+      if (isFull) {
+        root.style.setProperty(name, size)
+      } else {
+        root.style.removeProperty(name)
+      }
+    }
+  }
+  const full = fullScreenOf(root, showFull)
+  showFull(false)
   const row = element(doc, 'div', ROW)
-  row.append(playButton, time, element(doc, 'span', 'flex-1'), speed, mute)
+  row.append(
+    playButton,
+    time,
+    element(doc, 'span', 'flex-1'),
+    speed,
+    mute,
+    volume,
+    ...(small === undefined ? [] : [smallButton]),
+    ...(full === undefined ? [] : [fullButton]),
+  )
   bar.append(seek, row)
   const saveButton = element(doc, 'button', NOTE_BUTTON, { type: 'button' })
   saveButton.textContent = NOTE_SAVE
@@ -414,6 +474,7 @@ export const attachViewerVideo = (
       mute.setAttribute('aria-label', silenced ? 'Unmute' : 'Mute')
       mute.replaceChildren(icon(doc, silenced ? MUTED_PATH : SOUND_PATH, false))
     }
+    volume.value = String(shownVolume(video))
   }
 
   const setFailed = (value: boolean) => {
@@ -677,6 +738,16 @@ export const attachViewerVideo = (
       if (!event.repeat) {
         toggle()
       }
+    } else if (event.key === 'f' && full !== undefined) {
+      full.toggle()
+    } else if (
+      event.target === volume &&
+      (event.key === 'ArrowLeft' || event.key === 'ArrowRight')
+    ) {
+      // The volume bar moves by its own keys; the viewer has none of them.
+      event.stopPropagation()
+      reveal()
+      return
     } else if (event.key === 'ArrowLeft' || event.key === 'ArrowRight') {
       // Paused for the seek, as a drag is: WebKitGTK takes seconds to seek
       // a video that plays, and a moment one that is paused.
@@ -791,9 +862,20 @@ export const attachViewerVideo = (
   playButton.addEventListener('click', toggle)
   speed.addEventListener('click', () => applyRate(nextRate(video.playbackRate)))
   mute.addEventListener('click', () => {
-    setSilent(video, !isSilent(video))
+    const sounds = isSilent(video)
+    setSilent(video, !sounds)
+    if (sounds) {
+      setVolume(video, storedVolume())
+    }
     render()
   })
+  volume.addEventListener('input', () => {
+    setVolume(video, Number(volume.value))
+    storeVolume(video.volume)
+    render()
+  })
+  smallButton.addEventListener('click', () => small?.toggle())
+  fullButton.addEventListener('click', () => full?.toggle())
   saveButton.addEventListener('click', () => send({ kind: 'save' }))
   bar.addEventListener('pointerenter', onOverControls)
   bar.addEventListener('pointerleave', onOverControls)
@@ -809,6 +891,7 @@ export const attachViewerVideo = (
   // backdrop's.
   root.addEventListener('click', stop)
 
+  setVolume(video, storedVolume())
   applyRate(first.rate ?? 1)
   load(first.src, first.from)
   watchTimer = view.setInterval(watch, WATCH_EVERY_MS)
@@ -835,6 +918,8 @@ export const attachViewerVideo = (
       }
       view.removeEventListener('pointerup', endDrag, true)
       view.removeEventListener('pointercancel', endDrag, true)
+      small?.dispose()
+      full?.dispose()
       letGo(video)
       root.remove()
     },

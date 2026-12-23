@@ -32,6 +32,7 @@ mod chat_view;
 mod chats;
 mod clone;
 mod details;
+mod devices;
 mod enrich;
 mod history;
 mod join;
@@ -45,23 +46,32 @@ mod mute;
 pub mod network;
 mod origin;
 mod outbox;
+mod own_details;
 mod own_photos;
 mod parts;
+mod password;
 mod people;
 mod places;
 mod polls;
+mod privacy;
 mod profile;
+mod proxy;
 mod push;
 #[cfg(not(target_os = "emscripten"))]
 mod quit;
+mod refusals;
 mod renewal;
 mod rich;
 mod rights;
 mod rt;
 mod schedule;
 mod search;
+mod secrets;
 mod speech;
+mod service;
 mod stickers;
+mod storage;
+mod themes;
 mod threads;
 mod typing;
 
@@ -168,6 +178,9 @@ struct Slot {
     closed: bool,
 }
 
+/// Taken by one call at a time.
+type Turn = std::sync::Arc<tokio::sync::Mutex<()>>;
+
 struct Shared {
     slots: Mutex<std::collections::HashMap<i32, Slot>>,
     ids: Mutex<std::collections::HashMap<String, i32>>,
@@ -182,11 +195,15 @@ struct Shared {
     live_shares: Mutex<std::collections::HashMap<i32, Vec<places::Share>>>,
     /// What each account is in its groups and channels (`rights.rs`).
     standings: Mutex<rights::Standings>,
+    /// The names of the people TDLib told of.
+    people: service::People,
     /// Saved Messages topics TDLib sent, per client (`profile.rs`).
     saved_topics: Mutex<std::collections::HashMap<i32, profile::Topics>>,
     /// Each client's active stories by the chat that posted them, as TDLib
     /// last sent them (`people.rs`).
     stories: Mutex<people::ActiveStories>,
+    /// The themes a chat can have (`themes.rs`), per TDLib client.
+    chat_themes: Mutex<std::collections::HashMap<i32, Vec<types::EmojiChatTheme>>>,
     /// The free tries of Telegram's speech recogniser each client has, as
     /// TDLib last named them (`speech.rs`).
     speech_trials:
@@ -204,6 +221,9 @@ struct Shared {
     /// when each upload started, by client and id: for the timing log.
     sends: Mutex<std::collections::HashMap<(i32, i64), std::time::Instant>>,
     uploads: Mutex<std::collections::HashMap<(i32, i32), std::time::Instant>>,
+    /// The clients without a network, as they did not take the proxy in use
+    /// (`proxy.rs`).
+    unproxied: Mutex<std::collections::HashSet<i32>>,
     /// Updates waiting for the page, per TDLib client.
     live: Mutex<live::Queues>,
     /// Bumped whenever `live` gains an update, to wake pollers.
@@ -220,6 +240,8 @@ struct Shared {
     /// The FCM token Telegram refused for good for each account's session
     /// in this process (`push::REFUSED`): it is not asked again.
     refused: Mutex<std::collections::HashMap<String, PushAddress>>,
+    /// Held while a chat is being muted or unmuted (`Client::set_muted`).
+    muting: Mutex<std::collections::HashMap<(i32, i64), Turn>>,
     /// Accounts logging in again from their own session (`clone.rs`).
     cloning: Mutex<std::collections::HashSet<String>>,
     /// Those whose old session is closed and whose new one is not open yet:
@@ -237,6 +259,7 @@ impl Shared {
         Self {
             slots: Mutex::new(std::collections::HashMap::new()),
             standings: Mutex::default(),
+            people: service::People::default(),
             ids: Mutex::new(std::collections::HashMap::new()),
             me: Mutex::new(std::collections::HashMap::new()),
             live_shares: Mutex::default(),
@@ -244,6 +267,7 @@ impl Shared {
             folders: Mutex::new(std::collections::HashMap::new()),
             saved_topics: Mutex::new(std::collections::HashMap::new()),
             stories: Mutex::default(),
+            chat_themes: Mutex::default(),
             speech_trials: Mutex::default(),
             phones: Mutex::default(),
             quick: Mutex::default(),
@@ -251,11 +275,13 @@ impl Shared {
             backfill: Mutex::new(backfill::Registry::default()),
             sends: Mutex::new(std::collections::HashMap::new()),
             uploads: Mutex::new(std::collections::HashMap::new()),
+            unproxied: Mutex::default(),
             live: Mutex::new(std::collections::HashMap::new()),
             live_tick: watch::Sender::new(0),
             notifications: Mutex::new(std::collections::HashMap::new()),
             registered: Mutex::new(std::collections::HashMap::new()),
             refused: Mutex::new(std::collections::HashMap::new()),
+            muting: Mutex::default(),
             cloning: Mutex::new(std::collections::HashSet::new()),
             switching: Mutex::new(std::collections::HashSet::new()),
             renewed: tokio::sync::Mutex::new(std::collections::HashMap::new()),
@@ -274,6 +300,13 @@ async fn handle_update(shared: &Shared, client_id: i32, update: Update) {
         Update::ChatActiveStories(update) => {
             people::record(shared, client_id, update.active_stories);
         }
+        Update::EmojiChatThemes(update) => {
+            shared
+                .chat_themes
+                .lock()
+                .expect("chat themes")
+                .insert(client_id, update.chat_themes);
+        }
         Update::SpeechRecognitionTrial(trial) => {
             shared
                 .speech_trials
@@ -282,6 +315,7 @@ async fn handle_update(shared: &Shared, client_id: i32, update: Update) {
                 .insert(client_id, trial);
         }
         update => {
+            service::record(shared, &update);
             if let Some(chat_id) = rights::record(shared, client_id, &update) {
                 live::rights_changed(shared, client_id, chat_id);
             }
@@ -2001,7 +2035,25 @@ async fn send_parameters(shared: &Shared, client_id: i32) {
         slot.parameters_sent = true;
         (slot.directory.clone(), slot.api_id, slot.api_hash.clone())
     };
-    let response = match (directory.to_str(), directory.join("files").to_str()) {
+    // The proxy goes first: TDLib takes requests made before its parameters
+    // while it starts (`proxy.rs`).
+    let root = directory.parent().unwrap_or(&directory);
+    let through = async {
+        if !cfg!(target_os = "emscripten") {
+            proxy::at_start(shared, root, client_id).await;
+        }
+    };
+    let ((), response) = tokio::join!(through, start(&directory, api_id, api_hash, client_id));
+    apply_parameter_response(shared, client_id, response);
+}
+
+async fn start(
+    directory: &Path,
+    api_id: i32,
+    api_hash: String,
+    client_id: i32,
+) -> Result<(), String> {
+    match (directory.to_str(), directory.join("files").to_str()) {
         (Some(database), Some(files)) => functions::set_tdlib_parameters(
             false,
             database.to_owned(),
@@ -2022,8 +2074,7 @@ async fn send_parameters(shared: &Shared, client_id: i32) {
         .await
         .map_err(public_error),
         _ => Err("the TDLib directory is not UTF-8".into()),
-    };
-    apply_parameter_response(shared, client_id, response);
+    }
 }
 
 async fn apply_authorization(shared: &Shared, client_id: i32, state: AuthorizationState) {
@@ -2100,7 +2151,12 @@ fn chat_preview(
 /// write in it: [`rights::row`] says that too.
 fn chat_row(account_id: &str, chat: types::Chat, me: i64) -> ChatPreview {
     let kind = chat_kind(&chat.r#type, me);
-    let title = chat_title(&chat, &kind);
+    // A secret chat stands beside the usual one with the same person, so its
+    // name has the lock Telegram's apps draw.
+    let title = match chat.r#type {
+        enums::ChatType::Secret(_) => format!("🔒 {}", chat_title(&chat, &kind)),
+        _ => chat_title(&chat, &kind),
+    };
     let position = list_position(&chat);
     let (pinned, archived, order) = position.map_or((false, false, 0), |position| {
         (
@@ -2187,6 +2243,8 @@ fn draft_text(draft: types::DraftMessage) -> String {
 }
 
 fn message_from_td(message: types::Message) -> Message {
+    let service = service::event_of(&message.content, &sender_ref(&message.sender_id));
+    let unshown = service::unshown(&message.content).map(str::to_owned);
     let comments = comments_of(&message);
     let destruct = message
         .self_destruct_type
@@ -2271,7 +2329,7 @@ fn message_from_td(message: types::Message) -> Message {
         .as_ref()
         .map(reactions_of)
         .unwrap_or_default();
-    Message {
+    let mut told = Message {
         id: message.id.to_string(),
         media,
         sending,
@@ -2298,13 +2356,18 @@ fn message_from_td(message: types::Message) -> Message {
         link_preview: link_preview::link_preview_of(&message.content),
         link_media: None,
         carriage: None,
+        service,
+        unshown,
         scheduled: schedule::scheduled_of(message.scheduling_state.as_ref()),
         entities: rich::content_entities(&message.content),
         big_emoji: rich::big_emoji(&message.content),
         text: content_text(message.content),
         outgoing: message.is_outgoing,
         date: message.date,
-    }
+    };
+    // Again with the names, once `enrich` knows them.
+    told.tell("");
+    told
 }
 
 /// A channel post's comments: TDLib gives a post its replies' count only
@@ -2416,16 +2479,21 @@ fn content_text(content: MessageContent) -> String {
         MessageContent::MessageContactRegistered => "joined Telegram".into(),
         MessageContent::MessageExpiredPhoto => "Photo has expired".into(),
         MessageContent::MessageExpiredVideo => "Video has expired".into(),
+        MessageContent::MessageExpiredVideoNote => "Video message has expired".into(),
+        MessageContent::MessageExpiredVoiceNote => "Voice message has expired".into(),
         MessageContent::MessageCall(call) => match call.discard_reason {
             enums::CallDiscardReason::Missed | enums::CallDiscardReason::Declined => {
                 "Missed call".into()
             }
             _ => "Call".into(),
         },
-        MessageContent::MessageUnsupported => "Unsupported message".into(),
-        // Service messages and newer kinds: no preview text. The chat list
-        // then shows the chat kind, and the web history skips the message.
-        _ => String::new(),
+        // A kind this client cannot show: what it says, else its name. A
+        // service message has no text of its own: `Message::tell` gives it
+        // words, once names are known.
+        content => service::said(&content)
+            .or(service::unshown(&content))
+            .unwrap_or_default()
+            .to_owned(),
     }
 }
 

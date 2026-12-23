@@ -24,3 +24,23 @@ async fn every_network_but_tiktok_deletes_for_everyone() {
     let _ = std::fs::remove_dir_all(&root);
     assert_eq!(only_here, ["tiktok"]);
 }
+
+/// Signal is only in a runner built with `agpl-signal`. What its account kit
+/// does not do is skipped, not failed.
+#[cfg(feature = "agpl-signal")]
+#[tokio::test]
+async fn signal_opens_without_an_account_and_says_what_it_has() {
+    use crm_chat_network::vocabulary::{EDIT, MUTE, SCHEDULED, TYPING};
+    let entry = registry()
+        .into_iter()
+        .find(|entry| entry.name == "signal")
+        .expect("registered");
+    assert!(!entry.peer_offline);
+    let root = std::env::temp_dir().join(format!("crm-chat-no-signal-{}", std::process::id()));
+    let network = (entry.open)(root.clone()).await.expect("opens");
+    assert_eq!(network.restore().await.expect("no account"), []);
+    let capabilities = Capabilities::of(network.as_ref());
+    assert!([EDIT, TYPING, DELETE_FOR_ALL].map(|word| capabilities.has(word)) == [true; 3]);
+    assert!([MUTE, SCHEDULED].map(|word| capabilities.has(word)) == [false; 2]);
+    let _ = std::fs::remove_dir_all(root);
+}

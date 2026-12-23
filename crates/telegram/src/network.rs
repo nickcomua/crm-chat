@@ -436,6 +436,10 @@ impl Network for Telegram {
         true
     }
 
+    fn tells_service(&self) -> bool {
+        true
+    }
+
     /// Telegram stores every photo as a JPEG of its own.
     fn keeps_bytes(&self, kind: MediaKind) -> bool {
         kind != MediaKind::Photo
@@ -663,6 +667,45 @@ impl Network for Telegram {
     fn bio(&self) -> Option<&dyn OwnBio> {
         Some(self)
     }
+    // The settings: network/settings.rs.
+    fn device_list(&self) -> Option<&dyn crm_chat_network::Devices> {
+        Some(self)
+    }
+    fn own_profile(&self) -> Option<&dyn crm_chat_network::OwnProfile> {
+        Some(self)
+    }
+    fn privacy_rules(&self) -> Option<&dyn crm_chat_network::Privacy> {
+        Some(self)
+    }
+    fn blocked_list(&self) -> Option<&dyn crm_chat_network::BlockedList> {
+        Some(self)
+    }
+    fn storage_use(&self) -> Option<&dyn crm_chat_network::Storage> {
+        Some(self)
+    }
+    fn secret_chats(&self) -> Option<&dyn crm_chat_network::SecretChats> {
+        Some(self)
+    }
+    fn chat_looks(&self) -> Option<&dyn crm_chat_network::ChatThemes> {
+        Some(self)
+    }
+    fn chat_keys(&self) -> Option<&dyn crm_chat_network::ChatKeys> {
+        Some(self)
+    }
+    /// Not in the browser, whose TDLib has none.
+    fn through_proxies(&self) -> Option<&dyn crm_chat_network::Proxies> {
+        if cfg!(target_os = "emscripten") {
+            None
+        } else {
+            Some(self)
+        }
+    }
+    fn account_password(&self) -> Option<&dyn crm_chat_network::AccountPassword> {
+        Some(self)
+    }
+    fn passkey_list(&self) -> Option<&dyn crm_chat_network::Passkeys> {
+        Some(self)
+    }
     fn story_feed(&self) -> Option<&dyn Stories> {
         Some(self)
     }
@@ -686,6 +729,8 @@ macro_rules! capability {
         }
     };
 }
+
+mod settings;
 
 capability!(Edits {
     fn edit_message(&self, id: &str, chat_id: &str, message: &str, text: &str) -> Message;

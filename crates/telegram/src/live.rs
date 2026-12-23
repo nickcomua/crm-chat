@@ -314,6 +314,13 @@ pub fn record(shared: &Shared, client_id: i32, update: Update) {
                 location,
             })
         }
+        // A call that ended: its line stays as it was told.
+        Update::MessageContent(update)
+            if crate::service::event_of(&update.new_content, "").is_some() =>
+        {
+            dirty = Some(update.chat_id);
+            None
+        }
         Update::MessageContent(update) => {
             dirty = Some(update.chat_id);
             let media = media_from_content(&update.new_content);
@@ -394,6 +401,7 @@ pub fn record(shared: &Shared, client_id: i32, update: Update) {
                     .collect::<Vec<_>>()
             };
             let (kept_ids, expired) = (taken(true), taken(false));
+            crate::schedule::look_again(client_id, update.chat_id, &update.message_ids);
             kept.extend(changes);
             Some(LiveEvent::Deleted {
                 chat_id: chat(update.chat_id),
@@ -682,6 +690,15 @@ fn progress(file: &tdlib_rs::types::File) -> Option<LiveEvent> {
     )
 }
 
+/// What others edited and deleted since it was last saved.
+pub fn take_kept(shared: &Shared, client_id: i32) -> Vec<crate::history::Change> {
+    let mut queues = shared.live.lock().expect("live");
+    queues
+        .get_mut(&client_id)
+        .map(Queue::take_kept)
+        .unwrap_or_default()
+}
+
 /// Waits up to `POLL_WAIT` for updates, then returns everything queued.
 pub async fn poll(
     shared: &Shared,
@@ -781,7 +798,7 @@ pub async fn poll(
 
 /// Whether a TDLib message id is a scheduled message's (TDLib's
 /// `MessageId::SCHEDULED_MASK`).
-fn is_scheduled_id(id: i64) -> bool {
+pub(crate) fn is_scheduled_id(id: i64) -> bool {
     id & 4 != 0
 }
 
