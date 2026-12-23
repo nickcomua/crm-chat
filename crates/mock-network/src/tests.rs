@@ -4,13 +4,13 @@ use std::path::PathBuf;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use crm_chat_core::{
-    AuthStep, ChatKind, ChatPreview, Connection, Contact, Degrees, LiveEvent, LivePoint, MediaKind,
-    Message, NewLocation, PushAddress, Receipt, SendOptions, Sending,
+    AuthStep, ChatKind, ChatPreview, Connection, Contact, Degrees, LinkTarget, LiveEvent,
+    LivePoint, MediaKind, Message, NewLocation, PushAddress, Receipt, SendOptions, Sending,
 };
 use crm_chat_network::peer::{Conversation, Peer};
 use crm_chat_network::{
-    vocabulary, BrowserIdentity, Contacts, Keys, LiveLocations, Locations, LoginInput, LoginKind,
-    LoginMethod, Network, WindowLogin,
+    vocabulary, BrowserIdentity, Contacts, Joining, Keys, LiveLocations, Locations, LoginInput,
+    LoginKind, LoginMethod, Network, WindowLogin,
 };
 use serde_json::{json, Value};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
@@ -1443,6 +1443,25 @@ async fn posed(name: &str, pose: crm_chat_core::Network) -> MockNetwork {
     network.restore().await.expect("restored");
     let _ = network.updates(A, true).await.expect("first");
     network
+}
+
+#[tokio::test]
+async fn the_links_are_those_of_the_posed_network() {
+    use crm_chat_core::Network as N;
+    for pose in [N::Telegram, N::WhatsApp, N::Discord, N::Signal] {
+        let network = posed("links", pose).await;
+        let link = network.invite_link(A, "a:g").await.expect("a link");
+        let hosts = network.link_hosts();
+        let at = link.strip_prefix("https://").expect("a web link");
+        assert!(hosts.iter().any(|host| at.starts_with(host)), "{link}");
+        let opened = network.open_link(A, &link).await.expect("opened");
+        assert!(matches!(opened, LinkTarget::Invite { .. }), "{pose:?}");
+        let broken = network.invite_to("broken-link");
+        let opened = network.open_link(A, &broken).await.expect("opened");
+        assert!(matches!(opened, LinkTarget::Notice { .. }), "{pose:?}");
+        let other = network.open_link(A, "https://example.com/+x").await;
+        assert!(matches!(other, Ok(LinkTarget::External)), "{pose:?}");
+    }
 }
 
 /// Old id and message of the one event, a `Sent` or a `SendFailed`.
