@@ -1367,6 +1367,9 @@ impl Network for MockNetwork {
     fn mentions(&self) -> bool {
         self.has(v::MENTIONS)
     }
+    fn pictures_as_files(&self) -> bool {
+        self.has(v::PICTURE_FILES)
+    }
     fn formatting(&self) -> bool {
         self.has(v::FORMATTING)
     }

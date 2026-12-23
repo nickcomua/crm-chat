@@ -173,6 +173,7 @@
 //! | `ghost` | [`Network::ghost`] | yes |
 //! | `photos` | `MediaKind::Photo` in [`Network::sendable`] | yes |
 //! | `files` | `MediaKind::Document` in [`Network::sendable`] | yes |
+//! | `pictureFiles` | `files`, and [`Network::pictures_as_files`](crate::Network::pictures_as_files) | yes |
 //! | `voice` | `MediaKind::Voice` in [`Network::sendable`] | yes |
 //! | `roundVideo` | `MediaKind::VideoNote` in [`Network::sendable`] | yes |
 //! | `push` | [`Network::pushes`] | |
@@ -394,6 +395,9 @@ pub const GHOST: &str = "ghost";
 pub const HIDE_ONLINE: &str = "hideOnline";
 pub const PHOTOS: &str = "photos";
 pub const FILES: &str = "files";
+/// A photo or a video can go as a file, which is another thing there than a
+/// picture.
+pub const PICTURE_FILES: &str = "pictureFiles";
 pub const VOICE: &str = "voice";
 pub const ROUND_VIDEO: &str = "roundVideo";
 pub const PUSH: &str = "push";
@@ -632,6 +636,7 @@ pub const ALL: &[&str] = &[
     HIDE_ONLINE,
     PHOTOS,
     FILES,
+    PICTURE_FILES,
     VOICE,
     ROUND_VIDEO,
     PUSH,
@@ -675,6 +680,7 @@ pub const PAGE_FEATURES: &[&str] = &[
     SAVED_MESSAGES,
     PHOTOS,
     FILES,
+    PICTURE_FILES,
     VOICE,
     ROUND_VIDEO,
     AUTO_DELETE,
@@ -1127,6 +1133,10 @@ impl Capabilities {
             ),
             (PHOTOS, sendable.contains(&MediaKind::Photo)),
             (FILES, sendable.contains(&MediaKind::Document)),
+            (
+                PICTURE_FILES,
+                sendable.contains(&MediaKind::Document) && network.pictures_as_files(),
+            ),
             (VOICE, sendable.contains(&MediaKind::Voice)),
             (ROUND_VIDEO, sendable.contains(&MediaKind::VideoNote)),
             (PUSH, network.pushes()),
@@ -1242,10 +1252,10 @@ mod tests {
         let capabilities = Capabilities::of(&Bare::default());
         assert_eq!(
             capabilities.names().collect::<Vec<_>>(),
-            ["files", "ghost", "loginQr", "photos"]
+            ["files", "ghost", "loginQr", "photos", "pictureFiles"]
         );
         // The trait's own: a network that takes neither says so.
-        assert_eq!(capabilities.page_features(), ["photos", "files", "ghost"]);
+        assert_eq!(capabilities.page_features(), ["photos", "files", "pictureFiles", "ghost"]);
     }
 
     #[test]
