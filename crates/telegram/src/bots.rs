@@ -47,16 +47,11 @@ async fn username(user_id: i64, client_id: i32) -> String {
 }
 
 impl Client {
-    async fn known_chat(
-        &self,
-        id: &str,
-        chat_id: &str,
-    ) -> Result<(i32, types::Chat), String> {
+    async fn known_chat(&self, id: &str, chat_id: &str) -> Result<(i32, types::Chat), String> {
         let client_id = self.ready_client(id)?;
-        let enums::Chat::Chat(chat) =
-            functions::get_chat(chat_tdlib_id(id, chat_id)?, client_id)
-                .await
-                .map_err(public_error)?;
+        let enums::Chat::Chat(chat) = functions::get_chat(chat_tdlib_id(id, chat_id)?, client_id)
+            .await
+            .map_err(public_error)?;
         Ok((client_id, chat))
     }
 
@@ -75,13 +70,9 @@ impl Client {
                 .await
                 .map_err(public_error)?;
         let payload = extras::pressed(button, &found.content).ok_or(GONE)?;
-        let answer = functions::get_callback_query_answer(
-            td_chat_id,
-            td_message_id,
-            payload,
-            client_id,
-        )
-        .await;
+        let answer =
+            functions::get_callback_query_answer(td_chat_id, td_message_id, payload, client_id)
+                .await;
         match answer {
             Ok(enums::CallbackQueryAnswer::CallbackQueryAnswer(answer)) => Ok(ButtonAnswer {
                 text: answer.text,
@@ -161,12 +152,7 @@ impl Client {
         )
     }
 
-    pub async fn start_bot(
-        &self,
-        id: &str,
-        chat_id: &str,
-        start: &str,
-    ) -> Result<Message, String> {
+    pub async fn start_bot(&self, id: &str, chat_id: &str, start: &str) -> Result<Message, String> {
         let (client_id, chat) = self.known_chat(id, chat_id).await?;
         let bot = bot_of(&chat, client_id)
             .await

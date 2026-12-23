@@ -134,10 +134,7 @@ export const rosterUpdates = {
           roster.next,
         )
   },
-  ClickedRosterPerson: (
-    $: Step,
-    { who }: Of<'ClickedRosterPerson'>,
-  ): Step => {
+  ClickedRosterPerson: ($: Step, { who }: Of<'ClickedRosterPerson'>): Step => {
     const roster = Option.getOrUndefined($.model.roster)
     return roster === undefined || $.model.fixturePreview
       ? $
@@ -185,26 +182,24 @@ export const rosterDialog = (model: Model, h: Html.H<Message>) => {
             .class('m-0 flex min-h-0 list-none flex-col overflow-y-auto p-0')
             .children(
               ...people.map(({ who, at }, index) =>
-                h.li
-                  .key(`${who.id}/${index}`)
-                  .children(
-                    h.button
-                      .class(
-                        'flex w-full cursor-pointer items-baseline justify-between gap-3 rounded-lg border-0 bg-transparent px-2 py-2 text-left text-[15px] text-tg-text hover:bg-tg-hover disabled:cursor-default',
-                      )
-                      .attrs({ type: 'button' })
-                      // Some networks give only the name.
-                      .disabled(who.id === '')
-                      .on('click', Message.ClickedRosterPerson({ who }))
-                      .children(
-                        h.span
-                          .class('min-w-0 truncate')
-                          .children(...emojiText(who.name || 'Someone', h)),
-                        h.span
-                          .class('shrink-0 text-[13px] text-tg-muted')
-                          .children(when(at)),
-                      ),
-                  ),
+                h.li.key(`${who.id}/${index}`).children(
+                  h.button
+                    .class(
+                      'flex w-full cursor-pointer items-baseline justify-between gap-3 rounded-lg border-0 bg-transparent px-2 py-2 text-left text-[15px] text-tg-text hover:bg-tg-hover disabled:cursor-default',
+                    )
+                    .attrs({ type: 'button' })
+                    // Some networks give only the name.
+                    .disabled(who.id === '')
+                    .on('click', Message.ClickedRosterPerson({ who }))
+                    .children(
+                      h.span
+                        .class('min-w-0 truncate')
+                        .children(...emojiText(who.name || 'Someone', h)),
+                      h.span
+                        .class('shrink-0 text-[13px] text-tg-muted')
+                        .children(when(at)),
+                    ),
+                ),
               ),
             ),
           status === 'Loading'
@@ -212,10 +207,7 @@ export const rosterDialog = (model: Model, h: Html.H<Message>) => {
             : note !== ''
               ? h.p.class(quiet).attr('role', 'status').children(note)
               : people.length === 0
-                ? h.p
-                    .class(quiet)
-                    .attr('role', 'status')
-                    .children('Nobody yet')
+                ? h.p.class(quiet).attr('role', 'status').children('Nobody yet')
                 : null,
           h.div
             .class('mt-2 flex justify-end gap-1')

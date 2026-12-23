@@ -184,7 +184,9 @@ export const articleUpdates = (steps: ArticleSteps) => ({
             status: 'Loading' as const,
             toggled: [],
           }),
-        })).run(LoadArticle.make({ accountId: $.model.selectedAccountId, url })),
+        })).run(
+          LoadArticle.make({ accountId: $.model.selectedAccountId, url }),
+        ),
   ClickedWholeMessage: (
     $: Step,
     { chatId, messageId }: Of<'ClickedWholeMessage'>,
@@ -215,10 +217,7 @@ export const articleUpdates = (steps: ArticleSteps) => ({
     read($, steps, url, article),
   FailedArticle: ($: Step, { url, error }: Of<'FailedArticle'>): Step =>
     read($, steps, url, undefined, error),
-  ToggledArticlePart: (
-    $: Step,
-    { part }: Of<'ToggledArticlePart'>,
-  ): Step =>
+  ToggledArticlePart: ($: Step, { part }: Of<'ToggledArticlePart'>): Step =>
     evolveExtras($, state => ({
       ...state,
       reading: Option.map(state.reading, reading => ({
@@ -270,12 +269,7 @@ const words = (
   line: RichLine,
   h: Html.H<Message>,
 ): ReadonlyArray<View.Input<Message>> =>
-  richText(
-    line.text,
-    withLinks(line.text, line.entities),
-    customIn(model),
-    h,
-  )
+  richText(line.text, withLinks(line.text, line.entities), customIn(model), h)
 
 const HEADINGS = [
   'text-[26px] leading-tight',

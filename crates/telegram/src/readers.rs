@@ -19,19 +19,14 @@ fn read_at(date: &MessageReadDate) -> Result<i32, &'static str> {
         MessageReadDate::Unread => Ok(0),
         MessageReadDate::TooOld => Err("The message is too old: Telegram no longer says when"),
         MessageReadDate::UserPrivacyRestricted => Err("They hide when they read messages"),
-        MessageReadDate::MyPrivacyRestricted => Err(
-            "You hide your own last seen or read time, so Telegram does not show you theirs",
-        ),
+        MessageReadDate::MyPrivacyRestricted => {
+            Err("You hide your own last seen or read time, so Telegram does not show you theirs")
+        }
     }
 }
 
 impl Client {
-    pub async fn read_by(
-        &self,
-        id: &str,
-        chat_id: &str,
-        message: &str,
-    ) -> Result<ReadBy, String> {
+    pub async fn read_by(&self, id: &str, chat_id: &str, message: &str) -> Result<ReadBy, String> {
         let client_id = self.ready_client(id)?;
         let td_chat_id = chat_tdlib_id(id, chat_id)?;
         let td_message_id = message_id(message)?;

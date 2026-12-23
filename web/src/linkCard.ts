@@ -103,7 +103,11 @@ export const linkCardUpdates = {
   PausedAtLink: ($: Step, { key }: Of<'PausedAtLink'>): Step =>
     keyOf($.model) !== key
       ? $
-      : load($.evolve({ linkCard: () => ({ ...initialLinkCard, key }) }), key, {}),
+      : load(
+          $.evolve({ linkCard: () => ({ ...initialLinkCard, key }) }),
+          key,
+          {},
+        ),
   LoadedLinkCard: (
     $: Step,
     { key, choice, card }: Of<'LoadedLinkCard'>,
@@ -187,7 +191,10 @@ export const linkCardBar = (model: Model, chat: Chat, h: Html.H<Message>) => {
           h.div
             .class('truncate text-[14px] font-semibold text-tg-primary')
             .children(
-              ...emojiText(off ? 'No link preview' : (card.site ?? card.url), h),
+              ...emojiText(
+                off ? 'No link preview' : (card.site ?? card.url),
+                h,
+              ),
             ),
           h.div
             .class('truncate text-[14px] text-tg-muted')
@@ -217,7 +224,10 @@ export const linkCardBar = (model: Model, chat: Chat, h: Html.H<Message>) => {
             .class(
               'flex size-8 shrink-0 cursor-pointer items-center justify-center rounded-full border-0 bg-transparent text-tg-muted hover:bg-tg-hover',
             )
-            .attrs({ type: 'button', 'aria-label': 'Send without link preview' })
+            .attrs({
+              type: 'button',
+              'aria-label': 'Send without link preview',
+            })
             .on('click', Message.ChoseLinkCard({ choice: { off: true } }))
             .children(closeIcon(h)),
     )

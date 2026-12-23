@@ -634,7 +634,9 @@ export const sendMenu = (model: Model, h: Html.H<Message>) => {
         effects.length === 0
           ? null
           : h.div
-              .class('mx-[0.3rem] flex h-[2.75rem] items-center overflow-x-auto')
+              .class(
+                'mx-[0.3rem] flex h-[2.75rem] items-center overflow-x-auto',
+              )
               .attrs({ role: 'group', 'aria-label': 'Send with an effect' })
               .children(
                 ...effects.map(({ id, emoji }) =>

@@ -186,10 +186,9 @@ describe('while notifications are on', () => {
       const s = yield* Story.make(App, {})
       s.given(signedIn(false)).send(Message.ClickedChat({ id: 'ann:7' }))
       expect(argsOf(s, 'CloseChatNotifications')).toEqual([])
-      s.resolve(LoadPresence, quiet).resolve(LoadBots, Message.CompletedQuietly()).resolve(
-        LoadHistory,
-        Message.FailedHistory({ id: 'ann:7' }),
-      )
+      s.resolve(LoadPresence, quiet)
+        .resolve(LoadBots, Message.CompletedQuietly())
+        .resolve(LoadHistory, Message.FailedHistory({ id: 'ann:7' }))
     }).pipe(Effect.scoped, Effect.runSync)
   })
 })

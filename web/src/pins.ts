@@ -67,7 +67,9 @@ export const UnpinAll = Command.make(
   'UnpinAll',
   { args: { accountId: Schema.String, chatId: Schema.String } },
   ({ accountId, chatId }) =>
-    Effect.tryPromise(() => accountCall(accountId, 'unpin_all', { chatId })).pipe(
+    Effect.tryPromise(() =>
+      accountCall(accountId, 'unpin_all', { chatId }),
+    ).pipe(
       Effect.match({
         onSuccess: () => Message.UnpinnedAll({ chatId }),
         onFailure: error =>
@@ -120,9 +122,7 @@ const evolvePins = ($: Step, change: (state: PinsState) => PinsState): Step =>
 export const loadPins = ($: Step, chatId: string): Step =>
   $.model.fixturePreview || !canInChat($.model, chatId, 'manyPins')
     ? $
-    : $.run(
-        LoadPins.make({ accountId: accountIdOf($.model, chatId), chatId }),
-      )
+    : $.run(LoadPins.make({ accountId: accountIdOf($.model, chatId), chatId }))
 
 /** The pins of a chat as they are known. */
 const pinsOf = (model: Model, chatId: string): PinsState | undefined =>
@@ -179,8 +179,7 @@ export const pinUpdates = (steps: PinSteps) => ({
             ? Math.max(
                 0,
                 all.findIndex(
-                  line =>
-                    mine.at > 0 && line.id === mine.lines[mine.at]?.id,
+                  line => mine.at > 0 && line.id === mine.lines[mine.at]?.id,
                 ),
               )
             : mine.at,
@@ -473,35 +472,33 @@ export const pinDialogs = (model: Model, h: Html.H<Message>) => {
             .class('m-0 flex min-h-0 list-none flex-col overflow-y-auto p-0')
             .children(
               ...pins.lines.map(line =>
-                h.li
-                  .key(line.id ?? '')
-                  .children(
-                    h.button
-                      .class(
-                        'flex w-full cursor-pointer flex-col gap-0.5 rounded-lg border-0 bg-transparent px-2 py-2 text-left text-tg-text hover:bg-tg-hover',
-                      )
-                      .attrs({ type: 'button' })
-                      .on(
-                        'click',
-                        Message.ClickedPinnedRow({
-                          chatId,
-                          messageId: line.id ?? '',
-                        }),
-                      )
-                      .children(
-                        h.span
-                          .class('block w-full truncate text-[15px]')
-                          .children(...emojiText(previewText(line), h)),
-                        h.span
-                          .class('text-[13px] text-tg-muted')
-                          .children(
-                            ...emojiText(
-                              `${line.mine ? 'You' : (line.sender?.name ?? '')} ${line.time}`.trim(),
-                              h,
-                            ),
+                h.li.key(line.id ?? '').children(
+                  h.button
+                    .class(
+                      'flex w-full cursor-pointer flex-col gap-0.5 rounded-lg border-0 bg-transparent px-2 py-2 text-left text-tg-text hover:bg-tg-hover',
+                    )
+                    .attrs({ type: 'button' })
+                    .on(
+                      'click',
+                      Message.ClickedPinnedRow({
+                        chatId,
+                        messageId: line.id ?? '',
+                      }),
+                    )
+                    .children(
+                      h.span
+                        .class('block w-full truncate text-[15px]')
+                        .children(...emojiText(previewText(line), h)),
+                      h.span
+                        .class('text-[13px] text-tg-muted')
+                        .children(
+                          ...emojiText(
+                            `${line.mine ? 'You' : (line.sender?.name ?? '')} ${line.time}`.trim(),
+                            h,
                           ),
-                      ),
-                  ),
+                        ),
+                    ),
+                ),
               ),
             ),
           h.div

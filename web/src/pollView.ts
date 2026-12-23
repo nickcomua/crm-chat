@@ -57,7 +57,14 @@ import {
 } from './poll'
 import { emojiText, richText } from './richText'
 import { openGallery } from './stories'
-import { accountCall, desktopFailure, lineFrom, sendPoll, stopPoll, vote } from './telegram'
+import {
+  accountCall,
+  desktopFailure,
+  lineFrom,
+  sendPoll,
+  stopPoll,
+  vote,
+} from './telegram'
 
 type Step = Component.Step<Model, Message, never>
 type Of<T extends Message['_tag']> = Extract<Message, { readonly _tag: T }>
@@ -435,10 +442,7 @@ export const pollMoreUpdates = (steps: {
 }) => ({
   UpdatedPollAbout: ($: Step, { value }: Of<'UpdatedPollAbout'>): Step =>
     evolveDraft($, draft => ({ ...draft, about: value, error: '' })),
-  ChosePollPhoto: (
-    $: Step,
-    { index, files }: Of<'ChosePollPhoto'>,
-  ): Step =>
+  ChosePollPhoto: ($: Step, { index, files }: Of<'ChosePollPhoto'>): Step =>
     evolveDraft($, draft => {
       const file = files[0]
       if (index >= 0) {
@@ -487,7 +491,10 @@ export const pollMoreUpdates = (steps: {
     $.evolve({
       polls: polls => ({
         ...polls,
-        adding: Option.map(polls.adding, adding => ({ ...adding, text: value })),
+        adding: Option.map(polls.adding, adding => ({
+          ...adding,
+          text: value,
+        })),
       }),
     }),
   ClosedNewOption: ($: Step): Step =>
@@ -895,19 +902,17 @@ export const pollView = (
                   .key(String(option.id))
                   .class('flex w-full items-center gap-1')
                   .children(
-                    h.div
-                      .class('flex min-w-0 flex-1 flex-col')
-                      .children(
-                        row,
-                        option.by === undefined
-                          ? null
-                          : h.span
-                              .key('by')
-                              .class('pl-12 text-[13px] text-tg-muted')
-                              .children(
-                                ...emojiText(`Added by ${option.by.name}`, h),
-                              ),
-                      ),
+                    h.div.class('flex min-w-0 flex-1 flex-col').children(
+                      row,
+                      option.by === undefined
+                        ? null
+                        : h.span
+                            .key('by')
+                            .class('pl-12 text-[13px] text-tg-muted')
+                            .children(
+                              ...emojiText(`Added by ${option.by.name}`, h),
+                            ),
+                    ),
                     option.media === undefined
                       ? null
                       : pollPicture(
@@ -1204,15 +1209,17 @@ export const pollDialog = (model: Model, h: Html.H<Message>) => {
               : `You can add ${left} more option${left === 1 ? '' : 's'}.`,
           ),
         h.div.class('mt-3 flex flex-col').children(
-          ...rules.settings.filter(setting => setting !== 'open' || opens).map(setting =>
-            settingRow(
-              SETTING_LABEL[setting],
-              draft[setting],
-              (setting === 'multiple' || setting === 'open') && draft.quiz,
-              Message.ToggledPollSetting({ setting }),
-              h,
+          ...rules.settings
+            .filter(setting => setting !== 'open' || opens)
+            .map(setting =>
+              settingRow(
+                SETTING_LABEL[setting],
+                draft[setting],
+                (setting === 'multiple' || setting === 'open') && draft.quiz,
+                Message.ToggledPollSetting({ setting }),
+                h,
+              ),
             ),
-          ),
           rules.durations.length < 2
             ? null
             : h.label

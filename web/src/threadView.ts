@@ -12,9 +12,11 @@ import type { Html } from 'effect/ui/html'
 import { VirtualList } from 'effect/ui/kit'
 
 import { encryptedChat } from './accountTrouble'
+import { readHere } from './articleView'
 import { restoreOffer } from './backup'
 import { aboutBot, buttonsUnder } from './bots'
 import { bubbleClass, tailClass } from './bubble'
+import { extrasView } from './cardsView'
 import { turnOf } from './carriage'
 import type { Carriage } from './carriageSchema'
 import {
@@ -26,7 +28,6 @@ import {
   faceFor,
   hasOlder,
 } from './chatFace'
-import { extrasView } from './cardsView'
 import { contactsView } from './contactsView'
 import { effectMark } from './effects'
 import { onlyEmoji } from './emoji'
@@ -40,7 +41,6 @@ import {
   forwardIcon,
   pinIcon,
 } from './icons'
-import { readHere } from './articleView'
 import { linkMediaBlock } from './linkMediaView'
 import { linkPreviewCard } from './linkPreviewView'
 import { type Model, customEmojiShown, isServerId, loadedFile } from './main'
@@ -939,9 +939,9 @@ const rowView = (
                   tail && line.extras?.dice === undefined,
                   h,
                 )
-            : bigEmoji(line)
-              ? bigEmojiBubble(model, chat, line, h)
-              : textBubble(model, chat, line, first, tail, h)
+              : bigEmoji(line)
+                ? bigEmojiBubble(model, chat, line, h)
+                : textBubble(model, chat, line, first, tail, h)
   const bubble = h.div
     .class(
       bubbleClass(

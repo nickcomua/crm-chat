@@ -1054,19 +1054,16 @@ mod tests {
             hide_caption,
             silent: false,
         };
-        let (plain_how, hidden_how, only_how) = (how(false, false), how(true, true), how(false, true));
-        let plain = world
-            .0
-            .forward_how(A, "a:b", &ids, "a:b", &plain_how);
+        let (plain_how, hidden_how, only_how) =
+            (how(false, false), how(true, true), how(false, true));
+        let plain = world.0.forward_how(A, "a:b", &ids, "a:b", &plain_how);
         assert!(plain.await.expect("sent")[0].forward.is_some());
         let hidden = world.0.forward_how(A, "a:b", &ids, "a:b", &hidden_how);
         let hidden = hidden.await.expect("sent");
         assert!(hidden[0].forward.is_none() && hidden[0].text.is_empty());
         let file = hidden[0].media.as_ref().expect("a photo");
         assert_eq!(file.caption, "");
-        let only = world
-            .0
-            .forward_how(A, "a:b", &ids, "a:b", &only_how);
+        let only = world.0.forward_how(A, "a:b", &ids, "a:b", &only_how);
         assert!(only.await.is_err());
         // Another picture in the first one's place.
         let put = world

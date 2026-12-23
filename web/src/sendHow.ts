@@ -61,7 +61,10 @@ export const settledHow = (how: SendHow, offered: HowOffered): SendHow => {
 /** The timers to choose from, with their words. */
 export const timersOf = (
   offered: HowOffered,
-): ReadonlyArray<{ readonly value: SendHow['timer']; readonly label: string }> =>
+): ReadonlyArray<{
+  readonly value: SendHow['timer']
+  readonly label: string
+}> =>
   offered.once || offered.timer
     ? [
         { value: '', label: 'Keep in the chat' },

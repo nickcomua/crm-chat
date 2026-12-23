@@ -1468,14 +1468,16 @@ test('a notified chat opens once the page takes it from the app', () => {
       .send(Message.NotifiedChat())
       .resolve(TakeNotifiedChat, Message.ClickedChat({ id: 'first:1' }))
     expect(s.model.maybeOpenChatId).toEqual(Option.some('first:1'))
-    s.resolve(LoadPresence, quiet).resolve(LoadBots, Message.CompletedQuietly()).resolve(
-      LoadHistory,
-      Message.LoadedHistory({
-        id: 'first:1',
-        lines: [],
-        oldestId: '',
-        complete: true,
-      }),
-    )
+    s.resolve(LoadPresence, quiet)
+      .resolve(LoadBots, Message.CompletedQuietly())
+      .resolve(
+        LoadHistory,
+        Message.LoadedHistory({
+          id: 'first:1',
+          lines: [],
+          oldestId: '',
+          complete: true,
+        }),
+      )
   }).pipe(Effect.scoped, Effect.runSync)
 })

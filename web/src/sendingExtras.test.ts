@@ -77,9 +77,11 @@ test('the first link of a text is what its card is of', () => {
     'https://a.example/b',
   )
   expect(firstLink('no link, me@example.org')).toBeUndefined()
-  expect(
-    sendOptionsArg({ link: { off: true }, effect: '5' }),
-  ).toEqual({ silent: false, link: { off: true }, effect: '5' })
+  expect(sendOptionsArg({ link: { off: true }, effect: '5' })).toEqual({
+    silent: false,
+    link: { off: true },
+    effect: '5',
+  })
 })
 
 test('a link asks for its card, and an answer to an earlier choice is dropped', () => {
@@ -240,7 +242,15 @@ test('from the chat list, the words typed are looked for in every chat at once',
       .resolve(
         FindMessages,
         Message.LoadedFinder({
-          ask: { ...ask, chatId: '', scope: 'all', text: 'tea', kind: '' },
+          ask: {
+            accountId: 'a',
+            chatId: '',
+            scope: 'all',
+            text: 'tea',
+            kind: '',
+            after: '',
+            before: '',
+          },
           results: [{ chatId: 'a:1', line: line('2', 'tea') }],
           faces: [],
           note: '',

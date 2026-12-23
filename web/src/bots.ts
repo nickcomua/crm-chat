@@ -202,10 +202,7 @@ const isGroup = (model: Model, chatId: string): boolean =>
 
 /** The handlers, spread into `main.ts`'s update. */
 export const botUpdates = (steps: BotSteps) => ({
-  LoadedBots: (
-    $: Step,
-    { chatId, menu, keyboard }: Of<'LoadedBots'>,
-  ): Step =>
+  LoadedBots: ($: Step, { chatId, menu, keyboard }: Of<'LoadedBots'>): Step =>
     gotKeyboard(
       evolveExtras($, state => ({
         ...state,
@@ -281,10 +278,7 @@ export const botUpdates = (steps: BotSteps) => ({
     evolveExtras($, state => ({ ...state, leaving: Option.none() })),
   ClosedBotAlert: ($: Step): Step =>
     evolveExtras($, state => ({ ...state, alert: '' })),
-  ClickedKey: (
-    $: Step,
-    { chatId, row, place }: Of<'ClickedKey'>,
-  ): Step => {
+  ClickedKey: ($: Step, { chatId, row, place }: Of<'ClickedKey'>): Step => {
     const keyboard = $.model.extras.keyboards[chatId]
     const key = keyboard?.rows[row]?.[place]
     if (keyboard === undefined || key === undefined) {
@@ -395,10 +389,7 @@ export const botUpdates = (steps: BotSteps) => ({
         )
   },
   // Start is there again.
-  FailedStartBot: (
-    $: Step,
-    { chatId, error }: Of<'FailedStartBot'>,
-  ): Step => {
+  FailedStartBot: ($: Step, { chatId, error }: Of<'FailedStartBot'>): Step => {
     const menu = $.model.extras.menus[chatId]
     return evolveExtras($.evolve({ error }), state => ({
       ...state,

@@ -598,7 +598,7 @@ mod tests {
         assert_eq!(parse_link("https://t.me/telegram"), public("telegram"));
         assert_eq!(parse_link("t.me/durov/"), public("durov"));
         assert_eq!(
-            parse_link("https://t.me/TelegramTips?start=x"),
+            parse_link("https://t.me/TelegramTips?start=not%20a%20word"),
             public("TelegramTips")
         );
         assert_eq!(parse_link("https://t.me/s/telegram"), public("telegram"));
@@ -610,6 +610,17 @@ mod tests {
             parse_link("https://telegram.me/some_bot#top"),
             public("some_bot")
         );
+    }
+
+    #[test]
+    fn a_link_that_starts_a_bot_keeps_its_word() {
+        let bot = Some(ChatLink::Bot("some_bot".into(), "ref_1-a".into()));
+        for url in [
+            "https://t.me/some_bot?start=ref_1-a",
+            "tg://resolve?domain=some_bot&start=ref_1-a",
+        ] {
+            assert_eq!(parse_link(url), bot, "{url}");
+        }
     }
 
     #[test]

@@ -251,7 +251,10 @@ fn inside(blocks: &[PageBlock], depth: usize) -> Vec<Block> {
     if depth > DEEPEST {
         return vec![Block::Unknown];
     }
-    blocks.iter().map(|block| one_of(block, depth + 1)).collect()
+    blocks
+        .iter()
+        .map(|block| one_of(block, depth + 1))
+        .collect()
 }
 
 fn heading(level: u8, text: &RichText) -> Block {
@@ -276,9 +279,10 @@ fn one_of(block: &PageBlock, depth: usize) -> Block {
         PageBlock::Subtitle(block) => heading(2, &block.subtitle),
         PageBlock::Header(block) => heading(2, &block.header),
         PageBlock::Subheader(block) => heading(3, &block.subheader),
-        PageBlock::SectionHeading(block) => {
-            heading(u8::try_from(block.size.clamp(1, 6)).unwrap_or(6), &block.text)
-        }
+        PageBlock::SectionHeading(block) => heading(
+            u8::try_from(block.size.clamp(1, 6)).unwrap_or(6),
+            &block.text,
+        ),
         PageBlock::AuthorDate(block) => Block::Small {
             text: rich(&block.author),
             date: block.publish_date,
@@ -594,7 +598,10 @@ mod tests {
         let Block::List { items } = list else {
             panic!("no list");
         };
-        assert_eq!((items[0].label.as_str(), items[0].ticked), ("1.", Some(true)));
+        assert_eq!(
+            (items[0].label.as_str(), items[0].ticked),
+            ("1.", Some(true))
+        );
         assert_eq!(first_words(&items[0].blocks), "first");
         let table = block(serde_json::json!({
             "@type": "pageBlockTable", "caption": plain("Sizes"),

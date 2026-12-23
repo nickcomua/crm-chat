@@ -27,9 +27,7 @@ export const ReplaceMedia = Command.make(
     },
   },
   ({ accountId, chatId, before, file }) =>
-    Effect.tryPromise(() =>
-      replaceMedia(accountId, chatId, before, file),
-    ).pipe(
+    Effect.tryPromise(() => replaceMedia(accountId, chatId, before, file)).pipe(
       Effect.match({
         onSuccess: message =>
           Message.ReplacedMedia({ chatId, line: lineFrom(message) }),
@@ -99,10 +97,7 @@ export const replaceUpdates = (steps: ReplaceSteps) => ({
             }),
           )
   },
-  ReplacedMedia: (
-    $: Step,
-    { chatId, line }: Of<'ReplacedMedia'>,
-  ): Step =>
+  ReplacedMedia: ($: Step, { chatId, line }: Of<'ReplacedMedia'>): Step =>
     steps.loadAssets(
       settle($, chatId, line.id ?? '').evolve({
         faces: faces =>

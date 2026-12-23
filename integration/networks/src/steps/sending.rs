@@ -74,7 +74,11 @@ pub async fn b_sees(w: &mut World, a: Args, got: Got) -> Result<()> {
             );
             return super::features::b_has_the_bytes(w, Kind::Document, found).await;
         }
-        ensure!(media.kind == MediaKind::Photo, "it came as {:?}", media.kind);
+        ensure!(
+            media.kind == MediaKind::Photo,
+            "it came as {:?}",
+            media.kind
+        );
         match got {
             Got::File => {}
             Got::Covered => ensure!(media.spoiler, "it is not covered"),
@@ -441,10 +445,7 @@ pub async fn goes_to_today(w: &mut World, a: Args) -> Result<()> {
 }
 
 pub async fn is_at_today(w: &mut World, _: Args) -> Result<()> {
-    let found = w
-        .found
-        .as_ref()
-        .ok_or_else(|| anyhow!("A went nowhere"))?;
+    let found = w.found.as_ref().ok_or_else(|| anyhow!("A went nowhere"))?;
     let (_, first) = found.last().ok_or_else(|| anyhow!("no message"))?;
     ensure!(first.date >= today(), "it is of an earlier day");
     if let [(_, before), _] = found.as_slice() {

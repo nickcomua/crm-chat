@@ -218,8 +218,7 @@ export const forwardHandlers = (steps: ForwardSteps) => ({
     }),
   ChoseForwardHow: ($: Step, { how }: Of<'ChoseForwardHow'>): Step =>
     $.evolve({
-      forward: forward =>
-        Option.map(forward, current => ({ ...current, how })),
+      forward: forward => Option.map(forward, current => ({ ...current, how })),
     }),
   ChoseForwardChat: ($: Step, { chatId }: Of<'ChoseForwardChat'>): Step =>
     send($, [chatId], steps),

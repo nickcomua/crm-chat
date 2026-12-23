@@ -172,10 +172,7 @@ const anyDay = (): Pick<FinderAsk, 'after' | 'before'> => ({
 })
 
 export const finderUpdates = (steps: FinderSteps) => ({
-  ClickedFinder: (
-    $: Step,
-    { chatId, accountId }: Of<'ClickedFinder'>,
-  ): Step =>
+  ClickedFinder: ($: Step, { chatId, accountId }: Of<'ClickedFinder'>): Step =>
     // From the chat list the words are there: they are looked for at once.
     chatId === ''
       ? search($, {
@@ -300,10 +297,7 @@ export const finderUpdates = (steps: FinderSteps) => ({
           }),
         )
   },
-  FoundDay: (
-    $: Step,
-    { chatId, messageId, error }: Of<'FoundDay'>,
-  ): Step =>
+  FoundDay: ($: Step, { chatId, messageId, error }: Of<'FoundDay'>): Step =>
     !Option.contains($.model.maybeOpenChatId, chatId)
       ? $
       : messageId === undefined
@@ -508,29 +502,27 @@ export const finderDialog = (model: Model, h: Html.H<Message>) => {
                       .children('Show more'),
                   ),
           ),
-        h.div
-          .class('flex items-center justify-between gap-2')
-          .children(
-            h.span
-              .class('text-[14px] text-tg-muted')
-              .attr('role', 'status')
-              .children(
-                status === 'Loading'
-                  ? 'Searching…'
-                  : note !== ''
-                    ? note
-                    : status === 'Done' && results.length === 0
-                      ? 'Nothing found'
-                      : status === 'Done' && finder.next === undefined
-                        ? 'That is all'
-                        : '',
-              ),
-            h.button
-              .class(primaryButton)
-              .attrs({ type: 'button' })
-              .on('click', Message.ClosedFinder())
-              .children('Close'),
-          ),
+        h.div.class('flex items-center justify-between gap-2').children(
+          h.span
+            .class('text-[14px] text-tg-muted')
+            .attr('role', 'status')
+            .children(
+              status === 'Loading'
+                ? 'Searching…'
+                : note !== ''
+                  ? note
+                  : status === 'Done' && results.length === 0
+                    ? 'Nothing found'
+                    : status === 'Done' && finder.next === undefined
+                      ? 'That is all'
+                      : '',
+            ),
+          h.button
+            .class(primaryButton)
+            .attrs({ type: 'button' })
+            .on('click', Message.ClosedFinder())
+            .children('Close'),
+        ),
       ),
   )
 }

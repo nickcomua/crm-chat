@@ -1829,7 +1829,13 @@ export const chatShell = (model: Model, h: Html.H<Message>) => {
                     // the composer's place (join.ts).
                     joinBar(model, chat, h) ??
                       // A bot not started yet: Start (bots.ts).
-                      startBar(model, chat, composerRowClass, composerClass, h) ??
+                      startBar(
+                        model,
+                        chat,
+                        composerRowClass,
+                        composerClass,
+                        h,
+                      ) ??
                       (closed
                         ? h.div
                             .key('composer')

@@ -344,8 +344,7 @@ export const hasAddress = (url: string | undefined): boolean =>
  * address, and not the MP4 Telegram makes of a GIF, which plays as a video.
  */
 export const takesPicked = (url: string | undefined, media: Media): boolean =>
-  !hasAddress(url) &&
-  (media.kind !== 'animation' || media.mime === 'image/gif')
+  !hasAddress(url) && (media.kind !== 'animation' || media.mime === 'image/gif')
 
 /** What the page's own message shows goes on showing in the network's. */
 const withPictures = (

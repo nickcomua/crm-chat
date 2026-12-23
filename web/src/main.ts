@@ -53,17 +53,17 @@ import {
 import { ActivityState, noActivity, received } from './activity'
 import { AddressBookState, initialAddressBook } from './addressBookState'
 import * as AddressBook from './addressBookView'
+import { mediaOf } from './articleSchema'
+import * as Articles from './articleView'
 import { AttachMenuState } from './attach'
 import * as Attach from './attachMenu'
 import { PlayAudio } from './audioPlayer'
-import * as Articles from './articleView'
-import { mediaOf } from './articleSchema'
 import * as Backup from './backup'
-import * as Bots from './bots'
-import * as Cards from './cardsView'
 import { BackupDialog, BackupState } from './backupSchema'
+import * as Bots from './bots'
 import { CameraState } from './camera'
 import * as Camera from './cameraView'
+import * as Cards from './cardsView'
 import * as Carriage from './carriage'
 import { CarrierStates } from './carriageSchema'
 import * as Clone from './cloneLogin'
@@ -74,10 +74,10 @@ import { countryByIso, defaultCountryIso, dialFor } from './countries'
 import * as Deleted from './deleted'
 import { deletedPanel } from './deletedView'
 import * as Details from './details'
-import * as Effects from './effects'
-import { type Extras, ExtrasState, initialExtras } from './extrasSchema'
 import { diag } from './diag'
 import * as Duplicates from './duplicates'
+import * as Effects from './effects'
+import { type Extras, ExtrasState, initialExtras } from './extrasSchema'
 import { filesIn } from './filesIn'
 import { finderBack, finderDialog, finderUpdates } from './finder'
 import { Finder } from './finderSchema'
@@ -86,17 +86,17 @@ import { moonIcon, sunIcon } from './icons'
 import * as Join from './join'
 import { InviteDialog, Membership, Requests, noRequests } from './joinLink'
 import * as Later from './later'
+import { readSnoozes } from './laterClient'
+import { LaterState, initialLater } from './laterState'
+import { LibraryState, initialLibrary } from './library'
+import * as Library from './libraryUpdates'
+import { libraryDialog } from './libraryView'
 import {
   linkCardSubscriptions,
   linkCardUpdates,
   withLinkChoice,
 } from './linkCard'
 import { LinkCardState, initialLinkCard } from './linkCardSchema'
-import { readSnoozes } from './laterClient'
-import { LaterState, initialLater } from './laterState'
-import { LibraryState, initialLibrary } from './library'
-import * as Library from './libraryUpdates'
-import { libraryDialog } from './libraryView'
 import {
   LinkMediaState,
   initialLinkMedia,
@@ -163,8 +163,8 @@ import { rosterDialog, rosterUpdates } from './roster'
 import { Roster } from './rosterSchema'
 import * as Scheduling from './schedule'
 import { ScheduleState, initialSchedule } from './scheduled'
-import { SendOptions } from './sendOptions'
 import { type SendHow, plainHow } from './sendHow'
+import { SendOptions } from './sendOptions'
 import { SendPreviewState, batchesOf } from './sendPreview'
 import * as SendPreview from './sendPreviewView'
 import * as SenderSearch from './senderSearch'
@@ -2092,8 +2092,7 @@ const sendFiles = (
   batches += 1
   const batch = String(batches)
   // As a file: whatever it is, its bytes go as they are.
-  const kindOf = (file: File) =>
-    how.asFile ? 'document' : kindForFile(file)
+  const kindOf = (file: File) => (how.asFile ? 'document' : kindForFile(file))
   const parts = batchesOf(files, {
     // What goes away after a look goes alone: no album does.
     albums: canHere(model, 'albums') && how.timer === '',
@@ -3990,7 +3989,8 @@ export const update = AppDef.update({
   ...OwnBio.ownBioUpdates,
   // Bots' buttons, keyboards and commands (bots.ts).
   ...Bots.botUpdates({
-    send: (step, chatId, text, replyTo) => sendText(step, chatId, text, replyTo),
+    send: (step, chatId, text, replyTo) =>
+      sendText(step, chatId, text, replyTo),
   }),
   // Cards and checklists (cardsView.ts), effects (effects.ts), long posts
   // (articleView.ts).

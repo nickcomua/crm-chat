@@ -35,10 +35,7 @@ const unreadable = () => new Error('REQUEST_FAILED')
 
 /** `value` as `schema`, or a failed request. */
 const readAs = <A>(schema: Schema.Codec<A, unknown>, value: unknown): A =>
-  Option.getOrThrowWith(
-    Schema.decodeUnknownOption(schema)(value),
-    unreadable,
-  )
+  Option.getOrThrowWith(Schema.decodeUnknownOption(schema)(value), unreadable)
 
 // Sending messages on.
 

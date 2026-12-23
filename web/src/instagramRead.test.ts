@@ -178,7 +178,10 @@ describe('an Instagram chat left unread says why', () => {
       ).send(Message.ClickedChat({ id: 'tg:1' }))
       expect(pendingArgs(s, 'MarkRead')).toEqual([])
       expect(pendingArgs(s, 'NoteReadSkipped')).toEqual([])
-      s.resolve(LoadPresence, quiet).resolve(LoadBots, Message.CompletedQuietly())
+      s.resolve(LoadPresence, quiet).resolve(
+        LoadBots,
+        Message.CompletedQuietly(),
+      )
     }).pipe(Effect.scoped, Effect.runSync)
   })
 })

@@ -239,10 +239,9 @@ test('a link that came for another account gets its button on opening', () => {
       RecogniseLinks,
       Message.RecognisedLinks({ urls: [SHORT], sites: ['youTube'] }),
     )
-    s.resolve(LoadPresence, Message.CompletedQuietly()).resolve(LoadBots, Message.CompletedQuietly()).resolve(
-      MarkRead,
-      Message.CompletedQuietly(),
-    )
+    s.resolve(LoadPresence, Message.CompletedQuietly())
+      .resolve(LoadBots, Message.CompletedQuietly())
+      .resolve(MarkRead, Message.CompletedQuietly())
   }).pipe(Effect.scoped, Effect.runSync)
 })
 

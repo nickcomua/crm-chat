@@ -12,10 +12,7 @@ import { Command, type Component, Mount, type View } from 'effect/ui'
 import type { Html } from 'effect/ui/html'
 
 import type { BigEmoji, ChatLine } from './chatFace'
-import {
-  BigEmoji as Animation,
-  fileKey,
-} from './chatFace'
+import { BigEmoji as Animation, fileKey } from './chatFace'
 import { type Dice, type ExtrasState, MessageEffect } from './extrasSchema'
 import { PlayLottie, isLottie } from './lottie'
 import type { Model } from './main'
@@ -28,10 +25,8 @@ import { silent } from './webKitGtk'
 type Step = Component.Step<Model, Message, never>
 type Of<T extends Message['_tag']> = Extract<Message, { readonly _tag: T }>
 
-const evolve = (
-  $: Step,
-  change: (state: ExtrasState) => ExtrasState,
-): Step => $.evolve({ extras: change })
+const evolve = ($: Step, change: (state: ExtrasState) => ExtrasState): Step =>
+  $.evolve({ extras: change })
 
 const effectKey = (accountId: string, effect: string): string =>
   `${accountId}/${effect}`
@@ -160,10 +155,7 @@ export const playReaction = ($: Step, chatId: string, emoji: string): Step =>
       )
 
 export const effectUpdates = (steps: EffectSteps) => ({
-  LoadedEffects: (
-    $: Step,
-    { accountId, effects }: Of<'LoadedEffects'>,
-  ): Step =>
+  LoadedEffects: ($: Step, { accountId, effects }: Of<'LoadedEffects'>): Step =>
     evolve($, state => ({
       ...state,
       offered: {
@@ -294,7 +286,9 @@ export const diceView = (
     .attrs({
       role: 'img',
       'aria-label':
-        dice.value === 0 ? `${dice.emoji} rolling` : `${dice.emoji} ${dice.value}`,
+        dice.value === 0
+          ? `${dice.emoji} rolling`
+          : `${dice.emoji} ${dice.value}`,
     })
     .children(
       ...(here
@@ -326,7 +320,8 @@ export const effectMark = (
   if (effect === undefined || !canInChat(model, chatId, 'messageEffects')) {
     return null
   }
-  const known = model.extras.effects[effectKey(accountIdOf(model, chatId), effect)]
+  const known =
+    model.extras.effects[effectKey(accountIdOf(model, chatId), effect)]
   return h.button
     .key('effect')
     .class(
@@ -358,7 +353,12 @@ export const effectOverlay = (model: Model, h: Html.H<Message>) =>
               h.div
                 .class('relative size-[min(24rem,80vmin)]')
                 .children(
-                  once(src, animation.mime, Message.FinishedEffect({ nonce }), h),
+                  once(
+                    src,
+                    animation.mime,
+                    Message.FinishedEffect({ nonce }),
+                    h,
+                  ),
                 ),
             )
     },

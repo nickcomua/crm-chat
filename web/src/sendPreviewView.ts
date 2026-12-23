@@ -320,12 +320,7 @@ const row = (item: SendItem, h: Html.H<Message>) =>
       remove(item, h, 'bg-transparent text-tg-muted hover:bg-tg-hover'),
     )
 
-const check = (
-  label: string,
-  on: boolean,
-  how: SendHow,
-  h: Html.H<Message>,
-) =>
+const check = (label: string, on: boolean, how: SendHow, h: Html.H<Message>) =>
   h.label
     .key(label)
     .class('flex cursor-pointer items-center gap-2 py-1 text-[15px]')

@@ -1380,8 +1380,10 @@ export const sendAlbum = async (
   known: Pick<Known, 'batch' | 'covered'> = {},
 ): Promise<Array<TdMessage>> =>
   messagesFrom(
-    await inOrder(known.batch, albumOf(id, files, caption, replyTo, known), uploads =>
-      accountCall(id, 'send_album', { chatId, uploads }),
+    await inOrder(
+      known.batch,
+      albumOf(id, files, caption, replyTo, known),
+      uploads => accountCall(id, 'send_album', { chatId, uploads }),
     ),
   )
 

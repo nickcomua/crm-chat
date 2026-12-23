@@ -339,7 +339,10 @@ test('a chat in a list is not asked about; a private chat never is', () => {
       )
     expect(pendingArgs(s, 'LoadMembership')).toEqual([])
     s.resolve(LoadHistory, loaded('a:7'))
-    s.resolve(LoadPresence, Message.CompletedQuietly()).resolve(LoadBots, Message.CompletedQuietly())
+    s.resolve(LoadPresence, Message.CompletedQuietly()).resolve(
+      LoadBots,
+      Message.CompletedQuietly(),
+    )
   }).pipe(Effect.scoped, Effect.runSync)
 })
 

@@ -61,10 +61,9 @@ pub(crate) fn thrown(text: &str) -> Option<&'static str> {
 
 /// A message's extras as they are now, with the names in them.
 pub(crate) async fn now(chat_id: i64, message_id: i64, client_id: i32) -> Option<Box<Extras>> {
-    let enums::Message::Message(message) =
-        functions::get_message(chat_id, message_id, client_id)
-            .await
-            .ok()?;
+    let enums::Message::Message(message) = functions::get_message(chat_id, message_id, client_id)
+        .await
+        .ok()?;
     let mut extras = extras_of(&message)?;
     name(&mut extras, &mut Names::default(), client_id).await;
     Some(extras)
@@ -167,16 +166,18 @@ fn buttons_of(markup: Option<&ReplyMarkup>) -> Vec<Vec<MessageButton>> {
 /// this content.
 pub(crate) fn pressed(id: &str, content: &MessageContent) -> Option<CallbackQueryPayload> {
     if let Some(data) = id.strip_prefix("d:") {
-        return Some(CallbackQueryPayload::Data(types::CallbackQueryPayloadData {
-            data: data.to_owned(),
-        }));
+        return Some(CallbackQueryPayload::Data(
+            types::CallbackQueryPayloadData {
+                data: data.to_owned(),
+            },
+        ));
     }
     match content {
-        MessageContent::MessageGame(game) if id == "g" => {
-            Some(CallbackQueryPayload::Game(types::CallbackQueryPayloadGame {
+        MessageContent::MessageGame(game) if id == "g" => Some(CallbackQueryPayload::Game(
+            types::CallbackQueryPayloadGame {
                 game_short_name: game.game.short_name.clone(),
-            }))
-        }
+            },
+        )),
         _ => None,
     }
 }
@@ -535,17 +536,15 @@ fn card_of(content: &MessageContent) -> Option<Card> {
             }
         }
         C::MessagePaidMedia(message) => {
-            let kept = message.media.iter().any(|media| {
-                matches!(media, PaidMedia::Preview(_) | PaidMedia::Unsupported)
-            });
+            let kept = message
+                .media
+                .iter()
+                .any(|media| matches!(media, PaidMedia::Preview(_) | PaidMedia::Unsupported));
             Card {
                 text: message.caption.text.clone(),
                 media: message.media.iter().filter_map(paid).collect(),
                 locked: if kept {
-                    format!(
-                        "{} to unlock. {NOT_PAID_HERE}.",
-                        stars(message.star_count)
-                    )
+                    format!("{} to unlock. {NOT_PAID_HERE}.", stars(message.star_count))
                 } else {
                     String::new()
                 },
@@ -948,7 +947,10 @@ mod tests {
                 "others_can_mark_tasks_as_done": true, "can_mark_tasks_as_done": false }
         }));
         let found = checklist_of(&list).expect("a checklist");
-        assert_eq!(found.tasks[0].by.as_ref().map(|by| by.id.as_str()), Some("user:7"));
+        assert_eq!(
+            found.tasks[0].by.as_ref().map(|by| by.id.as_str()),
+            Some("user:7")
+        );
         assert!(found.tasks[0].done && !found.tasks[1].done);
         assert!(found.can_add && !found.can_mark);
         assert_eq!(label(&list), "Checklist: Trip");
@@ -973,9 +975,11 @@ mod tests {
         let text = MessageContent::MessageUnsupported;
         assert_eq!(
             pressed(&rows[0][0].id, &text),
-            Some(CallbackQueryPayload::Data(types::CallbackQueryPayloadData {
-                data: "eWVz".into()
-            }))
+            Some(CallbackQueryPayload::Data(
+                types::CallbackQueryPayloadData {
+                    data: "eWVz".into()
+                }
+            ))
         );
         assert_eq!(pressed(&rows[0][1].id, &text), None);
         assert_eq!(pressed("g", &text), None);
