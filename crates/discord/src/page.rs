@@ -29,7 +29,7 @@ use crm_chat_core::{
     Account, Activity, AuthStep, BioRule, BioText, Chat, ChatActivity, ChatKind, ChatPreview,
     Connection, Entity, ForumTopic, Forward, ForwardOrigin, LinkPreview, LiveEvent, Media,
     MediaKind, Message, MessageActions, Network, NewPoll, Person, PersonAction, PhotoPage, Poll,
-    Reaction, Receipt, Relation, Reply, Sender, TopicInfo, TopicPage, Upload,
+    Reaction, Receipt, Relation, Reply, Sender, ServiceEvent, TopicInfo, TopicPage, Upload,
 };
 use crm_chat_network::outbox::{Attempt, Outbox};
 use crm_chat_network::pace::{self, wall_clock, Clock, Pacer};
@@ -113,6 +113,8 @@ struct CachedMessageMeta {
     text: String,
     /// The GIF it is, for keeping it.
     gif: Option<crate::gifs::Gif>,
+    /// It tells what happened: there is nothing to edit.
+    told: bool,
 }
 
 /// The most files a Discord message holds.
@@ -161,6 +163,8 @@ struct UnreadCount {
 }
 
 struct AccountInner {
+    /// This account's user id.
+    me: String,
     connection: Connection,
     /// What the person has to know (`LiveEvent::Trouble`), and Discord's
     /// page for it; empty when there is nothing.
@@ -202,6 +206,7 @@ struct AccountInner {
 impl AccountInner {
     fn new(drafts: BTreeMap<String, String>) -> Self {
         Self {
+            me: String::new(),
             connection: Connection::Ready,
             trouble: Default::default(),
             events: VecDeque::new(),
@@ -355,6 +360,7 @@ impl AccountInner {
                 files,
                 text: String::new(),
                 gif: None,
+                told: false,
             },
         );
     }
@@ -607,6 +613,7 @@ impl AccountRuntime {
         let logged_out = tokio::fs::metadata(dir.join(LOGGED_OUT_FILE)).await.is_ok();
         let drafts = load_drafts(&dir).await;
         let mut inner = AccountInner::new(drafts);
+        inner.me.clone_from(&session.user_id);
         inner.kept_chats = load_chats(&dir).await;
         inner.unread = load_unread(&dir).await;
         inner.kept_unread.clone_from(&inner.unread);
@@ -1325,6 +1332,16 @@ impl AccountRuntime {
                     let mut preview = convert_preview(&self.id, chat, &mut inner);
                     preview.thread = thread;
                     emitted.push(LiveEvent::Preview { preview });
+                } else {
+                    // Left or closed, perhaps on another device: off the list.
+                    let mut inner = self.inner.lock().expect("discord account lock");
+                    let kept = inner.kept_chats.iter().position(|c| c.id == raw_chat_id);
+                    if let Some(at) = kept {
+                        let gone = inner.kept_chats.remove(at);
+                        let mut preview = convert_preview(&self.id, &gone, &mut inner);
+                        preview.order = "0".into();
+                        emitted.push(LiveEvent::Preview { preview });
+                    }
                 }
             }
         }
@@ -2099,6 +2116,7 @@ fn convert_message(
     inner.record_message_meta(&msg.id, msg.outgoing, reactions.clone(), ids);
     if let Some(meta) = inner.message_meta.get_mut(&msg.id) {
         meta.text.clone_from(&msg.text);
+        meta.told = msg.service.is_some();
         meta.gif = files.first().filter(|_| gif).map(|file| crate::gifs::Gif {
             id: String::new(),
             url: msg.text.trim().to_owned(),
@@ -2119,7 +2137,22 @@ fn convert_message(
         quoted: false,
     });
 
-    let first = Message {
+    let mut service = msg.service.clone();
+    if let Some(ServiceEvent::Added { who } | ServiceEvent::Removed { who }) = &mut service {
+        let names = inner.names.read().expect("names lock");
+        for person in who {
+            let id = person.id.trim_start_matches("user:");
+            if let Some(name) = names.people.get(id) {
+                person.name.clone_from(name);
+            }
+        }
+    }
+    let text = match &msg.unshown {
+        Some(kind) if text.is_empty() => kind.clone(),
+        _ => text,
+    };
+
+    let mut first = Message {
         id: msg.id.clone(),
         text,
         entities,
@@ -2161,7 +2194,10 @@ fn convert_message(
         link_preview,
         link_media: None,
         carriage: None,
+        service,
+        unshown: msg.unshown.clone(),
     };
+    first.tell(&format!("user:{}", inner.me));
     let mut parts = Vec::with_capacity(files.len().max(1));
     for (at, file) in files.iter().enumerate().skip(1) {
         parts.push(Message {
@@ -3364,16 +3400,15 @@ impl Accounts {
     ) -> Result<MessageActions, String> {
         let rt = self.active(id).await?;
         let target = rt.resolve_target(chat_id)?;
-        let outgoing = {
+        let (outgoing, told) = {
             let inner = rt.inner.lock().expect("discord account lock");
-            inner
-                .message_meta
-                .get(base_id(message_id))
-                .is_some_and(|m| m.outgoing)
+            let meta = inner.message_meta.get(base_id(message_id));
+            meta.map(|meta| (meta.outgoing, meta.told))
+                .unwrap_or_default()
         };
         Ok(MessageActions {
             // The text is with the first file.
-            can_edit: outgoing && base_id(message_id) == message_id,
+            can_edit: outgoing && !told && base_id(message_id) == message_id,
             can_delete_for_all: outgoing
                 || (target.forum_topic.is_some() && rt.may(chat_id, right::MANAGE_MESSAGES).await),
             can_delete_for_self: false,
@@ -4592,6 +4627,8 @@ mod tests {
             poll: None,
             embeds: Vec::new(),
             named: Vec::new(),
+            service: None,
+            unshown: None,
         };
 
         let core = convert_message(&msg, None, &mut inner).remove(0);
@@ -4673,6 +4710,8 @@ mod tests {
             poll: None,
             embeds: Vec::new(),
             named: Vec::new(),
+            service: None,
+            unshown: None,
         }
     }
 

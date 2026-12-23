@@ -897,6 +897,7 @@ async fn handle_dispatch(
                         | twilight_model::channel::ChannelType::Group
                 ) {
                     state.write().await.dialogs_and_groups.remove(&ch.id);
+                    let _ = event_tx.send(LiveEvent::Row { chat_id: ch.id });
                 }
             }
         }
@@ -949,6 +950,9 @@ async fn handle_dispatch(
             if data["unavailable"] != true {
                 if let Some(server) = data["id"].as_str() {
                     state.write().await.forget_server(server);
+                    let _ = event_tx.send(LiveEvent::Row {
+                        chat_id: server.to_owned(),
+                    });
                 }
             }
         }

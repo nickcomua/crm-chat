@@ -521,6 +521,9 @@ impl Network for Everything {
     fn sends_silently(&self) -> bool {
         true
     }
+    fn tells_service(&self) -> bool {
+        true
+    }
     fn ghost(&self) -> bool {
         true
     }

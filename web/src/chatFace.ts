@@ -169,6 +169,12 @@ export const ForwardInfo = Schema.Struct({
 })
 export type ForwardInfo = typeof ForwardInfo.Type
 
+/** What a service line tells; the page only needs the pinned message's id. */
+export const ServiceEvent = Schema.Struct({
+  _tag: Schema.String,
+  messageId: Schema.optional(Schema.String),
+})
+
 export const ChatLine = Schema.Struct({
   // Telegram message id; absent in fixtures. Keys the thread's virtual list.
   id: Schema.optional(Schema.String),
@@ -226,6 +232,12 @@ export const ChatLine = Schema.Struct({
   linkMedia: Schema.optional(LinkMedia),
   // The way it went, where the network has more than one (carriage.ts).
   carriage: Schema.optional(Carriage),
+  // What happened in the chat rather than what somebody wrote: a grey line
+  // with `text` as its words (crates/core's `ServiceEvent`).
+  service: Schema.optional(ServiceEvent),
+  // The name of a kind of message the client cannot show yet; `text` is
+  // what it says besides, or the name again.
+  unshown: Schema.optional(Schema.String),
 })
 export type ChatLine = typeof ChatLine.Type
 

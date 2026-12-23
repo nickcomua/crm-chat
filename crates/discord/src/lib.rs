@@ -35,6 +35,7 @@ pub mod requests;
 pub mod rest;
 pub mod rules;
 pub mod server;
+pub mod service;
 pub mod session;
 pub mod settings;
 pub mod snowflake;

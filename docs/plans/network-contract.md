@@ -356,8 +356,9 @@ Accessor, then trait, then name. The names in **bold** are the page's
 | `quick_react` | `QuickReaction` (the double tap's, kept with the account; the page keeps one where a network has none) | **`quickReaction`** |
 | `streaming` | `Streaming` (`file_piece`, `stop_streaming`, `video_qualities`) | **`streaming`** |
 | `gifs` | `Gifs` (saved ones, searching, sending) | **`gifs`** |
+| `own_names` | `OwnNames` (one's own name in one group) | **`ownNames`** |
 
-The last seven are in `crates/network/src/chat_view.rs`. Every shell calls
+`name_people` to `gifs` are in `crates/network/src/chat_view.rs`. Every shell calls
 them, and `quick_reaction` and the like, through
 `crates/network/src/calls.rs`: one table from a command's name to the
 trait's method, so a new one needs no arm in each shell.
@@ -365,6 +366,8 @@ trait's method, so a new one needs no arm in each shell.
 Some names come from behaviours rather than traits:
 
 - **`silent`** from `sends_silently`.
+- `serviceLines` from `tells_service`: what happened in a chat is among its
+  messages, as grey lines.
 - **`ghost`** from `ghost`.
 - **`voice`** when `MediaKind::Voice` is in `sendable`.
 - **`roundVideo`** when `MediaKind::VideoNote` is in `sendable`.
@@ -375,6 +378,11 @@ Some names come from behaviours rather than traits:
   message (`SendOptions::quote`).
 - **`replyElsewhere`** from `replies_elsewhere`: a reply may go to another
   chat (`SendOptions::reply_chat` is the answered message's).
+
+Where a network has no `scheduled`, the page offers **Send later** instead:
+the app itself keeps the text and sends it at its time
+(`crates/core/src/later.rs`, `desktop/src/later.rs`), and says that it must be
+running then. One more than ten minutes late is not sent, and said so.
 
 `Capabilities::page_features()` gives the network's row of `featuresOf`,
 in the page's order. A test reads `web/src/networks.ts` and checks that

@@ -218,6 +218,12 @@ pub struct Message {
     /// Whom the text names, by user id, as far as Discord says.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub named: Vec<(String, String)>,
+    /// What happened, where it is not something somebody wrote.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub service: Option<crm_chat_core::ServiceEvent>,
+    /// The name of a kind of message not shown yet.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub unshown: Option<String>,
 }
 
 /// A page of messages returned by [`crate::Client::history`], newest first.
@@ -529,8 +535,13 @@ pub fn message_from_wire(
         .reference
         .as_ref()
         .is_some_and(|reference| reference.kind == MessageReferenceType::Forward);
-    let mut text = wire.content.clone();
-    let mut embeds = wire.embeds.clone();
+    let service = crate::service::event_of(wire, self_user_id);
+    // What a grey line has besides is in its words.
+    let (mut text, mut embeds) = if service.is_some() {
+        Default::default()
+    } else {
+        (wire.content.clone(), wire.embeds.clone())
+    };
     let mut named: Vec<(String, String)> = wire.mentions.iter().map(name_of).collect();
     if let Some(shot) = wire.message_snapshots.first().map(|shot| &shot.message) {
         let is_voice = shot
@@ -552,7 +563,7 @@ pub fn message_from_wire(
     let reply = wire
         .reference
         .as_ref()
-        .filter(|_| !forwarded)
+        .filter(|_| !forwarded && service.is_none())
         .and_then(|reference| {
             let ref_msg_id = reference.message_id?.get().to_string();
             let ref_target_id = reference.channel_id.map(|c| c.get().to_string());
@@ -596,6 +607,8 @@ pub fn message_from_wire(
         }),
         embeds,
         named,
+        service,
+        unshown: crate::service::unshown(wire),
     }
 }
 
@@ -1425,6 +1438,8 @@ mod tests {
             poll: None,
             embeds: Vec::new(),
             named: Vec::new(),
+            service: None,
+            unshown: None,
         });
         assert!(cache.forum_topics("200")[0].unread);
         assert!(cache.forums.get("200").unwrap().unread);

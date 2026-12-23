@@ -224,6 +224,7 @@ pub mod poses;
 mod quiet;
 pub mod samples;
 mod speech;
+mod service;
 mod stories;
 mod world;
 

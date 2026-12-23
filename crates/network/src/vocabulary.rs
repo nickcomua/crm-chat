@@ -89,6 +89,7 @@
 //! | `quoteReplies` | [`Network::quotes_parts`] | yes |
 //! | `replyElsewhere` | [`Network::replies_elsewhere`] | yes |
 //! | `silent` | [`Network::sends_silently`] | yes |
+//! | `serviceLines` | [`Network::tells_service`] | no |
 //! | `ghost` | [`Network::ghost`] | yes |
 //! | `photos` | `MediaKind::Photo` in [`Network::sendable`] | yes |
 //! | `files` | `MediaKind::Document` in [`Network::sendable`] | yes |
@@ -218,6 +219,7 @@ pub const GIFS: &str = "gifs";
 pub const QUOTE_REPLIES: &str = "quoteReplies";
 pub const REPLY_ELSEWHERE: &str = "replyElsewhere";
 pub const SILENT: &str = "silent";
+pub const SERVICE_LINES: &str = "serviceLines";
 pub const GHOST: &str = "ghost";
 pub const PHOTOS: &str = "photos";
 pub const FILES: &str = "files";
@@ -284,7 +286,7 @@ pub const TEST_ONLY: [&str; 10] = [
 ];
 
 /// Every name, in the table's order.
-pub const ALL: [&str; 101] = [
+pub const ALL: [&str; 102] = [
     EDIT,
     DELETE,
     DELETE_FOR_ALL,
@@ -363,6 +365,7 @@ pub const ALL: [&str; 101] = [
     QUOTE_REPLIES,
     REPLY_ELSEWHERE,
     SILENT,
+    SERVICE_LINES,
     GHOST,
     PHOTOS,
     FILES,
@@ -468,7 +471,7 @@ impl Capabilities {
                 .unseen_marks()
                 .is_some_and(|marks| marks.unseen_kinds().contains(&kind))
         };
-        let pairs: [(&'static str, bool); 101] = [
+        let pairs: [(&'static str, bool); 102] = [
             (EDIT, network.edits().is_some()),
             (DELETE, network.deletes().is_some()),
             (
@@ -581,6 +584,7 @@ impl Capabilities {
             (QUOTE_REPLIES, network.quotes_parts()),
             (REPLY_ELSEWHERE, network.replies_elsewhere()),
             (SILENT, network.sends_silently()),
+            (SERVICE_LINES, network.tells_service()),
             (GHOST, network.ghost()),
             (PHOTOS, sendable.contains(&MediaKind::Photo)),
             (FILES, sendable.contains(&MediaKind::Document)),

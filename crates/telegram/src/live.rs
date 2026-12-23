@@ -314,6 +314,13 @@ pub fn record(shared: &Shared, client_id: i32, update: Update) {
                 location,
             })
         }
+        // A call that ended: its line stays as it was told.
+        Update::MessageContent(update)
+            if crate::service::event_of(&update.new_content, "").is_some() =>
+        {
+            dirty = Some(update.chat_id);
+            None
+        }
         Update::MessageContent(update) => {
             dirty = Some(update.chat_id);
             let media = media_from_content(&update.new_content);

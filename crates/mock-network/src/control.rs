@@ -260,6 +260,7 @@ struct SettingsChange {
 async fn world(network: &MockNetwork, op: &str, body: Value) -> Result<Value> {
     if let Some(answer) = crate::carriage::world_op(network, op, &body)
         .or_else(|| crate::groups::world_op(network, op, &body))
+        .or_else(|| crate::service::world_op(network, op, &body))
     {
         return answer;
     }

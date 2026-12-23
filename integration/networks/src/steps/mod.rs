@@ -1497,6 +1497,9 @@ fn table() -> Vec<Binding> {
             "the invite leads to the forum {text}",
             found::invite_leads
         ),
+        // Grey lines (steps/features.rs).
+        bind!("{chat} tells that A {text}", features::tells, true),
+        bind!("{chat} tells that B {text}", features::tells, false),
         // What may be written where (steps/rights.rs).
         bind!(
             "B makes A an admin of the channel {text} who may post",

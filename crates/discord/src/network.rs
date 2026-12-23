@@ -202,6 +202,10 @@ impl Network for Accounts {
         Ok(Accounts::upload_abort(self, id, part).await?)
     }
 
+    fn tells_service(&self) -> bool {
+        true
+    }
+
     async fn send_media(&self, id: &str, chat_id: &str, upload: Upload) -> Result<Message> {
         Ok(Accounts::send_media(self, id, chat_id, upload).await?)
     }
@@ -729,6 +733,7 @@ mod tests {
             "forward",
             "presence",
             "customEmoji",
+            "serviceLines",
         ] {
             assert!(capabilities.has(name), "{name}");
         }
