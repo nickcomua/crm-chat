@@ -31,8 +31,8 @@ impl State {
     pub(crate) fn carriage_of(&self, chat: &ChatData) -> Option<Carriage> {
         let ways = crate::poses::has(self.pose, vocabulary::CARRIER_TEXTS);
         // A card without RCS sends SMS.
-        let bare = self.world.rcs_off
-            || self.sim_of(chat).is_some_and(|card| card.rcs != Some(true));
+        let bare =
+            self.world.rcs_off || self.sim_of(chat).is_some_and(|card| card.rcs != Some(true));
         bare.then_some(Carriage::Sms)
             .or(chat.carriage)
             .or((self.pose == Network::GoogleMessages).then_some(Carriage::Rcs))

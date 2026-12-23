@@ -108,7 +108,7 @@
 //! | `loginWindow` | `LoginKind::Window` in [`Network::login_kinds`] | |
 //! | `loginKeys` | `LoginKind::Keys` in [`Network::login_kinds`] | |
 //!
-//! Twelve names are not the network's but the test run's ([`TEST_ONLY`]):
+//! Some names are not the network's but the test run's ([`TEST_ONLY`]):
 //! `secondSession` (the run has a second session of A, "A elsewhere"),
 //! `thirdAccount` (the run has a third account, for strangers),
 //! `peerOffline` (B going offline takes all of B offline: no other device
@@ -271,7 +271,7 @@ pub const ALBUM_MESSAGES: &str = "albumMessages";
 pub const MIXED_FILES: &str = "mixedFiles";
 
 /// The names a test run adds, never a network.
-pub const TEST_ONLY: [&str; 12] = [
+pub const TEST_ONLY: &[&str] = &[
     SECOND_SESSION,
     THIRD_ACCOUNT,
     PEER_OFFLINE,
@@ -287,7 +287,7 @@ pub const TEST_ONLY: [&str; 12] = [
 ];
 
 /// Every name, in the table's order.
-pub const ALL: [&str; 97] = [
+pub const ALL: &[&str] = &[
     EDIT,
     DELETE,
     DELETE_FOR_ALL,
@@ -389,7 +389,7 @@ pub const ALL: [&str; 97] = [
 
 /// The page's `FEATURES` (`web/src/networks.ts`), in its order: the names
 /// the page's feature list is made of.
-pub const PAGE_FEATURES: [&str; 57] = [
+pub const PAGE_FEATURES: &[&str] = &[
     POLLS,
     ALBUMS,
     LOCATIONS,
@@ -458,7 +458,7 @@ impl Capabilities {
     pub fn of<N: Network + ?Sized>(network: &N) -> Self {
         let sendable = network.sendable();
         let logins = network.login_kinds();
-        let pairs: [(&'static str, bool); 97] = [
+        let pairs = [
             (EDIT, network.edits().is_some()),
             (DELETE, network.deletes().is_some()),
             (
@@ -619,7 +619,8 @@ impl Capabilities {
     /// page's order.
     pub fn page_features(&self) -> Vec<&'static str> {
         PAGE_FEATURES
-            .into_iter()
+            .iter()
+            .copied()
             .filter(|name| self.has(name))
             .collect()
     }
@@ -635,7 +636,7 @@ mod tests {
     fn names_are_unique() {
         assert_eq!(ALL.iter().collect::<BTreeSet<_>>().len(), ALL.len());
         for name in PAGE_FEATURES {
-            assert!(ALL.contains(&name), "{name} is not in the vocabulary");
+            assert!(ALL.contains(name), "{name} is not in the vocabulary");
         }
     }
 
@@ -675,7 +676,7 @@ mod tests {
     #[test]
     fn a_network_with_everything_has_every_name() {
         let capabilities = Capabilities::of(&Everything::default());
-        for name in ALL {
+        for name in ALL.iter().copied() {
             assert!(capabilities.has(name), "{name} missing");
         }
         assert_eq!(capabilities.page_features(), PAGE_FEATURES);
@@ -684,7 +685,7 @@ mod tests {
     #[test]
     fn test_only_names_come_from_the_run() {
         for name in TEST_ONLY {
-            assert!(!ALL.contains(&name), "{name} is a network's name");
+            assert!(!ALL.contains(name), "{name} is a network's name");
         }
         let network = Capabilities::of(&Everything::default());
         assert!(!network.has(SECOND_SESSION));
