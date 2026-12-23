@@ -383,9 +383,9 @@ async fn write(
             count = progress.messages,
         )?;
         let mut json = std::fs::File::create(folder.join("messages.json"))?;
-        write!(
+        writeln!(
             json,
-            "{{\"title\":{},\"messages\":[\n",
+            "{{\"title\":{},\"messages\":[",
             serde_json::to_string(wanted.title)?
         )?;
         let mut any = false;

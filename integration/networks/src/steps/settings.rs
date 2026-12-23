@@ -17,7 +17,6 @@ use crm_chat_core::{
 use crm_chat_network::{Network, OwnProfile, Privacy, Storage};
 
 use super::Args;
-use crate::check;
 use crate::hands::Up;
 use crate::run::Run;
 use crate::sentence::ChatRef;
@@ -81,7 +80,7 @@ pub async fn last_name(w: &mut World, a: Args) -> Result<()> {
     let after = details(w.a.as_ref())?
         .change_details(&w.aid, change)
         .await?;
-    check!(
+    ensure!(
         after.last_name == a.text(0),
         "the last name reads {:?}",
         after.last_name
@@ -137,7 +136,7 @@ pub async fn birthday(w: &mut World, _: Args) -> Result<()> {
 
 pub async fn birthday_is(w: &mut World, _: Args) -> Result<()> {
     let now = details(w.a.as_ref())?.own_details(&w.aid).await?.birthday;
-    check!(now == Some(LEAP_DAY), "A's birthday is {now:?}");
+    ensure!(now == Some(LEAP_DAY), "A's birthday is {now:?}");
     Ok(())
 }
 
@@ -194,7 +193,7 @@ async fn set_bio_rule(w: &World, rule: PrivacyRule) -> Result<()> {
     let set = settings
         .set_privacy(&w.aid, PrivacyKey::Bio, rule.clone())
         .await?;
-    check!(
+    ensure!(
         rule_of(&set) == rule,
         "the setting reads {:?}, with {} let and {} not",
         set.audience,
@@ -331,7 +330,7 @@ pub async fn chat_takes_nothing(w: &mut World, _: Args) -> Result<()> {
     let chat = w.a_chat(&ChatRef::Direct).await?;
     let use_now = storage(w.a.as_ref())?.storage(&w.aid).await?;
     let left = use_now.chats.iter().find(|part| part.chat_id == chat);
-    check!(
+    ensure!(
         left.is_none(),
         "the chat still takes {} bytes in {} files",
         left.map_or(0, |part| part.size),
