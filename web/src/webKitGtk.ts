@@ -58,9 +58,28 @@ export const looping = (
 ): Readonly<Record<string, string>> =>
   webKitGtk ? { 'data-loop': '' } : { loop: '' }
 
-/** Plays again, each time it ends, a video that is `looping`. */
-export const watchLoops = (root: Document, webKitGtk = onWebKitGtk()): void => {
-  if (!webKitGtk) {
+/**
+ * Whether WebKit composites the page, on a GPU or in Mesa's software GL.
+ * Without any GL it does not, and has no 3D transforms. (Asking for WebGL
+ * instead ends the page there.)
+ */
+const composites = (): boolean =>
+  typeof matchMedia === 'function' &&
+  matchMedia('(-webkit-transform-3d)').matches
+
+/**
+ * Plays again, each time it ends, a video that is `looping`. Not where
+ * WebKitGTK composites nothing: there the player's thread waits for the page
+ * to paint each frame, and playing again makes the page wait for that
+ * thread, so a chat of GIFs froze within minutes. A GIF plays once there and
+ * keeps its last picture; the viewer plays it again.
+ */
+export const watchLoops = (
+  root: Document,
+  webKitGtk = onWebKitGtk(),
+  composited = composites(),
+): void => {
+  if (!webKitGtk || !composited) {
     return
   }
   // Media events do not bubble.

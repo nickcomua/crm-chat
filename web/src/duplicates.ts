@@ -17,6 +17,7 @@ import { Command, type Component, Subscription } from 'effect/ui'
 
 import { type StoredFace, connectionEnded } from './chatFace'
 import * as Commands from './commands'
+import { mapGhostChats } from './ghost'
 import type { Model } from './main'
 import { Message } from './message'
 import type { Account } from './telegram'
@@ -120,10 +121,7 @@ export const renew = (
     transfers: transfers => without(transfers, old.id, ':'),
     customEmoji: known => without(known, old.id, '\u0000'),
     pinnedBar: known => without(known, old.id, ':'),
-    settings: settings => ({
-      ...settings,
-      ghostChats: settings.ghostChats.map(moved),
-    }),
+    settings: settings => mapGhostChats(settings, moved),
     renewals: renewals => ({
       ...renewals,
       [account.id]: (renewals[account.id] ?? 0) + 1,

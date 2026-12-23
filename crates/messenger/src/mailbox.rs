@@ -39,6 +39,14 @@ pub struct Mailbox {
     changed: Arc<Notify>,
 }
 
+/// Someone in a thread, as the mailbox names them.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Member {
+    pub id: String,
+    pub name: Option<String>,
+    pub picture: Option<String>,
+}
+
 #[derive(Default)]
 struct Inner {
     requests: Option<Requests>,
@@ -880,6 +888,14 @@ impl Mailbox {
         self.lock().name_of(id)
     }
 
+    /// Who is in a chat: their ids, names and pictures.
+    pub fn members(&self, chat: &ChatId) -> Vec<Member> {
+        let Some(thread) = self.thread_of(chat) else {
+            return Vec::new();
+        };
+        self.lock().members(thread)
+    }
+
     /// Everyone's names the mailbox knows, by user id.
     pub fn names(&self) -> HashMap<String, String> {
         self.lock()
@@ -982,6 +998,19 @@ impl Inner {
             left_out: self.threads.len() - chats.len(),
             encrypted_synced: self.synced.contains(&DB_E2EE_METADATA),
         }
+    }
+
+    fn members(&self, thread_key: i64) -> Vec<Member> {
+        let people = self.participants.get(&thread_key).into_iter().flatten();
+        let member = |id: &i64| Member {
+            id: id.to_string(),
+            name: self.name_of(*id),
+            picture: self
+                .contacts
+                .get(id)
+                .and_then(|contact| contact.picture_url.clone()),
+        };
+        people.map(member).collect()
     }
 
     /// The other person's id of an encrypted dialog, or an encrypted group's.
@@ -1236,6 +1265,14 @@ impl Inner {
                         .entry(thread_key)
                         .or_default()
                         .insert(contact_id);
+                }
+                Row::ParticipantGone {
+                    thread_key,
+                    contact_id,
+                } => {
+                    if let Some(people) = self.participants.get_mut(&thread_key) {
+                        people.remove(&contact_id);
+                    }
                 }
                 Row::Message(message) => {
                     let thread = self.messages.entry(message.thread_key).or_default();
@@ -1614,6 +1651,26 @@ mod tests {
             me: ME,
             ..Inner::default()
         }
+    }
+
+    #[test]
+    fn who_is_in_a_group_follows_who_comes_and_goes() {
+        let mut inner = inner();
+        inner.apply(encrypted_answer("16"), false, false);
+        let ids = |inner: &Inner| -> Vec<String> {
+            let members = inner.members(500);
+            members.into_iter().map(|member| member.id).collect()
+        };
+        assert_eq!(ids(&inner), ["7", "9"]);
+        assert_eq!(inner.members(500)[0].name.as_deref(), Some("Bob Test"));
+        let gone = (
+            "removeParticipantFromThread",
+            2,
+            &[(0, "500"), (1, "7")][..],
+        );
+        inner.apply(program(&[gone]), false, true);
+        assert_eq!(ids(&inner), ["9"]);
+        assert!(inner.members(501).is_empty());
     }
 
     #[test]

@@ -1990,25 +1990,41 @@ class DesktopShell extends Driver {
    */
   async quit() {
     await this.drain().catch(() => undefined)
-    await this.letGoOfMedia()
     const session = this.session
     this.session = undefined
     // The app must be gone before it starts again: a lingering one keeps
-    // the mock's port and world. Closed, it exits by itself; a session
-    // lost as the app started leaves it running.
-    try {
-      await this.call('DELETE', `/session/${session}`)
-    } catch (error) {
-      await this.endApp(0)
-      throw error
+    // the mock's port and world. It is told to end as the system tells it
+    // when the person logs out: WebKitWebDriver kills its app with the
+    // session, before the app can hand over what it still has.
+    for (const pid of await this.appPids()) {
+      try {
+        process.kill(pid, 'SIGTERM')
+      } catch {
+        // Gone already.
+      }
     }
-    await this.endApp(10_000)
+    await this.gone(15_000)
+    // Its app gone, the session may be too.
+    await this.call('DELETE', `/session/${session}`).catch(() => undefined)
+    await this.endApp(0)
+  }
+
+  /** Waits up to `grace` ms for the app to end; answers what is left of it. */
+  async gone(grace) {
+    const by = Date.now() + grace
+    let pids = await this.appPids()
+    while (pids.length > 0 && Date.now() < by) {
+      await delay(100)
+      pids = await this.appPids()
+    }
+    return pids
   }
 
   /**
-   * WebDriver destroys the window, past the app's own way out (`leaving` in
-   * desktop/src/background.rs): so the page lets go of its videos here, for
-   * at most as long. One still opening leaves a stuck web process behind.
+   * The app lets go of its videos as it ends (`leaving` in
+   * desktop/src/background.rs), but not where WebDriver destroys the window:
+   * so the page does here, for at most as long. One still opening leaves a
+   * stuck web process behind.
    */
   async letGoOfMedia() {
     const by = Date.now() + 2_000
@@ -2033,12 +2049,7 @@ class DesktopShell extends Driver {
 
   /** Waits for the app to exit, up to `grace` ms, then kills it. */
   async endApp(grace) {
-    const by = Date.now() + grace
-    let pids = await this.appPids()
-    while (pids.length > 0 && Date.now() < by) {
-      await delay(100)
-      pids = await this.appPids()
-    }
+    const pids = await this.gone(grace)
     for (const pid of pids) {
       try {
         process.kill(pid, 'SIGKILL')
@@ -2046,10 +2057,7 @@ class DesktopShell extends Driver {
         // Gone already.
       }
     }
-    while (pids.length > 0 && Date.now() < by + 5_000) {
-      await delay(100)
-      pids = await this.appPids()
-    }
+    if (pids.length > 0) await this.gone(5_000)
   }
 
   /** Runs `action`, which starts a download; resolves to its size in bytes. */

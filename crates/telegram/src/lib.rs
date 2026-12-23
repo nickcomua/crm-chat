@@ -2248,6 +2248,7 @@ fn chat_row(account_id: &str, chat: types::Chat, me: i64) -> ChatPreview {
         mentions: chat.unread_mention_count.max(0),
         carriage: None,
         closed: None,
+        sim: None,
     }
 }
 
@@ -2952,6 +2953,7 @@ mod tests {
             mentions: 1,
             carriage: None,
             closed: None,
+            sim: None,
         };
         assert_eq!(
             serde_json::to_value(&preview).unwrap(),

@@ -85,6 +85,15 @@ Feature: Moving around
     When A presses Escape
     Then the chat's menu button has the focus
 
+  @shell:desktop @shell:web @needs:mute
+  Scenario: Escape closes a menu over the profile first, then the profile
+    When A opens the profile of the chat with B
+    And A opens the chat's menu with Enter
+    And A presses Escape
+    Then the profile is open and no menu is
+    When A presses Escape
+    Then the profile is closed
+
   @needs:search
   Scenario: A found message opens highlighted
     Given A has the chat with B open
@@ -92,6 +101,12 @@ Feature: Moving around
     When A searches the chat with B for "find and jump"
     And A opens the search's first result
     Then "find and jump" shows highlighted
+
+  @needs:search
+  Scenario: The search says how far it looked
+    Given A has a chat with B
+    When A searches the chat list for the word "nowhere to be found"
+    Then the search says how far it looked, in the list and in the chat with B
 
   Scenario: A quote opens the message it answers, however far up it is
     Given B sends "the first word"
@@ -150,6 +165,14 @@ Feature: Moving around
     Then the newest message shows
     When A chooses Go to first message
     Then the first message shows at once, without a popup
+
+  @needs:groupMembers
+  Scenario: A group's profile lists who is in it, and a member opens their chat
+    Given A and B are in the group "Test group"
+    When A opens the profile of the group "Test group"
+    Then its members are listed, A as "You" and B
+    When A chooses B among the members
+    Then the chat with B is open
 
   @needs:profile
   Scenario: A chat's name opens its profile, whose Media tab opens the viewer

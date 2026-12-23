@@ -56,3 +56,10 @@ Feature: Messages through the phone's carrier
     When A opens the Google Messages chat with B
     Then there is no message field, and the page says "This sender takes no answers"
     And the chat offers no "Allow SMS and MMS"
+
+  Scenario: RCS is off on the phone
+    Given A opens the Google Messages chat with B
+    When RCS is turned off on A's phone
+    Then there is no message field, and the page says "RCS is off on your phone or not connected yet"
+    When RCS is turned on on A's phone
+    Then the message field offers "RCS message"

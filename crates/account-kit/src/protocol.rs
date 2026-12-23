@@ -4,8 +4,8 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use crm_chat_core::{
-    Activity, BioRule, ChatProfile, Contact, ContactMatch, MediaKind, Network, Person,
-    PersonAction, PhotoPage, PostPage, Story, StoryAuthor,
+    Activity, BioRule, ChatProfile, Contact, ContactMatch, MediaKind, MemberPage, Network, Person,
+    PersonAction, PhotoPage, PostPage, SimCard, Story, StoryAuthor,
 };
 pub use crm_chat_network::async_trait;
 use crm_chat_network::paste::Wanted;
@@ -70,10 +70,14 @@ pub struct Features {
     pub own_photos: bool,
     /// The account's own bio can be changed, to one this rule takes.
     pub own_bio: Option<BioRule>,
+    /// The network says who is in a group.
+    pub group_members: bool,
     pub stories: bool,
     pub posts: bool,
     /// Some messages go through the carrier, once the person allows it.
     pub carrier_texts: bool,
+    /// The phone may have several SIM cards, one for each chat.
+    pub sim_cards: bool,
 }
 
 impl Features {
@@ -99,9 +103,11 @@ impl Features {
         photos: false,
         own_photos: false,
         own_bio: None,
+        group_members: false,
         stories: false,
         posts: false,
         carrier_texts: false,
+        sim_cards: false,
     };
 }
 
@@ -346,6 +352,12 @@ pub trait Client: Send + Sync {
         Err(Error::unsupported(v::GROUP_ADMIN))
     }
 
+    /// A page of who is in a group. Only with [`Features::group_members`].
+    async fn group_members(&self, chat: &str, from: Option<&str>) -> Result<MemberPage> {
+        let _ = (chat, from);
+        Err(Error::unsupported(v::GROUP_MEMBERS))
+    }
+
     async fn leave_group(&self, chat: &str) -> Result<()> {
         let _ = chat;
         Err(Error::unsupported(v::GROUP_ADMIN))
@@ -480,6 +492,18 @@ pub trait Client: Send + Sync {
     async fn set_carrier_texts(&self, on: bool) -> Result<()> {
         let _ = on;
         Err(Error::unsupported(v::CARRIER_TEXTS))
+    }
+
+    /// The SIM cards the chat could go by; none or one: nothing to choose
+    /// ([`Features::sim_cards`]).
+    async fn sim_cards(&self, chat: &str) -> Result<Vec<SimCard>> {
+        let _ = chat;
+        Err(Error::unsupported(v::SIM_CARDS))
+    }
+
+    async fn set_sim_card(&self, chat: &str, sim: &str) -> Result<()> {
+        let _ = (chat, sim);
+        Err(Error::unsupported(v::SIM_CARDS))
     }
 
     /// Fetches messages older than `before` (the newest when `None`) into
