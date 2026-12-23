@@ -26,6 +26,7 @@ import { Message } from './message'
 import { accountOfChat, can, canInChat } from './networks'
 import { panelHeading, panelHint, panelSelect } from './panelParts'
 import { accountCall, desktopFailure } from './telegram'
+import { english, t } from './words'
 
 type H = Html.H<Message>
 type Step = Component.Step<Model, Message, never>
@@ -56,39 +57,59 @@ type Pair = {
 
 /** The accent and the own bubble: `accent bubble` of the day and the night. */
 const COLOURS: Readonly<Record<string, Pair>> = {
-  sea: { name: 'Sea', day: '#0f7c8c #d3f1f3', night: '#3fb3c4 #1b5560' },
-  forest: { name: 'Forest', day: '#2f7d3b #dcf3d9', night: '#62b56f #27532f' },
-  plum: { name: 'Plum', day: '#8a3fa0 #f3e1f8', night: '#c07fd6 #59306a' },
-  brick: { name: 'Brick', day: '#b5472f #fbe3da', night: '#e08a70 #6b3325' },
-  slate: { name: 'Slate', day: '#4a5f7a #e1e9f3', night: '#8fa9c9 #35465c' },
+  sea: {
+    name: english('Sea'),
+    day: '#0f7c8c #d3f1f3',
+    night: '#3fb3c4 #1b5560',
+  },
+  forest: {
+    name: english('Forest'),
+    day: '#2f7d3b #dcf3d9',
+    night: '#62b56f #27532f',
+  },
+  plum: {
+    name: english('Plum'),
+    day: '#8a3fa0 #f3e1f8',
+    night: '#c07fd6 #59306a',
+  },
+  brick: {
+    name: english('Brick'),
+    day: '#b5472f #fbe3da',
+    night: '#e08a70 #6b3325',
+  },
+  slate: {
+    name: english('Slate'),
+    day: '#4a5f7a #e1e9f3',
+    night: '#8fa9c9 #35465c',
+  },
 }
 
 const WALLPAPERS: Readonly<Record<string, Pair>> = {
   mist: {
-    name: 'Mist',
+    name: english('Mist'),
     day: 'linear-gradient(160deg, #e6edf2, #c9d6df)',
     night: 'linear-gradient(160deg, #1d2429, #11161a)',
   },
   meadow: {
-    name: 'Meadow',
+    name: english('Meadow'),
     day: 'linear-gradient(200deg, #e4efd3, #b9d3a8)',
     night: 'linear-gradient(200deg, #1a2416, #0e150c)',
   },
   dusk: {
-    name: 'Dusk',
+    name: english('Dusk'),
     day: 'linear-gradient(180deg, #f4dccd, #c9bfdf)',
     night: 'linear-gradient(180deg, #2b1f2c, #14131f)',
   },
-  sand: { name: 'Sand', day: '#ece3d2', night: '#221e17' },
-  black: { name: 'Black and white', day: '#ffffff', night: '#000000' },
+  sand: { name: english('Sand'), day: '#ece3d2', night: '#221e17' },
+  black: { name: english('Black and white'), day: '#ffffff', night: '#000000' },
 }
 
 const TEXT_SIZES: ReadonlyArray<readonly [string, string]> = [
-  ['14', 'Small'],
-  ['16', 'Usual'],
-  ['19', 'Large'],
-  ['22', 'Larger'],
-  ['26', 'Largest'],
+  ['14', english('Small')],
+  ['16', english('Usual##text size')],
+  ['19', english('Large')],
+  ['22', english('Larger')],
+  ['26', english('Largest')],
 ]
 
 const decodePicture = (kept: string | null): string =>
@@ -269,12 +290,12 @@ const LoadPicture = Command.make(
         onSuccess: picture =>
           picture === ''
             ? Message.FailedWallpaperPicture({
-                error: 'This picture could not be read.',
+                error: t('This picture could not be read.'),
               })
             : Message.LoadedWallpaperPicture({ picture }),
         onFailure: () =>
           Message.FailedWallpaperPicture({
-            error: 'This picture could not be used.',
+            error: t('This picture could not be used.'),
           }),
       }),
     ),
@@ -450,7 +471,7 @@ export const chatStyle = (model: Model, chatId: string): string => {
 const named = (
   pairs: Readonly<Record<string, Pair>>,
 ): ReadonlyArray<readonly [string, string]> =>
-  Object.entries(pairs).map(([id, { name }]) => [id, name] as const)
+  Object.entries(pairs).map(([id, { name }]) => [id, t(name)] as const)
 
 const hourField = (what: 'from' | 'until', label: string, look: Look, h: H) =>
   h.label.class('flex items-center justify-between gap-3 text-[15px]').children(
@@ -472,52 +493,52 @@ export const lookSettings = (model: Model, h: H) => {
   return h.section
     .key('look')
     .class('flex flex-col gap-2 px-3 py-2')
-    .attrs({ 'aria-label': 'Look' })
+    .attrs({ 'aria-label': t('Look') })
     .children(
-      panelHeading('Look', h),
+      panelHeading(t('Look'), h),
       panelSelect(
         {
-          label: 'Night mode',
+          label: t('Night mode'),
           value: look.night,
           options: [
-            ['hand', 'By hand'],
-            ['device', 'As this device has it'],
-            ['hours', 'At night'],
+            ['hand', t('By hand')],
+            ['device', t('As this device has it')],
+            ['hours', t('At night')],
           ],
         },
         chosen('night'),
         h,
       ),
-      look.night === 'hours' ? hourField('from', 'From', look, h) : null,
-      look.night === 'hours' ? hourField('until', 'Until', look, h) : null,
+      look.night === 'hours' ? hourField('from', t('From'), look, h) : null,
+      look.night === 'hours' ? hourField('until', t('Until'), look, h) : null,
       panelSelect(
         {
-          label: 'Text size',
+          label: t('Text size'),
           value: String(look.text),
-          options: TEXT_SIZES,
+          options: TEXT_SIZES.map(([size, name]) => [size, t(name)] as const),
         },
         value => Message.ChoseTextSize({ size: Number(value) }),
         h,
       ),
       panelSelect(
         {
-          label: 'Colours',
+          label: t('Colours'),
           value: look.colour,
-          options: [['', 'Usual'], ...named(COLOURS)],
+          options: [['', t('Usual##colours')], ...named(COLOURS)],
         },
         chosen('colour'),
         h,
       ),
       panelSelect(
         {
-          label: 'Background',
+          label: t('Background'),
           value: look.wallpaper,
           options: [
-            ['', 'Plain'],
+            ['', t('Plain')],
             ...named(WALLPAPERS),
             ...(model.wallpaper === ''
               ? []
-              : [['picture', 'My picture'] as const]),
+              : [['picture', t('My picture')] as const]),
           ],
         },
         chosen('wallpaper'),
@@ -528,19 +549,19 @@ export const lookSettings = (model: Model, h: H) => {
           'flex cursor-pointer items-center self-start rounded-lg px-3 py-2 text-[15px] font-semibold text-tg-primary focus-within:bg-tg-hover hover:bg-tg-hover',
         )
         .children(
-          'Choose a picture',
+          t('Choose a picture'),
           h.input
             .class('sr-only')
             .attrs({
               type: 'file',
               accept: 'image/*',
-              'aria-label': 'Background picture',
+              'aria-label': t('Background picture'),
             })
             .on('change', ({ files }) =>
               Message.ChoseWallpaperPicture({ files }),
             ),
         ),
-      panelHint('Only on this device; nobody else sees it.', h),
+      panelHint(t('Only on this device; nobody else sees it.'), h),
     )
 }
 
@@ -562,16 +583,16 @@ export const chatThemeRow = (
         .children(
           panelSelect(
             {
-              label: 'Chat theme',
+              label: t('Chat theme'),
               value: model.chatLooks.ofChat[chatId] ?? '',
               options: [
-                ['', 'Usual'],
+                ['', t('Usual##chat theme')],
                 ...themes.map(({ id, name }) => [id, name] as const),
               ],
             },
             theme => Message.ChoseChatTheme({ chatId, theme }),
             h,
           ),
-          panelHint('Both of you see it.', h),
+          panelHint(t('Both of you see it.'), h),
         )
 }

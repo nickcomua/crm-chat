@@ -2,6 +2,7 @@
 import type { Html } from 'effect/ui/html'
 
 import type { Message } from './message'
+import { t } from './words'
 
 type H = Html.H<Message>
 
@@ -59,7 +60,10 @@ export const panelHint = (text: string, h: H) =>
   h.p.class('m-0 text-[13px] break-words text-tg-muted').children(text)
 
 export const panelLoading = (h: H) =>
-  h.p.key('loading').class('m-0 text-[14px] text-tg-muted').children('Loading…')
+  h.p
+    .key('loading')
+    .class('m-0 text-[14px] text-tg-muted')
+    .children(t('Loading…'))
 
 export const panelHeading = (text: string, h: H) =>
   h.h3

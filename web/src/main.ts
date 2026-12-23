@@ -111,6 +111,8 @@ import { GifPanel } from './gifsSchema'
 import { moonIcon, sunIcon } from './icons'
 import * as Join from './join'
 import { InviteDialog, Membership, Requests, noRequests } from './joinLink'
+import { Language } from './languageSchema'
+import { languageUpdates } from './languages'
 import * as Later from './later'
 import { readSnoozes } from './laterClient'
 import { LaterState, initialLater } from './laterState'
@@ -300,6 +302,7 @@ import * as Unsent from './unsentTexts'
 import { canRecordVideoNotes } from './videoRecorder'
 import * as VideoSizesOf from './videoSizes'
 import { VideoSizes } from './videoSizesSchema'
+import { locale, speak } from './words'
 import * as WritingRules from './writing'
 import { Writing } from './writingSchema'
 
@@ -340,6 +343,8 @@ export const Settings = Schema.Struct({
   shortcuts: Schema.optional(ShortcutSettings),
   // A double tap's reaction where the network keeps none (reactions.ts).
   quickReaction: Schema.optional(Schema.String),
+  // The app's own words (languages.ts); English unless chosen.
+  language: Schema.optional(Language),
   // Colours, background, text size, night by itself (look.ts).
   look: Schema.optional(Look),
   // What a chat loads before a tap (autoLoad.ts).
@@ -4776,6 +4781,7 @@ export const update = AppDef.update({
   ...Export.exportUpdates,
   ...ShareIn.shareInUpdates({ openChat: openChatStep, previewFiles }),
   ...lookUpdates({ storeSettings }),
+  ...languageUpdates({ storeSettings }),
   // What goes through the phone's carrier (carriage.ts).
   ...Carriage.carriageUpdates,
   ...Sims.simUpdates,
@@ -8293,15 +8299,20 @@ const themeToggle = (model: Model, h: Html.H<Message>) =>
  * The whole page. Behind the lock the app stays as it was, a recording or a
  * song going on, but nothing of it is drawn, read out or reached by a key.
  */
-export const view = (h: Html.H<Message>, model: Model) =>
-  h.div.class(model.theme === 'Night' ? 'theme-night' : 'theme-day').children(
-    h.div
-      .key('app')
-      .class(model.appLock.locked ? 'hidden' : 'contents')
-      .attrs(model.appLock.locked ? { inert: '' } : {})
-      .children(appView(h, model)),
-    model.appLock.locked ? Lock.lockScreen(model, h) : null,
-  )
+export const view = (h: Html.H<Message>, model: Model) => {
+  speak(model.settings.language)
+  return h.div
+    .class(model.theme === 'Night' ? 'theme-night' : 'theme-day')
+    .attrs({ lang: locale() })
+    .children(
+      h.div
+        .key('app')
+        .class(model.appLock.locked ? 'hidden' : 'contents')
+        .attrs(model.appLock.locked ? { inert: '' } : {})
+        .children(appView(h, model)),
+      model.appLock.locked ? Lock.lockScreen(model, h) : null,
+    )
+}
 
 const appView = (h: Html.H<Message>, model: Model) =>
   h.div
