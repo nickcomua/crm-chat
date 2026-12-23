@@ -39,7 +39,8 @@ export const Login = UiSchema.TaggedEnum({
   // than one (Discord); none is the network's first. `again` is the account
   // whose person logs in again. `emoji` is the one to pick on the phone
   // (Google Messages), '' until the phone has answered; `code` the one to
-  // type there (WhatsApp).
+  // type there (WhatsApp). `beside`: the network's own website is to stay
+  // open too (Google Messages has only one at a time).
   Network: {
     network: Network,
     method: Schema.optional(LoginMethod),
@@ -49,6 +50,7 @@ export const Login = UiSchema.TaggedEnum({
     code: Schema.optional(Schema.String),
     keys: Schema.optional(LoginKeys),
     again: Schema.optional(Schema.String),
+    beside: Schema.optional(Schema.Boolean),
   },
 })
 export type Login = typeof Login.Type

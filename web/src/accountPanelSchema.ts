@@ -5,6 +5,8 @@
  */
 import * as Schema from 'effect/Schema'
 
+import { SpamChat } from './spamSchema'
+
 const words = Schema.optional(Schema.String)
 
 /** A device or app the account is logged in on. */
@@ -175,6 +177,7 @@ export const AccountPage = Schema.Literals([
   'Privacy',
   'NewChats',
   'Blocked',
+  'Spam',
   'Storage',
   'Password',
   'Passkeys',
@@ -218,6 +221,7 @@ export const AccountPanel = Schema.Struct({
   privacy: Schema.Option(Schema.Array(PrivacySetting)),
   newChatTimer: Schema.Option(Schema.Number),
   blocked: Schema.Option(BlockedPage),
+  spam: Schema.Option(Schema.Array(SpamChat)),
   storage: Schema.Option(StorageUse),
   password: Schema.Option(PasswordState),
   passkeys: Schema.Option(Schema.Array(Passkey)),

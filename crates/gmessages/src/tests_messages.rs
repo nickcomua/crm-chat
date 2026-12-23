@@ -1,10 +1,10 @@
 //! What the phone says about single messages: why one failed, that it was
 //! changed, what it shares.
 
-use crm_chat_core::{Message, Sending};
+use crm_chat_core::{Contact, Message, SendOptions, Sending};
 
 use crate::crypto;
-use crate::fake::{text, with_ann, Fake};
+use crate::fake::{contact, text, with_ann, Fake};
 use crate::tests::{until, Setup};
 use crate::wire::{self, Action};
 
@@ -133,6 +133,69 @@ async fn a_contact_that_comes_is_read_and_shown_as_one() {
             .then_some(())
     })
     .await;
+}
+
+#[tokio::test]
+async fn a_contact_of_the_phones_is_sent_as_one() {
+    let fake = Fake::start().await;
+    fake.have(with_ann("7"));
+    fake.knows(vec![
+        contact("c4", "4", "Cat", "+15550103"),
+        contact("c4", "14", "Cat", "+15550113"),
+        contact("c5", "5", "bob", "+15550104"),
+    ]);
+    let setup = Setup::paired(fake).await;
+    let contacts = setup.network.contacts().expect("contacts");
+    let all = contacts.contacts("a").await.unwrap();
+    let names: Vec<&str> = all.iter().map(|one| one.name.as_str()).collect();
+    assert_eq!(names, ["bob", "Cat"]);
+    assert_eq!(all[1].phones.len(), 2);
+
+    let options = SendOptions::default();
+    contacts
+        .send_contact("a", "a:7", &all[1], &options)
+        .await
+        .expect("sent");
+    let went: Vec<wire::SendMessage> = setup.fake.asked(Action::SendMessage);
+    let parts = &went[0].payload.as_ref().unwrap().parts;
+    let file = parts[0].file.as_ref().unwrap();
+    assert_eq!((file.format, file.name.as_str()), (24, "Cat.vcf"));
+    let card = crypto::open_file(&setup.fake.file(&file.id), &file.key).unwrap();
+    let card = String::from_utf8(card).unwrap();
+    let read = Contact::from_vcard("", &card);
+    assert_eq!(
+        (read.name, read.phones),
+        (all[1].name.clone(), all[1].phones.clone())
+    );
+    // It is shown as a contact, as one that comes is.
+    let held = setup
+        .held("7", |all| all.iter().any(|m| !m.contacts.is_empty()))
+        .await;
+    assert_eq!(held.len(), 1);
+
+    // Nobody can be told of without a number.
+    let nobody = Contact {
+        name: "Nobody".into(),
+        ..Contact::default()
+    };
+    let sent = contacts.send_contact("a", "a:7", &nobody, &options).await;
+    assert!(sent.is_err());
+    // Their chat is made by the phone, and nothing is said in it.
+    let typed = Contact {
+        phones: vec!["+1 555 0104".into()],
+        ..Contact::default()
+    };
+    for one in [&all[0], &typed] {
+        let chat = contacts.contact_chat("a", one).await.unwrap();
+        assert!(chat.is_some());
+    }
+    assert_eq!(
+        setup
+            .fake
+            .asked::<wire::SendMessage>(Action::SendMessage)
+            .len(),
+        1
+    );
 }
 
 #[tokio::test]

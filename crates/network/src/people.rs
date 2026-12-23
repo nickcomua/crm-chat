@@ -80,6 +80,15 @@ pub trait PhoneBook: MaybeSendSync {
     async fn phone_book(&self, id: &str) -> Result<Vec<ContactMatch>>;
 }
 
+/// Whom the account writes to most, as the network counts it
+/// (`topPeople`).
+#[cfg_attr(not(target_os = "emscripten"), async_trait)]
+#[cfg_attr(target_os = "emscripten", async_trait(?Send))]
+pub trait TopPeople: MaybeSendSync {
+    /// A handful, the most written to first.
+    async fn top_people(&self, id: &str) -> Result<Vec<Person>>;
+}
+
 /// Someone's profile photos, large (`profilePhotos`).
 #[cfg_attr(not(target_os = "emscripten"), async_trait)]
 #[cfg_attr(target_os = "emscripten", async_trait(?Send))]

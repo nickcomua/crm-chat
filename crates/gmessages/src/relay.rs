@@ -7,6 +7,7 @@ use std::time::Duration;
 use base64::engine::general_purpose::STANDARD as BASE64;
 use base64::Engine;
 use crm_chat_chrome_net::wreq::{Client, RequestBuilder, Response, StatusCode};
+use crm_chat_core::WebPushAddress;
 use crm_chat_network::browser::{
     chrome_user_agent, client_hints, ChromeBrand, Platform, CHROME_MAJOR,
 };
@@ -32,6 +33,33 @@ const ANSWER_WAIT: Duration = Duration::from_secs(60);
 const TRIES: u32 = 3;
 /// How long the phone may find a pairing's messages, in microseconds.
 const PAIRING_KEPT: i64 = 300_000_000;
+
+/// What a renewal of the login says of the account's pushes.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Pushes {
+    /// Nothing: they go where they went.
+    Same,
+    To(WebPushAddress),
+    /// Nowhere.
+    Off,
+}
+
+impl Pushes {
+    /// The field of the renewal that says it.
+    fn pblite(&self) -> (usize, Value) {
+        let address = match self {
+            Self::Same => return (9, json!([])),
+            Self::To(address) => json!([
+                "messages_web",
+                address.endpoint,
+                address.p256dh,
+                address.auth
+            ]),
+            Self::Off => json!([]),
+        };
+        (23, message([(1, json!(3)), (102, address)]))
+    }
+}
 
 /// How a request to the relay failed.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -333,8 +361,9 @@ impl Relay {
 
     // Pairing.
 
-    /// How the phone lists this computer.
-    pub fn describe(&self) -> wire::Browser {
+    /// How the phone lists this computer: as a web page, or `beside` one, as
+    /// a tablet.
+    pub fn describe(&self, beside: bool) -> wire::Browser {
         let system = match self.platform {
             Platform::Windows => "Windows",
             Platform::MacOs => "macOS",
@@ -349,7 +378,8 @@ impl Relay {
                 1
             },
             system: system.to_owned(),
-            device: 1,
+            tablet: beside,
+            device: if beside { 2 } else { 1 },
         }
     }
 
@@ -360,14 +390,16 @@ impl Relay {
         &self,
         session: &Session,
         proof: Option<&Proof>,
+        pushes: &Pushes,
     ) -> Result<(Vec<u8>, i64), Failed> {
+        let what = pushes.pblite();
         let about = match proof {
             Some(proof) => message([
                 (1, json!([3, session.account.device])),
-                (9, json!([])),
+                what,
                 (39, proof.pblite()),
             ]),
-            None => message([(9, json!([]))]),
+            None => message([what]),
         };
         let request = new_id();
         let micros = now() * 1000;

@@ -5,10 +5,10 @@
 use std::sync::Arc;
 
 use crm_chat_core::{
-    Activity, ChatProfile, Contact, ContactMatch, DetailChange, DeviceList, EditRule, Entity,
-    FolderRules, GroupRules, InviteLink, MemberFilter, MemberPage, MemberRight, Named, OwnDetails,
-    Person, PersonAction, PhotoPage, PostPage, Role, Sender, SimCard, StickerPack, Story,
-    StoryAuthor, WriteRule,
+    Activity, ButtonAnswer, ChatProfile, Contact, ContactMatch, DetailChange, DeviceList, EditRule,
+    Entity, FolderRules, GroupRules, InviteLink, MemberFilter, MemberPage, MemberRight, Named,
+    OwnDetails, Person, PersonAction, PhotoPage, PostPage, ReadBy, Role, Sender, SimCard,
+    StickerPack, Story, StoryAuthor, WebPushAddress, WriteRule,
 };
 use crm_chat_network::pace::{paused_text, Pacer};
 use crm_chat_network::{Error, Result};
@@ -332,6 +332,10 @@ impl Client for Guard {
         self.client()?.resend(message).await
     }
 
+    async fn press(&self, message: &Message, button: &str) -> Result<ButtonAnswer> {
+        self.client()?.press(message, button).await
+    }
+
     async fn phone_book(&self) -> Result<Vec<ContactMatch>> {
         self.client()?.phone_book().await
     }
@@ -342,6 +346,34 @@ impl Client for Guard {
 
     async fn set_sim_card(&self, chat: &str, sim: &str) -> Result<()> {
         self.client.set_sim_card(chat, sim).await
+    }
+
+    async fn read_by(&self, message: &Message) -> Result<ReadBy> {
+        self.client()?.read_by(message).await
+    }
+
+    async fn find_chats(&self, query: &str) -> Result<Vec<String>> {
+        self.client()?.find_chats(query).await
+    }
+
+    async fn set_push(&self, address: Option<&WebPushAddress>) -> Result<()> {
+        self.client()?.set_push(address).await
+    }
+
+    async fn top_people(&self) -> Result<Vec<Person>> {
+        self.client()?.top_people().await
+    }
+
+    async fn report_spam(&self, chat: &str) -> Result<()> {
+        self.client()?.report_spam(chat).await
+    }
+
+    async fn spam_chats(&self) -> Result<Vec<String>> {
+        self.client()?.spam_chats().await
+    }
+
+    async fn not_spam(&self, chat: &str) -> Result<()> {
+        self.client()?.not_spam(chat).await
     }
 
     async fn devices(&self) -> Result<DeviceList> {

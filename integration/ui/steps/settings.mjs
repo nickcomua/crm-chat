@@ -13,6 +13,7 @@ const NAMES = {
   Privacy: 'Privacy',
   NewChats: 'Disappearing messages in new chats',
   Blocked: 'Blocked people',
+  Spam: 'Spam',
   Storage: 'Storage',
   Password: 'Password and login e-mail',
   Passkeys: 'Passkeys',
@@ -372,7 +373,45 @@ const says = (w, text) =>
     `the settings say ${JSON.stringify(text)}`,
   )
 
+const spamDialog = w => w.page.getByRole('dialog', { name: 'Block and report', exact: true })
+
+/** Presses one of the question's buttons, asked from the open chat's menu. */
+const reportSpam = async (w, name) => {
+  await w.chatMenu()
+  await w.choose('Block and report')
+  await spamDialog(w).getByRole('button', { name, exact: true }).click()
+}
+
+const spamNamesB = async (w, there) => {
+  await openPage(w, 'Spam')
+  const rows = await panel(w).getByRole('list', { name: 'Spam', exact: true }).getByRole('listitem').allTextContents()
+  if (rows.some(row => row.startsWith('B')) !== there) throw new Error(`held as spam: ${JSON.stringify(rows)}`)
+  await closePanel(w)
+}
+
 export const settingsUiSteps = [
+  [/^A asks to report the chat, and does not$/u, async w => {
+    await reportSpam(w, 'Cancel')
+    await spamDialog(w).waitFor({ state: 'detached', timeout: DEFAULT })
+  }],
+  [/^A reports the chat as spam$/u, async w => {
+    await reportSpam(w, 'Block and report')
+    await spamDialog(w).waitFor({ state: 'detached', timeout: DEFAULT })
+  }],
+  [/^A reports the chat as spam, which fails$/u, async w => {
+    await reportSpam(w, 'Block and report')
+    await spamDialog(w).getByRole('alert').waitFor({ timeout: DEFAULT })
+    await spamDialog(w).getByRole('button', { name: 'Cancel', exact: true }).click()
+  }],
+  [/^the network refuses A's next report$/u, async w => w.world('refuse', { what: 'report_spam' })],
+  [/^A's spam names B$/u, async w => spamNamesB(w, true)],
+  [/^A's spam does not name B$/u, async w => spamNamesB(w, false)],
+  [/^A says that B is no spam$/u, async w => {
+    await openPage(w, 'Spam')
+    await button(w, 'B is not spam').click()
+    await fine(w)
+    await closePanel(w)
+  }],
   [/^A is logged in on another device "([^"]*)"$/u, async (w, a) => w.world('add_device', { name: a.text(0), app: 'Mock 1.0' })],
   [/^the network refuses A's next (device|details|privacy|password|email|proxy|storage)$/u, async (w, a) => w.world('refuse', { what: a.text(0) })],
   [/^A logs out the device "([^"]*)", saying yes only once$/u, async (w, a) => {

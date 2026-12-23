@@ -113,6 +113,7 @@ describe('the network table', () => {
     expect(NETWORKS.filter(network => can(network, 'contacts'))).toEqual([
       'telegram',
       'whatsapp',
+      'googlemessages',
     ])
     for (const network of NETWORKS.filter(known => known !== 'telegram')) {
       // Only Telegram's client shares live locations.
@@ -841,6 +842,8 @@ describe('Add account', () => {
         )
         .expect(again)
         .toBeAbsent()
+        .expect(HtmlLocator.role('button', { name: /log in as a tablet/ }))
+        .toExist()
       const waiting = yield* HtmlScene.make(App, {})
       waiting
         .given(at({ emoji: '' }))
@@ -896,6 +899,27 @@ describe('Add account', () => {
         Message.FailedAuthenticate({ error: 'No window', sourceId: '' }),
       )
       expect(s.model.error).toBe('No window')
+      // As a tablet, beside Messages for web; and so again when tried again.
+      const beside = Login.Network({
+        network: 'googlemessages',
+        method: 'Window',
+        again: 'gm-old',
+        beside: true,
+      })
+      for (const said of [{ beside: true }, {}]) {
+        s.send(
+          Message.ClickedNetwork({
+            network: 'googlemessages',
+            method: 'Window',
+            ...said,
+          }),
+        )
+        expect(s.model.login).toEqual(beside)
+        s.resolve(
+          BeginNetworkLogin,
+          Message.FailedAuthenticate({ error: 'No window', sourceId: '' }),
+        )
+      }
     }).pipe(Effect.scoped, Effect.runSync)
   })
 

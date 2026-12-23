@@ -464,6 +464,7 @@ fn preview(account: &str, chat: &Chat, read_outbox: i64) -> core::ChatPreview {
         closed: (chat.kind == ChatKind::Channel).then_some(core::Closed::AdminsOnly),
         badge: None,
         sim: None,
+        encrypted: false,
     }
 }
 

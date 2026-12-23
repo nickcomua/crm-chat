@@ -4,10 +4,11 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use crm_chat_core::{
-    Activity, BioRule, ChatProfile, Contact, ContactMatch, DetailChange, DeviceList, EditRule,
-    Entity, FolderRules, GroupRules, InviteLink, LinkPreview, MediaKind, MemberFilter, MemberPage,
-    MemberRight, Named, Network, OwnDetails, Person, PersonAction, PhotoPage, PostPage, Role,
-    Sender, SimCard, StickerPack, StickerSpec, Story, StoryAuthor, WriteRule,
+    Activity, BioRule, ButtonAnswer, ChatProfile, Contact, ContactMatch, DetailChange, DeviceList,
+    EditRule, Entity, FolderRules, GroupRules, InviteLink, LinkPreview, MediaKind, MemberFilter,
+    MemberPage, MemberRight, Named, Network, OwnDetails, Person, PersonAction, PhotoPage, PostPage,
+    ReadBy, Role, Sender, SimCard, StickerPack, StickerSpec, Story, StoryAuthor, WebPushAddress,
+    WriteRule,
 };
 pub use crm_chat_network::async_trait;
 use crm_chat_network::paste::Wanted;
@@ -136,6 +137,11 @@ pub struct Features {
     pub blocked_list: bool,
     /// The network says who is in a group.
     pub group_members: bool,
+    /// People can be taken out of groups, on a network without the rest of
+    /// [`Self::moderation`].
+    pub group_removal: bool,
+    /// The network says who has read a message of this account's.
+    pub readers: bool,
     pub stories: bool,
     pub posts: bool,
     /// Some messages go through the carrier, once the person allows it.
@@ -144,6 +150,15 @@ pub struct Features {
     pub sim_cards: bool,
     /// The phone the account is on hands over its contacts.
     pub phone_book: bool,
+    /// The network counts whom the account writes to most.
+    pub top_people: bool,
+    /// Messages may have buttons the network is told of.
+    pub buttons: bool,
+    /// Chats can be reported as spam, and are held apart then.
+    pub report_spam: bool,
+    /// The network sends pushes to a Web Push address made for this key,
+    /// its server's public one ([`Client::set_push`]).
+    pub push_key: Option<&'static str>,
 }
 
 impl Features {
@@ -197,11 +212,17 @@ impl Features {
         own_details: false,
         blocked_list: false,
         group_members: false,
+        group_removal: false,
+        readers: false,
         stories: false,
         posts: false,
         carrier_texts: false,
         sim_cards: false,
         phone_book: false,
+        top_people: false,
+        buttons: false,
+        report_spam: false,
+        push_key: None,
     };
 }
 
@@ -229,6 +250,7 @@ pub(crate) enum Shown {
 pub struct LoginDesk {
     pub(crate) dir: PathBuf,
     pub(crate) shown: watch::Sender<Option<Shown>>,
+    pub(crate) beside: bool,
 }
 
 impl LoginDesk {
@@ -236,6 +258,12 @@ impl LoginDesk {
     /// answers.
     pub fn dir(&self) -> &Path {
         &self.dir
+    }
+
+    /// The login is to work while the network's own website is open too
+    /// ([`crm_chat_network::Network::logs_in_beside`]).
+    pub fn beside(&self) -> bool {
+        self.beside
     }
 
     /// The QR code to scan now; a later one replaces it.
@@ -731,6 +759,49 @@ pub trait Client: Send + Sync {
         Ok(None)
     }
 
+    /// Only with [`Features::readers`].
+    async fn read_by(&self, message: &Message) -> Result<ReadBy> {
+        let _ = message;
+        Err(Error::unsupported(v::READ_BY))
+    }
+
+    /// Brings chats into the hub that the network finds and this device may
+    /// not have; answers their ids. By default none: only what is here is
+    /// searched.
+    async fn find_chats(&self, query: &str) -> Result<Vec<String>> {
+        let _ = query;
+        Ok(Vec::new())
+    }
+
+    /// The account's pushes go to `address` from now on; `None`: nowhere
+    /// ([`Features::push_key`]).
+    async fn set_push(&self, address: Option<&WebPushAddress>) -> Result<()> {
+        let _ = address;
+        Err(Error::unsupported(v::PUSH))
+    }
+
+    /// Whom the account writes to most ([`Features::top_people`]).
+    async fn top_people(&self) -> Result<Vec<Person>> {
+        Err(Error::unsupported(v::TOP_PEOPLE))
+    }
+
+    /// Reports the chat, blocks who wrote it and puts it apart
+    /// ([`Features::report_spam`]).
+    async fn report_spam(&self, chat: &str) -> Result<()> {
+        let _ = chat;
+        Err(Error::unsupported(v::REPORT_SPAM))
+    }
+
+    /// The ids of the chats held as spam, brought into the hub.
+    async fn spam_chats(&self) -> Result<Vec<String>> {
+        Err(Error::unsupported(v::REPORT_SPAM))
+    }
+
+    async fn not_spam(&self, chat: &str) -> Result<()> {
+        let _ = chat;
+        Err(Error::unsupported(v::REPORT_SPAM))
+    }
+
     async fn profile(&self, chat: &str) -> Result<ChatProfile> {
         let _ = chat;
         Ok(ChatProfile::default())
@@ -884,6 +955,12 @@ pub trait Client: Send + Sync {
     async fn set_carrier_texts(&self, on: bool) -> Result<()> {
         let _ = on;
         Err(Error::unsupported(v::CARRIER_TEXTS))
+    }
+
+    /// A button of the message was pressed ([`Features::buttons`]).
+    async fn press(&self, message: &Message, button: &str) -> Result<ButtonAnswer> {
+        let _ = (message, button);
+        Err(Error::unsupported(v::BOTS))
     }
 
     /// The phone's contacts ([`crm_chat_network::PhoneBook`]).

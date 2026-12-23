@@ -775,6 +775,7 @@ fn preview(account: &str, chat: &Chat, unread: i32, photo: Option<i32>) -> core:
         reactions: 0,
         badge: None,
         sim: None,
+        encrypted: false,
     }
 }
 

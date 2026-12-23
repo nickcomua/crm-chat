@@ -39,7 +39,7 @@ use crate::quick::*;
 use crate::rooms::*;
 use crate::settings::{
     AccountPassword, BlockedList, ChatKeys, ChatThemes, Devices, OwnProfile, Passkeys, Privacy,
-    Proxies, SecretChats, Storage,
+    Proxies, SecretChats, SpamReports, Storage,
 };
 use crate::speech::SpeechToText;
 use crate::{Error, LoginInput, LoginKind, LoginMethod, Network, Result};
@@ -77,6 +77,7 @@ pub fn preview(id: &str, unread: i32, muted: bool) -> ChatPreview {
         read_inbox: String::new(),
         reactions: 0,
         sim: None,
+        encrypted: false,
     }
 }
 
@@ -404,6 +405,9 @@ impl Network for Everything {
     fn address_book(&self) -> Option<&dyn PhoneBook> {
         Some(self)
     }
+    fn top_people_of(&self) -> Option<&dyn TopPeople> {
+        Some(self)
+    }
     fn speech(&self) -> Option<&dyn SpeechToText> {
         Some(self)
     }
@@ -498,6 +502,9 @@ impl Network for Everything {
         Some(self)
     }
     fn blocked_list(&self) -> Option<&dyn BlockedList> {
+        Some(self)
+    }
+    fn spam_reports(&self) -> Option<&dyn SpamReports> {
         Some(self)
     }
     fn storage_use(&self) -> Option<&dyn Storage> {
@@ -613,6 +620,9 @@ impl Network for Everything {
     }
     fn pushes(&self) -> bool {
         true
+    }
+    fn push_key(&self) -> Option<&'static str> {
+        Some("key")
     }
     fn fcm_sender(&self) -> Option<String> {
         Some("0".to_owned())
@@ -1564,6 +1574,13 @@ impl OwnPhotos for Everything {
 }
 
 #[async_trait]
+impl TopPeople for Everything {
+    async fn top_people(&self, _: &str) -> Result<Vec<Person>> {
+        Err(no())
+    }
+}
+
+#[async_trait]
 impl PhoneBook for Everything {
     async fn phone_book(&self, _: &str) -> Result<Vec<ContactMatch>> {
         Err(no())
@@ -1848,6 +1865,19 @@ impl Privacy for Everything {
         Err(no())
     }
     async fn set_privacy(&self, _: &str, _: PrivacyKey, _: PrivacyRule) -> Result<PrivacySetting> {
+        Err(no())
+    }
+}
+
+#[async_trait]
+impl SpamReports for Everything {
+    async fn report_spam(&self, _: &str, _: &str) -> Result<()> {
+        Err(no())
+    }
+    async fn spam_chats(&self, _: &str) -> Result<Vec<ChatPreview>> {
+        Err(no())
+    }
+    async fn not_spam(&self, _: &str, _: &str) -> Result<()> {
         Err(no())
     }
 }

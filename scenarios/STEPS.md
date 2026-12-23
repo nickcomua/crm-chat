@@ -721,7 +721,7 @@ one has no tags, log or links that ask.
 |---|---|---|
 | `A has the group {text} of its own with B in it` / `A has the forum {text} of its own` | `Joining::create_chat` and `add_member` (else `GroupAdmin::create_group`) / `Forums::create_forum` | the mock's `own_group` with `owner: "a"` |
 | `A has the channel {text} of its own` | `Joining::create_chat` | Menu → New channel |
-| `the group {text} has {n} members` | `Members::members` | the Members panel, and the header's words |
+| `the group {text} has {n} members` | `Members::members` | the Members panel, and the header's words where the network has `profile` |
 | `B is a member of the group {text}` / `B is an admin of the group {text}` / `B is an admin of the group {text} called {text}` / `B is not in the group {text}` | B's `Member::role` and `tag` there | B's row in the Members panel |
 | `B lets nobody add them to the group {text}` | B's `Privacy::set_privacy` of `Groups`, nobody; it is put back once B came by the invite, or at the run's end | the mock's `shy` |
 | `A cannot add B to the group {text}` | `Joining::add_member` is refused, and B stays out | Add people, B ticked: the panel says why |
@@ -806,6 +806,7 @@ From the vocabulary:
 | `moreDetails` | a last name, a username and a birthday among them | `OwnProfile::more_details` |
 | `privacy` | who may see and reach A | `Privacy` |
 | `blockedList` | list the people A blocked | `BlockedList` |
+| `reportSpam` | report a chat as spam, list those held as spam, let one go | `SpamReports` |
 | `storage` | what A's files take on the device, and clear them | `Storage` |
 | `secretChats` | start and end an end-to-end encrypted chat beside the usual one | `SecretChats` |
 | `chatKeys` | an encrypted chat's key, to compare | `ChatKeys` |
@@ -845,6 +846,7 @@ From the vocabulary:
 | `inviteMembers` | an invite for someone who may not be added to a group | `Joining::invites_members` |
 | `simCards` | which of the phone's SIM cards a chat goes by | `SimCards` |
 | `phoneBook` | hand over the contacts of the phone the account is on | `PhoneBook` |
+| `topPeople` | say whom A writes to most | `TopPeople` |
 | `speechToText` | turn a voice or round video message into text on the network's own servers | `SpeechToText` |
 | `stories` | the stories of the people the account sees, watched unseen; reply and react | `Stories` |
 | `postStories` | A's own stories: put one up for chosen people, who saw it, take it down | `OwnStories` |
@@ -875,6 +877,7 @@ From the vocabulary:
 | `groupModeration` | a group the app makes has what the network's bigger ones have: roles, rules, plans (Discord has them in servers only) | `Moderation::moderates_groups` |
 | `topicRules` | what members may write, and slow mode, are each topic's of a forum | `Moderation::rules_of_topics` |
 | `adminLog` | tell what the chat's admins did lately | `Moderation::logs_admins` |
+| `groupRules` | keep plain members from some of what they may do | `Moderation::rules` |
 | `manyLinks` | several invite links to a chat, each with a name, an end and a limit | `InviteLinks::many_links` |
 | `members` | list who is in a group or channel and what they are there | `Members` |
 | `editChat` | change a group's or channel's name | `EditChat` |
@@ -934,6 +937,8 @@ phone (`web-phone`, `chrome-android`) counts as `web`. What a phone has
 not is a need: `@needs:wideScreen` (the chat list beside an open chat) and
 `@needs:keyboard` (a field has the focus without a tap). `@needs:noSchedule`
 is for "Send later": an app, on a network that schedules nothing itself.
+`@needs:noStreaming` is for a video downloaded whole before it plays: a network
+without `streaming`.
 
 ## UI-only steps
 

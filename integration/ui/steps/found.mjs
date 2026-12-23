@@ -40,7 +40,7 @@ const openList = async (w, tab) => {
   return panel
 }
 
-const listed = (panel, text) => panel.locator('.tg-noted').filter({ hasText: text })
+const listed = (panel, msg) => panel.locator('.tg-noted').filter({ hasText: msg.text })
 
 /** The list is read when the panel opens: it is opened again until it fits. */
 const isListed = (tab, there) => async (w, a) =>
@@ -48,18 +48,18 @@ const isListed = (tab, there) => async (w, a) =>
     a.bound(),
     async () => {
       const panel = await openList(w, tab)
-      const found = await listed(panel, a.text(0)).count()
+      const found = await listed(panel, a.msg(0)).count()
       const rows = await panel.locator('.tg-noted').allTextContents()
       await close(panel)
       return found > 0 === there || { seen: rows }
     },
-    `${JSON.stringify(a.text(0))} is ${there ? '' : 'not '}in the list ${tab}`,
+    `${JSON.stringify(a.msg(0).text)} is ${there ? '' : 'not '}in the list ${tab}`,
   )
 
 const takeOff = tab => async (w, a) => {
   const panel = await openList(w, tab)
-  await listed(panel, a.text(0)).getByRole('button', { name: 'Take off this list' }).click()
-  await listed(panel, a.text(0)).waitFor({ state: 'detached', timeout: DEFAULT })
+  await listed(panel, a.msg(0)).getByRole('button', { name: 'Take off this list' }).click()
+  await listed(panel, a.msg(0)).waitFor({ state: 'detached', timeout: DEFAULT })
   await close(panel)
 }
 
@@ -249,8 +249,8 @@ export const foundSteps = [
     async (w, a) => {
       const panel = await openNotices(w, a.chat(0))
       await panel.getByRole('button', { name: 'For 1 hour', exact: true }).click()
-      await panel.getByRole('button', { name: 'Unmute', exact: true }).waitFor({ timeout: DEFAULT })
-      await close(panel)
+      // The panel closes once the network took it.
+      await panel.waitFor({ state: 'detached', timeout: DEFAULT })
     },
   ],
   [

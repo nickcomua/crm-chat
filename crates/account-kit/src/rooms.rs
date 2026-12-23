@@ -133,6 +133,10 @@ impl<P: Protocol> Moderation for Accounts<P> {
         live.client.group_rules(local(id, chat_id)?).await
     }
 
+    fn rules(&self) -> bool {
+        self.protocol.features().moderation
+    }
+
     fn slows(&self) -> bool {
         false
     }

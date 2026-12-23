@@ -251,6 +251,7 @@ fn sample_preview() -> crate::ChatPreview {
             number: "+1 555 0100".to_owned(),
             rcs: Some(true),
         }),
+        encrypted: false,
     }
 }
 
