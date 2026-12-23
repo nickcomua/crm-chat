@@ -89,8 +89,8 @@ Feature: How a picture is sent
   @needs:messageEffects
   Scenario: A reaction plays its animation
     Given B sends "we won"
-    When A reacts "🎉" to "we won"
-    Then the animation of the reaction "🎉" plays for A
+    When A reacts "👍" to "we won"
+    Then the animation of the reaction "👍" plays for A
 
   @needs:dice
   Scenario: A die falls the same for both
