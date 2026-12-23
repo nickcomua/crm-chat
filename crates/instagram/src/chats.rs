@@ -166,15 +166,14 @@ impl Client {
                 stickers::SEND,
                 &stickers::SendVariables {
                     data: stickers::StickerData {
+                        ig_thread_igid: chat_id,
+                        offline_threading_id: &otid,
                         sticker_id: sticker,
                     },
-                    send_data: stickers::SendData {
-                        thread_id: chat_id,
+                    send_data: stickers::StickerSendData {
                         offline_threading_id: &otid,
                         reply_to_message_id: reply_to,
-                        recipient_users: None,
-                        forwarded_from_thread_id: None,
-                        is_forwarded_from_own_message: None,
+                        thread_id: chat_id,
                     },
                 },
             )
