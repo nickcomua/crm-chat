@@ -3137,27 +3137,28 @@ const applyLive = (
         },
         // A chat new to this page (a first message, one unarchived) joins
         // its account's list. One in no list (order 0: deleted or left)
-        // does not.
+        // does not. A known one may have another name now.
         accounts: accounts =>
           face.title === undefined ||
           face.kind === undefined ||
           face.order === '0'
             ? accounts
             : accounts.map(account =>
-                account.id !== accountId ||
-                account.chats.some(chat => chat.id === face.id)
+                account.id !== accountId
                   ? account
-                  : {
-                      ...account,
-                      chats: [
-                        ...account.chats,
-                        {
-                          id: face.id,
-                          title: face.title ?? '',
-                          kind: face.kind ?? 'Dialog',
-                        },
-                      ],
-                    },
+                  : account.chats.some(chat => chat.id === face.id)
+                    ? renamedChat(account, face.id, face.title ?? '')
+                    : {
+                        ...account,
+                        chats: [
+                          ...account.chats,
+                          {
+                            id: face.id,
+                            title: face.title ?? '',
+                            kind: face.kind ?? 'Dialog',
+                          },
+                        ],
+                      },
               ),
       })
       return next
@@ -7137,6 +7138,27 @@ export const update = AppDef.update({
           : { ...bar, [chatId]: line },
     }),
 })
+/** The account with a chat's name as its network has it now. */
+const renamedChat = (
+  account: Account,
+  chatId: string,
+  title: string,
+): Account =>
+  account.chats.some(
+    chat =>
+      chat.id === chatId &&
+      chat.kind !== 'Saved' &&
+      title !== '' &&
+      chat.title !== title,
+  )
+    ? {
+        ...account,
+        chats: account.chats.map(chat =>
+          chat.id === chatId ? { ...chat, title } : chat,
+        ),
+      }
+    : account
+
 export const initialModel: Model = {
   login: Login.Editing(),
   attachMenu: Option.none(),

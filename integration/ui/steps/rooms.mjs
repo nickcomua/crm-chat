@@ -49,6 +49,11 @@ const openPanel = async (w, chat, row, name = row) => {
   return settled(w, name)
 }
 
+/** Ticks a box that is not ticked yet. */
+const tick = async box => {
+  if (!(await box.evaluate(el => el.checked))) await box.click()
+}
+
 const menu = async (w, entry) => {
   await leave(w)
   await w.back()
@@ -156,7 +161,7 @@ export const roomSteps = [
     async (w, a) => {
       const dialog = await changeB(w, a.text(0))
       await pickRole(dialog, 'Admin')
-      for (const right of ['Pin messages', 'Add people']) await dialog.getByRole('checkbox', { name: right, exact: true }).check()
+      for (const right of ['Pin messages', 'Add people']) await tick(dialog.getByRole('checkbox', { name: right, exact: true }))
       await fill(dialog, 'Tag beside the name', a.text(1))
       await saved(w, 'Member')
     },
@@ -221,7 +226,7 @@ export const roomSteps = [
       await press(await openPanel(w, group(a.text(0)), 'Invite links'), 'New link')
       const dialog = await settled(w, 'Invite link')
       await fill(dialog, 'Name (only admins see it)', 'Scenario')
-      await dialog.getByRole('checkbox', { name: 'An admin lets each one in', exact: true }).check()
+      await tick(dialog.getByRole('checkbox', { name: 'An admin lets each one in', exact: true }))
       await saved(w, 'Invite link', 'Make link')
       const link = (await settled(w, 'Invite links')).getByRole('listitem', { name: 'Scenario', exact: true })
       await link.getByText('an admin lets each in').waitFor({ timeout: DEFAULT })
@@ -267,7 +272,7 @@ export const roomSteps = [
     async (w, a) => {
       const dialog = await openPanel(w, group(a.text(0)), 'Clear history')
       const everyone = dialog.getByRole('checkbox', { name: 'For everyone in it', exact: true })
-      if ((await everyone.count()) > 0) await everyone.check()
+      if ((await everyone.count()) > 0) await tick(everyone)
       await saved(w, 'Clear history', 'Clear')
     },
   ],
@@ -316,7 +321,7 @@ export const roomSteps = [
       await press(await settled(w, 'Folders'), 'New folder')
       const dialog = await settled(w, 'Folder')
       await fill(dialog, 'Folder name', a.text(0))
-      await dialog.getByRole('list', { name: 'Chats in the folder', exact: true }).getByRole('checkbox', { name: w.titleOf(a.chat(1)), exact: true }).first().check()
+      await tick(dialog.getByRole('list', { name: 'Chats in the folder', exact: true }).getByRole('checkbox', { name: w.titleOf(a.chat(1)), exact: true }).first())
       await saved(w, 'Folder')
       await leave(w)
     },
@@ -418,9 +423,9 @@ export const roomUiSteps = [
     },
   ],
   ['the badge {text} stands after the name of {chat}', async (w, a) => {
-    const badge = w.page.getByRole('img', { name: a.text(0), exact: true })
-    await w.page.locator('.tg-open-chat header').locator(badge).first().waitFor({ timeout: DEFAULT })
-    await w.page.locator('.chat-row').locator(badge).first().waitFor({ timeout: DEFAULT })
+    for (const place of ['.tg-open-chat header', '.chat-row']) {
+      await w.page.locator(place).getByRole('img', { name: a.text(0), exact: true }).first().waitFor({ timeout: DEFAULT })
+    }
   }],
   ['{n} more people are online in the group {text}', async (w, a) => w.world('headcount', { chat: { group: a.text(1) }, online: a.n(0) })],
   [

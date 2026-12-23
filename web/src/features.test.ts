@@ -3016,6 +3016,31 @@ test("auto-delete shows the chat's timer from Telegram and sets another", () => 
   }).pipe(Effect.scoped, Effect.runSync)
 })
 
+test('a chat renamed on another device has its new name', () => {
+  Effect.gen(function* () {
+    const s = yield* Story.make(App, {})
+    const renamed = (title: string) =>
+      Message.ReceivedLive({
+        accountId: 'a',
+        events: [
+          LiveEvent.Preview({
+            face: face('a:1', { order: '10', title, kind: 'Dialog' }),
+          }),
+        ],
+      })
+    const titles = () =>
+      s.model.accounts
+        .flatMap(item => item.chats)
+        .filter(chat => chat.id === 'a:1')
+        .map(chat => chat.title)
+    s.given(openAnn).send(renamed('Ann at work'))
+    expect(titles()).toEqual(['Ann at work'])
+    // A row that comes without a name takes none away.
+    s.send(renamed(''))
+    expect(titles()).toEqual(['Ann at work'])
+  }).pipe(Effect.scoped, Effect.runSync)
+})
+
 test('an auto-delete timer set on another device shows in the menu', () => {
   Effect.gen(function* () {
     const s = yield* Story.make(App, {})

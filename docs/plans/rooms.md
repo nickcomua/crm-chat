@@ -8,7 +8,7 @@ are plain words any network can fill (`crates/core/src/rooms.rs`).
 
 | Capability | Trait | What it is for |
 |---|---|---|
-| `members` | `Members` | who is in a group or channel, page by page: all, admins, restricted, banned; what they are, the words beside the name, online |
+| `members` | `Members` | for those who look after it (the plain list on any network is `groupMembers`, the Members tab): who is in a group or channel, page by page: all, admins, restricted, banned; what they are, the words beside the name, online |
 | `moderation` | `Moderation` | make an admin, restrict, ban, remove; what members may do and slow mode (`group_rules`); tags (`set_tag`); what admins did lately (`admin_log`) |
 | `editChat` | `EditChat` | the name; `edit_rule` says which of name, description, public address and photo this account may change |
 | `inviteLinks` | `InviteLinks` | make, change and end links; those who ask to come in |
@@ -30,7 +30,7 @@ the birthday, the note and how many groups are shared.
 `roomsSchema.ts` (shapes). One panel shows one view at a time, with Back to
 the one before. The ways there:
 
-- a chat's profile: Members, Edit, What members may do, Invite links, Requests
+- a chat's profile: Manage members (Search members for others, Subscribers in a channel), Edit, What members may do, Invite links, Requests
   to join, Recent actions, Groups in common, Similar channels, a note, Clear
   history; each only where the chat offers it and the account may;
 - the menu: New channel, Folders, Choose chats, Mark all as read;
