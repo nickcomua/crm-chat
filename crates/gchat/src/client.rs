@@ -786,6 +786,7 @@ impl Online {
             id,
             at: made.at / 1000,
             pending: false,
+            link: None,
             extra: convert::extra(&topic, made.at),
         })
     }

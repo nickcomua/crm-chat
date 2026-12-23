@@ -42,6 +42,7 @@ use serde_json::json;
 use tokio::sync::{mpsc, oneshot};
 
 use crate::convert::{
+    self,
     chat_extra, chat_id, message_id, parse_id, pointer, quote, ranges, read, thread_of, whole, with_files,
     Fact, Place, BASE64,
 };
@@ -761,10 +762,14 @@ impl Worker {
         match fact {
             Fact::Message {
                 thread,
-                message,
+                mut message,
                 files,
+                card,
             } => {
                 self.open_chat(&thread)?;
+                if let Some(preview) = card {
+                    message.link = convert::card(hub, &preview, &message.text)?;
+                }
                 for message in with_files(hub, *message, &files)? {
                     timer::want_file(hub, &message)?;
                     let mine = message.outgoing.then(|| message.clone());
@@ -781,12 +786,18 @@ impl Worker {
                 time,
                 text,
                 entities,
+                card,
             } => {
                 let Some(message) = self.target(target, author)? else {
                     return Ok(());
                 };
                 self.note_edit(&message, time, author)?;
-                hub.edited(&message.chat, &message.id, &text, entities)
+                hub.edited(&message.chat, &message.id, &text, entities)?;
+                let card = card.map(|preview| convert::card(hub, &preview, &text));
+                match card.transpose()?.flatten() {
+                    Some(link) => hub.linked(&message.chat, &message.id, link),
+                    None => Ok(()),
+                }
             }
             Fact::Deleted { author, target } => match self.target(target, author)? {
                 Some(message) => self.forget(&message),
@@ -1127,9 +1138,18 @@ impl Worker {
         let sent = self
             .post_at(&self.thread(&message.chat)?, data, time)
             .await?;
-        let timer = match &sent.body {
-            ContentBody::DataMessage(data) => data.expire_timer.filter(|seconds| *seconds > 0),
-            _ => None,
+        // presage added the chat's timer, and the card of the first link where
+        // the person's phone has link previews on.
+        let (timer, link) = match &sent.body {
+            ContentBody::DataMessage(data) => {
+                let preview = data.preview.first();
+                let link = preview.map(|preview| convert::card(&self.hub, preview, data.body()));
+                (
+                    data.expire_timer.filter(|seconds| *seconds > 0),
+                    link.transpose()?.flatten(),
+                )
+            }
+            _ => (None, None),
         };
         let id = message_id(time, self.me);
         if !pointers.is_empty() {
@@ -1151,6 +1171,7 @@ impl Worker {
             id,
             at,
             pending: false,
+            link,
             extra,
         })
     }

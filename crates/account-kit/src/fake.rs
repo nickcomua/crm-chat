@@ -483,6 +483,7 @@ impl Client for FakeClient {
             id,
             at,
             pending: false,
+            link: None,
             extra: serde_json::Value::Null,
         })
     }

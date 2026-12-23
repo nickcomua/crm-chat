@@ -8,13 +8,13 @@
 use base64::Engine;
 use crm_chat_account_kit::model::{Media, Message, Reply};
 use crm_chat_account_kit::{files, Hub};
-use crm_chat_core::{Entity, EntityKind, MediaKind};
+use crm_chat_core::{Entity, EntityKind, LinkPreview, MediaKind};
 use crm_chat_network::Result;
 use presage::libsignal_service::content::{AttachmentPointerFlags, Content, ContentBody};
 use presage::libsignal_service::prelude::{AttachmentIdentifier, ProtobufMessage, Uuid};
 use presage::libsignal_service::proto::{
     addressable_message, body_range, data_message, receipt_message, sync_message, typing_message,
-    AddressableMessage, AttachmentPointer, BodyRange, DataMessage, EditMessage, SyncMessage,
+    AddressableMessage, AttachmentPointer, BodyRange, DataMessage, EditMessage, Preview, SyncMessage,
 };
 use presage::libsignal_service::protocol::ServiceId;
 use presage::store::Thread;
@@ -67,6 +67,7 @@ pub enum Fact {
         thread: Thread,
         message: Box<Message>,
         files: Vec<Attached>,
+        card: Option<Preview>,
     },
     /// `target` is the message, or an earlier edit of it.
     Edited {
@@ -75,6 +76,7 @@ pub enum Fact {
         time: u64,
         text: String,
         entities: Vec<Entity>,
+        card: Option<Preview>,
     },
     /// Everyone's copy of the author's message goes.
     Deleted {
@@ -232,6 +234,7 @@ fn edit_facts(
         time: data.timestamp.unwrap_or(time),
         text,
         entities,
+        card: data.preview.first().cloned(),
     }]
 }
 
@@ -325,6 +328,7 @@ fn data_facts(
         }),
         thread,
         files,
+        card: data.preview.first().cloned(),
     }]
 }
 
@@ -507,6 +511,33 @@ pub fn ranges(text: &str, entities: &[Entity]) -> (String, Vec<BodyRange>) {
     }
     body.extend_from_slice(&units[from..]);
     (String::from_utf16_lossy(&body), made)
+}
+
+/// The card of a link in `text`. As Signal's apps, it shows none for a link
+/// that the text does not have: it could lead elsewhere than it says.
+pub fn card(hub: &Hub, preview: &Preview, text: &str) -> Result<Option<LinkPreview>> {
+    let url = preview.url();
+    let Some(address) = url.strip_prefix("https://").filter(|_| text.contains(url)) else {
+        return Ok(None);
+    };
+    let picture = match &preview.image {
+        Some(pointer) => Some(media(hub, pointer, MediaKind::Photo)?),
+        None => None,
+    };
+    let host = address.split(['/', '?', '#', ':']).next().unwrap_or_default();
+    Ok(Some(LinkPreview {
+        url: url.to_owned(),
+        display_url: address.trim_end_matches('/').to_owned(),
+        site: host.trim_start_matches("www.").to_owned(),
+        title: preview.title().to_owned(),
+        description: preview.description().to_owned(),
+        // A wide picture goes over the words, a small one beside them.
+        large: picture
+            .as_ref()
+            .is_some_and(|picture| picture.width >= 300 && picture.width > picture.height),
+        media: picture.iter().map(Media::on_card).collect(),
+        ..LinkPreview::default()
+    }))
 }
 
 /// Keeps a message's file for download. Signal can put several in one
@@ -863,6 +894,34 @@ mod tests {
             entity(40, 9, EntityKind::Bold),
         ];
         assert_eq!(ranges("hi", &odd), ("hi".to_owned(), Vec::new()));
+    }
+
+    #[test]
+    fn a_card_is_shown_only_for_a_link_in_the_text() {
+        let dir = std::env::temp_dir().join(format!("crm-chat-signal-card-{}", std::process::id()));
+        let hub = Hub::for_test("a", &dir, &ME.to_string()).expect("a hub");
+        let preview = |url: &str| Preview {
+            url: Some(url.to_owned()),
+            title: Some("A page".to_owned()),
+            image: Some(AttachmentPointer {
+                width: Some(800),
+                height: Some(400),
+                ..Default::default()
+            }),
+            ..Default::default()
+        };
+        let text = "see https://www.signal.org/blog/";
+        let shown = card(&hub, &preview("https://www.signal.org/blog/"), text);
+        let shown = shown.expect("read").expect("a card");
+        assert_eq!(
+            (shown.site.as_str(), shown.display_url.as_str(), shown.title.as_str()),
+            ("signal.org", "www.signal.org/blog", "A page")
+        );
+        assert!(shown.large && shown.media.len() == 1);
+        for other in ["https://evil.org/", "http://www.signal.org/", ""] {
+            assert_eq!(card(&hub, &preview(other), text).expect("read"), None);
+        }
+        let _ = std::fs::remove_dir_all(dir);
     }
 
     #[test]

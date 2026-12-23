@@ -4,7 +4,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use crm_chat_core::{
-    Activity, BioRule, ChatProfile, Contact, ContactMatch, Entity, MediaKind, Network, Person,
+    Activity, BioRule, ChatProfile, Contact, ContactMatch, Entity, LinkPreview, MediaKind, Network, Person,
     PersonAction, PhotoPage, PostPage, Sender, SimCard, Story, StoryAuthor,
 };
 pub use crm_chat_network::async_trait;
@@ -276,6 +276,8 @@ pub struct Sent {
     /// The network has only taken it in; [`Hub::message`] with
     /// `replaces: Some(id)`, or [`Hub::failed`], ends it.
     pub pending: bool,
+    /// The card the message got for a link in it.
+    pub link: Option<LinkPreview>,
     pub extra: serde_json::Value,
 }
 

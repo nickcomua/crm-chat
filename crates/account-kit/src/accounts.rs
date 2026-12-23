@@ -812,6 +812,7 @@ impl<P: Protocol> Accounts<P> {
                     }
                     message.at = sent.at;
                     message.extra = sent.extra.clone();
+                    message.link = sent.link.clone().filter(|_| index == 0);
                     message.album = message.album.map(|_| sent.id.clone());
                     message.sending = sent.pending.then_some(Sending::Pending);
                     hub.message(message.clone(), Some(&old))?;

@@ -7,7 +7,7 @@ use std::sync::{Arc, Mutex, MutexGuard, OnceLock};
 use std::time::Duration;
 
 use crm_chat_core as core;
-use crm_chat_core::{Activity, ChatActivity, Connection, LiveEvent, ReadMark, Receipt, Sending};
+use crm_chat_core::{Activity, ChatActivity, Connection, LinkPreview, LiveEvent, ReadMark, Receipt, Sending};
 use crm_chat_network::pace::Pacer;
 use crm_chat_network::{Error, Result};
 use tokio::sync::Notify;
@@ -300,6 +300,8 @@ impl Hub {
         }
         message.text = text.to_owned();
         message.entities = entities;
+        // The card of a link that is no longer there goes with it.
+        message.link = message.link.filter(|link| text.contains(&link.url));
         message.edited = true;
         state.store.put_message(&message)?;
         let shown = self.shown(&state, &message)?;
@@ -313,7 +315,7 @@ impl Hub {
                 entities: shown.entities,
                 media: shown.media,
                 poll: None,
-                link_preview: None,
+                link_preview: shown.link_preview,
             },
         );
         self.emit(
@@ -324,6 +326,30 @@ impl Hub {
             },
         );
         self.refresh(&mut state, chat)
+    }
+
+    /// A message's link got a card after the message came.
+    pub fn linked(&self, chat: &str, id: &str, link: LinkPreview) -> Result<()> {
+        let mut state = self.state();
+        let Some(mut message) = state.store.message(chat, id)? else {
+            return Ok(());
+        };
+        message.link = Some(link);
+        state.store.put_message(&message)?;
+        let shown = self.shown(&state, &message)?;
+        self.emit(
+            &mut state,
+            LiveEvent::Edited {
+                chat_id: self.page_id(chat),
+                message_id: id.to_owned(),
+                text: shown.text,
+                entities: shown.entities,
+                media: shown.media,
+                poll: None,
+                link_preview: shown.link_preview,
+            },
+        );
+        Ok(())
     }
 
     pub fn deleted(&self, chat: &str, ids: &[String]) -> Result<()> {
@@ -682,6 +708,7 @@ impl Hub {
             expired: message.expired,
             reactions: shown_reactions(&message.reactions),
             carriage: message.carriage,
+            link_preview: message.link.clone(),
             service,
             unshown: message.unshown.clone(),
             ..core::Message::default()
@@ -712,7 +739,7 @@ impl Hub {
     }
 }
 
-fn shown_media(media: &Media, caption: &str, once: bool) -> core::Media {
+pub(crate) fn shown_media(media: &Media, caption: &str, once: bool) -> core::Media {
     core::Media {
         kind: media.kind,
         file_id: media.file,

@@ -2,7 +2,7 @@
 //! ids. Times are Unix milliseconds. [`crate::Hub`] turns these into the
 //! page's model.
 
-use crm_chat_core::{Carriage, ChatKind, Closed, Entity, EntityKind, MediaKind, Sending, ServiceEvent, SimCard};
+use crm_chat_core::{Carriage, ChatKind, Closed, Entity, EntityKind, LinkPreview, MediaKind, Sending, ServiceEvent, SimCard};
 use serde::{Deserialize, Serialize};
 
 /// A chat as kept.
@@ -123,6 +123,9 @@ pub struct Message {
     pub entities: Vec<Entity>,
     #[serde(default)]
     pub media: Option<Media>,
+    /// The card of a link in the text.
+    #[serde(default)]
+    pub link: Option<LinkPreview>,
     /// The message of several files this row is one of: the id of the first,
     /// which has the text; the others' are [`part_id`]s of it. Together they
     /// count as one message.
@@ -206,6 +209,13 @@ pub struct Media {
     pub waveform: Vec<u8>,
 }
 
+impl Media {
+    /// As a link's card shows it.
+    pub fn on_card(&self) -> crm_chat_core::Media {
+        crate::hub::shown_media(self, "", false)
+    }
+}
+
 /// What the chat list says for a message with no words.
 pub fn media_label(kind: MediaKind) -> &'static str {
     match kind {
@@ -237,6 +247,7 @@ impl Message {
             text: String::new(),
             entities: Vec::new(),
             reply: None,
+            link: None,
             media,
             ..self.clone()
         }

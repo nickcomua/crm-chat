@@ -869,6 +869,7 @@ impl Online {
             id: id.to_owned(),
             at: time_of(made, "deliveredAt"),
             pending: false,
+            link: None,
             extra: Value::Null,
         })
     }

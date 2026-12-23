@@ -964,6 +964,7 @@ impl Online {
                 .duration_since(std::time::UNIX_EPOCH)
                 .map_or(0, |now| i64::try_from(now.as_millis()).unwrap_or(0)),
             pending: true,
+            link: None,
             extra: Value::Null,
         })
     }
@@ -1145,6 +1146,7 @@ fn sent(ts: &str, thread: Option<&str>) -> Sent {
         id: ts.to_owned(),
         at: convert::millis(ts),
         pending: false,
+        link: None,
         extra: convert::extra(thread.unwrap_or_default(), ts),
     }
 }
