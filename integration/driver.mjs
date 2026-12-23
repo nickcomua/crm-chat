@@ -67,6 +67,7 @@ globalThis.__crmq ??= (() => {
       return 'textbox'
     }
     if (tag === 'textarea') return 'textbox'
+    if (tag === 'select') return el.multiple || el.size > 1 ? 'listbox' : 'combobox'
     if (tag === 'dialog') return 'dialog'
     if (tag === 'progress') return 'progressbar'
     if (tag === 'output') return 'status'

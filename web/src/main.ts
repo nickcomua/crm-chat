@@ -176,6 +176,9 @@ import * as Polls from './pollView'
 import * as Proxies from './proxy'
 import { ProxyPanel } from './proxySchema'
 import { type CustomShown, customEmojiIds, markdownOf } from './richText'
+import * as Rooms from './rooms'
+import { Rooms as RoomsState } from './roomsSchema'
+import * as RoomsView from './roomsView'
 import * as Scheduling from './schedule'
 import { ScheduleState, initialSchedule } from './scheduled'
 import { SendOptions } from './sendOptions'
@@ -428,6 +431,8 @@ export const Model = Schema.Struct({
   simPick: Schema.Option(SimPick),
   // What may be written in the open chat (writing.ts).
   writing: Writing,
+  // Looking after groups, channels, folders and people (rooms.ts).
+  rooms: RoomsState,
   // The panel with the account's own bio (ownBio.ts).
   ownBio: Schema.Option(OwnBioPanel),
   // An account's settings on its network (accountPanel.ts).
@@ -1954,20 +1959,31 @@ const askCustomEmoji = (
     readonly reactions?: ReadonlyArray<Reaction> | undefined
   }>,
 ): Component.Step<Model, Message, never> => {
+  return askEmojiIds(
+    $,
+    accountId,
+    lines.flatMap(line => [
+      ...customEmojiIds(line.entities),
+      ...(line.reactions ?? []).flatMap(reaction =>
+        reaction.custom === undefined ? [] : [reaction.custom],
+      ),
+    ]),
+  )
+}
+
+/** Asks for these custom emoji, but for those asked for already. */
+const askEmojiIds = (
+  $: Component.Step<Model, Message, never>,
+  accountId: string,
+  wanted: ReadonlyArray<string>,
+): Component.Step<Model, Message, never> => {
   const { model } = $
   if (model.fixturePreview || accountId === '') {
     return $
   }
-  const ids = [
-    ...new Set(
-      lines.flatMap(line => [
-        ...customEmojiIds(line.entities),
-        ...(line.reactions ?? []).flatMap(reaction =>
-          reaction.custom === undefined ? [] : [reaction.custom],
-        ),
-      ]),
-    ),
-  ].filter(id => !(customKey(accountId, id) in model.customEmoji))
+  const ids = [...new Set(wanted)].filter(
+    id => !(customKey(accountId, id) in model.customEmoji),
+  )
   if (ids.length === 0) {
     return $
   }
@@ -3102,6 +3118,19 @@ const applyLive = (
     }
     case 'Rules':
       return WritingRules.ruleChanged($, event.chatId)
+    case 'Headcount':
+      return Rooms.headcountChanged($, event)
+    case 'Views':
+      return $.evolve({
+        faces: faces =>
+          mapLines(faces, event.chatId, lines =>
+            lines.map(line =>
+              line.id === event.messageId
+                ? { ...line, views: event.views }
+                : line,
+            ),
+          ),
+      })
     case 'Preview': {
       const { face } = event
       const next = $.evolve({
@@ -3124,27 +3153,28 @@ const applyLive = (
         },
         // A chat new to this page (a first message, one unarchived) joins
         // its account's list. One in no list (order 0: deleted or left)
-        // does not.
+        // does not. A known one may have another name now.
         accounts: accounts =>
           face.title === undefined ||
           face.kind === undefined ||
           face.order === '0'
             ? accounts
             : accounts.map(account =>
-                account.id !== accountId ||
-                account.chats.some(chat => chat.id === face.id)
+                account.id !== accountId
                   ? account
-                  : {
-                      ...account,
-                      chats: [
-                        ...account.chats,
-                        {
-                          id: face.id,
-                          title: face.title ?? '',
-                          kind: face.kind ?? 'Dialog',
-                        },
-                      ],
-                    },
+                  : account.chats.some(chat => chat.id === face.id)
+                    ? renamedChat(account, face.id, face.title ?? '')
+                    : {
+                        ...account,
+                        chats: [
+                          ...account.chats,
+                          {
+                            id: face.id,
+                            title: face.title ?? '',
+                            kind: face.kind ?? 'Dialog',
+                          },
+                        ],
+                      },
               ),
       })
       return next
@@ -3747,6 +3777,45 @@ const changeChat = (
       )
 }
 
+/** Pin, archive, mute or read, for a chat of the list: as its menu does. */
+const changeListed = (
+  $: Component.Step<Model, Message, never>,
+  chatId: string,
+  change: Parameters<typeof changeChat>[2],
+): Component.Step<Model, Message, never> => {
+  switch (change) {
+    case 'Pin':
+    case 'Unpin':
+      return changeChat($, chatId, change, face => ({
+        ...face,
+        pinned: change === 'Pin',
+      }))
+    case 'Archive':
+    case 'Unarchive':
+      return changeChat($, chatId, change, face => ({
+        ...face,
+        archived: change === 'Archive',
+        pinned: false,
+      }))
+    case 'Mute':
+    case 'Unmute':
+      return changeChat($, chatId, change, face => ({
+        ...face,
+        muted: change === 'Mute',
+      }))
+    case 'Read':
+    case 'Unread':
+      // Nothing is told read from a chat in ghost mode.
+      return isGhost($.model, chatId) && change === 'Read'
+        ? $.evolve({ chatMenu: Option.none() })
+        : changeChat($, chatId, change, face => ({
+            ...face,
+            unread: change === 'Read' ? 0 : face.unread,
+            markedUnread: change === 'Unread',
+          }))
+  }
+}
+
 /** Sets a chat's auto-delete timer, in seconds, on its face. */
 const withAutoDelete =
   (chatId: string, seconds: number) =>
@@ -4078,6 +4147,7 @@ const threadSteps: Topics.Steps = {
   openChat: openChatStep,
   jumpTo,
   backToList,
+  askEmoji: askEmojiIds,
 }
 
 export const AppDef = Html.component({
@@ -4116,6 +4186,12 @@ export const update = AppDef.update({
   ...Sims.simUpdates,
   // What may be written in the open chat (writing.ts).
   ...WritingRules.writingUpdates,
+  // Groups, channels, folders and people (rooms.ts).
+  ...Rooms.roomUpdates({
+    openChat: openForwardTarget,
+    change: changeListed,
+    copy: ($, text) => $.run(Commands.CopyText.make({ text })),
+  }),
   // The composer's attach menu (attachMenu.ts).
   ...Attach.attachUpdates,
   // The camera, and the files about to be sent (cameraView.ts,
@@ -6350,29 +6426,13 @@ export const update = AppDef.update({
     $.evolve({ ...closedMenus, chatMenu: Option.some({ chatId, x, y }) }),
   ClosedChatMenu: $ => $.evolve({ chatMenu: Option.none() }),
   ClickedPinChat: ($, { chatId, pinned }) =>
-    changeChat($, chatId, pinned ? 'Pin' : 'Unpin', face => ({
-      ...face,
-      pinned,
-    })),
+    changeListed($, chatId, pinned ? 'Pin' : 'Unpin'),
   ClickedArchiveChat: ($, { chatId, archived }) =>
-    changeChat($, chatId, archived ? 'Archive' : 'Unarchive', face => ({
-      ...face,
-      archived,
-      pinned: false,
-    })),
+    changeListed($, chatId, archived ? 'Archive' : 'Unarchive'),
   ClickedMuteChat: ($, { chatId, muted }) =>
-    changeChat($, chatId, muted ? 'Mute' : 'Unmute', face => ({
-      ...face,
-      muted,
-    })),
+    changeListed($, chatId, muted ? 'Mute' : 'Unmute'),
   ClickedMarkRead: ($, { chatId, read }) =>
-    isGhost($.model, chatId) && read
-      ? $.evolve({ chatMenu: Option.none() })
-      : changeChat($, chatId, read ? 'Read' : 'Unread', face => ({
-          ...face,
-          unread: read ? 0 : face.unread,
-          markedUnread: !read,
-        })),
+    changeListed($, chatId, read ? 'Read' : 'Unread'),
   ScrolledChatListEnd: $ =>
     $.model.fixturePreview ? $ : moreChatsStep($, false),
   // The list's query paused, or Enter was pressed: ask the networks for
@@ -7103,6 +7163,27 @@ export const update = AppDef.update({
           : { ...bar, [chatId]: line },
     }),
 })
+/** The account with a chat's name as its network has it now. */
+const renamedChat = (
+  account: Account,
+  chatId: string,
+  title: string,
+): Account =>
+  account.chats.some(
+    chat =>
+      chat.id === chatId &&
+      chat.kind !== 'Saved' &&
+      title !== '' &&
+      chat.title !== title,
+  )
+    ? {
+        ...account,
+        chats: account.chats.map(chat =>
+          chat.id === chatId ? { ...chat, title } : chat,
+        ),
+      }
+    : account
+
 export const initialModel: Model = {
   login: Login.Editing(),
   attachMenu: Option.none(),
@@ -7161,6 +7242,7 @@ export const initialModel: Model = {
   carrierTexts: {},
   simPick: Option.none(),
   writing: WritingRules.noWriting,
+  rooms: Rooms.noRooms,
   ownBio: Option.none(),
   accountPanel: Option.none(),
   proxyPanel: Option.none(),
@@ -7381,6 +7463,11 @@ export const backMessage = (model: Model): Option.Option<Message> => {
   if (Option.isSome(panelBack)) {
     return panelBack
   }
+  // Over the profile it opens from.
+  const roomsBack = Rooms.roomsBack(model)
+  if (Option.isSome(roomsBack)) {
+    return roomsBack
+  }
   // A poll's or a scheduled message's dialog or menu (pollView.ts,
   // schedule.ts).
   const ownBack = Option.firstSomeOf([
@@ -7584,6 +7671,7 @@ const appView = (h: Html.H<Message>, model: Model) =>
             // Opened from the settings, so over them.
             Overlays.logOutDialog(model, h),
             accountChooser(model, h),
+            RoomsView.roomDialog(model, h),
             OwnPhotos.ownPhotosDialog(model, h),
             OwnBio.ownBioDialog(model, h),
             Accounts.accountPanelDialog(model, h),
@@ -7969,6 +8057,7 @@ export const subscriptions = ({ model }: { readonly model: Model }) => {
     ...Duplicates.extrasSubscription(model),
     ...tickSubscription(model),
     ...WritingRules.writingSubscriptions(model),
+    ...Rooms.roomSubscriptions(model),
     ...searchSubscriptions(model),
     ...SenderSearch.memberSearchSubscriptions(model),
     ...noticeSubscription(model),

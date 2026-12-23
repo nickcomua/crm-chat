@@ -12,20 +12,23 @@ use std::sync::Mutex;
 use async_trait::async_trait;
 use crm_chat_core::{
     Account, Activity, AuthStep, BackupCheck, BackupMethod, BackupState, BioText, BlockedPage,
-    Chat, ChatKey, ChatKind, ChatPreview, ChatProfile, ChatTheme, CommentThread, Connection,
-    Contact, ContactMatch, CustomEmoji, DetailChange, DeviceList, ForumTopic, Forward,
-    ForwardTarget, FoundChat, FoundMessage, Joined, LinkTarget, LiveEvent, LivePoint, LiveShare,
-    MediaKind, MemberPage, MemberRight, Membership, Message, MessageDetails, NewLocation, NewPoll,
-    OwnDetails, Passkey, PasswordChange, PasswordState, Person, PersonAction, PhotoPage, PostPage,
-    Presence, PrivacyKey, PrivacyRule, PrivacySetting, Proxy, ProxyKind, ProxyList, PushAddress,
-    Receipt, Reply, Role, SavedTopic, Schedule, SendOptions, Sender, SharedCount, SharedKind,
-    SharedPage, SpeechAllowance, StickerItem, StickerPack, StorageClear, StorageUse, Story,
-    StoryAuthor, TopicInfo, TopicPage, Transcript, Translation, Upload, WriteRule,
+    Chat, ChatKey, ChatKind, ChatPreview, ChatProfile, ChatTheme, ClearRule, CommentThread,
+    Connection, Contact, ContactMatch, CustomEmoji, DetailChange, DeviceList, EditRule,
+    FolderRules, ForumTopic, Forward, ForwardTarget, FoundChat, FoundMessage, GroupRules,
+    InviteLink, JoinAsk, Joined, LinkRules, LinkTarget, LiveEvent, LivePoint, LiveShare, MediaKind,
+    MemberFilter, MemberPage, MemberRight, Membership, Message, MessageDetails, NamedChats,
+    NewLocation, NewPoll, OwnDetails, Passkey, PasswordChange, PasswordState, Person, PersonAction,
+    PhotoPage, PostPage, Presence, PrivacyKey, PrivacyRule, PrivacySetting, Proxy, ProxyKind,
+    ProxyList, PushAddress, Receipt, Reply, Role, Roster, SavedTopic, Schedule, SendOptions,
+    Sender, SharedCount, SharedKind, SharedPage, SpeechAllowance, StickerItem, StickerPack,
+    StorageClear, StorageUse, Story, StoryAuthor, TopicInfo, TopicPage, Transcript, Translation,
+    Upload, WriteRule,
 };
 
 use crate::capabilities::*;
 use crate::groups::*;
 use crate::people::*;
+use crate::rooms::*;
 use crate::settings::{
     AccountPassword, BlockedList, ChatKeys, ChatThemes, Devices, OwnProfile, Passkeys, Privacy,
     Proxies, SecretChats, Storage,
@@ -61,6 +64,7 @@ pub fn preview(id: &str, unread: i32, muted: bool) -> ChatPreview {
         mentions: 0,
         carriage: None,
         closed: None,
+        badge: None,
         sim: None,
     }
 }
@@ -388,6 +392,24 @@ impl Network for Everything {
         Some(self)
     }
     fn moderation(&self) -> Option<&dyn Moderation> {
+        Some(self)
+    }
+    fn members_of(&self) -> Option<&dyn Members> {
+        Some(self)
+    }
+    fn edit_chat(&self) -> Option<&dyn EditChat> {
+        Some(self)
+    }
+    fn invites(&self) -> Option<&dyn InviteLinks> {
+        Some(self)
+    }
+    fn clears_history(&self) -> Option<&dyn ClearHistory> {
+        Some(self)
+    }
+    fn edit_folders(&self) -> Option<&dyn EditFolders> {
+        Some(self)
+    }
+    fn related(&self) -> Option<&dyn Related> {
         Some(self)
     }
     fn bio(&self) -> Option<&dyn OwnBio> {
@@ -739,6 +761,9 @@ impl PinChats for Everything {
     async fn set_pinned(&self, _: &str, _: &str, _: bool, _: bool) -> Result<()> {
         Err(no())
     }
+    fn orders(&self) -> bool {
+        true
+    }
 }
 
 #[async_trait]
@@ -940,6 +965,9 @@ impl Forums for Everything {
     async fn create_topic(&self, _: &str, _: &str, _: &str) -> Result<TopicInfo> {
         Err(no())
     }
+    fn manages(&self) -> bool {
+        true
+    }
 }
 
 #[async_trait]
@@ -977,6 +1005,9 @@ impl Joining for Everything {
     }
     async fn add_member(&self, _: &str, _: &str, _: &str) -> Result<()> {
         Err(no())
+    }
+    fn makes_channels(&self) -> bool {
+        true
     }
 }
 
@@ -1220,10 +1251,95 @@ impl Moderation for Everything {
     async fn set_role(&self, _: &str, _: &str, _: &str, _: Role) -> Result<()> {
         Err(no())
     }
+    async fn group_rules(&self, _: &str, _: &str) -> Result<GroupRules> {
+        Err(no())
+    }
     async fn set_refused(&self, _: &str, _: &str, _: &[MemberRight]) -> Result<()> {
         Err(no())
     }
     async fn set_slow_mode(&self, _: &str, _: &str, _: i32) -> Result<()> {
+        Err(no())
+    }
+}
+
+#[async_trait]
+impl Members for Everything {
+    async fn members(
+        &self,
+        _: &str,
+        _: &str,
+        _: MemberFilter,
+        _: &str,
+        _: Option<&str>,
+    ) -> Result<Roster> {
+        Err(no())
+    }
+    async fn own_role(&self, _: &str, _: &str) -> Result<Role> {
+        Err(no())
+    }
+}
+
+#[async_trait]
+impl EditChat for Everything {
+    async fn set_title(&self, _: &str, _: &str, _: &str) -> Result<()> {
+        Err(no())
+    }
+    async fn edit_rule(&self, _: &str, _: &str) -> Result<EditRule> {
+        Err(no())
+    }
+}
+
+#[async_trait]
+impl InviteLinks for Everything {
+    async fn invite_links(&self, _: &str, _: &str) -> Result<Vec<InviteLink>> {
+        Err(no())
+    }
+    async fn make_link(&self, _: &str, _: &str, _: &LinkRules) -> Result<InviteLink> {
+        Err(no())
+    }
+    async fn change_link(&self, _: &str, _: &str, _: &str, _: &LinkRules) -> Result<InviteLink> {
+        Err(no())
+    }
+    async fn end_link(&self, _: &str, _: &str, _: &str) -> Result<()> {
+        Err(no())
+    }
+    async fn join_asks(&self, _: &str, _: &str) -> Result<Vec<JoinAsk>> {
+        Err(no())
+    }
+    async fn answer_ask(&self, _: &str, _: &str, _: &str, _: bool) -> Result<()> {
+        Err(no())
+    }
+}
+
+#[async_trait]
+impl ClearHistory for Everything {
+    async fn clear_rule(&self, _: &str, _: &str) -> Result<ClearRule> {
+        Err(no())
+    }
+    async fn clear_history(&self, _: &str, _: &str, _: i64, _: i64, _: bool) -> Result<()> {
+        Err(no())
+    }
+}
+
+#[async_trait]
+impl EditFolders for Everything {
+    async fn folder_rules(&self, _: &str, _: i32) -> Result<FolderRules> {
+        Err(no())
+    }
+    async fn save_folder(&self, _: &str, _: Option<i32>, _: &FolderRules) -> Result<i32> {
+        Err(no())
+    }
+    async fn delete_folder(&self, _: &str, _: i32) -> Result<()> {
+        Err(no())
+    }
+    async fn order_folders(&self, _: &str, _: &[i32]) -> Result<()> {
+        Err(no())
+    }
+}
+
+#[async_trait]
+impl Related for Everything {
+    async fn common_groups(&self, _: &str, _: &str, _: Option<&str>) -> Result<NamedChats> {
         Err(no())
     }
 }

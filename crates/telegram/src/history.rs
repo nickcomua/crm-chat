@@ -353,6 +353,26 @@ impl Seen {
         changes
     }
 
+    /// Forgets a chat's remembered messages of the dates `goes` takes: what
+    /// the person deletes on purpose is not kept.
+    pub fn forget(&mut self, client_id: i32, chat_id: i64, goes: impl Fn(i32) -> bool) {
+        let buffer = self.buffer(client_id);
+        let gone: Vec<At> = buffer
+            .messages
+            .iter()
+            .filter(|(at, message)| at.0 == chat_id && goes(message.date))
+            .map(|(at, _)| *at)
+            .collect();
+        for at in gone {
+            if let Some(message) = buffer.messages.remove(&at) {
+                buffer.unindex(at, &message);
+                buffer.order.retain(|known| *known != at);
+                buffer.forgotten.push(at);
+                buffer.dirty.insert(chat_id);
+            }
+        }
+    }
+
     /// Puts messages read from the saved buffer behind the ones remembered
     /// since; the oldest past the limit are forgotten.
     /// Returns the deletes reported early, now applied, and the earlier texts

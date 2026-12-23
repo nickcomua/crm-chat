@@ -686,6 +686,7 @@ impl Hub {
             mentions: 0,
             carriage: chat.carriage,
             closed: chat.closed,
+            badge: None,
             sim: chat.sim.clone(),
         })
     }

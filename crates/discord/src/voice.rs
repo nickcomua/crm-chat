@@ -75,7 +75,9 @@ pub fn estimate_waveform(bytes: &[u8], sample_count: usize) -> Vec<u8> {
     let mut result = Vec::with_capacity(out_len);
     for i in 0..out_len {
         let start = i * packet_sizes.len() / out_len;
-        let end = ((i + 1) * packet_sizes.len() / out_len).max(start + 1).min(packet_sizes.len());
+        let end = ((i + 1) * packet_sizes.len() / out_len)
+            .max(start + 1)
+            .min(packet_sizes.len());
         let avg = packet_sizes[start..end].iter().sum::<usize>() as f64 / (end - start) as f64;
         let scaled = ((avg / max_size) * 230.0 + 20.0).clamp(0.0, 255.0) as u8;
         result.push(scaled);
@@ -183,12 +185,18 @@ mod tests {
 
         let mut ogg = Vec::new();
         ogg.extend_from_slice(&make_ogg_page(0, &head));
-        ogg.extend_from_slice(&make_ogg_page(0, b"OpusTags\x00\x00\x00\x00\x00\x00\x00\x00"));
+        ogg.extend_from_slice(&make_ogg_page(
+            0,
+            b"OpusTags\x00\x00\x00\x00\x00\x00\x00\x00",
+        ));
         ogg.extend_from_slice(&make_ogg_page(48_312, &[0xaa; 80]));
         ogg.extend_from_slice(&make_ogg_page(96_312, &[0xbb; 160]));
 
         let duration = ogg_opus_duration_secs(&ogg).expect("duration");
-        assert!((duration - 2.0).abs() < 0.001, "expected ~2.0s, got {duration}");
+        assert!(
+            (duration - 2.0).abs() < 0.001,
+            "expected ~2.0s, got {duration}"
+        );
 
         let wf = estimate_waveform(&ogg, 64);
         assert!(!wf.is_empty());

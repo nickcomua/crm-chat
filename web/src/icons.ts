@@ -211,6 +211,16 @@ export const sendIcon = <Message>(h: Html.H<Message>) =>
       ),
     )
 
+/** A channel: a megaphone. */
+export const channelIcon = <Message>(h: Html.H<Message>) =>
+  strokeIcon(
+    h,
+    'M4 10v4h3l8 4.5v-13L7 10H4zM18 9.5a3.5 3.5 0 0 1 0 5M8 14l1.5 5',
+  )
+
+export const folderIcon = <Message>(h: Html.H<Message>) =>
+  strokeIcon(h, 'M3.5 6.5h6l2 2.5h9v10h-17z')
+
 export const moreIcon = <Message>(h: Html.H<Message>) =>
   h.svg
     .class('size-5')
@@ -306,6 +316,13 @@ export const unreadIcon = <Message>(h: Html.H<Message>) =>
 
 export const closeIcon = <Message>(h: Html.H<Message>) =>
   strokeIcon(h, 'M6 6l12 12M18 6 6 18')
+
+/** How many saw a post. */
+export const eyeIcon = <Message>(h: Html.H<Message>) =>
+  strokeIcon(
+    h,
+    'M2.5 12S6 5.5 12 5.5 21.5 12 21.5 12 18 18.5 12 18.5 2.5 12 2.5 12zM12 9.2a2.8 2.8 0 1 0 0 5.6 2.8 2.8 0 0 0 0-5.6z',
+  )
 
 export const previousIcon = <Message>(
   h: Html.H<Message>,

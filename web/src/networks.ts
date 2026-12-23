@@ -179,6 +179,24 @@ export const FEATURES = [
   'writeRules',
   // Running a group or channel: admins, limits, bans, slow mode.
   'moderation',
+  // New channel.
+  'newChannel',
+  // Who is in a group or channel, with each one's part in it.
+  'members',
+  // The name, description and address of a group or channel.
+  'editChat',
+  // A chat's invite links, and the people asking to come in.
+  'inviteLinks',
+  // Emptying a chat: all of it, or a range of days.
+  'clearHistory',
+  // Making folders and changing them.
+  'editFolders',
+  // Groups in common, similar channels and a note on a person.
+  'related',
+  // The order of the pinned chats.
+  'orderPins',
+  // A forum's topics: making them, and changing each.
+  'manageTopics',
   // Stories, always seen unseen.
   'stories',
   // The posts on someone's profile.

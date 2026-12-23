@@ -142,6 +142,8 @@ fn sample_message() -> crate::Message {
         carriage: Some(crate::Carriage::Mms),
         service: None,
         unshown: None,
+        views: None,
+        author: None,
     }
 }
 
@@ -228,6 +230,7 @@ fn sample_preview() -> crate::ChatPreview {
         mentions: 0,
         carriage: Some(crate::Carriage::Sms),
         closed: Some(crate::Closed::CarrierOff),
+        badge: None,
         sim: Some(crate::SimCard {
             id: "1".to_owned(),
             name: "Carrier".to_owned(),
@@ -307,6 +310,36 @@ pub(crate) fn samples() -> Vec<(&'static str, String)> {
                 next_at: 1_790_000_000,
                 slow: 30,
                 ..crate::WriteRule::of(&[crate::MemberRight::Voice], &[])
+            }),
+        ),
+        (
+            "members",
+            json(&crate::Roster {
+                members: vec![crate::Member {
+                    user: crate::Sender {
+                        id: "user:43".to_owned(),
+                        name: "Bob".to_owned(),
+                    },
+                    role: crate::Role::Admin {
+                        rights: vec![crate::AdminRight::Ban],
+                    },
+                    tag: "cook".to_owned(),
+                    online: true,
+                    photo: None,
+                    mini: None,
+                    own: false,
+                }],
+                total: 1,
+                next: None,
+            }),
+        ),
+        (
+            "folder_rules",
+            json(&crate::FolderRules {
+                title: "Work".to_owned(),
+                chats: vec!["-1001".to_owned()],
+                no_muted: true,
+                ..crate::FolderRules::default()
             }),
         ),
         (
@@ -710,6 +743,7 @@ pub(crate) fn samples() -> Vec<(&'static str, String)> {
                     phone: String::new(),
                     bio: "b".to_owned(),
                     members: 0,
+                    ..crate::ChatProfile::default()
                 },
                 crate::SharedKind::ALL,
             )),

@@ -270,6 +270,9 @@ pub struct ChatData {
     /// Who may do what in it (`crate::groups`).
     #[serde(default)]
     pub rights: crate::groups::Rights,
+    /// Its links, tags, topics' states and the like (`crate::rooms`).
+    #[serde(default)]
+    pub room: crate::rooms::Room,
     pub last_seq: u64,
     /// The one of A's accounts whose chat it is; all of them otherwise
     /// (`crate::heavy`).
@@ -318,6 +321,7 @@ impl ChatData {
             one_way: false,
             sim: None,
             rights: Default::default(),
+            room: crate::rooms::Room::default(),
             last_seq: 0,
             account: None,
             photo: None,
@@ -421,6 +425,12 @@ pub struct SessionData {
     pub title: String,
     #[serde(default)]
     pub folders: Vec<String>,
+    /// What the folders made here hold, and the order of all of them
+    /// (`crate::rooms`).
+    #[serde(default)]
+    pub folder_rules: BTreeMap<i32, crm_chat_core::FolderRules>,
+    #[serde(default)]
+    pub folder_order: Vec<i32>,
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
@@ -979,7 +989,7 @@ impl State {
             .ok_or_else(|| bad(format!("No account {account}")))
     }
 
-    fn session_mut(&mut self, account: &str) -> Result<&mut SessionData> {
+    pub(crate) fn session_mut(&mut self, account: &str) -> Result<&mut SessionData> {
         self.world
             .sessions
             .get_mut(account)
@@ -1117,7 +1127,7 @@ impl State {
         !m.deleted || self.kept_for(chat, m, who)
     }
 
-    fn unread(&self, chat: &ChatData, who: Who, thread: Option<&str>) -> i32 {
+    pub(crate) fn unread(&self, chat: &ChatData, who: Who, thread: Option<&str>) -> i32 {
         self.unread_messages(chat, who, thread).count() as i32
     }
 
@@ -1266,6 +1276,7 @@ impl State {
             } else {
                 0
             },
+            badge: chat.room.badge,
         }
     }
 
@@ -1479,6 +1490,8 @@ impl State {
             carriage: m.carriage,
             service: m.service.clone(),
             unshown: m.unshown.clone(),
+            views: chat.room.views.get(&m.id).copied(),
+            author: chat.room.signs.then(|| name_of(&m.from).to_owned()),
         };
         message.tell(&format!("user:{}", who.user));
         message

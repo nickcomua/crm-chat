@@ -392,6 +392,8 @@ fn social_message(
         carriage: None,
         service: None,
         unshown: None,
+        views: None,
+        author: None,
     }
 }
 

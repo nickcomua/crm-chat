@@ -32,6 +32,7 @@ import {
   bellIcon,
   bellOffIcon,
   bookmarkIcon,
+  checkIcon,
   closeIcon,
   copyIcon,
   downIcon,
@@ -74,6 +75,7 @@ import {
 } from './networks'
 import { canStopPoll, retractIcon, stopPollIcon } from './pollView'
 import { emojiText, veiled } from './richText'
+import { pinnedBeside } from './rooms'
 import { rowKeys } from './rowKeys'
 import {
   memberPicker,
@@ -643,6 +645,19 @@ const chatRowKeys = (
 
 export { byOrder, chatRowKeys }
 
+/** The moves a pinned chat has: up, down, or neither. */
+const pinnedMoves = (
+  model: Model,
+  chatId: string,
+): ReadonlyArray<readonly [string, number]> => {
+  const order = pinnedBeside(model, chatId)
+  const at = order.indexOf(chatId)
+  return [
+    ...(at > 0 ? [['Move up', -1] as const] : []),
+    ...(at >= 0 && at < order.length - 1 ? [['Move down', 1] as const] : []),
+  ]
+}
+
 /** A chat row's menu: pin, archive, mute, mark read, snooze, remind me. */
 export const chatMenu = (model: Model, h: Html.H<Message>) => {
   if (Option.isNone(model.chatMenu)) {
@@ -664,6 +679,18 @@ export const chatMenu = (model: Model, h: Html.H<Message>) => {
           h,
         )
       : null,
+    // One up or down among the pinned chats; on a screen with a mouse they
+    // are dragged too (rooms.ts).
+    ...(pinned && canInChat(model, chatId, 'orderPins')
+      ? pinnedMoves(model, chatId).map(([label, by]) =>
+          item(
+            by < 0 ? upIcon(h) : downIcon(h),
+            label,
+            Message.ClickedMovePinned({ chatId, by }),
+            h,
+          ),
+        )
+      : []),
     canInChat(model, chatId, 'archive')
       ? item(
           archiveIcon(h),
@@ -693,6 +720,7 @@ export const chatMenu = (model: Model, h: Html.H<Message>) => {
       ? item(bellIcon(h), 'Unsnooze', Message.ClickedUnsnooze({ chatId }), h)
       : item(moonIcon(h), 'Snooze', Message.ClickedSnooze({ chatId }), h),
     item(timerIcon(h), 'Remind me', Message.ClickedRemind({ chatId }), h),
+    item(checkIcon(h), 'Choose', Message.ClickedChooseChats({ chatId }), h),
   ]
   return h.div.children(
     h.button
@@ -702,7 +730,7 @@ export const chatMenu = (model: Model, h: Html.H<Message>) => {
       .on('contextmenu', Message.ClosedChatMenu(), { preventDefault: true }),
     h.div
       .class(`${menuClass} fixed z-100 w-[13.5rem]`)
-      .style(placed(x, y, '13.5rem', '17rem'))
+      .style(placed(x, y, '13.5rem', '24rem'))
       .attrs({ role: 'menu', 'aria-label': 'Chat actions' })
       .children(...items),
   )

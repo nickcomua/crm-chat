@@ -897,11 +897,6 @@ pub(crate) async fn call(network: &dyn Network, command: &str, a: &Args) -> Resu
                 .make_forum(&a.id()?, &a.chat()?)
                 .await?,
         ),
-        "create_topic" => json(
-            has(n.forums(), v::FORUMS)?
-                .create_topic(&a.id()?, &a.chat()?, &a.req::<String>("name")?)
-                .await?,
-        ),
         "comment_thread" => json(
             has(n.comments(), v::COMMENTS)?
                 .comment_thread(&a.id()?, &a.chat()?, &a.message()?)
@@ -944,21 +939,6 @@ pub(crate) async fn call(network: &dyn Network, command: &str, a: &Args) -> Resu
         "invite_link" => json(
             has(n.joining(), v::JOIN)?
                 .invite_link(&a.id()?, &a.chat()?)
-                .await?,
-        ),
-        "create_chat" => json(
-            has(n.joining(), v::JOIN)?
-                .create_chat(
-                    &a.id()?,
-                    &a.req::<String>("title")?,
-                    &a.opt::<String>("description")?.unwrap_or_default(),
-                    a.opt::<bool>("channel")? == Some(true),
-                )
-                .await?,
-        ),
-        "add_member" => json(
-            has(n.joining(), v::JOIN)?
-                .add_member(&a.id()?, &a.chat()?, &a.req::<String>("userId")?)
                 .await?,
         ),
         "chat_profile" => json(

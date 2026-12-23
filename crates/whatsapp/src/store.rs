@@ -986,7 +986,9 @@ impl Db<'_> {
             "INSERT OR IGNORE INTO chat_timer (chat, seconds, at) VALUES (?1, ?2, ?3)",
             params![chat, seconds, at],
         )?;
-        Ok(self.chat_timer(chat)?.map_or(seconds, |(seconds, _)| seconds))
+        Ok(self
+            .chat_timer(chat)?
+            .map_or(seconds, |(seconds, _)| seconds))
     }
 
     /// Marks the messages whose timer ended by `now` deleted by it. Answers

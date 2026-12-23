@@ -65,6 +65,9 @@ fn emoji_of(reactions: &[types::AvailableReaction]) -> impl Iterator<Item = Stri
         })
 }
 
+/// Telegram's muted "forever" is any time past a year.
+pub(crate) const FOREVER: i32 = 366 * 24 * 60 * 60;
+
 impl Client {
     /// Replaces the text of this account's message (or a media caption).
     pub async fn edit_message(
@@ -515,8 +518,6 @@ impl Client {
         let enums::Chat::Chat(chat) = functions::get_chat(td_chat_id, client_id)
             .await
             .map_err(public_error)?;
-        // Telegram's "forever" is any time past a year.
-        const FOREVER: i32 = 366 * 24 * 60 * 60;
         let settings = types::ChatNotificationSettings {
             use_default_mute_for: false,
             mute_for: if muted { FOREVER } else { 0 },

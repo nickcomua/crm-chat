@@ -43,6 +43,7 @@ import { peopleMessages } from './people'
 import { contactMessages, placesMessages } from './places'
 import { pollMessages } from './poll'
 import { proxyMessages } from './proxySchema'
+import { roomMessages } from './roomsSchema'
 import { scheduleMessages } from './scheduled'
 import { sendPreviewMessages } from './sendPreview'
 import { shareInMessages } from './shareInSchema'
@@ -161,6 +162,8 @@ export const Message = UiSchema.TaggedEnum({
   ...simMessages,
   // What may be written in the open chat (writingSchema.ts).
   ...writingMessages,
+  // Looking after groups, channels, folders and people (roomsSchema.ts).
+  ...roomMessages,
   // A long bio in a chat's profile: all of it, or its first lines.
   ToggledProfileBio: {},
   UpdatedPhone: { value: Secret },
