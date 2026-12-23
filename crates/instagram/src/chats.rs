@@ -79,7 +79,10 @@ impl Client {
         let answer = answers.into_iter().flatten().flatten().next();
         let answer = answer.ok_or_else(|| Error::Protocol("no translation came".into()))?;
         match (answer.error_code, answer.translated_text) {
-            (Some(code), _) if api::NOTHING_TO_TRANSLATE.contains(&code) => Ok(text.to_owned()),
+            (Some(code), _) if api::NOTHING_TO_TRANSLATE.contains(&code) => {
+                diag!("nothing to translate, says Instagram: {code}");
+                Ok(text.to_owned())
+            }
             (_, Some(translated)) => Ok(translated),
             (code, None) => Err(Error::Protocol(format!(
                 "no translation came ({})",
