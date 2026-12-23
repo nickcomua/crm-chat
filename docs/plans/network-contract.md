@@ -334,7 +334,7 @@ Accessor, then trait, then name. The names in **bold** are the page's
 | `custom_emojis` | `CustomEmojis` | `customEmoji` |
 | `forums` | `Forums` | `forums` |
 | `comments` | `Comments` | `comments` |
-| `joining` | `Joining` (`set_public_name` too: a public name, unsupported by default) | `join` |
+| `joining` | `Joining` (`set_public_name` too: a public name, unsupported by default) | `invites`; `join` with `public_channels` |
 | `group_admin` | `GroupAdmin` (`own_user_id`, `create_group`, `leave_group`, `delete_group`, `deletes_groups`) | `groupAdmin` |
 | `profiles` | `Profiles` (`set_username` too, unsupported by default) | `profile` |
 | `saved` | `SavedMessages` | **`savedMessages`** |
@@ -697,7 +697,8 @@ A chat is `"direct"` (default), `{"group": title}`, `{"channel": title}`,
   `offline` (B or C), `lose_network`, `network_back`,
   `refuse_send` (`times`, `error`, `atOnce`), `refuse` (`what`, `error`),
   `carriage` (`chat`, `carriage`, `noReplies`: which way a chat's messages
-  go, RCS or the carrier), `carrier_texts`,
+  go, RCS or the carrier), `carrier_texts`, `speech` (`text`, `left`,
+  `longest`: what the network's own recogniser hears and how often),
   `require_action` (`text`, `page`), `action_done`, `push`, `pushes`
   (long-poll after a sequence number), `file` (path, size, SHA-256),
   `sample`, `link` (public, post, invite, broken), `membership`,

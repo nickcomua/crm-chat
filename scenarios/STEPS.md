@@ -574,7 +574,8 @@ From the vocabulary:
 | `customEmoji` | custom emoji from sticker packs in text | `CustomEmojis` |
 | `forums` | forums with topics as their own threads | `Forums` |
 | `comments` | comments under channel posts | `Comments` |
-| `join` | resolve public and invite links; join and leave channels | `Joining` |
+| `join` | resolve public and invite links; join and leave channels | `Joining::public_channels` |
+| `invites` | say what an invite link leads to, and join by it | `Joining` |
 | `profile` | a chat's shared media, files, voice messages and links | `Profiles` |
 | `profilePhotos` | someone's profile photos (a group's too), large | `ProfilePhotos` |
 | `ownBio` | see and change A's own bio | `OwnBio` |
@@ -598,6 +599,7 @@ From the vocabulary:
 | `keepMessages` | messages kept for later, with the account | `KeptMessages` |
 | `personNotes` | A's own notes on people | `PersonNotes` |
 | `groupEvents` | what a group plans, and saying one comes | `GroupEvents` |
+| `speechToText` | turn a voice or round video message into text on the network's own servers | `SpeechToText` |
 | `stories` | the stories of the people the account sees, watched unseen; reply and react | `Stories` |
 | `posts` | the posts on someone's profile | `Posts` |
 | `savedMessages` | A's own notes (Saved Messages, "Message yourself") | `SavedMessages` |

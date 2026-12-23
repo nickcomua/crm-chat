@@ -16,6 +16,7 @@ use crate::text::Names;
 
 /// The rights this client asks about, as bits of Discord's.
 pub mod right {
+    pub const CREATE_INVITE: u64 = 1;
     pub const ADMINISTRATOR: u64 = 1 << 3;
     pub const VIEW_CHANNEL: u64 = 1 << 10;
     pub const SEND_MESSAGES: u64 = 1 << 11;
@@ -126,7 +127,7 @@ fn place(channel: &WireGuildChannel) -> Place {
 pub struct Server {
     pub id: String,
     pub title: String,
-    owner: String,
+    pub(crate) owner: String,
     pub roles: HashMap<String, Role>,
     /// This account's roles in it.
     pub mine: HashSet<String>,

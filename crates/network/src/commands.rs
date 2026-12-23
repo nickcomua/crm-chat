@@ -49,6 +49,8 @@ pub const COMMANDS: &[&str] = &[
     "group_events",
     "join_event",
     "start_thread",
+    "transcribe",
+    "speech_allowance",
 ];
 
 /// The page's arguments.
@@ -291,6 +293,16 @@ async fn call(n: &dyn Network, command: &str, a: &Args<'_>) -> Result<Value> {
         "start_thread" => json(
             has(n.forums(), v::START_THREADS)?
                 .start_thread(id, &chat()?, &a.req("thread")?)
+                .await?,
+        ),
+        "transcribe" => json(
+            has(n.speech(), v::SPEECH_TO_TEXT)?
+                .transcribe(id, &chat()?, &a.text("messageId")?)
+                .await?,
+        ),
+        "speech_allowance" => json(
+            has(n.speech(), v::SPEECH_TO_TEXT)?
+                .speech_allowance(id)
                 .await?,
         ),
         _ => Err(Error::new(format!("no such network command: {command}"))),

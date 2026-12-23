@@ -59,6 +59,7 @@ mod rich;
 mod rt;
 mod schedule;
 mod search;
+mod speech;
 mod stickers;
 mod threads;
 mod typing;
@@ -183,6 +184,10 @@ struct Shared {
     /// Each client's active stories by the chat that posted them, as TDLib
     /// last sent them (`people.rs`).
     stories: Mutex<people::ActiveStories>,
+    /// The free tries of Telegram's speech recogniser each client has, as
+    /// TDLib last named them (`speech.rs`).
+    speech_trials:
+        Mutex<std::collections::HashMap<i32, tdlib_rs::types::UpdateSpeechRecognitionTrial>>,
     /// Who each phone number asked about is, per client (`people.rs`): a
     /// number is asked of Telegram once.
     phones: Mutex<people::Phones>,
@@ -235,6 +240,7 @@ impl Shared {
             folders: Mutex::new(std::collections::HashMap::new()),
             saved_topics: Mutex::new(std::collections::HashMap::new()),
             stories: Mutex::default(),
+            speech_trials: Mutex::default(),
             phones: Mutex::default(),
             quick: Mutex::default(),
             history: Mutex::new(history::Seen::default()),
@@ -263,6 +269,13 @@ async fn handle_update(shared: &Shared, client_id: i32, update: Update) {
         }
         Update::ChatActiveStories(update) => {
             people::record(shared, client_id, update.active_stories);
+        }
+        Update::SpeechRecognitionTrial(trial) => {
+            shared
+                .speech_trials
+                .lock()
+                .expect("speech trials")
+                .insert(client_id, trial);
         }
         update => {
             if let Some(update) = push::record(shared, client_id, update) {

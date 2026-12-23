@@ -31,7 +31,7 @@ use crm_chat_core::{
     PushAddress, SendOptions, TopicInfo, TopicPage, Upload,
 };
 use crm_chat_network::{
-    Albums, DeleteChats, Deletes, Edits, Error, Forums, GroupAdmin, LoginInput, LoginKind,
+    Albums, DeleteChats, Deletes, Edits, Error, Forums, GroupAdmin, Joining, LoginInput, LoginKind,
     LoginMethod, LoginPage, MarkUnread, MessagePins, Mute, Network, OwnBio, People, Polls,
     ProfilePhotos, Result, Typing, WindowLogin,
 };
@@ -359,6 +359,10 @@ impl Network for Accounts {
         Ok(told)
     }
 
+    fn joining(&self) -> Option<&dyn Joining> {
+        Some(self)
+    }
+
     fn delete_chats(&self) -> Option<&dyn DeleteChats> {
         Some(self)
     }
@@ -683,6 +687,7 @@ mod tests {
                 "people",
                 "profilePhotos",
                 "ownBio",
+                "invites",
                 "suggestMentions",
                 "whoReacted",
                 "anyReaction",

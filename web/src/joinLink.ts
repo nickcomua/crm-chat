@@ -8,6 +8,7 @@ import * as Schema from 'effect/Schema'
 import { UiSchema } from 'effect/ui'
 
 import { StoredFace } from './chatFace'
+import type { Network } from './networks'
 import { accountCall, decodeFace } from './telegram'
 
 /** Whether the account is in a chat and may join it. */
@@ -145,6 +146,16 @@ export const isTelegramLink = (url: string): boolean =>
     url,
   )
 
+/** Discord's links to a server's invite, a channel or a message. */
+const isDiscordLink = (url: string): boolean =>
+  /^\s*(?:https?:\/\/)?(?:www\.)?(?:discord\.gg\/|(?:(?:ptb|canary)\.)?discord(?:app)?\.com\/(?:invite|channels)\/)/i.test(
+    url,
+  )
+
+/** Whose client says what a link leads to, when it is a network's own. */
+export const linkNetwork = (url: string): Network | undefined =>
+  isTelegramLink(url) ? 'telegram' : isDiscordLink(url) ? 'discord' : undefined
+
 const decodeMembership = Schema.decodeUnknownOption(Membership)
 const decodeInvite = Schema.decodeUnknownOption(InviteInfo)
 
@@ -188,7 +199,7 @@ const faceOf = (value: unknown): StoredFace => {
 }
 
 /** What a Telegram link opens: an invite, a chat, a post, or a notice. */
-export const openTelegramLink = async (
+export const openNetworkLink = async (
   id: string,
   url: string,
 ): Promise<LinkTarget> => {

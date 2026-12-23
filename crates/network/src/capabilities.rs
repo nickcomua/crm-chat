@@ -540,6 +540,12 @@ pub trait Comments: MaybeSendSync {
 #[cfg_attr(not(target_os = "emscripten"), async_trait)]
 #[cfg_attr(target_os = "emscripten", async_trait(?Send))]
 pub trait Joining: MaybeSendSync {
+    /// Whether there are channels anyone may look into by their link and
+    /// join (`join`). Without them there are only invites (`invites`).
+    fn public_channels(&self) -> bool {
+        true
+    }
+
     async fn membership(&self, id: &str, chat_id: &str) -> Result<Membership>;
 
     /// What a link in a message opens: a chat, a message, an invite.

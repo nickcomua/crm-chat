@@ -766,25 +766,36 @@ impl ClientStateCache {
             if guild.unavailable {
                 continue;
             }
-            let forum = self.build_forum(guild);
-            self.names.write().expect("names lock").hear_server(guild);
             let members = ready.merged_members.get(at).map_or(&[][..], Vec::as_slice);
-            let server = Server::of(guild, &self_id, members);
-            self.servers.insert(guild.id.clone(), server);
-            for topic in &forum.topics {
-                self.topic_to_forum
-                    .insert(topic.id.clone(), forum.id.clone());
-            }
-            let stickers = crate::stickers::readable(&guild.stickers);
-            if !stickers.is_empty() {
-                self.stickers.push(ServerStickers {
-                    server: guild.id.clone(),
-                    title: guild.display_name(),
-                    stickers,
-                });
-            }
-            self.forums.insert(forum.id.clone(), forum);
+            self.add_server(guild, &self_id, members);
         }
+    }
+
+    /// A server with its channels, emoji and stickers.
+    pub(crate) fn add_server(
+        &mut self,
+        guild: &ReadyGuild,
+        self_id: &str,
+        members: &[serde_json::Value],
+    ) {
+        let forum = self.build_forum(guild);
+        self.names.write().expect("names lock").hear_server(guild);
+        let server = Server::of(guild, self_id, members);
+        self.servers.insert(guild.id.clone(), server);
+        for topic in &forum.topics {
+            self.topic_to_forum
+                .insert(topic.id.clone(), forum.id.clone());
+        }
+        self.stickers.retain(|known| known.server != guild.id);
+        let stickers = crate::stickers::readable(&guild.stickers);
+        if !stickers.is_empty() {
+            self.stickers.push(ServerStickers {
+                server: guild.id.clone(),
+                title: guild.display_name(),
+                stickers,
+            });
+        }
+        self.forums.insert(forum.id.clone(), forum);
     }
 
     /// Merges REST-fetched private channels (`GET /users/@me/channels`) into the cache.

@@ -20,6 +20,7 @@ pub mod error;
 pub mod gateway;
 pub mod gifs;
 pub mod inbox;
+pub mod joining;
 pub mod model;
 pub mod network;
 pub mod page;

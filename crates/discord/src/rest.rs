@@ -1061,6 +1061,25 @@ impl RestClient {
         Ok(())
     }
 
+    /// With where in the site's app it was asked, as the site says it.
+    pub(crate) async fn request_from(
+        &self,
+        method: Method,
+        route_key: &str,
+        path: &str,
+        body: &serde_json::Value,
+        place: &serde_json::Value,
+    ) -> Result<()> {
+        let context = base64::Engine::encode(
+            &base64::engine::general_purpose::STANDARD,
+            place.to_string(),
+        );
+        let _ = self
+            .send_with_ratelimit(method, route_key, path, Some(body), true, Some(&context))
+            .await?;
+        Ok(())
+    }
+
     async fn request_in(
         &self,
         method: Method,

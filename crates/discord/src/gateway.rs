@@ -28,7 +28,7 @@ use crate::proto::gateway::{
     IdentifyProperties, IncomingGatewayFrame, MessageAckEvent, MessageDeleteBulkEvent,
     MessageDeleteEvent, MessageUpdateEvent, OutgoingGatewayFrame, Qos, QosHeartbeatPayload,
     ReactionUpdateEvent, ReadyPayload, RequiredActionEvent, ResumePayload, TypingStartEvent,
-    UserGuildSettingsEntry, WireGuildChannel, WirePrivateChannel, WireRelationship,
+    ReadyGuild, UserGuildSettingsEntry, WireGuildChannel, WirePrivateChannel, WireRelationship,
 };
 use crate::rest::RestClient;
 use crate::session::SessionStore;
@@ -932,6 +932,21 @@ async fn handle_dispatch(
                 };
                 for chat_id in chats {
                     let _ = event_tx.send(LiveEvent::Row { chat_id });
+                }
+            }
+        }
+        // Joined on any device, or there again after an outage.
+        "GUILD_CREATE" => {
+            if let Ok(server) = serde_json::from_value::<ReadyGuild>(data) {
+                state.write().await.hear_server(&server);
+                let _ = event_tx.send(LiveEvent::Row { chat_id: server.id });
+            }
+        }
+        // An outage takes no server off the list.
+        "GUILD_DELETE" => {
+            if data["unavailable"] != true {
+                if let Some(server) = data["id"].as_str() {
+                    state.write().await.forget_server(server);
                 }
             }
         }

@@ -35,19 +35,20 @@ import {
   type Membership,
   type Requests,
   chatMembership,
-  isTelegramLink,
   joinByInvite,
   joinChat,
+  linkNetwork,
   messageRequests,
-  openTelegramLink,
+  openNetworkLink,
 } from './joinLink'
 import type { Model } from './main'
 import { Message } from './message'
-import { accountOfChat, selectedNetwork } from './networks'
+import { accountOfChat, can, selectedNetwork } from './networks'
 import { acceptRequest } from './people'
 import { askingCount, askingList } from './peopleView'
 import { emojiText } from './richText'
 import { desktopFailure } from './telegram'
+import { baseChatId, isTopic } from './topics'
 
 type Step = Component.Step<Model, Message, never>
 type Of<T extends Message['_tag']> = Extract<Message, { readonly _tag: T }>
@@ -72,11 +73,11 @@ export type JoinSteps = {
 export const REQUEST_SENT = 'Request sent'
 
 /** What a Telegram link opens, as the client says. */
-export const OpenTelegramLink = Command.make(
-  'OpenTelegramLink',
+export const OpenNetworkLink = Command.make(
+  'OpenNetworkLink',
   { args: { accountId: Schema.String, url: Schema.String } },
   ({ accountId, url }) =>
-    Effect.tryPromise(() => openTelegramLink(accountId, url)).pipe(
+    Effect.tryPromise(() => openNetworkLink(accountId, url)).pipe(
       Effect.match({
         onSuccess: target =>
           Message.FoundLinkTarget({ accountId, url, target }),
@@ -214,25 +215,28 @@ export const startRequests = (step: Step): Step => {
 
 /** Asks the account's client what a Telegram link leads to. */
 export const openLink = (step: Step, accountId: string, url: string): Step =>
-  step.run(OpenTelegramLink.make({ accountId, url }))
+  step.run(OpenNetworkLink.make({ accountId, url }))
 
 /**
- * A tapped link: Telegram's open in the app (the client says what each
- * leads to), any other outside. In a Telegram chat the chat's account
- * opens it; in another network's, the Telegram account, or the one picked
- * of several.
+ * A tapped link: a network's own open in the app (its client says what each
+ * leads to), any other outside. In a chat of that network the chat's
+ * account opens it; in another network's, an account there, or the one
+ * picked of several.
  */
 export const clickedLink = ($: Step, url: string): Step => {
   const { model } = $
-  const telegram =
-    isTelegramLink(url) && !model.fixturePreview
-      ? shownAccounts(model).filter(account => account.network === 'telegram')
-      : []
-  return telegram.length === 0
+  const network = linkNetwork(url)
+  const accounts =
+    network === undefined ||
+    model.fixturePreview ||
+    !can(network, 'invites', model.reportedFeatures)
+      ? []
+      : shownAccounts(model).filter(account => account.network === network)
+  return accounts.length === 0
     ? $.run(OpenLink.make({ url }))
-    : selectedNetwork(model) === 'telegram' && model.selectedAccountId !== ''
+    : selectedNetwork(model) === network && model.selectedAccountId !== ''
       ? openLink($, model.selectedAccountId, url)
-      : forAccount($, { _tag: 'Link', url }, telegram, (step, accountId) =>
+      : forAccount($, { _tag: 'Link', url }, accounts, (step, accountId) =>
           openLink(step, accountId, url),
         )
 }
@@ -298,6 +302,17 @@ export const withoutRequests = (
   }
 }
 
+/** A forum's topic from a link opens under its name. */
+const named = ($: Step, face: StoredFace): Step =>
+  isTopic(face.id) && $.model.threads[face.id] === undefined
+    ? $.evolve({
+        threads: threads => ({
+          ...threads,
+          [face.id]: { chatId: baseChatId(face.id), title: face.title ?? '' },
+        }),
+      })
+    : $
+
 /** The update's handlers for joining and links, given main.ts's steps. */
 export const joinHandlers = (steps: JoinSteps) => ({
   FoundLinkTarget: (
@@ -329,13 +344,13 @@ export const joinHandlers = (steps: JoinSteps) => ({
         )
       case 'Chat':
         return withMembership(
-          steps.openChat($, target.face, undefined),
+          steps.openChat(named($, target.face), target.face, undefined),
           target.face.id,
           target.membership,
         )
       case 'Message':
         return withMembership(
-          steps.openChat($, target.face, target.messageId),
+          steps.openChat(named($, target.face), target.face, target.messageId),
           target.face.id,
           target.membership,
         )

@@ -157,8 +157,12 @@ export const FEATURES = [
   'ownPhotos',
   // Seeing and changing this account's own bio.
   'ownBio',
+  // Joining by an invite link, which the app opens itself.
+  'invites',
   // Messages through the phone's carrier (SMS, MMS), allowed by the person.
   'carrierTexts',
+  // The network's own speech recogniser; the app's own works everywhere.
+  'speechToText',
   // What may be written in a chat: only admins, no photos, slow mode.
   'writeRules',
   // Running a group or channel: admins, limits, bans, slow mode.
@@ -339,6 +343,7 @@ const ownFeatures: Readonly<Record<Network, ReadonlyArray<Feature>>> = {
     'people',
     'profilePhotos',
     'ownBio',
+    'invites',
     'silent',
     'requests',
     'suggestMentions',

@@ -3595,6 +3595,15 @@ impl Accounts {
             return Err("Discord deletes no chat for the other side".to_owned());
         }
         let rt = self.active(id).await?;
+        let chat = strip_account_prefix(id, chat_id)?.to_owned();
+        let server = {
+            let state = rt.client()?.state().read().await;
+            state.forums.contains_key(&chat)
+        };
+        if server {
+            let left = rt.client()?.leave_server(&chat).await;
+            return left.map_err(|err| err.to_string());
+        }
         let (channel, _) = self.private_channel(&rt, id, chat_id).await?;
         rt.client()?
             .close_chat(&channel)
@@ -4060,6 +4069,7 @@ impl Accounts {
 }
 
 mod found;
+mod joining;
 mod servers;
 
 #[cfg(test)]

@@ -49,7 +49,8 @@
 //! | `personNotes` | [`PersonNotes`](crate::PersonNotes) | yes |
 //! | `groupEvents` | [`GroupEvents`](crate::GroupEvents) | yes |
 //! | `comments` | [`Comments`](crate::Comments) | |
-//! | `join` | [`Joining`](crate::Joining) | |
+//! | `join` | [`Joining::public_channels`](crate::Joining::public_channels) | |
+//! | `invites` | [`Joining`](crate::Joining) | yes |
 //! | `groupAdmin` | [`GroupAdmin`](crate::GroupAdmin) | yes |
 //! | `profile` | [`Profiles`](crate::Profiles) | yes |
 //! | `savedMessages` | [`SavedMessages`](crate::SavedMessages) | yes |
@@ -70,6 +71,7 @@
 //! | `ownPhotos` | [`OwnPhotos`](crate::OwnPhotos) | yes |
 //! | `ownBio` | [`OwnBio`](crate::OwnBio) | yes |
 //! | `carrierTexts` | [`CarrierTexts`](crate::CarrierTexts) | yes |
+//! | `speechToText` | [`SpeechToText`](crate::SpeechToText) | yes |
 //! | `writeRules` | [`WriteRules`](crate::WriteRules) | yes |
 //! | `moderation` | [`Moderation`](crate::Moderation) | yes |
 //! | `stories` | [`Stories`](crate::Stories) | yes |
@@ -176,6 +178,7 @@ pub const PERSON_NOTES: &str = "personNotes";
 pub const GROUP_EVENTS: &str = "groupEvents";
 pub const COMMENTS: &str = "comments";
 pub const JOIN: &str = "join";
+pub const INVITES: &str = "invites";
 pub const GROUP_ADMIN: &str = "groupAdmin";
 pub const PROFILE: &str = "profile";
 pub const SAVED_MESSAGES: &str = "savedMessages";
@@ -196,6 +199,7 @@ pub const PROFILE_PHOTOS: &str = "profilePhotos";
 pub const OWN_PHOTOS: &str = "ownPhotos";
 pub const OWN_BIO: &str = "ownBio";
 pub const CARRIER_TEXTS: &str = "carrierTexts";
+pub const SPEECH_TO_TEXT: &str = "speechToText";
 pub const WRITE_RULES: &str = "writeRules";
 pub const MODERATION: &str = "moderation";
 pub const STORIES: &str = "stories";
@@ -278,7 +282,7 @@ pub const TEST_ONLY: [&str; 10] = [
 ];
 
 /// Every name, in the table's order.
-pub const ALL: [&str; 98] = [
+pub const ALL: [&str; 100] = [
     EDIT,
     DELETE,
     DELETE_FOR_ALL,
@@ -318,6 +322,7 @@ pub const ALL: [&str; 98] = [
     GROUP_EVENTS,
     COMMENTS,
     JOIN,
+    INVITES,
     GROUP_ADMIN,
     PROFILE,
     SAVED_MESSAGES,
@@ -338,6 +343,7 @@ pub const ALL: [&str; 98] = [
     OWN_PHOTOS,
     OWN_BIO,
     CARRIER_TEXTS,
+    SPEECH_TO_TEXT,
     WRITE_RULES,
     MODERATION,
     STORIES,
@@ -381,7 +387,7 @@ pub const ALL: [&str; 98] = [
 
 /// The page's `FEATURES` (`web/src/networks.ts`), in its order: the names
 /// the page's feature list is made of.
-pub const PAGE_FEATURES: [&str; 58] = [
+pub const PAGE_FEATURES: [&str; 60] = [
     POLLS,
     ALBUMS,
     LOCATIONS,
@@ -414,7 +420,9 @@ pub const PAGE_FEATURES: [&str; 58] = [
     PROFILE_PHOTOS,
     OWN_PHOTOS,
     OWN_BIO,
+    INVITES,
     CARRIER_TEXTS,
+    SPEECH_TO_TEXT,
     WRITE_RULES,
     MODERATION,
     STORIES,
@@ -456,7 +464,7 @@ impl Capabilities {
                 .unseen_marks()
                 .is_some_and(|marks| marks.unseen_kinds().contains(&kind))
         };
-        let pairs: [(&'static str, bool); 98] = [
+        let pairs: [(&'static str, bool); 100] = [
             (EDIT, network.edits().is_some()),
             (DELETE, network.deletes().is_some()),
             (
@@ -524,7 +532,13 @@ impl Capabilities {
             (PERSON_NOTES, network.person_notes().is_some()),
             (GROUP_EVENTS, network.events().is_some()),
             (COMMENTS, network.comments().is_some()),
-            (JOIN, network.joining().is_some()),
+            (
+                JOIN,
+                network
+                    .joining()
+                    .is_some_and(|joining| joining.public_channels()),
+            ),
+            (INVITES, network.joining().is_some()),
             (GROUP_ADMIN, network.group_admin().is_some()),
             (PROFILE, network.profiles().is_some()),
             (SAVED_MESSAGES, network.saved().is_some()),
@@ -545,6 +559,7 @@ impl Capabilities {
             (OWN_PHOTOS, network.own_photos().is_some()),
             (OWN_BIO, network.bio().is_some()),
             (CARRIER_TEXTS, network.carrier_text().is_some()),
+            (SPEECH_TO_TEXT, network.speech().is_some()),
             (WRITE_RULES, network.write_rules().is_some()),
             (MODERATION, network.moderation().is_some()),
             (STORIES, network.story_feed().is_some()),

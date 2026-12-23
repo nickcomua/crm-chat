@@ -489,6 +489,9 @@ pub struct World {
     /// Mentions, kept messages, notes and plans (`crate::inbox`).
     #[serde(default)]
     pub found: crate::inbox::Found,
+    /// The network's own speech recogniser (`crate::speech`).
+    #[serde(default)]
+    pub speech: crate::speech::Speech,
     /// Made by `crate::heavy`: written to disk only when asked.
     #[serde(default)]
     pub heavy: bool,
