@@ -1600,6 +1600,7 @@ fn actions_on(row: &MessageRow, now: i64) -> crm_chat_core::MessageActions {
             can_delete_for_self: true,
             can_reply: false,
             can_translate: false,
+            goes_with: Vec::new(),
             can_pin: false,
             reactions: Vec::new(),
             can_replace: false,

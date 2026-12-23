@@ -155,6 +155,7 @@ pub fn card(embeds: &[Embed], names: &Names) -> Option<(LinkPreview, Vec<Media>)
         large,
         media_above: false,
         above_text: false,
+        article: false,
         url,
     };
     let says = !preview.title.is_empty() || !preview.description.is_empty() || media.is_some();
