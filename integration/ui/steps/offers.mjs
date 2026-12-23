@@ -187,7 +187,9 @@ export const offersSteps = [
         await own.click()
         const panel = w.page.locator('.tg-account-settings')
         await panel.waitFor({ timeout: DEFAULT })
-        compare('account settings', await entriesOf(panel), pages)
+        // A network with one page has no menu: it opens at once.
+        const title = await panel.getAttribute('aria-label')
+        compare('account settings', title.startsWith('Settings of ') ? await entriesOf(panel) : [title], pages)
         await panel.getByRole('button', { name: 'Close account settings', exact: true }).click()
       } else {
         compare('account settings (no button)', [], pages)

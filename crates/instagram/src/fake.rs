@@ -187,6 +187,8 @@ struct World {
     typed: Vec<Value>,
     /// The account's activity status is off.
     activity_off: bool,
+    /// The next change of that setting is not taken.
+    refuse_activity: bool,
     /// The notes of today, by user id.
     notes: std::collections::BTreeMap<String, String>,
     /// The chats' themes, by chat; the usual one for any other.
@@ -302,6 +304,7 @@ impl Instagram {
                 calls: Vec::new(),
                 typed: Vec::new(),
                 activity_off: false,
+                refuse_activity: false,
                 notes: std::collections::BTreeMap::new(),
                 themes: std::collections::HashMap::new(),
                 activity: Vec::new(),
@@ -654,6 +657,11 @@ impl Instagram {
                 n if n == crate::presence::DISABLED.name => {
                     let data = json!({"xdt_api__v1__get__presence__disabled":
                         {"disabled": world.activity_off}});
+                    return (200, String::new(), json!({ "data": data }).to_string());
+                }
+                n if n == crate::presence::SET_DISABLED.name => {
+                    let data = json!({ "xig_set_presence_disabled":
+                        world.set_activity_off(&variables) });
                     return (200, String::new(), json!({ "data": data }).to_string());
                 }
                 n if n == crate::api::chats::TRANSLATE.name => {

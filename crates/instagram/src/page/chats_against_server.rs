@@ -555,6 +555,114 @@ async fn an_account_with_its_activity_off_says_and_sees_nothing() {
     over(root, accounts).await;
 }
 
+/// Whether the account shows when it is online, changed from the settings.
+#[tokio::test(flavor = "multi_thread")]
+async fn online_status_is_turned_on_and_off_in_the_settings() {
+    use core::{Audience, PrivacyKey, PrivacyRule};
+    let (root, server, accounts) = with_a_group().await;
+    server.turn_activity_off();
+    let settings = crm_chat_network::Network::privacy_rules(&accounts).unwrap();
+    let to = |audience| PrivacyRule {
+        audience,
+        always: vec![],
+        never: vec![],
+    };
+    let key = PrivacyKey::ActivityStatus;
+    let known = async || accounts.presence("acc", "acc:1001").await.unwrap();
+    let [read] = settings.privacy("acc").await.unwrap().try_into().unwrap();
+    assert_eq!((read.key, read.audience), (key, Audience::Nobody));
+    assert_eq!(known().await, core::Presence::Off);
+    accounts.set_online("acc", true).await.unwrap();
+
+    // One that is not taken changes nothing.
+    server.refuse_activity_setting();
+    let refused = settings.set_privacy("acc", key, to(Audience::Contacts));
+    assert!(refused.await.is_err());
+    assert_eq!(known().await, core::Presence::Off);
+    let [read] = settings.privacy("acc").await.unwrap().try_into().unwrap();
+    assert_eq!(read.audience, Audience::Nobody);
+    assert!(server.activity().is_empty());
+    for (key, rule) in [
+        (key, to(Audience::Everyone)),
+        (PrivacyKey::LastSeen, to(Audience::Nobody)),
+        (
+            key,
+            PrivacyRule {
+                never: vec!["51001".into()],
+                ..to(Audience::Contacts)
+            },
+        ),
+    ] {
+        assert!(settings.set_privacy("acc", key, rule).await.is_err());
+    }
+
+    // On: the stream is opened without anything else being asked for.
+    server.calls();
+    let set = settings.set_privacy("acc", key, to(Audience::Contacts));
+    assert_eq!(set.await.unwrap().audience, Audience::Contacts);
+    let calls = server.calls();
+    assert_eq!(calls[0].0, crate::presence::SET_DISABLED.name);
+    assert_eq!(calls[0].1, json!({"disabled": 0}));
+    let mut said = Vec::new();
+    until("it shows as active and asks for the person", async || {
+        said.extend(server.activity());
+        said.len() >= 3
+    })
+    .await;
+    assert_eq!(said[0]["presenceReportingRequest"]["availability"], 2);
+    server.is_active(&[("71001", true, 0)], true);
+    until("they are active", async || {
+        known().await == core::Presence::Online
+    })
+    .await;
+    accounts.updates("acc", true).await.unwrap();
+
+    // Off: what was known of others is not shown any longer.
+    let set = settings.set_privacy("acc", key, to(Audience::Nobody));
+    assert_eq!(set.await.unwrap().audience, Audience::Nobody);
+    assert_eq!(known().await, core::Presence::Off);
+    let events = accounts.updates("acc", true).await.unwrap();
+    assert!(
+        events.iter().any(|event| matches!(event,
+        core::LiveEvent::Status { status: core::Presence::Off, chat_id } if chat_id == "acc:1001"))
+    );
+    until("the stream is closed", async || {
+        !server.is_active(&[("71001", true, 0)], true)
+    })
+    .await;
+    over(root, accounts).await;
+}
+
+/// Ghost mode goes before the setting, and leaves it alone.
+#[tokio::test(flavor = "multi_thread")]
+async fn in_ghost_mode_online_status_that_is_on_shows_nothing() {
+    use core::{Audience, PrivacyKey, PrivacyRule};
+    let (root, server, accounts) = with_a_group().await;
+    server.turn_activity_off();
+    let network: &dyn crm_chat_network::Network = &accounts;
+    network.set_ghost("acc", true).await.unwrap();
+    accounts.presence("acc", "acc:1001").await.unwrap();
+    let rule = PrivacyRule {
+        audience: Audience::Contacts,
+        always: vec![],
+        never: vec![],
+    };
+    let settings = network.privacy_rules().unwrap();
+    let set = settings.set_privacy("acc", PrivacyKey::ActivityStatus, rule);
+    set.await.unwrap();
+    let mut said = Vec::new();
+    until("the person is asked for", async || {
+        said.extend(server.activity());
+        said.len() == 2
+    })
+    .await;
+    assert_eq!(said[0]["presenceReportingRequest"], json!(null));
+    let changes = server.calls();
+    let set = crate::presence::SET_DISABLED.name;
+    assert_eq!(changes.iter().filter(|(name, _)| name == set).count(), 1);
+    over(root, accounts).await;
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn others_texts_are_read_in_another_language() {
     let (root, server, accounts) = with_a_group().await;

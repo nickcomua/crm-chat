@@ -529,6 +529,7 @@ const ownFeatures: Readonly<Record<Network, ReadonlyArray<Feature>>> = {
     'anyReaction',
     'gifs',
     'ownNote',
+    'privacy',
     'chatThemes',
     'manyPins',
   ],

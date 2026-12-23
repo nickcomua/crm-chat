@@ -30,6 +30,7 @@ pub mod features;
 pub mod found;
 pub mod live_files;
 pub mod live_looks;
+pub mod live_online;
 pub mod live_rooms;
 pub mod login;
 pub mod own_photos;
@@ -1991,6 +1992,8 @@ fn table() -> Vec<Binding> {
         live!("{chat} has the network's first theme", live_looks::has_theme, true),
         live!("{chat} has its usual look", live_looks::has_theme, false),
         live!("B reads A's note {text}", live_looks::b_reads_note),
+        live!("A and B show when they are online", live_online::both_show),
+        live!("A and B show when they are online as before", live_online::as_before),
         live!("A and B have the {kind}, the {kind} and the {kind} of {text}", live_files::both_have, 3),
         live!("A and B have the {kind} and the {kind} of {text}", live_files::both_have, 2),
         live!("A and B have only the {kind} of {text}", live_files::both_have, 1),

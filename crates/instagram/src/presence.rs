@@ -22,6 +22,13 @@ pub(crate) const DISABLED: Operation = Operation {
     doc_id: "28134060952867396",
 };
 
+/// Turns the account's activity status off (`disabled` 1) or on (0), as the
+/// page's settings do; read off its public code, *unverified* live.
+pub(crate) const SET_DISABLED: Operation = Operation {
+    name: "PolarisActivityStatusSectionPresenceDisabledMutation",
+    doc_id: "28103154812720938",
+};
+
 /// The page's own numbers: Instagram among Meta's apps, the lists it wants
 /// sent, JSON as the way to write them, and what its browser can do.
 const INSTAGRAM: u8 = 3;
@@ -41,6 +48,12 @@ struct DisabledData {
 struct Disabled {
     #[serde(default)]
     disabled: Option<bool>,
+}
+
+#[derive(Debug, Deserialize)]
+struct SetData {
+    #[serde(default)]
+    xig_set_presence_disabled: Option<serde::de::IgnoredAny>,
 }
 
 /// What Instagram says of the account's own activity status.
@@ -191,6 +204,19 @@ impl Client {
             diag!("its answer has {:?}", fields.collect::<Vec<_>>());
         }
         Ok(read)
+    }
+
+    /// Turns the account's activity status on or off, for all its devices.
+    pub(crate) async fn set_activity_setting(&self, on: bool) -> Result<(), Error> {
+        // The page sends a number here, though it reads a truth value.
+        let asked = json!({ "disabled": u8::from(!on) });
+        let data: SetData = self.graphql(SET_DISABLED, &asked).await?;
+        match data.xig_set_presence_disabled {
+            Some(_) => Ok(()),
+            None => Err(Error::Protocol(
+                "Instagram kept the setting as it was".into(),
+            )),
+        }
     }
 
     /// Opens the stream; with `tells`, as one that says whether this
