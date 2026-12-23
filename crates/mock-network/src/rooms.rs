@@ -25,7 +25,7 @@ use async_trait::async_trait;
 use crm_chat_core::{
     AdminAction, AdminLog, AdminRight, Badge, Birthday, Card, CardKind, ChatKind, ClearRule,
     EditRule, Folder, FolderRules, InviteLink, JoinAsk, LinkRules, LiveEvent, Member, MemberFilter,
-    NamedChat, NamedChats, Role, Roster, Sender, ServiceEvent, Shop, TopicIcon,
+    NamedChat, NamedChats, Network, Role, Roster, Sender, ServiceEvent, Shop, TopicIcon,
 };
 use crm_chat_network::{
     user_id, ClearHistory, EditChat, EditFolders, Error, InviteLinks, Joining, Members, Related,
@@ -35,6 +35,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
 use crate::control::{arg, arg_or, place};
+use crate::manners;
 use crate::world::{name_of, ChatData, Content, SessionData, State, Who, A, C};
 use crate::MockNetwork;
 
@@ -153,14 +154,14 @@ impl ChatData {
     }
 
     /// The lasting invite link, made when first asked for.
-    pub(crate) fn main_link(&mut self) -> String {
+    pub(crate) fn main_link(&mut self, pose: Network) -> String {
         if let Some(link) = self.room.links.iter().find(|link| link.main && !link.ended) {
             return link.link.clone();
         }
         let link = if self.room.links.is_empty() {
-            format!("https://t.me/+mock-{}", self.key)
+            format!("https://{}mock-{}", manners::invites_at(pose), self.key)
         } else {
-            self.next_link()
+            self.next_link(pose)
         };
         self.room.links.push(InviteLink {
             link: link.clone(),
@@ -170,8 +171,9 @@ impl ChatData {
         link
     }
 
-    fn next_link(&self) -> String {
-        format!("https://t.me/+mock-{}-{}", self.key, self.room.links.len())
+    fn next_link(&self, pose: Network) -> String {
+        let (at, made) = (manners::invites_at(pose), self.room.links.len());
+        format!("https://{at}mock-{}-{made}", self.key)
     }
 
     /// The link still lets people in.
@@ -189,10 +191,11 @@ impl ChatData {
 }
 
 impl State {
-    /// The key of the chat an invite link is for, by the part after `+`.
+    /// The key of the chat an invite link is for, by the part from
+    /// `mock-` on.
     pub(crate) fn invited_to(&self, invite: &str) -> Option<String> {
         let rest = invite.strip_prefix("mock-")?;
-        let link = format!("https://t.me/+{invite}");
+        let link = format!("https://{}{invite}", manners::invites_at(self.pose));
         let key = if self.world.chats.contains_key(rest) {
             rest
         } else {
@@ -634,8 +637,9 @@ impl InviteLinks for MockNetwork {
     async fn invite_links(&self, id: &str, chat_id: &str) -> Result<Vec<InviteLink>> {
         let none = String::new();
         self.keeping(id, chat_id, AdminRight::Invite, none, |state, key| {
+            let pose = state.pose;
             let chat = state.chat_mut(key)?;
-            chat.main_link();
+            chat.main_link(pose);
             let asking = chat.room.asks.len() as i32;
             let mut links = chat.room.links.clone();
             for link in links.iter_mut().filter(|link| link.asks && !link.ended) {
@@ -658,10 +662,11 @@ impl InviteLinks for MockNetwork {
         }
         let text = "made an invite link".to_owned();
         self.keeping(id, chat_id, AdminRight::Invite, text, |state, key| {
+            let pose = state.pose;
             let chat = state.chat_mut(key)?;
-            chat.main_link();
+            chat.main_link(pose);
             let mut link = InviteLink {
-                link: chat.next_link(),
+                link: chat.next_link(pose),
                 ..InviteLink::default()
             };
             ruled(&mut link, rules)?;
@@ -699,13 +704,14 @@ impl InviteLinks for MockNetwork {
     async fn end_link(&self, id: &str, chat_id: &str, link: &str) -> Result<()> {
         let text = "ended an invite link".to_owned();
         self.keeping(id, chat_id, AdminRight::Invite, text, |state, key| {
+            let pose = state.pose;
             let chat = state.chat_mut(key)?;
-            chat.main_link();
+            chat.main_link(pose);
             let known = chat.room.links.iter_mut().find(|known| known.link == link);
             known
                 .ok_or_else(|| Error::new("INVITE_HASH_INVALID"))?
                 .ended = true;
-            chat.main_link();
+            chat.main_link(pose);
             Ok(())
         })
     }
@@ -755,6 +761,7 @@ impl ClearHistory for MockNetwork {
                 own: chat.kind != ChatKind::Channel,
                 everyone: all && (dialog || (owner && chat.kind != ChatKind::Saved)),
                 days: all && (dialog || chat.kind == ChatKind::Saved),
+                days_everyone: all && dialog,
             })
         })
     }
@@ -1116,7 +1123,7 @@ fn change(network: &MockNetwork, op: &str, body: &Value) -> Result<Value> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crm_chat_core::{Network, SendOptions};
+    use crm_chat_core::SendOptions;
     use crm_chat_network::{Forums, Joining, Moderation, Network as _, PinChats, Profiles};
 
     async fn online(name: &str) -> MockNetwork {

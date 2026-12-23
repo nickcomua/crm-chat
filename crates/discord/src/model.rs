@@ -238,6 +238,13 @@ pub struct Message {
     pub app: Option<crate::bots::App>,
 }
 
+impl Message {
+    /// Whether it names someone (a user id), or answers them with a ping.
+    pub fn names(&self, user: &str) -> bool {
+        self.named.iter().any(|(id, _)| id == user)
+    }
+}
+
 /// A page of messages returned by [`crate::Client::history`], newest first.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct HistoryPage {
@@ -737,14 +744,34 @@ impl ClientStateCache {
         self.users.insert(person.id.clone(), person);
     }
 
-    /// Keeps the name and picture of a user Discord sent along.
+    /// Keeps the name and picture of a user Discord sent along. A picture it
+    /// left out is the one known.
     pub fn learn_user(&mut self, user: &serde_json::Value) {
         if user.is_null() {
             return;
         }
-        if let Ok(user) = serde_json::from_value::<WireUser>(user.clone()) {
-            self.know(sender_from_wire(&user));
+        // Only what is kept of someone is read: a field Discord leaves out or
+        // changes elsewhere does not hide who it is.
+        let mut plain = serde_json::json!({"discriminator": "0"});
+        for field in ["id", "username", "global_name", "avatar"] {
+            if let Some(value) = user.get(field) {
+                plain[field] = value.clone();
+            }
         }
+        let Ok(wire) = serde_json::from_value::<WireUser>(plain) else {
+            return;
+        };
+        let mut person = sender_from_wire(&wire);
+        if user.get("avatar").is_none() {
+            let known = self.users.get(&person.id);
+            person.avatar_url = known.and_then(|known| known.avatar_url.clone());
+        }
+        for chat in self.dialogs_and_groups.values_mut() {
+            if chat.kind == ChatKind::Dialog && chat.recipient_ids.first() == Some(&person.id) {
+                chat.icon_url.clone_from(&person.avatar_url);
+            }
+        }
+        self.know(person);
     }
 
     /// Populates the state cache from a Gateway `READY` payload.

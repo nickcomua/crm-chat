@@ -34,6 +34,7 @@ import {
   type ProxyPanel,
 } from './proxySchema'
 import { desktopFailure, invoke } from './telegram'
+import { t } from './words'
 
 type H = Html.H<Message>
 type Step = Component.Step<Model, Message, never>
@@ -137,17 +138,19 @@ export const proxyOf = (form: ProxyForm): Proxy | string => {
   const server = form.server.trim()
   const port = Number(form.port)
   if (server === '') {
-    return 'Enter the address of the proxy.'
+    return t('Enter the address of the proxy.')
   }
   if (!isAddress(server)) {
-    return 'The address must be numbers, such as 192.0.2.1. Look the name up first.'
+    return t(
+      'The address must be numbers, such as 192.0.2.1. Look the name up first.',
+    )
   }
   if (!Number.isInteger(port) || port < 1 || port > 65_535) {
-    return 'The port is a number from 1 to 65535.'
+    return t('The port is a number from 1 to 65535.')
   }
   if (form.kind === 'secret') {
     return form.secret.trim() === ''
-      ? 'Enter the secret of the proxy.'
+      ? t('Enter the secret of the proxy.')
       : { kind: form.kind, server, port, secret: form.secret.trim() }
   }
   return {
@@ -319,7 +322,7 @@ export const proxyUpdates = {
         const odd = {
           ...panel,
           busy: false,
-          note: 'The network answered something unexpected.',
+          note: t('The network answered something unexpected.'),
         }
         switch (call) {
           case 'kinds':
@@ -342,7 +345,9 @@ export const proxyUpdates = {
             return {
               ...panel,
               busy: false,
-              good: `It works: the answer took ${Number(value)} ms.`,
+              good: t('It works: the answer took {count} ms.', {
+                count: Number(value),
+              }),
             }
           case 'lookUp': {
             const [address] = Option.getOrElse(
@@ -354,7 +359,7 @@ export const proxyUpdates = {
               : {
                   ...panel,
                   busy: false,
-                  good: 'The address was found.',
+                  good: t('The address was found.'),
                   form: Option.map(panel.form, form => ({
                     ...form,
                     server: address,
@@ -406,7 +411,10 @@ export const proxyBack = (model: Model): Option.Option<Message> =>
 // The view.
 
 const kindName = (network: Network): Readonly<Record<ProxyKind, string>> => ({
-  secret: network === 'telegram' ? 'MTProto' : `${networkName[network]}'s own`,
+  secret:
+    network === 'telegram'
+      ? 'MTProto'
+      : t("{network}'s own", { network: networkName[network] }),
   socks5: 'SOCKS5',
   http: 'HTTP',
 })
@@ -431,7 +439,7 @@ const formView = (panel: ProxyPanel, form: ProxyForm, h: H) => {
     .children(
       panelSelect(
         {
-          label: 'Kind',
+          label: t('Kind'),
           value: form.kind,
           options: (panel.kinds.length === 0 ? [form.kind] : panel.kinds).map(
             kind => [kind, names[kind]] as const,
@@ -441,29 +449,34 @@ const formView = (panel: ProxyPanel, form: ProxyForm, h: H) => {
         value => Message.UpdatedProxyField({ field: 'kind', value }),
         h,
       ),
-      field('server', 'Address', form.server),
+      field('server', t('Address'), form.server),
       server !== '' && !isAddress(server)
         ? panel.asksName
           ? h.div
               .key('ask-name')
               .class('flex flex-col gap-1')
-              .attrs({ role: 'alertdialog', 'aria-label': 'Look up the name?' })
+              .attrs({
+                role: 'alertdialog',
+                'aria-label': t('Look up the name?'),
+              })
               .children(
                 panelHint(
-                  `Your DNS server will learn that you look for ${server}.`,
+                  t('Your DNS server will learn that you look for {server}.', {
+                    server,
+                  }),
                   h,
                 ),
                 h.div
                   .class('flex justify-end gap-1')
                   .children(
                     panelButton(
-                      'Cancel',
+                      t('Cancel'),
                       Message.AnsweredProxyName({ yes: false }),
                       false,
                       h,
                     ),
                     panelButton(
-                      'Look up',
+                      t('Look up'),
                       Message.AnsweredProxyName({ yes: true }),
                       false,
                       h,
@@ -471,25 +484,25 @@ const formView = (panel: ProxyPanel, form: ProxyForm, h: H) => {
                   ),
               )
           : panelButton(
-              'Look up its address',
+              t('Look up its address'),
               Message.AskedProxyName(),
               panel.busy,
               h,
             )
         : null,
-      field('port', 'Port', form.port, 'number'),
+      field('port', t('Port'), form.port, 'number'),
       form.kind === 'secret'
-        ? field('secret', 'Secret', form.secret, 'password')
+        ? field('secret', t('Secret'), form.secret, 'password')
         : null,
-      form.kind === 'secret' ? null : field('user', 'User name', form.user),
+      form.kind === 'secret' ? null : field('user', t('User name'), form.user),
       form.kind === 'secret'
         ? null
-        : field('password', 'Password', form.password, 'password'),
+        : field('password', t('Password'), form.password, 'password'),
       h.div
         .class('flex justify-end gap-1')
         .children(
-          panelButton('Cancel', Message.ClosedProxyForm(), panel.busy, h),
-          panelButton('Save and use', Message.SavedProxy(), panel.busy, h),
+          panelButton(t('Cancel'), Message.ClosedProxyForm(), panel.busy, h),
+          panelButton(t('Save and use'), Message.SavedProxy(), panel.busy, h),
         ),
     )
 }
@@ -518,24 +531,30 @@ const listView = (panel: ProxyPanel, list: ProxyList, h: H) => {
         ? h.div
             .key('ask-none')
             .class('flex flex-col gap-1')
-            .attrs({ role: 'alertdialog', 'aria-label': 'Go without a proxy?' })
+            .attrs({
+              role: 'alertdialog',
+              'aria-label': t('Go without a proxy?'),
+            })
             .children(
               h.p
                 .class('m-0 text-[15px]')
                 .children(
-                  `Without a proxy ${name} sees your own address, and your provider sees that you use ${name}.`,
+                  t(
+                    'Without a proxy {network} sees your own address, and your provider sees that you use {network}.',
+                    { network: name },
+                  ),
                 ),
               h.div
                 .class('flex justify-end gap-1')
                 .children(
                   panelButton(
-                    'Cancel',
+                    t('Cancel'),
                     Message.AnsweredNoProxy({ yes: false }),
                     false,
                     h,
                   ),
                   dangerButton(
-                    'Go without',
+                    t('Go without'),
                     Message.AnsweredNoProxy({ yes: true }),
                     false,
                     h,
@@ -545,10 +564,10 @@ const listView = (panel: ProxyPanel, list: ProxyList, h: H) => {
         : null,
       h.div
         .class('flex flex-col gap-2')
-        .attrs({ role: 'radiogroup', 'aria-label': 'Proxies' })
+        .attrs({ role: 'radiogroup', 'aria-label': t('Proxies') })
         .children(
           choice(
-            'No proxy',
+            t('No proxy'),
             list.using === undefined,
             Message.ChoseProxy({ at: undefined }),
           ),
@@ -560,25 +579,25 @@ const listView = (panel: ProxyPanel, list: ProxyList, h: H) => {
               .children(
                 choice(label, list.using === at, Message.ChoseProxy({ at })),
                 panelButton(
-                  'Try',
+                  t('Try##a proxy'),
                   Message.TriedProxy({ at }),
                   panel.busy,
                   h,
-                  `Try ${label}`,
+                  t('Try {proxy}', { proxy: label }),
                 ),
                 list.using === at
                   ? null
                   : dangerButton(
-                      'Remove',
+                      t('Remove'),
                       Message.RemovedProxy({ at }),
                       panel.busy,
                       h,
-                      `Remove ${label}`,
+                      t('Remove {proxy}', { proxy: label }),
                     ),
               )
           }),
         ),
-      panelButton('Add a proxy', Message.ClickedNewProxy(), panel.busy, h),
+      panelButton(t('Add a proxy'), Message.ClickedNewProxy(), panel.busy, h),
     )
 }
 
@@ -603,26 +622,27 @@ export const proxyDialog = (model: Model, h: H): View.Input<Message> => {
         .attrs({
           role: 'dialog',
           'aria-modal': 'true',
-          'aria-label': `Proxy for ${name}`,
+          'aria-label': t('Proxy for {network}', { network: name }),
           'aria-busy': panel.busy ? 'true' : 'false',
         })
         .children(
-          h.div
-            .class('flex items-center gap-2')
-            .children(
-              h.h2
-                .class('m-0 min-w-0 flex-1 truncate text-[18px] font-semibold')
-                .children(`Proxy for ${name}`),
-              h.button
-                .class(
-                  'flex size-9 cursor-pointer items-center justify-center rounded-full border-0 bg-transparent text-tg-muted hover:bg-tg-hover',
-                )
-                .attrs({ type: 'button', 'aria-label': 'Close proxies' })
-                .on('click', Message.ClosedProxies())
-                .children(closeIcon(h)),
-            ),
+          h.div.class('flex items-center gap-2').children(
+            h.h2
+              .class('m-0 min-w-0 flex-1 truncate text-[18px] font-semibold')
+              .children(t('Proxy for {network}', { network: name })),
+            h.button
+              .class(
+                'flex size-9 cursor-pointer items-center justify-center rounded-full border-0 bg-transparent text-tg-muted hover:bg-tg-hover',
+              )
+              .attrs({ type: 'button', 'aria-label': t('Close proxies') })
+              .on('click', Message.ClosedProxies())
+              .children(closeIcon(h)),
+          ),
           panelHint(
-            `For all your ${name} accounts, and for ${name} only: other networks, maps, links and a phone's push service go without it. While the proxy does not answer, ${name} stays offline. That was checked on Linux, connection by connection, and not yet on a phone.`,
+            t(
+              "For all your {network} accounts, and for {network} only: other networks, maps, links and a phone's push service go without it. While the proxy does not answer, {network} stays offline. That was checked on Linux, connection by connection, and not yet on a phone.",
+              { network: name },
+            ),
             h,
           ),
           panelNote(panel.note, h),
@@ -658,5 +678,5 @@ export const proxyButtons = (
         )
         .attrs({ type: 'button' })
         .on('click', Message.ClickedProxies({ network }))
-        .children(`Proxy for ${networkName[network]}`),
+        .children(t('Proxy for {network}', { network: networkName[network] })),
     )

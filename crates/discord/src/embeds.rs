@@ -153,6 +153,7 @@ pub fn card(embeds: &[Embed], names: &Names) -> Option<(LinkPreview, Vec<Media>)
         author: author.unwrap_or_default(),
         media: Vec::new(),
         large,
+        resizable: false,
         media_above: false,
         above_text: false,
         article: false,

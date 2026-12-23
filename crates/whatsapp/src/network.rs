@@ -1192,6 +1192,7 @@ impl ClearHistory for Accounts {
             own: !chat_id.ends_with("@newsletter"),
             everyone: false,
             days: false,
+            days_everyone: false,
         })
     }
 
@@ -1694,6 +1695,7 @@ mod tests {
                 "savedMessages",
                 "photos",
                 "files",
+                "pictureFiles",
                 "voice",
                 "roundVideo",
                 "autoDelete",

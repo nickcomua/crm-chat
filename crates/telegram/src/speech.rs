@@ -14,6 +14,7 @@ use crm_chat_core::{SpeechAllowance, Transcript};
 use tdlib_rs::{enums, functions, types};
 
 use crate::actions::message_id;
+use crate::refusals::refusal;
 use crate::{chat_tdlib_id, public_error, rt, Client};
 
 /// How long Telegram may take with one recording.
@@ -47,8 +48,23 @@ fn heard(content: enums::MessageContent) -> Heard {
         None | Some(enums::SpeechRecognitionResult::Pending(_)) => Heard::Waiting,
         Some(enums::SpeechRecognitionResult::Text(text)) => Heard::Text(text.text),
         Some(enums::SpeechRecognitionResult::Error(failed)) => {
-            Heard::Refused(public_error(failed.error))
+            Heard::Refused(why_not(failed.error))
         }
+    }
+}
+
+/// Why Telegram gives no text, in words for the person.
+fn why_not(error: types::Error) -> String {
+    match error.message.as_str() {
+        // Also the answer once the free tries are used up.
+        "PREMIUM_ACCOUNT_REQUIRED" => {
+            "Telegram reads no voice messages for this account now: without Premium it has \
+             only a few free tries."
+                .into()
+        }
+        "TRANSCRIPTION_FAILED" => "Telegram could not read this recording.".into(),
+        "MSG_VOICE_MISSING" => "There is no speech in this message.".into(),
+        _ => refusal(error),
     }
 }
 
@@ -98,7 +114,7 @@ impl Client {
         }
         functions::recognize_speech(chat, message, client_id)
             .await
-            .map_err(public_error)?;
+            .map_err(why_not)?;
         rt::timeout(ANSWERS, async {
             loop {
                 match self.heard(chat, message, client_id).await? {
@@ -159,6 +175,25 @@ mod tests {
         // 0 is "unknown" for both.
         let unknown = allowance(false, Some(&trial(0, 0, 0)));
         assert_eq!((unknown.longest, unknown.resets), (None, None));
+    }
+
+    #[test]
+    fn a_refusal_is_in_words() {
+        let says = |message: &str| {
+            why_not(types::Error {
+                code: 400,
+                message: message.into(),
+            })
+        };
+        for code in [
+            "PREMIUM_ACCOUNT_REQUIRED",
+            "TRANSCRIPTION_FAILED",
+            "MSG_VOICE_MISSING",
+        ] {
+            assert!(says(code).ends_with('.'), "{code}");
+            assert!(!says(code).contains('_'), "{code}");
+        }
+        assert_eq!(says("SOMETHING_ELSE"), "SOMETHING_ELSE");
     }
 
     #[test]

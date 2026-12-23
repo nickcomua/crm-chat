@@ -463,6 +463,7 @@ async fn world(network: &MockNetwork, op: &str, body: Value) -> Result<Value> {
             network.read(|state| {
                 let (key, _) = peer.resolve(state, &place)?;
                 let chat = state.chat(&key)?;
+                let at = crate::manners::channels_at(state.pose);
                 let newest = chat
                     .messages
                     .iter()
@@ -470,10 +471,10 @@ async fn world(network: &MockNetwork, op: &str, body: Value) -> Result<Value> {
                     .find(|m| !m.deleted && m.thread.is_none() && m.scheduled.is_none())
                     .map_or(0, |m| m.id);
                 Ok::<_, Error>(json!(match kind.as_str() {
-                    "post" => format!("https://t.me/{}/{newest}", chat.username),
+                    "post" => format!("https://{at}{}/{newest}", chat.username),
                     "invite" => network.invite_to(&key),
                     "broken" => network.invite_to("broken-link"),
-                    _ => format!("https://t.me/{}", chat.username),
+                    _ => format!("https://{at}{}", chat.username),
                 }))
             })?
         }
@@ -507,6 +508,7 @@ async fn world(network: &MockNetwork, op: &str, body: Value) -> Result<Value> {
             if ![
                 "edit", "delete", "pin", "react", "bio", "speech", "device", "details", "privacy",
                 "password", "email", "proxy", "storage", "button", "task", "media", "search",
+                "report_spam",
             ]
             .contains(&what.as_str()) {
                 return Err(Error::new(format!("Cannot refuse {what:?}")));
@@ -522,6 +524,17 @@ async fn world(network: &MockNetwork, op: &str, body: Value) -> Result<Value> {
             let place = place(&body, "chat")?;
             let on: bool = arg_or(&body, "on", true)?;
             network.peer_b().protect(&place, on)?;
+            json!({})
+        }
+        "add_pack" => {
+            let pack: String = arg_or(&body, "pack", "test_pack".to_owned())?;
+            network.write(|state| {
+                if !state.world.packs.iter().any(|known| known.id == pack) {
+                    return Err(Error::new(format!("No sticker pack {pack}")));
+                }
+                state.world.installed.insert(pack);
+                Ok(())
+            })?;
             json!({})
         }
         "membership" => {

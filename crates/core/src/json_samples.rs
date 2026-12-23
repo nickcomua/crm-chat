@@ -131,6 +131,7 @@ fn sample_message() -> crate::Message {
             author: String::new(),
             media: Vec::new(),
             large: true,
+            resizable: false,
             media_above: false,
             above_text: false,
             article: true,

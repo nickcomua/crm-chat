@@ -16,7 +16,7 @@ use std::sync::Mutex;
 use std::time::Duration;
 
 use anyhow::{anyhow, Context as _, Result};
-use crm_chat_core::ChatKind;
+use crm_chat_core::{ChatKind, ChatPreview};
 use crm_chat_network::Network;
 
 use crate::eventually;
@@ -27,6 +27,9 @@ const MARK: &str = " (crm-chat ";
 
 /// How long a made group may take to reach both chat lists.
 const LISTED: Duration = Duration::from_secs(60);
+
+/// How long one taken down may stay in A's list.
+const GONE: Duration = Duration::from_secs(20);
 
 /// A group the run made.
 #[derive(Debug, Clone)]
@@ -312,6 +315,13 @@ impl Groups {
     }
 }
 
+/// The id of the group or channel a list has under `title`.
+fn newest(rows: &[ChatPreview], title: &str) -> Option<String> {
+    let mut rows = rows.iter();
+    rows.find(|row| row.title == title && matches!(row.kind, ChatKind::Group | ChatKind::Channel))
+        .map(|row| row.id.clone())
+}
+
 async fn listed(network: &dyn Network, id: &str, title: &str) -> Result<String> {
     network
         .chat_previews(id)
@@ -333,10 +343,12 @@ async fn take_down(run: &Run, title: &str, a_chat: Option<&str>) -> Result<()> {
     if let Err(error) = leave(&run.b, title).await {
         problems.push(format!("B did not leave: {error:#}"));
     }
-    let a_chat = match a_chat {
-        Some(chat) => chat.to_owned(),
-        None => listed(run.a.as_ref(), &run.a_id, title).await?,
-    };
+    // Under its newest id, as in `take_down_of_b`: deleting the small group
+    // it was once answers well and leaves the group it became.
+    let rows = run.a.chat_previews(&run.a_id).await.unwrap_or_default();
+    let a_chat = newest(&rows, title)
+        .or_else(|| a_chat.map(str::to_owned))
+        .ok_or_else(|| anyhow!("A does not list {title:?}"))?;
     let deleted = if a_admin.deletes_groups() {
         a_admin.delete_group(&run.a_id, &a_chat).await
     } else {
@@ -349,6 +361,17 @@ async fn take_down(run: &Run, title: &str, a_chat: Option<&str>) -> Result<()> {
         if let Err(error) = a_admin.leave_group(&run.a_id, &a_chat).await {
             problems.push(format!("A did not leave: {error}"));
         }
+    }
+    // An answer without an error is not yet a group that is gone. One that
+    // stays in the list to be read only is.
+    let gone: Result<()> = eventually!(GONE, {
+        let mut rows = run.a.chat_previews(&run.a_id).await?;
+        rows.retain(|row| row.closed.is_none());
+        anyhow::ensure!(newest(&rows, title).is_none(), "A is still in it");
+        Ok(())
+    });
+    if let Err(error) = gone {
+        problems.push(error.to_string());
     }
     if problems.is_empty() {
         Ok(())
@@ -391,7 +414,15 @@ async fn leave(other: &Other, title: &str) -> Result<()> {
     Ok(())
 }
 
-/// Takes down the groups earlier runs made and left behind.
+/// Whether `CRM_CHAT_KEEP_GROUPS` (parts of titles, `a|b`) asks to leave an
+/// earlier run's group alone: another may still be looking at it.
+fn is_kept(title: &str, keep: &str) -> bool {
+    keep.split('|')
+        .any(|part| !part.is_empty() && title.contains(part))
+}
+
+/// Takes down the groups earlier runs made and left behind, but those
+/// [`is_kept`] names.
 async fn sweep_leftovers(run: &Run) {
     let rows = match run.a.chat_previews(&run.a_id).await {
         Ok(rows) => rows,
@@ -405,6 +436,11 @@ async fn sweep_leftovers(run: &Run) {
         if !made || !is_made_title(&row.title) {
             continue;
         }
+        let keep = std::env::var("CRM_CHAT_KEEP_GROUPS").unwrap_or_default();
+        if is_kept(&row.title, &keep) {
+            println!("  leaving {:?}, as asked", row.title);
+            continue;
+        }
         println!("  taking down {:?}, left by an earlier run", row.title);
         if let Err(error) = take_down(run, &row.title, Some(&row.id)).await {
             println!("    it stays: {error:#}");
@@ -414,7 +450,17 @@ async fn sweep_leftovers(run: &Run) {
 
 #[cfg(test)]
 mod tests {
-    use super::{is_made_title, title_for};
+    use super::{is_kept, is_made_title, title_for};
+
+    #[test]
+    fn a_group_another_needs_is_left_alone() {
+        let title = "Read by all (crm-chat rcs6t4)";
+        assert!(is_kept(title, "rcs6t4"));
+        assert!(is_kept(title, "Other|Read by all"));
+        assert!(!is_kept(title, "Other"));
+        assert!(!is_kept(title, ""));
+        assert!(!is_kept(title, "|"));
+    }
 
     #[test]
     fn made_titles_are_known_again() {

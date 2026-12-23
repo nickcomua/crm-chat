@@ -28,6 +28,9 @@ pub mod communities;
 pub mod contacts;
 pub mod features;
 pub mod found;
+pub mod live_files;
+pub mod live_looks;
+pub mod live_rooms;
 pub mod login;
 pub mod own_photos;
 pub mod own_stories;
@@ -130,6 +133,15 @@ macro_rules! bind {
     };
     ($sentence:expr, $f:path, $($extra:expr),+) => {
         Binding::new($sentence, |w, a| Box::pin($f(w, a, $($extra),+)))
+    };
+}
+
+/// [`bind!`] for a sentence of `scenarios/live-only/`, which the UI half does
+/// not know: `integration/ui/coverage.mjs` finds the shared ones by their
+/// macro.
+macro_rules! live {
+    ($($binding:tt)*) => {
+        bind!($($binding)*)
     };
 }
 
@@ -1972,6 +1984,52 @@ fn table() -> Vec<Binding> {
         bind!("the post {text} in the channel {text} says how many saw it", rooms::says_views),
         bind!("A moves {chat} above {chat}", rooms::moves_above),
         bind!("{chat} is above {chat}", rooms::is_above),
+        // Only on the network itself (steps/live_rooms.rs).
+        live!("A sends a {kind}, a {kind} and a {kind} with the caption {text} to {chat}", live_files::sends),
+        live!("A gives {chat} its usual look", live_looks::usual),
+        live!("A gives {chat} the network's first theme", live_looks::first_theme),
+        live!("{chat} has the network's first theme", live_looks::has_theme, true),
+        live!("{chat} has its usual look", live_looks::has_theme, false),
+        live!("B reads A's note {text}", live_looks::b_reads_note),
+        live!("A and B have the {kind}, the {kind} and the {kind} of {text}", live_files::both_have, 3),
+        live!("A and B have the {kind} and the {kind} of {text}", live_files::both_have, 2),
+        live!("A and B have only the {kind} of {text}", live_files::both_have, 1),
+        live!("A translates B's words {text} into English", live_looks::translates_plain),
+        live!("A has the posts in the channel {text} signed", live_rooms::signs_posts),
+        live!("the post {text} in the channel {text} says that A wrote it", live_rooms::a_wrote),
+        live!("the folder {text} is before the folder {text}", live_rooms::is_before),
+        live!("A puts the folder {text} before the folder {text}", live_rooms::puts_before),
+        live!("A's folders are as they were", live_rooms::as_they_were),
+        live!("A makes a link to the folder {text}", live_rooms::links_folder),
+        live!("B sees the folder {text} with {n} chat behind that link", live_rooms::b_sees_folder),
+        live!("B is not in the channel {text}", live_rooms::b_not_in_channel),
+        live!("A ends the link to the folder {text}", live_rooms::ends_folder_link),
+        live!("that link leads B to no folder", live_rooms::link_leads_nowhere),
+        live!("A looks at the public channel {text}", live_rooms::looks_at_channel),
+        live!("that channel has the badge {text}", live_rooms::has_badge),
+        live!("channels like that channel are named", live_rooms::similar_named),
+        live!("the group {text} says how many are online, B among them", live_rooms::says_online),
+        live!("B reads {text} in the profile of the group {text}", live_rooms::b_reads_description),
+        live!("A lets B write nothing in the group {text}", live_rooms::silences),
+        live!("A bans B from the group {text}", live_rooms::bans),
+        live!("A lifts B's ban from the group {text}", live_rooms::lifts_ban),
+        live!("A adds B to the group {text}", live_rooms::adds_b),
+        live!("the group {text} lists B as restricted", live_rooms::lists_b, false),
+        live!("the group {text} lists B as banned", live_rooms::lists_b, true),
+        live!("B cannot write in the group {text}", live_rooms::b_cannot_write),
+        live!("B can write in the group {text}", live_rooms::b_can_write),
+        live!("B cannot come back into the group {text} by its link", live_rooms::b_stays_out),
+        live!("A clears the time of {text} from the group {text}", live_rooms::clears_time_of),
+        live!("the group {text} has {text} and not {text} for A", live_rooms::part_is_gone),
+        live!("B has both {text} and {text} in the group {text}", live_rooms::b_has_both),
+        live!("A marks the groups {text} and {text} read", live_rooms::marks_read),
+        live!("A mutes the groups {text} and {text}", live_rooms::mutes_groups),
+        live!("the groups {text} and {text} have something unread", live_rooms::have_unread, true),
+        live!("the groups {text} and {text} have nothing unread", live_rooms::have_unread, false),
+        live!("A mutes the topic {text} in the forum {text}", live_rooms::mutes_topic),
+        live!("the topic {text} in the forum {text} is muted, and the forum is not", live_rooms::topic_is_muted),
+        live!("A gives the topic {text} in the forum {text} an icon", live_rooms::gives_icon),
+        live!("the topic {text} in the forum {text} has that icon", live_rooms::has_icon),
         // People and Delete chat (steps/people.rs).
         bind!("B is among the people A found", people::b_found),
         bind!(
