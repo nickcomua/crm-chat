@@ -86,7 +86,7 @@ listed at the end).
      any notification not in it comes down.
 
    `notices` has a default made from the unread chats and their history
-   (today's `desktop/src/notices.rs`), which Telegram overrides with TDLib's
+   (`crates/network/src/notices.rs`), which Telegram overrides with TDLib's
    notification groups. Notification scenarios assert on `NoticeGroup`s in
    the network half and on Android's notifications in the UI half.
 7. **Steps reach the other person (B) through one `Peer` interface**:
@@ -153,8 +153,7 @@ network, shell or page uses it yet; the migration (decision 11) is next.
   (with `WindowCookie` and `BrowserIdentity`).
 - `notices.rs`: notifications made from the chat list, moved from
   `desktop/src/notices.rs` with its tests (`group_of`, `unread`, `group`,
-  `incoming`, `from_chats`, `caught_up`, `after_catching_up`). The desktop
-  copy stays until the shell dispatches through the trait.
+  `incoming`, `from_chats`, `caught_up`, `after_catching_up`).
 - `error.rs`: `Error` and `Result`.
 - `peer.rs` (feature `testing`, also built in the crate's own tests):
   `Peer`, `Conversation`, `PeerView`, and `AccountPeer`, the network half's
@@ -308,23 +307,23 @@ Accessor, then trait, then name. The names in **bold** are the page's
 
 | Accessor | Trait | Name |
 |---|---|---|
-| `edits` | `Edits` | `edit` |
+| `edits` | `Edits` (`replace_media`) | `edit`; **`replaceMedia`** where `replaces_media` |
 | `deletes` | `Deletes` | `delete`; `deleteForAll` where `Deletes::for_all` |
 | `delete_chats` | `DeleteChats` | `deleteChat` |
-| `forwards` | `Forwards` | `forward` |
+| `forwards` | `Forwards` (`forward_how`) | `forward`; **`hideForwardSender`**, **`hideForwardCaption`** |
 | `resending` | `Resend` | `resend` |
 | `albums` | `Albums` | `albums` |
 | `typing` | `Typing` | `typing` |
 | `online_status` | `OnlineStatus` | `presence` |
-| `message_pins` | `MessagePins` | `pinMessages` |
+| `message_pins` | `MessagePins` (`pinned_messages`, `unpin_all`, `pin_with_notice`) | `pinMessages`; **`manyPins`**, **`pinNotice`** |
 | `pin_chats` | `PinChats` | **`pinChats`** |
 | `archive` | `Archive` | **`archive`** |
 | `mute` | `Mute` | **`mute`** |
 | `mark_unread` | `MarkUnread` | **`markUnread`** |
 | `auto_delete` | `AutoDelete` | **`autoDelete`** |
-| `search` | `Search` (`whole` and `on_enter` say how it is asked: the names `wholeSearch`, `searchOnEnter`) | **`search`** |
-| `jump` | `Jump` (`messages_around`, `messages_after`) | `jump` |
-| `polls` | `Polls` (`quizzes` and `closes` say what they can: the names `quizzes`, `closePolls`) | **`polls`** |
+| `search` | `Search` (`find_messages` takes a `SearchQuery`: kind, sender, days, public posts; `whole` and `on_enter` say how it is asked: the names `wholeSearch`, `searchOnEnter`) | **`search`**; **`searchFilters`**, **`publicPosts`** |
+| `jump` | `Jump` (`messages_around`, `messages_after`, `message_at`) | `jump`; **`jumpToDate`** where `by_date` |
+| `polls` | `Polls` (`quizzes` and `closes` say what they can: the names `quizzes`, `closePolls`; `add_poll_option`, `poll_voters_page`) | **`polls`**; **`openPolls`**, **`pollPhotos`** |
 | `locations` | `Locations` (a point or a named place; without it the page's goes out as text with a map link) | **`locations`** |
 | `live_locations` | `LiveLocations` (`live_shares` lists what this device shares; whatever moves or stops them asks it each time) | **`liveLocations`** |
 | `contacts` | `Contacts` (the network's own list, `contact_chat`; without it a contact goes out as text) | **`contacts`** |
@@ -334,7 +333,7 @@ Accessor, then trait, then name. The names in **bold** are the page's
 | `custom_emojis` | `CustomEmojis` | `customEmoji` |
 | `forums` | `Forums` | `forums` |
 | `comments` | `Comments` | `comments` |
-| `joining` | `Joining` (`set_public_name` too: a public name, unsupported by default) | `join` |
+| `joining` | `Joining` (`set_public_name` too: a public name, unsupported by default) | `invites`; `join` with `public_channels` |
 | `group_admin` | `GroupAdmin` (`own_user_id`, `create_group`, `leave_group`, `delete_group`, `deletes_groups`) | `groupAdmin` |
 | `profiles` | `Profiles` (`set_username` too, unsupported by default) | `profile` |
 | `saved` | `SavedMessages` | **`savedMessages`** |
@@ -348,15 +347,61 @@ Accessor, then trait, then name. The names in **bold** are the page's
 | `secret_media` | `SecretMedia` (`open_secret`, `keep`) | `secretMedia` |
 | `listened` | `Listened` (`open_content`) | `listened` |
 | `approve_login` | `ApproveLogin` (`confirm_qr`; `this_session` and `end_session`, unsupported by default) | `approveLogin` |
+| `bots` | `Bots` (buttons, the keyboard, the menu, Start) | **`bots`** |
+| `readers` | `Readers` (who read a message, when) | **`readBy`** |
+| `privacy_rules` | `Privacy` (`privacy`, `set_privacy`) | **`privacy`**; `privacyNames` where `names_people` |
+| `blocked_list` | `BlockedList` (`blocked`, `unblock`) | **`blockedList`** |
+| `stars` | `Stars` (`set_starred`, `starred`) | **`starMessages`** |
+| `link_cards` | `LinkCards` (the card before sending) | **`linkCard`**; **`linkCardLayout`** where `layouts` |
+| `checklists` | `Checklists` (`mark_task`, `add_task`) | **`checklists`** |
+| `effects` | `Effects` (`message_effects`, `reaction_animation`) | **`messageEffects`** |
+| `articles` | `Articles` (a page behind a link, a long post whole) | **`articles`** |
 | `clone_logins` | `CloneLogin` (`clone_wanted`, `clone_login`, `clone_password`, `clone_cancel`) | `cloneLogin` |
+| `unseen_marks` | `Unseen` (`unseen`, `see_all`; `unseen_kinds` says which: `unseenMentions`, `unseenReactions`) | **`unseenMentions`**, **`unseenReactions`** |
+| `name_people` | `NamePeople` (whom "@" may name in a chat, and what goes in the text) | **`suggestMentions`** |
+| `known_hashtags` | `Hashtags` | **`hashtags`** |
+| `reactors` | `WhoReacted` | **`whoReacted`** |
+| `quick_react` | `QuickReaction` (the double tap's, kept with the account; the page keeps one where a network has none) | **`quickReaction`** |
+| `streaming` | `Streaming` (`file_piece`, `stop_streaming`, `video_qualities`) | **`streaming`** |
+| `gifs` | `Gifs` (saved ones, searching, sending) | **`gifs`** |
+| `own_names` | `OwnNames` (one's own name in one group) | **`ownNames`** |
+
+`name_people` to `gifs` are in `crates/network/src/chat_view.rs`. Every shell calls
+them, and `quick_reaction` and the like, through
+`crates/network/src/calls.rs`: one table from a command's name to the
+trait's method, so a new one needs no arm in each shell.
 
 Some names come from behaviours rather than traits:
 
 - **`silent`** from `sends_silently`.
+- `serviceLines` from `tells_service`: what happened in a chat is among its
+  messages, as grey lines.
 - **`ghost`** from `ghost`.
 - **`voice`** when `MediaKind::Voice` is in `sendable`.
 - **`roundVideo`** when `MediaKind::VideoNote` is in `sendable`.
 - `push` from `pushes`.
+- **`anyReaction`** from `any_reaction`: any emoji, not only those a
+  message's menu lists.
+- **`quoteReplies`** from `quotes_parts`: a reply may name a part of the
+  message (`SendOptions::quote`).
+- **`replyElsewhere`** from `replies_elsewhere`: a reply may go to another
+  chat (`SendOptions::reply_chat` is the answered message's).
+- **`mediaCover`**, **`viewOnce`** and **`mediaTimer`** from `covers_media`,
+  `view_once` and `media_timer`: what `Upload` may ask for.
+- **`dice`** when `dice()` names an emoji that is thrown.
+
+What a message carries beside text and media is `Message::extras`
+(`crates/core/src/extras.rs`): buttons, a card, a checklist, a die, an
+effect, a long post. A network fills what it has; the page draws it whatever
+the network. A card says why it is locked and never pays.
+
+A capability's commands are answered in `crates/network/src/commands.rs` for
+every shell; `desktop/src/contract.rs` lists them too.
+
+Where a network has no `scheduled`, the page offers **Send later** instead:
+the app itself keeps the text and sends it at its time
+(`crates/core/src/later.rs`, `desktop/src/later.rs`), and says that it must be
+running then. One more than ten minutes late is not sent, and said so.
 
 `Capabilities::page_features()` gives the network's row of `featuresOf`,
 in the page's order. A test reads `web/src/networks.ts` and checks that
@@ -535,6 +580,7 @@ These decisions are settled. They bring `crates/network` in line with
    - `requests` comes from a new capability `Requests`
      (`message_requests(id)`).
    - `formatting` comes from `formatting()`.
+   - `spoilers` comes from `spoilers()`.
    - `draftSync` comes from `draft_sync()`.
    - `largeFiles` means `upload_limit()` is at least `LARGE_FILE` (70 MB).
 
@@ -687,6 +733,7 @@ A chat is `"direct"` (default), `{"group": title}`, `{"channel": title}`,
   go, RCS or the carrier), `rcs` (`on`: whether the phone has it at all),
   `carrier_texts`,
   `sims` (`cards`), `sim` (`chat`, `sim`: the phone's SIM cards, and the one a chat goes by),
+  `phone_book` (`cards`: the contacts on the account's phone, all of them),
   `speech` (`text`, `left`,
   `longest`: what the network's own recogniser hears and how often),
   `require_action` (`text`, `page`), `action_done`, `push`, `pushes`

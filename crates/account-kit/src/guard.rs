@@ -5,9 +5,9 @@
 use std::sync::Arc;
 
 use crm_chat_core::{
-    Activity, ChatProfile, Contact, ContactMatch, DetailChange, DeviceList, Entity, MemberPage,
-    MemberRight, Named, OwnDetails, Person, PersonAction, PhotoPage, PostPage, Role, Sender,
-    SimCard, StickerPack, Story, StoryAuthor, WriteRule,
+    Activity, ChatProfile, Contact, ContactMatch, DetailChange, DeviceList, Entity, GroupRules,
+    MemberPage, MemberRight, Named, OwnDetails, Person, PersonAction, PhotoPage, PostPage, Role,
+    Sender, SimCard, StickerPack, Story, StoryAuthor, WriteRule,
 };
 use crm_chat_network::pace::{paused_text, Pacer};
 use crm_chat_network::{Error, Result};
@@ -177,6 +177,10 @@ impl Client for Guard {
         self.client()?.set_role(chat, user, role).await
     }
 
+    async fn group_rules(&self, chat: &str) -> Result<GroupRules> {
+        self.client()?.group_rules(chat).await
+    }
+
     async fn set_refused(&self, chat: &str, refused: &[MemberRight]) -> Result<()> {
         self.client()?.set_refused(chat, refused).await
     }
@@ -257,6 +261,14 @@ impl Client for Guard {
 
     async fn set_carrier_texts(&self, on: bool) -> Result<()> {
         self.client.set_carrier_texts(on).await
+    }
+
+    async fn resend(&self, message: &Message) -> Result<bool> {
+        self.client()?.resend(message).await
+    }
+
+    async fn phone_book(&self) -> Result<Vec<ContactMatch>> {
+        self.client()?.phone_book().await
     }
 
     async fn sim_cards(&self, chat: &str) -> Result<Vec<SimCard>> {

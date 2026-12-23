@@ -439,6 +439,10 @@ pub async fn sends_poll(w: &mut World, a: Args, quiz: bool) -> Result<()> {
             String::new()
         },
         duration: 0,
+        open: false,
+        about: String::new(),
+        photo: None,
+        option_photos: Vec::new(),
     };
     let chat = a.chat(if quiz { 4 } else { 2 })?;
     w.b.send_poll(&w.b_conversation(&chat)?, &poll).await?;
@@ -545,6 +549,12 @@ pub async fn reads(w: &mut World, _: Args) -> Result<()> {
     Ok(())
 }
 
+pub async fn reads_group(w: &mut World, a: Args) -> Result<()> {
+    let conversation = w.b_conversation(&ChatRef::Group(a.text(0).to_owned()))?;
+    w.b.read(&conversation).await?;
+    Ok(())
+}
+
 pub async fn plays(w: &mut World, a: Args) -> Result<()> {
     let message = a.msg(0)?;
     let conversation = conversation_of(w, &message)?;
@@ -568,9 +578,7 @@ pub async fn presence(w: &mut World, _: Args, online: bool) -> Result<()> {
         w.b.go_online().await?;
         crate::world::ready(w.b_other.network.as_ref(), &w.b_other.id, w.run.connect).await;
         w.start_b_pump();
-        if let Some(status) = w.b_other.network.online_status() {
-            let _ = status.set_online(&w.b_other.id, true).await;
-        }
+        let _ = w.b_other.network.set_in_use(&w.b_other.id, true).await;
     } else {
         w.b.go_offline().await?;
     }

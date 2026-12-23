@@ -244,6 +244,8 @@ pub struct World {
     pub sent_bytes: HashMap<(Side, Kind), Vec<u8>>,
     /// A's media sends in flight.
     pub uploads: Vec<JoinHandle<()>>,
+    /// When A began sending its last big file.
+    pub upload_at: Instant,
     /// When the last action started.
     pub action_at: Instant,
     /// When the last action returned (a push is counted from it).
@@ -269,11 +271,15 @@ pub struct World {
     pub people_found: Option<Vec<crm_chat_core::Person>>,
     /// B as A's account last showed them (people scenarios).
     pub b_person: Option<crm_chat_core::Person>,
+    /// A deleted a chat in this scenario.
+    pub chat_deleted: bool,
     /// A blocked B, their friend: whether the block ended the friendship,
     /// it is made again once B is unblocked (`steps::people::befriend_again`).
     pub was_friend: bool,
     /// The groups this scenario made (`A makes a group … with B`), by alias.
     pub made_groups: Vec<String>,
+    /// What the rooms steps made (`steps::rooms`).
+    pub room: crate::steps::rooms::Kept,
     pub translation: Option<String>,
     pub pages: Vec<Vec<Message>>,
     pub link: Option<std::result::Result<LinkTarget, String>>,
@@ -381,9 +387,7 @@ impl World {
             ready(other.network.as_ref(), &other.id, run.connect).await;
             // A device in the background: it does not keep A online, which
             // the presence and ghost scenarios check.
-            if let Some(status) = other.network.online_status() {
-                let _ = status.set_online(&other.id, false).await;
-            }
+            let _ = other.network.set_in_use(&other.id, false).await;
         }
         let elsewhere = run
             .elsewhere
@@ -419,6 +423,7 @@ impl World {
             kept: Mutex::default(),
             sent_bytes: HashMap::new(),
             uploads: Vec::new(),
+            upload_at: Instant::now(),
             action_at: Instant::now(),
             action_done: Instant::now(),
             woken: false,
@@ -431,8 +436,10 @@ impl World {
             contact_matches: None,
             people_found: None,
             b_person: None,
+            chat_deleted: false,
             was_friend: false,
             made_groups: Vec::new(),
+            room: Default::default(),
             translation: None,
             pages: Vec::new(),
             link: None,
@@ -486,9 +493,9 @@ impl World {
         self.run.capabilities.has(capability)
     }
 
-    /// A text as sent in this scenario.
+    /// A text as sent in this scenario, its markers the network's own.
     pub fn tag(&self, text: &str) -> String {
-        self.nonce.tag(text)
+        self.nonce.tag(&crate::text::marked(text, self.a.markup()))
     }
 
     /// Whether a network text is the scenario's `name`.

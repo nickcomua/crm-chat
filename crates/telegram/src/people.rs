@@ -266,8 +266,8 @@ fn photo_message(photo: &types::ChatPhoto, id: String) -> Option<Message> {
 
 /// A story's media and words as a message; `None` for a live story or one
 /// this TDLib cannot show.
-fn story_message(story: &types::Story, me: i64) -> Option<Message> {
-    let media = match &story.content {
+pub(crate) fn story_media(story: &types::Story) -> Option<crm_chat_core::Media> {
+    Some(match &story.content {
         enums::StoryContent::Photo(photo) => media::photo(&photo.photo, &story.caption)?,
         enums::StoryContent::Video(video) => {
             let video = &video.video;
@@ -283,7 +283,12 @@ fn story_message(story: &types::Story, me: i64) -> Option<Message> {
             )
         }
         _ => return None,
-    };
+    })
+}
+
+/// A story as a message.
+fn story_message(story: &types::Story, me: i64) -> Option<Message> {
+    let media = story_media(story)?;
     Some(Message {
         id: story.id.to_string(),
         text: story.caption.text.clone(),

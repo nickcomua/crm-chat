@@ -10,8 +10,7 @@
 //!   account's own address book: WhatsApp has no directory of people.
 //! - A person's "about" (`bio.rs`) and the block list when their
 //!   profile opens; blocking and unblocking (`blocklist` IQ).
-//! - Profile pictures: the `w:profile:picture` IQ for the current one (no
-//!   older ones are kept), fetched when shown.
+//! - Profile pictures: `pictures.rs`.
 //! - Deleting a chat: the `deleteChat` app state mutation, for every device
 //!   of this account; WhatsApp deletes no whole chat for the other side. A
 //!   group is left first, as WhatsApp asks ("Exit group", then "Delete").
@@ -25,34 +24,24 @@
 //!   `status@broadcast`), as WhatsApp's own reply does. Status likes are
 //!   left off: they are a protocol of their own.
 
-use std::path::{Path, PathBuf};
-
 use crm_chat_core as core;
-use whatsapp_rust::http::{HttpClient, HttpRequest};
-use whatsapp_rust::prelude::{InboundMessage, Jid};
+use whatsapp_rust::prelude::Jid;
 use whatsapp_rust::proto_helpers::{build_quote_context, MessageBuilderExt};
 use whatsapp_rust::waproto::codec;
 use whatsapp_rust::waproto::whatsapp as wa;
-use whatsapp_rust::{ProfilePictureRequest, ProfilePictureTarget, ProfilePictureType};
+use whatsapp_rust::{ClearChatOptions, MediaDeletion, StarredMessages};
 
 use crate::live::{self, Incoming};
 use crate::page::{local, namespaced, Accounts, FILES};
 use crate::session::{store_error, Inner};
 use crate::store::MessageRow;
-use crate::{
-    ids, io_error, parse_chat, view, wa_error, ChatKind, Error, Message, Receipt, WhatsApp,
-};
+use crate::{ids, parse_chat, view, wa_error, ChatKind, Error, Message, Receipt, WhatsApp};
 
 /// Where status updates are kept: their own chat key, with no chat row, so
 /// no chat list shows them.
 pub(crate) const STATUS_CHAT: &str = "status@broadcast";
 /// How long a status update is up: WhatsApp's day.
 pub const STATUS_LIFETIME: i64 = 24 * 60 * 60;
-/// File numbers of profile pictures are kept under `photo:<person>`, the
-/// picture's size as the "message": `preview` or `image`.
-pub(crate) const PHOTO: &str = "photo:";
-const PREVIEW: &str = "preview";
-const FULL: &str = "image";
 
 /// Someone as this device and WhatsApp know them.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -88,16 +77,13 @@ fn number(text: &str) -> Option<String> {
     (only_number && digits.len() >= 7).then_some(digits)
 }
 
-/// The file key of a person's picture.
-fn photo_chat(key: &str) -> String {
-    format!("{PHOTO}{key}")
-}
-
 /// Keeps a status update a contact posted. Nothing is shown or counted, and
 /// nothing is told to anybody.
-pub(crate) fn on_status(inner: &Inner, inbound: &InboundMessage) -> Result<(), Error> {
-    let info = &inbound.info;
-    let message: &wa::Message = &inbound.message;
+pub(crate) fn on_status(
+    inner: &Inner,
+    info: &whatsapp_rust::types::message::MessageInfo,
+    message: &wa::Message,
+) -> Result<(), Error> {
     let ts = info.timestamp.as_secs();
     if info.source.is_from_me || ts < now() - STATUS_LIFETIME {
         return Ok(());
@@ -291,9 +277,7 @@ impl WhatsApp {
         someone.blocked = client.blocking().is_blocked(jid).await.map_err(wa_error)?;
         // Without it the rest still shows.
         someone.about = self.about(jid).await.unwrap_or_default();
-        if self.picture(jid, false).await?.is_some() {
-            someone.photo = Some(self.photo_file(&someone.key, PREVIEW)?);
-        }
+        someone.photo = self.small_picture(jid).await?;
         Ok(someone)
     }
 
@@ -332,95 +316,42 @@ impl WhatsApp {
         self.forget_chat(chat_id)
     }
 
-    /// Someone's or a group's current picture: its address, or `None` when
-    /// there is none or they show it to their contacts alone.
-    async fn picture(
-        &self,
-        jid: &Jid,
-        full: bool,
-    ) -> Result<Option<whatsapp_rust::wacore::iq::contacts::ProfilePicture>, Error> {
+    /// Empties a chat on every device of the account; it stays in the list,
+    /// and the other side keeps theirs. What others deleted before is kept.
+    pub async fn clear_chat(&self, chat_id: &str) -> Result<(), Error> {
         let client = self.ready_client().await?;
-        let target = if jid.server == whatsapp_rust::Server::Group {
-            ProfilePictureTarget::Group(jid)
-        } else {
-            ProfilePictureTarget::Contact(jid)
-        };
-        let size = if full {
-            ProfilePictureType::Full
-        } else {
-            ProfilePictureType::Preview
-        };
-        let found = client
-            .pictures()
-            .lookup(ProfilePictureRequest::new(target, size))
-            .await
-            .map_err(wa_error)?;
-        Ok(found.into_found())
-    }
-
-    /// The file number of someone's picture in a size.
-    fn photo_file(&self, key: &str, size: &str) -> Result<i64, Error> {
-        self.inner
-            .store
-            .write(|db| db.file_id(&photo_chat(key), size))
-            .map_err(store_error)
-    }
-
-    /// The current picture of a person or group, large; none when they
-    /// have none or do not show it.
-    pub async fn pictures_of(&self, jid: &Jid) -> Result<Vec<(String, i64)>, Error> {
-        let Some(found) = self.picture(jid, true).await? else {
-            return Ok(Vec::new());
-        };
-        let key = self
+        let target = self.app_state_jid(&client, chat_id).await?;
+        let newest = self
             .inner
             .store
-            .read(|db| view::chat_key(db, jid))
-            .map_err(store_error)?;
-        Ok(vec![(found.id, self.photo_file(&key, FULL)?)])
-    }
-
-    /// Downloads a picture (`photo:<key>`, size) into `dir`: asked for when
-    /// shown, as WhatsApp Web does. A picture already here is not fetched
-    /// again.
-    pub(crate) async fn download_picture(
-        &self,
-        key: &str,
-        size: &str,
-        dir: &Path,
-    ) -> Result<PathBuf, Error> {
-        let jid = parse_chat(key)?;
-        let found = self
-            .picture(&jid, size == FULL)
-            .await?
-            .ok_or(Error::NoMedia)?;
-        let safe =
-            |text: &str| -> String { text.chars().filter(|c| c.is_ascii_alphanumeric()).collect() };
-        let path = dir.join(format!(
-            "picture-{}-{}-{}.jpg",
-            safe(&jid.user),
-            safe(size),
-            safe(&found.id)
-        ));
-        if std::fs::metadata(&path).is_ok_and(|file| file.len() > 0) {
-            return Ok(path);
-        }
-        let http = crate::transport::ChromeHttpClient::new().map_err(wa_error)?;
-        let response = http
-            .execute(HttpRequest::get(found.url))
+            .read(|db| db.last_message(chat_id))
+            .map_err(store_error)?
+            .map_or_else(now, |row| row.ts);
+        // The other devices clear what is not newer than this.
+        let range = whatsapp_rust::features::message_range(newest, None, []);
+        let options = ClearChatOptions::default()
+            .with_starred_messages(StarredMessages::Keep)
+            .with_media(MediaDeletion::Keep);
+        client
+            .chat_actions()
+            .clear_chat_with_options(&target, options, Some(range))
             .await
             .map_err(wa_error)?;
-        if !(200..300).contains(&response.status_code) || response.body.is_empty() {
-            return Err(Error::WhatsApp(format!(
-                "the picture did not come ({})",
-                response.status_code
-            )));
-        }
-        std::fs::create_dir_all(dir).map_err(|error| io_error(dir, error))?;
-        let partial = path.with_extension("part");
-        std::fs::write(&partial, &response.body).map_err(|error| io_error(&partial, error))?;
-        std::fs::rename(&partial, &path).map_err(|error| io_error(&path, error))?;
-        Ok(path)
+        self.inner.cleared(chat_id, newest, false)
+    }
+
+    /// Mutes a chat for so many seconds from now, on every device of the
+    /// account.
+    pub async fn mute_for(&self, chat_id: &str, seconds: u32) -> Result<(), Error> {
+        let client = self.ready_client().await?;
+        let target = self.app_state_jid(&client, chat_id).await?;
+        let until = now() + i64::from(seconds);
+        client
+            .chat_actions()
+            .mute_chat_until(&target, until * 1000)
+            .await
+            .map_err(wa_error)?;
+        self.change_chat(chat_id, |row| row.muted_until = until)
     }
 
     /// The status updates still up, by poster, newest poster first. Older
@@ -744,6 +675,15 @@ impl Accounts {
         let live = self.live(id).await?;
         live.whatsapp
             .delete_chat(local(id, chat_id)?)
+            .await
+            .map_err(|error| error.to_string())
+    }
+
+    /// Empties a chat here and on the account's other devices.
+    pub async fn clear_chat(&self, id: &str, chat_id: &str) -> Result<(), String> {
+        let live = self.live(id).await?;
+        live.whatsapp
+            .clear_chat(local(id, chat_id)?)
             .await
             .map_err(|error| error.to_string())
     }

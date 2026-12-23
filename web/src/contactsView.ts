@@ -19,7 +19,12 @@ import { type StoredFace, markFor, tintFor } from './chatFace'
 import { CopyText } from './commands'
 import type { Model } from './main'
 import { Message } from './message'
-import { accountOfChat, canInChat, networkName, selectedNetwork } from './networks'
+import {
+  accountOfChat,
+  canInChat,
+  networkName,
+  selectedNetwork,
+} from './networks'
 import {
   Contact,
   type ContactPicker,
@@ -178,10 +183,7 @@ export const openContactPicker = ($: Step): Step =>
 
 /** The contact messages' handlers, spread into `main.ts`'s update. */
 export const contactUpdates = ({ openChat }: ContactSteps) => ({
-  LoadedContacts: (
-    $: Step,
-    { chatId, contacts }: Of<'LoadedContacts'>,
-  ): Step =>
+  LoadedContacts: ($: Step, { chatId, contacts }: Of<'LoadedContacts'>): Step =>
     evolvePicker($, picker =>
       picker.chatId === chatId
         ? { ...picker, contacts: Option.some(contacts) }
@@ -286,7 +288,10 @@ export const contactIcon = (h: Html.H<Message>) =>
     'M12 12a4 4 0 1 0 0-8 4 4 0 0 0 0 8zM4.5 20.5c.6-4 3.6-6 7.5-6s6.9 2 7.5 6',
   )
 const phoneIcon = (h: Html.H<Message>) =>
-  icon(h, 'M8 2.5h8a1.5 1.5 0 0 1 1.5 1.5v16a1.5 1.5 0 0 1-1.5 1.5H8A1.5 1.5 0 0 1 6.5 20V4A1.5 1.5 0 0 1 8 2.5zM11 18.5h2')
+  icon(
+    h,
+    'M8 2.5h8a1.5 1.5 0 0 1 1.5 1.5v16a1.5 1.5 0 0 1-1.5 1.5H8A1.5 1.5 0 0 1 6.5 20V4A1.5 1.5 0 0 1 8 2.5zM11 18.5h2',
+  )
 
 const face = (contact: Contact, h: Html.H<Message>) =>
   h.span

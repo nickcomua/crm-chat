@@ -124,8 +124,14 @@ const subscribeAccount = async (account: string): Promise<void> => {
 
 const registrationOf = (
   account: string,
-): Promise<ServiceWorkerRegistration | undefined> =>
-  navigator.serviceWorker.getRegistration(scopeFor(siteBase(), account))
+): Promise<ServiceWorkerRegistration | undefined> => {
+  const scope = scopeFor(siteBase(), account)
+  return navigator.serviceWorker.getRegistration(scope).then(found =>
+    // Without one of its own the browser names the worker of the whole
+    // site (webStream.ts), which is not for pushes.
+    found?.scope === scope ? found : undefined,
+  )
+}
 
 /**
  * Asks for permission (the switch's click is the gesture browsers need),

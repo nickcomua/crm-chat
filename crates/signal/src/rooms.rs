@@ -9,7 +9,7 @@ use std::cell::Cell;
 
 use crm_chat_account_kit::model::Chat;
 use crm_chat_account_kit::rooms::Invite;
-use crm_chat_core::{ChatKind, InviteInfo, MemberRight, Role as PageRole, WriteRule};
+use crm_chat_core::{ChatKind, GroupRules, InviteInfo, MemberRight, Role as PageRole, WriteRule};
 use crm_chat_network::{Error, Result};
 use presage::libsignal_service::configuration::{ServiceConfiguration, SignalServers};
 use presage::libsignal_service::groups_v2::{
@@ -215,6 +215,8 @@ fn rules(group: &Group, not: &[MemberRight]) -> Result<Option<Actions>> {
     let silent = match silent.count() {
         0 => false,
         count if count == MemberRight::SENDING.len() => true,
+        // As the group's rules offer it: writing as a whole.
+        1 if not.contains(&MemberRight::Text) => true,
         _ => {
             return Err(Error::new(
                 "On Signal members write everything, or only admins write",
@@ -247,6 +249,31 @@ fn rules(group: &Group, not: &[MemberRight]) -> Result<Option<Actions>> {
         });
     }
     Ok((actions != Actions::default()).then_some(actions))
+}
+
+/// The group's rules as the page has them: [`rules`] the other way.
+fn told_rules(group: &Group) -> GroupRules {
+    let mut refused = Vec::new();
+    if group.announcements_only {
+        refused.extend(MemberRight::SENDING);
+    }
+    if let Some(access) = &group.access_control {
+        if access.members == AccessRequired::Administrator {
+            refused.push(MemberRight::Invite);
+        }
+        if access.attributes == AccessRequired::Administrator {
+            refused.push(MemberRight::ChangeInfo);
+        }
+    }
+    GroupRules {
+        refused,
+        slow: 0,
+        choices: vec![
+            MemberRight::Text,
+            MemberRight::Invite,
+            MemberRight::ChangeInfo,
+        ],
+    }
 }
 
 /// The group's link, where it lets people in now.
@@ -421,6 +448,11 @@ impl Worker {
             self.tell_outside(key, who, Some(&change)).await;
         }
         Ok(())
+    }
+
+    pub(crate) async fn group_rules(&self, chat: &str) -> Result<GroupRules> {
+        let key = self.group_key(chat)?;
+        Ok(told_rules(&self.read_group(key).await?))
     }
 
     pub(crate) async fn set_refused(&self, chat: &str, not: &[MemberRight]) -> Result<()> {
@@ -718,8 +750,11 @@ mod tests {
             .expect("a change")
             .modify_announcements_only
             .is_some());
+        assert_eq!(told_rules(&group).refused, []);
         group.announcements_only = true;
         assert_eq!(rules(&group, &MemberRight::SENDING), Ok(None));
+        assert_eq!(rules(&group, &[MemberRight::Text]), Ok(None));
+        assert_eq!(told_rules(&group).refused, MemberRight::SENDING);
     }
 
     #[test]

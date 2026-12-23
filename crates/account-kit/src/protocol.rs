@@ -5,9 +5,9 @@ use std::sync::Arc;
 
 use crm_chat_core::{
     Activity, BioRule, ChatProfile, Contact, ContactMatch, DetailChange, DeviceList, Entity,
-    LinkPreview, MediaKind, MemberPage, MemberRight, Named, Network, OwnDetails, Person,
-    PersonAction, PhotoPage, PostPage, Role, Sender, SimCard, StickerPack, StickerSpec, Story,
-    StoryAuthor, WriteRule,
+    GroupRules, LinkPreview, MediaKind, MemberPage, MemberRight, Named, Network, OwnDetails,
+    Person, PersonAction, PhotoPage, PostPage, Role, Sender, SimCard, StickerPack, StickerSpec,
+    Story, StoryAuthor, WriteRule,
 };
 pub use crm_chat_network::async_trait;
 use crm_chat_network::paste::Wanted;
@@ -80,6 +80,8 @@ pub struct Features {
     /// A chat's new messages can be set to go after a while
     /// ([`Client::set_timer`]).
     pub auto_delete: bool,
+    /// Any emoji is a reaction, not only the ones offered.
+    pub any_reaction: bool,
     /// Chats can be pinned to the top of the list.
     pub pin: bool,
     /// A chat can be marked unread.
@@ -93,6 +95,9 @@ pub struct Features {
     pub groups: bool,
     /// Groups have invite links, and people are added to them.
     pub invites: bool,
+    /// Where those links lead, as
+    /// [`Joining::link_hosts`](crm_chat_network::Joining::link_hosts).
+    pub link_hosts: &'static [&'static str],
     /// Groups have admins, who say what the rest may do.
     pub moderation: bool,
     /// Not everyone may write in every group ([`Client::write_rule`]).
@@ -122,6 +127,8 @@ pub struct Features {
     pub carrier_texts: bool,
     /// The phone may have several SIM cards, one for each chat.
     pub sim_cards: bool,
+    /// The phone the account is on hands over its contacts.
+    pub phone_book: bool,
 }
 
 impl Features {
@@ -149,12 +156,14 @@ impl Features {
         pin_messages: false,
         service_lines: false,
         auto_delete: false,
+        any_reaction: false,
         pin: false,
         mark_unread: false,
         delete_chat: false,
         requests: false,
         groups: false,
         invites: false,
+        link_hosts: &[],
         moderation: false,
         write_rules: false,
         people: false,
@@ -170,6 +179,7 @@ impl Features {
         posts: false,
         carrier_texts: false,
         sim_cards: false,
+        phone_book: false,
     };
 }
 
@@ -224,6 +234,11 @@ pub trait Protocol: Send + Sync + 'static {
     fn network(&self) -> Network;
 
     fn features(&self) -> &'static Features;
+
+    /// Whether [`Client::relate`] can block someone and unblock them.
+    fn blocks(&self) -> bool {
+        true
+    }
 
     /// Logs in by QR code: shows it through `desk`, renews it while it runs
     /// out, and answers once the phone has approved and the session is in
@@ -370,6 +385,13 @@ pub trait Client: Send + Sync {
     async fn run(&self) -> End;
 
     async fn send(&self, message: Outgoing) -> Result<Sent>;
+
+    /// Has the network itself send a failed message again. `false`: it cannot,
+    /// and the kit sends what it kept of it as a new one.
+    async fn resend(&self, message: &Message) -> Result<bool> {
+        let _ = message;
+        Ok(false)
+    }
 
     /// Marks the chat read up to `newest`; `ids` are the messages newly
     /// read, oldest first.
@@ -563,6 +585,12 @@ pub trait Client: Send + Sync {
         Err(Error::unsupported(v::MODERATION))
     }
 
+    /// What plain members may not do now.
+    async fn group_rules(&self, chat: &str) -> Result<GroupRules> {
+        let _ = chat;
+        Err(Error::unsupported(v::MODERATION))
+    }
+
     /// All that plain members may not do.
     async fn set_refused(&self, chat: &str, refused: &[MemberRight]) -> Result<()> {
         let _ = (chat, refused);
@@ -735,6 +763,11 @@ pub trait Client: Send + Sync {
     async fn set_carrier_texts(&self, on: bool) -> Result<()> {
         let _ = on;
         Err(Error::unsupported(v::CARRIER_TEXTS))
+    }
+
+    /// The phone's contacts ([`crm_chat_network::PhoneBook`]).
+    async fn phone_book(&self) -> Result<Vec<ContactMatch>> {
+        Err(Error::unsupported(v::PHONE_BOOK))
     }
 
     /// The SIM cards the chat could go by; none or one: nothing to choose

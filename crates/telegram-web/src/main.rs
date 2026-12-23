@@ -782,6 +782,7 @@ mod web {
                         &text(args, "chatId")?,
                         decoded(args, "sticker")?,
                         optional_text(args, "replyTo"),
+                        &decoded(args, "options").unwrap_or_default(),
                     )
                     .await?,
             ),

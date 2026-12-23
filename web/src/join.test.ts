@@ -5,6 +5,7 @@ import { HtmlLocator, HtmlScene } from 'effect/ui/html/testing'
 import { Locator, Story } from 'effect/ui/testing'
 import { expect, test } from 'vitest'
 
+import { LoadBots } from './botCalls'
 import type { StoredFace } from './chatFace'
 import { LoadAround, OpenLink } from './commands'
 import { SwipeGestures } from './gestures'
@@ -12,7 +13,7 @@ import {
   JoinByInvite,
   JoinChat,
   LoadMembership,
-  OpenTelegramLink,
+  OpenNetworkLink,
   REQUEST_SENT,
   joinable,
   memberCount,
@@ -22,7 +23,6 @@ import {
   JoinResult,
   LinkTarget,
   type Membership,
-  isTelegramLink,
 } from './joinLink'
 // main.ts first: the modules below are parts of it.
 import {
@@ -35,6 +35,7 @@ import {
   backMessage,
   initialModel,
 } from './main'
+import { networkOfLink } from './networks'
 
 const signedIn: Model = UiStruct.evolve(initialModel, {
   login: { _tag: 'Closed' },
@@ -105,7 +106,7 @@ const pendingArgs = (
 
 const loaded = (id: string) => Message.LoadedHistory({ id, lines: [] })
 
-test("Telegram's links open in the app; others outside", () => {
+test("A network's own links open in the app; others outside", () => {
   for (const url of [
     'https://t.me/+AbCd',
     'https://t.me/joinchat/AbCd',
@@ -115,16 +116,37 @@ test("Telegram's links open in the app; others outside", () => {
     'tg://join?invite=AbCd',
     'TG:resolve?domain=telegram',
   ]) {
-    expect(isTelegramLink(url), url).toBe(true)
+    expect(networkOfLink(url), url).toBe('telegram')
   }
+  for (const url of [
+    'https://chat.whatsapp.com/AbCdEfGhIjKl',
+    'wa.me/15550001111?text=hi',
+    'whatsapp://send?phone=15550001111',
+  ]) {
+    expect(networkOfLink(url), url).toBe('whatsapp')
+  }
+  for (const url of [
+    'https://discord.gg/abc',
+    'https://discordapp.com/invite/abc',
+    'https://ptb.discord.com/channels/@me/2',
+  ]) {
+    expect(networkOfLink(url), url).toBe('discord')
+  }
+  expect(
+    networkOfLink('https://new.example/x', [
+      { network: 'discord', features: [], linkHosts: ['new.example'] },
+    ]),
+  ).toBe('discord')
   for (const url of [
     'https://example.com/t.me/x',
     'https://t.me.example.com/x',
     'https://nott.me/x',
+    'https://discord.com/download',
+    'https://discord.com/channelsurf/1',
     'mailto:a@t.me',
     'tel:+1555',
   ]) {
-    expect(isTelegramLink(url), url).toBe(false)
+    expect(networkOfLink(url), url).toBeUndefined()
   }
   expect(memberCount(1, true)).toBe('1 subscriber')
   expect(memberCount(12, false)).toBe('12 members')
@@ -141,14 +163,14 @@ test('a tapped Telegram link asks the client; any other opens outside', () => {
     ])
     s.resolve(OpenLink, Message.CompletedQuietly())
       .send(Message.ClickedLink({ url: 'https://t.me/+AbCd' }))
-      .expectExact(OpenTelegramLink)
-    expect(pendingArgs(s, 'OpenTelegramLink')).toEqual([
+      .expectExact(OpenNetworkLink)
+    expect(pendingArgs(s, 'OpenNetworkLink')).toEqual([
       { accountId: 'a', url: 'https://t.me/+AbCd' },
     ])
     // A t.me link that is not a chat's (a sticker pack's, say) opens
     // outside after all.
     s.resolve(
-      OpenTelegramLink,
+      OpenNetworkLink,
       Message.FoundLinkTarget({
         accountId: 'a',
         url: 'https://t.me/+AbCd',
@@ -158,7 +180,7 @@ test('a tapped Telegram link asks the client; any other opens outside', () => {
     s.resolve(OpenLink, Message.CompletedQuietly())
     // A link that leads nowhere says why.
     s.send(Message.ClickedLink({ url: 'https://t.me/+Gone' })).resolve(
-      OpenTelegramLink,
+      OpenNetworkLink,
       Message.FoundLinkTarget({
         accountId: 'a',
         url: 'https://t.me/+Gone',
@@ -169,6 +191,32 @@ test('a tapped Telegram link asks the client; any other opens outside', () => {
     )
     expect(s.model.notice).toBe('This invite link is broken or has expired.')
   }).pipe(Effect.scoped, Effect.runSync)
+})
+
+test('a Discord link asks a Discord account; without one it opens outside', () => {
+  const asked = (model: Model, url: string) =>
+    Story.start(App, {})
+      .given(model)
+      .send(Message.ClickedLink({ url }))
+      .pending.map(item => [item.command.name, item.command.args])
+  const discord = UiStruct.evolve(signedIn, {
+    accounts: accounts => [
+      ...accounts,
+      { id: 'd', title: 'Den', network: 'discord' as const, chats: [] },
+    ],
+  })
+  for (const url of [
+    'https://discord.gg/abc',
+    'https://discord.com/invite/abc',
+    'https://discord.com/channels/1/2/3',
+  ]) {
+    expect(asked(discord, url)).toEqual([
+      ['OpenNetworkLink', { accountId: 'd', url }],
+    ])
+    expect(asked(signedIn, url)).toEqual([['OpenLink', { url }]])
+  }
+  const page = 'https://discord.com/download'
+  expect(asked(discord, page)).toEqual([['OpenLink', { url: page }]])
 })
 
 test('a channel not joined has Join in place of the composer; joined, it is read-only and listed', () => {
@@ -227,7 +275,7 @@ test('a public channel from a link opens as a preview, membership known', () => 
     const s = yield* Story.make(App, {})
     s.given(signedIn).send(Message.ClickedLink({ url: 'https://t.me/news' }))
     s.resolve(
-      OpenTelegramLink,
+      OpenNetworkLink,
       Message.FoundLinkTarget({
         accountId: 'a',
         url: 'https://t.me/news',
@@ -260,6 +308,7 @@ test('a public group not joined has Join; a refusal says why and Join is back', 
     s.given(signedIn)
       .send(Message.ClickedFoundChat({ face: group }))
       .resolve(LoadHistory, loaded('a:-200'))
+      .resolve(LoadBots, Message.CompletedQuietly())
     expect(pendingArgs(s, 'LoadMembership')).toEqual([
       { accountId: 'a', chatId: 'a:-200' },
     ])
@@ -338,7 +387,10 @@ test('a chat in a list is not asked about; a private chat never is', () => {
       )
     expect(pendingArgs(s, 'LoadMembership')).toEqual([])
     s.resolve(LoadHistory, loaded('a:7'))
-    s.resolve(LoadPresence, Message.CompletedQuietly())
+    s.resolve(LoadPresence, Message.CompletedQuietly()).resolve(
+      LoadBots,
+      Message.CompletedQuietly(),
+    )
   }).pipe(Effect.scoped, Effect.runSync)
 })
 
@@ -420,7 +472,7 @@ test('an invite that sends a request says so; one to a chat joined already opens
     s.given(signedIn)
       .send(Message.ClickedLink({ url: 'tg://join?invite=Req' }))
       .resolve(
-        OpenTelegramLink,
+        OpenNetworkLink,
         Message.FoundLinkTarget({
           accountId: 'a',
           url: 'tg://join?invite=Req',
@@ -440,7 +492,7 @@ test('an invite that sends a request says so; one to a chat joined already opens
     expect(s.model.notice).toBe(REQUEST_SENT)
     // Already in the chat: Open.
     s.send(Message.ClickedLink({ url: 'https://t.me/+Mine' })).resolve(
-      OpenTelegramLink,
+      OpenNetworkLink,
       Message.FoundLinkTarget({
         accountId: 'a',
         url: 'https://t.me/+Mine',
@@ -463,7 +515,7 @@ test('a post link opens its chat at the post', () => {
     s.given(signedIn)
       .send(Message.ClickedLink({ url: 'https://t.me/news/5' }))
       .resolve(
-        OpenTelegramLink,
+        OpenNetworkLink,
         Message.FoundLinkTarget({
           accountId: 'a',
           url: 'https://t.me/news/5',

@@ -5,7 +5,14 @@ import { UiStruct } from 'effect/ui'
 import { Story } from 'effect/ui/testing'
 import { expect, test } from 'vitest'
 
-import { App, Message, type Model, backMessage, initialModel } from './main'
+import {
+  App,
+  Message,
+  type Model,
+  SendMedia,
+  backMessage,
+  initialModel,
+} from './main'
 import type { MediaEditor } from './mediaEditor'
 import {
   MakeEditedMedia,
@@ -14,7 +21,9 @@ import {
   textAt,
   videoEdited,
 } from './mediaEditorView'
+import { LookAtOutgoing } from './outgoing'
 import { untouched } from './pictureEdit'
+import { type SendHow, plainHow } from './sendHow'
 import { DropPictures } from './sendPreviewView'
 
 const photo = new File(['x'], 'a.jpg', { type: 'image/jpeg' })
@@ -57,7 +66,12 @@ const previewing: Model = UiStruct.evolve(initialModel, {
   selectedAccountId: 'a',
   connection: { a: 'Ready' },
   maybeOpenChatId: Option.some('a:1'),
-  sendPreview: Option.some({ chatId: 'a:1', items: [item], caption: '' }),
+  sendPreview: Option.some({
+    chatId: 'a:1',
+    items: [item],
+    caption: '',
+    how: plainHow,
+  }),
 })
 const editing: Model = UiStruct.evolve(previewing, {
   mediaEditor: Option.some(editor),
@@ -116,6 +130,51 @@ test('the edited photo takes the picked one’s place, which is kept to edit aga
       Message.FailedMediaEditor({ error: 'This cannot be edited here' }),
     )
   }).pipe(Effect.scoped, Effect.runSync)
+})
+
+test('an edited photo sent as a file, or covered, is the edited one', () => {
+  const made = new File(['y'], 'a.jpg', { type: 'image/jpeg' })
+  const sentWith = (how: Partial<SendHow>) =>
+    Effect.gen(function* () {
+      const s = yield* Story.make(App, {})
+      s.given(previewing)
+        // Chosen before the edit: the choice stays, the file is the new one.
+        .send(Message.ChoseSendHow({ how: { ...plainHow, ...how } }))
+        .send(Message.ClickedEditItem({ key: 1 }))
+        .resolve(OpenMediaEditor, Message.OpenedMediaEditor({ editor }))
+        .send(Message.ClickedTurnPicture())
+        .send(Message.ClickedDoneEditing())
+        .resolve(
+          MakeEditedMedia,
+          Message.MadeEditedMedia({
+            key: 1,
+            file: made,
+            url: 'blob:made',
+            picture: { ...untouched, turns: 1 },
+          }),
+        )
+        .resolve(DropPictures, Message.CompletedQuietly())
+        .resolve(DropPictures, Message.CompletedQuietly())
+        .send(Message.ClickedSendFiles())
+      const sent = s.pending
+        .map(({ command }) => command)
+        .find(command => command.name === 'SendMedia')?.args
+      s.resolve(DropPictures, Message.CompletedQuietly())
+      if (how.asFile !== true) {
+        s.resolve(LookAtOutgoing, Message.SawOutgoing({ id: '' }))
+      }
+      s.resolve(
+        SendMedia,
+        Message.FailedSend({ id: 'a:1', text: '', error: 'test' }),
+      )
+      return sent
+    }).pipe(Effect.scoped, Effect.runSync)
+  const asFile = sentWith({ asFile: true })
+  expect(asFile).toMatchObject({ kind: 'document' })
+  expect(Reflect.get(asFile ?? {}, 'file')).toBe(made)
+  const covered = sentWith({ covered: true })
+  expect(covered).toMatchObject({ kind: 'photo', covered: true })
+  expect(Reflect.get(covered ?? {}, 'file')).toBe(made)
 })
 
 test('Back gives the edits up and leaves the preview', () => {

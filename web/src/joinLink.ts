@@ -62,6 +62,8 @@ export const LinkTarget = UiSchema.TaggedEnum({
     membership: Membership,
     messageId: Schema.String,
   },
+  // A bot's chat, and the word its link starts it with.
+  Bot: { face: StoredFace, start: Schema.String },
   // Not a link to a chat: it opens outside the app.
   External: {},
   Notice: { reason: Schema.String },
@@ -135,16 +137,6 @@ export const joinMessages = {
   ClosedInvite: {},
 }
 
-/**
- * Whether the app opens a link itself: Telegram's (`t.me`, `telegram.me`,
- * `tg:`). The client decides what one leads to, and the page opens any
- * other outside (`External`).
- */
-export const isTelegramLink = (url: string): boolean =>
-  /^\s*(?:tg:|(?:https?:\/\/)?(?:www\.)?(?:t\.me|telegram\.me|telegram\.dog)(?:\/|$))/i.test(
-    url,
-  )
-
 const decodeMembership = Schema.decodeUnknownOption(Membership)
 const decodeInvite = Schema.decodeUnknownOption(InviteInfo)
 
@@ -162,6 +154,7 @@ const TdTarget = Schema.Union([
     membership: Schema.Unknown,
     messageId: Schema.String,
   }),
+  Schema.TaggedStruct('Bot', { chat: Schema.Unknown, start: Schema.String }),
   Schema.TaggedStruct('External', {}),
   Schema.TaggedStruct('Notice', { reason: Schema.String }),
 ])
@@ -174,7 +167,7 @@ const TdJoined = Schema.Union([
 const decodeJoined = Schema.decodeUnknownOption(TdJoined)
 
 const failed = (): Error =>
-  new Error('Telegram could not complete the request.')
+  new Error('The network could not complete the request.')
 
 const required = <A>(value: Option.Option<A>): A =>
   Option.getOrThrowWith(value, failed)
@@ -187,8 +180,8 @@ const faceOf = (value: unknown): StoredFace => {
   return face
 }
 
-/** What a Telegram link opens: an invite, a chat, a post, or a notice. */
-export const openTelegramLink = async (
+/** What a network's own link opens: an invite, a chat, a post, or a notice. */
+export const openNetworkLink = async (
   id: string,
   url: string,
 ): Promise<LinkTarget> => {
@@ -214,6 +207,11 @@ export const openTelegramLink = async (
         face: faceOf(target.chat),
         membership: required(decodeMembership(target.membership)),
         messageId: target.messageId,
+      })
+    case 'Bot':
+      return LinkTarget.Bot({
+        face: faceOf(target.chat),
+        start: target.start,
       })
     case 'External':
       return LinkTarget.External()

@@ -126,6 +126,10 @@ impl Network for Accounts {
         crm_chat_core::Network::Messenger
     }
 
+    fn any_reaction(&self) -> bool {
+        true
+    }
+
     async fn restore(&self) -> Result<Vec<Account>> {
         Ok(Accounts::restore(self).await?)
     }
@@ -136,6 +140,11 @@ impl Network for Accounts {
 
     async fn logout(&self, id: &str) -> Result<()> {
         Ok(Accounts::logout(self, id).await?)
+    }
+
+    /// It shows nobody online here, but its server must know (typing).
+    async fn set_in_use(&self, id: &str, in_use: bool) -> Result<()> {
+        Ok(Accounts::set_in_use(self, id, in_use).await?)
     }
 
     async fn load_account(&self, id: &str) -> Result<Account> {
@@ -558,6 +567,10 @@ impl Backup for Accounts {
 #[cfg_attr(not(target_os = "emscripten"), crm_chat_network::async_trait)]
 #[cfg_attr(target_os = "emscripten", crm_chat_network::async_trait(?Send))]
 impl People for Accounts {
+    fn blocks(&self) -> bool {
+        false
+    }
+
     async fn find_people(&self, id: &str, query: &str) -> Result<Vec<Person>> {
         Ok(Accounts::find_people(self, id, query).await?)
     }
@@ -692,7 +705,8 @@ mod tests {
                 "deleteChat",
                 "people",
                 "profilePhotos",
-                "groupMembers"
+                "groupMembers",
+                "anyReaction"
             ]
         );
         for name in [

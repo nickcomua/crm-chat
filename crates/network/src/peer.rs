@@ -20,6 +20,7 @@
 
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
 
 use async_trait::async_trait;
 use base64::Engine;
@@ -255,9 +256,13 @@ pub struct AccountPeer {
 
 #[derive(Default)]
 struct Seen {
-    activity: HashMap<String, Activity>,
+    activity: HashMap<String, (Instant, Activity)>,
     presence: HashMap<String, Presence>,
 }
+
+/// How long an activity shows without another word of it, as the page's
+/// `SHOWN_FOR_MS`: Discord never says that someone stopped.
+const SHOWN_FOR: Duration = Duration::from_secs(6);
 
 /// Above this many bytes, media goes up in parts (`upload_part`).
 const INLINE_LIMIT: usize = 4 * 1024 * 1024;
@@ -311,7 +316,7 @@ impl AccountPeer {
                 }
                 LiveEvent::Activity(activity) => {
                     seen.activity
-                        .insert(activity.chat_id.clone(), activity.action);
+                        .insert(activity.chat_id.clone(), (Instant::now(), activity.action));
                 }
                 LiveEvent::Status { chat_id, status } => {
                     seen.presence.insert(chat_id.clone(), status.clone());
@@ -410,6 +415,7 @@ impl AccountPeer {
             performer: String::new(),
             reply_to: None,
             options: SendOptions::default(),
+            spoiler: false,
         })
     }
 
@@ -673,7 +679,10 @@ impl Peer for AccountPeer {
         let (activity, observed) = {
             let seen = self.seen.lock().unwrap_or_else(|e| e.into_inner());
             (
-                seen.activity.get(&chat_id).copied(),
+                seen.activity
+                    .get(&chat_id)
+                    .filter(|(at, _)| at.elapsed() < SHOWN_FOR)
+                    .map(|(_, activity)| *activity),
                 seen.presence.get(&chat_id).cloned(),
             )
         };

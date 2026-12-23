@@ -23,7 +23,8 @@ use crate::model::Update;
 use crate::store::{Db, MessageRow};
 use crate::view::{self, ME};
 use crate::{
-    ids, parse_chat, store_error, timers, wa_error, ChatKind, Error, Message, Receipt, WhatsApp, ACK_WAIT,
+    ids, parse_chat, store_error, timers, wa_error, ChatKind, Error, Message, Receipt, WhatsApp,
+    ACK_WAIT,
 };
 
 /// WhatsApp's limits, as its apps have them.
@@ -367,7 +368,7 @@ impl WhatsApp {
     }
 
     pub async fn send_poll(&self, chat_id: &str, poll: &NewPoll) -> Result<Message, Error> {
-        self.inner.may_send(Some(chat_id))?;
+        self.inner.may_write(chat_id)?;
         let (question, options) = checked(poll)?;
         let client = self.ready_client().await?;
         let jid = parse_chat(chat_id)?;

@@ -120,7 +120,14 @@ async fn text_keeps_the_formatting_the_other_network_has() {
         .expect("sent");
     let answer = hub.forward(&hub.here_sent().await).await;
     assert_eq!(answer["failed"], json!([]));
-    assert_eq!(hub.there().await[0].text, "a *bold* word");
+    // It went as WhatsApp's `*bold*`, which WhatsApp shows as bold.
+    let there = hub.there().await;
+    assert_eq!(there[0].text, "a bold word");
+    let [bold] = &there[0].entities[..] else {
+        panic!("not one mark: {:?}", there[0].entities);
+    };
+    assert_eq!(bold.kind, crm_chat_core::EntityKind::Bold);
+    assert_eq!((bold.offset, bold.length), (2, 4));
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -152,12 +159,7 @@ async fn every_kind_of_media_arrives_byte_for_byte() {
     let there = hub.there().await;
     for ((one, other), kind) in here.iter().zip(&there).zip(kinds) {
         let (one, other) = (one.media.as_ref().unwrap(), other.media.as_ref().unwrap());
-        // WhatsApp's client sends no round videos: one goes as a video.
-        let arrives = match kind {
-            MediaKind::VideoNote => MediaKind::Video,
-            kind => kind,
-        };
-        assert_eq!(other.kind, arrives);
+        assert_eq!(other.kind, kind);
         assert_eq!((other.width, other.height), (one.width, one.height));
         assert_eq!(other.caption, one.caption);
         assert_eq!(
@@ -187,7 +189,7 @@ async fn an_album_stays_together() {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn an_album_goes_one_by_one_where_the_network_sends_none() {
-    let hub = two("album-apart", Name::WhatsApp).await;
+    let hub = two("album-apart", Name::Messenger).await;
     let kinds = [MediaKind::Photo, MediaKind::Video];
     hub.b()
         .send_album_specs(&Place::Direct, &kinds.map(of))
@@ -201,6 +203,17 @@ async fn an_album_goes_one_by_one_where_the_network_sends_none() {
         .collect();
     assert_eq!(arrived, kinds);
     assert!(there.iter().all(|message| message.album.is_none()));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_round_video_is_a_video_where_the_network_has_none() {
+    let hub = two("round", Name::Messenger).await;
+    hub.sends(&of(MediaKind::VideoNote));
+    let answer = hub.forward(&hub.here().await).await;
+    assert_eq!(answer["failed"], json!([]));
+    let there = hub.there().await;
+    let media = there[0].media.as_ref().expect("a video");
+    assert_eq!(media.kind, MediaKind::Video);
 }
 
 /// B sends a venue and a contact, and A asks a poll.
@@ -353,6 +366,44 @@ async fn within_an_account_it_is_the_networks_own_forward() {
     });
     let answer = run(&hub, "forward_across", args, 1).await.expect("ran");
     assert_eq!(answer["sent"][0]["forward"]["from"], json!("B"));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_forward_can_hide_its_sender_and_captions_and_bring_a_comment() {
+    let hub = two("how", Name::WhatsApp).await;
+    hub.sends(&MediaSpec {
+        caption: "the words".into(),
+        ..of(MediaKind::Photo)
+    });
+    let messages = hub.here().await;
+    let args = |to: Value, how: Value| {
+        json!({
+            "from": { "network": "telegram", "account": "a", "chat": "a:b" },
+            "to": to,
+            "messages": messages,
+            "how": how,
+            "comment": " see this ",
+        })
+    };
+    let own = json!({ "network": "telegram", "account": "a", "chat": "a:g" });
+    let other = json!({ "network": "whatsapp", "account": "w", "chat": "w:b" });
+    // The network's own forward, and new messages on another network.
+    for (to, how, caption) in [
+        (&own, json!({ "hideSender": true }), "the words"),
+        (&own, json!({ "hideCaption": true }), ""),
+        (&other, json!({ "hideCaption": true }), ""),
+        (&other, json!({}), "the words"),
+    ] {
+        let answer = run(&hub, "forward_across", args(to.clone(), how), 1)
+            .await
+            .expect("ran");
+        assert_eq!(answer["failed"], json!([]));
+        let sent = answer["sent"].as_array().expect("sent");
+        assert_eq!(sent.len(), 2);
+        assert_eq!(sent[0]["text"], "see this");
+        assert_eq!(sent[1]["media"]["caption"], caption);
+        assert_eq!(sent[1].get("forward"), None);
+    }
 }
 
 #[tokio::test(flavor = "multi_thread")]

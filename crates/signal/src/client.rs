@@ -21,8 +21,9 @@ use crm_chat_account_kit::{
 };
 use crm_chat_core::{
     Activity, BioRule, ChatProfile, Contact, ContactMatch, DetailChange, DeviceList, Entity,
-    MediaKind, MemberPage, MemberRight, MemberRole, Named, OwnDetails, Person, PersonAction,
-    PhotoPage, Role, Sender, ServiceEvent, StickerPack, StickerSpec, Story, StoryAuthor, WriteRule,
+    GroupRules, MediaKind, MemberPage, MemberRight, MemberRole, Named, OwnDetails, Person,
+    PersonAction, PhotoPage, Role, Sender, ServiceEvent, StickerPack, StickerSpec, Story,
+    StoryAuthor, WriteRule,
 };
 use crm_chat_network::{Error, LoginKind, LoginMethod, Markup, Result};
 use futures::future::LocalBoxFuture;
@@ -117,6 +118,7 @@ static FEATURES: Features = Features {
     polls: true,
     groups: true,
     invites: true,
+    link_hosts: &["signal.group", "sgnl:"],
     moderation: true,
     write_rules: true,
     stories: true,
@@ -141,6 +143,7 @@ static FEATURES: Features = Features {
     group_members: true,
     // "About"; the limit as Signal's apps have it (from memory).
     own_bio: Some(BioRule::line(140)),
+    any_reaction: true,
     ..Features::NONE
 };
 
@@ -317,6 +320,10 @@ impl Protocol for Signal {
 
     fn network(&self) -> crm_chat_core::Network {
         crm_chat_core::Network::Signal
+    }
+
+    fn blocks(&self) -> bool {
+        false
     }
 
     fn features(&self) -> &'static Features {
@@ -635,6 +642,12 @@ impl Client for SignalClient {
     async fn set_role(&self, chat: &str, user: &str, role: Role) -> Result<()> {
         let (chat, user) = (chat.to_owned(), user.to_owned());
         self.on(move |worker| async move { worker.set_role(&chat, &user, &role).await })
+            .await
+    }
+
+    async fn group_rules(&self, chat: &str) -> Result<GroupRules> {
+        let chat = chat.to_owned();
+        self.on(move |worker| async move { worker.group_rules(&chat).await })
             .await
     }
 

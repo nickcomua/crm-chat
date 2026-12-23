@@ -68,7 +68,7 @@ async fn row(network: &MockNetwork, chat_id: &str) -> ChatPreview {
 
 /// Waits until nothing A sent there is on its way, as a network takes a
 /// moment, and answers A's history.
-async fn settled(network: &MockNetwork, chat_id: &str) -> Vec<Message> {
+pub(crate) async fn settled(network: &MockNetwork, chat_id: &str) -> Vec<Message> {
     for _ in 0..100 {
         let messages = network.messages(A, chat_id, None).await.expect("history");
         if messages.iter().all(|m| m.sending != Some(Sending::Pending)) {
@@ -892,13 +892,28 @@ async fn the_mock_has_every_capability() {
     for name in vocabulary::ALL.iter().copied() {
         // Pasted keys are Slack's alone, tested against its own fake server;
         // Telegram, which it poses as here, is searched as one types.
-        if [vocabulary::LOGIN_KEYS, vocabulary::SEARCH_ON_ENTER].contains(&name) {
+        // Its stars are Saved Messages.
+        if [
+            vocabulary::LOGIN_KEYS,
+            vocabulary::SEARCH_ON_ENTER,
+            vocabulary::STAR_MESSAGES,
+        ]
+        .contains(&name)
+        {
             continue;
         }
         // A phone's own texts have these, and Telegram does not.
-        if [vocabulary::CARRIER_TEXTS, vocabulary::SIM_CARDS].contains(&name) {
+        let phone = [
+            vocabulary::CARRIER_TEXTS,
+            vocabulary::SIM_CARDS,
+            vocabulary::PHONE_BOOK,
+        ];
+        if phone.contains(&name) {
             assert!(!names.has(name));
-            assert!(crate::poses::has(crm_chat_core::Network::GoogleMessages, name));
+            assert!(crate::poses::has(
+                crm_chat_core::Network::GoogleMessages,
+                name
+            ));
             continue;
         }
         assert!(names.has(name), "the mock lacks {name}");

@@ -44,6 +44,12 @@ export type Steps = {
   readonly openChat: (step: Step, id: string, load?: boolean) => Step
   readonly jumpTo: (step: Step, chatId: string, messageId: string) => Step
   readonly backToList: (step: Step) => Step
+  readonly openPosts: (step: Step, chatId: string, title: string) => Step
+  readonly askEmoji: (
+    step: Step,
+    accountId: string,
+    ids: ReadonlyArray<string>,
+  ) => Step
 }
 
 const SEPARATOR = '~'
@@ -75,7 +81,8 @@ export const isThread = (id: string): boolean =>
   /^[tc]\d+$/.test(suffixOf(id) ?? '')
 
 /** A forum topic (not a post's comments). */
-const isTopic = (id: string): boolean => /^t\d+$/.test(suffixOf(id) ?? '')
+export const isTopic = (id: string): boolean =>
+  /^t\d+$/.test(suffixOf(id) ?? '')
 
 /** A forum topic's id from a message's `thread` ('t5'). */
 export const topicOfThread = (
@@ -119,7 +126,7 @@ export const opensTopics = (model: Model, id: string): boolean =>
 // Telegram
 
 /** A forum topic as crates/telegram sends it. */
-const TdTopic = Schema.Struct({
+export const TdTopic = Schema.Struct({
   ...TopicInfo.fields,
   pinned: Schema.Boolean,
   unread: Schema.Number,
@@ -735,12 +742,27 @@ export const rowTopicName = (
 // Updates
 
 /** The update handlers for topics and comments (main.ts spreads them in). */
+/** Asks for the pictures of the topics' icons. */
+const askIcons = (
+  $: Step,
+  steps: Steps,
+  topics: ReadonlyArray<ForumTopic>,
+): Step =>
+  steps.askEmoji(
+    $,
+    $.model.selectedAccountId,
+    topics.flatMap(topic => (topic.emoji === undefined ? [] : [topic.emoji])),
+  )
+
 export const topicUpdates = (steps: Steps) => ({
   ClickedTopic: ($: Step, { chatId, topicId }: Of<'ClickedTopic'>): Step => {
     const topic = $.model.topics[chatId]?.topics.find(
       item => item.id === topicId,
     )
     const id = topicThreadId(chatId, topicId)
+    if (topic?.posts === true) {
+      return steps.openPosts($, id, topic.name)
+    }
     const named = $.evolve({
       threads: threads => ({
         ...threads,
@@ -757,7 +779,7 @@ export const topicUpdates = (steps: Steps) => ({
     { chatId, topics, total, next, more }: Of<'LoadedTopics'>,
   ): Step => {
     const current = $.model.topics[chatId]
-    return $.evolve({
+    return askIcons($, steps, topics).evolve({
       topics: lists => ({
         ...lists,
         [chatId]: {
@@ -822,7 +844,7 @@ export const topicUpdates = (steps: Steps) => ({
   },
   LoadedTopic: ($: Step, { chatId, topic }: Of<'LoadedTopic'>): Step =>
     mapTopics(
-      $.evolve({
+      askIcons($, steps, [topic]).evolve({
         threads: threads => withTopicThreads(threads, chatId, [topic]),
       }),
       chatId,

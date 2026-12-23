@@ -254,14 +254,14 @@ mod android {
         shown: jboolean,
     ) {
         crate::whatsapp::set_hidden(shown == 0);
+        crate::messenger::set_hidden(shown == 0);
     }
 
     // The other networks: a push wakes the account, which catches up and is
     // asked what is unread. Before that, a push that carries its message is
-    // shown as it says (`networkPushed`). A network on the trait
-    // (`crate::dispatch`) goes through it and the one notifier
-    // (`crate::notifier`); WhatsApp, until it is, through `with_accounts!`
-    // and `crate::notices` (whose Messenger arm the trait now goes before).
+    // shown as it says (`networkPushed`). All of them are on the
+    // trait (`crate::dispatch`) and go through the one notifier
+    // (`crate::notifier`).
 
     /// The longest a woken account gets to catch up before it is asked.
     const CATCH_UP: std::time::Duration = crate::notifier::CATCH_UP;
@@ -282,31 +282,9 @@ mod android {
         outcome.map_err(String::from)
     }
 
-    /// How long after `Ready` the account is still given: WhatsApp says
-    /// `Ready` on connecting and then hands over what came while away;
-    /// Meta's networks say it once the chat list is read, and a message
-    /// sent as the push came may still be on its way.
-    fn grace(network: &str) -> std::time::Duration {
-        std::time::Duration::from_millis(if network == "whatsapp" { 2_500 } else { 800 })
-    }
-
-    /// Runs `$body` with `$accounts` bound to `$network`'s accounts under
-    /// `$data_dir`, opening them if this process has not.
-    macro_rules! with_accounts {
-        ($network:expr, $data_dir:expr, $accounts:ident => $body:expr) => {{
-            let data = PathBuf::from($data_dir);
-            match $network {
-                "whatsapp" => {
-                    let $accounts = crate::whatsapp::accounts_at(data.join("whatsapp"));
-                    tauri::async_runtime::block_on(async { $body })
-                }
-                "messenger" => {
-                    let $accounts = crate::messenger::accounts_at(data.join("messenger"));
-                    tauri::async_runtime::block_on(async { $body })
-                }
-                _ => Err("no notifications for this network".to_owned()),
-            }
-        }};
+    /// The answer for a network the app does not have.
+    fn unknown(network: &str) -> String {
+        format!("{network} is not a network of this app")
     }
 
     /// A push for `account` of `network`: `{"groups": [...]}` with every
@@ -331,22 +309,7 @@ mod android {
             let out = groups(text_of(outcome));
             return answer(&mut env, out);
         }
-        let outcome = with_accounts!(network.as_str(), &data_dir, accounts => {
-            // Opens the network's saved accounts, or finds them open.
-            accounts.restore().await?;
-            crate::notices::caught_up(CATCH_UP, grace(&network), || accounts.connection(&account)).await;
-            let previews = accounts.chat_previews(&account).await?;
-            let mut groups = Vec::new();
-            for chat in crate::notices::unread(&previews) {
-                let messages = accounts
-                    .messages(&account, &chat.id, None)
-                    .await
-                    .unwrap_or_default();
-                groups.push(crate::notices::group(&account, chat, &messages));
-            }
-            Ok::<_, String>(groups)
-        });
-        let out = groups(outcome);
+        let out = groups(Err(unknown(&network)));
         answer(&mut env, out)
     }
 
@@ -404,7 +367,7 @@ mod android {
                     (catch_up != 0).then_some(CATCH_UP),
                 ),
             )),
-            None => Err(format!("{network} is not a network of this app")),
+            None => Err(unknown(&network)),
         };
         let out = match outcome {
             Ok(unread) => json!(unread).to_string(),
@@ -497,10 +460,7 @@ mod android {
             let out = done(text_of(outcome));
             return answer(&mut env, out);
         }
-        let outcome = with_accounts!(network.as_str(), &data_dir, accounts => {
-            accounts.set_push_address(&account, address).await
-        });
-        let out = done(outcome);
+        let out = done(Err(unknown(&network)));
         answer(&mut env, out)
     }
 
@@ -533,17 +493,7 @@ mod android {
             let out = done(text_of(outcome));
             return answer(&mut env, out);
         }
-        let outcome = with_accounts!(network.as_str(), &data_dir, accounts => {
-            accounts.restore().await?;
-            accounts.send_message(&account, &chat_id, &message, None).await?;
-            if ghost.hold(&chat_id) {
-                return Ok(());
-            }
-            let messages = accounts.messages(&account, &chat_id, None).await?;
-            let ids = incoming(&messages);
-            accounts.mark_read(&account, &chat_id, &ids).await
-        });
-        let out = done(outcome);
+        let out = done(Err(unknown(&network)));
         answer(&mut env, out)
     }
 
@@ -572,27 +522,7 @@ mod android {
             let out = done(text_of(outcome));
             return answer(&mut env, out);
         }
-        let outcome = with_accounts!(network.as_str(), &data_dir, accounts => {
-            if ghost.hold(&chat_id) {
-                return Ok(());
-            }
-            accounts.restore().await?;
-            let messages = accounts.messages(&account, &chat_id, None).await?;
-            let ids = incoming(&messages);
-            accounts.mark_read(&account, &chat_id, &ids).await
-        });
-        let out = done(outcome);
+        let out = done(Err(unknown(&network)));
         answer(&mut env, out)
-    }
-
-    /// The ids of the newest messages from others, which marking read takes.
-    fn incoming(messages: &[crm_chat_core::Message]) -> Vec<String> {
-        messages
-            .iter()
-            .rev()
-            .filter(|message| !message.outgoing)
-            .take(20)
-            .map(|message| message.id.clone())
-            .collect()
     }
 }

@@ -460,6 +460,7 @@ mod tests {
             read_outbox: 0,
             read_at_ms: 0,
             last_outgoing: false,
+            last_by: String::new(),
             legacy_id: legacy.into(),
         }
     }

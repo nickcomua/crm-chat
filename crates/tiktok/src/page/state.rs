@@ -89,7 +89,9 @@ pub fn server_id(page_id: &str) -> Option<i64> {
 }
 
 pub fn now_ms() -> i64 {
-    let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default();
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap_or_default();
     i64::try_from(now.as_millis()).unwrap_or(i64::MAX)
 }
 
@@ -163,7 +165,11 @@ pub fn reaction_name(emoji: &str) -> &str {
 
 fn reactions(me: i64, message: &Message) -> Vec<core::Reaction> {
     let mut rows: Vec<(&str, BTreeSet<i64>)> = Vec::new();
-    for (name, users) in message.reactions.iter().filter(|(_, users)| !users.is_empty()) {
+    for (name, users) in message
+        .reactions
+        .iter()
+        .filter(|(_, users)| !users.is_empty())
+    {
         let emoji = emoji_of(name);
         match rows.iter_mut().find(|(known, _)| *known == emoji) {
             Some((_, known)) => known.extend(users),
@@ -201,11 +207,16 @@ impl Viewer<'_> {
 impl Chat {
     /// The messages the page can show, oldest first.
     fn shown(&self) -> impl DoubleEndedIterator<Item = &Message> {
-        self.messages.values().filter(|m| m.photo.is_some() || !text_of(m).is_empty())
+        self.messages
+            .values()
+            .filter(|m| m.photo.is_some() || !text_of(m).is_empty())
     }
 
     pub fn find(&self, server_id: i64) -> Option<&Message> {
-        self.messages.values().rev().find(|m| m.server_id == server_id)
+        self.messages
+            .values()
+            .rev()
+            .find(|m| m.server_id == server_id)
     }
 }
 
@@ -217,7 +228,11 @@ impl State {
             .ok()
             .and_then(|bytes| serde_json::from_slice(&bytes).ok())
             .unwrap_or_default();
-        for unsent in state.unsent.iter_mut().filter(|unsent| unsent.step == Step::Pending) {
+        for unsent in state
+            .unsent
+            .iter_mut()
+            .filter(|unsent| unsent.step == Step::Pending)
+        {
             unsent.step = Step::Failed {
                 error: "the app closed before TikTok answered, so it may have arrived".into(),
                 retry: true,
@@ -242,7 +257,8 @@ impl State {
     }
 
     fn name_or_number(&self, user: i64) -> String {
-        self.name(user).unwrap_or_else(|| format!("TikTok user {:04}", user.unsigned_abs() % 10_000))
+        self.name(user)
+            .unwrap_or_else(|| format!("TikTok user {:04}", user.unsigned_abs() % 10_000))
     }
 
     fn title(&self, me: i64, info: &Conversation) -> String {
@@ -252,8 +268,13 @@ impl State {
         if info.kind != GROUP {
             return self.name_or_number(info.peer(me).unwrap_or(me));
         }
-        let names: Vec<String> =
-            info.participants.iter().filter(|user| **user != me).filter_map(|user| self.name(*user)).take(4).collect();
+        let names: Vec<String> = info
+            .participants
+            .iter()
+            .filter(|user| **user != me)
+            .filter_map(|user| self.name(*user))
+            .take(4)
+            .collect();
         if names.is_empty() {
             "TikTok group".into()
         } else {
@@ -291,16 +312,25 @@ impl State {
     /// answers say nothing of follows, so the relation is left out.
     pub fn person(&self, viewer: &Viewer, user: i64) -> Option<core::Person> {
         let known = self.people.get(&user)?;
-        let listed = self.chat_with(viewer.me, user).filter(|chat| self.preview(viewer, chat).is_some());
-        let link =
-            if known.unique_id.is_empty() { String::new() } else { format!("https://www.tiktok.com/@{}", known.unique_id) };
+        let listed = self
+            .chat_with(viewer.me, user)
+            .filter(|chat| self.preview(viewer, chat).is_some());
+        let link = if known.unique_id.is_empty() {
+            String::new()
+        } else {
+            format!("https://www.tiktok.com/@{}", known.unique_id)
+        };
         Some(core::Person {
             user: user.to_string(),
             name: self.name_or_number(user),
             username: known.unique_id.clone(),
             photo: (!known.avatar.is_empty()).then(|| (viewer.avatar)(user, &known.avatar)),
             link,
-            relation: if user == viewer.me { core::Relation::Me } else { core::Relation::None },
+            relation: if user == viewer.me {
+                core::Relation::Me
+            } else {
+                core::Relation::None
+            },
             chat_id: listed.map(|chat| viewer.chat_id(chat)),
             ..core::Person::default()
         })
@@ -309,32 +339,53 @@ impl State {
     /// Who is in a group, this account last; those TikTok has not named are
     /// numbers, as in the chat.
     pub fn members(&self, viewer: &Viewer, chat: &str) -> Option<core::MemberPage> {
-        let info = &self.chats.get(chat).filter(|chat| chat.info.kind == GROUP)?.info;
-        let others = info.participants.iter().copied().filter(|user| *user != viewer.me);
+        let info = &self
+            .chats
+            .get(chat)
+            .filter(|chat| chat.info.kind == GROUP)?
+            .info;
+        let others = info
+            .participants
+            .iter()
+            .copied()
+            .filter(|user| *user != viewer.me);
         let member = |user: i64| core::GroupMember {
             person: self.person(viewer, user).unwrap_or_else(|| core::Person {
                 user: user.to_string(),
                 name: self.name_or_number(user),
-                relation: if user == viewer.me { core::Relation::Me } else { core::Relation::None },
+                relation: if user == viewer.me {
+                    core::Relation::Me
+                } else {
+                    core::Relation::None
+                },
                 ..core::Person::default()
             }),
             ..core::GroupMember::default()
         };
-        Some(core::MemberPage::whole(others.chain([viewer.me]).map(member).collect()))
+        Some(core::MemberPage::whole(
+            others.chain([viewer.me]).map(member).collect(),
+        ))
     }
 
     /// Someone's picture, as large as TikTok gave it, as a message of theirs
     /// with one photo.
     pub fn profile_photo(&self, viewer: &Viewer, user: i64) -> Option<core::Message> {
         let known = self.people.get(&user)?;
-        let url = if known.large.is_empty() { &known.avatar } else { &known.large };
+        let url = if known.large.is_empty() {
+            &known.avatar
+        } else {
+            &known.large
+        };
         if url.is_empty() {
             return None;
         }
         let file_id = (viewer.avatar)(user, url);
         Some(core::Message {
             id: format!("photo-{user}-{file_id}"),
-            sender: Some(core::Sender { id: format!("user:{user}"), name: self.name_or_number(user) }),
+            sender: Some(core::Sender {
+                id: format!("user:{user}"),
+                name: self.name_or_number(user),
+            }),
             media: Some(core::Media {
                 kind: core::MediaKind::Photo,
                 file_id,
@@ -374,7 +425,10 @@ impl State {
     }
 
     pub fn previews(&self, viewer: &Viewer) -> Vec<core::ChatPreview> {
-        self.chats.keys().filter_map(|chat| self.preview(viewer, chat)).collect()
+        self.chats
+            .keys()
+            .filter_map(|chat| self.preview(viewer, chat))
+            .collect()
     }
 
     /// A chat's row in the list.
@@ -382,10 +436,14 @@ impl State {
         let chat = self.chats.get(chat)?;
         let last = chat.shown().next_back()?;
         let mine = last.sender == viewer.me;
-        let person = chat.info.peer(viewer.me).filter(|_| chat.info.kind != GROUP).and_then(|id| {
-            let person = self.people.get(&id)?;
-            (!person.avatar.is_empty()).then(|| (viewer.avatar)(id, &person.avatar))
-        });
+        let person = chat
+            .info
+            .peer(viewer.me)
+            .filter(|_| chat.info.kind != GROUP)
+            .and_then(|id| {
+                let person = self.people.get(&id)?;
+                (!person.avatar.is_empty()).then(|| (viewer.avatar)(id, &person.avatar))
+            });
         // The time of the newest of this account's messages they have read.
         let read = chat
             .messages
@@ -396,6 +454,9 @@ impl State {
         Some(core::ChatPreview {
             id: viewer.chat_id(&chat.info.id),
             text: short_text(last),
+            by: core::ChatPreview::by(&kind(&chat.info), mine, || {
+                self.name(last.sender).unwrap_or_default()
+            }),
             date: seconds(last.created),
             unread: i32::try_from(chat.info.unread).unwrap_or(i32::MAX),
             mentions: 0,
@@ -424,6 +485,9 @@ impl State {
             forum: false,
             thread: None,
             scheduled: false,
+            read_inbox: String::new(),
+            reactions: 0,
+            badge: None,
         })
     }
 
@@ -432,8 +496,11 @@ impl State {
         core::Reply {
             message_id: page_id(server_id),
             chat_id: String::new(),
-            sender: quoted.map(|m| self.sender(viewer.me, m.sender)).unwrap_or_default(),
+            sender: quoted
+                .map(|m| self.sender(viewer.me, m.sender))
+                .unwrap_or_default(),
             text: quoted.map_or_else(|| "Earlier message".into(), short_text),
+            quoted: false,
         }
     }
 
@@ -450,10 +517,14 @@ impl State {
         let media = message.photo.as_ref().map(|photo| core::Media {
             kind: core::MediaKind::Photo,
             file_id: (viewer.photo)(chat, message.server_id, false),
-            thumb_file_id: (!photo.thumbnail_urls.is_empty()).then(|| (viewer.photo)(chat, message.server_id, true)),
+            thumb_file_id: (!photo.thumbnail_urls.is_empty())
+                .then(|| (viewer.photo)(chat, message.server_id, true)),
             mini: None,
             width: photo.width.and_then(|w| i32::try_from(w).ok()).unwrap_or(0),
-            height: photo.height.and_then(|h| i32::try_from(h).ok()).unwrap_or(0),
+            height: photo
+                .height
+                .and_then(|h| i32::try_from(h).ok())
+                .unwrap_or(0),
             duration: 0,
             name: "photo.jpg".into(),
             mime: "image/jpeg".into(),
@@ -478,7 +549,10 @@ impl State {
                 id: format!("user:{}", message.sender),
                 name: self.sender(viewer.me, message.sender),
             }),
-            reply: message.reply_to.as_ref().map(|reply| self.reply(viewer, chat, reply.server_id)),
+            reply: message
+                .reply_to
+                .as_ref()
+                .map(|reply| self.reply(viewer, chat, reply.server_id)),
             reactions: reactions(viewer.me, message),
             deleted: message.status == RECALLED,
             ..core::Message::default()
@@ -504,7 +578,9 @@ impl State {
             .flat_map(|(_, chat)| chat.messages.values())
             .filter(|message| message.status != RECALLED)
             .filter(|message| sender.is_none_or(|sender| sender == message.sender))
-            .filter(|message| crm_chat_network::holds(message.text.as_deref().unwrap_or_default(), query))
+            .filter(|message| {
+                crm_chat_network::holds(message.text.as_deref().unwrap_or_default(), query)
+            })
             .collect();
         found.sort_by_key(|message| std::cmp::Reverse(message.created));
         found.truncate(FOUND);
@@ -519,11 +595,18 @@ impl State {
 
     /// Those who wrote in a chat and have `query` in their name.
     pub fn writers(&self, me: i64, chat: &str, query: &str) -> Vec<core::Sender> {
-        let messages = self.chats.get(chat).into_iter().flat_map(|chat| chat.messages.values());
+        let messages = self
+            .chats
+            .get(chat)
+            .into_iter()
+            .flat_map(|chat| chat.messages.values());
         let writers: BTreeSet<i64> = messages.map(|message| message.sender).collect();
         writers
             .into_iter()
-            .map(|id| core::Sender { id: format!("user:{id}"), name: self.sender(me, id) })
+            .map(|id| core::Sender {
+                id: format!("user:{id}"),
+                name: self.sender(me, id),
+            })
             .filter(|writer| crm_chat_network::holds(&writer.name, query))
             .collect()
     }
@@ -539,13 +622,19 @@ impl State {
             date: seconds(unsent.created),
             sending: match &unsent.step {
                 Step::Pending => Some(core::Sending::Pending),
-                Step::Failed { error, retry, .. } => {
-                    Some(core::Sending::Failed { error: error.clone(), retry: *retry })
-                }
+                Step::Failed { error, retry, .. } => Some(core::Sending::Failed {
+                    error: error.clone(),
+                    retry: *retry,
+                }),
                 Step::Sent { .. } => None,
             },
-            sender: Some(core::Sender { id: format!("user:{}", viewer.me), name: self.sender(viewer.me, viewer.me) }),
-            reply: unsent.reply_to.map(|id| self.reply(viewer, &unsent.chat, id)),
+            sender: Some(core::Sender {
+                id: format!("user:{}", viewer.me),
+                name: self.sender(viewer.me, viewer.me),
+            }),
+            reply: unsent
+                .reply_to
+                .map(|id| self.reply(viewer, &unsent.chat, id)),
             ..core::Message::default()
         }
     }
@@ -553,7 +642,13 @@ impl State {
     /// The known messages of a chat at positions `from..before`, oldest
     /// first, with the ones written here that belong among them. The first is
     /// always TikTok's when there is one: the page asks for older ones by it.
-    pub fn page(&self, viewer: &Viewer, chat: &str, from: i64, before: Option<i64>) -> Vec<core::Message> {
+    pub fn page(
+        &self,
+        viewer: &Viewer,
+        chat: &str,
+        from: i64,
+        before: Option<i64>,
+    ) -> Vec<core::Message> {
         let Some(known) = self.chats.get(chat) else {
             return Vec::new();
         };
@@ -564,7 +659,11 @@ impl State {
             .map(|(_, message)| (message.created, self.message(viewer, message)))
             .collect();
         let start = page.first().map_or(i64::MIN, |(created, _)| *created);
-        let end = known.messages.range(before..).next().map_or(i64::MAX, |(_, m)| m.created);
+        let end = known
+            .messages
+            .range(before..)
+            .next()
+            .map_or(i64::MAX, |(_, m)| m.created);
         page.extend(
             self.unsent
                 .iter()
@@ -603,7 +702,14 @@ impl State {
                 }
                 None => {
                     changed.insert(info.id.clone());
-                    self.chats.insert(info.id.clone(), Chat { info, messages: BTreeMap::new(), other_read: 0 });
+                    self.chats.insert(
+                        info.id.clone(),
+                        Chat {
+                            info,
+                            messages: BTreeMap::new(),
+                            other_read: 0,
+                        },
+                    );
                 }
             }
         }
@@ -612,7 +718,12 @@ impl State {
 
     /// Takes in messages. Returns what changed on the page, ending with the
     /// chats' rows.
-    pub fn take(&mut self, viewer: &Viewer, mut messages: Vec<Message>, from: From) -> Vec<core::LiveEvent> {
+    pub fn take(
+        &mut self,
+        viewer: &Viewer,
+        mut messages: Vec<Message>,
+        from: From,
+    ) -> Vec<core::LiveEvent> {
         messages.retain(|m| m.kind < TYPE_COMMANDS && m.server_id != 0);
         messages.sort_by_key(|m| m.index);
         let mut events = Vec::new();
@@ -639,11 +750,19 @@ impl State {
                     chat.messages.remove(&at);
                     Vec::new()
                 };
-                events.push(core::LiveEvent::Deleted { chat_id, message_ids, kept, expired: Vec::new() });
+                events.push(core::LiveEvent::Deleted {
+                    chat_id,
+                    message_ids,
+                    kept,
+                    expired: Vec::new(),
+                });
                 changed.insert(id);
                 continue;
             }
-            let newest = chat.messages.last_key_value().is_none_or(|(newest, _)| at > *newest);
+            let newest = chat
+                .messages
+                .last_key_value()
+                .is_none_or(|(newest, _)| at > *newest);
             chat.messages.insert(at, message.clone());
             if let Some(old) = old {
                 if old.reactions != message.reactions {
@@ -663,14 +782,20 @@ impl State {
             }
             match mine.then(|| self.settle(&message)).flatten() {
                 // The page knows it by its real id already.
-                Some(Unsent { step: Step::Sent { server_id, .. }, .. }) if server_id != 0 => {}
+                Some(Unsent {
+                    step: Step::Sent { server_id, .. },
+                    ..
+                }) if server_id != 0 => {}
                 Some(unsent) => events.push(core::LiveEvent::Sent {
                     chat_id,
                     old_id: unsent.id.to_string(),
                     message: self.message(viewer, &message),
                 }),
                 None if newest && from != From::History => {
-                    events.push(core::LiveEvent::Message { chat_id, message: self.message(viewer, &message) });
+                    events.push(core::LiveEvent::Message {
+                        chat_id,
+                        message: self.message(viewer, &message),
+                    });
                 }
                 None => {}
             }
@@ -691,24 +816,42 @@ impl State {
     fn settle(&mut self, message: &Message) -> Option<Unsent> {
         let in_chat = |unsent: &&Unsent| unsent.chat == message.conversation_id;
         let exact = |unsent: &Unsent| match &unsent.step {
-            Step::Sent { server_id, client_id } => {
-                *server_id == message.server_id || (!client_id.is_empty() && *client_id == message.client_id)
+            Step::Sent {
+                server_id,
+                client_id,
+            } => {
+                *server_id == message.server_id
+                    || (!client_id.is_empty() && *client_id == message.client_id)
             }
             _ => false,
         };
         let likely = |unsent: &Unsent| {
-            matches!(unsent.step, Step::Pending | Step::Failed { unknown: true, .. })
-                && message.text.as_deref() == Some(unsent.text.as_str())
+            matches!(
+                unsent.step,
+                Step::Pending | Step::Failed { unknown: true, .. }
+            ) && message.text.as_deref() == Some(unsent.text.as_str())
                 && message.created >= unsent.created - CLOCKS
         };
-        let found = self.unsent.iter().position(|unsent| in_chat(&unsent) && exact(unsent));
-        let found = found.or_else(|| self.unsent.iter().position(|unsent| in_chat(&unsent) && likely(unsent)));
+        let found = self
+            .unsent
+            .iter()
+            .position(|unsent| in_chat(&unsent) && exact(unsent));
+        let found = found.or_else(|| {
+            self.unsent
+                .iter()
+                .position(|unsent| in_chat(&unsent) && likely(unsent))
+        });
         found.map(|at| self.unsent.remove(at))
     }
 
     /// Adds a message written here, on its way.
     pub fn queue(&mut self, chat: &str, text: &str, reply_to: Option<i64>) -> Unsent {
-        let last = self.unsent.iter().map(|unsent| unsent.id).max().unwrap_or_default();
+        let last = self
+            .unsent
+            .iter()
+            .map(|unsent| unsent.id)
+            .max()
+            .unwrap_or_default();
         let unsent = Unsent {
             id: local_id(last),
             chat: chat.to_owned(),

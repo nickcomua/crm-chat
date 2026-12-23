@@ -34,6 +34,7 @@ fn sample_message() -> crate::Message {
                 },
             },
         ],
+        typed: None,
         big_emoji: Some(crate::BigEmoji {
             file_id: 7,
             mime: "application/x-tgsticker".to_owned(),
@@ -76,6 +77,7 @@ fn sample_message() -> crate::Message {
             chat_id: "-1001".to_owned(),
             sender: "Bob".to_owned(),
             text: "earlier".to_owned(),
+            quoted: false,
         }),
         forward: Some(crate::Forward {
             from: "News".to_owned(),
@@ -131,6 +133,7 @@ fn sample_message() -> crate::Message {
             large: true,
             media_above: false,
             above_text: false,
+            article: true,
         }),
         link_media: Some(crate::LinkMedia {
             url: "https://www.tiktok.com/@a/video/1".to_owned(),
@@ -140,8 +143,11 @@ fn sample_message() -> crate::Message {
             media: Vec::new(),
         }),
         carriage: Some(crate::Carriage::Mms),
+        extras: None,
         service: None,
         unshown: None,
+        views: None,
+        author: None,
     }
 }
 
@@ -175,6 +181,8 @@ fn sample_poll() -> crate::Poll {
                 percent: 67,
                 chosen: true,
                 pending: false,
+                media: None,
+                by: None,
             },
             crate::PollOption {
                 id: 1,
@@ -184,6 +192,8 @@ fn sample_poll() -> crate::Poll {
                 percent: 33,
                 chosen: false,
                 pending: true,
+                media: None,
+                by: None,
             },
         ],
         total: 3,
@@ -198,6 +208,9 @@ fn sample_poll() -> crate::Poll {
         hidden_results: false,
         restricted: String::new(),
         close_date: 1_900_000_000,
+        about: String::new(),
+        media: None,
+        can_add: true,
     }
 }
 
@@ -205,6 +218,7 @@ fn sample_preview() -> crate::ChatPreview {
     crate::ChatPreview {
         id: "-1001".to_owned(),
         text: "hello".to_owned(),
+        by: Some("Ann".to_owned()),
         date: 1_700_000_001,
         unread: 2,
         receipt: crate::Receipt::Read,
@@ -228,6 +242,9 @@ fn sample_preview() -> crate::ChatPreview {
         mentions: 0,
         carriage: Some(crate::Carriage::Sms),
         closed: Some(crate::Closed::CarrierOff),
+        read_inbox: String::new(),
+        reactions: 0,
+        badge: None,
         sim: Some(crate::SimCard {
             id: "1".to_owned(),
             name: "Carrier".to_owned(),
@@ -246,6 +263,7 @@ fn sample_topic_info() -> crate::TopicInfo {
         general: false,
         closed: true,
         hidden: false,
+        posts: false,
     }
 }
 
@@ -307,6 +325,36 @@ pub(crate) fn samples() -> Vec<(&'static str, String)> {
                 next_at: 1_790_000_000,
                 slow: 30,
                 ..crate::WriteRule::of(&[crate::MemberRight::Voice], &[])
+            }),
+        ),
+        (
+            "members",
+            json(&crate::Roster {
+                members: vec![crate::Member {
+                    user: crate::Sender {
+                        id: "user:43".to_owned(),
+                        name: "Bob".to_owned(),
+                    },
+                    role: crate::Role::Admin {
+                        rights: vec![crate::AdminRight::Ban],
+                    },
+                    tag: "cook".to_owned(),
+                    online: true,
+                    photo: None,
+                    mini: None,
+                    own: false,
+                }],
+                total: 1,
+                next: None,
+            }),
+        ),
+        (
+            "folder_rules",
+            json(&crate::FolderRules {
+                title: "Work".to_owned(),
+                chats: vec!["-1001".to_owned()],
+                no_muted: true,
+                ..crate::FolderRules::default()
             }),
         ),
         (
@@ -519,6 +567,9 @@ pub(crate) fn samples() -> Vec<(&'static str, String)> {
                 can_reply: true,
                 can_translate: true,
                 can_pin: false,
+                goes_with: Vec::new(),
+                can_replace: false,
+                can_see_readers: true,
                 reactions: vec!["👍".to_owned()],
             }),
         ),
@@ -710,6 +761,7 @@ pub(crate) fn samples() -> Vec<(&'static str, String)> {
                     phone: String::new(),
                     bio: "b".to_owned(),
                     members: 0,
+                    ..crate::ChatProfile::default()
                 },
                 crate::SharedKind::ALL,
             )),
@@ -729,6 +781,14 @@ pub(crate) fn samples() -> Vec<(&'static str, String)> {
             json(&crate::SendOptions {
                 silent: true,
                 schedule: Some(crate::Schedule::WhenOnline),
+                link: Some(crate::LinkCard {
+                    off: false,
+                    url: "https://example.org".to_owned(),
+                    large: Some(true),
+                    above: false,
+                }),
+                effect: Some("7".to_owned()),
+                ..Default::default()
             }),
         ),
         (
@@ -748,6 +808,30 @@ pub(crate) fn samples() -> Vec<(&'static str, String)> {
                     text: "Discord wants a phone number.".to_owned(),
                     page: Some("https://discord.com/channels/@me".to_owned()),
                 },
+                crate::LiveEvent::Contacts,
+            ]),
+        ),
+        (
+            "extras",
+            json(&[
+                crate::LiveEvent::Extras {
+                    chat_id: "1".to_owned(),
+                    message_id: "2".to_owned(),
+                    extras: extras().found(),
+                },
+                crate::LiveEvent::Keyboard {
+                    chat_id: "1".to_owned(),
+                    keyboard: Some(crate::ChatKeyboard {
+                        message_id: "2".to_owned(),
+                        rows: vec![vec![crate::KeyboardKey {
+                            text: "Yes".to_owned(),
+                            does: crate::KeyDoes::Send,
+                        }]],
+                        placeholder: String::new(),
+                        one_time: true,
+                        reply: false,
+                    }),
+                },
             ]),
         ),
         ("decoded_upload", format!("{upload:?}")),
@@ -756,4 +840,107 @@ pub(crate) fn samples() -> Vec<(&'static str, String)> {
         ("decoded_activity", format!("{activity:?}")),
         ("decoded_shared", format!("{shared:?}")),
     ]
+}
+
+/// Samples of the kinds added on 2026-12-22 (`extras.rs`, `article.rs`,
+/// `sending.rs`): the page's decoders are tested with the same lines
+/// (`web/src/extras.test.ts`).
+pub(crate) fn extras() -> crate::Extras {
+    use crate::{
+        Align, Article, BigEmoji, Block, ButtonDoes, Card, CardFact, CardKind, CardOpens, Cell,
+        Checklist, ChecklistTask, Dice, Extras, ListItem, MessageButton, RichLine, Sender,
+    };
+    let line = |text: &str| RichLine {
+        text: text.to_owned(),
+        entities: Vec::new(),
+    };
+    let button = |id: &str, does: ButtonDoes| MessageButton {
+        id: id.to_owned(),
+        text: format!("Button {id}"),
+        does,
+    };
+    Extras {
+        buttons: vec![
+            vec![
+                button("0.0", ButtonDoes::Answer),
+                button(
+                    "0.1",
+                    ButtonDoes::Link {
+                        url: "https://example.org".to_owned(),
+                    },
+                ),
+            ],
+            vec![button("1.0", ButtonDoes::Pay)],
+        ],
+        card: Some(Card {
+            kind: CardKind::Story,
+            title: "Story".to_owned(),
+            text: String::new(),
+            facts: vec![CardFact::new("From", "Ann"), CardFact::date("Until", 5)],
+            media: Vec::new(),
+            locked: String::new(),
+            opens: Some(CardOpens::Story {
+                user: "42".to_owned(),
+                story: "7".to_owned(),
+            }),
+        }),
+        checklist: Some(Checklist {
+            title: "Trip".to_owned(),
+            tasks: vec![ChecklistTask {
+                id: 1,
+                text: "Tickets".to_owned(),
+                done: true,
+                by: Some(Sender {
+                    id: "user:42".to_owned(),
+                    name: "Ann".to_owned(),
+                }),
+            }],
+            can_mark: true,
+            can_add: false,
+        }),
+        dice: Some(Dice {
+            emoji: "🎲".to_owned(),
+            value: 4,
+            rolling: Vec::new(),
+            stops: vec![BigEmoji {
+                file_id: 9,
+                mime: "application/x-tgsticker".to_owned(),
+                width: 512,
+                height: 512,
+            }],
+        }),
+        effect: Some("5".to_owned()),
+        article: Some(Article {
+            url: String::new(),
+            blocks: vec![
+                Block::Heading {
+                    level: 1,
+                    text: line("Title"),
+                },
+                Block::List {
+                    items: vec![ListItem {
+                        label: "1.".to_owned(),
+                        ticked: Some(true),
+                        blocks: vec![Block::Paragraph { text: line("One") }],
+                    }],
+                },
+                Block::Table {
+                    caption: RichLine::default(),
+                    rows: vec![vec![Cell {
+                        text: line("Cell"),
+                        header: true,
+                        across: 2,
+                        down: 1,
+                        align: Align::Center,
+                    }]],
+                    bordered: true,
+                    striped: false,
+                },
+                Block::Divider,
+            ],
+            rtl: false,
+            cut: true,
+        }),
+        starred: true,
+    }
 }

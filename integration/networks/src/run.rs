@@ -196,6 +196,7 @@ async fn pass(
     turn: Option<&'static str>,
 ) -> Outcome {
     let capabilities = run.capabilities.clone();
+    let cannot = run.config.cannot.clone();
     let skipped: Arc<Mutex<Vec<Skipped>>> = Arc::default();
     set_current(Some(run));
     let any = Regex::new("^.*$").expect("valid");
@@ -269,7 +270,10 @@ async fn pass(
                 }
                 let missing: Vec<String> = needs(tags)
                     .into_iter()
-                    .filter(|need| !capabilities.has(need))
+                    .filter_map(|need| match cannot.get(&need) {
+                        Some(why) => Some(format!("{need} ({why})")),
+                        None => (!capabilities.has(&need)).then_some(need),
+                    })
                     .collect();
                 if missing.is_empty() {
                     return true;
@@ -356,6 +360,15 @@ pub async fn prepare(entry: &Entry, root: &Path) -> Result<Vec<Arc<Run>>> {
     } else {
         config
     };
+    // Where people are named by their number (WhatsApp), A's is A's handle.
+    let mut config = config;
+    if config.mention.is_empty() && a.mentions() {
+        let accounts = a.restore().await?;
+        let own = accounts.iter().find(|account| account.id == a_id);
+        if let Some(number) = own.and_then(|account| account.handle.strip_prefix('+')) {
+            config.mention = format!("@{number}");
+        }
+    }
     let elsewhere_id = match &elsewhere {
         Some(n) => Some(account_id(n.as_ref(), &config, "elsewhere").await?),
         None => None,

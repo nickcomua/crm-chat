@@ -5,6 +5,7 @@ import { UiStruct } from 'effect/ui'
 import { Story } from 'effect/ui/testing'
 import { expect, test } from 'vitest'
 
+import { LoadBots } from './botCalls'
 import { LiveEvent, Presence } from './chatFace'
 import { DeleteChosen, TakeNotifiedChat } from './commands'
 import { Login } from './login'
@@ -73,6 +74,7 @@ test('attaching another account preserves the first account, whose chats still o
     expect(s.model.selectedAccountId).toBe('second')
     s.send(Message.ClickedChat({ id: first.chats[0]?.id ?? '' }))
       .resolve(LoadPresence, Message.CompletedQuietly())
+      .resolve(LoadBots, Message.CompletedQuietly())
       .resolve(LoadHistory, Message.FailedHistory({ id: 'first:1' }))
     expect(s.model.selectedAccountId).toBe('first')
     expect(s.model.accounts[0]?.chats[0]?.kind).toBe('Dialog')
@@ -301,6 +303,7 @@ test('scrolling to the top of a long thread loads older pages until the start', 
     s.given(signedIn)
       .send(Message.ClickedChat({ id: 'first:1' }))
       .resolve(LoadPresence, quiet)
+      .resolve(LoadBots, Message.CompletedQuietly())
       .resolve(
         LoadHistory,
         Message.LoadedHistory({
@@ -358,6 +361,7 @@ test('a failed older page can be retried by scrolling again', () => {
     s.given(signedIn)
       .send(Message.ClickedChat({ id: 'first:1' }))
       .resolve(LoadPresence, quiet)
+      .resolve(LoadBots, Message.CompletedQuietly())
       .resolve(
         LoadHistory,
         Message.LoadedHistory({
@@ -395,6 +399,7 @@ test('an older page that does not move the cursor back ends paging', () => {
     s.given(signedIn)
       .send(Message.ClickedChat({ id: 'first:1' }))
       .resolve(LoadPresence, quiet)
+      .resolve(LoadBots, Message.CompletedQuietly())
       .resolve(
         LoadHistory,
         Message.LoadedHistory({ id: 'first:1', lines: newest, oldestId: '41' }),
@@ -450,6 +455,7 @@ test('sending the draft adds the message to the thread and the chat preview', ()
     s.given(signedIn)
       .send(Message.ClickedChat({ id: 'first:1' }))
       .resolve(LoadPresence, quiet)
+      .resolve(LoadBots, Message.CompletedQuietly())
       .resolve(
         LoadHistory,
         Message.LoadedHistory({
@@ -494,6 +500,7 @@ test('a failed send puts the text back in the composer', () => {
     s.given(signedIn)
       .send(Message.ClickedChat({ id: 'first:1' }))
       .resolve(LoadPresence, quiet)
+      .resolve(LoadBots, Message.CompletedQuietly())
       .resolve(LoadHistory, Message.LoadedHistory({ id: 'first:1', lines: [] }))
       .send(Message.UpdatedDraft({ value: 'hello' }))
       .send(Message.ClickedSend())
@@ -521,6 +528,7 @@ test('a failed send does not lose the text to what was typed since, nor to anoth
     s.given(signedIn)
       .send(Message.ClickedChat({ id: 'first:1' }))
       .resolve(LoadPresence, quiet)
+      .resolve(LoadBots, Message.CompletedQuietly())
       .resolve(LoadHistory, Message.LoadedHistory({ id: 'first:1', lines: [] }))
       .send(Message.UpdatedDraft({ value: 'hello' }))
       .send(Message.ClickedSend())
@@ -533,6 +541,7 @@ test('a failed send does not lose the text to what was typed since, nor to anoth
     t.given(signedIn)
       .send(Message.ClickedChat({ id: 'first:1' }))
       .resolve(LoadPresence, quiet)
+      .resolve(LoadBots, Message.CompletedQuietly())
       .resolve(LoadHistory, Message.LoadedHistory({ id: 'first:1', lines: [] }))
       .send(Message.UpdatedDraft({ value: 'hello' }))
       .send(Message.ClickedSend())
@@ -553,6 +562,7 @@ test("a sent message shows in an empty chat when Telegram's Sent comes before th
     s.given(signedIn)
       .send(Message.ClickedChat({ id: 'first:1' }))
       .resolve(LoadPresence, quiet)
+      .resolve(LoadBots, Message.CompletedQuietly())
       .resolve(LoadHistory, Message.LoadedHistory({ id: 'first:1', lines: [] }))
       .send(Message.UpdatedDraft({ value: 'first words' }))
       .send(Message.ClickedSend())
@@ -633,10 +643,12 @@ test('a chat keeps its draft across chat switches and saves it to Telegram', () 
     })
       .send(Message.ClickedChat({ id: 'first:1' }))
       .resolve(LoadPresence, quiet)
+      .resolve(LoadBots, Message.CompletedQuietly())
       .resolve(MarkRead, quiet)
       .send(Message.UpdatedDraft({ value: 'half written' }))
       .send(Message.ClickedChat({ id: 'first:2' }))
       .resolve(LoadPresence, quiet)
+      .resolve(LoadBots, Message.CompletedQuietly())
       .resolve(MarkRead, quiet)
       .keepPending(SaveDraft)
     expect(saved()).toEqual([
@@ -647,6 +659,7 @@ test('a chat keeps its draft across chat switches and saves it to Telegram', () 
     s.resolve(SaveDraft, Message.CompletedSaveDraft())
       .send(Message.ClickedChat({ id: 'first:1' }))
       .resolve(LoadPresence, quiet)
+      .resolve(LoadBots, Message.CompletedQuietly())
       .resolve(MarkRead, quiet)
     // Nothing changed in the second chat, so nothing is saved for it.
     expect(saved()).toEqual([])
@@ -676,6 +689,7 @@ test('live updates add, confirm, edit and delete messages in an open thread', ()
     s.given(signedIn)
       .send(Message.ClickedChat({ id: 'first:1' }))
       .resolve(LoadPresence, quiet)
+      .resolve(LoadBots, Message.CompletedQuietly())
       .resolve(
         LoadHistory,
         Message.LoadedHistory({
@@ -811,6 +825,7 @@ test('history with media loads the image each bubble shows, and a tap loads a vi
     s.given(signedIn)
       .send(Message.ClickedChat({ id: 'first:1' }))
       .resolve(LoadPresence, quiet)
+      .resolve(LoadBots, Message.CompletedQuietly())
       .resolve(
         LoadHistory,
         Message.LoadedHistory({
@@ -883,6 +898,7 @@ test('secret media is kept, opened with a timer, and stays after Telegram destro
     s.given(signedIn)
       .send(Message.ClickedChat({ id: 'first:1' }))
       .resolve(LoadPresence, quiet)
+      .resolve(LoadBots, Message.CompletedQuietly())
       .resolve(
         LoadHistory,
         Message.LoadedHistory({
@@ -965,6 +981,7 @@ test('a message that arrives while history loads stays after the loaded page', (
     s.given(signedIn)
       .send(Message.ClickedChat({ id: 'first:1' }))
       .resolve(LoadPresence, quiet)
+      .resolve(LoadBots, Message.CompletedQuietly())
       .keepPending(LoadHistory)
       .send(
         Message.ReceivedLive({
@@ -1015,6 +1032,7 @@ test('the viewer opens a photo full size, steps through media, and closes', () =
     s.given(signedIn)
       .send(Message.ClickedChat({ id: 'first:1' }))
       .resolve(LoadPresence, quiet)
+      .resolve(LoadBots, Message.CompletedQuietly())
       .resolve(
         LoadHistory,
         Message.LoadedHistory({
@@ -1194,6 +1212,7 @@ test('a sent photo shows the picked file at once, marked sending until Telegram 
     s.given(signedIn)
       .send(Message.ClickedChat({ id: 'first:1' }))
       .resolve(LoadPresence, quiet)
+      .resolve(LoadBots, Message.CompletedQuietly())
       .resolve(LoadHistory, Message.LoadedHistory({ id: 'first:1', lines: [] }))
       .send(
         Message.SentMessage({
@@ -1248,6 +1267,7 @@ test('picked files are each sent as their type says, the first with the caption'
     s.given(signedIn)
       .send(Message.ClickedChat({ id: 'first:1' }))
       .resolve(LoadPresence, quiet)
+      .resolve(LoadBots, Message.CompletedQuietly())
       .resolve(LoadHistory, Message.LoadedHistory({ id: 'first:1', lines: [] }))
       .send(Message.UpdatedDraft({ value: 'holiday' }))
       .send(
@@ -1295,6 +1315,7 @@ test('a voice message records, sends as a voice note, and can be cancelled', () 
     s.given(signedIn)
       .send(Message.ClickedChat({ id: 'first:1' }))
       .resolve(LoadPresence, quiet)
+      .resolve(LoadBots, Message.CompletedQuietly())
       .resolve(LoadHistory, Message.LoadedHistory({ id: 'first:1', lines: [] }))
       .send(Message.ClickedRecordVoice())
     expect(Option.isSome(s.model.recording)).toBe(true)
@@ -1382,6 +1403,7 @@ test('a refused message shows why, and can be sent again or deleted', () => {
     s.given(signedIn)
       .send(Message.ClickedChat({ id: 'first:1' }))
       .resolve(LoadPresence, quiet)
+      .resolve(LoadBots, Message.CompletedQuietly())
       .resolve(
         LoadHistory,
         Message.LoadedHistory({
@@ -1448,14 +1470,16 @@ test('a notified chat opens once the page takes it from the app', () => {
       .send(Message.NotifiedChat())
       .resolve(TakeNotifiedChat, Message.ClickedChat({ id: 'first:1' }))
     expect(s.model.maybeOpenChatId).toEqual(Option.some('first:1'))
-    s.resolve(LoadPresence, quiet).resolve(
-      LoadHistory,
-      Message.LoadedHistory({
-        id: 'first:1',
-        lines: [],
-        oldestId: '',
-        complete: true,
-      }),
-    )
+    s.resolve(LoadPresence, quiet)
+      .resolve(LoadBots, Message.CompletedQuietly())
+      .resolve(
+        LoadHistory,
+        Message.LoadedHistory({
+          id: 'first:1',
+          lines: [],
+          oldestId: '',
+          complete: true,
+        }),
+      )
   }).pipe(Effect.scoped, Effect.runSync)
 })

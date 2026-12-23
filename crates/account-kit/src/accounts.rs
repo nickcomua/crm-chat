@@ -1138,11 +1138,33 @@ impl<P: Protocol> Accounts<P> {
             });
         }
         for mut messages in again {
-            let files = self.out_files(&live, &messages).await?;
+            // Before it is asked for: the network may say that it went out
+            // before the asking has come back.
+            let before = messages.clone();
+            for message in &mut messages {
+                message.sending = Some(Sending::Pending);
+                live.hub.message(message.clone(), None)?;
+            }
+            let files = match live.client.resend(&messages[0]).await {
+                Ok(true) => continue,
+                Ok(false) => self.out_files(&live, &messages).await,
+                Err(error) => Err(error),
+            };
+            let files = match files {
+                Ok(files) => files,
+                Err(error) => {
+                    for message in before {
+                        let now = live.hub.find_message(chat, &message.id)?;
+                        if now.is_some_and(|now| now.sending == Some(Sending::Pending)) {
+                            live.hub.message(message, None)?;
+                        }
+                    }
+                    return Err(error);
+                }
+            };
             {
                 let mut state = live.hub.state();
-                for message in &mut messages {
-                    message.sending = Some(Sending::Pending);
+                for message in &messages {
                     state.store.put_message(message)?;
                 }
                 live.hub.refresh(&mut state, chat)?;

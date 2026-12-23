@@ -7,13 +7,16 @@
 //! asked when the page opens the chat.
 
 use std::collections::HashMap;
+use std::time::Duration;
 
-use crm_chat_core::{AdminRight, Closed, LiveEvent, MemberRight, Role, WriteRule};
+use crm_chat_core::{AdminRight, Closed, GroupRules, LiveEvent, MemberRight, Role, WriteRule};
 use tdlib_rs::enums::{self, BlockList, ChatMemberStatus, ChatType, Update};
 use tdlib_rs::{functions, types};
 
 use super::threads::Thread;
-use super::{chat_row, chat_tdlib_id, public_error, ChatPreview, Client, Shared};
+use super::{
+    chat_kind, chat_row, chat_tdlib_id, public_error, ChatKind, ChatPreview, Client, Shared,
+};
 
 /// What this account is in one group or channel.
 #[derive(Debug, Clone, PartialEq)]
@@ -35,7 +38,7 @@ pub(crate) struct Standings {
 }
 
 /// The chat of a supergroup or channel.
-fn supergroup_chat(id: i64) -> i64 {
+pub(crate) fn supergroup_chat(id: i64) -> i64 {
     -1_000_000_000_000 - id
 }
 
@@ -165,6 +168,46 @@ fn permissions(was: &types::ChatPermissions, refused: &[MemberRight]) -> types::
     }
 }
 
+/// What an admin's rights let them do.
+fn given(may: &types::ChatAdministratorRights) -> Vec<AdminRight> {
+    let rights = [
+        (AdminRight::ChangeInfo, may.can_change_info),
+        (AdminRight::Post, may.can_post_messages),
+        (AdminRight::EditPosts, may.can_edit_messages),
+        (AdminRight::DeleteMessages, may.can_delete_messages),
+        (AdminRight::Invite, may.can_invite_users),
+        (AdminRight::Ban, may.can_restrict_members),
+        (AdminRight::Pin, may.can_pin_messages),
+        (AdminRight::Topics, may.can_manage_topics),
+        (AdminRight::AddAdmins, may.can_promote_members),
+        (AdminRight::Calls, may.can_manage_video_chats),
+        (AdminRight::Stories, may.can_post_stories),
+        (AdminRight::Tags, may.can_manage_tags),
+        (AdminRight::Anonymous, may.is_anonymous),
+    ];
+    let given = rights.into_iter().filter(|(_, may)| *may);
+    given.map(|(right, _)| right).collect()
+}
+
+/// What Telegram says someone is in a chat.
+pub(crate) fn role_of(status: &ChatMemberStatus) -> Role {
+    match status {
+        ChatMemberStatus::Creator(_) => Role::Owner,
+        ChatMemberStatus::Administrator(admin) => Role::Admin {
+            rights: given(&admin.rights),
+        },
+        ChatMemberStatus::Member(_) => Role::Member,
+        ChatMemberStatus::Restricted(limited) if limited.is_member => Role::Restricted {
+            refused: refused(&limited.permissions),
+            until: limited.restricted_until_date.into(),
+        },
+        ChatMemberStatus::Banned(banned) => Role::Banned {
+            until: banned.banned_until_date.into(),
+        },
+        ChatMemberStatus::Restricted(_) | ChatMemberStatus::Left => Role::Left,
+    }
+}
+
 fn admin_rights(channel: bool, given: &[AdminRight]) -> types::ChatAdministratorRights {
     let may = |right: AdminRight| given.contains(&right);
     let stories = may(AdminRight::Stories);
@@ -183,6 +226,7 @@ fn admin_rights(channel: bool, given: &[AdminRight]) -> types::ChatAdministrator
         can_post_stories: stories,
         can_edit_stories: stories,
         can_delete_stories: stories,
+        can_manage_tags: !channel && may(AdminRight::Tags),
         is_anonymous: !channel && may(AdminRight::Anonymous),
         ..types::ChatAdministratorRights::default()
     }
@@ -240,6 +284,21 @@ fn rule_in(chat: &types::Chat, standing: Option<&Standing>) -> WriteRule {
     rule_of(&chat.r#type, &chat.permissions, blocked, standing)
 }
 
+/// How long the rest of a rule waits for the group's full info, which has no
+/// answer without a network.
+const FULL_INFO: Duration = Duration::from_secs(5);
+
+/// The supergroup in which someone of this status may have to wait between
+/// messages.
+fn may_be_slow(chat_type: &ChatType, status: &ChatMemberStatus) -> Option<i64> {
+    match chat_type {
+        ChatType::Supergroup(group) if !group.is_channel && slowed(status) => {
+            Some(group.supergroup_id)
+        }
+        _ => None,
+    }
+}
+
 /// Whether slow mode binds someone of this status.
 fn slowed(status: &ChatMemberStatus) -> bool {
     !matches!(
@@ -261,10 +320,24 @@ pub(crate) fn row(
         rule_in(&chat, standings.of(client_id, &chat.r#type)).closed
     };
     let words = crate::service::row_words(shared, &chat, me);
+    let by = match &chat.last_message {
+        Some(last) if words.is_none() => {
+            let kind = crate::chat_kind(&chat.r#type, me);
+            ChatPreview::by(&kind, last.is_outgoing, || {
+                crate::service::name_in(shared, &chat, &last.sender_id)
+            })
+        }
+        _ => None,
+    };
+    let badge = (chat_kind(&chat.r#type, me) != ChatKind::Saved)
+        .then(|| shared.told.badge(&chat.r#type, chat.id))
+        .flatten();
     let row = chat_row(account, chat, me);
     ChatPreview {
         closed,
+        badge,
         text: words.unwrap_or(row.text),
+        by,
         ..row
     }
 }
@@ -332,11 +405,12 @@ impl Client {
                 }
             }
         }
-        if let (true, true, ChatType::Supergroup(group)) =
-            (standing.slow, slowed(&standing.status), &chat.r#type)
-        {
-            if let Ok(enums::SupergroupFullInfo::SupergroupFullInfo(info)) =
-                functions::get_supergroup_full_info(group.supergroup_id, client_id).await
+        if let Some(group) = may_be_slow(&chat.r#type, &standing.status) {
+            // Not only where TDLib has the group down as slow: it may not
+            // have heard yet, and this is what tells it.
+            let asked = functions::get_supergroup_full_info(group, client_id);
+            if let Ok(Ok(enums::SupergroupFullInfo::SupergroupFullInfo(info))) =
+                crate::rt::timeout(FULL_INFO, asked).await
             {
                 rule.slow = info.slow_mode_delay;
                 if info.slow_mode_delay_expires_in > 0.0 {
@@ -412,6 +486,29 @@ impl Client {
             .map_err(public_error)
     }
 
+    /// What plain members may not do, and slow mode.
+    pub async fn group_rules(&self, id: &str, chat_id: &str) -> Result<GroupRules, String> {
+        let client_id = self.ready_client(id)?;
+        let enums::Chat::Chat(chat) = functions::get_chat(chat_tdlib_id(id, chat_id)?, client_id)
+            .await
+            .map_err(public_error)?;
+        let slow = match &chat.r#type {
+            ChatType::Supergroup(group) if !group.is_channel => {
+                let enums::SupergroupFullInfo::SupergroupFullInfo(info) =
+                    functions::get_supergroup_full_info(group.supergroup_id, client_id)
+                        .await
+                        .map_err(public_error)?;
+                info.slow_mode_delay
+            }
+            _ => 0,
+        };
+        Ok(GroupRules {
+            refused: refused(&chat.permissions),
+            slow,
+            choices: Vec::new(),
+        })
+    }
+
     /// Slow mode (`setChatSlowModeDelay`). Only a supergroup has it, so a
     /// basic group becomes one first, as in Telegram's apps: its chat ends
     /// and goes on as another.
@@ -471,6 +568,17 @@ mod tests {
     const MEMBER: ChatMemberStatus = ChatMemberStatus::Member(types::ChatMemberStatusMember {
         member_until_date: 0,
     });
+
+    #[test]
+    fn an_admins_rights_read_back_as_given() {
+        let rights = vec![AdminRight::Invite, AdminRight::Pin, AdminRight::Tags];
+        let status = ChatMemberStatus::Administrator(types::ChatMemberStatusAdministrator {
+            can_be_edited: true,
+            rights: admin_rights(false, &rights),
+        });
+        assert_eq!(role_of(&status), Role::Admin { rights });
+        assert_eq!(role_of(&MEMBER), Role::Member);
+    }
 
     #[test]
     fn only_the_right_to_post_opens_a_channel() {
@@ -552,5 +660,22 @@ mod tests {
         // Another account's own standing is its own.
         assert!(!keep(&mut known, (2, 7), posts()));
         assert_eq!(supergroup_chat(7), -1_000_000_000_007);
+    }
+
+    #[test]
+    fn a_plain_member_of_any_supergroup_may_have_to_wait() {
+        let of = |is_channel| {
+            ChatType::Supergroup(types::ChatTypeSupergroup {
+                supergroup_id: 7,
+                is_channel,
+            })
+        };
+        let member = ChatMemberStatus::Member(types::ChatMemberStatusMember::default());
+        let admin = ChatMemberStatus::Administrator(Default::default());
+        assert_eq!(may_be_slow(&of(false), &member), Some(7));
+        assert_eq!(may_be_slow(&of(false), &admin), None);
+        assert_eq!(may_be_slow(&of(true), &member), None);
+        let small = ChatType::BasicGroup(types::ChatTypeBasicGroup { basic_group_id: 7 });
+        assert_eq!(may_be_slow(&small, &member), None);
     }
 }

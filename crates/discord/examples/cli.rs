@@ -170,6 +170,9 @@ enum Command {
 
     /// Send a typing indicator.
     Typing { target_id: String },
+
+    /// Make a JPEG or PNG file this account's picture.
+    SetPicture { path: PathBuf },
 }
 
 fn default_session_dir(account: &str) -> PathBuf {
@@ -502,6 +505,13 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
             client.send_typing(&target_id).await?;
             println!("Sent typing indicator to {target_id}");
         }
+        Command::SetPicture { path } => {
+            // Discord takes it from a connected session only ("Unknown Session").
+            let client = Client::open(&session_dir).await?;
+            client.set_avatar(Some(&std::fs::read(&path)?)).await?;
+            println!("The picture is set");
+            client.disconnect();
+        }
     }
 
     Ok(())
@@ -518,6 +528,9 @@ fn event_chat(event: &LiveEvent) -> Option<&str> {
         | LiveEvent::ReactionAdded { chat_id, .. }
         | LiveEvent::ReactionRemoved { chat_id, .. }
         | LiveEvent::Read { chat_id, .. }
+        | LiveEvent::Row { chat_id }
+        | LiveEvent::There { chat_id }
+        | LiveEvent::Rules { chat_id }
         | LiveEvent::Typing { chat_id, .. } => Some(chat_id),
     }
 }
@@ -545,6 +558,9 @@ fn print_live_event(event: &LiveEvent) {
         } => println!(
             "[edited] chat={chat_id} topic={topic_id:?} id={message_id} text={text:?}"
         ),
+        LiveEvent::Row { chat_id } => println!("[row] chat={chat_id}"),
+        LiveEvent::Rules { chat_id } => println!("[rules] chat={chat_id}"),
+        LiveEvent::There { chat_id } => println!("[there] chat={chat_id}"),
         LiveEvent::Deleted {
             chat_id,
             topic_id,

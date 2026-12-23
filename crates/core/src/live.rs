@@ -42,6 +42,19 @@ pub enum LiveEvent {
         #[serde(rename = "linkPreview", skip_serializing_if = "Option::is_none")]
         link_preview: Option<crate::LinkPreview>,
     },
+    /// A message's extras are now these; none: it has no more of them.
+    Extras {
+        chat_id: String,
+        message_id: String,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        extras: Option<Box<crate::Extras>>,
+    },
+    /// The keyboard a bot shows in a chat; none takes it away.
+    Keyboard {
+        chat_id: String,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        keyboard: Option<crate::ChatKeyboard>,
+    },
     /// A live location moved, was stopped or got a new end (`places.rs`).
     Location {
         chat_id: String,
@@ -97,6 +110,20 @@ pub enum LiveEvent {
     /// What may be written in the chat changed, or how long until the next
     /// message: the page asks again (`WriteRules`).
     Rules { chat_id: String },
+    /// How many of a group's members are online now; `members` where that
+    /// changed too.
+    Headcount {
+        chat_id: String,
+        online: i32,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        members: Option<i32>,
+    },
+    /// How many saw a channel's post.
+    Views {
+        chat_id: String,
+        message_id: String,
+        views: i32,
+    },
     /// The chat-list row changed (last message, unread, receipt, draft).
     Preview { preview: ChatPreview },
     /// A user's presence; `chat_id` is their private chat.
@@ -113,6 +140,8 @@ pub enum LiveEvent {
         #[serde(skip_serializing_if = "Option::is_none")]
         page: Option<String>,
     },
+    /// The contacts of the phone the account is on changed (`phoneBook`).
+    Contacts,
     /// How far a download or upload is: `done` of `total` bytes.
     Progress {
         file_id: i32,

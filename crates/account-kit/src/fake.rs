@@ -7,8 +7,8 @@ use std::path::Path;
 use std::sync::{Arc, Mutex};
 
 use crm_chat_core::{
-    Activity, ChatKind, Contact, Entity, InviteInfo, MediaKind, MemberRight, Network, Person, Role,
-    Sender, StickerItem, StickerPack, StickerSpec, Story, StoryAuthor, WriteRule,
+    Activity, ChatKind, Contact, Entity, GroupRules, InviteInfo, MediaKind, MemberRight, Network,
+    Person, Role, Sender, StickerItem, StickerPack, StickerSpec, Story, StoryAuthor, WriteRule,
 };
 use crm_chat_network::{Error, LoginKind, LoginMethod, LoginPage, Markup, Result, WindowLogin};
 use serde_json::json;
@@ -54,6 +54,7 @@ const FEATURES: Features = Features {
     requests: true,
     groups: true,
     invites: true,
+    link_hosts: &["fake.example/join"],
     moderation: true,
     write_rules: true,
     people: true,
@@ -797,6 +798,19 @@ impl Client for FakeClient {
 
     async fn set_role(&self, _: &str, _: &str, _: Role) -> Result<()> {
         Ok(())
+    }
+
+    async fn group_rules(&self, _: &str) -> Result<GroupRules> {
+        let quiet = self.server.world().quiet;
+        Ok(GroupRules {
+            refused: if quiet {
+                MemberRight::SENDING.to_vec()
+            } else {
+                Vec::new()
+            },
+            slow: 0,
+            choices: vec![MemberRight::Text],
+        })
     }
 
     async fn set_refused(&self, _: &str, refused: &[MemberRight]) -> Result<()> {

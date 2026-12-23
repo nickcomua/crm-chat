@@ -47,30 +47,30 @@ Library: whatsapp-rust 0.8.0 (MIT). It can do much more than we use.
 
 | # | Feature | In the real app | Ours now | How | Trait | Size | Risk | Use |
 |---|---|---|---|---|---|---|---|---|
-| W1 | Chat pictures in the chat list | A picture on every row | `photo: None` in `preview()` (`page.rs`); pictures only on a person's page | library: `pictures()`, group pictures | existing chat preview | S | many requests at once: load slowly | A |
-| W2 | Bold, italic, code, lists | Shown formatted, sent by marks or menu | Marks shown raw (`*bold*`); `formatting()` is false | text only, our `markup` reads marks already | `formatting`, `markup`; menu from [T1] | S | none | A |
-| W3 | Mentions | "@" suggests members; a mark on a chat where you are named | None: `mentions: 0`, a number may show in place of the name | library: message context | existing `mentions`; suggestions from [T1] | M | none | A |
+| W1 (built: `pictures.rs`) | Chat pictures in the chat list | A picture on every row | `photo: None` in `preview()` (`page.rs`); pictures only on a person's page | library: `pictures()`, group pictures | existing chat preview | S | many requests at once: load slowly | A |
+| W2 | Bold, italic, code, lists | Shown formatted, sent by marks or menu | Built: shown formatted, marks taken off in the list, quotes and search; the composer's menu comes with [T1]. No bullet lists | text only, our `markup` reads marks already | `formatting`, `markup`; menu from [T1] | S | none | A |
+| W3 | Mentions | "@" suggests members; a mark on a chat where you are named | Built (`mentions.rs`): names in place of numbers, the count of unread ones, a member's name or number after "@" names them; the list of suggestions comes with [T1] | library: message context | existing `mentions`; suggestions from [T1] | M | none | A |
 | W4 | Search in messages, and jump to an old message | Both | Done [G2]: both, in our own store; the page says so | ours: local store | `Search`, `Jump` | M | none | A |
-| W5 | Link cards | A card with picture and title, on both sides | None shown (`link_preview: None`), none sent | protocol: fields of the text message | existing preview; before sending from [T2] | M | fetching a page shows our address to that site | A |
-| W6 | Lines such as "Ann joined", "missed call" | Small grey lines | Only a new group name is taken over; the rest is dropped | library: group updates, `MissedCall`, `CallLogSync` | new: service lines, [L] | M | none | A |
-| W7 | Group people and admin tools | See members, add, remove, make admin, rename, picture, who may write | Make and leave only (`group_admin`) | library: `add_participants`, `promote_…`, `set_subject`, `set_announce` and more | [L] | M | adding strangers gets accounts limited | B |
-| W8 | Invite links and requests to join | Make, reset, join by link, approve | None; an invite shows as "not supported here yet" | library: `get_invite_link`, `join_with_invite_v4`, requests | `Joining`; the rest [L] | S | joining many groups quickly | B |
-| W9 | Who read it, in groups | Names with times | One state for the whole message | library gives a receipt per person; we must keep them | [T2] | M | none | B |
-| W10 | Disappearing messages, the setting | 24 hours, 7 or 90 days, per chat or for all new ones | Followed when received, no setting (the fault above comes first) | library: `set_ephemeral`, `set_default_disappearing_mode` | `AutoDelete` | S | none | B |
-| W11 | Pinned messages | Up to three on top of the chat | Neither shown nor set | library: `pin_message` | `MessagePins`; all of them from [T2] | S | none | B |
-| W12 | Starred messages | Star, and a list | None | library: `star_message` | new, small | S | none | B |
+| W5 | Link cards | A card with picture and title, on both sides | Built (`cards.rs`): shown, and made here for a text with a link, as WhatsApp's apps do; can be left out. Advertisement cards are not shown | protocol: fields of the text message | existing preview; before sending from [T2] | M | fetching a page shows our address to that site | A |
+| W6 | Lines such as "Ann joined", "missed call" | Small grey lines | **Built** (`crates/whatsapp/src/service.rs`): groups, calls, the timer, also from the history | library: group updates, `MissedCall`, `CallLogSync` | new: service lines, [L] | M | none | A |
+| W7 | Group people and admin tools | See members, add, remove, make admin, rename, picture, who may write | **Built** (`crates/whatsapp/src/rooms.rs`) but for the picture: who is in it, add, remove, admin, name, who may write, change and add | library: `add_participants`, `promote_…`, `set_subject`, `set_announce` and more | [L] | M | adding strangers gets accounts limited | B |
+| W8 | Invite links and requests to join | Make, reset, join by link, approve | **Built** (`rooms.rs`): the one link, a new one, requests, joining by link, `wa.me` links; an invite sent as a message still shows as "not supported here yet" (W14) | library: `get_invite_link`, `join_with_invite_v4`, requests | `Joining`; the rest [L] | S | joining many groups quickly | B |
+| W9 | Who read it, in groups | Names with times | **Built**: "Who read it" on one's own message, from each person's receipt, also those the phone hands over at linking. The ticks still turn when the first one reads | library gives a receipt per person; we must keep them | [T2] | M | none | B |
+| W10 | Disappearing messages, the setting | 24 hours, 7 or 90 days, per chat or for all new ones | **Built** per chat (`crates/whatsapp/src/timers.rs`), and for all new chats in the account's settings | library: `set_ephemeral`, `set_default_disappearing_mode` | `AutoDelete` | S | none | B |
+| W11 | Pinned messages | Up to three on top of the chat | **Built** (`crates/whatsapp/src/pins.rs`), for 30 days | library: `pin_message` | `MessagePins`; all of them from [T2] | S | none | B |
+| W12 | Starred messages | Star, and a list | **Built** (`crates/whatsapp/src/stars.rs`); not for a channel's posts, which WhatsApp does not star | library: `star_message` | new, small | S | none | B |
 | W13 | Voice and video calls | One to one and groups | None, and nobody is told that a call came | library: behind its feature `voip`; we would supply camera, sound and picture | new: calls | L | untried; a wrong call flow is visible to the server | A |
 | W14 | Events, business buttons, group invites | Answer an event, press a button | "…: not supported here yet" | library: events; buttons are protocol | [T2] for buttons, new for events | M | none | B |
-| W15 | Photos as an album, in high quality, view once, round videos | All | Albums go out one by one; no HD, no view once, no round video. All but view once are shown when received | library for view once and round video, protocol for albums | `Albums`, `sendable`; view once from [T2] | M | none | B |
+| W15 | Photos as an album, in high quality, view once, round videos | All | **Built** (`crates/whatsapp/src/albums.rs`). Photos and videos go with their own bytes, so in full quality. WhatsApp gives a received view-once picture to the phone alone: here a line says so | library for view once and round video, protocol for albums | `Albums`, `sendable`; view once from [T2] | M | none | B |
 | W16 | Post a status, like one | Text, photo, video, who may see it | Seeing (unseen by them) and answering only | library: `status().send_text`, `send_image`, `send_video` | `Stories`, extended | M | a status goes to every contact | B |
-| W17 | Privacy settings and blocked people | Last seen, photo, groups, read receipts, blocked list | Block on a person only | library: `set_privacy_setting`, `get_blocklist` | [T3] | S | none | C |
-| W18 | Mute for a time, clear a chat | 8 hours, a week; empty it but keep it | Mute for good; delete only | library: mute until, `clear_chat` | `Mute`, [L] | S | none | B |
+| W17 | Privacy settings and blocked people | Last seen, photo, groups, read receipts, blocked list | **Built** (`crates/whatsapp/src/privacy.rs`). "My contacts except" is told, and chosen on the phone only: the library does not read that list | library: `set_privacy_setting`, `get_blocklist` | [T3] | S | none | C |
+| W18 | Mute for a time, clear a chat | 8 hours, a week; empty it but keep it | Clearing **built** (`clear_chat` in `crates/whatsapp/src/people.rs`); muting for a time is ready there and waits for [N]'s `muteFor` in the trait | library: mute until, `clear_chat` | `Mute`, [L] | S | none | B |
 | W19 | Log in with a code instead of a QR | Type 8 characters on the phone | The crate can (`session.rs`); the page ignores that step | library, ours is ready | existing login steps | S | none | C |
-| W20 | "Played" mark on voice messages | Blue microphone | `listened: false` | library: receipts | `Listened` | S | none | C |
+| W20 | "Played" mark on voice messages | Blue microphone | **Built** both ways | library: receipts | `Listened` | S | none | C |
 | W21 | Channels: find, follow, react, make | A whole tab | Followed ones are listed and read | library: newsletter calls | `Joining`, Telegram's channel parts | M | none | C |
 | W22 | Communities | Groups under one roof | Hidden | library | `Forums` might fit; to be decided | M | none | C |
 | W23 | Own name, find by username | Both | Photo and "about" only | library: `set_push_name`, `find_by_username` | [T3], `People` | S | many lookups in a row | C |
-| W24 | Edit a caption | Yes | Text only | protocol; to be tried | `Edits` | S | none | C |
+| W24 | Edit a caption | Yes | **Built** (`content::rewritten`), not tried live | protocol; to be tried | `Edits` | S | none | C |
 | W25 | Sticker packs | Packs and a shop | Favourites and received ones | library: `sticker_pack.rs` | `Stickers` | M | none | C |
 | W26 | Quiz | In channels and groups | None | library: `create_quiz` | `Polls` (has quizzes) | S | none | D |
 | W27 | Live location | Share for a time | None | protocol only, no helper | `LiveLocations` | M | none | D |
@@ -209,6 +209,20 @@ Our own client with a normal user's login. See the section on risk below.
 | D21 | Own name and picture, devices, blocked people | Yes | Bio only | site: `auth/sessions` and others | `OwnPhotos`, [T3] | M | middle: changes to an account may ask for the password | C |
 | D22 | Scheduled messages | In the site's scripts, listed as a Nitro extra | None | site: `scheduled-messages` | `Scheduling` | S | low | C |
 | D23 | Notes on people, server events | Yes | None | site | new | S each | low | D |
+
+### Discord: what could not be built
+
+- **D12, notifications while the app is closed.** The site's scripts only name
+  the addresses `DEVICES`, `DEVICES_SYNC` and `DEVICES_SYNC_TOKEN`; nothing in
+  them calls one, and the site has no service worker and no push subscription.
+  A phone push needs a token for Discord's own sender, which only its phone
+  app has, given by a session that says it is Chrome
+  (`android-native-push.md` calls that a high risk).
+- **D22, scheduled messages.** The scripts have the address and the Nitro
+  extra (`SCHEDULED_MESSAGES`), but not what is sent there. It is not guessed
+  and not gone round: the app's own "Send later" is offered.
+- **D18, joining:** a server that asks questions, or has rules to accept
+  after joining, is joined in Discord's own app.
 
 ### Discord: what raises the risk
 

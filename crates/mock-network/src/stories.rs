@@ -154,6 +154,7 @@ impl State {
                     media: Some(media),
                 },
             );
+        self.photos_changed(owner);
         id
     }
 
@@ -281,6 +282,36 @@ impl State {
         }
     }
 
+    /// The file of the current photo of a chat, for its row: a group's own,
+    /// or the other person's.
+    pub(crate) fn photo_on_row(&self, chat: &ChatData, who: Who) -> Option<i32> {
+        let owner = match chat.kind {
+            ChatKind::Dialog => chat.others(who.user).next()?.to_owned(),
+            ChatKind::Saved => who.user.to_owned(),
+            _ => format!("chat:{}", chat.key),
+        };
+        let current = self.world.social.photos.get(&owner)?.first()?;
+        current.media.as_ref().map(|media| media.file_id)
+    }
+
+    /// Tells A the rows `owner`'s photos are on.
+    pub(crate) fn photos_changed(&mut self, owner: &str) {
+        let keys: Vec<String> = self
+            .world
+            .chats
+            .iter()
+            .filter(|(key, chat)| match chat.kind {
+                ChatKind::Dialog => chat.others(A).any(|other| other == owner),
+                ChatKind::Saved => owner == A,
+                _ => owner.strip_prefix("chat:") == Some(key.as_str()),
+            })
+            .map(|(key, _)| key.clone())
+            .collect();
+        for key in keys {
+            self.refresh(&key);
+        }
+    }
+
     pub(crate) fn photo_page(&self, owner: &str) -> PhotoPage {
         let photos = self
             .world
@@ -360,6 +391,7 @@ fn social_message(
     Message {
         id: id.to_owned(),
         text: text.to_owned(),
+        typed: None,
         entities: Vec::new(),
         big_emoji: None,
         outgoing: from == A,
@@ -390,8 +422,11 @@ fn social_message(
         link_preview: None,
         link_media: None,
         carriage: None,
+        extras: None,
         service: None,
         unshown: None,
+        views: None,
+        author: None,
     }
 }
 
@@ -480,7 +515,12 @@ impl Stories for MockNetwork {
                     key
                 }
             };
-            let message = state.post(Who::device(id), &key, None, Content::text(text))?;
+            let message = state.post(
+                Who::device(id),
+                &key,
+                None,
+                Content::written(state.pose, text),
+            )?;
             let chat = state.chat(&key)?;
             let m = chat
                 .msg(message)

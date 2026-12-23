@@ -90,8 +90,12 @@ pub async fn slow(w: &mut World, a: Args) -> Result<()> {
         .await?;
     // A small group may have become another chat with this.
     eventually!(HEARD, {
+        let id = w.a_chat(&chat).await?;
         let rule = rule(w, &chat).await?;
-        ensure!(rule.slow == seconds, "A's rule is {rule:?}");
+        ensure!(
+            rule.slow == seconds,
+            "A's rule in {id} is {rule:?}; B changed {b_chat}"
+        );
         Ok(())
     })
 }

@@ -134,6 +134,10 @@ pub struct Inner {
     pub(crate) presence: crate::presence::Presence,
     /// What WhatsApp allows the account for the moment.
     pub(crate) limits: crate::limits::Limits,
+    /// The questions about pictures on their way.
+    pub(crate) pictures: crate::pictures::Pictures,
+    pub(crate) cards: crate::cards::Cards,
+    pub(crate) calls: crate::service::Calls,
     /// Group subjects and channel names were fetched since the last start.
     titles_fetched: AtomicBool,
 }
@@ -282,6 +286,9 @@ impl Inner {
             presences: Mutex::new(HashMap::new()),
             presence: crate::presence::Presence::default(),
             limits: crate::limits::Limits::default(),
+            pictures: crate::pictures::Pictures::default(),
+            cards: crate::cards::cards(),
+            calls: crate::service::Calls::default(),
         })
     }
 
@@ -738,6 +745,7 @@ impl Inner {
         self.tell_presence_later(client);
         crate::push::on_connected(self, client);
         crate::outbox::flush_later(self);
+        self.offer_missed_pictures()?;
         if self.titles_fetched.swap(true, Ordering::Relaxed) {
             return Ok(());
         }
@@ -816,10 +824,18 @@ impl EventHandler for Forward {
             EventKind::Messages,
             EventKind::Receipt,
             EventKind::GroupUpdate,
+            EventKind::ClearChatUpdate,
+            EventKind::IncomingCall,
+            EventKind::MissedCall,
+            EventKind::CallEndedElsewhere,
+            EventKind::CallLogSync,
+            EventKind::CallLogHistory,
             EventKind::ContactUpdate,
+            EventKind::PictureUpdate,
             EventKind::SelfPushNameUpdated,
             EventKind::PinUpdate,
             EventKind::MuteUpdate,
+            EventKind::StarUpdate,
             EventKind::ArchiveUpdate,
             EventKind::MarkChatAsReadUpdate,
             EventKind::DeleteChatUpdate,

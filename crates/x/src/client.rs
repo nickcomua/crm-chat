@@ -563,7 +563,8 @@ impl Online {
             _ => serde_json::Map::new(),
         };
         all.extend(said.clone());
-        self.hub.keep(&user_key(id), &Value::Object(all).to_string())
+        self.hub
+            .keep(&user_key(id), &Value::Object(all).to_string())
     }
 
     fn known(&self, id: &str) -> Option<Value> {

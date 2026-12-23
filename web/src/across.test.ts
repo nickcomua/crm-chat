@@ -36,7 +36,12 @@ test('a place and contacts are handed over with their message', async () => {
   expect(handed).toMatchObject([
     {
       command: 'forward_across',
-      args: { messages: [{ id: '1', location }, { id: '2', contacts }] },
+      args: {
+        messages: [
+          { id: '1', location },
+          { id: '2', contacts },
+        ],
+      },
     },
   ])
 })

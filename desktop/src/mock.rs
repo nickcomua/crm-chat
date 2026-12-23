@@ -28,6 +28,7 @@ use crate::dispatch::Make;
 pub(crate) const TEST_COMMANDS: &[&str] = &[
     "test_shown_notices",
     "test_shown_reminders",
+    "test_desktop_notices",
     "test_advance_clock",
 ];
 
@@ -196,6 +197,63 @@ pub(crate) async fn test_shown_reminders() -> Vec<crm_chat_core::Reminder> {
         .clone()
 }
 
+/// The desktop's notifications of messages (`notifying.rs`).
+#[derive(Debug, Clone, Default, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct DesktopNotices {
+    /// Those up now: the chat, the title and the text.
+    up: Vec<(String, String, String)>,
+    /// The count on the icon.
+    waiting: u32,
+}
+
+static NOTICES: std::sync::Mutex<DesktopNotices> = std::sync::Mutex::new(DesktopNotices {
+    up: Vec::new(),
+    waiting: 0,
+});
+
+fn notices<T>(work: impl FnOnce(&mut DesktopNotices) -> T) -> T {
+    work(
+        &mut NOTICES
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner()),
+    )
+}
+
+#[cfg_attr(not(desktop), allow(dead_code))]
+pub(crate) fn notified(chat_id: &str, title: &str, line: &str) {
+    notices(|notices| {
+        notices.up.retain(|(chat, ..)| chat != chat_id);
+        notices.up.push((chat_id.into(), title.into(), line.into()));
+    });
+}
+
+/// The app was locked: those up say no more than that something came.
+#[cfg_attr(not(desktop), allow(dead_code))]
+pub(crate) fn words_hidden() {
+    notices(|notices| {
+        for (chat, title, text) in &mut notices.up {
+            let (bare, line) = crate::app_lock::bare(chat);
+            (*title, *text) = (bare.into(), line.into());
+        }
+    });
+}
+
+#[cfg_attr(not(desktop), allow(dead_code))]
+pub(crate) fn notice_closed(chat_id: &str) {
+    notices(|notices| notices.up.retain(|(chat, ..)| chat != chat_id));
+}
+
+#[cfg_attr(not(desktop), allow(dead_code))]
+pub(crate) fn waiting_is(count: u32) {
+    notices(|notices| notices.waiting = count);
+}
+
+#[tauri::command]
+pub(crate) async fn test_desktop_notices() -> DesktopNotices {
+    notices(|notices| notices.clone())
+}
+
 /// How far `later.rs`'s clock is ahead of the real one, in seconds.
 pub(crate) static CLOCK_AHEAD: std::sync::atomic::AtomicI64 = std::sync::atomic::AtomicI64::new(0);
 
@@ -204,6 +262,7 @@ pub(crate) static CLOCK_AHEAD: std::sync::atomic::AtomicI64 = std::sync::atomic:
 pub(crate) async fn test_advance_clock(seconds: i64) {
     CLOCK_AHEAD.fetch_add(seconds, std::sync::atomic::Ordering::SeqCst);
     crate::later::CHANGED.notify_one();
+    crate::later::SENDS_CHANGED.notify_one();
 }
 
 /// The test-only commands' handler.
@@ -211,6 +270,7 @@ pub(crate) fn commands() -> crate::networks::Handler {
     Box::new(tauri::generate_handler![
         test_shown_notices,
         test_shown_reminders,
+        test_desktop_notices,
         test_advance_clock
     ])
 }

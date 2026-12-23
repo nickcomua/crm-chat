@@ -173,6 +173,10 @@ impl Protocol for Slack {
         crm_chat_core::Network::Slack
     }
 
+    fn blocks(&self) -> bool {
+        false
+    }
+
     fn features(&self) -> &'static Features {
         &FEATURES
     }

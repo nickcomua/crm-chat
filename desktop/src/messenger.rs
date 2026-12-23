@@ -6,13 +6,13 @@
 use std::sync::{Arc, OnceLock};
 
 use crm_chat_messenger::page::Accounts;
-use crm_chat_network::LoginMethod;
 use crm_chat_messenger::ReceiptPolicy;
+use crm_chat_network::LoginMethod;
 use tauri::Manager;
 
 use crate::networks::Handler;
-use crate::paste_login::{self, Again};
 use crate::on_heap;
+use crate::paste_login::{self, Again};
 
 static ACCOUNTS: OnceLock<Arc<Accounts>> = OnceLock::new();
 
@@ -40,7 +40,29 @@ fn accounts(app: &tauri::AppHandle) -> Result<Arc<Accounts>, String> {
 /// if they are not yet: Android's push handling opens them without a
 /// window (`push.rs`).
 pub(crate) fn accounts_at(root: std::path::PathBuf) -> Arc<Accounts> {
-    Arc::clone(ACCOUNTS.get_or_init(|| Arc::new(Accounts::new(root, ReceiptPolicy::All))))
+    Arc::clone(ACCOUNTS.get_or_init(|| {
+        let accounts = Accounts::new(root, ReceiptPolicy::All);
+        #[cfg(target_os = "android")]
+        accounts.set_hidden(HIDDEN.load(std::sync::atomic::Ordering::SeqCst));
+        Arc::new(accounts)
+    }))
+}
+
+/// Android's app is in the background, for accounts not made yet.
+#[cfg(target_os = "android")]
+static HIDDEN: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// Android's app went to the background or came back (`push.rs`): no account
+/// is in use there. Answers at once; Messenger is told behind it.
+#[cfg(target_os = "android")]
+pub(crate) fn set_hidden(hidden: bool) {
+    HIDDEN.store(hidden, std::sync::atomic::Ordering::SeqCst);
+    let Some(accounts) = ACCOUNTS.get() else {
+        return;
+    };
+    accounts.set_hidden(hidden);
+    let accounts = Arc::clone(accounts);
+    tauri::async_runtime::spawn(async move { accounts.tell_hidden().await });
 }
 
 /// Opens Facebook's login page in a window (`messenger_login.rs`).
@@ -79,7 +101,10 @@ pub(crate) async fn messenger_begin_login(
             Some(again) => accounts.device(again)?.map(|(user, _)| user),
             None => None,
         };
-        let again = Again { cookie: "c_user", user };
+        let again = Again {
+            cookie: "c_user",
+            user,
+        };
         let page = &crate::messenger_login::LOGIN;
         let wanted = crm_chat_messenger::network::pasted();
         paste_login::begin(&app, &*accounts, page, &id, keys, Some((wanted, again))).await

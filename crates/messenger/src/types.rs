@@ -95,6 +95,9 @@ pub struct Chat {
     /// row).
     #[serde(default)]
     pub last_outgoing: bool,
+    /// Who else wrote it ("" when unknown).
+    #[serde(default)]
+    pub last_by: String,
     /// In the archive rather than the inbox.
     #[serde(default)]
     pub archived: bool,
@@ -230,6 +233,12 @@ pub enum Event {
         chat_id: ChatId,
         reader_id: String,
         up_to_ms: i64,
+    },
+    /// Someone types in the chat, or stopped.
+    Typing {
+        chat_id: ChatId,
+        sender_id: String,
+        typing: bool,
     },
     /// A chat appeared or its row changed.
     Chat {

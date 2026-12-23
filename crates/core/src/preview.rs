@@ -26,6 +26,12 @@ pub enum Receipt {
 pub struct ChatPreview {
     pub id: String,
     pub text: String,
+    /// Who wrote that newest message, where the row names them: a group's
+    /// member, or [`ChatPreview::ME`] for this account. None in a chat of
+    /// two and a channel, for a grey line, and when the network does not
+    /// say.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub by: Option<String>,
     pub date: i32,
     pub unread: i32,
     pub receipt: Receipt,
@@ -59,6 +65,11 @@ pub struct ChatPreview {
     /// in Unix seconds up to which they have read. "" when unknown.
     #[serde(rename = "readOutbox")]
     pub read_outbox: String,
+    /// How far this account has read the chat, as [`ReadMark`]: it opens at
+    /// the first message past it. "" where the network does not say; the
+    /// page then counts `unread` messages back from the newest.
+    #[serde(rename = "readInbox", skip_serializing_if = "String::is_empty")]
+    pub read_inbox: String,
     /// Seconds after which new messages are deleted (TDLib's
     /// `message_auto_delete_time`); 0 when off.
     #[serde(rename = "autoDelete")]
@@ -81,6 +92,10 @@ pub struct ChatPreview {
     /// say.
     #[serde(skip_serializing_if = "none")]
     pub mentions: i32,
+    /// How many of this account's messages here have reactions it has not
+    /// seen (TDLib's `unread_reaction_count`): the row's heart.
+    #[serde(skip_serializing_if = "none")]
+    pub reactions: i32,
     /// The way what is written here goes, where the network has more than
     /// one (`carriage.rs`). It may change while the chat is open.
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -88,10 +103,28 @@ pub struct ChatPreview {
     /// Why nothing can be written here now.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub closed: Option<Closed>,
+    /// What stands after its name: checked, paying, a warning.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub badge: Option<crate::Badge>,
     /// The SIM card what is written here goes by, where the phone has more
     /// than one.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub sim: Option<SimCard>,
+}
+
+impl ChatPreview {
+    /// [`ChatPreview::by`] of a message of this account.
+    pub const ME: &str = "You";
+
+    /// [`ChatPreview::by`] for a chat's newest message: who wrote it is
+    /// named in a group alone.
+    pub fn by(kind: &ChatKind, outgoing: bool, name: impl FnOnce() -> String) -> Option<String> {
+        match kind {
+            ChatKind::Group if outgoing => Some(Self::ME.to_owned()),
+            ChatKind::Group => Some(name()).filter(|name| !name.is_empty()),
+            _ => None,
+        }
+    }
 }
 
 fn none(count: &i32) -> bool {
@@ -160,7 +193,8 @@ impl ReadMark {
 
 #[cfg(test)]
 mod tests {
-    use super::ReadMark;
+    use super::{ChatPreview, ReadMark};
+    use crate::ChatKind;
 
     #[test]
     fn ids_in_order_compare_as_ids() {
@@ -179,6 +213,16 @@ mod tests {
         assert!(mark.covers("12", 1_700_000_000));
         assert!(!mark.covers("12", 1_700_000_001));
         assert!(!mark.covers("12", 0));
+    }
+
+    #[test]
+    fn a_row_names_who_wrote_in_a_group_alone() {
+        let by = |kind, outgoing, name: &str| ChatPreview::by(&kind, outgoing, || name.to_owned());
+        assert_eq!(by(ChatKind::Group, false, "Ann").as_deref(), Some("Ann"));
+        assert_eq!(by(ChatKind::Group, true, "Me").as_deref(), Some("You"));
+        assert_eq!(by(ChatKind::Group, false, ""), None);
+        assert_eq!(by(ChatKind::Dialog, true, "Me"), None);
+        assert_eq!(by(ChatKind::Channel, false, "Ann"), None);
     }
 
     #[test]

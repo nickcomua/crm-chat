@@ -11,21 +11,29 @@ use std::sync::Mutex;
 
 use async_trait::async_trait;
 use crm_chat_core::{
-    Account, Activity, AuthStep, BackupCheck, BackupMethod, BackupState, BioText, BlockedPage,
-    Chat, ChatKey, ChatKind, ChatPreview, ChatProfile, ChatTheme, CommentThread, Connection,
-    Contact, ContactMatch, CustomEmoji, DetailChange, DeviceList, ForumTopic, Forward,
-    ForwardTarget, FoundChat, FoundMessage, Joined, LinkTarget, LiveEvent, LivePoint, LiveShare,
-    MediaKind, MemberPage, MemberRight, Membership, Message, MessageDetails, NewLocation, NewPoll,
-    OwnDetails, Passkey, PasswordChange, PasswordState, Person, PersonAction, PhotoPage, PostPage,
-    Presence, PrivacyKey, PrivacyRule, PrivacySetting, Proxy, ProxyKind, ProxyList, PushAddress,
-    Receipt, Reply, Role, SavedTopic, Schedule, SendOptions, Sender, SharedCount, SharedKind,
-    SharedPage, SpeechAllowance, StickerItem, StickerPack, StorageClear, StorageUse, Story,
-    StoryAuthor, TopicInfo, TopicPage, Transcript, Translation, Upload, WriteRule,
+    Account, Activity, Article, AuthStep, BackupCheck, BackupMethod, BackupState, BioText,
+    BlockedPage, BotMenu, ButtonAnswer, Chat, ChatKey, ChatKeyboard, ChatKind, ChatPreview,
+    ChatProfile, ChatTheme, ClearRule, CommentThread, Connection, Contact, ContactMatch,
+    CustomEmoji, DetailChange, DeviceList, EditRule, EmojiPack, FolderRules, ForumTopic, Forward,
+    ForwardTarget, FoundChat, FoundMessage, GifItem, GifPage, GroupRules, InviteLink, JoinAsk,
+    Joined, LinkCard, LinkPreview, LinkRules, LinkTarget, LiveEvent, LivePoint, LiveShare,
+    MediaKind, MemberFilter, MemberPage, MemberRight, Membership, Mentionable, Message,
+    MessageDetails, MessageEffect, NamedChats, NewLocation, NewPoll, NewThread, NotedPage,
+    NoticeLevel, OwnDetails, OwnStatus, Passkey, PasswordChange, PasswordState, Person,
+    PersonAction, PhotoPage, PlannedEvent, PostPage, Presence, PrivacyKey, PrivacyRule,
+    PrivacySetting, Proxy, ProxyKind, ProxyList, PushAddress, ReactorPage, ReadBy, Receipt, Reply,
+    Role, Roster, SavedTopic, Schedule, SendOptions, Sender, SharedCount, SharedKind, SharedPage,
+    SpeechAllowance, StatusKind, StickerItem, StickerPack, StorageClear, StorageUse, Story,
+    StoryAuthor, TopicInfo, TopicPage, Transcript, Translation, UnseenKind, Upload, WriteRule,
 };
 
 use crate::capabilities::*;
+use crate::chat_view::*;
+use crate::extras::*;
 use crate::groups::*;
+use crate::inbox::*;
 use crate::people::*;
+use crate::rooms::*;
 use crate::settings::{
     AccountPassword, BlockedList, ChatKeys, ChatThemes, Devices, OwnProfile, Passkeys, Privacy,
     Proxies, SecretChats, Storage,
@@ -38,6 +46,7 @@ pub fn preview(id: &str, unread: i32, muted: bool) -> ChatPreview {
     ChatPreview {
         id: id.into(),
         text: "last line".into(),
+        by: None,
         date: 100,
         unread,
         receipt: Receipt::None,
@@ -61,6 +70,9 @@ pub fn preview(id: &str, unread: i32, muted: bool) -> ChatPreview {
         mentions: 0,
         carriage: None,
         closed: None,
+        badge: None,
+        read_inbox: String::new(),
+        reactions: 0,
         sim: None,
     }
 }
@@ -247,6 +259,7 @@ impl Network for Bare {
                 chat_id: String::new(),
                 sender: String::new(),
                 text: String::new(),
+                quoted: false,
             });
             thread.messages.push(sent.clone());
             sent
@@ -354,6 +367,9 @@ impl Network for Everything {
     fn formatting(&self) -> bool {
         true
     }
+    fn spoilers(&self) -> bool {
+        true
+    }
     fn draft_sync(&self) -> bool {
         true
     }
@@ -381,7 +397,13 @@ impl Network for Everything {
     fn sims(&self) -> Option<&dyn SimCards> {
         Some(self)
     }
+    fn address_book(&self) -> Option<&dyn PhoneBook> {
+        Some(self)
+    }
     fn speech(&self) -> Option<&dyn SpeechToText> {
+        Some(self)
+    }
+    fn own_names(&self) -> Option<&dyn OwnNames> {
         Some(self)
     }
     fn write_rules(&self) -> Option<&dyn WriteRules> {
@@ -389,6 +411,66 @@ impl Network for Everything {
     }
     fn moderation(&self) -> Option<&dyn Moderation> {
         Some(self)
+    }
+    fn members_of(&self) -> Option<&dyn Members> {
+        Some(self)
+    }
+    fn edit_chat(&self) -> Option<&dyn EditChat> {
+        Some(self)
+    }
+    fn invites(&self) -> Option<&dyn InviteLinks> {
+        Some(self)
+    }
+    fn clears_history(&self) -> Option<&dyn ClearHistory> {
+        Some(self)
+    }
+    fn edit_folders(&self) -> Option<&dyn EditFolders> {
+        Some(self)
+    }
+    fn related(&self) -> Option<&dyn Related> {
+        Some(self)
+    }
+    fn unseen_marks(&self) -> Option<&dyn Unseen> {
+        Some(self)
+    }
+    fn name_people(&self) -> Option<&dyn NamePeople> {
+        Some(self)
+    }
+    fn known_hashtags(&self) -> Option<&dyn Hashtags> {
+        Some(self)
+    }
+    fn reactors(&self) -> Option<&dyn WhoReacted> {
+        Some(self)
+    }
+    fn quick_react(&self) -> Option<&dyn QuickReaction> {
+        Some(self)
+    }
+    fn streaming(&self) -> Option<&dyn Streaming> {
+        Some(self)
+    }
+    fn mentions_inbox(&self) -> Option<&dyn MentionsInbox> {
+        Some(self)
+    }
+    fn kept(&self) -> Option<&dyn KeptMessages> {
+        Some(self)
+    }
+    fn person_notes(&self) -> Option<&dyn PersonNotes> {
+        Some(self)
+    }
+    fn events(&self) -> Option<&dyn GroupEvents> {
+        Some(self)
+    }
+    fn gifs(&self) -> Option<&dyn Gifs> {
+        Some(self)
+    }
+    fn any_reaction(&self) -> bool {
+        true
+    }
+    fn quotes_parts(&self) -> bool {
+        true
+    }
+    fn replies_elsewhere(&self) -> bool {
+        true
     }
     fn bio(&self) -> Option<&dyn OwnBio> {
         Some(self)
@@ -651,12 +733,51 @@ impl Network for Everything {
     fn approve_login(&self) -> Option<&dyn ApproveLogin> {
         Some(self)
     }
+    fn bots(&self) -> Option<&dyn Bots> {
+        Some(self)
+    }
+    fn readers(&self) -> Option<&dyn Readers> {
+        Some(self)
+    }
+    fn stars(&self) -> Option<&dyn Stars> {
+        Some(self)
+    }
+    fn link_cards(&self) -> Option<&dyn LinkCards> {
+        Some(self)
+    }
+    fn checklists(&self) -> Option<&dyn Checklists> {
+        Some(self)
+    }
+    fn effects(&self) -> Option<&dyn Effects> {
+        Some(self)
+    }
+    fn articles(&self) -> Option<&dyn Articles> {
+        Some(self)
+    }
+    fn covers_media(&self) -> bool {
+        true
+    }
+    fn view_once(&self) -> bool {
+        true
+    }
+    fn media_timer(&self) -> bool {
+        true
+    }
+    fn dice(&self) -> &'static [&'static str] {
+        &["🎲"]
+    }
 }
 
 #[async_trait]
 impl Edits for Everything {
+    fn captions(&self) -> bool {
+        true
+    }
     async fn edit_message(&self, _: &str, _: &str, _: &str, _: &str) -> Result<Message> {
         Err(no())
+    }
+    fn replaces_media(&self) -> bool {
+        true
     }
 }
 
@@ -687,6 +808,12 @@ impl Forwards for Everything {
     }
     async fn forward_target(&self, _: &str, _: &Forward) -> Result<ForwardTarget> {
         Err(no())
+    }
+    fn hides_sender(&self) -> bool {
+        true
+    }
+    fn hides_caption(&self) -> bool {
+        true
     }
 }
 
@@ -719,6 +846,15 @@ impl OnlineStatus for Everything {
     async fn set_online(&self, _: &str, _: bool) -> Result<()> {
         Err(no())
     }
+    fn statuses(&self) -> &'static [StatusKind] {
+        &StatusKind::ALL
+    }
+    async fn own_status(&self, _: &str) -> Result<OwnStatus> {
+        Err(no())
+    }
+    async fn set_own_status(&self, _: &str, _: &OwnStatus) -> Result<()> {
+        Err(no())
+    }
     fn hides_online(&self) -> bool {
         true
     }
@@ -732,12 +868,21 @@ impl MessagePins for Everything {
     async fn set_message_pinned(&self, _: &str, _: &str, _: &str, _: bool) -> Result<()> {
         Err(no())
     }
+    fn many_pins(&self) -> bool {
+        true
+    }
+    fn pin_notice(&self) -> bool {
+        true
+    }
 }
 
 #[async_trait]
 impl PinChats for Everything {
     async fn set_pinned(&self, _: &str, _: &str, _: bool, _: bool) -> Result<()> {
         Err(no())
+    }
+    fn orders(&self) -> bool {
+        true
     }
 }
 
@@ -753,6 +898,26 @@ impl Mute for Everything {
     async fn set_muted(&self, _: &str, _: &str, _: bool) -> Result<()> {
         Err(no())
     }
+
+    fn for_a_time(&self) -> bool {
+        true
+    }
+
+    async fn mute_for(&self, _: &str, _: &str, _: u32) -> Result<()> {
+        Err(no())
+    }
+
+    fn levels(&self) -> &'static [NoticeLevel] {
+        &NoticeLevel::ALL
+    }
+
+    async fn notice_level(&self, _: &str, _: &str) -> Result<NoticeLevel> {
+        Err(no())
+    }
+
+    async fn set_notice_level(&self, _: &str, _: &str, _: NoticeLevel) -> Result<()> {
+        Err(no())
+    }
 }
 
 #[async_trait]
@@ -764,6 +929,10 @@ impl MarkUnread for Everything {
 
 #[async_trait]
 impl AutoDelete for Everything {
+    fn new_chats(&self) -> bool {
+        true
+    }
+
     async fn set_auto_delete(&self, _: &str, _: &str, _: i32) -> Result<()> {
         Err(no())
     }
@@ -796,6 +965,12 @@ impl Search for Everything {
     async fn chat_members(&self, _: &str, _: &str, _: &str) -> Result<Vec<Sender>> {
         Err(no())
     }
+    fn search_filters(&self) -> bool {
+        true
+    }
+    fn public_posts(&self) -> bool {
+        true
+    }
 }
 
 #[async_trait]
@@ -805,6 +980,9 @@ impl Jump for Everything {
     }
     async fn messages_after(&self, _: &str, _: &str, _: &str) -> Result<Vec<Message>> {
         Err(no())
+    }
+    fn by_date(&self) -> bool {
+        true
     }
 }
 
@@ -820,6 +998,88 @@ impl Polls for Everything {
         Err(no())
     }
     async fn stop_poll(&self, _: &str, _: &str, _: &str) -> Result<()> {
+        Err(no())
+    }
+    fn open_polls(&self) -> bool {
+        true
+    }
+    fn poll_photos(&self) -> bool {
+        true
+    }
+}
+
+#[async_trait]
+impl Bots for Everything {
+    async fn press_button(&self, _: &str, _: &str, _: &str, _: &str) -> Result<ButtonAnswer> {
+        Err(no())
+    }
+    async fn bot_menu(&self, _: &str, _: &str) -> Result<BotMenu> {
+        Err(no())
+    }
+    async fn chat_keyboard(&self, _: &str, _: &str) -> Result<Option<ChatKeyboard>> {
+        Err(no())
+    }
+    async fn start_bot(&self, _: &str, _: &str, _: &str) -> Result<Message> {
+        Err(no())
+    }
+}
+
+#[async_trait]
+impl Readers for Everything {
+    async fn read_by(&self, _: &str, _: &str, _: &str) -> Result<ReadBy> {
+        Err(no())
+    }
+}
+
+#[async_trait]
+impl Stars for Everything {
+    async fn set_starred(&self, _: &str, _: &str, _: &str, _: bool) -> Result<()> {
+        Err(no())
+    }
+    async fn starred(&self, _: &str) -> Result<Vec<FoundMessage>> {
+        Err(no())
+    }
+}
+
+#[async_trait]
+impl LinkCards for Everything {
+    async fn link_card(
+        &self,
+        _: &str,
+        _: &str,
+        _: &str,
+        _: &LinkCard,
+    ) -> Result<Option<LinkPreview>> {
+        Err(no())
+    }
+    fn layouts(&self) -> bool {
+        true
+    }
+}
+
+#[async_trait]
+impl Checklists for Everything {
+    async fn mark_task(&self, _: &str, _: &str, _: &str, _: i32, _: bool) -> Result<()> {
+        Err(no())
+    }
+    async fn add_task(&self, _: &str, _: &str, _: &str, _: &str) -> Result<()> {
+        Err(no())
+    }
+}
+
+#[async_trait]
+impl Effects for Everything {
+    async fn message_effects(&self, _: &str) -> Result<Vec<MessageEffect>> {
+        Err(no())
+    }
+    async fn message_effect(&self, _: &str, _: &str) -> Result<MessageEffect> {
+        Err(no())
+    }
+}
+
+#[async_trait]
+impl Articles for Everything {
+    async fn article(&self, _: &str, _: &str) -> Result<Option<Article>> {
         Err(no())
     }
 }
@@ -921,6 +1181,14 @@ impl CustomEmojis for Everything {
     async fn custom_emoji(&self, _: &str, _: &[String]) -> Result<Vec<CustomEmoji>> {
         Err(no())
     }
+
+    fn has_packs(&self) -> bool {
+        true
+    }
+
+    async fn emoji_packs(&self, _: &str, _: &str) -> Result<Vec<EmojiPack>> {
+        Err(no())
+    }
 }
 
 #[async_trait]
@@ -940,6 +1208,55 @@ impl Forums for Everything {
     async fn create_topic(&self, _: &str, _: &str, _: &str) -> Result<TopicInfo> {
         Err(no())
     }
+    fn manages(&self) -> bool {
+        true
+    }
+    fn starts_threads(&self) -> bool {
+        true
+    }
+    async fn start_thread(&self, _: &str, _: &str, _: &NewThread) -> Result<ForumTopic> {
+        Err(no())
+    }
+}
+
+#[async_trait]
+impl MentionsInbox for Everything {
+    async fn mentions_of_me(&self, _: &str, _: Option<&str>) -> Result<NotedPage> {
+        Err(no())
+    }
+    async fn drop_mention(&self, _: &str, _: &str) -> Result<()> {
+        Err(no())
+    }
+}
+
+#[async_trait]
+impl KeptMessages for Everything {
+    async fn kept_messages(&self, _: &str, _: Option<&str>) -> Result<NotedPage> {
+        Err(no())
+    }
+    async fn keep_message(&self, _: &str, _: &str, _: &str, _: bool) -> Result<()> {
+        Err(no())
+    }
+}
+
+#[async_trait]
+impl PersonNotes for Everything {
+    async fn person_note(&self, _: &str, _: &str) -> Result<String> {
+        Err(no())
+    }
+    async fn set_person_note(&self, _: &str, _: &str, _: &str) -> Result<()> {
+        Err(no())
+    }
+}
+
+#[async_trait]
+impl GroupEvents for Everything {
+    async fn group_events(&self, _: &str, _: &str) -> Result<Vec<PlannedEvent>> {
+        Err(no())
+    }
+    async fn join_event(&self, _: &str, _: &str, _: &str, _: bool) -> Result<()> {
+        Err(no())
+    }
 }
 
 #[async_trait]
@@ -957,6 +1274,9 @@ impl Comments for Everything {
 
 #[async_trait]
 impl Joining for Everything {
+    fn link_hosts(&self) -> &'static [&'static str] {
+        &["everything.example"]
+    }
     async fn membership(&self, _: &str, _: &str) -> Result<Membership> {
         Err(no())
     }
@@ -977,6 +1297,9 @@ impl Joining for Everything {
     }
     async fn add_member(&self, _: &str, _: &str, _: &str) -> Result<()> {
         Err(no())
+    }
+    fn makes_channels(&self) -> bool {
+        true
     }
 }
 
@@ -1172,6 +1495,13 @@ impl OwnPhotos for Everything {
 }
 
 #[async_trait]
+impl PhoneBook for Everything {
+    async fn phone_book(&self, _: &str) -> Result<Vec<ContactMatch>> {
+        Err(no())
+    }
+}
+
+#[async_trait]
 impl SimCards for Everything {
     async fn sim_cards(&self, _: &str, _: &str) -> Result<Vec<crm_chat_core::SimCard>> {
         Err(no())
@@ -1209,6 +1539,16 @@ impl SpeechToText for Everything {
 }
 
 #[async_trait]
+impl OwnNames for Everything {
+    async fn own_name_in(&self, _: &str, _: &str) -> Result<String> {
+        Err(no())
+    }
+    async fn set_own_name_in(&self, _: &str, _: &str, _: &str) -> Result<()> {
+        Err(no())
+    }
+}
+
+#[async_trait]
 impl WriteRules for Everything {
     async fn write_rule(&self, _: &str, _: &str) -> Result<WriteRule> {
         Err(no())
@@ -1220,10 +1560,179 @@ impl Moderation for Everything {
     async fn set_role(&self, _: &str, _: &str, _: &str, _: Role) -> Result<()> {
         Err(no())
     }
+    async fn group_rules(&self, _: &str, _: &str) -> Result<GroupRules> {
+        Err(no())
+    }
     async fn set_refused(&self, _: &str, _: &str, _: &[MemberRight]) -> Result<()> {
         Err(no())
     }
     async fn set_slow_mode(&self, _: &str, _: &str, _: i32) -> Result<()> {
+        Err(no())
+    }
+}
+
+#[async_trait]
+impl Unseen for Everything {
+    fn unseen_kinds(&self) -> &'static [UnseenKind] {
+        &UnseenKind::ALL
+    }
+    async fn unseen(&self, _: &str, _: &str, _: UnseenKind) -> Result<Vec<String>> {
+        Err(no())
+    }
+    async fn see_all(&self, _: &str, _: &str, _: UnseenKind) -> Result<()> {
+        Err(no())
+    }
+}
+
+#[async_trait]
+impl NamePeople for Everything {
+    async fn mentionable(&self, _: &str, _: &str, _: &str) -> Result<Vec<Mentionable>> {
+        Err(no())
+    }
+}
+
+#[async_trait]
+impl Hashtags for Everything {
+    async fn hashtags(&self, _: &str, _: &str) -> Result<Vec<String>> {
+        Err(no())
+    }
+}
+
+#[async_trait]
+impl WhoReacted for Everything {
+    async fn who_reacted(
+        &self,
+        _: &str,
+        _: &str,
+        _: &str,
+        _: Option<&str>,
+        _: Option<&str>,
+    ) -> Result<ReactorPage> {
+        Err(no())
+    }
+}
+
+#[async_trait]
+impl QuickReaction for Everything {
+    async fn quick_reaction(&self, _: &str) -> Result<String> {
+        Err(no())
+    }
+    async fn set_quick_reaction(&self, _: &str, _: &str) -> Result<()> {
+        Err(no())
+    }
+}
+
+#[async_trait]
+impl Streaming for Everything {
+    async fn file_piece(&self, _: &str, _: i32, _: u64, _: u64) -> Result<FilePiece> {
+        Err(no())
+    }
+}
+
+#[async_trait]
+impl Gifs for Everything {
+    async fn saved_gifs(&self, _: &str) -> Result<Vec<GifItem>> {
+        Err(no())
+    }
+    async fn save_gif(&self, _: &str, _: &str, _: &str) -> Result<()> {
+        Err(no())
+    }
+    async fn unsave_gif(&self, _: &str, _: &GifItem) -> Result<()> {
+        Err(no())
+    }
+    async fn search_gifs(&self, _: &str, _: &str, _: Option<&str>) -> Result<GifPage> {
+        Err(no())
+    }
+    async fn send_gif(
+        &self,
+        _: &str,
+        _: &str,
+        _: &GifItem,
+        _: Option<&str>,
+        _: &SendOptions,
+    ) -> Result<Message> {
+        Err(no())
+    }
+}
+
+#[async_trait]
+impl Members for Everything {
+    async fn members(
+        &self,
+        _: &str,
+        _: &str,
+        _: MemberFilter,
+        _: &str,
+        _: Option<&str>,
+    ) -> Result<Roster> {
+        Err(no())
+    }
+    async fn own_role(&self, _: &str, _: &str) -> Result<Role> {
+        Err(no())
+    }
+}
+
+#[async_trait]
+impl EditChat for Everything {
+    async fn set_title(&self, _: &str, _: &str, _: &str) -> Result<()> {
+        Err(no())
+    }
+    async fn edit_rule(&self, _: &str, _: &str) -> Result<EditRule> {
+        Err(no())
+    }
+}
+
+#[async_trait]
+impl InviteLinks for Everything {
+    async fn invite_links(&self, _: &str, _: &str) -> Result<Vec<InviteLink>> {
+        Err(no())
+    }
+    async fn make_link(&self, _: &str, _: &str, _: &LinkRules) -> Result<InviteLink> {
+        Err(no())
+    }
+    async fn change_link(&self, _: &str, _: &str, _: &str, _: &LinkRules) -> Result<InviteLink> {
+        Err(no())
+    }
+    async fn end_link(&self, _: &str, _: &str, _: &str) -> Result<()> {
+        Err(no())
+    }
+    async fn join_asks(&self, _: &str, _: &str) -> Result<Vec<JoinAsk>> {
+        Err(no())
+    }
+    async fn answer_ask(&self, _: &str, _: &str, _: &str, _: bool) -> Result<()> {
+        Err(no())
+    }
+}
+
+#[async_trait]
+impl ClearHistory for Everything {
+    async fn clear_rule(&self, _: &str, _: &str) -> Result<ClearRule> {
+        Err(no())
+    }
+    async fn clear_history(&self, _: &str, _: &str, _: i64, _: i64, _: bool) -> Result<()> {
+        Err(no())
+    }
+}
+
+#[async_trait]
+impl EditFolders for Everything {
+    async fn folder_rules(&self, _: &str, _: i32) -> Result<FolderRules> {
+        Err(no())
+    }
+    async fn save_folder(&self, _: &str, _: Option<i32>, _: &FolderRules) -> Result<i32> {
+        Err(no())
+    }
+    async fn delete_folder(&self, _: &str, _: i32) -> Result<()> {
+        Err(no())
+    }
+    async fn order_folders(&self, _: &str, _: &[i32]) -> Result<()> {
+        Err(no())
+    }
+}
+
+#[async_trait]
+impl Related for Everything {
+    async fn common_groups(&self, _: &str, _: &str, _: Option<&str>) -> Result<NamedChats> {
         Err(no())
     }
 }

@@ -115,7 +115,7 @@ impl Setup {
         self
     }
 
-    async fn messages(&self, chat: &str) -> Vec<Message> {
+    pub async fn messages(&self, chat: &str) -> Vec<Message> {
         self.network
             .messages("a", &format!("a:{chat}"), None)
             .await
@@ -280,6 +280,7 @@ async fn a_failure_on_the_phone_is_said() {
     failed.status = Some(wire::Status {
         status: 8,
         error: "No signal".into(),
+        ..Default::default()
     });
     setup.fake.text(failed);
     let all = setup
@@ -450,7 +451,9 @@ async fn chats_are_muted_and_archived_on_the_phone() {
     archive.set_archived("a", "a:7", true).await.unwrap();
     let asked: Vec<wire::UpdateConversation> = setup.fake.asked(Action::UpdateConversation);
     assert_eq!((asked[0].action, asked[0].conversation.as_str()), (5, "7"));
-    assert_eq!(asked[1].change.as_ref().unwrap().folder, Some(2));
+    archive.set_archived("a", "a:7", false).await.unwrap();
+    let asked: Vec<wire::UpdateConversation> = setup.fake.asked(Action::UpdateConversation);
+    assert_eq!((asked[1].action, asked[2].action), (4, 3));
 }
 
 #[tokio::test]
@@ -596,7 +599,7 @@ async fn who_a_conversation_is_with_is_blocked_and_it_is_deleted_on_the_phone() 
     assert!(deletes.delete_chat("a", "a:7", true).await.is_err());
     deletes.delete_chat("a", "a:7", false).await.unwrap();
     let asked: Vec<wire::UpdateConversation> = setup.fake.asked(Action::UpdateConversation);
-    assert_eq!((asked[2].action, &asked[2].change), (1, &None));
+    assert_eq!(asked[2].action, 1);
     let about = asked[2].about.as_ref().unwrap();
     assert_eq!(about.number.as_deref(), Some("+15550101"));
     assert!(setup.network.chat_previews("a").await.unwrap().is_empty());
@@ -743,6 +746,59 @@ async fn contacts_are_found_by_name_and_number_and_written_to() {
         (rows[0].id.as_str(), rows[0].title.as_str()),
         (chat.as_str(), "Dan")
     );
+}
+
+#[tokio::test]
+async fn the_phones_contacts_are_handed_over_and_their_changes_follow() {
+    let setup = with_contacts().await;
+    let book = setup.network.address_book().expect("phoneBook");
+    let mut bob = contact("c3", "3b", "Bob Baker", "+15550103");
+    let found = book.phone_book("a").await.unwrap();
+    let ann = found.iter().find(|one| one.person.name == "Ann").unwrap();
+    assert_eq!(ann.by, "+15550101");
+    assert_eq!(ann.person.chat_id.as_deref(), Some("a:7"));
+    assert_eq!(ann.person.relation, crm_chat_core::Relation::Friend);
+    let told = || async {
+        until("the word on it", || async {
+            let events = setup.network.updates("a", false).await.ok()?;
+            let said = |event: &LiveEvent| matches!(event, LiveEvent::Contacts);
+            events.iter().any(said).then_some(())
+        })
+        .await;
+    };
+    told().await;
+
+    // Ann is named anew, Bob has a second number, Cora is gone.
+    setup.fake.knows(vec![
+        contact("c2", "2", "Ann Miller", "+15550101"),
+        contact("c3", "3", "Bob Baker", "+15550102"),
+        std::mem::take(&mut bob),
+    ]);
+    let changed = || wire::Update {
+        alert: Some(wire::Alert { kind: 17 }),
+        ..Default::default()
+    };
+    setup.fake.update(changed());
+    told().await;
+    let found = book.phone_book("a").await.unwrap();
+    let names: Vec<&str> = found.iter().map(|one| one.person.name.as_str()).collect();
+    assert_eq!(names, ["Ann Miller", "Bob Baker", "Bob Baker"]);
+    assert_eq!(found[1].person.phones, ["+15550102", "+15550103"]);
+    let rows = setup.network.chat_previews("a").await.unwrap();
+    assert_eq!(rows[0].title, "Ann Miller");
+
+    // Ann is no contact any more, but still someone with a chat.
+    setup
+        .fake
+        .knows(vec![contact("c3", "3", "Bob Baker", "+15550102")]);
+    setup.fake.update(changed());
+    told().await;
+    let rows = setup.network.chat_previews("a").await.unwrap();
+    assert_eq!(rows[0].title, "+15550101");
+    let found = book.phone_book("a").await.unwrap();
+    assert_eq!(found.len(), 2);
+    assert_eq!(found[1].by, "+15550101");
+    assert_eq!(found[1].person.relation, crm_chat_core::Relation::None);
 }
 
 #[tokio::test]
@@ -902,5 +958,6 @@ pub(crate) async fn document(setup: &Setup, caption: &str) -> Upload {
         performer: String::new(),
         reply_to: None,
         options: SendOptions::default(),
+        spoiler: false,
     }
 }

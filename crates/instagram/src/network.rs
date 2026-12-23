@@ -138,6 +138,10 @@ impl Network for Accounts {
         crm_chat_core::Network::Instagram
     }
 
+    fn any_reaction(&self) -> bool {
+        true
+    }
+
     async fn restore(&self) -> Result<Vec<Account>> {
         Ok(Accounts::restore(self).await?)
     }
@@ -651,6 +655,10 @@ impl Requests for Accounts {
 #[cfg_attr(not(target_os = "emscripten"), crm_chat_network::async_trait)]
 #[cfg_attr(target_os = "emscripten", crm_chat_network::async_trait(?Send))]
 impl People for Accounts {
+    fn blocks(&self) -> bool {
+        false
+    }
+
     async fn find_people(&self, id: &str, query: &str) -> Result<Vec<Person>> {
         Ok(Accounts::find_people(self, id, query).await?)
     }
@@ -825,7 +833,8 @@ mod tests {
                 "profilePhotos",
                 "groupMembers",
                 "stories",
-                "posts"
+                "posts",
+                "anyReaction"
             ]
         );
         for name in [

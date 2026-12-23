@@ -27,8 +27,8 @@ use std::path::PathBuf;
 use std::time::Duration;
 
 use crm_chat_whatsapp::{
-    qr, Chat, ChatKind, Connection, LoginStep, Media, MediaKind, Message, Options, Receipt, Update,
-    WhatsApp,
+    qr, Chat, ChatKind, Connection, LoginStep, Media, MediaKind, Message, Options, Receipt,
+    Showing, Update, WhatsApp,
 };
 use tokio::io::AsyncBufReadExt;
 use tokio::time::Instant;
@@ -231,7 +231,7 @@ impl Cli {
             Some("send") => {
                 let chat = self.chat_id(words.get(1))?;
                 let message = wa
-                    .send_text(&chat, &rest(2), None)
+                    .send_text(&chat, &rest(2), None, None)
                     .await
                     .map_err(|error| error.to_string())?;
                 println!("sent {}", message.id);
@@ -240,7 +240,7 @@ impl Cli {
                 let chat = self.chat_id(words.get(1))?;
                 let to = words.get(2).ok_or("which message?")?;
                 let message = wa
-                    .send_text(&chat, &rest(3), Some(to))
+                    .send_text(&chat, &rest(3), Some(to), None)
                     .await
                     .map_err(|error| error.to_string())?;
                 println!("sent {}", message.id);
@@ -261,7 +261,13 @@ impl Cli {
                 let path = PathBuf::from(words.get(2).ok_or("which file?")?);
                 let caption = rest(3);
                 let sent = match kind {
-                    "photo" => wa.send_photo(&chat, &path, &caption, None).await,
+                    "photo" => {
+                        let showing = Showing {
+                            caption: &caption,
+                            ..Showing::default()
+                        };
+                        wa.send_photo(&chat, &path, &showing).await
+                    }
                     "file" => wa.send_file(&chat, &path, &caption, None).await,
                     _ => wa.send_voice(&chat, &path, Vec::new(), None).await,
                 }
@@ -338,7 +344,23 @@ fn print_update(update: &Update) {
             chat_id,
             message_id,
             text,
+            ..
         } => println!("[{chat_id}] {message_id} edited: {text}"),
+        Update::Played {
+            chat_id,
+            message_ids,
+        } => println!("[{chat_id}] played: {}", message_ids.join(", ")),
+        Update::Rules { chat_id } => println!("[{chat_id}] what may be written changed"),
+        Update::Pinned {
+            chat_id,
+            message_id,
+            pinned,
+        } => println!("[{chat_id}] {message_id} pinned: {pinned}"),
+        Update::Starred {
+            chat_id,
+            message_id,
+            starred,
+        } => println!("[{chat_id}] {message_id} starred: {starred}"),
         Update::Poll {
             chat_id,
             message_id,

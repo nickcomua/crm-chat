@@ -18,10 +18,12 @@ use std::path::PathBuf;
 use async_trait::async_trait;
 use crm_chat_core::{
     Activity, AuthStep, BackupCheck, BackupMethod, BackupState, Chat, ChatPreview, ChatProfile,
-    CommentThread, Contact, CustomEmoji, ForumTopic, Forward, ForwardTarget, FoundChat,
-    FoundMessage, Joined, LinkTarget, LivePoint, LiveShare, Membership, Message, MessageDetails,
-    NewLocation, NewPoll, Presence, SavedTopic, Schedule, SendOptions, Sender, SharedCount,
-    SharedKind, SharedPage, SimCard, StickerItem, StickerPack, TopicInfo, TopicPage, Translation, Upload,
+    CommentThread, Contact, CustomEmoji, EmojiPack, ForumTopic, Forward, ForwardHow, ForwardTarget,
+    FoundChat, FoundMessage, FoundPage, Joined, LinkTarget, LivePoint, LiveShare, Membership,
+    Message, MessageDetails, NewLocation, NewPoll, NewThread, NoticeLevel, OwnStatus, PeoplePage,
+    PersonAt, Presence, SavedTopic, Schedule, SearchQuery, SendOptions, Sender, SharedCount,
+    SharedKind, SharedPage, SimCard, StatusKind, StickerItem, StickerPack, TopicIcon, TopicInfo,
+    TopicPage, Translation, Upload,
 };
 
 use crate::{Error, MaybeSendSync, Result};
@@ -39,6 +41,32 @@ pub trait Edits: MaybeSendSync {
         message: &str,
         text: &str,
     ) -> Result<Message>;
+
+    /// Puts another picture or file in a sent message, with the words
+    /// `upload.caption` under it; answers the message as it is now. A
+    /// message says whether it can be done
+    /// ([`MessageActions::can_replace`](crm_chat_core::MessageActions)).
+    async fn replace_media(
+        &self,
+        id: &str,
+        chat_id: &str,
+        message: &str,
+        upload: Upload,
+    ) -> Result<Message> {
+        let _ = (id, chat_id, message, upload);
+        Err(Error::unsupported("replaceMedia"))
+    }
+
+    /// Whether [`edit_message`](Self::edit_message) also takes a photo, a
+    /// video or a file, whose caption it changes (`editCaption`).
+    fn captions(&self) -> bool {
+        false
+    }
+
+    /// Whether [`replace_media`](Self::replace_media) does (`replaceMedia`).
+    fn replaces_media(&self) -> bool {
+        false
+    }
 }
 
 /// Deleting messages (`delete`).
@@ -68,6 +96,13 @@ pub trait DeleteChats: MaybeSendSync {
     /// Deletes the chat's history here (and for the other side with
     /// `revoke`), or leaves a group or channel.
     async fn delete_chat(&self, id: &str, chat_id: &str, revoke: bool) -> Result<()>;
+
+    /// The deleted messages are gone for this account. `false`: the network
+    /// only takes the chat off the list, and the next message brings it back
+    /// with all of them (Discord closes the DM).
+    fn forgets_history(&self) -> bool {
+        true
+    }
 }
 
 /// Forwarding messages, and opening a forward's origin (`forward`).
@@ -81,6 +116,36 @@ pub trait Forwards: MaybeSendSync {
         message_ids: &[String],
         to_chat_id: &str,
     ) -> Result<Vec<Message>>;
+
+    /// Forwards as `how` says. Only what
+    /// [`hides_sender`](Self::hides_sender) and
+    /// [`hides_caption`](Self::hides_caption) allow can be asked.
+    async fn forward_how(
+        &self,
+        id: &str,
+        from_chat_id: &str,
+        message_ids: &[String],
+        to_chat_id: &str,
+        how: &ForwardHow,
+    ) -> Result<Vec<Message>> {
+        if how.hide_sender || how.hide_caption {
+            return Err(Error::unsupported("hideForwardSender"));
+        }
+        self.forward_messages(id, from_chat_id, message_ids, to_chat_id)
+            .await
+    }
+
+    /// Whether a forward can leave out whose the message was
+    /// (`hideForwardSender`).
+    fn hides_sender(&self) -> bool {
+        false
+    }
+
+    /// Whether it can then leave out the words under a picture too
+    /// (`hideForwardCaption`).
+    fn hides_caption(&self) -> bool {
+        false
+    }
 
     /// Whether the network itself forwards this message. One it refuses (its
     /// chat protects its content, it was sent to be seen once) is still the
@@ -138,6 +203,28 @@ pub trait OnlineStatus: MaybeSendSync {
     /// does.
     async fn set_online(&self, id: &str, online: bool) -> Result<()>;
 
+    /// What a private chat's user says they do, in a line; "" for nothing.
+    async fn status_text(&self, id: &str, chat_id: &str) -> Result<String> {
+        let _ = (id, chat_id);
+        Ok(String::new())
+    }
+
+    /// What the account can choose to be shown as (`ownStatus`); none where
+    /// it only is there or not.
+    fn statuses(&self) -> &'static [StatusKind] {
+        &[]
+    }
+
+    async fn own_status(&self, id: &str) -> Result<OwnStatus> {
+        let _ = id;
+        Err(Error::unsupported("a status of one's own"))
+    }
+
+    async fn set_own_status(&self, id: &str, status: &OwnStatus) -> Result<()> {
+        let _ = (id, status);
+        Err(Error::unsupported("a status of one's own"))
+    }
+
     /// The network keeps a list of people who never see this account online
     /// ([`hide_online`](Self::hide_online), `hideOnline`). By default its
     /// online status is one for everybody.
@@ -167,6 +254,63 @@ pub trait MessagePins: MaybeSendSync {
         message: &str,
         pinned: bool,
     ) -> Result<()>;
+
+    /// A chat's pinned messages, newest first, a page at a time. By default
+    /// the one [`pinned_message`](Self::pinned_message) knows.
+    async fn pinned_messages(
+        &self,
+        id: &str,
+        chat_id: &str,
+        from: Option<&str>,
+    ) -> Result<SharedPage> {
+        let messages = match from {
+            Some(_) => Vec::new(),
+            None => self
+                .pinned_message(id, chat_id)
+                .await?
+                .into_iter()
+                .collect(),
+        };
+        Ok(SharedPage {
+            messages,
+            next: None,
+        })
+    }
+
+    /// Takes every pin off. By default one by one.
+    async fn unpin_all(&self, id: &str, chat_id: &str) -> Result<()> {
+        // Each page is asked anew: what was on it is no longer pinned.
+        for _ in 0..100 {
+            let page = self.pinned_messages(id, chat_id, None).await?;
+            if page.messages.is_empty() {
+                break;
+            }
+            for message in &page.messages {
+                self.set_message_pinned(id, chat_id, &message.id, false)
+                    .await?;
+            }
+        }
+        Ok(())
+    }
+
+    /// Pins a message and tells the members with a notification, which
+    /// [`set_message_pinned`](Self::set_message_pinned) does without. By
+    /// default unsupported.
+    async fn pin_with_notice(&self, id: &str, chat_id: &str, message: &str) -> Result<()> {
+        let _ = (id, chat_id, message);
+        Err(Error::unsupported("pinNotice"))
+    }
+
+    /// Whether a chat can have several pinned messages, and
+    /// [`pinned_messages`](Self::pinned_messages) lists them (`manyPins`).
+    fn many_pins(&self) -> bool {
+        false
+    }
+
+    /// Whether [`pin_with_notice`](Self::pin_with_notice) does (`pinNotice`).
+    fn pin_notice(&self) -> bool {
+        false
+    }
 }
 
 /// Pinned chats in the chat list (`pinChats`).
@@ -177,6 +321,19 @@ pub trait PinChats: MaybeSendSync {
     /// Archive with `archived`.
     async fn set_pinned(&self, id: &str, chat_id: &str, pinned: bool, archived: bool)
         -> Result<()>;
+
+    /// Whether [`order_pinned`](Self::order_pinned) works (`orderPins`). By
+    /// default it does not.
+    fn orders(&self) -> bool {
+        false
+    }
+
+    /// Puts the pinned chats of a list in this order, first first: all of
+    /// them.
+    async fn order_pinned(&self, id: &str, chat_ids: &[String], archived: bool) -> Result<()> {
+        let _ = (id, chat_ids, archived);
+        Err(Error::unsupported("orderPins"))
+    }
 }
 
 /// The Archive (`archive`).
@@ -190,7 +347,37 @@ pub trait Archive: MaybeSendSync {
 #[cfg_attr(not(target_os = "emscripten"), async_trait)]
 #[cfg_attr(target_os = "emscripten", async_trait(?Send))]
 pub trait Mute: MaybeSendSync {
+    /// For good, or until it is unmuted. A topic of a forum has its own
+    /// where [`levels`](Self::levels) are.
     async fn set_muted(&self, id: &str, chat_id: &str, muted: bool) -> Result<()>;
+
+    /// Whether a mute can end by itself (`muteFor`).
+    fn for_a_time(&self) -> bool {
+        false
+    }
+
+    /// Mutes the chat for so many seconds from now.
+    async fn mute_for(&self, id: &str, chat_id: &str, seconds: u32) -> Result<()> {
+        let _ = (id, chat_id, seconds);
+        Err(Error::unsupported("muting for a time"))
+    }
+
+    /// What a chat can be set to tell of (`noticeLevels`); none where it is
+    /// all or nothing.
+    fn levels(&self) -> &'static [NoticeLevel] {
+        &[]
+    }
+
+    /// What the chat (or a forum's topic) tells of now.
+    async fn notice_level(&self, id: &str, chat_id: &str) -> Result<NoticeLevel> {
+        let _ = (id, chat_id);
+        Err(Error::unsupported("what a chat tells of"))
+    }
+
+    async fn set_notice_level(&self, id: &str, chat_id: &str, level: NoticeLevel) -> Result<()> {
+        let _ = (id, chat_id, level);
+        Err(Error::unsupported("what a chat tells of"))
+    }
 }
 
 /// Marking a whole chat read or unread (`markUnread`).
@@ -208,6 +395,29 @@ pub trait MarkUnread: MaybeSendSync {
 pub trait AutoDelete: MaybeSendSync {
     /// After how many seconds new messages go; 0 turns it off.
     async fn set_auto_delete(&self, id: &str, chat_id: &str, seconds: i32) -> Result<()>;
+
+    /// The times the person chooses among, in seconds, besides "off": by
+    /// default Telegram's day, week and month.
+    fn auto_delete_times(&self) -> &'static [i32] {
+        &[86_400, 604_800, 2_678_400]
+    }
+
+    /// The account has a timer its new chats start with (`newChatTimer`).
+    fn new_chats(&self) -> bool {
+        false
+    }
+
+    /// That timer in seconds; 0 when it is off.
+    async fn new_chat_timer(&self, id: &str) -> Result<i32> {
+        let _ = id;
+        Err(Error::unsupported(crate::vocabulary::NEW_CHAT_TIMER))
+    }
+
+    /// Changes it; answers it as it is then.
+    async fn set_new_chat_timer(&self, id: &str, seconds: i32) -> Result<i32> {
+        let _ = (id, seconds);
+        Err(Error::unsupported(crate::vocabulary::NEW_CHAT_TIMER))
+    }
 }
 
 /// Whether `text` holds `wanted`, whatever the case of either: for search
@@ -271,6 +481,26 @@ pub trait Search: MaybeSendSync {
 
     /// A group's members whose name matches, for "from" in search.
     async fn chat_members(&self, id: &str, chat_id: &str, query: &str) -> Result<Vec<Sender>>;
+
+    /// Messages by words, kind, sender and date, a page at a time, to the
+    /// last one there is.
+    async fn find_messages(&self, id: &str, query: &SearchQuery) -> Result<FoundPage> {
+        let _ = (id, query);
+        Err(Error::unsupported("searchFilters"))
+    }
+
+    /// Whether [`find_messages`](Self::find_messages) does
+    /// (`searchFilters`).
+    fn search_filters(&self) -> bool {
+        false
+    }
+
+    /// Whether it finds posts of public channels the account is not in
+    /// (`publicPosts`). Never spends money: when only a paid search is left,
+    /// [`FoundPage::refusal`] says so.
+    fn public_posts(&self) -> bool {
+        false
+    }
 }
 
 /// Opening history at a message rather than at the newest (`jump`): a
@@ -282,6 +512,19 @@ pub trait Jump: MaybeSendSync {
         -> Result<Vec<Message>>;
 
     async fn messages_after(&self, id: &str, chat_id: &str, after: &str) -> Result<Vec<Message>>;
+
+    /// The first message of a day, for a calendar: the first at or after
+    /// `date` (Unix seconds), else the last before it; `None` in an empty
+    /// chat.
+    async fn message_at(&self, id: &str, chat_id: &str, date: i32) -> Result<Option<String>> {
+        let _ = (id, chat_id, date);
+        Err(Error::unsupported("jumpToDate"))
+    }
+
+    /// Whether [`message_at`](Self::message_at) does (`jumpToDate`).
+    fn by_date(&self) -> bool {
+        false
+    }
 }
 
 /// Polls and quizzes (`polls`).
@@ -325,6 +568,56 @@ pub trait Polls: MaybeSendSync {
     ) -> Result<Vec<String>>;
 
     async fn stop_poll(&self, id: &str, chat_id: &str, message: &str) -> Result<()>;
+
+    /// Who chose an option and when, a page at a time. By default everyone
+    /// [`poll_voters`](Self::poll_voters) names.
+    async fn poll_voters_page(
+        &self,
+        id: &str,
+        chat_id: &str,
+        message: &str,
+        option_id: i32,
+        from: Option<&str>,
+    ) -> Result<PeoplePage> {
+        if from.is_some() {
+            return Ok(PeoplePage::default());
+        }
+        let names = self.poll_voters(id, chat_id, message, option_id).await?;
+        let person = |name| PersonAt {
+            who: Sender {
+                id: String::new(),
+                name,
+            },
+            at: 0,
+        };
+        Ok(PeoplePage {
+            people: names.into_iter().map(person).collect(),
+            next: None,
+        })
+    }
+
+    /// Adds an option to a poll that takes them
+    /// ([`Poll::can_add`](crm_chat_core::Poll::can_add)).
+    async fn add_poll_option(
+        &self,
+        id: &str,
+        chat_id: &str,
+        message: &str,
+        text: &str,
+    ) -> Result<()> {
+        let _ = (id, chat_id, message, text);
+        Err(Error::unsupported("openPolls"))
+    }
+
+    /// Whether a poll can take options from those who vote (`openPolls`).
+    fn open_polls(&self) -> bool {
+        false
+    }
+
+    /// Whether a poll and its options can have pictures (`pollPhotos`).
+    fn poll_photos(&self) -> bool {
+        false
+    }
 }
 
 /// Sending a location or a venue (`locations`). A network without it still
@@ -458,6 +751,21 @@ pub trait Stickers: MaybeSendSync {
         sticker: StickerItem,
         reply_to: Option<&str>,
     ) -> Result<Message>;
+
+    /// [`send_sticker`](Self::send_sticker) with the options of any other
+    /// message (silent, a quote, a reply in another chat). By default they
+    /// are left out.
+    async fn send_sticker_as(
+        &self,
+        id: &str,
+        chat_id: &str,
+        sticker: StickerItem,
+        reply_to: Option<&str>,
+        options: &SendOptions,
+    ) -> Result<Message> {
+        let _ = options;
+        self.send_sticker(id, chat_id, sticker, reply_to).await
+    }
 }
 
 /// Custom emoji in text (`customEmoji`).
@@ -466,6 +774,18 @@ pub trait Stickers: MaybeSendSync {
 pub trait CustomEmojis: MaybeSendSync {
     /// The custom emoji with these ids (`EntityKind::CustomEmoji`).
     async fn custom_emoji(&self, id: &str, ids: &[String]) -> Result<Vec<CustomEmoji>>;
+
+    /// Whether the emoji to write with come in packs (`emojiPacks`).
+    fn has_packs(&self) -> bool {
+        false
+    }
+
+    /// The custom emoji this account can write in the chat, by where they
+    /// are from.
+    async fn emoji_packs(&self, id: &str, chat_id: &str) -> Result<Vec<EmojiPack>> {
+        let _ = (id, chat_id);
+        Err(Error::unsupported("packs of custom emoji"))
+    }
 }
 
 /// Forums: a group's topics (`forums`).
@@ -482,6 +802,83 @@ pub trait Forums: MaybeSendSync {
     async fn make_forum(&self, id: &str, chat_id: &str) -> Result<()>;
 
     async fn create_topic(&self, id: &str, chat_id: &str, name: &str) -> Result<TopicInfo>;
+
+    /// A member may start a thread in a topic, from a message or on its own
+    /// (`startThreads`).
+    fn starts_threads(&self) -> bool {
+        false
+    }
+
+    /// Starts one in the topic `chat_id`; answers it as the list has it.
+    async fn start_thread(
+        &self,
+        id: &str,
+        chat_id: &str,
+        thread: &NewThread,
+    ) -> Result<ForumTopic> {
+        let _ = (id, chat_id, thread);
+        Err(Error::unsupported(crate::vocabulary::START_THREADS))
+    }
+
+    /// Whether topics can be looked after with the calls below
+    /// (`manageTopics`). By default they cannot.
+    fn manages(&self) -> bool {
+        false
+    }
+
+    /// The pictures a topic may have.
+    async fn topic_icons(&self, id: &str) -> Result<Vec<TopicIcon>> {
+        let _ = id;
+        Ok(Vec::new())
+    }
+
+    /// Changes a topic's name, and its picture where `icon` is given (""
+    /// removes it).
+    async fn edit_topic(
+        &self,
+        id: &str,
+        chat_id: &str,
+        topic_id: i32,
+        name: &str,
+        icon: Option<&str>,
+    ) -> Result<()> {
+        let _ = (id, chat_id, topic_id, name, icon);
+        Err(Error::unsupported("manageTopics"))
+    }
+
+    /// Only admins write in a closed topic.
+    async fn set_topic_closed(
+        &self,
+        id: &str,
+        chat_id: &str,
+        topic_id: i32,
+        closed: bool,
+    ) -> Result<()> {
+        let _ = (id, chat_id, topic_id, closed);
+        Err(Error::unsupported("manageTopics"))
+    }
+
+    async fn set_topic_pinned(
+        &self,
+        id: &str,
+        chat_id: &str,
+        topic_id: i32,
+        pinned: bool,
+    ) -> Result<()> {
+        let _ = (id, chat_id, topic_id, pinned);
+        Err(Error::unsupported("manageTopics"))
+    }
+
+    async fn set_topic_muted(
+        &self,
+        id: &str,
+        chat_id: &str,
+        topic_id: i32,
+        muted: bool,
+    ) -> Result<()> {
+        let _ = (id, chat_id, topic_id, muted);
+        Err(Error::unsupported("manageTopics"))
+    }
 }
 
 /// A channel post's comments (`comments`).
@@ -500,10 +897,22 @@ pub trait Comments: MaybeSendSync {
 #[cfg_attr(not(target_os = "emscripten"), async_trait)]
 #[cfg_attr(target_os = "emscripten", async_trait(?Send))]
 pub trait Joining: MaybeSendSync {
+    /// Whether there are channels anyone may look into by their link and
+    /// join (`join`). Without them there are only invites (`invites`).
+    fn public_channels(&self) -> bool {
+        true
+    }
+
     async fn membership(&self, id: &str, chat_id: &str) -> Result<Membership>;
 
     /// What a link in a message opens: a chat, a message, an invite.
     async fn open_link(&self, id: &str, url: &str) -> Result<LinkTarget>;
+
+    /// Where the links [`open_link`](Self::open_link) knows lead: hosts
+    /// (`t.me`), a host with the start of a path where the rest of it is not
+    /// for the app (`discord.com/invite`), and schemes with their colon
+    /// (`tg:`). The page opens every other link outside the app.
+    fn link_hosts(&self) -> &'static [&'static str];
 
     async fn join_chat(&self, id: &str, chat_id: &str) -> Result<Joined>;
 
@@ -518,6 +927,12 @@ pub trait Joining: MaybeSendSync {
         description: &str,
         channel: bool,
     ) -> Result<ChatPreview>;
+
+    /// Whether [`create_chat`](Self::create_chat) makes channels
+    /// (`newChannel`). By default it does not.
+    fn makes_channels(&self) -> bool {
+        false
+    }
 
     /// Adds a user (the network's user id as a string) to a group.
     async fn add_member(&self, id: &str, chat_id: &str, user_id: &str) -> Result<()>;

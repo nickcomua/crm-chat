@@ -62,6 +62,8 @@ pub struct MediaSpec {
     pub data: Option<String>,
     /// View-once: destroyed this many seconds after it is opened.
     pub self_destruct: Option<i32>,
+    /// A video the network keeps in two sizes (`crate::chat_view`).
+    pub qualities: bool,
 }
 
 /// A change to "A elsewhere"'s own marks on a chat.
@@ -198,7 +200,7 @@ impl MockPeer {
 
     /// Sends text (markdown is parsed), maybe without sound.
     pub fn send_text(&self, place: &Place, text: &str, silent: bool) -> Result<String> {
-        let mut content = Content::text(text);
+        let mut content = Content::written(self.network.inner.pose, text);
         content.silent = silent;
         self.post(place, content)
     }
@@ -226,7 +228,10 @@ impl MockPeer {
         self.network.write(|state| {
             self.check_online(state)?;
             let (key, thread) = self.resolve(state, place)?;
-            let content = media_content(state, kind, spec)?;
+            let mut content = media_content(state, kind, spec)?;
+            if spec.qualities {
+                state.make_qualities(&mut content);
+            }
             let file = content.media.as_ref().map_or(0, |m| m.file_id);
             let id = state.post(self.who(), &key, thread, content)?;
             let sha = state
@@ -236,6 +241,35 @@ impl MockPeer {
                 .map(|f| f.sha256.clone())
                 .unwrap_or_default();
             Ok((id.to_string(), sha))
+        })
+    }
+
+    /// Answers the message whose text is `to` (as in `Peer::reply`), or only
+    /// its part `quote`.
+    pub fn reply_to_part(
+        &self,
+        place: &Place,
+        to: &str,
+        quote: Option<String>,
+        text: &str,
+    ) -> Result<String> {
+        self.network.write(|state| {
+            self.check_online(state)?;
+            let (key, thread) = self.resolve(state, place)?;
+            let mut content = Content::written(state.pose, text);
+            content.reply_to = Some(self.find(state, &key, to, false)?);
+            if let Some(part) = quote {
+                let at = to
+                    .find(&part)
+                    .ok_or_else(|| bad(format!("{part:?} is not in the message {to:?}")))?;
+                content.extra.quote = Some(crm_chat_core::Quote {
+                    position: to[..at].encode_utf16().count() as i32,
+                    text: part,
+                });
+            }
+            state
+                .post(self.who(), &key, thread, content)
+                .map(|id| id.to_string())
         })
     }
 
@@ -461,7 +495,7 @@ fn media_content(state: &mut State, kind: MediaKind, spec: &MediaSpec) -> Result
     if kind == MediaKind::Voice {
         media.waveform = (0..32u8).map(|i| (i * 7) % 32).collect();
     }
-    let mut content = Content::text(&spec.caption);
+    let mut content = Content::written(state.pose, &spec.caption);
     media.caption = content.text.clone();
     content.media = Some(media);
     Ok(content)
@@ -523,6 +557,7 @@ impl Peer for MockPeer {
             size: None,
             data: Some(base64::engine::general_purpose::STANDARD.encode(&media.bytes)),
             self_destruct: None,
+            qualities: false,
         };
         Ok(self.send_spec(&Place::from(chat), &spec)?.0)
     }
@@ -539,6 +574,7 @@ impl Peer for MockPeer {
                 size: None,
                 data: Some(base64::engine::general_purpose::STANDARD.encode(&media.bytes)),
                 self_destruct: None,
+                qualities: false,
             })
             .collect();
         self.send_album_specs(&Place::from(chat), &specs)
@@ -578,10 +614,10 @@ impl Peer for MockPeer {
     }
 
     async fn send_poll(&self, chat: &Conversation, poll: &NewPoll) -> Result<String> {
-        self.post(
-            &Place::from(chat),
-            poll_content(poll, &SendOptions::default()),
-        )
+        let content = self
+            .network
+            .write(|state| poll_content(state, poll, &SendOptions::default()))?;
+        self.post(&Place::from(chat), content)
     }
 
     async fn vote(&self, chat: &Conversation, question: &str, option: &str) -> Result<()> {
@@ -614,16 +650,7 @@ impl Peer for MockPeer {
     }
 
     async fn reply(&self, chat: &Conversation, to: &str, text: &str) -> Result<String> {
-        let place = Place::from(chat);
-        self.network.write(|state| {
-            self.check_online(state)?;
-            let (key, thread) = self.resolve(state, &place)?;
-            let mut content = Content::text(text);
-            content.reply_to = Some(self.find(state, &key, to, false)?);
-            state
-                .post(self.who(), &key, thread, content)
-                .map(|id| id.to_string())
-        })
+        self.reply_to_part(&Place::from(chat), to, None, text)
     }
 
     async fn edit(&self, chat: &Conversation, text: &str, new_text: &str) -> Result<()> {

@@ -638,11 +638,7 @@ pub(crate) async fn call(network: &dyn Network, command: &str, a: &Args) -> Resu
                 .presence(&a.id()?, &a.chat()?)
                 .await?,
         ),
-        "set_online" => json(
-            has(n.online_status(), v::PRESENCE)?
-                .set_online(&a.id()?, a.req("online")?)
-                .await?,
-        ),
+        "set_online" => json(n.set_in_use(&a.id()?, a.req("online")?).await?),
         "pinned_message" => json(
             has(n.message_pins(), v::PIN_MESSAGES)?
                 .pinned_message(&a.id()?, &a.chat()?)
@@ -864,11 +860,12 @@ pub(crate) async fn call(network: &dyn Network, command: &str, a: &Args) -> Resu
         ),
         "send_sticker" => json(
             has(n.stickers(), v::STICKERS)?
-                .send_sticker(
+                .send_sticker_as(
                     &a.id()?,
                     &a.chat()?,
                     a.req::<StickerItem>("sticker")?,
                     a.opt::<String>("replyTo")?.as_deref(),
+                    &a.opt::<SendOptions>("options")?.unwrap_or_default(),
                 )
                 .await?,
         ),
@@ -895,11 +892,6 @@ pub(crate) async fn call(network: &dyn Network, command: &str, a: &Args) -> Resu
         "make_forum" => json(
             has(n.forums(), v::FORUMS)?
                 .make_forum(&a.id()?, &a.chat()?)
-                .await?,
-        ),
-        "create_topic" => json(
-            has(n.forums(), v::FORUMS)?
-                .create_topic(&a.id()?, &a.chat()?, &a.req::<String>("name")?)
                 .await?,
         ),
         "comment_thread" => json(
@@ -944,21 +936,6 @@ pub(crate) async fn call(network: &dyn Network, command: &str, a: &Args) -> Resu
         "invite_link" => json(
             has(n.joining(), v::JOIN)?
                 .invite_link(&a.id()?, &a.chat()?)
-                .await?,
-        ),
-        "create_chat" => json(
-            has(n.joining(), v::JOIN)?
-                .create_chat(
-                    &a.id()?,
-                    &a.req::<String>("title")?,
-                    &a.opt::<String>("description")?.unwrap_or_default(),
-                    a.opt::<bool>("channel")? == Some(true),
-                )
-                .await?,
-        ),
-        "add_member" => json(
-            has(n.joining(), v::JOIN)?
-                .add_member(&a.id()?, &a.chat()?, &a.req::<String>("userId")?)
                 .await?,
         ),
         "chat_profile" => json(
@@ -1292,6 +1269,14 @@ pub(crate) struct NetworkFeatures {
     pub(crate) network: &'static str,
     pub(crate) features: Vec<&'static str>,
     pub(crate) capabilities: Vec<&'static str>,
+    /// The times `autoDelete` offers, in seconds.
+    #[serde(rename = "autoDeleteTimes", skip_serializing_if = "<[i32]>::is_empty")]
+    pub(crate) auto_delete_times: &'static [i32],
+    /// The marks its texts take (`Markup::name`).
+    pub(crate) markup: &'static str,
+    /// Where its own links lead (`Joining::link_hosts`).
+    #[serde(rename = "linkHosts", skip_serializing_if = "<[&str]>::is_empty")]
+    pub(crate) link_hosts: &'static [&'static str],
 }
 
 /// What a network can do, read off the trait.
@@ -1301,6 +1286,13 @@ pub(crate) fn features_of(network: &dyn Network) -> NetworkFeatures {
         network: network.network().as_str(),
         features: capabilities.page_features(),
         capabilities: capabilities.names().collect(),
+        auto_delete_times: network
+            .auto_delete()
+            .map_or(&[], |auto| auto.auto_delete_times()),
+        markup: network.markup().name(),
+        link_hosts: network
+            .joining()
+            .map_or(&[], |joining| joining.link_hosts()),
     }
 }
 
@@ -1419,6 +1411,23 @@ mod tests {
         assert!(registry.route("whatsappmessages").is_none());
         assert!(registry.get("discord").is_none());
         assert!(registry.get("whatsapp").is_some());
+    }
+
+    /// A command of WhatsApp's own beside the contract's would never be
+    /// called, and be forgotten when the contract's gains an argument.
+    #[test]
+    fn whatsapp_has_the_contracts_commands_alone() {
+        let real = super::registrations().len();
+        assert!(cfg!(feature = "mock-network") || real > 0);
+        assert!(!include_str!("whatsapp.rs").contains("tauri::command"));
+        assert!(!include_str!("../build.rs").contains("\"whatsapp_"));
+        for command in ["send_message", "set_privacy", "starred", "set_auto_delete"] {
+            let name = format!("whatsapp_{command}");
+            assert_eq!(
+                registry().route(&name).map(|(_, known)| known),
+                Some(command)
+            );
+        }
     }
 
     /// No variable set: the mock as Telegram, and no second one.
@@ -1545,12 +1554,8 @@ mod tests {
         assert_eq!(run(&*discord, "forum_topic", topics), not_in);
         let pinned = json!({ "id": "a", "chatId": "a:1" });
         assert_eq!(run(&*discord, "pinned_message", pinned.clone()), not_in);
-        // Online status and played marks are not Discord's: the page asks
-        // for them quietly.
-        assert_eq!(
-            run(&*discord, "presence", pinned),
-            Err("not on this network: presence".into())
-        );
+        // Who is online is asked of an account that is logged in.
+        assert_eq!(run(&*discord, "presence", pinned), not_in);
         assert_eq!(
             run(&*discord, "network_changed", json!({ "id": "a" })),
             Ok(Value::Null)

@@ -180,7 +180,11 @@ impl WebIdentity {
             };
         }
         if let Some(rest) = ua.split("Mac OS X ").nth(1) {
-            return rest.split([';', ')']).next().unwrap_or("").replace('_', ".");
+            return rest
+                .split([';', ')'])
+                .next()
+                .unwrap_or("")
+                .replace('_', ".");
         }
         if let Some(rest) = ua.split("Android ").nth(1) {
             return rest.split([';', ')']).next().unwrap_or("").to_owned();
@@ -692,7 +696,10 @@ mod identity_tests {
             browser::chrome_user_agent(150, Platform::Windows),
             Vec::new(),
         );
-        assert_eq!((windows.os(), windows.os_version()), ("Windows", "10".into()));
+        assert_eq!(
+            (windows.os(), windows.os_version()),
+            ("Windows", "10".into())
+        );
         let android = WebIdentity::captured(
             "Mozilla/5.0 (Linux; Android 14; Pixel 8 Build/AP2A; wv) AppleWebKit/537.36 (KHTML, like Gecko) Version/4.0 Chrome/158.0.7000.10 Mobile Safari/537.36".into(),
             Vec::new(),
@@ -710,7 +717,8 @@ mod identity_tests {
         assert_eq!(later.uuid, first.uuid);
         let still = HeartbeatSession::at(Some(&later), later.last_used_ms + 60_000);
         assert_eq!(still.uuid, first.uuid);
-        let expired = HeartbeatSession::at(Some(&still), still.last_used_ms + HEARTBEAT_SESSION_TTL_MS);
+        let expired =
+            HeartbeatSession::at(Some(&still), still.last_used_ms + HEARTBEAT_SESSION_TTL_MS);
         assert_ne!(expired.uuid, first.uuid);
         assert_eq!(expired.uuid.len(), 36);
         assert_eq!(&expired.uuid[14..15], "4");

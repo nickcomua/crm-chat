@@ -11,6 +11,10 @@ use crate::{
 pub struct Message {
     pub id: String,
     pub text: String,
+    /// The text as its writer typed it, for changing it, when `text` and
+    /// `entities` do not give it back. The account's own messages only.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub typed: Option<String>,
     /// Telegram's formatting and custom emoji in `text`.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub entities: Vec<Entity>,
@@ -100,6 +104,9 @@ pub struct Message {
     /// The way it went, where the network has more than one.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub carriage: Option<crate::Carriage>,
+    /// Buttons, a card, a checklist, a die, an effect, a long post.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub extras: Option<Box<crate::Extras>>,
     /// Not something somebody wrote but what happened in the chat, shown as
     /// a grey line; its words are in `text` (`service.rs`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -108,6 +115,13 @@ pub struct Message {
     /// "Checklist"); `text` is what it says besides, or the name again.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub unshown: Option<String>,
+    /// How many saw a channel's post; absent where the network does not
+    /// count.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub views: Option<i32>,
+    /// Who wrote a channel's post, where the channel says so.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub author: Option<String>,
 }
 
 /// A message's author. `id` is `user:<id>` or `chat:<id>`; `name` is filled
@@ -128,6 +142,9 @@ pub struct Reply {
     pub chat_id: String,
     pub sender: String,
     pub text: String,
+    /// `text` is only the part of the message that was answered.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub quoted: bool,
 }
 
 /// Who a forwarded message is from. `source` is `user:<id>` or

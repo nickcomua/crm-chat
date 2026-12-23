@@ -25,7 +25,10 @@ const tools = new Map<string, Tool>()
 Object.defineProperty(document, 'modelContext', {
   configurable: true,
   value: {
-    registerTool: (tool: Tool, options?: Readonly<{ signal?: AbortSignal }>) => {
+    registerTool: (
+      tool: Tool,
+      options?: Readonly<{ signal?: AbortSignal }>,
+    ) => {
       const name = tool.name.replace(PREFIX, '')
       tools.set(name, tool)
       options?.signal?.addEventListener('abort', () => tools.delete(name))

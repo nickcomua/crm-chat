@@ -167,24 +167,83 @@ export const FEATURES = [
   'ownPhotos',
   // Seeing and changing this account's own bio.
   'ownBio',
+  // Joining by an invite link, which the app opens itself.
+  'invites',
   // Who is in a group, for its profile.
   'groupMembers',
   // Messages through the phone's carrier (SMS, MMS), allowed by the person.
   'carrierTexts',
   // Which of the phone's SIM cards a chat goes by.
   'simCards',
+  // The contacts of the phone the account is on, for the app's own.
+  'phoneBook',
   // The network's own speech recogniser; the app's own works everywhere.
   'speechToText',
   // What may be written in a chat: only admins, no photos, slow mode.
   'writeRules',
   // Running a group or channel: admins, limits, bans, slow mode.
   'moderation',
+  // New channel.
+  'newChannel',
+  // Who is in a group or channel, with each one's part in it.
+  'members',
+  // The name, description and address of a group or channel.
+  'editChat',
+  // A chat's invite links, and the people asking to come in.
+  'inviteLinks',
+  // Emptying a chat: all of it, or a range of days.
+  'clearHistory',
+  // Making folders and changing them.
+  'editFolders',
+  // Groups in common, similar channels and a note on a person.
+  'related',
+  // The order of the pinned chats.
+  'orderPins',
+  // A forum's topics: making them, and changing each.
+  'manageTopics',
   // Stories, always seen unseen.
   'stories',
   // The posts on someone's profile.
   'posts',
   // Sending a refused message again.
   'resend',
+  // Going to the mentions of the account, and to the reactions to its
+  // messages, that it has not seen: the buttons over the chat.
+  'unseenMentions',
+  'unseenReactions',
+  // Names while "@" is typed, and hashtags written before.
+  'suggestMentions',
+  'hashtags',
+  // Who reacted to a message, one by one.
+  'whoReacted',
+  // The double tap's reaction, kept with the account.
+  'quickReaction',
+  // Any emoji as a reaction, not only those the message's menu lists.
+  'anyReaction',
+  // Videos that play while they are coming.
+  'streaming',
+  // Saved GIFs, and searching for others.
+  'gifs',
+  // Answering a part of a message, and answering in another chat.
+  'quoteReplies',
+  'replyElsewhere',
+  // A mute that ends by itself, and which messages a chat tells of.
+  'muteFor',
+  'noticeLevels',
+  // Custom emoji to write with, by the server they are from.
+  'emojiPacks',
+  // Being shown as away, busy or not there, with a few words.
+  'ownStatus',
+  // Threads anyone may start in a forum's topic.
+  'startThreads',
+  // What the account finds again: mentions of it, messages it kept, its
+  // notes on people, and what a group plans.
+  'mentionsInbox',
+  'keepMessages',
+  'personNotes',
+  'groupEvents',
+  // Another name for oneself in one group.
+  'ownNames',
   // Letting a new device in by the QR code it shows.
   'approveLogin',
   // Where the account is logged in, and ending those logins.
@@ -195,6 +254,8 @@ export const FEATURES = [
   'privacy',
   // The blocked people, as a list.
   'blockedList',
+  // The timer new chats start with.
+  'newChatTimer',
   // What the network's files take on this device, and clearing them.
   'storage',
   // Starting and ending an end-to-end encrypted chat beside the usual one.
@@ -209,11 +270,78 @@ export const FEATURES = [
   'passkeys',
   // A look both people of a chat see.
   'chatThemes',
+  // Putting another picture or file in a sent message.
+  'replaceMedia',
+  // Forwarding without the name of who wrote it.
+  'hideForwardSender',
+  // And without the words under a picture.
+  'hideForwardCaption',
+  // Several pinned messages in a chat, and all of them in a list.
+  'manyPins',
+  // Pinning with a notification to everyone.
+  'pinNotice',
+  // Searching by kind, sender and date, to the last message.
+  'searchFilters',
+  // Posts of public channels the account is not in.
+  'publicPosts',
+  // A chat's calendar: jump to a day.
+  'jumpToDate',
+  // Polls that take options from those who vote.
+  'openPolls',
+  // Pictures in polls.
+  'pollPhotos',
+  // Bots' buttons, keyboards and commands.
+  'bots',
+  // Who has read a message, and when.
+  'readBy',
+  // A star on a message, and the list of those that have one.
+  'starMessages',
+  // The card of a link before sending, and sending without it.
+  'linkCard',
+  // That card big or small, over the text or under it.
+  'linkCardLayout',
+  // Ticking and adding to checklists.
+  'checklists',
+  // Messages with an effect.
+  'messageEffects',
+  // Long posts and pages read in the app.
+  'articles',
+  // A covered photo or video.
+  'mediaCover',
+  // A photo or video to be seen once.
+  'viewOnce',
+  // One that goes some seconds after it is opened.
+  'mediaTimer',
+  // A die, dart or ball thrown by sending its emoji.
+  'dice',
+  // A wait between two messages of a group's plain member.
+  'slowMode',
+  // One member limited, or kept out for good.
+  'limitMembers',
+  // What each admin may do, chosen one by one.
+  'adminRights',
+  // Words beside a member's name.
+  'memberTags',
+  // What a chat's admins did lately.
+  'adminLog',
+  // Several invite links, each with a name, an end and a limit.
+  'manyLinks',
 ] as const
 export const Feature = Schema.Literals(FEATURES)
 export type Feature = typeof Feature.Type
 
 const every: ReadonlyArray<Feature> = FEATURES
+
+/** The marks a network's texts are formatted with, as `Markup` in
+ *  crates/network. */
+export const Markup = Schema.Literals([
+  'plain',
+  'telegram',
+  'whatsapp',
+  'discord',
+  'signal',
+])
+export type Markup = typeof Markup.Type
 
 /**
  * A network's row as the desktop or Android shell reads it off the network's
@@ -223,6 +351,11 @@ const every: ReadonlyArray<Feature> = FEATURES
 export const ReportedFeatures = Schema.Struct({
   network: Network,
   features: Schema.Array(Feature),
+  /** The times Auto-delete offers, in seconds, besides "off". */
+  autoDeleteTimes: Schema.optional(Schema.Array(Schema.Number)),
+  markup: Schema.optional(Markup),
+  /** Where its own links lead: hosts, and schemes with their colon. */
+  linkHosts: Schema.optional(Schema.Array(Schema.String)),
 })
 export type ReportedFeatures = typeof ReportedFeatures.Type
 
@@ -233,27 +366,48 @@ export type ReportedFeatures = typeof ReportedFeatures.Type
  * lands.
  */
 const ownFeatures: Readonly<Record<Network, ReadonlyArray<Feature>>> = {
-  // Telegram has no message requests and no carrier, and is searched as one types. Its people, stories and posts (the
+  // Telegram has no message requests, no stars and no carrier, and is searched as one types. Its people, stories and posts (the
   // stories kept on a profile) go through its trait (crates/telegram/src/people.rs).
   telegram: every.filter(
     feature =>
-      !['requests', 'carrierTexts', 'simCards', 'searchOnEnter'].includes(
-        feature,
-      ),
+      ![
+        'requests',
+        'carrierTexts',
+        'simCards',
+        // Saved Messages are its stars.
+        'starMessages',
+        'phoneBook',
+        'searchOnEnter',
+        // What only Discord has here so far.
+        'muteFor',
+        'noticeLevels',
+        'emojiPacks',
+        'ownStatus',
+        'startThreads',
+        'mentionsInbox',
+        'keepMessages',
+        'personNotes',
+        'ownNames',
+        'groupEvents',
+        // Its reactions are a list of its own.
+        'anyReaction',
+      ].includes(feature),
   ),
   // WhatsApp: voice messages (Opus in Ogg, as the page records them),
   // "Message yourself" as Saved Messages, muting, pinning, archiving and
   // marking chats unread, its sticker lists, deleting chats, groups, people by
   // number, pictures and abouts (its own too) and status updates (crates/whatsapp/src/people.rs).
-  // Next: autoDelete (disappearing messages).
   whatsapp: [
+    'autoDelete',
     'photos',
     'files',
     'polls',
+    'albums',
     'locations',
     'contacts',
     'stickers',
     'voice',
+    'roundVideo',
     'savedMessages',
     'mute',
     'archive',
@@ -271,8 +425,25 @@ const ownFeatures: Readonly<Record<Network, ReadonlyArray<Feature>>> = {
     'profilePhotos',
     'ownPhotos',
     'ownBio',
+    'invites',
     'groupMembers',
+    'writeRules',
+    'moderation',
+    'members',
+    'editChat',
+    'inviteLinks',
+    'clearHistory',
     'stories',
+    'suggestMentions',
+    'anyReaction',
+    'privacy',
+    'blockedList',
+    'newChatTimer',
+    'manyPins',
+    'readBy',
+    'starMessages',
+    'linkCard',
+    'viewOnce',
   ],
   // Instagram: voice messages, pinning, muting, marking chats unread, message
   // requests, deleting (hiding) chats, its groups, people and follows, profile
@@ -294,6 +465,7 @@ const ownFeatures: Readonly<Record<Network, ReadonlyArray<Feature>>> = {
     'groupMembers',
     'stories',
     'posts',
+    'anyReaction',
   ],
   // Messenger: voice messages, archiving, muting, marking chats unread,
   // message requests, deleting chats, people (search, cards, friend
@@ -312,10 +484,13 @@ const ownFeatures: Readonly<Record<Network, ReadonlyArray<Feature>>> = {
     'people',
     'profilePhotos',
     'groupMembers',
+    'anyReaction',
   ],
   // Discord: voice messages (the page's Opus in Ogg, sent as Discord's
   // voice message), its servers' stickers, muting, closing a DM, marking
-  // unread, friends and profile photos. Next: pinChats.
+  // unread, friends and profile photos; GIFs, its servers' emoji, names while
+  // "@" is typed, a quiet server, threads, mentions, kept messages, notes
+  // on people and its servers' events. Next: pinChats.
   discord: [
     'photos',
     'files',
@@ -326,6 +501,7 @@ const ownFeatures: Readonly<Record<Network, ReadonlyArray<Feature>>> = {
     'markUnread',
     'voice',
     'ghost',
+    'presence',
     'search',
     'wholeSearch',
     'searchOnEnter',
@@ -333,8 +509,33 @@ const ownFeatures: Readonly<Record<Network, ReadonlyArray<Feature>>> = {
     'groupAdmin',
     'people',
     'profilePhotos',
+    'ownPhotos',
     'ownBio',
+    'invites',
     'groupMembers',
+    'writeRules',
+    'moderation',
+    'slowMode',
+    'limitMembers',
+    'silent',
+    'requests',
+    'suggestMentions',
+    'whoReacted',
+    'anyReaction',
+    'gifs',
+    'muteFor',
+    'noticeLevels',
+    'emojiPacks',
+    'ownStatus',
+    'startThreads',
+    'mentionsInbox',
+    'keepMessages',
+    'personNotes',
+    'groupEvents',
+    'ownNames',
+    'devices',
+    'ownDetails',
+    'blockedList',
   ],
   // Signal: voice messages, and this account's own bio (its "about").
   // Muting, pinning and archiving stay on the phone.
@@ -347,6 +548,7 @@ const ownFeatures: Readonly<Record<Network, ReadonlyArray<Feature>>> = {
     'profile',
     'ownBio',
     'groupMembers',
+    'anyReaction',
     'resend',
   ],
   // Google Messages: SMS, MMS and RCS through the phone.
@@ -366,6 +568,7 @@ const ownFeatures: Readonly<Record<Network, ReadonlyArray<Feature>>> = {
     'profilePhotos',
     'carrierTexts',
     'simCards',
+    'phoneBook',
     'resend',
   ],
   // Google Chat: text, files, reactions, edits and deletes.
@@ -443,12 +646,85 @@ const featuresOf = (
   reported.find(row => row.network === network)?.features ??
   ownFeatures[network]
 
+const ownMarkup: Partial<Record<Network, Markup>> = {
+  telegram: 'telegram',
+  whatsapp: 'whatsapp',
+  discord: 'discord',
+  signal: 'signal',
+}
+
+/** The marks a network's texts are formatted with. */
+export const markupOf = (
+  network: Network,
+  reported: ReadonlyArray<ReportedFeatures> = [],
+): Markup =>
+  reported.find(row => row.network === network)?.markup ??
+  ownMarkup[network] ??
+  'plain'
+
+const ownLinkHosts: Partial<Record<Network, ReadonlyArray<string>>> = {
+  telegram: ['t.me', 'telegram.me', 'telegram.dog', 'tg:'],
+  whatsapp: ['chat.whatsapp.com', 'wa.me', 'api.whatsapp.com', 'whatsapp:'],
+  discord: [
+    'discord.gg',
+    ...[
+      'discord.com',
+      'discordapp.com',
+      'ptb.discord.com',
+      'canary.discord.com',
+    ].flatMap(host => [`${host}/invite`, `${host}/channels`]),
+  ],
+}
+
+const isWithin = (path: string, start: string): boolean =>
+  path === start || path.startsWith(`${start}/`)
+
+/**
+ * The network whose link this is, which its client opens in the app: a link
+ * to a chat, a person or a post. The client decides what one leads to; the
+ * page opens every other link outside. A host with a path stands for what is
+ * under that path alone.
+ */
+export const networkOfLink = (
+  url: string,
+  reported: ReadonlyArray<ReportedFeatures> = [],
+): Network | undefined => {
+  const [, scheme, host, path] =
+    /^\s*(?:([a-z][a-z\d+.-]*:)(?:\/\/)?)?(?:www\.)?([^/?#\s]*)([^?#\s]*)/i.exec(
+      url,
+    ) ?? []
+  const at = (scheme ?? 'https:').toLowerCase()
+  const leads = /^https?:$/.test(at)
+    ? `${(host ?? '').toLowerCase()}${path ?? ''}`
+    : at
+  return NETWORKS.find(network =>
+    (
+      reported.find(row => row.network === network)?.linkHosts ??
+      ownLinkHosts[network] ??
+      []
+    ).some(start => isWithin(leads, start)),
+  )
+}
+
 /** Whether a network has one of the page's actions. */
 export const can = (
   network: Network,
   feature: Feature,
   reported: ReadonlyArray<ReportedFeatures> = [],
 ): boolean => featuresOf(network, reported).includes(feature)
+
+/** What Auto-delete offers without the shell's word: Telegram's times. */
+const AUTO_DELETE_TIMES = [86_400, 604_800, 2_678_400]
+
+/** The timers a network's Auto-delete offers, in seconds; 0 is off. */
+export const autoDeleteTimes = (
+  network: Network,
+  reported: ReadonlyArray<ReportedFeatures> = [],
+): ReadonlyArray<number> => [
+  0,
+  ...(reported.find(row => row.network === network)?.autoDeleteTimes ??
+    AUTO_DELETE_TIMES),
+]
 
 type Listed = {
   readonly id: string

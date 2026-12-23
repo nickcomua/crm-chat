@@ -9,17 +9,23 @@ use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
 mod actions;
+mod article;
 mod bio;
 mod carriage;
+mod chat_view;
 mod details;
+mod extras;
 mod groups;
+mod inbox;
 mod join;
 mod later;
 mod link_preview;
 mod live;
 mod media;
 mod message;
+mod notice_level;
 mod origin;
+mod own_status;
 mod people;
 mod places;
 mod polls;
@@ -27,27 +33,41 @@ mod preview;
 mod profile;
 mod push;
 mod rich;
+mod rooms;
 mod schedule;
 mod search;
+mod sending;
+mod service;
 mod settings;
 mod speech;
-mod service;
 mod stickers;
 mod threads;
 mod typing;
 
 pub use actions::{MessageActions, Translation};
+pub use article::{Align, Article, ArticleLink, Block, Cell, ListItem, RichLine};
 pub use bio::{BioRule, BioText};
 pub use carriage::{Carriage, Closed, SimCard};
+pub use chat_view::{
+    GifItem, GifPage, Mentionable, Reactor, ReactorPage, UnseenKind, VideoQuality,
+};
 pub use details::{DetailsFile, DetailsForward, DetailsPeer, MessageDetails};
-pub use groups::{AdminRight, MemberRight, Role, WriteRule};
+pub use extras::{
+    BotCommand, BotMenu, ButtonAnswer, ButtonDoes, Card, CardFact, CardKind, CardOpens,
+    ChatKeyboard, Checklist, ChecklistTask, Dice, Extras, KeyDoes, KeyboardKey, MessageButton,
+    MessageEffect,
+};
+pub use groups::{AdminRight, GroupRules, MemberRight, Role, WriteRule};
+pub use inbox::{NewThread, NotedMessage, NotedPage, PlannedEvent};
 pub use join::{InviteInfo, Joined, LinkTarget, Membership};
-pub use later::{Later, LaterChange, LaterFile, Reminder, Snooze, LATER_FILE};
+pub use later::{Later, LaterChange, LaterFile, LaterSend, Reminder, Snooze, LATER_FILE};
 pub use link_preview::{LinkMedia, LinkPreview};
 pub use live::{Connection, Folder, LiveEvent, Presence};
 pub use media::{waveform_samples, Destruct, Media, MediaKind, Upload, UploadThumbnail};
 pub use message::{Forward, Message, Reaction, Reply, Sender, Sending};
+pub use notice_level::NoticeLevel;
 pub use origin::{ForwardOrigin, ForwardTarget};
+pub use own_status::{OwnStatus, StatusKind};
 pub use people::{
     ContactMatch, GroupMember, MemberPage, MemberRole, Person, PersonAction, PhotoPage, Post,
     PostPage, Relation, Story, StoryAuthor,
@@ -59,9 +79,15 @@ pub use polls::{NewPoll, Poll, PollOption};
 pub use preview::{ChatPreview, ReadMark, Receipt};
 pub use profile::{ChatProfile, SavedTopic, SharedCount, SharedKind, SharedPage};
 pub use push::{FcmToken, Notice, NoticeGroup, PushAddress, WebPushAddress};
-pub use rich::{BigEmoji, CustomEmoji, Entity, EntityKind};
-pub use schedule::{Schedule, SendOptions};
+pub use rich::{BigEmoji, CustomEmoji, EmojiPack, Entity, EntityKind, PackEmoji};
+pub use rooms::{
+    AdminAction, AdminLog, Badge, ClearRule, EditRule, FolderRules, InviteLink, JoinAsk, LinkRules,
+    Member, MemberFilter, NamedChat, NamedChats, Roster, TopicIcon,
+};
+pub use schedule::{Quote, Schedule, SendOptions};
 pub use search::{FoundChat, FoundMessage};
+pub use sending::{ForwardHow, FoundPage, LinkCard, PeoplePage, PersonAt, ReadBy, SearchQuery};
+pub use service::ServiceEvent;
 pub use settings::{
     Audience, Birthday, BlockedPage, ChatKey, ChatTheme, DetailChange, DetailKey, Device,
     DeviceList, EmailCode, KeyState, NameColour, Named, OwnDetails, Passkey, PasswordChange,
@@ -69,7 +95,6 @@ pub use settings::{
     StorageChat, StorageClear, StorageKind, StoragePart, StorageUse, ThemeColours,
 };
 pub use speech::{SpeechAllowance, SpokenWord, Transcript};
-pub use service::ServiceEvent;
 pub use stickers::{StickerFit, StickerFormat, StickerItem, StickerPack, StickerSpec};
 pub use threads::{CommentThread, ForumTopic, TopicInfo, TopicPage, TopicState};
 pub use typing::{Activity, ChatActivity};
@@ -362,7 +387,9 @@ mod generated_types {
                 .next()
                 .unwrap_or(""),
             include_str!("actions.rs"),
+            include_str!("article.rs"),
             include_str!("details.rs"),
+            include_str!("extras.rs"),
             include_str!("groups.rs"),
             include_str!("join.rs"),
             include_str!("later.rs"),
@@ -378,6 +405,7 @@ mod generated_types {
             include_str!("rich.rs"),
             include_str!("schedule.rs"),
             include_str!("search.rs"),
+            include_str!("sending.rs"),
             include_str!("stickers.rs"),
             include_str!("threads.rs"),
             include_str!("typing.rs"),

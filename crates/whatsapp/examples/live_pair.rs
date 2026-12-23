@@ -21,7 +21,9 @@
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
-use crm_chat_whatsapp::{ChatKind, Connection, MediaKind, Message, Options, Update, WhatsApp};
+use crm_chat_whatsapp::{
+    ChatKind, Connection, MediaKind, Message, Options, Showing, Update, WhatsApp,
+};
 use tokio::sync::mpsc::UnboundedReceiver;
 use tokio::time::Instant;
 
@@ -46,6 +48,10 @@ fn chat_of(update: &Update) -> Option<&str> {
         Update::Message { message } | Update::Sent { message } => Some(&message.chat_id),
         Update::Edited { chat_id, .. }
         | Update::Poll { chat_id, .. }
+        | Update::Pinned { chat_id, .. }
+        | Update::Starred { chat_id, .. }
+        | Update::Rules { chat_id }
+        | Update::Played { chat_id, .. }
         | Update::Deleted { chat_id, .. }
         | Update::Expired { chat_id, .. }
         | Update::Reactions { chat_id, .. }
@@ -124,6 +130,16 @@ fn describe(update: &Update) -> String {
         Update::Edited {
             message_id, text, ..
         } => format!("edited {message_id}: {text}"),
+        Update::Played { message_ids, .. } => format!("played {}", message_ids.join(", ")),
+        Update::Rules { .. } => "what may be written changed".to_owned(),
+        Update::Pinned {
+            message_id, pinned, ..
+        } => format!("pinned {message_id}: {pinned}"),
+        Update::Starred {
+            message_id,
+            starred,
+            ..
+        } => format!("starred {message_id}: {starred}"),
         Update::Poll {
             message_id, poll, ..
         } => format!("{} votes on {message_id}", poll.total),
@@ -464,7 +480,7 @@ impl Pair {
         let sent = self
             .a
             .whatsapp
-            .send_text(&chat, "crm-chat live test: a text from A", None)
+            .send_text(&chat, "crm-chat live test: a text from A", None, None)
             .await
             .map_err(|e| e.to_string())?;
         println!("  A sent {}", sent.id);
@@ -499,7 +515,7 @@ impl Pair {
         let sent = self
             .b
             .whatsapp
-            .send_text(&chat, "crm-chat live test: B replies", Some(&first))
+            .send_text(&chat, "crm-chat live test: B replies", Some(&first), None)
             .await
             .map_err(|e| e.to_string())?;
         let peer = self.a.peer.clone();
@@ -578,12 +594,18 @@ impl Pair {
         let chat = sender.guard(&sender.peer.clone());
         let sent = match kind {
             MediaKind::Photo => {
+                let showing = Showing {
+                    caption: "crm-chat live test: a photo",
+                    ..Showing::default()
+                };
+                sender.whatsapp.send_photo(&chat, &path, &showing).await
+            }
+            MediaKind::Voice => {
                 sender
                     .whatsapp
-                    .send_photo(&chat, &path, "crm-chat live test: a photo", None)
+                    .send_voice(&chat, &path, Vec::new(), None)
                     .await
             }
-            MediaKind::Voice => sender.whatsapp.send_voice(&chat, &path, Vec::new(), None).await,
             _ => sender.whatsapp.send_file(&chat, &path, "", None).await,
         }
         .map_err(|e| e.to_string())?;
@@ -631,7 +653,7 @@ impl Pair {
         let sent = self
             .a
             .whatsapp
-            .send_text(&chat, "crm-chat live test: a note to self", None)
+            .send_text(&chat, "crm-chat live test: a note to self", None, None)
             .await
             .map_err(|e| e.to_string())?;
         let row = self.a.whatsapp.chat(&chat).map_err(|e| e.to_string())?;

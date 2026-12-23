@@ -11,8 +11,8 @@ use crate::model::Message;
 use crate::page::{local, namespaced, Accounts};
 use crate::people::STATUS_CHAT;
 use crate::session::store_error;
-use crate::store::MessageRow;
-use crate::{view, Error, WhatsApp};
+use crate::store::{Db, MessageRow};
+use crate::{mentions, view, Error, WhatsApp};
 
 /// The most a search answers.
 const FOUND: usize = 100;
@@ -21,14 +21,19 @@ const AT_ONCE: usize = 2_000;
 /// Messages on each side of the one a chat is opened at.
 const AROUND: usize = 40;
 
-/// What the person wrote: `text`, from `sender` (their JID, or `me`).
-fn is_it(row: &MessageRow, text: &str) -> bool {
-    match &row.edited_text {
-        Some(edited) => holds(edited, text),
-        None => {
-            codec::message_decode(&row.body).is_ok_and(|body| holds(&content::text_of(&body), text))
-        }
-    }
+/// What the person wrote, as it reads without its marks: `text`, from `sender` (their JID, or `me`).
+fn is_it(db: &Db<'_>, row: &MessageRow, text: &str) -> rusqlite::Result<bool> {
+    let written = match &row.edited_text {
+        Some(edited) => mentions::shown(db, edited, None)?,
+        None => match codec::message_decode(&row.body) {
+            Ok(body) => {
+                let listed = mentions::listed(&body);
+                mentions::shown(db, &content::text_of(&body), Some(&listed))?
+            }
+            Err(_) => return Ok(false),
+        },
+    };
+    Ok(holds(&written.0, text))
 }
 
 impl WhatsApp {
@@ -63,7 +68,7 @@ impl WhatsApp {
                     let next = rows.last().map(|(at, _)| *at);
                     let mut hits = Vec::new();
                     for (_, row) in rows {
-                        if row.chat == STATUS_CHAT || !is_it(&row, text) {
+                        if row.chat == STATUS_CHAT || !is_it(db, &row, text)? {
                             continue;
                         }
                         let from = match sender {

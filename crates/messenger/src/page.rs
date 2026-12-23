@@ -10,11 +10,11 @@
 mod against_server;
 mod people;
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::future::Future;
 use std::path::{Path, PathBuf};
 use std::pin::Pin;
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, RwLock};
 use std::time::Duration;
 
@@ -36,11 +36,12 @@ use crate::client::{forget_page, Base};
 use crate::diag::diag;
 use crate::e2ee::history::History;
 use crate::kept::Kept;
+use crate::meta::http::Report;
 use crate::store::write_private;
 use crate::{
     BrowserIdentity, Chat, ChatId, ChatKind, Client, ClientOptions, ConnectionState, Cookie,
-    CookieJar, Error, Event, HistoryCursor, HistoryPage, Media, MediaKind, Message, ReceiptPolicy,
-    Session, Transport, Upload,
+    CookieJar, Error, Event, HistoryCursor, HistoryPage, Media, MediaKind, MediaSource, Message,
+    ReceiptPolicy, Session, Transport, Upload,
 };
 
 const POLL_WAIT: Duration = Duration::from_secs(25);
@@ -75,6 +76,9 @@ pub struct Accounts {
     /// Logins are taken in one at a time (`finish_login`).
     adopting: tokio::sync::Mutex<()>,
     clock: Clock,
+    /// The app is in the background (`set_hidden`), whatever the page last
+    /// said of an account.
+    hidden: Arc<AtomicBool>,
 }
 
 /// Where an account's chats come from: the client once Messenger has been
@@ -204,6 +208,9 @@ struct Live {
     /// With the page where Facebook wants them to do something.
     trouble: Mutex<(String, Option<String>)>,
     pump: Mutex<Option<tokio::task::JoinHandle<()>>>,
+    /// This account's own messages, by id: one it unsent goes, while what
+    /// others unsend stays, marked.
+    own: Mutex<HashSet<String>>,
     /// The media the page has seen, by file id (its index here).
     files: Mutex<Vec<(String, Media)>>,
     /// Each message's reactions, by sender, as last seen.
@@ -227,6 +234,10 @@ struct Live {
     retry_now: Arc<Notify>,
     /// How often the messages page may be loaded.
     pacer: Arc<Pacer>,
+    /// The person has the app in front of them (`set_in_use`).
+    in_use: AtomicBool,
+    /// [`Accounts::hidden`].
+    hidden: Arc<AtomicBool>,
     /// The texts of the mailbox's messages this device was given, for
     /// search. The encrypted chats' are kept whole (`e2ee/history.rs`).
     texts: KeptTexts,
@@ -419,6 +430,9 @@ fn preview(account: &str, chat: &Chat, read_outbox: i64) -> core::ChatPreview {
     core::ChatPreview {
         id: namespaced(account, &chat.id),
         text: chat.snippet.clone(),
+        by: core::ChatPreview::by(&kind(chat.kind), chat.last_outgoing, || {
+            chat.last_by.clone()
+        }),
         date: seconds(chat.last_activity_ms),
         unread: i32::try_from(chat.unread.max(0)).unwrap_or(i32::MAX),
         receipt: receipt(chat, read_outbox),
@@ -441,7 +455,10 @@ fn preview(account: &str, chat: &Chat, read_outbox: i64) -> core::ChatPreview {
         scheduled: false,
         mentions: 0,
         carriage: None,
+        read_inbox: String::new(),
+        reactions: 0,
         closed: (chat.kind == ChatKind::Channel).then_some(core::Closed::AdminsOnly),
+        badge: None,
         sim: None,
     }
 }
@@ -469,10 +486,19 @@ fn account_of(id: &str, live: &Live, dir: &Path) -> core::Account {
 }
 
 impl Live {
-    fn new(id: &str, source: Source, connection: core::Connection, pacer: Arc<Pacer>, dir: &Path) -> Self {
+    fn new(
+        id: &str,
+        source: Source,
+        connection: core::Connection,
+        pacer: Arc<Pacer>,
+        hidden: Arc<AtomicBool>,
+        dir: &Path,
+    ) -> Self {
         Self {
             texts: KeptTexts::of(dir),
             pacer,
+            in_use: AtomicBool::new(false),
+            hidden,
             id: id.to_owned(),
             source: RwLock::new(Arc::new(source)),
             events: Mutex::new(Vec::new()),
@@ -480,6 +506,7 @@ impl Live {
             connection: Mutex::new(connection),
             trouble: Mutex::default(),
             pump: Mutex::new(None),
+            own: Mutex::default(),
             files: Mutex::new(Vec::new()),
             reactions: Mutex::new(HashMap::new()),
             read: Mutex::new(HashMap::new()),
@@ -533,12 +560,28 @@ impl Live {
         }
     }
 
+    /// The person has this account in front of them now.
+    fn used_now(&self) -> bool {
+        self.in_use.load(Ordering::SeqCst) && !self.hidden.load(Ordering::SeqCst)
+    }
+
+    /// Tells the encrypted chats' server whether this device is in use.
+    fn tell_in_use(&self) {
+        if let Source::Client(client) = &*self.source() {
+            client.set_available(self.used_now());
+        }
+    }
+
     /// A new connection stands: its chats replace what was shown.
     fn connected(&self, source: Source) {
         *self
             .source
             .write()
             .unwrap_or_else(|poison| poison.into_inner()) = Arc::new(source);
+        // One it was told nothing of counts as not in use.
+        if self.used_now() {
+            self.tell_in_use();
+        }
         self.trouble(String::new(), None);
         self.connection(core::Connection::Ready);
         let previews = self.previews();
@@ -606,11 +649,57 @@ impl Live {
         i32::try_from(at).map_err(|_| "too many files".to_owned())
     }
 
+    /// Holds a file number for a message that has no id yet, under a name
+    /// for [`name_file`](Self::name_file).
+    fn next_file(&self, kind: MediaKind) -> Result<(i32, String), String> {
+        let name = fresh_part_name();
+        let nothing = Media {
+            kind,
+            source: MediaSource::Url { url: String::new() },
+            mime: String::new(),
+            name: String::new(),
+            size: 0,
+            width: 0,
+            height: 0,
+            duration_ms: 0,
+            preview_url: None,
+        };
+        Ok((self.file_id(&name, 0, &nothing)?, name))
+    }
+
+    /// The held file is the first one of this message.
+    fn name_file(&self, held: &str, message_id: &str) {
+        let (held, key) = (format!("{held}#0"), format!("{message_id}#0"));
+        let mut files = lock(&self.files);
+        if let Some(file) = files.iter_mut().find(|(known, _)| *known == held) {
+            file.0 = key;
+        }
+    }
+
+    /// Tells the page how far a file is, until it is whole.
+    fn reporting(self: &Arc<Self>, file_id: i32, upload: bool) -> Report {
+        let live = Arc::downgrade(self);
+        Arc::new(move |done, total| {
+            if let Some(live) = live.upgrade() {
+                live.push([core::LiveEvent::Progress {
+                    file_id,
+                    done: i64::try_from(done).unwrap_or(i64::MAX),
+                    total: i64::try_from(total).unwrap_or(i64::MAX),
+                    upload,
+                    complete: total > 0 && done >= total,
+                }]);
+            }
+        })
+    }
+
     /// A message as the page draws it. Messenger sends a caption as its
     /// own text; a second file of a message is not shown yet.
     fn message(&self, message: &Message) -> Result<core::Message, String> {
         lock(&self.reactions).insert(message.id.clone(), message.reactions.clone());
         lock(&self.times).insert(message.id.clone(), message.timestamp_ms);
+        if message.outgoing {
+            lock(&self.own).insert(message.id.clone());
+        }
         let media = match message.media.first() {
             Some(media) => Some(core::Media {
                 kind: media_kind(media.kind),
@@ -656,6 +745,7 @@ impl Live {
                 chat_id: String::new(),
                 sender: reply.sender_id.as_deref().map(name).unwrap_or_default(),
                 text: reply.text.clone().unwrap_or_default(),
+                quoted: false,
             }),
             edited: message.edited,
             reactions: reactions(me, &message.reactions),
@@ -756,13 +846,22 @@ impl Live {
             Event::Deleted {
                 chat_id,
                 message_id,
-            } => vec![core::LiveEvent::Deleted {
-                chat_id: namespaced(id, &chat_id),
-                // This client keeps what it received, marked deleted.
-                kept: vec![message_id.clone()],
-                expired: Vec::new(),
-                message_ids: vec![message_id],
-            }],
+            } => {
+                let own = lock(&self.own).contains(&message_id);
+                let mut events = vec![core::LiveEvent::Deleted {
+                    chat_id: namespaced(id, &chat_id),
+                    // This client keeps what it received, marked deleted.
+                    kept: if own {
+                        Vec::new()
+                    } else {
+                        vec![message_id.clone()]
+                    },
+                    expired: Vec::new(),
+                    message_ids: vec![message_id],
+                }];
+                events.extend(self.preview_of(&chat_id));
+                events
+            }
             Event::Reaction {
                 chat_id,
                 message_id,
@@ -801,6 +900,30 @@ impl Live {
                     *at = (*at).max(up_to_ms / 1000);
                 }
                 self.preview_of(&chat_id).into_iter().collect()
+            }
+            Event::Typing {
+                chat_id,
+                sender_id,
+                typing,
+            } => {
+                let source = self.source();
+                let group = source
+                    .chats()
+                    .iter()
+                    .any(|chat| chat.id == chat_id && chat.kind == ChatKind::Group);
+                vec![core::LiveEvent::Activity(core::ChatActivity {
+                    chat_id: namespaced(id, &chat_id),
+                    name: group
+                        .then(|| source.person_name(&sender_id))
+                        .flatten()
+                        .unwrap_or_default(),
+                    sender_id,
+                    action: if typing {
+                        core::Activity::Typing
+                    } else {
+                        core::Activity::Cancel
+                    },
+                })]
             }
             Event::Chat { chat } => {
                 // As the list has it: with what this device keeps of it.
@@ -1209,6 +1332,7 @@ impl Accounts {
             adopting: tokio::sync::Mutex::new(()),
             opener: Opener::messenger(),
             clock: pace::wall_clock(),
+            hidden: Arc::default(),
         }
     }
 
@@ -1288,7 +1412,14 @@ impl Accounts {
         };
         let (base, source, events) = opened.await?;
         push_on_connect(&dir, &source);
-        let live = Arc::new(Live::new(id, source, core::Connection::Ready, pacer, &dir));
+        let live = Arc::new(Live::new(
+            id,
+            source,
+            core::Connection::Ready,
+            pacer,
+            self.hidden.clone(),
+            &dir,
+        ));
         self.run(&live, Some((base, events)));
         open.insert(id.to_owned(), live.clone());
         Ok(live)
@@ -1308,9 +1439,23 @@ impl Accounts {
         let kept = Source::Kept(Box::new(Kept::open(&dir, &session.user_id).map_err(text)?));
         let pacer = Arc::new(Pacer::open(&dir, self.clock.clone()));
         let live = if dir.join(LOGGED_OUT).is_file() {
-            Arc::new(Live::new(id, kept, core::Connection::LoggedOut, pacer, &dir))
+            Arc::new(Live::new(
+                id,
+                kept,
+                core::Connection::LoggedOut,
+                pacer,
+                self.hidden.clone(),
+                &dir,
+            ))
         } else {
-            let live = Arc::new(Live::new(id, kept, core::Connection::Connecting, pacer, &dir));
+            let live = Arc::new(Live::new(
+                id,
+                kept,
+                core::Connection::Connecting,
+                pacer,
+                self.hidden.clone(),
+                &dir,
+            ));
             self.run(&live, None);
             live
         };
@@ -1555,7 +1700,7 @@ impl Accounts {
     ) -> Result<Vec<core::Message>, String> {
         let live = self.live(id).await?;
         let chat = local(id, chat_id)?;
-        let cursor = match before {
+        let mut cursor = match before {
             Some(before) => {
                 let sent = lock(&live.times).get(before).copied();
                 // Only a message this page was given names an older page.
@@ -1575,21 +1720,34 @@ impl Accounts {
             HISTORY_LIMIT
         };
         let source = live.source();
-        let mut page = live
-            .until_removed(async {
-                let page = source.history(&chat, cursor.as_ref(), limit).await;
-                page.map_err(|error| match error {
-                    // The encrypted chats' are sentences for the person.
-                    Error::Http(text) | Error::Protocol(text) | Error::Io(text)
-                        if chat.transport() == Transport::Encrypted =>
-                    {
-                        text
-                    }
-                    error => error.to_string(),
+        let mut page = loop {
+            let mut page = live
+                .until_removed(async {
+                    let page = source.history(&chat, cursor.as_ref(), limit).await;
+                    page.map_err(|error| match error {
+                        // The encrypted chats' are sentences for the person.
+                        Error::Http(text) | Error::Protocol(text) | Error::Io(text)
+                            if chat.transport() == Transport::Encrypted =>
+                        {
+                            text
+                        }
+                        error => error.to_string(),
+                    })
                 })
-            })
-            .await?
-            .messages;
+                .await?
+                .messages;
+            let oldest = page.last().map(|message| HistoryCursor {
+                timestamp_ms: message.timestamp_ms,
+                message_id: message.id.clone(),
+            });
+            // What this account unsent is gone.
+            page.retain(|message| !(message.outgoing && message.deleted));
+            // An empty page would be the chat's end.
+            if !page.is_empty() || oldest.is_none() {
+                break page;
+            }
+            cursor = oldest;
+        };
         page.reverse();
         let mut page = page
             .iter()
@@ -1875,6 +2033,32 @@ impl Accounts {
         Ok(())
     }
 
+    /// Whether the person has the app in front of them. Messenger tells a
+    /// device who is typing in its encrypted chats only while it is; and one
+    /// that always says so may keep their phone from notifying. Kept, and
+    /// said again on every connect.
+    pub async fn set_in_use(&self, id: &str, in_use: bool) -> Result<(), String> {
+        let live = self.live(id).await?;
+        live.in_use.store(in_use, Ordering::SeqCst);
+        live.tell_in_use();
+        Ok(())
+    }
+
+    /// The app went to the background, or came back: while it is there no
+    /// account is in use, whatever the page last said. For a shell whose
+    /// page may not hear of it (Android's). Messenger hears it from
+    /// [`tell_hidden`](Self::tell_hidden).
+    pub fn set_hidden(&self, hidden: bool) {
+        self.hidden.store(hidden, Ordering::SeqCst);
+    }
+
+    /// Tells Messenger what [`set_hidden`](Self::set_hidden) changed.
+    pub async fn tell_hidden(&self) {
+        for live in self.open.lock().await.values() {
+            live.tell_in_use();
+        }
+    }
+
     /// Typing or not in a chat; recording and the rest say nothing.
     pub async fn chat_action(&self, id: &str, chat_id: &str, typing: bool) -> Result<(), String> {
         let live = self.live(id).await?;
@@ -1934,7 +2118,14 @@ impl Accounts {
         live.client()?
             .unsend(&chat, message_ids)
             .await
-            .map_err(|error| error.to_string())
+            .map_err(|error| error.to_string())?;
+        for message_id in message_ids {
+            live.push(live.apply(Event::Deleted {
+                chat_id: chat.clone(),
+                message_id: message_id.clone(),
+            }));
+        }
+        Ok(())
     }
 
     /// The chats among the message requests.
@@ -2020,9 +2211,10 @@ impl Accounts {
         let dir = self.dir(id).join(FILES);
         let path = dir.join(file_name(&key));
         if !path.is_file() {
+            let report = live.reporting(file_id, false);
             let bytes = live
                 .client()?
-                .download(&media)
+                .download(&media, &report)
                 .await
                 .map_err(|error| error.to_string())?;
             tokio::fs::create_dir_all(&dir)
@@ -2036,6 +2228,8 @@ impl Accounts {
             tokio::fs::rename(&partial, &path)
                 .await
                 .map_err(|error| error.to_string())?;
+            let size = u64::try_from(media.size).unwrap_or(0).max(1);
+            report(size, size);
         }
         Ok(path.to_string_lossy().into_owned())
     }
@@ -2137,6 +2331,10 @@ impl Accounts {
             .unwrap_or_else(|| "file".to_owned());
         let kind = upload_kind(upload.kind);
         let dimension = |value: i32| u32::try_from(value).unwrap_or(0);
+        // The file's number is the one its message will have.
+        let (file_id, holding) = live.next_file(kind)?;
+        let report = live.reporting(file_id, true);
+        let size = (bytes.len() as u64).max(1);
         let sent = live
             .client()?
             .send_media(
@@ -2152,9 +2350,12 @@ impl Accounts {
                     caption: upload.caption.trim(),
                 },
                 upload.reply_to.as_deref(),
+                report.clone(),
             )
-            .await
-            .map_err(|error| error.to_string())?;
+            .await;
+        report(size, size);
+        let sent = sent.map_err(|error| error.to_string())?;
+        live.name_file(&holding, &sent.id);
         let caption = upload.caption.trim();
         if !caption.is_empty() && !crate::client::takes_caption(kind) {
             let text = live
@@ -2204,6 +2405,7 @@ mod tests {
             muted: false,
             peer_id: Some("7".into()),
             last_outgoing,
+            last_by: String::new(),
             archived: false,
             marked_unread: false,
         };
@@ -2418,6 +2620,7 @@ mod tests {
                     muted: false,
                     peer_id: None,
                     last_outgoing: false,
+                    last_by: String::new(),
                     archived: false,
                     marked_unread: false,
                 })
@@ -2618,11 +2821,50 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn an_account_is_in_use_only_while_the_app_is_on_screen() {
+        let root = saved_account("a");
+        let accounts = Accounts::new(&root, ReceiptPolicy::All);
+        let source = Source::Kept(Box::new(Kept::open(&root.join("a"), "9").expect("opens")));
+        let pacer = Arc::new(Pacer::open(&root.join("a"), pace::wall_clock()));
+        let live = Arc::new(Live::new(
+            "a",
+            source,
+            core::Connection::Ready,
+            pacer,
+            accounts.hidden.clone(),
+            &root.join("a"),
+        ));
+        accounts
+            .open
+            .lock()
+            .await
+            .insert("a".to_owned(), live.clone());
+        assert!(!live.used_now(), "until the page says so");
+        accounts.set_in_use("a", true).await.expect("kept");
+        assert!(live.used_now());
+        // The app left the screen, and its page did not hear of it.
+        accounts.set_hidden(true);
+        assert!(!live.used_now());
+        accounts.set_hidden(false);
+        assert!(live.used_now());
+        accounts.set_in_use("a", false).await.expect("kept");
+        assert!(!live.used_now());
+        std::fs::remove_dir_all(root).expect("cleans up");
+    }
+
+    #[tokio::test]
     async fn removing_an_account_stops_its_work_first() {
         let kept = saved_account("a");
         let source = Source::Kept(Box::new(Kept::open(&kept.join("a"), "9").expect("opens")));
         let pacer = Arc::new(Pacer::open(&kept.join("a"), pace::wall_clock()));
-        let live = Arc::new(Live::new("a", source, core::Connection::Ready, pacer, &kept.join("a")));
+        let live = Arc::new(Live::new(
+            "a",
+            source,
+            core::Connection::Ready,
+            pacer,
+            Arc::default(),
+            &kept.join("a"),
+        ));
         let stopped = Arc::new(AtomicU64::new(0));
         let work = tokio::spawn({
             let (live, stopped) = (live.clone(), stopped.clone());
@@ -2835,6 +3077,30 @@ mod tests {
             location: None,
             contacts: Vec::new(),
         }
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn what_this_account_unsent_is_gone_and_what_bob_unsent_stays() {
+        let root = saved_account("a");
+        {
+            let mut history = crate::e2ee::history::History::open(&root.join("a")).expect("opens");
+            for mut message in [
+                encrypted("m2", 6_000, "Bob took this back", false),
+                encrypted("m3", 7_000, "I took this back", true),
+            ] {
+                message.deleted = true;
+                history.insert(message);
+            }
+        }
+        let messenger = Messenger::new(&[offline()]);
+        let accounts = messenger.accounts(&root);
+        accounts.restore().await.expect("restores");
+        assert_eq!(texts(&accounts).await, ["kept", "Bob took this back"]);
+        let previews = accounts.chat_previews("a").await.expect("previews");
+        let row = previews.iter().find(|row| row.id == "a:e:7");
+        assert_ne!(row.expect("the dialog").text, "I took this back");
+        accounts.close().await;
+        std::fs::remove_dir_all(root).expect("cleans up");
     }
 
     #[tokio::test(start_paused = true)]

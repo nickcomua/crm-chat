@@ -27,8 +27,9 @@ use crate::proto::gateway::{
     GuildSubscriptionsBulkPayload, HelloPayload, IdentifyPayload, IdentifyPresence,
     IdentifyProperties, IncomingGatewayFrame, MessageAckEvent, MessageDeleteBulkEvent,
     MessageDeleteEvent, MessageUpdateEvent, OutgoingGatewayFrame, Qos, QosHeartbeatPayload,
-    ReactionUpdateEvent, ReadyPayload, RequiredActionEvent, ResumePayload, TypingStartEvent,
-    WireGuildChannel, WirePrivateChannel, WireRelationship,
+    ReactionUpdateEvent, ReadyGuild, ReadyPayload, RequiredActionEvent, ResumePayload,
+    TypingStartEvent, UserGuildSettingsEntry, WireGuildChannel, WirePrivateChannel,
+    WireRelationship,
 };
 use crate::rest::RestClient;
 use crate::session::SessionStore;
@@ -46,6 +47,8 @@ pub enum GatewayCommand {
         forum_id: String,
         topic_id: Option<String>,
     },
+    /// Says how the account is shown (`op: 3`).
+    Presence(IdentifyPresence),
     /// Drops the connection without a word, as a lost network does, and
     /// connects again (resuming), as after any other drop. For tests.
     DropConnection,
@@ -53,7 +56,7 @@ pub enum GatewayCommand {
     /// a fresh connection, whose `READY` says.
     Look,
     /// Whether the account stays hidden changed ([`SessionStore::hidden`]).
-    Presence,
+    HiddenChanged,
     /// Cleanly closes the Gateway connection and stops the task.
     Shutdown,
 }
@@ -417,7 +420,7 @@ async fn run_single_connection(
                         let _ = ws.close(None).await;
                         return ConnectionOutcome::Look;
                     }
-                    Some(GatewayCommand::Presence) => {
+                    Some(GatewayCommand::HiddenChanged) => {
                         // Hidden at once. Shown again as the person's own
                         // settings say, which only a new connection does.
                         if greeted && store.hidden() {
@@ -438,6 +441,20 @@ async fn run_single_connection(
                             state: ConnectionState::Disconnected,
                         });
                         return ConnectionOutcome::Reconnect { can_resume: true };
+                    }
+                    Some(GatewayCommand::Presence(presence)) => {
+                        // A hidden account stays so; the next connection
+                        // after it shows itself has the new status.
+                        if store.hidden() {
+                            continue;
+                        }
+                        let frame = OutgoingGatewayFrame {
+                            op: opcode::PRESENCE_UPDATE,
+                            d: presence,
+                        };
+                        if send_ws_json(&mut ws, &frame).await.is_err() {
+                            return ConnectionOutcome::Reconnect { can_resume: true };
+                        }
                     }
                     Some(GatewayCommand::SubscribeForum { forum_id, topic_id }) => {
                         let mut channels = BTreeMap::new();
@@ -727,8 +744,13 @@ async fn handle_dispatch(
             });
         }
         "MESSAGE_CREATE" => {
+            // The names people chose, which the message's type leaves out.
+            let mentioned = data["mentions"].as_array().cloned().unwrap_or_default();
             if let Ok(wire) = serde_json::from_value::<WireMessage>(data) {
                 let mut cache = state.write().await;
+                for person in &mentioned {
+                    cache.learn_user(person);
+                }
                 let self_id = cache
                     .account
                     .as_ref()
@@ -777,6 +799,7 @@ async fn handle_dispatch(
                     media,
                     poll: ev.poll,
                     message,
+                    embeds: ev.embeds,
                 });
             }
         }
@@ -863,6 +886,15 @@ async fn handle_dispatch(
                 });
             }
         }
+        "READY_SUPPLEMENTAL" => state.write().await.hear_presences(&data),
+        "PRESENCE_UPDATE" => {
+            let mut cache = state.write().await;
+            if let Some(user) = cache.hear_presence(&data) {
+                for chat_id in cache.dms_with(&user) {
+                    let _ = event_tx.send(LiveEvent::There { chat_id });
+                }
+            }
+        }
         "TYPING_START" => {
             if let Ok(ev) = serde_json::from_value::<TypingStartEvent>(data) {
                 let cache = state.read().await;
@@ -901,6 +933,7 @@ async fn handle_dispatch(
                         | twilight_model::channel::ChannelType::Group
                 ) {
                     state.write().await.dialogs_and_groups.remove(&ch.id);
+                    let _ = event_tx.send(LiveEvent::Row { chat_id: ch.id });
                 }
             }
         }
@@ -917,8 +950,67 @@ async fn handle_dispatch(
                 }
             }
             if let Ok(gch) = serde_json::from_value::<WireGuildChannel>(data) {
+                state.write().await.upsert_guild_topic(&gch);
+                if let Some(chat_id) = gch.guild_id {
+                    let _ = event_tx.send(LiveEvent::Rules { chat_id });
+                }
+            }
+        }
+        "USER_GUILD_SETTINGS_UPDATE" => {
+            if let Ok(entry) = serde_json::from_value::<UserGuildSettingsEntry>(data) {
                 let mut cache = state.write().await;
-                cache.upsert_guild_topic(&gch);
+                cache.quiet.hear(&entry);
+                cache.quieten();
+                // A server's row, or the DMs' the settings name.
+                let chats = match entry.guild_id {
+                    Some(server) => vec![server],
+                    None => {
+                        let changed = entry.channel_overrides.into_iter();
+                        changed.map(|channel| channel.channel_id).collect()
+                    }
+                };
+                for chat_id in chats {
+                    let _ = event_tx.send(LiveEvent::Row { chat_id });
+                }
+            }
+        }
+        // Joined on any device, or there again after an outage.
+        "GUILD_CREATE" => {
+            if let Ok(server) = serde_json::from_value::<ReadyGuild>(data) {
+                state.write().await.hear_server(&server);
+                let _ = event_tx.send(LiveEvent::Row { chat_id: server.id });
+            }
+        }
+        // An outage takes no server off the list.
+        "GUILD_DELETE" => {
+            if data["unavailable"] != true {
+                if let Some(server) = data["id"].as_str() {
+                    state.write().await.forget_server(server);
+                    let _ = event_tx.send(LiveEvent::Row {
+                        chat_id: server.to_owned(),
+                    });
+                }
+            }
+        }
+        "GUILD_ROLE_CREATE"
+        | "GUILD_ROLE_UPDATE"
+        | "GUILD_ROLE_DELETE"
+        | "GUILD_MEMBER_UPDATE"
+        | "GUILD_EMOJIS_UPDATE" => {
+            let me = {
+                let mut state = state.write().await;
+                state.hear_server_change(event_name, &data);
+                state.account.as_ref().map(|own| own.id.clone())
+            };
+            let ours = match event_name {
+                "GUILD_EMOJIS_UPDATE" => false,
+                "GUILD_MEMBER_UPDATE" => data["user"]["id"].as_str() == me.as_deref(),
+                _ => true,
+            };
+            if let (true, Some(server)) = (ours, data["guild_id"].as_str()) {
+                let _ = event_tx.send(LiveEvent::Rules {
+                    chat_id: server.to_owned(),
+                });
             }
         }
         _ => {}

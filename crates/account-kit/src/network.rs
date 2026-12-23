@@ -9,9 +9,9 @@ use crm_chat_network::{
     async_trait, Albums, Archive, AutoDelete, BlockedList, CarrierTexts, Contacts, DeleteChats,
     Deletes, Devices, Edits, Error, Forwards, GroupAdmin, GroupMembers, Joining, Jump, LoginInput,
     LoginKind, LoginMethod, LoginPage, MarkUnread, Markup, MatchContacts, MessagePins, Moderation,
-    Mute, Network, OwnBio, OwnPhotos, OwnProfile, People, PinChats, Polls, Posts, ProfilePhotos,
-    Profiles, Requests, Resend, Result, SavedMessages, Search, SimCards, Stickers, Stories, Typing,
-    WindowLogin, WriteRules,
+    Mute, Network, OwnBio, OwnPhotos, OwnProfile, People, PhoneBook, PinChats, Polls, Posts,
+    ProfilePhotos, Profiles, Requests, Resend, Result, SavedMessages, Search, SimCards, Stickers,
+    Stories, Typing, WindowLogin, WriteRules,
 };
 
 use crate::accounts::{local, valid_id, Accounts};
@@ -168,11 +168,14 @@ impl<P: Protocol> Network for Accounts<P> {
             can_reply: sent,
             can_translate: false,
             can_pin,
+            goes_with: Vec::new(),
             reactions: if sent {
                 REACTIONS.map(str::to_owned).to_vec()
             } else {
                 Vec::new()
             },
+            can_replace: false,
+            can_see_readers: false,
         })
     }
 
@@ -222,6 +225,10 @@ impl<P: Protocol> Network for Accounts<P> {
         self.protocol.features().delivery_receipts
     }
 
+    fn any_reaction(&self) -> bool {
+        self.protocol.features().any_reaction
+    }
+
     fn groups(&self) -> bool {
         true
     }
@@ -236,6 +243,10 @@ impl<P: Protocol> Network for Accounts<P> {
 
     fn mentions(&self) -> bool {
         self.protocol.features().mentions
+    }
+
+    fn view_once(&self) -> bool {
+        self.protocol.features().view_once
     }
 
     fn upload_limit(&self) -> Option<u64> {
@@ -385,6 +396,10 @@ impl<P: Protocol> Network for Accounts<P> {
 
     fn carrier_text(&self) -> Option<&dyn CarrierTexts> {
         self.protocol.features().carrier_texts.then_some(self as _)
+    }
+
+    fn address_book(&self) -> Option<&dyn PhoneBook> {
+        self.protocol.features().phone_book.then_some(self as _)
     }
 
     fn sims(&self) -> Option<&dyn SimCards> {

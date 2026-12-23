@@ -398,6 +398,8 @@ async fn a_group_is_come_into_by_its_link_and_kept_quiet_by_its_admin() {
     assert!(own.is_err());
     let quiet = moderation.set_refused("a", "a:g", &MemberRight::SENDING);
     quiet.await.expect("quiet");
+    let told = moderation.group_rules("a", "a:g").await.expect("asked");
+    assert_eq!(told.refused, MemberRight::SENDING);
     let one = pair.root.join("three");
     Server::save(&one, "b");
     let other = pair.server.accounts(&one);

@@ -13,7 +13,7 @@ pub mod vcard;
 
 use std::path::PathBuf;
 
-use crm_chat_core::{Contact, ContactMatch, Person};
+use crm_chat_core::{Contact, ContactMatch, Person, Relation};
 use crm_chat_network::{Error, Result};
 use serde::{Deserialize, Serialize};
 
@@ -37,6 +37,9 @@ pub struct Card {
 pub enum Source {
     /// The phone's address book, kept up to date while the app may read it.
     Phone,
+    /// The phone an account is on (`Kept::account`), kept up to date while
+    /// the account is in `Stored::books`.
+    Account,
     /// A `.vcf` file.
     #[default]
     File,
@@ -48,6 +51,8 @@ pub struct Kept {
     #[serde(flatten)]
     pub card: Card,
     pub source: Source,
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub account: String,
 }
 
 /// An account of a network.
@@ -195,6 +200,8 @@ pub struct Stored {
     pub contacts: Vec<Kept>,
     /// The accounts whose network may be asked which contacts it has.
     pub matching: Vec<Place>,
+    /// The accounts whose phone's contacts are kept here.
+    pub books: Vec<Place>,
     pub matches: Vec<Matched>,
     pub people: Vec<Joined>,
     /// Suggestions the person said are not one person.
@@ -221,6 +228,7 @@ pub const COMMANDS: &[&str] = &[
     "people_phone",
     "people_forget",
     "people_matching",
+    "people_account",
     "people_join",
     "people_split",
     "people_dismiss",
@@ -237,7 +245,7 @@ pub struct Args {
     cards: Vec<Card>,
     /// `people_forget`: one source, or all.
     source: Option<Source>,
-    /// `people_matching`.
+    /// `people_matching`, `people_account`.
     network: String,
     account: String,
     on: bool,
@@ -274,6 +282,11 @@ pub async fn run(hub: &dyn Hub, command: &str, args: Args, now: i64) -> Result<B
             stored
                 .contacts
                 .retain(|kept| args.source.is_some_and(|source| kept.source != source));
+            if args.source.is_none_or(|source| source == Source::Account) {
+                for book in std::mem::take(&mut stored.books) {
+                    forget_matches(&mut stored, &book);
+                }
+            }
             true
         }
         "people_matching" => {
@@ -282,14 +295,25 @@ pub async fn run(hub: &dyn Hub, command: &str, args: Args, now: i64) -> Result<B
                 account: args.account,
             };
             stored.matching.retain(|p| *p != place);
-            stored
-                .matches
-                .retain(|m| m.network != place.network || m.account != place.account);
+            forget_matches(&mut stored, &place);
             if args.on {
                 stored.matching.push(place.clone());
                 rematch_place(hub, &mut stored, &place, now).await;
             }
             false
+        }
+        "people_account" => {
+            let place = Place {
+                network: args.network,
+                account: args.account,
+            };
+            // First what may fail: the contacts kept stay then.
+            let found = if args.on {
+                phone_book(hub, &place).await?
+            } else {
+                Vec::new()
+            };
+            take_book(&mut stored, &place, args.on.then_some(found), now)
         }
         "people_join" => {
             join(&mut stored, args.members);
@@ -330,10 +354,76 @@ fn add_cards(stored: &mut Stored, cards: Vec<Card>, source: Source) -> usize {
         if stored.contacts.iter().any(|kept| kept.card == card) {
             continue;
         }
-        stored.contacts.push(Kept { card, source });
+        stored.contacts.push(Kept {
+            card,
+            source,
+            account: String::new(),
+        });
         added += 1;
     }
     added
+}
+
+fn forget_matches(stored: &mut Stored, place: &Place) {
+    stored
+        .matches
+        .retain(|m| m.network != place.network || m.account != place.account);
+}
+
+async fn phone_book(hub: &dyn Hub, place: &Place) -> Result<Vec<ContactMatch>> {
+    let network = hub.network(&place.network)?;
+    let book = network
+        .address_book()
+        .ok_or_else(|| Error::new("This network has no contacts of a phone."))?;
+    book.phone_book(&place.account).await
+}
+
+/// Puts the contacts of an account's phone in place of those kept of it; none
+/// at all with `None`. Answers whether the contacts are others now: only then
+/// are the other networks asked again.
+fn take_book(
+    stored: &mut Stored,
+    place: &Place,
+    found: Option<Vec<ContactMatch>>,
+    now: i64,
+) -> bool {
+    let of = |stored: &Stored| -> Vec<Card> {
+        let kept = stored.contacts.iter();
+        kept.filter(|kept| kept.account == place.account)
+            .map(|kept| kept.card.clone())
+            .collect()
+    };
+    let before = of(stored);
+    stored.contacts.retain(|kept| kept.account != place.account);
+    stored.books.retain(|book| book != place);
+    forget_matches(stored, place);
+    let Some(found) = found else {
+        return !before.is_empty();
+    };
+    for one in &found {
+        let card = Card {
+            name: one.person.name.clone(),
+            phones: one.person.phones.clone(),
+            emails: one.person.emails.clone(),
+        };
+        let known = stored.contacts.iter().any(|kept| kept.card == card);
+        if one.person.relation == Relation::Friend && !known {
+            stored.contacts.push(Kept {
+                card,
+                source: Source::Account,
+                account: place.account.clone(),
+            });
+        }
+    }
+    stored.books.push(place.clone());
+    stored.matches.push(Matched {
+        network: place.network.clone(),
+        account: place.account.clone(),
+        found,
+        error: String::new(),
+        when: now,
+    });
+    of(stored) != before
 }
 
 /// Asks one account's network which contacts it has, and keeps the answer
@@ -358,9 +448,7 @@ async fn rematch_place(hub: &dyn Hub, stored: &mut Stored, place: &Place, now: i
         Ok(found) => (found, String::new()),
         Err(error) => (Vec::new(), error.to_string()),
     };
-    stored
-        .matches
-        .retain(|m| m.network != place.network || m.account != place.account);
+    forget_matches(stored, place);
     stored.matches.push(Matched {
         network: place.network.clone(),
         account: place.account.clone(),

@@ -10,7 +10,7 @@
 //! `/world/shutdown`): writing it after every change would be what is
 //! measured.
 
-use crm_chat_core::{ChatKind, Folder, LiveEvent, Media, MediaKind, Presence};
+use crm_chat_core::{ChatKind, LiveEvent, Media, MediaKind, Presence};
 use crm_chat_network::Result;
 use serde::{Deserialize, Serialize};
 
@@ -114,7 +114,10 @@ const WORDS: &[&str] = &[
 
 /// Made-up text of `words` words, the same for the same `seed`.
 fn text(seed: usize, words: usize) -> String {
-    let mut state = seed as u64 * 6_364_136_223_846_793_005 + 1_442_695_040_888_963_407;
+    // It wraps: a checked build would stop on the product otherwise.
+    let mut state = (seed as u64)
+        .wrapping_mul(6_364_136_223_846_793_005)
+        .wrapping_add(1_442_695_040_888_963_407);
     (0..words)
         .map(|_| {
             state ^= state << 13;
@@ -144,18 +147,6 @@ fn animated(layers: usize) -> Vec<u8> {
         shapes.join(",")
     );
     crate::samples::gzip_stored(lottie.as_bytes())
-}
-
-/// An account's folders, as the network says them.
-pub(crate) fn folders(session: &SessionData) -> Vec<Folder> {
-    let named = session.folders.iter().enumerate();
-    named
-        .map(|(n, title)| Folder {
-            id: n as i32 + 1,
-            title: title.clone(),
-            icon: "Custom".into(),
-        })
-        .collect()
 }
 
 impl State {
@@ -390,5 +381,39 @@ impl State {
             });
         }
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::MockNetwork;
+    use crm_chat_core::Network;
+
+    /// A checked build seeds what a release build does.
+    #[test]
+    fn a_heavy_world_is_seeded() {
+        let root = std::env::temp_dir().join(format!("crm-chat-mock-heavy-{}", std::process::id()));
+        let network = MockNetwork::posing_as(root, Network::Telegram);
+        network.reset(&crate::Setup::default());
+        let heavy = Heavy {
+            accounts: 2,
+            chats: 12,
+            long: 20,
+            media: 5,
+            each: 2,
+            short: 3,
+            topics: 40,
+        };
+        network
+            .write(|state| {
+                let topics = |state: &State| state.world.chats[keys::FORUM].topics.len();
+                let before = topics(state);
+                state.seed_heavy(&heavy).expect("seeded");
+                assert_eq!(topics(state), before + 40);
+                assert_eq!(state.world.chats["h0"].messages.len(), 20);
+                Ok(())
+            })
+            .expect("seeded");
     }
 }

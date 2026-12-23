@@ -292,11 +292,24 @@ pub async fn restarts(w: &mut World, _: Args) -> Result<()> {
 
 pub async fn restarts_while_uploading(w: &mut World, a: Args) -> Result<()> {
     let message = a.msg(0)?;
-    let since = w.action_at;
+    let since = w.upload_at;
     eventually!(Duration::from_secs(60), {
-        let uploading = w.a_events(since).iter().any(|event| {
-            matches!(event, LiveEvent::Progress { upload: true, complete: false, done, total, .. } if done < total)
-        });
+        // By the last word of it: one that is over is not in the middle.
+        let uploading = w
+            .a_events(since)
+            .iter()
+            .rev()
+            .find_map(|event| match event {
+                LiveEvent::Progress {
+                    upload: true,
+                    complete,
+                    done,
+                    total,
+                    ..
+                } => Some(!complete && done < total),
+                _ => None,
+            })
+            .unwrap_or(false);
         let pending = match w.find(&message).await {
             Ok((_, found)) => found.sending == Some(Sending::Pending),
             Err(_) => false,
@@ -348,8 +361,9 @@ pub async fn has_open(w: &mut World, a: Args) -> Result<()> {
         w.a.mark_read(&w.aid, &chat, &ids).await?;
     }
     if !w.ghost {
-        if let Some(status) = w.a.online_status() {
-            status.set_online(&w.aid, true).await?;
+        let told = w.a.set_in_use(&w.aid, true).await;
+        if w.a.online_status().is_some() {
+            told?;
         }
     }
     Ok(())
@@ -462,12 +476,14 @@ pub async fn sends(w: &mut World, a: Args, how: Send) -> Result<()> {
         Send::Silent => SendOptions {
             silent: true,
             schedule: None,
+            ..Default::default()
         },
         Send::WhenOnline => {
             ensure!(w.a.scheduling().is_some(), "the network has no scheduling");
             SendOptions {
                 silent: false,
                 schedule: Some(Schedule::WhenOnline),
+                ..Default::default()
             }
         }
     };
@@ -488,7 +504,7 @@ pub async fn sends(w: &mut World, a: Args, how: Send) -> Result<()> {
     Ok(())
 }
 
-async fn send_text(
+pub(super) async fn send_text(
     w: &mut World,
     chat_ref: &ChatRef,
     text: &str,
@@ -593,6 +609,7 @@ pub async fn upload(
         performer: if music { SONG.1.into() } else { String::new() },
         reply_to: None,
         options: SendOptions::default(),
+        spoiler: false,
     })
 }
 
@@ -626,6 +643,7 @@ pub async fn sends_media(w: &mut World, a: Args, size: Size) -> Result<()> {
     let network = w.a.clone();
     let id = w.aid.clone();
     let started = Instant::now();
+    w.upload_at = Instant::now();
     w.uploads.push(tokio::spawn(async move {
         let _ = network.send_media(&id, &chat, upload).await;
     }));
@@ -634,6 +652,17 @@ pub async fn sends_media(w: &mut World, a: Args, size: Size) -> Result<()> {
         chat: Some(a.chat(chat_at)?),
     };
     eventually!(Duration::from_secs(60), {
+        // Where a file has no row before it is up, its progress shows it on
+        // its way. Only for a document, which the restart in the middle of an
+        // upload sends: a later look at A's last video must find the new one.
+        let uploading = megabytes.is_some()
+            && kind == Kind::Document
+            && w.a_events(w.upload_at)
+                .iter()
+                .any(|event| matches!(event, LiveEvent::Progress { upload: true, .. }));
+        if uploading {
+            return Ok(());
+        }
         let (_, found) = w.find(&message).await?;
         ensure!(
             found.date as i64 >= now() as i64 - 120,
@@ -1032,6 +1061,10 @@ pub async fn creates_poll(w: &mut World, a: Args) -> Result<()> {
         correct: None,
         explanation: String::new(),
         duration: 0,
+        open: false,
+        about: String::new(),
+        photo: None,
+        option_photos: Vec::new(),
     };
     polls
         .send_poll(&w.aid, &chat, &poll, &SendOptions::default())
@@ -1072,6 +1105,7 @@ pub async fn schedules(w: &mut World, a: Args) -> Result<()> {
         schedule: Some(Schedule::At {
             date: now() + (minutes as i32) * 60,
         }),
+        ..Default::default()
     };
     send_text(w, &a.chat(1)?, a.text(0), None, &options).await?;
     Ok(())
@@ -1276,7 +1310,7 @@ pub async fn opens_link(w: &mut World, a: Args, which: Link) -> Result<()> {
         // only until something else is posted.
         Link::Post => newest_post_link(w, a.text(0)).await.or(links.post),
         Link::Invite => links.invite,
-        Link::Broken => Some(w.run.config.broken_invite()),
+        Link::Broken => Some(w.run.config.broken_invite(joining.link_hosts())),
     }
     .ok_or_else(|| anyhow!("no {which:?} link to {:?} in the configuration", a.text(0)))?;
     w.link = Some(

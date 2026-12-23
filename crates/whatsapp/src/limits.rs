@@ -282,6 +282,17 @@ impl Inner {
         self.may_send_at(chat_id, view::now())
     }
 
+    /// Whether a message may go into a chat: a group may keep that for its
+    /// admins, who still take reactions and votes from everyone.
+    pub(crate) fn may_write(&self, chat_id: &str) -> Result<(), Error> {
+        let room = self.store.read(|db| db.room(chat_id));
+        let (quiet, place) = room.map_err(store_error)?;
+        match crate::rooms::closed(quiet, place) {
+            Some(why) => Err(crate::rooms::refusal(why)),
+            None => self.may_send(Some(chat_id)),
+        }
+    }
+
     fn may_send_at(&self, chat_id: Option<&str>, now: i64) -> Result<(), Error> {
         let Some(lock) = self.limits.lock().filter(|lock| lock.stands(now)) else {
             return Ok(());
@@ -456,7 +467,7 @@ mod tests {
             edited_text: None,
             deleted: false,
             server_id: None,
-            body: Vec::new(),
+            body: vec![1],
         }
     }
 

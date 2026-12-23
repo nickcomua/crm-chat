@@ -3,8 +3,8 @@
 //! page's model.
 
 use crm_chat_core::{
-    Carriage, ChatKind, Closed, Contact, Entity, EntityKind, LinkPreview, MediaKind, Sending,
-    ServiceEvent, SimCard,
+    Carriage, ChatKind, Closed, Contact, Entity, EntityKind, LinkPreview, Location, MediaKind,
+    Sending, ServiceEvent, SimCard,
 };
 use serde::{Deserialize, Serialize};
 
@@ -140,6 +140,9 @@ pub struct Message {
     /// The contacts it shares.
     #[serde(default)]
     pub contacts: Vec<Contact>,
+    /// The place it shares.
+    #[serde(default)]
+    pub location: Option<Location>,
     /// The poll it is; `text` is the question.
     #[serde(default)]
     pub poll: Option<crate::polls::Ballot>,
@@ -271,6 +274,8 @@ impl Message {
             entities: Vec::new(),
             reply: None,
             link: None,
+            contacts: Vec::new(),
+            location: None,
             media,
             ..self.clone()
         }
@@ -287,12 +292,17 @@ impl Message {
         if !self.text.is_empty() {
             return self.text.clone();
         }
+        if let Some(contact) = self.contacts.first() {
+            return contact.line();
+        }
+        if let Some(location) = &self.location {
+            return location.line();
+        }
         match &self.media {
             Some(media) if media.kind == MediaKind::Document && !media.name.is_empty() => {
                 media.name.clone()
             }
             Some(media) => media_label(media.kind).to_owned(),
-            None if !self.contacts.is_empty() => self.contacts[0].line(),
             None => match (&self.service, &self.unshown) {
                 (Some(service), _) => service.words(None, self.outgoing, ""),
                 (None, Some(name)) => name.clone(),

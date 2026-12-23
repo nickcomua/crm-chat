@@ -60,6 +60,23 @@ pub async fn shows_unread(w: &mut World, a: Args) -> Result<()> {
     })
 }
 
+/// The row names a photo, and its file comes: a network may find out only
+/// then that there is none (WhatsApp).
+pub async fn row_has_photo(w: &mut World, a: Args) -> Result<()> {
+    let chat = a.chat(0)?;
+    eventually!(a.bound(), {
+        let photo = w
+            .row(&chat)
+            .await?
+            .photo
+            .ok_or_else(|| anyhow!("{chat} has no photo in the chat list"))?;
+        let path = w.a.file_path(&w.aid, photo).await?;
+        let size = tokio::fs::metadata(&path).await?.len();
+        ensure!(size > 0, "the photo of {chat} is an empty file");
+        Ok(())
+    })
+}
+
 pub async fn is_state(w: &mut World, a: Args, elsewhere: bool) -> Result<()> {
     let chat = a.chat(0)?;
     let state = State::parse(a.text(1))?;
@@ -197,6 +214,27 @@ pub async fn preview_reads(w: &mut World, a: Args) -> Result<()> {
         );
         Ok(())
     })
+}
+
+/// Whose the newest message is, as the row says it.
+async fn preview_by(w: &mut World, a: Args, own: bool) -> Result<()> {
+    let chat = a.chat(0)?;
+    eventually!(a.bound(), {
+        let by = w.row(&chat).await?.by;
+        let fits = by
+            .as_deref()
+            .is_some_and(|by| (by == ChatPreview::ME) == own);
+        ensure!(fits, "the row names {by:?}");
+        Ok(())
+    })
+}
+
+pub async fn preview_by_a(w: &mut World, a: Args) -> Result<()> {
+    preview_by(w, a, true).await
+}
+
+pub async fn preview_by_b(w: &mut World, a: Args) -> Result<()> {
+    preview_by(w, a, false).await
 }
 
 pub async fn preview_is_newest(w: &mut World, a: Args) -> Result<()> {
@@ -497,8 +535,25 @@ pub async fn same_pages(w: &mut World, a: Args) -> Result<()> {
         (Some(first), Some(last)) => (first.date, last.date),
         _ => bail!("A has no pages"),
     };
+    let theirs = seen(w, &b_pages);
+    // Where the devices themselves keep the history (Messenger's encrypted
+    // chats) B's may begin later, as after B deleted the chat: that far back
+    // there is nothing to compare.
+    let whole = b_pages.len() <= n;
+    let oldest = match theirs.first().filter(|_| whole) {
+        Some(first) if first.date > oldest => {
+            ensure!(
+                theirs.len() >= a_pages.first().map_or(0, Vec::len),
+                "B has only {} messages of the chat to compare A's with",
+                theirs.len()
+            );
+            first.date
+        }
+        _ => oldest,
+    };
+    let mine: Vec<Seen> = mine.into_iter().filter(|s| s.date >= oldest).collect();
     // Over the same time (B's pages were read later, and reach further).
-    let theirs: Vec<Seen> = seen(w, &b_pages)
+    let theirs: Vec<Seen> = theirs
         .into_iter()
         .filter(|s| s.date >= oldest - 2 && s.date <= newest + 2)
         .collect();
@@ -627,28 +682,10 @@ pub async fn background_stops(w: &mut World, a: Args) -> Result<()> {
     Ok(())
 }
 
-/// Whether a message mentions A.
-fn mentions_a(w: &World, m: &Message) -> bool {
-    let mention = &w.run.config.mention;
-    m.entities
-        .iter()
-        .any(|e| matches!(e.kind, EntityKind::Mention | EntityKind::MentionName { .. }))
-        || (!mention.is_empty() && m.text.contains(mention.as_str()))
-}
-
 pub async fn unread_mention(w: &mut World, a: Args, present: bool) -> Result<()> {
-    // `ChatPreview` has no mention count: the unread messages are looked at.
     let chat = a.chat(0)?;
     check!(!present, a.bound(), {
-        let row = w.row(&chat).await?;
-        let history = w.history(&row.id).await?;
-        let unread = usize::try_from(row.unread).unwrap_or(0);
-        let found = history
-            .iter()
-            .rev()
-            .filter(|m| !m.outgoing)
-            .take(unread)
-            .any(|m| mentions_a(w, m));
+        let found = w.row(&chat).await?.mentions > 0;
         ensure!(
             found == present,
             "{chat} shows {}unread mention",
@@ -776,6 +813,11 @@ pub async fn a_has_once(w: &mut World, a: Args) -> Result<()> {
 }
 
 pub async fn gone(w: &mut World, a: Args) -> Result<()> {
+    let forgets = w.a.delete_chats().is_none_or(|d| d.forgets_history());
+    if w.chat_deleted && !forgets {
+        println!("  the network keeps a deleted chat's messages: not checked");
+        return Ok(());
+    }
     let mut message = a.msg(0)?;
     message.chat = Some(a.chat(1)?);
     holds!(a.bound(), {

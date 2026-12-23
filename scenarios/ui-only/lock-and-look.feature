@@ -29,6 +29,33 @@ Feature: The app's own lock, look and files
     Then the app is open
     And B sees "Are you there?" read
 
+  Scenario: While the app is locked a notification names nobody
+    Given A locks the app with the PIN "2468"
+    When B sends "before the lock"
+    Then the desktop shows "before the lock" from the chat with B
+    When A locks the app now
+    Then the desktop says that 1 message came, and not from whom
+    When B sends "Are you there?"
+    Then the desktop says that 1 message came, and not from whom
+    When A enters the PIN "2468"
+    Then the app is open
+    When B sends "after the lock"
+    Then the desktop shows "after the lock" from the chat with B
+
+  Scenario: A locked app tells of the chat that is open behind the lock
+    Given A has the chat with B open
+    And A locks the app with the PIN "2468"
+    And A locks the app now
+    When B sends "Are you there?"
+    Then the desktop says that 1 message came, and not from whom
+
+  Scenario: Names in notifications while locked, for who wants them
+    Given A locks the app with the PIN "2468"
+    And A lets notifications show names while the app is locked
+    And A locks the app now
+    When B sends "Are you there?"
+    Then the desktop shows "Are you there?" from the chat with B
+
   Scenario: A forgotten PIN loses nothing
     Given A locks the app with the PIN "2468"
     And A locks the app now

@@ -165,6 +165,11 @@ impl Hub {
         self.trouble_at(text, None);
     }
 
+    /// The phone's contacts are others now ([`crate::Features::phone_book`]).
+    pub fn contacts_changed(&self) {
+        self.emit(&mut self.state(), LiveEvent::Contacts);
+    }
+
     /// [`Hub::trouble`] with the network's own page to go to for it.
     pub(crate) fn trouble_at(&self, text: &str, page: Option<String>) {
         let mut state = self.state();
@@ -782,6 +787,13 @@ impl Hub {
                 Some(last) if last.service.is_some() => self.shown(state, last)?.text,
                 last => last.map(Message::summary).unwrap_or_default(),
             },
+            by: match last.as_ref() {
+                Some(last) if last.service.is_none() => {
+                    let name = state.store.name(&last.sender)?.unwrap_or_default();
+                    core::ChatPreview::by(&chat.kind(), last.outgoing, || name)
+                }
+                _ => None,
+            },
             date: i32::try_from(at / 1000).unwrap_or(0),
             unread,
             receipt,
@@ -811,6 +823,9 @@ impl Hub {
             },
             carriage: chat.carriage,
             closed: chat.closed,
+            read_inbox: String::new(),
+            reactions: 0,
+            badge: None,
             sim: chat.sim.clone(),
         })
     }
@@ -862,6 +877,7 @@ impl Hub {
             reactions: shown_reactions(&message.reactions),
             carriage: message.carriage,
             link_preview: message.link.clone(),
+            location: message.location.clone(),
             contacts: message.contacts.clone(),
             poll: message
                 .poll
@@ -881,8 +897,10 @@ impl Hub {
             shown.text = kind.clone();
         }
         // Its line, for lists and notifications.
-        if let (true, Some(contact)) = (shown.text.is_empty(), shown.contacts.first()) {
-            shown.text = contact.line();
+        if shown.text.is_empty() {
+            let contact = shown.contacts.first().map(core::Contact::line);
+            let place = || shown.location.as_ref().map(core::Location::line);
+            shown.text = contact.or_else(place).unwrap_or_default();
         }
         shown.tell(&format!("user:{}", self.me()));
         Ok(shown)
@@ -903,6 +921,7 @@ impl Hub {
                 state.store.name(sender)?.unwrap_or_default()
             },
             text,
+            quoted: false,
         })
     }
 }

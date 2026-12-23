@@ -10,6 +10,7 @@ export const SettingsTab = Schema.Literals([
   'General',
   'Accounts',
   'Contacts',
+  'Shortcuts',
   'Transcription',
 ])
 export type SettingsTab = typeof SettingsTab.Type
@@ -18,6 +19,7 @@ export type SettingsTab = typeof SettingsTab.Type
 export const AccountChooser = Schema.Struct({
   what: Schema.Union([
     Schema.Struct({ _tag: Schema.Literal('SavedMessages') }),
+    Schema.Struct({ _tag: Schema.Literal('Starred') }),
     // A Telegram link tapped in another network's chat.
     Schema.Struct({ _tag: Schema.Literal('Link'), url: Schema.String }),
   ]),

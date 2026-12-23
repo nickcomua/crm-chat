@@ -1,10 +1,3 @@
-/**
- * The composer's stickers, of every network in one panel (across.ts): the
- * ones sent lately, the ones saved in the app, the open chat's account's
- * packs, and the other accounts'. Any of them goes to any chat: the client
- * makes it what the chat's network takes. A search finds them by emoji and
- * by name.
- */
 import * as Effect from 'effect/Effect'
 import * as Option from 'effect/Option'
 import * as Schema from 'effect/Schema'
@@ -28,7 +21,16 @@ import type { Model } from './main'
 import { Message } from './message'
 import { type Network, can, networkName } from './networks'
 import { tabClass } from './overlays'
+/**
+ * The composer's stickers, of every network in one panel (across.ts): the
+ * ones sent lately, the ones saved in the app, the open chat's account's
+ * packs, and the other accounts'. Any of them goes to any chat: the client
+ * makes it what the chat's network takes. A search finds them by emoji and
+ * by name.
+ */
+import { replyArgs } from './replying'
 import { emojiText } from './richText'
+import { SendOptions } from './sendOptions'
 import { SIDE_SCROLL } from './sideScroll'
 import {
   StickerItem,
@@ -47,7 +49,6 @@ type Files = ReadonlyArray<{ readonly fileId: number; readonly mime: string }>
 /** What the panel needs of main.ts. */
 export type ShelfSteps = {
   readonly loadFiles: (step: Step, accountId: string, files: Files) => Step
-  readonly replyFor: (model: Model, chatId: string) => string | undefined
 }
 
 /** The key of a kept sticker's file in the Model's `files`. */
@@ -124,9 +125,7 @@ export const SearchStickers = Command.make(
   },
   ({ accountId, query }) =>
     Effect.sleep(SEARCH_AFTER).pipe(
-      Effect.andThen(
-        Effect.tryPromise(() => searchStickers(accountId, query)),
-      ),
+      Effect.andThen(Effect.tryPromise(() => searchStickers(accountId, query))),
       Effect.match({
         onSuccess: stickers =>
           Message.FoundAccountStickers({ query, accountId, stickers }),
@@ -170,11 +169,12 @@ export const SendAnySticker = Command.make(
       chatId: Schema.String,
       choice: StickerChoice,
       replyTo: Schema.optional(Schema.String),
+      options: Schema.optional(SendOptions),
     },
   },
-  ({ accountId, chatId, choice, replyTo }) =>
+  ({ accountId, chatId, choice, replyTo, options }) =>
     Effect.tryPromise(() =>
-      sendAnySticker(accountId, chatId, choice, replyTo),
+      sendAnySticker(accountId, chatId, choice, replyTo, options),
     ).pipe(
       Effect.match({
         onSuccess: message =>
@@ -213,7 +213,9 @@ const loadKept = ($: Step, kept: ReadonlyArray<KeptSticker>): Step => {
     : $.evolve({
         files: files => ({
           ...files,
-          ...Object.fromEntries([...wanted.keys()].map(key => [keptKey(key), ''])),
+          ...Object.fromEntries(
+            [...wanted.keys()].map(key => [keptKey(key), '']),
+          ),
         }),
       }).run(
         ...[...wanted.values()].map(({ key, mime }) =>
@@ -254,11 +256,7 @@ const otherPack = (model: Model, tab: string) => {
 }
 
 /** Another account's pack chosen: its stickers, loaded the first time. */
-export const showOtherTab = (
-  $: Step,
-  tab: string,
-  steps: ShelfSteps,
-): Step => {
+export const showOtherTab = ($: Step, tab: string, steps: ShelfSteps): Step => {
   const found = otherPack($.model, tab)
   if (found === undefined) {
     return $
@@ -350,13 +348,13 @@ export const shelfHandlers = (steps: ShelfSteps) => ({
       return $
     }
     const chatId = model.maybeOpenChatId.value
-    const replyTo = steps.replyFor(model, chatId)
+    const answered = replyArgs(model, chatId)
     return $.evolve({ composerTool: 'Closed', reply: Option.none() }).run(
       SendAnySticker.make({
         accountId: model.selectedAccountId,
         chatId,
         choice,
-        ...(replyTo === undefined ? {} : { replyTo }),
+        ...answered,
       }),
     )
   },
@@ -428,10 +426,7 @@ export const shelfHandlers = (steps: ShelfSteps) => ({
     $.evolve({
       shelf: shelf => ({ ...shelf, removing: !shelf.removing }),
     }),
-  ClickedRemoveSticker: (
-    $: Step,
-    { key }: Of<'ClickedRemoveSticker'>,
-  ): Step =>
+  ClickedRemoveSticker: ($: Step, { key }: Of<'ClickedRemoveSticker'>): Step =>
     $.evolve({
       shelf: state => {
         const saved = state.shelf.saved.filter(known => known.key !== key)
@@ -474,8 +469,7 @@ const owned =
       id: `${accountId}:${sticker.fileId}:${index}`,
       file: fileKey(accountId, file.fileId),
       mime: file.mime,
-      label:
-        sticker.emoji === '' ? (sticker.name ?? '') : sticker.emoji,
+      label: sticker.emoji === '' ? (sticker.name ?? '') : sticker.emoji,
       message:
         accountId === model.selectedAccountId
           ? Message.ClickedSticker({ sticker })
@@ -717,8 +711,7 @@ const shown = (model: Model, h: Html.H<Message>) => {
         )
   }
   const other = otherPack(model, tab)
-  const pack =
-    other?.pack ?? stickers.packs.find(known => known.id === tab)
+  const pack = other?.pack ?? stickers.packs.find(known => known.id === tab)
   const account = other?.accountId ?? model.selectedAccountId
   return pack === undefined || pack.stickers.length === 0
     ? said('Loading stickers…', 'status', h)
@@ -762,7 +755,13 @@ export const stickerPanel = (model: Model, h: Html.H<Message>) => {
               .filter(({ accountId }) => accountId !== model.selectedAccountId)
               .flatMap(({ accountId, packs }) =>
                 packs.map(pack =>
-                  packTab(model, otherTab(accountId, pack.id), accountId, pack, h),
+                  packTab(
+                    model,
+                    otherTab(accountId, pack.id),
+                    accountId,
+                    pack,
+                    h,
+                  ),
                 ),
               ),
           ),

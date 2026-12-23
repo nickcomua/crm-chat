@@ -151,7 +151,13 @@ pub fn person(id: &str, name: &str, number: &str, is_me: bool) -> wire::Person {
 }
 
 /// A card this account is `person` with.
-pub fn sim(person: &str, slot: i32, carrier: &str, number: &str, rcs: Option<bool>) -> wire::SimCard {
+pub fn sim(
+    person: &str,
+    slot: i32,
+    carrier: &str,
+    number: &str,
+    rcs: Option<bool>,
+) -> wire::SimCard {
     wire::SimCard {
         rcs: rcs.map(|enabled| wire::SimRcs { enabled }),
         data: Some(wire::SimData {
@@ -857,7 +863,8 @@ impl World {
     /// The card a message or a reaction goes by. A real phone takes only its
     /// own.
     fn goes_by(&self, sim: Option<&wire::Sim>) -> Option<&wire::SimCard> {
-        let of = |card: &&wire::SimCard| card.data.as_ref().and_then(|data| data.sim.as_ref()) == sim;
+        let of =
+            |card: &&wire::SimCard| card.data.as_ref().and_then(|data| data.sim.as_ref()) == sim;
         let card = self.sims.iter().find(of);
         assert!(self.sims.is_empty() || card.is_some(), "no card {sim:?}");
         card
@@ -970,6 +977,18 @@ impl World {
             &self.account.second,
         ));
         self.account.asks = Some((request.id.clone(), ask.attempt));
+    }
+
+    /// A message is another now, and the phone says so.
+    fn changed(&mut self, text: wire::Text) {
+        self.texts.retain(|known| known.id != text.id);
+        self.texts.push(text.clone());
+        self.update(&wire::Update {
+            messages: Some(wire::Messages {
+                messages: vec![text],
+            }),
+            ..Default::default()
+        });
     }
 
     fn converse(&mut self, ask: &wire::Converse) -> wire::Conversed {
@@ -1103,9 +1122,8 @@ impl World {
                     let card = self.goes_by(ask.sim.as_ref());
                     let own = card.and_then(|card| card.person.as_ref());
                     assert_eq!(payload.sender, own.map_or("1", |own| &own.id));
-                    let without = card.is_some_and(|card| {
-                        card.rcs.as_ref().is_some_and(|rcs| !rcs.enabled)
-                    });
+                    let without =
+                        card.is_some_and(|card| card.rcs.as_ref().is_some_and(|rcs| !rcs.enabled));
                     let to = self
                         .conversations
                         .iter()
@@ -1113,11 +1131,7 @@ impl World {
                     let to = to.expect("a conversation of the phone's");
                     if to.read_only && !to.group {
                         let answer = wire::SendAnswer { status: 2 };
-                        return self.respond(
-                            &request.id,
-                            request.action,
-                            &answer.encode_to_vec(),
-                        );
+                        return self.respond(&request.id, request.action, &answer.encode_to_vec());
                     }
                     // What a real phone does without RCS: SMS, unless told
                     // not to.
@@ -1232,6 +1246,27 @@ impl World {
                     conversation: found.cloned(),
                 }
                 .encode_to_vec()
+            }
+            25 => {
+                let ask = wire::Resend::decode(&body[..]).unwrap();
+                let at = self.texts.iter().position(|text| text.id == ask.message);
+                let mut again = self.texts[at.expect("a message of the phone's")].clone();
+                if again.kind != 4 && !ask.as_rcs {
+                    self.carried.push("again".to_owned());
+                }
+                again.status = Some(wire::Status {
+                    status: if self.no_rcs && ask.as_rcs { 8 } else { 1 },
+                    ..Default::default()
+                });
+                return self.changed(again);
+            }
+            27 => {
+                let ask = wire::FetchMessage::decode(&body[..]).unwrap();
+                let at = self.texts.iter().position(|text| text.id == ask.message);
+                let mut whole = self.texts[at.expect("a message of the phone's")].clone();
+                whole.status.as_mut().unwrap().status = 100;
+                whole.parts = text("", "", "", 0, "It was downloaded").parts;
+                return self.changed(whole);
             }
             15 => ok1,
             other => panic!("the phone was asked {other}"),

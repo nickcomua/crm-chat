@@ -24,7 +24,7 @@ Feature: Emoji display and the emoji panel
     Then the message field shows "🇺🇦" as an image
     And the panel's Recent section lists "🇺🇦"
 
-  @needs:formatting
+  @needs:spoilers
   Scenario: A spoiler is veiled in the thread and in the chat list
     When B sends "a ||secret|| here"
     Then "secret" is veiled in "a secret here"

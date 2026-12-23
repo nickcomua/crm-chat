@@ -2,7 +2,8 @@
 //! members may do, and the links that let people in.
 
 use crm_chat_core::{
-    ChatPreview, InviteInfo, Joined, LinkTarget, MemberRight, Membership, Role, WriteRule,
+    ChatPreview, GroupRules, InviteInfo, Joined, LinkTarget, MemberRight, Membership, Role,
+    WriteRule,
 };
 use crm_chat_network::{async_trait, Error, Joining, Moderation, Result, WriteRules};
 
@@ -25,6 +26,15 @@ fn user_id(user: &str) -> &str {
 
 #[async_trait]
 impl<P: Protocol> Joining for Accounts<P> {
+    /// One comes into a group by its link alone.
+    fn public_channels(&self) -> bool {
+        false
+    }
+
+    fn link_hosts(&self) -> &'static [&'static str] {
+        self.protocol.features().link_hosts
+    }
+
     async fn membership(&self, id: &str, chat_id: &str) -> Result<Membership> {
         let live = self.live(id)?;
         let row = live.hub.find_chat(local(id, chat_id)?)?;
@@ -116,6 +126,35 @@ impl<P: Protocol> Moderation for Accounts<P> {
             ));
         }
         live.client.set_role(local(id, chat_id)?, user, role).await
+    }
+
+    async fn group_rules(&self, id: &str, chat_id: &str) -> Result<GroupRules> {
+        let live = self.live(id)?;
+        live.client.group_rules(local(id, chat_id)?).await
+    }
+
+    fn slows(&self) -> bool {
+        false
+    }
+
+    fn refuses_kinds(&self) -> bool {
+        false
+    }
+
+    fn limits_members(&self) -> bool {
+        false
+    }
+
+    fn chooses_rights(&self) -> bool {
+        false
+    }
+
+    fn tags_members(&self) -> bool {
+        false
+    }
+
+    fn logs_admins(&self) -> bool {
+        false
     }
 
     async fn set_refused(&self, id: &str, chat_id: &str, refused: &[MemberRight]) -> Result<()> {

@@ -25,7 +25,8 @@ use crm_chat_network::renewal;
 use tokio::sync::{mpsc, watch, Notify};
 
 use crate::model::{self, ChatKind, Connection, LoginStep, MediaKind, Update};
-use crate::{Options, WhatsApp};
+use crate::{Moving, Options, Showing, WhatsApp};
+use whatsapp_rust::waproto::whatsapp as wa;
 
 /// How long `updates` waits for something to happen.
 const POLL_WAIT: Duration = Duration::from_secs(25);
@@ -119,7 +120,7 @@ pub(crate) fn local<'a>(account: &str, chat_id: &'a str) -> Result<&'a str, Stri
         .ok_or_else(|| "chat is not this account's".to_owned())
 }
 
-fn base64_encode(bytes: &[u8]) -> String {
+pub(crate) fn base64_encode(bytes: &[u8]) -> String {
     base64::engine::general_purpose::STANDARD.encode(bytes)
 }
 
@@ -152,6 +153,15 @@ fn voice_samples(packed: &str) -> Vec<u8> {
             scaled(loudest, 31, 100)
         })
         .collect()
+}
+
+/// What a message has besides text and media.
+fn extras_of(starred: bool) -> Option<Box<core::Extras>> {
+    core::Extras {
+        starred,
+        ..core::Extras::default()
+    }
+    .found()
 }
 
 fn clamp(value: i64) -> i32 {
@@ -192,6 +202,20 @@ fn presence(online: bool, last_seen: Option<i64>) -> core::Presence {
     }
 }
 
+/// These messages were played.
+fn opened<'a>(
+    account: &'a str,
+    chat_id: &'a str,
+    message_ids: Vec<String>,
+) -> impl Iterator<Item = core::LiveEvent> + 'a {
+    message_ids
+        .into_iter()
+        .map(move |message_id| core::LiveEvent::Opened {
+            chat_id: namespaced(account, chat_id),
+            message_id,
+        })
+}
+
 /// WhatsApp's ticks as the page draws them: a played voice message is read.
 fn receipt(receipt: model::Receipt) -> core::Receipt {
     match receipt {
@@ -210,11 +234,14 @@ pub(crate) fn preview(account: &str, chat: &model::Chat) -> core::ChatPreview {
     core::ChatPreview {
         id: namespaced(account, &chat.id),
         text: chat.text.clone(),
+        by: core::ChatPreview::by(&kind(chat.kind), chat.last_outgoing, || {
+            chat.last_by.clone()
+        }),
         date: clamp(chat.date),
         unread: i32::try_from(chat.unread).unwrap_or(i32::MAX),
         receipt: receipt(chat.receipt),
         draft: chat.draft.clone(),
-        photo: None,
+        photo: chat.photo.and_then(|file| i32::try_from(file).ok()),
         mini: None,
         title: chat.title.clone(),
         kind: kind(chat.kind),
@@ -230,9 +257,14 @@ pub(crate) fn preview(account: &str, chat: &model::Chat) -> core::ChatPreview {
         forum: false,
         thread: None,
         scheduled: false,
-        mentions: 0,
+        mentions: i32::try_from(chat.mentions).unwrap_or(i32::MAX),
         carriage: None,
-        closed: (chat.kind == model::ChatKind::Channel).then_some(core::Closed::AdminsOnly),
+        read_inbox: String::new(),
+        reactions: 0,
+        closed: chat
+            .closed
+            .or((chat.kind == model::ChatKind::Channel).then_some(core::Closed::AdminsOnly)),
+        badge: None,
         sim: None,
     }
 }
@@ -350,7 +382,7 @@ impl Live {
                     mime: media.mime.clone(),
                     size: i64::try_from(media.size).unwrap_or(i64::MAX),
                     caption: message.text.clone(),
-                    secret: false,
+                    secret: media.view_once,
                     spoiler: false,
                     destruct: None,
                     kept: false,
@@ -362,19 +394,46 @@ impl Live {
                         .collect(),
                     destroyed: false,
                     set_id: None,
-                    listened: false,
+                    listened: message.receipt == model::Receipt::Played,
                 })
+            }
+            None => None,
+        };
+        let link_preview = match &message.card {
+            Some(card) => {
+                let file = match card.picture {
+                    Some(_) => Some(
+                        self.whatsapp
+                            .inner
+                            .store
+                            .write(|db| {
+                                let chat = format!("{}{}", crate::cards::CARD, message.chat_id);
+                                db.file_id(&chat, &message.id)
+                            })
+                            .map_err(|error| error.to_string())?,
+                    ),
+                    None => None,
+                };
+                let file = file.and_then(|file| i32::try_from(file).ok());
+                Some(crate::cards::shown(card, file))
             }
             None => None,
         };
         // What this client cannot draw yet still says what it was.
         let text = match (&message.unsupported, message.text.is_empty(), &media) {
+            (Some(kind), true, None) if kind == "viewOnce" => {
+                crm_chat_network::vocabulary::VIEW_ONCE_ON_PHONE.to_owned()
+            }
             (Some(kind), true, None) => format!("{}: not supported here yet", label(kind)),
             _ => message.text.clone(),
         };
         Ok(core::Message {
             id: message.id.clone(),
             text,
+            entities: message.entities.clone(),
+            service: message.service.clone(),
+            pinned: message.pinned,
+            extras: extras_of(message.starred),
             outgoing: message.outgoing,
             date: clamp(message.date),
             media,
@@ -387,6 +446,7 @@ impl Live {
                 chat_id: String::new(),
                 sender: reply.sender.clone(),
                 text: reply.text.clone(),
+                quoted: false,
             }),
             // WhatsApp says that it was forwarded, and not whose it was.
             forward: message.forwarded.then(core::Forward::default),
@@ -396,6 +456,7 @@ impl Live {
             reactions: reactions(&message.reactions),
             poll: message.poll.clone(),
             location: message.location.clone(),
+            link_preview,
             contacts: message.contacts.clone(),
             deleted: message.deleted,
             expired: message.expired,
@@ -474,14 +535,36 @@ impl Live {
                 chat_id,
                 message_id,
                 text,
+                entities,
             } => vec![core::LiveEvent::Edited {
                 chat_id: namespaced(id, &chat_id),
                 message_id,
                 text,
-                entities: Vec::new(),
+                entities,
                 media: None,
                 poll: None,
                 link_preview: None,
+            }],
+            Update::Rules { chat_id } => vec![core::LiveEvent::Rules {
+                chat_id: namespaced(id, &chat_id),
+            }],
+            Update::Pinned {
+                chat_id,
+                message_id,
+                pinned,
+            } => vec![core::LiveEvent::Pinned {
+                chat_id: namespaced(id, &chat_id),
+                message_id,
+                pinned,
+            }],
+            Update::Starred {
+                chat_id,
+                message_id,
+                starred,
+            } => vec![core::LiveEvent::Extras {
+                chat_id: namespaced(id, &chat_id),
+                message_id,
+                extras: extras_of(starred),
             }],
             Update::Poll {
                 chat_id,
@@ -553,8 +636,23 @@ impl Live {
                 reactions: reactions(&list),
                 comments: None,
             }],
-            // Ticks follow the chat's `readOutbox`.
-            Update::Receipt { chat_id, .. } => self.preview_of(&chat_id).into_iter().collect(),
+            // Ticks follow the chat's `readOutbox`; the other side playing a
+            // voice message shows on the message itself.
+            Update::Receipt {
+                chat_id,
+                message_ids,
+                receipt,
+            } => {
+                let played = receipt == model::Receipt::Played;
+                self.preview_of(&chat_id)
+                    .into_iter()
+                    .chain(opened(id, &chat_id, message_ids).filter(|_| played))
+                    .collect()
+            }
+            Update::Played {
+                chat_id,
+                message_ids,
+            } => opened(id, &chat_id, message_ids).collect(),
             Update::Chat { chat } => {
                 if chat.is_community {
                     Vec::new()
@@ -1077,12 +1175,13 @@ impl Accounts {
         chat_id: &str,
         text: &str,
         reply_to: Option<&str>,
+        link: Option<&core::LinkCard>,
     ) -> Result<core::Message, String> {
         let live = self.live(id).await?;
         let chat = local(id, chat_id)?;
         let sent = live
             .whatsapp
-            .send_text(chat, text, reply_to)
+            .send_text(chat, text, reply_to, link)
             .await
             .map_err(|error| error.to_string())?;
         live.message(&sent)
@@ -1333,6 +1432,77 @@ impl Accounts {
             .map_err(|error| error.to_string())
     }
 
+    pub async fn read_by(
+        &self,
+        id: &str,
+        chat_id: &str,
+        message_id: &str,
+    ) -> Result<core::ReadBy, String> {
+        let live = self.live(id).await?;
+        let people = live.whatsapp.read_by(local(id, chat_id)?, message_id);
+        Ok(core::ReadBy {
+            people: people.map_err(|error| error.to_string())?,
+            refusal: String::new(),
+        })
+    }
+
+    /// Tells the sender that their voice or round video message was played.
+    pub async fn open_content(
+        &self,
+        id: &str,
+        chat_id: &str,
+        message_id: &str,
+    ) -> Result<(), String> {
+        let live = self.live(id).await?;
+        live.whatsapp
+            .mark_played(local(id, chat_id)?, message_id)
+            .await
+            .map_err(|error| error.to_string())
+    }
+
+    /// How long new messages of a chat stay, in seconds; 0: for ever.
+    pub async fn set_auto_delete(
+        &self,
+        id: &str,
+        chat_id: &str,
+        seconds: i32,
+    ) -> Result<(), String> {
+        let live = self.live(id).await?;
+        live.whatsapp
+            .set_chat_timer(local(id, chat_id)?, seconds)
+            .await
+            .map_err(|error| error.to_string())
+    }
+
+    /// The chat's pinned messages, the newest pin first.
+    pub async fn pinned_messages(
+        &self,
+        id: &str,
+        chat_id: &str,
+    ) -> Result<Vec<core::Message>, String> {
+        let live = self.live(id).await?;
+        let pinned = live
+            .whatsapp
+            .pinned_messages(local(id, chat_id)?)
+            .map_err(|error| error.to_string())?;
+        pinned.iter().map(|message| live.message(message)).collect()
+    }
+
+    /// Pins a message for everyone in its chat, or takes its pin off.
+    pub async fn set_message_pinned(
+        &self,
+        id: &str,
+        chat_id: &str,
+        message_id: &str,
+        pinned: bool,
+    ) -> Result<(), String> {
+        let live = self.live(id).await?;
+        live.whatsapp
+            .set_message_pinned(local(id, chat_id)?, message_id, pinned)
+            .await
+            .map_err(|error| error.to_string())
+    }
+
     /// Replaces the text of one of this account's messages.
     pub async fn edit_message(
         &self,
@@ -1518,8 +1688,13 @@ impl Accounts {
             .read(|db| db.file(i64::from(file_id)))
             .map_err(|error| error.to_string())?
             .ok_or("FILE_NOT_FOUND")?;
-        if let Some(key) = chat.strip_prefix(crate::people::PHOTO) {
+        if let Some(key) = chat.strip_prefix(crate::pictures::PHOTO) {
             return self.picture_path(id, key, &message).await;
+        }
+        if let Some(chat) = chat.strip_prefix(crate::cards::CARD) {
+            return self
+                .card_path(id, chat, &message, &self.dir(id).join(FILES))
+                .await;
         }
         // The page shows how far it is, under the file's id.
         let reporting = live.clone();
@@ -1623,6 +1798,22 @@ impl Accounts {
         chat_id: &str,
         upload: core::Upload,
     ) -> Result<core::Message, String> {
+        self.send_upload(id, chat_id, upload, None).await
+    }
+
+    /// [`send_media`](Self::send_media), for a picture of an album too.
+    pub(crate) async fn send_upload(
+        &self,
+        id: &str,
+        chat_id: &str,
+        upload: core::Upload,
+        album: Option<&wa::MessageKey>,
+    ) -> Result<core::Message, String> {
+        let once = match (upload.self_destruct, upload.kind) {
+            (None, _) => false,
+            (Some(0), core::MediaKind::Photo | core::MediaKind::Video) => true,
+            _ => return Err("WhatsApp has photos and videos to be seen once, no timer".into()),
+        };
         let live = self.live(id).await?;
         let chat = local(id, chat_id)?;
         let staged = self
@@ -1658,36 +1849,53 @@ impl Accounts {
                 }
             }
             let reply = upload.reply_to.as_deref();
+            let known = |number: i32| u32::try_from(number).unwrap_or(0);
+            let still = upload.thumbnail.as_ref();
+            let showing = Showing {
+                caption: &upload.caption,
+                reply_to: reply,
+                once,
+                album,
+                still: still.and_then(|still| base64_decode(&still.data)),
+                width: known(upload.width),
+                height: known(upload.height),
+                seconds: known(upload.duration),
+            };
+            // As a file it could be seen for ever, and outside its album.
+            let plain = !once && album.is_none();
             let sent = match upload.kind {
-                core::MediaKind::Photo => match live
-                    .whatsapp
-                    .send_photo(chat, &path, &upload.caption, reply)
-                    .await
-                {
-                    Err(crate::Error::Unsupported(_)) => {
-                        live.whatsapp
-                            .send_file(chat, &path, &upload.caption, reply)
-                            .await
+                core::MediaKind::Photo => {
+                    match live.whatsapp.send_photo(chat, &path, &showing).await {
+                        Err(crate::Error::Unsupported(_)) if plain => {
+                            live.whatsapp
+                                .send_file(chat, &path, &upload.caption, reply)
+                                .await
+                        }
+                        other => other,
                     }
-                    other => other,
-                },
+                }
                 core::MediaKind::Sticker => live.whatsapp.send_sticker(chat, &path, reply).await,
                 core::MediaKind::Voice => {
                     let samples = voice_samples(&upload.waveform);
                     live.whatsapp.send_voice(chat, &path, samples, reply).await
                 }
-                core::MediaKind::Video | core::MediaKind::Animation => match live
+                core::MediaKind::Video
+                | core::MediaKind::Animation
+                | core::MediaKind::VideoNote => match live
                     .whatsapp
                     .send_video(
                         chat,
                         &path,
-                        &upload.caption,
-                        reply,
-                        upload.kind == core::MediaKind::Animation,
+                        &showing,
+                        match upload.kind {
+                            core::MediaKind::Animation => Moving::Gif,
+                            core::MediaKind::VideoNote => Moving::Round,
+                            _ => Moving::Video,
+                        },
                     )
                     .await
                 {
-                    Err(crate::Error::Unsupported(_)) => {
+                    Err(crate::Error::Unsupported(_)) if plain => {
                         live.whatsapp
                             .send_file(chat, &path, &upload.caption, reply)
                             .await
@@ -1751,11 +1959,16 @@ mod tests {
     #[test]
     fn a_chat_row() {
         let chat = model::Chat {
+            photo: Some(7),
+            closed: None,
+            mentions: 0,
             auto_delete: 0,
             id: "15552223333@s.whatsapp.net".into(),
             title: "Sam".into(),
             kind: ChatKind::Dialog,
             text: "hi".into(),
+            last_by: String::new(),
+            last_outgoing: false,
             date: 1_700_000_000,
             unread: 2,
             marked_unread: false,
@@ -1772,6 +1985,7 @@ mod tests {
         assert_eq!(row.receipt, core::Receipt::Delivered);
         assert_eq!(row.id, "acc:15552223333@s.whatsapp.net");
         assert_eq!((row.unread, row.date), (2, 1_700_000_000));
+        assert_eq!(row.photo, Some(7));
         assert_eq!(row.read_outbox, "1699999000");
         assert_eq!(row.draft, "soon");
         assert_eq!(row.order, "1700000000");
@@ -1909,7 +2123,7 @@ mod tests {
         let chat = format!("a:{SAM}");
         let messages = accounts.messages("a", &chat, None).await.expect("messages");
         assert_eq!(messages[0].id, "m1");
-        let sent = accounts.send_message("a", &chat, "hi", None).await;
+        let sent = accounts.send_message("a", &chat, "hi", None, None).await;
         assert!(sent
             .expect_err("not sent")
             .contains("logged this account out"));
