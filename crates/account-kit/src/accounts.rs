@@ -710,7 +710,14 @@ impl<P: Protocol> Accounts<P> {
     /// written is held.
     #[cfg(any(test, feature = "testing"))]
     pub(crate) async fn lose_network(&self, id: &str, lost: bool) -> Result<()> {
-        self.live(id)?.hub.cut().send_replace(lost);
+        let live = self.live(id)?;
+        live.hub.cut().send_replace(lost);
+        if lost {
+            // Only then is what is written held.
+            let mut connection = live.hub.connection();
+            let gone = connection.wait_for(|now| *now == Connection::WaitingForNetwork);
+            let _ = tokio::time::timeout(Duration::from_secs(5), gone).await;
+        }
         Ok(())
     }
 
