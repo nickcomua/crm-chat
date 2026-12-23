@@ -205,7 +205,7 @@ impl World {
             more,
         };
         self.thread(&text("thread_id")).lines.push(line);
-        json!({"message_id": id, "timestamp_ms": self.clock_ms.to_string()})
+        json!({"message_id": id})
     }
 
     /// Sends a sticker of the panel; the answer names the message.
