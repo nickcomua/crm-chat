@@ -41,6 +41,7 @@ mod paste_login;
 mod push;
 mod share;
 mod songs;
+mod speech;
 mod tiktok;
 mod tiktok_login;
 mod trait_login;
@@ -1514,6 +1515,17 @@ pub fn run() {
             songs::song_link_audio,
             songs::song_folder,
             songs::song_folder_file,
+            speech::speech_state,
+            speech::speech_news,
+            speech::speech_choose,
+            speech::speech_download,
+            speech::speech_stop_download,
+            speech::speech_delete,
+            speech::speech_transcribe,
+            speech::speech_cancel,
+            speech::speech_kept,
+            speech::speech_keep,
+            speech::speech_forget,
             telegram_open_secret,
             telegram_presence,
             telegram_saved_messages,

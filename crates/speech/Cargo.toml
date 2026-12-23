@@ -1,0 +1,44 @@
+[package]
+name = "crm-chat-speech"
+version = "0.1.0"
+edition = "2021"
+publish = false
+description = "Voice messages as text, on this device: the models, the settings, and the recogniser behind a trait"
+
+[features]
+# Telegram's recogniser and the models made for it. OFF by default, and in no
+# build that is given to anyone: both are GPL-3.0-or-later, so a program that
+# contains them must be offered under the GPL too, which is the owner's
+# decision (docs/plans/voice-to-text.md). Without it the crate is all here,
+# with no recogniser.
+gpl-speech = ["dep:tinyasr"]
+# A recogniser that only pretends (src/posed.rs), for the scenarios on the mock
+# network. Test builds only.
+posed = []
+
+[dependencies]
+crm-chat-core = { path = "../core" }
+# The models are fetched as every other file of the app's (BoringSSL).
+crm-chat-chrome-net = { path = "../chrome-net" }
+# All in Rust: MIT or Apache-2.0; libopus itself, translated, BSD-3-Clause.
+flate2 = "1"
+futures-util = { version = "0.3", default-features = false, features = ["std"] }
+unsafe-libopus = "0.2"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+sha2 = "0.10"
+# Reads the containers and every codec but Opus (MPL-2.0).
+symphonia = { version = "0.6", default-features = false, features = ["ogg", "isomp4", "mkv", "wav", "aac", "mp3", "vorbis", "pcm", "flac", "opt-simd"] }
+tokio = { version = "1", features = ["fs", "io-util", "rt", "sync", "time", "macros"] }
+# GPL-3.0-or-later.
+tinyasr = { version = "0.1", optional = true }
+
+[target.'cfg(any(target_os = "linux", target_os = "android"))'.dependencies]
+libc = "0.2"
+
+[dev-dependencies]
+tokio = { version = "1", features = ["macros", "net", "rt-multi-thread"] }
+
+[[example]]
+name = "read"
+required-features = ["gpl-speech"]
