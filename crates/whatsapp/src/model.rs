@@ -99,6 +99,10 @@ pub struct Chat {
     /// The file number of its picture; `None` when it has none.
     #[serde(default)]
     pub photo: Option<i64>,
+    /// Why this account cannot write there: a group only admins write in,
+    /// or one it is no longer in.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub closed: Option<crm_chat_core::Closed>,
 }
 
 fn no_receipt() -> Receipt {
@@ -259,6 +263,9 @@ pub struct Message {
     /// On top of the chat.
     #[serde(default)]
     pub pinned: bool,
+    /// This account starred it.
+    #[serde(default)]
+    pub starred: bool,
     pub outgoing: bool,
     /// Unix seconds.
     pub date: i64,
@@ -386,11 +393,22 @@ pub enum Update {
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         entities: Vec<crm_chat_core::Entity>,
     },
+    /// Voice or video messages of others were played by this account.
+    Played {
+        chat_id: String,
+        message_ids: Vec<String>,
+    },
     /// A message was pinned in its chat, or its pin taken off.
     Pinned {
         chat_id: String,
         message_id: String,
         pinned: bool,
+    },
+    /// This account starred a message, or took its star off.
+    Starred {
+        chat_id: String,
+        message_id: String,
+        starred: bool,
     },
     /// A poll's votes changed.
     Poll {
@@ -443,6 +461,10 @@ pub enum Update {
     /// A chat-list row changed or is new.
     Chat {
         chat: Chat,
+    },
+    /// What this account may write in a chat changed.
+    Rules {
+        chat_id: String,
     },
     /// A chat left the list (deleted on another device, or merged into the
     /// same person's chat under their phone number).

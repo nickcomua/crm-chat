@@ -37,12 +37,14 @@ const PHONE_ONLY: &[&str] = &[
     vocabulary::SIM_CARDS,
     vocabulary::PHONE_BOOK,
 ];
+/// What Telegram does another way: it has Saved Messages for stars.
+const NOT_TELEGRAMS: &[&str] = &[vocabulary::SEARCH_ON_ENTER, vocabulary::STAR_MESSAGES];
 
 /// Whether the network has the capability, by its vocabulary name.
 pub fn has(network: Network, name: &str) -> bool {
     match table().get(network.as_str()) {
         Some(pose) => pose.capabilities.contains(name),
-        None => !PHONE_ONLY.contains(&name) && name != vocabulary::SEARCH_ON_ENTER,
+        None => !PHONE_ONLY.contains(&name) && !NOT_TELEGRAMS.contains(&name),
     }
 }
 

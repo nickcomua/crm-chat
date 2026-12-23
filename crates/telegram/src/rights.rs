@@ -505,6 +505,7 @@ impl Client {
         Ok(GroupRules {
             refused: refused(&chat.permissions),
             slow,
+            choices: Vec::new(),
         })
     }
 

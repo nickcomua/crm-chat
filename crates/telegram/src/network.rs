@@ -804,7 +804,7 @@ mod settings;
 capability!(Edits {
     fn edit_message(&self, id: &str, chat_id: &str, message: &str, text: &str) -> Message;
     fn replace_media(&self, id: &str, chat_id: &str, message: &str, upload: Upload) -> Message;
-} says { replaces_media });
+} says { captions, replaces_media });
 
 capability!(WriteRules {
     fn write_rule(&self, id: &str, chat_id: &str) -> WriteRule;
@@ -907,7 +907,9 @@ capability!(MarkUnread {
 
 capability!(AutoDelete {
     fn set_auto_delete(&self, id: &str, chat_id: &str, seconds: i32) -> ();
-});
+    fn new_chat_timer(&self, id: &str) -> i32;
+    fn set_new_chat_timer(&self, id: &str, seconds: i32) -> i32;
+} says { new_chats });
 
 capability!(Search {
     fn search_chats(&self, id: &str, query: &str) -> Vec<FoundChat>;
@@ -1209,6 +1211,10 @@ impl Comments for Telegram {
 #[cfg_attr(not(target_os = "emscripten"), crm_chat_network::async_trait)]
 #[cfg_attr(target_os = "emscripten", crm_chat_network::async_trait(?Send))]
 impl Joining for Telegram {
+    fn link_hosts(&self) -> &'static [&'static str] {
+        &["t.me", "telegram.me", "telegram.dog", "tg:"]
+    }
+
     fn makes_channels(&self) -> bool {
         true
     }

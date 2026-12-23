@@ -90,6 +90,12 @@ const changeB = async (w, title) => {
   return settled(w, 'Member')
 }
 
+/** Whether the network the mock poses as has a capability. */
+const has = async (w, name) => (await w.world('capabilities', {})).includes(name)
+
+/** The group's one link, where it has no more than that. */
+const theLink = dialog => dialog.getByRole('list', { name: 'Invite links', exact: true }).getByRole('listitem').first()
+
 const pickRole = (dialog, role) => dialog.getByRole('combobox', { name: 'What they are here', exact: true }).selectOption(role)
 
 // Topics.
@@ -145,6 +151,7 @@ export const roomSteps = [
     },
   ],
   ['B is a member of the group {text}', async (w, a) => bIs(w, a.text(0), [])],
+  ['B is an admin of the group {text}', async (w, a) => bIs(w, a.text(0), ['admin'])],
   ['B is an admin of the group {text} called {text}', async (w, a) => bIs(w, a.text(0), ['admin', a.text(1)])],
   [
     'B is not in the group {text}',
@@ -154,6 +161,15 @@ export const roomSteps = [
       await leave(w)
       const { members } = await groupRoom(w, a.text(0))
       if (members.includes('b')) throw new Error('the mock still has B in it')
+    },
+  ],
+  [
+    'A makes B an admin of the group {text}',
+    async (w, a) => {
+      const dialog = await changeB(w, a.text(0))
+      await pickRole(dialog, 'Admin')
+      if (await has(w, 'adminRights')) await tick(dialog.getByRole('checkbox', { name: 'Add people', exact: true }))
+      await saved(w, 'Member')
     },
   ],
   [
@@ -223,6 +239,15 @@ export const roomSteps = [
   [
     'A makes an invite link to the group {text} that asks',
     async (w, a) => {
+      if (!(await has(w, 'manyLinks'))) {
+        const known = theLink(await openPanel(w, group(a.text(0)), 'Invite links'))
+        w.notes.link = await known.getAttribute('aria-label')
+        await press(known, 'Change')
+        await tick((await settled(w, 'Invite link')).getByRole('checkbox', { name: 'An admin lets each one in', exact: true }))
+        await saved(w, 'Invite link')
+        await theLink(await settled(w, 'Invite links')).getByText('an admin lets each in').waitFor({ timeout: DEFAULT })
+        return leave(w)
+      }
       await press(await openPanel(w, group(a.text(0)), 'Invite links'), 'New link')
       const dialog = await settled(w, 'Invite link')
       await fill(dialog, 'Name (only admins see it)', 'Scenario')
@@ -231,6 +256,15 @@ export const roomSteps = [
       const link = (await settled(w, 'Invite links')).getByRole('listitem', { name: 'Scenario', exact: true })
       await link.getByText('an admin lets each in').waitFor({ timeout: DEFAULT })
       await leave(w)
+    },
+  ],
+  [
+    'A opens the invite link to the group {text}',
+    async (w, a) => {
+      const url = await w.world('link', { chat: { group: a.text(0) }, kind: 'invite' })
+      await w.peer('b', 'send', { chat: 'direct', text: url })
+      await w.open({ kind: 'direct' })
+      await w.page.locator(`.tg-open-chat a[href="${url}"]`).last().click({ timeout: DEFAULT })
     },
   ],
   ['B asks to join the group {text} by that link', async (w, a) => w.world('ask_to_join', { chat: { group: a.text(0) }, user: 'b' })],
@@ -255,7 +289,8 @@ export const roomSteps = [
     'A ends that invite link of the group {text}',
     async (w, a) => {
       const dialog = await openPanel(w, group(a.text(0)), 'Invite links')
-      await press(dialog.getByRole('listitem', { name: 'Scenario', exact: true }), 'End')
+      const many = await has(w, 'manyLinks')
+      await press(many ? dialog.getByRole('listitem', { name: 'Scenario', exact: true }) : theLink(dialog), many ? 'End' : 'Make another')
       await settled(w, 'Invite links')
       await leave(w)
     },
@@ -263,8 +298,15 @@ export const roomSteps = [
   [
     'that invite link of the group {text} has ended',
     async (w, a) => {
-      const link = async () => (await groupRoom(w, a.text(0))).links.find(known => known.name === 'Scenario')
+      const link = async () => (await groupRoom(w, a.text(0))).links.find(known => (w.notes.link === undefined ? known.name === 'Scenario' : known.link === w.notes.link))
       await eventually(DEFAULT, async () => (await link())?.ended === true, 'the link has ended')
+    },
+  ],
+  [
+    'A clears the history of the group {text}',
+    async (w, a) => {
+      await openPanel(w, group(a.text(0)), 'Clear history')
+      await saved(w, 'Clear history', 'Clear')
     },
   ],
   [

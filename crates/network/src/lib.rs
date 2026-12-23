@@ -1026,6 +1026,10 @@ pub trait Network: MaybeSendSync {
     fn readers(&self) -> Option<&dyn Readers> {
         None
     }
+    /// [`Stars`] (`starMessages`).
+    fn stars(&self) -> Option<&dyn Stars> {
+        None
+    }
     /// [`LinkCards`] (`linkCard`).
     fn link_cards(&self) -> Option<&dyn LinkCards> {
         None

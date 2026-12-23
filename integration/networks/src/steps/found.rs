@@ -65,7 +65,11 @@ async fn listed(w: &World, a: &Args, list: List) -> Result<Option<(String, Strin
     let mut from = None;
     for _ in 0..PAGES {
         let found = page(w, list, from.as_deref()).await?;
-        if let Some(one) = found.messages.iter().find(|one| one.message.id == wanted.id) {
+        if let Some(one) = found
+            .messages
+            .iter()
+            .find(|one| one.message.id == wanted.id)
+        {
             return Ok(Some((one.chat_id.clone(), one.message.id.clone())));
         }
         match found.next {

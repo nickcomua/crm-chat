@@ -32,8 +32,17 @@ Feature: The account's settings on its network
     And B sees the bio "Only for some" of A within 90 seconds
     When A lets nobody see A's bio
     Then B sees no bio of A within 90 seconds
-    When A always lets B see A's bio
+    When A's old privacy is put back
     Then B sees the bio "Only for some" of A within 90 seconds
+    And A's old bio is put back
+
+  @needs:privacyNames @needs:ownBio @needs:people
+  Scenario: Someone A names sees what nobody else does
+    Given A changes A's bio to "Only for B"
+    When A lets nobody see A's bio
+    Then B sees no bio of A within 90 seconds
+    When A always lets B see A's bio
+    Then B sees the bio "Only for B" of A within 90 seconds
     And A's old privacy is put back
     And A's old bio is put back
 

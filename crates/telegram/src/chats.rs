@@ -126,6 +126,27 @@ impl Client {
             .map_err(public_error)
     }
 
+    /// The timer the account's new chats start with; 0 when it is off.
+    pub async fn new_chat_timer(&self, id: &str) -> Result<i32, String> {
+        let client_id = self.ready_client(id)?;
+        let enums::MessageAutoDeleteTime::MessageAutoDeleteTime(default) =
+            functions::get_default_message_auto_delete_time(client_id)
+                .await
+                .map_err(public_error)?;
+        Ok(default.time)
+    }
+
+    /// Changes that timer; Telegram has it in whole days.
+    pub async fn set_new_chat_timer(&self, id: &str, seconds: i32) -> Result<i32, String> {
+        let client_id = self.ready_client(id)?;
+        let time = seconds.max(0);
+        let default = tdlib_rs::types::MessageAutoDeleteTime { time };
+        functions::set_default_message_auto_delete_time(default, client_id)
+            .await
+            .map_err(public_error)?;
+        Ok(time)
+    }
+
     /// The account's own user id, as another account names it in
     /// [`create_group`](Self::create_group).
     pub async fn own_user_id(&self, id: &str) -> Result<String, String> {
@@ -154,8 +175,10 @@ impl Client {
                 .map_err(public_error)?;
             user_ids.push(user);
         }
+        // As Telegram's apps do; a group without one is better than none.
+        let timer = self.new_chat_timer(id).await.unwrap_or(0);
         let enums::CreatedBasicGroupChat::CreatedBasicGroupChat(made) =
-            functions::create_new_basic_group_chat(user_ids, title.to_owned(), 0, client_id)
+            functions::create_new_basic_group_chat(user_ids, title.to_owned(), timer, client_id)
                 .await
                 .map_err(public_error)?;
         let chat_id = format!("{id}:{}", made.chat_id);

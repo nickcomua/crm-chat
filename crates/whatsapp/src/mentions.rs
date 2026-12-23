@@ -9,15 +9,19 @@
 use std::collections::HashSet;
 use std::ops::Range;
 
-use crm_chat_core::{Entity, EntityKind};
-use whatsapp_rust::prelude::Client;
+use crm_chat_core::{Entity, EntityKind, Mentionable};
+use whatsapp_rust::prelude::{Client, Jid};
 use whatsapp_rust::proto_helpers::MessageExt;
 use whatsapp_rust::waproto::whatsapp as wa;
 
 use crate::model::ChatKind;
-use crate::session::Inner;
+use crate::page::{local, namespaced, Accounts};
+use crate::session::{store_error, Inner};
 use crate::store::{Db, MessageRow};
-use crate::{codec, content, ids, view};
+use crate::{codec, content, ids, view, Error};
+
+/// How many people a name being typed offers.
+const OFFERED: usize = 20;
 
 /// The JIDs a message lists as named in it.
 pub(crate) fn listed(message: &wa::Message) -> Vec<String> {
@@ -179,16 +183,48 @@ struct Nameable {
     called: Vec<String>,
 }
 
+/// The names more than one of them has: they name neither.
+fn shared(people: &[Nameable]) -> HashSet<&String> {
+    let mut seen = HashSet::new();
+    people
+        .iter()
+        .flat_map(|one| &one.called)
+        .filter(|name| !seen.insert(*name))
+        .collect()
+}
+
+/// Those whose name has a word that starts with `query`, or whose number
+/// does, each with what names them in a text: the name, or the number where
+/// another has the same name. By name.
+fn offered<'a>(people: &'a [Nameable], query: &str) -> Vec<(&'a Nameable, String)> {
+    let query = query.trim().trim_start_matches('+').to_lowercase();
+    let twice = shared(people);
+    let mut found: Vec<_> = people
+        .iter()
+        .filter(|one| {
+            one.called.iter().any(|name| {
+                let name = name.trim_start_matches('+').to_lowercase();
+                name.starts_with(&query)
+                    || name
+                        .split_whitespace()
+                        .any(|word| !query.is_empty() && word.starts_with(&query))
+            })
+        })
+        .map(|one| {
+            let name = one.called.first();
+            let name = name.filter(|name| !name.is_empty() && !twice.contains(name));
+            (one, format!("@{}", name.unwrap_or(&one.user)))
+        })
+        .collect();
+    found.sort_by_key(|(one, _)| one.called.first().map(|name| name.to_lowercase()));
+    found.truncate(OFFERED);
+    found
+}
+
 /// `text` with the people named in it as WhatsApp writes them, and their
 /// JIDs. A name two of them have names neither.
 fn addressed(text: &str, people: &[Nameable]) -> (String, Vec<String>) {
-    let mut seen = HashSet::new();
-    let mut twice = HashSet::new();
-    for name in people.iter().flat_map(|one| &one.called) {
-        if !seen.insert(name) {
-            twice.insert(name);
-        }
-    }
+    let twice = shared(people);
     let mut written = String::new();
     let mut named: Vec<String> = Vec::new();
     let mut from = 0;
@@ -242,6 +278,34 @@ fn text_mut(message: &mut wa::Message) -> Option<&mut String> {
 }
 
 impl Inner {
+    /// A group's members, as they can be named.
+    async fn nameable(&self, client: &Client, group: &Jid) -> Result<Vec<Nameable>, Error> {
+        let members = self.members(client, group).await?;
+        self.store
+            .read(|db| {
+                members
+                    .iter()
+                    .map(|(jid, in_group)| {
+                        let in_group = ids::bare(in_group);
+                        let mut called = vec![
+                            view::person_name(db, &in_group.to_string())?,
+                            jid.user.to_string(),
+                        ];
+                        if in_group.user != jid.user {
+                            called.push(in_group.user.to_string());
+                        }
+                        called.dedup();
+                        Ok(Nameable {
+                            jid: in_group.to_string(),
+                            user: in_group.user.to_string(),
+                            called,
+                        })
+                    })
+                    .collect()
+            })
+            .map_err(store_error)
+    }
+
     /// A message to a group with the members named in it named as WhatsApp
     /// does. One whose members cannot be found out goes as it is.
     pub(crate) async fn name_people(
@@ -251,42 +315,20 @@ impl Inner {
         kind: ChatKind,
         mut message: wa::Message,
     ) -> wa::Message {
-        let has_at = text_mut(&mut message).is_some_and(|text| text.contains('@'));
+        let inner = crate::albums::inner_mut(&mut message);
+        let has_at = text_mut(inner).is_some_and(|text| text.contains('@'));
         let Some(group) = ids::parse(chat).filter(|_| kind == ChatKind::Group && has_at) else {
             return message;
         };
-        let members = match self.members(client, &group).await {
-            Ok(members) => members,
+        let people = match self.nameable(client, &group).await {
+            Ok(people) => people,
             Err(error) => {
                 log::warn!("whatsapp: nobody named in a message: {error}");
                 return message;
             }
         };
-        let people = self.store.read(|db| {
-            members
-                .iter()
-                .map(|(jid, in_group)| {
-                    let in_group = ids::bare(in_group);
-                    let mut called = vec![
-                        view::person_name(db, &in_group.to_string())?,
-                        jid.user.to_string(),
-                    ];
-                    if in_group.user != jid.user {
-                        called.push(in_group.user.to_string());
-                    }
-                    called.dedup();
-                    Ok(Nameable {
-                        jid: in_group.to_string(),
-                        user: in_group.user.to_string(),
-                        called,
-                    })
-                })
-                .collect::<rusqlite::Result<Vec<_>>>()
-        });
-        let Ok(people) = people else {
-            return message;
-        };
-        let Some(text) = text_mut(&mut message) else {
+        let inner = crate::albums::inner_mut(&mut message);
+        let Some(text) = text_mut(inner) else {
             return message;
         };
         let (written, named) = addressed(text, &people);
@@ -294,10 +336,46 @@ impl Inner {
             return message;
         }
         *text = written;
-        let mut context = message.context_info().cloned().unwrap_or_default();
+        let mut context = inner.context_info().cloned().unwrap_or_default();
         context.mentioned_jid = named;
-        message.set_context_info(context);
+        inner.set_context_info(context);
         message
+    }
+}
+
+impl Accounts {
+    /// Whom a message being written in a group can name: its other members.
+    pub async fn mentionable(
+        &self,
+        id: &str,
+        chat_id: &str,
+        query: &str,
+    ) -> Result<Vec<Mentionable>, String> {
+        let group = ids::parse(local(id, chat_id)?).filter(ids::is_group);
+        let Some(group) = group else {
+            return Ok(Vec::new());
+        };
+        let live = self.live(id).await?;
+        let client = live.whatsapp.ready_client().await;
+        let client = client.map_err(|error| error.to_string())?;
+        let mut people = live
+            .whatsapp
+            .inner
+            .nameable(&client, &group)
+            .await
+            .map_err(|error| error.to_string())?;
+        let own = live.whatsapp.inner.own();
+        people.retain(|one| !own.jids().iter().any(|own| own.user == one.user));
+        Ok(offered(&people, query)
+            .into_iter()
+            .map(|(one, insert)| Mentionable {
+                user: namespaced(id, &one.jid),
+                name: one.called.first().cloned().unwrap_or_default(),
+                username: String::new(),
+                photo: None,
+                insert,
+            })
+            .collect())
     }
 }
 
@@ -422,5 +500,16 @@ mod tests {
             assert_eq!(to(text), (text.into(), vec![]), "{text}");
         }
         assert_eq!(to("*@Ann*").0, "*@111*");
+        let offers = |query| {
+            let found = offered(&people, query);
+            let texts = found.into_iter().map(|(_, insert)| insert);
+            texts.collect::<Vec<_>>()
+        };
+        assert_eq!(offers("an"), ["@Ann", "@Ann Lee"]);
+        assert_eq!(offers("lee"), ["@Ann Lee"]);
+        assert_eq!(offers("+1555000222"), ["@Ann Lee"]);
+        assert_eq!(offers("sam"), ["@333", "@444"], "two have the name");
+        assert_eq!(offers("").len(), 4);
+        assert!(offers("zoe").is_empty());
     }
 }

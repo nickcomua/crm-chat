@@ -27,6 +27,9 @@ pub struct Extras {
     /// The message is a long post with headings, tables and pictures.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub article: Option<Article>,
+    /// This account starred it (`Stars`), which nobody else sees.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub starred: bool,
 }
 
 impl Extras {

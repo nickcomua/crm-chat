@@ -63,6 +63,24 @@ const send = async w => {
   w.actionDone = Date.now()
 }
 
+/** Opens the menu's list of starred messages, looks, and closes it. */
+const starredHas = async (w, a, there) => {
+  if ((await w.openTitle()) !== undefined) await w.back()
+  await w.page.getByRole('button', { name: 'Menu', exact: true }).click()
+  await w.choose('Starred messages')
+  const list = dialog(w, 'Starred messages')
+  await eventually(
+    a.bound(),
+    async () => {
+      if ((await list.getAttribute('aria-busy')) === 'true') return { seen: 'loading' }
+      const rows = await list.getByRole('listitem').allTextContents()
+      return rows.some(row => row.startsWith(a.text(0))) === there ? true : { seen: rows }
+    },
+    `the list ${there ? 'has' : 'does not have'} it`,
+  )
+  await list.getByRole('button', { name: 'Close', exact: true }).click()
+}
+
 /** The search with filters, open on a chat. */
 const finder = async (w, chat, text) => {
   await w.open(chat)
@@ -232,6 +250,10 @@ export const sendingSteps = [
       )
     },
   ],
+  ['A stars {msg}', async (w, a) => messageAction(w, parseMsg(a.text(0)), 'Star')],
+  ['A takes the star off {msg}', async (w, a) => messageAction(w, parseMsg(a.text(0)), 'Remove star')],
+  ["A's starred messages have {text}", async (w, a) => starredHas(w, a, true)],
+  ["A's starred messages do not have {text}", async (w, a) => starredHas(w, a, false)],
   [
     'A looks for {text} with {text} in {chat}',
     async (w, a) => {

@@ -25,10 +25,11 @@
 //!   left off: they are a protocol of their own.
 
 use crm_chat_core as core;
-use whatsapp_rust::prelude::{InboundMessage, Jid};
+use whatsapp_rust::prelude::Jid;
 use whatsapp_rust::proto_helpers::{build_quote_context, MessageBuilderExt};
 use whatsapp_rust::waproto::codec;
 use whatsapp_rust::waproto::whatsapp as wa;
+use whatsapp_rust::{ClearChatOptions, MediaDeletion, StarredMessages};
 
 use crate::live::{self, Incoming};
 use crate::page::{local, namespaced, Accounts, FILES};
@@ -78,9 +79,11 @@ fn number(text: &str) -> Option<String> {
 
 /// Keeps a status update a contact posted. Nothing is shown or counted, and
 /// nothing is told to anybody.
-pub(crate) fn on_status(inner: &Inner, inbound: &InboundMessage) -> Result<(), Error> {
-    let info = &inbound.info;
-    let message: &wa::Message = &inbound.message;
+pub(crate) fn on_status(
+    inner: &Inner,
+    info: &whatsapp_rust::types::message::MessageInfo,
+    message: &wa::Message,
+) -> Result<(), Error> {
     let ts = info.timestamp.as_secs();
     if info.source.is_from_me || ts < now() - STATUS_LIFETIME {
         return Ok(());
@@ -311,6 +314,44 @@ impl WhatsApp {
             .await
             .map_err(wa_error)?;
         self.forget_chat(chat_id)
+    }
+
+    /// Empties a chat on every device of the account; it stays in the list,
+    /// and the other side keeps theirs. What others deleted before is kept.
+    pub async fn clear_chat(&self, chat_id: &str) -> Result<(), Error> {
+        let client = self.ready_client().await?;
+        let target = self.app_state_jid(&client, chat_id).await?;
+        let newest = self
+            .inner
+            .store
+            .read(|db| db.last_message(chat_id))
+            .map_err(store_error)?
+            .map_or_else(now, |row| row.ts);
+        // The other devices clear what is not newer than this.
+        let range = whatsapp_rust::features::message_range(newest, None, []);
+        let options = ClearChatOptions::default()
+            .with_starred_messages(StarredMessages::Keep)
+            .with_media(MediaDeletion::Keep);
+        client
+            .chat_actions()
+            .clear_chat_with_options(&target, options, Some(range))
+            .await
+            .map_err(wa_error)?;
+        self.inner.cleared(chat_id, newest, false)
+    }
+
+    /// Mutes a chat for so many seconds from now, on every device of the
+    /// account.
+    pub async fn mute_for(&self, chat_id: &str, seconds: u32) -> Result<(), Error> {
+        let client = self.ready_client().await?;
+        let target = self.app_state_jid(&client, chat_id).await?;
+        let until = now() + i64::from(seconds);
+        client
+            .chat_actions()
+            .mute_chat_until(&target, until * 1000)
+            .await
+            .map_err(wa_error)?;
+        self.change_chat(chat_id, |row| row.muted_until = until)
     }
 
     /// The status updates still up, by poster, newest poster first. Older
@@ -634,6 +675,15 @@ impl Accounts {
         let live = self.live(id).await?;
         live.whatsapp
             .delete_chat(local(id, chat_id)?)
+            .await
+            .map_err(|error| error.to_string())
+    }
+
+    /// Empties a chat here and on the account's other devices.
+    pub async fn clear_chat(&self, id: &str, chat_id: &str) -> Result<(), String> {
+        let live = self.live(id).await?;
+        live.whatsapp
+            .clear_chat(local(id, chat_id)?)
             .await
             .map_err(|error| error.to_string())
     }

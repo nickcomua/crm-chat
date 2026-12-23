@@ -102,7 +102,7 @@ pub fn registry() -> Vec<Entry> {
             },
             self_test: false,
             peer_offline: false,
-            also: &[MEDIA_CAPTIONS, CHAT_TIMER],
+            also: &[MEDIA_CAPTIONS, CHAT_TIMER, ALBUM_MESSAGES],
             hands: Some(crate::hands::whatsapp),
         },
         // `tiktok/test-a`, `tiktok/test-b`: single accounts as the crate's
