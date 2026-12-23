@@ -860,6 +860,8 @@ mod tests {
                 "devices",
                 "ownDetails",
                 "blockedList",
+                "slowMode",
+                "limitMembers",
             ]
         );
         for name in [
@@ -880,7 +882,15 @@ mod tests {
         ] {
             assert!(capabilities.has(name), "{name}");
         }
-        for name in ["push", "readReceipts", "listened", "largeFiles"] {
+        for name in [
+            "push",
+            "readReceipts",
+            "listened",
+            "largeFiles",
+            "adminRights",
+            "memberTags",
+            "adminLog",
+        ] {
             assert!(!capabilities.has(name), "{name}");
         }
     }

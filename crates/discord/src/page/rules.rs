@@ -116,6 +116,19 @@ impl Moderation for Accounts {
             .await
             .map_err(said)
     }
+
+    /// An admin has the roles its server made.
+    fn chooses_rights(&self) -> bool {
+        false
+    }
+
+    fn tags_members(&self) -> bool {
+        false
+    }
+
+    fn logs_admins(&self) -> bool {
+        false
+    }
 }
 
 #[cfg_attr(not(target_os = "emscripten"), crm_chat_network::async_trait)]

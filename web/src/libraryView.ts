@@ -42,6 +42,7 @@ import type { Model } from './main'
 import { avatar } from './mediaView'
 import { Message } from './message'
 import { byOrder } from './overlays'
+import { SIDE_SCROLL } from './sideScroll'
 
 type H = Html.H<Message>
 
@@ -194,7 +195,7 @@ const toggle = (
 /** Playlists as chips, "All songs" first. */
 const playlistChips = (library: LibraryState, h: H) =>
   h.div
-    .class('flex shrink-0 gap-1.5 overflow-x-auto px-3 pb-2')
+    .class(`flex shrink-0 gap-1.5 overflow-x-auto px-3 pb-2 ${SIDE_SCROLL}`)
     .attrs({ role: 'group', 'aria-label': 'Playlists' })
     .children(
       ...[{ id: '', name: 'All songs' }, ...library.playlists].map(
@@ -220,28 +221,30 @@ const playlistChips = (library: LibraryState, h: H) =>
     )
 
 const addButtons = (model: Model, h: H) =>
-  h.div.class('flex shrink-0 gap-1.5 overflow-x-auto px-3 pb-2').children(
-    filePicker(
-      'Add from device',
-      fileIcon(h),
-      `${chip} bg-tg-hover text-tg-text`,
-      files => Message.ChoseSongFiles({ files }),
-      h,
-    ),
-    // The desktop app's own folder dialog; phones have no such picker.
-    model.inApp && !model.androidApp
-      ? h.button
-          .class(`${chip} bg-tg-hover text-tg-text`)
-          .attrs({ type: 'button' })
-          .on('click', Message.ClickedAddFolder())
-          .children(downloadIcon(h), 'Add a folder')
-      : null,
-    h.button
-      .class(`${chip} bg-tg-hover text-tg-text`)
-      .attrs({ type: 'button' })
-      .on('click', show({ _tag: 'Link', value: '' }))
-      .children(linkIcon(h), 'Add a link'),
-  )
+  h.div
+    .class(`flex shrink-0 gap-1.5 overflow-x-auto px-3 pb-2 ${SIDE_SCROLL}`)
+    .children(
+      filePicker(
+        'Add from device',
+        fileIcon(h),
+        `${chip} bg-tg-hover text-tg-text`,
+        files => Message.ChoseSongFiles({ files }),
+        h,
+      ),
+      // The desktop app's own folder dialog; phones have no such picker.
+      model.inApp && !model.androidApp
+        ? h.button
+            .class(`${chip} bg-tg-hover text-tg-text`)
+            .attrs({ type: 'button' })
+            .on('click', Message.ClickedAddFolder())
+            .children(downloadIcon(h), 'Add a folder')
+        : null,
+      h.button
+        .class(`${chip} bg-tg-hover text-tg-text`)
+        .attrs({ type: 'button' })
+        .on('click', show({ _tag: 'Link', value: '' }))
+        .children(linkIcon(h), 'Add a link'),
+    )
 
 const playControls = (
   library: LibraryState,
