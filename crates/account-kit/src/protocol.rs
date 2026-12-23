@@ -407,14 +407,21 @@ pub struct Sent {
     pub pending: bool,
     /// The card the message got for a link in it.
     pub link: Option<LinkPreview>,
+    /// When its disappearing timer ends ([`Message::expires`]).
+    pub expires: Option<i64>,
     pub extra: serde_json::Value,
 }
 
 /// How a connection ended.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum End {
-    /// It broke: tried again, later each time.
+    /// It broke, or the network answered with an error: tried again, later
+    /// each time.
     Lost(String),
+    /// Nothing answered at all, as where there is no network: tried again
+    /// too, but never much later, for nobody is asked too often. Not for a
+    /// refusal or a rate limit.
+    Unreached(String),
     /// The network ended this login.
     LoggedOut,
     /// The network will not have this client; not tried again.

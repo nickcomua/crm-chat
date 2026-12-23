@@ -6,8 +6,9 @@
 //! notification holds to it with the app closed.
 
 use std::path::Path;
+use std::sync::Arc;
 
-use crm_chat_network::{Error, Result};
+use crm_chat_network::{Error, GhostRules, Result};
 use serde::{Deserialize, Serialize};
 
 use crate::{aside, At, Hub};
@@ -66,19 +67,23 @@ pub struct Told {
     pub accounts: Vec<At>,
 }
 
-/// Keeps the rules, and has every account stay hidden, or show again, as
-/// the general switch says: what a client says by itself (that the account
+/// Keeps the rules, tells every account of them (a read mark may still wait
+/// there to be sent), and has it stay hidden, or show again, as the general
+/// switch says: what a client says by itself (that the account
 /// is online or active) is said to everybody at once.
 pub async fn set(hub: &dyn Hub, told: Told) -> Result<()> {
     let path = hub.ghost()?;
     let rules = told.rules.clone();
     aside(move || keep(&path, &rules)).await?;
+    let rules = told.rules.clone();
+    let rules: GhostRules = Arc::new(move |chat| rules.hold(chat));
     for At {
         network, account, ..
     } in &told.accounts
     {
         // One that is not open now is told when the page starts with it.
         if let Ok(network) = hub.network(network) {
+            network.ghost_rules(account, Arc::clone(&rules));
             let _ = network.stay_hidden(account, told.rules.everywhere).await;
         }
     }

@@ -10,6 +10,7 @@ use std::future::Future;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::sync::Arc;
+use std::task::Poll;
 use std::time::Duration;
 
 use crm_chat_account_kit::model::{Chat, Message};
@@ -26,10 +27,11 @@ use crm_chat_core::{
     StickerPack, StickerSpec, Story, StoryAuthor, WriteRule,
 };
 use crm_chat_network::{Error, LoginKind, LoginMethod, Markup, Result};
-use futures::future::LocalBoxFuture;
+use futures::future::{ready, Either, LocalBoxFuture};
+use futures::stream::FuturesUnordered;
 use futures::StreamExt;
 use presage::libsignal_service::configuration::SignalServers;
-use presage::libsignal_service::content::{Content, ContentBody};
+use presage::libsignal_service::content::{AttachmentPointerFlags, Content, ContentBody};
 use presage::libsignal_service::groups_v2::Role as GroupRole;
 use presage::libsignal_service::prelude::{
     AttachmentPointer, GroupMasterKey, GroupSecretParams, MessageSenderError, ProtobufMessage,
@@ -57,6 +59,7 @@ use crate::convert::{
     whole, with_files, Fact, Place, BASE64,
 };
 use crate::erase;
+use crate::fresh::Fresh;
 use crate::groups::Groups;
 use crate::history;
 use crate::lines;
@@ -76,15 +79,17 @@ const STORE: &str = "signal.db";
 const DEVICE: &str = "CRM Chat";
 /// Unoptimised ML-KEM overflows a thread's usual 2 MB.
 const STACK: usize = 32 * 1024 * 1024;
-/// Signal closes a waiting QR code after 90 seconds; a new one is shown this
-/// many times.
+/// How long a QR code shows before the next, as in Signal's own app for
+/// computers.
+const CODE: Duration = Duration::from_secs(45);
+/// How many are shown.
 const CODES: usize = 10;
 /// Signal's own limit for a file.
 const UPLOAD_LIMIT: u64 = 100_000_000;
 /// How often disappearing messages are looked at.
 const SWEEP: Duration = Duration::from_secs(2);
 /// How long presage may take to fetch a new person's profile.
-const PROFILE_WAIT: Duration = Duration::from_secs(4);
+pub(crate) const PROFILE_WAIT: Duration = Duration::from_secs(4);
 /// How long until what the devices share is asked for again after a failure.
 const LOOK_AGAIN: Duration = Duration::from_secs(300);
 /// How long between looks for files to fetch ahead (`timer.rs`).
@@ -154,6 +159,14 @@ static FEATURES: Features = Features {
     any_reaction: true,
     ..Features::NONE
 };
+
+/// The waits before what could not be sent, for nothing answered, is tried
+/// again.
+const AGAIN: [Duration; 3] = [
+    Duration::from_secs(1),
+    Duration::from_secs(3),
+    Duration::from_secs(9),
+];
 
 type SignalError = presage::Error<StoreError>;
 type SignalManager = Manager<SignalStore, Registered>;
@@ -241,6 +254,58 @@ fn unlinked(error: &SignalError) -> bool {
     )
 }
 
+/// Whether nothing answered, as where there is no network; an answer that
+/// refuses, or asks to wait, is something else.
+fn unreached(error: &SignalError) -> bool {
+    /// A system's error (no route, no such name, refused) below it all.
+    fn below(error: &(dyn std::error::Error + 'static)) -> bool {
+        std::iter::successors(Some(error), |error| error.source())
+            .any(|error| error.is::<std::io::Error>())
+    }
+    let error = match error {
+        SignalError::ServiceError(error) => error,
+        SignalError::MessageSenderError(error) => match error.as_ref() {
+            MessageSenderError::ServiceError(error) => error,
+            _ => return false,
+        },
+        _ => return false,
+    };
+    match error {
+        ServiceError::IO(_) | ServiceError::Timeout { .. } => true,
+        ServiceError::WsError(error) => below(&**error),
+        ServiceError::Http(error) => below(error),
+        ServiceError::Grpc(error) => below(&**error),
+        _ => false,
+    }
+}
+
+/// The type a file goes out with. Signal has no mark for "as a file": its
+/// apps show by the type alone, so a picture or video sent as a file has to
+/// be of none they know.
+fn sent_type(kind: MediaKind, mime: String) -> String {
+    let shown = mime.starts_with("image/") || mime.starts_with("video/");
+    if kind == MediaKind::Document && shown {
+        return "application/octet-stream".to_owned();
+    }
+    mime
+}
+
+/// Runs `attempt` until something answers, after each of `waits` once more.
+// The size of the library's own error.
+#[allow(clippy::result_large_err)]
+async fn again<T>(
+    waits: &[Duration],
+    mut attempt: impl AsyncFnMut() -> Result<T, SignalError>,
+) -> Result<T, SignalError> {
+    for wait in waits {
+        match attempt().await {
+            Err(error) if unreached(&error) => tokio::time::sleep(*wait).await,
+            over => return over,
+        }
+    }
+    attempt().await
+}
+
 /// Starts a thread presage can run on, and `main` on it.
 fn thread<F>(main: impl FnOnce() -> F + Send + 'static) -> Result<()>
 where
@@ -270,52 +335,88 @@ fn gone<T>(_: T) -> Error {
 
 async fn link(dir: PathBuf, desk: LoginDesk) -> Result<Identity> {
     let store = SignalStore::open(&dir.join(STORE)).map_err(|e| Error::new(e.to_string()))?;
-    for _ in 0..CODES {
-        let (sender, link) = futures::channel::oneshot::channel();
-        let linking = Box::pin(Manager::link_secondary_device(
-            store.clone(),
-            SignalServers::Production,
-            DEVICE.to_owned(),
-            sender,
-        ));
-        let desk = desk.clone();
-        let show = async move {
-            if let Ok(link) = link.await {
-                desk.qr(history::asking(link).as_str());
-                return true;
+    // Each code has a connection of its own. One that was shown before still
+    // counts until Signal closes it: a phone may have scanned it just now.
+    let mut codes = FuturesUnordered::new();
+    let mut left = CODES;
+    loop {
+        if left > 0 {
+            left -= 1;
+            let mut code = Box::pin(code(store.clone(), desk.clone()));
+            // It empties the store at once, so nothing gets between that and
+            // the look at `linking`. Then it waits for Signal.
+            match futures::poll!(code.as_mut()) {
+                Poll::Ready(done) => codes.push(Either::Left(ready(done))),
+                Poll::Pending => codes.push(Either::Right(code)),
             }
-            false
-        };
-        let (linked, shown) = futures::future::join(linking, show).await;
-        match linked {
-            Ok(mut manager) => {
-                let data = manager.registration_data();
-                let me = data.service_ids.aci;
-                let number = data.phone_number.to_string();
-                // Without it the account only begins empty.
-                if let Some(key) = data.ephemeral_backup_key() {
-                    if let Err(error) = history::expect(&dir, &key) {
-                        tracing::warn!("no older messages: {error}");
+        }
+        let mut next = std::pin::pin!(tokio::time::sleep(CODE));
+        while !codes.is_empty() {
+            tokio::select! {
+                Some((linked, shown)) = codes.next() => match linked {
+                    Ok(manager) => return linked_as(&dir, manager).await,
+                    // Any other failure is said: a phone that did scan must
+                    // not be shown a new code without a word.
+                    Err(error) if shown && ran_out(&error) => {}
+                    Err(error) => return Err(not_linked(&error)),
+                },
+                () = &mut next, if left > 0 => {
+                    if !store.linking() {
+                        break;
                     }
+                    // A phone has scanned one: no other code any more.
+                    left = 0;
                 }
-                let profile =
-                    tokio::time::timeout(Duration::from_secs(15), manager.retrieve_profile()).await;
-                let title = match profile {
-                    Ok(Ok(profile)) => profile.name.map(|name| name.to_string()),
-                    _ => None,
-                };
-                return Ok(Identity {
-                    title: title.filter(|name| !name.is_empty()).unwrap_or(number),
-                    me: me.to_string(),
-                });
             }
-            // The next code. Any other failure is said: a phone that did scan
-            // must not be shown a new code without a word.
-            Err(error) if shown && ran_out(&error) => {}
-            Err(error) => return Err(not_linked(&error)),
+        }
+        if left == 0 && codes.is_empty() {
+            return Err(Error::new("The code was not scanned. Try again"));
         }
     }
-    Err(Error::new("The code was not scanned. Try again"))
+}
+
+/// Shows one code and waits for a phone to scan it. Also answers whether it
+/// was shown.
+async fn code(
+    store: SignalStore,
+    desk: LoginDesk,
+) -> (std::result::Result<SignalManager, SignalError>, bool) {
+    let (sender, link) = futures::channel::oneshot::channel();
+    let linking = Box::pin(Manager::link_secondary_device(
+        store,
+        SignalServers::Production,
+        DEVICE.to_owned(),
+        sender,
+    ));
+    let show = async move {
+        if let Ok(link) = link.await {
+            desk.qr(history::asking(link).as_str());
+            return true;
+        }
+        false
+    };
+    futures::future::join(linking, show).await
+}
+
+async fn linked_as(dir: &Path, mut manager: SignalManager) -> Result<Identity> {
+    let data = manager.registration_data();
+    let me = data.service_ids.aci;
+    let number = data.phone_number.to_string();
+    // Without it the account only begins empty.
+    if let Some(key) = data.ephemeral_backup_key() {
+        if let Err(error) = history::expect(dir, &key) {
+            tracing::warn!("no older messages: {error}");
+        }
+    }
+    let profile = tokio::time::timeout(Duration::from_secs(15), manager.retrieve_profile()).await;
+    let title = match profile {
+        Ok(Ok(profile)) => profile.name.map(|name| name.to_string()),
+        _ => None,
+    };
+    Ok(Identity {
+        title: title.filter(|name| !name.is_empty()).unwrap_or(number),
+        me: me.to_string(),
+    })
 }
 
 #[async_trait]
@@ -362,17 +463,7 @@ impl Protocol for Signal {
         let (jobs, mut waiting) = mpsc::unbounded_channel::<Job>();
         let dir = dir.to_owned();
         thread(move || async move {
-            let worker = Rc::new(Worker {
-                dir,
-                store,
-                hub,
-                me,
-                manager: RefCell::new(None),
-                groups: tokio::sync::Mutex::new(None),
-                sharing: tokio::sync::Mutex::new(()),
-                look: tokio::sync::Notify::new(),
-                clock: Cell::new(0),
-            });
+            let worker = Rc::new(Worker::new(&dir, store, hub, me));
             while let Some(job) = waiting.recv().await {
                 tokio::task::spawn_local(job(worker.clone()));
             }
@@ -818,6 +909,9 @@ impl Client for SignalClient {
     async fn person(&self, user: &str) -> Result<Person> {
         let user = user.to_owned();
         self.on(move |worker| async move {
+            if let Ok(who) = worker.contact(&user)?.id.parse() {
+                worker.look_at(who, PROFILE_WAIT).await;
+            }
             let row = worker.contact(&user)?;
             let mut person = worker.person_of(&row);
             person.bio = worker.about(&user).await;
@@ -922,6 +1016,7 @@ impl Client for SignalClient {
 
     async fn own_bio(&self) -> Result<String> {
         self.on(|worker| async move {
+            worker.look_at(worker.me, PROFILE_WAIT).await;
             let mut manager = worker.manager().await.map_err(|e| say(&e))?;
             let own = Box::pin(manager.retrieve_profile()).await;
             let own = own.map_err(|error| say(&error))?;
@@ -933,6 +1028,7 @@ impl Client for SignalClient {
     async fn set_own_bio(&self, text: &str) -> Result<()> {
         let text = text.to_owned();
         self.on(move |worker| async move {
+            worker.look_at(worker.me, PROFILE_WAIT).await;
             let mut manager = worker.manager().await.map_err(|e| say(&e))?;
             let own = Box::pin(manager.retrieve_profile()).await;
             let own = own.map_err(|error| say(&error))?;
@@ -974,8 +1070,11 @@ impl Client for SignalClient {
             return Ok(PhotoPage::default());
         }
         let user = user.to_owned();
-        self.on(move |worker| async move { worker.pictures(&worker.contact(&user)?.id) })
-            .await
+        self.on(move |worker| async move {
+            let id = worker.contact(&user)?.id;
+            worker.pictures_now(&id).await
+        })
+        .await
     }
 
     async fn chat_photos(&self, chat: &str, from: Option<&str>) -> Result<PhotoPage> {
@@ -983,7 +1082,7 @@ impl Client for SignalClient {
             return Ok(PhotoPage::default());
         }
         let chat = chat.to_owned();
-        self.on(move |worker| async move { worker.pictures(&chat) })
+        self.on(move |worker| async move { worker.pictures_now(&chat).await })
             .await
     }
 
@@ -1093,14 +1192,33 @@ pub(crate) struct Worker {
     pub(crate) sharing: tokio::sync::Mutex<()>,
     /// Another device changed something of it.
     look: tokio::sync::Notify,
+    /// Groups may have a new version: who writes in them is looked at.
+    pub(crate) regrouped: tokio::sync::Notify,
     /// For changes to groups; opened with the first.
     pub(crate) groups: tokio::sync::Mutex<Option<Groups>>,
     /// The last time given to a message: they are named by it, so no two
     /// may share one.
     clock: Cell<u64>,
+    pub(crate) fresh: Fresh,
 }
 
 impl Worker {
+    pub(crate) fn new(dir: &Path, store: SignalStore, hub: Hub, me: Uuid) -> Self {
+        Self {
+            dir: dir.to_owned(),
+            store,
+            hub,
+            me,
+            manager: RefCell::new(None),
+            sharing: tokio::sync::Mutex::new(()),
+            look: tokio::sync::Notify::new(),
+            regrouped: tokio::sync::Notify::new(),
+            groups: tokio::sync::Mutex::new(None),
+            clock: Cell::new(0),
+            fresh: Fresh::default(),
+        }
+    }
+
     // The size of the library's own error.
     #[allow(clippy::result_large_err)]
     pub(crate) async fn manager(&self) -> Result<SignalManager, SignalError> {
@@ -1131,6 +1249,8 @@ impl Worker {
         let failed = |error: SignalError| {
             if unlinked(&error) {
                 End::LoggedOut
+            } else if unreached(&error) {
+                End::Unreached(error.to_string())
             } else {
                 End::Lost(error.to_string())
             }
@@ -1153,6 +1273,8 @@ impl Worker {
         let mut fetching = std::pin::pin!(self.fetch_ahead());
         let mut looking = std::pin::pin!(self.keep_looking());
         let mut older = std::pin::pin!(self.older());
+        let mut fresh = std::pin::pin!(self.keep_fresh());
+        let mut closing = std::pin::pin!(self.keep_closed());
         self.look.notify_one();
         loop {
             let done = tokio::select! {
@@ -1170,6 +1292,8 @@ impl Worker {
                 never = &mut fetching => match never {},
                 never = &mut looking => match never {},
                 never = &mut older => match never {},
+                never = &mut fresh => match never {},
+                never = &mut closing => match never {},
             };
             if let Err(error) = done {
                 tracing::warn!("a Signal message was not kept: {error}");
@@ -1233,6 +1357,8 @@ impl Worker {
     }
 
     async fn take(&self, content: &Content) -> Result<()> {
+        self.heard(content);
+        self.put_out(content).await?;
         for fact in read(self.me, content, &|who| self.name(who)) {
             self.apply(fact).await?;
         }
@@ -1246,6 +1372,30 @@ impl Worker {
             tokio::time::timeout(PROFILE_WAIT, self.named_soon(&sender))
                 .await
                 .unwrap_or(Ok(()))?;
+        }
+        Ok(())
+    }
+
+    /// Marks a group as left when the message takes this account out of it:
+    /// presage may not read the group any more, and keeps it as it was.
+    async fn put_out(&self, content: &Content) -> Result<()> {
+        let data = match &content.body {
+            ContentBody::DataMessage(data) => Some(data),
+            ContentBody::SynchronizeMessage(sync) => match &sync.content {
+                Some(sync_message::Content::Sent(sent)) => sent.message.as_ref(),
+                _ => None,
+            },
+            _ => None,
+        };
+        let Some((key, version)) = data.and_then(|data| lines::put_out(data, self.me)) else {
+            return Ok(());
+        };
+        let failed = |error: StoreError| Error::new(error.to_string());
+        let group = self.store.group(key).await.map_err(failed)?;
+        // One that is here as it was later: this account came back.
+        if group.is_none_or(|group| group.revision < version) {
+            self.store.mark_group_left(key).await.map_err(failed)?;
+            self.people().await?;
         }
         Ok(())
     }
@@ -1299,7 +1449,7 @@ impl Worker {
                 }
                 let outgoing = message.outgoing;
                 for message in with_files(hub, *message, &files)? {
-                    timer::want_file(hub, &message)?;
+                    timer::want_file(hub, &message, true)?;
                     let mine = message.outgoing.then(|| message.clone());
                     hub.message(message, None)?;
                     if let Some(message) = mine {
@@ -1380,6 +1530,18 @@ impl Worker {
                     Thread::Group(_) => self.people().await,
                     Thread::Contact(_) => Ok(()),
                 }
+            }
+            Fact::Regrouped { thread, who, time } => {
+                self.open_chat(&thread)?;
+                let chat = chat_id(&thread);
+                if let (Thread::Group(key), Some(before)) = (&thread, lines::seen(hub, &chat)) {
+                    let group = self.store.group(*key).await;
+                    let group = group.map_err(|error| Error::new(error.to_string()))?;
+                    // presage has the new version by now.
+                    let events = group.map(|group| before.until(&(&group).into(), who));
+                    lines::tell_all(hub, &chat, time, who, events.unwrap_or_default())?;
+                }
+                self.people().await
             }
             Fact::Made { thread, who, time } => {
                 self.open_chat(&thread)?;
@@ -1492,6 +1654,14 @@ impl Worker {
             .ok_or_else(|| Error::new("Signal on this device does not know them"))
     }
 
+    /// The same, with a person's profile read again first.
+    async fn pictures_now(&self, chat: &str) -> Result<PhotoPage> {
+        if let Thread::Contact(who) = self.thread(chat)? {
+            self.look_at(who.raw_uuid(), PROFILE_WAIT).await;
+        }
+        self.pictures(chat)
+    }
+
     /// The picture of a person or a group: Signal keeps one, which the chat
     /// already shows.
     pub(crate) fn pictures(&self, chat: &str) -> Result<PhotoPage> {
@@ -1513,7 +1683,7 @@ impl Worker {
         })
     }
 
-    /// Someone's "about": presage asks Signal once a day, and keeps it. ""
+    /// Someone's "about", from the copy `look_at` keeps new. ""
     /// where this account was not given their profile's key.
     async fn about(&self, user: &str) -> String {
         let Ok(uuid) = user.parse::<Uuid>() else {
@@ -1565,7 +1735,7 @@ impl Worker {
     pub(crate) async fn people(&self) -> Result<()> {
         let failed = |error: StoreError| Error::new(error.to_string());
         let mut contacts = Vec::new();
-        let nicknames = phone::nicknames(&self.hub);
+        let names = phone::names(&self.hub);
         for contact in self.store.contacts().await.map_err(failed)?.flatten() {
             let id = ServiceId::from(Aci::from(contact.uuid));
             let key = self.store.profile_key(&id).await.map_err(failed)?;
@@ -1586,9 +1756,11 @@ impl Worker {
             let named = profile.as_ref().and_then(|p| p.name.as_ref());
             let row = chat_id(&Thread::Contact(id));
             let title = [
-                nicknames.get(&row).cloned().unwrap_or_default(),
-                contact.name.clone(),
+                names.get(&row).cloned().unwrap_or_default(),
+                // Before the contact's: for someone first met here that is
+                // the name their profile had then.
                 named.map(ToString::to_string).unwrap_or_default(),
+                contact.name.clone(),
                 contact
                     .phone_number
                     .as_ref()
@@ -1600,13 +1772,19 @@ impl Worker {
             contacts.push((
                 contact.uuid,
                 title,
-                profile.and_then(|p| p.avatar),
+                profile.map(|p| p.avatar),
                 seconds(contact.expire_timer),
             ));
         }
         let mut groups = Vec::new();
         for (key, group) in self.store.groups().await.map_err(failed)?.flatten() {
             let left = self.store.is_group_left(key).await.map_err(failed)?;
+            let chat = chat_id(&Thread::Group(key));
+            let seen = lines::Seen::from(&group);
+            if lines::seen(&self.hub, &chat).as_ref() != Some(&seen) {
+                self.hub
+                    .keep(&lines::seen_key(&chat), &json!(seen).to_string())?;
+            }
             let member = group.is_member(&Aci::from(self.me));
             let invited = !left && !member && self.invited(key).await?;
             let timer = group.disappearing_messages_timer;
@@ -1614,6 +1792,7 @@ impl Worker {
             let out = left || !(member || invited);
             groups.push((key, group.title, group.avatar, out, invited, timer));
         }
+        self.regrouped.notify_one();
         self.hub.batch(|batch| {
             for (uuid, title, avatar, timer) in contacts {
                 let id = uuid.to_string();
@@ -1621,7 +1800,10 @@ impl Worker {
                     _ if uuid == self.me => Some("Note to Self".to_owned()),
                     title => title,
                 };
-                let photo = match avatar.filter(|path| !path.is_empty()) {
+                // Without a profile what shows stays; with one that has no
+                // picture, none shows.
+                let unknown = avatar.is_none();
+                let photo = match avatar.flatten().filter(|path| !path.is_empty()) {
                     Some(path) => Some(batch.file(
                         &format!("avatar/{path}"),
                         "avatar.jpg",
@@ -1638,7 +1820,7 @@ impl Worker {
                     // New here: nothing was said yet. Search finds them.
                     chat.quiet |= chat.title.is_empty();
                     chat.title = title.unwrap_or_else(|| "Signal user".to_owned());
-                    chat.photo = photo.or(chat.photo);
+                    chat.photo = photo.or(chat.photo.filter(|_| unknown));
                     chat.timer = timer;
                 })?;
             }
@@ -1718,7 +1900,7 @@ impl Worker {
         self.note_timer(&thread).await
     }
 
-    /// Fetches the files of messages with a timer, one after another, for as
+    /// Fetches the files `timer::want_file` noted, one after another, for as
     /// long as the account is connected.
     async fn fetch_ahead(&self) -> std::convert::Infallible {
         let hub = &self.hub;
@@ -1732,7 +1914,7 @@ impl Worker {
                     _ => Ok(()),
                 };
                 if let Err(error) = &done {
-                    tracing::warn!("a file with a timer was not fetched: {error}");
+                    tracing::warn!("a file was not fetched ahead: {error}");
                 }
                 if let Err(error) = timer::tried(hub, file, done.is_ok()) {
                     tracing::warn!("{error}");
@@ -1771,11 +1953,24 @@ impl Worker {
         time: u64,
     ) -> Result<Content> {
         let mut manager = self.manager().await.map_err(|e| say(&e))?;
-        let sent = match thread {
-            Thread::Contact(id) => Box::pin(manager.send_message(*id, body, time)).await,
-            Thread::Group(key) => Box::pin(manager.send_message_to_group(key, body, time)).await,
+        let body: ContentBody = body.into();
+        // Typing told late would be untrue, and for a read mark the kit asks
+        // first whether it may still go.
+        let waits: &[Duration] = match &body {
+            ContentBody::DataMessage(_) | ContentBody::EditMessage(_) => &AGAIN,
+            ContentBody::SynchronizeMessage(sync) if sync.read.is_empty() => &AGAIN,
+            _ => &[],
         };
-        sent.map_err(|error| say(&error))
+        // Sending has a connection of its own, which breaks now and then
+        // while the other stands. The time names the message: one that did
+        // arrive is not shown twice.
+        let sent = again(waits, async || match thread {
+            Thread::Contact(id) => Box::pin(manager.send_message(*id, body.clone(), time)).await,
+            Thread::Group(key) => {
+                Box::pin(manager.send_message_to_group(key, body.clone(), time)).await
+            }
+        });
+        sent.await.map_err(|error| say(&error))
     }
 
     pub(crate) async fn post(&self, chat: &str, body: impl Into<ContentBody>) -> Result<Content> {
@@ -1791,7 +1986,7 @@ impl Worker {
     async fn upload(&self, file: OutFile) -> Result<AttachmentPointer> {
         let size = |value: i32| u32::try_from(value).ok().filter(|value| *value > 0);
         let spec = AttachmentSpec {
-            content_type: file.mime,
+            content_type: sent_type(file.kind, file.mime),
             length: file.bytes.len(),
             file_name: (file.kind != MediaKind::Voice).then_some(file.name),
             preview: None,
@@ -1802,11 +1997,18 @@ impl Worker {
             caption: None,
             blur_hash: None,
         };
+        let gif = file.kind == MediaKind::Animation;
         let manager = self.manager().await.map_err(|e| say(&e))?;
-        Box::pin(manager.upload_attachment(spec, file.bytes))
+        let mut pointer = Box::pin(manager.upload_attachment(spec, file.bytes))
             .await
             .map_err(|error| say(&error))?
-            .map_err(|error| Error::new(format!("The file could not be sent: {error}")))
+            .map_err(|error| Error::new(format!("The file could not be sent: {error}")))?;
+        // The library has no word for it; else it is a plain video to others.
+        if gif {
+            let flags = pointer.flags.unwrap_or(0);
+            pointer.flags = Some(flags | AttachmentPointerFlags::Gif as u32);
+        }
+        Ok(pointer)
     }
 
     async fn send(&self, message: Outgoing) -> Result<Sent> {
@@ -1832,7 +2034,11 @@ impl Worker {
         if sticker.is_some() {
             attachments.clear();
         }
-        let time = self.now();
+        // Tried before, it may have arrived all the same: the same time then,
+        // so that nobody sees it twice.
+        let tried = format!("tried/{}", message.local);
+        let before = self.hub.kept(&tried).and_then(|time| time.parse().ok());
+        let time = before.unwrap_or_else(|| self.now());
         let (mut text, ranges) = ranges(&message.text, &message.entities);
         let poll = message.poll.as_ref();
         let poll = poll.map(|poll| polls::made(&message.text, poll));
@@ -1862,9 +2068,14 @@ impl Worker {
             timestamp: Some(time),
             ..Default::default()
         };
-        let sent = self
-            .post_at(&self.thread(&message.chat)?, data, time)
-            .await?;
+        let thread = self.thread(&message.chat)?;
+        let sent = match self.post_at(&thread, data, time).await {
+            Ok(sent) => sent,
+            Err(error) => {
+                self.hub.keep(&tried, &time.to_string())?;
+                return Err(error);
+            }
+        };
         // presage added the chat's timer, and the card of the first link where
         // the person's phone has link previews on.
         let (timer, link) = match &sent.body {
@@ -1900,6 +2111,8 @@ impl Worker {
             at,
             pending: false,
             link,
+            // One's own runs from when it was sent.
+            expires: timer.map(|seconds| at + i64::from(seconds) * 1000),
             extra,
         })
     }
@@ -2139,6 +2352,80 @@ fn encode(bytes: &[u8]) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_where_nothing_answered_it_is_tried_soon_again() {
+        let dns = std::io::Error::other("no such name");
+        assert!(unreached(&ServiceError::IO(dns).into()));
+        let limit = ServiceError::RateLimitExceeded { retry_after: None };
+        for answered in [limit, ServiceError::ServerRejected] {
+            assert!(!unreached(&answered.into()));
+        }
+    }
+
+    #[tokio::test]
+    async fn what_arrived_though_no_answer_came_is_one_message_there() {
+        let dir = std::env::temp_dir().join(format!(
+            "crm-chat-signal-again-{}",
+            crm_chat_account_kit::files::random_hex(8)
+        ));
+        let theirs = Hub::for_test("s", &dir, "me").expect("a hub");
+        let (time, me) = (5, Uuid::from_u128(7));
+        let arrive = || {
+            let message = Message {
+                id: message_id(time, me),
+                chat: me.to_string(),
+                at: 5,
+                sender: me.to_string(),
+                text: "once".to_owned(),
+                ..Message::default()
+            };
+            theirs.message(message, None).expect("kept");
+        };
+        let mut tries = 0;
+        let waits = [Duration::from_millis(1); 3];
+        let sent = again(&waits, async || {
+            tries += 1;
+            arrive();
+            if tries < 3 {
+                return Err(ServiceError::IO(std::io::Error::other("reset")).into());
+            }
+            Ok(())
+        });
+        sent.await.expect("answered in the end");
+        assert_eq!(tries, 3);
+        assert_eq!(theirs.chats().expect("chats").len(), 1);
+        let last = theirs.last_message(&me.to_string()).expect("read");
+        assert_eq!(last.expect("there").text, "once");
+        assert_eq!(theirs.count_for_test(&me.to_string()), 1);
+        // An answer that refuses is not asked again.
+        let mut tries = 0;
+        let refused = again(&AGAIN, async || {
+            tries += 1;
+            Err::<(), _>(ServiceError::RateLimitExceeded { retry_after: None }.into())
+        });
+        assert!(refused.await.is_err());
+        assert_eq!(tries, 1);
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn a_picture_sent_as_a_file_comes_as_one() {
+        for (kind, mime, wanted) in [
+            (MediaKind::Document, "image/jpeg", MediaKind::Document),
+            (MediaKind::Document, "video/mp4", MediaKind::Document),
+            (MediaKind::Photo, "image/jpeg", MediaKind::Photo),
+            (MediaKind::Video, "video/mp4", MediaKind::Video),
+        ] {
+            let sent = AttachmentPointer {
+                content_type: Some(sent_type(kind, mime.to_owned())),
+                ..Default::default()
+            };
+            assert_eq!(convert::kind(&sent), wanted);
+        }
+        let pdf = sent_type(MediaKind::Document, "application/pdf".to_owned());
+        assert_eq!(pdf, "application/pdf");
+    }
 
     #[test]
     fn only_a_code_that_ran_out_is_followed_by_another() {
