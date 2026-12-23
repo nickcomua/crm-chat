@@ -173,6 +173,8 @@ import { SendOptions } from './sendOptions'
 import { SendPreviewState, batchesOf } from './sendPreview'
 import * as SendPreview from './sendPreviewView'
 import * as SenderSearch from './senderSearch'
+import * as ShareIn from './shareIn'
+import { Shared } from './shareInSchema'
 import { chatShell, folderTabs, loadingShell } from './shellView'
 import { LOGIN_KEYS, givesKeys, takesKeys } from './slackLogin'
 import * as Shelf from './stickerShelf'
@@ -400,6 +402,8 @@ export const Model = Schema.Struct({
   // chats (look.ts).
   wallpaper: Schema.String,
   chatLooks: ChatLooks,
+  // What another app shared, until a chat is picked (shareIn.ts).
+  shared: Schema.Option(Shared),
   // The chat being saved to files (export.ts).
   exporting: Schema.Option(ExportPanel),
   // The PIN over the app (appLock.ts).
@@ -3881,6 +3885,7 @@ export const update = AppDef.update({
   ...ChatKeys.chatKeyUpdates,
   ...Lock.appLockUpdates,
   ...Export.exportUpdates,
+  ...ShareIn.shareInUpdates({ openChat: openChatStep, previewFiles }),
   ...lookUpdates({ storeSettings }),
   // What goes through the phone's carrier (carriage.ts).
   ...Carriage.carriageUpdates,
@@ -5194,6 +5199,7 @@ export const update = AppDef.update({
           )
           // A notification that started the app opens its chat.
           .run(Commands.TakeNotifiedChat.make())
+          .pipe(ShareIn.askShared)
           .pipe(step => registerPush(step, accounts))
           // A restored account's message requests are asked for too.
           .pipe(Join.startRequests)
@@ -6825,6 +6831,7 @@ export const initialModel: Model = {
   proxyPanel: Option.none(),
   mobileData: false,
   exporting: Option.none(),
+  shared: Option.none(),
   wallpaper: '',
   chatLooks: { themes: {}, ofChat: {} },
   appLock: Lock.noLock,
@@ -7018,6 +7025,9 @@ export const backMessage = (model: Model): Option.Option<Message> => {
   const bioBack = OwnBio.ownBioBack(model)
   if (Option.isSome(bioBack)) {
     return bioBack
+  }
+  if (Option.isSome(model.shared)) {
+    return Option.some(Message.ClosedShared())
   }
   if (Option.isSome(model.exporting)) {
     return Option.some(Message.ClosedExport())
@@ -7236,6 +7246,7 @@ const appView = (h: Html.H<Message>, model: Model) =>
             Accounts.accountPanelDialog(model, h),
             ChatKeys.chatKeyDialog(model, h),
             Export.exportDialog(model, h),
+            ShareIn.sharedDialog(model, h),
             Overlays.firstLoadDialog(model, h),
             Details.detailsDialog(model, h),
             deletedPanel(model, h),
@@ -7646,6 +7657,10 @@ export const subscriptions = ({ model }: { readonly model: Model }) => {
           HtmlSubscription.onCustomEvent(
             NOTIFIED_CHAT_EVENT,
             Message.NotifiedChat(),
+          ),
+          HtmlSubscription.onCustomEvent(
+            ShareIn.SHARED_EVENT,
+            Message.SharedIn(),
           ),
         ]),
     ...networkChanges(model),

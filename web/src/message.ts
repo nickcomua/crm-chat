@@ -44,6 +44,7 @@ import { pollMessages } from './poll'
 import { proxyMessages } from './proxySchema'
 import { scheduleMessages } from './scheduled'
 import { sendPreviewMessages } from './sendPreview'
+import { shareInMessages } from './shareInSchema'
 import { storyMessages } from './storySchema'
 import {
   Account,
@@ -131,6 +132,8 @@ export const Message = UiSchema.TaggedEnum({
   ...ownBioMessages,
   // An account's settings on its network (accountPanelSchema.ts).
   ...accountPanelMessages,
+  // Shared in from another app, and home-screen icons (shareIn.ts).
+  ...shareInMessages,
   // Saving a chat to files (export.ts).
   ...exportMessages,
   // How the app looks (look.ts).
