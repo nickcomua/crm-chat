@@ -27,10 +27,10 @@ use base64::engine::general_purpose::STANDARD;
 use base64::Engine as _;
 use crm_chat_core::{
     Account, Activity, AuthStep, BioRule, BioText, Chat, ChatActivity, ChatKind, ChatPreview,
-    Connection, Entity, ForumTopic, Forward, ForwardOrigin, FoundMessage, GroupMember, LinkPreview,
-    LiveEvent, Media, MediaKind, MemberPage, MemberRole, Message, MessageActions, Network, NewPoll,
-    Person, PersonAction, PhotoPage, Poll, Reaction, Receipt, Relation, Reply, Sender,
-    ServiceEvent, TopicInfo, TopicPage, Upload,
+    Connection, Entity, Extras, ForumTopic, Forward, ForwardOrigin, FoundMessage, GroupMember,
+    LinkPreview, LiveEvent, Media, MediaKind, MemberPage, MemberRole, Message, MessageActions,
+    Network, NewPoll, Person, PersonAction, PhotoPage, Poll, Reaction, Receipt, Relation, Reply,
+    Sender, ServiceEvent, TopicInfo, TopicPage, Upload,
 };
 use crm_chat_network::outbox::{Attempt, Outbox};
 use crm_chat_network::pace::{self, wall_clock, Clock, Pacer};
@@ -119,6 +119,9 @@ struct CachedMessageMeta {
     /// Its files go only all together: it is someone else's or a forward,
     /// or has a sticker.
     whole: bool,
+    /// A bot's buttons, and whose they are.
+    extras: Option<Box<Extras>>,
+    app: Option<crate::bots::App>,
 }
 
 /// The most files a Discord message holds.
@@ -444,10 +447,12 @@ impl AccountInner {
         }
         let files = files_of(message);
         let now: Vec<&str> = files.iter().map(|file| file.id.as_str()).collect();
+        let had_extras = known.as_ref().map(|known| known.extras.clone());
         let before = known.map(|known| known.files);
         let chat_id = chat_id.to_owned();
         let mut rest = parts.split_off(1);
         let mut first = parts.remove(0);
+        let extras = first.extras.clone();
         if poll.is_some() {
             first.poll = poll;
         }
@@ -517,6 +522,13 @@ impl AccountInner {
                     link_preview: None,
                 }),
             }
+        }
+        if !regrouped && had_extras.unwrap_or_default() != extras {
+            events.push(LiveEvent::Extras {
+                chat_id: chat_id.clone(),
+                message_id: message.id.clone(),
+                extras,
+            });
         }
         let had = match &before {
             Some(before) => before.len(),
@@ -1224,6 +1236,8 @@ impl AccountRuntime {
             dmodel::LiveEvent::Rules { chat_id } => emitted.push(LiveEvent::Rules {
                 chat_id: format!("{}:{chat_id}", self.id),
             }),
+            // For who waits for it (`Client::press`).
+            dmodel::LiveEvent::Interaction { .. } => {}
             dmodel::LiveEvent::Row { chat_id } => needs_preview_chat = Some((chat_id, None)),
             dmodel::LiveEvent::Deleted {
                 chat_id,
@@ -2216,6 +2230,8 @@ fn convert_message(
     if let Some(meta) = inner.message_meta.get_mut(&msg.id) {
         meta.text.clone_from(&msg.text);
         meta.told = msg.service.is_some();
+        meta.extras.clone_from(&msg.extras);
+        meta.app.clone_from(&msg.app);
         let sticker = |file: &dmodel::Media| file.kind == dmodel::MediaKind::Sticker;
         meta.whole = !msg.outgoing || msg.forwarded || gif || msg.media.iter().any(sticker);
         meta.gif = files.first().filter(|_| gif).map(|file| crate::gifs::Gif {
@@ -2295,7 +2311,7 @@ fn convert_message(
         link_preview,
         link_media: None,
         carriage: None,
-        extras: None,
+        extras: msg.extras.clone(),
         service,
         unshown: msg.unshown.clone(),
         views: None,
@@ -4416,6 +4432,7 @@ impl Accounts {
 }
 
 mod account;
+mod bots;
 mod found;
 mod joining;
 mod rules;
@@ -4935,6 +4952,8 @@ mod tests {
             named: Vec::new(),
             service: None,
             unshown: None,
+            extras: None,
+            app: None,
         };
 
         let core = convert_message(&msg, None, &mut inner).remove(0);
@@ -5018,6 +5037,8 @@ mod tests {
             named: Vec::new(),
             service: None,
             unshown: None,
+            extras: None,
+            app: None,
         }
     }
 

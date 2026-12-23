@@ -22,9 +22,9 @@
 use async_trait::async_trait;
 use crm_chat_core::{
     Article, BigEmoji, Block, BotMenu, ButtonAnswer, ButtonDoes, ChatKeyboard, ChatKind, Checklist,
-    ChecklistTask, Dice, Extras, FoundMessage, FoundPage, LinkCard, LinkPreview, LiveEvent, Media,
-    MediaKind, Message, MessageEffect, PeoplePage, PersonAt, ReadBy, RichLine, SearchQuery,
-    SendOptions, Sender, SharedPage, Upload,
+    ChecklistTask, CommandOption, Dice, Extras, FoundMessage, FoundPage, LinkCard, LinkPreview,
+    LiveEvent, Media, MediaKind, Message, MessageEffect, PeoplePage, PersonAt, ReadBy, RichLine,
+    SearchQuery, SendOptions, Sender, SharedPage, Upload,
 };
 use crm_chat_network::{Articles, Bots, Checklists, Effects, Error, LinkCards, Readers, Result};
 use serde_json::{json, Value};
@@ -521,6 +521,42 @@ impl Bots for MockNetwork {
         })
         .await
     }
+
+    fn starts(&self) -> bool {
+        self.has(crm_chat_network::vocabulary::START_BOTS)
+    }
+
+    fn runs_commands(&self) -> bool {
+        self.has(crm_chat_network::vocabulary::RUN_COMMANDS)
+    }
+
+    /// The bot says what it was asked to do.
+    async fn run_command(&self, id: &str, chat_id: &str, text: &str) -> Result<ButtonAnswer> {
+        let (key, thread) = self.chat(id, chat_id)?;
+        self.write(|state| {
+            state.refuse("button")?;
+            let menu = state.chat(&key)?.bot.clone().unwrap_or_default();
+            let fits = |name: &str| {
+                let rest = text.strip_prefix(name);
+                rest.is_some_and(|rest| rest.is_empty() || rest.starts_with(' '))
+            };
+            let command = menu.commands.iter().find(|one| fits(&one.command));
+            let command = command.ok_or_else(|| bad("No bot here has this command"))?;
+            let missing = |option: &&CommandOption| {
+                option.required && !text.contains(&format!(" {}:", option.name))
+            };
+            if let Some(option) = command.options.iter().find(missing) {
+                let needs = format!("{} also needs {}", command.command, option.name);
+                return Err(bad(needs));
+            }
+            let bot = Who {
+                user: crate::world::B,
+                account: None,
+            };
+            state.post(bot, &key, thread, Content::text(&format!("Done: {text}")))?;
+            Ok(ButtonAnswer::default())
+        })
+    }
 }
 
 impl State {
@@ -902,6 +938,23 @@ mod tests {
             |event| matches!(event, LiveEvent::Extras { extras: None, message_id, .. } if message_id == message.id),
         );
         assert!(told);
+    }
+
+    #[tokio::test]
+    async fn a_command_is_run_with_what_it_needs() {
+        let world = online("command").await;
+        let who = json!({"name": "user", "about": "Who", "required": true});
+        world.b(
+            "be_bot",
+            json!({"menu": {"commands": [{"command": "/ban", "about": "Out", "options": [who]}]}}),
+        );
+        let bots = world.0.bots().expect("bots");
+        let wrong = bots.run_command(A, "a:b", "/ban").await;
+        assert!(wrong.expect_err("more").to_string().contains("user"));
+        assert!(bots.run_command(A, "a:b", "/bank").await.is_err());
+        let done = bots.run_command(A, "a:b", "/ban user:Ann").await;
+        done.expect("done");
+        assert_eq!(world.last().await.text, "Done: /ban user:Ann");
     }
 
     #[tokio::test]

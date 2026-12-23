@@ -38,6 +38,27 @@ pub trait Bots: MaybeSendSync {
     /// Starts the bot, with the word its link had
     /// ([`LinkTarget::Bot`](crm_chat_core::LinkTarget)) or "".
     async fn start_bot(&self, id: &str, chat_id: &str, start: &str) -> Result<Message>;
+
+    /// A bot is started before it is written to, and may show a keyboard
+    /// (`startBots`).
+    fn starts(&self) -> bool {
+        true
+    }
+
+    /// A command is not a message but something the bot is asked to do
+    /// (`runCommands`): it goes by [`run_command`](Self::run_command), and
+    /// [`bot_menu`](Self::bot_menu) is asked for once a `/` is typed, not
+    /// whenever a chat opens.
+    fn runs_commands(&self) -> bool {
+        false
+    }
+
+    /// Has a bot do what `text` says, `/name` and what it takes. What is
+    /// wrong with it is said before anything is sent.
+    async fn run_command(&self, id: &str, chat_id: &str, text: &str) -> Result<ButtonAnswer> {
+        let _ = (id, chat_id, text);
+        Err(Error::unsupported("runCommands"))
+    }
 }
 
 /// Who has read a message of this account's, and when (`readBy`).

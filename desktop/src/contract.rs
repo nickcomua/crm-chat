@@ -308,6 +308,7 @@ pub const COMMANDS: &[&str] = &[
     "bot_menu",
     "chat_keyboard",
     "start_bot",
+    "run_command",
     "read_by",
     "link_card",
     "mark_task",

@@ -54,8 +54,8 @@ pub use chat_view::{
 pub use details::{DetailsFile, DetailsForward, DetailsPeer, MessageDetails};
 pub use extras::{
     BotCommand, BotMenu, ButtonAnswer, ButtonDoes, Card, CardFact, CardKind, CardOpens,
-    ChatKeyboard, Checklist, ChecklistTask, Dice, Extras, KeyDoes, KeyboardKey, MessageButton,
-    MessageEffect,
+    ChatKeyboard, Checklist, ChecklistTask, CommandOption, Dice, Extras, KeyDoes, KeyboardKey,
+    MessageButton, MessageEffect,
 };
 pub use groups::{AdminRight, GroupRules, MemberRight, Role, WriteRule};
 pub use inbox::{NewThread, NotedMessage, NotedPage, PlannedEvent};

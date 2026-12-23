@@ -510,7 +510,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
 /// The chat an event belongs to; `None` for the connection's own events.
 fn event_chat(event: &LiveEvent) -> Option<&str> {
     match event {
-        LiveEvent::Connection { .. } => None,
+        LiveEvent::Connection { .. } | LiveEvent::Interaction { .. } => None,
         LiveEvent::Message { chat_id, .. }
         | LiveEvent::Edited { chat_id, .. }
         | LiveEvent::PollVote { chat_id, .. }

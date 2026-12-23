@@ -1008,6 +1008,12 @@ impl Bots for Everything {
     async fn start_bot(&self, _: &str, _: &str, _: &str) -> Result<Message> {
         Err(no())
     }
+    fn runs_commands(&self) -> bool {
+        true
+    }
+    async fn run_command(&self, _: &str, _: &str, _: &str) -> Result<ButtonAnswer> {
+        Err(no())
+    }
 }
 
 #[async_trait]

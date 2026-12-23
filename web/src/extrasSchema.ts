@@ -62,7 +62,21 @@ export type ChatKeyboard = typeof ChatKeyboard.Type
 /** What a chat's bots offer (`BotMenu`). */
 export const BotMenu = Schema.Struct({
   commands: Schema.Array(
-    Schema.Struct({ command: Schema.String, about: Schema.String }),
+    Schema.Struct({
+      command: Schema.String,
+      about: Schema.String,
+      // What is written after it (`runCommands`): `/ban user:… reason:…`.
+      options: Schema.optional(
+        Schema.Array(
+          Schema.Struct({
+            name: Schema.String,
+            about: Schema.String,
+            required: Schema.Boolean,
+            choices: Schema.optional(Schema.Array(Schema.String)),
+          }),
+        ),
+      ),
+    }),
   ),
   about: Schema.String,
   // Not started yet: Start in place of the composer.
@@ -270,6 +284,7 @@ export const extrasMessages = {
   ClosedPhone: {},
   ClickedCommands: {},
   ClickedCommand: { command: Schema.String },
+  ClickedCommandOption: { name: Schema.String },
   ClickedStartBot: { chatId: Schema.String },
   FailedStartBot: { chatId: Schema.String, error: Schema.String },
   // A card's or an article's picture, for the viewer.

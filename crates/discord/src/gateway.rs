@@ -27,8 +27,9 @@ use crate::proto::gateway::{
     GuildSubscriptionsBulkPayload, HelloPayload, IdentifyPayload, IdentifyPresence,
     IdentifyProperties, IncomingGatewayFrame, MessageAckEvent, MessageDeleteBulkEvent,
     MessageDeleteEvent, MessageUpdateEvent, OutgoingGatewayFrame, Qos, QosHeartbeatPayload,
-    ReactionUpdateEvent, ReadyPayload, RequiredActionEvent, ResumePayload, TypingStartEvent,
-    ReadyGuild, UserGuildSettingsEntry, WireGuildChannel, WirePrivateChannel, WireRelationship,
+    ReactionUpdateEvent, ReadyGuild, ReadyPayload, RequiredActionEvent, ResumePayload,
+    TypingStartEvent, UserGuildSettingsEntry, WireGuildChannel, WirePrivateChannel,
+    WireRelationship,
 };
 use crate::rest::RestClient;
 use crate::session::SessionStore;
@@ -741,6 +742,14 @@ async fn handle_dispatch(
             let _ = event_tx.send(LiveEvent::Connection {
                 state: ConnectionState::Ready,
             });
+        }
+        "INTERACTION_SUCCESS"
+        | "INTERACTION_FAILURE"
+        | "INTERACTION_MODAL_CREATE"
+        | "INTERACTION_IFRAME_MODAL_CREATE" => {
+            if let Some(ended) = crate::bots::heard(event_name, &data) {
+                let _ = event_tx.send(ended);
+            }
         }
         "MESSAGE_CREATE" => {
             // The names people chose, which the message's type leaves out.
