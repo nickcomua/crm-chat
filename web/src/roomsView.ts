@@ -46,6 +46,7 @@ import type {
   RoomPanel,
   RoomView,
 } from './roomsSchema'
+import { opensTopics } from './topics'
 
 type H = Html.H<Message>
 type Child = View.Input<Message>
@@ -504,6 +505,13 @@ const permissionsView = (
   panel: RoomPanel,
   h: H,
 ): ReadonlyArray<Child> => [
+  // Of one topic: which.
+  panel.topic === undefined
+    ? null
+    : h.p
+        .key('topic')
+        .class(muted)
+        .children(...emojiText(panel.title, h)),
   ticks(panel, 'What members may do', rightsToChoose(panel), h),
   canInChat(model, panel.chatId, 'slowMode')
     ? select(panel, 'slow', 'Slow mode: between two messages of one', SLOW, h)
@@ -1263,6 +1271,7 @@ export const profileRooms = (model: Model, chat: Chat, h: H) => {
       viewTitle.permissions,
       chat.kind === 'Group' &&
         offers('groupRules') &&
+        !(opensTopics(model, chatId) && offers('topicRules')) &&
         may(model, chatId, 'Ban'),
     ],
     [

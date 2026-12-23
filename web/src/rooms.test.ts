@@ -408,3 +408,60 @@ test("a topic's rights are asked for from the topic list, with no profile open",
     s.resolve(LoadRoom, Message.FailedRoom({ error: '' }))
   }).pipe(Effect.scoped, Effect.runSync)
 })
+
+test("what may be written in one topic is that topic's own, where rules are the topics'", () => {
+  Effect.gen(function* () {
+    const s = yield* Story.make(App, {})
+    s.given(
+      UiStruct.evolve(asRole({ _tag: 'Admin', rights: ['Topics'] }), {
+        maybeOpenChatId: Option.some('a:g~topics'),
+        topics: {
+          'a:g': {
+            status: 'Loaded' as const,
+            topics: [
+              {
+                id: 3,
+                name: 'general',
+                color: 0,
+                unread: 0,
+                mentions: 0,
+                pinned: false,
+                muted: false,
+              },
+            ],
+          },
+        },
+      }),
+    )
+    // Who may change them is asked for while the topic list is open.
+    expect(lookedAfter(s.model)).toBe('a:g')
+    s.send(Message.OpenedRoom({ view: 'permissions', chatId: 'a:g', topic: 3 }))
+    s.resolve(
+      LoadRoom,
+      Message.LoadedRoom({
+        view: 'permissions',
+        chatId: 'a:g',
+        more: false,
+        query: 'All ',
+        part: { fields: { slow: '0' }, picks: ['Text', 'Photos'] },
+      }),
+    )
+    expect(Option.getOrThrow(s.model.rooms.panel).title).toBe('general')
+    s.send(Message.EditedRoomField({ name: 'slow', value: '30' }))
+    s.send(Message.SubmittedRoom())
+    expect(calls(s)).toEqual([
+      {
+        accountId: 'a',
+        chatId: 'a:g',
+        calls: [
+          {
+            command: 'set_slow_mode',
+            args: { chatId: 'a:g~t3', seconds: 30 },
+          },
+        ],
+        then: 'Close',
+      },
+    ])
+    s.resolve(ChangeRoom, Message.FailedRoom({ error: '' }))
+  }).pipe(Effect.scoped, Effect.runSync)
+})

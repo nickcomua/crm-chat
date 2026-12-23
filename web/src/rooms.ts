@@ -49,7 +49,7 @@ import {
   decodeFace,
   desktopFailure,
 } from './telegram'
-import { LoadTopic } from './topics'
+import { LoadTopic, baseChatId, isTopicList, topicThreadId } from './topics'
 import { MemberRight } from './writingSchema'
 
 type Step = Component.Step<Model, Message, never>
@@ -180,6 +180,10 @@ export const folderRules = (
   }
 }
 
+/** Whose rules are looked at: a topic's own, or the chat's. */
+const ruled = ({ chatId, topic }: RoomPanel): string =>
+  topic === undefined ? chatId : topicThreadId(chatId, topic)
+
 /** What a view shows, from its network; `next` for the page after. */
 const load = async (
   panel: RoomPanel,
@@ -211,7 +215,9 @@ const load = async (
       }
     }
     case 'permissions': {
-      const rules = await ask(GroupRules, accountId, 'group_rules', { chatId })
+      const rules = await ask(GroupRules, accountId, 'group_rules', {
+        chatId: ruled(panel),
+      })
       return {
         fields: {
           slow: String(rules.slow),
@@ -491,12 +497,16 @@ export const lookedAfter = (model: Model): string => {
     onNone: () => '',
     onSome: panel => panel.chatId,
   })
-  return inPanel !== ''
-    ? inPanel
-    : Option.match(model.profile, {
-        onNone: () => '',
-        onSome: profile => profile.chatId,
-      })
+  if (inPanel !== '') {
+    return inPanel
+  }
+  if (Option.isSome(model.profile)) {
+    return model.profile.value.chatId
+  }
+  // The rules of a forum's topics are opened from its topic list.
+  const open = Option.getOrElse(model.maybeOpenChatId, () => '')
+  const forum = baseChatId(open)
+  return isTopicList(open) && canInChat(model, forum, 'topicRules') ? forum : ''
 }
 
 /** Asks what the account may do in the chat it looks after. */
@@ -761,6 +771,7 @@ export const submission = (panel: RoomPanel): Change | undefined => {
           ...(ticksChanged
             ? [
                 call('set_refused', {
+                  chatId: ruled(panel),
                   refused: MemberRight.literals.filter(
                     right => !picks.includes(right),
                   ),
@@ -769,7 +780,12 @@ export const submission = (panel: RoomPanel): Change | undefined => {
             : []),
           // Last: a small group becomes another chat with it.
           ...(changed('slow')
-            ? [call('set_slow_mode', { seconds: Number(field('slow')) })]
+            ? [
+                call('set_slow_mode', {
+                  chatId: ruled(panel),
+                  seconds: Number(field('slow')),
+                }),
+              ]
             : []),
         ],
         then: 'Close',
@@ -1162,9 +1178,14 @@ export const roomUpdates = (steps: RoomSteps) => ({
       return $
     }
     const title =
+      (view === 'permissions'
+        ? model.topics[chatId]?.topics.find(({ id }) => id === opened.topic)
+            ?.name
+        : undefined) ??
       model.accounts
         .flatMap(account => account.chats)
-        .find(chat => chat.id === chatId)?.title ?? ''
+        .find(chat => chat.id === chatId)?.title ??
+      ''
     return show($.evolve({ menuOpen: false, headerMenuOpen: false }), {
       ...noParts,
       accountId,
