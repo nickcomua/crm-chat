@@ -7,6 +7,7 @@ Feature: What waits for A in a chat
 
   @needs:mentions @needs:unseenMentions
   Scenario: The mentions of A are gone through
+    Given A and B are in the group "Test group"
     When B mentions A in the group "Test group" with "first for A"
     And B sends 25 numbered messages "between" in the group "Test group"
     And B mentions A in the group "Test group" with "second for A"
@@ -40,6 +41,7 @@ Feature: What waits for A in a chat
 
   @needs:mentions @needs:suggestMentions
   Scenario: Naming someone while typing
+    Given A and B are in the group "Test group"
     When A starts naming B in the group "Test group"
     Then A is offered B's name in the group "Test group"
 
@@ -59,6 +61,7 @@ Feature: What waits for A in a chat
   @needs:replyElsewhere
   Scenario: A message is answered in another chat
     Given A has a chat with B
+    And A and B are in the group "Test group"
     When B sends "asked in private"
     And A answers "asked in private" in the group "Test group" with "said to all"
     Then "said to all" in the group "Test group" quotes "asked in private"

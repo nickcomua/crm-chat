@@ -262,6 +262,17 @@ pub fn join_error(message: &str) -> String {
     }
 }
 
+/// Why a username opened nothing. Only Telegram's own "nobody has it" says
+/// so: a wait or a lost connection is not a wrong name.
+fn name_error(name: &str, message: &str) -> String {
+    match message {
+        "USERNAME_NOT_OCCUPIED" | "USERNAME_INVALID" | "Username is invalid" | "Chat not found" => {
+            format!("Username @{name} not found.")
+        }
+        _ => join_error(message),
+    }
+}
+
 /// An invite's preview for the page.
 fn invite_info(link: String, info: types::ChatInviteLinkInfo, member: bool) -> InviteInfo {
     let (photo, mini) = info.photo.map_or((None, None), |photo| {
@@ -367,8 +378,8 @@ impl Client {
                         membership: membership_of(&chat, client_id).await,
                         chat: row(&self.shared, client_id, id, chat, me),
                     },
-                    Err(_) => LinkTarget::Notice {
-                        reason: format!("Username @{name} not found."),
+                    Err(error) => LinkTarget::Notice {
+                        reason: name_error(&name, &error.message),
                     },
                 }
             }
@@ -384,8 +395,8 @@ impl Client {
                             LinkTarget::Chat { chat, membership }
                         }
                     }
-                    Err(_) => LinkTarget::Notice {
-                        reason: format!("Username @{name} not found."),
+                    Err(error) => LinkTarget::Notice {
+                        reason: name_error(&name, &error.message),
                     },
                 }
             }
@@ -556,8 +567,8 @@ mod tests {
     use tdlib_rs::types;
 
     use super::{
-        invite_info, join_error, parse_link, supergroup_membership, ChatLink, LinkTarget,
-        Membership, BROKEN_INVITE,
+        invite_info, join_error, name_error, parse_link, supergroup_membership, ChatLink,
+        LinkTarget, Membership, BROKEN_INVITE,
     };
     use crate::ChatKind;
 
@@ -732,6 +743,18 @@ mod tests {
         );
         assert_eq!(join_error("CHAT_WRITE_FORBIDDEN"), "CHAT_WRITE_FORBIDDEN");
         assert_eq!(join_error("something odd"), "REQUEST_FAILED");
+    }
+
+    #[test]
+    fn a_wait_is_not_a_wrong_username() {
+        let none = "Username @someone not found.";
+        assert_eq!(name_error("someone", "USERNAME_NOT_OCCUPIED"), none);
+        assert_eq!(name_error("someone", "USERNAME_INVALID"), none);
+        assert_eq!(
+            name_error("someone", "Too Many Requests: retry after 30"),
+            "Too many attempts. Try again later."
+        );
+        assert_eq!(name_error("someone", "Request aborted"), "REQUEST_FAILED");
     }
 
     #[test]

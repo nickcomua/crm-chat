@@ -43,6 +43,41 @@ impl PinnedMessage {
     }
 }
 
+/// Sends the photo or video of a message on to another chat. A file of a
+/// message is not this account's upload: sent by `SEND_MEDIA` it was refused
+/// live. From the page's public code (2026-12-23), *unverified* live.
+pub const FORWARD_MEDIA: Operation = Operation {
+    name: "IGDMediaForwardPublisherMutation",
+    doc_id: "29536362899300769",
+};
+
+#[derive(Serialize)]
+pub struct ForwardMediaVariables<'a> {
+    /// The file's id in the message it is in.
+    pub attachment_fbid: &'a str,
+    /// The long legacy id of the thread it is from.
+    pub forwarded_from_thread_id: &'a str,
+    /// The message it is in.
+    pub forwarded_from_thread_item_id: &'a str,
+    pub is_forwarded_from_own_message: bool,
+    pub offline_threading_id: &'a str,
+    /// People without a chat yet, instead of `thread_id`.
+    pub recipient_users: Option<&'a str>,
+    /// The `thread_fbid` of the thread it goes to.
+    pub thread_id: &'a str,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct ForwardMediaData {
+    #[serde(default)]
+    pub xig_direct_media_send_with_slide_messaging_response: Option<ForwardedMedia>,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct ForwardedMedia {
+    pub message_id: String,
+}
+
 /// Reads a text in another language, as the web client's "Translate" under a
 /// message does. Name, `doc_id` and variables are those of Instagram's own
 /// public page code (2026-12-23); *unverified* here until a live run.
@@ -51,15 +86,17 @@ pub const TRANSLATE: Operation = Operation {
     doc_id: "27167970989506587",
 };
 
-/// The errors that say the text is in that language already, or that there
-/// is nothing in it to translate: the page then shows it as it is.
-pub const NOTHING_TO_TRANSLATE: [i64; 2] = [9, 10];
+/// The error taken to say that the text is in that language already. The
+/// page shows the text as it is for this one and for 10, and says of neither
+/// what it means; 10 came live for a German text to be read in English, so
+/// here it is a failure.
+pub const NOTHING_TO_TRANSLATE: i64 = 9;
 
 #[derive(Serialize)]
 pub struct TranslateVariables<'a> {
     pub content: &'a str,
     pub message_id: &'a str,
-    /// A browser's language with an underscore: `en`, `pt_BR`.
+    /// A browser's language with an underscore: `en_US`, `pt_BR`, `uk`.
     pub target_dialect_code: &'a str,
 }
 

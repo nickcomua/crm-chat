@@ -22,6 +22,13 @@ pub(crate) const DISABLED: Operation = Operation {
     doc_id: "28134060952867396",
 };
 
+/// Turns the account's activity status off (`disabled` 1) or on (0), as the
+/// page's settings do; read off its public code, *unverified* live.
+pub(crate) const SET_DISABLED: Operation = Operation {
+    name: "PolarisActivityStatusSectionPresenceDisabledMutation",
+    doc_id: "28103154812720938",
+};
+
 /// The page's own numbers: Instagram among Meta's apps, the lists it wants
 /// sent, JSON as the way to write them, and what its browser can do.
 const INSTAGRAM: u8 = 3;
@@ -41,6 +48,30 @@ struct DisabledData {
 struct Disabled {
     #[serde(default)]
     disabled: Option<bool>,
+}
+
+#[derive(Debug, Deserialize)]
+struct SetData {
+    #[serde(default)]
+    xig_set_presence_disabled: Option<serde::de::IgnoredAny>,
+}
+
+/// What Instagram says of the account's own activity status.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Setting {
+    On,
+    Off,
+    /// The answer had no form known here.
+    Unread,
+}
+
+fn setting(data: &serde_json::Value) -> Setting {
+    let read = DisabledData::deserialize(data).ok();
+    match read.and_then(|data| data.answer?.disabled) {
+        Some(true) => Setting::Off,
+        Some(false) => Setting::On,
+        None => Setting::Unread,
+    }
 }
 
 /// Whether someone is active, or when they last were (Unix seconds).
@@ -159,15 +190,33 @@ impl Presences {
 }
 
 impl Client {
-    /// Whether the account's activity status is off, as the page takes no
-    /// answer to mean.
-    pub(crate) async fn activity_is_off(&self) -> Result<bool, Error> {
-        let data: DisabledData = self.graphql(DISABLED, &json!({})).await?;
-        let disabled = data.answer.and_then(|answer| answer.disabled);
-        if disabled.is_none() {
-            diag!("Instagram did not say whether the activity status is off");
+    /// Whether the account's activity status is on. The page takes no answer
+    /// to mean that it is off.
+    pub(crate) async fn activity_setting(&self) -> Result<Setting, Error> {
+        let data: serde_json::Value = self.graphql(DISABLED, &json!({})).await?;
+        let read = setting(&data);
+        diag!("the activity status setting reads {read:?}");
+        if read == Setting::Unread {
+            let fields = data.as_object().into_iter().flatten().map(|(name, value)| {
+                let within = value.as_object().map(|of| of.keys().collect::<Vec<_>>());
+                format!("{name} {within:?}")
+            });
+            diag!("its answer has {:?}", fields.collect::<Vec<_>>());
         }
-        Ok(disabled.unwrap_or(true))
+        Ok(read)
+    }
+
+    /// Turns the account's activity status on or off, for all its devices.
+    pub(crate) async fn set_activity_setting(&self, on: bool) -> Result<(), Error> {
+        // The page sends a number here, though it reads a truth value.
+        let asked = json!({ "disabled": u8::from(!on) });
+        let data: SetData = self.graphql(SET_DISABLED, &asked).await?;
+        match data.xig_set_presence_disabled {
+            Some(_) => Ok(()),
+            None => Err(Error::Protocol(
+                "Instagram kept the setting as it was".into(),
+            )),
+        }
     }
 
     /// Opens the stream; with `tells`, as one that says whether this
@@ -200,6 +249,18 @@ impl Client {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn an_answer_of_another_form_is_not_taken_for_off() {
+        let read = |disabled: serde_json::Value| {
+            setting(&json!({"xdt_api__v1__get__presence__disabled": disabled}))
+        };
+        assert_eq!(read(json!({"disabled": false})), Setting::On);
+        assert_eq!(read(json!({"disabled": true})), Setting::Off);
+        assert_eq!(read(json!({"disabled": "no"})), Setting::Unread);
+        assert_eq!(read(json!(null)), Setting::Unread);
+        assert_eq!(setting(&json!({"other": 1})), Setting::Unread);
+    }
 
     #[test]
     fn a_publish_says_who_is_active() {

@@ -6,6 +6,8 @@ import { Story } from 'effect/ui/testing'
 import { expect, test } from 'vitest'
 
 import { CallAccount } from './accountPanel'
+import { EmojiField } from './emojiField'
+import { SwipeGestures } from './gestures'
 // main.ts first: the page's modules import each other.
 import { App, BACK_EVENT, Message, type Model, initialModel } from './main'
 
@@ -181,5 +183,84 @@ test('the menu has the pages of the network, and Back goes out step by step', ()
       .fireCustomEvent(BACK_EVENT)
       .expect(dialog('Settings of Me'))
       .toBeAbsent()
+  }).pipe(Effect.scoped, Effect.runSync)
+})
+
+test('the header’s words lead to the switch, which a refusal leaves off', () => {
+  Effect.gen(function* () {
+    const s = yield* HtmlScene.make(App, {})
+    const setting = (audience: string) => ({
+      key: 'activityStatus',
+      audience,
+      choices: ['contacts', 'nobody'],
+      namesAlways: false,
+      namesNever: false,
+      note: 'Turned off, you do not see it of others either.',
+    })
+    const online = HtmlLocator.role('switch', {
+      name: 'Show when you’re online',
+    })
+    const words = HtmlLocator.role('button', {
+      name: 'not shown: your online status is off',
+    })
+    s.given({
+      ...seeded,
+      accounts: [
+        {
+          id: 'a',
+          title: 'Me',
+          network: 'instagram',
+          chats: [{ id: 'a:b', title: 'B', kind: 'Dialog' }],
+        },
+      ],
+      reportedFeatures: [
+        { network: 'instagram', features: ['presence', 'privacy'] },
+      ],
+      maybeOpenChatId: Option.some('a:b'),
+      presence: { 'a:b': { _tag: 'Off' } },
+      settings: { ...seeded.settings, ghost: true },
+    })
+      .expectMount(SwipeGestures({ back: true, reply: true }))
+      .expectMount(EmojiField({ text: '' }))
+      .click(words)
+      .resolve(CallAccount, answer('privacy', [setting('nobody')]))
+      .expect(HtmlLocator.role('dialog', { name: 'Privacy' }))
+      .toHaveText(/do not see it of others either/)
+      .expect(online)
+      .toHaveAttribute('aria-checked', 'false')
+      .click(online)
+    expect(
+      s.pending
+        .filter(({ command }) => command.name === 'CallAccount')
+        .map(({ command }) => command.args),
+    ).toEqual([
+      {
+        accountId: 'a',
+        command: 'set_privacy',
+        args: {
+          key: 'activityStatus',
+          rule: { audience: 'contacts', always: [], never: [] },
+        },
+      },
+    ])
+    s.resolve(
+      CallAccount,
+      Message.FailedAccountCall({
+        accountId: 'a',
+        command: 'set_privacy',
+        error: 'Instagram said no.',
+      }),
+    )
+      .expect(online)
+      .toHaveAttribute('aria-checked', 'false')
+      .expect(HtmlLocator.role('alert'))
+      .toHaveText(/said no/)
+      .click(online)
+      .resolve(CallAccount, answer('set_privacy', setting('contacts')))
+      .expect(online)
+      .toHaveAttribute('aria-checked', 'true')
+      // Ghost mode goes before it.
+      .expect(HtmlLocator.role('dialog', { name: 'Privacy' }))
+      .toHaveText(/Ghost mode is on/)
   }).pipe(Effect.scoped, Effect.runSync)
 })

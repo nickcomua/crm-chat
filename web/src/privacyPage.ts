@@ -12,6 +12,7 @@ import type {
   PrivacyKey,
   PrivacySetting,
 } from './accountPanelSchema'
+import { eyeIcon } from './icons'
 import { Message } from './message'
 import {
   panelButton,
@@ -21,6 +22,7 @@ import {
   panelLoading,
   panelSelect,
 } from './panelParts'
+import { switchRow } from './switchRow'
 
 type H = Html.H<Message>
 
@@ -39,6 +41,7 @@ const settingName: Readonly<Record<PrivacyKey, string>> = {
   voice: 'Voice and video messages',
   readReceipts: 'Read receipts',
   stories: 'Stories',
+  activityStatus: 'Show when you’re online',
 }
 
 const audienceName: Readonly<Record<Audience, string>> = {
@@ -49,8 +52,14 @@ const audienceName: Readonly<Record<Audience, string>> = {
 
 const list = (people: ReadonlyArray<Named> | undefined) => people ?? []
 
+/** The settings that are on or off, off for nobody. */
+const isSwitch = (setting: PrivacySetting) => setting.key === 'activityStatus'
+
 /** "Contacts, but for 2". */
 const summary = (setting: PrivacySetting): string => {
+  if (isSwitch(setting)) {
+    return setting.audience === 'nobody' ? 'Off' : 'On'
+  }
   const { length: always } = list(setting.always)
   const { length: never } = list(setting.never)
   return [
@@ -194,6 +203,31 @@ const finder = (setting: PrivacySetting, panel: AccountPanel, h: H) => {
     )
 }
 
+/** It shows what the network last said: a change it refuses leaves it. */
+const switchPage = (setting: PrivacySetting, ghost: boolean, h: H) => {
+  const on = setting.audience !== 'nobody'
+  const audience = setting.choices.find(choice => (choice === 'nobody') === on)
+  return h.div
+    .key(setting.key)
+    .class('flex flex-col gap-3')
+    .children(
+      switchRow(
+        eyeIcon(h),
+        settingName[setting.key],
+        setting.note ?? '',
+        on,
+        set(setting, audience === undefined ? {} : { audience }),
+        h,
+      ),
+      on && ghost
+        ? panelHint(
+            'Ghost mode is on in this app, so it does not show you as online.',
+            h,
+          )
+        : null,
+    )
+}
+
 const settingPage = (setting: PrivacySetting, panel: AccountPanel, h: H) =>
   h.div
     .key(setting.key)
@@ -233,14 +267,18 @@ const settingPage = (setting: PrivacySetting, panel: AccountPanel, h: H) =>
         : null,
     )
 
-export const privacyPage = (panel: AccountPanel, h: H) => {
+export const privacyPage = (panel: AccountPanel, ghost: boolean, h: H) => {
   const all = Option.getOrUndefined(panel.privacy)
   if (all === undefined) {
     return panel.busy ? panelLoading(h) : null
   }
-  const open = all.find(setting => setting.key === panel.part)
+  // One setting needs no list.
+  const open =
+    all.length === 1 ? all[0] : all.find(setting => setting.key === panel.part)
   return open !== undefined
-    ? settingPage(open, panel, h)
+    ? isSwitch(open)
+      ? switchPage(open, ghost, h)
+      : settingPage(open, panel, h)
     : h.div.key('privacy').children(
         all.map(setting =>
           h.button

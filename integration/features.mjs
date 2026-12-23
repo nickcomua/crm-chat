@@ -669,7 +669,7 @@ try {
         return text !== null && text !== 'Translating…'
       })
       check('Translate shows a result under the message', done)
-      note(`translation: ${(await translation.textContent().catch(() => '')) === 'Telegram could not translate this message.' ? 'refused by Telegram' : 'translated'}`)
+      note(`translation: ${(await translation.textContent().catch(() => '')) === 'This message could not be translated.' ? 'refused by Telegram' : 'translated'}`)
     } else {
       await page.press('Escape')
       await page.getByRole('button', { name: 'Close menu' }).first().click().catch(() => undefined)

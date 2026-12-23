@@ -50,6 +50,7 @@ use crm_chat_network::{
 
 mod chats;
 mod groups;
+mod settings;
 mod stickers;
 mod themes;
 
@@ -461,6 +462,10 @@ impl Network for Accounts {
     }
 
     fn online_status(&self) -> Option<&dyn OnlineStatus> {
+        Some(self)
+    }
+
+    fn privacy_rules(&self) -> Option<&dyn crm_chat_network::Privacy> {
         Some(self)
     }
 
@@ -908,6 +913,7 @@ mod tests {
                 "anyReaction",
                 "gifs",
                 "ownNote",
+                "privacy",
                 "chatThemes",
                 "manyPins"
             ]
@@ -940,6 +946,7 @@ mod tests {
             "saveGifs",
             "groupRules",
             "invites",
+            "privacyNames",
         ] {
             assert!(!capabilities.has(name), "{name}");
         }

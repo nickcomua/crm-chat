@@ -2090,7 +2090,7 @@ export const sendKind = async (w, kind, chat, megabytes, { asFile = false, cover
 
 /** Within a second as long, but for what A's microphone did not make. */
 const isLong = (w, { kind, duration = 0 }, seconds) =>
-  duration <= seconds + 1 && duration >= seconds - 1 - (kind === 'voice' ? (w.notes.silent ?? 0) : 0)
+  duration <= seconds + 1 + (kind === 'voice' ? (w.notes.late ?? 0) : 0) && duration >= seconds - 1 - (kind === 'voice' ? (w.notes.silent ?? 0) : 0)
 
 /** A camera for A's page: the browser shells have Chromium's made-up one, the
  *  computer the desktop app is tested on has none. */
@@ -2167,8 +2167,11 @@ const recordVoice = async (w, chat, seconds) => {
   await watchMicrophone(w.page)
   await holdAndLock(w.page, w.page.getByRole('button', { name: 'Record voice message' }))
   await recordFor(w, seconds)
+  const read = Date.now()
   w.notes.silent = await silentSeconds(w.page)
   await w.page.getByRole('button', { name: 'Send voice message' }).click()
+  // It records on until the press, which a busy computer makes late.
+  w.notes.late = (Date.now() - read) / 1000
   w.notes.sent = undefined
   w.actionDone = Date.now()
 }
@@ -2200,6 +2203,8 @@ export const pollBubble = async (w, question) => {
 const vote = async (w, question, options) => {
   const bubble = await pollBubble(w, question)
   const at = w.bubbleLocator(bubble.id)
+  // A poll on its way takes no votes: its options come once it is sent.
+  await at.getByRole('checkbox').or(at.getByRole('radio')).first().waitFor({ timeout: DEFAULT })
   // Several answers are ticked and sent together, one answer votes at once.
   const several = (await at.getByRole('button', { name: 'Vote', exact: true }).count()) > 0
   for (const option of options) {

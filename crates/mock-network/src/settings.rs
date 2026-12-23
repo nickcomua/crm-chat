@@ -238,6 +238,10 @@ const WHATSAPP_PRIVACY: [(PrivacyKey, Audience); 7] = [
     (PrivacyKey::Calls, Audience::Everyone),
 ];
 
+/// Instagram's: one switch for being seen online and seeing it of others.
+const INSTAGRAM_PRIVACY: [(PrivacyKey, Audience); 1] =
+    [(PrivacyKey::ActivityStatus, Audience::Contacts)];
+
 fn names_people(pose: crm_chat_core::Network) -> bool {
     crate::poses::has(pose, crm_chat_network::vocabulary::PRIVACY_NAMES)
 }
@@ -250,6 +254,7 @@ fn more_details(pose: crm_chat_core::Network) -> bool {
 fn privacy_of(pose: crm_chat_core::Network) -> &'static [(PrivacyKey, Audience)] {
     match pose {
         crm_chat_core::Network::WhatsApp => &WHATSAPP_PRIVACY,
+        crm_chat_core::Network::Instagram => &INSTAGRAM_PRIVACY,
         _ => &PRIVACY,
     }
 }
@@ -421,6 +426,8 @@ impl State {
                 vec![Audience::Everyone, Audience::Contacts]
             } else if key == PrivacyKey::ReadReceipts {
                 vec![Audience::Everyone, Audience::Nobody]
+            } else if key == PrivacyKey::ActivityStatus {
+                vec![Audience::Contacts, Audience::Nobody]
             } else {
                 vec![Audience::Everyone, Audience::Contacts, Audience::Nobody]
             },
@@ -431,6 +438,17 @@ impl State {
             also: String::new(),
             note: String::new(),
         }
+    }
+
+    /// Whether A's online status is on: off, it is shown to nobody, and
+    /// nobody's to A.
+    pub(crate) fn a_shows_activity(&self) -> bool {
+        let rule = self
+            .world
+            .account_settings
+            .privacy
+            .get(&PrivacyKey::ActivityStatus);
+        rule.is_none_or(|rule| rule.audience != Audience::Nobody)
     }
 
     /// Whether A's setting lets `user` see or do it.
@@ -673,6 +691,9 @@ impl Privacy for MockNetwork {
                 return Err(Error::new("Not one of the choices"));
             }
             state.own().privacy.insert(key, rule);
+            if key == PrivacyKey::ActivityStatus {
+                state.tell_statuses(None);
+            }
             Ok(state.privacy_setting(key, *first))
         })
     }
@@ -1263,6 +1284,48 @@ mod tests {
         let chats = network.chat_previews(A).await.unwrap();
         let made = chats.iter().find(|chat| chat.id == group.id).unwrap();
         assert_eq!(made.auto_delete, timer);
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    #[tokio::test]
+    async fn with_online_status_off_neither_side_sees_the_other() {
+        use crm_chat_core::Presence;
+        use crm_chat_network::peer::{Conversation, Peer as _};
+        let root =
+            std::env::temp_dir().join(format!("crm-chat-mock-activity-{}", std::process::id()));
+        let network = MockNetwork::posing_as(root.clone(), crm_chat_core::Network::Instagram);
+        network.restore().await.unwrap();
+        let status = network.online_status().unwrap();
+        status.set_online(A, true).await.unwrap();
+        let b = network.peer_b();
+        b.go_online().await.unwrap();
+        let chats = network.chat_previews(A).await.unwrap();
+        let chat = &chats
+            .iter()
+            .find(|chat| chat.kind == ChatKind::Dialog)
+            .unwrap()
+            .id;
+        let b_sees = || async { b.view(&Conversation::Direct).await.unwrap().presence };
+        assert_eq!(status.presence(A, chat).await.unwrap(), Presence::Online);
+        assert_eq!(b_sees().await, Some(Presence::Online));
+        let to = |audience| PrivacyRule {
+            audience,
+            always: vec![],
+            never: vec![],
+        };
+        let key = PrivacyKey::ActivityStatus;
+        let set = network.set_privacy(A, key, to(Audience::Nobody)).await;
+        assert_eq!(set.unwrap().audience, Audience::Nobody);
+        assert_eq!(status.presence(A, chat).await.unwrap(), Presence::Off);
+        assert_eq!(b_sees().await, Some(Presence::Hidden));
+        let all = network.set_privacy(A, key, to(Audience::Everyone));
+        assert!(all.await.is_err());
+        network
+            .set_privacy(A, key, to(Audience::Contacts))
+            .await
+            .unwrap();
+        assert_eq!(status.presence(A, chat).await.unwrap(), Presence::Online);
+        assert_eq!(b_sees().await, Some(Presence::Online));
         let _ = std::fs::remove_dir_all(root);
     }
 

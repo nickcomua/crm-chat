@@ -1,10 +1,10 @@
 //! Direct's sticker panel: the tray of stickers and sending one. Names,
-//! `doc_id`s and variables as mautrix-meta's `instameow` has them (2026-12);
-//! *unverified* here until a live run says otherwise.
+//! `doc_id`s and variables are those of Instagram's own public page code
+//! (2026-12-23).
 
 use serde::{Deserialize, Serialize};
 
-use super::{Connection, SentMessage};
+use super::Connection;
 use crate::meta::graphql::Operation;
 
 pub const TRAY: Operation = Operation {
@@ -20,9 +20,12 @@ pub const SEND: Operation = Operation {
 /// their id. The others (avatars, cut out photos) are made on the phone.
 pub const OWN_STICKERS: &str = "FIRST_PARTY_STICKER";
 
-/// The web client asks for the tray with nothing set.
+/// What is searched for; "" for the panel as it opens. Left out, Instagram
+/// answers "missing_required_variable_value" (live, 2026-12-23).
 #[derive(Serialize)]
-pub struct TrayVariables {}
+pub struct TrayVariables<'a> {
+    pub search_query: &'a str,
+}
 
 #[derive(Debug, Deserialize)]
 pub struct TrayData {
@@ -77,12 +80,23 @@ pub struct Webp {
 #[derive(Serialize)]
 pub struct SendVariables<'a> {
     pub data: StickerData<'a>,
-    pub send_data: SendData<'a>,
+    pub send_data: StickerSendData<'a>,
 }
 
 #[derive(Serialize)]
 pub struct StickerData<'a> {
+    /// Also the thread's `thread_fbid`, whatever the name says.
+    pub ig_thread_igid: &'a str,
+    pub offline_threading_id: &'a str,
     pub sticker_id: &'a str,
+}
+
+#[derive(Serialize)]
+pub struct StickerSendData<'a> {
+    pub offline_threading_id: &'a str,
+    pub reply_to_message_id: Option<&'a str>,
+    /// The thread's `thread_fbid`.
+    pub thread_id: &'a str,
 }
 
 #[derive(Serialize)]
@@ -96,9 +110,16 @@ pub struct SendData<'a> {
     pub is_forwarded_from_own_message: Option<bool>,
 }
 
+/// A sticker or GIF that was sent. Unlike a text's, the answer has no time
+/// (a GIF's, live, 2026-12-23).
+#[derive(Debug, Deserialize)]
+pub struct Sent {
+    pub message_id: String,
+}
+
 #[derive(Debug, Deserialize)]
 pub struct SentData {
-    pub direct_store_sticker_send_with_slide_response: SentMessage,
+    pub direct_store_sticker_send_with_slide_response: Sent,
 }
 
 /// The panel's GIFs: what its search finds, or those in fashion for no
@@ -172,5 +193,5 @@ pub struct SendGifData<'a> {
 
 #[derive(Debug, Deserialize)]
 pub struct SentGifData {
-    pub direct_animated_media_send: SentMessage,
+    pub direct_animated_media_send: Sent,
 }

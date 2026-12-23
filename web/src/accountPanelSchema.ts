@@ -80,6 +80,7 @@ export const PrivacyKey = Schema.Literals([
   'voice',
   'readReceipts',
   'stories',
+  'activityStatus',
 ])
 export type PrivacyKey = typeof PrivacyKey.Type
 
@@ -234,8 +235,12 @@ export type AccountPanel = typeof AccountPanel.Type
 
 /** The panel's messages, which `message.ts` adds to its own. */
 export const accountPanelMessages = {
-  // "Settings" on an account in Settings, Accounts.
-  ClickedAccountSettings: { accountId: Schema.String },
+  // "Settings" on an account in Settings, Accounts, or words elsewhere that
+  // lead to one of its pages.
+  ClickedAccountSettings: {
+    accountId: Schema.String,
+    page: Schema.optional(AccountPage),
+  },
   ClosedAccountSettings: {},
   OpenedAccountPage: { page: AccountPage },
   OpenedAccountPart: { part: Schema.String },
