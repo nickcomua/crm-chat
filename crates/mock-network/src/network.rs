@@ -1570,6 +1570,9 @@ impl Network for MockNetwork {
     fn blocked_list(&self) -> Option<&dyn crm_chat_network::BlockedList> {
         self.has(v::BLOCKED_LIST).then_some(self as _)
     }
+    fn spam_reports(&self) -> Option<&dyn crm_chat_network::SpamReports> {
+        self.has(v::REPORT_SPAM).then_some(self as _)
+    }
     fn storage_use(&self) -> Option<&dyn crm_chat_network::Storage> {
         self.has(v::STORAGE).then_some(self as _)
     }

@@ -40,6 +40,7 @@ mod self_test;
 mod service;
 mod session;
 mod sims;
+mod spam;
 #[cfg(test)]
 mod tests;
 #[cfg(test)]
@@ -56,6 +57,8 @@ mod tests_rich;
 mod tests_service;
 #[cfg(test)]
 mod tests_sims;
+#[cfg(test)]
+mod tests_spam;
 mod ukey2;
 mod wire;
 

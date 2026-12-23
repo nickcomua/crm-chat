@@ -132,6 +132,7 @@
 //! | `privacy` | [`Privacy`](crate::Privacy) | yes |
 //! | `privacyNames` | [`Privacy::names_people`](crate::Privacy::names_people) | |
 //! | `blockedList` | [`BlockedList`](crate::BlockedList) | yes |
+//! | `reportSpam` | [`SpamReports`](crate::SpamReports) | yes |
 //! | `newChatTimer` | [`AutoDelete::new_chats`](crate::AutoDelete::new_chats) | yes |
 //! | `storage` | [`Storage`](crate::Storage) | yes |
 //! | `secretChats` | [`SecretChats`](crate::SecretChats) | yes |
@@ -345,6 +346,7 @@ pub const MORE_DETAILS: &str = "moreDetails";
 pub const PRIVACY: &str = "privacy";
 pub const PRIVACY_NAMES: &str = "privacyNames";
 pub const BLOCKED_LIST: &str = "blockedList";
+pub const REPORT_SPAM: &str = "reportSpam";
 pub const NEW_CHAT_TIMER: &str = "newChatTimer";
 pub const STORAGE: &str = "storage";
 pub const SECRET_CHATS: &str = "secretChats";
@@ -572,6 +574,7 @@ pub const ALL: &[&str] = &[
     MORE_DETAILS,
     PRIVACY,
     BLOCKED_LIST,
+    REPORT_SPAM,
     NEW_CHAT_TIMER,
     STORAGE,
     SECRET_CHATS,
@@ -740,6 +743,7 @@ pub const PAGE_FEATURES: &[&str] = &[
     OWN_DETAILS,
     PRIVACY,
     BLOCKED_LIST,
+    REPORT_SPAM,
     NEW_CHAT_TIMER,
     STORAGE,
     SECRET_CHATS,
@@ -893,7 +897,9 @@ impl Capabilities {
             ),
             (
                 INVITES,
-                network.joining().is_some_and(|joining| joining.by_invites()),
+                network
+                    .joining()
+                    .is_some_and(|joining| joining.by_invites()),
             ),
             (
                 INVITE_MEMBERS,
@@ -1014,6 +1020,7 @@ impl Capabilities {
                     .is_some_and(|rules| rules.names_people()),
             ),
             (BLOCKED_LIST, network.blocked_list().is_some()),
+            (REPORT_SPAM, network.spam_reports().is_some()),
             (
                 NEW_CHAT_TIMER,
                 network.auto_delete().is_some_and(|auto| auto.new_chats()),

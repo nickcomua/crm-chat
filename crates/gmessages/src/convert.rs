@@ -198,6 +198,7 @@ pub fn chat(hub_chat: &mut Chat, conversation: &wire::Conversation, rules: &Rule
         hub_chat.extra["with"] = other.clone();
     }
     hub_chat.extra["blocked"] = json!(folder == 6);
+    hub_chat.extra["spam"] = json!(folder == 5);
     hub_chat.closed = takes_no_answers(conversation).then_some(Closed::NoReplies);
     rules.settle(hub_chat);
 }

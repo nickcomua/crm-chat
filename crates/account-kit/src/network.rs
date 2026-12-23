@@ -346,6 +346,14 @@ impl<P: Protocol> Network for Accounts<P> {
         self.protocol.features().buttons.then_some(self as _)
     }
 
+    fn blocked_list(&self) -> Option<&dyn crm_chat_network::BlockedList> {
+        self.protocol.features().blocked_list.then_some(self as _)
+    }
+
+    fn spam_reports(&self) -> Option<&dyn crm_chat_network::SpamReports> {
+        self.protocol.features().report_spam.then_some(self as _)
+    }
+
     fn sims(&self) -> Option<&dyn SimCards> {
         self.protocol.features().sim_cards.then_some(self as _)
     }

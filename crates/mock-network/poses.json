@@ -109,6 +109,7 @@
     ],
     "capabilities": [
       "archive",
+      "blockedList",
       "blocking",
       "bots",
       "carrierTexts",
@@ -135,6 +136,7 @@
       "profilePhotos",
       "readBy",
       "readReceipts",
+      "reportSpam",
       "resend",
       "search",
       "simCards",

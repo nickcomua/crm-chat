@@ -230,6 +230,8 @@ import { ShortcutCapture, ShortcutSettings } from './shortcuts'
 import * as Sims from './sims'
 import { SimPick } from './simsSchema'
 import { LOGIN_KEYS, givesKeys, takesKeys } from './slackLogin'
+import * as Spam from './spam'
+import { ReportingSpam } from './spamSchema'
 import { SpeechState, initialSpeech } from './speech'
 import * as Speech from './speechUpdates'
 import * as Stars from './stars'
@@ -457,6 +459,8 @@ export const Model = Schema.Struct({
   deletingChat: Schema.Option(
     Schema.Struct({ chatId: Schema.String, revoke: Schema.Boolean }),
   ),
+  // The chat about to be reported as spam (spam.ts).
+  reportingSpam: Schema.Option(ReportingSpam),
   // The Log out dialog: the account, and whether Telegram is logging it out.
   loggingOut: Schema.Option(
     Schema.Struct({ accountId: Schema.String, busy: Schema.Boolean }),
@@ -4765,6 +4769,7 @@ export const update = AppDef.update({
   // What goes through the phone's carrier (carriage.ts).
   ...Carriage.carriageUpdates,
   ...Sims.simUpdates,
+  ...Spam.spamUpdates,
   // What may be written in the open chat (writing.ts).
   ...WritingRules.writingUpdates,
   // Groups, channels, folders and people (rooms.ts).
@@ -6079,6 +6084,15 @@ export const update = AppDef.update({
         )
   },
   DeletedChat: ($, { accountId, chatId }) => removeChat($, accountId, chatId),
+  ReportedSpam: ($, { accountId, chatId }) =>
+    removeChat(
+      $.evolve({
+        reportingSpam: one =>
+          Option.filter(one, known => known.chatId !== chatId),
+      }),
+      accountId,
+      chatId,
+    ),
   FailedDeleteChat: ($, { error }) => $.evolve({ notice: error }),
   // Log out asks first, for the account shown.
   // The account of the row, whichever chat is open.
@@ -7820,6 +7834,7 @@ export const initialModel: Model = {
   autoDeleteOpen: false,
   ghostMenuOpen: false,
   deletingChat: Option.none(),
+  reportingSpam: Option.none(),
   loggingOut: Option.none(),
   faces: [],
   fixturePreview: false,
@@ -8132,6 +8147,9 @@ export const backMessage = (model: Model): Option.Option<Message> => {
   if (Option.isSome(model.deletingChat)) {
     return Option.some(Message.ClosedDeleteChatDialog())
   }
+  if (Option.isSome(model.reportingSpam)) {
+    return Option.some(Message.ClosedReportSpam())
+  }
   if (Option.isSome(model.people.question)) {
     return Option.some(Message.ClosedPersonQuestion())
   }
@@ -8302,6 +8320,7 @@ const appView = (h: Html.H<Message>, model: Model) =>
             Replying.replyDialog(model, h),
             Overlays.deleteDialog(model, h),
             Overlays.deleteChatDialog(model, h),
+            Spam.reportSpamDialog(model, h),
             PeopleView.newGroupDialog(model, h),
             PeopleView.personQuestion(model, h),
             PeopleView.deleteRequestDialog(model, h),

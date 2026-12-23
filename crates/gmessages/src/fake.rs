@@ -65,6 +65,8 @@ struct World {
     /// Numbers without RCS, and those with it but without encryption.
     plain: Vec<String>,
     unencrypted: Vec<String>,
+    /// Numbers blocked with no conversation left.
+    blocked: Vec<wire::Contact>,
 }
 
 /// The Google account, its phone's part of a pairing, and what is to go
@@ -395,6 +397,10 @@ impl Fake {
 
     pub fn does_not_encrypt(&self, number: &str) {
         self.world().unencrypted.push(number.to_owned());
+    }
+
+    pub fn has_blocked(&self, contact: wire::Contact) {
+        self.world().blocked.push(contact);
     }
 
     pub fn no_rcs(&self) {
@@ -1119,10 +1125,12 @@ impl World {
             10 | 12 => return,
             1 => {
                 let ask = wire::ListConversations::decode(&body[..]).unwrap();
-                let archive = ask.folder == 2;
+                let apart = |folder: i32| matches!(folder, 2 | 5 | 6);
+                let wanted =
+                    |folder: i32| folder == ask.folder || !(apart(ask.folder) || apart(folder));
                 let listed = self.conversations.iter().cloned();
                 wire::Conversations {
-                    conversations: listed.filter(|c| (c.folder == 2) == archive).collect(),
+                    conversations: listed.filter(|c| wanted(c.folder)).collect(),
                     cursor: None,
                 }
                 .encode_to_vec()
@@ -1303,7 +1311,33 @@ impl World {
                     self.respond(&request.id, request.action, &ok1);
                     return self.tell_conversation(&ask.conversation);
                 }
+                let folder = match ask.action {
+                    2 => 1,
+                    7 => 6,
+                    8 | 9 => 5,
+                    _ => 0,
+                };
+                if folder > 0 {
+                    let about = |one: &&mut wire::Conversation| one.id == ask.conversation;
+                    let one = self.conversations.iter_mut().find(about).expect("it");
+                    assert!(ask.action == 9 || ask.action == 2 || !one.group);
+                    one.folder = folder;
+                    self.respond(&request.id, request.action, &ok1);
+                    return self.tell_conversation(&ask.conversation);
+                }
                 ok1
+            }
+            53 => {
+                let blocked = self.conversations.iter().filter(|one| one.folder == 6);
+                let people = blocked.flat_map(|one| one.people.iter().filter(|who| !who.is_me));
+                let contacts = people.map(|who| {
+                    let id = who.id.clone().unwrap_or_default();
+                    contact(&who.contact, &id.id, &who.full_name, &id.number)
+                });
+                wire::Blocked {
+                    contacts: contacts.chain(self.blocked.iter().cloned()).collect(),
+                }
+                .encode_to_vec()
             }
             20 => {
                 let ask = wire::AddPerson::decode(&body[..]).unwrap();

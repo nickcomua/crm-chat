@@ -14,8 +14,8 @@ use crm_chat_account_kit::{
     Outgoing, Protocol, Sent,
 };
 use crm_chat_core::{
-    Activity, ButtonAnswer, Carriage, Closed, Contact, ContactMatch, MediaKind, MemberPage, Person,
-    PersonAction, PhotoPage, ReadBy, Role, Sending as Fate, SimCard,
+    Activity, ButtonAnswer, Carriage, Closed, Contact, ContactMatch, MediaKind, MemberPage, Named,
+    Person, PersonAction, PhotoPage, ReadBy, Role, Sending as Fate, SimCard,
 };
 use crm_chat_network::{Error, LoginKind, LoginPage, Result, WindowLogin};
 use crm_chat_web_session::Browser;
@@ -104,6 +104,9 @@ static FEATURES: Features = Features {
     sim_cards: true,
     phone_book: true,
     buttons: true,
+    // "Spam & blocked" of the phone.
+    blocked_list: true,
+    report_spam: true,
     ..Features::NONE
 };
 
@@ -128,16 +131,18 @@ pub fn accounts_with(
 
 // What is done about a conversation, by the phone's numbers.
 const DELETE: i32 = 1;
-const UNBLOCK: i32 = 2;
+pub(crate) const UNBLOCK: i32 = 2;
 const UNARCHIVE: i32 = 3;
 const ARCHIVE: i32 = 4;
 const MUTE: i32 = 5;
 const UNMUTE: i32 = 6;
 const BLOCK: i32 = 7;
+pub(crate) const BLOCK_AND_REPORT: i32 = 8;
+pub(crate) const REPORT: i32 = 9;
 const MARK_UNREAD: i32 = 14;
 
 /// The number a private conversation is with.
-fn number_of(chat: &Chat) -> Option<String> {
+pub(crate) fn number_of(chat: &Chat) -> Option<String> {
     let number = chat.extra["with"]["number"].as_str()?;
     (!number.is_empty()).then(|| number.to_owned())
 }
@@ -1335,7 +1340,7 @@ impl Client for Phone {
     }
 
     async fn rename_group(&self, chat: &str, title: &str) -> Result<()> {
-        self.rename(chat, title).await
+        self.rename_chat(chat, title).await
     }
 
     async fn add_to_group(&self, chat: &str, user: &str) -> Result<()> {
@@ -1352,6 +1357,22 @@ impl Client for Phone {
 
     async fn find_chats(&self, query: &str) -> Result<Vec<String>> {
         self.find(query).await
+    }
+
+    async fn blocked(&self) -> Result<Vec<Named>> {
+        self.blocked_numbers().await
+    }
+
+    async fn report_spam(&self, chat: &str) -> Result<()> {
+        self.report(chat).await
+    }
+
+    async fn spam_chats(&self) -> Result<Vec<String>> {
+        self.spam().await
+    }
+
+    async fn not_spam(&self, chat: &str) -> Result<()> {
+        self.no_spam(chat).await
     }
 
     async fn find_people(&self, query: &str) -> Result<Vec<Person>> {
@@ -1377,11 +1398,15 @@ impl Client for Phone {
         };
         let row = self
             .with(user)?
-            .ok_or_else(|| Error::new("There is no conversation with them here"))?;
+            .ok_or_else(|| Error::new("There is no conversation with them. Do it on the phone"))?;
         self.act(&row.id, code, number_of(&row)).await?;
         let blocked = action == PersonAction::Block;
         self.hub.chat(&row.id, |row| {
             row.extra["blocked"] = json!(blocked);
+            // One request on the phone is for both.
+            if !blocked {
+                row.extra["spam"] = json!(false);
+            }
             row.left = blocked;
         })?;
         self.person(user).await
@@ -1633,11 +1658,12 @@ impl Phone {
 
     /// Does one of the numbered actions about a conversation; `number` is
     /// whom it is with, where the action is about them too.
-    async fn act(&self, chat: &str, action: i32, number: Option<String>) -> Result<()> {
+    pub(crate) async fn act(&self, chat: &str, action: i32, number: Option<String>) -> Result<()> {
         self.change(wire::UpdateConversation {
             action,
             conversation: chat.to_owned(),
-            block: (action == BLOCK).then_some(wire::Block { yes: true }),
+            block: matches!(action, BLOCK | BLOCK_AND_REPORT | REPORT)
+                .then_some(wire::Block { place: 1 }),
             about: Some(wire::About {
                 conversation: chat.to_owned(),
                 number,

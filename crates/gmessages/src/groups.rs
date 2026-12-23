@@ -81,7 +81,7 @@ impl Phone {
         }
     }
 
-    pub(crate) async fn rename(&self, chat: &str, title: &str) -> Result<()> {
+    pub(crate) async fn rename_chat(&self, chat: &str, title: &str) -> Result<()> {
         self.changeable(chat)?;
         if title.chars().count() > LONGEST_NAME {
             return Err(Error::new("A group's name has 100 characters at most"));

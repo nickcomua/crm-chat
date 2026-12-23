@@ -39,7 +39,7 @@ use crate::quick::*;
 use crate::rooms::*;
 use crate::settings::{
     AccountPassword, BlockedList, ChatKeys, ChatThemes, Devices, OwnProfile, Passkeys, Privacy,
-    Proxies, SecretChats, Storage,
+    Proxies, SecretChats, SpamReports, Storage,
 };
 use crate::speech::SpeechToText;
 use crate::{Error, LoginInput, LoginKind, LoginMethod, Network, Result};
@@ -498,6 +498,9 @@ impl Network for Everything {
         Some(self)
     }
     fn blocked_list(&self) -> Option<&dyn BlockedList> {
+        Some(self)
+    }
+    fn spam_reports(&self) -> Option<&dyn SpamReports> {
         Some(self)
     }
     fn storage_use(&self) -> Option<&dyn Storage> {
@@ -1845,6 +1848,19 @@ impl Privacy for Everything {
         Err(no())
     }
     async fn set_privacy(&self, _: &str, _: PrivacyKey, _: PrivacyRule) -> Result<PrivacySetting> {
+        Err(no())
+    }
+}
+
+#[async_trait]
+impl SpamReports for Everything {
+    async fn report_spam(&self, _: &str, _: &str) -> Result<()> {
+        Err(no())
+    }
+    async fn spam_chats(&self, _: &str) -> Result<Vec<ChatPreview>> {
+        Err(no())
+    }
+    async fn not_spam(&self, _: &str, _: &str) -> Result<()> {
         Err(no())
     }
 }

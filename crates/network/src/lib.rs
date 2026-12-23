@@ -110,7 +110,7 @@ pub use recent::Recent;
 pub use rooms::*;
 pub use settings::{
     AccountPassword, BlockedList, ChatKeys, ChatThemes, Devices, OwnProfile, Passkeys, Privacy,
-    Proxies, SecretChats, Storage,
+    Proxies, SecretChats, SpamReports, Storage,
 };
 pub use speech::*;
 pub use vocabulary::Capabilities;
@@ -1005,6 +1005,10 @@ pub trait Network: MaybeSendSync {
     }
     /// [`BlockedList`] (`blockedList`).
     fn blocked_list(&self) -> Option<&dyn BlockedList> {
+        None
+    }
+    /// [`SpamReports`] (`reportSpam`).
+    fn spam_reports(&self) -> Option<&dyn SpamReports> {
         None
     }
     /// [`Storage`] (`storage`).

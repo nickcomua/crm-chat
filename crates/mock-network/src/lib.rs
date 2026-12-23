@@ -239,6 +239,7 @@ pub mod samples;
 mod service;
 mod settings;
 mod sims;
+mod spam;
 mod speech;
 mod stories;
 mod world;

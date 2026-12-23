@@ -163,6 +163,9 @@ pub struct Member {
     /// in yet.
     #[serde(default)]
     pub hidden: bool,
+    /// Held apart as spam (`crate::spam`).
+    #[serde(default)]
+    pub spam: bool,
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
@@ -1393,7 +1396,7 @@ impl State {
     pub fn listed(&self, chat: &ChatData, user: &str) -> bool {
         chat.members.iter().any(|m| m == user)
             && chat.request_for.as_deref() != Some(user)
-            && !chat.users.get(user).is_some_and(|m| m.hidden)
+            && !chat.users.get(user).is_some_and(|m| m.hidden || m.spam)
             && (chat.kind != ChatKind::Saved || !chat.messages.is_empty())
     }
 

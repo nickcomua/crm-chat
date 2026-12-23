@@ -271,6 +271,8 @@ export const FEATURES = [
   'privacy',
   // The blocked people, as a list.
   'blockedList',
+  // Reporting a chat as spam, and those held as spam.
+  'reportSpam',
   // The timer new chats start with.
   'newChatTimer',
   // What the network's files take on this device, and clearing them.
@@ -413,6 +415,8 @@ const ownFeatures: Readonly<Record<Network, ReadonlyArray<Feature>>> = {
         'communities',
         'quickReplies',
         'inviteMembers',
+        // And only Google Messages.
+        'reportSpam',
         // Its reactions are a list of its own.
         'anyReaction',
       ].includes(feature),
@@ -626,6 +630,8 @@ const ownFeatures: Readonly<Record<Network, ReadonlyArray<Feature>>> = {
     'members',
     'editChat',
     'resend',
+    'blockedList',
+    'reportSpam',
     'bots',
     'readBy',
   ],

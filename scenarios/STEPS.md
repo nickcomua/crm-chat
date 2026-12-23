@@ -798,6 +798,7 @@ From the vocabulary:
 | `moreDetails` | a last name, a username and a birthday among them | `OwnProfile::more_details` |
 | `privacy` | who may see and reach A | `Privacy` |
 | `blockedList` | list the people A blocked | `BlockedList` |
+| `reportSpam` | report a chat as spam, list those held as spam, let one go | `SpamReports` |
 | `storage` | what A's files take on the device, and clear them | `Storage` |
 | `secretChats` | start and end an end-to-end encrypted chat beside the usual one | `SecretChats` |
 | `chatKeys` | an encrypted chat's key, to compare | `ChatKeys` |

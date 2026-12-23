@@ -60,6 +60,7 @@ import {
   sunIcon,
   switchCameraIcon,
   timerIcon,
+  spamIcon,
   trashIcon,
   upIcon,
   userPlusIcon,
@@ -125,6 +126,7 @@ import { chosenBar, nameBadge } from './roomsView'
 import { scheduledIcon } from './schedule'
 import { SIDE_SCROLL } from './sideScroll'
 import { simBar } from './sims'
+import { canReportSpam, reportSpamLabel } from './spam'
 import { storyRow } from './storiesView'
 import { offered, suggestionList, written } from './suggest'
 import { threadView } from './threadView'
@@ -475,6 +477,7 @@ const hasChatMenu = (model: Model, chat: Chat): boolean =>
     feature => canHere(model, feature),
   ) ||
   canCreatePoll(model, chat) ||
+  canReportSpam(model, chat) ||
   canDeleteChat(model, chat)
 
 /** What the open chat's menu calls Delete chat for each kind, as Telegram. */
@@ -2052,6 +2055,26 @@ export const chatShell = (model: Model, h: Html.H<Message>) => {
                                                 )
                                             : null,
                                         ),
+                                    !canReportSpam(model, chat)
+                                      ? null
+                                      : h.button
+                                          .class(
+                                            `${menuItemClass} text-tg-danger`,
+                                          )
+                                          .on(
+                                            'click',
+                                            Message.ClickedReportSpam({
+                                              chatId: chat.id,
+                                            }),
+                                          )
+                                          .children(
+                                            ...menuLabel(
+                                              spamIcon(h),
+                                              reportSpamLabel(chat.kind),
+                                              h,
+                                              true,
+                                            ),
+                                          ),
                                     !canDeleteChat(model, chat)
                                       ? null
                                       : h.button

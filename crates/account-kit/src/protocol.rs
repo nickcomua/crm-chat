@@ -5,7 +5,8 @@ use std::sync::Arc;
 
 use crm_chat_core::{
     Activity, BioRule, ButtonAnswer, ChatProfile, Contact, ContactMatch, MediaKind, MemberPage,
-    Network, Person, PersonAction, PhotoPage, PostPage, ReadBy, Role, SimCard, Story, StoryAuthor,
+    Named, Network, Person, PersonAction, PhotoPage, PostPage, ReadBy, Role, SimCard, Story,
+    StoryAuthor,
 };
 pub use crm_chat_network::async_trait;
 use crm_chat_network::paste::Wanted;
@@ -89,6 +90,11 @@ pub struct Features {
     pub phone_book: bool,
     /// Messages may have buttons the network is told of.
     pub buttons: bool,
+    /// The network lists whom the account blocked; [`Client::relate`] lets
+    /// them go.
+    pub blocked_list: bool,
+    /// Chats can be reported as spam, and are held apart then.
+    pub report_spam: bool,
 }
 
 impl Features {
@@ -124,6 +130,8 @@ impl Features {
         sim_cards: false,
         phone_book: false,
         buttons: false,
+        blocked_list: false,
+        report_spam: false,
     };
 }
 
@@ -424,6 +432,28 @@ pub trait Client: Send + Sync {
     async fn find_chats(&self, query: &str) -> Result<Vec<String>> {
         let _ = query;
         Ok(Vec::new())
+    }
+
+    /// Whom the account blocked ([`Features::blocked_list`]).
+    async fn blocked(&self) -> Result<Vec<Named>> {
+        Err(Error::unsupported(v::BLOCKED_LIST))
+    }
+
+    /// Reports the chat, blocks who wrote it and puts it apart
+    /// ([`Features::report_spam`]).
+    async fn report_spam(&self, chat: &str) -> Result<()> {
+        let _ = chat;
+        Err(Error::unsupported(v::REPORT_SPAM))
+    }
+
+    /// The ids of the chats held as spam, brought into the hub.
+    async fn spam_chats(&self) -> Result<Vec<String>> {
+        Err(Error::unsupported(v::REPORT_SPAM))
+    }
+
+    async fn not_spam(&self, chat: &str) -> Result<()> {
+        let _ = chat;
+        Err(Error::unsupported(v::REPORT_SPAM))
     }
 
     async fn profile(&self, chat: &str) -> Result<ChatProfile> {

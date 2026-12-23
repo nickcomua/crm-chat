@@ -5,8 +5,8 @@
 use std::sync::Arc;
 
 use crm_chat_core::{
-    Activity, ButtonAnswer, ChatProfile, Contact, ContactMatch, MemberPage, Person, PersonAction,
-    PhotoPage, PostPage, SimCard, Story, StoryAuthor,
+    Activity, ButtonAnswer, ChatProfile, Contact, ContactMatch, MemberPage, Named, Person,
+    PersonAction, PhotoPage, PostPage, ReadBy, Role, SimCard, Story, StoryAuthor,
 };
 use crm_chat_network::pace::{paused_text, Pacer};
 use crm_chat_network::{Error, Result};
@@ -184,6 +184,46 @@ impl Client for Guard {
 
     async fn set_sim_card(&self, chat: &str, sim: &str) -> Result<()> {
         self.client.set_sim_card(chat, sim).await
+    }
+
+    async fn group_role(&self, chat: &str) -> Result<Role> {
+        self.client()?.group_role(chat).await
+    }
+
+    async fn rename_group(&self, chat: &str, title: &str) -> Result<()> {
+        self.client()?.rename_group(chat, title).await
+    }
+
+    async fn add_to_group(&self, chat: &str, user: &str) -> Result<()> {
+        self.client()?.add_to_group(chat, user).await
+    }
+
+    async fn remove_from_group(&self, chat: &str, user: &str) -> Result<()> {
+        self.client()?.remove_from_group(chat, user).await
+    }
+
+    async fn read_by(&self, message: &Message) -> Result<ReadBy> {
+        self.client()?.read_by(message).await
+    }
+
+    async fn find_chats(&self, query: &str) -> Result<Vec<String>> {
+        self.client()?.find_chats(query).await
+    }
+
+    async fn blocked(&self) -> Result<Vec<Named>> {
+        self.client()?.blocked().await
+    }
+
+    async fn report_spam(&self, chat: &str) -> Result<()> {
+        self.client()?.report_spam(chat).await
+    }
+
+    async fn spam_chats(&self) -> Result<Vec<String>> {
+        self.client()?.spam_chats().await
+    }
+
+    async fn not_spam(&self, chat: &str) -> Result<()> {
+        self.client()?.not_spam(chat).await
     }
 
     async fn own_bio(&self) -> Result<String> {

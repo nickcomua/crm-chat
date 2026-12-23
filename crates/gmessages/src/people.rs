@@ -109,7 +109,7 @@ impl Someone {
         }
     }
 
-    fn contact(contact: &wire::Contact) -> Option<Self> {
+    pub(crate) fn contact(contact: &wire::Contact) -> Option<Self> {
         let number = contact.number.clone().unwrap_or_default();
         let shown = number.shown.unwrap_or_default();
         let number = [number.number, number.again, shown.clone()]
@@ -500,6 +500,11 @@ impl Phone {
         if let Some(row) = self.with(&someone.user)? {
             if row.extra["blocked"] == true {
                 return Err(Error::new("You blocked them. Unblock them first"));
+            }
+            if row.extra["spam"] == true {
+                return Err(Error::new(
+                    "This chat is with the spam. Take it out of there first",
+                ));
             }
             if row.listed() {
                 return Ok(row.id);

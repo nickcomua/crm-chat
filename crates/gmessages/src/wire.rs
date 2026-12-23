@@ -229,6 +229,7 @@ pub enum Action {
     Unpair = 46,
     CancelPairing = 47,
     FindConversations = 49,
+    ListBlocked = 53,
     RemovePerson = 54,
 }
 
@@ -364,7 +365,8 @@ pub struct Typing {
 #[derive(Clone, PartialEq, Message)]
 pub struct UpdateConversation {
     /// 1 delete, 2 unblock, 3 take from the archive, 4 archive, 5 mute,
-    /// 6 unmute, 7 block, 14 mark unread, 17 rename.
+    /// 6 unmute, 7 block, 8 block and report, 9 report, 14 mark unread,
+    /// 17 rename.
     #[prost(int32, tag = "2")]
     pub action: i32,
     #[prost(string, tag = "3")]
@@ -384,11 +386,25 @@ pub struct NewName {
     pub name: String,
 }
 
-/// Goes with a block; what it says is not known.
+/// Goes with a block or a report: where in the app it was pressed, 1 being
+/// the conversation's own menu.
 #[derive(Clone, PartialEq, Message)]
 pub struct Block {
-    #[prost(bool, tag = "2")]
-    pub yes: bool,
+    #[prost(int32, tag = "2")]
+    pub place: i32,
+}
+
+/// Asks whom the phone blocked; a count of 0 is not sent and means all.
+#[derive(Clone, PartialEq, Message)]
+pub struct ListBlocked {
+    #[prost(int32, tag = "2")]
+    pub count: i32,
+}
+
+#[derive(Clone, PartialEq, Message)]
+pub struct Blocked {
+    #[prost(message, repeated, tag = "2")]
+    pub contacts: Vec<Contact>,
 }
 
 #[derive(Clone, PartialEq, Message)]
