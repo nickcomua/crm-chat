@@ -30,6 +30,7 @@ const MOVED = [
   'passwordPage',
   'privacyPage',
   'proxy',
+  'spamPage',
   'storagePage',
 ]
 

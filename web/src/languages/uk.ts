@@ -465,4 +465,11 @@ export const words: Words = {
     'Люди, на яких ви підписані, і всі, кому ви пишете, бачать, коли ви онлайн або були востаннє. Якщо вимкнути, ви теж не бачитимете цього в інших.',
   'Ghost mode is on in this app, so it does not show you as online.':
     'У цій програмі ввімкнено режим привида, тож вона не показує, що ви онлайн.',
+
+  // Spam.
+  'Nothing is held as spam.': 'У спамі нічого немає.',
+  '“Not spam” puts a chat back in the chat list. Whoever is in it can write to you again.':
+    '«Не спам» повертає чат до списку чатів. Його учасники знову зможуть вам писати.',
+  'Not spam': 'Не спам',
+  '{chat} is not spam': '{chat} — не спам',
 }
