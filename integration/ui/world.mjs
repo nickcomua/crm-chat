@@ -214,7 +214,11 @@ export const NETWORK_NAMES = {
 }
 
 /** The networks that say a message was forwarded, and not whose it was. */
-export const NAMES_NO_ORIGIN = ['whatsapp', 'discord']
+export const NAMES_NO_ORIGIN = ['whatsapp', 'discord', 'instagram']
+
+/** The networks whose groups are listed (`members`) and not counted in the
+ *  chat's header: that is a chat's `profile`, which these do not have. */
+export const COUNTS_NO_MEMBERS = ['instagram']
 
 /** The chat rows of one network, when the accounts are on several. */
 const rowsOf = network => `.chat-row:has(.tg-network-badge[aria-label="${NETWORK_NAMES[network]}"])`
