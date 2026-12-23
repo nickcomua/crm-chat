@@ -2,6 +2,7 @@ import * as Schema from 'effect/Schema'
 import { UiSchema } from 'effect/ui'
 
 import { accountMessages } from './accountManagerSchema'
+import { accountPanelMessages } from './accountPanelSchema'
 import { acrossMessages } from './across'
 import { activityMessages } from './activity'
 import { addressBookMessages } from './addressBookState'
@@ -122,6 +123,8 @@ export const Message = UiSchema.TaggedEnum({
   ...ownPhotoMessages,
   // The account's own bio (ownBioSchema.ts).
   ...ownBioMessages,
+  // An account's settings on its network (accountPanelSchema.ts).
+  ...accountPanelMessages,
   // What goes through the phone's carrier (carriageSchema.ts).
   ...carriageMessages,
   // A long bio in a chat's profile: all of it, or its first lines.

@@ -511,6 +511,25 @@ to see A's bio.
 | `the profile of {chat} says {text}` | `Profiles::chat_profile`, else `People::person_of_chat` | the chat's profile shows it, once, its emoji as pictures |
 | `the description of {chat} is {text}` / `the old description of {chat} is put back` | `Profiles::set_description` by A, who needs the right to | the mock's `set_description` as B |
 
+## The account's settings
+
+`scenarios/settings.feature`. Each scenario puts back what it changed; when a
+step before that fails, the network half does so at the run's end. Ending a
+login and changing a password or an e-mail are not in this list: no real
+account does them, and they are UI-only steps on the mock.
+
+| Step | Network half | UI half |
+|---|---|---|
+| `A's devices list this app, and it cannot be ended` | `Devices::devices`: the first is `current` and not `can_end` | Settings → Accounts → "Settings of …" → Devices: the first row says "This app" and has no Log out |
+| `A changes A's last name to {text}` / `A's old name is put back` | `OwnProfile::change_details` | "Name and username", the field, Save |
+| `B sees A by a name with {text}` / `… without {text}` | B's `People::person_of_chat` of the chat with A | the mock's `person` as B |
+| `A changes A's birthday to 29 February` / `A's birthday is 29 February` / `A's old birthday is put back` | `OwnProfile::change_details`, without a year / `own_details` | the same page's fields |
+| `A lets nobody see A's bio` / `A always lets B see A's bio` / `A's old privacy is put back` | `Privacy::set_privacy` of the bio, B by A's `person_of_chat` | "Privacy" → Bio: the list, and "Name someone" |
+| `A's blocked people name B` / `… do not name B` / `A unblocks B from the list` | `BlockedList::blocked`, every page / `unblock` | "Blocked people" |
+| `A clears the files of the chat with B` / `A clears all files` | `Storage::clear_storage` | "Storage" → Clear, and yes |
+| `the chat with B takes no space on A's device` | `Storage::storage` does not list the chat | the page's list does not |
+| `A is told whether A's account has a password` | `AccountPassword::password_state` answers | the page says it is on, or that there is none |
+
 ## Capability tags
 
 The network half runs a scenario or feature tagged `@late` after the others,
@@ -561,6 +580,17 @@ From the vocabulary:
 | `profile` | a chat's shared media, files, voice messages and links | `Profiles` |
 | `profilePhotos` | someone's profile photos (a group's too), large | `ProfilePhotos` |
 | `ownBio` | see and change A's own bio | `OwnBio` |
+| `devices` | see where A is logged in, and log a device out | `Devices` |
+| `ownDetails` | see and change A's own name, username, birthday and colour | `OwnProfile` |
+| `privacy` | who may see and reach A | `Privacy` |
+| `blockedList` | list the people A blocked | `BlockedList` |
+| `storage` | what A's files take on the device, and clear them | `Storage` |
+| `secretChats` | start and end an end-to-end encrypted chat beside the usual one | `SecretChats` |
+| `chatKeys` | an encrypted chat's key, to compare | `ChatKeys` |
+| `proxy` | connect through a proxy | `Proxies` |
+| `accountPassword` | the password beside the login code, its recovery address, the login's e-mail | `AccountPassword` |
+| `passkeys` | list and remove A's passkeys | `Passkeys` |
+| `chatThemes` | a look both people of a chat see | `ChatThemes` |
 | `carrierTexts` | messages that go through the phone's carrier (SMS, MMS), only once A allows it | `CarrierTexts` |
 | `stories` | the stories of the people the account sees, watched unseen; reply and react | `Stories` |
 | `posts` | the posts on someone's profile | `Posts` |

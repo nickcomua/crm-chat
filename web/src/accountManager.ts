@@ -13,6 +13,7 @@ import type { Component } from 'effect/ui'
 import type { Html } from 'effect/ui/html'
 
 import type { AccountChooser } from './accountManagerSchema'
+import { accountSettingsOn } from './accountPanel'
 import { carrierSwitch } from './carriage'
 import {
   type Connection,
@@ -231,6 +232,20 @@ const accountRow = (model: Model, account: Account, h: Html.H<Message>) => {
                   .attrs({ type: 'button', 'aria-label': `Bio of ${named}` })
                   .on('click', Message.ClickedOwnBio({ accountId: account.id }))
                   .children('Bio'),
+            // Its settings on its network (accountPanel.ts).
+            removes || !accountSettingsOn(model, account)
+              ? null
+              : h.button
+                  .class(`${actionClass} shrink-0 text-tg-primary`)
+                  .attrs({
+                    type: 'button',
+                    'aria-label': `Settings of ${named}`,
+                  })
+                  .on(
+                    'click',
+                    Message.ClickedAccountSettings({ accountId: account.id }),
+                  )
+                  .children('Settings'),
             h.button
               .class(`${actionClass} shrink-0 text-tg-danger`)
               .attrs({
