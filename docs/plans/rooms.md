@@ -53,10 +53,10 @@ the one before. The ways there:
 ## Checked
 
 State on 2026-12-23. "Live": its scenario passed on Telegram between the test
-accounts A and B, at c8c85b3d: `rooms.feature` 11 of 11, `rights.feature` 3 of
-4. That is the network half, which goes through the capability; the page was
-checked on the mock only, where the scenarios of a forum's topic and of a
-post's views are still to pass. "Mock only": not tried on Telegram.
+accounts A and B, at c8c85b3d (`rooms.feature` 11 of 11, `rights.feature` 3 of
+4) or at 1a60d25b (slow mode, the note). That is the network half, which goes
+through the capability; the page was checked on the mock only, where all of
+these scenarios pass at 742b6b7d. "Mock only": not tried on Telegram.
 
 | Item | What | Scenario | State |
 |---|---|---|---|
