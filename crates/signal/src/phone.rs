@@ -9,6 +9,7 @@
 use std::collections::BTreeMap;
 
 use base64::Engine;
+use crm_chat_account_kit::folders::Folder;
 use crm_chat_account_kit::model::Chat;
 use crm_chat_account_kit::Hub;
 use crm_chat_network::{Error, Result};
@@ -29,12 +30,14 @@ use serde_json::json;
 
 use crate::client::Worker;
 use crate::convert::{chat_id, hex};
-use crate::vault::{Manifest, Vault};
+use crate::folders;
+use crate::vault::{Manifest, Vault, Write};
 use crate::wire;
 
 const BASE64URL: base64::engine::GeneralPurpose = base64::engine::general_purpose::URL_SAFE_NO_PAD;
 
-const KEPT: &str = "phone";
+/// With a number: what was read before folders and notes were is read anew.
+const KEPT: &str = "phone/2";
 /// The chats whose mute ends: chat, and when (milliseconds).
 const MUTED: &str = "muted";
 /// The account's own record among the others.
@@ -58,7 +61,8 @@ pub struct Shared {
 }
 
 #[derive(Debug, Default, Serialize, Deserialize)]
-struct Known {
+#[serde(default)]
+pub struct Known {
     /// The version of the list that was read last.
     version: Option<u64>,
     /// The records' ids in hexadecimal, by chat; and the account's.
@@ -71,15 +75,20 @@ struct Known {
     username: String,
     #[serde(default)]
     link: String,
+    /// This account's notes on people and names for them, by chat.
+    pub notes: BTreeMap<String, String>,
+    nicknames: BTreeMap<String, String>,
+    /// With their places.
+    pub folders: Vec<(u32, Folder)>,
 }
 
-fn known(hub: &Hub) -> Known {
+pub fn known(hub: &Hub) -> Known {
     hub.kept(KEPT)
         .and_then(|kept| serde_json::from_str(&kept).ok())
         .unwrap_or_default()
 }
 
-fn keep(hub: &Hub, known: &Known) -> Result<()> {
+pub fn keep(hub: &Hub, known: &Known) -> Result<()> {
     hub.keep(KEPT, &json!(known).to_string())
 }
 
@@ -88,6 +97,16 @@ pub fn shared(hub: &Hub, chat: &str) -> Option<Shared> {
     let mut known = known(hub);
     known.version?;
     Some(known.chats.remove(chat).unwrap_or_default())
+}
+
+/// This account's note on the other side of a chat.
+pub fn note(hub: &Hub, chat: &str) -> String {
+    known(hub).notes.remove(chat).unwrap_or_default()
+}
+
+/// The names this account gave people, by chat.
+pub fn nicknames(hub: &Hub) -> BTreeMap<String, String> {
+    known(hub).nicknames
 }
 
 /// The account's username and the link to it, as the phone shared them.
@@ -124,6 +143,10 @@ impl Shared {
 /// Whether the group asks this account in (`Worker::people` says so).
 pub fn invited(row: &Chat) -> bool {
     row.extra.get("invited").is_some()
+}
+
+fn not_shared() -> Error {
+    Error::new("Your phone has not shared this chat yet. Try again later")
 }
 
 /// A change to what the devices share of a chat.
@@ -273,7 +296,25 @@ fn understood(me: Uuid, records: &[(Vec<u8>, Vec<u8>)]) -> Known {
                     accepted: one.whitelisted,
                     pinned: false,
                 };
-                (chat_id(&Thread::Contact(Aci::from(who).into())), shared)
+                let chat = chat_id(&Thread::Contact(Aci::from(who).into()));
+                if !one.note.is_empty() {
+                    known.notes.insert(chat.clone(), one.note.clone());
+                }
+                let nickname = one.nickname.as_ref().map_or_else(String::new, |name| {
+                    format!("{} {}", name.given, name.family).trim().to_owned()
+                });
+                if !nickname.is_empty() {
+                    known.nicknames.insert(chat.clone(), nickname);
+                }
+                (chat, shared)
+            }
+            Record::ChatFolder(one) => {
+                if let Some((place, folder)) = folders::read(one) {
+                    let name = folders::record_name(&folder.key);
+                    known.ids.insert(name, hex(id));
+                    known.folders.push((place, folder));
+                }
+                continue;
             }
             Record::GroupV2(one) => {
                 let Ok(key) = one.master_key.as_slice().try_into() else {
@@ -311,6 +352,7 @@ fn understood(me: Uuid, records: &[(Vec<u8>, Vec<u8>)]) -> Known {
         known.ids.entry(chat.clone()).or_insert_with(|| hex(id));
         known.chats.insert(chat, shared);
     }
+    known.folders.sort_by_key(|(place, _)| *place);
     for chat in pins {
         // One that no record is of is nobody this account let in.
         known.chats.entry(chat).or_default().pinned = true;
@@ -336,7 +378,7 @@ fn blocked(records: &[(Vec<u8>, Vec<u8>)]) -> Vec<Thread> {
     read.collect()
 }
 
-fn unhex(text: &str) -> Vec<u8> {
+pub fn unhex(text: &str) -> Vec<u8> {
     text.as_bytes()
         .chunks(2)
         .filter_map(|pair| u8::from_str_radix(std::str::from_utf8(pair).ok()?, 16).ok())
@@ -381,7 +423,12 @@ impl Worker {
     }
 
     async fn take_shared(&self, vault: &Vault, manifest: &Manifest) -> Result<Known> {
-        let wanted = [Type::Contact, Type::Groupv2, Type::Account];
+        let wanted = [
+            Type::Contact,
+            Type::Groupv2,
+            Type::Account,
+            Type::ChatFolder,
+        ];
         let ids: Vec<Vec<u8>> = manifest
             .read
             .identifiers
@@ -392,7 +439,13 @@ impl Worker {
         let records = vault.records(manifest, &ids).await?;
         let mut new = understood(self.me, &records);
         new.version = Some(manifest.read.version);
+        let named = nicknames(&self.hub) != new.nicknames;
         keep(&self.hub, &new)?;
+        let folders = new.folders.iter().map(|(_, folder)| folder.clone());
+        self.hub.set_folders(folders.collect())?;
+        if named {
+            self.people().await?;
+        }
         self.block_shared(&records).await?;
         let now = chrono::Utc::now().timestamp_millis();
         let ends: Vec<(&String, i64)> = new
@@ -435,33 +488,67 @@ impl Worker {
         of: &str,
         make: &dyn Fn(&[u8]) -> Result<Vec<u8>>,
     ) -> Result<()> {
+        self.rewrite_all(&[of.to_owned()], &|_, old| {
+            make(old.ok_or_else(not_shared)?)
+        })
+        .await
+    }
+
+    /// The same for several records in one write; `make` is told which it
+    /// is, and gets nothing where there is none: what it makes then is a new
+    /// record, and that can only be a folder's.
+    pub(crate) async fn rewrite_all(
+        &self,
+        of: &[String],
+        make: &dyn Fn(usize, Option<&[u8]>) -> Result<Vec<u8>>,
+    ) -> Result<()> {
         let _one = self.sharing.lock().await;
         let vault = self.vault().await?;
         let device = self.store.load_registration_data().await;
         let device = device.ok().flatten().and_then(|data| data.device_id);
-        let none = || Error::new("Your phone has not shared this chat yet. Try again later");
         for _ in 0..TRIES {
-            let manifest = vault.manifest(None).await?.ok_or_else(none)?;
+            let manifest = vault.manifest(None).await?.ok_or_else(not_shared)?;
             let mut known = known(&self.hub);
             if known.version != Some(manifest.read.version) {
                 known = self.take_shared(&vault, &manifest).await?;
             }
-            let id = unhex(known.ids.get(of).ok_or_else(none)?);
-            let records = vault.records(&manifest, std::slice::from_ref(&id)).await?;
-            let (_, old) = records.first().ok_or_else(none)?;
-            let new = make(old)?;
-            if new == *old {
+            let ids: Vec<Vec<u8>> = of
+                .iter()
+                .filter_map(|of| known.ids.get(of))
+                .map(|id| unhex(id))
+                .collect();
+            let records = vault.records(&manifest, &ids).await?;
+            let mut changes = Vec::new();
+            for (at, of) in of.iter().enumerate() {
+                let old = match known.ids.get(of).map(|id| unhex(id)) {
+                    None => None,
+                    Some(id) => {
+                        let mut read = records.iter();
+                        Some(read.find(|(read, _)| *read == id).ok_or_else(not_shared)?)
+                    }
+                };
+                let new = make(at, old.map(|(_, bytes)| bytes.as_slice()))?;
+                if old.is_none_or(|(_, bytes)| *bytes != new) {
+                    changes.push((of, Write::new(old.map(|(id, _)| id.clone()), new)));
+                }
+            }
+            if changes.is_empty() {
                 return Ok(());
             }
-            let Some((new_id, version)) = vault
-                .replace(&manifest, &id, &new, device.unwrap_or(1))
-                .await?
-            else {
+            let (names, changes): (Vec<_>, Vec<_>) = changes.into_iter().unzip();
+            let device = device.unwrap_or(1);
+            let Some(version) = vault.write(&manifest, &changes, device).await? else {
                 continue;
             };
-            let old = hex(&id);
-            for known in known.ids.values_mut().filter(|known| **known == old) {
-                *known = hex(&new_id);
+            for (name, change) in names.into_iter().zip(&changes) {
+                let new = hex(&change.id);
+                if let Some(old) = change.old.as_deref().map(hex) {
+                    for known in known.ids.values_mut().filter(|known| **known == old) {
+                        known.clone_from(&new);
+                    }
+                } else {
+                    known.ids.insert(name.clone(), new);
+                }
             }
             known.version = Some(version);
             keep(&self.hub, &known)?;
@@ -548,7 +635,9 @@ impl Worker {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use presage::libsignal_service::proto::{AccountRecord, ContactRecord, GroupV2Record};
+    use presage::libsignal_service::proto::{
+        contact_record, AccountRecord, ContactRecord, GroupV2Record,
+    };
 
     const ME: Uuid = Uuid::from_u128(1);
     const ANN: Uuid = Uuid::from_u128(2);
@@ -575,6 +664,10 @@ mod tests {
                     whitelisted: true,
                     archived: true,
                     note: "from school".into(),
+                    nickname: Some(contact_record::Name {
+                        given: "Annie".into(),
+                        family: String::new(),
+                    }),
                     ..Default::default()
                 })),
             ),
@@ -602,6 +695,8 @@ mod tests {
         let there = &known.chats[&chat_id(&group)];
         assert!(there.pinned && there.stranger() && there.muted == i64::MAX);
         assert!(known.chats[&chat_id(&person(ME))].unread);
+        assert_eq!(known.notes[&chat_id(&person(ANN))], "from school");
+        assert_eq!(known.nicknames[&chat_id(&person(ANN))], "Annie");
         assert_eq!(known.ids[ACCOUNT], hex(&[3; 16]));
         assert_eq!(unhex(&known.ids[ACCOUNT]), [3; 16]);
 

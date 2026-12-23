@@ -5,9 +5,9 @@ use std::sync::Arc;
 
 use crm_chat_core::{
     Activity, BioRule, ChatProfile, Contact, ContactMatch, DetailChange, DeviceList, Entity,
-    GroupRules, LinkPreview, MediaKind, MemberPage, MemberRight, Named, Network, OwnDetails,
-    Person, PersonAction, PhotoPage, PostPage, Role, Sender, SimCard, StickerPack, StickerSpec,
-    Story, StoryAuthor, WriteRule,
+    FolderRules, GroupRules, LinkPreview, MediaKind, MemberPage, MemberRight, Named, Network,
+    OwnDetails, Person, PersonAction, PhotoPage, PostPage, Role, Sender, SimCard, StickerPack,
+    StickerSpec, Story, StoryAuthor, WriteRule,
 };
 pub use crm_chat_network::async_trait;
 use crm_chat_network::paste::Wanted;
@@ -110,6 +110,11 @@ pub struct Features {
     pub photos: bool,
     /// The account's own photos, and a group's, can be set and deleted.
     pub own_photos: bool,
+    /// Chats are sorted into folders ([`crate::folders`]).
+    pub folders: bool,
+    /// The groups shared with a person are known, and the account can keep
+    /// a note on them, which [`Client::profile`] tells.
+    pub related: bool,
     /// The account's own bio can be changed, to one this rule takes.
     pub own_bio: Option<BioRule>,
     /// Where the account is logged in can be seen.
@@ -170,6 +175,8 @@ impl Features {
         match_contacts: false,
         photos: false,
         own_photos: false,
+        folders: false,
+        related: false,
         own_bio: None,
         devices: false,
         own_details: false,
@@ -505,6 +512,39 @@ pub trait Client: Send + Sync {
     async fn set_timer(&self, chat: &str, after: u32) -> Result<()> {
         let _ = (chat, after);
         Err(Error::unsupported(v::AUTO_DELETE))
+    }
+
+    /// Changes the folder with this key, or makes one for `None`; answers
+    /// its key. The chats in the rules are the client's own ids. The hub is
+    /// told ([`Hub::set_folders`]), here and in the two below.
+    async fn save_folder(&self, key: Option<&str>, rules: &FolderRules) -> Result<String> {
+        let _ = (key, rules);
+        Err(Error::unsupported(v::EDIT_FOLDERS))
+    }
+
+    /// The chats in it stay.
+    async fn delete_folder(&self, key: &str) -> Result<()> {
+        let _ = key;
+        Err(Error::unsupported(v::EDIT_FOLDERS))
+    }
+
+    /// All the folders, in their new order.
+    async fn order_folders(&self, keys: &[String]) -> Result<()> {
+        let _ = keys;
+        Err(Error::unsupported(v::EDIT_FOLDERS))
+    }
+
+    /// The groups the other side of a private chat is in too, as chats.
+    async fn common_groups(&self, chat: &str) -> Result<Vec<String>> {
+        let _ = chat;
+        Err(Error::unsupported(v::RELATED))
+    }
+
+    /// The account's own note on the other side of a private chat; ""
+    /// removes it.
+    async fn set_note(&self, chat: &str, text: &str) -> Result<()> {
+        let _ = (chat, text);
+        Err(Error::unsupported(v::RELATED))
     }
 
     /// The account's contacts on this network.

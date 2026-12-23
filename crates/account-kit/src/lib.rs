@@ -29,6 +29,7 @@ pub mod crowd;
 #[cfg(any(test, feature = "testing"))]
 pub mod fake;
 pub mod files;
+pub mod folders;
 mod forward;
 mod guard;
 mod hub;
