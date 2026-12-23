@@ -622,7 +622,7 @@ export const proxyDialog = (model: Model, h: H): View.Input<Message> => {
                 .children(closeIcon(h)),
             ),
           panelHint(
-            `For all your ${name} accounts, and for ${name} only: other networks, maps and links go without it. While the proxy does not answer, ${name} stays offline and is never reached past it.`,
+            `For all your ${name} accounts, and for ${name} only: other networks, maps and links go without it. While the proxy does not answer, ${name} should stay offline. So far that has been checked only for logging in to a new account through SOCKS5: do not rely on it yet where being seen is dangerous.`,
             h,
           ),
           panelNote(panel.note, h),
