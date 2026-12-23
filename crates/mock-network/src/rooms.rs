@@ -348,9 +348,11 @@ impl State {
                 info: Some(row.info),
                 state: Some(crm_chat_core::TopicState {
                     pinned: row.pinned,
-                    read_inbox: String::new(),
+                    read_inbox: row.read_inbox,
                     mentions: row.mentions,
                     muted: row.muted,
+                    unread: Some(row.unread),
+                    unread_at_least: row.unread_at_least,
                 }),
             })
         });

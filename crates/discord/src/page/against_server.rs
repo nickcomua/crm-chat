@@ -2,7 +2,7 @@
 //! over a plain WebSocket: what it does once Discord wants the person to do
 //! something first.
 
-use std::sync::atomic::AtomicI64;
+use std::sync::atomic::{AtomicBool, AtomicI64};
 
 use futures_util::{SinkExt, StreamExt};
 use serde_json::{json, Value};
@@ -44,6 +44,9 @@ struct Gateway {
     ready: Arc<Mutex<Value>>,
     /// The codes the client closed its connections with.
     closed: Arc<Mutex<Vec<Option<u16>>>>,
+    /// While true, REST is refused at the edge; how often it was asked so.
+    refuses: Arc<AtomicBool>,
+    refused: Arc<AtomicI64>,
     port: u16,
 }
 
@@ -64,6 +67,8 @@ impl Gateway {
             searched: Arc::default(),
             ready: Arc::new(Mutex::new(json!({}))),
             closed: Arc::default(),
+            refuses: Arc::default(),
+            refused: Arc::default(),
             port: listener.local_addr().expect("an address").port(),
         };
         let serving = gateway.clone();
@@ -127,15 +132,19 @@ impl Gateway {
                 .collect();
             message
         };
-        let theirs = |id: &str| {
-            json!({ "id": id, "channel_id": "7", "content": id, "type": 0,
-                "timestamp": "2026-12-22T10:00:00.000000+00:00", "edited_timestamp": null,
-                "author": { "id": "2", "username": "ann", "discriminator": "0",
-                    "global_name": null, "avatar": null },
-                "attachments": [], "embeds": [], "mentions": [], "mention_roles": [],
-                "mention_everyone": false, "pinned": false, "tts": false })
-        };
-        let (status, answer) = if head.starts_with("GET /api/v9/channels/7/messages?") {
+        let theirs = |id: &str| from_ann("7", id);
+        let (status, answer) = if self.refuses.load(Ordering::SeqCst) {
+            self.refused.fetch_add(1, Ordering::SeqCst);
+            (
+                "403 Forbidden",
+                json!({ "code": 40_333, "message": "internal network error" }),
+            )
+        } else if head.starts_with("GET /api/v9/channels/8/messages?") {
+            // A full page, and not the end of them.
+            let page = (1_001..=1_100).rev();
+            let page: Vec<Value> = page.map(|id| from_ann("8", &id.to_string())).collect();
+            ("200 OK", json!(page))
+        } else if head.starts_with("GET /api/v9/channels/7/messages?") {
             // Message 900 is deleted.
             (
                 "200 OK",
@@ -734,6 +743,48 @@ fn in_ghost_mode_nothing_is_told() {
 
 /// A chat opens where it was read to, also where that message is no more.
 #[test]
+fn refused_at_the_edge_nothing_more_is_asked_until_it_connects_again() {
+    block_on(async {
+        let root = saved_account("refused-at-the-edge").await;
+        let (gateway, now) = (Gateway::new().await, Arc::new(AtomicI64::new(1_000)));
+        let accounts = gateway.accounts(&root, &now);
+        let rt = open(&accounts).await;
+        until(&rt, Connection::Ready).await;
+
+        gateway.refuses.store(true, Ordering::SeqCst);
+        for _ in 0..3 {
+            let why = accounts.messages("dc-1", "dc-1:7", None).await;
+            let why = why.expect_err("refused");
+            assert_eq!(
+                why,
+                "Discord refused this connection. A VPN or the network you are on can be the reason. Try again in a minute."
+            );
+        }
+        let sent = accounts.messages("dc-1", "dc-1:6", None).await;
+        assert!(sent.is_err(), "another chat waits too");
+        assert_eq!(gateway.refused.load(Ordering::SeqCst), 1);
+        assert_eq!(rt.connection(), Connection::Ready);
+
+        // Another network: the Gateway comes back, and so do the messages.
+        gateway.refuses.store(false, Ordering::SeqCst);
+        gateway.asked();
+        gateway.say.send(None).expect("connected");
+        hears(&gateway, &["resume"]).await;
+        let mut loaded = Err(String::new());
+        for _ in 0..1_000 {
+            loaded = accounts.messages("dc-1", "dc-1:7", None).await;
+            if loaded.is_ok() {
+                break;
+            }
+            tokio::time::sleep(SOON).await;
+        }
+        assert_eq!(loaded.expect("the messages").len(), 3);
+        accounts.close().await;
+        let _ = tokio::fs::remove_dir_all(&root).await;
+    });
+}
+
+#[test]
 fn a_chat_says_how_far_it_is_read() {
     block_on(async {
         let root = saved_account("read-to").await;
@@ -783,4 +834,201 @@ fn a_chat_says_how_far_it_is_read() {
         accounts.close().await;
         let _ = tokio::fs::remove_dir_all(&root).await;
     });
+}
+
+/// A message of Ann's, as Discord sends it.
+fn from_ann(channel: &str, id: &str) -> Value {
+    json!({ "id": id, "channel_id": channel, "content": id, "type": 0,
+        "timestamp": "2026-12-22T10:00:00.000000+00:00", "edited_timestamp": null,
+        "author": { "id": "2", "username": "ann", "discriminator": "0",
+            "global_name": null, "avatar": null },
+        "attachments": [], "embeds": [], "mentions": [], "mention_roles": [],
+        "mention_everyone": false, "pinned": false, "tts": false })
+}
+
+/// What is unread and not counted to its end is said to be more, a server's
+/// channel says how far it is read, and nothing is asked to count it.
+#[test]
+fn unread_counts_say_when_there_may_be_more() {
+    block_on(async {
+        let root = saved_account("counts").await;
+        let (gateway, now) = (Gateway::new().await, Arc::new(AtomicI64::new(1_000)));
+        let channel = |id: &str, last: &str| {
+            json!({ "id": id, "type": 0, "name": format!("room-{id}"), "position": 0,
+                "last_message_id": last })
+        };
+        *gateway.ready.lock().unwrap() = json!({
+            "private_channels": [{ "id": "8", "type": 1, "last_message_id": "1100",
+                "recipients": [{ "id": "2", "username": "ann", "discriminator": "0",
+                    "global_name": null, "avatar": null }] }],
+            "guilds": [{ "id": "30",
+                "properties": { "id": "30", "name": "Club", "icon": null },
+                "channels": [channel("31", "500"), channel("32", "500")] }],
+            "read_state": { "version": 1, "partial": false, "entries": [
+                { "id": "8", "last_message_id": "900", "mention_count": 0 },
+                { "id": "31", "last_message_id": "500", "mention_count": 0 },
+                { "id": "32", "last_message_id": "400", "mention_count": 0 }] },
+        });
+        let accounts = gateway.accounts(&root, &now);
+        let rt = open(&accounts).await;
+        until(&rt, Connection::Ready).await;
+
+        let rooms = async || {
+            let page = accounts.forum_topics("dc-1", "dc-1:30", None).await;
+            let row = |topic: crm_chat_core::ForumTopic| {
+                let unread = (topic.unread, topic.unread_at_least);
+                (topic.info.name, topic.read_inbox, unread, topic.mentions)
+            };
+            page.expect("topics")
+                .topics
+                .into_iter()
+                .map(row)
+                .collect::<Vec<_>>()
+        };
+        let row = |name: &str, read: &str, unread, mentions| {
+            (name.to_owned(), read.to_owned(), unread, mentions)
+        };
+        assert_eq!(
+            rooms().await,
+            [
+                row("room-31", "500", (0, false), 0),
+                row("room-32", "400", (1, true), 0)
+            ]
+        );
+
+        // The DM is counted from one page, all of it unread.
+        let mut shown = (0, false);
+        for _ in 0..1_000 {
+            let previews = accounts.chat_previews("dc-1").await.expect("previews");
+            let chat = previews.iter().find(|chat| chat.id == "dc-1:8");
+            shown = chat.map_or(shown, |chat| (chat.unread, chat.unread_at_least));
+            if shown.0 == 100 {
+                break;
+            }
+            tokio::time::sleep(SOON).await;
+        }
+        assert_eq!(shown, (100, true));
+
+        // A room read to its end is counted; everyone is named in it.
+        let say = |message: Value| {
+            let event = json!({ "op": 0, "s": 3, "t": "MESSAGE_CREATE", "d": message });
+            gateway.say.send(Some(event)).expect("connected");
+        };
+        let mut everyone = from_ann("31", "601");
+        everyone["guild_id"] = json!("30");
+        everyone["mention_everyone"] = json!(true);
+        say(everyone);
+        let mut plain = from_ann("32", "602");
+        plain["guild_id"] = json!("30");
+        say(plain);
+        let wanted = [
+            row("room-31", "500", (1, false), 1),
+            row("room-32", "400", (1, true), 0),
+        ];
+        let mut found = rooms().await;
+        for _ in 0..1_000 {
+            if found == wanted && last_of(&accounts).await == "602" {
+                break;
+            }
+            tokio::time::sleep(SOON).await;
+            found = rooms().await;
+        }
+        assert_eq!(found, wanted);
+
+        // Read on another device: the page is told all of the row.
+        accounts.updates("dc-1", true).await.expect("updates");
+        let ack = json!({ "op": 0, "s": 5, "t": "MESSAGE_ACK",
+            "d": { "channel_id": "31", "message_id": "601", "version": 2 } });
+        gateway.say.send(Some(ack)).expect("connected");
+        // What was said of the other room may still come before it.
+        let mut told = Vec::new();
+        for _ in 0..1_000 {
+            let events = accounts.updates("dc-1", true).await.expect("updates");
+            told.extend(events.into_iter().filter_map(|event| match event {
+                LiveEvent::Topic { state, .. } => {
+                    state.map(|state| (state.read_inbox, state.unread, state.mentions))
+                }
+                _ => None,
+            }));
+            if told.iter().any(|(read, ..)| read == "601") {
+                break;
+            }
+            tokio::time::sleep(SOON).await;
+        }
+        assert_eq!(told.last(), Some(&("601".to_owned(), Some(0), 0)));
+        accounts.close().await;
+        let _ = tokio::fs::remove_dir_all(&root).await;
+    });
+}
+
+/// A server renamed and its channels renamed, made and deleted elsewhere: the
+/// page is told of each.
+#[test]
+fn a_server_changed_on_another_device_is_told() {
+    block_on(async {
+        let root = saved_account("changed-server").await;
+        let (gateway, now) = (Gateway::new().await, Arc::new(AtomicI64::new(1_000)));
+        let channel = |id: &str, kind: u8, name: &str| {
+            json!({ "id": id, "type": kind, "name": name, "position": 0, "guild_id": "30",
+                "last_message_id": null })
+        };
+        let mut thread = channel("33", 11, "aside");
+        thread["parent_id"] = json!("32");
+        *gateway.ready.lock().unwrap() = json!({
+            "guilds": [{ "id": "30",
+                "properties": { "id": "30", "name": "Club", "icon": null, "owner_id": "1" },
+                "channels": [channel("31", 0, "general"), channel("32", 0, "plans")],
+                "threads": [thread] }],
+        });
+        let accounts = gateway.accounts(&root, &now);
+        let rt = open(&accounts).await;
+        until(&rt, Connection::Ready).await;
+        accounts.updates("dc-1", true).await.expect("updates");
+
+        let told = async |name: &str, data: Value, wanted: &str| {
+            let event = json!({ "op": 0, "s": 3, "t": name, "d": data });
+            gateway.say.send(Some(event)).expect("connected");
+            for _ in 0..1_000 {
+                let events = accounts.updates("dc-1", true).await.expect("updates");
+                let events = events.into_iter().filter_map(|event| match event {
+                    LiveEvent::Preview { preview } => Some(format!("chat {}", preview.title)),
+                    LiveEvent::Topic { info, .. } => Some(format!("topic {}", info?.name)),
+                    LiveEvent::TopicGone { .. } => Some("gone".to_owned()),
+                    _ => None,
+                });
+                let events: Vec<String> = events.collect();
+                if events.iter().any(|event| event == wanted) {
+                    return events;
+                }
+                tokio::time::sleep(SOON).await;
+            }
+            panic!("not told: {wanted}");
+        };
+        told(
+            "GUILD_UPDATE",
+            json!({ "id": "30", "name": "Den" }),
+            "chat Den",
+        )
+        .await;
+        told("CHANNEL_UPDATE", channel("31", 0, "lobby"), "topic lobby").await;
+        told("CHANNEL_CREATE", channel("34", 0, "photos"), "topic photos").await;
+        // The channel's thread goes with it.
+        told("CHANNEL_DELETE", channel("32", 0, "plans"), "gone").await;
+        let page = accounts.forum_topics("dc-1", "dc-1:30", None).await;
+        let left = page.expect("topics").topics;
+        let left: Vec<_> = left.iter().map(|topic| topic.info.name.as_str()).collect();
+        assert_eq!(left, ["lobby", "photos"]);
+        accounts.close().await;
+        let _ = tokio::fs::remove_dir_all(&root).await;
+    });
+}
+
+/// The server's newest message.
+async fn last_of(accounts: &Accounts) -> String {
+    let page = accounts.forum_topics("dc-1", "dc-1:30", None).await;
+    let topics = page.expect("topics").topics;
+    let last = topics.iter().filter_map(|topic| topic.last.as_ref());
+    last.map(|message| message.id.clone())
+        .max()
+        .unwrap_or_default()
 }

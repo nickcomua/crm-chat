@@ -428,6 +428,8 @@ export const StoredFace = Schema.Struct({
   // Absent where the row names nobody.
   by: Schema.optional(Schema.String),
   unread: Schema.Number,
+  // There may be more unread than `unread` (unreadBadge.ts).
+  unreadAtLeast: Schema.optional(Schema.Boolean),
   receipt: Schema.Literals(['none', 'sent', 'delivered', 'read']),
   lines: Schema.Array(ChatLine),
   // Paging cursor: the oldest loaded message id. Older pages load before it.
@@ -474,6 +476,9 @@ export const StoredFace = Schema.Struct({
   readOutbox: Schema.optional(Schema.String),
   // The history: loading, loaded or failed. Absent before it was asked for.
   history: Schema.optional(HistoryState),
+  // Why it failed, in words for a person; empty when nobody can say
+  // (historyFailure.ts).
+  historyError: Schema.optional(Schema.String),
   // After a jump to an older message the newest ones are not loaded:
   // 'Idle' or 'Loading' a page after `lines`' last. Absent when they are.
   newer: Schema.optional(Schema.Literals(['Idle', 'Loading'])),
@@ -499,6 +504,7 @@ export type ChatFace = {
   readonly preview: string
   readonly by?: string | undefined
   readonly unread: number
+  readonly unreadAtLeast?: boolean | undefined
   readonly receipt: 'none' | 'sent' | 'delivered' | 'read'
   readonly lines: ReadonlyArray<ChatLine>
   readonly oldestId?: string | undefined
@@ -523,6 +529,7 @@ export type ChatFace = {
   readonly readInbox?: string | undefined
   readonly readOutbox?: string | undefined
   readonly history?: HistoryState | undefined
+  readonly historyError?: string | undefined
   readonly newer?: 'Idle' | 'Loading' | undefined
   readonly forum?: boolean | undefined
   readonly thread?: string | undefined
@@ -695,6 +702,9 @@ export const TopicState = Schema.Struct({
   readInbox: Schema.String,
   mentions: Schema.Number,
   muted: Schema.Boolean,
+  // Where the network's client counts them; absent: the page does.
+  unread: Schema.optional(Schema.Number),
+  unreadAtLeast: Schema.optional(Schema.Boolean),
 })
 export type TopicState = typeof TopicState.Type
 
@@ -770,6 +780,8 @@ export const LiveEvent = UiSchema.TaggedEnum({
     info: Schema.optional(TopicInfo),
     state: Schema.optional(TopicState),
   },
+  // It was deleted.
+  TopicGone: { chatId: Schema.String, topicId: Schema.Number },
   Connection: { state: Connection },
   Folders: { folders: Schema.Array(Folder) },
   // The account's note on someone is another one than was read (aside.ts).

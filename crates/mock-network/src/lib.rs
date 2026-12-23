@@ -183,7 +183,7 @@
 //! | `push_to_a` | | `{}`: a push for the peer's last message |
 //! | `view` | `{chat}` | `{preview, messages, activity, presence, activityReports, pinned, scheduled, marks}` |
 //! | `chats` | | the peer's chat list |
-//! | `change_chat` | `{chat, pinned?, archived?, muted?, markedUnread?, draft?}` | `{}` (A elsewhere's marks) |
+//! | `change_chat` | `{chat, pinned?, archived?, muted?, markedUnread?, countsTo?, draft?}` | `{}` (A elsewhere's marks) |
 //! | `approve_qr` | `{link?}` | `{}` |
 //! | `end_session` | `{account?}` | `{}` |
 //! | `send_extras`, `set_extras`, `keyboard`, `be_bot`, `mark_task`, `extras` | | a bot's buttons and keyboard, cards, checklists, dice, articles (`extras.rs`) |

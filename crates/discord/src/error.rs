@@ -50,6 +50,14 @@ pub enum Error {
     #[error("Discord rejected authentication: {0}")]
     Unauthorized(String),
 
+    /// Discord's edge refuses this connection, whatever is asked
+    /// (`refused.rs`): nothing is asked for `wait`.
+    #[error(
+        "Discord refused this connection. A VPN or the network you are on can be the reason. Try again in {}.",
+        crate::refused::minutes(*wait)
+    )]
+    EdgeRefused { wait: std::time::Duration },
+
     #[error("Discord/Cloudflare rejected the request (HTTP {status}): {detail}")]
     TlsOrCloudflareRejected { status: u16, detail: String },
 

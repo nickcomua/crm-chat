@@ -1231,6 +1231,11 @@ export const threadView = (
         .attrs({ role: 'alert', style: chatStyle(model, chat.id) })
         .children(
           h.p.class(statePill).children('Could not load messages'),
+          face.historyError === undefined || face.historyError === ''
+            ? null
+            : h.p
+                .class(`${statePill} max-w-80 text-center`)
+                .children(face.historyError),
           h.button
             .class(
               'cursor-pointer rounded-full border-0 bg-tg-primary px-4 py-2 text-[14px] font-semibold text-tg-primary-text',

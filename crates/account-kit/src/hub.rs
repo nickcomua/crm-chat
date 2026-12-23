@@ -905,6 +905,7 @@ impl Hub {
             },
             date: i32::try_from(at / 1000).unwrap_or(0),
             unread,
+            unread_at_least: false,
             receipt,
             draft: chat.draft.clone(),
             photo: chat.photo,
