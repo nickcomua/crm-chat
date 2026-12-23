@@ -145,7 +145,88 @@ const openOwnName = async (w, group) => {
   return panel
 }
 
+// What a group plans.
+
+const openPlans = async (w, group) => {
+  await w.open({ kind: 'group', name: group })
+  const profile = w.page.getByRole('complementary', { name: 'Profile' })
+  if ((await profile.count()) === 0) await w.page.getByRole('button', { name: 'Chat info' }).click()
+  await profile.getByRole('button', { name: 'Events', exact: true }).click()
+  const panel = dialog(w, 'Events')
+  await ready(panel)
+  return panel
+}
+
+const planned = (panel, title) => panel.locator('.tg-planned').filter({ hasText: title })
+const comeButton = row => row.getByRole('button', { name: /nterested/ })
+
+const comes = come => async (w, a) => {
+  const panel = await openPlans(w, a.text(1))
+  const button = comeButton(planned(panel, a.text(0)))
+  if (((await button.getAttribute('aria-pressed')) === 'true') !== come) await button.click()
+  await ready(panel)
+  await close(panel)
+  await closeProfile(w)
+}
+
+const isComing = come => async (w, a) => {
+  const panel = await openPlans(w, a.text(1))
+  const row = planned(panel, a.text(0))
+  await eventually(a.bound(), async () => (await comeButton(row).getAttribute('aria-pressed')) === String(come), `A ${come ? 'comes' : 'does not come'}`)
+  await row.getByText(`${come ? 1 : 0} interested`, { exact: true }).waitFor({ timeout: DEFAULT })
+  await close(panel)
+  await closeProfile(w)
+}
+
+/** Tomorrow, as a date field takes it. */
+const tomorrow = w =>
+  w.page.evaluate(() => {
+    const at = new Date(Date.now() + 86_400_000)
+    const pad = value => String(value).padStart(2, '0')
+    return `${at.getFullYear()}-${pad(at.getMonth() + 1)}-${pad(at.getDate())}`
+  })
+
 export const foundSteps = [
+  [
+    'A plans the event {text} at {text} in the group {text}',
+    async (w, a) => {
+      const plans = await openPlans(w, a.text(2))
+      await plans.getByRole('button', { name: 'New event', exact: true }).click()
+      const panel = dialog(w, 'New event')
+      await panel.getByRole('textbox', { name: 'Name of the event', exact: true }).fill(a.text(0))
+      await panel.getByLabel('Start date', { exact: true }).fill(await tomorrow(w))
+      await panel.getByLabel('Start time', { exact: true }).fill('18:00')
+      await panel.getByLabel('End time', { exact: true }).fill('20:00')
+      await panel.getByRole('textbox', { name: 'Where (may be empty)', exact: true }).fill(a.text(1))
+      await submit(panel, 'Create')
+      const made = dialog(w, 'Events')
+      await ready(made)
+      await close(made)
+      await closeProfile(w)
+    },
+  ],
+  [
+    'the group {text} plans {text} at {text}',
+    async (w, a) => {
+      const panel = await openPlans(w, a.text(0))
+      const row = planned(panel, a.text(1))
+      await row.getByText(a.text(2), { exact: true }).waitFor({ timeout: a.bound() })
+      await row.getByText(/18:00|6:00/).waitFor({ timeout: DEFAULT })
+      await close(panel)
+      await closeProfile(w)
+    },
+  ],
+  [
+    'B finds {text} among the plans of the group {text}',
+    async (w, a) => {
+      const plans = await w.world('plans', { chat: { group: a.text(1) } })
+      if (!plans.includes(a.text(0))) throw new Error(`the group plans ${JSON.stringify(plans)}`)
+    },
+  ],
+  ['A comes to {text} in the group {text}', comes(true)],
+  ['A does not come to {text} in the group {text}', comes(false)],
+  ['A is among those who come to {text} in the group {text}', isComing(true)],
+  ['A is not among those who come to {text} in the group {text}', isComing(false)],
   ['{msg} is among the mentions of A', isListed('Mentions', true)],
   ['{msg} is not among the mentions of A', isListed('Mentions', false)],
   ['A takes {msg} off the mentions', takeOff('Mentions')],

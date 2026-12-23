@@ -656,6 +656,10 @@ too.
 | `A wants to hear of {chat} only when mentioned` / `A wants to hear of everything in {chat}` | `Mute::set_notice_level` | the row menu's "Notifications…" |
 | `{chat} tells A only of mentions` / `{chat} tells A of everything` | `Mute::notice_level` | the same panel's choice |
 | `A mutes {chat} for an hour` | `Mute::mute_for`, 3600 seconds | the same panel's "For 1 hour" |
+| `A plans the event {text} at {text} in the group {text}` | `GroupEvents::make_event`, an hour from now, for an hour | the group's profile → Events → New event, tomorrow from 18:00 to 20:00 |
+| `the group {text} plans {text} at {text}` / `B finds {text} among the plans of the group {text}` | `GroupEvents::group_events` of A / of B | the profile's Events / the mock's plans |
+| `A comes to {text} in the group {text}` / `A does not come to {text} in the group {text}` | `GroupEvents::join_event` | the event's Interested |
+| `A is among those who come to {text} in the group {text}` / `A is not among those who come to {text} in the group {text}` | `mine` of the event, and that someone is counted | the same button's state, and the count |
 | `A is to be shown as {text} with the words {text}` / `A's own status is {text} with the words {text}` | `OnlineStatus::set_own_status` / `own_status`; the words are online, away, busy, hidden | Settings → Accounts → Status |
 | `A notes {text} on B` / `A's note on B reads {text}` | `PersonNotes` | B's profile → Note |
 | `A goes by {text} in the group {text}` / `A's name in the group {text} is {text}` | `OwnNames`, in a server | the group's profile → Your name here |
@@ -783,6 +787,7 @@ From the vocabulary:
 | `personNotes` | A's own notes on people | `PersonNotes` |
 | `ownNames` | another name for A in one group | `OwnNames` |
 | `groupEvents` | what a group plans, and saying one comes | `GroupEvents` |
+| `makeEvents` | planning something with a group | `GroupEvents::makes_events` |
 | `simCards` | which of the phone's SIM cards a chat goes by | `SimCards` |
 | `phoneBook` | hand over the contacts of the phone the account is on | `PhoneBook` |
 | `speechToText` | turn a voice or round video message into text on the network's own servers | `SpeechToText` |

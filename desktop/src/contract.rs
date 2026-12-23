@@ -259,6 +259,7 @@ pub const COMMANDS: &[&str] = &[
     "set_own_name_in",
     "group_events",
     "join_event",
+    "make_event",
     "start_thread",
     "create_group",
     "leave_group",

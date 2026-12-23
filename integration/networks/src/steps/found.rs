@@ -3,8 +3,12 @@
 //! notes on people, what a chat tells of, threads, and invites.
 
 use anyhow::{anyhow, bail, ensure, Result};
-use crm_chat_core::{LinkTarget, NewThread, NotedPage, NoticeLevel, OwnStatus, StatusKind};
-use crm_chat_network::{KeptMessages, MentionsInbox, Mute, OnlineStatus, OwnNames, PersonNotes};
+use crm_chat_core::{
+    LinkTarget, NewEvent, NewThread, NotedPage, NoticeLevel, OwnStatus, PlannedEvent, StatusKind,
+};
+use crm_chat_network::{
+    GroupEvents, KeptMessages, MentionsInbox, Mute, Network, OnlineStatus, OwnNames, PersonNotes,
+};
 
 use super::people::known_b;
 use super::Args;
@@ -208,6 +212,86 @@ pub async fn mutes_an_hour(w: &mut World, a: Args) -> Result<()> {
     let chat = w.a_chat(&a.chat(0)?).await?;
     mute(w)?.mute_for(&w.aid, &chat, 60 * 60).await?;
     Ok(())
+}
+
+fn events(network: &dyn Network) -> Result<&dyn GroupEvents> {
+    network
+        .events()
+        .ok_or_else(|| anyhow!("the network's groups plan nothing"))
+}
+
+/// A starts it in an hour, and it ends an hour later: an event left behind
+/// by a run is soon over.
+pub async fn plans(w: &mut World, a: Args) -> Result<()> {
+    let chat = w.a_chat(&ChatRef::Group(a.text(2).to_owned())).await?;
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)?
+        .as_secs();
+    let start = i32::try_from(now)? + 3600;
+    let event = NewEvent {
+        title: w.tag(a.text(0)),
+        description: "Made by a test".into(),
+        place: a.text(1).to_owned(),
+        start,
+        end: Some(start + 3600),
+    };
+    events(w.a.as_ref())?
+        .make_event(&w.aid, &chat, &event)
+        .await?;
+    Ok(())
+}
+
+async fn plan(w: &World, group: &str, title: &str) -> Result<PlannedEvent> {
+    let chat = w.a_chat(&ChatRef::Group(group.to_owned())).await?;
+    let plans = events(w.a.as_ref())?.group_events(&w.aid, &chat).await?;
+    let wanted = w.tag(title);
+    plans
+        .into_iter()
+        .find(|plan| plan.title == wanted)
+        .ok_or_else(|| anyhow!("{title:?} is not planned there"))
+}
+
+pub async fn is_planned(w: &mut World, a: Args) -> Result<()> {
+    eventually!(a.bound(), {
+        let plan = plan(w, a.text(0), a.text(1)).await?;
+        ensure!(plan.place == a.text(2), "it is at {:?}", plan.place);
+        ensure!(!plan.on && plan.end.is_some(), "it is at another time");
+        Ok(())
+    })
+}
+
+pub async fn b_finds_plan(w: &mut World, a: Args) -> Result<()> {
+    let group = ChatRef::Group(a.text(1).to_owned());
+    let wanted = w.tag(a.text(0));
+    eventually!(a.bound(), {
+        let chat = w.b_chat(&group).await?;
+        let plans = events(w.b_other.network.as_ref())?
+            .group_events(&w.b_other.id, &chat)
+            .await?;
+        ensure!(
+            plans.iter().any(|plan| plan.title == wanted),
+            "B does not find it"
+        );
+        Ok(())
+    })
+}
+
+pub async fn comes(w: &mut World, a: Args, come: bool) -> Result<()> {
+    let plan = plan(w, a.text(1), a.text(0)).await?;
+    let chat = w.a_chat(&ChatRef::Group(a.text(1).to_owned())).await?;
+    events(w.a.as_ref())?
+        .join_event(&w.aid, &chat, &plan.id, come)
+        .await?;
+    Ok(())
+}
+
+pub async fn is_coming(w: &mut World, a: Args, come: bool) -> Result<()> {
+    eventually!(a.bound(), {
+        let plan = plan(w, a.text(1), a.text(0)).await?;
+        ensure!(plan.mine == come, "A's answer is {}", plan.mine);
+        ensure!(!come || plan.coming > 0, "nobody is counted");
+        Ok(())
+    })
 }
 
 pub async fn starts_thread(w: &mut World, a: Args) -> Result<()> {

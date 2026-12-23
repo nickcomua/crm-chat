@@ -16,6 +16,7 @@ import {
   LoadOwnStatus,
   LoadPlans,
   LoadPosts,
+  MakePlan,
   MuteFor,
   SetNote,
   SetNoticeLevel,
@@ -236,6 +237,45 @@ test('coming to an event is counted at once', () => {
     ])
     s.resolve(Come, done)
     expect(panel()).toMatchObject({ events: [{ mine: true, coming: 3 }] })
+  })
+})
+
+test('an event needs a name and a time, and an end only when it has one', () => {
+  story((s, panel) => {
+    s.send(Message.OpenedNewPlan({ chatId: 'a:g' }))
+    const write = (fields: Readonly<Record<string, string>>) => {
+      for (const [field, value] of Object.entries(fields)) {
+        s.send(
+          Message.UpdatedPlanField({
+            field: field as 'name',
+            value,
+          }),
+        )
+      }
+      s.send(Message.SubmittedAside())
+    }
+    write({ date: '2030-05-01', time: '18:00' })
+    write({ name: ' Supper ', time: '' })
+    expect(args(s, 'MakePlan')).toEqual([])
+    write({ time: '18:00', endTime: '20:00', place: 'The old mill' })
+    const start = new Date(2030, 4, 1, 18).getTime() / 1000
+    expect(args(s, 'MakePlan')).toEqual([
+      {
+        accountId: 'a',
+        chatId: 'a:g',
+        title: 'Supper',
+        description: '',
+        place: 'The old mill',
+        start,
+        end: start + 7200,
+      },
+    ])
+    s.resolve(MakePlan, Message.FailedAside({ error: 'Not now' }))
+    expect(panel()).toMatchObject({ error: 'Not now', status: 'Loaded' })
+    write({ endTime: '' })
+    s.resolve(MakePlan, Message.MadePlan({ chatId: 'a:g' }))
+    expect(panel()).toMatchObject({ _tag: 'Plans' })
+    s.resolve(LoadPlans, Message.LoadedPlans({ chatId: 'a:g', events: [] }))
   })
 })
 

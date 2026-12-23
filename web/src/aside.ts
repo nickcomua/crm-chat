@@ -8,7 +8,8 @@
  * - as what the account is shown, with a few words (`ownStatus`);
  * - the account's own note on a person (`personNotes`);
  * - the account's own name in a group (`ownNames`);
- * - what a group plans (`groupEvents`);
+ * - what a group plans (`groupEvents`), and planning something
+ *   (`makeEvents`);
  * - the posts of a forum's topic, and starting a thread (`startThreads`).
  *
  * The shapes are in `asideSchema.ts`, the views in `asideView.ts`.
@@ -22,12 +23,14 @@ import {
   type Aside,
   FoundTab,
   NoticeLevel,
+  type PlanFields,
   PlannedEvent,
   StatusKind,
 } from './asideSchema'
 import type { Model } from './main'
 import { Message } from './message'
 import { accountIdOf, can, canInChat } from './networks'
+import { defaultSchedule, scheduledUnix } from './sendOptions'
 import { TdMessage, accountCall, desktopFailure, lineFrom } from './telegram'
 import {
   TdTopic,
@@ -298,6 +301,29 @@ export const Come = Command.make(
     ),
 )
 
+export const MakePlan = Command.make(
+  'MakePlan',
+  {
+    args: {
+      ...ofChat,
+      title: Schema.String,
+      description: Schema.String,
+      place: Schema.String,
+      start: Schema.Number,
+      end: Schema.optional(Schema.Number),
+    },
+  },
+  ({ accountId, chatId, ...plan }) =>
+    Effect.tryPromise(() =>
+      accountCall(accountId, 'make_event', { chatId, plan }),
+    ).pipe(
+      Effect.match({
+        onSuccess: () => Message.MadePlan({ chatId }),
+        onFailure: failed,
+      }),
+    ),
+)
+
 export const LoadPosts = Command.make(
   'LoadPosts',
   { args: { ...ofChat, next: Schema.optional(Schema.String) } },
@@ -426,11 +452,40 @@ export const foundTabs = (
   ]
 }
 
+/** When a new event is; undefined while a date or a time is missing. */
+const planTimes = (
+  fields: PlanFields,
+): { readonly start: number; readonly end?: number } | undefined => {
+  const start = scheduledUnix(fields.date, fields.time)
+  if (start === undefined) {
+    return undefined
+  }
+  if (fields.endDate === '' && fields.endTime === '') {
+    return { start }
+  }
+  // An end with no day of its own is on the first one.
+  const end = scheduledUnix(fields.endDate || fields.date, fields.endTime)
+  return end === undefined ? undefined : { start, end }
+}
+
 /** What may be sent now: nothing twice, and nothing without its name. */
-export const canSubmit = (panel: Aside): boolean =>
-  panel.status === 'Loaded' &&
-  (panel._tag !== 'Thread' ||
-    (panel.name.trim() !== '' && (!panel.post || panel.text.trim() !== '')))
+export const canSubmit = (panel: Aside): boolean => {
+  if (panel.status !== 'Loaded') {
+    return false
+  }
+  switch (panel._tag) {
+    case 'Thread':
+      return (
+        panel.name.trim() !== '' && (!panel.post || panel.text.trim() !== '')
+      )
+    case 'NewPlan':
+      return (
+        panel.fields.name.trim() !== '' && planTimes(panel.fields) !== undefined
+      )
+    default:
+      return true
+  }
+}
 
 const submit = ($: Step, panel: Aside): Step => {
   switch (panel._tag) {
@@ -470,9 +525,39 @@ const submit = ($: Step, panel: Aside): Step => {
           text: panel.text.trim(),
         }),
       )
+    case 'NewPlan': {
+      const { name, about, place } = panel.fields
+      const times = planTimes(panel.fields)
+      return times === undefined
+        ? $
+        : $.run(
+            MakePlan.make({
+              accountId: panel.accountId,
+              chatId: panel.chatId,
+              title: name.trim(),
+              description: about.trim(),
+              place: place.trim(),
+              ...times,
+            }),
+          )
+    }
     default:
       return $
   }
+}
+
+/** The group's plans, read anew. */
+const openPlans = ($: Step, chatId: string): Step => {
+  const accountId = accountIdOf($.model, chatId)
+  const next = open($, {
+    _tag: 'Plans',
+    ...fresh(accountId),
+    chatId,
+    events: [],
+  })
+  return $.model.fixturePreview
+    ? next
+    : next.run(LoadPlans.make({ accountId, chatId }))
 }
 
 /** A forum's thread, opened under its name. */
@@ -736,18 +821,35 @@ export const asideUpdates = (steps: Steps) => ({
         ? { ...panel, ...loaded, text }
         : panel,
     ),
-  OpenedPlans: ($: Step, { chatId }: Of<'OpenedPlans'>): Step => {
-    const accountId = accountIdOf($.model, chatId)
-    const next = open($, {
-      _tag: 'Plans',
-      ...fresh(accountId),
+  OpenedPlans: ($: Step, { chatId }: Of<'OpenedPlans'>): Step =>
+    openPlans($, chatId),
+  OpenedNewPlan: ($: Step, { chatId }: Of<'OpenedNewPlan'>): Step =>
+    open($, {
+      _tag: 'NewPlan',
+      ...fresh(accountIdOf($.model, chatId)),
+      ...loaded,
       chatId,
-      events: [],
-    })
-    return $.model.fixturePreview
-      ? next
-      : next.run(LoadPlans.make({ accountId, chatId }))
-  },
+      fields: {
+        name: '',
+        place: '',
+        about: '',
+        ...defaultSchedule(new Date()),
+        endDate: '',
+        endTime: '',
+      },
+    }),
+  UpdatedPlanField: (
+    $: Step,
+    { field, value }: Of<'UpdatedPlanField'>,
+  ): Step =>
+    change($, 'NewPlan', panel => ({
+      ...panel,
+      fields: { ...panel.fields, [field]: value },
+      error: '',
+    })),
+  MadePlan: ($: Step, { chatId }: Of<'MadePlan'>): Step =>
+    // Closed meanwhile, the page stays where it is.
+    panelOf($.model, 'NewPlan') === undefined ? $ : openPlans($, chatId),
   LoadedPlans: ($: Step, { chatId, events }: Of<'LoadedPlans'>): Step =>
     change($, 'Plans', panel =>
       panel.chatId === chatId ? { ...panel, ...loaded, events } : panel,

@@ -52,6 +52,7 @@ pub const COMMANDS: &[&str] = &[
     "set_person_note",
     "group_events",
     "join_event",
+    "make_event",
     "start_thread",
     "hide_online",
     // Stories of one's own (`people.rs`).
@@ -677,6 +678,11 @@ async fn call(n: &dyn Network, command: &str, a: &Args<'_>) -> Result<Value> {
                 .join_event(&a.id()?, &a.chat()?, &a.text("event")?, a.req("come")?)
                 .await?,
         ),
+        "make_event" => json(
+            has(n.events(), v::MAKE_EVENTS)?
+                .make_event(&a.id()?, &a.chat()?, &a.req("plan")?)
+                .await?,
+        ),
         "start_thread" => json(
             has(n.forums(), v::START_THREADS)?
                 .start_thread(&a.id()?, &a.chat()?, &a.req("thread")?)
@@ -987,6 +993,7 @@ mod tests {
             "upload": {"kind": "photo", "name": "a.jpg", "data": ""},
             "kind": "mention",
             "story": "1",
+            "plan": {"title": "Lunch", "start": 1900000000},
             "new": {"text": "Hello", "audience": "contacts"},
             "prefix": "",
             "fileId": 1,

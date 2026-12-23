@@ -370,6 +370,12 @@ fn asking(question: String, options: Vec<String>, most: usize) -> wa::Message {
     } else {
         message.poll_creation_message = MessageField::some(poll);
     }
+    with_secret(message)
+}
+
+/// The message with a fresh secret, which the answers to it are encrypted
+/// with.
+pub(crate) fn with_secret(mut message: wa::Message) -> wa::Message {
     let mut context = wa::MessageContextInfo::default();
     context.message_secret = Some(rand::random::<[u8; 32]>().to_vec());
     message.message_context_info = MessageField::some(context);
@@ -394,18 +400,30 @@ impl WhatsApp {
     }
 
     pub async fn send_poll(&self, chat_id: &str, poll: &NewPoll) -> Result<Message, Error> {
-        self.inner.may_write(chat_id)?;
         let (question, options) = checked(poll)?;
+        let most = if poll.multiple { options.len() } else { 1 };
+        self.send_asking(chat_id, asking(question, options, most), "poll")
+            .await
+    }
+
+    /// Sends a message people answer, a poll or an event (`what`), and
+    /// remembers under which id it went out: the answers name it. Built
+    /// here: the library's own calls have no place for the timer.
+    pub(crate) async fn send_asking(
+        &self,
+        chat_id: &str,
+        message: wa::Message,
+        what: &str,
+    ) -> Result<Message, Error> {
+        self.inner.may_write(chat_id)?;
         let client = self.ready_client().await?;
         let jid = parse_chat(chat_id)?;
         let kind = ids::chat_kind(&jid, &self.inner.own().jids())
             .filter(|kind| *kind != ChatKind::Channel)
-            .ok_or_else(|| Error::Unsupported("no polls in this chat".into()))?;
-        let most = if poll.multiple { options.len() } else { 1 };
+            .ok_or_else(|| Error::Unsupported(format!("no {what}s in this chat")))?;
         let seconds = self.inner.timer_of(&client, chat_id, kind).await?;
         let author = self.poll_author(&client, &jid, kind).await?;
-        // Built here: the library's own call has no place for the timer.
-        let message = timers::put(asking(question, options, most), seconds)?;
+        let message = timers::put(message, seconds)?;
         let sent = client
             .send(SendRequest::new(&jid, message))
             .await
@@ -414,7 +432,7 @@ impl WhatsApp {
         let ack = self.inner.acks.wait(&id, ACK_WAIT).await;
         if let Some(code) = ack.as_ref().and_then(|ack| ack.refused.as_ref()) {
             return Err(Error::WhatsApp(format!(
-                "WhatsApp refused the poll (error {code})"
+                "WhatsApp refused the {what} (error {code})"
             )));
         }
         self.inner

@@ -18,7 +18,7 @@ use crm_chat_core::{
     ForwardTarget, FoundChat, FoundMessage, GifItem, GifPage, GroupRules, InviteLink, JoinAsk,
     Joined, LinkCard, LinkPreview, LinkRules, LinkTarget, LiveEvent, LivePoint, LiveShare,
     MediaKind, MemberFilter, MemberPage, MemberRight, Membership, Mentionable, Message,
-    MessageDetails, MessageEffect, NamedChats, NewLocation, NewPoll, NewStory, NewThread,
+    MessageDetails, MessageEffect, NamedChats, NewEvent, NewLocation, NewPoll, NewStory, NewThread,
     NotedPage, NoticeLevel, OwnDetails, OwnStatus, Passkey, PasswordChange, PasswordState, Person,
     PersonAction, PhotoPage, PlannedEvent, PostPage, Presence, PrivacyKey, PrivacyRule,
     PrivacySetting, Proxy, ProxyKind, ProxyList, PushAddress, ReactorPage, ReadBy, Receipt, Reply,
@@ -1259,6 +1259,12 @@ impl GroupEvents for Everything {
         Err(no())
     }
     async fn join_event(&self, _: &str, _: &str, _: &str, _: bool) -> Result<()> {
+        Err(no())
+    }
+    fn makes_events(&self) -> bool {
+        true
+    }
+    async fn make_event(&self, _: &str, _: &str, _: &NewEvent) -> Result<()> {
         Err(no())
     }
 }

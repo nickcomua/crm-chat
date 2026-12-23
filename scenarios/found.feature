@@ -71,3 +71,13 @@ Feature: What A finds again, and sets for itself
     Then A's name in the group "Test forum" is "A in tests"
     When A goes by "" in the group "Test forum"
     Then A's name in the group "Test forum" is ""
+
+  @needs:groupEvents @needs:makeEvents
+  Scenario: A plans something with a group, and says whether it comes
+    When A plans the event "Test supper" at "The old mill" in the group "Test group"
+    Then the group "Test group" plans "Test supper" at "The old mill"
+    And B finds "Test supper" among the plans of the group "Test group"
+    When A comes to "Test supper" in the group "Test group"
+    Then A is among those who come to "Test supper" in the group "Test group"
+    When A does not come to "Test supper" in the group "Test group"
+    Then A is not among those who come to "Test supper" in the group "Test group"

@@ -58,7 +58,7 @@ pub use extras::{
     MessageEffect,
 };
 pub use groups::{AdminRight, GroupRules, MemberRight, Role, WriteRule};
-pub use inbox::{NewThread, NotedMessage, NotedPage, PlannedEvent};
+pub use inbox::{NewEvent, NewThread, NotedMessage, NotedPage, PlannedEvent};
 pub use join::{InviteInfo, Joined, LinkTarget, Membership};
 pub use later::{Later, LaterChange, LaterFile, LaterSend, Reminder, Snooze, LATER_FILE};
 pub use link_preview::{LinkMedia, LinkPreview};

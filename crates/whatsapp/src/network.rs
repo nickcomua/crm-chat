@@ -34,18 +34,20 @@ use crm_chat_core::{
     ChatPreview, ChatProfile, ClearRule, Connection, Contact, ContactMatch, EditRule, Forward,
     ForwardTarget, FoundChat, FoundMessage, GroupRules, InviteLink, JoinAsk, Joined, LinkRules,
     LinkTarget, LiveEvent, MediaKind, MemberFilter, MemberPage, MemberRight, Membership,
-    Mentionable, Message, MessageActions, NewLocation, NewPoll, NewStory, NoticeGroup, Person,
-    PersonAction, PhotoPage, Presence, PrivacyKey, PrivacyRule, PrivacySetting, PushAddress,
-    ReadBy, Role, Roster, SendOptions, Sender, SharedCount, SharedKind, SharedPage, StickerItem,
-    StickerPack, StickerSpec, Story, StoryAudience, StoryAuthor, Upload, WriteRule,
+    Mentionable, Message, MessageActions, NewEvent, NewLocation, NewPoll, NewStory, NoticeGroup,
+    Person, PersonAction, PhotoPage, PlannedEvent, Presence, PrivacyKey, PrivacyRule,
+    PrivacySetting, PushAddress, ReadBy, Role, Roster, SendOptions, Sender, SharedCount,
+    SharedKind, SharedPage, StickerItem, StickerPack, StickerSpec, Story, StoryAudience,
+    StoryAuthor, Upload, WriteRule,
 };
 use crm_chat_network::{
     Albums, Archive, AutoDelete, BlockedList, Bots, ClearHistory, Contacts, DeleteChats,
-    DeletedMessages, Deletes, EditChat, Edits, Error, Forwards, GroupAdmin, GroupMembers,
-    InviteLinks, Joining, Jump, LinkCards, Listened, Locations, LoginInput, LoginKind, LoginMethod,
-    MarkUnread, Markup, MatchContacts, Members, MessagePins, Moderation, Mute, NamePeople, Network,
-    OnlineStatus, OwnBio, OwnPhotos, OwnStories, People, PinChats, Polls, Privacy, ProfilePhotos,
-    Profiles, Readers, Result, SavedMessages, Search, Stars, Stickers, Stories, Typing, WriteRules,
+    DeletedMessages, Deletes, EditChat, Edits, Error, Forwards, GroupAdmin, GroupEvents,
+    GroupMembers, InviteLinks, Joining, Jump, LinkCards, Listened, Locations, LoginInput,
+    LoginKind, LoginMethod, MarkUnread, Markup, MatchContacts, Members, MessagePins, Moderation,
+    Mute, NamePeople, Network, OnlineStatus, OwnBio, OwnPhotos, OwnStories, People, PinChats,
+    Polls, Privacy, ProfilePhotos, Profiles, Readers, Result, SavedMessages, Search, Stars,
+    Stickers, Stories, Typing, WriteRules,
 };
 
 use crate::page::{Accounts, MAX_UPLOAD_BYTES};
@@ -357,6 +359,10 @@ impl Network for Accounts {
     }
 
     fn link_cards(&self) -> Option<&dyn LinkCards> {
+        Some(self)
+    }
+
+    fn events(&self) -> Option<&dyn GroupEvents> {
         Some(self)
     }
 
@@ -755,6 +761,27 @@ impl OwnStories for Accounts {
 
     async fn story_viewers(&self, id: &str, story: &str) -> Result<ReadBy> {
         Ok(Accounts::story_viewers(self, id, story).await?)
+    }
+}
+
+/// WhatsApp's events are messages: the list is of those this device has.
+#[cfg_attr(not(target_os = "emscripten"), crm_chat_network::async_trait)]
+#[cfg_attr(target_os = "emscripten", crm_chat_network::async_trait(?Send))]
+impl GroupEvents for Accounts {
+    async fn group_events(&self, id: &str, chat_id: &str) -> Result<Vec<PlannedEvent>> {
+        Ok(Accounts::group_events(self, id, chat_id).await?)
+    }
+
+    async fn join_event(&self, id: &str, chat_id: &str, event: &str, come: bool) -> Result<()> {
+        Ok(Accounts::join_event(self, id, chat_id, event, come).await?)
+    }
+
+    fn makes_events(&self) -> bool {
+        true
+    }
+
+    async fn make_event(&self, id: &str, chat_id: &str, event: &NewEvent) -> Result<()> {
+        Ok(Accounts::make_event(self, id, chat_id, event).await?)
     }
 }
 
@@ -1549,6 +1576,8 @@ mod tests {
                 "suggestMentions",
                 "anyReaction",
                 "muteFor",
+                "groupEvents",
+                "makeEvents",
                 "privacy",
                 "blockedList",
                 "newChatTimer",

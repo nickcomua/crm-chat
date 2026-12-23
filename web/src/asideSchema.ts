@@ -43,6 +43,28 @@ export const PlannedEvent = Schema.Struct({
 })
 export type PlannedEvent = typeof PlannedEvent.Type
 
+/** A new event's fields as they are written; `end`: none is needed. */
+export const PlanFields = Schema.Struct({
+  name: Schema.String,
+  place: Schema.String,
+  about: Schema.String,
+  date: Schema.String,
+  time: Schema.String,
+  endDate: Schema.String,
+  endTime: Schema.String,
+})
+export type PlanFields = typeof PlanFields.Type
+
+const PlanField = Schema.Literals([
+  'name',
+  'place',
+  'about',
+  'date',
+  'time',
+  'endDate',
+  'endTime',
+])
+
 // `Busy`: what was chosen or written is on its way to the network.
 const shared = {
   accountId: Schema.String,
@@ -85,6 +107,12 @@ export const Aside = Schema.Union([
     ...shared,
     chatId: Schema.String,
     events: Schema.Array(PlannedEvent),
+  }),
+  // An event to make, from the group's plans.
+  Schema.TaggedStruct('NewPlan', {
+    ...shared,
+    chatId: Schema.String,
+    fields: PlanFields,
   }),
   // A forum topic that holds posts: `topicId` is its number.
   Schema.TaggedStruct('Posts', {
@@ -143,6 +171,9 @@ export const asideMessages = {
     events: Schema.Array(PlannedEvent),
   },
   ClickedCome: { event: Schema.String, come: Schema.Boolean },
+  OpenedNewPlan: { chatId: Schema.String },
+  UpdatedPlanField: { field: PlanField, value: Schema.String },
+  MadePlan: { chatId: Schema.String },
   OpenedPosts: { chatId: Schema.String, title: Schema.String },
   LoadedForumPosts: {
     chatId: Schema.String,

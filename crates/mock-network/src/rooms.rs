@@ -945,6 +945,7 @@ pub(crate) fn world_op(network: &MockNetwork, op: &str, body: &Value) -> Option<
     }
     let known = [
         "ask_to_join",
+        "plans",
         "views",
         "signs",
         "badge",
@@ -988,6 +989,10 @@ fn change(network: &MockNetwork, op: &str, body: &Value) -> Result<Value> {
         };
         let now = state.now();
         match op {
+            "plans" => {
+                let plans = state.plans(&key)?.iter();
+                return Ok(json!(plans.map(|plan| &plan.title).collect::<Vec<_>>()));
+            }
             "ask_to_join" => {
                 let ask = Ask {
                     user: arg_or(body, "user", C.to_owned())?,

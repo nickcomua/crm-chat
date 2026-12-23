@@ -8,10 +8,12 @@ import type {
   Aside,
   FoundTab,
   NoticeLevel,
+  PlanFields,
   PlannedEvent,
   StatusKind,
 } from './asideSchema'
 import { faceFor } from './chatFace'
+import { dateField, dateTimeRow, timeField } from './dateTimeRow'
 import { closeIcon } from './icons'
 import type { Model } from './main'
 import { Message } from './message'
@@ -455,7 +457,78 @@ const planned = (panel: Panel<'Plans'>, event: PlannedEvent, h: H) =>
       ),
     )
 
-const plans = (panel: Panel<'Plans'>, h: H) => [
+const planInput = (
+  panel: Panel<'NewPlan'>,
+  field: keyof PlanFields,
+  label: string,
+  h: H,
+) => {
+  const type =
+    field === 'date' || field === 'endDate'
+      ? 'date'
+      : field === 'time' || field === 'endTime'
+        ? 'time'
+        : 'text'
+  return h.input
+    .key(field)
+    .class(
+      type === 'date' ? dateField : type === 'time' ? timeField : fieldClass,
+    )
+    .attrs({
+      type,
+      'aria-label': label,
+      ...(type === 'text' ? { placeholder: label, maxlength: '100' } : {}),
+    })
+    .disabled(panel.status === 'Busy')
+    .value(panel.fields[field])
+    .on('input', ({ value }) => Message.UpdatedPlanField({ field, value }))
+}
+
+const newPlan = (panel: Panel<'NewPlan'>, h: H) => [
+  planInput(panel, 'name', 'Name of the event', h),
+  h.h3.key('starts').class(headingClass).children('Starts'),
+  h.div
+    .key('start')
+    .class(dateTimeRow)
+    .children(
+      planInput(panel, 'date', 'Start date', h),
+      planInput(panel, 'time', 'Start time', h),
+    ),
+  h.h3.key('ends').class(headingClass).children('Ends (may be empty)'),
+  h.div
+    .key('end')
+    .class(dateTimeRow)
+    .children(
+      planInput(panel, 'endDate', 'End date', h),
+      planInput(panel, 'endTime', 'End time', h),
+    ),
+  planInput(panel, 'place', 'Where (may be empty)', h),
+  h.textarea
+    .key('about')
+    .class(
+      `${fieldClass} max-h-[40dvh] min-h-[5rem] resize-none [field-sizing:content]`,
+    )
+    .attrs({
+      'aria-label': 'About the event',
+      placeholder: 'About (may be empty)',
+    })
+    .disabled(panel.status === 'Busy')
+    .value(panel.fields.about)
+    .on('input', ({ value }) =>
+      Message.UpdatedPlanField({ field: 'about', value }),
+    ),
+  buttons(panel, 'Create', h),
+]
+
+const plans = (model: Model, panel: Panel<'Plans'>, h: H) => [
+  canInChat(model, panel.chatId, 'makeEvents')
+    ? h.button
+        .key('new')
+        .class(`${linkClass} self-start`)
+        .attrs({ type: 'button' })
+        .on('click', Message.OpenedNewPlan({ chatId: panel.chatId }))
+        .children('New event')
+    : null,
   panel.events.length === 0
     ? panel.status === 'Loaded'
       ? h.div.key('none').children(empty('Nothing is planned', h))
@@ -540,6 +613,8 @@ const titleOf = (panel: Aside): string => {
       return `Your name in ${panel.title}`
     case 'Plans':
       return 'Events'
+    case 'NewPlan':
+      return 'New event'
     case 'Posts':
       return panel.title
     case 'Thread':
@@ -564,7 +639,9 @@ const contents = (
     case 'OwnName':
       return ownName(panel, h)
     case 'Plans':
-      return plans(panel, h)
+      return plans(model, panel, h)
+    case 'NewPlan':
+      return newPlan(panel, h)
     case 'Posts':
       return posts(panel, h)
     case 'Thread':

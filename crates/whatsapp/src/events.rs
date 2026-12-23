@@ -6,13 +6,17 @@
 //! kept where votes are, in a word each ([`GOING`], [`MAYBE`],
 //! [`NOT_GOING`]).
 
-use crm_chat_core::{ButtonDoes, Card, CardFact, CardKind, CardOpens, MessageButton};
+use crm_chat_core::{
+    ButtonDoes, Card, CardFact, CardKind, CardOpens, MessageButton, NewEvent, PlannedEvent,
+};
 use whatsapp_rust::proto_helpers::MessageExt;
 use whatsapp_rust::wacore::event::decrypt_event_response_with_secret;
 use whatsapp_rust::waproto::codec;
+use whatsapp_rust::waproto::protobuf::MessageField;
 use whatsapp_rust::waproto::whatsapp as wa;
 use whatsapp_rust::EventResponseType;
 
+use crate::page::{local, Accounts};
 use crate::store::{Db, MessageRow};
 use crate::view::{self, ME};
 use crate::{ids, parse_chat, polls, store_error, wa_error, Error, WhatsApp};
@@ -31,6 +35,16 @@ const ANSWERS: [(&str, &str, &str); 3] = [
 
 /// The most names a line has.
 const NAMES: usize = 12;
+
+/// How many of a chat's newest messages are looked through for events.
+const LOOKED_THROUGH: usize = 1000;
+
+/// How long an event with no end is listed once it began.
+const LASTS: i64 = 12 * 3600;
+
+/// WhatsApp's limits, as its apps have them.
+const TITLE_MAX: usize = 100;
+const ABOUT_MAX: usize = 2048;
 
 pub fn of(message: &wa::Message) -> Option<&wa::message::EventMessage> {
     message.get_base_message().event_message.as_option()
@@ -299,6 +313,121 @@ pub fn change(
     db.set_body(chat, target, &codec::message_to_vec(&body))
 }
 
+/// The events of a chat that are on or to come, soonest first: those among
+/// the newest messages this device has. WhatsApp keeps no list of them.
+fn planned(db: &Db<'_>, chat: &str, now: i64) -> rusqlite::Result<Vec<PlannedEvent>> {
+    let mut plans = Vec::new();
+    for row in db.page(chat, None, LOOKED_THROUGH)? {
+        if row.deleted {
+            continue;
+        }
+        let body = codec::message_decode(&row.body).unwrap_or_default();
+        let Some(event) = of(&body) else {
+            continue;
+        };
+        let Some(start) = seconds(event.start_time) else {
+            continue;
+        };
+        let end = seconds(event.end_time);
+        if over(event, now) || end.unwrap_or(start + LASTS) <= now {
+            continue;
+        }
+        let answers = db.votes(chat, &row.id)?;
+        let comes = |said: &[String]| said.iter().any(|said| said == GOING);
+        let coming = answers.iter().filter(|(_, said)| comes(said)).count();
+        plans.push(PlannedEvent {
+            id: row.id,
+            title: title(event).to_owned(),
+            description: written(event.description.as_ref())
+                .unwrap_or_default()
+                .to_owned(),
+            place: place(event).unwrap_or_default(),
+            start: i32::try_from(start).unwrap_or(i32::MAX),
+            end: end.and_then(|end| i32::try_from(end).ok()),
+            on: start <= now,
+            coming: i32::try_from(coming).unwrap_or(i32::MAX),
+            mine: answers.iter().any(|(who, said)| who == ME && comes(said)),
+        });
+    }
+    plans.sort_by_key(|plan| plan.start);
+    Ok(plans)
+}
+
+/// A new event's message, or why WhatsApp would not take it.
+fn asking(new: &NewEvent, now: i64) -> Result<wa::Message, Error> {
+    let no = |why: String| Err(Error::Unsupported(why));
+    let (name, about) = (new.title.trim(), new.description.trim());
+    if name.is_empty() || name.chars().count() > TITLE_MAX {
+        return no(format!("An event's name has 1 to {TITLE_MAX} characters"));
+    }
+    if about.chars().count() > ABOUT_MAX {
+        return no(format!(
+            "An event's description has at most {ABOUT_MAX} characters"
+        ));
+    }
+    if i64::from(new.start) <= now {
+        return no("An event starts later than now".into());
+    }
+    if new.end.is_some_and(|end| end <= new.start) {
+        return no("An event ends after it starts".into());
+    }
+    let mut event = wa::message::EventMessage::default();
+    event.is_canceled = Some(false);
+    event.name = Some(name.to_owned());
+    event.description = Some(about.to_owned()).filter(|about| !about.is_empty());
+    event.start_time = Some(new.start.into());
+    event.end_time = new.end.map(i64::from);
+    event.extra_guests_allowed = Some(false);
+    let at = new.place.trim();
+    if !at.is_empty() {
+        let mut place = wa::message::LocationMessage::default();
+        place.name = Some(at.to_owned());
+        event.location = MessageField::some(place);
+    }
+    let mut message = wa::Message::default();
+    message.event_message = MessageField::some(event);
+    Ok(polls::with_secret(message))
+}
+
+impl Accounts {
+    pub async fn group_events(&self, id: &str, chat_id: &str) -> Result<Vec<PlannedEvent>, String> {
+        let live = self.live(id).await?;
+        let chat = local(id, chat_id)?;
+        let store = &live.whatsapp.inner.store;
+        store
+            .read(|db| planned(db, chat, view::now()))
+            .map_err(|error| error.to_string())
+    }
+
+    /// Says the account comes, or that it cannot.
+    pub async fn join_event(
+        &self,
+        id: &str,
+        chat_id: &str,
+        event: &str,
+        come: bool,
+    ) -> Result<(), String> {
+        let live = self.live(id).await?;
+        let answer = if come { GOING } else { NOT_GOING };
+        live.whatsapp
+            .press_button(local(id, chat_id)?, event, answer)
+            .await
+            .map(|_| ())
+            .map_err(|error| error.to_string())
+    }
+
+    pub async fn make_event(&self, id: &str, chat_id: &str, new: &NewEvent) -> Result<(), String> {
+        let live = self.live(id).await?;
+        let chat = local(id, chat_id)?;
+        let message = asking(new, view::now()).map_err(|error| error.to_string())?;
+        live.whatsapp
+            .send_asking(chat, message, "event")
+            .await
+            .map(|_| ())
+            .map_err(|error| error.to_string())
+    }
+}
+
 impl WhatsApp {
     /// Answers an event, in place of an older answer. The people of the
     /// chat see it.
@@ -358,7 +487,6 @@ mod tests {
     use crate::store::Store;
     use crate::{ChatKind, Receipt};
     use whatsapp_rust::wacore::event::encrypt_event_response_with_secret;
-    use whatsapp_rust::waproto::protobuf::MessageField;
 
     const CHAT: &str = "15552223333@s.whatsapp.net";
     const ME_JID: &str = "15550001111@s.whatsapp.net";
@@ -482,6 +610,54 @@ mod tests {
                 let card = shown.about.unwrap();
                 assert_eq!(fact(&card, "Now").as_deref(), Some("Cancelled"));
                 assert!(!change(db, CHAT, "E1", &wa::Message::default())?);
+                Ok(())
+            })
+            .unwrap();
+    }
+
+    #[test]
+    fn a_new_event_is_listed_until_it_is_over() {
+        let new = NewEvent {
+            title: " Supper ".into(),
+            place: "The old mill".into(),
+            start: 2_000,
+            ..NewEvent::default()
+        };
+        let body = asking(&new, 1_000).unwrap();
+        assert_eq!(polls::secret(&body).map(<[u8]>::len), Some(32));
+        assert!(asking(&new, 2_000).is_err(), "it began");
+        for wrong in [
+            NewEvent {
+                end: Some(1_900),
+                ..new.clone()
+            },
+            NewEvent {
+                title: " ".into(),
+                ..new.clone()
+            },
+        ] {
+            assert!(asking(&wrong, 1_000).is_err());
+        }
+        Store::memory()
+            .write(|db| {
+                db.ensure_chat(CHAT, ChatKind::Dialog)?;
+                db.insert_message(&row(&body))?;
+                db.set_vote(CHAT, "E1", ME, &[GOING.to_owned()], 1)?;
+                let plans = planned(db, CHAT, 1_000)?;
+                assert_eq!(
+                    plans,
+                    [PlannedEvent {
+                        id: "E1".into(),
+                        title: "Supper".into(),
+                        place: "The old mill".into(),
+                        start: 2_000,
+                        coming: 1,
+                        mine: true,
+                        ..PlannedEvent::default()
+                    }]
+                );
+                assert!(planned(db, CHAT, 2_000)?[0].on);
+                assert!(planned(db, CHAT, 2_000 + LASTS)?.is_empty());
                 Ok(())
             })
             .unwrap();

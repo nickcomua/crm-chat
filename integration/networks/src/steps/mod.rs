@@ -1700,6 +1700,31 @@ fn table() -> Vec<Binding> {
         ),
         bind!("A mutes {chat} for an hour", found::mutes_an_hour),
         bind!(
+            "A plans the event {text} at {text} in the group {text}",
+            found::plans
+        ),
+        bind!("the group {text} plans {text} at {text}", found::is_planned),
+        bind!(
+            "B finds {text} among the plans of the group {text}",
+            found::b_finds_plan
+        ),
+        bind!("A comes to {text} in the group {text}", found::comes, true),
+        bind!(
+            "A does not come to {text} in the group {text}",
+            found::comes,
+            false
+        ),
+        bind!(
+            "A is among those who come to {text} in the group {text}",
+            found::is_coming,
+            true
+        ),
+        bind!(
+            "A is not among those who come to {text} in the group {text}",
+            found::is_coming,
+            false
+        ),
+        bind!(
             "A is to be shown as {text} with the words {text}",
             found::sets_status
         ),
