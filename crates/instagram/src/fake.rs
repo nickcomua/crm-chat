@@ -604,7 +604,7 @@ impl Instagram {
                         text: text.as_str().unwrap_or_default().to_owned(),
                         at_ms: world.clock_ms,
                         mine: true,
-                        more: Value::Null,
+                        more: chats::sent_with(&variables),
                     };
                     if let Some(kept) = world.threads.iter_mut().find(|t| t.id == chat) {
                         if !kept.lines.iter().any(|kept| kept.id == id) {
@@ -613,6 +613,11 @@ impl Instagram {
                     }
                     let data = json!({"xig_direct_text_send_with_slide_messaging_response":
                         {"message_id": id, "timestamp_ms": world.clock_ms.to_string()}});
+                    return (200, String::new(), json!({ "data": data }).to_string());
+                }
+                n if n == crate::api::SEND_MEDIA.name => {
+                    let data = json!({"xig_direct_media_send_with_slide_messaging_response":
+                        world.send_file(&variables)});
                     return (200, String::new(), json!({ "data": data }).to_string());
                 }
                 _ if world.chat_call(&name, &variables) => {}

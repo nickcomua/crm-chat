@@ -638,6 +638,9 @@ pub struct SlideMessage {
     pub sender: Option<Sender>,
     #[serde(default)]
     pub is_pinned: Option<bool>,
+    /// Sent on from another chat. Whose it was is not said.
+    #[serde(default)]
+    pub igd_is_forwarded: Option<bool>,
 }
 
 impl SlideMessage {

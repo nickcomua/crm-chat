@@ -141,6 +141,7 @@
       "deleteForAll",
       "edit",
       "files",
+      "forward",
       "ghost",
       "groupAdmin",
       "groupMembers",

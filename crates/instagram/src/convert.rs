@@ -316,6 +316,7 @@ fn animated_from(animated: &api::AnimatedMedia) -> Option<Media> {
         mime: mime.to_owned(),
         size: 0,
         waveform: Vec::new(),
+        attachment: String::new(),
     })
 }
 
@@ -394,6 +395,7 @@ fn media_from(content: &api::Content) -> Vec<Media> {
                     .iter()
                     .map(|v| (v.clamp(0.0, 1.0) * 255.0).round() as u8)
                     .collect(),
+                attachment: a.attachment_fbid.clone().unwrap_or_default(),
             })
         })
         .collect()
@@ -530,6 +532,7 @@ pub fn message_from(message: &api::SlideMessage, chat_id: &str, people: &mut Peo
         client_id: message.offline_threading_id.clone(),
         unsupported: unsupported(message),
         service: told.map(|text| ServiceEvent::Note { text }),
+        forwarded: message.igd_is_forwarded == Some(true),
     }
 }
 

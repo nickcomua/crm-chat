@@ -1,8 +1,8 @@
 //! What Instagram offers in a chat, behind the network contract: pinned
-//! messages.
+//! messages, and messages sent on.
 
-use crm_chat_core::{Message, SharedPage};
-use crm_chat_network::{MessagePins, Result};
+use crm_chat_core::{Forward, ForwardTarget, Message, SharedPage};
+use crm_chat_network::{Error, Forwards, MessagePins, Result};
 
 use crate::page::Accounts;
 
@@ -42,5 +42,33 @@ impl MessagePins for Accounts {
 
     fn many_pins(&self) -> bool {
         true
+    }
+}
+
+/// As Instagram's own "Forward": the message is marked, not whose it was.
+#[cfg_attr(not(target_os = "emscripten"), crm_chat_network::async_trait)]
+#[cfg_attr(target_os = "emscripten", crm_chat_network::async_trait(?Send))]
+impl Forwards for Accounts {
+    async fn forward_messages(
+        &self,
+        id: &str,
+        from_chat_id: &str,
+        message_ids: &[String],
+        to_chat_id: &str,
+    ) -> Result<Vec<Message>> {
+        let sent = Accounts::forward_messages(self, id, from_chat_id, message_ids, to_chat_id);
+        Ok(sent.await?)
+    }
+
+    async fn forwards_itself(&self, id: &str, chat_id: &str, message_id: &str) -> Result<bool> {
+        Ok(Accounts::forwards_itself(self, id, chat_id, message_id).await?)
+    }
+
+    async fn forward_target(&self, _: &str, _: &Forward) -> Result<ForwardTarget> {
+        Err(Error::new("Instagram does not say where this came from."))
+    }
+
+    fn names_origin(&self) -> bool {
+        false
     }
 }

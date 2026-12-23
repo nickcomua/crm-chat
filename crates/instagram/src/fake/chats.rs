@@ -36,6 +36,19 @@ pub fn sender(pk: &str) -> Value {
     json!({"id": interop(pk), "igid": pk, "user_dict": user(pk)})
 }
 
+/// What a sent message has beyond its text: that it was sent on.
+pub(super) fn sent_with(variables: &Value) -> Value {
+    json!({"igd_is_forwarded": !variables["forwarded_from_thread_id"].is_null()})
+}
+
+/// A message's fields for a photo.
+pub fn photo(file: &str) -> Value {
+    json!({"content_type": "IMAGES", "text_body": null, "content": {
+        "__typename": "SlideMessageImageContent", "attachments": [{
+            "attachment_fbid": file, "preview_width": 4, "preview_height": 3,
+            "attachment_cdn_url": format!("https://cdn.example/{file}.jpg?sig=1")}]}})
+}
+
 impl Thread {
     /// What the group and the pins add to the thread's node.
     pub(super) fn enrich(&self, node: &mut Value) {
@@ -113,6 +126,24 @@ impl Instagram {
 }
 
 impl World {
+    /// Sends a file into a chat; the answer names the message.
+    pub(super) fn send_file(&mut self, variables: &Value) -> Value {
+        let text = |key: &str| variables[key].as_str().unwrap_or_default().to_owned();
+        self.clock_ms += 1_000;
+        let id = format!("mid.{}", text("offline_threading_id"));
+        let mut more = photo(&text("attachment_fbid"));
+        more["igd_is_forwarded"] = sent_with(variables)["igd_is_forwarded"].clone();
+        let line = super::Line {
+            id: id.clone(),
+            text: String::new(),
+            at_ms: self.clock_ms,
+            mine: true,
+            more,
+        };
+        self.thread(&text("thread_id")).lines.push(line);
+        json!({"message_id": id, "timestamp_ms": self.clock_ms.to_string()})
+    }
+
     /// Does what a call of `api::chats` asks; false for any other call.
     pub(super) fn chat_call(&mut self, name: &str, variables: &Value) -> bool {
         use crate::api::chats as api;

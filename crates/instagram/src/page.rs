@@ -49,7 +49,7 @@ use crm_chat_network::kept_texts::KeptTexts;
 use crm_chat_network::outbox::{Attempt, Outbox};
 use crm_chat_network::pace::{self, Clock, Pacer};
 
-use crate::client::offline_threading_id;
+use crate::client::{offline_threading_id, Outgoing};
 use crate::model::{self, Chat, ChatKind, Media, MediaKind, Message, Reaction, Share};
 use crate::resume::{Older, Position};
 use crate::store::write_private;
@@ -391,6 +391,8 @@ struct Live {
     parts: Mutex<HashMap<String, usize>>,
     /// The lines among them that tell what happened in the chat.
     lines: Mutex<HashSet<String>>,
+    /// What each of them is sent on as.
+    bodies: Mutex<HashMap<String, chats::Body>>,
     /// Each chat's pinned messages, once the chat was read.
     pins: Mutex<HashMap<String, Vec<chats::Pin>>>,
     /// Held while a chat's newest messages are read, so that its pins,
@@ -815,6 +817,7 @@ impl Live {
             mine: Mutex::default(),
             parts: Mutex::new(HashMap::new()),
             lines: Mutex::default(),
+            bodies: Mutex::default(),
             pins: Mutex::default(),
             reading: tokio::sync::Mutex::default(),
             shares: Mutex::new(HashMap::new()),
@@ -1148,6 +1151,7 @@ impl Live {
         if message.service.is_some() {
             lock(&self.lines).insert(message.id.clone());
         }
+        lock(&self.bodies).insert(message.id.clone(), chats::Body::of(message));
         let count = message.media.len().max(1);
         lock(&self.parts).insert(message.id.clone(), count);
         let (sender, reply) = {
@@ -1178,6 +1182,8 @@ impl Live {
             edited: message.edited,
             album,
             service: message.service.clone(),
+            // Instagram says that it was sent on, and not whose it was.
+            forward: message.forwarded.then(core::Forward::default),
             ..core::Message::default()
         };
         if message.media.is_empty() {
@@ -1410,6 +1416,7 @@ impl Live {
                 text,
             } => {
                 self.pin_edited(&chat_id, &message_id);
+                self.body_edited(&message_id, &text);
                 vec![core::LiveEvent::Edited {
                     chat_id: namespaced(&id, &chat_id),
                     message_id,
@@ -2082,10 +2089,11 @@ impl Accounts {
                 Err(error) => return Err(error),
             };
             if let Some(client) = client {
-                let sent = client
-                    .send_text_as(&otid, chat, text, reply_to.map(base_id))
-                    .await;
-                match sent {
+                let written = Outgoing {
+                    reply_to: reply_to.map(base_id),
+                    ..Outgoing::text(text)
+                };
+                match client.send_text_as(&otid, chat, &written).await {
                     Ok(message_id) => return Ok(live.sent(&message_id, text, reply_to)),
                     Err(Error::Http(_)) => {}
                     Err(error) => return Err(shown(error)),
@@ -2447,6 +2455,7 @@ impl Accounts {
         let client = live.client()?;
         client.edit(thread, message, text).await.map_err(shown)?;
         live.pin_edited(thread, message);
+        live.body_edited(message, text);
         let page = client
             .history(thread, None, HISTORY_LIMIT)
             .await
@@ -2786,10 +2795,11 @@ impl Live {
                     }
                     Err(_) => return Attempt::Unreached,
                 };
-                let sent = client
-                    .send_text_as(&otid, &chat, &text, reply_to.as_deref().map(base_id))
-                    .await;
-                match sent {
+                let written = Outgoing {
+                    reply_to: reply_to.as_deref().map(base_id),
+                    ..Outgoing::text(&text)
+                };
+                match client.send_text_as(&otid, &chat, &written).await {
                     Ok(message_id) => {
                         Attempt::Sent(Box::new(live.sent(&message_id, &text, reply_to.as_deref())))
                     }
@@ -2813,6 +2823,7 @@ impl Live {
         let date = now();
         lock(&self.times).insert(message_id.to_owned(), date);
         lock(&self.mine).insert(message_id.to_owned(), !text.is_empty());
+        lock(&self.bodies).insert(message_id.to_owned(), chats::Body::written(text));
         let me = self.me();
         let name = lock(&self.overview).title();
         core::Message {
@@ -2871,6 +2882,7 @@ mod tests {
             mime: "image/jpeg".into(),
             size: 0,
             waveform: Vec::new(),
+            attachment: String::new(),
         }
     }
 
@@ -2879,17 +2891,9 @@ mod tests {
             id: id.into(),
             chat_id: chat.into(),
             sender: "2002".into(),
-            outgoing: false,
-            text: String::new(),
             date: 1_797_000_000,
             media,
-            share: None,
-            reply: None,
-            reactions: Vec::new(),
-            edited: false,
-            client_id: None,
-            unsupported: None,
-            service: None,
+            ..Message::default()
         }
     }
 

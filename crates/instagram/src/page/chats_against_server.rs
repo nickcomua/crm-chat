@@ -219,3 +219,53 @@ async fn someone_is_blocked_and_unblocked() {
     assert_eq!(asked, json!({"target_user_id": "5000"}));
     over(root, accounts).await;
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_text_and_a_photo_are_sent_on_marked_and_a_sticker_is_not() {
+    let (root, server, accounts) = with_a_group().await;
+    server.say("1000", "pass it on", false);
+    server.message("1000", "5000", chats::photo("77"));
+    server.message(
+        "1000",
+        "5000",
+        json!({"text_body": null, "content": {"__typename": "SlideMessageStoreStickerContent",
+            "preview_url": "https://cdn.example/s.webp?sig=1"}}),
+    );
+    let page = accounts.messages("acc", "acc:1000", None).await.unwrap();
+    let ids: Vec<String> = page.iter().rev().map(|m| m.id.clone()).collect();
+    let [sticker, photo, text, ..] = &ids[..] else {
+        panic!("three messages");
+    };
+    for (message, itself) in [(sticker, false), (photo, true), (text, true)] {
+        let said = accounts.forwards_itself("acc", "acc:1000", message).await;
+        assert_eq!(said, Ok(itself), "{message}");
+    }
+    server.calls();
+    let sent = accounts
+        .forward_messages(
+            "acc",
+            "acc:1000",
+            &[text.clone(), photo.clone()],
+            "acc:1001",
+        )
+        .await
+        .unwrap();
+    assert_eq!(sent.len(), 2);
+    assert!(sent.iter().all(|message| message.forward.is_some()));
+    assert_eq!(sent[0].text, "pass it on");
+    assert!(sent[1].media.is_some(), "with its file");
+    let calls = server.calls();
+    assert_eq!(calls.len(), 2);
+    for (_, asked) in &calls {
+        assert_eq!(asked["forwarded_from_thread_id"], "legacy-1000");
+        assert_eq!(asked["is_forwarded_from_own_message"], false);
+    }
+    assert_eq!(calls[1].1["attachment_fbid"], "77");
+    let there = accounts.messages("acc", "acc:1001", None).await.unwrap();
+    let marked = there.iter().filter(|message| message.forward.is_some());
+    assert_eq!(marked.count(), 2);
+    // What is written here is not marked.
+    let own = accounts.send_message("acc", "acc:1001", "mine", None).await;
+    assert!(own.unwrap().forward.is_none());
+    over(root, accounts).await;
+}

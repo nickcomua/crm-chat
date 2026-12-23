@@ -175,6 +175,10 @@ pub struct Media {
     pub size: u64,
     /// A voice message's loudness over time, 0–255 per sample.
     pub waveform: Vec<u8>,
+    /// Instagram's id of the file, by which it is sent on; "" when it gave
+    /// none.
+    #[serde(default)]
+    pub attachment: String,
 }
 
 /// What a message shares: a reel, post, story, profile or web link, shown
@@ -212,7 +216,7 @@ pub struct Reaction {
     pub senders: Vec<String>,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Message {
     pub id: String,
     pub chat_id: String,
@@ -238,6 +242,9 @@ pub struct Message {
     /// the group"): `text` has the same words.
     #[serde(default)]
     pub service: Option<ServiceEvent>,
+    /// Sent on from another chat.
+    #[serde(default)]
+    pub forwarded: bool,
 }
 
 /// A page of a chat's history, newest first; `cursor` fetches older

@@ -181,6 +181,34 @@ impl Upload {
     }
 }
 
+/// The chat a message is sent on from.
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct Origin<'a> {
+    /// The thread's long legacy id.
+    pub thread: &'a str,
+    /// The message was this account's.
+    pub own: bool,
+}
+
+/// A text to send.
+#[derive(Debug, Clone, Default)]
+pub(crate) struct Outgoing<'a> {
+    pub text: &'a str,
+    /// The message it answers.
+    pub reply_to: Option<&'a str>,
+    /// Where it is sent on from.
+    pub from: Option<Origin<'a>>,
+}
+
+impl<'a> Outgoing<'a> {
+    pub fn text(text: &'a str) -> Self {
+        Self {
+            text,
+            ..Self::default()
+        }
+    }
+}
+
 fn empty_connection<T>() -> api::Connection<T> {
     api::Connection {
         edges: Vec::new(),
@@ -812,7 +840,7 @@ impl Client {
     }
 
     /// A thread's long legacy id, read from the thread when not known yet.
-    async fn legacy_id(&self, chat_id: &str) -> Result<String, Error> {
+    pub(crate) async fn legacy_id(&self, chat_id: &str) -> Result<String, Error> {
         let known = || {
             self.threads
                 .lock()
@@ -998,7 +1026,11 @@ impl Client {
         text: &str,
         reply_to: Option<&str>,
     ) -> Result<String, Error> {
-        self.send_text_as(&offline_threading_id(), chat_id, text, reply_to)
+        let text = Outgoing {
+            reply_to,
+            ..Outgoing::text(text)
+        };
+        self.send_text_as(&offline_threading_id(), chat_id, &text)
             .await
     }
 
@@ -1009,8 +1041,7 @@ impl Client {
         &self,
         otid: &str,
         chat_id: &str,
-        text: &str,
-        reply_to: Option<&str>,
+        text: &Outgoing<'_>,
     ) -> Result<String, Error> {
         self.show(chat_id);
         let data: api::SendTextData = self
@@ -1022,16 +1053,16 @@ impl Client {
                     recipient_igids: None,
                     replied_to_client_context: None,
                     replied_to_item_id: None,
-                    reply_to_message_id: reply_to,
+                    reply_to_message_id: text.reply_to,
                     sampled: None,
                     text: api::SensitiveString {
-                        sensitive_string_value: text,
+                        sensitive_string_value: text.text,
                     },
                     mentions: Vec::new(),
                     mentioned_user_ids: Vec::new(),
                     commands: None,
-                    forwarded_from_thread_id: None,
-                    is_forwarded_from_own_message: None,
+                    forwarded_from_thread_id: text.from.map(|from| from.thread),
+                    is_forwarded_from_own_message: text.from.map(|from| from.own),
                     send_attribution: "direct_thread",
                 },
             )
@@ -1180,17 +1211,29 @@ impl Client {
         reply_to: Option<&str>,
     ) -> Result<String, Error> {
         let media = self.upload(upload).await?;
+        self.send_attachment(chat_id, &media, reply_to, None).await
+    }
+
+    /// Sends a file Instagram has: one just uploaded, or one of a message
+    /// that is sent on (`from`).
+    pub(crate) async fn send_attachment(
+        &self,
+        chat_id: &str,
+        media: &str,
+        reply_to: Option<&str>,
+        from: Option<Origin<'_>>,
+    ) -> Result<String, Error> {
         let otid = offline_threading_id();
         let data: api::SendMediaData = self
             .graphql(
                 api::SEND_MEDIA,
                 &api::SendMediaVariables {
-                    attachment_fbid: &media,
+                    attachment_fbid: media,
                     thread_id: chat_id,
                     offline_threading_id: &otid,
                     reply_to_message_id: reply_to,
-                    forwarded_from_thread_id: None,
-                    is_forwarded_from_own_message: None,
+                    forwarded_from_thread_id: from.map(|from| from.thread),
+                    is_forwarded_from_own_message: from.map(|from| from.own),
                 },
             )
             .await?;

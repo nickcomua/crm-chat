@@ -131,7 +131,7 @@ were not looked at.
 | I8 | Send stickers and GIFs | A panel | None | protocol: sticker call; GIF search unknown | `Stickers`, [T1] | M | none | B |
 | I9 | Groups: rename, picture, people, admins | All | Make and leave. The rename call is in our client, without a button | protocol: all calls seen | `GroupAdmin`, [L] | M | adding strangers | B |
 | I10 | Block a person | Yes | **Built** (`page/people.rs`): blocked and unblocked from their card. No list of who is blocked: the website's call for it is not known | protocol: block and unblock calls | `People` | S | none | B |
-| I11 | Forward a message | Yes | None | sending again: ours. A real forward: the field is known | `Forwards` | S | many forwards look like spam | B |
+| I11 | Forward a message | Yes | **Built** (`page/chats.rs`): a text or a file is sent on as Instagram's own forward, and marked; what it has no file id for (stickers, cards) goes as a new message | sending again: ours. A real forward: the field is known | `Forwards` | S | many forwards look like spam | B |
 | I12 | Several photos in one message | Yes | Shown when received; sent one by one | unknown for the website | `Albums` | M | none | B |
 | I13 | "Active now" | Yes | None | unknown; public clients do not have it either | `OnlineStatus` | M | guessing | B |
 | I14 | Post a story | Photo, video, text | Seeing (unseen), answering, liking | unknown | `Stories`, extended | L | posting by unofficial apps is watched closely | C |
