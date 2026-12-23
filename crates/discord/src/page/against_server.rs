@@ -745,7 +745,7 @@ fn in_ghost_mode_nothing_is_told() {
 #[test]
 fn refused_at_the_edge_nothing_more_is_asked_until_it_connects_again() {
     block_on(async {
-        let root = saved_account("refused").await;
+        let root = saved_account("refused-at-the-edge").await;
         let (gateway, now) = (Gateway::new().await, Arc::new(AtomicI64::new(1_000)));
         let accounts = gateway.accounts(&root, &now);
         let rt = open(&accounts).await;

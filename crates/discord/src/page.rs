@@ -39,6 +39,7 @@ use sha2::{Digest, Sha256};
 use tokio::sync::{Notify, RwLock};
 use twilight_model::channel::message::Embed;
 
+use crate::files::write_whole;
 use crate::model::{self as dmodel, guess_mime};
 use crate::refused::why_not_loaded;
 use crate::server::right;
@@ -1927,14 +1928,26 @@ impl AccountRuntime {
     }
 
     async fn clear_draft(&self, target: &ResolvedTarget) {
-        let drafts = {
+        let cleared = {
             let mut inner = self.inner.lock().expect("discord account lock");
-            let cleared = inner.drafts.remove(&target.draft_key).is_some();
-            cleared.then(|| inner.drafts.clone())
+            inner.drafts.remove(&target.draft_key).is_some()
         };
-        if let Some(drafts) = drafts {
-            let _ = save_drafts(&self.dir, &drafts).await;
+        if cleared {
+            let _ = self.save_drafts().await;
         }
+    }
+
+    /// Writes the drafts as they are once the writers before are done.
+    async fn save_drafts(&self) -> Result<(), String> {
+        let failed = |err: std::io::Error| format!("save drafts: {err}");
+        tokio::fs::create_dir_all(&self.dir).await.map_err(failed)?;
+        let drafts = async {
+            let inner = self.inner.lock().expect("discord account lock");
+            Some(serde_json::to_vec(&inner.drafts).expect("drafts serialize"))
+        };
+        write_whole(&self.dir.join(DRAFTS_FILE), drafts)
+            .await
+            .map_err(failed)
     }
 
     /// Keeps a text until Discord can be reached, and sends it then.
@@ -2721,13 +2734,9 @@ async fn load_chats(dir: &Path) -> Vec<dmodel::ChatPreview> {
 
 async fn save_chats(dir: &Path, chats: &[dmodel::ChatPreview]) -> Result<(), String> {
     let data = serde_json::to_vec(chats).map_err(|err| format!("encode chats: {err}"))?;
-    let tmp = dir.join(format!("{CHATS_FILE}.tmp"));
-    tokio::fs::write(&tmp, data)
+    write_whole(&dir.join(CHATS_FILE), async { Some(data) })
         .await
-        .map_err(|err| format!("write chats: {err}"))?;
-    tokio::fs::rename(&tmp, dir.join(CHATS_FILE))
-        .await
-        .map_err(|err| format!("rename chats: {err}"))
+        .map_err(|err| format!("write chats: {err}"))
 }
 
 async fn load_unread(dir: &Path) -> HashMap<String, UnreadCount> {
@@ -2739,13 +2748,9 @@ async fn load_unread(dir: &Path) -> HashMap<String, UnreadCount> {
 
 async fn save_unread(dir: &Path, unread: &HashMap<String, UnreadCount>) -> Result<(), String> {
     let data = serde_json::to_vec(unread).map_err(|err| format!("encode unread counts: {err}"))?;
-    let tmp = dir.join(format!("{UNREAD_FILE}.tmp"));
-    tokio::fs::write(&tmp, data)
+    write_whole(&dir.join(UNREAD_FILE), async { Some(data) })
         .await
-        .map_err(|err| format!("write unread counts: {err}"))?;
-    tokio::fs::rename(&tmp, dir.join(UNREAD_FILE))
-        .await
-        .map_err(|err| format!("rename unread counts: {err}"))
+        .map_err(|err| format!("write unread counts: {err}"))
 }
 
 async fn load_drafts(dir: &Path) -> BTreeMap<String, String> {
@@ -2754,22 +2759,6 @@ async fn load_drafts(dir: &Path) -> BTreeMap<String, String> {
         return BTreeMap::new();
     };
     serde_json::from_slice(&bytes).unwrap_or_default()
-}
-
-async fn save_drafts(dir: &Path, drafts: &BTreeMap<String, String>) -> Result<(), String> {
-    tokio::fs::create_dir_all(dir)
-        .await
-        .map_err(|err| format!("save drafts: {err}"))?;
-    let path = dir.join(DRAFTS_FILE);
-    let tmp = dir.join(format!("{DRAFTS_FILE}.tmp"));
-    let data = serde_json::to_vec(drafts).map_err(|err| format!("encode drafts: {err}"))?;
-    tokio::fs::write(&tmp, data)
-        .await
-        .map_err(|err| format!("write drafts: {err}"))?;
-    tokio::fs::rename(&tmp, &path)
-        .await
-        .map_err(|err| format!("rename drafts: {err}"))?;
-    Ok(())
 }
 
 /// Unpacks Telegram's 5-bit packed base64 voice waveform into Discord's
@@ -4056,16 +4045,15 @@ impl Accounts {
     pub async fn set_draft(&self, id: &str, chat_id: &str, text: &str) -> Result<(), String> {
         let rt = self.active(id).await?;
         let target = rt.resolve_target(chat_id)?;
-        let snapshot = {
+        {
             let mut inner = rt.inner.lock().expect("discord account lock");
             if text.trim().is_empty() {
                 inner.drafts.remove(&target.draft_key);
             } else {
                 inner.drafts.insert(target.draft_key, text.to_owned());
             }
-            inner.drafts.clone()
-        };
-        save_drafts(&rt.dir, &snapshot).await
+        }
+        rt.save_drafts().await
     }
 
     /// Typing (and what Discord shows as typing: recording, uploading);

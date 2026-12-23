@@ -182,6 +182,11 @@ impl RestClient {
         self.session.lock().await.clone()
     }
 
+    /// Saves the session as it is now in `store`.
+    pub(crate) async fn keep_session(&self, store: &SessionStore) -> Result<()> {
+        store.save_newest(self.session_snapshot()).await
+    }
+
     /// Replaces the stored session (e.g., after token rotation or build-number refresh).
     pub async fn set_session(&self, session: Session) {
         *self.fallback_build_number.lock().await = session.client_build_number;

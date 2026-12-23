@@ -1,12 +1,14 @@
 //! Account session persistence in a caller-supplied directory (never inside the repo).
 
 use std::collections::BTreeMap;
+use std::future::Future;
 use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use serde::{Deserialize, Serialize};
 
 use crate::error::{Error, Result};
+use crate::files;
 use crate::properties::{HeartbeatSession, WebIdentity, FALLBACK_CLIENT_BUILD_NUMBER};
 
 pub(crate) const SESSION_FILE: &str = "session.json";
@@ -232,6 +234,13 @@ impl SessionStore {
 
     /// Atomically saves the session to disk with restricted file permissions (`0600` on Unix).
     pub async fn save(&self, session: &Session) -> Result<()> {
+        self.save_newest(async { Some(session.clone()) }).await
+    }
+
+    /// [`save`](Self::save) of the session as it is once the savers before
+    /// are done, so that an older one never takes the place of a renewed
+    /// token.
+    pub async fn save_newest(&self, session: impl Future<Output = Option<Session>>) -> Result<()> {
         tokio::fs::create_dir_all(&self.dir)
             .await
             .map_err(|err| Error::Storage(format!("create {}: {err}", self.dir.display())))?;
@@ -243,31 +252,14 @@ impl SessionStore {
                 tokio::fs::set_permissions(&self.dir, std::fs::Permissions::from_mode(0o700)).await;
         }
 
-        let bytes = serde_json::to_vec_pretty(session)
-            .map_err(|err| Error::Storage(format!("encode session: {err}")))?;
-        let tmp = self.dir.join(format!("{SESSION_FILE}.tmp"));
-        tokio::fs::write(&tmp, &bytes)
+        let path = self.session_path();
+        let bytes = async {
+            let session = session.await?;
+            Some(serde_json::to_vec_pretty(&session).expect("a session serializes"))
+        };
+        files::write_whole(&path, bytes)
             .await
-            .map_err(|err| Error::Storage(format!("write {}: {err}", tmp.display())))?;
-
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::PermissionsExt;
-            tokio::fs::set_permissions(&tmp, std::fs::Permissions::from_mode(0o600))
-                .await
-                .map_err(|err| Error::Storage(format!("chmod 0600 {}: {err}", tmp.display())))?;
-        }
-
-        let target = self.session_path();
-        tokio::fs::rename(&tmp, &target).await.map_err(|err| {
-            Error::Storage(format!(
-                "rename {} -> {}: {err}",
-                tmp.display(),
-                target.display()
-            ))
-        })?;
-
-        Ok(())
+            .map_err(|err| Error::Storage(format!("save {}: {err}", path.display())))
     }
 
     /// Removes the stored session file, if present.
@@ -330,6 +322,39 @@ mod tests {
 
         store.clear().await.unwrap();
         assert!(store.load().await.unwrap().is_none());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// Marking chats read and the Gateway renewing the token save at once.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+    async fn a_renewed_token_outlives_saves_from_another_side() {
+        let dir = std::env::temp_dir().join(format!(
+            "crm-chat-discord-session-sides-{}",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&dir);
+        let store = SessionStore::new(&dir);
+        let session = Session::new("t0".into(), "1".into(), "ann".into(), None, None, 1);
+        let rest = crate::rest::RestClient::with_session(session).unwrap();
+        for round in 1..=20 {
+            let token = format!("t{round}");
+            let savers: Vec<_> = (0..8)
+                .map(|at| {
+                    let (rest, store, token) = (rest.clone(), store.clone(), token.clone());
+                    tokio::spawn(async move {
+                        if at == 4 {
+                            rest.update_session(|session| session.token = token).await;
+                        }
+                        rest.keep_session(&store).await
+                    })
+                })
+                .collect();
+            for saver in savers {
+                saver.await.unwrap().expect("saved");
+            }
+            let kept = store.load().await.unwrap().expect("a session");
+            assert_eq!(kept.token, token);
+        }
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

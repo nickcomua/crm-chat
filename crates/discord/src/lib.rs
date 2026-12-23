@@ -20,6 +20,7 @@ pub mod bots;
 pub mod client;
 pub mod embeds;
 pub mod error;
+mod files;
 pub mod gateway;
 pub mod gifs;
 pub mod inbox;
