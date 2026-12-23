@@ -7,6 +7,8 @@
  */
 import * as Schema from 'effect/Schema'
 
+import { SendHow } from './sendHow'
+
 /** One picked file. `url`: an object URL of a photo, a video or a song's
  *  cover, else ''. `song`: what a music file's tags say. */
 export const SendItem = Schema.Struct({
@@ -26,6 +28,7 @@ export const SendPreviewState = Schema.Option(
     chatId: Schema.String,
     items: Schema.Array(SendItem),
     caption: Schema.String,
+    how: SendHow,
   }),
 )
 
@@ -34,6 +37,7 @@ export const sendPreviewMessages = {
   // The picked files' pictures are ready to show.
   OpenedSendPreview: { chatId: Schema.String, items: Schema.Array(SendItem) },
   UpdatedSendCaption: { value: Schema.String },
+  ChoseSendHow: { how: SendHow },
   ClickedRemoveSendItem: { key: Schema.Number },
   ClosedSendPreview: {},
   ClickedSendFiles: {},

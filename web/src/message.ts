@@ -22,19 +22,25 @@ import {
   StoredFace,
 } from './chatFace'
 import { cloneMessages } from './cloneLoginSchema'
+import { finderMessages } from './finderSchema'
 import { joinMessages } from './joinLink'
 import { Snooze, laterMessages } from './laterState'
 import { libraryMessages } from './library'
+import { linkCardMessages } from './linkCardSchema'
 import { linkMediaMessages } from './linkMedia'
 import { LoginMethod } from './login'
 import { messageInfoMessages } from './messageInfo'
 import { Network, ReportedFeatures } from './networks'
 import { outgoingKey } from './outgoingSchema'
+import { extrasMessages } from './extrasSchema'
 import { ownBioMessages } from './ownBioSchema'
 import { ownPhotoMessages } from './ownPhotosSchema'
 import { peopleMessages } from './people'
+import { pinMessages } from './pinsSchema'
 import { contactMessages, placesMessages } from './places'
 import { pollMessages } from './poll'
+import { replaceMediaMessages } from './replaceMediaSchema'
+import { rosterMessages } from './rosterSchema'
 import { scheduleMessages } from './scheduled'
 import { sendPreviewMessages } from './sendPreview'
 import { storyMessages } from './storySchema'
@@ -122,6 +128,13 @@ export const Message = UiSchema.TaggedEnum({
   ...ownPhotoMessages,
   // The account's own bio (ownBioSchema.ts).
   ...ownBioMessages,
+  // Bots, checklists, effects and long posts (extrasSchema.ts).
+  ...extrasMessages,
+  ...linkCardMessages,
+  ...pinMessages,
+  ...rosterMessages,
+  ...finderMessages,
+  ...replaceMediaMessages,
   // What goes through the phone's carrier (carriageSchema.ts).
   ...carriageMessages,
   // A long bio in a chat's profile: all of it, or its first lines.

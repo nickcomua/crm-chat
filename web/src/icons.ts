@@ -300,6 +300,15 @@ export const unpinIcon = <Message>(h: Html.H<Message>) =>
 export const unreadIcon = <Message>(h: Html.H<Message>) =>
   strokeIcon(h, 'M4 6.5h16v11H4zM4 7l8 6 8-6')
 
+export const readIcon = <Message>(h: Html.H<Message>) =>
+  strokeIcon(h, 'M3 12.5l4 4 8.5-9M11 15.5l1 1 8.5-9')
+
+export const dayIcon = <Message>(h: Html.H<Message>) =>
+  strokeIcon(h, 'M5 6h14v14H5zM5 10h14M9 3.5V7M15 3.5V7M9 14h2v2H9z')
+
+export const filterIcon = <Message>(h: Html.H<Message>) =>
+  strokeIcon(h, 'M4 7h16M7 12h10M10 17h4')
+
 export const closeIcon = <Message>(h: Html.H<Message>) =>
   strokeIcon(h, 'M6 6l12 12M18 6 6 18')
 

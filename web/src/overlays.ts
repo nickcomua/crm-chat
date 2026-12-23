@@ -33,15 +33,18 @@ import {
   bookmarkIcon,
   closeIcon,
   copyIcon,
+  dayIcon,
   downIcon,
   downloadIcon,
   editIcon,
+  filterIcon,
   forwardIcon,
   ghostIcon,
   infoIcon,
   moonIcon,
   musicIcon,
   pinIcon,
+  readIcon,
   replyIcon,
   searchIcon,
   selectIcon,
@@ -322,15 +325,56 @@ export const messageMenu = (model: Model, h: Html.H<Message>) => {
               h,
             )
           : null,
+        loaded?.canReplace === true && line.deleted !== true
+          ? // A label around a hidden file input opens the shell's picker.
+            h.label
+              .key('replace')
+              .class(menuItemClass)
+              .children(
+                h.span
+                  .class('flex shrink-0 text-tg-muted')
+                  .children(editIcon(h)),
+                h.span.children(
+                  line.media?.kind === 'document'
+                    ? 'Replace the file'
+                    : 'Replace the photo or video',
+                ),
+                h.input
+                  .class('sr-only')
+                  .attrs({
+                    type: 'file',
+                    'aria-label': 'Replace the file',
+                    ...(line.media?.kind === 'document'
+                      ? {}
+                      : { accept: 'image/*,video/*' }),
+                  })
+                  .on('change', ({ files }) =>
+                    Message.ChoseReplacement({ chatId, messageId, files }),
+                  ),
+              )
+          : null,
+        loaded?.canSeeReaders === true && line.deleted !== true
+          ? item(
+              readIcon(h),
+              'Who read it',
+              Message.ClickedRoster({
+                of: { chatId, messageId, title: 'Read by' },
+              }),
+              h,
+            )
+          : null,
         loaded?.canPin === true && line.deleted !== true
           ? item(
               line.pinned === true ? unpinIcon(h) : pinIcon(h),
               line.pinned === true ? 'Unpin' : 'Pin',
-              Message.ClickedPinMessage({
-                chatId,
-                messageId,
-                pinned: line.pinned !== true,
-              }),
+              // Whether members are told is asked first (pins.ts).
+              line.pinned !== true && canInChat(model, chatId, 'pinNotice')
+                ? Message.AskedPin({ chatId, messageId })
+                : Message.ClickedPinMessage({
+                    chatId,
+                    messageId,
+                    pinned: line.pinned !== true,
+                  }),
               h,
             )
           : null,
@@ -1353,41 +1397,6 @@ const previewText = (line: ChatLine): string => {
 
 export { previewText }
 
-/** The chat's pinned message under its header; a tap goes there. */
-export const pinnedBar = (model: Model, chat: Chat, h: Html.H<Message>) => {
-  const line = model.pinnedBar[chat.id]
-  if (line?.id === undefined) {
-    return null
-  }
-  return h.button
-    .class(
-      'tg-pinned-bar relative z-20 mx-auto mt-1 flex w-[calc(100%-1rem)] max-w-(--tg-column) cursor-pointer items-center gap-2 rounded-xl border-0 bg-tg-panel px-3 py-1.5 text-left text-tg-text shadow-tg-edge md:w-[calc(100%-2rem)]',
-    )
-    .attrs({
-      type: 'button',
-      'aria-label': `Pinned message: ${previewText(line)}`,
-      'data-no-swipe': '',
-    })
-    .on(
-      'click',
-      Message.ClickedPinnedBar({ chatId: chat.id, messageId: line.id }),
-    )
-    .children(
-      h.span.class('h-8 w-[2px] shrink-0 rounded bg-tg-primary'),
-      h.span
-        .class('min-w-0 flex-1')
-        .children(
-          h.span
-            .class('block text-[13px] font-semibold text-tg-primary')
-            .children('Pinned message'),
-          h.span
-            .class('block truncate text-[14px]')
-            .children(...emojiText(previewText(line), h)),
-        ),
-      h.span.class('flex shrink-0 text-tg-muted').children(pinIcon(h)),
-    )
-}
-
 export const ChatSearchField = Html.ref('ChatSearchField', 'input')
 
 /** Search in the open chat: the query, where the results are, up and down. */
@@ -1454,6 +1463,33 @@ export const chatSearchBar = (model: Model, chat: Chat, h: Html.H<Message>) => {
         .class('shrink-0 px-1 text-[13px] text-tg-muted tabular-nums')
         .attr('role', 'status')
         .children(count),
+      // A day to go to (finder.ts).
+      canInChat(model, chat.id, 'jumpToDate')
+        ? h.label
+            .key('day')
+            .class(
+              'relative flex size-8 shrink-0 cursor-pointer items-center justify-center overflow-hidden rounded-full text-tg-muted hover:bg-tg-hover',
+            )
+            .children(
+              dayIcon(h),
+              h.input
+                .class('tg-day-input absolute inset-0 cursor-pointer opacity-0')
+                .attrs({ type: 'date', 'aria-label': 'Go to a day' })
+                .on('change', ({ value }) =>
+                  Message.ChoseDay({ chatId: chat.id, value }),
+                ),
+            )
+        : null,
+      canInChat(model, chat.id, 'searchFilters')
+        ? h.button
+            .key('filters')
+            .class(
+              'flex size-8 shrink-0 cursor-pointer items-center justify-center rounded-full border-0 bg-transparent text-tg-muted hover:bg-tg-hover',
+            )
+            .attrs({ type: 'button', 'aria-label': 'More search options' })
+            .on('click', Message.ClickedFinder({ chatId: chat.id }))
+            .children(filterIcon(h))
+        : null,
       h.button
         .class(
           'flex size-8 shrink-0 cursor-pointer items-center justify-center rounded-full border-0 bg-transparent text-tg-muted hover:bg-tg-hover disabled:opacity-40',

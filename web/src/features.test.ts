@@ -10,6 +10,7 @@ import { Locator, Story } from 'effect/ui/testing'
 import { expect, test, vi } from 'vitest'
 
 import { PlayAudio } from './audioPlayer'
+import { LoadBots } from './botCalls'
 import { type ChatLine, LiveEvent, type StoredFace } from './chatFace'
 import {
   CancelFirstMessage,
@@ -46,6 +47,7 @@ import {
   StoreRecentEmoji,
   StoreSettings,
 } from './commands'
+import { FindReactionEffect } from './effects'
 import { EmojiField } from './emojiField'
 import { ForwardAcross, WatchForward } from './forward'
 import { SwipeGestures } from './gestures'
@@ -72,6 +74,7 @@ import {
 import { NowPlaying } from './nowPlaying'
 import { LookAtOutgoing } from './outgoing'
 import { LoadPersonOfChat } from './people'
+import { LoadPins } from './pins'
 import { adjacentTrack } from './player'
 import { RecordButton } from './recordButton'
 import { PlayRoundVideo } from './roundVideo'
@@ -553,7 +556,7 @@ test('a refused reaction is taken back', () => {
         reactions: [],
         error: 'REACTION_INVALID',
       }),
-    )
+    ).resolve(FindReactionEffect, quiet)
     expect(reactions()).toEqual([])
   }).pipe(Effect.scoped, Effect.runSync)
 })
@@ -597,7 +600,9 @@ test('selected messages forward to the chat picked, which opens', () => {
         ],
         failed: [],
       }),
-    ).resolve(WatchForward, Message.GotForwardStage({ job: 'f1' }))
+    )
+      .resolve(WatchForward, Message.GotForwardStage({ job: 'f1' }))
+      .resolve(LoadBots, quiet)
     // It shows in the chat it opened: nothing more to say.
     expect(s.model.forwards).toEqual([])
     expect(s.model.notice).toBe('')
@@ -638,7 +643,9 @@ test('a found message opens its chat on the history around it', () => {
         oldestId: '6291456',
         newest: false,
       }),
-    ).resolve(MarkRead, quiet)
+    )
+      .resolve(LoadBots, quiet)
+      .resolve(MarkRead, quiet)
     const team = s.model.faces.find(item => item.id === 'a:2')
     expect(team?.newer).toBe('Idle')
     expect(Option.getOrUndefined(s.model.jump)?.messageId).toBe('7340032')
@@ -691,7 +698,9 @@ test('back at the newest messages, a page asked further up joins nothing', () =>
       s.model.faces
         .find(item => item.id === 'a:2')
         ?.lines.map(item => item.text)
-    s.resolve(LoadAround, around).resolve(MarkRead, quiet)
+    s.resolve(LoadAround, around)
+      .resolve(LoadBots, quiet)
+      .resolve(MarkRead, quiet)
     // Pages both ways are on their way when the thread leaves for the end.
     s.send(Message.ScrolledThreadEnd({ id: 'a:2' }))
       .keepPending(LoadNewer)
@@ -913,6 +922,7 @@ test('a Saved Messages copy\'s "Forwarded from" opens the sender\'s chat when th
     expect(Option.getOrUndefined(s.model.maybeOpenChatId)).toBe('a:12')
     expect(pendingArgs(s, 'LoadAround')).toEqual([])
     s.resolve(LoadPresence, quiet)
+      .resolve(LoadBots, quiet)
       .resolve(
         LoadHistory,
         Message.LoadedHistory({ id: 'a:12', lines: [line('9437184', 'hey')] }),
@@ -976,6 +986,7 @@ test('ghost mode sends no read receipts and is kept', () => {
       )
     // Without ghost mode the newest messages would be marked read here.
     expect(pendingArgs(s, 'MarkRead')).toEqual([])
+    s.resolve(LoadBots, quiet)
   }).pipe(Effect.scoped, Effect.runSync)
 })
 
@@ -1738,6 +1749,7 @@ test('custom emoji are asked for once and drawn from their stickers', () => {
     ])
     // Asked once: an edit with the same emoji asks nothing more.
     s.resolve(MarkRead, quiet)
+      .resolve(LoadBots, quiet)
       .resolve(LoadFile, Message.LoadedFile({ key: 'a:10', url: 'blob:still' }))
       .resolve(LoadFile, Message.LoadedFile({ key: 'a:9', url: 'blob:tgs' }))
       .send(
@@ -2746,6 +2758,7 @@ test('a pinned message shows in its bar and can be unpinned', () => {
       }),
     )
     expect(s.model.pinnedBar['a:1']?.id).toBe('2097152')
+    s.resolve(LoadPins, Message.LoadedPins({ chatId: 'a:1', lines: [] }))
     // Unpinned elsewhere: the bar asks Telegram which is pinned now.
     s.send(
       Message.ReceivedLive({
@@ -2758,7 +2771,9 @@ test('a pinned message shows in its bar and can be unpinned', () => {
           }),
         ],
       }),
-    ).resolve(LoadPinned, Message.LoadedPinned({ chatId: 'a:1' }))
+    )
+      .resolve(LoadPinned, Message.LoadedPinned({ chatId: 'a:1' }))
+      .resolve(LoadPins, Message.LoadedPins({ chatId: 'a:1', lines: [] }))
     expect(s.model.pinnedBar['a:1']).toBeUndefined()
   }).pipe(Effect.scoped, Effect.runSync)
 })

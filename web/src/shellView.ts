@@ -10,6 +10,13 @@ import { activityLabel } from './activity'
 import { oneRowEach, rowFace, rowGhostReads, sameRow } from './addressBookState'
 import { mergedPeople, networkSwitch } from './addressBookView'
 import { attachButton } from './attachMenu'
+import {
+  botKeyboard,
+  commandList,
+  composerBotButtons,
+  keyboardHint,
+  startBar,
+} from './bots'
 import { buildLabel } from './build'
 import {
   carriageMark,
@@ -64,6 +71,7 @@ import {
 } from './icons'
 import { joinBar, joinable, requestsButton, requestsList } from './join'
 import { dueRow, isSnoozed } from './later'
+import { linkCardBar } from './linkCard'
 import type { Model } from './main'
 import { avatar } from './mediaView'
 import { Message } from './message'
@@ -88,12 +96,12 @@ import {
   composerBar,
   composerPanel,
   connectionStatus,
-  pinnedBar,
   previewText,
   selectionHeader,
 } from './overlays'
 import { groupAccounts } from './people'
 import { networkSearch } from './peopleView'
+import { pinnedBar } from './pins'
 import { sharingBar, sharingList } from './placesView'
 import { playerSlot } from './player'
 import { canCreatePoll, pollIcon } from './pollView'
@@ -1789,10 +1797,22 @@ export const chatShell = (model: Model, h: Html.H<Message>) => {
                       closed ||
                       joinable(model, chat.id)
                       ? null
+                      : slot('commands', commandList(model, chat, h)),
+                    chat.kind === 'Channel' ||
+                      closed ||
+                      joinable(model, chat.id)
+                      ? null
                       : slot('composer-bar', composerBar(model, chat, h)),
+                    chat.kind === 'Channel' ||
+                      closed ||
+                      joinable(model, chat.id)
+                      ? null
+                      : slot('link-card', linkCardBar(model, chat, h)),
                     // A group or channel the account is not in: Join takes
                     // the composer's place (join.ts).
                     joinBar(model, chat, h) ??
+                      // A bot not started yet: Start (bots.ts).
+                      startBar(model, chat, composerRowClass, composerClass, h) ??
                       (closed
                         ? h.div
                             .key('composer')
@@ -1842,9 +1862,9 @@ export const chatShell = (model: Model, h: Html.H<Message>) => {
                                             tabindex: '0',
                                             'aria-label': 'Message',
                                             'aria-multiline': 'true',
-                                            'data-placeholder': composerHint(
-                                              face.carriage,
-                                            ),
+                                            'data-placeholder':
+                                              keyboardHint(model, chat) ??
+                                              composerHint(face.carriage),
                                             enterkeyhint: 'send',
                                           })
                                           .onMount(
@@ -1870,6 +1890,7 @@ export const chatShell = (model: Model, h: Html.H<Message>) => {
                                               ),
                                             ),
                                           ),
+                                        ...composerBotButtons(model, chat, h),
                                         iconButton(
                                           'Emoji',
                                           model.composerTool === 'Emoji',
@@ -1919,6 +1940,7 @@ export const chatShell = (model: Model, h: Html.H<Message>) => {
                       joinable(model, chat.id)
                       ? null
                       : slot('composer-panel', composerPanel(model, h)),
+                    slot('bot-keyboard', botKeyboard(model, chat, h)),
                   )
               )
             },

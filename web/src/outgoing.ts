@@ -97,6 +97,8 @@ type Picked = {
   readonly waveform?: ReadonlyArray<number> | undefined
   readonly side?: number | undefined
   readonly still?: Blob | undefined
+  readonly covered?: boolean | undefined
+  readonly timer?: number | undefined
 }
 
 /** The message a file is on its way as. */
@@ -122,8 +124,11 @@ const lineOf = (
     mime: picked.file.type,
     size: picked.file.size,
     caption: picked.caption,
-    secret: false,
-    spoiler: false,
+    secret: picked.timer !== undefined,
+    spoiler: picked.covered === true,
+    ...(picked.timer === undefined
+      ? {}
+      : { destruct: { after: picked.timer, left: 0 } }),
     ...(picked.waveform === undefined ? {} : { waveform: picked.waveform }),
   }
   const answered =
@@ -260,6 +265,7 @@ export const sendFiles = (
     file,
     kind: kindForFile(file),
     caption: index === 0 ? args.caption : '',
+    covered: args.covered,
     ...(index === 0 ? { replyTo: args.replyTo } : {}),
   }))
   const lines = picked.map((item, index) =>

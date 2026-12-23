@@ -224,31 +224,6 @@ export const ReportedFeatures = Schema.Struct({
 })
 export type ReportedFeatures = typeof ReportedFeatures.Type
 
-/** On the trait and the mock, and not yet in crates/telegram. */
-const comingToTelegram: ReadonlyArray<Feature> = [
-  'replaceMedia',
-  'hideForwardSender',
-  'hideForwardCaption',
-  'manyPins',
-  'pinNotice',
-  'searchFilters',
-  'publicPosts',
-  'jumpToDate',
-  'openPolls',
-  'pollPhotos',
-  'bots',
-  'readBy',
-  'linkCard',
-  'linkCardLayout',
-  'checklists',
-  'messageEffects',
-  'articles',
-  'mediaCover',
-  'viewOnce',
-  'mediaTimer',
-  'dice',
-]
-
 /**
  * What each network has, until the shell reports it from the network's trait.
  * Telegram has everything the page does. The others start with nothing past
@@ -261,8 +236,7 @@ const ownFeatures: Readonly<Record<Network, ReadonlyArray<Feature>>> = {
   telegram: every.filter(
     feature =>
       feature !== 'requests' &&
-      feature !== 'carrierTexts' &&
-      !comingToTelegram.includes(feature),
+      feature !== 'carrierTexts',
   ),
   // WhatsApp: voice messages (Opus in Ogg, as the page records them),
   // "Message yourself" as Saved Messages, muting, pinning, archiving and

@@ -4,6 +4,7 @@ import { HtmlLocator, HtmlScene } from 'effect/ui/html/testing'
 import { Locator } from 'effect/ui/testing'
 import { expect, test } from 'vitest'
 
+import { LoadBots } from './botCalls'
 import { EmojiField } from './emojiField'
 import { SwipeGestures } from './gestures'
 import {
@@ -118,6 +119,7 @@ test('opening a chat loads its message history', () => {
       .expect(HtmlLocator.role('status', { name: 'Loading messages' }))
       .toExist()
       .resolve(LoadPresence, Message.CompletedQuietly())
+      .resolve(LoadBots, Message.CompletedQuietly())
       .resolve(
         LoadHistory,
         Message.LoadedHistory({

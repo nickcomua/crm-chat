@@ -14,6 +14,7 @@ import { Command, type Component } from 'effect/ui'
 import type { Html } from 'effect/ui/html'
 
 import {
+  ForwardHow,
   type ForwardRun,
   type ForwardStage,
   forwardAcross,
@@ -26,7 +27,7 @@ import { checkIcon, closeIcon, networkIcon } from './icons'
 import type { Model } from './main'
 import { avatar } from './mediaView'
 import { Message } from './message'
-import { accountOfChat, networkName, showsBadges } from './networks'
+import { accountOfChat, canInChat, networkName, showsBadges } from './networks'
 import { byOrder, dialogBackdrop, dialogClass, primaryButton } from './overlays'
 import { emojiText } from './richText'
 import { desktopFailure, lineFrom, showable } from './telegram'
@@ -53,10 +54,11 @@ export const ForwardAcross = Command.make(
       from: Place,
       to: Place,
       lines: Schema.Array(ChatLine),
+      how: ForwardHow,
     },
   },
-  ({ job, from, to, lines }) =>
-    Effect.tryPromise(() => forwardAcross(job, from, to, lines)).pipe(
+  ({ job, from, to, lines, how }) =>
+    Effect.tryPromise(() => forwardAcross(job, from, to, lines, how)).pipe(
       Effect.match({
         onSuccess: ({ sent, failed }) =>
           Message.FinishedForward({
@@ -109,7 +111,7 @@ const send = (
   if (Option.isNone(model.forward) || chatIds.length === 0) {
     return $
   }
-  const { fromChatId, messageIds, text } = model.forward.value
+  const { fromChatId, messageIds, text, how } = model.forward.value
   const closed = $.evolve({
     forward: Option.none(),
     selection: Option.none(),
@@ -147,6 +149,7 @@ const send = (
               target.chats.find(chat => chat.id === chatId)?.title ??
               networkName[target.network],
             lines,
+            how,
             state: 'Sending',
             failed: [],
           },
@@ -170,6 +173,7 @@ const start = (run: ForwardRun) => [
     from: run.from,
     to: run.to,
     lines: run.lines,
+    how: run.how,
   }),
   WatchForward.make({ job: run.job }),
 ]
@@ -212,6 +216,11 @@ export const forwardHandlers = (steps: ForwardSteps) => ({
             : [...current.picked, chatId],
         })),
     }),
+  ChoseForwardHow: ($: Step, { how }: Of<'ChoseForwardHow'>): Step =>
+    $.evolve({
+      forward: forward =>
+        Option.map(forward, current => ({ ...current, how })),
+    }),
   ChoseForwardChat: ($: Step, { chatId }: Of<'ChoseForwardChat'>): Step =>
     send($, [chatId], steps),
   ClickedForwardPicked: ($: Step): Step =>
@@ -250,6 +259,8 @@ export const forwardHandlers = (steps: ForwardSteps) => ({
     return settle(
       runWith(shown, job, known => ({
         ...known,
+        // The words ahead went when anything did: not again with the rest.
+        how: sent.length === 0 ? known.how : { ...known.how, comment: '' },
         state: failed.length === 0 ? 'Sent' : 'Failed',
         failed,
       })),
@@ -280,6 +291,68 @@ export const forwardHandlers = (steps: ForwardSteps) => ({
   DismissedForward: ($: Step, { job }: Of<'DismissedForward'>): Step =>
     settle($.evolve({ forwards: runs => runs.filter(run => run.job !== job) })),
 })
+
+/** What may be chosen for the messages picked: whose they were matters only
+ *  where the network says so, captions only where there are some. */
+const choices = (model: Model, h: Html.H<Message>) => {
+  if (Option.isNone(model.forward) || model.forward.value.text !== undefined) {
+    return null
+  }
+  const { fromChatId, messageIds, how } = model.forward.value
+  const picked = new Set(messageIds)
+  const captions = model.faces
+    .find(known => known.id === fromChatId)
+    ?.lines.some(
+      line =>
+        line.id !== undefined &&
+        picked.has(line.id) &&
+        line.media !== undefined &&
+        line.media.caption !== '',
+    )
+  const check = (label: string, on: boolean, next: Partial<ForwardHow>) =>
+    h.label
+      .key(label)
+      .class('flex cursor-pointer items-center gap-2 py-0.5 text-[14px]')
+      .children(
+        h.input
+          .attrs({ type: 'checkbox' })
+          .class('size-[1.1rem] accent-[var(--tg-primary)]')
+          .prop('checked', on)
+          .on('change', Message.ChoseForwardHow({ how: { ...how, ...next } })),
+        label,
+      )
+  return h.div
+    .class('flex flex-col border-t border-tg-border px-3 py-2')
+    .children(
+      canInChat(model, fromChatId, 'hideForwardSender')
+        ? check('Hide the sender', how.hideSender, {
+            hideSender: !how.hideSender,
+            // The words stay only with whose they are.
+            hideCaption: false,
+          })
+        : null,
+      captions === true
+        ? check('Leave out captions', how.hideCaption, {
+            hideSender: how.hideSender || !how.hideCaption,
+            hideCaption: !how.hideCaption,
+          })
+        : null,
+      h.input
+        .key('comment')
+        .class(
+          'mt-1 rounded-xl border-2 border-transparent bg-tg-hover px-3 py-[0.4rem] text-[15px] text-tg-text outline-none placeholder:text-tg-muted focus:border-tg-primary pointer-coarse:text-[16px]',
+        )
+        .attrs({
+          type: 'text',
+          placeholder: 'Add a comment',
+          'aria-label': 'Comment',
+        })
+        .value(how.comment)
+        .on('input', ({ value }) =>
+          Message.ChoseForwardHow({ how: { ...how, comment: value } }),
+        ),
+    )
+}
 
 /** Rows drawn at most: a search finds the rest. */
 const MOST_ROWS = 200
@@ -440,6 +513,7 @@ export const forwardPicker = (model: Model, h: Html.H<Message>) => {
                     )
                 })),
           ),
+        choices(model, h),
         several
           ? h.div.class('border-t border-tg-border p-2').children(
               h.button

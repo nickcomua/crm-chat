@@ -3,6 +3,7 @@ import { UiStruct } from 'effect/ui'
 import { Story } from 'effect/ui/testing'
 import { afterEach, describe, expect, test } from 'vitest'
 
+import { LoadBots } from './botCalls'
 import {
   CloseChatNotifications,
   DisablePush,
@@ -175,6 +176,7 @@ describe('while notifications are on', () => {
       ])
       s.resolve(CloseChatNotifications, quiet)
         .resolve(LoadPresence, quiet)
+        .resolve(LoadBots, Message.CompletedQuietly())
         .resolve(LoadHistory, Message.FailedHistory({ id: 'ann:7' }))
     }).pipe(Effect.scoped, Effect.runSync)
   })
@@ -184,7 +186,7 @@ describe('while notifications are on', () => {
       const s = yield* Story.make(App, {})
       s.given(signedIn(false)).send(Message.ClickedChat({ id: 'ann:7' }))
       expect(argsOf(s, 'CloseChatNotifications')).toEqual([])
-      s.resolve(LoadPresence, quiet).resolve(
+      s.resolve(LoadPresence, quiet).resolve(LoadBots, Message.CompletedQuietly()).resolve(
         LoadHistory,
         Message.FailedHistory({ id: 'ann:7' }),
       )
@@ -204,6 +206,7 @@ describe('a clicked notification', () => {
       )
       s.resolve(CloseChatNotifications, quiet)
         .resolve(LoadPresence, quiet)
+        .resolve(LoadBots, Message.CompletedQuietly())
         .resolve(LoadHistory, Message.FailedHistory({ id: 'ann:7' }))
     }).pipe(Effect.scoped, Effect.runSync)
   })

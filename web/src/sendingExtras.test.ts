@@ -1,0 +1,346 @@
+// main.ts first: the page's modules import each other.
+import './main'
+import * as Effect from 'effect/Effect'
+import * as Option from 'effect/Option'
+import { UiStruct } from 'effect/ui'
+import { HtmlLocator, HtmlScene } from 'effect/ui/html/testing'
+import { Story } from 'effect/ui/testing'
+import { expect, test } from 'vitest'
+
+import type { Article } from './articleSchema'
+import { LoadArticle, titleOf } from './articleView'
+import { PressBotButton } from './bots'
+import { MarkTask } from './cardsView'
+import type { ChatLine, StoredFace } from './chatFace'
+import type { Extras } from './extrasSchema'
+import { FindDay, FindMessages, dayStart, queryOf } from './finder'
+import type { FinderAsk } from './finderSchema'
+import { LoadLinkCard, firstLink } from './linkCard'
+import { App, Message, type Model, initialModel } from './main'
+import { LoadPins, PinWithNotice, UnpinAll } from './pins'
+import { LoadRoster } from './roster'
+import { sendOptionsArg } from './sendOptions'
+
+const line = (id: string, text: string, extras?: Extras): ChatLine => ({
+  id,
+  text,
+  mine: false,
+  time: '12:00',
+  date: 1_700_000_000,
+  ...(extras === undefined ? {} : { extras }),
+})
+
+const face = (id: string, lines: ReadonlyArray<ChatLine>): StoredFace => ({
+  id,
+  time: '12:00',
+  preview: 'hi',
+  unread: 0,
+  receipt: 'none',
+  history: 'Loaded',
+  lines,
+})
+
+/** Ann's chat open, with these lines. */
+const open = (lines: ReadonlyArray<ChatLine>): Model =>
+  UiStruct.evolve(initialModel, {
+    login: { _tag: 'Closed' },
+    accounts: [
+      {
+        id: 'a',
+        title: 'Me',
+        network: 'telegram',
+        chats: [{ id: 'a:1', title: 'Ann', kind: 'Dialog' }],
+      },
+    ],
+    selectedAccountId: 'a',
+    connection: { a: 'Ready' },
+    maybeOpenChatId: Option.some('a:1'),
+    faces: [face('a:1', lines)],
+  })
+
+const article: Article = {
+  url: 'https://example.org/post',
+  blocks: [
+    { _tag: 'Heading', level: 1, text: { text: 'A long post' } },
+    { _tag: 'Paragraph', text: { text: 'It begins here' } },
+    {
+      _tag: 'Details',
+      title: { text: 'More' },
+      open: false,
+      blocks: [{ _tag: 'Paragraph', text: { text: 'Folded words' } }],
+    },
+  ],
+}
+
+test('the first link of a text is what its card is of', () => {
+  expect(firstLink('see https://a.example/b, and c.com')).toBe(
+    'https://a.example/b',
+  )
+  expect(firstLink('no link, me@example.org')).toBeUndefined()
+  expect(
+    sendOptionsArg({ link: { off: true }, effect: '5' }),
+  ).toEqual({ silent: false, link: { off: true }, effect: '5' })
+})
+
+test('a link asks for its card, and an answer to an earlier choice is dropped', () => {
+  Effect.gen(function* () {
+    const s = yield* Story.make(App, {})
+    const key = 'a:1\u0000https://a.example'
+    const card = { url: 'https://a.example', title: 'A page' }
+    s.given(open([]))
+      .send(Message.UpdatedDraft({ value: 'see https://a.example' }))
+      .send(Message.PausedAtLink({ key }))
+      .resolve(LoadLinkCard, Message.LoadedLinkCard({ key, choice: {}, card }))
+    expect(Option.getOrUndefined(s.model.linkCard.card)?.title).toBe('A page')
+    const choice = { above: true }
+    s.send(Message.ChoseLinkCard({ choice }))
+      .keepPending(LoadLinkCard)
+      .send(Message.LoadedLinkCard({ key, choice: {} }))
+      .resolve(LoadLinkCard, Message.LoadedLinkCard({ key, choice, card }))
+    expect(Option.isSome(s.model.linkCard.card)).toBe(true)
+    // Another chat's or an edited text's link starts over.
+    s.send(Message.PausedAtLink({ key: 'a:1\u0000https://b.example' }))
+    expect(s.model.linkCard.key).toBe(key)
+  }).pipe(Effect.scoped, Effect.runSync)
+})
+
+test('the pinned bar steps back through all of them, and unpins all', () => {
+  Effect.gen(function* () {
+    const s = yield* Story.make(App, {})
+    const lines = [line('3', 'three'), line('2', 'two'), line('1', 'one')]
+    s.given(
+      UiStruct.evolve(open([...lines].reverse()), {
+        pinnedBar: { 'a:1': lines[0]! },
+      }),
+    ).send(Message.LoadedPins({ chatId: 'a:1', lines }))
+    expect(s.model.pins.at).toBe(0)
+    s.send(Message.ClickedPinnedBar({ chatId: 'a:1', messageId: '3' }))
+    expect(s.model.pins.at).toBe(1)
+    s.send(Message.ClickedPinnedBar({ chatId: 'a:1', messageId: '2' }))
+    s.send(Message.ClickedPinnedBar({ chatId: 'a:1', messageId: '1' }))
+    // Past the oldest it is the newest again.
+    expect(s.model.pins.at).toBe(0)
+    s.send(Message.ClickedPinnedList({ chatId: 'a:1' }))
+      .send(Message.ClickedUnpinAll())
+      .send(Message.ConfirmedUnpinAll())
+      .resolve(UnpinAll, Message.UnpinnedAll({ chatId: 'a:1' }))
+    expect(s.model.pinnedBar['a:1']).toBeUndefined()
+    expect(s.model.pins.lines).toEqual([])
+  }).pipe(Effect.scoped, Effect.runSync)
+})
+
+test('pinning asks whether to tell everyone', () => {
+  Effect.gen(function* () {
+    const s = yield* Story.make(App, {})
+    s.given(open([line('1', 'one')]))
+      .send(Message.AskedPin({ chatId: 'a:1', messageId: '1' }))
+      .send(Message.ToggledPinNotice())
+      .send(Message.ConfirmedPin())
+      .resolve(PinWithNotice, Message.CompletedQuietly())
+    expect(s.model.pinnedBar['a:1']?.id).toBe('1')
+    // A page of pins of a chat left since changes nothing.
+    s.send(Message.LoadedPins({ chatId: 'a:9', lines: [line('8', 'x')] }))
+    expect(s.model.pins.lines).toEqual([])
+    expect(LoadPins).toBeDefined()
+  }).pipe(Effect.scoped, Effect.runSync)
+})
+
+test('who read a message is asked for, with why not where it is not told', () => {
+  Effect.gen(function* () {
+    const s = yield* Story.make(App, {})
+    const of = { chatId: 'a:1', messageId: '1', title: 'Read by' }
+    s.given(open([line('1', 'one')]))
+      .send(Message.ClickedRoster({ of }))
+      .resolve(
+        LoadRoster,
+        Message.LoadedRoster({ of, people: [], note: 'They hide it' }),
+      )
+    expect(Option.getOrUndefined(s.model.roster)).toMatchObject({
+      status: 'Loaded',
+      note: 'They hide it',
+    })
+  }).pipe(Effect.scoped, Effect.runSync)
+})
+
+const ask: FinderAsk = {
+  accountId: 'a',
+  chatId: 'a:1',
+  scope: 'chat',
+  text: ' tea ',
+  kind: 'files',
+  after: '2026-12-01',
+  before: '2026-12-01',
+}
+
+test('a search asks for whole days, and for all chats without one', () => {
+  const start = dayStart('2026-12-01') ?? 0
+  expect(queryOf(ask)).toEqual({
+    chatId: 'a:1',
+    text: 'tea',
+    kind: 'files',
+    after: start,
+    before: dayStart('2026-12-02'),
+    public: false,
+  })
+  expect(queryOf({ ...ask, scope: 'all', kind: '' }, '9')).toMatchObject({
+    chatId: '',
+    from: '9',
+  })
+  expect(dayStart('soon')).toBeUndefined()
+})
+
+test('results come page after page, and those of a changed search do not', () => {
+  Effect.gen(function* () {
+    const s = yield* Story.make(App, {})
+    const found = (id: string) => [{ chatId: 'a:1', line: line(id, 'tea') }]
+    s.given(open([]))
+      .send(Message.ClickedFinder({ chatId: 'a:1' }))
+      .send(Message.ChangedFinder({ ask }))
+    // Words wait for Enter.
+    s.send(Message.SubmittedFinder()).resolve(
+      FindMessages,
+      Message.LoadedFinder({
+        ask,
+        results: found('2'),
+        faces: [],
+        next: 'more',
+        note: '',
+      }),
+    )
+    s.send(Message.ClickedMoreFinder()).resolve(
+      FindMessages,
+      Message.LoadedFinder({
+        ask,
+        from: 'more',
+        results: found('1'),
+        faces: [],
+        note: '',
+      }),
+    )
+    const finder = Option.getOrThrow(s.model.finder)
+    expect(finder.results.map(item => item.line.id)).toEqual(['2', '1'])
+    expect(finder.next).toBeUndefined()
+    s.send(
+      Message.LoadedFinder({
+        ask: { ...ask, text: 'coffee' },
+        results: found('7'),
+        faces: [],
+        note: '',
+      }),
+    )
+    expect(Option.getOrThrow(s.model.finder).results).toHaveLength(2)
+  }).pipe(Effect.scoped, Effect.runSync)
+})
+
+test('the calendar goes to a day, and says when there is nothing', () => {
+  Effect.gen(function* () {
+    const s = yield* Story.make(App, {})
+    s.given(open([line('1', 'one')]))
+      .send(Message.ChoseDay({ chatId: 'a:1', value: '2026-12-01' }))
+      .resolve(FindDay, Message.FoundDay({ chatId: 'a:1', messageId: '1' }))
+    expect(Option.getOrUndefined(s.model.jump)?.messageId).toBe('1')
+    s.send(Message.FoundDay({ chatId: 'a:1' }))
+    expect(s.model.notice).toBe('There are no messages here')
+  }).pipe(Effect.scoped, Effect.runSync)
+})
+
+test('a button that pays says so, one that opens a page asks first', () => {
+  Effect.gen(function* () {
+    const s = yield* Story.make(App, {})
+    const at = { chatId: 'a:1', messageId: '1' }
+    s.given(open([line('1', 'one')])).send(
+      Message.ClickedBotButton({
+        ...at,
+        button: { id: '0.0', text: 'Buy', does: { _tag: 'Pay' } },
+      }),
+    )
+    expect(s.model.notice).not.toBe('')
+    s.send(
+      Message.ClickedBotButton({
+        ...at,
+        button: {
+          id: '0.1',
+          text: 'Play',
+          does: { _tag: 'App', url: 'https://app.example' },
+        },
+      }),
+    )
+    expect(Option.getOrUndefined(s.model.extras.leaving)).toEqual({
+      url: 'https://app.example',
+      app: true,
+    })
+    s.send(Message.ClosedLeaving())
+      .send(
+        Message.ClickedBotButton({
+          ...at,
+          button: { id: '0.2', text: 'Yes', does: { _tag: 'Answer' } },
+        }),
+      )
+      .resolve(
+        PressBotButton,
+        Message.AnsweredBotButton({
+          ...at,
+          button: '0.2',
+          answer: { text: 'Done', alert: true, url: '' },
+        }),
+      )
+    expect(s.model.extras.alert).toBe('Done')
+    expect(s.model.extras.pressed).toEqual([])
+  }).pipe(Effect.scoped, Effect.runSync)
+})
+
+test('a refused tick goes back', () => {
+  Effect.gen(function* () {
+    const s = yield* Story.make(App, {})
+    const at = { chatId: 'a:1', messageId: '1', task: 1 }
+    s.given(
+      open([
+        line('1', '', {
+          checklist: {
+            title: 'List',
+            tasks: [{ id: 1, text: 'Milk', done: false }],
+            canMark: true,
+            canAdd: false,
+          },
+        }),
+      ]),
+    )
+      .send(Message.ClickedTask({ ...at, done: true }))
+      .resolve(MarkTask, Message.SettledTask({ ...at, error: 'Not allowed' }))
+    expect(s.model.extras.marking).toEqual([])
+    expect(s.model.notice + s.model.error).toContain('Not allowed')
+  }).pipe(Effect.scoped, Effect.runSync)
+})
+
+test('a page is read in the app, its parts unfold', () => {
+  Effect.gen(function* () {
+    const s = yield* HtmlScene.make(App, {})
+    const reader = HtmlLocator.role('dialog', { name: 'Article' })
+
+    expect(titleOf(article)).toBe('A long post')
+    s.given(
+      UiStruct.evolve(open([]), {
+        maybeOpenChatId: Option.none(),
+        extras: extras => ({
+          ...extras,
+          reading: Option.some({
+            accountId: 'a',
+            url: 'https://example.org/post',
+            status: 'Loaded' as const,
+            article,
+            toggled: [],
+          }),
+        }),
+      }),
+    )
+      .expect(reader)
+      .toHaveText(/It begins here/)
+      .click(HtmlLocator.role('button', { name: /More/ }))
+      .expect(reader)
+      .toHaveText(/Folded words/)
+      .click(HtmlLocator.role('button', { name: 'Close article' }))
+      .expect(reader)
+      .toBeAbsent()
+    expect(LoadArticle).toBeDefined()
+  }).pipe(Effect.scoped, Effect.runSync)
+})

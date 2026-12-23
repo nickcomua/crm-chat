@@ -333,6 +333,16 @@ export const joinHandlers = (steps: JoinSteps) => ({
           target.face.id,
           target.membership,
         )
+      // The page offers Start with the link's word (bots.ts).
+      case 'Bot':
+        return steps
+          .openChat($, target.face, undefined)
+          .evolve({
+            extras: extras => ({
+              ...extras,
+              starts: { ...extras.starts, [target.face.id]: target.start },
+            }),
+          })
       case 'Message':
         return withMembership(
           steps.openChat($, target.face, target.messageId),

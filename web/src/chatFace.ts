@@ -3,10 +3,16 @@ import { UiSchema } from 'effect/ui'
 
 import { ChatActivity } from './activity'
 import { Carriage, Closed } from './carriageSchema'
+import { ChatKeyboard, Extras } from './extrasSchema'
 import type { ChatKind } from './generated/core'
 import { Contact, Location } from './places'
 import { Poll } from './poll'
 import { Schedule } from './sendOptions'
+
+// `extrasSchema.ts` imports this module: whichever comes first, these are made
+// when they are used.
+const extras = Schema.suspend((): typeof Extras => Extras)
+const keyboard = Schema.suspend((): typeof ChatKeyboard => ChatKeyboard)
 
 export const MediaKind = Schema.Literals([
   'photo',
@@ -71,6 +77,8 @@ export const LinkPreview = Schema.Struct({
   large: Schema.optional(Schema.Boolean),
   mediaAbove: Schema.optional(Schema.Boolean),
   aboveText: Schema.optional(Schema.Boolean),
+  // The page can be read in the app (articleView.ts).
+  article: Schema.optional(Schema.Boolean),
 })
 export type LinkPreview = typeof LinkPreview.Type
 
@@ -221,6 +229,9 @@ export const ChatLine = Schema.Struct({
   linkMedia: Schema.optional(LinkMedia),
   // The way it went, where the network has more than one (carriage.ts).
   carriage: Schema.optional(Carriage),
+  // A bot's buttons, a card, a checklist, a die, an effect, a long post
+  // (extrasSchema.ts).
+  extras: Schema.optional(extras),
 })
 export type ChatLine = typeof ChatLine.Type
 
@@ -617,6 +628,17 @@ export const LiveEvent = UiSchema.TaggedEnum({
     poll: Schema.optional(Poll),
     // Telegram often adds a link's preview after the message arrives.
     linkPreview: Schema.optional(LinkPreview),
+  },
+  // A message's extras changed: all of them, or none left.
+  Extras: {
+    chatId: Schema.String,
+    messageId: Schema.String,
+    extras: Schema.optional(extras),
+  },
+  // The keyboard a bot shows in a chat; none takes it away.
+  Keyboard: {
+    chatId: Schema.String,
+    keyboard: Schema.optional(keyboard),
   },
   // A live location moved or ended (places.ts).
   Location: {

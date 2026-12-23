@@ -4,6 +4,7 @@ import { UiStruct } from 'effect/ui'
 import { Story } from 'effect/ui/testing'
 import { expect, test } from 'vitest'
 
+import { LoadBots } from './botCalls'
 import { type ChatLine, LiveEvent } from './chatFace'
 import {
   App,
@@ -69,6 +70,10 @@ const opened = (network: Network, lines: ReadonlyArray<ChatLine> = []) =>
           oldestId: lines[0]?.id,
         }),
       )
+    // Only Telegram has bots.
+    if (network === 'telegram') {
+      s.resolve(LoadBots, quiet)
+    }
     return s
   })
 
