@@ -204,7 +204,8 @@ impl Inner {
         Ok(shortest(own.into_iter()))
     }
 
-    /// Marks the messages whose timer ended by `now`, and tells the page.
+    /// Marks the messages whose timer ended by `now`, takes off the mutes
+    /// that did, and tells the page.
     pub(crate) fn expire(&self, now: i64) -> Result<(), Error> {
         let updates = self
             .store
@@ -215,6 +216,13 @@ impl Inner {
                 }
                 crate::albums::drop_heads(db)?;
                 let mut updates = Vec::new();
+                for chat_id in db.end_mutes(now)? {
+                    if let Some(chat) = db.chat(&chat_id)? {
+                        updates.push(Update::Chat {
+                            chat: view::chat(db, &chat)?,
+                        });
+                    }
+                }
                 for (chat_id, message_ids) in db.expire(now)? {
                     let chat = db.chat(&chat_id)?;
                     updates.push(Update::Expired {

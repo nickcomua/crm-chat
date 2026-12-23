@@ -679,6 +679,16 @@ impl Accounts {
             .map_err(|error| error.to_string())
     }
 
+    /// Mutes a chat for so many seconds, here and on the account's other
+    /// devices.
+    pub async fn mute_for(&self, id: &str, chat_id: &str, seconds: u32) -> Result<(), String> {
+        let live = self.live(id).await?;
+        live.whatsapp
+            .mute_for(local(id, chat_id)?, seconds)
+            .await
+            .map_err(|error| error.to_string())
+    }
+
     /// Empties a chat here and on the account's other devices.
     pub async fn clear_chat(&self, id: &str, chat_id: &str) -> Result<(), String> {
         let live = self.live(id).await?;

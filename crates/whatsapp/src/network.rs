@@ -968,6 +968,14 @@ impl Mute for Accounts {
     async fn set_muted(&self, id: &str, chat_id: &str, muted: bool) -> Result<()> {
         Ok(Accounts::set_muted(self, id, chat_id, muted).await?)
     }
+
+    fn for_a_time(&self) -> bool {
+        true
+    }
+
+    async fn mute_for(&self, id: &str, chat_id: &str, seconds: u32) -> Result<()> {
+        Ok(Accounts::mute_for(self, id, chat_id, seconds).await?)
+    }
 }
 
 /// Online and last seen, as each person shares it; this account shows
@@ -1486,6 +1494,7 @@ mod tests {
                 "stories",
                 "suggestMentions",
                 "anyReaction",
+                "muteFor",
                 "privacy",
                 "blockedList",
                 "newChatTimer",

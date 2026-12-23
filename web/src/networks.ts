@@ -435,6 +435,7 @@ const ownFeatures: Readonly<Record<Network, ReadonlyArray<Feature>>> = {
     'stories',
     'suggestMentions',
     'anyReaction',
+    'muteFor',
     'privacy',
     'blockedList',
     'newChatTimer',

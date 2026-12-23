@@ -1334,6 +1334,16 @@ impl Db<'_> {
             .map_or(seconds, |(seconds, _)| seconds))
     }
 
+    /// Takes off the mutes that ended by `now`; answers their chats.
+    pub fn end_mutes(&self, now: i64) -> rusqlite::Result<Vec<String>> {
+        let mut statement = self.0.prepare_cached(
+            "UPDATE chat SET muted_until = 0 WHERE muted_until > 0 AND muted_until <= ?1 \
+             RETURNING id",
+        )?;
+        let rows = statement.query_map([now], |row| row.get(0))?;
+        rows.collect()
+    }
+
     /// Marks the messages whose timer ended by `now` deleted by it. Answers
     /// them by chat; one deleted by hand before keeps that mark.
     pub fn expire(&self, now: i64) -> rusqlite::Result<Vec<(String, Vec<String>)>> {
@@ -1621,6 +1631,24 @@ mod tests {
                 assert!(db.chat("c")?.is_some());
                 assert_eq!(db.page("c", None, 9)?.len(), 3);
                 assert_eq!(db.clear_chat("c", 2, true)?, ["starred"]);
+                Ok(())
+            })
+            .unwrap();
+    }
+
+    #[test]
+    fn a_mute_ends_once_and_one_for_good_stays() {
+        Store::memory()
+            .write(|db| {
+                for (id, until) in [("hour", 100), ("later", 200), ("always", -1)] {
+                    let (mut chat, _) = db.ensure_chat(id, ChatKind::Dialog)?;
+                    chat.muted_until = until;
+                    db.put_chat(&chat)?;
+                }
+                assert!(db.end_mutes(99)?.is_empty());
+                assert_eq!(db.end_mutes(100)?, ["hour"]);
+                assert!(db.end_mutes(100)?.is_empty());
+                assert_eq!(db.chat("always")?.unwrap().muted_until, -1);
                 Ok(())
             })
             .unwrap();
