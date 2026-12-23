@@ -175,6 +175,12 @@ hashtag (34), adding an option, who voted and a poll with pictures (39), a
 page read in the app (40), @BotFather's Start, command menu and answer to
 `/help` (44), a message's effect, a die and a reaction's animation (49).
 
+**Not checked:**
+
+- Videos that start at once (9) in the Android app: written, but not tried on
+  a phone, which was out of reach. On the mock it passed in the Linux app and
+  in the website (Chromium, at desktop and phone size).
+
 ## If the owner has no preference
 
 A first round that is small and felt every day: 14, 4, 11, 16, 15, 28, 31, 51

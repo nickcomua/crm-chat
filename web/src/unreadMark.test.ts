@@ -17,7 +17,13 @@ import {
   type Model,
   initialModel,
 } from './main'
-import { type UnreadMark, markAround, markOf, markPage } from './unreadMark'
+import {
+  type UnreadMark,
+  markAround,
+  markOf,
+  markPage,
+  readBefore,
+} from './unreadMark'
 
 const line = (id: string, mine = false): ChatLine => ({
   id,
@@ -156,7 +162,7 @@ test('unread messages past the newest page: the chat opens around the last read,
         unread: true,
       }),
     )
-    expect(Option.getOrThrow(s.model.unreadMark)).toEqual({
+    expect(Option.getOrThrow(s.model.unreadMark)).toMatchObject({
       chatId: 'a:b',
       messageId: '11',
       older: 0,
@@ -181,4 +187,32 @@ test('that place not to be had, the chat stays at its newest and reads them', ()
     expect(s.model.error).toBe('')
     expect(s.model.faces[0]?.lines.map(item => item.id)).toEqual(['99', '100'])
   }).pipe(Effect.scoped, Effect.runSync)
+})
+
+test('the last message read places the line, whatever was counted', () => {
+  const id = (n: number) => `15000000000000000${n}`
+  const lines = [line(id(10)), line(`${id(10)}#1`), line(id(11), true)]
+  const page = [...lines, line(id(12)), line(id(13))]
+  const opened = (unread: number) =>
+    Option.getOrThrow(markOf('a:b', unread, id(10)))
+  // Counted short, counted long: over the first one after the one read, and
+  // not over another file of that one.
+  for (const unread of [1, 2, 100]) {
+    expect(markPage(opened(unread), page)).toMatchObject({
+      messageId: id(12),
+      opensHere: true,
+    })
+  }
+  // Counted short, and all of the page is unread: its place is looked for.
+  const past = markPage(opened(1), page.slice(3))
+  expect(past.messageId).toBeUndefined()
+  expect(readBefore(past, id(10))).toBe(id(10))
+  // As many as counted: the page begins with the first.
+  expect(markPage(opened(2), page.slice(3)).messageId).toBe(id(12))
+  // All read since.
+  expect(markPage(opened(1), lines)).toMatchObject({ older: 0 })
+  // Around the one read, its other file is read too.
+  expect(
+    markAround({ ...opened(1), seeking: id(10) }, page, () => false),
+  ).toMatchObject(Option.some({ messageId: id(12) }))
 })

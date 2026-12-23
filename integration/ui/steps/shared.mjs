@@ -637,7 +637,12 @@ export const shared = [
     async (w, a) => {
       const bubble = await bubbleOf(w, parseMsg(a.text(1)))
       await w.messageMenu(bubble.id)
-      await w.page.getByRole('button', { name: `React ${a.text(0)}`, exact: true }).click()
+      const button = w.page.getByRole('button', { name: `React ${a.text(0)}`, exact: true })
+      // One that is not among the first is behind the arrow.
+      const more = w.page.getByRole('button', { name: 'More reactions', exact: true })
+      await w.page.getByRole('group', { name: 'React', exact: true }).waitFor({ timeout: DEFAULT })
+      if ((await button.count()) === 0 && (await more.count()) > 0) await more.click()
+      await button.click()
     },
   ],
   [

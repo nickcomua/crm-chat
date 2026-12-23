@@ -23,7 +23,8 @@ const FOUND: usize = 50;
 /// How long the network may look for chats before a search answers without it.
 const ASKED: std::time::Duration = std::time::Duration::from_secs(4);
 
-/// The reactions offered first; the networks here take any emoji.
+/// The reactions offered first; all of them where a network does not say
+/// `any_reaction`.
 const REACTIONS: [&str; 7] = ["👍", "❤️", "😂", "😮", "😢", "🙏", "🔥"];
 
 #[async_trait]
