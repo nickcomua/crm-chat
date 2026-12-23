@@ -38,6 +38,7 @@ mod progress;
 mod push;
 pub mod qr;
 mod renewal;
+mod search;
 mod session;
 mod stickers;
 mod store;
@@ -1539,6 +1540,8 @@ fn actions_on(row: &MessageRow, now: i64) -> crm_chat_core::MessageActions {
         can_translate: false,
         can_pin: false,
         reactions: crm_chat_network::usual_reactions(),
+        can_replace: false,
+        can_see_readers: false,
     }
 }
 

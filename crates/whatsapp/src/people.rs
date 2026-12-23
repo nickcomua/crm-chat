@@ -123,7 +123,7 @@ fn relation(someone: &Someone) -> (core::Relation, Vec<core::PersonAction>) {
 }
 
 /// Someone as the page shows them.
-fn person(account: &str, someone: &Someone) -> core::Person {
+pub(crate) fn person(account: &str, someone: &Someone) -> core::Person {
     let (relation, actions) = relation(someone);
     let digits: String = someone.phone.chars().filter(char::is_ascii_digit).collect();
     core::Person {
@@ -197,6 +197,19 @@ impl WhatsApp {
                 })
             })
             .map_err(store_error)
+    }
+
+    /// Someone in a group, whose name may be known by either address: the
+    /// number, or the one the group's messages come from.
+    pub(crate) fn member(&self, jid: &Jid, in_group: &Jid) -> Result<Someone, Error> {
+        let mut someone = self.someone(jid)?;
+        if someone.name == ids::phone(jid) && jid != in_group {
+            let other = self.someone(in_group)?;
+            if other.name != ids::phone(in_group) {
+                someone.name = other.name;
+            }
+        }
+        Ok(someone)
     }
 
     /// Who a number is on WhatsApp; `None` when nobody.

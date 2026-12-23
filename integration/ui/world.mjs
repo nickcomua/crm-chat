@@ -76,7 +76,7 @@ export const short = value => {
 
 /** The chat list's rows. */
 const readRows = () => {
-  const skip = el => el.matches?.('.bubble-time, [aria-hidden=true]:not(img)')
+  const skip = el => el.matches?.('.tg-name-badge, .bubble-time, [aria-hidden=true]:not(img)')
   const textOf = el => {
     let out = ''
     for (const node of el.childNodes) {
@@ -121,7 +121,7 @@ const absent = value =>
         : value
 
 const readThread = () => {
-  const skip = el => el.matches?.('.bubble-time, .tg-delivery, .tg-edited-mark, [aria-hidden=true]:not(img)')
+  const skip = el => el.matches?.('.tg-name-badge, .tg-views, .bubble-time, .tg-delivery, .tg-edited-mark, [aria-hidden=true]:not(img)')
   const textOf = el => {
     let out = ''
     for (const node of el.childNodes) {
@@ -273,6 +273,8 @@ export class World {
     // Where "Save chat to files" goes, in place of the system's dialog
     // (desktop/src/export.rs).
     process.env.CRM_CHAT_EXPORT_FOLDER = join(this.options.profile, 'exports')
+    // A folder a person picks is there.
+    await mkdir(process.env.CRM_CHAT_EXPORT_FOLDER, { recursive: true })
     // A scenario may have the mock pose as another network than the run's
     // (steps/first-login.mjs); each scenario has a process of its own.
     process.env.CRM_CHAT_MOCK_AS = this.pose

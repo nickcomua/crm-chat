@@ -9,12 +9,13 @@ import { VirtualList } from 'effect/ui/kit'
 import type { ChatFace, ChatLine } from './chatFace'
 import type { Chat } from './generated/core'
 import { type SwipeEvent, SwipeGestures } from './gestures'
-import { backIcon, lockIcon, pinIcon } from './icons'
-import type { Model } from './main'
+import { backIcon, lockIcon, moreIcon, pinIcon, plusIcon } from './icons'
+import { type Model, customEmojiShown } from './main'
 import { avatar } from './mediaView'
 import { Message } from './message'
+import { canInChat } from './networks'
 import { previewText } from './overlays'
-import { emojiText, richText } from './richText'
+import { customEmojiView, emojiText, richText } from './richText'
 import type { ForumTopic } from './topicSchema'
 import { baseChatId, commentsLabel, rowTopicName, topicRowKeys } from './topics'
 
@@ -32,12 +33,20 @@ const iconColor = (color: number): string =>
   `#${(color & 0xff_ff_ff).toString(16).padStart(6, '0')}`
 
 /**
- * A topic's icon, as Telegram draws one without its custom emoji: a
- * bubble in the topic's colour with its initial; the General topic's is a
- * grey `#`.
+ * A topic's icon: its custom emoji, or without one (and until it is here)
+ * a bubble in the topic's colour with its initial; the General topic's is
+ * a grey `#`.
  */
-const topicIcon = (topic: ForumTopic, h: Html.H<Message>) =>
-  h.span
+const topicIcon = (model: Model, topic: ForumTopic, h: Html.H<Message>) => {
+  const shown =
+    topic.emoji === undefined ? undefined : customEmojiShown(model)(topic.emoji)
+  if (shown !== undefined) {
+    return h.span
+      .class('tg-topic-icon flex size-10 shrink-0 items-center justify-center')
+      .attrs({ 'aria-hidden': 'true', 'data-emoji': topic.emoji ?? '' })
+      .children(customEmojiView(shown, '', h, 'size-8 object-contain'))
+  }
+  return h.span
     .class(
       'tg-topic-icon flex size-10 shrink-0 items-center justify-center rounded-full text-[17px] font-semibold text-white',
     )
@@ -51,6 +60,7 @@ const topicIcon = (topic: ForumTopic, h: Html.H<Message>) =>
         ? '#'
         : (Array.from(topic.name)[0] ?? '?').toUpperCase(),
     )
+}
 
 /** What a topic's row says under its name: a draft, or its newest message. */
 const topicPreview = (
@@ -81,18 +91,20 @@ const topicPreview = (
 }
 
 const topicRow = (
+  model: Model,
   chatId: string,
   topic: ForumTopic,
+  changes: boolean,
   h: Html.H<Message>,
 ): ReadonlyArray<View.Input<Message>> => [
   h.button
     .class(
-      'tg-topic flex w-full cursor-pointer items-center gap-3 rounded-xl border-0 bg-transparent px-3 py-2 text-left text-tg-text hover:bg-tg-hover',
+      'tg-topic flex min-w-0 flex-1 cursor-pointer items-center gap-3 rounded-xl border-0 bg-transparent px-3 py-2 text-left text-tg-text hover:bg-tg-hover',
     )
     .attrs({ type: 'button', 'aria-label': `Topic ${topic.name}` })
     .on('click', Message.ClickedTopic({ chatId, topicId: topic.id }))
     .children(
-      topicIcon(topic, h),
+      topicIcon(model, topic, h),
       h.div.class('min-w-0 flex-1').children(
         h.div
           .class('flex items-baseline justify-between gap-3')
@@ -142,6 +154,17 @@ const topicRow = (
         ),
       ),
     ),
+  // Its name, icon, pin, sound and lock (roomsView.ts).
+  changes
+    ? h.button
+        .class(iconButtonClass)
+        .attrs({ type: 'button', 'aria-label': `Change topic ${topic.name}` })
+        .on(
+          'click',
+          Message.OpenedRoom({ view: 'topic', chatId, topic: topic.id }),
+        )
+        .children(moreIcon(h))
+    : null,
 ]
 
 /** The list itself, or what is happening instead. */
@@ -206,7 +229,16 @@ const topicsBody = (model: Model, chatId: string, h: Html.H<Message>) => {
                 const topic = topics[index]!
                 return virtualList
                   .item({ element: h.li.key(String(topic.id)), index })
-                  .children(...topicRow(chatId, topic, h))
+                  .class('flex items-center')
+                  .children(
+                    ...topicRow(
+                      model,
+                      chatId,
+                      topic,
+                      canInChat(model, chatId, 'manageTopics'),
+                      h,
+                    ),
+                  )
               }),
             ),
         ),
@@ -271,6 +303,13 @@ export const topicListPane = (model: Model, chat: Chat, h: Html.H<Message>) => {
                     ),
                 ),
             ),
+          canInChat(model, chatId, 'manageTopics')
+            ? h.button
+                .class(iconButtonClass)
+                .attrs({ type: 'button', 'aria-label': 'New topic' })
+                .on('click', Message.OpenedRoom({ view: 'topic', chatId }))
+                .children(plusIcon(h))
+            : null,
         ),
       h.div
         .key('topics')

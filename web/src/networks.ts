@@ -133,10 +133,20 @@ export const FEATURES = [
   'firstMessage',
   // Ghost mode here: no read receipts, typing or online status.
   'ghost',
+  // One person at a time sees no online status of this account.
+  'hideOnline',
+  // Whether the other side is online, or when it last was.
+  'presence',
   // Deleted messages: what others deleted, kept on this device.
   'kept',
   // Searching the messages: a chat's, and every chat's from the list's search.
   'search',
+  // That search asks the network itself. Without it only the messages this
+  // device has are searched, and the page says so.
+  'wholeSearch',
+  // The network is asked only as the person presses Enter, not as they type;
+  // a forum's messages only from inside it.
+  'searchOnEnter',
   // What a chat's profile lists of it: media, files, links, music, voice.
   'profile',
   // Saved Messages by the chat they came from.
@@ -157,14 +167,36 @@ export const FEATURES = [
   'ownPhotos',
   // Seeing and changing this account's own bio.
   'ownBio',
+  // Who is in a group, for its profile.
+  'groupMembers',
   // Messages through the phone's carrier (SMS, MMS), allowed by the person.
   'carrierTexts',
+  // Which of the phone's SIM cards a chat goes by.
+  'simCards',
   // The network's own speech recogniser; the app's own works everywhere.
   'speechToText',
   // What may be written in a chat: only admins, no photos, slow mode.
   'writeRules',
   // Running a group or channel: admins, limits, bans, slow mode.
   'moderation',
+  // New channel.
+  'newChannel',
+  // Who is in a group or channel, with each one's part in it.
+  'members',
+  // The name, description and address of a group or channel.
+  'editChat',
+  // A chat's invite links, and the people asking to come in.
+  'inviteLinks',
+  // Emptying a chat: all of it, or a range of days.
+  'clearHistory',
+  // Making folders and changing them.
+  'editFolders',
+  // Groups in common, similar channels and a note on a person.
+  'related',
+  // The order of the pinned chats.
+  'orderPins',
+  // A forum's topics: making them, and changing each.
+  'manageTopics',
   // Stories, always seen unseen.
   'stories',
   // The posts on someone's profile.
@@ -195,6 +227,48 @@ export const FEATURES = [
   'passkeys',
   // A look both people of a chat see.
   'chatThemes',
+  // Putting another picture or file in a sent message.
+  'replaceMedia',
+  // Forwarding without the name of who wrote it.
+  'hideForwardSender',
+  // And without the words under a picture.
+  'hideForwardCaption',
+  // Several pinned messages in a chat, and all of them in a list.
+  'manyPins',
+  // Pinning with a notification to everyone.
+  'pinNotice',
+  // Searching by kind, sender and date, to the last message.
+  'searchFilters',
+  // Posts of public channels the account is not in.
+  'publicPosts',
+  // A chat's calendar: jump to a day.
+  'jumpToDate',
+  // Polls that take options from those who vote.
+  'openPolls',
+  // Pictures in polls.
+  'pollPhotos',
+  // Bots' buttons, keyboards and commands.
+  'bots',
+  // Who has read a message, and when.
+  'readBy',
+  // The card of a link before sending, and sending without it.
+  'linkCard',
+  // That card big or small, over the text or under it.
+  'linkCardLayout',
+  // Ticking and adding to checklists.
+  'checklists',
+  // Messages with an effect.
+  'messageEffects',
+  // Long posts and pages read in the app.
+  'articles',
+  // A covered photo or video.
+  'mediaCover',
+  // A photo or video to be seen once.
+  'viewOnce',
+  // One that goes some seconds after it is opened.
+  'mediaTimer',
+  // A die, dart or ball thrown by sending its emoji.
+  'dice',
 ] as const
 export const Feature = Schema.Literals(FEATURES)
 export type Feature = typeof Feature.Type
@@ -219,16 +293,19 @@ export type ReportedFeatures = typeof ReportedFeatures.Type
  * lands.
  */
 const ownFeatures: Readonly<Record<Network, ReadonlyArray<Feature>>> = {
-  // Telegram has no message requests and no carrier. Its people, stories and posts (the
+  // Telegram has no message requests and no carrier, and is searched as one types. Its people, stories and posts (the
   // stories kept on a profile) go through its trait (crates/telegram/src/people.rs).
   telegram: every.filter(
-    feature => !['requests', 'carrierTexts'].includes(feature),
+    feature =>
+      !['requests', 'carrierTexts', 'simCards', 'searchOnEnter'].includes(
+        feature,
+      ),
   ),
   // WhatsApp: voice messages (Opus in Ogg, as the page records them),
   // "Message yourself" as Saved Messages, muting, pinning, archiving and
   // marking chats unread, its sticker lists, deleting chats, groups, people by
   // number, pictures and abouts (its own too) and status updates (crates/whatsapp/src/people.rs).
-  // Next: autoDelete (disappearing messages), ghost (read receipts).
+  // Next: autoDelete (disappearing messages).
   whatsapp: [
     'photos',
     'files',
@@ -243,6 +320,9 @@ const ownFeatures: Readonly<Record<Network, ReadonlyArray<Feature>>> = {
     'pinChats',
     'markUnread',
     'kept',
+    'ghost',
+    'presence',
+    'search',
     'profile',
     'deleteChat',
     'groupAdmin',
@@ -251,11 +331,12 @@ const ownFeatures: Readonly<Record<Network, ReadonlyArray<Feature>>> = {
     'profilePhotos',
     'ownPhotos',
     'ownBio',
+    'groupMembers',
     'stories',
   ],
   // Instagram: voice messages, pinning, muting, marking chats unread, message
   // requests, deleting (hiding) chats, its groups, people and follows, profile
-  // photos, stories (seen unseen) and posts. Next: stickers, ghost.
+  // photos, stories (seen unseen) and posts. Next: stickers.
   instagram: [
     'photos',
     'files',
@@ -263,11 +344,14 @@ const ownFeatures: Readonly<Record<Network, ReadonlyArray<Feature>>> = {
     'mute',
     'markUnread',
     'voice',
+    'ghost',
+    'search',
     'requests',
     'deleteChat',
     'groupAdmin',
     'people',
     'profilePhotos',
+    'groupMembers',
     'stories',
     'posts',
   ],
@@ -281,10 +365,13 @@ const ownFeatures: Readonly<Record<Network, ReadonlyArray<Feature>>> = {
     'mute',
     'markUnread',
     'voice',
+    'ghost',
+    'search',
     'requests',
     'deleteChat',
     'people',
     'profilePhotos',
+    'groupMembers',
   ],
   // Discord: voice messages (the page's Opus in Ogg, sent as Discord's
   // voice message), its servers' stickers, muting, closing a DM, marking
@@ -298,15 +385,30 @@ const ownFeatures: Readonly<Record<Network, ReadonlyArray<Feature>>> = {
     'mute',
     'markUnread',
     'voice',
+    'ghost',
+    'search',
+    'wholeSearch',
+    'searchOnEnter',
     'deleteChat',
     'groupAdmin',
     'people',
     'profilePhotos',
     'ownBio',
+    'groupMembers',
   ],
   // Signal: voice messages, and this account's own bio (its "about").
   // Muting, pinning and archiving stay on the phone.
-  signal: ['photos', 'files', 'voice', 'search', 'profile', 'ownBio', 'resend'],
+  signal: [
+    'photos',
+    'files',
+    'voice',
+    'ghost',
+    'search',
+    'profile',
+    'ownBio',
+    'groupMembers',
+    'resend',
+  ],
   // Google Messages: SMS, MMS and RCS through the phone.
   googlemessages: [
     'photos',
@@ -315,6 +417,7 @@ const ownFeatures: Readonly<Record<Network, ReadonlyArray<Feature>>> = {
     'mute',
     'archive',
     'markUnread',
+    'ghost',
     'search',
     'profile',
     'deleteChat',
@@ -322,10 +425,11 @@ const ownFeatures: Readonly<Record<Network, ReadonlyArray<Feature>>> = {
     'people',
     'profilePhotos',
     'carrierTexts',
+    'simCards',
     'resend',
   ],
   // Google Chat: text, files, reactions, edits and deletes.
-  googlechat: ['photos', 'files', 'search', 'profile', 'resend'],
+  googlechat: ['photos', 'files', 'ghost', 'search', 'profile', 'resend'],
   // Slack: files and voice messages; muting is this device's own.
   // Its bio is the title in the profile.
   slack: [
@@ -333,22 +437,49 @@ const ownFeatures: Readonly<Record<Network, ReadonlyArray<Feature>>> = {
     'files',
     'voice',
     'mute',
+    'ghost',
     'search',
     'profile',
     'ownBio',
+    'groupMembers',
     'resend',
   ],
   // LinkedIn: text, files, reactions, edits, deletes, typing. It takes voice
   // messages in one format only, which the page does not record.
-  linkedin: ['photos', 'files', 'mute', 'search', 'profile', 'resend'],
+  linkedin: [
+    'photos',
+    'files',
+    'mute',
+    'ghost',
+    'search',
+    'profile',
+    'groupMembers',
+    'resend',
+  ],
   // X: text, photos, videos, reactions. Its encrypted chats (X Chat) are
   // listed, and to be read in X.
-  x: ['photos', 'search', 'profile', 'ownBio', 'resend'],
+  x: [
+    'photos',
+    'ghost',
+    'search',
+    'profile',
+    'ownBio',
+    'groupMembers',
+    'resend',
+  ],
   // TikTok: text, replies and reactions. The client cannot send photos,
   // videos, files or voice messages yet: the shell says so
   // (crates/tiktok/src/page.rs). Groups, who the people in the chats are,
   // and their pictures. Next: those, then mute, pinChats, stickers.
-  tiktok: ['groupAdmin', 'people', 'profilePhotos', 'resend'],
+  tiktok: [
+    'ghost',
+    'search',
+    'groupAdmin',
+    'people',
+    'profilePhotos',
+    'groupMembers',
+    'resend',
+  ],
 }
 
 /**

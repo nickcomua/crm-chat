@@ -55,7 +55,9 @@ Feature: The account's settings on its network
 
   @needs:storage @needs:kept
   Scenario: Clearing keeps what is only here
-    Given B sends a photo
+    Given B sends a document
+    And B's last document downloads whole, with the bytes B sent
+    And B sends a photo
     And B's last photo downloads whole, with the bytes B sent
     When B deletes B's last photo
     Then B's last photo stays in the chat with B, marked deleted

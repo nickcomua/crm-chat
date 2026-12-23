@@ -7,6 +7,7 @@ import { type ActivityKind, ChatActivity } from './activity'
 import { Carriage, Closed } from './carriageSchema'
 import {
   BackfillStatus,
+  Badge,
   BigEmoji,
   type ChatLine,
   Connection,
@@ -33,6 +34,7 @@ import {
   clockTime,
 } from './chatFace'
 import { diag, since } from './diag'
+import { ChatKeyboard, Extras, extrasAreIt } from './extrasSchema'
 import type { Chat } from './generated/core'
 import { type LinkAnswer, LinkSite } from './linkMedia'
 import type { LoginMethod } from './login'
@@ -41,7 +43,9 @@ import { MessageDetails } from './messageInfo'
 import { Network, ReportedFeatures } from './networks'
 import { Contact, Location } from './places'
 import { Poll } from './poll'
+import { howFields } from './sendHow'
 import { Schedule, type SendOptions, sendOptionsArg } from './sendOptions'
+import { SimCard } from './simsSchema'
 import { musicType, readTags, smallCover } from './songTags'
 import { wasmInvoke } from './telegramWasm'
 import {
@@ -364,8 +368,11 @@ export const TdMessage = Schema.Struct({
   linkPreview: Schema.optional(LinkPreview),
   linkMedia: Schema.optional(LinkMedia),
   carriage: Schema.optional(Carriage),
+  extras: Schema.optional(Extras),
   service: Schema.optional(ServiceEvent),
   unshown: Schema.optional(Schema.String),
+  views: Schema.optional(Schema.Number),
+  author: Schema.optional(Schema.String),
 })
 export type TdMessage = typeof TdMessage.Type
 
@@ -423,8 +430,11 @@ export const lineFrom = (message: TdMessage): ChatLine => ({
     : { linkPreview: message.linkPreview }),
   ...(message.linkMedia === undefined ? {} : { linkMedia: message.linkMedia }),
   ...(message.carriage === undefined ? {} : { carriage: message.carriage }),
+  ...(message.extras === undefined ? {} : { extras: message.extras }),
   ...(message.service === undefined ? {} : { service: message.service }),
   ...(message.unshown === undefined ? {} : { unshown: message.unshown }),
+  ...(message.views === undefined ? {} : { views: message.views }),
+  ...(message.author === undefined ? {} : { author: message.author }),
 })
 
 /**
@@ -438,7 +448,8 @@ export const showable = (line: ChatLine): boolean =>
     line.poll !== undefined ||
     line.location !== undefined ||
     line.contacts !== undefined ||
-    line.linkPreview !== undefined)
+    line.linkPreview !== undefined ||
+    extrasAreIt(line.extras))
 
 export const loadMessages = async (
   id: string,
@@ -507,9 +518,30 @@ export const sendPoll = async (
     readonly duration: number
     readonly correct?: number | undefined
     readonly explanation?: string | undefined
+    // Others may add options; more about it; a picture for it, and one for
+    // each option.
+    readonly open?: boolean | undefined
+    readonly about?: string | undefined
+    readonly photo?: File | undefined
+    readonly optionPhotos?: ReadonlyArray<File | null> | undefined
   },
-): Promise<TdMessage> =>
-  messageOrFail(await accountCall(id, 'send_poll', { chatId, poll }))
+): Promise<TdMessage> => {
+  const { photo, optionPhotos = [], ...words } = poll
+  const picture = (file: File | null) =>
+    file === null ? Promise.resolve(null) : pictureUpload(id, file)
+  return messageOrFail(
+    await accountCall(id, 'send_poll', {
+      chatId,
+      poll: {
+        ...words,
+        ...(photo === undefined ? {} : { photo: await picture(photo) }),
+        ...(optionPhotos.some(file => file !== null)
+          ? { optionPhotos: await Promise.all(optionPhotos.map(picture)) }
+          : {}),
+      },
+    }),
+  )
+}
 
 /** A chat's scheduled messages, in the order they go out (schedule.rs). */
 export const scheduledMessages = async (
@@ -569,6 +601,9 @@ export const MessageActions = Schema.Struct({
   canReply: Schema.Boolean,
   canTranslate: Schema.Boolean,
   canPin: Schema.Boolean,
+  // Its picture or file can become another; who read it can be asked.
+  canReplace: Schema.optional(Schema.Boolean),
+  canSeeReaders: Schema.optional(Schema.Boolean),
   reactions: Schema.Array(Schema.String),
 })
 export type MessageActions = typeof MessageActions.Type
@@ -1206,6 +1241,9 @@ export type Known = {
   readonly waveform?: ReadonlyArray<number> | undefined
   readonly side?: number | undefined
   readonly still?: Blob | undefined
+  /** Covered until a tap; seconds it lasts once opened (sendHow.ts). */
+  readonly covered?: boolean | undefined
+  readonly timer?: number | undefined
   /** Files picked together: they go out in this order, one after another. */
   readonly batch?: string | undefined
 }
@@ -1282,6 +1320,7 @@ const upload = async (
     part,
     caption,
     ...size,
+    ...howFields(known),
     ...(waveform === '' ? {} : { waveform }),
     ...(thumbnail === undefined ? {} : { thumbnail }),
     ...song,
@@ -1311,6 +1350,34 @@ export const sendMedia = async (
   return messageOrFail(sent)
 }
 
+/** A picked picture as one call carries it, for a poll. */
+const pictureUpload = async (id: string, file: File) =>
+  upload(id, 'photo', file, '', undefined)
+
+/**
+ * Puts another file in a sent message, keeping its words. A photo's place
+ * is taken by a photo or video, a file's by a file.
+ */
+export const replaceMedia = async (
+  id: string,
+  chatId: string,
+  before: ChatLine,
+  file: File,
+): Promise<TdMessage> =>
+  messageOrFail(
+    await accountCall(id, 'replace_media', {
+      chatId,
+      messageId: before.id ?? '',
+      upload: await upload(
+        id,
+        before.media?.kind === 'document' ? 'document' : kindForFile(file),
+        file,
+        before.media?.caption ?? before.text,
+        undefined,
+      ),
+    }),
+  )
+
 /**
  * Sends photos and videos together as one album, as Telegram groups them;
  * the caption goes on the first. Resolves to the messages as queued.
@@ -1321,11 +1388,13 @@ export const sendAlbum = async (
   files: ReadonlyArray<File>,
   caption: string,
   replyTo?: string,
-  batch?: string,
+  known: Pick<Known, 'batch' | 'covered'> = {},
 ): Promise<Array<TdMessage>> =>
   messagesFrom(
-    await inOrder(batch, albumOf(id, files, caption, replyTo), uploads =>
-      accountCall(id, 'send_album', { chatId, uploads }),
+    await inOrder(
+      known.batch,
+      albumOf(id, files, caption, replyTo, known),
+      uploads => accountCall(id, 'send_album', { chatId, uploads }),
     ),
   )
 
@@ -1335,10 +1404,18 @@ const albumOf = async (
   files: ReadonlyArray<File>,
   caption: string,
   replyTo: string | undefined,
+  known: Known,
 ): Promise<ReadonlyArray<Prepared>> => {
   const settled = await Promise.allSettled(
     files.map((file, index) =>
-      upload(id, kindForFile(file), file, index === 0 ? caption : '', replyTo),
+      upload(
+        id,
+        kindForFile(file),
+        file,
+        index === 0 ? caption : '',
+        replyTo,
+        known,
+      ),
     ),
   )
   const uploads = settled.flatMap(result =>
@@ -1766,6 +1843,32 @@ const liveEvent = (value: unknown): Array<LiveEvent> => {
           ]
         : []
     }
+    case 'Extras':
+      return typeof chatId === 'string' &&
+        typeof value['messageId'] === 'string'
+        ? [
+            LiveEvent.Extras({
+              chatId,
+              messageId: value['messageId'],
+              ...Option.match(
+                Schema.decodeUnknownOption(Extras)(value['extras']),
+                { onNone: () => ({}), onSome: extras => ({ extras }) },
+              ),
+            }),
+          ]
+        : []
+    case 'Keyboard':
+      return typeof chatId === 'string'
+        ? [
+            LiveEvent.Keyboard({
+              chatId,
+              ...Option.match(
+                Schema.decodeUnknownOption(ChatKeyboard)(value['keyboard']),
+                { onNone: () => ({}), onSome: keyboard => ({ keyboard }) },
+              ),
+            }),
+          ]
+        : []
     case 'Location':
       // A live location moved or ended (places.rs).
       return typeof chatId === 'string' &&
@@ -1803,6 +1906,30 @@ const liveEvent = (value: unknown): Array<LiveEvent> => {
       return typeof chatId === 'string' &&
         typeof value['messageId'] === 'string'
         ? [LiveEvent.WasEdited({ chatId, messageId: value['messageId'] })]
+        : []
+    case 'Headcount':
+      return typeof chatId === 'string' && typeof value['online'] === 'number'
+        ? [
+            LiveEvent.Headcount({
+              chatId,
+              online: value['online'],
+              ...(typeof value['members'] === 'number'
+                ? { members: value['members'] }
+                : {}),
+            }),
+          ]
+        : []
+    case 'Views':
+      return typeof chatId === 'string' &&
+        typeof value['messageId'] === 'string' &&
+        typeof value['views'] === 'number'
+        ? [
+            LiveEvent.Views({
+              chatId,
+              messageId: value['messageId'],
+              views: value['views'],
+            }),
+          ]
         : []
     case 'Reactions': {
       const reactions = Schema.decodeUnknownOption(Schema.Array(Reaction))(
@@ -2048,6 +2175,8 @@ const decodeActivity = Schema.decodeUnknownOption(ChatActivity)
 
 const isCarriage = Schema.is(Carriage)
 const isClosed = Schema.is(Closed)
+const isBadge = Schema.is(Badge)
+const isSimCard = Schema.is(SimCard)
 
 export const decodeFace = (value: unknown): Array<StoredFace> => {
   if (
@@ -2068,6 +2197,8 @@ export const decodeFace = (value: unknown): Array<StoredFace> => {
   const order = value['order']
   const carriage = value['carriage']
   const closed = value['closed']
+  const badge = value['badge']
+  const sim = value['sim']
   return [
     {
       id: value['id'],
@@ -2115,6 +2246,8 @@ export const decodeFace = (value: unknown): Array<StoredFace> => {
         : {}),
       ...(isCarriage(carriage) ? { carriage } : {}),
       ...(isClosed(closed) ? { closed } : {}),
+      ...(isBadge(badge) ? { badge } : {}),
+      ...(isSimCard(sim) ? { sim } : {}),
       ...(typeof value['readOutbox'] === 'string'
         ? { readOutbox: value['readOutbox'] }
         : {}),

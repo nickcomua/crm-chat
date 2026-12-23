@@ -42,6 +42,58 @@ pub async fn record(entry: Entry) {
     }
 }
 
+/// A staged picture that is only a part of its message (a poll's): TDLib
+/// uploads it, and nothing sends it again by itself.
+#[derive(Debug, Clone, Copy, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct Picture {
+    chat_id: i64,
+    message_id: i64,
+}
+
+const PICTURE: &str = "picture.json";
+
+/// Notes the message these staged pictures went out in.
+pub async fn record_pictures(chat_id: i64, message_id: i64, dirs: Vec<PathBuf>) {
+    let Ok(json) = serde_json::to_string(&Picture {
+        chat_id,
+        message_id,
+    }) else {
+        return;
+    };
+    let _ = blocking(move || {
+        for dir in dirs {
+            let _ = std::fs::write(dir.join(PICTURE), &json);
+        }
+    })
+    .await;
+}
+
+async fn pictures(account: &Path) -> Vec<(PathBuf, Picture)> {
+    let uploads = account.join(UPLOADS);
+    blocking(move || {
+        std::fs::read_dir(&uploads)
+            .into_iter()
+            .flatten()
+            .filter_map(Result::ok)
+            .filter_map(|entry| {
+                let text = std::fs::read_to_string(entry.path().join(PICTURE)).ok()?;
+                Some((entry.path(), serde_json::from_str(&text).ok()?))
+            })
+            .collect()
+    })
+    .await
+}
+
+/// Removes the staged pictures of a message Telegram has.
+pub async fn forget_pictures(account: &Path, message_id: i64) {
+    for (dir, picture) in pictures(account).await {
+        if picture.message_id == message_id {
+            forget(dir).await;
+        }
+    }
+}
+
 /// The outbox entry for a message, if this client staged its upload.
 pub async fn find(account: &Path, message_id: i64) -> Option<Entry> {
     all(account)
@@ -146,6 +198,17 @@ async fn all(account: &Path) -> Vec<Entry> {
 /// After a restart: sends again every staged upload whose message Telegram
 /// does not have, and removes the ones it has.
 pub async fn recover(account: &Path, client_id: i32) {
+    for (dir, picture) in pictures(account).await {
+        // Sent under a new id, or given up: only a message still on its way
+        // needs its pictures.
+        let waits = matches!(
+            functions::get_message(picture.chat_id, picture.message_id, client_id).await,
+            Ok(enums::Message::Message(message)) if message.sending_state.is_some()
+        );
+        if !waits {
+            forget(dir).await;
+        }
+    }
     for entry in all(account).await {
         match functions::get_message(entry.chat_id, entry.message_id, client_id).await {
             Ok(enums::Message::Message(message)) => match message.sending_state {

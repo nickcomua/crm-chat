@@ -32,17 +32,21 @@ import {
   bellIcon,
   bellOffIcon,
   bookmarkIcon,
+  checkIcon,
   closeIcon,
   copyIcon,
+  dayIcon,
   downIcon,
   downloadIcon,
   editIcon,
+  filterIcon,
   forwardIcon,
   ghostIcon,
   infoIcon,
   moonIcon,
   musicIcon,
   pinIcon,
+  readIcon,
   replyIcon,
   searchIcon,
   selectIcon,
@@ -63,6 +67,7 @@ import { isLottie } from './lottie'
 import { type Model, isServerId, lineIn } from './main'
 import { animatedSticker } from './mediaView'
 import { Message } from './message'
+import { chatSearchKey } from './messageInfo'
 import {
   accountOfChat,
   canInChat,
@@ -73,6 +78,7 @@ import {
 } from './networks'
 import { canStopPoll, retractIcon, stopPollIcon } from './pollView'
 import { emojiText, veiled } from './richText'
+import { pinnedBeside } from './rooms'
 import { rowKeys } from './rowKeys'
 import {
   memberPicker,
@@ -81,6 +87,7 @@ import {
   senderOf,
 } from './senderSearch'
 import { SIDE_SCROLL } from './sideScroll'
+import { speechSettings } from './speechView'
 import { stickerPanel } from './stickerShelf'
 import { switchRow } from './switchRow'
 import type { StickerItem } from './telegram'
@@ -324,15 +331,56 @@ export const messageMenu = (model: Model, h: Html.H<Message>) => {
               h,
             )
           : null,
+        loaded?.canReplace === true && line.deleted !== true
+          ? // A label around a hidden file input opens the shell's picker.
+            h.label
+              .key('replace')
+              .class(menuItemClass)
+              .children(
+                h.span
+                  .class('flex shrink-0 text-tg-muted')
+                  .children(editIcon(h)),
+                h.span.children(
+                  line.media?.kind === 'document'
+                    ? 'Replace the file'
+                    : 'Replace the photo or video',
+                ),
+                h.input
+                  .class('sr-only')
+                  .attrs({
+                    type: 'file',
+                    'aria-label': 'Replace the file',
+                    ...(line.media?.kind === 'document'
+                      ? {}
+                      : { accept: 'image/*,video/*' }),
+                  })
+                  .on('change', ({ files }) =>
+                    Message.ChoseReplacement({ chatId, messageId, files }),
+                  ),
+              )
+          : null,
+        loaded?.canSeeReaders === true && line.deleted !== true
+          ? item(
+              readIcon(h),
+              'Who read it',
+              Message.ClickedRoster({
+                of: { chatId, messageId, title: 'Read by' },
+              }),
+              h,
+            )
+          : null,
         loaded?.canPin === true && line.deleted !== true
           ? item(
               line.pinned === true ? unpinIcon(h) : pinIcon(h),
               line.pinned === true ? 'Unpin' : 'Pin',
-              Message.ClickedPinMessage({
-                chatId,
-                messageId,
-                pinned: line.pinned !== true,
-              }),
+              // Whether members are told is asked first (pins.ts).
+              line.pinned !== true && canInChat(model, chatId, 'pinNotice')
+                ? Message.AskedPin({ chatId, messageId })
+                : Message.ClickedPinMessage({
+                    chatId,
+                    messageId,
+                    pinned: line.pinned !== true,
+                  }),
               h,
             )
           : null,
@@ -641,6 +689,19 @@ const chatRowKeys = (
 
 export { byOrder, chatRowKeys }
 
+/** The moves a pinned chat has: up, down, or neither. */
+const pinnedMoves = (
+  model: Model,
+  chatId: string,
+): ReadonlyArray<readonly [string, number]> => {
+  const order = pinnedBeside(model, chatId)
+  const at = order.indexOf(chatId)
+  return [
+    ...(at > 0 ? [['Move up', -1] as const] : []),
+    ...(at >= 0 && at < order.length - 1 ? [['Move down', 1] as const] : []),
+  ]
+}
+
 /** A chat row's menu: pin, archive, mute, mark read, snooze, remind me. */
 export const chatMenu = (model: Model, h: Html.H<Message>) => {
   if (Option.isNone(model.chatMenu)) {
@@ -662,6 +723,18 @@ export const chatMenu = (model: Model, h: Html.H<Message>) => {
           h,
         )
       : null,
+    // One up or down among the pinned chats; on a screen with a mouse they
+    // are dragged too (rooms.ts).
+    ...(pinned && canInChat(model, chatId, 'orderPins')
+      ? pinnedMoves(model, chatId).map(([label, by]) =>
+          item(
+            by < 0 ? upIcon(h) : downIcon(h),
+            label,
+            Message.ClickedMovePinned({ chatId, by }),
+            h,
+          ),
+        )
+      : []),
     canInChat(model, chatId, 'archive')
       ? item(
           archiveIcon(h),
@@ -691,6 +764,7 @@ export const chatMenu = (model: Model, h: Html.H<Message>) => {
       ? item(bellIcon(h), 'Unsnooze', Message.ClickedUnsnooze({ chatId }), h)
       : item(moonIcon(h), 'Snooze', Message.ClickedSnooze({ chatId }), h),
     item(timerIcon(h), 'Remind me', Message.ClickedRemind({ chatId }), h),
+    item(checkIcon(h), 'Choose', Message.ClickedChooseChats({ chatId }), h),
   ]
   return h.div.children(
     h.button
@@ -700,7 +774,7 @@ export const chatMenu = (model: Model, h: Html.H<Message>) => {
       .on('contextmenu', Message.ClosedChatMenu(), { preventDefault: true }),
     h.div
       .class(`${menuClass} fixed z-100 w-[13.5rem]`)
-      .style(placed(x, y, '13.5rem', '17rem'))
+      .style(placed(x, y, '13.5rem', '24rem'))
       .attrs({ role: 'menu', 'aria-label': 'Chat actions' })
       .children(...items),
   )
@@ -983,7 +1057,7 @@ export const packDialog = (model: Model, h: Html.H<Message>) => {
 
 const settingsTabs = (model: Model, h: Html.H<Message>) =>
   h.div
-    .class('mb-2 flex shrink-0 gap-1 border-b border-tg-border')
+    .class('mb-2 flex shrink-0 gap-1 overflow-x-auto border-b border-tg-border')
     .attrs({ role: 'tablist', 'aria-label': 'Settings' })
     .children(
       SettingsTab.literals.map(tab => {
@@ -1042,7 +1116,9 @@ export const settingsDialog = (model: Model, h: Html.H<Message>) =>
                   ? accountsPage(model, h)
                   : model.settingsTab === 'Contacts'
                     ? contactsSettings(model, h)
-                    : generalSettings(model, h),
+                    : model.settingsTab === 'Transcription'
+                      ? speechSettings(model, h)
+                      : generalSettings(model, h),
               ),
           ),
       )
@@ -1076,6 +1152,16 @@ const generalSettings = (model: Model, h: Html.H<Message>) =>
         )
       : null,
     cloneHint(model, h),
+    model.androidApp
+      ? switchRow(
+          bellIcon(h),
+          'Stay connected to WhatsApp',
+          'WhatsApp sends this app no pushes, so the app stays connected by itself while it is closed and shows new messages. What that costs in battery is not measured yet. Off, it looks about every 15 minutes.',
+          model.settings.stayConnected !== false,
+          Message.ToggledStayConnected(),
+          h,
+        )
+      : null,
     desktopSection(model, h),
     // The apps show notifications of their own (Android).
     model.inApp
@@ -1358,41 +1444,6 @@ const previewText = (line: ChatLine): string => {
 
 export { previewText }
 
-/** The chat's pinned message under its header; a tap goes there. */
-export const pinnedBar = (model: Model, chat: Chat, h: Html.H<Message>) => {
-  const line = model.pinnedBar[chat.id]
-  if (line?.id === undefined) {
-    return null
-  }
-  return h.button
-    .class(
-      'tg-pinned-bar relative z-20 mx-auto mt-1 flex w-[calc(100%-1rem)] max-w-(--tg-column) cursor-pointer items-center gap-2 rounded-xl border-0 bg-tg-panel px-3 py-1.5 text-left text-tg-text shadow-tg-edge md:w-[calc(100%-2rem)]',
-    )
-    .attrs({
-      type: 'button',
-      'aria-label': `Pinned message: ${previewText(line)}`,
-      'data-no-swipe': '',
-    })
-    .on(
-      'click',
-      Message.ClickedPinnedBar({ chatId: chat.id, messageId: line.id }),
-    )
-    .children(
-      h.span.class('h-8 w-[2px] shrink-0 rounded bg-tg-primary'),
-      h.span
-        .class('min-w-0 flex-1')
-        .children(
-          h.span
-            .class('block text-[13px] font-semibold text-tg-primary')
-            .children('Pinned message'),
-          h.span
-            .class('block truncate text-[14px]')
-            .children(...emojiText(previewText(line), h)),
-        ),
-      h.span.class('flex shrink-0 text-tg-muted').children(pinIcon(h)),
-    )
-}
-
 export const ChatSearchField = Html.ref('ChatSearchField', 'input')
 
 /** Search in the open chat: the query, where the results are, up and down. */
@@ -1406,18 +1457,28 @@ export const chatSearchBar = (model: Model, chat: Chat, h: Html.H<Message>) => {
   // picker counts nothing.
   const picking = search.picking === true
   const firstMember = pickerMembers(model)[0]
+  const words = search.query.trim()
+  // What is typed has been searched for, here.
+  const current =
+    search.chatId === chat.id &&
+    search.searched === chatSearchKey(words, search.sender)
+  const whole = canInChat(model, chat.id, 'wholeSearch')
   const count =
-    picking || (search.query.trim() === '' && search.sender === undefined)
+    picking || (words === '' && search.sender === undefined)
       ? ''
-      : search.status === 'Loading'
-        ? 'Searching…'
-        : search.status === 'Failed'
-          ? 'Could not search'
-          : results.length === 0 && search.status === 'Done'
-            ? 'No results'
-            : results.length === 0
-              ? ''
-              : `${search.index + 1} of ${results.length}`
+      : !current && words !== '' && canInChat(model, chat.id, 'searchOnEnter')
+        ? 'Press Enter'
+        : search.status === 'Loading'
+          ? 'Searching…'
+          : search.status === 'Failed'
+            ? 'Could not search'
+            : results.length === 0 && search.status === 'Done'
+              ? whole
+                ? 'No results'
+                : 'No results on this device'
+              : results.length === 0
+                ? ''
+                : `${search.index + 1} of ${results.length}`
   // Keyed: the "from:" chip and the member picker come and go before and
   // after the field, which must keep its focus.
   return h.div
@@ -1440,7 +1501,11 @@ export const chatSearchBar = (model: Model, chat: Chat, h: Html.H<Message>) => {
         )
         .attrs({
           type: 'search',
-          placeholder: picking ? 'Search members' : 'Search this chat',
+          placeholder: picking
+            ? 'Search members'
+            : whole
+              ? 'Search this chat'
+              : 'Search on this device',
           'aria-label': picking ? 'Search members' : 'Search messages',
         })
         .value(search.query)
@@ -1452,13 +1517,46 @@ export const chatSearchBar = (model: Model, chat: Chat, h: Html.H<Message>) => {
               ? firstMember === undefined
                 ? undefined
                 : Message.ChoseSearchSender({ sender: firstMember })
-              : Message.SteppedChatResult({ step: shift ? -1 : 1 }),
+              : current && search.status !== 'Failed'
+                ? Message.SteppedChatResult({ step: shift ? -1 : 1 })
+                : Message.ChatSearchPaused({
+                    chatId: chat.id,
+                    query: search.query,
+                    entered: true,
+                  }),
         ),
       h.span
         .key('count')
         .class('shrink-0 px-1 text-[13px] text-tg-muted tabular-nums')
         .attr('role', 'status')
         .children(count),
+      // A day to go to (finder.ts).
+      canInChat(model, chat.id, 'jumpToDate')
+        ? h.label
+            .key('day')
+            .class(
+              'relative flex size-8 shrink-0 cursor-pointer items-center justify-center overflow-hidden rounded-full text-tg-muted hover:bg-tg-hover',
+            )
+            .children(
+              dayIcon(h),
+              h.input
+                .class('tg-day-input absolute inset-0 cursor-pointer opacity-0')
+                .attrs({ type: 'date', 'aria-label': 'Go to a day' })
+                .on('change', ({ value }) =>
+                  Message.ChoseDay({ chatId: chat.id, value }),
+                ),
+            )
+        : null,
+      canInChat(model, chat.id, 'searchFilters')
+        ? h.button
+            .key('filters')
+            .class(
+              'flex size-8 shrink-0 cursor-pointer items-center justify-center rounded-full border-0 bg-transparent text-tg-muted hover:bg-tg-hover',
+            )
+            .attrs({ type: 'button', 'aria-label': 'More search options' })
+            .on('click', Message.ClickedFinder({ chatId: chat.id }))
+            .children(filterIcon(h))
+        : null,
       h.button
         .class(
           'flex size-8 shrink-0 cursor-pointer items-center justify-center rounded-full border-0 bg-transparent text-tg-muted hover:bg-tg-hover disabled:opacity-40',

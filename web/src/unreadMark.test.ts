@@ -4,6 +4,7 @@ import { UiStruct } from 'effect/ui'
 import { Story } from 'effect/ui/testing'
 import { expect, test } from 'vitest'
 
+import { LoadBots } from './botCalls'
 import type { ChatLine } from './chatFace'
 // main.ts first: the page's modules import each other.
 import { App, LoadPresence, Message, type Model, initialModel } from './main'
@@ -71,7 +72,10 @@ test('it stands while the chat is open, and is not new again in ghost mode', () 
   Effect.gen(function* () {
     const s = yield* Story.make(App, {})
     const settle = () => {
-      s.resolve(LoadPresence, Message.CompletedQuietly())
+      s.resolve(LoadPresence, Message.CompletedQuietly()).resolve(
+        LoadBots,
+        Message.CompletedQuietly(),
+      )
     }
     s.given(signedIn).send(Message.ClickedChat({ id: 'a:b' }))
     settle()

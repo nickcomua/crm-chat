@@ -36,12 +36,15 @@ mod profile;
 mod relay;
 mod self_test;
 mod session;
+mod sims;
 #[cfg(test)]
 mod tests;
 #[cfg(test)]
 mod tests_carrier;
 #[cfg(test)]
 mod tests_google;
+#[cfg(test)]
+mod tests_sims;
 mod ukey2;
 mod wire;
 

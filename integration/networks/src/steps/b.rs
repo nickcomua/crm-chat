@@ -363,6 +363,32 @@ pub async fn sends_media(w: &mut World, a: Args, how: Media) -> Result<()> {
     Ok(())
 }
 
+/// Two files in one message (Discord), the words with the first.
+pub async fn sends_two_files(w: &mut World, a: Args) -> Result<()> {
+    let caption = a.text(2).to_owned();
+    if let Ok(chat) = w.a_chat(&ChatRef::Direct).await {
+        if let Ok(history) = w.history(&chat).await {
+            w.before_media = history.into_iter().map(|m| m.id).collect();
+        }
+    }
+    let mut media = Vec::new();
+    for (at, words) in [(0, w.tag(&caption)), (1, String::new())] {
+        let kind = a.kind(at)?;
+        let (name, bytes) = w.sample(kind, None);
+        w.sent_bytes.insert((Side::B, kind), bytes.clone());
+        media.push(PeerMedia {
+            kind: kind.media(),
+            name,
+            bytes,
+            caption: words,
+            duration: 0,
+        });
+    }
+    w.b.send_album(&Conversation::Direct, media).await?;
+    w.sent_in.insert(caption, ChatRef::Direct);
+    Ok(())
+}
+
 pub async fn sends_album(w: &mut World, a: Args) -> Result<()> {
     let n = a.n(0)?;
     let media = (0..n)
@@ -413,6 +439,10 @@ pub async fn sends_poll(w: &mut World, a: Args, quiz: bool) -> Result<()> {
             String::new()
         },
         duration: 0,
+        open: false,
+        about: String::new(),
+        photo: None,
+        option_photos: Vec::new(),
     };
     let chat = a.chat(if quiz { 4 } else { 2 })?;
     w.b.send_poll(&w.b_conversation(&chat)?, &poll).await?;

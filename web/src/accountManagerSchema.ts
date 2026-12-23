@@ -6,7 +6,12 @@
 import * as Schema from 'effect/Schema'
 
 /** The settings' tabs. */
-export const SettingsTab = Schema.Literals(['General', 'Accounts', 'Contacts'])
+export const SettingsTab = Schema.Literals([
+  'General',
+  'Accounts',
+  'Contacts',
+  'Transcription',
+])
 export type SettingsTab = typeof SettingsTab.Type
 
 /** What is waiting for the person to say which account it is for. */

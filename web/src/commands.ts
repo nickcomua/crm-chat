@@ -83,6 +83,7 @@ import {
   translateMessage,
   tryAgain,
 } from './telegram'
+import { forgetTextsOf } from './unsentTexts'
 
 const quietly = {
   onSuccess: () => Message.CompletedQuietly(),
@@ -532,6 +533,7 @@ export const LogOut = Command.make(
       await forgetPush(accountId).catch(() => undefined)
       await removeConnection(accountId)
       forgetSendsOf(accountId)
+      forgetTextsOf(accountId)
     }).pipe(
       Effect.match({
         onSuccess: () => Message.LoggedOut({ accountId }),
@@ -667,7 +669,7 @@ export const LoadSharedMedia = Command.make(
     Effect.tryPromise(() =>
       // Saved Messages' Chats tab is its topics, not a search; Messages
       // lists what was saved from one of them.
-      tab === 'chats' || tab === 'posts'
+      tab === 'chats' || tab === 'posts' || tab === 'members'
         ? Promise.resolve({ lines: [], next: undefined })
         : tab === 'messages'
           ? savedTopicMessages(accountId, topic ?? '', from)
@@ -837,7 +839,17 @@ export const SendAlbum = Command.make(
   {
     args: { ...albumArgs, sending: outgoingKey, alone: outgoingAlone },
   },
-  ({ accountId, chatId, files, caption, replyTo, batch, sending, alone }) =>
+  ({
+    accountId,
+    chatId,
+    files,
+    caption,
+    replyTo,
+    covered,
+    batch,
+    sending,
+    alone,
+  }) =>
     Effect.tryPromise(async () => {
       if (sending !== undefined) {
         keepSend(
@@ -852,7 +864,7 @@ export const SendAlbum = Command.make(
         files,
         caption,
         replyTo,
-        batch,
+        { batch, covered },
       )
       forget(sending === undefined ? [] : [sending])
       return messages
@@ -961,6 +973,26 @@ export const SetPushMode = Command.make(
         const set: unknown = Reflect.get(bridge, 'setPushMode')
         if (typeof set === 'function') {
           Reflect.apply(set, bridge, [native])
+        }
+      }
+      return Message.CompletedQuietly()
+    }),
+)
+
+/**
+ * Whether the Android app stays connected to WhatsApp while it is closed
+ * (StayConnected.kt). Nothing elsewhere.
+ */
+export const SetStayConnected = Command.make(
+  'SetStayConnected',
+  { args: { on: Schema.Boolean } },
+  ({ on }) =>
+    Effect.sync(() => {
+      const bridge: unknown = Reflect.get(globalThis, 'CrmAndroid')
+      if (typeof bridge === 'object' && bridge !== null) {
+        const set: unknown = Reflect.get(bridge, 'setStayConnected')
+        if (typeof set === 'function') {
+          Reflect.apply(set, bridge, [on])
         }
       }
       return Message.CompletedQuietly()

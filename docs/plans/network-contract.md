@@ -308,23 +308,23 @@ Accessor, then trait, then name. The names in **bold** are the page's
 
 | Accessor | Trait | Name |
 |---|---|---|
-| `edits` | `Edits` | `edit` |
+| `edits` | `Edits` (`replace_media`) | `edit`; **`replaceMedia`** where `replaces_media` |
 | `deletes` | `Deletes` | `delete`; `deleteForAll` where `Deletes::for_all` |
 | `delete_chats` | `DeleteChats` | `deleteChat` |
-| `forwards` | `Forwards` | `forward` |
+| `forwards` | `Forwards` (`forward_how`) | `forward`; **`hideForwardSender`**, **`hideForwardCaption`** |
 | `resending` | `Resend` | `resend` |
 | `albums` | `Albums` | `albums` |
 | `typing` | `Typing` | `typing` |
 | `online_status` | `OnlineStatus` | `presence` |
-| `message_pins` | `MessagePins` | `pinMessages` |
+| `message_pins` | `MessagePins` (`pinned_messages`, `unpin_all`, `pin_with_notice`) | `pinMessages`; **`manyPins`**, **`pinNotice`** |
 | `pin_chats` | `PinChats` | **`pinChats`** |
 | `archive` | `Archive` | **`archive`** |
 | `mute` | `Mute` | **`mute`** |
 | `mark_unread` | `MarkUnread` | **`markUnread`** |
 | `auto_delete` | `AutoDelete` | **`autoDelete`** |
-| `search` | `Search` | `search` |
-| `jump` | `Jump` (`messages_around`, `messages_after`) | `jump` |
-| `polls` | `Polls` (`quizzes` and `closes` say what they can: the names `quizzes`, `closePolls`) | **`polls`** |
+| `search` | `Search` (`find_messages` takes a `SearchQuery`: kind, sender, days, public posts; `whole` and `on_enter` say how it is asked: the names `wholeSearch`, `searchOnEnter`) | **`search`**; **`searchFilters`**, **`publicPosts`** |
+| `jump` | `Jump` (`messages_around`, `messages_after`, `message_at`) | `jump`; **`jumpToDate`** where `by_date` |
+| `polls` | `Polls` (`quizzes` and `closes` say what they can: the names `quizzes`, `closePolls`; `add_poll_option`, `poll_voters_page`) | **`polls`**; **`openPolls`**, **`pollPhotos`** |
 | `locations` | `Locations` (a point or a named place; without it the page's goes out as text with a map link) | **`locations`** |
 | `live_locations` | `LiveLocations` (`live_shares` lists what this device shares; whatever moves or stops them asks it each time) | **`liveLocations`** |
 | `contacts` | `Contacts` (the network's own list, `contact_chat`; without it a contact goes out as text) | **`contacts`** |
@@ -348,6 +348,12 @@ Accessor, then trait, then name. The names in **bold** are the page's
 | `secret_media` | `SecretMedia` (`open_secret`, `keep`) | `secretMedia` |
 | `listened` | `Listened` (`open_content`) | `listened` |
 | `approve_login` | `ApproveLogin` (`confirm_qr`; `this_session` and `end_session`, unsupported by default) | `approveLogin` |
+| `bots` | `Bots` (buttons, the keyboard, the menu, Start) | **`bots`** |
+| `readers` | `Readers` (who read a message, when) | **`readBy`** |
+| `link_cards` | `LinkCards` (the card before sending) | **`linkCard`**; **`linkCardLayout`** where `layouts` |
+| `checklists` | `Checklists` (`mark_task`, `add_task`) | **`checklists`** |
+| `effects` | `Effects` (`message_effects`, `reaction_animation`) | **`messageEffects`** |
+| `articles` | `Articles` (a page behind a link, a long post whole) | **`articles`** |
 | `clone_logins` | `CloneLogin` (`clone_wanted`, `clone_login`, `clone_password`, `clone_cancel`) | `cloneLogin` |
 
 Some names come from behaviours rather than traits:
@@ -357,6 +363,17 @@ Some names come from behaviours rather than traits:
 - **`voice`** when `MediaKind::Voice` is in `sendable`.
 - **`roundVideo`** when `MediaKind::VideoNote` is in `sendable`.
 - `push` from `pushes`.
+- **`mediaCover`**, **`viewOnce`** and **`mediaTimer`** from `covers_media`,
+  `view_once` and `media_timer`: what `Upload` may ask for.
+- **`dice`** when `dice()` names an emoji that is thrown.
+
+What a message carries beside text and media is `Message::extras`
+(`crates/core/src/extras.rs`): buttons, a card, a checklist, a die, an
+effect, a long post. A network fills what it has; the page draws it whatever
+the network. A card says why it is locked and never pays.
+
+A capability's commands are answered in `crates/network/src/commands.rs` for
+every shell; `desktop/src/contract.rs` lists them too.
 
 `Capabilities::page_features()` gives the network's row of `featuresOf`,
 in the page's order. A test reads `web/src/networks.ts` and checks that
@@ -539,8 +556,8 @@ These decisions are settled. They bring `crates/network` in line with
    - `largeFiles` means `upload_limit()` is at least `LARGE_FILE` (70 MB).
 
    `secondSession`, `thirdAccount`, `peerOffline`, `customEmojiText`,
-   `chatTimer`, `deleteForBoth`, `spareLogin`, `loginPhone` and
-   `mediaCaptions`
+   `chatTimer`, `deleteForBoth`, `spareLogin`, `loginPhone`,
+   `mediaCaptions`, `albumMessages` and `mixedFiles`
    (`vocabulary::TEST_ONLY`) are never read off a network. The test run
    adds them: `peer::NetworkRun {network, dialog_kinds, second_session,
    third_account, peer_offline, custom_emoji_text, also}.capabilities(network)`,
@@ -556,6 +573,11 @@ These decisions are settled. They bring `crates/network` in line with
    network with `ghost()` sends no receipts, played marks, typing or online
    status of its own accord while ghost mode is on. The page, for its part,
    still does not ask for them.
+   Every network has `ghost()` (default true). `stay_hidden(id, hidden)`
+   is the online status alone: a client whose connection itself shows the
+   account online (Discord, LinkedIn) stops that, and marks and typing are
+   still sent when asked for, as a chat outside ghost mode needs. By default
+   `set_ghost` calls it.
 5. **Network loss in the network half.** With the `testing` feature,
    `Network::drop_connections(id)` (default: unsupported) cuts an account's
    connections silently, so the client must notice by itself. This is
@@ -679,7 +701,10 @@ A chat is `"direct"` (default), `{"group": title}`, `{"channel": title}`,
   `offline` (B or C), `lose_network`, `network_back`,
   `refuse_send` (`times`, `error`, `atOnce`), `refuse` (`what`, `error`),
   `carriage` (`chat`, `carriage`, `noReplies`: which way a chat's messages
-  go, RCS or the carrier), `carrier_texts`, `speech` (`text`, `left`,
+  go, RCS or the carrier), `rcs` (`on`: whether the phone has it at all),
+  `carrier_texts`,
+  `sims` (`cards`), `sim` (`chat`, `sim`: the phone's SIM cards, and the one a chat goes by),
+  `speech` (`text`, `left`,
   `longest`: what the network's own recogniser hears and how often),
   `require_action` (`text`, `page`), `action_done`, `push`, `pushes`
   (long-poll after a sequence number), `file` (path, size, SHA-256),

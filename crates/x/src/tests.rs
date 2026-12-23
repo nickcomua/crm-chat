@@ -9,8 +9,8 @@ use base64::engine::general_purpose::STANDARD as BASE64;
 use base64::Engine;
 use crm_chat_account_kit::Accounts;
 use crm_chat_core::{
-    Activity, AuthStep, ChatPreview, Connection, LiveEvent, MediaKind, Message, PersonAction,
-    Receipt, Relation, SendOptions, Upload,
+    Activity, AuthStep, ChatPreview, Connection, GroupMember, LiveEvent, MediaKind, Message,
+    PersonAction, Receipt, Relation, SendOptions, Upload,
 };
 use crm_chat_network::{BrowserIdentity, Keys, LoginMethod, Network, WindowCookie, WindowLogin};
 use serde_json::{json, Value};
@@ -246,6 +246,13 @@ async fn the_chats_come_and_the_login_is_kept() {
     setup.row("1-8", |row| row.title == "Bob").await;
     let rows = setup.network.chat_previews("a").await.unwrap();
     assert!(rows.iter().all(|row| row.id != "a:1-9"));
+    let lists = setup.network.member_lists().expect("groupMembers");
+    let page = lists.group_members("a", "a:900", None).await.unwrap();
+    let who = |one: &GroupMember| (one.person.name.clone(), one.person.relation);
+    let who: Vec<_> = page.members.iter().map(who).collect();
+    assert_eq!(who.len(), 3);
+    assert!(who.contains(&("Ann".to_owned(), Relation::None)), "{who:?}");
+    assert!(who.iter().any(|(_, relation)| *relation == Relation::Me));
 
     // The next start needs no login, and goes on from the last time.
     setup.network.close().await;
@@ -441,6 +448,7 @@ async fn pictures_go_both_ways() {
         performer: String::new(),
         reply_to: None,
         options: SendOptions::default(),
+        spoiler: false,
     };
     let chat = format!("a:{CHAT}");
     setup.network.send_media("a", &chat, sent).await.unwrap();
@@ -645,4 +653,19 @@ async fn people_are_found_followed_and_blocked_and_requests_answered() {
     assert!(deletes.delete_chat("a", "a:1-7", true).await.is_err());
     deletes.delete_chat("a", "a:1-7", false).await.unwrap();
     assert_eq!(setup.fake.calls("1-7/delete").len(), 1);
+}
+
+/// Ghost mode asks for no read mark and no typing; what the client does by
+/// itself (it connects, hears, reads histories and sends) tells neither.
+#[tokio::test]
+async fn in_ghost_mode_nothing_is_told() {
+    let setup = Setup::online(with_ann().await).await;
+    setup.network.set_ghost("a", true).await.expect("ghost");
+    setup.fake.had(said(CHAT, 11, ANN, "seen?"));
+    setup.held(CHAT, |all| !all.is_empty()).await;
+    setup.say(CHAT, "a word", None).await;
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    for told in ["mark_read", "TypingNotification", "update_last_seen"] {
+        assert!(setup.fake.calls(told).is_empty(), "{told}");
+    }
 }

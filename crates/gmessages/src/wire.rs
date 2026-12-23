@@ -595,12 +595,42 @@ pub struct Sim {
 pub struct SimData {
     #[prost(message, optional, tag = "1")]
     pub sim: Option<Sim>,
+    #[prost(string, tag = "3")]
+    pub carrier: String,
+    /// The phone's number for the card; -1 for a place without one.
+    #[prost(int64, tag = "5")]
+    pub subscription: i64,
+    #[prost(string, tag = "6")]
+    pub shown_number: String,
+    #[prost(string, tag = "7")]
+    pub number: String,
+}
+
+/// Whether RCS is on: a card's, and the whole phone's.
+#[derive(Clone, PartialEq, Message)]
+pub struct SimRcs {
+    #[prost(bool, tag = "1")]
+    pub enabled: bool,
+}
+
+/// A card, in the phone's settings; a conversation has only its data.
+#[derive(Clone, PartialEq, Message)]
+pub struct SimCard {
+    #[prost(message, optional, tag = "3")]
+    pub rcs: Option<SimRcs>,
+    #[prost(message, optional, tag = "5")]
+    pub data: Option<SimData>,
+    /// The person this account is with it.
+    #[prost(message, optional, tag = "7")]
+    pub person: Option<OtherId>,
 }
 
 #[derive(Clone, PartialEq, Message)]
-pub struct SimCard {
-    #[prost(message, optional, tag = "5")]
-    pub data: Option<SimData>,
+pub struct Settings {
+    #[prost(message, repeated, tag = "2")]
+    pub sims: Vec<SimCard>,
+    #[prost(message, optional, tag = "4")]
+    pub rcs: Option<SimRcs>,
 }
 
 /// A number and what the phone takes it for.
@@ -852,6 +882,8 @@ pub struct Update {
     pub messages: Option<Messages>,
     #[prost(message, optional, tag = "4")]
     pub typing: Option<TypingUpdate>,
+    #[prost(message, optional, tag = "5")]
+    pub settings: Option<Settings>,
     #[prost(message, optional, tag = "6")]
     pub alert: Option<Alert>,
 }

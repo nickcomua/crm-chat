@@ -216,7 +216,10 @@ export const writingSubscriptions = (model: Model) => {
 
 // The views.
 
-const WHY: Record<Exclude<Closed, 'NoReplies' | 'CarrierOff'>, string> = {
+const WHY: Record<
+  Exclude<Closed, 'NoReplies' | 'CarrierOff' | 'RcsOff'>,
+  string
+> = {
   AdminsOnly: 'Only admins can write here',
   Restricted: 'An admin has stopped you from writing here',
   NotMember: 'You are no longer in this group',
@@ -231,7 +234,7 @@ export const closedBar = (model: Model, chatId: string, h: Html.H<Message>) => {
   const why = closedChat(model, chatId)
   return why === undefined
     ? null
-    : why === 'NoReplies' || why === 'CarrierOff'
+    : why === 'NoReplies' || why === 'CarrierOff' || why === 'RcsOff'
       ? carrierBar(model, chatId, h)
       : h.div
           .class(

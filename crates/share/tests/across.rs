@@ -356,6 +356,44 @@ async fn within_an_account_it_is_the_networks_own_forward() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn a_forward_can_hide_its_sender_and_captions_and_bring_a_comment() {
+    let hub = two("how", Name::WhatsApp).await;
+    hub.sends(&MediaSpec {
+        caption: "the words".into(),
+        ..of(MediaKind::Photo)
+    });
+    let messages = hub.here().await;
+    let args = |to: Value, how: Value| {
+        json!({
+            "from": { "network": "telegram", "account": "a", "chat": "a:b" },
+            "to": to,
+            "messages": messages,
+            "how": how,
+            "comment": " see this ",
+        })
+    };
+    let own = json!({ "network": "telegram", "account": "a", "chat": "a:g" });
+    let other = json!({ "network": "whatsapp", "account": "w", "chat": "w:b" });
+    // The network's own forward, and new messages on another network.
+    for (to, how, caption) in [
+        (&own, json!({ "hideSender": true }), "the words"),
+        (&own, json!({ "hideCaption": true }), ""),
+        (&other, json!({ "hideCaption": true }), ""),
+        (&other, json!({}), "the words"),
+    ] {
+        let answer = run(&hub, "forward_across", args(to.clone(), how), 1)
+            .await
+            .expect("ran");
+        assert_eq!(answer["failed"], json!([]));
+        let sent = answer["sent"].as_array().expect("sent");
+        assert_eq!(sent.len(), 2);
+        assert_eq!(sent[0]["text"], "see this");
+        assert_eq!(sent[1]["media"]["caption"], caption);
+        assert_eq!(sent[1].get("forward"), None);
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn a_run_says_how_far_it_is() {
     let hub = Arc::new(two("stage", Name::WhatsApp).await);
     // Large enough to take the mock a while.

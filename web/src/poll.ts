@@ -8,7 +8,12 @@
 import * as Option from 'effect/Option'
 import * as Schema from 'effect/Schema'
 
+import { Media, Sender } from './chatFace'
 import { Network } from './networks'
+
+// `chatFace.ts` imports this module while it still makes these.
+const media = Schema.suspend((): typeof Media => Media)
+const sender = Schema.suspend((): typeof Sender => Sender)
 
 /** A run of formatting in a question or option (chatFace's `Entity`). */
 const PollEntity = Schema.Struct({
@@ -30,6 +35,9 @@ export const PollOption = Schema.Struct({
   chosen: Schema.Boolean,
   // A vote for it is on its way.
   pending: Schema.optional(Schema.Boolean),
+  media: Schema.optional(media),
+  // Who added it after the poll was made.
+  by: Schema.optional(sender),
 })
 export type PollOption = typeof PollOption.Type
 
@@ -57,6 +65,11 @@ export const Poll = Schema.Struct({
   // Why the account cannot vote.
   restricted: Schema.optional(Schema.String),
   closeDate: Schema.optional(Schema.Number),
+  // More about it, and its picture or video.
+  about: Schema.optional(Schema.String),
+  media: Schema.optional(media),
+  // This account may add an option.
+  canAdd: Schema.optional(Schema.Boolean),
 })
 export type Poll = typeof Poll.Type
 
@@ -75,6 +88,12 @@ export const PollDraft = Schema.Struct({
   // A quiz's right option: its place in `options`, -1 for none yet.
   correct: Schema.Number,
   explanation: Schema.String,
+  // Others may add options of their own.
+  open: Schema.Boolean,
+  about: Schema.String,
+  // A picture for the poll, and one for each of `options`.
+  photo: Schema.optional(Schema.instanceOf(File)),
+  photos: Schema.Array(Schema.NullOr(Schema.instanceOf(File))),
   busy: Schema.Boolean,
   error: Schema.String,
 })
@@ -89,6 +108,14 @@ export const PollState = Schema.Struct({
   stopping: Schema.Option(
     Schema.Struct({ chatId: Schema.String, messageId: Schema.String }),
   ),
+  // An option of the account's own, being written.
+  adding: Schema.Option(
+    Schema.Struct({
+      chatId: Schema.String,
+      messageId: Schema.String,
+      text: Schema.String,
+    }),
+  ),
 })
 export type PollState = typeof PollState.Type
 
@@ -96,10 +123,16 @@ export const initialPolls: PollState = {
   ticked: {},
   draft: Option.none(),
   stopping: Option.none(),
+  adding: Option.none(),
 }
 
 /** The poll settings the dialog toggles. */
-export const PollSetting = Schema.Literals(['anonymous', 'multiple', 'quiz'])
+export const PollSetting = Schema.Literals([
+  'anonymous',
+  'multiple',
+  'quiz',
+  'open',
+])
 export type PollSetting = typeof PollSetting.Type
 
 const Target = { chatId: Schema.String, messageId: Schema.String }
@@ -126,6 +159,19 @@ export const pollMessages = {
   ChosePollDuration: { seconds: Schema.Number },
   ChoseQuizAnswer: { index: Schema.Number },
   UpdatedQuizExplanation: { value: Schema.String },
+  UpdatedPollAbout: { value: Schema.String },
+  // A picture for the poll (-1) or an option; no file takes it away.
+  ChosePollPhoto: {
+    index: Schema.Number,
+    files: Schema.Array(Schema.instanceOf(File)),
+  },
+  // A picture of a poll in the thread, for the viewer.
+  ClickedPollPicture: { ...Target, index: Schema.Number },
+  // An option of one's own in somebody's poll.
+  ClickedAddOption: Target,
+  UpdatedNewOption: { value: Schema.String },
+  SubmittedNewOption: {},
+  ClosedNewOption: {},
   SubmittedPoll: {},
   ClosedPollDialog: {},
   FailedPoll: { error: Schema.String },
@@ -154,7 +200,7 @@ const telegramRules: PollRules = {
   options: 10,
   question: 255,
   option: 100,
-  settings: ['anonymous', 'multiple', 'quiz'],
+  settings: ['anonymous', 'multiple', 'open', 'quiz'],
   durations: [0, HOUR, DAY, 3 * DAY, 7 * DAY],
   // Telegram refuses polls in other private chats.
   kinds: ['Group', 'Saved'],
@@ -319,6 +365,9 @@ export const newDraft = (
   duration: pollRules(network).durations[0] ?? 0,
   correct: -1,
   explanation: '',
+  open: false,
+  about: '',
+  photos: [],
   busy: false,
   error: '',
 })
@@ -344,7 +393,7 @@ export const typedOption = (
 export const removedOption = (
   draft: PollDraft,
   index: number,
-): Pick<PollDraft, 'options' | 'correct'> => {
+): Pick<PollDraft, 'options' | 'correct' | 'photos'> => {
   const options = draft.options.filter((_, at) => at !== index)
   const correct =
     draft.correct === index
@@ -354,6 +403,7 @@ export const removedOption = (
         : draft.correct
   return {
     options: options.length < 2 ? [...options, ''] : options,
+    photos: draft.photos.filter((_, at) => at !== index),
     correct,
   }
 }
@@ -365,7 +415,12 @@ export const toggledSetting = (
 ): PollDraft => {
   switch (setting) {
     case 'anonymous':
-      return { ...draft, anonymous: !draft.anonymous }
+      // Who added an option shows, so an open poll is not anonymous.
+      return { ...draft, anonymous: !draft.anonymous, open: false }
+    case 'open':
+      return draft.quiz
+        ? draft
+        : { ...draft, open: !draft.open, anonymous: false }
     case 'multiple':
       return draft.quiz ? draft : { ...draft, multiple: !draft.multiple }
     case 'quiz':
@@ -373,6 +428,7 @@ export const toggledSetting = (
         ...draft,
         quiz: !draft.quiz,
         multiple: false,
+        open: false,
         correct: draft.quiz ? -1 : draft.correct,
       }
   }
@@ -416,8 +472,22 @@ export const newPollOf = (draft: PollDraft) => ({
   multiple: draft.multiple && !draft.quiz,
   quiz: draft.quiz,
   duration: draft.duration,
+  ...(draft.open && !draft.quiz ? { open: true } : {}),
+  ...(draft.about.trim() === '' ? {} : { about: draft.about.trim() }),
+  ...(draft.photo === undefined ? {} : { photo: draft.photo }),
+  ...(draft.photos.some(photo => photo !== null)
+    ? { optionPhotos: draft.options.map((_, at) => draft.photos[at] ?? null) }
+    : {}),
   ...(draft.quiz ? { correct: draft.correct } : {}),
   ...(draft.quiz && draft.explanation.trim() !== ''
     ? { explanation: draft.explanation.trim() }
     : {}),
 })
+
+/** A poll's pictures: its own, then its options', in their order. */
+export const pollMedia = (poll: Poll): ReadonlyArray<Media> => [
+  ...(poll.media === undefined ? [] : [poll.media]),
+  ...poll.options.flatMap(option =>
+    option.media === undefined ? [] : [option.media],
+  ),
+]

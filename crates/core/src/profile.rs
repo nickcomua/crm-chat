@@ -88,4 +88,21 @@ pub struct ChatProfile {
     pub bio: String,
     /// Members of a group or subscribers of a channel; 0 for a person.
     pub members: i32,
+    /// How many of them are online; 0 where the network does not say.
+    #[serde(skip_serializing_if = "none")]
+    pub online: i32,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub badge: Option<crate::Badge>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub birthday: Option<crate::Birthday>,
+    /// What this account wrote about the person, for itself (`Related`).
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub note: String,
+    /// The groups this account and the person are both in.
+    #[serde(skip_serializing_if = "none")]
+    pub common: i32,
+}
+
+fn none(count: &i32) -> bool {
+    *count == 0
 }

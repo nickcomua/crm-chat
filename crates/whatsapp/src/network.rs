@@ -13,8 +13,9 @@
 //! - Receipts: WhatsApp's ticks, delivered included. A chat-list row's
 //!   `receipt` is its last outgoing message's; the thread's ticks follow
 //!   `readOutbox`.
-//! - Push: the address is registered with WhatsApp (`push.rs`), but the
-//!   push only wakes the account, so [`pushed`](Network::pushed) is empty
+//! - Push: the address is registered with WhatsApp (`push.rs`), which has
+//!   never sent to it, so `push` is not promised; a push would only wake the
+//!   account, so [`pushed`](Network::pushed) is empty
 //!   and the notifications come from [`notices`](Network::notices) (the
 //!   trait's default, from the chat list) once the woken account caught
 //!   up. WhatsApp says `Ready` on connecting and hands over what came while
@@ -30,16 +31,16 @@ use std::time::Duration;
 
 use crm_chat_core::{
     Account, Activity, AuthStep, BioText, Chat, ChatPreview, ChatProfile, Connection, Contact,
-    ContactMatch, Forward, ForwardTarget, LiveEvent, MediaKind, Message, MessageActions,
-    NewLocation, NewPoll, NoticeGroup, Person, PersonAction, PhotoPage, Presence, PushAddress,
-    SendOptions, SharedCount, SharedKind, SharedPage, StickerItem, StickerPack, StickerSpec, Story,
-    StoryAuthor, Upload,
+    ContactMatch, Forward, ForwardTarget, FoundChat, FoundMessage, LiveEvent, MediaKind,
+    MemberPage, Message, MessageActions, NewLocation, NewPoll, NoticeGroup, Person, PersonAction,
+    PhotoPage, Presence, PushAddress, SendOptions, Sender, SharedCount, SharedKind, SharedPage,
+    StickerItem, StickerPack, StickerSpec, Story, StoryAuthor, Upload,
 };
 use crm_chat_network::{
     Archive, Contacts, DeleteChats, DeletedMessages, Deletes, Edits, Error, Forwards, GroupAdmin,
-    Locations, LoginInput, LoginKind, LoginMethod, MarkUnread, Markup, MatchContacts, Mute,
-    Network, OnlineStatus, OwnBio, OwnPhotos, People, PinChats, Polls, ProfilePhotos, Profiles,
-    Result, SavedMessages, Stickers, Stories, Typing,
+    GroupMembers, Jump, Locations, LoginInput, LoginKind, LoginMethod, MarkUnread, Markup,
+    MatchContacts, Mute, Network, OnlineStatus, OwnBio, OwnPhotos, People, PinChats, Polls,
+    ProfilePhotos, Profiles, Result, SavedMessages, Search, Stickers, Stories, Typing,
 };
 
 use crate::page::{Accounts, MAX_UPLOAD_BYTES};
@@ -240,8 +241,20 @@ impl Network for Accounts {
         CATCH_UP_GRACE
     }
 
-    fn pushes(&self) -> bool {
+    async fn news(&self, seen: u64, wait: Duration) -> Option<u64> {
+        Some(Accounts::news(self, seen, wait).await)
+    }
+
+    fn has_news(&self) -> bool {
         true
+    }
+
+    /// WhatsApp takes the address and never sends to it
+    /// (docs/plans/android-native-push.md, "WhatsApp Web Push, tested"). It
+    /// stays registered, so that a push still wakes the account should
+    /// WhatsApp ever send one; the Android app stays connected instead.
+    fn pushes(&self) -> bool {
+        false
     }
 
     fn read_receipts(&self) -> bool {
@@ -268,6 +281,14 @@ impl Network for Accounts {
     #[cfg(feature = "testing")]
     async fn drop_connections(&self, id: &str) -> Result<()> {
         Ok(self.lose_network(id).await?)
+    }
+
+    fn search(&self) -> Option<&dyn Search> {
+        Some(self)
+    }
+
+    fn jump(&self) -> Option<&dyn Jump> {
+        Some(self)
     }
 
     fn group_admin(&self) -> Option<&dyn GroupAdmin> {
@@ -350,6 +371,10 @@ impl Network for Accounts {
         Some(self)
     }
 
+    fn member_lists(&self) -> Option<&dyn GroupMembers> {
+        Some(self)
+    }
+
     fn photos_of(&self) -> Option<&dyn ProfilePhotos> {
         Some(self)
     }
@@ -367,6 +392,64 @@ impl Network for Accounts {
 
     fn story_feed(&self) -> Option<&dyn Stories> {
         Some(self)
+    }
+}
+
+/// In the messages this device has: WhatsApp's servers have none
+/// (`search.rs`).
+#[cfg_attr(not(target_os = "emscripten"), crm_chat_network::async_trait)]
+#[cfg_attr(target_os = "emscripten", crm_chat_network::async_trait(?Send))]
+impl Search for Accounts {
+    fn whole(&self) -> bool {
+        false
+    }
+
+    async fn search_chats(&self, id: &str, query: &str) -> Result<Vec<FoundChat>> {
+        Ok(Accounts::search_chats(self, id, query).await?)
+    }
+
+    async fn search_messages(&self, id: &str, query: &str) -> Result<Vec<FoundMessage>> {
+        Ok(Accounts::search_messages(self, id, query).await?)
+    }
+
+    async fn search_chat_messages(
+        &self,
+        id: &str,
+        chat_id: &str,
+        query: &str,
+    ) -> Result<Vec<Message>> {
+        Ok(Accounts::search_chat_from(self, id, chat_id, query, None).await?)
+    }
+
+    async fn search_chat_from(
+        &self,
+        id: &str,
+        chat_id: &str,
+        query: &str,
+        sender: Option<&str>,
+    ) -> Result<Vec<Message>> {
+        Ok(Accounts::search_chat_from(self, id, chat_id, query, sender).await?)
+    }
+
+    async fn chat_members(&self, id: &str, chat_id: &str, query: &str) -> Result<Vec<Sender>> {
+        Ok(Accounts::search_members(self, id, chat_id, query).await?)
+    }
+}
+
+#[cfg_attr(not(target_os = "emscripten"), crm_chat_network::async_trait)]
+#[cfg_attr(target_os = "emscripten", crm_chat_network::async_trait(?Send))]
+impl Jump for Accounts {
+    async fn messages_around(
+        &self,
+        id: &str,
+        chat_id: &str,
+        message: &str,
+    ) -> Result<Vec<Message>> {
+        Ok(Accounts::messages_around(self, id, chat_id, message).await?)
+    }
+
+    async fn messages_after(&self, id: &str, chat_id: &str, after: &str) -> Result<Vec<Message>> {
+        Ok(Accounts::messages_after(self, id, chat_id, after).await?)
     }
 }
 
@@ -490,6 +573,20 @@ impl OwnPhotos for Accounts {
     }
     async fn delete_chat_photo(&self, id: &str, chat_id: &str, photo: &str) -> Result<PhotoPage> {
         Ok(Accounts::delete_chat_photo(self, id, chat_id, photo).await?)
+    }
+}
+
+/// As WhatsApp answers for a group this account is in.
+#[cfg_attr(not(target_os = "emscripten"), crm_chat_network::async_trait)]
+#[cfg_attr(target_os = "emscripten", crm_chat_network::async_trait(?Send))]
+impl GroupMembers for Accounts {
+    async fn group_members(
+        &self,
+        id: &str,
+        chat_id: &str,
+        _from: Option<&str>,
+    ) -> Result<MemberPage> {
+        Ok(Accounts::group_members(self, id, chat_id).await?)
     }
 }
 
@@ -888,7 +985,10 @@ mod tests {
                 "photos",
                 "files",
                 "voice",
+                "ghost",
+                "presence",
                 "kept",
+                "search",
                 "profile",
                 "deleteChat",
                 "groupAdmin",
@@ -897,12 +997,13 @@ mod tests {
                 "profilePhotos",
                 "ownPhotos",
                 "ownBio",
+                "groupMembers",
                 "stories"
             ]
         );
         for name in [
             "loginQr",
-            "push",
+            "news",
             "readReceipts",
             "deliveryReceipts",
             "groups",
@@ -915,16 +1016,18 @@ mod tests {
             "recordingStatus",
             "presence",
             "profile",
+            "jump",
         ] {
             assert!(capabilities.has(name), "{name}");
         }
         for name in [
+            "push",
             "pushContent",
             "loginCode",
-            "ghost",
             "silent",
             "draftSync",
             "stickerPacks",
+            "wholeSearch",
         ] {
             assert!(!capabilities.has(name), "{name}");
         }

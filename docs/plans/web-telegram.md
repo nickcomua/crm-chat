@@ -36,6 +36,8 @@ Sending a file streams it to the client first, 2 MiB at a time, in every shell (
 
 A sent file shows in its chat at once, before any of this (`web/src/outgoing.ts`): the page's own message, on every network, which the network's takes the place of. One that fails stays, and can be sent again or removed; one the app closed on is marked failed at the next start, unless the chat has it after all (`web/src/outgoingKept.ts`).
 
+A text empties the message field at once, so it is kept on this device until the client has answered for it (`web/src/unsentTexts.ts`). A desktop app that closes first waits, for 3 s at most, until the networks have what was just said (`dispatch::handed_over`). What is still kept at the next start is looked for in its chat, or among its scheduled messages, and comes back to the message field if it is not there; the page says so.
+
 Sending media: the picked file shows in the thread at once (an object URL of the file), with an upload spinner until Telegram confirms it; videos, round videos and GIFs go up with a JPEG thumbnail the page draws from a frame, as Telegram clients do, so they do not show as empty boxes. The live test's helper closes TDLib and ends with `_exit`: TDLib's scheduler threads still flushing SQLite during normal exit handlers aborted it in about one run in three.
 
 Transfer progress: TDLib's `updateFile` steps are forwarded as `Progress` live events, coalesced to the newest per file. Uploading media shows a ring that fills with a percentage until Telegram confirms the message; a video loading in the viewer shows the same ring over its blurred preview at full size; documents show "1.2 MB / 5.4 MB".

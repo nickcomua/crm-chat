@@ -117,6 +117,25 @@ test('a closed chat says why in the composer’s place', () => {
   }).pipe(Effect.scoped, Effect.runSync)
 })
 
+test('with RCS off on the phone a closed chat says that', () => {
+  Effect.gen(function* () {
+    const s = yield* HtmlScene.make(App, {})
+    s.given(
+      UiStruct.evolve(opened('g:sms'), {
+        faces: faces =>
+          faces.map(one =>
+            one.id === 'g:sms' ? { ...one, closed: 'RcsOff' as const } : one,
+          ),
+      }),
+    )
+      .expectMount(SwipeGestures({ back: true, reply: false }))
+      .expect(HtmlLocator.role('note'))
+      .toHaveText(/RCS is off on your phone/)
+      .expect(allow)
+      .toExist()
+  }).pipe(Effect.scoped, Effect.runSync)
+})
+
 test('the ways are decoded and named', () => {
   const [row] = decodeFace({
     id: 'g:1',

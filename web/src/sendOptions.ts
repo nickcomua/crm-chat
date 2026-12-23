@@ -14,16 +14,30 @@ export const Schedule = UiSchema.TaggedEnum({
 })
 export type Schedule = typeof Schedule.Type
 
+/** What becomes of the link's card (crates/core `LinkCard`); what is not
+ *  here is as the network does it. */
+export const LinkChoice = Schema.Struct({
+  off: Schema.optional(Schema.Boolean),
+  large: Schema.optional(Schema.Boolean),
+  above: Schema.optional(Schema.Boolean),
+})
+export type LinkChoice = typeof LinkChoice.Type
+
 /** "Send without sound" and "Schedule message". */
 export const SendOptions = Schema.Struct({
   silent: Schema.optional(Schema.Boolean),
   schedule: Schema.optional(Schedule),
+  link: Schema.optional(LinkChoice),
+  // An animation that plays when it arrives, by its id.
+  effect: Schema.optional(Schema.String),
 })
 export type SendOptions = typeof SendOptions.Type
 
 /** The options as crates/telegram's `SendOptions` reads them. */
 export const sendOptionsArg = (options: SendOptions) => ({
   silent: options.silent === true,
+  ...(options.link === undefined ? {} : { link: options.link }),
+  ...(options.effect === undefined ? {} : { effect: options.effect }),
   ...(options.schedule === undefined
     ? {}
     : {

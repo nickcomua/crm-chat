@@ -239,8 +239,9 @@ Kotlin: no capability names it, so the page cannot.
 
 ## Notifications
 
-New messages on Telegram, WhatsApp, Messenger and Instagram show as Android
-notifications while the app is closed, through a UnifiedPush distributor
+New messages on Telegram, Messenger and Instagram show as Android
+notifications while the app is closed (WhatsApp's too, but not by pushes, see
+below), through a UnifiedPush distributor
 such as Sunup: no server of ours, and no Google services. The distributor
 gives the app a Web Push address (an endpoint and its keys) per account; the
 app gives it to the network as the network's web client registers a
@@ -272,8 +273,11 @@ decrypts both `aesgcm` so framed and `aes128gcm` (RFC 8291):
   bring the notifications up to date; the chat just shown stays up even if
   Instagram does not count it unread yet. A push for a chat not kept yet,
   or not a message, is left to that catch-up.
-- WhatsApp's and Messenger's pushes are not read yet: they wake the
-  account.
+- Messenger's pushes are not read yet: they wake the account.
+- WhatsApp has never sent a push to a linked device of ours, whatever was
+  registered. The app stays connected to it instead, in a foreground service
+  (`StayConnected.kt`; `android-native-push.md`, "WhatsApp in the
+  background").
 
 - `Pushes.kt` picks the distributor (the one installed) at start and
   registers one UnifiedPush instance per account: a Telegram account by

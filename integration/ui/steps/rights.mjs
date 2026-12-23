@@ -25,7 +25,7 @@ export const rightsSteps = [
     'A cannot write in the group {text}',
     async (w, a) => {
       await w.open({ kind: 'group', name: a.text(0) })
-      await w.page.getByRole('note').getByText('Only admins can write here', { exact: true }).waitFor({ timeout: a.bound() })
+      await w.page.getByText('Only admins can write here', { exact: true }).waitFor({ timeout: a.bound() })
       if ((await field(w).count()) > 0) throw new Error('the message field is still there')
     },
   ],

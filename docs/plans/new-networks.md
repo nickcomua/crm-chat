@@ -311,6 +311,12 @@ is sent needs a `WayOut`, which only `Phone::way_out` makes. While off:
   own. So do the words after a picture, and a retry.
 - An SMS chat has no composer; the page says why.
 
+**RCS off on the phone.** The phone's settings say whether RCS is on (field 4)
+and for which SIM cards. While it is off, or none of the cards has it, every
+chat counts as SMS, also one the phone still calls RCS: it is closed, and the
+page says that RCS is off on the phone or not connected yet, and where to turn
+it on. Whether a real phone reports "still connecting" as off is not known.
+
 What that cannot rule out:
 
 - Whether a real phone keeps to `forceRCS` and fails instead of falling back
@@ -328,6 +334,18 @@ takes no answers has no composer: the phone's `readOnly`, or a number it
 gives as an alphanumeric sender or a service (kinds 4, 13, 14), never the
 name's looks. A group's `readOnly` is not taken as that: a new RCS group has it
 for a moment.
+
+**SIM cards (2026-12-22).** The phone's settings (update field 5) name its
+cards: carrier, number, whether each does RCS, and the person id its messages
+are written under. With two or more, a chat says which one it goes by, and the
+person can take another for that chat, also in a new one before its first
+message (`crates/gmessages/src/sims.rs`). No request sets a conversation's card
+on the phone: every message, reaction and typing notice says its own, so the
+choice is kept here. It holds until the phone takes another card for the chat
+or the card is gone. A chosen card counts as RCS only if the phone says it has
+RCS; otherwise the chat counts as SMS and is closed while that is off. An RCS
+group stays with the number that is in it. Not known: whether a real phone
+moves an existing RCS chat to the other card, or begins another conversation.
 
 **Checked offline.** Against a relay and phone in `fake.rs`, which check the
 token, the encryption, the signature of a renewal and the acknowledgements:

@@ -242,6 +242,23 @@ async fn text_goes_out_once_and_its_receipts_come_back() {
 }
 
 #[tokio::test]
+async fn a_copy_that_comes_with_the_history_is_no_second_message() {
+    let fake = Fake::start().await;
+    fake.have(with_ann("7"));
+    fake.no_copy();
+    let setup = Setup::paired(fake).await;
+    let upload = document(&setup, "read this").await;
+    setup.network.send_media("a", "a:7", upload).await.unwrap();
+    let all = setup
+        .held("7", |all| {
+            !all.is_empty() && all.iter().all(|m| m.sending.is_none())
+        })
+        .await;
+    let ids: Vec<&str> = all.iter().map(|m| m.id.as_str()).collect();
+    assert_eq!(ids, ["sent-0", "sent-1"]);
+}
+
+#[tokio::test]
 async fn a_failure_on_the_phone_is_said() {
     let fake = Fake::start().await;
     fake.have(with_ann("7"));
@@ -885,5 +902,6 @@ pub(crate) async fn document(setup: &Setup, caption: &str) -> Upload {
         performer: String::new(),
         reply_to: None,
         options: SendOptions::default(),
+        spoiler: false,
     }
 }

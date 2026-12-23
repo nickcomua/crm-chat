@@ -104,7 +104,7 @@ fn kind_for(media: &Media, target: &dyn Network) -> Result<MediaKind> {
 pub enum Parcel {
     Text(String),
     /// Asked, or in words where the network or the chat takes no such poll.
-    Poll(NewPoll, String),
+    Poll(Box<NewPoll>, String),
     /// A place, and its words with a map link.
     Location(NewLocation, String),
     /// The contacts in one message, each on its own.
@@ -122,7 +122,8 @@ pub fn pack(message: &Message, source: &dyn Network, target: &dyn Network) -> Re
         return Ok(match target.polls() {
             Some(polls) => {
                 let anonymous = target.network() == crm_chat_core::Network::Telegram;
-                Parcel::Poll(new_poll(poll, polls.quizzes(), anonymous), poll_text(poll))
+                let new = new_poll(poll, polls.quizzes(), anonymous);
+                Parcel::Poll(Box::new(new), poll_text(poll))
             }
             None => Parcel::Text(poll_text(poll)),
         });
@@ -209,6 +210,10 @@ fn new_poll(poll: &Poll, quizzes: bool, anonymous: bool) -> NewPoll {
             String::new()
         },
         duration: 0,
+        open: false,
+        about: String::new(),
+        photo: None,
+        option_photos: Vec::new(),
     }
 }
 
@@ -306,6 +311,7 @@ pub async fn upload(
         performer: song.artist,
         reply_to: None,
         options: SendOptions::default(),
+        spoiler: false,
     };
     Ok((upload, after))
 }
@@ -381,6 +387,7 @@ pub async fn sticker(target: &dyn Network, bytes: Vec<u8>, emoji: &str) -> Resul
         performer: String::new(),
         reply_to: None,
         options: SendOptions::default(),
+        spoiler: false,
     })
 }
 

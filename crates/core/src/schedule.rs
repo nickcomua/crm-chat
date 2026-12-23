@@ -12,6 +12,12 @@ pub struct SendOptions {
     /// When Telegram sends it; at once when absent.
     #[serde(default)]
     pub schedule: Option<Schedule>,
+    /// The link's card under a text; the network's usual one when absent.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub link: Option<crate::LinkCard>,
+    /// An effect, by [`MessageEffect::id`](crate::MessageEffect::id).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub effect: Option<String>,
 }
 
 /// When a scheduled message goes out.
