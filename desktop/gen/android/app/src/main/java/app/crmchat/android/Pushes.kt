@@ -231,7 +231,7 @@ object Pushes {
    * under `tdlib` (`database_root` in crates/telegram), the others' under
    * their network's folder.
    */
-  private fun accounts(context: Context): Set<String> {
+  fun accounts(context: Context): Set<String> {
     val data = context.applicationInfo.dataDir
     val folders = { folder: String ->
       File(data, folder)

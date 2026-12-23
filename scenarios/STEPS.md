@@ -256,6 +256,7 @@ and A's typing and online status.
 | `B sends a {kind}` | `Peer::send_media(sample of that kind)` | the mock delivers that kind with the sample's bytes |
 | `B sends a {kind} of {n} MB` / `B sends a voice message of {n} seconds` | as above, with a generated file / voice sample | the same |
 | `B sends a {kind} with the caption {text}` | `Peer::send_media(kind, caption)` | the same |
+| `B sends a {kind} and a {kind} with the caption {text}` | `Peer::send_album` of the two, the words with the first: one message on Discord | the same |
 | `B sends an album of {n} photos` | `Peer::send_album` | the same |
 | `B sends a sticker from the pack {text}` | `Peer::send_sticker` | the same |
 | `B sends a poll {text} with the options {text} in {chat}` | `Peer::send_poll` (public, single answer) | the same |
@@ -410,6 +411,17 @@ and A's typing and online status.
 | `the notification for {chat} shows, oldest first:` (table `from`, `text`) | exactly those `Notice`s in order, sender and text | exactly those lines, each with its sender |
 | `A replies {text} from the notification for {chat}` | `reply_from_notice(A, chat, text)` (the shell's Reply calls it) | the notification's Reply, type, send |
 | `A marks {chat} read from its notification` | `read_from_notice(A, chat)` (the shell's Mark read calls it) | the notification's Mark read |
+
+The closed app that stays connected (`news`, `closed-app.feature`) is
+Android's service; no other shell has one, and the UI half skips these:
+
+| Step | Network half |
+|---|---|
+| `A closes the app, which stays connected` | `set_online(A, false)`; the time and `news`' count are kept |
+| `A comes back to the app` | both are forgotten |
+| `the closed app shows {text} in {chat} within {s} seconds` | `news` answers, and 0.3 s later `notices::unread_since` has {text} in {chat}'s group; counted from the end of the action before it. Nothing is looked for without news |
+| `the closed app shows nothing of {chat}` | `notices::unread_since` has no group for {chat} |
+| `the closed app sleeps for {n} seconds` | the whole process is stopped (SIGSTOP) for that long, as in a phone's deep sleep; B's client sleeps with it |
 
 In the UI half every notification check reads the shell's notifier state:
 the notifications the shell has decided to show, per account and chat, with
@@ -652,6 +664,7 @@ Also in the vocabulary, for behaviour and for the test environment:
 |---|---|
 | `secondSession` | hold a second session of A at the same time ("A elsewhere") |
 | `loginQr`, `loginCode`, `loginPassword`, `loginWindow`, `loginKeys` | log in that way (`LoginMethod::Qr`, `Phone` then a code, a password after it, `Window`, `Keys`: a pasted session or Slack's keys) |
+| `news` | say that something happened in an account, so an app that stays connected while closed can notify by itself (`Network::news`; WhatsApp, which sends no pushes) |
 | `nativePush` | take an FCM token minted for the network's own sender (`fcm_sender()`), so pushes come through Google's connection instead of a UnifiedPush distributor |
 | `pushContent` | push the message itself, so `pushed()` shows it without connecting |
 | `readPush` | push when a chat is read or a message deleted elsewhere, so notifications come down without a new message |
@@ -672,6 +685,8 @@ Also in the vocabulary, for behaviour and for the test environment:
 | `loginPhone` | the test configuration has a phone number to log in by (`login.phone`), whose code the run can read |
 | `loginEmail` | the test configuration has an account whose login asks for an e-mail address (`login.email`), and someone who reads its mailbox |
 | `chatTimer` | B's account in the test can set the chat's timer for new messages, and B's app shows when a message goes (WhatsApp, where the sender puts the timer on each message) |
+| `albumMessages` | each photo of an album is a message of its own, counted unread (Telegram; on Discord an album is one message) |
+| `mixedFiles` | one message can hold files of different kinds (Discord) |
 | `mediaCaptions` | words sent with a photo are its caption (Instagram sends them as a message of their own, after the photo) |
 
 The UI-only suite also uses `@shell:web`, `@shell:desktop` and

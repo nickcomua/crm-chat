@@ -967,6 +967,26 @@ export const SetPushMode = Command.make(
     }),
 )
 
+/**
+ * Whether the Android app stays connected to WhatsApp while it is closed
+ * (StayConnected.kt). Nothing elsewhere.
+ */
+export const SetStayConnected = Command.make(
+  'SetStayConnected',
+  { args: { on: Schema.Boolean } },
+  ({ on }) =>
+    Effect.sync(() => {
+      const bridge: unknown = Reflect.get(globalThis, 'CrmAndroid')
+      if (typeof bridge === 'object' && bridge !== null) {
+        const set: unknown = Reflect.get(bridge, 'setStayConnected')
+        if (typeof set === 'function') {
+          Reflect.apply(set, bridge, [on])
+        }
+      }
+      return Message.CompletedQuietly()
+    }),
+)
+
 /** Opens what a notification names: a chat, or a reminder (`reminder:<id>`). */
 const openNotified = (id: string | undefined) =>
   id === undefined || id === ''

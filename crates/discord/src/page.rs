@@ -99,10 +99,44 @@ struct FileEntry {
     cached_path: Option<PathBuf>,
 }
 
+#[derive(Clone)]
 struct CachedMessageMeta {
     outgoing: bool,
     reactions: Vec<Reaction>,
     poll: Option<Poll>,
+    /// Discord's ids of its files, in their order.
+    files: Vec<String>,
+}
+
+/// The most files a Discord message holds.
+const MAX_FILES: usize = 10;
+
+/// The Discord message a page message is part of. One with several files is
+/// a page message for each: the first has the message's id, and the text,
+/// reply, reactions and poll with it; the others are `<message id>#<n>`.
+pub(crate) fn base_id(message_id: &str) -> &str {
+    message_id
+        .split_once('#')
+        .map_or(message_id, |(base, _)| base)
+}
+
+fn part_id(message_id: &str, at: usize) -> String {
+    if at == 0 {
+        message_id.to_owned()
+    } else {
+        format!("{message_id}#{at}")
+    }
+}
+
+/// The Discord messages page messages belong to, each once.
+pub(crate) fn whole(message_ids: &[String]) -> Vec<&str> {
+    let mut whole: Vec<&str> = Vec::new();
+    for id in message_ids.iter().map(|id| base_id(id)) {
+        if !whole.contains(&id) {
+            whole.push(id);
+        }
+    }
+    whole
 }
 
 /// How many messages from others a DM or group DM has past its read marker:
@@ -281,7 +315,13 @@ impl AccountInner {
         self.events.push_back(event);
     }
 
-    fn record_message_meta(&mut self, message_id: &str, outgoing: bool, reactions: Vec<Reaction>) {
+    fn record_message_meta(
+        &mut self,
+        message_id: &str,
+        outgoing: bool,
+        reactions: Vec<Reaction>,
+        files: Vec<String>,
+    ) {
         if !self.message_meta.contains_key(message_id) {
             if self.meta_order.len() >= MAX_MESSAGE_META {
                 if let Some(oldest) = self.meta_order.pop_front() {
@@ -296,8 +336,107 @@ impl AccountInner {
                 outgoing,
                 reactions,
                 poll: None,
+                files,
             },
         );
+    }
+
+    /// The page messages a Discord message became; all it could be when this
+    /// run has not seen it (the page keeps messages of earlier runs).
+    fn part_ids(&self, message_id: &str) -> Vec<String> {
+        let count = self
+            .message_meta
+            .get(message_id)
+            .map_or(MAX_FILES, |meta| meta.files.len().max(1));
+        (0..count).map(|at| part_id(message_id, at)).collect()
+    }
+
+    /// What an edit changed, for the page: the text, and the files that are
+    /// others now, new or gone.
+    fn edited(
+        &mut self,
+        chat_id: &str,
+        message: &dmodel::Message,
+        thread: Option<String>,
+        poll: Option<Poll>,
+    ) -> Vec<LiveEvent> {
+        let known = self.message_meta.get(&message.id).cloned();
+        let mut parts = convert_message(message, thread, self);
+        if let Some(poll) = &poll {
+            self.remember_poll(&message.id, poll);
+        }
+        // An update tells the reactions without which are this account's.
+        if let (Some(known), Some(meta)) = (&known, self.message_meta.get_mut(&message.id)) {
+            meta.reactions.clone_from(&known.reactions);
+            parts[0].reactions.clone_from(&known.reactions);
+        }
+        let now: Vec<&str> = message.media.iter().map(|file| file.id.as_str()).collect();
+        let before = known.map(|known| known.files);
+        let chat_id = chat_id.to_owned();
+        let mut rest = parts.split_off(1);
+        let mut first = parts.remove(0);
+        if poll.is_some() {
+            first.poll = poll;
+        }
+        let regrouped = before.as_ref().is_some_and(|before| {
+            before.is_empty() != now.is_empty() || (before.len() > 1) != (now.len() > 1)
+        });
+        let mut events = vec![if regrouped {
+            // The page's edit cannot take a file away, nor join a group.
+            LiveEvent::Sent {
+                chat_id: chat_id.clone(),
+                old_id: message.id.clone(),
+                message: first,
+            }
+        } else {
+            LiveEvent::Edited {
+                chat_id: chat_id.clone(),
+                message_id: message.id.clone(),
+                text: match (&first.poll, &first.media) {
+                    (_, Some(media)) => media.caption.clone(),
+                    _ => first.text,
+                },
+                entities: Vec::new(),
+                media: first.media,
+                poll: first.poll,
+                link_preview: None,
+            }
+        }];
+        for (at, part) in (1..).zip(rest.drain(..)) {
+            match before.as_ref().map(|before| before.get(at)) {
+                Some(Some(file)) if file == now[at] => {}
+                Some(None) => events.push(LiveEvent::Message {
+                    chat_id: chat_id.clone(),
+                    message: part,
+                }),
+                _ => events.push(LiveEvent::Edited {
+                    chat_id: chat_id.clone(),
+                    message_id: part.id,
+                    text: String::new(),
+                    entities: Vec::new(),
+                    media: part.media,
+                    poll: None,
+                    link_preview: None,
+                }),
+            }
+        }
+        let had = match &before {
+            Some(before) => before.len(),
+            None if message.edited => MAX_FILES,
+            None => 0,
+        };
+        let gone: Vec<String> = (now.len().max(1)..had)
+            .map(|at| part_id(&message.id, at))
+            .collect();
+        if !gone.is_empty() {
+            events.push(LiveEvent::Deleted {
+                chat_id,
+                message_ids: gone,
+                kept: Vec::new(),
+                expired: Vec::new(),
+            });
+        }
+        events
     }
 
     /// Keeps a recorded message's poll, for the votes that follow.
@@ -870,22 +1009,21 @@ impl AccountRuntime {
                 let thread = topic_id
                     .as_deref()
                     .map(|tid| format!("t{}", inner.topic_num(tid)));
-                let core_msg = convert_message(&message, thread, &mut inner);
+                let parts = convert_message(&message, thread, &mut inner);
                 let target_key = topic_id.as_deref().unwrap_or(&chat_id).to_owned();
                 if topic_id.is_none() {
                     inner.count_message(&chat_id, &message.id, message.outgoing);
                 }
-                inner.last_messages.insert(target_key, core_msg.clone());
+                inner.last_messages.insert(target_key, parts[0].clone());
                 if topic_id.is_some() {
                     inner
                         .last_messages
-                        .insert(chat_id.clone(), core_msg.clone());
+                        .insert(chat_id.clone(), parts[0].clone());
                 }
-                let base_chat_id = format!("{}:{chat_id}", self.id);
-                emitted.push(LiveEvent::Message {
-                    chat_id: base_chat_id,
-                    message: core_msg,
-                });
+                emitted.extend(parts.into_iter().map(|message| LiveEvent::Message {
+                    chat_id: format!("{}:{chat_id}", self.id),
+                    message,
+                }));
                 needs_preview_chat = Some((chat_id, topic_id));
             }
             dmodel::LiveEvent::Edited {
@@ -894,9 +1032,13 @@ impl AccountRuntime {
                 text,
                 media,
                 poll,
+                message,
+                topic_id,
                 ..
             } => {
-                if text.is_some() || media.is_some() || poll.is_some() {
+                // Without its text or a poll there is nothing to say: what
+                // came is a link's preview.
+                if text.is_some() || poll.is_some() {
                     let mut inner = self.inner.lock().expect("discord account lock");
                     let known = inner
                         .message_meta
@@ -906,26 +1048,34 @@ impl AccountRuntime {
                         let now = crate::session::now_unix_secs() as i64;
                         polls::renewed(&wire, polls::poll_of(&message_id, &wire, now), known)
                     });
-                    if let Some(poll) = &poll {
-                        inner.remember_poll(&message_id, poll);
+                    let page_chat = format!("{}:{chat_id}", self.id);
+                    if let Some(message) = message {
+                        let thread = topic_id
+                            .as_deref()
+                            .map(|tid| format!("t{}", inner.topic_num(tid)));
+                        emitted.extend(inner.edited(&page_chat, &message, thread, poll));
+                    } else {
+                        if let Some(poll) = &poll {
+                            inner.remember_poll(&message_id, poll);
+                        }
+                        let core_media = media
+                            .as_ref()
+                            .and_then(|list| list.first())
+                            .map(|m| convert_media(m, text.as_deref().unwrap_or(""), &mut inner));
+                        let new_text = match (&poll, text.unwrap_or_default()) {
+                            (Some(poll), text) if text.is_empty() => poll.question.clone(),
+                            (_, text) => text,
+                        };
+                        emitted.push(LiveEvent::Edited {
+                            chat_id: page_chat,
+                            message_id,
+                            text: new_text,
+                            entities: Vec::new(),
+                            media: core_media,
+                            poll,
+                            link_preview: None,
+                        });
                     }
-                    let core_media = media
-                        .as_ref()
-                        .and_then(|list| list.first())
-                        .map(|m| convert_media(m, text.as_deref().unwrap_or(""), &mut inner));
-                    let new_text = match (&poll, text.unwrap_or_default()) {
-                        (Some(poll), text) if text.is_empty() => poll.question.clone(),
-                        (_, text) => text,
-                    };
-                    emitted.push(LiveEvent::Edited {
-                        chat_id: format!("{}:{chat_id}", self.id),
-                        message_id,
-                        text: new_text,
-                        entities: Vec::new(),
-                        media: core_media,
-                        poll,
-                        link_preview: None,
-                    });
                 }
             }
             dmodel::LiveEvent::Deleted {
@@ -933,14 +1083,17 @@ impl AccountRuntime {
                 topic_id,
                 message_ids,
             } => {
-                // One of the unread may be gone: counted again.
-                if topic_id.is_none() {
-                    self.inner
-                        .lock()
-                        .expect("discord account lock")
-                        .unread
-                        .remove(&chat_id);
-                }
+                let message_ids = {
+                    let mut inner = self.inner.lock().expect("discord account lock");
+                    // One of the unread may be gone: counted again.
+                    if topic_id.is_none() {
+                        inner.unread.remove(&chat_id);
+                    }
+                    message_ids
+                        .iter()
+                        .flat_map(|message| inner.part_ids(message))
+                        .collect()
+                };
                 let preview_of = (chat_id.clone(), topic_id);
                 emitted.push(LiveEvent::Deleted {
                     chat_id: format!("{}:{chat_id}", self.id),
@@ -1236,14 +1389,16 @@ impl AccountRuntime {
                 if snowflake::parse_id(&message.id).unwrap_or(0) <= since {
                     continue;
                 }
-                let core_msg = convert_message(message, None, &mut inner);
+                let parts = convert_message(message, None, &mut inner);
                 inner
                     .last_messages
-                    .insert(chat_id.clone(), core_msg.clone());
-                inner.push_event(LiveEvent::Message {
-                    chat_id: format!("{}:{chat_id}", self.id),
-                    message: core_msg,
-                });
+                    .insert(chat_id.clone(), parts[0].clone());
+                for message in parts {
+                    inner.push_event(LiveEvent::Message {
+                        chat_id: format!("{}:{chat_id}", self.id),
+                        message,
+                    });
+                }
             }
         }
         self.notify.notify_waiters();
@@ -1336,7 +1491,8 @@ impl AccountRuntime {
         Ok(dest)
     }
 
-    fn schedule_sent_confirmation(self: &Arc<Self>, target: &ResolvedTarget, core_msg: Message) {
+    /// `parts`: the page messages of the one that was sent.
+    fn schedule_sent_confirmation(self: &Arc<Self>, target: &ResolvedTarget, parts: Vec<Message>) {
         let rt = Arc::clone(self);
         let base_chat_id = target.base_chat_id.clone();
         let raw_chat_id = target.raw_chat_id.clone();
@@ -1345,12 +1501,13 @@ impl AccountRuntime {
             // Brief yield so the page applies the IPC response before the Sent
             // confirmation clears its optimistic `sending: true` state.
             tokio::time::sleep(Duration::from_millis(80)).await;
-            let old_id = core_msg.id.clone();
-            rt.push_event(LiveEvent::Sent {
-                chat_id: base_chat_id,
-                old_id,
-                message: core_msg,
-            });
+            for message in parts {
+                rt.push_event(LiveEvent::Sent {
+                    chat_id: base_chat_id.clone(),
+                    old_id: message.id.clone(),
+                    message,
+                });
+            }
             rt.show_preview(&raw_chat_id, thread_tag).await;
         });
     }
@@ -1394,19 +1551,20 @@ impl AccountRuntime {
         })
     }
 
-    /// Takes in a message this account just sent.
-    fn sent(&self, target: &ResolvedTarget, sent: &dmodel::Message) -> Message {
+    /// Takes a message this account just sent into the chat list, and answers
+    /// its page messages.
+    fn sent(&self, target: &ResolvedTarget, sent: &dmodel::Message) -> Vec<Message> {
         let mut inner = self.inner.lock().expect("discord account lock");
-        let message = convert_message(sent, target.thread_tag.clone(), &mut inner);
+        let parts = convert_message(sent, target.thread_tag.clone(), &mut inner);
         inner
             .last_messages
-            .insert(target.key().to_owned(), message.clone());
+            .insert(target.key().to_owned(), parts[0].clone());
         if target.forum_topic.is_some() {
             inner
                 .last_messages
-                .insert(target.raw_chat_id.clone(), message.clone());
+                .insert(target.raw_chat_id.clone(), parts[0].clone());
         }
-        message
+        parts
     }
 
     async fn clear_draft(&self, target: &ResolvedTarget) {
@@ -1478,7 +1636,9 @@ impl AccountRuntime {
                 return Attempt::Unreached;
             }
             match text.arrived(client).await {
-                Ok(Some(sent)) => return Attempt::Sent(Box::new(self.sent(&text.target, &sent))),
+                Ok(Some(sent)) => {
+                    return Attempt::Sent(Box::new(self.sent(&text.target, &sent).remove(0)))
+                }
                 Ok(None) => text.unsure = false,
                 Err(crate::Error::Unreachable(_) | crate::Error::Http(_)) => {
                     return Attempt::Unreached
@@ -1492,7 +1652,7 @@ impl AccountRuntime {
         // What is newer from here on may be this one.
         text.after = self.last_id(&text.target);
         match text.send(client).await {
-            Ok(sent) => Attempt::Sent(Box::new(self.sent(&text.target, &sent))),
+            Ok(sent) => Attempt::Sent(Box::new(self.sent(&text.target, &sent).remove(0))),
             Err(crate::Error::Unreachable(_)) => Attempt::Unreached,
             Err(crate::Error::Http(_)) => {
                 text.unsure = true;
@@ -1777,11 +1937,14 @@ fn convert_media(media: &dmodel::Media, caption: &str, inner: &mut AccountInner)
     }
 }
 
+/// A message as the page draws it: a page message for each of its files,
+/// sharing `album`, or one without a file. At least one, the first with
+/// everything that is the message's own ([`base_id`]).
 fn convert_message(
     msg: &dmodel::Message,
     thread: Option<String>,
     inner: &mut AccountInner,
-) -> Message {
+) -> Vec<Message> {
     let first_media = msg.media.first();
     let media = first_media.map(|m| convert_media(m, &msg.text, inner));
     let text = if !msg.text.is_empty() {
@@ -1812,7 +1975,8 @@ fn convert_message(
         })
         .collect();
 
-    inner.record_message_meta(&msg.id, msg.outgoing, reactions.clone());
+    let files = msg.media.iter().map(|file| file.id.clone()).collect();
+    inner.record_message_meta(&msg.id, msg.outgoing, reactions.clone(), files);
     if let Some(poll) = &msg.poll {
         inner.remember_poll(&msg.id, poll);
     }
@@ -1824,7 +1988,7 @@ fn convert_message(
         text: r.text.clone(),
     });
 
-    Message {
+    let first = Message {
         id: msg.id.clone(),
         text,
         entities: Vec::new(),
@@ -1847,7 +2011,7 @@ fn convert_message(
             saved_chat_id: String::new(),
             saved_message_id: String::new(),
         }),
-        album: None,
+        album: (msg.media.len() > 1).then(|| msg.id.clone()),
         silent: false,
         edited: msg.edited,
         reactions,
@@ -1867,7 +2031,21 @@ fn convert_message(
         carriage: None,
         service: None,
         unshown: None,
+    };
+    let mut parts = Vec::with_capacity(msg.media.len().max(1));
+    for (at, file) in msg.media.iter().enumerate().skip(1) {
+        parts.push(Message {
+            id: part_id(&msg.id, at),
+            text: media_preview_label(file),
+            media: Some(convert_media(file, "", inner)),
+            reply: None,
+            reactions: Vec::new(),
+            poll: None,
+            ..first.clone()
+        });
     }
+    parts.insert(0, first);
+    parts
 }
 
 fn convert_preview(
@@ -2135,79 +2313,89 @@ async fn read_upload_bytes(account_dir: &Path, upload: &Upload) -> Result<Vec<u8
         .map_err(|_| "FILE_INVALID".to_owned())
 }
 
-async fn send_single_upload(
+/// Sends files in one message, with their captions as its text; a voice
+/// message goes alone.
+async fn send_uploads(
     rt: &Arc<AccountRuntime>,
     target: &ResolvedTarget,
-    upload: Upload,
-) -> Result<Message, String> {
+    uploads: Vec<Upload>,
+) -> Result<Vec<Message>, String> {
     rt.ask_before_stranger(rt.client()?, target).await?;
-    let bytes = read_upload_bytes(&rt.dir, &upload).await?;
-    let caption = (!upload.caption.trim().is_empty()).then_some(upload.caption.as_str());
-    let sent = if upload.kind == MediaKind::Voice {
-        let duration = (upload.duration > 0).then_some(f64::from(upload.duration));
-        let waveform = unpack_telegram_waveform_to_discord(&upload.waveform);
-        rt.client()?
-            .send_voice(
-                &target.discord_target,
-                &bytes,
-                duration,
-                waveform.as_deref(),
-                upload.reply_to.as_deref(),
-            )
-            .await
-            .map_err(|err| err.to_string())?
+    let captions: Vec<&str> = uploads
+        .iter()
+        .map(|upload| upload.caption.as_str())
+        .filter(|caption| !caption.trim().is_empty())
+        .collect();
+    let caption = captions.join("\n");
+    let caption = (!caption.is_empty()).then_some(caption.as_str());
+    let reply_to = uploads
+        .iter()
+        .find_map(|upload| upload.reply_to.as_deref())
+        .map(base_id);
+    let sent = if let [upload] = &uploads[..] {
+        if upload.kind != MediaKind::Voice {
+            send_files(rt, target, &uploads, caption, reply_to).await?
+        } else {
+            let bytes = read_upload_bytes(&rt.dir, upload).await?;
+            let duration = (upload.duration > 0).then_some(f64::from(upload.duration));
+            let waveform = unpack_telegram_waveform_to_discord(&upload.waveform);
+            rt.client()?
+                .send_voice(
+                    &target.discord_target,
+                    &bytes,
+                    duration,
+                    waveform.as_deref(),
+                    reply_to,
+                )
+                .await
+                .map_err(|err| err.to_string())?
+        }
     } else {
+        send_files(rt, target, &uploads, caption, reply_to).await?
+    };
+
+    Ok(sent_message(rt, target, &sent))
+}
+
+async fn send_files(
+    rt: &Arc<AccountRuntime>,
+    target: &ResolvedTarget,
+    uploads: &[Upload],
+    caption: Option<&str>,
+    reply_to: Option<&str>,
+) -> Result<dmodel::Message, String> {
+    let mut files = Vec::with_capacity(uploads.len());
+    for upload in uploads {
+        let bytes = read_upload_bytes(&rt.dir, upload).await?;
         let filename = if upload.name.is_empty() {
             "attachment.bin".to_owned()
         } else {
             upload.name.clone()
         };
         let mime = guess_mime(&filename).to_owned();
-        let media = UploadMedia {
+        files.push(UploadMedia {
             filename,
             mime,
             bytes,
             description: None,
-        };
-        rt.client()?
-            .send_media(
-                &target.discord_target,
-                &media,
-                caption,
-                upload.reply_to.as_deref(),
-            )
-            .await
-            .map_err(|err| err.to_string())?
-    };
-
-    Ok(sent_message(rt, target, &sent))
+        });
+    }
+    rt.client()?
+        .send_files(&target.discord_target, &files, caption, reply_to)
+        .await
+        .map_err(|err| err.to_string())
 }
 
-/// Takes a message just sent into the chat list, and answers it for the page.
+/// Takes in a message just sent, tells the page, and answers its page
+/// messages.
 fn sent_message(
     rt: &Arc<AccountRuntime>,
     target: &ResolvedTarget,
     sent: &dmodel::Message,
-) -> Message {
-    let core_msg = {
-        let mut inner = rt.inner.lock().expect("discord account lock");
-        let core_msg = convert_message(sent, target.thread_tag.clone(), &mut inner);
-        let key = target
-            .forum_topic
-            .as_ref()
-            .map(|(_, tid)| tid.clone())
-            .unwrap_or_else(|| target.raw_chat_id.clone());
-        inner.last_messages.insert(key, core_msg.clone());
-        if target.forum_topic.is_some() {
-            inner
-                .last_messages
-                .insert(target.raw_chat_id.clone(), core_msg.clone());
-        }
-        core_msg
-    };
-
-    rt.schedule_sent_confirmation(target, core_msg.clone());
-    core_msg
+) -> Vec<Message> {
+    let parts = rt.sent(target, sent);
+    rt.schedule_sent_confirmation(target, parts.clone());
+    parts
 }
 
 /// The pause between messages sent one after another.
@@ -2733,7 +2921,7 @@ impl Accounts {
         }
 
         let page = client
-            .history(&target.discord_target, before, HISTORY_LIMIT)
+            .history(&target.discord_target, before.map(base_id), HISTORY_LIMIT)
             .await
             .map_err(|err| err.to_string())?;
 
@@ -2744,12 +2932,15 @@ impl Accounts {
             page.messages
                 .iter()
                 .rev()
-                .map(|m| convert_message(m, target.thread_tag.clone(), &mut inner))
+                .flat_map(|m| convert_message(m, target.thread_tag.clone(), &mut inner))
                 .collect::<Vec<_>>()
         };
 
         if before.is_none() {
-            if let Some(newest) = messages.last().cloned() {
+            // Of one with several files, the part with its text.
+            let newest = messages.last().map(|last| base_id(&last.id));
+            let newest = messages.iter().find(|m| Some(m.id.as_str()) == newest);
+            if let Some(newest) = newest.cloned() {
                 {
                     let mut inner = rt.inner.lock().expect("discord account lock");
                     let key = target
@@ -2777,8 +2968,8 @@ impl Accounts {
             }
         }
 
-        // Keep chronological order explicit.
-        messages.sort_by_key(|m| snowflake::parse_id(&m.id).unwrap_or(0));
+        // Keep chronological order explicit; a message's files stay in theirs.
+        messages.sort_by_key(|m| snowflake::parse_id(base_id(&m.id)).unwrap_or(0));
         if before.is_none() {
             let waiting = rt.outbox.of(&target.base_chat_id);
             messages.extend(
@@ -2849,7 +3040,7 @@ impl Accounts {
             text: trimmed.to_owned(),
             reply_to: reply_to
                 .filter(|reply| !reply.is_empty())
-                .map(str::to_owned),
+                .map(|reply| base_id(reply).to_owned()),
             nonce: snowflake::generate_nonce(),
             after: rt.last_id(&target),
             unsure: false,
@@ -2863,9 +3054,9 @@ impl Accounts {
                     rt.ask_before_stranger(&client, &text.target).await?;
                     match text.send(&client).await {
                         Ok(sent) => {
-                            let sent = rt.sent(&text.target, &sent);
+                            let sent = rt.sent(&text.target, &sent).remove(0);
                             rt.clear_draft(&text.target).await;
-                            rt.schedule_sent_confirmation(&text.target, sent.clone());
+                            rt.schedule_sent_confirmation(&text.target, vec![sent.clone()]);
                             return Ok(sent);
                         }
                         Err(crate::Error::Unreachable(_)) => {}
@@ -2895,11 +3086,11 @@ impl Accounts {
         let target = rt.resolve_target(chat_id)?;
         let edited = rt
             .client()?
-            .edit_message(&target.discord_target, message_id, text)
+            .edit_message(&target.discord_target, base_id(message_id), text)
             .await
             .map_err(|err| err.to_string())?;
         let mut inner = rt.inner.lock().expect("discord account lock");
-        Ok(convert_message(&edited, target.thread_tag, &mut inner))
+        Ok(convert_message(&edited, target.thread_tag, &mut inner).remove(0))
     }
 
     /// The account's own user id (its snowflake), as another account names
@@ -2977,6 +3168,7 @@ impl Accounts {
     }
 
     /// Deletes messages, for everyone: Discord has no deleting for oneself.
+    /// One with several files goes with all of them.
     pub async fn delete_messages(
         &self,
         id: &str,
@@ -2985,7 +3177,7 @@ impl Accounts {
     ) -> Result<(), String> {
         let rt = self.active(id).await?;
         let target = rt.resolve_target(chat_id)?;
-        for (idx, mid) in message_ids.iter().enumerate() {
+        for (idx, mid) in whole(message_ids).into_iter().enumerate() {
             if idx > 0 {
                 tokio::time::sleep(Duration::from_millis(400)).await;
             }
@@ -3011,11 +3203,12 @@ impl Accounts {
             let inner = rt.inner.lock().expect("discord account lock");
             inner
                 .message_meta
-                .get(message_id)
+                .get(base_id(message_id))
                 .is_some_and(|m| m.outgoing)
         };
         Ok(MessageActions {
-            can_edit: outgoing,
+            // The text is with the first file.
+            can_edit: outgoing && base_id(message_id) == message_id,
             can_delete_for_all: outgoing,
             can_delete_for_self: false,
             can_reply: true,
@@ -3039,6 +3232,7 @@ impl Accounts {
         let rt = self.active(id).await?;
         let target = rt.resolve_target(chat_id)?;
         let client = rt.client()?;
+        let message_id = base_id(message_id);
         let done = if add {
             client
                 .react(&target.discord_target, message_id, emoji)
@@ -3068,7 +3262,7 @@ impl Accounts {
             .await
             .map_err(|err| err.to_string())?;
         let mut inner = rt.inner.lock().expect("discord account lock");
-        Ok(convert_message(&sent, target.thread_tag, &mut inner))
+        Ok(convert_message(&sent, target.thread_tag, &mut inner).remove(0))
     }
 
     pub async fn vote(
@@ -3121,7 +3315,8 @@ impl Accounts {
         let target = rt.resolve_target(chat_id)?;
         let newest = message_ids
             .iter()
-            .filter_map(|mid| snowflake::parse_id(mid).ok().map(|n| (n, mid.as_str())))
+            .map(|mid| base_id(mid))
+            .filter_map(|mid| snowflake::parse_id(mid).ok().map(|n| (n, mid)))
             .max_by_key(|(n, _)| *n)
             .map(|(_, s)| s);
         if let Ok(channel) = strip_account_prefix(id, chat_id) {
@@ -3196,7 +3391,7 @@ impl Accounts {
         let mut inner = rt.inner.lock().expect("discord account lock");
         Ok(pins
             .first()
-            .map(|m| convert_message(m, target.thread_tag.clone(), &mut inner)))
+            .map(|m| convert_message(m, target.thread_tag.clone(), &mut inner).remove(0)))
     }
 
     pub async fn set_message_pinned(
@@ -3209,7 +3404,7 @@ impl Accounts {
         let rt = self.active(id).await?;
         let target = rt.resolve_target(chat_id)?;
         rt.client()?
-            .set_pinned(&target.discord_target, message_id, pinned)
+            .set_pinned(&target.discord_target, base_id(message_id), pinned)
             .await
             .map_err(|err| err.to_string())
     }
@@ -3615,11 +3810,12 @@ impl Accounts {
     ) -> Result<Message, String> {
         let rt = self.active(id).await?;
         let target = rt.resolve_target(chat_id)?;
-        send_single_upload(&rt, &target, upload).await
+        let sent = send_uploads(&rt, &target, vec![upload]).await?;
+        Ok(sent.into_iter().next().expect("a message has a part"))
     }
 
-    /// Sends several files one after another: Discord shows a message's
-    /// files together, but each upload here is a message of its own.
+    /// Sends several files in one message, as Discord's own app does; more
+    /// than one message holds go in several.
     pub async fn send_album(
         &self,
         id: &str,
@@ -3629,11 +3825,14 @@ impl Accounts {
         let rt = self.active(id).await?;
         let target = rt.resolve_target(chat_id)?;
         let mut sent = Vec::with_capacity(uploads.len());
-        for (idx, upload) in uploads.into_iter().enumerate() {
-            if idx > 0 {
+        let mut left = uploads;
+        while !left.is_empty() {
+            if !sent.is_empty() {
                 tokio::time::sleep(Duration::from_millis(500)).await;
             }
-            sent.push(send_single_upload(&rt, &target, upload).await?);
+            let rest = left.split_off(left.len().min(MAX_FILES));
+            let files = std::mem::replace(&mut left, rest);
+            sent.extend(send_uploads(&rt, &target, files).await?);
         }
         Ok(sent)
     }
@@ -3684,10 +3883,10 @@ impl Accounts {
         let sent = rt
             .connected()
             .await?
-            .send_sticker(&target.discord_target, &sticker, reply_to)
+            .send_sticker(&target.discord_target, &sticker, reply_to.map(base_id))
             .await
             .map_err(|err| err.to_string())?;
-        Ok(sent_message(&rt, &target, &sent))
+        Ok(sent_message(&rt, &target, &sent).remove(0))
     }
 
     pub(crate) async fn forward_message(
@@ -3696,7 +3895,7 @@ impl Accounts {
         from: &str,
         message: &str,
         to: &str,
-    ) -> Result<Message, String> {
+    ) -> Result<Vec<Message>, String> {
         let rt = self.active(id).await?;
         let from = rt.resolve_target(from)?;
         let to = rt.resolve_target(to)?;
@@ -4218,7 +4417,7 @@ mod tests {
             poll: None,
         };
 
-        let core = convert_message(&msg, None, &mut inner);
+        let core = convert_message(&msg, None, &mut inner).remove(0);
         assert_eq!(core.id, "9001");
         assert!(core.outgoing);
         assert!(core.edited);
@@ -4243,6 +4442,165 @@ mod tests {
         assert_eq!(removed.len(), 1);
         assert_eq!(removed[0].count, 1);
         assert!(!removed[0].chosen);
+    }
+
+    fn file(id: &str, kind: dmodel::MediaKind, name: &str) -> dmodel::Media {
+        dmodel::Media {
+            id: id.into(),
+            kind,
+            url: format!("https://cdn.discordapp.com/attachments/100/{id}/{name}"),
+            proxy_url: None,
+            filename: name.into(),
+            mime: "image/png".into(),
+            size: 5,
+            width: None,
+            height: None,
+            duration_secs: None,
+            waveform: Vec::new(),
+            spoiler: false,
+        }
+    }
+
+    /// A message from Alice with these files.
+    fn with_files(text: &str, files: Vec<dmodel::Media>) -> dmodel::Message {
+        dmodel::Message {
+            id: "9001".into(),
+            chat_id: "100".into(),
+            topic_id: None,
+            text: text.into(),
+            outgoing: false,
+            date: 1_776_000_000,
+            edited: false,
+            edited_date: None,
+            pinned: false,
+            sender: dmodel::Sender {
+                id: "20".into(),
+                name: "Alice".into(),
+                username: "alice".into(),
+                avatar_url: None,
+            },
+            reply: Some(dmodel::Reply {
+                message_id: "9000".into(),
+                target_id: Some("100".into()),
+                sender: "Me".into(),
+                text: "ping".into(),
+            }),
+            media: files,
+            reactions: vec![dmodel::Reaction {
+                emoji: "🔥".into(),
+                count: 1,
+                chosen: true,
+                custom_id: None,
+            }],
+            forwarded: false,
+            poll: None,
+        }
+    }
+
+    fn three_files() -> Vec<dmodel::Media> {
+        vec![
+            file("1", dmodel::MediaKind::Photo, "a.png"),
+            file("2", dmodel::MediaKind::Document, "b.pdf"),
+            file("3", dmodel::MediaKind::Photo, "c.png"),
+        ]
+    }
+
+    #[test]
+    fn a_message_with_several_files_shows_all_of_them() {
+        let mut inner = AccountInner::new(BTreeMap::new());
+        let parts = convert_message(&with_files("the lot", three_files()), None, &mut inner);
+        let ids: Vec<&str> = parts.iter().map(|part| part.id.as_str()).collect();
+        assert_eq!(ids, ["9001", "9001#1", "9001#2"]);
+        assert!(parts
+            .iter()
+            .all(|part| part.album.as_deref() == Some("9001")));
+        let names: Vec<&str> = parts
+            .iter()
+            .map(|part| part.media.as_ref().expect("a file").name.as_str())
+            .collect();
+        assert_eq!(names, ["a.png", "b.pdf", "c.png"]);
+        let files: std::collections::HashSet<i32> = parts
+            .iter()
+            .map(|part| part.media.as_ref().expect("a file").file_id)
+            .collect();
+        assert_eq!(files.len(), 3, "each its own file");
+        // The text, the reply and the reactions are once there.
+        assert_eq!(parts[0].text, "the lot");
+        assert_eq!(parts[0].media.as_ref().expect("a file").caption, "the lot");
+        assert_eq!(parts[1].media.as_ref().expect("a file").caption, "");
+        assert!(parts[0].reply.is_some() && parts[1].reply.is_none());
+        assert_eq!((parts[0].reactions.len(), parts[2].reactions.len()), (1, 0));
+        assert_eq!(inner.part_ids("9001"), ids);
+        assert_eq!(inner.part_ids("unseen").len(), MAX_FILES);
+
+        // One file, or none, is no album.
+        let one = convert_message(&with_files("", vec![three_files().remove(0)]), None, &mut inner);
+        assert_eq!((one.len(), &one[0].album), (1, &None));
+        let none = convert_message(&with_files("hi", Vec::new()), None, &mut inner);
+        assert_eq!((none.len(), none[0].text.as_str()), (1, "hi"));
+
+        assert_eq!(base_id("9001#2"), "9001");
+        let ids = ["9001", "9001#1", "9002"].map(ToOwned::to_owned);
+        assert_eq!(whole(&ids), ["9001", "9002"]);
+    }
+
+    #[test]
+    fn an_edit_keeps_changes_adds_and_takes_away_files() {
+        let mut inner = AccountInner::new(BTreeMap::new());
+        convert_message(&with_files("old", three_files()), None, &mut inner);
+        let edit = |inner: &mut AccountInner, text: &str, files| {
+            let mut message = with_files(text, files);
+            message.edited = true;
+            // An update does not say that the reaction is this account's.
+            message.reactions.clear();
+            inner.edited("dc:100", &message, None, None)
+        };
+        // The text alone: the files stay as they are.
+        let events = edit(&mut inner, "new", three_files());
+        assert_eq!(events.len(), 1);
+        assert!(matches!(
+            &events[0],
+            LiveEvent::Edited { message_id, text, media: Some(media), .. }
+                if message_id == "9001" && text == "new" && media.name == "a.png"
+        ));
+        assert_eq!(inner.message_meta["9001"].reactions.len(), 1);
+
+        // The second file goes: the third takes its place.
+        let mut two = three_files();
+        two.remove(1);
+        let events = edit(&mut inner, "new", two);
+        assert_eq!(events.len(), 3);
+        assert!(matches!(
+            &events[1],
+            LiveEvent::Edited { message_id, media: Some(media), .. }
+                if message_id == "9001#1" && media.name == "c.png"
+        ));
+        assert!(matches!(
+            &events[2],
+            LiveEvent::Deleted { message_ids, .. } if message_ids[..] == ["9001#2"]
+        ));
+
+        // One comes again.
+        let events = edit(&mut inner, "new", three_files());
+        assert!(events.iter().any(|event| matches!(
+            event,
+            LiveEvent::Message { message, .. } if message.id == "9001#2"
+        )));
+
+        // All go, and the text stays: the page takes the message anew.
+        let events = edit(&mut inner, "only words", Vec::new());
+        assert!(matches!(
+            &events[0],
+            LiveEvent::Sent { old_id, message, .. }
+                if old_id == "9001"
+                    && message.media.is_none()
+                    && message.text == "only words"
+                    && message.reactions.len() == 1
+        ));
+        assert!(matches!(
+            &events[1],
+            LiveEvent::Deleted { message_ids, .. } if message_ids[..] == ["9001#1", "9001#2"]
+        ));
     }
 
     #[test]

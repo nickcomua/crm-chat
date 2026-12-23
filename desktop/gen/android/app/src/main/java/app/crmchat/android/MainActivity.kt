@@ -259,6 +259,8 @@ class MainActivity : TauriActivity() {
   override fun onStart() {
     super.onStart()
     TelegramPush.shown(true)
+    AppLock.back()
+    StayConnected.shown(this, true)
     if (reloadOnStart) {
       reloadOnStart = false
       reloadPage()
@@ -267,14 +269,17 @@ class MainActivity : TauriActivity() {
     tellPage(true)
     PushWork.refresh(this)
     Reminders.check(this)
+    StayConnected.askOnce(this)
   }
 
   override fun onStop() {
     tellPage(false)
     TelegramPush.shown(false)
+    AppLock.left(applicationContext)
     // Accounts added or logged out while the app was open.
     Pushes.sync(this)
     PushWork.refresh(this)
+    StayConnected.shown(this, false)
     super.onStop()
   }
 
@@ -291,6 +296,7 @@ class MainActivity : TauriActivity() {
   }
 
   override fun onDestroy() {
+    AppLock.closed(applicationContext)
     // The page and its player go with the activity.
     if (isFinishing) {
       addressBook.close()
@@ -398,6 +404,12 @@ class MainActivity : TauriActivity() {
     @JavascriptInterface
     fun setPushMode(native: Boolean) {
       Pushes.setNative(applicationContext, native)
+    }
+
+    /** Whether WhatsApp stays connected while the app is closed (StayConnected.kt). */
+    @JavascriptInterface
+    fun setStayConnected(on: Boolean) {
+      StayConnected.set(applicationContext, on)
     }
 
     /** One contact from the phone's list (ContactPick.kt), as `crm:contact`. */
@@ -535,6 +547,12 @@ class MainActivity : TauriActivity() {
     @JavascriptInterface
     fun askFingerprint() {
       runOnUiThread { fingerprint.ask() }
+    }
+
+    /** How the app lock stands, for notifications (AppLock.kt). */
+    @JavascriptInterface
+    fun lockState(hides: Boolean, locked: Boolean, idle: Int) {
+      AppLock.told(applicationContext, hides, locked, idle)
     }
 
     /** With an app lock, the list of recent apps has no picture of the page. */

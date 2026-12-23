@@ -247,6 +247,9 @@ export const Settings = Schema.Struct({
   // Android notifications through Google's FCM where a network sends
   // them, instead of a UnifiedPush distributor (Sunup).
   nativePush: Schema.optional(Schema.Boolean),
+  // The Android app stays connected to WhatsApp, which sends it no
+  // pushes, while it is closed. On unless turned off.
+  stayConnected: Schema.optional(Schema.Boolean),
   // The browser shows new messages as notifications while the site is
   // closed (Web Push, docs/plans/web-push.md). Not in the apps.
   notify: Schema.optional(Schema.Boolean),
@@ -6688,6 +6691,12 @@ export const update = AppDef.update({
       storeSettings($, { ...$.model.settings, nativePush }),
     ).run(Commands.SetPushMode.make({ native: nativePush }))
   },
+  ToggledStayConnected: $ => {
+    const stayConnected = $.model.settings.stayConnected === false
+    return storeSettings($, { ...$.model.settings, stayConnected }).run(
+      Commands.SetStayConnected.make({ on: stayConnected }),
+    )
+  },
   ToggledBackgroundDownload: $ => {
     const download = $.model.settings.download !== true
     return storeSettings(download ? $ : $.evolve({ backfill: {} }), {
@@ -7362,8 +7371,6 @@ const appView = (h: Html.H<Message>, model: Model) =>
         ? null
         : StoriesView.storyViewer(model, h),
       model.starting || showLogin(model) ? null : mediaViewer(model, h),
-      // Over the login too: a network may be reached only through a proxy.
-      Proxies.proxyDialog(model, h),
       ...(model.starting || showLogin(model)
         ? []
         : [
@@ -7409,6 +7416,9 @@ const appView = (h: Html.H<Message>, model: Model) =>
             AddressBook.contactsPanel(model, h),
             Later.laterPicker(model, h),
           ]),
+      // Opened from the settings, so over them, and over the login: a network
+      // may be reached only through a proxy.
+      Proxies.proxyDialog(model, h),
       // The player sits outside the thread, so playback survives scrolling.
       Option.match(model.audio, {
         onNone: () => null,
@@ -7883,6 +7893,9 @@ export const App = AppDef.make({
           ? [
               Commands.SetPushMode.make({
                 native: next.model.settings.nativePush === true,
+              }),
+              Commands.SetStayConnected.make({
+                on: next.model.settings.stayConnected !== false,
               }),
             ]
           : []),
