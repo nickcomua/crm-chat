@@ -3,7 +3,7 @@
 //!
 //! Android's push service (`push.rs`) hands a registered network's push,
 //! wake-up, reply and mark-read here. Each goes through the trait
-//! (`pushed`, `notices`, `reply_from_notice`, `read_from_notice`), and its
+//! (`pushed`, `notices`, `send_message`, `read_from_notice`), and its
 //! answer is applied to one `notices::Shown`: what notifications are up.
 //! The groups go back to Kotlin, which posts them as before. A test build
 //! reads the state through `test_shown_notices` (`mock.rs`).
@@ -18,7 +18,9 @@ use std::time::Duration;
 use crm_chat_core::{NoticeGroup, PushAddress, SendOptions};
 use crm_chat_network::notices::{self, Shown};
 use crm_chat_network::{Network, Result};
-use crm_chat_share::ghost::Rules;
+
+/// Whether ghost mode is on in a chat now.
+type Ghost<'a> = &'a (dyn Fn(&str) -> bool + Send + Sync);
 
 /// The longest a woken account gets to catch up before it is asked.
 pub(crate) const CATCH_UP: Duration = Duration::from_secs(8);
@@ -102,15 +104,15 @@ pub(crate) async fn replied(
     account: &str,
     chat_id: &str,
     text: &str,
-    ghost: &Rules,
+    ghost: Ghost<'_>,
 ) -> Result<()> {
     network.restore().await?;
-    if ghost.hold(chat_id) {
-        network
-            .send_message(account, chat_id, text, None, &SendOptions::default())
-            .await?;
-    } else {
-        network.reply_from_notice(account, chat_id, text).await?;
+    network
+        .send_message(account, chat_id, text, None, &SendOptions::default())
+        .await?;
+    // Asked only now: sending may have waited for a connection.
+    if !ghost(chat_id) {
+        network.read_from_notice(account, chat_id).await?;
     }
     shown_mut(|shown| shown.dismiss(account, chat_id));
     Ok(())
@@ -122,11 +124,14 @@ pub(crate) async fn read(
     network: &dyn Network,
     account: &str,
     chat_id: &str,
-    ghost: &Rules,
+    ghost: Ghost<'_>,
 ) -> Result<()> {
-    if !ghost.hold(chat_id) {
+    if !ghost(chat_id) {
         network.restore().await?;
-        network.read_from_notice(account, chat_id).await?;
+        // Opening the accounts may have taken a while.
+        if !ghost(chat_id) {
+            network.read_from_notice(account, chat_id).await?;
+        }
     }
     shown_mut(|shown| shown.dismiss(account, chat_id));
     Ok(())
@@ -192,7 +197,7 @@ mod tests {
                     .map(|group| group.notices[0].text.clone()),
                 Some("hello".into())
             );
-            read(&network, "notifier-a", "notifier-a:1", &Rules::default())
+            read(&network, "notifier-a", "notifier-a:1", &|_| false)
                 .await
                 .expect("read");
             let up = shown();
@@ -222,17 +227,30 @@ mod tests {
                 woke(&network, "notifier-g", Duration::from_secs(1))
                     .await
                     .expect("woke");
-                replied(&network, "notifier-g", chat, "yes", &ghost)
-                    .await
-                    .expect("replied");
+                replied(&network, "notifier-g", chat, "yes", &|chat| {
+                    ghost.hold(chat)
+                })
+                .await
+                .expect("replied");
                 assert!(shown().for_chat(chat).is_none(), "{chat} comes down");
             }
             assert_eq!(network.unread("notifier-g:1"), 1);
             assert_eq!(network.unread("notifier-g:2"), 0);
-            read(&network, "notifier-g", "notifier-g:1", &ghost)
+            read(&network, "notifier-g", "notifier-g:1", &|chat| {
+                ghost.hold(chat)
+            })
+            .await
+            .expect("read");
+            assert_eq!(network.unread("notifier-g:1"), 1);
+
+            // Turned on while the accounts were being opened.
+            network.receive("notifier-g:2", "again");
+            let asked = std::sync::atomic::AtomicBool::new(false);
+            let later = |_: &str| asked.swap(true, std::sync::atomic::Ordering::SeqCst);
+            read(&network, "notifier-g", "notifier-g:2", &later)
                 .await
                 .expect("read");
-            assert_eq!(network.unread("notifier-g:1"), 1);
+            assert_eq!(network.unread("notifier-g:2"), 1);
         });
     }
 }
