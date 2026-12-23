@@ -5,9 +5,10 @@
 use std::sync::Arc;
 
 use crm_chat_core::{
-    Activity, ChatProfile, Contact, ContactMatch, DetailChange, DeviceList, Entity, FolderRules,
-    GroupRules, MemberPage, MemberRight, Named, OwnDetails, Person, PersonAction, PhotoPage,
-    PostPage, Role, Sender, SimCard, StickerPack, Story, StoryAuthor, WriteRule,
+    Activity, ChatProfile, Contact, ContactMatch, DetailChange, DeviceList, EditRule, Entity,
+    FolderRules, GroupRules, InviteLink, MemberFilter, MemberPage, MemberRight, Named, OwnDetails,
+    Person, PersonAction, PhotoPage, PostPage, Role, Sender, SimCard, StickerPack, Story,
+    StoryAuthor, WriteRule,
 };
 use crm_chat_network::pace::{paused_text, Pacer};
 use crm_chat_network::{Error, Result};
@@ -203,6 +204,42 @@ impl Client for Guard {
 
     async fn set_refused(&self, chat: &str, refused: &[MemberRight]) -> Result<()> {
         self.client()?.set_refused(chat, refused).await
+    }
+
+    async fn roster(&self, chat: &str, filter: MemberFilter) -> Result<Vec<(String, Role)>> {
+        self.client()?.roster(chat, filter).await
+    }
+
+    async fn own_role(&self, chat: &str) -> Result<Role> {
+        self.client.own_role(chat).await
+    }
+
+    async fn edit_rule(&self, chat: &str) -> Result<EditRule> {
+        self.client.edit_rule(chat).await
+    }
+
+    async fn set_title(&self, chat: &str, title: &str) -> Result<()> {
+        self.client()?.set_title(chat, title).await
+    }
+
+    async fn group_link(&self, chat: &str) -> Result<Option<InviteLink>> {
+        self.client()?.group_link(chat).await
+    }
+
+    async fn rule_link(&self, chat: &str, asks: bool) -> Result<InviteLink> {
+        self.client()?.rule_link(chat, asks).await
+    }
+
+    async fn renew_link(&self, chat: &str) -> Result<()> {
+        self.client()?.renew_link(chat).await
+    }
+
+    async fn join_asks(&self, chat: &str) -> Result<Vec<(String, i64)>> {
+        self.client()?.join_asks(chat).await
+    }
+
+    async fn answer_ask(&self, chat: &str, user: &str, accept: bool) -> Result<()> {
+        self.client()?.answer_ask(chat, user, accept).await
     }
 
     async fn write_rule(&self, chat: &str) -> Result<WriteRule> {

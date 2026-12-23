@@ -35,14 +35,14 @@ use crate::convert::chat_id;
 use crate::groups::{operations, refused};
 
 /// Signal's own limits, in characters.
-const TITLE: usize = 32;
+pub(crate) const TITLE: usize = 32;
 const DESCRIPTION: usize = 480;
 
-fn wrong(error: impl std::fmt::Display) -> Error {
+pub(crate) fn wrong(error: impl std::fmt::Display) -> Error {
     Error::new(format!("The group cannot be changed: {error}"))
 }
 
-fn person(user: &str) -> Result<Aci> {
+pub(crate) fn person(user: &str) -> Result<Aci> {
     let id: Uuid = user
         .parse()
         .map_err(|_| Error::new("That is nobody on Signal"))?;
@@ -277,7 +277,7 @@ fn told_rules(group: &Group) -> GroupRules {
 }
 
 /// The group's link, where it lets people in now.
-fn open_link(key: [u8; 32], group: &Group) -> Option<String> {
+pub(crate) fn open_link(key: [u8; 32], group: &Group) -> Option<String> {
     let access = group.access_control.as_ref()?.add_from_invite_link;
     let open = matches!(access, AccessRequired::Any | AccessRequired::Administrator);
     (open && !group.invite_link_password.is_empty()).then(|| {
@@ -327,7 +327,7 @@ impl Worker {
     }
 
     /// Tells someone who is not in the group (now) of a change.
-    async fn tell_outside(&self, key: [u8; 32], who: Aci, change: Option<&GroupChange>) {
+    pub(crate) async fn tell_outside(&self, key: [u8; 32], who: Aci, change: Option<&GroupChange>) {
         let revision = match self.store.group(key).await {
             Ok(Some(group)) => group.revision,
             _ => return,
@@ -645,7 +645,7 @@ impl Worker {
 }
 
 /// `text` without the space around it, where Signal's apps take it.
-fn fitting(text: &str, most: usize, what: &str) -> Result<String> {
+pub(crate) fn fitting(text: &str, most: usize, what: &str) -> Result<String> {
     let text = text.trim();
     if text.chars().count() > most {
         return Err(Error::new(format!(
@@ -656,19 +656,19 @@ fn fitting(text: &str, most: usize, what: &str) -> Result<String> {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use presage::libsignal_service::groups_v2::{Member, PendingMember};
     use presage::libsignal_service::prelude::ProfileKey;
 
-    const KEY: [u8; 32] = [3; 32];
+    pub(crate) const KEY: [u8; 32] = [3; 32];
 
     fn who(number: u128) -> Aci {
         Aci::from(Uuid::from_u128(number))
     }
 
     /// 1 is its admin, 2 a member, 3 invited.
-    fn group() -> Group {
+    pub(crate) fn group() -> Group {
         let member = |number, role| Member {
             aci: who(number),
             role,

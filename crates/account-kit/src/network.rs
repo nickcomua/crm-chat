@@ -7,11 +7,11 @@ use crm_chat_core::{
 };
 use crm_chat_network::{
     async_trait, Albums, Archive, AutoDelete, BlockedList, CarrierTexts, Contacts, DeleteChats,
-    Deletes, Devices, EditFolders, Edits, Error, Forwards, GroupAdmin, GroupMembers, Joining, Jump,
-    LoginInput, LoginKind, LoginMethod, LoginPage, MarkUnread, Markup, MatchContacts, MessagePins,
-    Moderation, Mute, Network, OwnBio, OwnPhotos, OwnProfile, People, PhoneBook, PinChats, Polls,
-    Posts, ProfilePhotos, Profiles, Related, Requests, Resend, Result, SavedMessages, Search,
-    SimCards, Stickers, Stories, Typing, WindowLogin, WriteRules,
+    Deletes, Devices, EditChat, EditFolders, Edits, Error, Forwards, GroupAdmin, GroupMembers,
+    InviteLinks, Joining, Jump, LoginInput, LoginKind, LoginMethod, LoginPage, MarkUnread, Markup,
+    MatchContacts, Members, MessagePins, Moderation, Mute, Network, OwnBio, OwnPhotos, OwnProfile,
+    People, PhoneBook, PinChats, Polls, Posts, ProfilePhotos, Profiles, Related, Requests, Resend,
+    Result, SavedMessages, Search, SimCards, Stickers, Stories, Typing, WindowLogin, WriteRules,
 };
 
 use crate::accounts::{local, valid_id, Accounts};
@@ -364,6 +364,18 @@ impl<P: Protocol> Network for Accounts<P> {
 
     fn related(&self) -> Option<&dyn Related> {
         self.protocol.features().related.then_some(self as _)
+    }
+
+    fn members_of(&self) -> Option<&dyn Members> {
+        self.protocol.features().group_care.then_some(self as _)
+    }
+
+    fn edit_chat(&self) -> Option<&dyn EditChat> {
+        self.protocol.features().group_care.then_some(self as _)
+    }
+
+    fn invites(&self) -> Option<&dyn InviteLinks> {
+        self.protocol.features().group_care.then_some(self as _)
     }
 
     fn people(&self) -> Option<&dyn People> {
