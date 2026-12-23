@@ -215,6 +215,12 @@ pub struct Msg {
     /// The way it went (`crate::carriage`).
     #[serde(default)]
     pub carriage: Option<crm_chat_core::Carriage>,
+    /// What happened, for a grey line (`crate::service`).
+    #[serde(default)]
+    pub service: Option<crm_chat_core::ServiceEvent>,
+    /// A kind the client cannot show, by name.
+    #[serde(default)]
+    pub unshown: Option<String>,
     /// For a copy in someone's notes: the chat it was forwarded from.
     pub saved_from: Option<String>,
     pub pinned: bool,
@@ -470,6 +476,9 @@ pub struct World {
     /// A's accounts that may send SMS and MMS (`crate::carriage`).
     #[serde(default)]
     pub carrier_texts: BTreeSet<String>,
+    /// Devices, privacy, password, proxies and the like (`crate::settings`).
+    #[serde(default)]
+    pub account_settings: crate::settings::AccountSettings,
     /// The network's own speech recogniser (`crate::speech`).
     #[serde(default)]
     pub speech: crate::speech::Speech,
@@ -680,6 +689,8 @@ pub struct Content {
     pub contacts: Vec<Contact>,
     pub schedule: Option<Schedule>,
     pub silent: bool,
+    pub service: Option<crm_chat_core::ServiceEvent>,
+    pub unshown: Option<String>,
     pub saved_from: Option<String>,
     /// A big file whose upload takes a while: the message stays pending
     /// (only A has it, marked sending) until `State::finish_upload`.
@@ -1128,6 +1139,9 @@ impl State {
 
     /// The text a chat list shows for a message.
     fn line_of(m: &Msg) -> String {
+        if let Some(service) = &m.service {
+            return crate::service::words(m, service);
+        }
         if !m.text.is_empty() {
             return m.text.clone();
         }
@@ -1373,7 +1387,7 @@ impl State {
                 .filter(|c| c.thread.as_deref() == Some(&thread) && !c.deleted)
                 .count() as i32
         });
-        Message {
+        let mut message = Message {
             id: if m.failed.is_some() {
                 manners::failed_id(self.pose, m.id)
             } else if m.pending && !(m.uploading && self.told_id(m)) {
@@ -1442,7 +1456,11 @@ impl State {
             link_preview: None,
             link_media: m.link_media.clone(),
             carriage: m.carriage,
-        }
+            service: m.service.clone(),
+            unshown: m.unshown.clone(),
+        };
+        message.tell(&format!("user:{}", who.user));
+        message
     }
 
     /// The messages `who` sees in the chat (or thread), oldest first.
@@ -1709,7 +1727,8 @@ impl State {
         content: Content,
     ) -> Result<u64> {
         let user = who.user.to_owned();
-        if self.world.chats.contains_key(key) {
+        let told = content.service.is_some();
+        if self.world.chats.contains_key(key) && !told {
             self.open_for(key, who)?;
         }
         if !self.world.chats.contains_key(key) && key == keys::STRANGER && user == C {
@@ -1736,10 +1755,10 @@ impl State {
         }
         let comment = thread.as_deref().is_some_and(|t| t.starts_with('c'));
         let posts = chat.may(&user, crm_chat_core::AdminRight::Post);
-        if chat.kind == ChatKind::Channel && !posts && !comment {
+        if chat.kind == ChatKind::Channel && !posts && !comment && !told {
             return Err(bad("You cannot write in this channel"));
         }
-        if !comment {
+        if !comment && !told {
             self.takes(key, who, &content)?;
         }
         // A big file too: its client answers for the whole send, upload and all.
@@ -1768,6 +1787,8 @@ impl State {
             id,
             from: user.clone(),
             text: content.text,
+            service: content.service,
+            unshown: content.unshown,
             entities: content.entities,
             date: now,
             media: content.media,
@@ -2338,6 +2359,10 @@ impl State {
 
     pub fn pin_message(&mut self, who: Who, key: &str, id: u64, pinned: bool) -> Result<()> {
         self.chat_mut(key)?.msg_mut(id)?.pinned = pinned;
+        if pinned {
+            let message_id = id.to_string();
+            self.tell_line(who, key, crm_chat_core::ServiceEvent::Pinned { message_id })?;
+        }
         let from_device = who.account.map(str::to_owned);
         self.tell_a(|_, account| {
             if from_device.as_deref() == Some(account) {
@@ -2669,10 +2694,11 @@ impl State {
     /// Opens a session (restore, or a finished login): connecting, then
     /// ready; what reached A meanwhile is delivered.
     pub fn open_session(&mut self, account: &str) {
+        let cut = self.behind_dead_proxy();
         let rt = self.rt.sessions.entry(account.to_owned()).or_default();
         rt.open = true;
         rt.opened_at = Instant::now();
-        rt.dropped = false;
+        rt.dropped = cut;
         rt.queue.clear();
         rt.last_conn = None;
         for chat in self.world.chats.values_mut() {
@@ -2712,6 +2738,8 @@ impl State {
             Connection::Connecting
         } else if rt.action.is_some() {
             Connection::ActionRequired
+        } else if rt.dropped && self.behind_dead_proxy() {
+            Connection::ConnectingToProxy
         } else if rt.dropped {
             Connection::WaitingForNetwork
         } else if rt.opened_at.elapsed() < connect {

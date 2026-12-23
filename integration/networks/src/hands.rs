@@ -57,6 +57,10 @@ pub struct Up {
     /// A group whose description a scenario changed and has not put back:
     /// its id at A, and what it said.
     pub described: Option<(String, String)>,
+    /// A's name and birthday, and who saw A's bio, before a scenario changed
+    /// them and until it put them back (`steps/settings.rs`).
+    pub a_details: Option<crm_chat_core::OwnDetails>,
+    pub a_privacy: Option<crm_chat_core::PrivacySetting>,
     /// B's chat with A has a timer that a scenario has not turned off.
     pub timer: bool,
 }
@@ -200,6 +204,7 @@ pub async fn take_down(run: &Run) -> Vec<(String, String)> {
     }
     let mut stayed = Vec::new();
     put_back_bios(run, &mut up, &mut stayed).await;
+    crate::steps::settings::put_back(run, &mut up, &mut stayed).await;
     if up.photo.is_none() && up.story.is_none() && !up.timer {
         return stayed;
     }

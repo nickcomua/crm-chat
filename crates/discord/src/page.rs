@@ -2046,6 +2046,8 @@ fn convert_message(
         link_preview: None,
         link_media: None,
         carriage: None,
+        service: None,
+        unshown: None,
     };
     let mut parts = Vec::with_capacity(msg.media.len().max(1));
     for (at, file) in msg.media.iter().enumerate().skip(1) {

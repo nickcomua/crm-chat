@@ -94,7 +94,7 @@ fn who(user: &str) -> Result<Who, String> {
         .map_err(|_| "This is nobody on Telegram".to_owned())
 }
 
-fn chat_ref(chat_id: i64) -> String {
+pub(crate) fn chat_ref(chat_id: i64) -> String {
     format!("chat:{chat_id}")
 }
 
