@@ -998,6 +998,7 @@ fn a_server_changed_on_another_device_is_told() {
                 if events.iter().any(|event| event == wanted) {
                     return events;
                 }
+                tokio::time::sleep(SOON).await;
             }
             panic!("not told: {wanted}");
         };
