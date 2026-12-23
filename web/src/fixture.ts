@@ -164,7 +164,13 @@ export const fixtureFaces = (): ReadonlyArray<StoredFace> =>
     if (face === undefined) {
       return []
     }
-    return [{ id: chat.id, ...face }]
+    return [
+      {
+        id: chat.id,
+        ...face,
+        ...(chat.kind === 'Channel' ? { closed: 'AdminsOnly' as const } : {}),
+      },
+    ]
   })
 
 export const markFor = (title: string): string =>
