@@ -10,6 +10,7 @@
 //! - `archive`: the archive a phone makes of its messages.
 //! - `asks`: strangers let in or turned down, and blocking.
 //! - `calls`: the lines about calls.
+//! - `care`: a group as its admins see it.
 //! - `client`: a thread per account on which presage runs (its futures stay
 //!   on one thread).
 //! - `contacts`: contacts sent in a message.
@@ -42,6 +43,8 @@ mod archive;
 mod asks;
 #[cfg(feature = "agpl-signal")]
 mod calls;
+#[cfg(feature = "agpl-signal")]
+mod care;
 #[cfg(feature = "agpl-signal")]
 mod client;
 #[cfg(feature = "agpl-signal")]

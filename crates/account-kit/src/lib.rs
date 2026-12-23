@@ -24,6 +24,7 @@
 //! ```
 
 mod accounts;
+pub mod care;
 pub mod contacts;
 pub mod crowd;
 #[cfg(any(test, feature = "testing"))]

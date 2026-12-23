@@ -110,7 +110,9 @@ must keep our own changed copy.
 
 State on 23 December 2026: S1 to S19 and S21 are written, not tried live.
 S20 is left for later, as all calls are. A person's nickname is shown as the
-phone gives it; nothing in the app changes it.
+phone gives it; nothing in the app changes it. Beyond the table, and as
+untried: a group's people with their part in it and the banned ones, its name,
+its one link and those who ask to come in.
 
 Two parts of them cannot be done:
 

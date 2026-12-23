@@ -8,8 +8,9 @@ use std::time::Duration;
 
 use crm_chat_account_kit::fake::{Server, ACTION_PAGE, INVITE};
 use crm_chat_core::{
-    Activity, AuthStep, ChatPreview, Connection, Contact, EntityKind, FolderRules, LiveEvent,
-    MediaKind, Message, NewPoll, Receipt, SendOptions, Sending, SharedKind, Upload,
+    Activity, AuthStep, ChatPreview, Connection, Contact, EntityKind, FolderRules, LinkRules,
+    LiveEvent, MediaKind, MemberFilter, Message, NewPoll, Receipt, SendOptions, Sending,
+    SharedKind, Upload,
 };
 use crm_chat_network::peer::{AccountPeer, Conversation, Peer, PeerMedia};
 use crm_chat_network::{vocabulary, BrowserIdentity, LoginMethod, Network, WindowLogin};
@@ -412,6 +413,77 @@ async fn a_group_is_come_into_by_its_link_and_kept_quiet_by_its_admin() {
     let rules = pair.a.write_rules().expect("rules");
     let rule = rules.write_rule("a", "a:g").await.expect("asked");
     assert_eq!(rule.closed, None);
+}
+
+#[tokio::test]
+async fn who_can_be_named_and_who_reacted_are_told() {
+    let pair = pair().await;
+    let names = pair.a.name_people().expect("names");
+    let found = names.mentionable("a", "a:g", "b").await.expect("asked");
+    assert_eq!((&*found[0].user, &*found[0].insert), ("user:b", "@B"));
+    let none = names.mentionable("a", "a:g", "x").await.expect("asked");
+    assert!(none.is_empty());
+    let direct = names.mentionable("a", "a:b", "").await.expect("asked");
+    assert!(direct.is_empty());
+
+    let sent = pair.send("hello").await;
+    let react = pair.a.react("a", "a:b", &sent.id, "👍", true).await;
+    react.expect("reacted");
+    let who = pair.a.reactors().expect("reactors");
+    let of = |emoji| who.who_reacted("a", "a:b", &sent.id, emoji, None);
+    let page = of(None).await.expect("asked");
+    assert_eq!((page.total, &*page.people[0].id), (1, "user:a"));
+    assert_eq!(of(Some("🎉")).await.expect("asked").total, 0);
+}
+
+#[tokio::test]
+async fn a_group_is_looked_after() {
+    use crm_chat_core::Role;
+    let pair = pair().await;
+    let people = pair.a.members_of().expect("members");
+    let names = |filter, query: &'static str| async move {
+        let roster = people.members("a", "a:g", filter, query, None).await;
+        let roster = roster.expect("asked").members;
+        roster
+            .into_iter()
+            .map(|one| one.user.id)
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(names(MemberFilter::All, "").await, ["user:a", "user:b"]);
+    assert_eq!(names(MemberFilter::Admins, "").await, ["user:a"]);
+    assert_eq!(names(MemberFilter::Banned, "").await, ["user:z"]);
+    assert!(names(MemberFilter::All, "nobody").await.is_empty());
+    let own = people.own_role("a", "a:g").await.expect("asked");
+    assert!(matches!(own, Role::Admin { .. }));
+
+    let edit = pair.a.edit_chat().expect("edits");
+    assert!(edit.edit_rule("a", "a:g").await.expect("asked").title);
+    assert!(!edit.edit_rule("a", "a:b").await.expect("asked").title);
+    assert!(edit.set_title("a", "a:g", " ").await.is_err());
+    edit.set_title("a", "a:g", "Renamed").await.expect("named");
+    let rows = pair.a.chat_previews("a").await.expect("list");
+    assert!(rows.iter().any(|row| row.title == "Renamed"));
+
+    let links = pair.a.invites().expect("links");
+    let all = || async { links.invite_links("a", "a:g").await.expect("asked") };
+    assert!(all().await.is_empty());
+    let rules = |asks, limit| LinkRules {
+        asks,
+        limit,
+        ..LinkRules::default()
+    };
+    assert!(links.make_link("a", "a:g", &rules(true, 5)).await.is_err());
+    let made = links.make_link("a", "a:g", &rules(true, 0)).await;
+    let made = made.expect("made");
+    assert!(made.asks);
+    links.end_link("a", "a:g", &made.link).await.expect("ended");
+    assert_ne!(all().await[0].link, made.link);
+    pair.server.knock("z");
+    let asks = links.join_asks("a", "a:g").await.expect("asked");
+    assert_eq!(asks[0].user.id, "user:z");
+    let answer = links.answer_ask("a", "a:g", "user:z", true).await;
+    answer.expect("let in");
+    assert!(links.join_asks("a", "a:g").await.expect("asked").is_empty());
 }
 
 #[tokio::test]

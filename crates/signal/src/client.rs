@@ -20,10 +20,10 @@ use crm_chat_account_kit::{
     Outgoing, Protocol, Sent,
 };
 use crm_chat_core::{
-    Activity, BioRule, ChatProfile, Contact, ContactMatch, DetailChange, DeviceList, Entity,
-    FolderRules, GroupRules, MediaKind, MemberPage, MemberRight, MemberRole, Named, OwnDetails,
-    Person, PersonAction, PhotoPage, Role, Sender, ServiceEvent, StickerPack, StickerSpec, Story,
-    StoryAuthor, WriteRule,
+    Activity, BioRule, ChatProfile, Contact, ContactMatch, DetailChange, DeviceList, EditRule,
+    Entity, FolderRules, GroupRules, InviteLink, MediaKind, MemberFilter, MemberPage, MemberRight,
+    MemberRole, Named, OwnDetails, Person, PersonAction, PhotoPage, Role, Sender, ServiceEvent,
+    StickerPack, StickerSpec, Story, StoryAuthor, WriteRule,
 };
 use crm_chat_network::{Error, LoginKind, LoginMethod, Markup, Result};
 use futures::future::LocalBoxFuture;
@@ -122,6 +122,11 @@ static FEATURES: Features = Features {
     folders: true,
     related: true,
     moderation: true,
+    group_care: true,
+    mute_for: true,
+    who_reacted: true,
+    // As Signal's own apps offer.
+    timers: &[30, 300, 3_600, 28_800, 86_400, 604_800, 2_419_200],
     write_rules: true,
     stories: true,
     stickers: Some(StickerSpec::SIGNAL),
@@ -493,6 +498,11 @@ impl Client for SignalClient {
             .await
     }
 
+    async fn mute_for(&self, chat: &str, seconds: u32) -> Result<()> {
+        let until = chrono::Utc::now().timestamp_millis() + i64::from(seconds) * 1000;
+        self.share(chat, Change::Muted(until)).await
+    }
+
     async fn set_archived(&self, chat: &str, archived: bool) -> Result<()> {
         self.share(chat, Change::Archived(archived)).await
     }
@@ -686,6 +696,60 @@ impl Client for SignalClient {
     async fn set_note(&self, chat: &str, text: &str) -> Result<()> {
         let (chat, text) = (chat.to_owned(), text.to_owned());
         self.on(move |worker| async move { worker.set_note(&chat, &text).await })
+            .await
+    }
+
+    async fn roster(&self, chat: &str, filter: MemberFilter) -> Result<Vec<(String, Role)>> {
+        let chat = chat.to_owned();
+        self.on(move |worker| async move { worker.roster(&chat, filter).await })
+            .await
+    }
+
+    async fn own_role(&self, chat: &str) -> Result<Role> {
+        let chat = chat.to_owned();
+        self.on(move |worker| async move { worker.own_role(&chat).await })
+            .await
+    }
+
+    async fn edit_rule(&self, chat: &str) -> Result<EditRule> {
+        let chat = chat.to_owned();
+        self.on(move |worker| async move { worker.edit_rule(&chat).await })
+            .await
+    }
+
+    async fn set_title(&self, chat: &str, title: &str) -> Result<()> {
+        let (chat, title) = (chat.to_owned(), title.to_owned());
+        self.on(move |worker| async move { worker.set_title(&chat, &title).await })
+            .await
+    }
+
+    async fn group_link(&self, chat: &str) -> Result<Option<InviteLink>> {
+        let chat = chat.to_owned();
+        self.on(move |worker| async move { worker.group_link(&chat).await })
+            .await
+    }
+
+    async fn rule_link(&self, chat: &str, asks: bool) -> Result<InviteLink> {
+        let chat = chat.to_owned();
+        self.on(move |worker| async move { worker.rule_link(&chat, asks).await })
+            .await
+    }
+
+    async fn renew_link(&self, chat: &str) -> Result<()> {
+        let chat = chat.to_owned();
+        self.on(move |worker| async move { worker.renew_link(&chat).await })
+            .await
+    }
+
+    async fn join_asks(&self, chat: &str) -> Result<Vec<(String, i64)>> {
+        let chat = chat.to_owned();
+        self.on(move |worker| async move { worker.join_asks(&chat).await })
+            .await
+    }
+
+    async fn answer_ask(&self, chat: &str, user: &str, accept: bool) -> Result<()> {
+        let (chat, user) = (chat.to_owned(), user.to_owned());
+        self.on(move |worker| async move { worker.answer_ask(&chat, &user, accept).await })
             .await
     }
 

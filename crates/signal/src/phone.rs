@@ -385,12 +385,15 @@ pub fn unhex(text: &str) -> Vec<u8> {
         .collect()
 }
 
+fn mutes(hub: &Hub) -> Vec<(String, i64)> {
+    hub.kept(MUTED)
+        .and_then(|kept| serde_json::from_str(&kept).ok())
+        .unwrap_or_default()
+}
+
 /// The chats whose mute has ended by `now` (milliseconds).
 pub fn sweep(hub: &Hub, now: i64) -> Result<()> {
-    let muted: Vec<(String, i64)> = hub
-        .kept(MUTED)
-        .and_then(|kept| serde_json::from_str(&kept).ok())
-        .unwrap_or_default();
+    let muted = mutes(hub);
     let (over, left): (Vec<_>, Vec<_>) = muted.into_iter().partition(|(_, until)| *until <= now);
     if over.is_empty() {
         return Ok(());
@@ -578,6 +581,14 @@ impl Worker {
             return Ok(());
         }
         let now = chrono::Utc::now().timestamp_millis();
+        if let Change::Muted(until) = change {
+            let mut ends = mutes(&self.hub);
+            ends.retain(|(muted, _)| muted != chat);
+            if until > now && until < i64::MAX {
+                ends.push((chat.to_owned(), until));
+            }
+            self.hub.keep(MUTED, &json!(ends).to_string())?;
+        }
         self.hub.chat(chat, |row| shared.put(row, now))
     }
 
