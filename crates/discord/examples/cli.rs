@@ -170,6 +170,9 @@ enum Command {
 
     /// Send a typing indicator.
     Typing { target_id: String },
+
+    /// Make a JPEG or PNG file this account's picture.
+    SetPicture { path: PathBuf },
 }
 
 fn default_session_dir(account: &str) -> PathBuf {
@@ -501,6 +504,11 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
             let client = Client::open_rest(&session_dir).await?;
             client.send_typing(&target_id).await?;
             println!("Sent typing indicator to {target_id}");
+        }
+        Command::SetPicture { path } => {
+            let client = Client::open_rest(&session_dir).await?;
+            client.set_avatar(Some(&std::fs::read(&path)?)).await?;
+            println!("The picture is set");
         }
     }
 
