@@ -18,3 +18,14 @@ Feature: The files of one message, on the network itself
     When A deletes "three files" for everyone
     Then "three files" is gone from the chat with B
     And B no longer has "three files" within 15 seconds
+
+  # Signal's library says nothing while it uploads (media.feature asks for
+  # the progress).
+  @only:signal @needs:largeFiles
+  Scenario: Files of 70 MB arrive whole both ways
+    When B sends a document of 70 MB
+    Then A receives a document from B in the chat with B within 180 seconds
+    And B's last document downloads whole, with the bytes B sent
+    When A sends a video of 70 MB to the chat with B
+    Then A's last video is marked sent within 180 seconds
+    And B receives a video with the bytes A sent
