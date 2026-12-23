@@ -5,8 +5,8 @@
 use std::sync::Arc;
 
 use crm_chat_core::{
-    Activity, ChatProfile, Contact, ContactMatch, MemberPage, Person, PersonAction, PhotoPage,
-    PostPage, SimCard, Story, StoryAuthor,
+    Activity, ButtonAnswer, ChatProfile, Contact, ContactMatch, MemberPage, Person, PersonAction,
+    PhotoPage, PostPage, SimCard, Story, StoryAuthor,
 };
 use crm_chat_network::pace::{paused_text, Pacer};
 use crm_chat_network::{Error, Result};
@@ -168,6 +168,10 @@ impl Client for Guard {
 
     async fn resend(&self, message: &Message) -> Result<bool> {
         self.client()?.resend(message).await
+    }
+
+    async fn press(&self, message: &Message, button: &str) -> Result<ButtonAnswer> {
+        self.client()?.press(message, button).await
     }
 
     async fn phone_book(&self) -> Result<Vec<ContactMatch>> {

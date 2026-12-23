@@ -3,8 +3,8 @@
 //! page's model.
 
 use crm_chat_core::{
-    Carriage, ChatKind, Closed, Contact, Entity, LinkPreview, Location, MediaKind, Sending,
-    ServiceEvent, SimCard,
+    Card, Carriage, ChatKind, Closed, Contact, Entity, LinkPreview, Location, MediaKind,
+    MessageButton, Sending, ServiceEvent, SimCard,
 };
 use serde::{Deserialize, Serialize};
 
@@ -153,6 +153,12 @@ pub struct Message {
     /// The contacts it shares.
     #[serde(default)]
     pub contacts: Vec<Contact>,
+    #[serde(default)]
+    pub card: Option<Card>,
+    /// The buttons under it, in rows; one that is an answer goes to
+    /// [`crate::Client::press`].
+    #[serde(default)]
+    pub buttons: Vec<Vec<MessageButton>>,
     /// What happened in the chat, for a grey line: `sender` did it. The
     /// people in it need only their id, as `sender` has it; the hub adds
     /// names and words.
@@ -237,6 +243,14 @@ impl Message {
         }
         if self.location.is_some() {
             return "Location".to_owned();
+        }
+        if let Some(card) = &self.card {
+            let words = if card.title.is_empty() {
+                &card.text
+            } else {
+                &card.title
+            };
+            return words.clone();
         }
         match &self.media {
             Some(media) if media.kind == MediaKind::Document && !media.name.is_empty() => {

@@ -751,6 +751,12 @@ impl Hub {
             link_preview: message.link.clone(),
             location: message.location.clone(),
             contacts: message.contacts.clone(),
+            extras: core::Extras {
+                buttons: message.buttons.clone(),
+                card: message.card.clone(),
+                ..core::Extras::default()
+            }
+            .found(),
             service,
             unshown: message.unshown.clone(),
             ..core::Message::default()

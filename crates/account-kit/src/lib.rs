@@ -25,6 +25,7 @@
 
 mod accounts;
 pub mod crowd;
+mod extras;
 #[cfg(any(test, feature = "testing"))]
 pub mod fake;
 pub mod files;

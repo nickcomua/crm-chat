@@ -317,6 +317,10 @@ impl<P: Protocol> Network for Accounts<P> {
         self.protocol.features().phone_book.then_some(self as _)
     }
 
+    fn bots(&self) -> Option<&dyn crm_chat_network::Bots> {
+        self.protocol.features().buttons.then_some(self as _)
+    }
+
     fn sims(&self) -> Option<&dyn SimCards> {
         self.protocol.features().sim_cards.then_some(self as _)
     }

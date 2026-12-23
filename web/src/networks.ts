@@ -566,6 +566,7 @@ const ownFeatures: Readonly<Record<Network, ReadonlyArray<Feature>>> = {
     'carrierTexts',
     'simCards',
     'phoneBook',
+    'bots',
     'resend',
   ],
   // Google Chat: text, files, reactions, edits and deletes.

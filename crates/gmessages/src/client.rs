@@ -14,8 +14,8 @@ use crm_chat_account_kit::{
     Outgoing, Protocol, Sent,
 };
 use crm_chat_core::{
-    Activity, Carriage, Closed, Contact, ContactMatch, MediaKind, Person, PersonAction, PhotoPage,
-    Sending as Fate, SimCard,
+    Activity, ButtonAnswer, Carriage, Closed, Contact, ContactMatch, MediaKind, Person,
+    PersonAction, PhotoPage, Sending as Fate, SimCard,
 };
 use crm_chat_network::{Error, LoginKind, LoginPage, Result, WindowLogin};
 use crm_chat_web_session::Browser;
@@ -32,6 +32,7 @@ use crate::pblite::{self, at, Items};
 use crate::people::Book;
 use crate::profile;
 use crate::relay::{new_id, uuid_of, Failed, Hosts, Relay};
+use crate::rich;
 use crate::session::{now, Session};
 use crate::sims::{self, Rules};
 use crate::wire::{self, Action};
@@ -98,6 +99,7 @@ static FEATURES: Features = Features {
     carrier_texts: true,
     sim_cards: true,
     phone_book: true,
+    buttons: true,
     ..Features::NONE
 };
 
@@ -1371,6 +1373,35 @@ impl Client for Phone {
 
     async fn set_carrier_texts(&self, on: bool) -> Result<()> {
         sims::allow_carrier(&self.hub, on)
+    }
+
+    async fn press(&self, message: &Message, button: &str) -> Result<ButtonAnswer> {
+        self.awake().await?;
+        if button == rich::FETCH {
+            let fetch = wire::FetchMessage {
+                message: convert::phone_id(message),
+            };
+            // How it went comes with the message.
+            self.tell(Action::FetchMessage, &fetch).await?;
+            return Ok(ButtonAnswer::default());
+        }
+        let taken =
+            rich::taking(button).ok_or_else(|| Error::new("This button does nothing here"))?;
+        let mut way = self.way_out(&message.chat).await?;
+        if way.chat.carriage != Some(Carriage::Rcs) {
+            return Err(Error::new(
+                "This chat does not go by RCS now, and the answer cannot go another way",
+            ));
+        }
+        // It means nothing as an SMS, whatever the person allows.
+        way.only_rcs = true;
+        // It shows once the phone hands over its own copy.
+        let there = self.hand_over(&way, &new_id(), vec![taken], None).await?;
+        let mut answer = ButtonAnswer::default();
+        if !there {
+            "Your phone does not answer. This goes once it is back".clone_into(&mut answer.text);
+        }
+        Ok(answer)
     }
 
     async fn phone_book(&self) -> Result<Vec<ContactMatch>> {

@@ -4,8 +4,8 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use crm_chat_core::{
-    Activity, BioRule, ChatProfile, Contact, ContactMatch, MediaKind, MemberPage, Network, Person,
-    PersonAction, PhotoPage, PostPage, SimCard, Story, StoryAuthor,
+    Activity, BioRule, ButtonAnswer, ChatProfile, Contact, ContactMatch, MediaKind, MemberPage,
+    Network, Person, PersonAction, PhotoPage, PostPage, SimCard, Story, StoryAuthor,
 };
 pub use crm_chat_network::async_trait;
 use crm_chat_network::paste::Wanted;
@@ -82,6 +82,8 @@ pub struct Features {
     pub sim_cards: bool,
     /// The phone the account is on hands over its contacts.
     pub phone_book: bool,
+    /// Messages may have buttons the network is told of.
+    pub buttons: bool,
 }
 
 impl Features {
@@ -114,6 +116,7 @@ impl Features {
         carrier_texts: false,
         sim_cards: false,
         phone_book: false,
+        buttons: false,
     };
 }
 
@@ -510,6 +513,12 @@ pub trait Client: Send + Sync {
     async fn set_carrier_texts(&self, on: bool) -> Result<()> {
         let _ = on;
         Err(Error::unsupported(v::CARRIER_TEXTS))
+    }
+
+    /// A button of the message was pressed ([`Features::buttons`]).
+    async fn press(&self, message: &Message, button: &str) -> Result<ButtonAnswer> {
+        let _ = (message, button);
+        Err(Error::unsupported(v::BOTS))
     }
 
     /// The phone's contacts ([`crm_chat_network::PhoneBook`]).

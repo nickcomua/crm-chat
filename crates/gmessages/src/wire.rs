@@ -213,7 +213,6 @@ pub enum Action {
     /// Sends a message that failed again.
     Resend = 25,
     /// Fetches an MMS that waits at the carrier.
-    #[expect(dead_code, reason = "waits for a button on a message")]
     FetchMessage = 27,
     /// Pictures of contacts, by the contact's id.
     ContactFaces = 29,
@@ -515,10 +514,6 @@ pub struct Resend {
 }
 
 #[derive(Clone, PartialEq, Message)]
-#[cfg_attr(
-    not(test),
-    expect(dead_code, reason = "waits for a button on a message")
-)]
 pub struct FetchMessage {
     #[prost(string, tag = "2")]
     pub message: String,
@@ -820,7 +815,7 @@ pub struct Place {
     pub words: Option<Words>,
 }
 
-/// One part of a message; one of the last three is set.
+/// One part of a message; one of all but the first is set.
 #[derive(Clone, PartialEq, Message)]
 pub struct Part {
     #[prost(string, optional, tag = "1")]
@@ -831,6 +826,18 @@ pub struct Part {
     pub file: Option<File>,
     #[prost(message, optional, tag = "5")]
     pub place: Option<Place>,
+    #[prost(message, optional, tag = "6")]
+    pub rich: Option<Rich>,
+}
+
+/// What businesses send ([`crate::rich`]).
+#[derive(Clone, PartialEq, Message)]
+pub struct Rich {
+    #[prost(string, tag = "1")]
+    pub json: String,
+    /// 2 an answer taken, 3 answers offered, else a card.
+    #[prost(int32, tag = "2")]
+    pub kind: i32,
 }
 
 #[derive(Clone, PartialEq, Message)]

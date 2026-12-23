@@ -34,6 +34,7 @@ mod pblite;
 mod people;
 mod profile;
 mod relay;
+mod rich;
 mod self_test;
 mod service;
 mod session;
@@ -46,6 +47,8 @@ mod tests_carrier;
 mod tests_google;
 #[cfg(test)]
 mod tests_messages;
+#[cfg(test)]
+mod tests_rich;
 #[cfg(test)]
 mod tests_service;
 #[cfg(test)]

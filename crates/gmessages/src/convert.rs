@@ -9,6 +9,7 @@ use crm_chat_core::{Carriage, Closed, LinkPreview, MediaKind, Sending};
 use crm_chat_network::Result;
 use serde_json::{json, Value};
 
+use crate::rich;
 use crate::sims::Rules;
 use crate::wire;
 
@@ -417,6 +418,13 @@ pub fn message(hub: &Hub, chat: Option<&Chat>, text: &wire::Text) -> Result<Vec<
     {
         missing(status.status).clone_into(&mut words);
     }
+    let mut found = rich::read(&text.parts);
+    if words.is_empty() {
+        words = std::mem::take(&mut found.words);
+    }
+    if state == State::NotFetched && rich::can_fetch(status.status) {
+        found.buttons.push(vec![rich::fetch_button()]);
+    }
     let edited = text.edited.as_ref().filter(|edited| edited.edited);
     let newest = edited.and_then(|edited| edited.which.as_ref());
     let mut extra = json!({ "kind": text.kind });
@@ -476,6 +484,8 @@ pub fn message(hub: &Hub, chat: Option<&Chat>, text: &wire::Text) -> Result<Vec<
         carriage: went(text.kind),
         edited: edited.is_some(),
         link: text.link.as_ref().and_then(link),
+        card: found.card,
+        buttons: found.buttons,
         extra,
         ..Message::default()
     }];
