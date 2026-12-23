@@ -3472,6 +3472,7 @@ impl Profiles for MockNetwork {
                 badge: chat.room.badge,
                 birthday: chat.room.birthday,
                 common: crate::rooms::common_count(state, id, chat),
+                shop: chat.room.shop.clone(),
             })
         })
     }

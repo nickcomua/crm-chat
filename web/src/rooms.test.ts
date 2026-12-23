@@ -31,6 +31,7 @@ import {
   unreadChats,
 } from './rooms'
 import type { Member, Role } from './roomsSchema'
+import { shopFacts } from './roomsView'
 import { LoadTopic } from './topics'
 
 const face = (id: string, more: Partial<StoredFace> = {}): StoredFace => ({
@@ -309,6 +310,25 @@ test('a folder keeps the chats it leaves out', () => {
     channels: false,
     noMuted: true,
   })
+})
+
+test('a business says where and when', () => {
+  const shop = {
+    about: 'Bread',
+    address: '1 Mill Lane',
+    hours: ['Monday: 09:00–17:30', 'Friday: by appointment'],
+    email: '',
+    websites: ['https://bread.example'],
+    catalogue: 'https://wa.me/c/15552223333',
+  }
+  expect(shopFacts(undefined, '')).toEqual([])
+  const facts = new Map(shopFacts(shop, 'Bread '))
+  // Its about says it already.
+  expect(facts.get('About the business')).toBe('')
+  expect(facts.get('Opening hours')).toBe(
+    'Monday: 09:00–17:30\nFriday: by appointment',
+  )
+  expect(new Map(shopFacts(shop, '')).get('About the business')).toBe('Bread')
 })
 
 test('members, a birthday and views in words', () => {
