@@ -6,12 +6,14 @@ import { HtmlLocator, HtmlScene } from 'effect/ui/html/testing'
 import { Story } from 'effect/ui/testing'
 import { expect, test } from 'vitest'
 
+import { LoadBots } from './botCalls'
 import { StoreSettings } from './commands'
 import { EmojiField } from './emojiField'
 import { SwipeGestures } from './gestures'
 import {
   HideOnline,
   ghostRules,
+  ghostSubscriptions,
   ghostWhy,
   ghostWith,
   isGhost,
@@ -19,7 +21,14 @@ import {
   onlineChanges,
 } from './ghost'
 import { ghostExplained } from './ghostView'
-import { App, Message, type Model, initialModel } from './main'
+import {
+  App,
+  LoadPresence,
+  MarkRead,
+  Message,
+  type Model,
+  initialModel,
+} from './main'
 import { NETWORKS, type Network } from './networks'
 import { RecordButton } from './recordButton'
 
@@ -306,5 +315,59 @@ test('on every network ghost mode asks for no read mark and no typing', () => {
       told(unreadOn(network, {})),
     )
     expect(told(unreadOn(network, never)).read, network).toBe(true)
+  }
+})
+
+test('until the page knows who is joined with whom nobody is told', () => {
+  // Always with Ann, who was joined with a second chat after that was said.
+  const settings = { ghostPeople: { 'wa:7': 'Always' } } as const
+  const line = { id: '5', text: 'Hi', mine: false, time: '10:00' }
+  const starting = UiStruct.evolve(model(settings, []), {
+    maybeOpenChatId: () => Option.none(),
+    accounts: all =>
+      all.map(one =>
+        one.id === 'tg'
+          ? { ...one, chats: [...one.chats, { ...ann, id: 'tg:3' }] }
+          : one,
+      ),
+    faces: () =>
+      ['tg:1', 'tg:3'].map(id => ({
+        id,
+        time: '10:00',
+        preview: 'Hi',
+        unread: 1,
+        receipt: 'none' as const,
+        order: '1',
+        lines: [line],
+      })),
+  })
+  const shells = (now: Model) =>
+    ghostSubscriptions({ ...now, reportedFeatures: [] }).length
+  expect(shells(starting)).toBe(0)
+  const kinds = [
+    ['tg:1', false],
+    ['tg:3', true],
+  ] as const
+  for (const [chat, read] of kinds) {
+    Effect.gen(function* () {
+      const s = yield* Story.make(App, {})
+      s.given(starting).send(Message.ClickedChat({ id: chat }))
+      const reads = () =>
+        s.pending.filter(({ command }) => command.name === 'MarkRead').length
+      expect(reads(), chat).toBe(0)
+      const quiet = Message.CompletedQuietly()
+      s.resolve(LoadBots, quiet).resolve(LoadPresence, quiet)
+      s.send(
+        Message.GotBook({
+          book: { ...starting.addressBook.book, people: [joined] },
+          request: { _tag: 'Book' },
+        }),
+      )
+      expect(reads(), chat).toBe(read ? 1 : 0)
+      expect(shells(s.model)).toBeGreaterThan(0)
+      if (read) {
+        s.resolve(MarkRead, quiet)
+      }
+    }).pipe(Effect.scoped, Effect.runSync)
   }
 })
