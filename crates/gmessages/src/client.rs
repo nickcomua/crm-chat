@@ -104,6 +104,8 @@ static FEATURES: Features = Features {
     sim_cards: true,
     phone_book: true,
     top_people: true,
+    // The phone's; one is sent as a vCard file.
+    contacts: true,
     buttons: true,
     // "Spam & blocked" of the phone.
     blocked_list: true,
@@ -1358,6 +1360,14 @@ impl Client for Phone {
 
     async fn find_chats(&self, query: &str) -> Result<Vec<String>> {
         self.find(query).await
+    }
+
+    async fn contact_list(&self) -> Result<Vec<Contact>> {
+        self.cards().await
+    }
+
+    async fn contact_chat(&self, contact: &Contact) -> Result<Option<String>> {
+        self.chat_of(contact).await.map(Some)
     }
 
     async fn top_people(&self) -> Result<Vec<Person>> {

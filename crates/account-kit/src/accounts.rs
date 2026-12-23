@@ -825,7 +825,7 @@ impl<P: Protocol> Accounts<P> {
         live.hub.shown(&state, &message)
     }
 
-    async fn send(
+    pub(crate) async fn send(
         &self,
         live: &Live,
         chat: &str,

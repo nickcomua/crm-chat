@@ -214,6 +214,14 @@ impl Client for Guard {
         self.client()?.top_people().await
     }
 
+    async fn contact_list(&self) -> Result<Vec<Contact>> {
+        self.client()?.contact_list().await
+    }
+
+    async fn contact_chat(&self, contact: &Contact) -> Result<Option<String>> {
+        self.client()?.contact_chat(contact).await
+    }
+
     async fn blocked(&self) -> Result<Vec<Named>> {
         self.client()?.blocked().await
     }

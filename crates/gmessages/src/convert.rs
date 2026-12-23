@@ -604,6 +604,8 @@ mod tests {
             (8, State::Failed),
             (11, State::Read),
             (14, State::Sending),
+            // Scheduled on the phone: it has not gone out yet.
+            (16, State::Sending),
             (100, State::Incoming),
             (101, State::NotFetched),
             (108, State::Incoming),

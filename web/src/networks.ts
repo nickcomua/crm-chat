@@ -612,6 +612,7 @@ const ownFeatures: Readonly<Record<Network, ReadonlyArray<Feature>>> = {
   ],
   // Google Messages: SMS, MMS and RCS through the phone.
   googlemessages: [
+    'contacts',
     'archive',
     'mute',
     'markUnread',

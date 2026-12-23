@@ -8,7 +8,7 @@ use std::collections::{HashMap, HashSet};
 use std::time::{Duration, Instant};
 
 use crm_chat_account_kit::model::Chat;
-use crm_chat_core::{ContactMatch, Person, PersonAction, PhotoPage, Relation};
+use crm_chat_core::{Contact, ContactMatch, Person, PersonAction, PhotoPage, Relation};
 use crm_chat_network::{Error, Result};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
@@ -381,6 +381,44 @@ impl Phone {
                 one.person(chat)
             })
             .collect())
+    }
+
+    /// The phone's contacts, each with all its numbers. Nothing of them is
+    /// kept here, unlike [`Self::phone_contacts`].
+    pub(crate) async fn cards(&self) -> Result<Vec<Contact>> {
+        let contacts = self.contacts().await?;
+        let mut cards: Vec<(String, Contact)> = Vec::new();
+        for one in contacts.iter().filter_map(Someone::contact) {
+            let number = one.readable().to_owned();
+            let same = cards
+                .iter_mut()
+                .find(|(id, _)| !id.is_empty() && *id == one.contact);
+            match same {
+                Some((_, card)) if card.phones.contains(&number) => {}
+                Some((_, card)) => card.phones.push(number),
+                None => {
+                    let card = Contact {
+                        name: one.name,
+                        phones: vec![number],
+                        user: one.user,
+                    };
+                    cards.push((one.contact, card));
+                }
+            }
+        }
+        let mut cards: Vec<Contact> = cards.into_iter().map(|(_, card)| card).collect();
+        cards.sort_by_cached_key(|card| card.name.to_lowercase());
+        Ok(cards)
+    }
+
+    /// The chat with a contact: any number can be written to.
+    pub(crate) async fn chat_of(&self, contact: &Contact) -> Result<String> {
+        if !contact.user.is_empty() {
+            return self.chat_with(&contact.user).await;
+        }
+        let number = contact.phones.iter().find_map(|phone| typed_number(phone));
+        let number = number.ok_or_else(|| Error::new("This contact has no number"))?;
+        self.chat_with(&format!("{TYPED}{number}")).await
     }
 
     /// Among the phone's contacts, and a number as it was typed.

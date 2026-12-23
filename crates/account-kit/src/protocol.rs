@@ -90,6 +90,8 @@ pub struct Features {
     pub phone_book: bool,
     /// The network counts whom the account writes to most.
     pub top_people: bool,
+    /// The network has a contact list, and shows a vCard as a contact.
+    pub contacts: bool,
     /// Messages may have buttons the network is told of.
     pub buttons: bool,
     /// The network lists whom the account blocked; [`Client::relate`] lets
@@ -132,6 +134,7 @@ impl Features {
         sim_cards: false,
         phone_book: false,
         top_people: false,
+        contacts: false,
         buttons: false,
         blocked_list: false,
         report_spam: false,
@@ -440,6 +443,18 @@ pub trait Client: Send + Sync {
     /// Whom the account writes to most ([`Features::top_people`]).
     async fn top_people(&self) -> Result<Vec<Person>> {
         Err(Error::unsupported(v::TOP_PEOPLE))
+    }
+
+    /// The network's contact list, by name ([`Features::contacts`]).
+    async fn contact_list(&self) -> Result<Vec<Contact>> {
+        Err(Error::unsupported(v::CONTACTS))
+    }
+
+    /// The chat with a contact, by its `user` or its number; nothing is
+    /// sent to them. `None` when they are not on the network.
+    async fn contact_chat(&self, contact: &Contact) -> Result<Option<String>> {
+        let _ = contact;
+        Err(Error::unsupported(v::CONTACTS))
     }
 
     /// Whom the account blocked ([`Features::blocked_list`]).
