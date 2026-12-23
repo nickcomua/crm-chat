@@ -36,6 +36,32 @@ pub trait Hands: Send + Sync {
     fn set_timer<'a>(&'a self, _id: &'a str, _seconds: u32) -> BoxFuture<'a, Result<()>> {
         Box::pin(async { Err(anyhow!("the network's test hooks set no chat timer")) })
     }
+
+    /// The posts of a channel of the account `id`'s own (A's too: both are
+    /// open on the network's one client) say who wrote them from now on.
+    fn sign_posts<'a>(&'a self, _id: &'a str, _chat: &'a str) -> BoxFuture<'a, Result<()>> {
+        Box::pin(async { Err(anyhow!("the network's test hooks sign no posts")) })
+    }
+
+    /// The name of the folder a link gives and how many chats are in it, as
+    /// `id` sees it. Nothing is joined.
+    fn read_folder_link<'a>(
+        &'a self,
+        _id: &'a str,
+        _link: &'a str,
+    ) -> BoxFuture<'a, Result<(String, usize)>> {
+        Box::pin(async { Err(anyhow!("the network's test hooks open no folder link")) })
+    }
+
+    /// Ends a link to a folder of `id`'s.
+    fn end_folder_link<'a>(
+        &'a self,
+        _id: &'a str,
+        _folder: i32,
+        _link: &'a str,
+    ) -> BoxFuture<'a, Result<()>> {
+        Box::pin(async { Err(anyhow!("the network's test hooks end no folder link")) })
+    }
 }
 
 /// B's network with its hands; `a` is A's address as B's chat with A names
@@ -63,6 +89,10 @@ pub struct Up {
     pub a_privacy: Option<crm_chat_core::PrivacySetting>,
     /// Who could add B to groups, likewise (`steps/rooms.rs`).
     pub b_privacy: Option<crm_chat_core::PrivacySetting>,
+    /// The folders made on A, and the links to them, that no scenario has
+    /// taken away again (`steps/live_rooms.rs`).
+    pub a_folders: Vec<i32>,
+    pub a_folder_links: Vec<(i32, String)>,
     /// The timer A's new chats started with, likewise.
     pub a_new_chats: Option<i32>,
     /// B's chat with A has a timer that a scenario has not turned off.
@@ -126,6 +156,39 @@ impl Hands for TelegramHands {
             self.network
                 .client()
                 .delete_test_story(id, story.parse()?)
+                .await
+                .map_err(failed)
+        })
+    }
+
+    fn sign_posts<'a>(&'a self, id: &'a str, chat: &'a str) -> BoxFuture<'a, Result<()>> {
+        Box::pin(async move {
+            let client = self.network.client();
+            client.sign_test_posts(id, chat).await.map_err(failed)
+        })
+    }
+
+    fn read_folder_link<'a>(
+        &'a self,
+        id: &'a str,
+        link: &'a str,
+    ) -> BoxFuture<'a, Result<(String, usize)>> {
+        Box::pin(async move {
+            let client = self.network.client();
+            client.read_test_folder_link(id, link).await.map_err(failed)
+        })
+    }
+
+    fn end_folder_link<'a>(
+        &'a self,
+        id: &'a str,
+        folder: i32,
+        link: &'a str,
+    ) -> BoxFuture<'a, Result<()>> {
+        Box::pin(async move {
+            self.network
+                .client()
+                .end_test_folder_link(id, folder, link)
                 .await
                 .map_err(failed)
         })
@@ -209,6 +272,7 @@ pub async fn take_down(run: &Run) -> Vec<(String, String)> {
     let mut stayed = Vec::new();
     put_back_bios(run, &mut up, &mut stayed).await;
     crate::steps::settings::put_back(run, &mut up, &mut stayed).await;
+    crate::steps::live_rooms::put_back(run, &mut up, &mut stayed).await;
     if up.photo.is_none() && up.story.is_none() && !up.timer {
         return stayed;
     }

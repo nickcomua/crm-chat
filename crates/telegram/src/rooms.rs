@@ -31,6 +31,8 @@ struct Kept {
     /// By the chat's id, which for a person is the user's.
     badges: HashMap<i64, Badge>,
     online: HashMap<(i32, i64), i32>,
+    /// The group each client counts who is online in.
+    counted: HashMap<i32, i64>,
     /// Where "All chats" is among the folders.
     main_list: HashMap<i32, i32>,
     /// The notes on people that were asked for, by the client and the user;
@@ -60,6 +62,21 @@ impl Told {
     pub(crate) fn online(&self, client_id: i32, chat_id: i64) -> i32 {
         let kept = self.0.lock().expect("told");
         kept.online.get(&(client_id, chat_id)).copied().unwrap_or(0)
+    }
+
+    /// The group to count in from now on, or none: what to close and what to
+    /// open for it.
+    fn counts_in(&self, client_id: i32, group: Option<i64>) -> (Option<i64>, Option<i64>) {
+        let mut kept = self.0.lock().expect("told");
+        let before = match group {
+            Some(group) => kept.counted.insert(client_id, group),
+            None => kept.counted.remove(&client_id),
+        };
+        if before == group {
+            (None, None)
+        } else {
+            (before, group)
+        }
     }
 
     fn main_list(&self, client_id: i32) -> i32 {
@@ -414,6 +431,26 @@ fn wanted(member: &Member, filter: MemberFilter, query: &str) -> bool {
 }
 
 impl Client {
+    /// Has TDLib count who is online in the group a profile was asked of. It
+    /// does so only in an open chat, and tells it by itself then
+    /// (`LiveEvent::Headcount`). One group at a time is open for this;
+    /// opening one marks nothing read.
+    pub(crate) async fn count_online(&self, client_id: i32, chat: &types::Chat) {
+        let group = match &chat.r#type {
+            ChatType::BasicGroup(_) => true,
+            ChatType::Supergroup(group) => !group.is_channel,
+            _ => false,
+        };
+        let told = &self.shared.told;
+        let (closes, opens) = told.counts_in(client_id, group.then_some(chat.id));
+        if let Some(chat) = closes {
+            let _ = functions::close_chat(chat, client_id).await;
+        }
+        if let Some(chat) = opens {
+            let _ = functions::open_chat(chat, client_id).await;
+        }
+    }
+
     async fn chat_of(&self, id: &str, chat_id: &str) -> Result<(i32, types::Chat), String> {
         let client_id = self.ready_client(id)?;
         let td_chat_id = chat_tdlib_id(id, chat_id)?;
@@ -774,7 +811,10 @@ impl Client {
         Ok(ClearRule {
             own: chat.can_be_deleted_only_for_self,
             everyone: chat.can_be_deleted_for_all_users,
-            days: matches!(chat.r#type, ChatType::Private(_)),
+            // Telegram empties no supergroup or channel by days, and a small
+            // group only for the account itself.
+            days: matches!(chat.r#type, ChatType::Private(_) | ChatType::BasicGroup(_)),
+            days_everyone: matches!(chat.r#type, ChatType::Private(_)),
         })
     }
 
@@ -1073,6 +1113,53 @@ impl Client {
     }
 }
 
+/// Test hooks for the network half (`scenarios/live-only/rooms.feature`):
+/// what the app does not offer, but its test needs around what it does.
+#[cfg(all(feature = "testing", not(target_os = "emscripten")))]
+impl Client {
+    /// The posts of a channel of the account's own carry their author's name
+    /// from now on.
+    pub async fn sign_test_posts(&self, id: &str, chat_id: &str) -> Result<(), String> {
+        let (client_id, chat) = self.chat_of(id, chat_id).await?;
+        let ChatType::Supergroup(channel) = &chat.r#type else {
+            return Err("not a channel".into());
+        };
+        functions::toggle_supergroup_sign_messages(channel.supergroup_id, true, false, client_id)
+            .await
+            .map_err(public_error)
+    }
+
+    /// The name of the folder a link gives, and how many chats are in it.
+    /// Nothing is joined or added.
+    pub async fn read_test_folder_link(
+        &self,
+        id: &str,
+        link: &str,
+    ) -> Result<(String, usize), String> {
+        let client_id = self.ready_client(id)?;
+        let enums::ChatFolderInviteLinkInfo::ChatFolderInviteLinkInfo(info) =
+            functions::check_chat_folder_invite_link(link.to_owned(), client_id)
+                .await
+                .map_err(public_error)?;
+        Ok((
+            info.chat_folder_info.name.text.text,
+            info.missing_chat_ids.len() + info.added_chat_ids.len(),
+        ))
+    }
+
+    pub async fn end_test_folder_link(
+        &self,
+        id: &str,
+        folder: i32,
+        link: &str,
+    ) -> Result<(), String> {
+        let client_id = self.ready_client(id)?;
+        functions::delete_chat_folder_invite_link(folder, link.to_owned(), client_id)
+            .await
+            .map_err(public_error)
+    }
+}
+
 /// The other person of a private chat.
 fn other_in(chat: &types::Chat) -> Result<i64, String> {
     match &chat.r#type {
@@ -1103,6 +1190,18 @@ mod tests {
         told.asks_note(1, 20);
         assert!(told.note_told(1, 20, "newest"));
         assert_eq!(told.note_answered(1, 20, "old".into()), "newest");
+    }
+
+    #[test]
+    fn one_group_at_a_time_is_counted() {
+        let told = super::Told::default();
+        assert_eq!(told.counts_in(1, Some(-5)), (None, Some(-5)));
+        // Asked again: it stays open.
+        assert_eq!(told.counts_in(1, Some(-5)), (None, None));
+        assert_eq!(told.counts_in(2, Some(-5)), (None, Some(-5)));
+        assert_eq!(told.counts_in(1, Some(-6)), (Some(-5), Some(-6)));
+        assert_eq!(told.counts_in(1, None), (Some(-6), None));
+        assert_eq!(told.counts_in(1, None), (None, None));
     }
 
     #[test]

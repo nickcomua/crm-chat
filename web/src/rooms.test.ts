@@ -237,6 +237,38 @@ test('a range of days is the first second to the last', () => {
   expect(dayEdge('', false)).toBeUndefined()
 })
 
+test('days go for everyone only where the network does that', () => {
+  const cleared = (daysEveryone: boolean) =>
+    Effect.gen(function* () {
+      const s = yield* Story.make(App, {})
+      const clear = { own: true, everyone: true, days: true, daysEveryone }
+      s.given(
+        UiStruct.evolve(seeded, {
+          rooms: {
+            ...noRooms,
+            access: Option.some({
+              chatId: 'a:g',
+              role: { _tag: 'Owner' as const },
+              clear,
+            }),
+          },
+        }),
+      )
+        .send(Message.OpenedRoom({ view: 'clear', chatId: 'a:g' }))
+        .send(Message.ToggledRoomPick({ pick: 'everyone' }))
+        .send(Message.EditedRoomField({ name: 'what', value: 'days' }))
+        .send(Message.EditedRoomField({ name: 'from', value: '2026-03-01' }))
+        .send(Message.SubmittedRoom())
+      return calls(s)
+    }).pipe(Effect.scoped, Effect.runSync)
+  expect(cleared(true)).toMatchObject([
+    { calls: [{ command: 'clear_history', args: { everyone: true } }] },
+  ])
+  expect(cleared(false)).toMatchObject([
+    { calls: [{ command: 'clear_history', args: { everyone: false } }] },
+  ])
+})
+
 test('several chats take one change, but those whose network has not got it', () => {
   Effect.gen(function* () {
     const s = yield* Story.make(App, {})

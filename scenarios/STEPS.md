@@ -6,7 +6,9 @@ calls the trait with real accounts and no UI, and the **UI half** drives the
 real shell and page with the mock network behind the trait. Each sentence
 below is bound once in each half. The UI-only suite (`scenarios/ui-only/`)
 runs only on the mock, and its steps are listed at the end with only a UI
-meaning.
+meaning. `scenarios/live-only/` runs only in the network half: what the mock
+can only pretend. Its sentences are bound with `live!`, and the UI half does
+not know them.
 
 ## Conventions
 
@@ -745,6 +747,38 @@ one has no tags, log or links that ask.
 | `the group {text} is among the groups A shares with B` | `Related::common_groups` | the Groups in common panel |
 | `the post {text} in the channel {text} says how many saw it` | `Message::views` is above 0 | the mock's `views`, then the count under the post |
 | `A moves {chat} above {chat}` / `{chat} is above {chat}` | `PinChats::order_pinned`; the rows' `order` | "Move up" in the row's menu; the list |
+
+### Only on the network itself
+
+`scenarios/live-only/rooms.feature` (`steps/live_rooms.rs`). It uses the steps
+above too. `Strict group` and `Second group` are made as `Own group` is; the
+folders and links a failed scenario leaves are deleted at the run's end.
+`@only:<network>` marks what needs that network's test hooks (`hands.rs`) or a
+channel of its own.
+
+| Step | Network half |
+|---|---|
+| `A has the posts in the channel {text} signed` | the test hook `sign_posts` (the app does not offer it) |
+| `the post {text} in the channel {text} says that A wrote it` | `Message::author` is the name in A's `own_details` |
+| `the folder {text} is before the folder {text}` / `A puts the folder {text} before the folder {text}` | the newest `LiveEvent::Folders`; `EditFolders::order_folders`, in which A's other folders keep their order |
+| `A's folders are as they were` | the newest `LiveEvent::Folders` is the one from before the scenario's first folder |
+| `A makes a link to the folder {text}` / `A ends the link to the folder {text}` | `EditFolders::folder_link`, the same one when asked again; the test hook `end_folder_link` |
+| `B sees the folder {text} with {n} chat behind that link` / `that link leads B to no folder` | the test hook `read_folder_link` on B's account, which joins nothing |
+| `B is not in the channel {text}` | B's chat list |
+| `A looks at the public channel {text}` / `that channel has the badge {text}` / `channels like that channel are named` | `Joining::open_link`; `ChatProfile::badge`; `Related::similar_channels`. A does not join |
+| `the group {text} says how many are online, B among them` | `ChatProfile::online` is the number of members who are online, and a `LiveEvent::Headcount` said the same |
+| `B reads {text} in the profile of the group {text}` | B's `chat_profile` |
+| `A lets B write nothing in the group {text}` / `A bans B from the group {text}` / `A lifts B's ban from the group {text}` | `Moderation::set_role`: `Restricted`, `Banned`, and `Member` as the page sends it |
+| `A adds B to the group {text}` | `Joining::add_member` |
+| `the group {text} lists B as restricted` / `the group {text} lists B as banned` | `Members::members` with that filter |
+| `B cannot write in the group {text}` / `B can write in the group {text}` | B's `write_rule`; a message of B's is refused |
+| `B cannot come back into the group {text} by its link` | B's `join_by_invite` fails |
+| `A clears the time of {text} from the group {text}` | `ClearHistory::clear_history` for A alone, from and to the second it was sent in (the page sends whole days) |
+| `the group {text} has {text} and not {text} for A` / `B has both {text} and {text} in the group {text}` | the newest page of each |
+| `A marks the groups {text} and {text} read` / `A mutes the groups {text} and {text}` | `set_chat_read` and `set_muted` for each, as the page does for chosen chats; A's other chats are left alone |
+| `the groups {text} and {text} have something unread` / `the groups {text} and {text} have nothing unread` | the rows' `unread` |
+| `A mutes the topic {text} in the forum {text}` / `the topic {text} in the forum {text} is muted, and the forum is not` | `Forums::set_topic_muted`; `ForumTopic::muted` and the forum's row |
+| `A gives the topic {text} in the forum {text} an icon` / `the topic {text} in the forum {text} has that icon` | `Forums::topic_icons`, `edit_topic`; `TopicInfo::emoji` |
 
 ## Capability tags
 

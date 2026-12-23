@@ -153,6 +153,8 @@ pub struct ClearRule {
     pub everyone: bool,
     /// A range of days, not only all of it.
     pub days: bool,
+    /// A range of days for everyone in it too, where `everyone` is.
+    pub days_everyone: bool,
 }
 
 /// A chat named in another's profile: a group both are in, a channel like

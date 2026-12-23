@@ -311,6 +311,7 @@ impl Client {
         let enums::Chat::Chat(chat) = functions::get_chat(td_chat_id, client_id)
             .await
             .map_err(public_error)?;
+        self.count_online(client_id, &chat).await;
         let mut profile = ChatProfile {
             badge: self.shared.told.badge(&chat.r#type, td_chat_id),
             online: self.shared.told.online(client_id, td_chat_id),

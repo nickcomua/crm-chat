@@ -40,6 +40,17 @@ pub fn needs<'a>(tags: impl IntoIterator<Item = &'a String>) -> Vec<String> {
         .collect()
 }
 
+/// Why a scenario tagged `@only:<network>` (its steps need that network's
+/// test hooks) is not run on `network`.
+fn only_elsewhere(tags: &[&String], network: &str) -> Option<String> {
+    let mut named = tags
+        .iter()
+        .filter_map(|tag| tag.trim_start_matches('@').strip_prefix("only:"))
+        .peekable();
+    let first = *named.peek()?;
+    (!named.any(|name| name == network)).then(|| format!("{first}'s test hooks"))
+}
+
 /// A scenario not run, and the capabilities it lacked.
 pub type Skipped = (String, Vec<String>);
 
@@ -73,15 +84,16 @@ pub async fn main() -> Result<bool> {
             outcomes.push(run_one(run.clone(), &dir, only.as_deref()).await);
         }
         if let Some(run) = runs.first() {
-            // The groups the runs made go, whatever the scenarios did.
-            for (title, error) in run.groups.take_down(run).await {
-                println!("  the made group {title:?} was not taken down: {error}");
-                left_up.push(format!("{}: {title:?}", entry.name));
-            }
-            // So does what they put up on B's account.
+            // What the runs put up on the accounts goes, whatever the
+            // scenarios did; first, as some of it is in the groups.
             for (what, error) in crate::hands::take_down(run).await {
                 println!("  {what} was not taken down: {error}");
                 left_up.push(format!("{}: {what}", entry.name));
+            }
+            // So do the groups they made.
+            for (title, error) in run.groups.take_down(run).await {
+                println!("  the made group {title:?} was not taken down: {error}");
+                left_up.push(format!("{}: {title:?}", entry.name));
             }
             if let Some(watched) = &watched {
                 watched.abort();
@@ -168,7 +180,8 @@ async fn close(run: &Run) {
 /// takes the chat's history).
 const LATER: [&str; 2] = ["late", "last"];
 
-/// The scenario files of `dir` (not its subdirectories): a cucumber run of
+/// The scenario files of `dir` and its `live-only/` (not `ui-only/`): a
+/// cucumber run of
 /// those without a tag of [`LATER`], then one for each tag.
 pub async fn run_one(run: Arc<Run>, dir: &Path, only: Option<&str>) -> Outcome {
     let name = format!("{} ({})", run.network, name_of(run.kind));
@@ -196,11 +209,12 @@ async fn pass(
     turn: Option<&'static str>,
 ) -> Outcome {
     let capabilities = run.capabilities.clone();
+    let network = run.network.clone();
     let cannot = run.config.cannot.clone();
     let skipped: Arc<Mutex<Vec<Skipped>>> = Arc::default();
     set_current(Some(run));
     let any = Regex::new("^.*$").expect("valid");
-    let dir_owned = dir.to_path_buf();
+    let dirs = [dir.to_path_buf(), dir.join("live-only")];
     let only = only.map(str::to_owned);
     let noted = skipped.clone();
     let writer = cucumber::Cucumber::<World, _, _, _, _, _>::new()
@@ -244,7 +258,7 @@ async fn pass(
                     .as_ref()
                     .and_then(|p| p.parent())
                     .and_then(|p| p.canonicalize().ok())
-                    .is_some_and(|p| p == dir_owned);
+                    .is_some_and(|p| dirs.contains(&p));
                 if !in_dir {
                     return false;
                 }
@@ -268,12 +282,14 @@ async fn pass(
                 if later != turn {
                     return false;
                 }
+                let elsewhere = only_elsewhere(&tags, &network);
                 let missing: Vec<String> = needs(tags)
                     .into_iter()
                     .filter_map(|need| match cannot.get(&need) {
                         Some(why) => Some(format!("{need} ({why})")),
                         None => (!capabilities.has(&need)).then_some(need),
                     })
+                    .chain(elsewhere)
                     .collect();
                 if missing.is_empty() {
                     return true;
