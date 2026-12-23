@@ -28,6 +28,7 @@ import {
   unreadChats,
 } from './rooms'
 import type { Member, Role } from './roomsSchema'
+import { LoadTopic } from './topics'
 
 const face = (id: string, more: Partial<StoredFace> = {}): StoredFace => ({
   id,
@@ -341,5 +342,28 @@ test('a plain member is offered no admin’s rows', () => {
       .toExist()
       .expect(row('What members may do'))
       .toExist()
+  }).pipe(Effect.scoped, Effect.runSync)
+})
+
+test('a topic made here is asked for, whatever the list has loaded', () => {
+  Effect.gen(function* () {
+    const s = yield* Story.make(App, {})
+    s.given(seeded).send(Message.OpenedRoom({ view: 'topic', chatId: 'a:g' }))
+    s.resolve(
+      LoadRoom,
+      Message.LoadedRoom({
+        view: 'topic',
+        chatId: 'a:g',
+        more: false,
+        query: 'All ',
+        part: { icons: [] },
+      }),
+    )
+    s.send(Message.ChangedRoom({ chatId: 'a:g', then: 'Close', topicId: 7 }))
+    expect(args(s, 'LoadTopic')).toEqual([
+      { accountId: 'a', chatId: 'a:g', topicId: 7 },
+    ])
+    expect(Option.isNone(s.model.rooms.panel)).toBe(true)
+    s.resolve(LoadTopic, Message.CompletedQuietly())
   }).pipe(Effect.scoped, Effect.runSync)
 })

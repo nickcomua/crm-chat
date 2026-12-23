@@ -2838,6 +2838,8 @@ impl Forums for MockNetwork {
             }
             let topic = chat.topics.keys().max().copied().unwrap_or(1) + 1;
             chat.topics.insert(topic, name.to_owned());
+            // Telegram tells of a new topic too.
+            state.topic_changed(&key, topic, |_| ())?;
             Ok(TopicInfo {
                 id: topic,
                 name: name.into(),
