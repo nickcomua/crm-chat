@@ -10,7 +10,7 @@
 //! | `role` | `{chat, user?: "a", role: Role}` | `{}`: the owner makes `user` that (`{"_tag": "Admin", "rights": ["Post"]}`) |
 //! | `refused` | `{chat, refused: [MemberRight]}` | `{}`: what plain members may not do from now on |
 //! | `slow_mode` | `{chat, seconds}` | `{}` |
-//! | `own_group` | `{title}` | `{}`: a group of B's with A in it, unless there is one |
+//! | `own_group` | `{title, owner?: "b", forum?}` | `{}`: a group of B's with A in it (or of A's with B in it), unless there is one |
 //! | `rights` | `{chat}` | `{owner, admins, limited, refused, slow}` |
 
 use std::collections::BTreeMap;
@@ -282,14 +282,21 @@ pub(crate) fn world_op(network: &MockNetwork, op: &str, body: &Value) -> Option<
 
 fn own_group(network: &MockNetwork, body: &Value) -> Result<Value> {
     let title: String = arg(body, "title")?;
+    let owner: String = arg_or(body, "owner", B.to_owned())?;
+    let forum: bool = arg_or(body, "forum", false)?;
+    let other = if owner == A { B } else { A };
     network.write(|state| {
         if state.world.chats.values().any(|chat| chat.title == title) {
             return Ok(json!({}));
         }
         let key = format!("own-{}", title.to_lowercase().replace(' ', "-"));
-        let mut chat = new_chat(&key, ChatKind::Group, &title, B);
-        chat.members.push(A.to_owned());
-        chat.users.insert(A.to_owned(), Default::default());
+        let mut chat = new_chat(&key, ChatKind::Group, &title, &owner);
+        chat.members.push(other.to_owned());
+        chat.users.insert(other.to_owned(), Default::default());
+        if forum {
+            chat.forum = true;
+            chat.topics.insert(1, "General".into());
+        }
         state.world.seq += 1;
         chat.last_seq = state.world.seq;
         state.world.chats.insert(key.clone(), chat);

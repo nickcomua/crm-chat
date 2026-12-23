@@ -12,7 +12,7 @@
 //! | `headcount` | `{chat, online}` | `{}`: that many more are online |
 //! | `birthday` | `{chat, birthday?}` | `{}`: of the person in a private chat |
 //! | `add_member` | `{chat, user}` | `{}`: the owner adds someone |
-//! | `room` | `{chat}` | `{title, description, username, members, tags, links, asks, log, topics, note}` |
+//! | `room` | `{chat}` | `{title, description, username, members, tags, links, asks, log, topics, topicNames, note}` |
 //! | `folder_rules` | `{account?}` | `{folders: [{id, …FolderRules}]}`, in their order |
 
 use std::collections::BTreeMap;
@@ -207,7 +207,7 @@ impl State {
         Ok(())
     }
 
-    fn put_in(&mut self, key: &str, by: Who, user: &str) -> Result<()> {
+    pub(crate) fn put_in(&mut self, key: &str, by: Who, user: &str) -> Result<()> {
         let chat = self.chat_mut(key)?;
         if chat.members.iter().any(|member| member == user) {
             return Ok(());
@@ -954,7 +954,14 @@ fn change(network: &MockNetwork, op: &str, body: &Value) -> Result<Value> {
     let at = place(body, "chat")?;
     let peer = network.peer_b();
     network.write(|state| {
-        let (key, _) = peer.resolve(state, &at)?;
+        // One who asks to come in is not in it: by its title first.
+        let title = |kind: &str| body["chat"][kind].as_str();
+        let title = title("group").or_else(|| title("channel"));
+        let mut chats = state.world.chats.values();
+        let key = match chats.find(|chat| Some(chat.title.as_str()) == title) {
+            Some(chat) => chat.key.clone(),
+            None => peer.resolve(state, &at)?.0,
+        };
         let now = state.now();
         match op {
             "ask_to_join" => {
@@ -1009,6 +1016,7 @@ fn change(network: &MockNetwork, op: &str, body: &Value) -> Result<Value> {
                     "asks": chat.room.asks,
                     "log": chat.room.log,
                     "topics": chat.room.topics,
+                    "topicNames": chat.topics,
                     "note": chat.room.note,
                 }));
             }
@@ -1098,7 +1106,6 @@ mod tests {
         assert_eq!(links.iter().filter(|link| !link.ended).count(), 1);
         assert_ne!(links[0].link, main);
         let at = json!({ "chat": { "group": "Makers" }, "about": "let me in" });
-        network.add_member(A, &group, "b").await.expect("B is in");
         change(&network, "ask_to_join", &at).expect("asked");
         let asks = network.join_asks(A, &group).await.expect("asks");
         assert_eq!(asks[0].about, "let me in");

@@ -76,7 +76,7 @@ export const short = value => {
 
 /** The chat list's rows. */
 const readRows = () => {
-  const skip = el => el.matches?.('.bubble-time, [aria-hidden=true]:not(img)')
+  const skip = el => el.matches?.('.tg-name-badge, .bubble-time, [aria-hidden=true]:not(img)')
   const textOf = el => {
     let out = ''
     for (const node of el.childNodes) {
@@ -120,7 +120,7 @@ const absent = value =>
         : value
 
 const readThread = () => {
-  const skip = el => el.matches?.('.bubble-time, .tg-delivery, .tg-edited-mark, [aria-hidden=true]:not(img)')
+  const skip = el => el.matches?.('.tg-name-badge, .tg-views, .bubble-time, .tg-delivery, .tg-edited-mark, [aria-hidden=true]:not(img)')
   const textOf = el => {
     let out = ''
     for (const node of el.childNodes) {

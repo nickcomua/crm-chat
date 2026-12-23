@@ -13,6 +13,7 @@ use crm_chat_core::{Activity, MemberRight, PersonAction, Relation};
 use futures::future::LocalBoxFuture;
 use regex::Regex;
 
+use crate::groups::Own;
 use crate::sentence::{compile, within, ChatRef, Kind, MsgRef, Side};
 use crate::world::{World, DEFAULT};
 use places::Sort;
@@ -29,6 +30,7 @@ pub mod people;
 pub mod places;
 pub mod push;
 pub mod rights;
+pub mod rooms;
 pub mod settings;
 pub mod stories;
 
@@ -1439,6 +1441,49 @@ fn table() -> Vec<Binding> {
             rights::waits,
             false
         ),
+        // Looking after groups, channels and folders (steps/rooms.rs).
+        bind!("A has the group {text} of its own with B in it", rooms::own, Own::Group),
+        bind!("A has the forum {text} of its own", rooms::own, Own::Forum),
+        bind!("A has the channel {text} of its own", rooms::own, Own::Channel),
+        bind!("the group {text} has {n} members", rooms::counts),
+        bind!("B is a member of the group {text}", rooms::b_is, false),
+        bind!("B is an admin of the group {text} called {text}", rooms::b_is, true),
+        bind!("B is not in the group {text}", rooms::b_is_out),
+        bind!("A makes B an admin of the group {text} called {text}", rooms::makes_admin),
+        bind!("A makes B a plain member of the group {text}", rooms::makes_plain),
+        bind!("A removes B from the group {text}", rooms::removes),
+        bind!("the recent actions in the group {text} name B", rooms::log_names_b),
+        bind!("A puts {text} before the name of the group {text}", rooms::renames, true),
+        bind!("A takes {text} off the name of the group {text}", rooms::renames, false),
+        bind!("B sees {text} before the name of the group {text}", rooms::b_sees_name, true),
+        bind!("B sees the group {text} by its old name", rooms::b_sees_name, false),
+        bind!("A makes an invite link to the group {text} that asks", rooms::makes_link),
+        bind!("B asks to join the group {text} by that link", rooms::b_asks),
+        bind!("B is among those who ask to join the group {text}", rooms::b_among_asking),
+        bind!("A lets B into the group {text}", rooms::lets_in),
+        bind!("A ends that invite link of the group {text}", rooms::ends_link),
+        bind!("that invite link of the group {text} has ended", rooms::link_ended),
+        bind!("A clears the history of the group {text} for everyone", rooms::clears),
+        bind!("neither A nor B has {text} in the group {text}", rooms::gone_for_both),
+        bind!("A makes the topic {text} in the forum {text}", rooms::makes_topic),
+        bind!("A renames the topic {text} in the forum {text} to {text}", rooms::renames_topic),
+        bind!("the forum {text} has the topic {text}", rooms::has_topic),
+        bind!("A pins the topic {text} in the forum {text}", rooms::keeps_topic, true),
+        bind!("A closes the topic {text} in the forum {text}", rooms::keeps_topic, false),
+        bind!("the topic {text} in the forum {text} is pinned", rooms::topic_is, true),
+        bind!("the topic {text} in the forum {text} is closed", rooms::topic_is, false),
+        bind!("A makes the folder {text} with {chat} in it", rooms::makes_folder),
+        bind!("{chat} is in the folder {text}", rooms::in_folder),
+        bind!("A deletes the folder {text}", rooms::deletes_folder),
+        bind!("A has no folder {text}", rooms::no_folder),
+        bind!("the group {text} is among the groups A shares with B", rooms::shares),
+        bind!("A notes {text} about B", rooms::notes),
+        bind!("A deletes the note about B", rooms::notes),
+        bind!("the profile of B has the note {text}", rooms::has_note),
+        bind!("the profile of B has no note", rooms::has_note),
+        bind!("the post {text} in the channel {text} says how many saw it", rooms::says_views),
+        bind!("A moves {chat} above {chat}", rooms::moves_above),
+        bind!("{chat} is above {chat}", rooms::is_above),
         // People and Delete chat (steps/people.rs).
         bind!("B is among the people A found", people::b_found),
         bind!(

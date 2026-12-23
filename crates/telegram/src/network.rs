@@ -1047,7 +1047,7 @@ impl Joining for Telegram {
 
     /// Telegram's user ids are numbers.
     async fn add_member(&self, id: &str, chat_id: &str, user_id: &str) -> Result<()> {
-        let user_id = user_id
+        let user_id = crm_chat_network::user_id(user_id)
             .parse::<i64>()
             .map_err(|_| Error::new("user id is not a Telegram id"))?;
         Ok(self.client.add_member(id, chat_id, user_id).await?)

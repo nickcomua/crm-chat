@@ -835,7 +835,9 @@ const opening = (
     case 'clear':
       return {
         fields: { what: 'all', from: '', to: '' },
-        picks: [],
+        // A channel's history goes for everyone or not at all.
+        picks:
+          clearRule(model, panel.chatId)?.own === false ? ['everyone'] : [],
       }
     case 'topic': {
       const topic = model.topics[panel.chatId]?.topics.find(

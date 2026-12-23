@@ -2740,15 +2740,7 @@ impl Joining for MockNetwork {
 
     async fn add_member(&self, id: &str, chat_id: &str, user_id: &str) -> Result<()> {
         let (key, _) = self.chat(id, chat_id)?;
-        let user = user_id.strip_prefix("user:").unwrap_or(user_id).to_owned();
-        self.write(|state| {
-            let chat = state.chat_mut(&key)?;
-            if !chat.members.contains(&user) {
-                chat.members.push(user.clone());
-                chat.users.entry(user).or_default();
-            }
-            Ok(())
-        })
+        self.write(|state| state.put_in(&key, Who::device(id), user_of(user_id)))
     }
 }
 
