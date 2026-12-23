@@ -18,8 +18,7 @@
 //! `https://cards.example/article/…` an article too. So has one to
 //! `https://telegram.org/…`, a page real networks know; its `blog/…` has an
 //! article and a picture, shown big unless it is chosen small. A page of
-//! `https://en.wikipedia.org/wiki/…` has a picture too, small unless it is
-//! chosen big. No other link has a card.
+//! `https://www.rust-lang.org/…` has a picture too, small unless it is chosen big. No other link has a card.
 //! `/world/refuse` with `button`, `task`, `media` or `search` has the network
 //! say no to the next one.
 
@@ -105,7 +104,7 @@ fn card_of(text: &str, choice: Option<&LinkCard>) -> Option<LinkPreview> {
     let path = url
         .strip_prefix("https://cards.example/")
         .or_else(|| url.strip_prefix("https://telegram.org/"))
-        .or_else(|| url.strip_prefix(WIKI))?;
+        .or_else(|| url.strip_prefix(CODE))?;
     Some(LinkPreview {
         url: url.to_owned(),
         display_url: url.trim_start_matches("https://").to_owned(),
@@ -119,7 +118,7 @@ fn card_of(text: &str, choice: Option<&LinkCard>) -> Option<LinkPreview> {
     })
 }
 
-const WIKI: &str = "https://en.wikipedia.org/wiki/";
+const CODE: &str = "https://www.rust-lang.org/";
 
 fn is_blog(url: &str) -> bool {
     url.starts_with("https://telegram.org/blog/")
@@ -171,8 +170,9 @@ impl State {
     /// [`card_of`], with the picture its page has.
     pub(crate) fn card(&mut self, text: &str, choice: Option<&LinkCard>) -> Option<LinkPreview> {
         let mut card = card_of(text, choice)?;
-        if is_blog(&card.url) || card.url.starts_with(WIKI) {
+        if is_blog(&card.url) || card.url.starts_with(CODE) {
             card.media = vec![sample(self, MediaKind::Photo)];
+            card.resizable = true;
         }
         Some(card)
     }
@@ -1131,7 +1131,7 @@ mod tests {
         let blog = "https://telegram.org/blog/folders";
         let card = cards.link_card(A, "a:b", blog, &usual).await.expect("ok");
         let card = card.expect("a card");
-        assert!(card.article && card.media.len() == 1);
+        assert!(card.article && card.resizable && card.media.len() == 1);
     }
 
     #[tokio::test]

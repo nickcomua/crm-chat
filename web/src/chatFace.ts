@@ -76,6 +76,8 @@ export const LinkPreview = Schema.Struct({
   media: Schema.optional(Schema.Array(Media)),
   // The media full width, rather than a small picture beside the text.
   large: Schema.optional(Schema.Boolean),
+  // It can be of the other size too: some pages have one alone.
+  resizable: Schema.optional(Schema.Boolean),
   mediaAbove: Schema.optional(Schema.Boolean),
   aboveText: Schema.optional(Schema.Boolean),
   // The page can be read in the app (articleView.ts).

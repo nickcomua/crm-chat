@@ -30,6 +30,10 @@ pub struct LinkPreview {
     /// text.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub large: bool,
+    /// The card can be of the other size too (`LinkCards::layouts`): some
+    /// pages have one size alone.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub resizable: bool,
     /// Put the media above the title and description.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub media_above: bool,
