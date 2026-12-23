@@ -604,3 +604,11 @@ export const mirrorIcon = <Message>(h: Html.H<Message>) =>
 
 export const undoIcon = <Message>(h: Html.H<Message>) =>
   strokeIcon(h, 'M8.5 5L4 9.5 8.5 14M4 9.5h10a5.5 5.5 0 0 1 0 11h-3')
+
+/** A loudspeaker: people talk here. */
+export const speakerIcon = <Message>(h: Html.H<Message>) =>
+  strokeIcon(
+    h,
+    'M4 9.5v5h3.5L12 18.5v-13L7.5 9.5zM15.5 9a4.5 4.5 0 0 1 0 6M18 6.5a8 8 0 0 1 0 11',
+    'size-4',
+  )

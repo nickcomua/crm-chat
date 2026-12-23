@@ -100,7 +100,9 @@ pub use settings::{
 };
 pub use speech::{SpeechAllowance, SpokenWord, Transcript};
 pub use stickers::{StickerFit, StickerFormat, StickerItem, StickerPack, StickerSpec};
-pub use threads::{CommentThread, ForumTopic, TopicInfo, TopicPage, TopicState};
+pub use threads::{
+    CommentThread, ForumRule, ForumTopic, NewTopic, TopicGroup, TopicInfo, TopicKind, TopicPage, TopicState,
+};
 pub use typing::{Activity, ChatActivity};
 
 #[derive(Debug, Clone, PartialEq, Eq, TS)]

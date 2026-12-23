@@ -1,0 +1,209 @@
+/**
+ * Forums made and run from the app (`runForums`, rooms.ts): a new one, its
+ * new topics and the groups they stand in, and deleting a topic or the whole
+ * of it, each after a question that names it.
+ */
+import type { View } from 'effect/ui'
+import type { Html } from 'effect/ui/html'
+
+import type { Model } from './main'
+import { Message } from './message'
+import { emojiText } from './richText'
+import { forumAccounts, forumRule } from './rooms'
+import {
+  accountPick,
+  button,
+  danger,
+  field,
+  listClass,
+  muted,
+  select,
+  submit,
+  text,
+  textButton,
+} from './roomsView'
+import type { RoomPanel } from './roomsSchema'
+import { t } from './words'
+
+type H = Html.H<Message>
+type Children = ReadonlyArray<View.Input<Message>>
+
+/** The form of a new server: whose, its name, and its picture. */
+export const forumView = (model: Model, panel: RoomPanel, h: H): Children => {
+  const photo = field(panel, 'photo')
+  const off = panel.status !== 'Loaded'
+  return [
+    accountPick(model, panel, forumAccounts(model), h),
+    text(panel, 'title', t('Server name'), h),
+    h.div
+      .key('photo')
+      .class('flex items-center gap-3')
+      .children(
+        photo === ''
+          ? null
+          : h.img
+              .class('size-16 rounded-full object-cover')
+              .attrs({
+                src: `data:image/jpeg;base64,${photo}`,
+                alt: t('The server’s picture'),
+              }),
+        // A label around a hidden file input opens the shell's picker.
+        h.label
+          .class(`${textButton} ${off ? 'pointer-events-none opacity-50' : ''}`)
+          .children(
+            t('Choose a picture'),
+            h.input
+              .class('sr-only')
+              .attrs({
+                type: 'file',
+                accept: 'image/*',
+                'aria-label': t('Choose a picture'),
+              })
+              .disabled(off)
+              .on('change', ({ files }) => Message.ChoseRoomPhoto({ files })),
+          ),
+        photo === ''
+          ? null
+          : button(
+              t('No picture'),
+              Message.EditedRoomField({ name: 'photo', value: '' }),
+              h,
+              textButton,
+              off,
+            ),
+      ),
+    submit(panel, t('Create'), h),
+  ]
+}
+
+/** What a new topic is for, and the group it goes into. */
+export const newTopicFields = (panel: RoomPanel, h: H): Children => [
+  select(
+    panel,
+    'kind',
+    t('What it is for'),
+    [
+      ['text', t('Messages')],
+      ['posts', t('Posts, each with its own messages')],
+      ['voice', t('Voice (here only its messages)')],
+    ],
+    h,
+  ),
+  panel.groups.length === 0
+    ? null
+    : select(
+        panel,
+        'group',
+        t('Group of topics'),
+        [
+          ['', t('None')],
+          ...panel.groups.map(group => [group.id, group.name] as const),
+        ],
+        h,
+      ),
+]
+
+/** What else there is to do with a topic of such a forum. */
+export const topicWays = (panel: RoomPanel, h: H): Children => {
+  const { chatId, topic } = panel
+  const off = panel.status !== 'Loaded'
+  const to = (label: string, view: RoomPanel['view'], style = textButton) =>
+    button(label, Message.OpenedRoom({ view, chatId, topic }), h, style, off)
+  return topic === undefined
+    ? [to(t('Groups of topics'), 'topicGroups', `${textButton} self-start`)]
+    : [
+        h.div
+          .key('ways')
+          .class('flex flex-wrap gap-1')
+          .children(
+            to(t('What may be written in it'), 'permissions'),
+            to(t('Delete topic'), 'dropTopic', danger),
+          ),
+      ]
+}
+
+export const topicGroupsView = (panel: RoomPanel, h: H): Children => [
+  panel.groups.length === 0 && panel.status === 'Loaded'
+    ? h.p.key('none').class(muted).children(t('No groups yet'))
+    : null,
+  h.ul
+    .key('list')
+    .class(listClass)
+    .attrs({ 'aria-label': t('Groups of topics') })
+    .children(
+      ...panel.groups.map(group =>
+        h.li
+          .key(group.id)
+          .class('flex items-center gap-2 px-2 py-1 text-[15px]')
+          .attrs({ 'aria-label': group.name })
+          .children(
+            h.span
+              .class('min-w-0 flex-1 truncate')
+              .children(...emojiText(group.name, h)),
+            button(
+              t('Delete'),
+              Message.PressedRoom({
+                calls: [
+                  {
+                    command: 'delete_topic_group',
+                    args: { chatId: panel.chatId, group: group.id },
+                  },
+                ],
+                then: 'Again',
+              }),
+              h,
+              danger,
+              panel.status !== 'Loaded',
+            ),
+          ),
+      ),
+    ),
+  h.p
+    .key('stay')
+    .class(muted)
+    .children(t('The topics of a deleted group stay.')),
+  text(panel, 'name', t('New group’s name'), h),
+  submit(panel, t('Add'), h),
+]
+
+/** Asks before a topic goes, by its name. */
+export const dropTopicView = (
+  model: Model,
+  panel: RoomPanel,
+  h: H,
+): Children => {
+  const topics = model.topics[panel.chatId]?.topics ?? []
+  const name = topics.find(({ id }) => id === panel.topic)?.name ?? ''
+  return [
+    h.p
+      .key('question')
+      .class('m-0 text-[15px] wrap-anywhere')
+      .children(
+        t(
+          'Delete {name} with all that is written in it? It goes for everyone, and cannot be brought back.',
+          { name },
+        ),
+      ),
+    submit(panel, t('Delete topic'), h, danger),
+  ]
+}
+
+/** Asks before a server goes, by its name; only its owner gets here. */
+export const dropForumView = (
+  model: Model,
+  panel: RoomPanel,
+  h: H,
+): Children => [
+  h.p
+    .key('question')
+    .class('m-0 text-[15px] wrap-anywhere')
+    .children(
+      t(
+        'Delete {name} with all its topics and messages? It goes for everyone in it, and cannot be brought back.',
+        { name: panel.title },
+      ),
+    ),
+  forumRule(model, panel.chatId)?.delete === true
+    ? submit(panel, t('Delete server'), h, danger)
+    : null,
+]

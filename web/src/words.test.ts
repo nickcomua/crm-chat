@@ -19,6 +19,7 @@ const MOVED = [
   'appLock',
   'autoLoad',
   'export',
+  'forumView',
   'languages',
   'look',
   'panelParts',

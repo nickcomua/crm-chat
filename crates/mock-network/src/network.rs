@@ -19,7 +19,7 @@ use crm_chat_core::{
     Membership, Message, MessageActions, MessageDetails, NewPoll, NoticeGroup, NoticeLevel,
     OwnStatus, PackEmoji, PeoplePage, Presence, PushAddress, SavedTopic, Schedule, SearchQuery,
     SendOptions, Sender, ServiceEvent, SharedCount, SharedKind, SharedPage, StatusKind,
-    StickerItem, StickerPack, StickerSpec, TopicInfo, TopicPage, Translation, Upload,
+    StickerItem, StickerPack, StickerSpec, TopicInfo, TopicKind, TopicPage, Translation, Upload,
 };
 use crm_chat_network::capabilities::*;
 use crm_chat_network::paste::{self, Wanted};
@@ -654,6 +654,9 @@ impl MockNetwork {
             .count() as i32;
         let (unread, unread_at_least) = State::told_unread(chat, who, unread);
         let kept = chat.room.topics.get(&topic).cloned().unwrap_or_default();
+        let groups = chat.room.groups.iter();
+        let group = groups.filter(|group| group.id == kept.group);
+        let group = group.map(|group| group.name.clone()).collect();
         ForumTopic {
             info: TopicInfo {
                 id: topic,
@@ -663,7 +666,9 @@ impl MockNetwork {
                 general: topic == 1,
                 closed: kept.closed,
                 hidden: false,
-                posts: false,
+                posts: kept.kind == TopicKind::Posts,
+                voice: kept.kind == TopicKind::Voice,
+                group,
             },
             pinned: kept.pinned,
             unread,
@@ -1605,6 +1610,9 @@ impl Network for MockNetwork {
     }
     fn edit_chat(&self) -> Option<&dyn crm_chat_network::EditChat> {
         self.has(v::EDIT_CHAT).then_some(self as _)
+    }
+    fn run_forums(&self) -> Option<&dyn crm_chat_network::RunForums> {
+        self.has(v::RUN_FORUMS).then_some(self as _)
     }
     fn invites(&self) -> Option<&dyn crm_chat_network::InviteLinks> {
         self.has(v::INVITE_LINKS).then_some(self as _)
@@ -2945,15 +2953,18 @@ impl Forums for MockNetwork {
         chat_id: &str,
         _next: Option<&str>,
     ) -> Result<TopicPage> {
-        let (key, _) = self.chat(id, chat_id)?;
+        let (key, thread) = self.chat(id, chat_id)?;
         self.read(|state| {
             let chat = state.chat(&key)?;
             if !chat.forum {
                 return Err(bad("Not a forum"));
             }
+            let within = Self::holds_posts(state, &key, thread.as_deref());
+            let parent = |topic: &i32| chat.room.topics.get(topic).and_then(|kept| kept.parent);
             let topics: Vec<ForumTopic> = chat
                 .topics
                 .iter()
+                .filter(|(topic, _)| parent(topic) == within)
                 .map(|(topic, name)| Self::topic(state, id, chat, *topic, name))
                 .collect();
             Ok(TopicPage {
@@ -3011,16 +3022,7 @@ impl Forums for MockNetwork {
             chat.topics.insert(topic, name.to_owned());
             // Telegram tells of a new topic too.
             state.topic_changed(&key, topic, |_| ())?;
-            Ok(TopicInfo {
-                id: topic,
-                name: name.into(),
-                color: 0x6f_b9_f0,
-                emoji: String::new(),
-                general: false,
-                closed: false,
-                hidden: false,
-                posts: false,
-            })
+            Ok(Self::topic(state, id, state.chat(&key)?, topic, name).info)
         })
     }
 
@@ -3035,12 +3037,15 @@ impl Forums for MockNetwork {
         chat_id: &str,
         thread: &crm_chat_core::NewThread,
     ) -> Result<ForumTopic> {
-        let (key, _) = self.chat(id, chat_id)?;
+        let (key, within) = self.chat(id, chat_id)?;
         if thread.name.trim().is_empty() {
             return Err(bad("Give the thread a name"));
         }
         let topic = self.create_topic(id, chat_id, thread.name.trim()).await?.id;
         self.write(|state| {
+            if let Some(parent) = Self::holds_posts(state, &key, within.as_deref()) {
+                state.topic_changed(&key, topic, |kept| kept.parent = Some(parent))?;
+            }
             if !thread.text.is_empty() {
                 let content = Content::text(&thread.text);
                 state.post(Who::device(id), &key, Some(format!("t{topic}")), content)?;
@@ -3396,6 +3401,9 @@ impl GroupAdmin for MockNetwork {
             }
             if !chat.members.iter().any(|m| m == A) {
                 return Err(bad("A is not in this group"));
+            }
+            if chat.forum && chat.owner == A && crate::forums::runs(self) {
+                return Err(bad("This server is your own: delete it instead"));
             }
             state.chat_mut(&key)?.members.retain(|m| m != A);
             drop_member_event(state, id, &key);

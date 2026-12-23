@@ -24,6 +24,7 @@ pub mod gateway;
 pub mod gifs;
 pub mod inbox;
 pub mod joining;
+pub mod making;
 pub mod members;
 pub mod model;
 pub mod network;

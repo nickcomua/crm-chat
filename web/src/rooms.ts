@@ -20,6 +20,7 @@ import type { StoredFace } from './chatFace'
 import type { Model } from './main'
 import { Message } from './message'
 import { type Feature, accountOfChat, canInChat } from './networks'
+import { photoUpload, squareJpeg } from './ownPhotos'
 import { personOfChat } from './people'
 import {
   AdminAction,
@@ -28,6 +29,7 @@ import {
   ClearRule,
   EditRule,
   FolderRules,
+  ForumRule,
   InviteLink,
   JoinAsk,
   Member,
@@ -41,6 +43,7 @@ import {
   RoomThen,
   type RoomView,
   type Rooms,
+  TopicGroup,
   TopicIcon,
 } from './roomsSchema'
 import {
@@ -49,7 +52,14 @@ import {
   decodeFace,
   desktopFailure,
 } from './telegram'
-import { LoadTopic, baseChatId, isTopicList, topicThreadId } from './topics'
+import {
+  LoadTopic,
+  baseChatId,
+  isTopicList,
+  opensTopics,
+  topicThreadId,
+} from './topics'
+import { english } from './words'
 import { MemberRight } from './writingSchema'
 
 type Step = Component.Step<Model, Message, never>
@@ -67,6 +77,8 @@ export type RoomSteps = {
   readonly change: (step: Step, chatId: string, change: ChosenChange) => Step
   /** Puts a text on the clipboard. */
   readonly copy: (step: Step, text: string) => Step
+  /** A chat that is no more leaves the list. */
+  readonly gone: (step: Step, chatId: string) => Step
 }
 
 export const noRooms: Rooms = {
@@ -85,6 +97,7 @@ const noParts = {
   log: [],
   chats: [],
   icons: [],
+  groups: [],
   replies: [],
   fields: {},
   picks: [],
@@ -262,7 +275,33 @@ const load = async (
       )
     case 'topic':
       return {
-        icons: await ask(Schema.Array(TopicIcon), accountId, 'topic_icons'),
+        // Topics have pictures, or stand in groups.
+        ...(panel.runs === true
+          ? {
+              groups: await ask(
+                Schema.Array(TopicGroup),
+                accountId,
+                'topic_groups',
+                { chatId },
+              ),
+            }
+          : {
+              icons: await ask(
+                Schema.Array(TopicIcon),
+                accountId,
+                'topic_icons',
+              ),
+            }),
+      }
+    case 'topicGroups':
+      return {
+        groups: await ask(
+          Schema.Array(TopicGroup),
+          accountId,
+          'topic_groups',
+          { chatId },
+        ),
+        fields: { name: '' },
       }
     case 'replies':
       return {
@@ -279,15 +318,27 @@ const load = async (
     case 'folders':
     case 'channel':
     case 'reply':
+    case 'forum':
+    case 'dropTopic':
+    case 'dropForum':
       return {}
   }
 }
 
 /** Whether a view has nothing to ask: its form stands at once. */
 const asksNothing = (panel: RoomPanel): boolean =>
-  ['member', 'add', 'link', 'clear', 'folders', 'channel', 'reply'].includes(
-    panel.view,
-  ) ||
+  [
+    'member',
+    'add',
+    'link',
+    'clear',
+    'folders',
+    'channel',
+    'reply',
+    'forum',
+    'dropTopic',
+    'dropForum',
+  ].includes(panel.view) ||
   (panel.view === 'folder' && panel.folder === undefined)
 
 // Commands.
@@ -343,11 +394,26 @@ export const ChangeRoom = Command.make(
             then,
             ...(face === undefined ? {} : { face }),
             ...(typeof answer === 'string' ? { link: answer } : {}),
-            ...(calls.at(-1)?.command === 'create_topic' && isMade(answer)
+            ...(['create_topic', 'new_topic'].includes(
+              calls.at(-1)?.command ?? '',
+            ) && isMade(answer)
               ? { topicId: answer.id }
               : {}),
           })
         },
+        onFailure: error => Message.FailedRoom({ error: reason(error) }),
+      }),
+    ),
+)
+
+/** Reads a picture into the form, small and square. */
+export const ReadRoomPhoto = Command.make(
+  'ReadRoomPhoto',
+  { args: { file: Schema.instanceOf(File) } },
+  ({ file }) =>
+    Effect.tryPromise(() => squareJpeg(file)).pipe(
+      Effect.match({
+        onSuccess: value => Message.EditedRoomField({ name: 'photo', value }),
         onFailure: error => Message.FailedRoom({ error: reason(error) }),
       }),
     ),
@@ -446,6 +512,12 @@ export const clearRule = (
   chatId: string,
 ): ClearRule | undefined => accessOf(model, chatId)?.clear
 
+/** What it may do in a forum that is run from the app; asked with the rest. */
+export const forumRule = (
+  model: Model,
+  chatId: string,
+): ForumRule | undefined => accessOf(model, chatId)?.forum
+
 const askAccess = (model: Model, accountId: string, chatId: string) => {
   const offered = (feature: Feature) => canInChat(model, chatId, feature)
   // What one question fails to answer is not offered; the rest stands.
@@ -462,12 +534,14 @@ const askAccess = (model: Model, accountId: string, chatId: string) => {
     role: group && offered('members'),
     edit: group && offered('editChat'),
     clear: offered('clearHistory'),
+    forum: group && offered('runForums') && opensTopics(model, chatId),
   }
   return Effect.promise(async () => {
-    const [role, edit, clear] = await Promise.all([
+    const [role, edit, clear, forum] = await Promise.all([
       part(wants.role, Role, 'own_role'),
       part(wants.edit, EditRule, 'edit_rule'),
       part(wants.clear, ClearRule, 'clear_rule'),
+      part(wants.forum, ForumRule, 'forum_rule'),
     ])
     return Message.LoadedRoomAccess({
       access: {
@@ -475,6 +549,7 @@ const askAccess = (model: Model, accountId: string, chatId: string) => {
         ...(role === undefined ? {} : { role }),
         ...(edit === undefined ? {} : { edit }),
         ...(clear === undefined ? {} : { clear }),
+        ...(forum === undefined ? {} : { forum }),
       },
     })
   })
@@ -506,7 +581,12 @@ export const lookedAfter = (model: Model): string => {
   // The rules of a forum's topics are opened from its topic list.
   const open = Option.getOrElse(model.maybeOpenChatId, () => '')
   const forum = baseChatId(open)
-  return isTopicList(open) && canInChat(model, forum, 'topicRules') ? forum : ''
+  return isTopicList(open) &&
+    (['topicRules', 'runForums'] as const).some(feature =>
+      canInChat(model, forum, feature),
+    )
+    ? forum
+    : ''
 }
 
 /**
@@ -553,9 +633,9 @@ export const roomSubscriptions = (model: Model) => {
   const accountId = accountOfChat(model.accounts, chatId)?.id
   return accountId === undefined ||
     model.fixturePreview ||
-    !(['members', 'editChat', 'clearHistory'] as const).some(feature =>
-      canInChat(model, chatId, feature),
-    )
+    !(
+      ['members', 'editChat', 'clearHistory', 'runForums'] as const
+    ).some(feature => canInChat(model, chatId, feature))
     ? []
     : [
         Subscription.make(
@@ -639,6 +719,18 @@ const DAY = 86_400
 const now = (): number => Math.floor(Date.now() / 1000)
 
 /** Seconds from now until a limit or a link ends; '0': never. */
+/** The ends and limits of links that are made once and never changed. */
+export const LINK_SPANS = [
+  ['0', 'Never'],
+  [String(1800), '30 minutes'],
+  [String(3600), '1 hour'],
+  [String(6 * 3600), '6 hours'],
+  [String(12 * 3600), '12 hours'],
+  [String(DAY), '1 day'],
+  [String(7 * DAY), '1 week'],
+] as const
+export const LINK_LIMITS = ['0', '1', '5', '10', '25', '50', '100'] as const
+
 export const SPANS = [
   ['0', 'For good'],
   [String(3600), '1 hour'],
@@ -908,7 +1000,17 @@ export const submission = (
         ? undefined
         : panel.topic === undefined
           ? {
-              calls: [call('create_topic', { name: field('name') })],
+              calls: [
+                panel.runs === true
+                  ? call('new_topic', {
+                      topic: {
+                        name: field('name'),
+                        kind: field('kind'),
+                        group: field('group'),
+                      },
+                    })
+                  : call('create_topic', { name: field('name') }),
+              ],
               then: 'Close',
             }
           : {
@@ -921,6 +1023,37 @@ export const submission = (
               ],
               then: 'Close',
             }
+    case 'forum':
+      return field('title') === ''
+        ? undefined
+        : {
+            calls: [
+              {
+                command: 'new_forum',
+                args: {
+                  title: field('title'),
+                  ...(field('photo') === ''
+                    ? {}
+                    : { photo: photoUpload(field('photo')) }),
+                },
+              },
+            ],
+            then: 'Close',
+          }
+    case 'topicGroups':
+      return field('name') === ''
+        ? undefined
+        : {
+            calls: [call('new_topic_group', { name: field('name') })],
+            then: 'Again',
+          }
+    case 'dropTopic':
+      return {
+        calls: [call('delete_topic', { topicId: panel.topic })],
+        then: 'Close',
+      }
+    case 'dropForum':
+      return { calls: [call('delete_group', {})], then: 'Gone' }
     case 'reply':
       return !/^\/?[^\s/]+$/u.test(field('shortcut')) || field('text') === ''
         ? undefined
@@ -998,7 +1131,12 @@ const opening = (
         known => known.id === panel.topic,
       )
       return {
-        fields: { name: topic?.name ?? '', icon: topic?.emoji ?? '' },
+        fields: {
+          name: topic?.name ?? '',
+          icon: topic?.emoji ?? '',
+          kind: 'text',
+          group: '',
+        },
         picks: [],
       }
     }
@@ -1030,6 +1168,17 @@ const asCame = (panel: Pick<RoomPanel, 'fields' | 'picks'>) => ({
   ...panel.fields,
   ticks: sorted(panel.picks),
 })
+
+/** A topic's name, where the view is about one's own rules. */
+const titled = (
+  model: Model,
+  chatId: string,
+  view: RoomView,
+  topic: number | undefined,
+): string | undefined =>
+  view === 'permissions'
+    ? model.topics[chatId]?.topics.find(({ id }) => id === topic)?.name
+    : undefined
 
 /** Shows a view: at once where it asks nothing, else once answered. */
 const show = ($: Step, next: RoomPanel): Step => {
@@ -1210,6 +1359,7 @@ export const roomUpdates = (steps: RoomSteps) => ({
         : show($, {
             ...before,
             view,
+            title: titled(model, chatId, view, before.topic) ?? before.title,
             from: [before.view, ...before.from],
             next: undefined,
             ...(view === 'member' ? { member: opened.member } : {}),
@@ -1224,10 +1374,7 @@ export const roomUpdates = (steps: RoomSteps) => ({
       return $
     }
     const title =
-      (view === 'permissions'
-        ? model.topics[chatId]?.topics.find(({ id }) => id === opened.topic)
-            ?.name
-        : undefined) ??
+      titled(model, chatId, view, opened.topic) ??
       model.accounts
         .flatMap(account => account.chats)
         .find(chat => chat.id === chatId)?.title ??
@@ -1249,6 +1396,7 @@ export const roomUpdates = (steps: RoomSteps) => ({
       folder: opened.folder,
       topic: opened.topic,
       reply: opened.reply,
+      runs: canInChat(model, chatId, 'runForums'),
     })
   },
   LoadedRoom: (
@@ -1278,6 +1426,7 @@ export const roomUpdates = (steps: RoomSteps) => ({
       links: part.links ?? panel.links,
       asks: part.asks ?? panel.asks,
       icons: part.icons ?? panel.icons,
+      groups: part.groups ?? panel.groups,
       replies: part.replies ?? panel.replies,
       total: part.total ?? panel.total,
       next: part.next,
@@ -1355,6 +1504,8 @@ export const roomUpdates = (steps: RoomSteps) => ({
         return back(settled)
       case 'Again':
         return again(settled)
+      case 'Gone':
+        return steps.gone(closed(settled), chatId)
       case 'Open':
         return face === undefined
           ? closed(settled)
@@ -1384,6 +1535,10 @@ export const roomUpdates = (steps: RoomSteps) => ({
             : {}),
         }),
     }),
+  ChoseRoomPhoto: ($: Step, { files }: Of<'ChoseRoomPhoto'>): Step => {
+    const file = files[0]
+    return file === undefined ? $ : $.run(ReadRoomPhoto.make({ file }))
+  },
   ToggledRoomPick: ($: Step, { pick }: Of<'ToggledRoomPick'>): Step =>
     Option.match($.model.rooms.panel, {
       onNone: () => $,
@@ -1558,6 +1713,7 @@ const ReloadProfile = Command.make(
 /** The accounts that make channels, and those with folders to change. */
 export const channelAccounts = (model: Model) =>
   accountsWith(model, 'newChannel')
+export const forumAccounts = (model: Model) => accountsWith(model, 'runForums')
 export const folderAccounts = (model: Model) =>
   accountsWith(model, 'editFolders')
 
@@ -1598,6 +1754,10 @@ export const viewTitle: Readonly<Record<RoomView, string>> = {
   folder: 'Folder',
   channel: 'New channel',
   topic: 'Topic',
+  forum: english('New server'),
+  topicGroups: english('Groups of topics'),
+  dropTopic: english('Delete topic'),
+  dropForum: english('Delete server'),
   replies: 'Quick replies',
   reply: 'Quick reply',
 }

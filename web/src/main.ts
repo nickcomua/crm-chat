@@ -4813,6 +4813,23 @@ export const update = AppDef.update({
     openChat: openForwardTarget,
     change: changeListed,
     copy: ($, text) => $.run(Commands.CopyText.make({ text })),
+    gone: ($, chatId) => {
+      const accountId = accountOfChat($.model.accounts, chatId)?.id
+      const left =
+        Option.exists(
+          $.model.maybeOpenChatId,
+          open => baseChatId(open) === chatId,
+        ) || Option.exists($.model.profile, ({ chatId: id }) => id === chatId)
+      const closed = left
+        ? $.evolve({
+            maybeOpenChatId: Option.some(chatId),
+            profile: Option.none(),
+          })
+        : $
+      return accountId === undefined
+        ? closed
+        : removeChat(closed, accountId, chatId)
+    },
   }),
   // The composer's attach menu (attachMenu.ts).
   ...Attach.attachUpdates,

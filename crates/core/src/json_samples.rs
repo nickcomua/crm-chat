@@ -267,6 +267,8 @@ fn sample_topic_info() -> crate::TopicInfo {
         closed: true,
         hidden: false,
         posts: false,
+        voice: false,
+        group: String::new(),
     }
 }
 

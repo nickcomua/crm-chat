@@ -45,6 +45,10 @@ fn context(location: &str) -> String {
     base64::Engine::encode(&base64::engine::general_purpose::STANDARD, said)
 }
 
+/// The longest wait Discord may ask for, in seconds, before a request fails
+/// instead: nothing is asked again earlier than it said.
+const LONGEST_WAIT: f64 = 60.0;
+
 #[derive(Debug, Default)]
 struct RateLimitState {
     route_to_bucket: HashMap<String, String>,
@@ -1128,6 +1132,26 @@ impl RestClient {
         Ok(())
     }
 
+    /// As [`request_from`](Self::request_from), for its answer.
+    pub(crate) async fn request_json_from<T: DeserializeOwned>(
+        &self,
+        method: Method,
+        route_key: &str,
+        path: &str,
+        body: &serde_json::Value,
+        place: &serde_json::Value,
+    ) -> Result<T> {
+        let context = base64::Engine::encode(
+            &base64::engine::general_purpose::STANDARD,
+            place.to_string(),
+        );
+        let answer = self
+            .send_with_ratelimit(method, route_key, path, Some(body), true, Some(&context))
+            .await?;
+        serde_json::from_str(&answer.text().await?)
+            .map_err(|err| Error::Protocol(format!("the answer of {route_key}: {err}")))
+    }
+
     async fn request_in(
         &self,
         method: Method,
@@ -1255,9 +1279,9 @@ impl RestClient {
                     .and_then(|e| e.retry_after)
                     .or(retry_after_header)
                     .unwrap_or(1.5)
-                    .clamp(0.25, 30.0);
+                    .max(0.25);
                 eprintln!("discord: rate limited on {route_key}, for {wait_secs} s");
-                if attempt < 2 {
+                if attempt < 2 && wait_secs <= LONGEST_WAIT {
                     tokio::time::sleep(Duration::from_secs_f64(wait_secs)).await;
                     continue;
                 }

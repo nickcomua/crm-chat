@@ -69,6 +69,7 @@ pub mod commands;
 pub mod communities;
 pub mod error;
 pub mod extras;
+mod forums;
 mod groups;
 pub mod inbox;
 #[cfg(feature = "kept-texts")]
@@ -99,6 +100,7 @@ pub use chat_view::*;
 pub use communities::*;
 pub use error::{Error, Result};
 pub use extras::*;
+pub use forums::*;
 pub use groups::*;
 pub use inbox::*;
 pub use login::{
@@ -915,6 +917,10 @@ pub trait Network: MaybeSendSync {
     }
     /// [`Gifs`] (`gifs`).
     fn gifs(&self) -> Option<&dyn Gifs> {
+        None
+    }
+    /// [`RunForums`] (`runForums`).
+    fn run_forums(&self) -> Option<&dyn RunForums> {
         None
     }
     /// [`MentionsInbox`] (`mentionsInbox`).

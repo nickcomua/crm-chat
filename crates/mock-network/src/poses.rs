@@ -48,6 +48,7 @@ const NOT_TELEGRAMS: &[&str] = &[
     vocabulary::POST_STORIES,
     vocabulary::LOGIN_PAIR_CODE,
     vocabulary::TOPIC_RULES,
+    vocabulary::RUN_FORUMS,
     vocabulary::RUN_COMMANDS,
 ];
 

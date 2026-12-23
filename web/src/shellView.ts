@@ -122,6 +122,7 @@ import { remembered } from './remembered'
 import { emojiText } from './richText'
 import {
   channelAccounts,
+  forumAccounts,
   folderAccounts,
   headcount,
   replyAccounts,
@@ -144,6 +145,7 @@ import {
   threadStatus,
 } from './topics'
 import { rowPreview, topicListPane } from './topicsView'
+import { t } from './words'
 import { unreadLabel, unreadSaid } from './unreadBadge'
 import { RecordVideo, VIDEO_NOTE_LIMIT_S } from './videoRecorder'
 import { type RecordEvent, RecordVoice } from './voiceRecorder'
@@ -1353,6 +1355,18 @@ export const chatShell = (model: Model, h: Html.H<Message>) => {
                                 view: 'channel',
                                 chatId: '',
                                 accountId: channelAccounts(model)[0]?.id,
+                              }),
+                              h,
+                            )
+                          : null,
+                        forumAccounts(model).length > 0
+                          ? menuButton(
+                              usersIcon(h),
+                              t('New server'),
+                              Message.OpenedRoom({
+                                view: 'forum',
+                                chatId: '',
+                                accountId: forumAccounts(model)[0]?.id,
                               }),
                               h,
                             )

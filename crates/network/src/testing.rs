@@ -15,17 +15,17 @@ use crm_chat_core::{
     BlockedPage, BotMenu, ButtonAnswer, Chat, ChatKey, ChatKeyboard, ChatKind, ChatPreview,
     ChatProfile, ChatTheme, ClearRule, CommentThread, CommunityPlace, Connection, Contact,
     ContactMatch, CustomEmoji, DetailChange, DeviceList, EditRule, EmojiPack, FolderRules,
-    ForumTopic, Forward, ForwardTarget, FoundChat, FoundMessage, GifItem, GifPage, GroupRules,
+    ForumRule, ForumTopic, Forward, ForwardTarget, FoundChat, FoundMessage, GifItem, GifPage, GroupRules,
     InviteLink, JoinAsk, Joined, LinkCard, LinkPreview, LinkRules, LinkTarget, LiveEvent,
     LivePoint, LiveShare, MediaKind, MemberFilter, MemberPage, MemberRight, Membership,
     Mentionable, Message, MessageDetails, MessageEffect, NamedChats, NewEvent, NewLocation,
-    NewPoll, NewStory, NewThread, NotedPage, NoticeLevel, OwnDetails, OwnStatus, Passkey,
+    NewPoll, NewStory, NewThread, NewTopic, NotedPage, NoticeLevel, OwnDetails, OwnStatus, Passkey,
     PasswordChange, PasswordState, Person, PersonAction, PhotoPage, PlannedEvent, PostPage,
     Presence, PrivacyKey, PrivacyRule, PrivacySetting, Proxy, ProxyKind, ProxyList, PushAddress,
     QuickReply, ReactorPage, ReadBy, Receipt, Reply, Role, Roster, SavedTopic, Schedule,
     SendOptions, Sender, SharedCount, SharedKind, SharedPage, SpeechAllowance, StatusKind,
     StickerItem, StickerPack, StorageClear, StorageUse, Story, StoryAudience, StoryAuthor,
-    TopicInfo, TopicPage, Transcript, Translation, UnseenKind, Upload, WriteRule,
+    TopicGroup, TopicInfo, TopicPage, Transcript, Translation, UnseenKind, Upload, WriteRule,
 };
 
 use crate::capabilities::*;
@@ -455,6 +455,9 @@ impl Network for Everything {
         Some(self)
     }
     fn streaming(&self) -> Option<&dyn Streaming> {
+        Some(self)
+    }
+    fn run_forums(&self) -> Option<&dyn RunForums> {
         Some(self)
     }
     fn mentions_inbox(&self) -> Option<&dyn MentionsInbox> {
@@ -1421,6 +1424,31 @@ impl Profiles for Everything {
 #[async_trait]
 impl SavedMessages for Everything {
     async fn saved_messages(&self, _: &str) -> Result<Chat> {
+        Err(no())
+    }
+}
+
+#[async_trait]
+impl RunForums for Everything {
+    async fn new_forum(&self, _: &str, _: &str, _: Option<Upload>) -> Result<String> {
+        Err(no())
+    }
+    async fn forum_rule(&self, _: &str, _: &str) -> Result<ForumRule> {
+        Err(no())
+    }
+    async fn new_topic(&self, _: &str, _: &str, _: &NewTopic) -> Result<TopicInfo> {
+        Err(no())
+    }
+    async fn delete_topic(&self, _: &str, _: &str, _: i32) -> Result<()> {
+        Err(no())
+    }
+    async fn topic_groups(&self, _: &str, _: &str) -> Result<Vec<TopicGroup>> {
+        Err(no())
+    }
+    async fn new_topic_group(&self, _: &str, _: &str, _: &str) -> Result<TopicGroup> {
+        Err(no())
+    }
+    async fn delete_topic_group(&self, _: &str, _: &str, _: &str) -> Result<()> {
         Err(no())
     }
 }
