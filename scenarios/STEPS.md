@@ -506,6 +506,20 @@ to see A's bio.
 | `the profile of {chat} says {text}` | `Profiles::chat_profile`, else `People::person_of_chat` | the chat's profile shows it, once, its emoji as pictures |
 | `the description of {chat} is {text}` / `the old description of {chat} is put back` | `Profiles::set_description` by A, who needs the right to | the mock's `set_description` as B |
 
+## Voice messages read by the network
+
+`scenarios/speech.feature`. The network's own recogniser is the second
+choice (docs/plans/voice-to-text.md); each run asks for one text, which costs
+a live account one of its tries, and a refusal in words is an answer. The
+device's own is `scenarios/ui-only/speech.feature`, with a pretended
+recogniser (`crates/speech/src/posed.rs`).
+
+| Step | Network half | UI half |
+|---|---|---|
+| `the network says what it still reads for A` | `SpeechToText::speech_allowance` | the mock's `speech` sets 2; Settings → Transcription says "2 left" |
+| `A has the network read {msg}` | `SpeechToText::transcribe` | Settings → Transcription → the network's servers, then the message's button |
+| `A has the network's text, or its reason` | the text, not made on the device, or an error that says why | the mock's text under the message |
+
 ## Capability tags
 
 The network half runs a scenario or feature tagged `@late` after the others,

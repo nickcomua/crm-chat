@@ -291,6 +291,10 @@ export const translateIcon = <Message>(h: Html.H<Message>) =>
     'M4 5.5h9M8.5 4v1.5c0 4-2 7-5 8.5M6 9c1 2.4 3 4.2 5.5 5M13 20l3.8-9 3.7 9M14.3 17h5',
   )
 
+/** A voice message as text: an arrow into a letter. */
+export const speechIcon = <Message>(h: Html.H<Message>) =>
+  strokeIcon(h, 'M3 12h7M7.5 9l3 3-3 3M12.5 18.5l4.2-13 4.3 13M14 14.5h5.5')
+
 export const pinIcon = <Message>(h: Html.H<Message>) =>
   strokeIcon(h, 'M9 4h6l-1 5 3.5 3.5H6.5L10 9 9 4zM12 12.5V20')
 

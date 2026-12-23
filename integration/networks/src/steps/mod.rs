@@ -28,6 +28,7 @@ pub mod own_photos;
 pub mod people;
 pub mod places;
 pub mod push;
+pub mod speech;
 pub mod stories;
 
 /// What a step's sentence gave its binding.
@@ -940,6 +941,13 @@ fn table() -> Vec<Binding> {
         bind!("A's bio is still {text}", bio::a_still_has),
         bind!("B sees the bio {text} of A", bio::b_sees),
         bind!("B sees no bio of A", bio::b_sees_none),
+        // The network's own speech recogniser (speech.rs).
+        bind!(
+            "the network says what it still reads for A",
+            speech::allowance
+        ),
+        bind!("A has the network read {msg}", speech::asks),
+        bind!("A has the network's text, or its reason", speech::answered),
         bind!("B sees A's new profile photo", own_photos::b_sees_own),
         bind!(
             "B no longer sees A's new profile photo",

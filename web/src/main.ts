@@ -149,6 +149,8 @@ import * as SendPreview from './sendPreviewView'
 import * as SenderSearch from './senderSearch'
 import { chatShell, folderTabs, loadingShell } from './shellView'
 import { LOGIN_KEYS, givesKeys, takesKeys } from './slackLogin'
+import { SpeechState, initialSpeech } from './speech'
+import * as Speech from './speechUpdates'
 import * as Shelf from './stickerShelf'
 import * as Stories from './stories'
 import * as StoriesView from './storiesView'
@@ -258,6 +260,8 @@ export const Model = Schema.Struct({
   addressBook: AddressBookState,
   // Links' play and download buttons and their downloads (linkMedia.ts).
   linkMedia: LinkMediaState,
+  // Voice messages as text (speech.ts).
+  speech: SpeechState,
   phone: Secret,
   countryIso: Schema.String,
   countryOpen: Schema.Boolean,
@@ -1771,8 +1775,16 @@ const loadLineAssets = (
   accountId: string,
   lines: ReadonlyArray<ChatLine>,
 ): Component.Step<Model, Message, never> =>
-  LinkMedia.recogniseLinks(
-    askCustomEmoji(loadFiles($, accountId, lineFiles(lines)), accountId, lines),
+  Speech.findKeptTexts(
+    LinkMedia.recogniseLinks(
+      askCustomEmoji(
+        loadFiles($, accountId, lineFiles(lines)),
+        accountId,
+        lines,
+      ),
+      lines,
+    ),
+    accountId,
     lines,
   )
 
@@ -3841,6 +3853,8 @@ export const update = AppDef.update({
         [line],
       ),
   }),
+  // Voice messages as text (speechUpdates.ts).
+  ...Speech.speechUpdates,
   ...Scheduling.scheduleUpdates,
   ...Later.laterUpdates,
   // Contacts and people joined across networks (addressBookView.ts).
@@ -4083,7 +4097,10 @@ export const update = AppDef.update({
       openSaved,
     ),
   ClickedAccounts: $ => openSettings($, 'Accounts'),
-  ClickedSettingsTab: ($, { tab }) => $.evolve({ settingsTab: tab }),
+  ClickedSettingsTab: ($, { tab }) => {
+    const next = $.evolve({ settingsTab: tab })
+    return tab === 'Transcription' ? Speech.openedTab(next) : next
+  },
   ClosedAccountChooser: $ => $.evolve({ accountChooser: Option.none() }),
   ChoseAccount: ($, { accountId }) => {
     const chooser = Option.getOrUndefined($.model.accountChooser)
@@ -5074,7 +5091,10 @@ export const update = AppDef.update({
   },
   LoggedOut: ($, { accountId }) =>
     loggedOut(
-      Later.forgetAccount($.evolve({ loggingOut: Option.none() }), accountId),
+      Speech.forgetAccount(
+        Later.forgetAccount($.evolve({ loggingOut: Option.none() }), accountId),
+        accountId,
+      ),
       accountId,
     ),
   FailedLogOut: ($, { error }) =>
@@ -6691,6 +6711,7 @@ export const initialModel: Model = {
   polls: initialPolls,
   places: initialPlaces,
   linkMedia: initialLinkMedia,
+  speech: initialSpeech,
   schedule: initialSchedule,
   later: initialLater,
   addressBook: initialAddressBook,
@@ -7498,6 +7519,7 @@ export const subscriptions = ({ model }: { readonly model: Model }) => {
         ]
       : []),
     ...Places.placesSubscriptions(model),
+    ...Speech.speechSubscriptions(model),
     ...onlineSubscriptions(model),
     // "typing…" sent and shown (typing.ts); never sent in ghost mode.
     ...activitySubscriptions(model, isGhost),

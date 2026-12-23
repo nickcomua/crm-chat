@@ -28,6 +28,7 @@ import {
   initialModel,
 } from './main'
 import { LookAtOutgoing } from './outgoing'
+import { LoadSpeech } from './speechUpdates'
 import { settleStartLoads } from './startLoads'
 import { AuthResult } from './telegram'
 
@@ -805,6 +806,7 @@ test('history with media loads the image each bubble shows, and a tap loads a vi
           oldestId: '1',
         }),
       )
+      .resolve(LoadSpeech, Message.AskedNothingMore())
       .keepPending(LoadFile)
     // The photo itself, the video's thumbnail; a voice note waits for a tap.
     expect(loads()).toEqual([7, 8])

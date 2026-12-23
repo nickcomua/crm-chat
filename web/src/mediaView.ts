@@ -36,6 +36,7 @@ import { isPicked, withOutgoing } from './outgoing'
 import { trackOf } from './player'
 import { emojiText, richText } from './richText'
 import { PlayRoundVideo, type RoundEvent } from './roundVideo'
+import { speechButton, speechText } from './speechView'
 import { withLinks } from './textLinks'
 import {
   NOTE,
@@ -1030,6 +1031,7 @@ export const listen = (
             unplayedDot(line, media, h),
           ),
       ),
+      voice ? speechButton(model, chatId, line, 'voice', h) : null,
     )
 }
 
@@ -1168,12 +1170,19 @@ export const mediaBubble = (
     .children(time)
   switch (layoutOf(line)) {
     case 'bare':
-      return [
-        media.kind === 'videoNote'
-          ? videoNote(model, chatId, line, media, h)
-          : sticker(model, media, h),
-        overlayTime,
-      ]
+      return media.kind === 'videoNote'
+        ? [
+            // The time stays on the circle, whatever is said under it.
+            h.div
+              .class('relative w-fit')
+              .children(
+                videoNote(model, chatId, line, media, h),
+                speechButton(model, chatId, line, 'round', h),
+                overlayTime,
+              ),
+            speechText(model, chatId, line, h),
+          ]
+        : [sticker(model, media, h), overlayTime]
     case 'visual':
       return line.text === ''
         ? [visual(model, chatId, line, media, h), overlayTime]
@@ -1196,6 +1205,7 @@ export const mediaBubble = (
         media.kind === 'document'
           ? file(model, media, line.sending === true, h)
           : listen(model, chatId, line, media, h),
+        speechText(model, chatId, line, h),
         media.secret && line.id !== undefined
           ? h.div
               .class('pt-[4px] pb-[2px]')

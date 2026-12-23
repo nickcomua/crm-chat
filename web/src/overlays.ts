@@ -79,6 +79,7 @@ import {
   senderOf,
 } from './senderSearch'
 import { SIDE_SCROLL } from './sideScroll'
+import { speechSettings } from './speechView'
 import { stickerPanel } from './stickerShelf'
 import { switchRow } from './switchRow'
 import type { StickerItem } from './telegram'
@@ -981,7 +982,7 @@ export const packDialog = (model: Model, h: Html.H<Message>) => {
 
 const settingsTabs = (model: Model, h: Html.H<Message>) =>
   h.div
-    .class('mb-2 flex shrink-0 gap-1 border-b border-tg-border')
+    .class('mb-2 flex shrink-0 gap-1 overflow-x-auto border-b border-tg-border')
     .attrs({ role: 'tablist', 'aria-label': 'Settings' })
     .children(
       SettingsTab.literals.map(tab => {
@@ -1040,7 +1041,9 @@ export const settingsDialog = (model: Model, h: Html.H<Message>) =>
                   ? accountsPage(model, h)
                   : model.settingsTab === 'Contacts'
                     ? contactsSettings(model, h)
-                    : generalSettings(model, h),
+                    : model.settingsTab === 'Transcription'
+                      ? speechSettings(model, h)
+                      : generalSettings(model, h),
               ),
           ),
       )

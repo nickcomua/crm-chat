@@ -37,6 +37,7 @@ import { contactMessages, placesMessages } from './places'
 import { pollMessages } from './poll'
 import { scheduleMessages } from './scheduled'
 import { sendPreviewMessages } from './sendPreview'
+import { speechMessages } from './speech'
 import { storyMessages } from './storySchema'
 import {
   Account,
@@ -98,6 +99,8 @@ export const Message = UiSchema.TaggedEnum({
   ...addressBookMessages,
   // Links' play and download buttons (linkMedia.ts).
   ...linkMediaMessages,
+  // Voice messages as text (speech.ts).
+  ...speechMessages,
   // Details, "Messages from" and Deleted messages (messageInfo.ts).
   ...messageInfoMessages,
   ...scheduleMessages,
