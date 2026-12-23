@@ -736,7 +736,7 @@ impl Capabilities {
                 .is_some_and(|marks| marks.unseen_kinds().contains(&kind))
         };
         let runs = |ask: &dyn Fn(&dyn Moderation) -> bool| {
-            network.moderation().is_some_and(|running| ask(running))
+            network.moderation().is_some_and(ask)
         };
         let pairs = [
             (EDIT, network.edits().is_some()),
