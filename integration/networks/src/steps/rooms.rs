@@ -11,7 +11,7 @@ use anyhow::{anyhow, bail, ensure, Context as _, Result};
 use crm_chat_core::{
     AdminRight, FolderRules, ForumTopic, Joined, LinkRules, Member, MemberFilter, Message, Role,
 };
-use crm_chat_network::{user_id, Moderation, PinChats};
+use crm_chat_network::{user_id, Joining, Moderation, PinChats};
 
 use super::Args;
 use crate::eventually;
@@ -36,6 +36,10 @@ fn has<'a, T: ?Sized>(capability: Option<&'a T>, name: &str) -> Result<&'a T> {
 
 fn runs(w: &World) -> Result<&dyn Moderation> {
     has(w.a.moderation(), "moderation")
+}
+
+fn joins(w: &World) -> Result<&dyn Joining> {
+    has(w.a.joining(), "join")
 }
 
 fn group(a: &Args, at: usize) -> ChatRef {

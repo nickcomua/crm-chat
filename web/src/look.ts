@@ -397,10 +397,8 @@ const contrast = (one: string, other: string): number => {
     })
     return red * 0.2126 + green * 0.7152 + blue * 0.0722
   }
-  const [low = 0, high = 0] = [light(one), light(other)].toSorted(
-    (a, b) => a - b,
-  )
-  return (high + 0.05) / (low + 0.05)
+  const [a, b] = [light(one), light(other)]
+  return (Math.max(a, b) + 0.05) / (Math.min(a, b) + 0.05)
 }
 
 /** White or black, whichever is read better on a colour. */
