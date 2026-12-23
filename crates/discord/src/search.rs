@@ -30,16 +30,45 @@ const WAITS: Duration = Duration::from_secs(5);
 const AROUND: u8 = 50;
 
 /// The messages of an answer: each found one in a list of its own (older
-/// answers put its neighbours beside it, and mark it `hit`).
+/// answers put its neighbours beside it, and mark it `hit`). What cannot be
+/// read is told in the log by its field names alone.
 fn found(answer: &Value) -> Vec<WireMessage> {
-    let groups = answer["messages"].as_array().into_iter().flatten();
+    let Some(groups) = answer["messages"].as_array() else {
+        eprintln!(
+            "discord: a search's answer has no messages, only {}",
+            fields(answer)
+        );
+        return Vec::new();
+    };
     groups
+        .iter()
         .filter_map(|group| {
-            let group = group.as_array()?;
-            let hit = group.iter().find(|message| message["hit"] == true);
-            serde_json::from_value(hit.or(group.first())?.clone()).ok()
+            let hit = group.as_array().and_then(|group| {
+                let hit = group.iter().find(|message| message["hit"] == true);
+                hit.or(group.first())
+            });
+            let read = hit.and_then(|hit| serde_json::from_value(hit.clone()).ok());
+            if read.is_none() {
+                let fields = fields(hit.unwrap_or(group));
+                eprintln!("discord: a found message cannot be read, it has {fields}");
+            }
+            read
         })
         .collect()
+}
+
+/// The names of an answer's fields, without what is in them.
+fn fields(value: &Value) -> String {
+    match value {
+        Value::Object(fields) => {
+            let mut names: Vec<&str> = fields.keys().map(String::as_str).collect();
+            names.sort_unstable();
+            format!("[{}]", names.join(", "))
+        }
+        Value::Array(items) => format!("a list of {}", items.len()),
+        Value::Null => "nothing".to_owned(),
+        _ => "a plain value".to_owned(),
+    }
 }
 
 impl RestClient {
@@ -111,7 +140,13 @@ impl RestClient {
         });
         let route = format!("POST {path}");
         let answer = self.searched(Method::POST, &route, path, Some(&body));
-        Ok(found(&answer.await?["tabs"]["messages"]))
+        let answer = answer.await?;
+        let messages = &answer["tabs"]["messages"];
+        if messages.is_null() {
+            let (all, tabs) = (fields(&answer), fields(&answer["tabs"]));
+            eprintln!("discord: a search's answer is {all}, its tabs {tabs}");
+        }
+        Ok(found(messages))
     }
 
     /// A chat's messages about `message`, it included.
@@ -221,6 +256,8 @@ mod tests {
         let ids: Vec<u64> = found(&answer).iter().map(|m| m.id.get()).collect();
         assert_eq!(ids, [2, 3]);
         assert!(found(&json!({})).is_empty());
+        assert!(found(&json!({ "messages": [[{ "id": "1" }], [], 7] })).is_empty());
+        assert_eq!(fields(&json!({ "b": "secret", "a": 1 })), "[a, b]");
         let long = "я".repeat(2_000);
         assert_eq!(asked(&long).chars().count(), LONGEST);
     }
