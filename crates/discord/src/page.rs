@@ -3361,6 +3361,16 @@ impl Accounts {
         Ok(())
     }
 
+    /// The device's network may have changed (a VPN taken off, Wi-Fi to mobile
+    /// data): a wait after a refusal ends. The Gateway finds a dead connection
+    /// by itself.
+    pub async fn network_changed(&self, id: &str) -> Result<(), String> {
+        if let Ok(client) = self.active(id).await?.client() {
+            client.network_changed();
+        }
+        Ok(())
+    }
+
     /// The person wants the account connected now, or did what Discord asked
     /// on its page: the app looks at once.
     pub async fn try_again(&self, id: &str) -> Result<(), String> {

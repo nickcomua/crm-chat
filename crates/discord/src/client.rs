@@ -867,6 +867,12 @@ impl Client {
         self.self_user_id().await
     }
 
+    /// The device's network may be another one: Discord may be asked again
+    /// where it refused the one before.
+    pub fn network_changed(&self) {
+        self.rest.connected_anew();
+    }
+
     /// Drops the Gateway connection without closing it, as a lost network
     /// does; the client connects again (resuming) by itself. For tests.
     pub fn drop_connection(&self) -> Result<()> {

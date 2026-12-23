@@ -3,12 +3,11 @@
 //! Discord's API at all. It answers every request so, whatever is asked and
 //! whoever asks, while the Gateway may stay connected. Asking on at every
 //! tap changes nothing, so the client waits: a minute, then twice as long
-//! each time, up to a quarter of an hour. A new Gateway connection (the
-//! network may be another one) lets it ask again at once.
+//! each time, up to a quarter of an hour. Another network of the device, or a
+//! new Gateway connection (which may be over one), lets it ask again at once.
 //!
-//! Seen on 2026-12-23 on a phone behind a VPN, for two accounts; one of
-//! them loaded from another network at the same time. Discord does not
-//! document the code.
+//! Seen on 2026-12-23 on a phone behind a VPN, for two accounts: it was the
+//! VPN, without it both loaded. Discord does not document the code.
 
 use std::time::{Duration, Instant};
 
