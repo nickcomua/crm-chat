@@ -473,16 +473,36 @@ async fn who_is_active_shows_and_this_account_only_when_it_is() {
     over(root, accounts).await;
 }
 
-/// The list an earlier version kept has no such ids: nobody was asked for.
+/// The list an earlier version kept has no `interop` ids, and what changes
+/// since brings none: nobody was asked for in its chats.
 #[tokio::test(flavor = "multi_thread")]
-async fn someone_the_kept_list_names_by_one_id_only_is_asked_for_too() {
-    let (root, server, accounts) = with_a_group().await;
+async fn who_is_active_is_told_in_a_list_an_earlier_version_kept() {
+    let (root, server, before) = with_a_group().await;
+    before.close().await;
+    let file = root.join("acc/overview.json");
+    let kept = std::fs::read_to_string(&file).unwrap();
+    let mut list: serde_json::Value = serde_json::from_str(&kept).unwrap();
+    let mut without = 0;
+    for chat in list["chats"].as_array_mut().unwrap() {
+        for member in chat["members"].as_array_mut().unwrap() {
+            without += usize::from(member.as_object_mut().unwrap().remove("interop").is_some());
+        }
+    }
+    assert!(without > 0, "the list had the ids");
+    std::fs::write(&file, list.to_string()).unwrap();
+
+    let accounts = accounts(&root, &server);
+    accounts.restore().await.unwrap();
+    ready(&accounts).await;
+    server.activity();
     let live = accounts.live("acc").await.unwrap();
-    let forget = |chat: &mut crate::model::Chat| {
-        let members = chat.members.iter_mut();
-        members.for_each(|member| member.interop.clear());
-    };
-    lock(&live.overview).chats.iter_mut().for_each(forget);
+    assert!(
+        lock(&live.overview)
+            .chats
+            .iter()
+            .any(|chat| chat.id == "1001" && chat.members[0].interop.is_empty()),
+        "the kept list is shown as it was"
+    );
     accounts.presence("acc", "acc:1001").await.unwrap();
     let mut asked = Vec::new();
     until("the person is asked for", async || {
