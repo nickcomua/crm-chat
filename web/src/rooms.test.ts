@@ -313,7 +313,12 @@ test('days go for everyone only where the network does that', () => {
         .send(Message.EditedRoomField({ name: 'what', value: 'days' }))
         .send(Message.EditedRoomField({ name: 'from', value: '2026-03-01' }))
         .send(Message.SubmittedRoom())
-      return calls(s)
+      const sent = calls(s)
+      s.resolve(
+        ChangeRoom,
+        Message.ChangedRoom({ chatId: 'a:g', then: 'Close' }),
+      )
+      return sent
     }).pipe(Effect.scoped, Effect.runSync)
   expect(cleared(true)).toMatchObject([
     { calls: [{ command: 'clear_history', args: { everyone: true } }] },
