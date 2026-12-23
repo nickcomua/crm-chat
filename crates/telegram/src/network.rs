@@ -1274,6 +1274,7 @@ impl Joining for Telegram {
 
 capability!(Profiles {
     fn chat_profile(&self, id: &str, chat_id: &str) -> ChatProfile;
+    fn count_online(&self, id: &str, chat_id: &str, on: bool) -> ();
     fn shared_media(&self, id: &str, chat_id: &str, kind: SharedKind, from: Option<&str>, topic: Option<&str>) -> SharedPage;
     fn shared_counts(&self, id: &str, chat_id: &str, topic: Option<&str>) -> Vec<SharedCount>;
     fn set_username(&self, id: &str, name: &str) -> String;

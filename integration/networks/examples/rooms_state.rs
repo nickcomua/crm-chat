@@ -1,4 +1,4 @@
-//! What `scenarios/rooms.feature`, `rights.feature` and
+//! What `scenarios/rooms.feature`, `live-only/rooms.feature`, `rights.feature` and
 //! `service-lines.feature` may leave changed on A outside the groups they
 //! make: noted before a run, compared after it. It only reads:
 //!
@@ -7,7 +7,7 @@
 //! ```
 //!
 //! What it read is written to `FILE` alone. Printed are the names of what is
-//! different, the test folder and the titles of groups a run made.
+//! different, the test folders and the titles of groups a run made.
 
 use std::io::Write as _;
 use std::time::Duration;
@@ -18,7 +18,7 @@ use crm_chat_integration_networks::config::{default_root, Config};
 use crm_chat_integration_networks::groups::is_made_title;
 use serde_json::{json, Value};
 
-const FOLDER: &str = "Own folder";
+const FOLDERS: [&str; 4] = ["Own folder", "Folder one", "Folder two", "Shared one"];
 const CHANNEL: &str = "Test channel";
 
 #[tokio::main]
@@ -51,11 +51,13 @@ async fn main() -> Result<()> {
     let now = read?;
 
     let titled = |state: &Value| {
-        state["folders"]
-            .as_array()
-            .is_some_and(|folders| folders.iter().any(|folder| folder["title"] == FOLDER))
+        state["folders"].as_array().is_some_and(|folders| {
+            let title = |folder: &Value| folder["title"].as_str().map(str::to_owned);
+            let mut titles = folders.iter().filter_map(title);
+            titles.any(|title| FOLDERS.contains(&title.as_str()))
+        })
     };
-    println!("a folder called {FOLDER:?}: {}", titled(&now));
+    println!("a folder called one of {FOLDERS:?}: {}", titled(&now));
     println!("groups and channels a run made: {}", now["made"]);
     println!("B is pinned: {}", now["bPinned"]);
     match before {
