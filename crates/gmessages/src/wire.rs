@@ -208,10 +208,13 @@ pub enum Action {
     /// Makes this browser the one that gets updates; they come under it.
     Updates = 16,
     LeaveGroup = 19,
+    AddPerson = 20,
     Ping = 22,
     DeleteMessage = 23,
     /// Sends a message that failed again.
     Resend = 25,
+    /// Whether a number has RCS.
+    AskRcs = 26,
     /// Fetches an MMS that waits at the carrier.
     FetchMessage = 27,
     /// Pictures of contacts, by the contact's id.
@@ -225,6 +228,8 @@ pub enum Action {
     PairLast = 45,
     Unpair = 46,
     CancelPairing = 47,
+    FindConversations = 49,
+    RemovePerson = 54,
 }
 
 #[derive(Clone, PartialEq, Message)]
@@ -369,6 +374,14 @@ pub struct UpdateConversation {
     /// Which one again, with every action.
     #[prost(message, optional, tag = "6")]
     pub about: Option<About>,
+    #[prost(message, optional, tag = "7")]
+    pub name: Option<NewName>,
+}
+
+#[derive(Clone, PartialEq, Message)]
+pub struct NewName {
+    #[prost(string, tag = "1")]
+    pub name: String,
 }
 
 /// Goes with a block; what it says is not known.
@@ -467,6 +480,69 @@ pub struct LeaveGroup {
     pub conversation: String,
     #[prost(message, optional, tag = "3")]
     pub sim: Option<Sim>,
+}
+
+#[derive(Clone, PartialEq, Message)]
+pub struct AskRcs {
+    #[prost(message, optional, tag = "1")]
+    pub number: Option<Number>,
+    #[prost(message, optional, tag = "2")]
+    pub sim: Option<Sim>,
+}
+
+#[derive(Clone, PartialEq, Message)]
+pub struct HasRcs {
+    #[prost(bool, tag = "1")]
+    pub rcs: bool,
+    #[prost(bool, tag = "2")]
+    pub encrypts: bool,
+}
+
+/// Its field 6, not sent here, lets the group lose its encryption by it.
+#[derive(Clone, PartialEq, Message)]
+pub struct AddPerson {
+    #[prost(string, tag = "2")]
+    pub conversation: String,
+    #[prost(message, optional, tag = "4")]
+    pub number: Option<Number>,
+    #[prost(message, optional, tag = "5")]
+    pub sim: Option<Sim>,
+}
+
+#[derive(Clone, PartialEq, Message)]
+pub struct Added {
+    /// 1 done.
+    #[prost(int32, tag = "2")]
+    pub status: i32,
+}
+
+#[derive(Clone, PartialEq, Message)]
+pub struct RemovePerson {
+    #[prost(message, optional, tag = "1")]
+    pub about: Option<About>,
+    #[prost(message, optional, tag = "2")]
+    pub person: Option<PersonId>,
+}
+
+#[derive(Clone, PartialEq, Message)]
+pub struct Removed {
+    /// 1 done.
+    #[prost(int32, tag = "1")]
+    pub status: i32,
+}
+
+#[derive(Clone, PartialEq, Message)]
+pub struct FindConversations {
+    #[prost(int64, tag = "1")]
+    pub count: i64,
+    #[prost(string, tag = "2")]
+    pub query: String,
+}
+
+#[derive(Clone, PartialEq, Message)]
+pub struct FoundConversations {
+    #[prost(message, repeated, tag = "1")]
+    pub conversations: Vec<Conversation>,
 }
 
 #[derive(Clone, PartialEq, Message)]
@@ -718,6 +794,9 @@ pub struct Conversation {
     /// 1 SMS and MMS, 2 RCS.
     #[prost(int32, tag = "22")]
     pub kind: i32,
+    /// What is written here now goes end-to-end encrypted.
+    #[prost(bool, tag = "24")]
+    pub encrypted: bool,
     #[prost(bool, tag = "26")]
     pub pinned: bool,
     /// When it was marked unread, in microseconds.

@@ -30,6 +30,7 @@ mod emoji;
 #[cfg(test)]
 mod fake;
 mod google;
+mod groups;
 mod pblite;
 mod people;
 mod profile;
@@ -45,6 +46,8 @@ mod tests;
 mod tests_carrier;
 #[cfg(test)]
 mod tests_google;
+#[cfg(test)]
+mod tests_groups;
 #[cfg(test)]
 mod tests_messages;
 #[cfg(test)]

@@ -326,6 +326,8 @@ export const FEATURES = [
   'adminLog',
   // Several invite links, each with a name, an end and a limit.
   'manyLinks',
+  // What a group's plain members may not do.
+  'groupRules',
 ] as const
 export const Feature = Schema.Literals(FEATURES)
 export type Feature = typeof Feature.Type
@@ -443,6 +445,7 @@ const ownFeatures: Readonly<Record<Network, ReadonlyArray<Feature>>> = {
     'starMessages',
     'linkCard',
     'viewOnce',
+    'groupRules',
   ],
   // Instagram: voice messages, pinning, muting, marking chats unread, message
   // requests, deleting (hiding) chats, its groups, people and follows, profile
@@ -516,6 +519,7 @@ const ownFeatures: Readonly<Record<Network, ReadonlyArray<Feature>>> = {
     'moderation',
     'slowMode',
     'limitMembers',
+    'groupRules',
     'silent',
     'requests',
     'suggestMentions',
@@ -552,12 +556,12 @@ const ownFeatures: Readonly<Record<Network, ReadonlyArray<Feature>>> = {
   ],
   // Google Messages: SMS, MMS and RCS through the phone.
   googlemessages: [
+    'archive',
+    'mute',
+    'markUnread',
     'photos',
     'files',
     'voice',
-    'mute',
-    'archive',
-    'markUnread',
     'ghost',
     'search',
     'profile',
@@ -565,11 +569,16 @@ const ownFeatures: Readonly<Record<Network, ReadonlyArray<Feature>>> = {
     'groupAdmin',
     'people',
     'profilePhotos',
+    'groupMembers',
     'carrierTexts',
     'simCards',
     'phoneBook',
-    'bots',
+    'moderation',
+    'members',
+    'editChat',
     'resend',
+    'bots',
+    'readBy',
   ],
   // Google Chat: text, files, reactions, edits and deletes.
   googlechat: ['photos', 'files', 'ghost', 'search', 'profile', 'resend'],

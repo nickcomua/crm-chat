@@ -809,6 +809,7 @@ From the vocabulary:
 | `adminRights` | choose what each admin may do | `Moderation::chooses_rights` |
 | `memberTags` | put words beside a member's name | `Moderation::tags_members` |
 | `adminLog` | tell what the chat's admins did lately | `Moderation::logs_admins` |
+| `groupRules` | keep plain members from some of what they may do | `Moderation::sets_rules` |
 | `manyLinks` | several invite links to a chat, each with a name, an end and a limit | `InviteLinks::many_links` |
 | `members` | list who is in a group or channel and what they are there | `Members` |
 | `editChat` | change a group's or channel's name | `EditChat` |

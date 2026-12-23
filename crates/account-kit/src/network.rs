@@ -16,6 +16,8 @@ use crate::accounts::{local, valid_id, Accounts};
 use crate::protocol::{DeleteScope, Protocol};
 
 const FOUND: usize = 50;
+/// How long the network may look for chats before a search answers without it.
+const ASKED: std::time::Duration = std::time::Duration::from_secs(4);
 
 /// The reactions offered first; the networks here take any emoji.
 const REACTIONS: [&str; 7] = ["👍", "❤️", "😂", "😮", "😢", "🙏", "🔥"];
@@ -170,7 +172,10 @@ impl<P: Protocol> Network for Accounts<P> {
                 Vec::new()
             },
             can_replace: false,
-            can_see_readers: false,
+            can_see_readers: features.readers
+                && sent
+                && message.outgoing
+                && message.service.is_none(),
         })
     }
 
@@ -317,6 +322,26 @@ impl<P: Protocol> Network for Accounts<P> {
         self.protocol.features().phone_book.then_some(self as _)
     }
 
+    fn members_of(&self) -> Option<&dyn crm_chat_network::Members> {
+        self.protocol.features().group_changes.then_some(self as _)
+    }
+
+    fn edit_chat(&self) -> Option<&dyn crm_chat_network::EditChat> {
+        self.protocol.features().group_changes.then_some(self as _)
+    }
+
+    fn moderation(&self) -> Option<&dyn crm_chat_network::Moderation> {
+        self.protocol.features().group_changes.then_some(self as _)
+    }
+
+    fn joining(&self) -> Option<&dyn crm_chat_network::Joining> {
+        self.protocol.features().group_changes.then_some(self as _)
+    }
+
+    fn readers(&self) -> Option<&dyn crm_chat_network::Readers> {
+        self.protocol.features().readers.then_some(self as _)
+    }
+
     fn bots(&self) -> Option<&dyn crm_chat_network::Bots> {
         self.protocol.features().buttons.then_some(self as _)
     }
@@ -441,6 +466,21 @@ impl<P: Protocol> Search for Accounts<P> {
         }
         let mut rows = self.rows(id, true)?;
         rows.retain(|row| row.title.to_lowercase().contains(&query));
+        // One the network finds by who is in it, or one not fetched yet. It
+        // may be slow or away: what is here is shown without it.
+        let live = self.live(id)?;
+        let asked = tokio::time::timeout(ASKED, live.client.find_chats(&query)).await;
+        if let Ok(Ok(found)) = asked {
+            let state = live.hub.state();
+            for chat in found {
+                let row = state.store.chat(&chat)?.filter(|row| row.listed());
+                let Some(row) = row else { continue };
+                let row = live.hub.preview(&state, &row)?;
+                if !rows.iter().any(|known| known.id == row.id) {
+                    rows.push(row);
+                }
+            }
+        }
         rows.truncate(FOUND);
         Ok(rows
             .into_iter()

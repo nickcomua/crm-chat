@@ -77,10 +77,10 @@ fn fit(name: &str, number: &str, query: &str) -> Option<u8> {
 
 /// Someone the phone knows, or a number typed.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
-struct Someone {
-    user: String,
-    name: String,
-    number: String,
+pub(crate) struct Someone {
+    pub user: String,
+    pub name: String,
+    pub number: String,
     /// The number as the phone shows it.
     shown: String,
     /// The phone's id of their contact; "" for one who is none.
@@ -98,7 +98,7 @@ impl Someone {
     }
 
     /// As [`crate::convert`] keeps them with a chat.
-    fn kept(value: &Value) -> Self {
+    pub(crate) fn kept(value: &Value) -> Self {
         let text = |key: &str| value[key].as_str().unwrap_or_default().to_owned();
         Self {
             user: text("id"),
@@ -137,7 +137,7 @@ impl Someone {
         }
     }
 
-    fn person(self, chat: Option<&Chat>) -> Person {
+    pub(crate) fn person(self, chat: Option<&Chat>) -> Person {
         let blocked = chat.is_some_and(|chat| chat.extra["blocked"] == true);
         let number = self.readable().to_owned();
         Person {
@@ -173,7 +173,7 @@ pub(crate) struct Book {
 /// The private chats by whom they are with. Of several with one person the
 /// one in the chat list counts, else the one they are blocked in, else the
 /// latest.
-fn private(rows: Vec<Chat>) -> HashMap<String, Chat> {
+pub(crate) fn private(rows: Vec<Chat>) -> HashMap<String, Chat> {
     let rank = |row: &Chat| (row.listed(), row.extra["blocked"] == true, row.date);
     let mut with: HashMap<String, Chat> = HashMap::new();
     for row in rows {
@@ -402,7 +402,7 @@ impl Phone {
     }
 
     /// By a chat, a group they are in, or the phone's contacts.
-    async fn someone(&self, user: &str) -> Result<Someone> {
+    pub(crate) async fn someone(&self, user: &str) -> Result<Someone> {
         let typed = user.strip_prefix(TYPED);
         let is = |one: &Someone| match typed {
             Some(number) => one.number == number,

@@ -862,6 +862,7 @@ mod tests {
                 "blockedList",
                 "slowMode",
                 "limitMembers",
+                "groupRules",
             ]
         );
         for name in [

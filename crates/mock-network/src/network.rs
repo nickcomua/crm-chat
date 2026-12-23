@@ -1601,7 +1601,8 @@ impl Network for MockNetwork {
         self.has(v::RELATED).then_some(self as _)
     }
     fn joining(&self) -> Option<&dyn Joining> {
-        (self.has(v::JOIN) || self.has(v::INVITES)).then_some(self as _)
+        let adds = [v::JOIN, v::INVITES, v::MODERATION];
+        adds.iter().any(|one| self.has(one)).then_some(self as _)
     }
     fn profiles(&self) -> Option<&dyn Profiles> {
         self.has(v::PROFILE).then_some(self as _)
@@ -3149,6 +3150,10 @@ impl Joining for MockNetwork {
 
     fn public_channels(&self) -> bool {
         self.has(v::JOIN)
+    }
+
+    fn by_invites(&self) -> bool {
+        self.has(v::INVITES)
     }
 
     fn makes_channels(&self) -> bool {

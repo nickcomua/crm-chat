@@ -88,6 +88,7 @@
 //! | `memberTags` | [`Moderation::tags_members`](crate::Moderation::tags_members) | yes |
 //! | `adminLog` | [`Moderation::logs_admins`](crate::Moderation::logs_admins) | yes |
 //! | `manyLinks` | [`InviteLinks::many_links`](crate::InviteLinks::many_links) | yes |
+//! | `groupRules` | [`Moderation::sets_rules`](crate::Moderation::sets_rules) | yes |
 //! | `newChannel` | [`Joining::makes_channels`](crate::Joining::makes_channels) | yes |
 //! | `members` | [`Members`](crate::Members) | yes |
 //! | `editChat` | [`EditChat`](crate::EditChat) | yes |
@@ -283,6 +284,7 @@ pub const ADMIN_RIGHTS: &str = "adminRights";
 pub const MEMBER_TAGS: &str = "memberTags";
 pub const ADMIN_LOG: &str = "adminLog";
 pub const MANY_LINKS: &str = "manyLinks";
+pub const GROUP_RULES: &str = "groupRules";
 pub const NEW_CHANNEL: &str = "newChannel";
 pub const MEMBERS: &str = "members";
 pub const EDIT_CHAT: &str = "editChat";
@@ -563,6 +565,7 @@ pub const ALL: &[&str] = &[
     MEMBER_TAGS,
     ADMIN_LOG,
     MANY_LINKS,
+    GROUP_RULES,
     GHOST,
     HIDE_ONLINE,
     PHOTOS,
@@ -712,6 +715,7 @@ pub const PAGE_FEATURES: &[&str] = &[
     MEMBER_TAGS,
     ADMIN_LOG,
     MANY_LINKS,
+    GROUP_RULES,
 ];
 
 /// The capabilities a network has, by name.
@@ -814,7 +818,10 @@ impl Capabilities {
                     .joining()
                     .is_some_and(|joining| joining.public_channels()),
             ),
-            (INVITES, network.joining().is_some()),
+            (
+                INVITES,
+                network.joining().is_some_and(|joining| joining.by_invites()),
+            ),
             (GROUP_ADMIN, network.group_admin().is_some()),
             (PROFILE, network.profiles().is_some()),
             (SAVED_MESSAGES, network.saved().is_some()),
@@ -966,8 +973,10 @@ impl Capabilities {
             (ADMIN_RIGHTS, runs(&|r| r.chooses_rights())),
             (MEMBER_TAGS, runs(&|r| r.tags_members())),
             (ADMIN_LOG, runs(&|r| r.logs_admins())),
+            (GROUP_RULES, runs(&|r| r.sets_rules())),
             (
                 MANY_LINKS,
+    GROUP_RULES,
                 network.invites().is_some_and(|links| links.many_links()),
             ),
             (GHOST, network.ghost()),

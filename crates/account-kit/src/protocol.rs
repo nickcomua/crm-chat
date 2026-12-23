@@ -5,7 +5,7 @@ use std::sync::Arc;
 
 use crm_chat_core::{
     Activity, BioRule, ButtonAnswer, ChatProfile, Contact, ContactMatch, MediaKind, MemberPage,
-    Network, Person, PersonAction, PhotoPage, PostPage, SimCard, Story, StoryAuthor,
+    Network, Person, PersonAction, PhotoPage, PostPage, ReadBy, Role, SimCard, Story, StoryAuthor,
 };
 pub use crm_chat_network::async_trait;
 use crm_chat_network::paste::Wanted;
@@ -74,6 +74,11 @@ pub struct Features {
     pub own_bio: Option<BioRule>,
     /// The network says who is in a group.
     pub group_members: bool,
+    /// A group's name and people can be changed from here, where
+    /// [`Client::group_role`] says so.
+    pub group_changes: bool,
+    /// The network says who has read a message of this account's.
+    pub readers: bool,
     pub stories: bool,
     pub posts: bool,
     /// Some messages go through the carrier, once the person allows it.
@@ -111,6 +116,8 @@ impl Features {
         own_photos: false,
         own_bio: None,
         group_members: false,
+        group_changes: false,
+        readers: false,
         stories: false,
         posts: false,
         carrier_texts: false,
@@ -382,6 +389,41 @@ pub trait Client: Send + Sync {
     async fn leave_group(&self, chat: &str) -> Result<()> {
         let _ = chat;
         Err(Error::unsupported(v::GROUP_ADMIN))
+    }
+
+    /// What this account may do in a group ([`Features::group_changes`]).
+    async fn group_role(&self, chat: &str) -> Result<Role> {
+        let _ = chat;
+        Err(Error::unsupported(v::MEMBERS))
+    }
+
+    async fn rename_group(&self, chat: &str, title: &str) -> Result<()> {
+        let _ = (chat, title);
+        Err(Error::unsupported(v::EDIT_CHAT))
+    }
+
+    async fn add_to_group(&self, chat: &str, user: &str) -> Result<()> {
+        let _ = (chat, user);
+        Err(Error::unsupported(v::MODERATION))
+    }
+
+    async fn remove_from_group(&self, chat: &str, user: &str) -> Result<()> {
+        let _ = (chat, user);
+        Err(Error::unsupported(v::MODERATION))
+    }
+
+    /// Only with [`Features::readers`].
+    async fn read_by(&self, message: &Message) -> Result<ReadBy> {
+        let _ = message;
+        Err(Error::unsupported(v::READ_BY))
+    }
+
+    /// Brings chats into the hub that the network finds and this device may
+    /// not have; answers their ids. By default none: only what is here is
+    /// searched.
+    async fn find_chats(&self, query: &str) -> Result<Vec<String>> {
+        let _ = query;
+        Ok(Vec::new())
     }
 
     async fn profile(&self, chat: &str) -> Result<ChatProfile> {

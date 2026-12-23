@@ -14,8 +14,8 @@ use crm_chat_account_kit::{
     Outgoing, Protocol, Sent,
 };
 use crm_chat_core::{
-    Activity, ButtonAnswer, Carriage, Closed, Contact, ContactMatch, MediaKind, Person,
-    PersonAction, PhotoPage, Sending as Fate, SimCard,
+    Activity, ButtonAnswer, Carriage, Closed, Contact, ContactMatch, MediaKind, MemberPage, Person,
+    PersonAction, PhotoPage, ReadBy, Role, Sending as Fate, SimCard,
 };
 use crm_chat_network::{Error, LoginKind, LoginPage, Result, WindowLogin};
 use crm_chat_web_session::Browser;
@@ -91,6 +91,10 @@ static FEATURES: Features = Features {
     delete_chat: true,
     // Of RCS or MMS, as the phone finds. Only RCS groups can be left.
     groups: true,
+    group_members: true,
+    // Of RCS groups.
+    group_changes: true,
+    readers: true,
     // The phone's contacts and typed numbers; blocking them on the phone.
     people: true,
     // The pictures the phone's contacts have.
@@ -1322,6 +1326,34 @@ impl Client for Phone {
         self.leave(&row).await
     }
 
+    async fn group_members(&self, chat: &str, _: Option<&str>) -> Result<MemberPage> {
+        self.people_of(chat)
+    }
+
+    async fn group_role(&self, chat: &str) -> Result<Role> {
+        self.role(chat)
+    }
+
+    async fn rename_group(&self, chat: &str, title: &str) -> Result<()> {
+        self.rename(chat, title).await
+    }
+
+    async fn add_to_group(&self, chat: &str, user: &str) -> Result<()> {
+        self.add(chat, user).await
+    }
+
+    async fn remove_from_group(&self, chat: &str, user: &str) -> Result<()> {
+        self.remove(chat, user).await
+    }
+
+    async fn read_by(&self, message: &Message) -> Result<ReadBy> {
+        self.readers(message)
+    }
+
+    async fn find_chats(&self, query: &str) -> Result<Vec<String>> {
+        self.find(query).await
+    }
+
     async fn find_people(&self, query: &str) -> Result<Vec<Person>> {
         self.search(query).await
     }
@@ -1500,7 +1532,7 @@ impl Client for Phone {
 }
 
 impl Phone {
-    fn kept(&self, chat: &str) -> Result<Chat> {
+    pub(crate) fn kept(&self, chat: &str) -> Result<Chat> {
         let row = self.hub.find_chat(chat)?;
         row.ok_or_else(|| Error::new("Not a chat of this account"))
     }
@@ -1513,20 +1545,13 @@ impl Phone {
         let mut row = self.kept(chat)?;
         let only_rcs = !sims::carrier_allowed(&self.hub);
         if only_rcs {
-            let request = wire::GetConversation {
-                conversation: chat.to_owned(),
-            };
-            let answer: Result<wire::GotConversation> =
-                self.ask(Action::GetConversation, &request).await;
-            let mut conversation = match answer {
-                Ok(answer) => answer.conversation.unwrap_or_default(),
-                Err(error) if error.text() == NO_ANSWER => return Err(Error::new(NOT_ASKED)),
-                Err(error) => return Err(error),
-            };
-            convert::complete_conversation(&mut conversation);
-            if conversation.id != chat {
-                return Err(Error::new("Your phone does not have this chat any more"));
-            }
+            let conversation = self.conversation(chat).await.map_err(|error| {
+                if error.text() == NO_ANSWER {
+                    Error::new(NOT_ASKED)
+                } else {
+                    error
+                }
+            })?;
             self.keep_chat(conversation)?;
             row = self.kept(chat)?;
             if row.carriage != Some(Carriage::Rcs) && row.closed != Some(Closed::NoReplies) {
@@ -1617,11 +1642,12 @@ impl Phone {
                 conversation: chat.to_owned(),
                 number,
             }),
+            name: None,
         })
         .await
     }
 
-    async fn change(&self, change: wire::UpdateConversation) -> Result<()> {
+    pub(crate) async fn change(&self, change: wire::UpdateConversation) -> Result<()> {
         self.awake().await?;
         let answer: wire::Success1 = self.ask(Action::UpdateConversation, &change).await?;
         if answer.success {

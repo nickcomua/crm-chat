@@ -36,6 +36,7 @@ mod network;
 mod people;
 mod protocol;
 mod renewal;
+mod rooms;
 mod store;
 
 pub use accounts::{Accounts, ACCOUNT_FILE};

@@ -62,6 +62,9 @@ struct World {
     rcs: Option<bool>,
     /// What went through the carrier, and cost money.
     carried: Vec<String>,
+    /// Numbers without RCS, and those with it but without encryption.
+    plain: Vec<String>,
+    unencrypted: Vec<String>,
 }
 
 /// The Google account, its phone's part of a pairing, and what is to go
@@ -384,6 +387,14 @@ impl Fake {
         if world.keys.is_some() && !world.updates.is_empty() {
             world.tell_settings();
         }
+    }
+
+    pub fn has_no_rcs(&self, number: &str) {
+        self.world().plain.push(number.to_owned());
+    }
+
+    pub fn does_not_encrypt(&self, number: &str) {
+        self.world().unencrypted.push(number.to_owned());
     }
 
     pub fn no_rcs(&self) {
@@ -1055,6 +1066,22 @@ impl World {
         }
     }
 
+    fn group(&mut self, id: &str) -> &mut wire::Conversation {
+        let group = self.conversations.iter_mut().find(|one| one.id == id);
+        let group = group.expect("a conversation of the phone's");
+        assert!(group.group && group.kind == 2, "only an RCS group changes");
+        group
+    }
+
+    fn tell_conversation(&mut self, id: &str) {
+        let now = self.conversations.iter().filter(|one| one.id == id);
+        let conversations = now.cloned().collect();
+        self.update(&wire::Update {
+            conversations: Some(wire::ChangedConversations { conversations }),
+            ..Default::default()
+        });
+    }
+
     /// What the phone does with a request.
     fn asked(&mut self, request: &wire::Request) {
         if self.asleep {
@@ -1268,7 +1295,69 @@ impl World {
                 whole.parts = text("", "", "", 0, "It was downloaded").parts;
                 return self.changed(whole);
             }
-            15 => ok1,
+            15 => {
+                let ask = wire::UpdateConversation::decode(&body[..]).unwrap();
+                if ask.action == 17 {
+                    let name = ask.name.expect("a name").name;
+                    self.group(&ask.conversation).name = name;
+                    self.respond(&request.id, request.action, &ok1);
+                    return self.tell_conversation(&ask.conversation);
+                }
+                ok1
+            }
+            20 => {
+                let ask = wire::AddPerson::decode(&body[..]).unwrap();
+                let number = ask.number.expect("a number").number;
+                let known = self.contacts.iter().find(|one| {
+                    let has = one.number.as_ref();
+                    has.is_some_and(|has| has.number == number)
+                });
+                let known = known.cloned().unwrap_or_default();
+                let new = person(&known.person, &known.name, &number, false);
+                let done = !self.plain.contains(&number);
+                if done {
+                    self.group(&ask.conversation).people.push(new);
+                }
+                wire::Added {
+                    status: if done { 1 } else { 2 },
+                }
+                .encode_to_vec()
+            }
+            26 => {
+                let ask = wire::AskRcs::decode(&body[..]).unwrap();
+                let number = ask.number.expect("a number").number;
+                let rcs = !self.plain.contains(&number);
+                wire::HasRcs {
+                    rcs,
+                    encrypts: rcs && !self.unencrypted.contains(&number),
+                }
+                .encode_to_vec()
+            }
+            49 => {
+                let ask = wire::FindConversations::decode(&body[..]).unwrap();
+                let query = ask.query.to_lowercase();
+                let has = |name: &str| name.to_lowercase().contains(&query);
+                let found = self.conversations.iter().filter(|one| {
+                    has(&one.name) || one.people.iter().any(|person| has(&person.full_name))
+                });
+                wire::FoundConversations {
+                    conversations: found.cloned().collect(),
+                }
+                .encode_to_vec()
+            }
+            54 => {
+                let ask = wire::RemovePerson::decode(&body[..]).unwrap();
+                let who = ask.person.expect("a person").id;
+                let id = ask.about.expect("a conversation").conversation;
+                let people = &mut self.group(&id).people;
+                let before = people.len();
+                people.retain(|one| one.id.as_ref().is_none_or(|one| one.id != who));
+                let done = people.len() < before;
+                wire::Removed {
+                    status: if done { 1 } else { 2 },
+                }
+                .encode_to_vec()
+            }
             other => panic!("the phone was asked {other}"),
         };
         self.respond(&request.id, request.action, &answer);

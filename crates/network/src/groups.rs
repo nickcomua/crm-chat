@@ -39,6 +39,13 @@ pub trait Moderation: MaybeSendSync {
     /// network may take only some numbers.
     async fn set_slow_mode(&self, id: &str, chat_id: &str, seconds: i32) -> Result<()>;
 
+    /// Whether plain members can be kept from something at all
+    /// (`groupRules`): what [`group_rules`](Self::group_rules) tells. By
+    /// default they can.
+    fn sets_rules(&self) -> bool {
+        true
+    }
+
     /// Whether there is a slow mode (`slowMode`). By default there is.
     fn slows(&self) -> bool {
         true

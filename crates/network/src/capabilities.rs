@@ -903,6 +903,12 @@ pub trait Joining: MaybeSendSync {
         true
     }
 
+    /// Whether a link lets people into a chat (`invites`). Without them
+    /// people are only added. By default there are some.
+    fn by_invites(&self) -> bool {
+        true
+    }
+
     async fn membership(&self, id: &str, chat_id: &str) -> Result<Membership>;
 
     /// What a link in a message opens: a chat, a message, an invite.

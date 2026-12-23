@@ -185,6 +185,8 @@ pub fn chat(hub_chat: &mut Chat, conversation: &wire::Conversation, rules: &Rule
         "sim": sim.map(|sim| [sim.kind, sim.number]),
         "rcs": conversation.kind == 2,
         "way": way(conversation),
+        "encrypted": conversation.encrypted,
+        "own": conversation.people.iter().find(|person| person.is_me).map(name),
     });
     if let Some(chosen) = chosen {
         hub_chat.extra["chosen"] = chosen;

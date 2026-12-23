@@ -1493,7 +1493,8 @@ mod tests {
                 "readBy",
                 "starMessages",
                 "linkCard",
-                "viewOnce"
+                "viewOnce",
+                "groupRules"
             ]
         );
         for name in [
