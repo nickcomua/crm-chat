@@ -347,6 +347,25 @@ export const appLockUpdates = {
   },
 }
 
+/**
+ * The app was left, or is back after `away` ms, by the page or by the shell:
+ * Android's page, and the desktop's in the tray, stay "visible" to
+ * themselves. Shuts it where that is long enough.
+ */
+export const lockOnVisibility = (
+  $: Step,
+  visible: boolean,
+  away: number,
+): Step =>
+  Option.exists(
+    $.model.appLock.stored,
+    ({ idle }) =>
+      (idle === 0 && !visible) ||
+      (idle > 0 && visible && away >= idle * 60_000),
+  )
+    ? appLockUpdates.LockedApp($)
+    : $
+
 // When it shuts by itself.
 
 const TOUCHES = ['pointerdown', 'pointermove', 'keydown', 'wheel'] as const
@@ -436,7 +455,7 @@ export const lockScreen = (model: Model, h: H) => {
             .class('m-0 max-w-[24rem] text-center text-[15px]')
             .attr('role', 'alert')
             .children(
-              'The saved lock cannot be read, so the app stays shut. Nothing was deleted.',
+              'The saved lock cannot be read, so the app stays shut. Nothing was deleted. The only way in is to delete the app’s data on this device yourself: that logs it out, and what is only here, such as kept deleted messages, is lost.',
             )
         : h.div
             .key(recovering ? 'recovery' : 'pin')

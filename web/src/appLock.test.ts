@@ -8,6 +8,7 @@ import { beforeEach, expect, test } from 'vitest'
 
 import { StoreLock, TryLock, restoredLock } from './appLock'
 import type { StoredLock } from './appLockSchema'
+import { type ChatLine, LiveEvent } from './chatFace'
 // main.ts first: the page's modules import each other.
 import { App, Message, type Model, backMessage, initialModel } from './main'
 import { hashOf, newCode, newHashes, plainCode, waitAfter } from './pinHash'
@@ -156,4 +157,73 @@ test('nothing of the app is reached behind the lock', () => {
       .expect(HtmlLocator.role('dialog', { name: 'App locked' }))
       .toHaveText(/Forgot the PIN/)
   }).pipe(Effect.scoped, Effect.runSync)
+})
+
+const line = (id: string): ChatLine => ({
+  id,
+  text: 'Hello',
+  time: '10:00',
+  date: 1,
+  mine: false,
+})
+
+test('nothing is read behind the lock; the open chat is once it opens', () => {
+  const behind: Model = {
+    ...locked,
+    fixturePreview: false,
+    selectedAccountId: 'a',
+    maybeOpenChatId: Option.some('a:b'),
+    faces: [
+      {
+        id: 'a:b',
+        time: '10:00',
+        preview: 'Hello',
+        unread: 0,
+        receipt: 'none',
+        lines: [line('1')],
+      },
+    ],
+  }
+  story(behind, s => {
+    const reads = () =>
+      s.pending
+        .filter(({ command }) => command.name === 'MarkRead')
+        .map(({ command }): unknown => command.args)
+    s.send(
+      Message.ReceivedLive({
+        accountId: 'a',
+        events: [LiveEvent.NewLine({ chatId: 'a:b', line: line('2') })],
+      }),
+    )
+    expect(reads()).toEqual([])
+    s.send(Message.AnsweredFingerprint({ passed: true }))
+    expect(reads()).toMatchObject([{ chatId: 'a:b', messageIds: ['1', '2'] }])
+  })
+})
+
+test('leaving the app shuts it, at once or when back too late', () => {
+  const open = (idle: number): Model => ({
+    ...locked,
+    appLock: {
+      ...locked.appLock,
+      locked: false,
+      stored: Option.some({ ...stored, idle }),
+    },
+  })
+  const leaves = (idle: number, back?: number) => {
+    let shut = false
+    story(open(idle), s => {
+      s.send(Message.ChangedVisibility({ visible: false, at: 1000 }))
+      if (back !== undefined) {
+        s.send(Message.ChangedVisibility({ visible: true, at: 1000 + back }))
+      }
+      shut = s.model.appLock.locked
+    })
+    return shut
+  }
+  expect(leaves(0)).toBe(true)
+  expect(leaves(5)).toBe(false)
+  expect(leaves(5, 60_000)).toBe(false)
+  expect(leaves(5, 300_000)).toBe(true)
+  expect(leaves(-1, 300_000_000)).toBe(false)
 })

@@ -1933,8 +1933,13 @@ const markOpenRead = (
   const ids = lines.flatMap(line =>
     !line.mine && line.id !== undefined ? [line.id] : [],
   )
-  // Lines of a chat that is not open are read when it opens.
-  if (model.fixturePreview || !Option.contains(model.maybeOpenChatId, chatId)) {
+  // Lines of a chat that is not open are read when it opens, and nobody sees
+  // the ones that come while the app is locked: they are read once it opens.
+  if (
+    model.appLock.locked ||
+    model.fixturePreview ||
+    !Option.contains(model.maybeOpenChatId, chatId)
+  ) {
     return $
   }
   const skipped = readSkipped(model, chatId, lines, ids)
@@ -1987,6 +1992,29 @@ const ghostRead = (
     ? $
     : $.evolve({ ghostReads: reads => ({ ...reads, [chatId]: unread }) })
 }
+
+/** The lock's answers: once it opens, the open chat is seen, so it is read. */
+const readsOnUnlock =
+  <M>(
+    update: (
+      $: Component.Step<Model, Message, never>,
+      message: M,
+    ) => Component.Step<Model, Message, never>,
+  ) =>
+  (
+    $: Component.Step<Model, Message, never>,
+    message: M,
+  ): Component.Step<Model, Message, never> => {
+    const next = update($, message)
+    const open = next.model.faces.find(({ id }) =>
+      Option.contains(next.model.maybeOpenChatId, id),
+    )
+    return $.model.appLock.locked &&
+      !next.model.appLock.locked &&
+      open !== undefined
+      ? markOpenRead(next, open.id, open.lines)
+      : next
+  }
 
 /**
  * Why the open chat's `lines` are not marked read, or nothing when they
@@ -3900,6 +3928,8 @@ export const update = AppDef.update({
   ...Proxies.proxyUpdates,
   ...ChatKeys.chatKeyUpdates,
   ...Lock.appLockUpdates,
+  AnsweredLock: readsOnUnlock(Lock.appLockUpdates.AnsweredLock),
+  AnsweredFingerprint: readsOnUnlock(Lock.appLockUpdates.AnsweredFingerprint),
   ...Export.exportUpdates,
   ...ShareIn.shareInUpdates({ openChat: openChatStep, previewFiles }),
   ...lookUpdates({ storeSettings }),
@@ -6714,12 +6744,19 @@ export const update = AppDef.update({
     }),
   ChangedVisibility: ($, { visible, at }) => {
     const { model } = $
-    const next = $.evolve({
+    const next = Lock.lockOnVisibility(
+      $.evolve({
+        visible,
+        hiddenSince: visible
+          ? Option.none()
+          : Option.orElse(model.hiddenSince, () => Option.some(at)),
+      }),
       visible,
-      hiddenSince: visible
-        ? Option.none()
-        : Option.orElse(model.hiddenSince, () => Option.some(at)),
-    })
+      Option.match(model.hiddenSince, {
+        onNone: () => 0,
+        onSome: since => at - since,
+      }),
+    )
     // Back after a while: the device may have slept, been frozen in the
     // background or changed networks, leaving dead connections behind.
     const away = Option.match(model.hiddenSince, {
