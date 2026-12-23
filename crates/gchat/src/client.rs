@@ -1086,7 +1086,7 @@ impl Client for Online {
     }
 
     async fn close(&self) {
-        if let Err(error) = self.web.save() {
+        if let Err(error) = self.web.close() {
             tracing::warn!("Google's cookies were not saved: {error}");
         }
     }
