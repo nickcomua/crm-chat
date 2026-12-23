@@ -97,6 +97,20 @@ pub enum LiveEvent {
     /// What may be written in the chat changed, or how long until the next
     /// message: the page asks again (`WriteRules`).
     Rules { chat_id: String },
+    /// How many of a group's members are online now; `members` where that
+    /// changed too.
+    Headcount {
+        chat_id: String,
+        online: i32,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        members: Option<i32>,
+    },
+    /// How many saw a channel's post.
+    Views {
+        chat_id: String,
+        message_id: String,
+        views: i32,
+    },
     /// The chat-list row changed (last message, unread, receipt, draft).
     Preview { preview: ChatPreview },
     /// A user's presence; `chat_id` is their private chat.
@@ -194,6 +208,8 @@ pub enum Presence {
     Recently,
     LastWeek,
     LastMonth,
-    /// Never shared, a bot, or a deleted account.
+    /// Longer ago than the network keeps.
+    LongAgo,
+    /// Not told: the network or the user does not say.
     Hidden,
 }

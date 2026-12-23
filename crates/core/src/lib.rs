@@ -27,11 +27,12 @@ mod preview;
 mod profile;
 mod push;
 mod rich;
+mod rooms;
 mod schedule;
 mod search;
+mod service;
 mod settings;
 mod speech;
-mod service;
 mod stickers;
 mod threads;
 mod typing;
@@ -40,7 +41,7 @@ pub use actions::{MessageActions, Translation};
 pub use bio::{BioRule, BioText};
 pub use carriage::{Carriage, Closed, SimCard};
 pub use details::{DetailsFile, DetailsForward, DetailsPeer, MessageDetails};
-pub use groups::{AdminRight, MemberRight, Role, WriteRule};
+pub use groups::{AdminRight, GroupRules, MemberRight, Role, WriteRule};
 pub use join::{InviteInfo, Joined, LinkTarget, Membership};
 pub use later::{Later, LaterChange, LaterFile, Reminder, Snooze, LATER_FILE};
 pub use link_preview::{LinkMedia, LinkPreview};
@@ -49,7 +50,8 @@ pub use media::{waveform_samples, Destruct, Media, MediaKind, Upload, UploadThum
 pub use message::{Forward, Message, Reaction, Reply, Sender, Sending};
 pub use origin::{ForwardOrigin, ForwardTarget};
 pub use people::{
-    ContactMatch, Person, PersonAction, PhotoPage, Post, PostPage, Relation, Story, StoryAuthor,
+    ContactMatch, GroupMember, MemberPage, MemberRole, Person, PersonAction, PhotoPage, Post,
+    PostPage, Relation, Story, StoryAuthor,
 };
 pub use places::{
     map_link, Contact, Degrees, LiveLocation, LivePoint, LiveShare, Location, NewLocation,
@@ -59,8 +61,13 @@ pub use preview::{ChatPreview, ReadMark, Receipt};
 pub use profile::{ChatProfile, SavedTopic, SharedCount, SharedKind, SharedPage};
 pub use push::{FcmToken, Notice, NoticeGroup, PushAddress, WebPushAddress};
 pub use rich::{BigEmoji, CustomEmoji, Entity, EntityKind};
+pub use rooms::{
+    AdminAction, AdminLog, Badge, ClearRule, EditRule, FolderRules, InviteLink, JoinAsk, LinkRules,
+    Member, MemberFilter, NamedChat, NamedChats, Roster, TopicIcon,
+};
 pub use schedule::{Schedule, SendOptions};
 pub use search::{FoundChat, FoundMessage};
+pub use service::ServiceEvent;
 pub use settings::{
     Audience, Birthday, BlockedPage, ChatKey, ChatTheme, DetailChange, DetailKey, Device,
     DeviceList, EmailCode, KeyState, NameColour, Named, OwnDetails, Passkey, PasswordChange,
@@ -68,7 +75,6 @@ pub use settings::{
     StorageChat, StorageClear, StorageKind, StoragePart, StorageUse, ThemeColours,
 };
 pub use speech::{SpeechAllowance, SpokenWord, Transcript};
-pub use service::ServiceEvent;
 pub use stickers::{StickerFit, StickerFormat, StickerItem, StickerPack, StickerSpec};
 pub use threads::{CommentThread, ForumTopic, TopicInfo, TopicPage, TopicState};
 pub use typing::{Activity, ChatActivity};

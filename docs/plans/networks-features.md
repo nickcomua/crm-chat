@@ -185,6 +185,27 @@ A new bio is checked against the network's length before it is sent, and is
 refused, never cut. `Profiles::set_description` (Telegram, WhatsApp and the
 mock) is for the shared scenario; the page does not offer it.
 
+## Who is in a group (`groupMembers`, 2026-12-22)
+
+A group's profile opens on its Members tab (`web/src/membersView.ts`); a tap
+on someone opens the private chat with them. On the mock and against made-up
+answers only: no live run has asked for a group's members yet.
+
+| Network | Where they come from | Owner and admins |
+|---|---|---|
+| Telegram | `getBasicGroupFullInfo`, or `getSupergroupMembers` 100 at a time; a group that hides its members says so | yes |
+| WhatsApp | the group's metadata, as for its description, kept a minute. No photos: WhatsApp would have to be asked about each person | yes |
+| Signal | the group as this device keeps it | admins; Signal has no owner |
+| Discord | a group DM's people, kept up by `CHANNEL_RECIPIENT_ADD` and `_REMOVE`. A server's members are not given to a client that is no bot | its owner |
+| Slack | `conversations.members`, 100 at a time | no: Slack says it of the workspace, not of a channel |
+| Instagram | the inbox's own list of the group | not in the inbox |
+| Messenger | the mailbox's participants. Someone leaving (`removeParticipantFromThread`) is *unverified* | not read |
+| LinkedIn | the conversation's participants as last listed | no |
+| X | the conversation, asked for again; of an X Chat only chat, as last listed | not read |
+| TikTok | the inbox's first page of participants (offline only: no live runs) | not read: what its `role` numbers mean is not known |
+| Google Chat | not yet: the shape of the answer cannot be checked without a live account | |
+| Google Messages | not yet | |
+
 ## The same on every network (the app's own)
 
 - Contacts from a .vcf file on every shell (vCard 2.1, 3 and 4,

@@ -182,6 +182,8 @@ Given, where it waits for that state.
 | `A deletes the scheduled {text}` | `Scheduling` delete | Scheduled messages, Delete |
 | `A adds the sticker pack {text}` / `A removes the sticker pack {text}` | `Stickers` add / remove | open the pack from a sticker, Add / Remove |
 | `A turns ghost mode on` / `off` | `set_ghost(A, true / false)`; on, up to 30 s until B no longer sees A online (A was online a moment before) | Settings, Ghost mode |
+| `A always uses ghost mode with B` / `A never uses ghost mode with B` | kept by the run as the app keeps it: the steps after ask for no read, played or typing mark (always) or for all of them (never); with ghost mode on, the network only stays hidden (`stay_hidden`). Where the network has `hideOnline`, B goes on its list or off it (`hide_online`), and off it again after the scenario | the menu of the chat with B, With them, Always / Never |
+| `A turns ghost mode on in {chat}` / `off in {chat}` | kept by the run in the same way, for that chat: it goes before B's switch and Settings | the chat's menu, Ghost mode here |
 | `A turns the background download on` / `off` | `Backfill` for every chat, on / off | Settings, "Download all chats in the background" |
 | `A sets auto-delete in {chat} to 1 day` / `A turns auto-delete off in {chat}` | `AutoDelete` 86400 / 0 | the chat menu's Auto-delete, 1 day / Off |
 | `A opens the link to the channel {text}` / `... to the newest post of the channel {text}` / `A opens the invite link to the channel {text}` / `A opens a broken invite link` | `Joining` resolve | open the link from a message |
@@ -525,6 +527,20 @@ to see A's bio.
 | `the profile of {chat} says {text}` | `Profiles::chat_profile`, else `People::person_of_chat` | the chat's profile shows it, once, its emoji as pictures |
 | `the description of {chat} is {text}` / `the old description of {chat} is put back` | `Profiles::set_description` by A, who needs the right to | the mock's `set_description` as B |
 
+## Voice messages read by the network
+
+`scenarios/speech.feature`. The network's own recogniser is the second
+choice (docs/plans/voice-to-text.md); each run asks for one text, which costs
+a live account one of its tries, and a refusal in words is an answer. The
+device's own is `scenarios/ui-only/speech.feature`, with a pretended
+recogniser (`crates/speech/src/posed.rs`).
+
+| Step | Network half | UI half |
+|---|---|---|
+| `the network says what it still reads for A` | `SpeechToText::speech_allowance` | the mock's `speech` sets 2; Settings → Transcription says "2 left" |
+| `A has the network read {msg}` | `SpeechToText::transcribe` | Settings → Transcription → the network's servers, then the message's button |
+| `A has the network's text, or its reason` | the text, not made on the device, or an error that says why | the mock's text under the message |
+
 ## Grey lines
 
 `scenarios/service-lines.feature` (`serviceLines`), and `ui-only/` for a kind
@@ -571,6 +587,40 @@ too.
 | `A cannot send a {kind} to {chat}` | the rule refuses that kind and no other thing | a dropped photo: "Photos are not allowed here" |
 | `A has to wait before the next message in the group {text}` / `A may write again in the group {text}` | `WriteRule::next_at` | the countdown in the Send button's place, and it gone |
 
+## Looking after groups, channels and folders
+
+`scenarios/rooms.feature`, and `ui-only/rooms.feature` for what only the mock
+brings about (badges, more people online). A owns all of it: the network half
+makes `Own group`, `Own forum` and `Own channel` with A's account, titled for
+the run, and takes them down at its end; the mock has the first two made by
+`own_group`, and A makes the channel in the page. B removed by an earlier
+scenario is added again. On Telegram the group is a supergroup, as a small
+one has no tags, log or links that ask.
+
+| Step | Network half | UI half |
+|---|---|---|
+| `A has the group {text} of its own with B in it` / `A has the forum {text} of its own` | `Joining::create_chat` and `add_member` (else `GroupAdmin::create_group`) / `Forums::create_forum` | the mock's `own_group` with `owner: "a"` |
+| `A has the channel {text} of its own` | `Joining::create_chat` | Menu → New channel |
+| `the group {text} has {n} members` | `Members::members` | the Members panel, and the header's words |
+| `B is a member of the group {text}` / `B is an admin of the group {text} called {text}` / `B is not in the group {text}` | B's `Member::role` and `tag` there | B's row in the Members panel |
+| `A makes B an admin of the group {text} called {text}` / `A makes B a plain member of the group {text}` / `A removes B from the group {text}` | `Moderation::set_role`, `set_tag` | "Change B" in the Members panel |
+| `the recent actions in the group {text} name B` | `Moderation::admin_log` | the Recent actions panel |
+| `A puts {text} before the name of the group {text}` / `A takes {text} off the name of the group {text}` | `EditChat::set_title` | Edit group |
+| `B sees {text} before the name of the group {text}` / `B sees the group {text} by its old name` | the title in B's chat list | the open chat's title, and the mock's |
+| `A makes an invite link to the group {text} that asks` / `A ends that invite link of the group {text}` | `InviteLinks::make_link`, `end_link` | the Invite links panel |
+| `B asks to join the group {text} by that link` | B's `Joining::join_by_invite` answers `Requested` | the mock's `ask_to_join` |
+| `B is among those who ask to join the group {text}` / `A lets B into the group {text}` | `InviteLinks::join_asks`, `answer_ask` | the Requests to join panel |
+| `that invite link of the group {text} has ended` | `InviteLinks::invite_links` | the mock's `room` |
+| `A clears the history of the group {text} for everyone` / `neither A nor B has {text} in the group {text}` | `ClearHistory::clear_history`; both accounts' messages | Clear history; the page and B's view |
+| `A makes the topic {text} in the forum {text}` / `A renames the topic {text} in the forum {text} to {text}` / `the forum {text} has the topic {text}` | `Forums::create_topic`, `edit_topic`, `forum_topics` | New topic, "Change topic …" |
+| `A pins the topic {text} in the forum {text}` / `A closes the topic {text} in the forum {text}` / `the topic {text} in the forum {text} is pinned` / `… is closed` | `Forums::set_topic_pinned`, `set_topic_closed` | the topic's panel; the mock's `room` |
+| `A makes the folder {text} with {chat} in it` / `A deletes the folder {text}` | `EditFolders::save_folder`, `delete_folder` | Menu → Folders |
+| `{chat} is in the folder {text}` / `A has no folder {text}` | the row's `folders`, `EditFolders::folder_rules` | the folder's tab |
+| `the group {text} is among the groups A shares with B` | `Related::common_groups` | the Groups in common panel |
+| `A notes {text} about B` / `A deletes the note about B` / `the profile of B has the note {text}` / `the profile of B has no note` | `Related::set_note`, `ChatProfile::note` | the Note panel, B's profile |
+| `the post {text} in the channel {text} says how many saw it` | `Message::views` is above 0 | the mock's `views`, then the count under the post |
+| `A moves {chat} above {chat}` / `{chat} is above {chat}` | `PinChats::order_pinned`; the rows' `order` | "Move up" in the row's menu; the list |
+
 ## Capability tags
 
 The network half runs a scenario or feature tagged `@late` after the others,
@@ -604,6 +654,8 @@ From the vocabulary:
 | `markUnread` | mark a chat unread by hand | `MarkUnread` |
 | `autoDelete` | a chat timer that deletes new messages | `AutoDelete` |
 | `search` | search messages in a chat, across chats, by sender | `Search` |
+| `wholeSearch` | the search asks the network itself, not this device's messages alone | `Search::whole` |
+| `searchOnEnter` | the network is searched on Enter only, not while typing | `Search::on_enter` |
 | `polls` | polls: send, vote, retract | `Polls` |
 | `quizzes` | quizzes: send, answer | `Polls::quizzes` |
 | `closePolls` | the author closes a poll before its time | `Polls::closes` |
@@ -621,6 +673,7 @@ From the vocabulary:
 | `profile` | a chat's shared media, files, voice messages and links | `Profiles` |
 | `profilePhotos` | someone's profile photos (a group's too), large | `ProfilePhotos` |
 | `ownBio` | see and change A's own bio | `OwnBio` |
+| `groupMembers` | who is in a group | `GroupMembers` |
 | `devices` | see where A is logged in, and log a device out | `Devices` |
 | `ownDetails` | see and change A's own name, username, birthday and colour | `OwnProfile` |
 | `privacy` | who may see and reach A | `Privacy` |
@@ -649,12 +702,22 @@ From the vocabulary:
 | `silent` | send without sound | `Network::sends_silently` |
 | `serviceLines` | tell what happened in a chat among its messages | `Network::tells_service` |
 | `ghost` | read, play and type without telling the other side | `Network::ghost` |
+| `hideOnline` | the online status hidden from one person only | `OnlineStatus::hides_online` |
 | `voice` | send voice messages (B sending one needs it too) | `sendable` has `Voice` |
 | `roundVideo` | send round video messages | `sendable` has `VideoNote` |
 | `push` | take a Web Push address and push to it | `Network::pushes` |
 | `deleteChat` | delete a chat (for the other side too where the row says it can), leave a group | `DeleteChats` |
 | `writeRules` | say what this account may write in a chat: nothing, not this kind, slow mode's wait | `WriteRules` |
 | `moderation` | change what others may do in a group or channel: make an admin, limit, remove, slow mode | `Moderation` |
+| `members` | list who is in a group or channel and what they are there | `Members` |
+| `editChat` | change a group's or channel's name | `EditChat` |
+| `inviteLinks` | make, change and end invite links, answer those who ask to join | `InviteLinks` |
+| `clearHistory` | empty a chat, for everyone where it may, or some of its days | `ClearHistory` |
+| `editFolders` | make, change, order, share and delete folders | `EditFolders` |
+| `related` | name the groups shared with someone and channels like this one; keep a note about someone | `Related` |
+| `newChannel` | make a channel | `Joining::makes_channels` |
+| `orderPins` | put pinned chats in another order | `PinChats::orders` |
+| `manageTopics` | rename, close, pin and mute a forum's topics, with an icon | `Forums::manages` |
 | `groupAdmin` | make a group with chosen people, leave it, delete one A owns | `GroupAdmin` |
 | `people` | find people, ask to be friends, follow, block, answer those who ask, a chat with anyone | `People` |
 

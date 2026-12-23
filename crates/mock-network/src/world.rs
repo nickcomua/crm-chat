@@ -270,6 +270,9 @@ pub struct ChatData {
     /// Who may do what in it (`crate::groups`).
     #[serde(default)]
     pub rights: crate::groups::Rights,
+    /// Its links, tags, topics' states and the like (`crate::rooms`).
+    #[serde(default)]
+    pub room: crate::rooms::Room,
     pub last_seq: u64,
     /// The one of A's accounts whose chat it is; all of them otherwise
     /// (`crate::heavy`).
@@ -318,6 +321,7 @@ impl ChatData {
             one_way: false,
             sim: None,
             rights: Default::default(),
+            room: crate::rooms::Room::default(),
             last_seq: 0,
             account: None,
             photo: None,
@@ -391,6 +395,10 @@ pub struct PackData {
 pub struct SessionData {
     pub account: String,
     pub ghost: bool,
+    /// The app has the account stay hidden (`Network::stay_hidden`): it
+    /// does not show online. What the app asks for is told all the same.
+    #[serde(default)]
+    pub hidden: bool,
     pub push: Option<PushAddress>,
     /// Reads this device made without telling the network (ghost mode).
     pub local_read: BTreeMap<String, u64>,
@@ -417,6 +425,12 @@ pub struct SessionData {
     pub title: String,
     #[serde(default)]
     pub folders: Vec<String>,
+    /// What the folders made here hold, and the order of all of them
+    /// (`crate::rooms`).
+    #[serde(default)]
+    pub folder_rules: BTreeMap<i32, crm_chat_core::FolderRules>,
+    #[serde(default)]
+    pub folder_order: Vec<i32>,
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
@@ -451,6 +465,9 @@ pub struct World {
     /// Whether B and C are online (A's is its sessions').
     pub online: BTreeMap<String, bool>,
     /// When A was last online.
+    /// Who never sees A online (`OnlineStatus::hide_online`).
+    #[serde(default)]
+    pub a_hidden_from: BTreeSet<String>,
     pub a_seen: i32,
     pub files: BTreeMap<i32, FileData>,
     pub packs: Vec<PackData>,
@@ -658,6 +675,9 @@ pub struct Runtime {
     pub refusals: VecDeque<String>,
     /// It says so at once, whichever network it is: an error of the send.
     pub refuses_at_once: bool,
+    /// How long the next sends from A's device take to reach the network: an
+    /// app that closes meanwhile never sent them.
+    pub slow_sends: VecDeque<std::time::Duration>,
     /// What else of A's device the network refuses next (`edit`, `delete`,
     /// `pin`, `react`, `bio`), and why.
     pub refused: VecDeque<(String, String)>,
@@ -972,7 +992,7 @@ impl State {
             .ok_or_else(|| bad(format!("No account {account}")))
     }
 
-    fn session_mut(&mut self, account: &str) -> Result<&mut SessionData> {
+    pub(crate) fn session_mut(&mut self, account: &str) -> Result<&mut SessionData> {
         self.world
             .sessions
             .get_mut(account)
@@ -1029,7 +1049,7 @@ impl State {
                     .world
                     .sessions
                     .get(account)
-                    .is_some_and(|s| !s.ghost && !s.logged_out)
+                    .is_some_and(|s| !s.ghost && !s.hidden && !s.logged_out)
         })
     }
 
@@ -1110,7 +1130,7 @@ impl State {
         !m.deleted || self.kept_for(chat, m, who)
     }
 
-    fn unread(&self, chat: &ChatData, who: Who, thread: Option<&str>) -> i32 {
+    pub(crate) fn unread(&self, chat: &ChatData, who: Who, thread: Option<&str>) -> i32 {
         self.unread_messages(chat, who, thread).count() as i32
     }
 
@@ -1259,6 +1279,7 @@ impl State {
             } else {
                 0
             },
+            badge: chat.room.badge,
         }
     }
 
@@ -1472,6 +1493,8 @@ impl State {
             carriage: m.carriage,
             service: m.service.clone(),
             unshown: m.unshown.clone(),
+            views: chat.room.views.get(&m.id).copied(),
+            author: chat.room.signs.then(|| name_of(&m.from).to_owned()),
         };
         message.tell(&format!("user:{}", who.user));
         message

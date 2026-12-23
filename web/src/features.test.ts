@@ -930,6 +930,16 @@ test('a Saved Messages copy\'s "Forwarded from" opens the sender\'s chat when th
   }).pipe(Effect.scoped, Effect.runSync)
 })
 
+test('the Archive opens whole, whatever was searched for', () => {
+  Effect.gen(function* () {
+    const s = yield* Story.make(App, {})
+    s.given(UiStruct.evolve(initialModel, { query: 'nowhere' })).send(
+      Message.ClickedArchive(),
+    )
+    expect([s.model.archiveOpen, s.model.query]).toEqual([true, ''])
+  }).pipe(Effect.scoped, Effect.runSync)
+})
+
 test('pin, archive and mute change the chat at once and in Telegram', () => {
   Effect.gen(function* () {
     const s = yield* Story.make(App, {})
@@ -1000,16 +1010,19 @@ test('the end of the list and a search ask Instagram for its older chats', () =>
       { accountId: 'ig', all: true },
     ])
     s.resolve(MoreChats, quiet)
-    // Instagram's client does not search: only Telegram is asked.
-    s.resolve(
-      SearchTelegram,
-      Message.FoundChats({
-        accountId: 'a',
-        query: 'bob',
-        chats: [],
-        messages: [],
-      }),
-    )
+    // Its search looks through the messages this device has.
+    expect(pendingArgs(s, 'SearchTelegram').length).toBe(2)
+    for (const accountId of ['a', 'ig']) {
+      s.resolve(
+        SearchTelegram,
+        Message.FoundChats({
+          accountId,
+          query: 'bob',
+          chats: [],
+          messages: [],
+        }),
+      )
+    }
     expect(s.pending).toEqual([])
   }).pipe(Effect.scoped, Effect.runSync)
 })
@@ -1870,6 +1883,23 @@ test('one thing plays at a time, and a voice message plays on into the next', ()
     s.send(Message.ClickedPlayerClose())
     expect(Option.isNone(s.model.audio)).toBe(true)
   }).pipe(Effect.scoped, Effect.runSync)
+})
+
+test('Esc closes a menu over the profile first, then the profile', () => {
+  const beside = UiStruct.evolve(openAnn, {
+    profile: Option.some({
+      chatId: 'a:5',
+      tab: 'media' as const,
+      counts: {},
+      topics: [],
+      items: [],
+      status: 'Loaded' as const,
+    }),
+    reply: Option.some({ chatId: 'a:5', messageId: '1' }),
+  })
+  const menu = UiStruct.evolve(beside, { headerMenuOpen: true })
+  expect(backMessage(menu)).toEqual(Option.some(Message.ClickedHeaderMenu()))
+  expect(backMessage(beside)).toEqual(Option.some(Message.ClosedProfile()))
 })
 
 test("a voice message played from the profile has the profile's next and previous", () => {
@@ -2983,6 +3013,31 @@ test("auto-delete shows the chat's timer from Telegram and sets another", () => 
       { accountId: 'a', chatId: 'a:1', seconds: 0, before: 86_400 },
     ])
     s.resolve(SetAutoDelete, quiet)
+  }).pipe(Effect.scoped, Effect.runSync)
+})
+
+test('a chat renamed on another device has its new name', () => {
+  Effect.gen(function* () {
+    const s = yield* Story.make(App, {})
+    const renamed = (title: string) =>
+      Message.ReceivedLive({
+        accountId: 'a',
+        events: [
+          LiveEvent.Preview({
+            face: face('a:1', { order: '10', title, kind: 'Dialog' }),
+          }),
+        ],
+      })
+    const titles = () =>
+      s.model.accounts
+        .flatMap(item => item.chats)
+        .filter(chat => chat.id === 'a:1')
+        .map(chat => chat.title)
+    s.given(openAnn).send(renamed('Ann at work'))
+    expect(titles()).toEqual(['Ann at work'])
+    // A row that comes without a name takes none away.
+    s.send(renamed(''))
+    expect(titles()).toEqual(['Ann at work'])
   }).pipe(Effect.scoped, Effect.runSync)
 })
 

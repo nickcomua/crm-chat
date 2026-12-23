@@ -49,7 +49,10 @@ pub fn state(status: i32) -> State {
 /// again.
 pub fn failure(status: &wire::Status) -> (String, bool) {
     let (words, again) = match status.status {
-        9 | 25 => ("This is an emergency number. Write to it on the phone itself", false),
+        9 | 25 => (
+            "This is an emergency number. Write to it on the phone itself",
+            false,
+        ),
         12 => ("Sending was cancelled on your phone", true),
         13 => ("It is too large to be sent", false),
         17 => ("They have no RCS any more", true),
@@ -224,8 +227,7 @@ fn known(person: &wire::Person) -> Value {
 pub fn sender_in(chat: &Chat) -> String {
     let chosen = chat.extra.get("chosen").and_then(|one| one.get("id"));
     let id = chosen.or_else(|| chat.extra.get("me"));
-    id.and_then(Value::as_str)
-        .unwrap_or_default().to_owned()
+    id.and_then(Value::as_str).unwrap_or_default().to_owned()
 }
 
 /// The SIM a chat goes through.

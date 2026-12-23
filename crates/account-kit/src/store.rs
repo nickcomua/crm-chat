@@ -3,7 +3,7 @@
 use std::path::Path;
 
 use crm_chat_core::Sending;
-use crm_chat_network::Result;
+use crm_chat_network::{holds, Result};
 use rusqlite::{params, Connection, OptionalExtension, Row};
 
 use crate::files::failed;
@@ -42,19 +42,6 @@ fn sql(error: rusqlite::Error) -> crm_chat_network::Error {
 fn message(row: &Row<'_>) -> rusqlite::Result<Option<Message>> {
     let body: String = row.get(0)?;
     Ok(serde_json::from_str(&body).ok())
-}
-
-/// `%` and `_` in what the person typed are themselves.
-fn like(query: &str) -> String {
-    let mut pattern = String::from("%");
-    for c in query.chars() {
-        if matches!(c, '%' | '_' | '\\') {
-            pattern.push('\\');
-        }
-        pattern.push(c);
-    }
-    pattern.push('%');
-    pattern
 }
 
 impl Store {
@@ -274,13 +261,26 @@ impl Store {
         sender: Option<&str>,
         limit: usize,
     ) -> Result<Vec<Message>> {
-        self.list(
-            "SELECT body FROM messages
-             WHERE gone = 0 AND text LIKE ?1 ESCAPE '\\'
-               AND (?2 IS NULL OR chat = ?2) AND (?3 IS NULL OR sender = ?3)
-             ORDER BY at DESC, id DESC LIMIT ?4",
-            params![like(text), chat, sender, limit as i64],
-        )
+        let mut query = self
+            .db
+            .prepare_cached(
+                "SELECT body, text FROM messages
+                 WHERE gone = 0 AND (?1 IS NULL OR chat = ?1) AND (?2 IS NULL OR sender = ?2)
+                 ORDER BY at DESC, id DESC",
+            )
+            .map_err(sql)?;
+        let mut rows = query.query(params![chat, sender]).map_err(sql)?;
+        let mut found = Vec::new();
+        while let Some(row) = rows.next().map_err(sql)? {
+            let words = row.get_ref(1).map_err(sql)?;
+            if words.as_str().is_ok_and(|words| holds(words, text)) {
+                found.extend(message(row).map_err(sql)?);
+            }
+            if found.len() == limit {
+                break;
+            }
+        }
+        Ok(found)
     }
 
     /// Everyone who wrote in a chat.
@@ -435,7 +435,10 @@ mod tests {
         let store = Store::in_memory();
         put(&store, "a", 1, "100% sure");
         put(&store, "b", 2, "100 sure");
+        put(&store, "c", 3, "Привет");
         assert_eq!(ids(store.search("0%", None, None, 9).unwrap()), ["a"]);
+        assert_eq!(ids(store.search("привет", None, None, 9).unwrap()), ["c"]);
+        assert_eq!(ids(store.search("", None, None, 2).unwrap()), ["c", "b"]);
         assert_eq!(
             ids(store.search("sure", Some("c"), Some("ann"), 9).unwrap()),
             ["b", "a"]

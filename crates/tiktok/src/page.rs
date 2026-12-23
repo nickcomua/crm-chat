@@ -39,9 +39,11 @@ const LOGGED_OUT: &str = "logged-out";
 const FILES: &str = "files";
 /// The reactions a message's menu offers. TikTok takes any emoji.
 const REACTIONS: [&str; 8] = ["❤️", "😂", "👍", "😮", "😢", "😡", "🔥", "👏"];
-const NO_FILES: &str = "Photos and files cannot be sent to TikTok from here yet. Send them in TikTok itself";
+const NO_FILES: &str =
+    "Photos and files cannot be sent to TikTok from here yet. Send them in TikTok itself";
 /// Why a chat with someone new is not started here.
-const NO_NEW_CHAT: &str = "Write to them in TikTok itself first: a new chat cannot be started from here yet";
+const NO_NEW_CHAT: &str =
+    "Write to them in TikTok itself first: a new chat cannot be started from here yet";
 
 /// What the shell's login window gives once the person is in.
 pub struct WindowLogin {
@@ -66,7 +68,9 @@ pub struct Accounts {
 pub fn valid_id(id: &str) -> Result<(), String> {
     let ok = !id.is_empty()
         && id.len() <= 80
-        && id.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_');
+        && id
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_');
     if ok {
         Ok(())
     } else {
@@ -106,12 +110,22 @@ impl Accounts {
     }
 
     fn on(root: impl Into<PathBuf>, site: Site) -> Self {
-        Accounts { root: root.into(), site: Arc::new(site), open: Mutex::new(HashMap::new()), adopting: Mutex::new(()) }
+        Accounts {
+            root: root.into(),
+            site: Arc::new(site),
+            open: Mutex::new(HashMap::new()),
+            adopting: Mutex::new(()),
+        }
     }
 
     async fn live(&self, id: &str) -> Result<Arc<Live>, String> {
         valid_id(id)?;
-        self.open.lock().await.get(id).cloned().ok_or_else(|| "TikTok account is not open".to_owned())
+        self.open
+            .lock()
+            .await
+            .get(id)
+            .cloned()
+            .ok_or_else(|| "TikTok account is not open".to_owned())
     }
 
     /// Shows an account as this device keeps it, and connects it behind that.
@@ -156,7 +170,11 @@ impl Accounts {
     /// Makes the login window's session account `id`, once TikTok confirms
     /// who it is, and opens it. A login of a user already here renews that
     /// account ([`Accounts::renew`]).
-    pub async fn finish_login(&self, id: &str, login: WindowLogin) -> Result<core::AuthStep, String> {
+    pub async fn finish_login(
+        &self,
+        id: &str,
+        login: WindowLogin,
+    ) -> Result<core::AuthStep, String> {
         valid_id(id)?;
         let _one = self.adopting.lock().await;
         let dir = self.root.join(id);
@@ -164,7 +182,9 @@ impl Accounts {
             login::import_browser(&dir, login.browser, login.cookies).await?;
             let mut session = Session::load(&dir)?;
             session.guard = login.stored.and_then(|(keys, ticket)| {
-                Guard::from_storage(&keys, &ticket).map_err(|e| tracing::warn!("tiktok: {e}")).ok()
+                Guard::from_storage(&keys, &ticket)
+                    .map_err(|e| tracing::warn!("tiktok: {e}"))
+                    .ok()
             });
             if session.guard.is_none() {
                 tracing::warn!("tiktok: the login gave no signing key; messages go out unsigned");
@@ -210,23 +230,24 @@ impl Accounts {
         }
         drop(open);
         let dir = self.root.join(&id);
-        let taken = renewal::Before::read(&dir, &[crate::session::FILE, LOGGED_OUT]).and_then(|before| {
-            // The inbox is read on from where this device was.
-            if let Ok(old) = Session::load(&dir) {
-                session.cursors = old.cursors;
-            }
-            match session.save(&dir) {
-                Ok(()) => {
-                    let _ = std::fs::remove_file(dir.join(LOGGED_OUT));
-                    Ok(())
+        let taken =
+            renewal::Before::read(&dir, &[crate::session::FILE, LOGGED_OUT]).and_then(|before| {
+                // The inbox is read on from where this device was.
+                if let Ok(old) = Session::load(&dir) {
+                    session.cursors = old.cursors;
                 }
-                Err(error) => {
-                    tracing::warn!("tiktok: login: {error}");
-                    before.put_back()?;
-                    Err(std::io::Error::other("the new login could not be saved"))
+                match session.save(&dir) {
+                    Ok(()) => {
+                        let _ = std::fs::remove_file(dir.join(LOGGED_OUT));
+                        Ok(())
+                    }
+                    Err(error) => {
+                        tracing::warn!("tiktok: login: {error}");
+                        before.put_back()?;
+                        Err(std::io::Error::other("the new login could not be saved"))
+                    }
                 }
-            }
-        });
+            });
         let live = self.show(&id).await?;
         taken.map_err(|e| e.to_string())?;
         let _ = tokio::fs::remove_dir_all(&from).await;
@@ -237,7 +258,9 @@ impl Accounts {
     pub async fn poll(&self, id: &str) -> Result<Option<core::AuthStep>, String> {
         valid_id(id)?;
         let live = self.open.lock().await.get(id).cloned();
-        Ok(live.map(|live| core::AuthStep::Authorized { account: live.account() }))
+        Ok(live.map(|live| core::AuthStep::Authorized {
+            account: live.account(),
+        }))
     }
 
     /// Forgets everything this device kept of the account. The TikTok session
@@ -257,7 +280,13 @@ impl Accounts {
 
     /// Disconnects every open account, writing what each still holds.
     pub async fn close(&self) {
-        let open: Vec<Arc<Live>> = self.open.lock().await.drain().map(|(_, live)| live).collect();
+        let open: Vec<Arc<Live>> = self
+            .open
+            .lock()
+            .await
+            .drain()
+            .map(|(_, live)| live)
+            .collect();
         for live in open {
             live.stop().await;
             live.save();
@@ -296,13 +325,38 @@ impl Accounts {
         live.messages(local(id, chat_id)?, before).await
     }
 
+    /// The messages this device has that hold `query`, newest first; in one
+    /// chat, from one person, when given. TikTok is not asked.
+    pub async fn search_messages(
+        &self,
+        id: &str,
+        chat_id: Option<&str>,
+        query: &str,
+        sender: Option<&str>,
+    ) -> Result<Vec<core::FoundMessage>, String> {
+        let chat = chat_id.map(|chat_id| local(id, chat_id)).transpose()?;
+        Ok(self.live(id).await?.search(chat, query, sender))
+    }
+
+    /// Those who wrote in a chat and have `query` in their name.
+    pub async fn search_members(
+        &self,
+        id: &str,
+        chat_id: &str,
+        query: &str,
+    ) -> Result<Vec<core::Sender>, String> {
+        Ok(self.live(id).await?.writers(local(id, chat_id)?, query))
+    }
+
     /// The account's live events: waits up to 25 s for one, then returns
     /// everything queued. The page's first poll gets the connection state at
     /// once.
     pub async fn updates(&self, id: &str, first: bool) -> Result<Vec<core::LiveEvent>, String> {
         let live = self.live(id).await?;
         if first {
-            let mut events = vec![core::LiveEvent::Connection { state: live.state() }];
+            let mut events = vec![core::LiveEvent::Connection {
+                state: live.state(),
+            }];
             events.append(&mut live.events());
             return Ok(events);
         }
@@ -326,7 +380,9 @@ impl Accounts {
     ) -> Result<core::Message, String> {
         let live = self.live(id).await?;
         let reply_to = match reply_to {
-            Some(reply) => Some(server_id(reply).ok_or("TikTok has not got the message you reply to yet")?),
+            Some(reply) => {
+                Some(server_id(reply).ok_or("TikTok has not got the message you reply to yet")?)
+            }
             None => None,
         };
         live.queue(local(id, chat_id)?, text, reply_to)
@@ -341,14 +397,27 @@ impl Accounts {
 
     /// Makes a group of the account and `members` (user ids), named
     /// `title`.
-    pub async fn create_group(&self, id: &str, title: &str, members: &[String]) -> Result<core::Chat, String> {
+    pub async fn create_group(
+        &self,
+        id: &str,
+        title: &str,
+        members: &[String],
+    ) -> Result<core::Chat, String> {
         let live = self.live(id).await?;
         let members = members
             .iter()
-            .map(|member| member.parse::<i64>().map_err(|_| format!("{member:?} is not a TikTok user id")))
+            .map(|member| {
+                member
+                    .parse::<i64>()
+                    .map_err(|_| format!("{member:?} is not a TikTok user id"))
+            })
             .collect::<Result<Vec<_>, _>>()?;
         let chat = live.create_group(title, &members).await?;
-        Ok(core::Chat { id: format!("{id}:{chat}"), title: title.to_owned(), kind: core::ChatKind::Group })
+        Ok(core::Chat {
+            id: format!("{id}:{chat}"),
+            title: title.to_owned(),
+            kind: core::ChatKind::Group,
+        })
     }
 
     /// Leaves a group.
@@ -364,7 +433,12 @@ impl Accounts {
     }
 
     /// Sends failed messages again, when the person asks.
-    pub async fn resend(&self, id: &str, chat_id: &str, message_ids: &[String]) -> Result<(), String> {
+    pub async fn resend(
+        &self,
+        id: &str,
+        chat_id: &str,
+        message_ids: &[String],
+    ) -> Result<(), String> {
         let live = self.live(id).await?;
         local(id, chat_id)?;
         for message in message_ids {
@@ -411,12 +485,21 @@ impl Accounts {
             can_reply: known,
             can_translate: false,
             can_pin: false,
-            reactions: if known { REACTIONS.map(str::to_owned).to_vec() } else { Vec::new() },
+            reactions: if known {
+                REACTIONS.map(str::to_owned).to_vec()
+            } else {
+                Vec::new()
+            },
         })
     }
 
     /// Tells TikTok the chat is read up to the newest of these messages.
-    pub async fn mark_read(&self, id: &str, chat_id: &str, message_ids: &[String]) -> Result<(), String> {
+    pub async fn mark_read(
+        &self,
+        id: &str,
+        chat_id: &str,
+        message_ids: &[String],
+    ) -> Result<(), String> {
         let live = self.live(id).await?;
         let ids: Vec<i64> = message_ids.iter().filter_map(|id| server_id(id)).collect();
         live.mark_read(local(id, chat_id)?, &ids).await
@@ -443,12 +526,24 @@ impl Accounts {
     pub async fn person(&self, id: &str, user: &str) -> Result<core::Person, String> {
         let live = self.live(id).await?;
         let user = user.parse::<i64>().map_err(|_| "Not a TikTok user")?;
-        live.person(user).ok_or_else(|| "TikTok has not said who this is".into())
+        live.person(user)
+            .ok_or_else(|| "TikTok has not said who this is".into())
     }
 
-    pub async fn person_of_chat(&self, id: &str, chat_id: &str) -> Result<Option<core::Person>, String> {
+    pub async fn person_of_chat(
+        &self,
+        id: &str,
+        chat_id: &str,
+    ) -> Result<Option<core::Person>, String> {
         let live = self.live(id).await?;
         Ok(live.person_of_chat(local(id, chat_id)?))
+    }
+
+    /// Who is in a group.
+    pub async fn group_members(&self, id: &str, chat_id: &str) -> Result<core::MemberPage, String> {
+        let live = self.live(id).await?;
+        live.members(local(id, chat_id)?)
+            .ok_or_else(|| "This is not a group".into())
     }
 
     /// The chat with someone this account has written with; a new one is
@@ -463,7 +558,10 @@ impl Accounts {
     pub async fn profile_photos(&self, id: &str, user: &str) -> Result<core::PhotoPage, String> {
         let live = self.live(id).await?;
         let user = user.parse::<i64>().map_err(|_| "Not a TikTok user")?;
-        Ok(core::PhotoPage { photos: live.profile_photo(user).into_iter().collect(), next: None })
+        Ok(core::PhotoPage {
+            photos: live.profile_photo(user).into_iter().collect(),
+            next: None,
+        })
     }
 
     /// TikTok's web client keeps no drafts: nothing to do.

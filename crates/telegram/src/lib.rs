@@ -54,6 +54,8 @@ mod polls;
 mod privacy;
 mod profile;
 mod proxy;
+#[cfg(test)]
+mod proxy_trace;
 mod push;
 #[cfg(not(target_os = "emscripten"))]
 mod quit;
@@ -61,12 +63,13 @@ mod refusals;
 mod renewal;
 mod rich;
 mod rights;
+mod rooms;
 mod rt;
 mod schedule;
 mod search;
 mod secrets;
-mod speech;
 mod service;
+mod speech;
 mod stickers;
 mod storage;
 mod themes;
@@ -160,6 +163,9 @@ enum Phase {
 }
 
 struct Slot {
+    /// Where the proxies are kept. Not the directory's parent: that one is
+    /// resolved, and an account's folder may be a link to another place.
+    root: PathBuf,
     directory: PathBuf,
     api_id: i32,
     api_hash: String,
@@ -195,6 +201,8 @@ struct Shared {
     standings: Mutex<rights::Standings>,
     /// The names of the people TDLib told of.
     people: service::People,
+    /// Badges, headcounts (`rooms.rs`).
+    told: rooms::Told,
     /// Saved Messages topics TDLib sent, per client (`profile.rs`).
     saved_topics: Mutex<std::collections::HashMap<i32, profile::Topics>>,
     /// Each client's active stories by the chat that posted them, as TDLib
@@ -256,6 +264,7 @@ impl Shared {
             slots: Mutex::new(std::collections::HashMap::new()),
             standings: Mutex::default(),
             people: service::People::default(),
+            told: rooms::Told::default(),
             ids: Mutex::new(std::collections::HashMap::new()),
             me: Mutex::new(std::collections::HashMap::new()),
             live_shares: Mutex::default(),
@@ -311,6 +320,7 @@ async fn handle_update(shared: &Shared, client_id: i32, update: Update) {
         }
         update => {
             service::record(shared, &update);
+            rooms::record(shared, client_id, &update);
             if let Some(chat_id) = rights::record(shared, client_id, &update) {
                 live::rights_changed(shared, client_id, chat_id);
             }
@@ -1775,6 +1785,7 @@ impl Client {
         self.shared.slots.lock().expect("slots").insert(
             client_id,
             Slot {
+                root: self.root.clone(),
                 directory,
                 api_id,
                 api_hash: api_hash.to_owned(),
@@ -2015,7 +2026,7 @@ fn apply_parameter_response(shared: &Shared, client_id: i32, response: Result<()
 }
 
 async fn send_parameters(shared: &Shared, client_id: i32) {
-    let (directory, api_id, api_hash) = {
+    let (root, directory, api_id, api_hash) = {
         let mut slots = shared.slots.lock().expect("slots");
         let Some(slot) = slots.get_mut(&client_id) else {
             return;
@@ -2024,14 +2035,18 @@ async fn send_parameters(shared: &Shared, client_id: i32) {
             return;
         }
         slot.parameters_sent = true;
-        (slot.directory.clone(), slot.api_id, slot.api_hash.clone())
+        (
+            slot.root.clone(),
+            slot.directory.clone(),
+            slot.api_id,
+            slot.api_hash.clone(),
+        )
     };
     // The proxy goes first: TDLib takes requests made before its parameters
     // while it starts (`proxy.rs`).
-    let root = directory.parent().unwrap_or(&directory);
     let through = async {
         if !cfg!(target_os = "emscripten") {
-            proxy::at_start(shared, root, client_id).await;
+            proxy::at_start(shared, &root, client_id).await;
         }
     };
     let ((), response) = tokio::join!(through, start(&directory, api_id, api_hash, client_id));
@@ -2238,6 +2253,7 @@ fn chat_row(account_id: &str, chat: types::Chat, me: i64) -> ChatPreview {
         mentions: chat.unread_mention_count.max(0),
         carriage: None,
         closed: None,
+        badge: None,
         sim: None,
     }
 }
@@ -2361,6 +2377,13 @@ fn message_from_td(message: types::Message) -> Message {
         carriage: None,
         service,
         unshown,
+        views: message
+            .interaction_info
+            .as_ref()
+            .filter(|_| message.is_channel_post)
+            .map(|info| info.view_count)
+            .filter(|views| *views > 0),
+        author: Some(message.author_signature.clone()).filter(|name| !name.is_empty()),
         scheduled: schedule::scheduled_of(message.scheduling_state.as_ref()),
         entities: rich::content_entities(&message.content),
         big_emoji: rich::big_emoji(&message.content),
@@ -2525,6 +2548,7 @@ mod tests {
         shared.slots.lock().expect("slots").insert(
             client_id,
             Slot {
+                root: Path::new("/tmp").to_path_buf(),
                 directory: Path::new("/tmp/crm-chat-tdlib-test").to_path_buf(),
                 api_id: 1,
                 api_hash: "0123456789abcdef0123456789abcdef".into(),
@@ -2942,6 +2966,7 @@ mod tests {
             mentions: 1,
             carriage: None,
             closed: None,
+            badge: None,
             sim: None,
         };
         assert_eq!(

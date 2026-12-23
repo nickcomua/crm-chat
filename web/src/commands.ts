@@ -83,6 +83,7 @@ import {
   translateMessage,
   tryAgain,
 } from './telegram'
+import { forgetTextsOf } from './unsentTexts'
 
 const quietly = {
   onSuccess: () => Message.CompletedQuietly(),
@@ -532,6 +533,7 @@ export const LogOut = Command.make(
       await forgetPush(accountId).catch(() => undefined)
       await removeConnection(accountId)
       forgetSendsOf(accountId)
+      forgetTextsOf(accountId)
     }).pipe(
       Effect.match({
         onSuccess: () => Message.LoggedOut({ accountId }),
@@ -667,7 +669,7 @@ export const LoadSharedMedia = Command.make(
     Effect.tryPromise(() =>
       // Saved Messages' Chats tab is its topics, not a search; Messages
       // lists what was saved from one of them.
-      tab === 'chats' || tab === 'posts'
+      tab === 'chats' || tab === 'posts' || tab === 'members'
         ? Promise.resolve({ lines: [], next: undefined })
         : tab === 'messages'
           ? savedTopicMessages(accountId, topic ?? '', from)

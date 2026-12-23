@@ -248,6 +248,10 @@ impl MockNetwork {
     /// A send from A's device: where the page hears of it before the answer
     /// (`Sends::tells_first`), the answer waits a moment, so it does.
     pub(crate) async fn send<T>(&self, change: impl FnOnce(&mut State) -> Result<T>) -> Result<T> {
+        let slow = self.write(|state| Ok(state.rt.slow_sends.pop_front()))?;
+        if let Some(slow) = slow {
+            tokio::time::sleep(slow).await;
+        }
         let answer = self.write(change);
         if crate::manners::Sends::of(self.inner.pose).tells_first() {
             tokio::time::sleep(ANSWERS_AFTER).await;
@@ -580,12 +584,7 @@ impl MockNetwork {
             .or_else(|| url.strip_prefix("http://t.me/"))
             .or_else(|| url.strip_prefix("t.me/"))?;
         if let Some(invite) = rest.strip_prefix('+') {
-            let key = invite.strip_prefix("mock-")?;
-            return state
-                .world
-                .chats
-                .contains_key(key)
-                .then(|| (key.to_owned(), None, true));
+            return state.invited_to(invite).map(|key| (key, None, true));
         }
         let (name, post) = match rest.split_once('/') {
             Some((name, post)) => (name, post.parse().ok()),
@@ -612,7 +611,13 @@ impl MockNetwork {
         }
     }
 
-    fn topic(state: &State, id: &str, chat: &ChatData, topic: i32, name: &str) -> ForumTopic {
+    pub(crate) fn topic(
+        state: &State,
+        id: &str,
+        chat: &ChatData,
+        topic: i32,
+        name: &str,
+    ) -> ForumTopic {
         let who = Who::device(id);
         let thread = format!("t{topic}");
         let messages = state
@@ -630,24 +635,25 @@ impl MockNetwork {
             .iter()
             .filter(|m| !m.outgoing && !m.deleted && mid(&m.id).unwrap_or(0) > mark)
             .count() as i32;
+        let kept = chat.room.topics.get(&topic).cloned().unwrap_or_default();
         ForumTopic {
             info: TopicInfo {
                 id: topic,
                 name: name.into(),
                 color: 0x6f_b9_f0,
-                emoji: String::new(),
+                emoji: kept.emoji,
                 general: topic == 1,
-                closed: false,
+                closed: kept.closed,
                 hidden: false,
             },
-            pinned: false,
+            pinned: kept.pinned,
             unread,
             mentions: 0,
             order: messages.last().map_or(0, |m| m.date).to_string(),
             last: messages.last().cloned(),
             read_outbox: String::new(),
             draft: String::new(),
-            muted: false,
+            muted: kept.muted,
         }
     }
 
@@ -913,7 +919,7 @@ impl Network for MockNetwork {
                 if state.tick() {
                     state.save();
                 }
-                let folders = crate::heavy::folders(state.session(id)?);
+                let folders = crate::rooms::folders(state.session(id)?);
                 let connect = Self::connect_time(&state);
                 let connection = state.connection(id, connect)?;
                 let limit = Duration::from_millis(state.world.settings.poll_ms);
@@ -1273,6 +1279,18 @@ impl Network for MockNetwork {
         self.has(v::GHOST)
     }
 
+    async fn stay_hidden(&self, id: &str, hidden: bool) -> Result<()> {
+        self.write(|state| {
+            let session = state
+                .world
+                .sessions
+                .get_mut(id)
+                .ok_or_else(|| bad(format!("No account {id}")))?;
+            session.hidden = hidden;
+            Ok(())
+        })
+    }
+
     async fn set_ghost(&self, id: &str, on: bool) -> Result<()> {
         self.write(|state| {
             let session = state
@@ -1281,6 +1299,7 @@ impl Network for MockNetwork {
                 .get_mut(id)
                 .ok_or_else(|| bad(format!("No account {id}")))?;
             session.ghost = on;
+            session.hidden = on;
             Ok(())
         })
     }
@@ -1405,6 +1424,10 @@ impl Network for MockNetwork {
     fn own_photos(&self) -> Option<&dyn crm_chat_network::OwnPhotos> {
         self.has(v::OWN_PHOTOS).then_some(self as _)
     }
+    /// `people.rs`.
+    fn member_lists(&self) -> Option<&dyn crm_chat_network::GroupMembers> {
+        self.has(v::GROUP_MEMBERS).then_some(self as _)
+    }
     /// `bio.rs`.
     fn bio(&self) -> Option<&dyn crm_chat_network::OwnBio> {
         self.has(v::OWN_BIO).then_some(self as _)
@@ -1465,6 +1488,24 @@ impl Network for MockNetwork {
     }
     fn chat_looks(&self) -> Option<&dyn crm_chat_network::ChatThemes> {
         self.has(v::CHAT_THEMES).then_some(self as _)
+    }
+    fn members_of(&self) -> Option<&dyn crm_chat_network::Members> {
+        self.has(v::MEMBERS).then_some(self as _)
+    }
+    fn edit_chat(&self) -> Option<&dyn crm_chat_network::EditChat> {
+        self.has(v::EDIT_CHAT).then_some(self as _)
+    }
+    fn invites(&self) -> Option<&dyn crm_chat_network::InviteLinks> {
+        self.has(v::INVITE_LINKS).then_some(self as _)
+    }
+    fn clears_history(&self) -> Option<&dyn crm_chat_network::ClearHistory> {
+        self.has(v::CLEAR_HISTORY).then_some(self as _)
+    }
+    fn edit_folders(&self) -> Option<&dyn crm_chat_network::EditFolders> {
+        self.has(v::EDIT_FOLDERS).then_some(self as _)
+    }
+    fn related(&self) -> Option<&dyn crm_chat_network::Related> {
+        self.has(v::RELATED).then_some(self as _)
     }
     fn joining(&self) -> Option<&dyn Joining> {
         self.has(v::JOIN).then_some(self as _)
@@ -1814,6 +1855,8 @@ impl OnlineStatus for MockNetwork {
                     .members
                     .iter()
                     .find(|m| m.as_str() != A)
+                    // Who is hidden from is hidden too, as on Telegram.
+                    .filter(|other| !state.world.a_hidden_from.contains(*other))
                     .map_or(Presence::Hidden, |other| state.presence(other)),
                 _ => Presence::Hidden,
             })
@@ -1828,6 +1871,28 @@ impl OnlineStatus for MockNetwork {
                 state.world.a_seen = state.now();
             }
             Ok(())
+        })
+    }
+
+    fn hides_online(&self) -> bool {
+        self.has(v::HIDE_ONLINE)
+    }
+
+    async fn hide_online(&self, id: &str, chat_id: &str, hidden: bool) -> Result<bool> {
+        let (key, _) = self.chat(id, chat_id)?;
+        self.write(|state| {
+            let chat = state.chat(&key)?;
+            let other = match chat.kind {
+                ChatKind::Dialog => chat.members.iter().find(|m| m.as_str() != A).cloned(),
+                _ => None,
+            }
+            .ok_or_else(|| bad("This is no chat with one person"))?;
+            let from = &mut state.world.a_hidden_from;
+            Ok(if hidden {
+                from.insert(other)
+            } else {
+                from.remove(&other)
+            })
         })
     }
 }
@@ -1871,6 +1936,14 @@ impl PinChats for MockNetwork {
                 m.pin_seq = seq;
             })
         })
+    }
+
+    fn orders(&self) -> bool {
+        self.has(v::ORDER_PINS)
+    }
+
+    async fn order_pinned(&self, id: &str, chat_ids: &[String], _archived: bool) -> Result<()> {
+        self.pins_in_order(id, chat_ids)
     }
 }
 
@@ -1920,6 +1993,14 @@ impl AutoDelete for MockNetwork {
 
 #[async_trait]
 impl Search for MockNetwork {
+    fn whole(&self) -> bool {
+        self.has(v::WHOLE_SEARCH)
+    }
+
+    fn on_enter(&self) -> bool {
+        self.has(v::SEARCH_ON_ENTER)
+    }
+
     async fn search_chats(&self, id: &str, query: &str) -> Result<Vec<FoundChat>> {
         let query = query.to_lowercase();
         self.read(|state| {
@@ -2511,6 +2592,55 @@ impl Forums for MockNetwork {
             })
         })
     }
+
+    fn manages(&self) -> bool {
+        self.has(v::MANAGE_TOPICS)
+    }
+
+    async fn topic_icons(&self, _id: &str) -> Result<Vec<crm_chat_core::TopicIcon>> {
+        Ok(Self::icons())
+    }
+
+    async fn edit_topic(
+        &self,
+        id: &str,
+        chat_id: &str,
+        topic_id: i32,
+        name: &str,
+        icon: Option<&str>,
+    ) -> Result<()> {
+        self.name_topic(id, chat_id, topic_id, name, icon)
+    }
+
+    async fn set_topic_closed(
+        &self,
+        id: &str,
+        chat_id: &str,
+        topic_id: i32,
+        closed: bool,
+    ) -> Result<()> {
+        self.change_topic(id, chat_id, topic_id, |kept| kept.closed = closed)
+    }
+
+    async fn set_topic_pinned(
+        &self,
+        id: &str,
+        chat_id: &str,
+        topic_id: i32,
+        pinned: bool,
+    ) -> Result<()> {
+        self.change_topic(id, chat_id, topic_id, |kept| kept.pinned = pinned)
+    }
+
+    async fn set_topic_muted(
+        &self,
+        id: &str,
+        chat_id: &str,
+        topic_id: i32,
+        muted: bool,
+    ) -> Result<()> {
+        self.mute_topic(id, chat_id, topic_id, muted)
+    }
 }
 
 /// A chat its owner makes, with nobody else in it.
@@ -2577,6 +2707,10 @@ impl Comments for MockNetwork {
 
 #[async_trait]
 impl Joining for MockNetwork {
+    fn makes_channels(&self) -> bool {
+        true
+    }
+
     async fn membership(&self, id: &str, chat_id: &str) -> Result<Membership> {
         let (key, _) = self.chat(id, chat_id)?;
         self.read(|state| Ok(Self::membership(state.chat(&key)?)))
@@ -2642,7 +2776,28 @@ impl Joining for MockNetwork {
 
     async fn invite_link(&self, id: &str, chat_id: &str) -> Result<String> {
         let (key, _) = self.chat(id, chat_id)?;
-        Ok(format!("https://t.me/+mock-{key}"))
+        self.write(|state| Ok(state.chat_mut(&key)?.main_link()))
+    }
+
+    async fn set_public_name(&self, id: &str, chat_id: &str, name: &str) -> Result<String> {
+        let (key, _) = self.chat(id, chat_id)?;
+        let name = name.trim().trim_start_matches('@').to_owned();
+        self.write(|state| {
+            let taken = |chat: &ChatData| chat.key != key && chat.username == name;
+            if !name.is_empty() && state.world.chats.values().any(taken) {
+                return Err(bad("USERNAME_OCCUPIED"));
+            }
+            let chat = state.chat_mut(&key)?;
+            if chat.owner != A {
+                return Err(bad("CHAT_ADMIN_REQUIRED"));
+            }
+            chat.username.clone_from(&name);
+            Ok(if name.is_empty() {
+                name
+            } else {
+                format!("https://t.me/{name}")
+            })
+        })
     }
 
     async fn create_chat(
@@ -2672,15 +2827,7 @@ impl Joining for MockNetwork {
 
     async fn add_member(&self, id: &str, chat_id: &str, user_id: &str) -> Result<()> {
         let (key, _) = self.chat(id, chat_id)?;
-        let user = user_id.strip_prefix("user:").unwrap_or(user_id).to_owned();
-        self.write(|state| {
-            let chat = state.chat_mut(&key)?;
-            if !chat.members.contains(&user) {
-                chat.members.push(user.clone());
-                chat.users.entry(user).or_default();
-            }
-            Ok(())
-        })
+        self.write(|state| state.put_in(&key, Who::device(id), user_of(user_id)))
     }
 }
 
@@ -2810,6 +2957,15 @@ impl Profiles for MockNetwork {
                     None => chat.description.clone(),
                 },
                 members: chat.members.len() as i32,
+                online: if chat.kind == ChatKind::Group {
+                    state.online_in(chat)
+                } else {
+                    0
+                },
+                badge: chat.room.badge,
+                birthday: chat.room.birthday,
+                note: chat.room.note.clone(),
+                common: crate::rooms::common_count(state, id, chat),
             })
         })
     }

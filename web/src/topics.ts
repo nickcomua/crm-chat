@@ -24,6 +24,7 @@ import {
   type TopicState,
 } from './chatFace'
 import type { Chat } from './generated/core'
+import { isGhost } from './ghost'
 import type { Model } from './main'
 import { Message } from './message'
 import { rowKeys } from './rowKeys'
@@ -43,6 +44,11 @@ export type Steps = {
   readonly openChat: (step: Step, id: string, load?: boolean) => Step
   readonly jumpTo: (step: Step, chatId: string, messageId: string) => Step
   readonly backToList: (step: Step) => Step
+  readonly askEmoji: (
+    step: Step,
+    accountId: string,
+    ids: ReadonlyArray<string>,
+  ) => Step
 }
 
 const SEPARATOR = '~'
@@ -113,27 +119,6 @@ export const inThread = (line: ChatLine, thread: string): ChatLine => {
 export const opensTopics = (model: Model, id: string): boolean =>
   !id.includes(SEPARATOR) &&
   model.faces.some(face => face.id === id && face.forum === true)
-
-/**
- * Ghost mode for a thread: on in the forum, the discussion group, or the
- * channel whose post it is. (Everywhere, or in the thread itself, the
- * caller checks.)
- */
-export const ghostThread = (model: Model, chatId: string): boolean => {
-  if (!chatId.includes(SEPARATOR)) {
-    return false
-  }
-  const parent = model.threads[chatId]?.chatId
-  return (
-    model.settings.ghostChats.includes(baseChatId(chatId)) ||
-    (parent !== undefined && model.settings.ghostChats.includes(parent))
-  )
-}
-
-const ghostIn = (model: Model, chatId: string): boolean =>
-  model.settings.ghost ||
-  model.settings.ghostChats.includes(chatId) ||
-  ghostThread(model, chatId)
 
 // ---------------------------------------------------------------------------
 // Telegram
@@ -412,7 +397,7 @@ const mapTopics = (
 
 /** A topic opened and read here: its unread count goes, as in Telegram. */
 const readTopic = (step: Step, chatId: string, topicId: number): Step =>
-  ghostIn(step.model, topicThreadId(chatId, topicId))
+  isGhost(step.model, topicThreadId(chatId, topicId))
     ? step
     : mapTopics(step, chatId, topics =>
         topics.map(topic =>
@@ -520,7 +505,7 @@ const topicMessage = (
   const id = topicThreadId(chatId, topicId)
   const read =
     line.mine ||
-    (Option.contains(model.maybeOpenChatId, id) && !ghostIn(model, id))
+    (Option.contains(model.maybeOpenChatId, id) && !isGhost(model, id))
   return mapTopics(step, chatId, topics =>
     sortTopics(
       topics.map(item =>
@@ -755,6 +740,18 @@ export const rowTopicName = (
 // Updates
 
 /** The update handlers for topics and comments (main.ts spreads them in). */
+/** Asks for the pictures of the topics' icons. */
+const askIcons = (
+  $: Step,
+  steps: Steps,
+  topics: ReadonlyArray<ForumTopic>,
+): Step =>
+  steps.askEmoji(
+    $,
+    $.model.selectedAccountId,
+    topics.flatMap(topic => (topic.emoji === undefined ? [] : [topic.emoji])),
+  )
+
 export const topicUpdates = (steps: Steps) => ({
   ClickedTopic: ($: Step, { chatId, topicId }: Of<'ClickedTopic'>): Step => {
     const topic = $.model.topics[chatId]?.topics.find(
@@ -777,7 +774,7 @@ export const topicUpdates = (steps: Steps) => ({
     { chatId, topics, total, next, more }: Of<'LoadedTopics'>,
   ): Step => {
     const current = $.model.topics[chatId]
-    return $.evolve({
+    return askIcons($, steps, topics).evolve({
       topics: lists => ({
         ...lists,
         [chatId]: {
@@ -842,7 +839,7 @@ export const topicUpdates = (steps: Steps) => ({
   },
   LoadedTopic: ($: Step, { chatId, topic }: Of<'LoadedTopic'>): Step =>
     mapTopics(
-      $.evolve({
+      askIcons($, steps, [topic]).evolve({
         threads: threads => withTopicThreads(threads, chatId, [topic]),
       }),
       chatId,

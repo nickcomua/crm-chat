@@ -108,6 +108,13 @@ pub struct Message {
     /// "Checklist"); `text` is what it says besides, or the name again.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub unshown: Option<String>,
+    /// How many saw a channel's post; absent where the network does not
+    /// count.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub views: Option<i32>,
+    /// Who wrote a channel's post, where the channel says so.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub author: Option<String>,
 }
 
 /// A message's author. `id` is `user:<id>` or `chat:<id>`; `name` is filled

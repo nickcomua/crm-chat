@@ -17,9 +17,10 @@
 use std::sync::Mutex;
 use std::time::Duration;
 
-use crm_chat_core::{NoticeGroup, PushAddress};
+use crm_chat_core::{NoticeGroup, PushAddress, SendOptions};
 use crm_chat_network::notices::{self, Shown};
 use crm_chat_network::{Network, Result};
+use crm_chat_share::ghost::Rules;
 
 /// The longest a woken account gets to catch up before it is asked.
 pub(crate) const CATCH_UP: Duration = Duration::from_secs(8);
@@ -96,23 +97,39 @@ pub(crate) async fn unread_since(
     Ok(unread)
 }
 
-/// Reply from a chat's notification; its notification comes down.
+/// Reply from a chat's notification; its notification comes down. In a chat
+/// in `ghost` mode the text goes and nothing is marked read.
 pub(crate) async fn replied(
     network: &dyn Network,
     account: &str,
     chat_id: &str,
     text: &str,
+    ghost: &Rules,
 ) -> Result<()> {
     network.restore().await?;
-    network.reply_from_notice(account, chat_id, text).await?;
+    if ghost.hold(chat_id) {
+        network
+            .send_message(account, chat_id, text, None, &SendOptions::default())
+            .await?;
+    } else {
+        network.reply_from_notice(account, chat_id, text).await?;
+    }
     shown_mut(|shown| shown.dismiss(account, chat_id));
     Ok(())
 }
 
-/// Mark read from a chat's notification; its notification comes down.
-pub(crate) async fn read(network: &dyn Network, account: &str, chat_id: &str) -> Result<()> {
-    network.restore().await?;
-    network.read_from_notice(account, chat_id).await?;
+/// Mark read from a chat's notification; its notification comes down, and in
+/// `ghost` mode that is all.
+pub(crate) async fn read(
+    network: &dyn Network,
+    account: &str,
+    chat_id: &str,
+    ghost: &Rules,
+) -> Result<()> {
+    if !ghost.hold(chat_id) {
+        network.restore().await?;
+        network.read_from_notice(account, chat_id).await?;
+    }
     shown_mut(|shown| shown.dismiss(account, chat_id));
     Ok(())
 }
@@ -132,7 +149,9 @@ mod tests {
 
     use crm_chat_network::testing::Bare;
 
-    use super::{read, shown, unread_since, woke};
+    use crm_chat_share::ghost::Rules;
+
+    use super::{read, replied, shown, unread_since, woke};
 
     #[test]
     fn a_chat_with_nothing_new_since_the_app_was_open_is_not_shown_but_stays_up() {
@@ -175,7 +194,7 @@ mod tests {
                     .map(|group| group.notices[0].text.clone()),
                 Some("hello".into())
             );
-            read(&network, "notifier-a", "notifier-a:1")
+            read(&network, "notifier-a", "notifier-a:1", &Rules::default())
                 .await
                 .expect("read");
             let up = shown();
@@ -188,6 +207,34 @@ mod tests {
                 .expect("woke");
             assert_eq!(groups.len(), 1);
             assert!(shown().for_chat("notifier-a:2").is_some());
+        });
+    }
+
+    #[test]
+    fn a_notification_in_ghost_mode_marks_nothing_read() {
+        let network = Bare::default();
+        let ghost = Rules {
+            on: vec!["notifier-g:1".into()],
+            ..Rules::default()
+        };
+        network.receive("notifier-g:1", "hello");
+        network.receive("notifier-g:2", "there");
+        tauri::async_runtime::block_on(async {
+            for chat in ["notifier-g:1", "notifier-g:2"] {
+                woke(&network, "notifier-g", Duration::from_secs(1))
+                    .await
+                    .expect("woke");
+                replied(&network, "notifier-g", chat, "yes", &ghost)
+                    .await
+                    .expect("replied");
+                assert!(shown().for_chat(chat).is_none(), "{chat} comes down");
+            }
+            assert_eq!(network.unread("notifier-g:1"), 1);
+            assert_eq!(network.unread("notifier-g:2"), 0);
+            read(&network, "notifier-g", "notifier-g:1", &ghost)
+                .await
+                .expect("read");
+            assert_eq!(network.unread("notifier-g:1"), 1);
         });
     }
 }

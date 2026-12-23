@@ -260,6 +260,7 @@ async fn world(network: &MockNetwork, op: &str, body: Value) -> Result<Value> {
     if let Some(answer) = crate::carriage::world_op(network, op, &body)
         .or_else(|| crate::groups::world_op(network, op, &body))
         .or_else(|| crate::service::world_op(network, op, &body))
+        .or_else(|| crate::rooms::world_op(network, op, &body))
     {
         return answer;
     }
@@ -478,6 +479,18 @@ async fn world(network: &MockNetwork, op: &str, body: Value) -> Result<Value> {
             network.write(|state| {
                 state.rt.refuses_at_once = at_once;
                 state.rt.refusals = std::iter::repeat_n(error, times).collect();
+                Ok(())
+            })?;
+            json!({})
+        }
+        // A's next `times` sends take `seconds` to reach the network.
+        "slow_send" => {
+            let times: usize = arg_or(&body, "times", 1)?;
+            let seconds: f64 = arg(&body, "seconds")?;
+            let slow = Duration::try_from_secs_f64(seconds)
+                .map_err(|error| Error::new(error.to_string()))?;
+            network.write(|state| {
+                state.rt.slow_sends = std::iter::repeat_n(slow, times).collect();
                 Ok(())
             })?;
             json!({})

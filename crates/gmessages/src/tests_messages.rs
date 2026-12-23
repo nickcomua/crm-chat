@@ -56,7 +56,10 @@ async fn a_failed_message_says_why_and_goes_again_as_what_it_was() {
     // Nothing to try again.
     setup.fake.text(failed("m3", 4, 13));
     let shown = one(&setup, "m3", |m| m.sending.is_some()).await;
-    assert!(matches!(shown.sending, Some(Sending::Failed { retry: false, .. })));
+    assert!(matches!(
+        shown.sending,
+        Some(Sending::Failed { retry: false, .. })
+    ));
 }
 
 #[tokio::test]
@@ -88,7 +91,8 @@ async fn a_changed_message_stays_in_its_place_and_is_acted_on_by_its_newest_id()
 async fn a_contact_that_comes_is_read_and_shown_as_one() {
     let fake = Fake::start().await;
     fake.have(with_ann("7"));
-    let card = b"BEGIN:VCARD\r\nVERSION:2.1\r\nFN:Bob Baker\r\nTEL;CELL:+1 555 0103\r\nEND:VCARD\r\n";
+    let card =
+        b"BEGIN:VCARD\r\nVERSION:2.1\r\nFN:Bob Baker\r\nTEL;CELL:+1 555 0103\r\nEND:VCARD\r\n";
     let (sealed, key) = crypto::seal_file(card).unwrap();
     fake.has_file("f1", sealed);
     let setup = Setup::paired(fake).await;
@@ -139,5 +143,8 @@ async fn a_link_comes_with_its_card() {
     });
     setup.fake.text(message);
     let card = one(&setup, "m1", |_| true).await.link_preview.unwrap();
-    assert_eq!((card.title.as_str(), card.site.as_str()), ("An example", "example.org"));
+    assert_eq!(
+        (card.title.as_str(), card.site.as_str()),
+        ("An example", "example.org")
+    );
 }

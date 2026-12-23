@@ -7,6 +7,7 @@ import { type ActivityKind, ChatActivity } from './activity'
 import { Carriage, Closed } from './carriageSchema'
 import {
   BackfillStatus,
+  Badge,
   BigEmoji,
   type ChatLine,
   Connection,
@@ -367,6 +368,8 @@ export const TdMessage = Schema.Struct({
   carriage: Schema.optional(Carriage),
   service: Schema.optional(ServiceEvent),
   unshown: Schema.optional(Schema.String),
+  views: Schema.optional(Schema.Number),
+  author: Schema.optional(Schema.String),
 })
 export type TdMessage = typeof TdMessage.Type
 
@@ -426,6 +429,8 @@ export const lineFrom = (message: TdMessage): ChatLine => ({
   ...(message.carriage === undefined ? {} : { carriage: message.carriage }),
   ...(message.service === undefined ? {} : { service: message.service }),
   ...(message.unshown === undefined ? {} : { unshown: message.unshown }),
+  ...(message.views === undefined ? {} : { views: message.views }),
+  ...(message.author === undefined ? {} : { author: message.author }),
 })
 
 /**
@@ -1805,6 +1810,30 @@ const liveEvent = (value: unknown): Array<LiveEvent> => {
         typeof value['messageId'] === 'string'
         ? [LiveEvent.WasEdited({ chatId, messageId: value['messageId'] })]
         : []
+    case 'Headcount':
+      return typeof chatId === 'string' && typeof value['online'] === 'number'
+        ? [
+            LiveEvent.Headcount({
+              chatId,
+              online: value['online'],
+              ...(typeof value['members'] === 'number'
+                ? { members: value['members'] }
+                : {}),
+            }),
+          ]
+        : []
+    case 'Views':
+      return typeof chatId === 'string' &&
+        typeof value['messageId'] === 'string' &&
+        typeof value['views'] === 'number'
+        ? [
+            LiveEvent.Views({
+              chatId,
+              messageId: value['messageId'],
+              views: value['views'],
+            }),
+          ]
+        : []
     case 'Reactions': {
       const reactions = Schema.decodeUnknownOption(Schema.Array(Reaction))(
         value['reactions'],
@@ -2051,6 +2080,7 @@ const decodeActivity = Schema.decodeUnknownOption(ChatActivity)
 
 const isCarriage = Schema.is(Carriage)
 const isClosed = Schema.is(Closed)
+const isBadge = Schema.is(Badge)
 const isSimCard = Schema.is(SimCard)
 
 export const decodeFace = (value: unknown): Array<StoredFace> => {
@@ -2072,6 +2102,7 @@ export const decodeFace = (value: unknown): Array<StoredFace> => {
   const order = value['order']
   const carriage = value['carriage']
   const closed = value['closed']
+  const badge = value['badge']
   const sim = value['sim']
   return [
     {
@@ -2120,6 +2151,7 @@ export const decodeFace = (value: unknown): Array<StoredFace> => {
         : {}),
       ...(isCarriage(carriage) ? { carriage } : {}),
       ...(isClosed(closed) ? { closed } : {}),
+      ...(isBadge(badge) ? { badge } : {}),
       ...(isSimCard(sim) ? { sim } : {}),
       ...(typeof value['readOutbox'] === 'string'
         ? { readOutbox: value['readOutbox'] }

@@ -18,6 +18,7 @@ pub const COMMANDS: &[&str] = &[
     "set_role",
     "set_refused",
     "set_slow_mode",
+    "hide_online",
     // The account's settings (`settings.rs`).
     "devices",
     "end_device",
@@ -56,6 +57,40 @@ pub const COMMANDS: &[&str] = &[
     // Voice messages as text (`speech.rs`).
     "transcribe",
     "speech_allowance",
+    "create_chat",
+    "add_member",
+    "create_topic",
+    "group_rules",
+    "members",
+    "own_role",
+    "set_title",
+    "edit_rule",
+    "set_description",
+    "set_public_name",
+    "invite_links",
+    "make_link",
+    "change_link",
+    "end_link",
+    "join_asks",
+    "answer_ask",
+    "set_tag",
+    "admin_log",
+    "clear_rule",
+    "clear_history",
+    "folder_rules",
+    "save_folder",
+    "delete_folder",
+    "order_folders",
+    "folder_link",
+    "common_groups",
+    "similar_channels",
+    "set_note",
+    "order_pinned",
+    "topic_icons",
+    "edit_topic",
+    "set_topic_closed",
+    "set_topic_pinned",
+    "set_topic_muted",
 ];
 
 /// The page's arguments.
@@ -237,6 +272,11 @@ async fn call(n: &dyn Network, command: &str, a: &Args<'_>) -> Result<Value> {
                 .set_chat_theme(&a.id()?, &a.chat()?, a.opt::<String>("theme")?.as_deref())
                 .await?,
         ),
+        "hide_online" => json(
+            has(n.online_status(), v::HIDE_ONLINE)?
+                .hide_online(&a.id()?, &a.chat()?, a.req("hidden")?)
+                .await?,
+        ),
         "transcribe" => json(
             has(n.speech(), v::SPEECH_TO_TEXT)?
                 .transcribe(&a.id()?, &a.chat()?, &a.text("messageId")?)
@@ -245,6 +285,195 @@ async fn call(n: &dyn Network, command: &str, a: &Args<'_>) -> Result<Value> {
         "speech_allowance" => json(
             has(n.speech(), v::SPEECH_TO_TEXT)?
                 .speech_allowance(&a.id()?)
+                .await?,
+        ),
+        "create_chat" => json(
+            has(n.joining(), v::JOIN)?
+                .create_chat(
+                    &a.id()?,
+                    &a.text("title")?,
+                    &a.opt::<String>("description")?.unwrap_or_default(),
+                    a.opt("channel")?.unwrap_or(false),
+                )
+                .await?,
+        ),
+        "add_member" => json(
+            has(n.joining(), v::JOIN)?
+                .add_member(&a.id()?, &a.chat()?, &a.text("userId")?)
+                .await?,
+        ),
+        "create_topic" => json(
+            has(n.forums(), v::FORUMS)?
+                .create_topic(&a.id()?, &a.chat()?, &a.text("name")?)
+                .await?,
+        ),
+        "group_rules" => json(
+            has(n.moderation(), v::MODERATION)?
+                .group_rules(&a.id()?, &a.chat()?)
+                .await?,
+        ),
+        "members" => json(
+            has(n.members_of(), v::MEMBERS)?
+                .members(
+                    &a.id()?,
+                    &a.chat()?,
+                    a.opt("filter")?.unwrap_or_default(),
+                    &a.opt::<String>("query")?.unwrap_or_default(),
+                    a.opt::<String>("next")?.as_deref(),
+                )
+                .await?,
+        ),
+        "own_role" => json(
+            has(n.members_of(), v::MEMBERS)?
+                .own_role(&a.id()?, &a.chat()?)
+                .await?,
+        ),
+        "set_title" => json(
+            has(n.edit_chat(), v::EDIT_CHAT)?
+                .set_title(&a.id()?, &a.chat()?, &a.text("title")?)
+                .await?,
+        ),
+        "edit_rule" => json(
+            has(n.edit_chat(), v::EDIT_CHAT)?
+                .edit_rule(&a.id()?, &a.chat()?)
+                .await?,
+        ),
+        "set_description" => json(
+            has(n.profiles(), v::PROFILE)?
+                .set_description(&a.id()?, &a.chat()?, &a.text("text")?)
+                .await?,
+        ),
+        "set_public_name" => json(
+            has(n.joining(), v::JOIN)?
+                .set_public_name(&a.id()?, &a.chat()?, &a.text("name")?)
+                .await?,
+        ),
+        "invite_links" => json(
+            has(n.invites(), v::INVITE_LINKS)?
+                .invite_links(&a.id()?, &a.chat()?)
+                .await?,
+        ),
+        "make_link" => json(
+            has(n.invites(), v::INVITE_LINKS)?
+                .make_link(&a.id()?, &a.chat()?, &a.req("rules")?)
+                .await?,
+        ),
+        "change_link" => json(
+            has(n.invites(), v::INVITE_LINKS)?
+                .change_link(&a.id()?, &a.chat()?, &a.text("link")?, &a.req("rules")?)
+                .await?,
+        ),
+        "end_link" => json(
+            has(n.invites(), v::INVITE_LINKS)?
+                .end_link(&a.id()?, &a.chat()?, &a.text("link")?)
+                .await?,
+        ),
+        "join_asks" => json(
+            has(n.invites(), v::INVITE_LINKS)?
+                .join_asks(&a.id()?, &a.chat()?)
+                .await?,
+        ),
+        "answer_ask" => json(
+            has(n.invites(), v::INVITE_LINKS)?
+                .answer_ask(&a.id()?, &a.chat()?, &a.text("user")?, a.req("accept")?)
+                .await?,
+        ),
+        "set_tag" => json(
+            has(n.moderation(), v::MODERATION)?
+                .set_tag(&a.id()?, &a.chat()?, &a.text("user")?, &a.text("tag")?)
+                .await?,
+        ),
+        "admin_log" => json(
+            has(n.moderation(), v::MODERATION)?
+                .admin_log(&a.id()?, &a.chat()?, a.opt::<String>("next")?.as_deref())
+                .await?,
+        ),
+        "clear_rule" => json(
+            has(n.clears_history(), v::CLEAR_HISTORY)?
+                .clear_rule(&a.id()?, &a.chat()?)
+                .await?,
+        ),
+        "clear_history" => json(
+            has(n.clears_history(), v::CLEAR_HISTORY)?
+                .clear_history(
+                    &a.id()?,
+                    &a.chat()?,
+                    a.req("from")?,
+                    a.req("to")?,
+                    a.req("everyone")?,
+                )
+                .await?,
+        ),
+        "folder_rules" => json(
+            has(n.edit_folders(), v::EDIT_FOLDERS)?
+                .folder_rules(&a.id()?, a.req("folder")?)
+                .await?,
+        ),
+        "save_folder" => json(
+            has(n.edit_folders(), v::EDIT_FOLDERS)?
+                .save_folder(&a.id()?, a.opt("folder")?, &a.req("rules")?)
+                .await?,
+        ),
+        "delete_folder" => json(
+            has(n.edit_folders(), v::EDIT_FOLDERS)?
+                .delete_folder(&a.id()?, a.req("folder")?)
+                .await?,
+        ),
+        "order_folders" => json(
+            has(n.edit_folders(), v::EDIT_FOLDERS)?
+                .order_folders(&a.id()?, &a.req::<Vec<_>>("folders")?)
+                .await?,
+        ),
+        "folder_link" => json(
+            has(n.edit_folders(), v::EDIT_FOLDERS)?
+                .folder_link(&a.id()?, a.req("folder")?)
+                .await?,
+        ),
+        "common_groups" => json(
+            has(n.related(), v::RELATED)?
+                .common_groups(&a.id()?, &a.chat()?, a.opt::<String>("next")?.as_deref())
+                .await?,
+        ),
+        "similar_channels" => json(
+            has(n.related(), v::RELATED)?
+                .similar_channels(&a.id()?, &a.chat()?)
+                .await?,
+        ),
+        "set_note" => json(
+            has(n.related(), v::RELATED)?
+                .set_note(&a.id()?, &a.chat()?, &a.text("text")?)
+                .await?,
+        ),
+        "order_pinned" => json(
+            has(n.pin_chats(), v::PIN_CHATS)?
+                .order_pinned(&a.id()?, &a.req::<Vec<_>>("chatIds")?, a.req("archived")?)
+                .await?,
+        ),
+        "topic_icons" => json(has(n.forums(), v::FORUMS)?.topic_icons(&a.id()?).await?),
+        "edit_topic" => json(
+            has(n.forums(), v::FORUMS)?
+                .edit_topic(
+                    &a.id()?,
+                    &a.chat()?,
+                    a.req("topicId")?,
+                    &a.text("name")?,
+                    a.opt::<String>("icon")?.as_deref(),
+                )
+                .await?,
+        ),
+        "set_topic_closed" => json(
+            has(n.forums(), v::FORUMS)?
+                .set_topic_closed(&a.id()?, &a.chat()?, a.req("topicId")?, a.req("closed")?)
+                .await?,
+        ),
+        "set_topic_pinned" => json(
+            has(n.forums(), v::FORUMS)?
+                .set_topic_pinned(&a.id()?, &a.chat()?, a.req("topicId")?, a.req("pinned")?)
+                .await?,
+        ),
+        "set_topic_muted" => json(
+            has(n.forums(), v::FORUMS)?
+                .set_topic_muted(&a.id()?, &a.chat()?, a.req("topicId")?, a.req("muted")?)
                 .await?,
         ),
         _ => Err(Error::new(format!("no such network command: {command}"))),
@@ -263,15 +492,25 @@ mod tests {
     #[tokio::test]
     async fn every_command_is_answered() {
         let network = Everything::default();
-        let given = args(serde_json::json!({
+        let mut given = args(serde_json::json!({
             "id": "a", "chatId": "a:b", "messageId": "1", "role": {"_tag": "Member"}, "refused": [], "seconds": 0, "device": "d", "days": 7, "user": "u",
             "change": {"_tag": "Username", "username": "x", "new": ""},
             "key": "photo", "rule": {"audience": "nobody"}, "clear": {},
             "list": {"proxies": []}, "url": "", "password": "", "email": "",
             "proxy": {"kind": "http", "server": "192.0.2.1", "port": 1},
-            "code": "", "passkey": "p", "server": "proxy.example.org",
+            "code": "", "passkey": "p", "server": "proxy.example.org", "hidden": true,
+            "title": "t", "name": "n", "text": "", "link": "", "tag": "", "userId": "u",
+            "rules": {}, "accept": true, "to": 0, "everyone": false, "folder": 1,
+            "folders": [1], "chatIds": ["a:b"], "archived": false, "topicId": 1,
+            "closed": true, "pinned": true, "muted": true,
         }));
         for command in COMMANDS {
+            // A day to one command, a page's mark to the other.
+            if *command == "clear_history" {
+                given.insert("from".into(), 0.into());
+            } else {
+                given.remove("from");
+            }
             let answer = answer(&network, command, &given).await.expect(command);
             if let Err(error) = answer {
                 let text = error.to_string();

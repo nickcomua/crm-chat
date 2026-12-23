@@ -98,6 +98,14 @@ pub fn chat(row: &mut Chat, conversation: &Value, me: &str, others: &[String]) {
         "asks": conversation["trusted"] == false,
         "closed": conversation["read_only"] == true,
     });
+    let people: Vec<&str> = list_of(conversation, "participants")
+        .iter()
+        .map(|one| text_of(one, "user_id"))
+        .filter(|id| !id.is_empty())
+        .collect();
+    if !people.is_empty() {
+        row.extra["people"] = json!(people);
+    }
 }
 
 /// The words of a message, with X's short links written out and the link to

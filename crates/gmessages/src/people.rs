@@ -346,13 +346,17 @@ impl Phone {
             let mut person = one.clone().person(with.get(&one.user));
             if contact {
                 person.relation = Relation::Friend;
-                let all = numbers.get(&one.contact).filter(|_| !one.contact.is_empty());
+                let all = numbers
+                    .get(&one.contact)
+                    .filter(|_| !one.contact.is_empty());
                 person.phones = all.cloned().unwrap_or_else(|| vec![by.clone()]);
             }
             ContactMatch { by, person }
         };
         let contacts = people.iter().map(|one| of(one, true));
-        Ok(contacts.chain(met.iter().map(|one| of(one, false))).collect())
+        Ok(contacts
+            .chain(met.iter().map(|one| of(one, false)))
+            .collect())
     }
 
     /// Among the phone's contacts, and a number as it was typed.

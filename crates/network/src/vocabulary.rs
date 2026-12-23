@@ -27,6 +27,8 @@
 //! | `markUnread` | [`MarkUnread`](crate::MarkUnread) | yes |
 //! | `autoDelete` | [`AutoDelete`](crate::AutoDelete) | yes |
 //! | `search` | [`Search`](crate::Search) | yes |
+//! | `wholeSearch` | [`Search::whole`](crate::Search::whole) | yes |
+//! | `searchOnEnter` | [`Search::on_enter`](crate::Search::on_enter) | yes |
 //! | `jump` | [`Jump`](crate::Jump) | |
 //! | `polls` | [`Polls`](crate::Polls) | yes |
 //! | `quizzes` | [`Polls::quizzes`](crate::Polls::quizzes) | |
@@ -42,6 +44,7 @@
 //! | `comments` | [`Comments`](crate::Comments) | |
 //! | `join` | [`Joining`](crate::Joining) | |
 //! | `groupAdmin` | [`GroupAdmin`](crate::GroupAdmin) | yes |
+//! | `groupMembers` | [`GroupMembers`](crate::GroupMembers) | yes |
 //! | `profile` | [`Profiles`](crate::Profiles) | yes |
 //! | `savedMessages` | [`SavedMessages`](crate::SavedMessages) | yes |
 //! | `savedTopics` | [`SavedTopics`](crate::SavedTopics) | yes |
@@ -66,6 +69,15 @@
 //! | `speechToText` | [`SpeechToText`](crate::SpeechToText) | yes |
 //! | `writeRules` | [`WriteRules`](crate::WriteRules) | yes |
 //! | `moderation` | [`Moderation`](crate::Moderation) | yes |
+//! | `newChannel` | [`Joining::makes_channels`](crate::Joining::makes_channels) | yes |
+//! | `members` | [`Members`](crate::Members) | yes |
+//! | `editChat` | [`EditChat`](crate::EditChat) | yes |
+//! | `inviteLinks` | [`InviteLinks`](crate::InviteLinks) | yes |
+//! | `clearHistory` | [`ClearHistory`](crate::ClearHistory) | yes |
+//! | `editFolders` | [`EditFolders`](crate::EditFolders) | yes |
+//! | `related` | [`Related`](crate::Related) | yes |
+//! | `orderPins` | [`PinChats::orders`](crate::PinChats::orders) | yes |
+//! | `manageTopics` | [`Forums::manages`](crate::Forums::manages) | yes |
 //! | `stories` | [`Stories`](crate::Stories) | yes |
 //! | `posts` | [`Posts`](crate::Posts) | yes |
 //! | `devices` | [`Devices`](crate::Devices) | yes |
@@ -153,6 +165,8 @@ pub const MUTE: &str = "mute";
 pub const MARK_UNREAD: &str = "markUnread";
 pub const AUTO_DELETE: &str = "autoDelete";
 pub const SEARCH: &str = "search";
+pub const WHOLE_SEARCH: &str = "wholeSearch";
+pub const SEARCH_ON_ENTER: &str = "searchOnEnter";
 pub const JUMP: &str = "jump";
 pub const POLLS: &str = "polls";
 pub const QUIZZES: &str = "quizzes";
@@ -186,12 +200,22 @@ pub const MATCH_CONTACTS: &str = "matchContacts";
 pub const PROFILE_PHOTOS: &str = "profilePhotos";
 pub const OWN_PHOTOS: &str = "ownPhotos";
 pub const OWN_BIO: &str = "ownBio";
+pub const GROUP_MEMBERS: &str = "groupMembers";
 pub const CARRIER_TEXTS: &str = "carrierTexts";
 pub const SIM_CARDS: &str = "simCards";
 pub const PHONE_BOOK: &str = "phoneBook";
 pub const SPEECH_TO_TEXT: &str = "speechToText";
 pub const WRITE_RULES: &str = "writeRules";
 pub const MODERATION: &str = "moderation";
+pub const NEW_CHANNEL: &str = "newChannel";
+pub const MEMBERS: &str = "members";
+pub const EDIT_CHAT: &str = "editChat";
+pub const INVITE_LINKS: &str = "inviteLinks";
+pub const CLEAR_HISTORY: &str = "clearHistory";
+pub const EDIT_FOLDERS: &str = "editFolders";
+pub const RELATED: &str = "related";
+pub const ORDER_PINS: &str = "orderPins";
+pub const MANAGE_TOPICS: &str = "manageTopics";
 pub const STORIES: &str = "stories";
 pub const POSTS: &str = "posts";
 pub const DEVICES: &str = "devices";
@@ -208,6 +232,7 @@ pub const CHAT_THEMES: &str = "chatThemes";
 pub const SILENT: &str = "silent";
 pub const SERVICE_LINES: &str = "serviceLines";
 pub const GHOST: &str = "ghost";
+pub const HIDE_ONLINE: &str = "hideOnline";
 pub const PHOTOS: &str = "photos";
 pub const FILES: &str = "files";
 pub const VOICE: &str = "voice";
@@ -299,6 +324,8 @@ pub const ALL: &[&str] = &[
     MARK_UNREAD,
     AUTO_DELETE,
     SEARCH,
+    WHOLE_SEARCH,
+    SEARCH_ON_ENTER,
     JUMP,
     POLLS,
     QUIZZES,
@@ -332,12 +359,22 @@ pub const ALL: &[&str] = &[
     PROFILE_PHOTOS,
     OWN_PHOTOS,
     OWN_BIO,
+    GROUP_MEMBERS,
     CARRIER_TEXTS,
     SIM_CARDS,
     PHONE_BOOK,
     SPEECH_TO_TEXT,
     WRITE_RULES,
     MODERATION,
+    NEW_CHANNEL,
+    MEMBERS,
+    EDIT_CHAT,
+    INVITE_LINKS,
+    CLEAR_HISTORY,
+    EDIT_FOLDERS,
+    RELATED,
+    ORDER_PINS,
+    MANAGE_TOPICS,
     STORIES,
     POSTS,
     DEVICES,
@@ -354,6 +391,7 @@ pub const ALL: &[&str] = &[
     SILENT,
     SERVICE_LINES,
     GHOST,
+    HIDE_ONLINE,
     PHOTOS,
     FILES,
     VOICE,
@@ -402,8 +440,12 @@ pub const PAGE_FEATURES: &[&str] = &[
     AUTO_DELETE,
     FIRST_MESSAGE,
     GHOST,
+    HIDE_ONLINE,
+    PRESENCE,
     KEPT,
     SEARCH,
+    WHOLE_SEARCH,
+    SEARCH_ON_ENTER,
     PROFILE,
     SAVED_TOPICS,
     REQUESTS,
@@ -414,12 +456,22 @@ pub const PAGE_FEATURES: &[&str] = &[
     PROFILE_PHOTOS,
     OWN_PHOTOS,
     OWN_BIO,
+    GROUP_MEMBERS,
     CARRIER_TEXTS,
     SIM_CARDS,
     PHONE_BOOK,
     SPEECH_TO_TEXT,
     WRITE_RULES,
     MODERATION,
+    NEW_CHANNEL,
+    MEMBERS,
+    EDIT_CHAT,
+    INVITE_LINKS,
+    CLEAR_HISTORY,
+    EDIT_FOLDERS,
+    RELATED,
+    ORDER_PINS,
+    MANAGE_TOPICS,
     STORIES,
     POSTS,
     RESEND,
@@ -466,6 +518,14 @@ impl Capabilities {
             (MARK_UNREAD, network.mark_unread().is_some()),
             (AUTO_DELETE, network.auto_delete().is_some()),
             (SEARCH, network.search().is_some()),
+            (
+                WHOLE_SEARCH,
+                network.search().is_some_and(|search| search.whole()),
+            ),
+            (
+                SEARCH_ON_ENTER,
+                network.search().is_some_and(|search| search.on_enter()),
+            ),
             (JUMP, network.jump().is_some()),
             (POLLS, network.polls().is_some()),
             (QUIZZES, network.polls().is_some_and(|p| p.quizzes())),
@@ -504,12 +564,33 @@ impl Capabilities {
             (PROFILE_PHOTOS, network.photos_of().is_some()),
             (OWN_PHOTOS, network.own_photos().is_some()),
             (OWN_BIO, network.bio().is_some()),
+            (GROUP_MEMBERS, network.member_lists().is_some()),
             (CARRIER_TEXTS, network.carrier_text().is_some()),
             (SIM_CARDS, network.sims().is_some()),
             (PHONE_BOOK, network.address_book().is_some()),
             (SPEECH_TO_TEXT, network.speech().is_some()),
             (WRITE_RULES, network.write_rules().is_some()),
             (MODERATION, network.moderation().is_some()),
+            (
+                NEW_CHANNEL,
+                network
+                    .joining()
+                    .is_some_and(|joining| joining.makes_channels()),
+            ),
+            (MEMBERS, network.members_of().is_some()),
+            (EDIT_CHAT, network.edit_chat().is_some()),
+            (INVITE_LINKS, network.invites().is_some()),
+            (CLEAR_HISTORY, network.clears_history().is_some()),
+            (EDIT_FOLDERS, network.edit_folders().is_some()),
+            (RELATED, network.related().is_some()),
+            (
+                ORDER_PINS,
+                network.pin_chats().is_some_and(|pins| pins.orders()),
+            ),
+            (
+                MANAGE_TOPICS,
+                network.forums().is_some_and(|forums| forums.manages()),
+            ),
             (STORIES, network.story_feed().is_some()),
             (POSTS, network.posts_of().is_some()),
             (DEVICES, network.device_list().is_some()),
@@ -526,6 +607,12 @@ impl Capabilities {
             (SILENT, network.sends_silently()),
             (SERVICE_LINES, network.tells_service()),
             (GHOST, network.ghost()),
+            (
+                HIDE_ONLINE,
+                network
+                    .online_status()
+                    .is_some_and(|online| online.hides_online()),
+            ),
             (PHOTOS, sendable.contains(&MediaKind::Photo)),
             (FILES, sendable.contains(&MediaKind::Document)),
             (VOICE, sendable.contains(&MediaKind::Voice)),
@@ -641,10 +728,10 @@ mod tests {
         let capabilities = Capabilities::of(&Bare::default());
         assert_eq!(
             capabilities.names().collect::<Vec<_>>(),
-            ["files", "loginQr", "photos"]
+            ["files", "ghost", "loginQr", "photos"]
         );
         // The trait's own: a network that takes neither says so.
-        assert_eq!(capabilities.page_features(), ["photos", "files"]);
+        assert_eq!(capabilities.page_features(), ["photos", "files", "ghost"]);
     }
 
     #[test]

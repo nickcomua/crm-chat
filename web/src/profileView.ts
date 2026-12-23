@@ -15,31 +15,36 @@ import { alsoOn } from './addressBookView'
 import {
   type ChatLine,
   type Entity,
-  Presence,
   type SharedTab,
   durationLabel,
-  presenceLabel,
+  faceFor,
 } from './chatFace'
 import { chatKeyButton } from './chatKey'
 import { exportButton } from './export'
 import type { Chat } from './generated/core'
+import { ghostSection } from './ghostView'
 import { closeIcon, showInChatIcon } from './icons'
 import { chatThemeRow } from './look'
 import { type Model, loadedFile } from './main'
 import { avatar, file, gridPicture, listen, stillOf } from './mediaView'
+import { membersTab } from './membersView'
 import { Message } from './message'
 import { accountOfChat, canInChat } from './networks'
 import { previewText } from './overlays'
 import { chatPhotosOn } from './ownPhotos'
 import { profilePerson } from './peopleView'
+import { personStatus } from './presence'
 import { bioOf, bioRow } from './profileBio'
 import { emojiText, veiled } from './richText'
+import { headcount } from './rooms'
+import { nameBadge, personFacts, profileRooms } from './roomsView'
 import { shortcutButton } from './shareIn'
 import { SIDE_SCROLL } from './sideScroll'
 import { PRESS_WHOLE, postsGrid } from './storiesView'
 
 /** Each tab's name, as Telegram's profile says it. */
 const TAB_LABELS: Readonly<Record<SharedTab, string>> = {
+  members: 'Members',
   chats: 'Chats',
   messages: 'Messages',
   media: 'Media',
@@ -62,6 +67,7 @@ const SHARED_TABS: ReadonlyArray<SharedTab> = [
 
 /** What a tab says when it has nothing. */
 const EMPTY: Readonly<Record<SharedTab, string>> = {
+  members: 'No members',
   chats: 'No saved messages from other chats',
   messages: 'No messages saved from here',
   media: 'No photos or videos here yet',
@@ -73,8 +79,8 @@ const EMPTY: Readonly<Record<SharedTab, string>> = {
   posts: 'No posts yet',
 }
 
-/** The tabs a chat's profile has: Chats in Saved Messages, then the shared
- *  media tabs the network counts something in (and the one open), where it
+/** The tabs a chat's profile has: Chats in Saved Messages, a group's
+ *  Members, then the shared media tabs the network counts something in (and the one open), where it
  *  lists them at all. */
 export const profileTabs = (
   model: Model,
@@ -93,8 +99,12 @@ export const profileTabs = (
     chat.kind === 'Dialog' && canInChat(model, chat.id, 'posts')
       ? ['posts']
       : []
+  const members: ReadonlyArray<SharedTab> =
+    chat.kind === 'Group' && canInChat(model, chat.id, 'groupMembers')
+      ? ['members']
+      : []
   return chat.kind !== 'Saved'
-    ? [...shared, ...posts]
+    ? [...members, ...shared, ...posts]
     : profile?.topic === undefined
       ? canInChat(model, chat.id, 'savedTopics')
         ? ['chats', ...shared]
@@ -205,6 +215,9 @@ const tabContent = (model: Model, h: Html.H<Message>) => {
   const profile = Option.getOrUndefined(model.profile)
   if (profile === undefined) {
     return null
+  }
+  if (profile.tab === 'members') {
+    return membersTab(model, profile.chatId, h)
   }
   if (profile.tab === 'posts') {
     return postsGrid(
@@ -449,12 +462,10 @@ export const profilePanel = (model: Model, h: Html.H<Message>) => {
   const info = profile.info
   const subtitle =
     chat.kind === 'Dialog'
-      ? presenceLabel(model.presence[chat.id] ?? Presence.Recently())
+      ? personStatus(model, chat.id)
       : chat.kind === 'Saved'
         ? ''
-        : info !== undefined && info.members > 0
-          ? `${info.members} ${chat.kind === 'Channel' ? 'subscribers' : 'members'}`
-          : ''
+        : headcount(model, chat.id)
   // The person's card has one too, where a private chat's profile has none.
   const bio = bioOf(
     info,
@@ -518,7 +529,13 @@ export const profilePanel = (model: Model, h: Html.H<Message>) => {
               : avatar(model, chat, 'size-[6.5rem] text-[2.25rem]', h),
             h.div
               .class('mt-2 text-[20px] font-semibold')
-              .children(...emojiText(chat.title, h)),
+              .children(
+                ...emojiText(chat.title, h),
+                nameBadge(
+                  info?.badge ?? faceFor(model.faces, chat.id).badge,
+                  h,
+                ),
+              ),
             subtitle === ''
               ? null
               : h.div.class('text-[14px] text-tg-muted').children(subtitle),
@@ -551,6 +568,9 @@ export const profilePanel = (model: Model, h: Html.H<Message>) => {
                   (info?.username ?? '') === '' ? '' : `@${info?.username}`,
                 ),
                 infoRow('Phone', phoneLabel(info?.phone ?? '')),
+                ...personFacts(model, chat.id).map(([label, value]) =>
+                  infoRow(label, value),
+                ),
               ),
         // A private chat's person: what the account is to them, and
         // their buttons (peopleView.ts).
@@ -559,8 +579,11 @@ export const profilePanel = (model: Model, h: Html.H<Message>) => {
         chat.kind === 'Dialog' ? chatThemeRow(model, chat.id, h) : null,
         exportButton(model, chat.id, h),
         shortcutButton(model, chat.id, h),
+        // What the account may look at and change here (roomsView.ts).
+        profileRooms(model, chat, h),
         // Their other accounts, once joined (addressBookView.ts).
         alsoOn(model, chat.id, h),
+        ghostSection(model, chat, h),
         topic === undefined
           ? null
           : h.div
@@ -595,7 +618,13 @@ export const profilePanel = (model: Model, h: Html.H<Message>) => {
                 .attrs({ role: 'tablist', 'aria-label': 'Shared media' })
                 .children(
                   ...tabs.map(tab => {
-                    const count = profile.counts[tab]
+                    const members = profile.info?.members ?? 0
+                    const count =
+                      tab === 'members'
+                        ? members > 0
+                          ? members
+                          : undefined
+                        : profile.counts[tab]
                     return h.button
                       .key(tab)
                       .class(

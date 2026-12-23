@@ -1,0 +1,50 @@
+# Looking after groups, channels, topics and folders
+
+What the owner picked from [telegram-gaps.md](telegram-gaps.md) on 2026-12-22:
+items 13 and 16 to 25. Every part goes through a capability in
+`crates/network`, "not supported" by default. Telegram and the mock have them;
+the page asks what a chat offers and never which network it is on. The types
+are plain words any network can fill (`crates/core/src/rooms.rs`).
+
+| Capability | Trait | What it is for |
+|---|---|---|
+| `members` | `Members` | for those who look after it (the plain list on any network is `groupMembers`, the Members tab): who is in a group or channel, page by page: all, admins, restricted, banned; what they are, the words beside the name, online |
+| `moderation` | `Moderation` | make an admin, restrict, ban, remove; what members may do and slow mode (`group_rules`); tags (`set_tag`); what admins did lately (`admin_log`) |
+| `editChat` | `EditChat` | the name; `edit_rule` says which of name, description, public address and photo this account may change |
+| `inviteLinks` | `InviteLinks` | make, change and end links; those who ask to come in |
+| `clearHistory` | `ClearHistory` | empty a chat; `clear_rule` says for whom, and whether a range of days works |
+| `editFolders` | `EditFolders` | what a folder holds, a new one, their order, deleting, a link to share |
+| `related` | `Related` | groups shared with someone, channels like this one, a note about someone |
+| `newChannel` | `Joining::makes_channels` | make a channel |
+| `orderPins` | `PinChats::orders` | put pinned chats in another order |
+| `manageTopics` | `Forums::manages` | rename, close, pin and mute topics, and their icons |
+
+Told without being asked: `LiveEvent::Headcount` (how many are online),
+`LiveEvent::Views` (how many saw a post); a row and a profile carry a `Badge`
+(verified, premium, scam, fake); a message its `views` and `author`; a profile
+the birthday, the note and how many groups are shared.
+
+## In the page
+
+`web/src/rooms.ts` (state and commands), `roomsView.ts` (the panel),
+`roomsSchema.ts` (shapes). One panel shows one view at a time, with Back to
+the one before. The ways there:
+
+- a chat's profile: Manage members (Search members for others, Subscribers in a channel), Edit, What members may do, Invite links, Requests
+  to join, Recent actions, Groups in common, Similar channels, a note, Clear
+  history; each only where the chat offers it and the account may;
+- the menu: New channel, Folders, Choose chats, Mark all as read;
+- a pinned row is dragged to its place, or moved by "Move up" and "Move down"
+  in its menu (for the keyboard and touch);
+- a forum's list: New topic, and "Change topic" on each.
+
+## What stays as it is
+
+- Nothing here pays or asks to: a folder over Telegram's limit is refused by
+  Telegram, and the panel says its reason.
+- Removing someone (`Role::Left`) lets them come back; banning does not.
+- Clearing a channel goes for everyone, as Telegram has no other way.
+
+## Checked
+
+See the commit messages: mock, live, or neither.

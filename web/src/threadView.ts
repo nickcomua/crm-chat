@@ -24,6 +24,7 @@ import {
   dayOf,
   faceFor,
   hasOlder,
+  shortCount,
 } from './chatFace'
 import { contactsView } from './contactsView'
 import { onlyEmoji } from './emoji'
@@ -32,6 +33,7 @@ import {
   checkIcon,
   checksIcon,
   downIcon,
+  eyeIcon,
   firstIcon,
   forwardIcon,
   pinIcon,
@@ -42,6 +44,7 @@ import { chatStyle } from './look'
 import { type Model, customEmojiShown, isServerId, loadedFile } from './main'
 import { albumCell, mediaBubble, mediaLayout } from './mediaView'
 import { Message } from './message'
+import { type MessageRow, rowOf } from './messageRows'
 import { canInChat, networkOfChat, selectedNetwork } from './networks'
 import { isOutgoing, withOutgoing } from './outgoing'
 import { locationView } from './placesView'
@@ -61,9 +64,26 @@ const inAlbum = (line: ChatLine): boolean =>
   line.album !== undefined &&
   (line.media?.kind === 'photo' || line.media?.kind === 'video')
 
-/** Lines as rows: consecutive photos and videos of one album share one. */
-export const rowsOf = (lines: ReadonlyArray<ChatLine>): Array<Row> => {
+/**
+ * Lines as rows: consecutive photos and videos of one album share one. A
+ * message whose id changed keeps its row's key (messageRows.ts), unless
+ * another row has it: the send it was taken for shows again after all.
+ */
+export const rowsOf = (
+  lines: ReadonlyArray<ChatLine>,
+  moved: ReadonlyArray<MessageRow> = [],
+): Array<Row> => {
   const rows: Array<{ key: string; lines: Array<ChatLine> }> = []
+  const named = new Map(moved.map(({ id, row }) => [id, row]))
+  const taken = new Set(moved.length === 0 ? [] : lines.map(line => line.id))
+  const keyOf = (id: string): string => {
+    const row = named.get(id)
+    if (row === undefined || taken.has(row)) {
+      return id
+    }
+    taken.add(row)
+    return row
+  }
   lines.forEach((line, index) => {
     const last = rows.at(-1)
     const previous = last?.lines.at(-1)
@@ -78,7 +98,10 @@ export const rowsOf = (lines: ReadonlyArray<ChatLine>): Array<Row> => {
       last.lines.push(line)
       return
     }
-    rows.push({ key: line.id ?? `#${index}`, lines: [line] })
+    rows.push({
+      key: line.id === undefined ? `#${index}` : keyOf(line.id),
+      lines: [line],
+    })
   })
   return rows
 }
@@ -273,6 +296,21 @@ const timeOf = (
       line.edited === true
         ? h.span.class('tg-edited-mark mr-1').children('edited')
         : null,
+      // A channel's post: how many saw it, and who wrote it.
+      line.views === undefined || line.views === 0
+        ? null
+        : h.span
+            .class(
+              'tg-views mr-1 inline-flex items-center gap-0.5 align-[-2px] [&_svg]:size-3.5',
+            )
+            .attrs({
+              role: 'img',
+              'aria-label': `${line.views} view${line.views === 1 ? '' : 's'}`,
+            })
+            .children(eyeIcon(h), shortCount(line.views)),
+      line.author === undefined || line.author === ''
+        ? null
+        : h.span.class('tg-post-author mr-1').children(`${line.author},`),
       line.time,
       deliveryMark(model, chatId, line, h),
     )
@@ -727,7 +765,13 @@ const albumBubble = (
       .class('flex gap-[2px]')
       .children(
         ...cells.map(line => {
-          const cell = h.div.key(line.id ?? `${row}`).class('contents')
+          const cell = h.div
+            .key(
+              line.id === undefined
+                ? `${row}`
+                : rowOf(model.messageRows, line.id),
+            )
+            .class('contents')
           // Each photo has its own menu: Save and Reply act on it.
           return (
             line.id !== undefined &&
@@ -1153,7 +1197,7 @@ export const threadView = (
         restoreOffer(model, chat.id, face, h),
       )
   }
-  const rows = rowsOf(lines)
+  const rows = rowsOf(lines, model.messageRows)
   const jump = Option.getOrUndefined(
     Option.filter(model.jump, current => current.chatId === chat.id),
   )

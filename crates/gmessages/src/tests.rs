@@ -788,7 +788,9 @@ async fn the_phones_contacts_are_handed_over_and_their_changes_follow() {
     assert_eq!(rows[0].title, "Ann Miller");
 
     // Ann is no contact any more, but still someone with a chat.
-    setup.fake.knows(vec![contact("c3", "3", "Bob Baker", "+15550102")]);
+    setup
+        .fake
+        .knows(vec![contact("c3", "3", "Bob Baker", "+15550102")]);
     setup.fake.update(changed());
     told().await;
     let rows = setup.network.chat_previews("a").await.unwrap();

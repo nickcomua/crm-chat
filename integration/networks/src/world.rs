@@ -220,6 +220,15 @@ pub struct World {
     pub background: Option<HashSet<String>>,
     pub elsewhere: Option<Arc<AccountPeer>>,
     pub ghost: bool,
+    /// B's own switch: always, never, or as `ghost` says.
+    pub ghost_with_b: Option<bool>,
+    /// Chats A turned ghost mode on in: it goes before both.
+    pub ghost_here: HashSet<String>,
+    /// B's chat, once this scenario has put B on the network's list of who
+    /// never sees A online: taken off it again after.
+    pub hidden_from_b: Option<String>,
+    /// Chats A read in ghost mode, where only the page knows it did.
+    pub read_here: HashSet<String>,
     /// B went offline (`B goes offline`): its session is closed, so what
     /// it has cannot be read, and nothing reaches it.
     pub b_offline: bool,
@@ -265,6 +274,8 @@ pub struct World {
     pub was_friend: bool,
     /// The groups this scenario made (`A makes a group … with B`), by alias.
     pub made_groups: Vec<String>,
+    /// What the rooms steps made (`steps::rooms`).
+    pub room: crate::steps::rooms::Kept,
     pub translation: Option<String>,
     pub pages: Vec<Vec<Message>>,
     pub link: Option<std::result::Result<LinkTarget, String>>,
@@ -399,6 +410,10 @@ impl World {
             background: None,
             elsewhere,
             ghost: false,
+            ghost_with_b: None,
+            ghost_here: HashSet::new(),
+            hidden_from_b: None,
+            read_here: HashSet::new(),
             b_offline: false,
             sent_in: HashMap::new(),
             b_sent_in: HashMap::new(),
@@ -420,6 +435,7 @@ impl World {
             b_person: None,
             was_friend: false,
             made_groups: Vec::new(),
+            room: Default::default(),
             translation: None,
             pages: Vec::new(),
             link: None,
@@ -532,6 +548,25 @@ impl World {
 
     pub async fn previews(&self) -> Result<Vec<ChatPreview>> {
         Ok(self.a.chat_previews(&self.aid).await?)
+    }
+
+    /// Whether ghost mode is on in A's chat (`web/src/ghost.ts`): the chat's
+    /// own switch goes before B's, and B's before Settings.
+    pub async fn ghost_in(&self, chat_id: &str) -> bool {
+        if self.ghost_here.contains(chat_id) {
+            return true;
+        }
+        match self.ghost_with_b {
+            Some(with_b)
+                if self
+                    .a_chat(&ChatRef::Direct)
+                    .await
+                    .is_ok_and(|id| id == chat_id) =>
+            {
+                with_b
+            }
+            _ => self.ghost,
+        }
     }
 
     /// A's id of a chat.

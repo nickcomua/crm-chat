@@ -213,7 +213,10 @@ pub enum Action {
     /// Sends a message that failed again.
     Resend = 25,
     /// Fetches an MMS that waits at the carrier.
-    #[cfg_attr(not(test), expect(dead_code, reason = "waits for a button on a message"))]
+    #[cfg_attr(
+        not(test),
+        expect(dead_code, reason = "waits for a button on a message")
+    )]
     FetchMessage = 27,
     /// Pictures of contacts, by the contact's id.
     ContactFaces = 29,
@@ -515,7 +518,10 @@ pub struct Resend {
 }
 
 #[derive(Clone, PartialEq, Message)]
-#[cfg_attr(not(test), expect(dead_code, reason = "waits for a button on a message"))]
+#[cfg_attr(
+    not(test),
+    expect(dead_code, reason = "waits for a button on a message")
+)]
 pub struct FetchMessage {
     #[prost(string, tag = "2")]
     pub message: String,

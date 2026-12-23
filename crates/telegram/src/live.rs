@@ -65,7 +65,7 @@ fn presence_at(status: &enums::UserStatus, now: i32) -> Presence {
         enums::UserStatus::Recently(_) => Presence::Recently,
         enums::UserStatus::LastWeek(_) => Presence::LastWeek,
         enums::UserStatus::LastMonth(_) => Presence::LastMonth,
-        enums::UserStatus::Empty => Presence::Hidden,
+        enums::UserStatus::Empty => Presence::LongAgo,
     }
 }
 
@@ -182,6 +182,7 @@ pub fn record(shared: &Shared, client_id: i32, update: Update) {
     let chat = |chat_id: i64| format!("{account}:{chat_id}");
     let mut dirty = None;
     let mut kept = Vec::new();
+    let mut also = None;
     let event = match update {
         Update::ConnectionState(update) => {
             let state = connection_of(&update.state);
@@ -351,20 +352,28 @@ pub fn record(shared: &Shared, client_id: i32, update: Update) {
             chat_id: chat(update.chat_id),
             message_id: update.message_id.to_string(),
         }),
-        Update::MessageInteractionInfo(update) => Some(LiveEvent::Reactions {
+        Update::ChatOnlineMemberCount(update) => Some(LiveEvent::Headcount {
             chat_id: chat(update.chat_id),
-            message_id: update.message_id.to_string(),
-            reactions: update
-                .interaction_info
-                .as_ref()
-                .map(reactions_of)
-                .unwrap_or_default(),
-            comments: update
-                .interaction_info
-                .as_ref()
-                .and_then(|info| info.reply_info.as_ref())
-                .map(|replies| replies.reply_count.max(0)),
+            online: update.online_member_count,
+            members: None,
         }),
+        Update::MessageInteractionInfo(update) => {
+            also = crate::rooms::views(&account, &update);
+            Some(LiveEvent::Reactions {
+                chat_id: chat(update.chat_id),
+                message_id: update.message_id.to_string(),
+                reactions: update
+                    .interaction_info
+                    .as_ref()
+                    .map(reactions_of)
+                    .unwrap_or_default(),
+                comments: update
+                    .interaction_info
+                    .as_ref()
+                    .and_then(|info| info.reply_info.as_ref())
+                    .map(|replies| replies.reply_count.max(0)),
+            })
+        }
         Update::ForumTopicInfo(update) => Some(LiveEvent::Topic {
             chat_id: chat(update.info.chat_id),
             topic_id: update.info.forum_topic_id,
@@ -553,6 +562,9 @@ pub fn record(shared: &Shared, client_id: i32, update: Update) {
         let mut queues = shared.live.lock().expect("live");
         let queue = queues.entry(client_id).or_default();
         if let Some(event) = event {
+            queue.push(event);
+        }
+        if let Some(event) = also {
             queue.push(event);
         }
         queue.kept.extend(kept);

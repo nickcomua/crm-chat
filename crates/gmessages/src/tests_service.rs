@@ -43,7 +43,9 @@ async fn what_happened_in_a_chat_is_a_line_and_not_an_unread_message() {
     for line in lines {
         setup.fake.text(line);
     }
-    let all = setup.held("7", |all| all.iter().any(|m| m.id == "n9")).await;
+    let all = setup
+        .held("7", |all| all.iter().any(|m| m.id == "n9"))
+        .await;
     let words: Vec<_> = all.iter().map(|m| m.text.as_str()).collect();
     assert_eq!(
         words,
@@ -58,7 +60,9 @@ async fn what_happened_in_a_chat_is_a_line_and_not_an_unread_message() {
             "You left",
         ]
     );
-    assert!(all.iter().all(|m| m.service.is_some() && m.sending.is_none()));
+    assert!(all
+        .iter()
+        .all(|m| m.service.is_some() && m.sending.is_none()));
     assert!(matches!(all[1].service, Some(ServiceEvent::Joined)));
     let rows = setup.network.chat_previews("a").await.unwrap();
     let row = rows.iter().find(|row| row.id == "a:7").unwrap();
@@ -66,7 +70,9 @@ async fn what_happened_in_a_chat_is_a_line_and_not_an_unread_message() {
 
     // Nobody answered: that is worth a look.
     setup.fake.text(told("n10", 10_000, 244, "", "", &[]));
-    setup.held("7", |all| all.iter().any(|m| m.id == "n10")).await;
+    setup
+        .held("7", |all| all.iter().any(|m| m.id == "n10"))
+        .await;
     let rows = setup.network.chat_previews("a").await.unwrap();
     let row = rows.iter().find(|row| row.id == "a:7").unwrap();
     assert_eq!((row.unread, row.text.as_str()), (1, "Missed video call"));
