@@ -89,6 +89,9 @@ pub struct Settings {
     pub code: String,
     /// A's two-step password; `None`: no password step.
     pub password: Option<String>,
+    /// A phone login asks for an e-mail address first, and sends the code
+    /// there.
+    pub email: bool,
 }
 
 impl Default for Settings {
@@ -100,6 +103,7 @@ impl Default for Settings {
             page: 30,
             code: "12345".into(),
             password: None,
+            email: false,
         }
     }
 }
@@ -120,6 +124,8 @@ pub struct Setup {
     pub dialogs: Vec<String>,
     /// A's two-step password.
     pub password: Option<String>,
+    /// See [`Settings::email`].
+    pub email: bool,
     /// A starts outside "Test channel".
     pub not_in_channel: bool,
 }
@@ -289,6 +295,9 @@ pub struct ChatData {
     pub carriage: Option<crm_chat_core::Carriage>,
     #[serde(default)]
     pub one_way: bool,
+    /// Who may do what in it (`crate::groups`).
+    #[serde(default)]
+    pub rights: crate::groups::Rights,
     /// The other side is a bot: what it offers, the word A started it with,
     /// and the keyboard it shows (`crate::extras`).
     #[serde(default)]
@@ -343,6 +352,7 @@ impl ChatData {
             protected: false,
             carriage: None,
             one_way: false,
+            rights: Default::default(),
             bot: None,
             started: None,
             keyboard: None,
@@ -449,13 +459,16 @@ pub struct SessionData {
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct LoginData {
-    /// `qr`, `code`, `password`, `window`, `emoji` (to pick on the phone,
+    /// `qr`, `code`, `email`, `emailCode`, `password`, `window`, `emoji` (to pick on the phone,
     /// after the window), `failed`.
     pub step: String,
     pub link: String,
     pub link_at: i64,
     pub links: u32,
     pub approved: bool,
+    /// The address of the step `emailCode`, as it shows.
+    #[serde(default)]
+    pub address: String,
     /// The emoji of the step `emoji`; "" while the phone has not answered.
     #[serde(default)]
     pub emoji: String,
@@ -505,6 +518,9 @@ pub struct World {
     /// A's accounts that may send SMS and MMS (`crate::carriage`).
     #[serde(default)]
     pub carrier_texts: BTreeSet<String>,
+    /// Devices, privacy, password, proxies and the like (`crate::settings`).
+    #[serde(default)]
+    pub account_settings: crate::settings::AccountSettings,
     /// Made by `crate::heavy`: written to disk only when asked.
     #[serde(default)]
     pub heavy: bool,
@@ -811,6 +827,7 @@ impl State {
     pub fn reset(&mut self, setup: &Setup) {
         let settings = Settings {
             password: setup.password.clone(),
+            email: setup.email,
             ..Settings::default()
         };
         self.world = World {
@@ -1780,8 +1797,12 @@ impl State {
             return Err(bad(format!("{} is not in this chat", name_of(&user))));
         }
         let comment = thread.as_deref().is_some_and(|t| t.starts_with('c'));
-        if chat.kind == ChatKind::Channel && chat.owner != user && !comment {
+        let posts = chat.may(&user, crm_chat_core::AdminRight::Post);
+        if chat.kind == ChatKind::Channel && !posts && !comment {
             return Err(bad("You cannot write in this channel"));
+        }
+        if !comment {
+            self.takes(key, who, &content)?;
         }
         // A big file too: its client answers for the whole send, upload and all.
         let at_once = self.rt.refuses_at_once || sends.is_some_and(Sends::refuses_at_once);
@@ -2719,10 +2740,11 @@ impl State {
     /// Opens a session (restore, or a finished login): connecting, then
     /// ready; what reached A meanwhile is delivered.
     pub fn open_session(&mut self, account: &str) {
+        let cut = self.behind_dead_proxy();
         let rt = self.rt.sessions.entry(account.to_owned()).or_default();
         rt.open = true;
         rt.opened_at = Instant::now();
-        rt.dropped = false;
+        rt.dropped = cut;
         rt.queue.clear();
         rt.last_conn = None;
         for chat in self.world.chats.values_mut() {
@@ -2762,6 +2784,8 @@ impl State {
             Connection::Connecting
         } else if rt.action.is_some() {
             Connection::ActionRequired
+        } else if rt.dropped && self.behind_dead_proxy() {
+            Connection::ConnectingToProxy
         } else if rt.dropped {
             Connection::WaitingForNetwork
         } else if rt.opened_at.elapsed() < connect {
@@ -2794,6 +2818,7 @@ impl State {
                 link: self.qr_link(id),
             },
             "code" => AuthStep::Code { id: id.into() },
+            "email" => AuthStep::Email { id: id.into() },
             _ => AuthStep::Window { id: id.into() },
         }
     }
@@ -2866,6 +2891,11 @@ impl State {
                 }
             }
             "code" => AuthStep::Code { id: id.into() },
+            "email" => AuthStep::Email { id: id.into() },
+            "emailCode" => AuthStep::EmailCode {
+                id: id.into(),
+                address: login.address,
+            },
             "password" => AuthStep::Password {
                 id: id.into(),
                 hint: String::new(),

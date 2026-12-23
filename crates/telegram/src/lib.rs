@@ -140,6 +140,9 @@ enum Phase {
     Opening,
     WaitPhone,
     WaitCode,
+    WaitEmail,
+    /// With the address as Telegram shows it, most of it hidden.
+    WaitEmailCode(String),
     /// With the person's own hint, which may be empty.
     WaitPassword(String),
     WaitQr(String),
@@ -312,8 +315,8 @@ pub async fn prove_application_credentials(api_id: i32, api_hash: &str) -> Resul
     let _ = std::fs::remove_dir_all(&root);
     match step {
         Ok(AuthStep::Qr { .. } | AuthStep::Authorized { .. } | AuthStep::Password { .. }) => Ok(()),
-        Ok(AuthStep::Code { .. }) => {
-            Err("Telegram asked for a phone code during a QR check".into())
+        Ok(AuthStep::Code { .. } | AuthStep::Email { .. } | AuthStep::EmailCode { .. }) => {
+            Err("Telegram asked for a code during a QR check".into())
         }
         Ok(AuthStep::Window { .. } | AuthStep::Emoji { .. }) => {
             Err("Telegram has no login window".into())
@@ -486,12 +489,17 @@ fn phase_from_authorization(state: AuthorizationState) -> Phase {
         AuthorizationState::Closed
         | AuthorizationState::Closing
         | AuthorizationState::LoggingOut => Phase::Closed,
-        AuthorizationState::WaitRegistration(_)
-        | AuthorizationState::WaitEmailAddress(_)
-        | AuthorizationState::WaitEmailCode(_)
-        | AuthorizationState::WaitPremiumPurchase(_) => {
+        AuthorizationState::WaitEmailAddress(_) => Phase::WaitEmail,
+        AuthorizationState::WaitEmailCode(wait) => {
+            Phase::WaitEmailCode(wait.code_info.email_address_pattern)
+        }
+        AuthorizationState::WaitRegistration(_) => {
             Phase::Failed("Create your Telegram account in an official app first.".into())
         }
+        AuthorizationState::WaitPremiumPurchase(_) => Phase::Failed(
+            "Telegram asks for Telegram Premium to send this number a code. Log in by QR code, or in an official app first."
+                .into(),
+        ),
     }
 }
 
@@ -642,10 +650,33 @@ impl Client {
         self.step_after_request(id, client_id, seen).await
     }
 
+    /// The code Telegram sent: to the account's e-mail address where the
+    /// login stands there, else to its app or phone.
     pub async fn submit_code(&self, id: &str, code: &str) -> Result<AuthStep, String> {
         let client_id = self.client_id(id)?;
         let seen = self.phase(client_id);
-        functions::check_authentication_code(code.to_owned(), client_id)
+        if matches!(seen, Phase::WaitEmailCode(_)) {
+            let code = types::EmailAddressAuthenticationCode {
+                code: code.trim().to_owned(),
+            };
+            functions::check_authentication_email_code(
+                enums::EmailAddressAuthentication::Code(code),
+                client_id,
+            )
+            .await
+        } else {
+            functions::check_authentication_code(code.to_owned(), client_id).await
+        }
+        .map_err(public_error)?;
+        self.step_after_request(id, client_id, seen).await
+    }
+
+    /// The e-mail address Telegram sends this account's codes to from now
+    /// on; it sends one there at once.
+    pub async fn submit_email(&self, id: &str, address: &str) -> Result<AuthStep, String> {
+        let client_id = self.client_id(id)?;
+        let seen = self.phase(client_id);
+        functions::set_authentication_email_address(address.trim().to_owned(), client_id)
             .await
             .map_err(public_error)?;
         self.step_after_request(id, client_id, seen).await
@@ -1815,6 +1846,11 @@ impl Client {
     async fn step_from_phase(&self, id: &str, client_id: i32) -> Result<AuthStep, String> {
         match self.phase(client_id) {
             Phase::WaitCode => Ok(AuthStep::Code { id: id.to_owned() }),
+            Phase::WaitEmail => Ok(AuthStep::Email { id: id.to_owned() }),
+            Phase::WaitEmailCode(address) => Ok(AuthStep::EmailCode {
+                id: id.to_owned(),
+                address,
+            }),
             Phase::WaitPassword(hint) => Ok(AuthStep::Password {
                 id: id.to_owned(),
                 hint,
@@ -2500,6 +2536,43 @@ mod tests {
             phase_from_authorization(AuthorizationState::Ready),
             Phase::Ready
         ));
+    }
+
+    /// A login that wants an e-mail address, or the code sent to one, is
+    /// asked for it: only an account that does not exist yet is sent to an
+    /// official app.
+    #[test]
+    fn a_login_by_email_asks_for_the_address_and_its_code() {
+        let step = |state: AuthorizationState| {
+            let client = client_with_slot(77, phase_from_authorization(state));
+            tokio::runtime::Runtime::new()
+                .expect("runtime")
+                .block_on(client.step_from_phase("a", 77))
+        };
+        let email = AuthorizationState::WaitEmailAddress(
+            types::AuthorizationStateWaitEmailAddress::default(),
+        );
+        assert_eq!(step(email), Ok(AuthStep::Email { id: "a".into() }));
+        let code = AuthorizationState::WaitEmailCode(types::AuthorizationStateWaitEmailCode {
+            allow_apple_id: false,
+            allow_google_id: false,
+            code_info: types::EmailAddressAuthenticationCodeInfo {
+                email_address_pattern: "a***@example.com".into(),
+                length: 6,
+            },
+            email_address_reset_state: None,
+        });
+        assert_eq!(
+            step(code),
+            Ok(AuthStep::EmailCode {
+                id: "a".into(),
+                address: "a***@example.com".into(),
+            })
+        );
+        let premium = AuthorizationState::WaitPremiumPurchase(
+            types::AuthorizationStateWaitPremiumPurchase::default(),
+        );
+        assert!(step(premium).expect_err("Premium").contains("Premium"));
     }
 
     fn client_with_slot(client_id: i32, phase: Phase) -> Client {

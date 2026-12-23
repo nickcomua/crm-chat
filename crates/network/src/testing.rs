@@ -11,19 +11,27 @@ use std::sync::Mutex;
 
 use async_trait::async_trait;
 use crm_chat_core::{
-    Account, Activity, Article, AuthStep, BackupCheck, BackupMethod, BackupState, BioText, BotMenu,
-    ButtonAnswer, Chat, ChatKeyboard, ChatKind, ChatPreview, ChatProfile, CommentThread,
-    Connection, Contact, ContactMatch, CustomEmoji, ForumTopic, Forward, ForwardTarget, FoundChat,
-    FoundMessage, Joined, LinkCard, LinkPreview, LinkTarget, LiveEvent, LivePoint, LiveShare,
-    MediaKind, Membership, Message, MessageDetails, MessageEffect, NewLocation, NewPoll, Person,
-    PersonAction, PhotoPage, PostPage, Presence, PushAddress, ReadBy, Receipt, Reply, SavedTopic,
-    Schedule, SendOptions, Sender, SharedCount, SharedKind, SharedPage, StickerItem, StickerPack,
-    Story, StoryAuthor, TopicInfo, TopicPage, Translation, Upload,
+    Account, Activity, Article, AuthStep, BackupCheck, BackupMethod, BackupState, BioText,
+    BlockedPage, BotMenu, ButtonAnswer, Chat, ChatKey, ChatKeyboard, ChatKind, ChatPreview,
+    ChatProfile, ChatTheme, CommentThread, Connection, Contact, ContactMatch, CustomEmoji,
+    DetailChange, DeviceList, ForumTopic, Forward, ForwardTarget, FoundChat, FoundMessage, Joined,
+    LinkCard, LinkPreview, LinkTarget, LiveEvent, LivePoint, LiveShare, MediaKind, MemberRight,
+    Membership, Message, MessageDetails, MessageEffect, NewLocation, NewPoll, OwnDetails, Passkey,
+    PasswordChange, PasswordState, Person, PersonAction, PhotoPage, PostPage, Presence, PrivacyKey,
+    PrivacyRule, PrivacySetting, Proxy, ProxyKind, ProxyList, PushAddress, ReadBy, Receipt, Reply,
+    Role, SavedTopic, Schedule, SendOptions, Sender, SharedCount, SharedKind, SharedPage,
+    StickerItem, StickerPack, StorageClear, StorageUse, Story, StoryAuthor, TopicInfo, TopicPage,
+    Translation, Upload, WriteRule,
 };
 
 use crate::capabilities::*;
 use crate::extras::*;
+use crate::groups::*;
 use crate::people::*;
+use crate::settings::{
+    AccountPassword, BlockedList, ChatKeys, ChatThemes, Devices, OwnProfile, Passkeys, Privacy,
+    Proxies, SecretChats, Storage,
+};
 use crate::{Error, LoginInput, LoginKind, LoginMethod, Network, Result};
 
 /// A chat row with a title, a line and an unread count.
@@ -370,7 +378,46 @@ impl Network for Everything {
     fn carrier_text(&self) -> Option<&dyn CarrierTexts> {
         Some(self)
     }
+    fn write_rules(&self) -> Option<&dyn WriteRules> {
+        Some(self)
+    }
+    fn moderation(&self) -> Option<&dyn Moderation> {
+        Some(self)
+    }
     fn bio(&self) -> Option<&dyn OwnBio> {
+        Some(self)
+    }
+    fn device_list(&self) -> Option<&dyn Devices> {
+        Some(self)
+    }
+    fn own_profile(&self) -> Option<&dyn OwnProfile> {
+        Some(self)
+    }
+    fn privacy_rules(&self) -> Option<&dyn Privacy> {
+        Some(self)
+    }
+    fn blocked_list(&self) -> Option<&dyn BlockedList> {
+        Some(self)
+    }
+    fn storage_use(&self) -> Option<&dyn Storage> {
+        Some(self)
+    }
+    fn secret_chats(&self) -> Option<&dyn SecretChats> {
+        Some(self)
+    }
+    fn chat_keys(&self) -> Option<&dyn ChatKeys> {
+        Some(self)
+    }
+    fn through_proxies(&self) -> Option<&dyn Proxies> {
+        Some(self)
+    }
+    fn account_password(&self) -> Option<&dyn AccountPassword> {
+        Some(self)
+    }
+    fn passkey_list(&self) -> Option<&dyn Passkeys> {
+        Some(self)
+    }
+    fn chat_looks(&self) -> Option<&dyn ChatThemes> {
         Some(self)
     }
     fn story_feed(&self) -> Option<&dyn Stories> {
@@ -1239,11 +1286,147 @@ impl CarrierTexts for Everything {
 }
 
 #[async_trait]
+impl WriteRules for Everything {
+    async fn write_rule(&self, _: &str, _: &str) -> Result<WriteRule> {
+        Err(no())
+    }
+}
+
+#[async_trait]
+impl Moderation for Everything {
+    async fn set_role(&self, _: &str, _: &str, _: &str, _: Role) -> Result<()> {
+        Err(no())
+    }
+    async fn set_refused(&self, _: &str, _: &str, _: &[MemberRight]) -> Result<()> {
+        Err(no())
+    }
+    async fn set_slow_mode(&self, _: &str, _: &str, _: i32) -> Result<()> {
+        Err(no())
+    }
+}
+
+#[async_trait]
 impl OwnBio for Everything {
     async fn own_bio(&self, _: &str) -> Result<BioText> {
         Err(no())
     }
     async fn set_own_bio(&self, _: &str, _: &str) -> Result<BioText> {
+        Err(no())
+    }
+}
+
+#[async_trait]
+impl Devices for Everything {
+    async fn devices(&self, _: &str) -> Result<DeviceList> {
+        Err(no())
+    }
+    async fn end_device(&self, _: &str, _: &str) -> Result<()> {
+        Err(no())
+    }
+}
+
+#[async_trait]
+impl OwnProfile for Everything {
+    async fn own_details(&self, _: &str) -> Result<OwnDetails> {
+        Err(no())
+    }
+    async fn change_details(&self, _: &str, _: DetailChange) -> Result<OwnDetails> {
+        Err(no())
+    }
+}
+
+#[async_trait]
+impl Privacy for Everything {
+    async fn privacy(&self, _: &str) -> Result<Vec<PrivacySetting>> {
+        Err(no())
+    }
+    async fn set_privacy(&self, _: &str, _: PrivacyKey, _: PrivacyRule) -> Result<PrivacySetting> {
+        Err(no())
+    }
+}
+
+#[async_trait]
+impl BlockedList for Everything {
+    async fn blocked(&self, _: &str, _: Option<&str>) -> Result<BlockedPage> {
+        Err(no())
+    }
+    async fn unblock(&self, _: &str, _: &str) -> Result<()> {
+        Err(no())
+    }
+}
+
+#[async_trait]
+impl Storage for Everything {
+    async fn storage(&self, _: &str) -> Result<StorageUse> {
+        Err(no())
+    }
+    async fn clear_storage(&self, _: &str, _: &StorageClear) -> Result<StorageUse> {
+        Err(no())
+    }
+}
+
+#[async_trait]
+impl SecretChats for Everything {
+    async fn start_secret_chat(&self, _: &str, _: &str) -> Result<ChatPreview> {
+        Err(no())
+    }
+    async fn end_secret_chat(&self, _: &str, _: &str) -> Result<()> {
+        Err(no())
+    }
+}
+
+#[async_trait]
+impl ChatKeys for Everything {
+    async fn chat_key(&self, _: &str, _: &str) -> Result<Option<ChatKey>> {
+        Err(no())
+    }
+}
+
+#[async_trait]
+impl Proxies for Everything {
+    fn proxy_kinds(&self) -> &'static [ProxyKind] {
+        &[ProxyKind::Socks5]
+    }
+    async fn proxies(&self) -> Result<ProxyList> {
+        Err(no())
+    }
+    async fn set_proxies(&self, _: ProxyList) -> Result<ProxyList> {
+        Err(no())
+    }
+    async fn test_proxy(&self, _: &Proxy) -> Result<u32> {
+        Err(no())
+    }
+}
+
+#[async_trait]
+impl AccountPassword for Everything {
+    async fn password_state(&self, _: &str) -> Result<PasswordState> {
+        Err(no())
+    }
+    async fn set_password(&self, _: &str, _: &PasswordChange) -> Result<PasswordState> {
+        Err(no())
+    }
+}
+
+#[async_trait]
+impl Passkeys for Everything {
+    async fn passkeys(&self, _: &str) -> Result<Vec<Passkey>> {
+        Err(no())
+    }
+    async fn remove_passkey(&self, _: &str, _: &str) -> Result<Vec<Passkey>> {
+        Err(no())
+    }
+}
+
+#[async_trait]
+impl ChatThemes for Everything {
+    async fn chat_themes(&self, _: &str) -> Result<Vec<ChatTheme>> {
+        Err(no())
+    }
+    async fn chat_theme(&self, _: &str, _: &str) -> Result<Option<String>> {
+        Err(no())
+    }
+    async fn set_chat_theme(&self, _: &str, _: &str, _: Option<&str>) -> Result<()> {
         Err(no())
     }
 }

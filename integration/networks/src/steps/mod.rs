@@ -240,6 +240,10 @@ fn table() -> Vec<Binding> {
         bind!("A is in the channel {text}", a::in_channel),
         bind!("A is logged out", login::logged_out),
         bind!("A's account has a password", login::has_password),
+        bind!(
+            "A's account logs in by e-mail, with no address yet",
+            login::wants_email
+        ),
         bind!("A is online", a::online),
         bind!("A goes offline", a::offline),
         bind!("A comes online", a::comes_online),
@@ -571,6 +575,54 @@ fn table() -> Vec<Binding> {
             login::asked,
             login::Ask::Code,
             true
+        ),
+        bind!(
+            "A is asked for its e-mail address",
+            login::asked,
+            login::Ask::Email,
+            false
+        ),
+        bind!(
+            "A is asked for its e-mail address again, told it was wrong",
+            login::asked,
+            login::Ask::Email,
+            true
+        ),
+        bind!(
+            "A enters a wrong e-mail address",
+            login::enters,
+            login::Ask::Email,
+            false
+        ),
+        bind!(
+            "A enters its e-mail address",
+            login::enters,
+            login::Ask::Email,
+            true
+        ),
+        bind!(
+            "A is asked for the code sent to its e-mail address",
+            login::asked,
+            login::Ask::EmailCode,
+            false
+        ),
+        bind!(
+            "A is asked for the code sent to its e-mail address again, told it was wrong",
+            login::asked,
+            login::Ask::EmailCode,
+            true
+        ),
+        bind!(
+            "A enters the code sent to its e-mail address",
+            login::enters,
+            login::Ask::EmailCode,
+            true
+        ),
+        bind!(
+            "A enters a wrong code from its e-mail",
+            login::enters,
+            login::Ask::EmailCode,
+            false
         ),
         bind!(
             "A is asked for its password",

@@ -63,10 +63,11 @@ use crm_chat_core::{
 };
 
 pub mod browser;
-pub mod calls;
 pub mod capabilities;
+pub mod commands;
 pub mod error;
 pub mod extras;
+mod groups;
 pub mod login;
 pub mod markup;
 pub mod notices;
@@ -78,6 +79,7 @@ pub mod peer;
 pub mod people;
 mod recent;
 pub mod renewal;
+pub mod settings;
 #[cfg(any(test, feature = "testing"))]
 pub mod testing;
 pub mod vocabulary;
@@ -85,12 +87,17 @@ pub mod vocabulary;
 pub use capabilities::*;
 pub use error::{Error, Result};
 pub use extras::*;
+pub use groups::*;
 pub use login::{
     BrowserIdentity, Keys, LoginInput, LoginKind, LoginMethod, LoginPage, WindowCookie, WindowLogin,
 };
 pub use markup::Markup;
 pub use people::*;
 pub use recent::Recent;
+pub use settings::{
+    AccountPassword, BlockedList, ChatKeys, ChatThemes, Devices, OwnProfile, Passkeys, Privacy,
+    Proxies, SecretChats, Storage,
+};
 pub use vocabulary::Capabilities;
 
 /// `Send + Sync` on native targets, nothing on the Telegram browser build
@@ -757,6 +764,15 @@ pub trait Network: MaybeSendSync {
         None
     }
 
+    /// [`WriteRules`] (`writeRules`).
+    fn write_rules(&self) -> Option<&dyn WriteRules> {
+        None
+    }
+    /// [`Moderation`] (`moderation`).
+    fn moderation(&self) -> Option<&dyn Moderation> {
+        None
+    }
+
     /// [`OwnBio`] (`ownBio`); named apart from its `own_bio` method.
     fn bio(&self) -> Option<&dyn OwnBio> {
         None
@@ -767,6 +783,53 @@ pub trait Network: MaybeSendSync {
     }
     /// [`Posts`] (`posts`).
     fn posts_of(&self) -> Option<&dyn Posts> {
+        None
+    }
+
+    // The account's settings (`settings.rs`).
+
+    /// [`Devices`] (`devices`).
+    fn device_list(&self) -> Option<&dyn Devices> {
+        None
+    }
+    /// [`OwnProfile`] (`ownDetails`).
+    fn own_profile(&self) -> Option<&dyn OwnProfile> {
+        None
+    }
+    /// [`Privacy`] (`privacy`).
+    fn privacy_rules(&self) -> Option<&dyn Privacy> {
+        None
+    }
+    /// [`BlockedList`] (`blockedList`).
+    fn blocked_list(&self) -> Option<&dyn BlockedList> {
+        None
+    }
+    /// [`Storage`] (`storage`).
+    fn storage_use(&self) -> Option<&dyn Storage> {
+        None
+    }
+    /// [`SecretChats`] (`secretChats`).
+    fn secret_chats(&self) -> Option<&dyn SecretChats> {
+        None
+    }
+    /// [`ChatKeys`] (`chatKeys`).
+    fn chat_keys(&self) -> Option<&dyn ChatKeys> {
+        None
+    }
+    /// [`Proxies`] (`proxy`).
+    fn through_proxies(&self) -> Option<&dyn Proxies> {
+        None
+    }
+    /// [`AccountPassword`] (`accountPassword`).
+    fn account_password(&self) -> Option<&dyn AccountPassword> {
+        None
+    }
+    /// [`Passkeys`] (`passkeys`).
+    fn passkey_list(&self) -> Option<&dyn Passkeys> {
+        None
+    }
+    /// [`ChatThemes`] (`chatThemes`).
+    fn chat_looks(&self) -> Option<&dyn ChatThemes> {
         None
     }
     /// [`Bots`] (`bots`).

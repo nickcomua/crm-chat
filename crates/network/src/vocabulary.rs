@@ -53,7 +53,7 @@
 //! | `kept` | [`DeletedMessages`](crate::DeletedMessages) | yes |
 //! | `secretMedia` | [`SecretMedia`](crate::SecretMedia) | |
 //! | `listened` | [`Listened`](crate::Listened) | |
-//! | `approveLogin` | [`ApproveLogin`](crate::ApproveLogin) | |
+//! | `approveLogin` | [`ApproveLogin`](crate::ApproveLogin) | yes |
 //! | `cloneLogin` | [`CloneLogin`](crate::CloneLogin) | |
 //! | `people` | [`People`](crate::People) | yes |
 //! | `matchContacts` | [`MatchContacts`](crate::MatchContacts) | yes |
@@ -61,8 +61,21 @@
 //! | `ownPhotos` | [`OwnPhotos`](crate::OwnPhotos) | yes |
 //! | `ownBio` | [`OwnBio`](crate::OwnBio) | yes |
 //! | `carrierTexts` | [`CarrierTexts`](crate::CarrierTexts) | yes |
+//! | `writeRules` | [`WriteRules`](crate::WriteRules) | yes |
+//! | `moderation` | [`Moderation`](crate::Moderation) | yes |
 //! | `stories` | [`Stories`](crate::Stories) | yes |
 //! | `posts` | [`Posts`](crate::Posts) | yes |
+//! | `devices` | [`Devices`](crate::Devices) | yes |
+//! | `ownDetails` | [`OwnProfile`](crate::OwnProfile) | yes |
+//! | `privacy` | [`Privacy`](crate::Privacy) | yes |
+//! | `blockedList` | [`BlockedList`](crate::BlockedList) | yes |
+//! | `storage` | [`Storage`](crate::Storage) | yes |
+//! | `secretChats` | [`SecretChats`](crate::SecretChats) | yes |
+//! | `chatKeys` | [`ChatKeys`](crate::ChatKeys) | yes |
+//! | `proxy` | [`Proxies`](crate::Proxies) | yes |
+//! | `accountPassword` | [`AccountPassword`](crate::AccountPassword) | yes |
+//! | `passkeys` | [`Passkeys`](crate::Passkeys) | yes |
+//! | `chatThemes` | [`ChatThemes`](crate::ChatThemes) | yes |
 //! | `replaceMedia` | [`Edits::replaces_media`](crate::Edits::replaces_media) | yes |
 //! | `hideForwardSender` | [`Forwards::hides_sender`](crate::Forwards::hides_sender) | yes |
 //! | `hideForwardCaption` | [`Forwards::hides_caption`](crate::Forwards::hides_caption) | yes |
@@ -109,7 +122,7 @@
 //! | `loginWindow` | `LoginKind::Window` in [`Network::login_kinds`] | |
 //! | `loginKeys` | `LoginKind::Keys` in [`Network::login_kinds`] | |
 //!
-//! Eight names are not the network's but the test run's ([`TEST_ONLY`]):
+//! Nine names are not the network's but the test run's ([`TEST_ONLY`]):
 //! `secondSession` (the run has a second session of A, "A elsewhere"),
 //! `thirdAccount` (the run has a third account, for strangers),
 //! `peerOffline` (B going offline takes all of B offline: no other device
@@ -120,7 +133,8 @@
 //! network can delete a chat for B too, which only a chat's row says:
 //! `can_delete_for_all`), `spareLogin` (the run may lose a session of A: it
 //! can make a spare one, or `allow_logout`), `loginPhone` (the run knows a
-//! number to log in by) and `mediaCaptions` (words sent with a photo stay with
+//! number to log in by), `loginEmail` (the account of that number, or another,
+//! logs in by a code sent to an e-mail address) and `mediaCaptions` (words sent with a photo stay with
 //! it; Instagram sends them as a message of their own). The network-half
 //! configuration adds them (`peer::NetworkRun`), never
 //! [`Capabilities::of`].
@@ -185,8 +199,21 @@ pub const PROFILE_PHOTOS: &str = "profilePhotos";
 pub const OWN_PHOTOS: &str = "ownPhotos";
 pub const OWN_BIO: &str = "ownBio";
 pub const CARRIER_TEXTS: &str = "carrierTexts";
+pub const WRITE_RULES: &str = "writeRules";
+pub const MODERATION: &str = "moderation";
 pub const STORIES: &str = "stories";
 pub const POSTS: &str = "posts";
+pub const DEVICES: &str = "devices";
+pub const OWN_DETAILS: &str = "ownDetails";
+pub const PRIVACY: &str = "privacy";
+pub const BLOCKED_LIST: &str = "blockedList";
+pub const STORAGE: &str = "storage";
+pub const SECRET_CHATS: &str = "secretChats";
+pub const CHAT_KEYS: &str = "chatKeys";
+pub const PROXY: &str = "proxy";
+pub const ACCOUNT_PASSWORD: &str = "accountPassword";
+pub const PASSKEYS: &str = "passkeys";
+pub const CHAT_THEMES: &str = "chatThemes";
 pub const REPLACE_MEDIA: &str = "replaceMedia";
 pub const HIDE_FORWARD_SENDER: &str = "hideForwardSender";
 pub const HIDE_FORWARD_CAPTION: &str = "hideForwardCaption";
@@ -250,12 +277,15 @@ pub const DELETE_FOR_BOTH: &str = "deleteForBoth";
 pub const SPARE_LOGIN: &str = "spareLogin";
 /// Test-only: the run is configured with a phone number to log in by.
 pub const LOGIN_PHONE: &str = "loginPhone";
+/// Test-only: the run is configured with an account that logs in by a code
+/// sent to an e-mail address, which it first asks for.
+pub const LOGIN_EMAIL: &str = "loginEmail";
 /// Test-only: words sent with a photo are its caption, not a message of
 /// their own.
 pub const MEDIA_CAPTIONS: &str = "mediaCaptions";
 
 /// The names a test run adds, never a network.
-pub const TEST_ONLY: [&str; 8] = [
+pub const TEST_ONLY: [&str; 9] = [
     SECOND_SESSION,
     THIRD_ACCOUNT,
     PEER_OFFLINE,
@@ -263,11 +293,12 @@ pub const TEST_ONLY: [&str; 8] = [
     DELETE_FOR_BOTH,
     SPARE_LOGIN,
     LOGIN_PHONE,
+    LOGIN_EMAIL,
     MEDIA_CAPTIONS,
 ];
 
 /// Every name, in the table's order.
-pub const ALL: [&str; 97] = [
+pub const ALL: [&str; 110] = [
     EDIT,
     DELETE,
     DELETE_FOR_ALL,
@@ -318,8 +349,21 @@ pub const ALL: [&str; 97] = [
     OWN_PHOTOS,
     OWN_BIO,
     CARRIER_TEXTS,
+    WRITE_RULES,
+    MODERATION,
     STORIES,
     POSTS,
+    DEVICES,
+    OWN_DETAILS,
+    PRIVACY,
+    BLOCKED_LIST,
+    STORAGE,
+    SECRET_CHATS,
+    CHAT_KEYS,
+    PROXY,
+    ACCOUNT_PASSWORD,
+    PASSKEYS,
+    CHAT_THEMES,
     REPLACE_MEDIA,
     HIDE_FORWARD_SENDER,
     HIDE_FORWARD_CAPTION,
@@ -369,7 +413,7 @@ pub const ALL: [&str; 97] = [
 
 /// The page's `FEATURES` (`web/src/networks.ts`), in its order: the names
 /// the page's feature list is made of.
-pub const PAGE_FEATURES: [&str; 57] = [
+pub const PAGE_FEATURES: [&str; 71] = [
     POLLS,
     ALBUMS,
     LOCATIONS,
@@ -403,9 +447,23 @@ pub const PAGE_FEATURES: [&str; 57] = [
     OWN_PHOTOS,
     OWN_BIO,
     CARRIER_TEXTS,
+    WRITE_RULES,
+    MODERATION,
     STORIES,
     POSTS,
     RESEND,
+    APPROVE_LOGIN,
+    DEVICES,
+    OWN_DETAILS,
+    PRIVACY,
+    BLOCKED_LIST,
+    STORAGE,
+    SECRET_CHATS,
+    CHAT_KEYS,
+    PROXY,
+    ACCOUNT_PASSWORD,
+    PASSKEYS,
+    CHAT_THEMES,
     REPLACE_MEDIA,
     HIDE_FORWARD_SENDER,
     HIDE_FORWARD_CAPTION,
@@ -438,7 +496,7 @@ impl Capabilities {
     pub fn of<N: Network + ?Sized>(network: &N) -> Self {
         let sendable = network.sendable();
         let logins = network.login_kinds();
-        let pairs: [(&'static str, bool); 97] = [
+        let pairs: [(&'static str, bool); 110] = [
             (EDIT, network.edits().is_some()),
             (DELETE, network.deletes().is_some()),
             (
@@ -497,8 +555,21 @@ impl Capabilities {
             (OWN_PHOTOS, network.own_photos().is_some()),
             (OWN_BIO, network.bio().is_some()),
             (CARRIER_TEXTS, network.carrier_text().is_some()),
+            (WRITE_RULES, network.write_rules().is_some()),
+            (MODERATION, network.moderation().is_some()),
             (STORIES, network.story_feed().is_some()),
             (POSTS, network.posts_of().is_some()),
+            (DEVICES, network.device_list().is_some()),
+            (OWN_DETAILS, network.own_profile().is_some()),
+            (PRIVACY, network.privacy_rules().is_some()),
+            (BLOCKED_LIST, network.blocked_list().is_some()),
+            (STORAGE, network.storage_use().is_some()),
+            (SECRET_CHATS, network.secret_chats().is_some()),
+            (CHAT_KEYS, network.chat_keys().is_some()),
+            (PROXY, network.through_proxies().is_some()),
+            (ACCOUNT_PASSWORD, network.account_password().is_some()),
+            (PASSKEYS, network.passkey_list().is_some()),
+            (CHAT_THEMES, network.chat_looks().is_some()),
             (
                 REPLACE_MEDIA,
                 network.edits().is_some_and(|e| e.replaces_media()),

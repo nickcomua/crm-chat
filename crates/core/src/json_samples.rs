@@ -303,10 +303,25 @@ pub(crate) fn samples() -> Vec<(&'static str, String)> {
         ),
         ("account", json(&account)),
         (
+            "write_rule",
+            json(&crate::WriteRule {
+                next_at: 1_790_000_000,
+                slow: 30,
+                ..crate::WriteRule::of(&[crate::MemberRight::Voice], &[])
+            }),
+        ),
+        (
             "auth_steps",
             json(&[
                 crate::AuthStep::Code {
                     id: "a1".to_owned(),
+                },
+                crate::AuthStep::Email {
+                    id: "a1".to_owned(),
+                },
+                crate::AuthStep::EmailCode {
+                    id: "a1".to_owned(),
+                    address: "a***@example.com".to_owned(),
                 },
                 crate::AuthStep::Password {
                     id: "a1".to_owned(),

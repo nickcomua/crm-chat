@@ -119,7 +119,8 @@ fn clients() -> Vec<(Network, Handler)> {
 
 /// Telegram's contract commands with no command of their own in `lib.rs`:
 /// the shell answers them through Telegram's trait
-/// (`crm_chat_telegram::Telegram`), as the dispatcher does a registered
+/// (`crm_chat_telegram::Telegram`), beside the newer ones
+/// (`crm_chat_network::commands::COMMANDS`), as the dispatcher does a registered
 /// network's. Telegram is not registered (its login and files are the
 /// shell's own), so these are listed here. All are in `telegram-contract`.
 pub(crate) const TELEGRAM_ON_TRAIT: &[&str] = &[
@@ -149,15 +150,16 @@ pub(crate) const TELEGRAM_ON_TRAIT: &[&str] = &[
     "create_group",
     "leave_group",
     "delete_group",
+    "confirm_qr",
 ];
 
 /// The contract command a `telegram_<command>` of [`TELEGRAM_ON_TRAIT`] or
-/// `crm_chat_network::calls` is.
+/// `crm_chat_network::commands` is.
 fn telegram_on_trait(command: &str) -> Option<&'static str> {
     let rest = command.strip_prefix("telegram_")?;
     TELEGRAM_ON_TRAIT
         .iter()
-        .chain(crm_chat_network::calls::COMMANDS)
+        .chain(crm_chat_network::commands::COMMANDS)
         .find(|known| **known == rest)
         .copied()
 }
@@ -306,7 +308,7 @@ mod tests {
     fn telegram_people_go_through_its_trait() {
         for command in super::TELEGRAM_ON_TRAIT
             .iter()
-            .chain(crm_chat_network::calls::COMMANDS)
+            .chain(crm_chat_network::commands::COMMANDS)
         {
             assert!(
                 crate::contract::COMMANDS.contains(command),

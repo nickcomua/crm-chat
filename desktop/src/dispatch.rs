@@ -423,6 +423,15 @@ pub(crate) async fn call(network: &dyn Network, command: &str, a: &Args) -> Resu
             )
             .await?,
         ),
+        "submit_email" => json(
+            n.submit(
+                &a.id()?,
+                LoginInput::Email {
+                    address: a.req("address")?,
+                },
+            )
+            .await?,
+        ),
         "submit_password" => json(
             n.submit(
                 &a.id()?,
@@ -1192,10 +1201,11 @@ pub(crate) async fn call(network: &dyn Network, command: &str, a: &Args) -> Resu
                 .delete_group(&a.id()?, &a.chat()?)
                 .await?,
         ),
-        // The rest is answered in one place for every shell.
-        _ => crm_chat_network::calls::answer(network, command, &a.0)
-            .await
-            .unwrap_or_else(|| Err(Error::new(format!("no such network command: {command}")))),
+        // The newer ones: crates/network/src/commands.rs.
+        _ => match crm_chat_network::commands::answer(n, command, &a.0).await {
+            Some(answer) => answer,
+            None => Err(Error::new(format!("no such network command: {command}"))),
+        },
     }
 }
 

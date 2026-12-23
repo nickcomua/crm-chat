@@ -159,12 +159,40 @@ export const FEATURES = [
   'ownBio',
   // Messages through the phone's carrier (SMS, MMS), allowed by the person.
   'carrierTexts',
+  // What may be written in a chat: only admins, no photos, slow mode.
+  'writeRules',
+  // Running a group or channel: admins, limits, bans, slow mode.
+  'moderation',
   // Stories, always seen unseen.
   'stories',
   // The posts on someone's profile.
   'posts',
   // Sending a refused message again.
   'resend',
+  // Letting a new device in by the QR code it shows.
+  'approveLogin',
+  // Where the account is logged in, and ending those logins.
+  'devices',
+  // The account's own name, username, birthday and colour.
+  'ownDetails',
+  // Who may see and reach the account.
+  'privacy',
+  // The blocked people, as a list.
+  'blockedList',
+  // What the network's files take on this device, and clearing them.
+  'storage',
+  // Starting and ending an end-to-end encrypted chat beside the usual one.
+  'secretChats',
+  // An encrypted chat's key, to compare with the other person's.
+  'chatKeys',
+  // Connecting through a proxy.
+  'proxy',
+  // The password asked beside the login code, and the login's e-mail.
+  'accountPassword',
+  // The passkeys that log in to the account.
+  'passkeys',
+  // A look both people of a chat see.
+  'chatThemes',
   // Putting another picture or file in a sent message.
   'replaceMedia',
   // Forwarding without the name of who wrote it.
@@ -235,8 +263,22 @@ const ownFeatures: Readonly<Record<Network, ReadonlyArray<Feature>>> = {
   // stories kept on a profile) go through its trait (crates/telegram/src/people.rs).
   telegram: every.filter(
     feature =>
-      feature !== 'requests' &&
-      feature !== 'carrierTexts',
+      ![
+        'requests',
+        'carrierTexts',
+        // On the trait, not in Telegram's client yet.
+        'devices',
+        'ownDetails',
+        'privacy',
+        'blockedList',
+        'storage',
+        'secretChats',
+        'chatKeys',
+        'proxy',
+        'accountPassword',
+        'passkeys',
+        'chatThemes',
+      ].includes(feature),
   ),
   // WhatsApp: voice messages (Opus in Ogg, as the page records them),
   // "Message yourself" as Saved Messages, muting, pinning, archiving and

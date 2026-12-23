@@ -14,6 +14,7 @@ mod bio;
 mod carriage;
 mod details;
 mod extras;
+mod groups;
 mod join;
 mod later;
 mod link_preview;
@@ -31,6 +32,7 @@ mod rich;
 mod schedule;
 mod search;
 mod sending;
+mod settings;
 mod stickers;
 mod threads;
 mod typing;
@@ -45,6 +47,7 @@ pub use extras::{
     ChatKeyboard, Checklist, ChecklistTask, Dice, Extras, KeyDoes, KeyboardKey, MessageButton,
     MessageEffect,
 };
+pub use groups::{AdminRight, MemberRight, Role, WriteRule};
 pub use join::{InviteInfo, Joined, LinkTarget, Membership};
 pub use later::{Later, LaterChange, LaterFile, Reminder, Snooze, LATER_FILE};
 pub use link_preview::{LinkMedia, LinkPreview};
@@ -66,6 +69,12 @@ pub use rich::{BigEmoji, CustomEmoji, Entity, EntityKind};
 pub use schedule::{Schedule, SendOptions};
 pub use search::{FoundChat, FoundMessage};
 pub use sending::{ForwardHow, FoundPage, LinkCard, PeoplePage, PersonAt, ReadBy, SearchQuery};
+pub use settings::{
+    Audience, Birthday, BlockedPage, ChatKey, ChatTheme, DetailChange, DetailKey, Device,
+    DeviceList, EmailCode, KeyState, NameColour, Named, OwnDetails, Passkey, PasswordChange,
+    PasswordState, PrivacyKey, PrivacyRule, PrivacySetting, Proxy, ProxyKind, ProxyList,
+    StorageChat, StorageClear, StorageKind, StoragePart, StorageUse, ThemeColours,
+};
 pub use stickers::{StickerFit, StickerFormat, StickerItem, StickerPack, StickerSpec};
 pub use threads::{CommentThread, ForumTopic, TopicInfo, TopicPage, TopicState};
 pub use typing::{Activity, ChatActivity};
@@ -187,14 +196,26 @@ pub struct Account {
     pub added: i64,
 }
 
-/// Where a login stands: the network wants a code, a password or a scanned
-/// QR code, its own login page is open, it wants an emoji picked on the
+/// Where a login stands: the network wants a code, an e-mail address, a
+/// password or a scanned QR code, its own login page is open, it wants an emoji picked on the
 /// phone, or the account is in.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(tag = "_tag")]
 pub enum AuthStep {
     Code {
         id: String,
+    },
+    /// The network wants an e-mail address to send its codes to (Telegram,
+    /// from an account that has none).
+    Email {
+        id: String,
+    },
+    /// The network sent a code to the account's e-mail address.
+    EmailCode {
+        id: String,
+        /// The address as the network shows it, most of it hidden
+        /// (`a***@example.com`).
+        address: String,
     },
     Password {
         id: String,
@@ -349,6 +370,7 @@ mod generated_types {
             include_str!("article.rs"),
             include_str!("details.rs"),
             include_str!("extras.rs"),
+            include_str!("groups.rs"),
             include_str!("join.rs"),
             include_str!("later.rs"),
             include_str!("link_preview.rs"),
