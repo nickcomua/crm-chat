@@ -116,6 +116,13 @@ pub enum Error {
     WhatsApp(String),
 }
 
+/// Makes the folder `dir` of an account, whose own folder must be there: a
+/// download that ends after the account was removed does not bring it back.
+pub(crate) fn make_folder(dir: &std::path::Path) -> Result<(), Error> {
+    let account = dir.parent().unwrap_or(dir);
+    crm_chat_network::whole::make_inside(account, dir).map_err(|error| io_error(dir, error))
+}
+
 fn io_error(path: &Path, error: std::io::Error) -> Error {
     Error::Io(format!("{}: {error}", path.display()))
 }
@@ -1345,7 +1352,7 @@ impl WhatsApp {
             self.unpack_sticker(message_id, dir, &path).await?;
             return Ok(path);
         }
-        std::fs::create_dir_all(dir).map_err(|error| io_error(dir, error))?;
+        make_folder(dir)?;
         let partial = path.with_extension("part");
         let file = std::fs::File::create(&partial).map_err(|error| io_error(&partial, error))?;
         // Boxed: proving the download Send is deep, and callers need not

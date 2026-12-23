@@ -67,7 +67,7 @@ fn load(directory: &Path) -> Saved {
 fn save(directory: &Path, saved: &Saved) -> Result<(), String> {
     let text =
         serde_json::to_string(saved).map_err(|_| "could not save the push address".to_owned())?;
-    std::fs::write(directory.join(ADDRESS_FILE), text)
+    crm_chat_network::whole::write(&directory.join(ADDRESS_FILE), text.as_bytes())
         .map_err(|_| "could not save the push address".to_owned())
 }
 
@@ -479,6 +479,17 @@ mod tests {
     }
 
     #[test]
+    fn what_ends_after_the_removal_does_not_bring_the_account_back() {
+        let account = directory("removed");
+        crate::make_folder(&account.join("files")).unwrap();
+        assert!(account.join("files").is_dir());
+        std::fs::remove_dir_all(&account).unwrap();
+        assert!(crate::make_folder(&account.join("files")).is_err());
+        assert!(save(&account, &Saved::default()).is_err());
+        assert!(!account.exists());
+    }
+
+    #[test]
     fn push_json_is_read_back_as_saved() {
         let directory = directory("saved");
         assert_eq!(load(&directory), Saved::default());
@@ -488,6 +499,12 @@ mod tests {
         };
         save(&directory, &saved).unwrap();
         assert_eq!(load(&directory), saved);
+        // A save that fails leaves the old file whole.
+        let taken = directory.join(format!("{ADDRESS_FILE}.{}.tmp", std::process::id()));
+        std::fs::create_dir(&taken).unwrap();
+        assert!(save(&directory, &Saved::default()).is_err());
+        assert_eq!(load(&directory), saved);
+        std::fs::remove_dir(&taken).unwrap();
         std::fs::write(directory.join(ADDRESS_FILE), "not json").unwrap();
         assert_eq!(load(&directory), Saved::default(), "a broken file is none");
         std::fs::remove_dir_all(&directory).unwrap();
