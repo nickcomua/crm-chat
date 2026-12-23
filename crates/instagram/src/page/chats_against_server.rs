@@ -475,6 +475,14 @@ async fn an_account_with_its_activity_off_says_and_sees_nothing() {
     tokio::time::sleep(std::time::Duration::from_millis(200)).await;
     assert!(server.activity().is_empty());
     assert!(!server.is_active(&[("71001", true, 0)], true));
+    // And the page can say why.
+    let known = accounts.presence("acc", "acc:1001").await.unwrap();
+    assert_eq!(known, core::Presence::Off);
+    let events = accounts.updates("acc", true).await.unwrap();
+    assert!(
+        events.iter().any(|event| matches!(event,
+        core::LiveEvent::Status { chat_id, status: core::Presence::Off } if chat_id == "acc:1001"))
+    );
     over(root, accounts).await;
 }
 

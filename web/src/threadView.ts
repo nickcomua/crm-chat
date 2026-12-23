@@ -483,8 +483,10 @@ const translation = (
       ...(text === ''
         ? ['Translating…']
         : text === 'failed'
-          ? ['Telegram could not translate this message.']
-          : emojiText(text, h)),
+          ? ['This message could not be translated.']
+          : text.trim() === line.text.trim()
+            ? ['There is nothing to translate here.']
+            : emojiText(text, h)),
     )
 }
 

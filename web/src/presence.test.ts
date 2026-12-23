@@ -26,3 +26,14 @@ it('claims nothing about someone who does not share it', () => {
     'last seen a long time ago',
   )
 })
+
+it('says why nobody is shown as online', () => {
+  const off = { 'a:1': Presence.Off() }
+  expect(personStatus(model('instagram', off), 'a:1')).toBe(
+    'not shown: your online status is off',
+  )
+  const unread = { 'a:1': Presence.Unread() }
+  expect(personStatus(model('instagram', unread), 'a:1')).toBe(
+    'online status could not be read',
+  )
+})

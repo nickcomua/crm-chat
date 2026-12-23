@@ -43,6 +43,24 @@ struct Disabled {
     disabled: Option<bool>,
 }
 
+/// What Instagram says of the account's own activity status.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Setting {
+    On,
+    Off,
+    /// The answer had no form known here.
+    Unread,
+}
+
+fn setting(data: &serde_json::Value) -> Setting {
+    let read = DisabledData::deserialize(data).ok();
+    match read.and_then(|data| data.answer?.disabled) {
+        Some(true) => Setting::Off,
+        Some(false) => Setting::On,
+        None => Setting::Unread,
+    }
+}
+
 /// Whether someone is active, or when they last were (Unix seconds).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Seen {
@@ -159,15 +177,20 @@ impl Presences {
 }
 
 impl Client {
-    /// Whether the account's activity status is off, as the page takes no
-    /// answer to mean.
-    pub(crate) async fn activity_is_off(&self) -> Result<bool, Error> {
-        let data: DisabledData = self.graphql(DISABLED, &json!({})).await?;
-        let disabled = data.answer.and_then(|answer| answer.disabled);
-        if disabled.is_none() {
-            diag!("Instagram did not say whether the activity status is off");
+    /// Whether the account's activity status is on. The page takes no answer
+    /// to mean that it is off.
+    pub(crate) async fn activity_setting(&self) -> Result<Setting, Error> {
+        let data: serde_json::Value = self.graphql(DISABLED, &json!({})).await?;
+        let read = setting(&data);
+        diag!("the activity status setting reads {read:?}");
+        if read == Setting::Unread {
+            let fields = data.as_object().into_iter().flatten().map(|(name, value)| {
+                let within = value.as_object().map(|of| of.keys().collect::<Vec<_>>());
+                format!("{name} {within:?}")
+            });
+            diag!("its answer has {:?}", fields.collect::<Vec<_>>());
         }
-        Ok(disabled.unwrap_or(true))
+        Ok(read)
     }
 
     /// Opens the stream; with `tells`, as one that says whether this
@@ -200,6 +223,18 @@ impl Client {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn an_answer_of_another_form_is_not_taken_for_off() {
+        let read = |disabled: serde_json::Value| {
+            setting(&json!({"xdt_api__v1__get__presence__disabled": disabled}))
+        };
+        assert_eq!(read(json!({"disabled": false})), Setting::On);
+        assert_eq!(read(json!({"disabled": true})), Setting::Off);
+        assert_eq!(read(json!({"disabled": "no"})), Setting::Unread);
+        assert_eq!(read(json!(null)), Setting::Unread);
+        assert_eq!(setting(&json!({"other": 1})), Setting::Unread);
+    }
 
     #[test]
     fn a_publish_says_who_is_active() {
