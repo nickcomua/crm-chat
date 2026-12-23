@@ -15,11 +15,14 @@
 //! - `erase`: deleting for this account only, messages and whole chats.
 //! - `groups`: changing a group.
 //! - `lines`: what happened in a chat, as grey lines.
+//! - `phone`: what the account's devices share of each chat.
 //! - `pins`: pinned messages.
 //! - `rights`: what this account may do in a group.
 //! - `store`: what presage keeps (keys, sessions, contacts, groups), in
 //!   `signal.db` in the account's directory.
 //! - `timer`: disappearing messages, which stay here marked expired.
+//! - `vault`: Signal's storage service, which holds what they share.
+//! - `wire`: one field of an encoded record changed, the rest left.
 
 #[cfg(feature = "agpl-signal")]
 mod calls;
@@ -38,6 +41,8 @@ mod lines;
 #[cfg(feature = "agpl-signal")]
 mod people;
 #[cfg(feature = "agpl-signal")]
+mod phone;
+#[cfg(feature = "agpl-signal")]
 mod pins;
 #[cfg(feature = "agpl-signal")]
 mod rights;
@@ -45,6 +50,10 @@ mod rights;
 mod store;
 #[cfg(feature = "agpl-signal")]
 mod timer;
+#[cfg(feature = "agpl-signal")]
+mod vault;
+#[cfg(feature = "agpl-signal")]
+mod wire;
 
 #[cfg(feature = "agpl-signal")]
 pub use client::{accounts, Signal};

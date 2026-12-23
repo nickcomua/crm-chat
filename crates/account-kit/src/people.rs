@@ -98,7 +98,7 @@ impl<P: Protocol> Requests for Accounts<P> {
         let state = live.hub.state();
         let mut rows = Vec::new();
         for chat in state.store.chats()? {
-            if chat.request && !chat.left {
+            if chat.request && !chat.left && !chat.quiet {
                 rows.push(live.hub.preview(&state, &chat)?);
             }
         }

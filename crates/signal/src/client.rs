@@ -18,7 +18,8 @@ use crm_chat_account_kit::{
     Outgoing, Protocol, Sent,
 };
 use crm_chat_core::{
-    Activity, BioRule, ChatProfile, Contact, Entity, MediaKind, Person, PhotoPage, Sender, ServiceEvent,
+    Activity, BioRule, ChatProfile, Contact, Entity, MediaKind, Person, PhotoPage, Sender,
+    ServiceEvent,
 };
 use crm_chat_network::{Error, LoginKind, LoginMethod, Markup, Result};
 use futures::future::LocalBoxFuture;
@@ -31,8 +32,7 @@ use presage::libsignal_service::prelude::{
 };
 use presage::libsignal_service::proto::group_change::Actions;
 use presage::libsignal_service::proto::{
-    data_message, receipt_message, sync_message,
-    typing_message, BodyRange, DataMessage,
+    data_message, receipt_message, sync_message, typing_message, BodyRange, DataMessage,
     EditMessage, GroupContextV2, ReceiptMessage, SyncMessage, TypingMessage,
 };
 use presage::libsignal_service::protocol::{Aci, ServiceId};
@@ -55,6 +55,7 @@ use crate::erase;
 use crate::groups::Groups;
 use crate::lines;
 use crate::people;
+use crate::phone::{self, Change};
 use crate::pins;
 use crate::store::{Error as StoreError, SignalStore};
 use crate::timer;
@@ -74,6 +75,8 @@ const UPLOAD_LIMIT: u64 = 100_000_000;
 const SWEEP: Duration = Duration::from_secs(2);
 /// How long presage may take to fetch a new person's profile.
 const PROFILE_WAIT: Duration = Duration::from_secs(4);
+/// How long until what the devices share is asked for again after a failure.
+const LOOK_AGAIN: Duration = Duration::from_secs(300);
 /// How long between looks for files to fetch ahead (`timer.rs`).
 const FETCH: Duration = Duration::from_secs(5);
 /// The side of a Signal profile picture, as its apps crop it.
@@ -104,8 +107,10 @@ static FEATURES: Features = Features {
     view_once: true,
     delete: Some(DeleteScope::Everyone),
     typing: true,
-    mute: false,
-    archive: false,
+    mute: true,
+    archive: true,
+    pin: true,
+    mark_unread: true,
     read_receipts: true,
     delivery_receipts: true,
     people: true,
@@ -321,6 +326,8 @@ impl Protocol for Signal {
                 me,
                 manager: RefCell::new(None),
                 groups: tokio::sync::Mutex::new(None),
+                sharing: tokio::sync::Mutex::new(()),
+                look: tokio::sync::Notify::new(),
                 clock: Cell::new(0),
             });
             while let Some(job) = waiting.recv().await {
@@ -338,6 +345,12 @@ struct SignalClient {
 }
 
 impl SignalClient {
+    async fn share(&self, chat: &str, change: Change) -> Result<()> {
+        let chat = chat.to_owned();
+        self.on(move |worker| async move { worker.share(&chat, change).await })
+            .await
+    }
+
     /// Runs `work` on the account's thread, to its end even when nobody
     /// waits any more: half a send would be worse.
     async fn on<T, F>(&self, work: impl FnOnce(Rc<Worker>) -> F + Send + 'static) -> Result<T>
@@ -432,6 +445,23 @@ impl Client for SignalClient {
         let messages = messages.to_vec();
         self.on(move |worker| async move { worker.delete(&messages, everyone).await })
             .await
+    }
+
+    async fn set_muted(&self, chat: &str, muted: bool) -> Result<()> {
+        self.share(chat, Change::Muted(if muted { i64::MAX } else { 0 }))
+            .await
+    }
+
+    async fn set_archived(&self, chat: &str, archived: bool) -> Result<()> {
+        self.share(chat, Change::Archived(archived)).await
+    }
+
+    async fn set_pinned(&self, chat: &str, pinned: bool) -> Result<()> {
+        self.share(chat, Change::Pinned(pinned)).await
+    }
+
+    async fn set_marked_unread(&self, chat: &str, unread: bool) -> Result<()> {
+        self.share(chat, Change::Unread(unread)).await
     }
 
     async fn contacts(&self) -> Result<Vec<Contact>> {
@@ -679,6 +709,10 @@ pub(crate) struct Worker {
     pub(crate) hub: Hub,
     pub(crate) me: Uuid,
     manager: RefCell<Option<SignalManager>>,
+    /// One look at, or change to, what the devices share at a time.
+    pub(crate) sharing: tokio::sync::Mutex<()>,
+    /// Another device changed something of it.
+    look: tokio::sync::Notify,
     /// For changes to groups; opened with the first.
     pub(crate) groups: tokio::sync::Mutex<Option<Groups>>,
     /// The last time given to a message: they are named by it, so no two
@@ -737,6 +771,8 @@ impl Worker {
         let mut messages = std::pin::pin!(messages);
         let mut sweep = tokio::time::interval(SWEEP);
         let mut fetching = std::pin::pin!(self.fetch_ahead());
+        let mut looking = std::pin::pin!(self.keep_looking());
+        self.look.notify_one();
         loop {
             let done = tokio::select! {
                 next = messages.next() => match next {
@@ -751,9 +787,23 @@ impl Worker {
                 },
                 _ = sweep.tick() => self.sweep(),
                 never = &mut fetching => match never {},
+                never = &mut looking => match never {},
             };
             if let Err(error) = done {
                 tracing::warn!("a Signal message was not kept: {error}");
+            }
+        }
+    }
+
+    /// Reads what the account's devices share whenever it may have changed.
+    async fn keep_looking(&self) -> std::convert::Infallible {
+        loop {
+            self.look.notified().await;
+            if let Err(error) = self.look().await {
+                tracing::warn!("what the phone shares was not read: {error}");
+                // Asked again, unless it is asked for sooner.
+                let _ = tokio::time::timeout(LOOK_AGAIN, self.look.notified()).await;
+                self.look.notify_one();
             }
         }
     }
@@ -781,9 +831,14 @@ impl Worker {
         if self.hub.find_chat(&id)?.is_some() {
             return Ok(());
         }
+        let shared = phone::shared(&self.hub, &id);
+        let now = chrono::Utc::now().timestamp_millis();
         self.hub.chat(&id, |chat| {
             chat.extra = chat_extra(thread);
             chat.group = matches!(thread, Thread::Group(_));
+            if let Some(shared) = &shared {
+                shared.put(chat, now);
+            }
             chat.title = if chat.group { "Group" } else { "Signal user" }.to_owned();
         })
     }
@@ -860,6 +915,7 @@ impl Worker {
                 if let Some(preview) = card {
                     message.link = convert::card(hub, &preview, &message.text)?;
                 }
+                let outgoing = message.outgoing;
                 for message in with_files(hub, *message, &files)? {
                     timer::want_file(hub, &message)?;
                     let mine = message.outgoing.then(|| message.clone());
@@ -868,7 +924,7 @@ impl Worker {
                         timer::start(hub, &message, message.at)?;
                     }
                 }
-                Ok(())
+                self.said(&chat_id(&thread), outgoing)
             }
             Fact::Edited {
                 author,
@@ -1018,6 +1074,10 @@ impl Worker {
                 };
                 hub.typing(&chat_id(&thread), &who.to_string(), action);
                 Ok(())
+            }
+            Fact::Shared => {
+                self.look.notify_one();
+                self.people().await
             }
             Fact::People => self.people().await,
         }
@@ -1214,10 +1274,8 @@ impl Worker {
         if let Thread::Group(key) = thread {
             return self
                 .change_group(key, |_, operations| {
-                    let action = operations.build_modify_disappearing_messages_timer_action(
-                        after,
-                        &mut rand::rng(),
-                    );
+                    let action = operations
+                        .build_modify_disappearing_messages_timer_action(after, &mut rand::rng());
                     Ok(Actions {
                         modify_disappearing_message_timer: Some(action),
                         ..Default::default()
@@ -1279,6 +1337,7 @@ impl Worker {
         }
         let now = chrono::Utc::now().timestamp_millis();
         calls::sweep(&self.hub, now)?;
+        phone::sweep(&self.hub, now)?;
         pins::sweep(&self.hub, now)?;
         timer::sweep(&self.hub, now)
     }

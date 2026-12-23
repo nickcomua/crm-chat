@@ -11,12 +11,16 @@ description = "Signal accounts: a linked device, on Signal's own library. Compil
 # them must be offered under the AGPL too, which is the owner's decision
 # (docs/plans/new-networks.md, "Signal's licence"). Needs protoc to build.
 agpl-signal = [
+    "dep:aes-gcm",
     "dep:base64",
     "dep:chrono",
     "dep:crm-chat-account-kit",
     "dep:crm-chat-core",
     "dep:crm-chat-network",
     "dep:futures",
+    "dep:hkdf",
+    "dep:hmac",
+    "dep:http",
     "dep:presage",
     "dep:rand",
     "dep:rusqlite",
@@ -30,12 +34,16 @@ agpl-signal = [
 testing = ["crm-chat-account-kit?/testing"]
 
 [dependencies]
+aes-gcm = { version = "0.11", optional = true }
 base64 = { version = "0.23", optional = true }
 chrono = { version = "0.4", default-features = false, features = ["clock"], optional = true }
 crm-chat-account-kit = { path = "../account-kit", optional = true }
 crm-chat-core = { path = "../core", optional = true }
 crm-chat-network = { path = "../network", optional = true }
 futures = { version = "0.3", optional = true }
+hkdf = { version = "0.13", optional = true }
+hmac = { version = "0.13", optional = true }
+http = { version = "1", optional = true }
 # Signal's protocol. AGPL-3.0-only.
 presage = { git = "https://github.com/whisperfish/presage", rev = "81815abf15f7c7efe476f7476481a86171cd2e40", default-features = false, optional = true }
 rand = { version = "0.9", optional = true }

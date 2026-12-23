@@ -139,8 +139,10 @@ pub enum Fact {
         who: Uuid,
         on: bool,
     },
-    /// Names, groups or settings changed: look at the store again.
+    /// Names or groups changed: look at the store again.
     People,
+    /// What the account's devices share changed.
+    Shared,
 }
 
 /// Where someone types: a group is named by its public id there.
@@ -249,7 +251,8 @@ fn sync_facts(
             let call = calls::read_sync(event);
             call.map(Fact::Call).into_iter().collect()
         }
-        Some(Sync::Contacts(_) | Sync::FetchLatest(_) | Sync::Keys(_)) => vec![Fact::People],
+        Some(Sync::Contacts(_)) => vec![Fact::People],
+        Some(Sync::FetchLatest(_) | Sync::Keys(_)) => vec![Fact::Shared],
         _ => Vec::new(),
     }
 }

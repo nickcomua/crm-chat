@@ -1,0 +1,563 @@
+//! A chat's mute, archive, pin and unread mark, and who is let in or
+//! blocked: the same on every device of the account, through what they
+//! share (`vault`).
+//!
+//! It is read when the account connects and when another device says that
+//! something changed. A change made here is written to the one record it is
+//! about, and only its own field; then the other devices are told to look.
+
+use std::collections::BTreeMap;
+
+use crm_chat_account_kit::model::Chat;
+use crm_chat_account_kit::Hub;
+use crm_chat_network::{Error, Result};
+use presage::libsignal_service::master_key::StorageServiceKey;
+use presage::libsignal_service::prelude::{ProtobufMessage, Uuid};
+use presage::libsignal_service::proto::account_record::{
+    pinned_conversation::{Contact as PinnedContact, Identifier as PinnedId},
+    PinnedConversation,
+};
+use presage::libsignal_service::proto::{
+    manifest_record::identifier::Type, storage_record::Record, sync_message, StorageRecord,
+    SyncMessage,
+};
+use presage::libsignal_service::protocol::{Aci, ServiceId};
+use presage::store::{ContentsStore, StateStore, Thread};
+use serde::{Deserialize, Serialize};
+use serde_json::json;
+
+use crate::client::Worker;
+use crate::convert::{chat_id, hex};
+use crate::vault::{Manifest, Vault};
+use crate::wire;
+
+const KEPT: &str = "phone";
+/// The chats whose mute ends: chat, and when (milliseconds).
+const MUTED: &str = "muted";
+/// The account's own record among the others.
+const ACCOUNT: &str = "account";
+/// Signal pins this many chats at most.
+const PINNED: usize = 4;
+/// How often a change is made anew when another device's came first.
+const TRIES: usize = 3;
+
+/// A chat as the devices share it.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Shared {
+    pub archived: bool,
+    pub unread: bool,
+    /// Until when (milliseconds); 0: not muted.
+    pub muted: i64,
+    pub blocked: bool,
+    /// The person has let them in: they are no stranger.
+    pub accepted: bool,
+    pub pinned: bool,
+}
+
+#[derive(Debug, Default, Serialize, Deserialize)]
+struct Known {
+    /// The version of the list that was read last.
+    version: Option<u64>,
+    /// The records' ids in hexadecimal, by chat; and the account's.
+    ids: BTreeMap<String, String>,
+    chats: BTreeMap<String, Shared>,
+    /// A muted chat stays archived when something new is said there.
+    keep_archived: bool,
+}
+
+fn known(hub: &Hub) -> Known {
+    hub.kept(KEPT)
+        .and_then(|kept| serde_json::from_str(&kept).ok())
+        .unwrap_or_default()
+}
+
+fn keep(hub: &Hub, known: &Known) -> Result<()> {
+    hub.keep(KEPT, &json!(known).to_string())
+}
+
+/// What a chat is to this account, once the phone has shared anything.
+pub fn shared(hub: &Hub, chat: &str) -> Option<Shared> {
+    let mut known = known(hub);
+    known.version?;
+    Some(known.chats.remove(chat).unwrap_or_default())
+}
+
+impl Shared {
+    pub fn put(&self, row: &mut Chat, now: i64) {
+        row.archived = self.archived;
+        row.marked_unread = self.unread;
+        row.muted = self.muted > now;
+        row.pinned = self.pinned;
+        row.request = self.stranger() && !row.quiet;
+    }
+
+    pub fn stranger(&self) -> bool {
+        !self.accepted && !self.blocked
+    }
+}
+
+/// A change to what the devices share of a chat.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Change {
+    Archived(bool),
+    Unread(bool),
+    Muted(i64),
+    Blocked(bool),
+    Accepted,
+    Pinned(bool),
+}
+
+/// The fields of a kind of record, by their numbers.
+struct Numbers {
+    /// In the record around it.
+    kind: u32,
+    archived: u32,
+    unread: u32,
+    muted: Option<u32>,
+    blocked: Option<u32>,
+    accepted: Option<u32>,
+}
+
+const CONTACT: Numbers = Numbers {
+    kind: 1,
+    archived: 11,
+    unread: 12,
+    muted: Some(13),
+    blocked: Some(9),
+    accepted: Some(10),
+};
+const GROUP: Numbers = Numbers {
+    kind: 3,
+    archived: 4,
+    unread: 5,
+    muted: Some(6),
+    blocked: Some(2),
+    accepted: Some(3),
+};
+/// Note to Self, which is part of the account's record.
+const OWN: Numbers = Numbers {
+    kind: 4,
+    archived: 5,
+    unread: 10,
+    muted: None,
+    blocked: None,
+    accepted: None,
+};
+/// The pinned chats in the account's record.
+const PINS: u32 = 14;
+
+fn pin_of(thread: &Thread) -> PinnedConversation {
+    PinnedConversation {
+        identifier: Some(match thread {
+            Thread::Contact(id) => PinnedId::Contact(PinnedContact {
+                service_id: id.service_id_string(),
+                service_id_binary: id.service_id_binary(),
+                ..Default::default()
+            }),
+            Thread::Group(key) => PinnedId::GroupMasterKey(key.to_vec()),
+        }),
+    }
+}
+
+fn pinned_chat(pin: &PinnedConversation) -> Option<String> {
+    let thread = match pin.identifier.as_ref()? {
+        PinnedId::Contact(person) => Thread::Contact(
+            ServiceId::parse_from_service_id_binary(&person.service_id_binary)
+                .or_else(|| ServiceId::parse_from_service_id_string(&person.service_id))?,
+        ),
+        PinnedId::GroupMasterKey(key) => Thread::Group(key.as_slice().try_into().ok()?),
+        _ => return None,
+    };
+    Some(chat_id(&thread))
+}
+
+/// A record with `change` made to it, in its bytes.
+fn changed(record: &[u8], thread: &Thread, change: Change) -> Result<Vec<u8>> {
+    let unreadable = || Error::new("What your phone shares cannot be read");
+    let numbers = [CONTACT, GROUP, OWN]
+        .into_iter()
+        .find(|numbers| wire::values(record, numbers.kind).is_some_and(|all| !all.is_empty()));
+    let numbers = numbers.ok_or_else(unreadable)?;
+    let inner = wire::values(record, numbers.kind).ok_or_else(unreadable)?[0];
+    let set = |number: Option<u32>, value: u64| {
+        let number = number.ok_or_else(|| Error::new("Signal has no such setting here"))?;
+        wire::set_number(inner, number, value).ok_or_else(unreadable)
+    };
+    let new = match change {
+        Change::Archived(on) => set(Some(numbers.archived), on.into())?,
+        Change::Unread(on) => set(Some(numbers.unread), on.into())?,
+        Change::Muted(until) => set(numbers.muted, u64::try_from(until).unwrap_or(0))?,
+        Change::Blocked(on) => set(numbers.blocked, on.into())?,
+        Change::Accepted => {
+            let new = set(numbers.accepted, 1)?;
+            let blocked = numbers.blocked.ok_or_else(unreadable)?;
+            wire::set_number(&new, blocked, 0).ok_or_else(unreadable)?
+        }
+        Change::Pinned(on) => {
+            let chat = chat_id(thread);
+            let this = |pin: &[u8]| {
+                let pin = PinnedConversation::decode(pin).ok();
+                pin.as_ref().and_then(pinned_chat).as_deref() == Some(chat.as_str())
+            };
+            let pins = wire::values(inner, PINS).ok_or_else(unreadable)?;
+            let others = pins.iter().filter(|pin| !this(pin)).count();
+            if on && others >= PINNED {
+                return Err(Error::new("Signal pins four chats at most"));
+            }
+            if on && others < pins.len() {
+                return Ok(record.to_vec());
+            }
+            let pin = on.then(|| pin_of(thread).encode_to_vec());
+            wire::change_list(inner, PINS, this, pin.as_deref()).ok_or_else(unreadable)?
+        }
+    };
+    wire::set_value(record, numbers.kind, &new).ok_or_else(unreadable)
+}
+
+/// What the records say, by chat, for the account `me`.
+fn understood(me: Uuid, records: &[(Vec<u8>, Vec<u8>)]) -> Known {
+    let mut known = Known::default();
+    let mut pins = Vec::new();
+    let own = chat_id(&Thread::Contact(Aci::from(me).into()));
+    let until = |time: u64| i64::try_from(time).unwrap_or(i64::MAX);
+    for (id, bytes) in records {
+        let Ok(StorageRecord {
+            record: Some(record),
+        }) = StorageRecord::decode(&**bytes)
+        else {
+            continue;
+        };
+        let (chat, shared) = match record {
+            Record::Contact(one) => {
+                let who = Uuid::from_slice(&one.aci_binary)
+                    .ok()
+                    .or_else(|| one.aci.parse().ok());
+                let Some(who) = who.filter(|who| *who != me) else {
+                    continue;
+                };
+                let shared = Shared {
+                    archived: one.archived,
+                    unread: one.marked_unread,
+                    muted: until(one.muted_until_timestamp),
+                    blocked: one.blocked,
+                    accepted: one.whitelisted,
+                    pinned: false,
+                };
+                (chat_id(&Thread::Contact(Aci::from(who).into())), shared)
+            }
+            Record::GroupV2(one) => {
+                let Ok(key) = one.master_key.as_slice().try_into() else {
+                    continue;
+                };
+                let shared = Shared {
+                    archived: one.archived,
+                    unread: one.marked_unread,
+                    muted: until(one.muted_until_timestamp),
+                    blocked: one.blocked,
+                    accepted: one.whitelisted,
+                    pinned: false,
+                };
+                (chat_id(&Thread::Group(key)), shared)
+            }
+            Record::Account(one) => {
+                pins.extend(one.pinned_conversations.iter().filter_map(pinned_chat));
+                known.keep_archived = one.keep_muted_chats_archived;
+                known.ids.insert(ACCOUNT.to_owned(), hex(id));
+                let shared = Shared {
+                    archived: one.note_to_self_archived,
+                    unread: one.note_to_self_marked_unread,
+                    accepted: true,
+                    ..Shared::default()
+                };
+                (own.clone(), shared)
+            }
+            _ => continue,
+        };
+        known.ids.entry(chat.clone()).or_insert_with(|| hex(id));
+        known.chats.insert(chat, shared);
+    }
+    for chat in pins {
+        // One that no record is of is nobody this account let in.
+        known.chats.entry(chat).or_default().pinned = true;
+    }
+    known
+}
+
+fn unhex(text: &str) -> Vec<u8> {
+    text.as_bytes()
+        .chunks(2)
+        .filter_map(|pair| u8::from_str_radix(std::str::from_utf8(pair).ok()?, 16).ok())
+        .collect()
+}
+
+/// The chats whose mute has ended by `now` (milliseconds).
+pub fn sweep(hub: &Hub, now: i64) -> Result<()> {
+    let muted: Vec<(String, i64)> = hub
+        .kept(MUTED)
+        .and_then(|kept| serde_json::from_str(&kept).ok())
+        .unwrap_or_default();
+    let (over, left): (Vec<_>, Vec<_>) = muted.into_iter().partition(|(_, until)| *until <= now);
+    if over.is_empty() {
+        return Ok(());
+    }
+    for (chat, _) in over {
+        if hub.find_chat(&chat)?.is_some() {
+            hub.chat(&chat, |row| row.muted = false)?;
+        }
+    }
+    hub.keep(MUTED, &json!(left).to_string())
+}
+
+impl Worker {
+    async fn vault(&self) -> Result<Vault> {
+        let key = self.store.fetch_master_key().await;
+        let key = key.map_err(|error| Error::new(error.to_string()))?;
+        let key = key.ok_or_else(|| Error::new("Your phone has not shared its settings yet"))?;
+        let key = StorageServiceKey::from_master_key(&key);
+        Vault::open(self.service().await?, key.inner).await
+    }
+
+    /// Reads what the devices share, if it changed.
+    pub(crate) async fn look(&self) -> Result<()> {
+        let _one = self.sharing.lock().await;
+        let vault = self.vault().await?;
+        match vault.manifest(known(&self.hub).version).await? {
+            Some(manifest) => self.take_shared(&vault, &manifest).await.map(drop),
+            None => Ok(()),
+        }
+    }
+
+    async fn take_shared(&self, vault: &Vault, manifest: &Manifest) -> Result<Known> {
+        let wanted = [Type::Contact, Type::Groupv2, Type::Account];
+        let ids: Vec<Vec<u8>> = manifest
+            .read
+            .identifiers
+            .iter()
+            .filter(|id| wanted.contains(&id.r#type()))
+            .map(|id| id.raw.clone())
+            .collect();
+        let records = vault.records(manifest, &ids).await?;
+        let mut new = understood(self.me, &records);
+        new.version = Some(manifest.read.version);
+        keep(&self.hub, &new)?;
+        let now = chrono::Utc::now().timestamp_millis();
+        let ends: Vec<(&String, i64)> = new
+            .chats
+            .iter()
+            .filter(|(_, chat)| chat.muted > now && chat.muted < i64::MAX)
+            .map(|(chat, shared)| (chat, shared.muted))
+            .collect();
+        self.hub.keep(MUTED, &json!(ends).to_string())?;
+        for (chat, shared) in &new.chats {
+            if self.hub.find_chat(chat)?.is_some() {
+                self.hub.chat(chat, |row| shared.put(row, now))?;
+            }
+        }
+        Ok(new)
+    }
+
+    /// Changes what the devices share of a chat, on all of them.
+    pub(crate) async fn share(&self, chat: &str, change: Change) -> Result<()> {
+        let _one = self.sharing.lock().await;
+        let thread = self.thread(chat)?;
+        let vault = self.vault().await?;
+        let device = self.store.load_registration_data().await;
+        let device = device.ok().flatten().and_then(|data| data.device_id);
+        let of = match change {
+            Change::Pinned(_) => ACCOUNT,
+            _ => chat,
+        };
+        let none = || Error::new("Your phone has not shared this chat yet. Try again later");
+        for _ in 0..TRIES {
+            let manifest = vault.manifest(None).await?.ok_or_else(none)?;
+            let mut known = known(&self.hub);
+            if known.version != Some(manifest.read.version) {
+                known = self.take_shared(&vault, &manifest).await?;
+            }
+            let id = unhex(known.ids.get(of).ok_or_else(none)?);
+            let records = vault.records(&manifest, std::slice::from_ref(&id)).await?;
+            let (_, old) = records.first().ok_or_else(none)?;
+            let new = changed(old, &thread, change)?;
+            if new == *old {
+                return Ok(());
+            }
+            let Some((new_id, version)) = vault
+                .replace(&manifest, &id, &new, device.unwrap_or(1))
+                .await?
+            else {
+                continue;
+            };
+            let old = hex(&id);
+            for known in known.ids.values_mut().filter(|known| **known == old) {
+                *known = hex(&new_id);
+            }
+            known.version = Some(version);
+            let row = known.chats.entry(chat.to_owned()).or_default();
+            match change {
+                Change::Archived(on) => row.archived = on,
+                Change::Unread(on) => row.unread = on,
+                Change::Muted(until) => row.muted = until,
+                Change::Blocked(on) => row.blocked = on,
+                Change::Accepted => (row.accepted, row.blocked) = (true, false),
+                Change::Pinned(on) => row.pinned = on,
+            }
+            keep(&self.hub, &known)?;
+            let look = sync_message::FetchLatest {
+                r#type: Some(sync_message::fetch_latest::Type::StorageManifest.into()),
+            };
+            return self
+                .sync(SyncMessage {
+                    content: Some(sync_message::Content::FetchLatest(look)),
+                    ..SyncMessage::with_padding(&mut rand::rng())
+                })
+                .await;
+        }
+        Err(Error::new(
+            "Another device was changing the same. Try again",
+        ))
+    }
+
+    /// Something new was said in a chat: it comes out of the archive, as on
+    /// the phone, and a stranger's waits to be let in.
+    pub(crate) fn said(&self, chat: &str, outgoing: bool) -> Result<()> {
+        let Some(row) = self.hub.find_chat(chat)? else {
+            return Ok(());
+        };
+        let known = known(&self.hub);
+        let out = row.archived && !outgoing && !(row.muted && known.keep_archived);
+        // Until the phone has shared its list, nobody is called a stranger;
+        // nor is one this account wrote to.
+        let shared = known.chats.get(chat);
+        let stranger = shared.map_or(row.request || self.new_here(chat)?, Shared::stranger);
+        let asks = known.version.is_some() && !outgoing && stranger && chat != self.hub.me();
+        if out || asks != row.request {
+            self.hub.chat(chat, |row| {
+                row.archived &= !out;
+                row.request = asks;
+            })?;
+        }
+        Ok(())
+    }
+
+    /// Whether nothing was said in a chat before its newest message.
+    fn new_here(&self, chat: &str) -> Result<bool> {
+        Ok(self.hub.newest(chat, 2)?.len() < 2)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use presage::libsignal_service::proto::{AccountRecord, ContactRecord, GroupV2Record};
+
+    const ME: Uuid = Uuid::from_u128(1);
+    const ANN: Uuid = Uuid::from_u128(2);
+
+    fn person(who: Uuid) -> Thread {
+        Thread::Contact(Aci::from(who).into())
+    }
+
+    fn bytes(record: Record) -> Vec<u8> {
+        StorageRecord {
+            record: Some(record),
+        }
+        .encode_to_vec()
+    }
+
+    #[test]
+    fn a_chat_is_read_as_the_phone_shares_it_and_changed_alone() {
+        let group = Thread::Group([7; 32]);
+        let mut records = vec![
+            (
+                vec![1; 16],
+                bytes(Record::Contact(ContactRecord {
+                    aci_binary: ANN.as_bytes().to_vec(),
+                    whitelisted: true,
+                    archived: true,
+                    note: "from school".into(),
+                    ..Default::default()
+                })),
+            ),
+            (
+                vec![2; 16],
+                bytes(Record::GroupV2(GroupV2Record {
+                    master_key: vec![7; 32],
+                    muted_until_timestamp: u64::MAX,
+                    ..Default::default()
+                })),
+            ),
+            (
+                vec![3; 16],
+                bytes(Record::Account(AccountRecord {
+                    given_name: "Me".into(),
+                    note_to_self_marked_unread: true,
+                    pinned_conversations: vec![pin_of(&group)],
+                    ..Default::default()
+                })),
+            ),
+        ];
+        let known = understood(ME, &records);
+        let ann = &known.chats[&chat_id(&person(ANN))];
+        assert!(ann.archived && !ann.stranger() && !ann.pinned);
+        let there = &known.chats[&chat_id(&group)];
+        assert!(there.pinned && there.stranger() && there.muted == i64::MAX);
+        assert!(known.chats[&chat_id(&person(ME))].unread);
+        assert_eq!(known.ids[ACCOUNT], hex(&[3; 16]));
+        assert_eq!(unhex(&known.ids[ACCOUNT]), [3; 16]);
+
+        let change = |record: &[u8], thread: &Thread, change| {
+            changed(record, thread, change).expect("changed")
+        };
+        records[0].1 = change(&records[0].1, &person(ANN), Change::Archived(false));
+        records[0].1 = change(&records[0].1, &person(ANN), Change::Muted(9));
+        records[1].1 = change(&records[1].1, &group, Change::Accepted);
+        records[2].1 = change(&records[2].1, &person(ANN), Change::Pinned(true));
+        records[2].1 = change(&records[2].1, &group, Change::Pinned(false));
+        // Pinned already: nothing to write.
+        let again = change(&records[2].1, &person(ANN), Change::Pinned(true));
+        assert_eq!(again, records[2].1);
+        let known = understood(ME, &records);
+        let ann = &known.chats[&chat_id(&person(ANN))];
+        assert_eq!((ann.archived, ann.muted, ann.pinned), (false, 9, true));
+        let there = &known.chats[&chat_id(&group)];
+        assert!(!there.pinned && there.accepted);
+        let Ok(StorageRecord {
+            record: Some(Record::Contact(ann)),
+        }) = StorageRecord::decode(&*records[0].1)
+        else {
+            panic!("no contact");
+        };
+        assert_eq!(ann.note, "from school");
+    }
+
+    #[test]
+    fn a_fifth_pin_and_a_mute_of_oneself_are_refused() {
+        let people = (10..14).map(Uuid::from_u128);
+        let record = bytes(Record::Account(AccountRecord {
+            pinned_conversations: people.map(|who| pin_of(&person(who))).collect(),
+            ..Default::default()
+        }));
+        assert!(changed(&record, &person(ANN), Change::Pinned(true)).is_err());
+        assert!(changed(&record, &person(ME), Change::Muted(1)).is_err());
+        assert!(changed(b"\xff", &person(ME), Change::Muted(1)).is_err());
+    }
+
+    #[test]
+    fn a_mute_ends_by_itself() {
+        let dir = std::env::temp_dir().join(format!("crm-chat-signal-mute-{}", std::process::id()));
+        let hub = Hub::for_test("a", &dir, "me").expect("a hub");
+        hub.chat("ann", |row| row.muted = true).expect("a chat");
+        hub.keep(MUTED, &json!([("ann", 100), ("bob", 200)]).to_string())
+            .expect("kept");
+        let muted = || hub.find_chat("ann").expect("read").expect("there").muted;
+        sweep(&hub, 99).expect("swept");
+        assert!(muted());
+        sweep(&hub, 100).expect("swept");
+        assert!(!muted());
+        assert_eq!(
+            hub.kept(MUTED).expect("kept"),
+            json!([("bob", 200)]).to_string()
+        );
+        let _ = std::fs::remove_dir_all(dir);
+    }
+}

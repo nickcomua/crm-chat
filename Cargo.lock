@@ -1495,12 +1495,16 @@ dependencies = [
 name = "crm-chat-signal"
 version = "0.1.0"
 dependencies = [
+ "aes-gcm",
  "base64 0.23.1",
  "chrono",
  "crm-chat-account-kit",
  "crm-chat-core",
  "crm-chat-network",
  "futures",
+ "hkdf",
+ "hmac",
+ "http",
  "presage",
  "rand 0.9.5",
  "rusqlite",

@@ -7,13 +7,13 @@
 //! itself, so this has one of its own, with the same login.
 
 use crm_chat_network::{Error, Result};
+use presage::libsignal_service::configuration::{
+    ServiceConfiguration, ServiceCredentials, SignalServers,
+};
 use presage::libsignal_service::groups_v2::{
     decrypt_group, Group, GroupOperations, GroupsManager, InMemoryCredentialsCache,
 };
 use presage::libsignal_service::prelude::{GroupMasterKey, GroupSecretParams, ServiceError};
-use presage::libsignal_service::configuration::{
-    ServiceConfiguration, ServiceCredentials, SignalServers,
-};
 use presage::libsignal_service::proto::group_change::Actions;
 use presage::libsignal_service::proto::DataMessage;
 use presage::libsignal_service::push_service::PushService;
@@ -52,9 +52,14 @@ pub(crate) fn operations(key: &[u8; 32]) -> GroupOperations {
     ))
 }
 
+fn not_read() -> Error {
+    Error::new("The saved account cannot be read")
+}
+
 impl Worker {
-    async fn open_groups(&self) -> Result<Groups> {
-        let not_read = || Error::new("The saved account cannot be read");
+    /// Signal's service with this account's login, which presage does not
+    /// hand out.
+    pub(crate) async fn service(&self) -> Result<PushService> {
         let data = self.store.load_registration_data().await;
         let data = data.ok().flatten().ok_or_else(not_read)?;
         // presage shows the password only where it saves it.
@@ -70,6 +75,13 @@ impl Worker {
             device_id: data.device_id.and_then(|id| id.try_into().ok()),
         };
         let servers = SignalServers::Production;
+        Ok(PushService::new(servers, Some(credentials), AGENT))
+    }
+
+    async fn open_groups(&self) -> Result<Groups> {
+        let data = self.store.load_registration_data().await;
+        let data = data.ok().flatten().ok_or_else(not_read)?;
+        let servers = SignalServers::Production;
         let config = ServiceConfiguration::from(servers);
         let socket = PushService::new(servers, None, AGENT)
             .ws("/v1/websocket/", "/v1/keepalive", &[], None)
@@ -77,7 +89,7 @@ impl Worker {
             .map_err(refused)?;
         Ok(GroupsManager::new(
             data.service_ids.clone(),
-            PushService::new(servers, Some(credentials), AGENT),
+            self.service().await?,
             socket,
             InMemoryCredentialsCache::default(),
             config.zkgroup_server_public_params,
