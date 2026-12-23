@@ -222,6 +222,8 @@ pub struct World {
     pub ghost: bool,
     /// B's own switch: always, never, or as `ghost` says.
     pub ghost_with_b: Option<bool>,
+    /// Chats A turned ghost mode on in: it goes before both.
+    pub ghost_here: HashSet<String>,
     /// B's chat, once this scenario has put B on the network's list of who
     /// never sees A online: taken off it again after.
     pub hidden_from_b: Option<String>,
@@ -402,6 +404,7 @@ impl World {
             elsewhere,
             ghost: false,
             ghost_with_b: None,
+            ghost_here: HashSet::new(),
             hidden_from_b: None,
             read_here: HashSet::new(),
             b_offline: false,
@@ -537,9 +540,12 @@ impl World {
         Ok(self.a.chat_previews(&self.aid).await?)
     }
 
-    /// Whether ghost mode is on in A's chat (`web/src/ghost.ts`): B's own
-    /// switch goes before Settings.
+    /// Whether ghost mode is on in A's chat (`web/src/ghost.ts`): the chat's
+    /// own switch goes before B's, and B's before Settings.
     pub async fn ghost_in(&self, chat_id: &str) -> bool {
+        if self.ghost_here.contains(chat_id) {
+            return true;
+        }
         match self.ghost_with_b {
             Some(with_b)
                 if self

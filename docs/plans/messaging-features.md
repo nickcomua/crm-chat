@@ -501,6 +501,30 @@ Settings (the menu's Settings, kept in `localStorage` on the device):
   put on that list comes off it again. On other networks the online status
   is one for everybody, and the menu says so. WhatsApp has such a list too,
   for last seen only, sent as a whole; the app does not edit it.
+- **What each network can hide.** "Hidden" is by all three switches (the
+  chat's, the person's, Settings) unless said; the online status is by
+  Settings only, for everybody at once, unless said. Nobody can hide that a
+  message was sent. Read off the code; only Telegram's online status was
+  measured live (`docs/plans/tdlib-online.md`).
+
+  | Network | Hidden | Not hidden, or not told by this app at all |
+  |---|---|---|
+  | Telegram | read, played, opened (view-once, timers), typing and recording; online, also from one person (then theirs is hidden too) | sending shows the account online for a moment, to whom it is not hidden from |
+  | WhatsApp | read, typing and recording; online | the delivery receipt goes out; played is never told; last seen from one person: WhatsApp keeps such a list, the app does not edit it |
+  | Messenger | read, typing | the delivery receipt of encrypted chats goes out; played and online are never told by the app |
+  | Instagram | read | typing, played and online are never told by the app |
+  | Discord | typing; online ("invisible") | what is read shows to nobody but this account's other devices, and is not marked there either |
+  | TikTok | read | typing, played and online are never told by the app |
+  | Signal | read, typing | the delivery receipt goes out; Signal has no online status |
+  | Google Messages | read, typing (RCS) | the phone sends the delivery receipt by itself, and the phone's own app follows its own settings; no online status |
+  | Google Chat | read, typing | the app never says it is active; Google may show that by itself (not measured) |
+  | Slack | – | what is read shows to nobody but this account's other devices; typing is never told; the app never says it is active; Slack may show a connected account by itself (not measured) |
+  | LinkedIn | read, typing; online (the "active" heartbeats stop) | the delivery acknowledgement goes out |
+  | X | read, typing | no online status |
+
+  Stories (Telegram, WhatsApp, Instagram) are seen unseen with ghost mode on
+  or off; an answer or a reaction to one shows by itself. Reply and Mark as
+  read in a notification follow the same switches.
 - Ghost mode also covers what is played: a voice or round video message,
   in the thread or full screen, is not reported. The 🔥 Open pill of a
   self-destructing message (which tells Telegram and starts its timer) says

@@ -342,7 +342,9 @@ pub async fn has_open(w: &mut World, a: Args) -> Result<()> {
     // Opening a chat reads what it shows.
     let history = w.history(&chat).await?;
     let ids = incoming(&history);
-    if !ids.is_empty() {
+    if w.ghost_in(&chat).await {
+        w.read_here.insert(chat);
+    } else if !ids.is_empty() {
         w.a.mark_read(&w.aid, &chat, &ids).await?;
     }
     if !w.ghost {
@@ -405,7 +407,9 @@ pub async fn reads(w: &mut World, a: Args) -> Result<()> {
     let history = w.history(&chat).await?;
     // The page asks for no read mark in ghost mode. Telegram's client holds
     // one back by itself while the whole account is in it: that is asked.
-    let own = w.a.network() == crm_chat_core::Network::Telegram && w.ghost_with_b.is_none();
+    let own = w.a.network() == crm_chat_core::Network::Telegram
+        && w.ghost_with_b.is_none()
+        && w.ghost_here.is_empty();
     if ghost && !own {
         w.read_here.insert(chat);
         return Ok(());
@@ -1185,10 +1189,7 @@ pub async fn ghost(w: &mut World, _: Args, on: bool) -> Result<()> {
 /// B's own switch, which the app keeps: the network only stays hidden as
 /// Settings say, and is asked for what the chat allows.
 pub async fn ghost_with_b(w: &mut World, _: Args, on: bool) -> Result<()> {
-    if w.ghost {
-        w.a.set_ghost(&w.aid, false).await?;
-        w.a.stay_hidden(&w.aid, true).await?;
-    }
+    only_hidden(w).await?;
     w.ghost_with_b = Some(on);
     if let Some(online) = w.a.online_status().filter(|o| o.hides_online()) {
         let chat = w.a_chat(&ChatRef::Direct).await?;
@@ -1199,6 +1200,28 @@ pub async fn ghost_with_b(w: &mut World, _: Args, on: bool) -> Result<()> {
         } else if let Some(chat) = w.hidden_from_b.take() {
             online.hide_online(&w.aid, &chat, false).await?;
         }
+    }
+    Ok(())
+}
+
+/// A chat's own switch, which the app keeps too.
+pub async fn ghost_here(w: &mut World, a: Args, on: bool) -> Result<()> {
+    only_hidden(w).await?;
+    let chat = w.a_chat(&a.chat(0)?).await?;
+    if on {
+        w.ghost_here.insert(chat);
+    } else {
+        w.ghost_here.remove(&chat);
+    }
+    Ok(())
+}
+
+/// With ghost mode on in Settings, leaves to the network only the online
+/// status: marks and typing are the run's to hold back, by chat.
+async fn only_hidden(w: &World) -> Result<()> {
+    if w.ghost {
+        w.a.set_ghost(&w.aid, false).await?;
+        w.a.stay_hidden(&w.aid, true).await?;
     }
     Ok(())
 }

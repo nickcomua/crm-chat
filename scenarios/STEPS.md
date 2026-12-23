@@ -183,6 +183,7 @@ Given, where it waits for that state.
 | `A adds the sticker pack {text}` / `A removes the sticker pack {text}` | `Stickers` add / remove | open the pack from a sticker, Add / Remove |
 | `A turns ghost mode on` / `off` | `set_ghost(A, true / false)`; on, up to 30 s until B no longer sees A online (A was online a moment before) | Settings, Ghost mode |
 | `A always uses ghost mode with B` / `A never uses ghost mode with B` | kept by the run as the app keeps it: the steps after ask for no read, played or typing mark (always) or for all of them (never); with ghost mode on, the network only stays hidden (`stay_hidden`). Where the network has `hideOnline`, B goes on its list or off it (`hide_online`), and off it again after the scenario | the menu of the chat with B, With them, Always / Never |
+| `A turns ghost mode on in {chat}` / `off in {chat}` | kept by the run in the same way, for that chat: it goes before B's switch and Settings | the chat's menu, Ghost mode here |
 | `A turns the background download on` / `off` | `Backfill` for every chat, on / off | Settings, "Download all chats in the background" |
 | `A sets auto-delete in {chat} to 1 day` / `A turns auto-delete off in {chat}` | `AutoDelete` 86400 / 0 | the chat menu's Auto-delete, 1 day / Off |
 | `A opens the link to the channel {text}` / `... to the newest post of the channel {text}` / `A opens the invite link to the channel {text}` / `A opens a broken invite link` | `Joining` resolve | open the link from a message |

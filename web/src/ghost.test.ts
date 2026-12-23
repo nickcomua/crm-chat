@@ -162,7 +162,7 @@ test('the menu of a private chat and the profile have the switch', () => {
   }).pipe(Effect.scoped, Effect.runSync)
   const said = ghostExplained(model({ ghostPeople: { 'tg:1': 'Always' } }), ann)
   expect(said).toMatch(/^Ann Lee does not see .* on Telegram and WhatsApp\./)
-  expect(said).toMatch(/online status is one for everybody/)
+  expect(said).toMatch(/Where this app shows you online, everybody sees it/)
 })
 
 test('whom ghost mode is always on with sees no online status, where a network can', () => {
@@ -184,7 +184,7 @@ test('whom ghost mode is always on with sees no online status, where a network c
     expect(s.model.settings.ghostHidden).toEqual({ 'tg:1': true })
     expect(onlineChanges(s.model)).toEqual([])
     expect(ghostExplained(s.model, ann)).toMatch(
-      /On Telegram you two no longer see .* Your online status on WhatsApp is one for everybody/,
+      /On Telegram you two no longer see .* Where WhatsApp shows you online, everybody sees it/,
     )
     s.send(Message.ChoseGhostWith({ chatId: 'tg:1', choice: 'General' }))
     s.resolve(StoreSettings, Message.CompletedQuietly())

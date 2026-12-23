@@ -39,6 +39,37 @@ Feature: Ghost mode
     When A reads the chat with B
     Then B sees "told all the same" read within 15 seconds
 
+  @needs:readReceipts
+  Scenario: The chat's own switch goes before Never with the person and before Settings
+    Given A never uses ghost mode with B
+    And A turns ghost mode on in the chat with B
+    And B sends "this chat only"
+    When A reads the chat with B
+    Then the chat with B shows 0 unread
+    And B sees "this chat only" unread
+    When A turns ghost mode off
+    And A reads the chat with B
+    Then B sees "this chat only" unread
+    When A turns ghost mode off in the chat with B
+    And B sends "and told again"
+    And A reads the chat with B
+    Then B sees "and told again" read within 15 seconds
+
+  @needs:typing
+  Scenario: Typing shows to a person ghost mode is never on with, but not in a chat it is on in
+    Given A never uses ghost mode with B
+    And A has the chat with B open
+    And B comes online
+    And 3 seconds pass
+    When A starts typing in the chat with B
+    Then B sees A typing within 3 seconds
+    When A stops typing in the chat with B
+    Then B no longer sees A typing within 8 seconds
+    When A turns ghost mode on in the chat with B
+    And A starts typing in the chat with B
+    And A stops typing in the chat with B
+    Then B sees no activity from A
+
   @needs:typing
   Scenario: Typing to a person whom ghost mode is always on with shows nothing
     Given A turns ghost mode off

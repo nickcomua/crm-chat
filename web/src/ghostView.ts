@@ -36,14 +36,14 @@ const onlineExplained = (model: Model, chat: Chat): string => {
   const theirs = chatsWith(model, chat.id)
   const kept = theirs.filter(id => hidden[id] !== undefined)
   const shown = theirs.filter(id => hidden[id] === undefined)
-  const one = 'is one for everybody: only ghost mode in Settings hides it.'
+  const on = kept.length === 0 ? 'this app' : names(shown)
   return [
     kept.length === 0
       ? ''
       : `On ${names(kept)} you two no longer see when the other is online.`,
     shown.length === 0
       ? ''
-      : `Your online status${kept.length === 0 ? '' : ` on ${names(shown)}`} ${one}`,
+      : `Where ${on} shows you online, everybody sees it: only ghost mode in Settings hides that.`,
   ]
     .filter(part => part !== '')
     .join(' ')
