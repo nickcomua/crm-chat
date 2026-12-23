@@ -26,6 +26,7 @@ use crm_chat_core::{
 };
 use whatsapp_rust::prelude::{Client, Jid};
 use whatsapp_rust::wacore::stanza::groups::GroupNotificationAction;
+use whatsapp_rust::wacore_binary::Node;
 use whatsapp_rust::waproto::protobuf::MessageField;
 use whatsapp_rust::waproto::whatsapp as wa;
 use whatsapp_rust::{
@@ -124,6 +125,15 @@ pub(crate) fn learn(
         Action::Add { participants, .. } => (participants, Place::Member),
         Action::Demote { participants, .. } => (participants, Place::Member),
         Action::Promote { participants, .. } => (participants, Place::Admin),
+        // A group just made, or one this account was added to: the group as
+        // it is.
+        Action::Create { raw, .. } => {
+            let Some(group) = raw.get_optional_child("group") else {
+                return keep(db, chat, quiet, Place::Member);
+            };
+            let quiet = group.get_optional_child("announcement").is_some();
+            return keep(db, chat, quiet, own_place_in(db, group)?);
+        }
         Action::Remove { participants, .. } => (participants, Place::Out),
         _ => return Ok(Vec::new()),
     };
@@ -133,6 +143,25 @@ pub(crate) fn learn(
         }
     }
     Ok(Vec::new())
+}
+
+/// What this account is in a group it was brought into.
+fn own_place_in(db: &Db<'_>, group: &Node) -> rusqlite::Result<Place> {
+    for one in group.get_children_by_tag("participant") {
+        for key in ["jid", "phone_number", "lid"] {
+            let Some(jid) = one.attrs().optional_jid(key) else {
+                continue;
+            };
+            if is_own(db, &jid)? {
+                let kind = one.attrs().optional_string("type");
+                return Ok(match kind.as_deref() {
+                    Some("admin" | "superadmin") => Place::Admin,
+                    _ => Place::Member,
+                });
+            }
+        }
+    }
+    Ok(Place::Member)
 }
 
 /// WhatsApp did not tell of a group: this account is not in it any more, or
@@ -1049,6 +1078,7 @@ fn matches(someone: &Someone, query: &str) -> bool {
 mod tests {
     use super::*;
     use crate::store::Store;
+    use whatsapp_rust::wacore_binary::builder::NodeBuilder;
 
     const GROUP: &str = "120363@g.us";
 
@@ -1108,6 +1138,40 @@ mod tests {
                 assert_eq!(view::chat(db, &row)?.closed, Some(Closed::NotMember));
                 let told = learn(db, GROUP, &GroupNotificationAction::NotAnnounce)?;
                 assert!(told.is_empty(), "still out of it");
+                Ok(())
+            })
+            .unwrap();
+    }
+
+    #[test]
+    fn one_who_is_added_again_may_write_again() {
+        let me = "15559990000@s.whatsapp.net";
+        let brought = |quiet: bool, kind: Option<&'static str>| {
+            let mut own = NodeBuilder::new("participant")
+                .attr("jid", "99@lid")
+                .attr("phone_number", me);
+            if let Some(kind) = kind {
+                own = own.attr("type", kind);
+            }
+            let mut inside = vec![own.build()];
+            if quiet {
+                inside.push(NodeBuilder::new("announcement").build());
+            }
+            let group = NodeBuilder::new("group").children(inside).build();
+            let raw = NodeBuilder::new("create").children([group]).build();
+            GroupNotificationAction::create().raw(raw).build()
+        };
+        let store = Store::memory();
+        store
+            .write(|db| {
+                db.set_meta("account", me)?;
+                db.ensure_chat(GROUP, ChatKind::Group)?;
+                keep(db, GROUP, false, Place::Out)?;
+                let told = learn(db, GROUP, &brought(false, None))?;
+                assert_eq!(told.len(), 2, "the row, and the rules");
+                assert_eq!(db.room(GROUP)?, (false, Place::Member));
+                learn(db, GROUP, &brought(true, Some("admin")))?;
+                assert_eq!(db.room(GROUP)?, (true, Place::Admin));
                 Ok(())
             })
             .unwrap();
