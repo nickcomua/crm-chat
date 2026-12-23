@@ -87,10 +87,10 @@ async fn main() -> Result<()> {
 }
 
 /// A part as it is, or why the network does not say.
-fn part<T: Serialize>(read: Result<T>) -> Value {
-    match read.and_then(|value| Ok(serde_json::to_value(value)?)) {
-        Ok(value) => value,
-        Err(error) => json!({ "notRead": format!("{error:#}") }),
+fn part<T: Serialize>(read: crm_chat_network::Result<T>) -> Value {
+    match read {
+        Ok(value) => json!(value),
+        Err(error) => json!({ "notRead": error.to_string() }),
     }
 }
 
@@ -123,11 +123,11 @@ async fn state(net: &dyn Network) -> Result<State> {
     let made = rows.iter().filter(|row| is_made_title(&row.title));
     note(
         "made",
-        part(Ok(made.map(|row| &row.title).collect::<Vec<_>>())),
+        json!(made.map(|row| &row.title).collect::<Vec<_>>()),
     );
     for event in net.updates(&id, true).await? {
         if let LiveEvent::Folders { folders } = event {
-            note("folders", part(Ok(folders)));
+            note("folders", json!(folders));
         }
     }
     if let Some(privacy) = net.privacy_rules() {
