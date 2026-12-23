@@ -6,7 +6,8 @@ Feature: The files of one message, on the network itself
     And A is online
 
   # The words belong to the message: they stay with whichever file is first.
-  @needs:mixedFiles @needs:albums @needs:deleteForAll
+  # Signal deletes the whole message, with all its files.
+  @only:discord @needs:mixedFiles @needs:albums @needs:deleteForAll
   Scenario: One file of several is taken away
     When A sends a photo, a video and a document with the caption "three files" to the chat with B
     Then A and B have the photo, the video and the document of "three files"

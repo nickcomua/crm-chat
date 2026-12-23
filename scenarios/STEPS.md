@@ -442,7 +442,7 @@ and A's typing and online status.
 | `B sees A typing` / `B sees A recording a voice message` / `B no longer sees A typing` | `Peer::activity_of(A)` | the mock's record of A's reports |
 | `B sees no activity from A` | no report at all, not even `Cancel`, for the quiet period | the mock got none |
 | `B sees A online` / `B sees A offline` / `B does not see A online` | `Peer::presence_of(A)` | the mock's record of A's presence |
-| `B's copy of {msg} goes after {n} seconds` / `B's copy of {msg} stays` | the message's `expires` at B: its date and {n} seconds / none | the same of the mock's record |
+| `B's copy of {msg} goes after {n} seconds` / `B's copy of {msg} stays` | the message's `expires` at B: its date and {n} seconds / none (on Signal B reads first: the time runs from then) | the same of the mock's record |
 | `B sees the chat with A delete new messages after {n} seconds` / `keep new messages` | the chat's auto-delete time at B | the mock's record |
 
 ## Checks: typing, presence, connection
@@ -753,8 +753,8 @@ one has no tags, log or links that ask.
 `scenarios/live-only/rooms.feature` (`steps/live_rooms.rs`). It uses the steps
 above too. `Strict group` and `Second group` are made as `Own group` is; the
 folders and links a failed scenario leaves are deleted at the run's end.
-`@only:<network>` marks what needs that network's test hooks (`hands.rs`) or a
-channel of its own.
+`@only:<network>` marks what only that network can do, what needs its test hooks
+(`hands.rs`) or a channel of its own.
 
 | Step | Network half |
 |---|---|

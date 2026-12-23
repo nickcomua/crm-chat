@@ -505,14 +505,27 @@ pub async fn b_sees_auto_delete(w: &mut World, a: Args, on: bool) -> Result<()> 
     })
 }
 
-/// When B's copy of a message goes: the timer it was sent with.
+/// How long B may take to read what it got, where the timer waits for that.
+const READ_LATE: i32 = 60;
+
+/// When B's copy of a message goes: the timer it was sent with. Signal counts
+/// it from when B reads the message.
 pub async fn b_copy_goes(w: &mut World, a: Args, on: bool) -> Result<()> {
+    let from_reading = w.run.network == "signal";
+    if from_reading {
+        super::b::reads(w, a.clone()).await?;
+    }
+    let late = if from_reading { READ_LATE } else { 0 };
     let message = a.msg(0)?;
     let want = if on { Some(a.n(1)? as i32) } else { None };
     eventually!(a.bound(), {
         let found = w.b_find(&message).await?;
         let after = found.expires.map(|at| at - found.date);
-        ensure!(after == want, "B's copy goes after {after:?} s");
+        let right = match (after, want) {
+            (Some(after), Some(want)) => (want..=want + late).contains(&after),
+            (after, want) => after == want,
+        };
+        ensure!(right, "B's copy goes after {after:?} s");
         Ok(())
     })
 }
