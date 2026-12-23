@@ -210,7 +210,7 @@ export const roomSteps = [
       const dialog = await settled(w, 'Add people')
       await tick(dialog.getByRole('checkbox', { name: 'B', exact: true }))
       await press(dialog, 'Add')
-      await dialog.getByRole('alert').getByText(/choose who may add them/).waitFor({ timeout: DEFAULT })
+      await dialog.getByRole('alert').filter({ hasText: /choose who may add them/ }).waitFor({ timeout: DEFAULT })
       const { members: inside } = await groupRoom(w, a.text(0))
       if (inside.includes('b')) throw new Error('B was added')
     },
