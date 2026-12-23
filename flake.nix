@@ -326,6 +326,8 @@
             ./desktop/icons
             # Read by crm-chat-slack's tests.
             ./web/src/slackManifest.json
+            # Keeps what the browser build lacks out of Telegram's code.
+            ./crates/telegram/clippy.toml
           ];
         };
 

@@ -1,3 +1,6 @@
+// The tests run natively only (clippy.toml).
+#![cfg_attr(test, allow(clippy::disallowed_methods))]
+
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
@@ -617,6 +620,7 @@ impl Client {
     }
 
     #[cfg(not(target_os = "emscripten"))]
+    #[allow(clippy::disallowed_methods)]
     fn open_receiver(root: PathBuf) -> Result<Self, String> {
         silence_tdlib_logs()?;
         std::fs::create_dir_all(&root)
