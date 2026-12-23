@@ -208,6 +208,18 @@ pub fn apply(inner: &Arc<Inner>, client: &Arc<Client>, event: &Event) -> Result<
                 ReceiptType::Delivered | ReceiptType::Inactive => Receipt::Delivered,
                 ReceiptType::Read => Receipt::Read,
                 ReceiptType::Played => Receipt::Played,
+                ReceiptType::PlayedSelf => {
+                    let ids: Vec<String> = receipt
+                        .message_ids
+                        .iter()
+                        .map(|id| id.as_str().to_owned())
+                        .collect();
+                    let chat_id = inner
+                        .store
+                        .read(|db| view::chat_key(db, &receipt.source.chat))
+                        .map_err(store_error)?;
+                    return inner.played(&chat_id, &ids);
+                }
                 ReceiptType::ReadSelf => {
                     // Messages this read covers may still be on their way:
                     // the offline queue can hand the receipt over first.
@@ -452,6 +464,21 @@ pub fn apply(inner: &Arc<Inner>, client: &Arc<Client>, event: &Event) -> Result<
 }
 
 impl Inner {
+    /// This account played messages of others, here or on another device.
+    pub(crate) fn played(&self, chat_id: &str, ids: &[String]) -> Result<(), Error> {
+        let message_ids = self
+            .store
+            .write(|db| db.set_played(chat_id, ids))
+            .map_err(store_error)?;
+        if !message_ids.is_empty() {
+            self.emit(Update::Played {
+                chat_id: chat_id.to_owned(),
+                message_ids,
+            });
+        }
+        Ok(())
+    }
+
     /// A chat was emptied, here or on another device: its messages up to
     /// `until` go, but for those kept after someone deleted them.
     pub(crate) fn cleared(&self, chat_id: &str, until: i64) -> Result<(), Error> {

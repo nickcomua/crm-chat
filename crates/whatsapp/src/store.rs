@@ -777,6 +777,23 @@ impl Db<'_> {
         Ok(changed)
     }
 
+    /// Messages of others were played here or on another device of the
+    /// account ([`Receipt::Played`] on theirs). Returns the ids that changed.
+    pub fn set_played(&self, chat: &str, ids: &[String]) -> rusqlite::Result<Vec<String>> {
+        let mut changed = Vec::new();
+        for id in ids {
+            if self.0.execute(
+                "UPDATE message SET receipt = ?3 \
+                 WHERE chat = ?1 AND id = ?2 AND from_me = 0 AND receipt <> ?3",
+                params![chat, id, Receipt::Played.code()],
+            )? > 0
+            {
+                changed.push(id.clone());
+            }
+        }
+        Ok(changed)
+    }
+
     /// Drops messages and their reactions. Returns the ids
     /// that were here.
     pub fn remove_messages(&self, chat: &str, ids: &[String]) -> rusqlite::Result<Vec<String>> {
@@ -1589,6 +1606,20 @@ mod tests {
                 assert_eq!(db.raise_receipt("c", &ids, Receipt::Read)?, ids);
                 assert!(db.raise_receipt("c", &ids, Receipt::Delivered)?.is_empty());
                 assert_eq!(db.message("c", "x")?.unwrap().receipt, Receipt::Read);
+                Ok(())
+            })
+            .unwrap();
+    }
+
+    #[test]
+    fn what_was_played_here_is_marked_once() {
+        Store::memory()
+            .write(|db| {
+                db.insert_message(&message("c", "x", 1))?;
+                let ids = vec!["x".to_owned(), "gone".to_owned()];
+                assert_eq!(db.set_played("c", &ids)?, ["x"]);
+                assert!(db.set_played("c", &ids)?.is_empty());
+                assert_eq!(db.message("c", "x")?.unwrap().receipt, Receipt::Played);
                 Ok(())
             })
             .unwrap();

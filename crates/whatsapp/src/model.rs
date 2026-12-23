@@ -380,6 +380,11 @@ pub enum Update {
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         entities: Vec<crm_chat_core::Entity>,
     },
+    /// Voice or video messages of others were played by this account.
+    Played {
+        chat_id: String,
+        message_ids: Vec<String>,
+    },
     /// A message was pinned in its chat, or its pin taken off.
     Pinned {
         chat_id: String,

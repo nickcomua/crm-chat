@@ -964,6 +964,24 @@ impl WhatsApp {
         Ok(())
     }
 
+    /// Tells the sender of a voice or video message that it was played, once.
+    pub async fn mark_played(&self, chat_id: &str, message_id: &str) -> Result<(), Error> {
+        let row = self.message_row(chat_id, message_id)?;
+        if row.from_me || row.receipt == Receipt::Played {
+            return Ok(());
+        }
+        let client = self.ready_client().await?;
+        client
+            .mark_as_played(
+                &parse_chat(chat_id)?,
+                ids::parse(&row.sender).as_ref(),
+                &[message_id],
+            )
+            .await
+            .map_err(wa_error)?;
+        self.inner.played(chat_id, &[message_id.to_owned()])
+    }
+
     /// Keeps what is typed in a chat but not sent, on this device: WhatsApp
     /// has no drafts to sync.
     pub fn set_draft(&self, chat_id: &str, text: &str) -> Result<(), Error> {

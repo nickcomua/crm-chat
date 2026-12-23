@@ -66,7 +66,7 @@ Library: whatsapp-rust 0.8.0 (MIT). It can do much more than we use.
 | W17 | Privacy settings and blocked people | Last seen, photo, groups, read receipts, blocked list | Block on a person only | library: `set_privacy_setting`, `get_blocklist` | [T3] | S | none | C |
 | W18 | Mute for a time, clear a chat | 8 hours, a week; empty it but keep it | Clearing **built** (`clear_chat` in `crates/whatsapp/src/people.rs`); muting for a time is ready there and waits for [N]'s `muteFor` in the trait | library: mute until, `clear_chat` | `Mute`, [L] | S | none | B |
 | W19 | Log in with a code instead of a QR | Type 8 characters on the phone | The crate can (`session.rs`); the page ignores that step | library, ours is ready | existing login steps | S | none | C |
-| W20 | "Played" mark on voice messages | Blue microphone | `listened: false` | library: receipts | `Listened` | S | none | C |
+| W20 | "Played" mark on voice messages | Blue microphone | **Built** both ways | library: receipts | `Listened` | S | none | C |
 | W21 | Channels: find, follow, react, make | A whole tab | Followed ones are listed and read | library: newsletter calls | `Joining`, Telegram's channel parts | M | none | C |
 | W22 | Communities | Groups under one roof | Hidden | library | `Forums` might fit; to be decided | M | none | C |
 | W23 | Own name, find by username | Both | Photo and "about" only | library: `set_push_name`, `find_by_username` | [T3], `People` | S | many lookups in a row | C |

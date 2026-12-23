@@ -192,6 +192,20 @@ fn presence(online: bool, last_seen: Option<i64>) -> core::Presence {
     }
 }
 
+/// These messages were played.
+fn opened<'a>(
+    account: &'a str,
+    chat_id: &'a str,
+    message_ids: Vec<String>,
+) -> impl Iterator<Item = core::LiveEvent> + 'a {
+    message_ids
+        .into_iter()
+        .map(move |message_id| core::LiveEvent::Opened {
+            chat_id: namespaced(account, chat_id),
+            message_id,
+        })
+}
+
 /// WhatsApp's ticks as the page draws them: a played voice message is read.
 fn receipt(receipt: model::Receipt) -> core::Receipt {
     match receipt {
@@ -363,7 +377,7 @@ impl Live {
                         .collect(),
                     destroyed: false,
                     set_id: None,
-                    listened: false,
+                    listened: message.receipt == model::Receipt::Played,
                 })
             }
             None => None,
@@ -588,8 +602,23 @@ impl Live {
                 reactions: reactions(&list),
                 comments: None,
             }],
-            // Ticks follow the chat's `readOutbox`.
-            Update::Receipt { chat_id, .. } => self.preview_of(&chat_id).into_iter().collect(),
+            // Ticks follow the chat's `readOutbox`; the other side playing a
+            // voice message shows on the message itself.
+            Update::Receipt {
+                chat_id,
+                message_ids,
+                receipt,
+            } => {
+                let played = receipt == model::Receipt::Played;
+                self.preview_of(&chat_id)
+                    .into_iter()
+                    .chain(opened(id, &chat_id, message_ids).filter(|_| played))
+                    .collect()
+            }
+            Update::Played {
+                chat_id,
+                message_ids,
+            } => opened(id, &chat_id, message_ids).collect(),
             Update::Chat { chat } => {
                 if chat.is_community {
                     Vec::new()
@@ -1366,6 +1395,20 @@ impl Accounts {
         let live = self.live(id).await?;
         live.whatsapp
             .message_actions(local(id, chat_id)?, message_id)
+            .map_err(|error| error.to_string())
+    }
+
+    /// Tells the sender that their voice or round video message was played.
+    pub async fn open_content(
+        &self,
+        id: &str,
+        chat_id: &str,
+        message_id: &str,
+    ) -> Result<(), String> {
+        let live = self.live(id).await?;
+        live.whatsapp
+            .mark_played(local(id, chat_id)?, message_id)
+            .await
             .map_err(|error| error.to_string())
     }
 

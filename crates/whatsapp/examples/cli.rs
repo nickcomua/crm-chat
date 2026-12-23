@@ -340,6 +340,10 @@ fn print_update(update: &Update) {
             text,
             ..
         } => println!("[{chat_id}] {message_id} edited: {text}"),
+        Update::Played {
+            chat_id,
+            message_ids,
+        } => println!("[{chat_id}] played: {}", message_ids.join(", ")),
         Update::Pinned {
             chat_id,
             message_id,

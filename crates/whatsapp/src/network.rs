@@ -38,10 +38,10 @@ use crm_chat_core::{
 };
 use crm_chat_network::{
     Archive, AutoDelete, ClearHistory, Contacts, DeleteChats, DeletedMessages, Deletes, Edits,
-    Error, Forwards, GroupAdmin, GroupMembers, Jump, LinkCards, Locations, LoginInput, LoginKind,
-    LoginMethod, MarkUnread, Markup, MatchContacts, MessagePins, Mute, Network, OnlineStatus,
-    OwnBio, OwnPhotos, People, PinChats, Polls, ProfilePhotos, Profiles, Result, SavedMessages,
-    Search, Stickers, Stories, Typing,
+    Error, Forwards, GroupAdmin, GroupMembers, Jump, LinkCards, Listened, Locations, LoginInput,
+    LoginKind, LoginMethod, MarkUnread, Markup, MatchContacts, MessagePins, Mute, Network,
+    OnlineStatus, OwnBio, OwnPhotos, People, PinChats, Polls, ProfilePhotos, Profiles, Result,
+    SavedMessages, Search, Stickers, Stories, Typing,
 };
 
 use crate::page::{Accounts, MAX_UPLOAD_BYTES};
@@ -362,6 +362,10 @@ impl Network for Accounts {
     }
 
     fn online_status(&self) -> Option<&dyn OnlineStatus> {
+        Some(self)
+    }
+
+    fn listened(&self) -> Option<&dyn Listened> {
         Some(self)
     }
 
@@ -924,6 +928,15 @@ impl OnlineStatus for Accounts {
 impl Typing for Accounts {
     async fn chat_action(&self, id: &str, chat_id: &str, action: Activity) -> Result<()> {
         Ok(Accounts::chat_action(self, id, chat_id, action).await?)
+    }
+}
+
+/// The blue microphone of a voice message that was played.
+#[cfg_attr(not(target_os = "emscripten"), crm_chat_network::async_trait)]
+#[cfg_attr(target_os = "emscripten", crm_chat_network::async_trait(?Send))]
+impl Listened for Accounts {
+    async fn open_content(&self, id: &str, chat_id: &str, message_id: &str) -> Result<()> {
+        Ok(Accounts::open_content(self, id, chat_id, message_id).await?)
     }
 }
 
