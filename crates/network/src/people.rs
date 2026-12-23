@@ -10,8 +10,8 @@
 
 use async_trait::async_trait;
 use crm_chat_core::{
-    BioText, ChatPreview, Contact, ContactMatch, Message, Person, PersonAction, PhotoPage,
-    PostPage, Story, StoryAuthor, Upload,
+    BioText, ChatPreview, Contact, ContactMatch, MemberPage, Message, Person, PersonAction,
+    PhotoPage, PostPage, Story, StoryAuthor, Upload,
 };
 
 use crate::{MaybeSendSync, Result};
@@ -105,6 +105,21 @@ pub trait OwnPhotos: MaybeSendSync {
     /// chat with none, or with the one before it where the network keeps
     /// more.
     async fn delete_chat_photo(&self, id: &str, chat_id: &str, photo: &str) -> Result<PhotoPage>;
+}
+
+/// Who is in a group (`groupMembers`), for its profile.
+#[cfg_attr(not(target_os = "emscripten"), async_trait)]
+#[cfg_attr(target_os = "emscripten", async_trait(?Send))]
+pub trait GroupMembers: MaybeSendSync {
+    /// A page of a group's members, this account among them; `from` is the
+    /// page before's [`MemberPage::next`]. An error where the network does
+    /// not tell this account (a group whose members are hidden).
+    async fn group_members(
+        &self,
+        id: &str,
+        chat_id: &str,
+        from: Option<&str>,
+    ) -> Result<MemberPage>;
 }
 
 /// This account's own bio (`ownBio`): what the network shows under its name,

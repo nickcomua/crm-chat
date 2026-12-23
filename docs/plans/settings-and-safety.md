@@ -25,9 +25,10 @@ harness for real accounts has no code for these calls at all.
 - **Storage.** Clearing takes only files the network can send again. Kept
   deleted messages, their media, saved self-destructing media and the music
   library stay; the page says so.
-- **Proxy.** With one chosen, nothing should go to Telegram past it. Traced so
-  far only for a new account through SOCKS5; the page says so, until a
-  signed-in account and MTProto and HTTP proxies are traced too. A TDLib client
+- **Proxy.** With one chosen, nothing goes to Telegram past it. Traced on
+  Linux for a signed-in account through SOCKS5, HTTP and MTProto proxies, also
+  while the proxy was gone and when one was chosen or changed; not traced on
+  Android, and the page says so. A TDLib client
   that does not take it loses its network, and a list that cannot be read
   counts as "no network", not as "no proxy". A name is looked up only after
   the person agrees, since the DNS server learns it
@@ -46,6 +47,13 @@ harness for real accounts has no code for these calls at all.
   app and takes the lock away, and deletes nothing. A kept lock that cannot be
   read keeps the app shut. On Android a fingerprint can open it. It guards the
   window, not the files on the disk, and the settings say so.
+  While it is locked, a notification says only "New message": no name, text,
+  picture or reply field, and those already up lose theirs. A switch under the
+  lock shows them. The page tells how the lock stands (`lockTold.ts`) and each
+  shell keeps it, as without the page the app counts as locked:
+  `desktop/src/app_lock.rs`, Android's `AppLock.hidesWords` (asked by
+  `Notices.kt` alone), and a cache the site's push worker reads. Not covered:
+  what the phone shows of a song or a voice message being played.
 - **Look** (`look.ts`). Night by hand, as the device has it, or between two
   hours; text size; colour pairs; backgrounds, or an own picture. All colours
   and backgrounds were made for this app.

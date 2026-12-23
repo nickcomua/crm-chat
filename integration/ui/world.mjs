@@ -76,7 +76,7 @@ export const short = value => {
 
 /** The chat list's rows. */
 const readRows = () => {
-  const skip = el => el.matches?.('.bubble-time, [aria-hidden=true]:not(img)')
+  const skip = el => el.matches?.('.tg-name-badge, .bubble-time, [aria-hidden=true]:not(img)')
   const textOf = el => {
     let out = ''
     for (const node of el.childNodes) {
@@ -104,6 +104,7 @@ const readRows = () => {
       marks,
       selected: row.classList.contains('chat-row-selected'),
       archive: row.classList.contains('tg-archive-row'),
+      photo: (row.querySelector('.tg-avatar img')?.naturalWidth ?? 0) > 0,
     }
   })
 }
@@ -120,7 +121,7 @@ const absent = value =>
         : value
 
 const readThread = () => {
-  const skip = el => el.matches?.('.bubble-time, .tg-delivery, .tg-edited-mark, [aria-hidden=true]:not(img)')
+  const skip = el => el.matches?.('.tg-name-badge, .tg-views, .bubble-time, .tg-delivery, .tg-edited-mark, [aria-hidden=true]:not(img)')
   const textOf = el => {
     let out = ''
     for (const node of el.childNodes) {
@@ -272,6 +273,8 @@ export class World {
     // Where "Save chat to files" goes, in place of the system's dialog
     // (desktop/src/export.rs).
     process.env.CRM_CHAT_EXPORT_FOLDER = join(this.options.profile, 'exports')
+    // A folder a person picks is there.
+    await mkdir(process.env.CRM_CHAT_EXPORT_FOLDER, { recursive: true })
     // A scenario may have the mock pose as another network than the run's
     // (steps/first-login.mjs); each scenario has a process of its own.
     process.env.CRM_CHAT_MOCK_AS = this.pose
@@ -337,7 +340,13 @@ export class World {
     return this.control.world(op, body)
   }
 
-  async peer(who, op, body = {}) {
+  async peer(who, op, given = {}) {
+    const body = { ...given }
+    for (const key of ['text', 'newText', 'caption']) {
+      // A message to look for is named by its plain text; one written has
+      // the network's marks.
+      if (typeof body[key] === 'string') body[key] = this.marked(body[key])
+    }
     // Others act after what A has just done has left A's page: a sentence
     // says what happened, in order. Looking at their side waits for nothing.
     if (op !== 'view' && this.running) await this.calm(0)
@@ -529,6 +538,11 @@ export class World {
     this.openChat = undefined
   }
 
+  /** A scenario's text with its markers (`**bold**`) as the network's own: `*bold*` on WhatsApp. */
+  marked(text) {
+    return this.pose === 'whatsapp' ? text.replace(/\*\*(.+?)\*\*/gu, '*$1*').replace(/__(.+?)__/gu, '_$1_').replace(/~~(.+?)~~/gu, '~$1~') : text
+  }
+
   /** The message field of the open chat. */
   field() {
     return this.page.getByRole('textbox', { name: 'Message' })
@@ -540,7 +554,7 @@ export class World {
   }
 
   async send(text) {
-    await this.type(text)
+    await this.type(this.marked(text))
     await this.page.getByRole('button', { name: 'Send', exact: true }).click()
     this.actionDone = Date.now()
   }

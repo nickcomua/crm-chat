@@ -10,7 +10,7 @@ use crm_chat_account_kit::{
     async_trait, crowd, files, Accounts, Client, DeleteScope, End, Features, Hub, Identity,
     LoginDesk, OutFile, Outgoing, Protocol, Sent,
 };
-use crm_chat_core::{BioRule, ChatProfile, MediaKind, Person, PhotoPage, Relation};
+use crm_chat_core::{BioRule, ChatProfile, MediaKind, MemberPage, Person, PhotoPage, Relation};
 use crm_chat_network::{Error, LoginKind, LoginMethod, Recent, Result};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
@@ -33,6 +33,8 @@ const UPLOAD_LIMIT: u64 = 1_000_000_000;
 /// Conversations a page of the list holds, and the most pages.
 const LISTED: &str = "200";
 const LIST_PAGES: usize = 20;
+/// Members of a channel a page holds.
+const MEMBERS: &str = "100";
 /// Chats caught up with before the account counts as up to date; the others
 /// follow, slowly.
 const FIRST: usize = 30;
@@ -85,6 +87,7 @@ static FEATURES: Features = Features {
     people: true,
     // The picture a person has now: Slack keeps no earlier ones.
     photos: true,
+    group_members: true,
     // The "Title" of a person's profile. Slack documents no limit.
     own_bio: Some(BioRule {
         limit: None,
@@ -1307,6 +1310,26 @@ impl Client for Online {
         let profile = self.about_channel(&answer["channel"]);
         self.channels.keep(chat, profile.clone());
         Ok(profile)
+    }
+
+    async fn group_members(&self, chat: &str, from: Option<&str>) -> Result<MemberPage> {
+        let with = [
+            ("channel", chat),
+            ("limit", MEMBERS),
+            ("cursor", from.unwrap_or_default()),
+        ];
+        let answer = self.api.call("conversations.members", &with).await?;
+        let ids: Vec<String> = answer["members"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(|id| id.as_str().map(str::to_owned))
+            .collect();
+        self.meet(ids.iter().cloned()).await?;
+        Ok(MemberPage {
+            members: self.hub.members(&ids)?,
+            next: next_page(&answer),
+        })
     }
 
     async fn user_of_chat(&self, chat: &str) -> Result<Option<String>> {

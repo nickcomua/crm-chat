@@ -27,9 +27,10 @@ use base64::engine::general_purpose::STANDARD;
 use base64::Engine as _;
 use crm_chat_core::{
     Account, Activity, AuthStep, BioRule, BioText, Chat, ChatActivity, ChatKind, ChatPreview,
-    Connection, ForumTopic, Forward, ForwardOrigin, LiveEvent, Media, MediaKind, Message,
-    MessageActions, Network, NewPoll, Person, PersonAction, PhotoPage, Poll, Reaction, Receipt,
-    Relation, Reply, Sender, TopicInfo, TopicPage, Upload,
+    Connection, ForumTopic, Forward, ForwardOrigin, FoundMessage, GroupMember, LiveEvent, Media,
+    MediaKind, MemberPage, MemberRole, Message, MessageActions, Network, NewPoll, Person,
+    PersonAction, PhotoPage, Poll, Reaction, Receipt, Relation, Reply, Sender, TopicInfo,
+    TopicPage, Upload,
 };
 use crm_chat_network::outbox::{Attempt, Outbox};
 use crm_chat_network::pace::{self, wall_clock, Clock, Pacer};
@@ -1571,19 +1572,20 @@ impl AccountRuntime {
         })
     }
 
-    /// Takes in a message this account just sent.
-    fn sent(&self, target: &ResolvedTarget, sent: &dmodel::Message) -> Message {
+    /// Takes a message this account just sent into the chat list, and answers
+    /// its page messages.
+    fn sent(&self, target: &ResolvedTarget, sent: &dmodel::Message) -> Vec<Message> {
         let mut inner = self.inner.lock().expect("discord account lock");
-        let message = convert_message(sent, target.thread_tag.clone(), &mut inner).remove(0);
+        let parts = convert_message(sent, target.thread_tag.clone(), &mut inner);
         inner
             .last_messages
-            .insert(target.key().to_owned(), message.clone());
+            .insert(target.key().to_owned(), parts[0].clone());
         if target.forum_topic.is_some() {
             inner
                 .last_messages
-                .insert(target.raw_chat_id.clone(), message.clone());
+                .insert(target.raw_chat_id.clone(), parts[0].clone());
         }
-        message
+        parts
     }
 
     async fn clear_draft(&self, target: &ResolvedTarget) {
@@ -1655,7 +1657,9 @@ impl AccountRuntime {
                 return Attempt::Unreached;
             }
             match text.arrived(client).await {
-                Ok(Some(sent)) => return Attempt::Sent(Box::new(self.sent(&text.target, &sent))),
+                Ok(Some(sent)) => {
+                    return Attempt::Sent(Box::new(self.sent(&text.target, &sent).remove(0)))
+                }
                 Ok(None) => text.unsure = false,
                 Err(crate::Error::Unreachable(_) | crate::Error::Http(_)) => {
                     return Attempt::Unreached
@@ -1669,7 +1673,7 @@ impl AccountRuntime {
         // What is newer from here on may be this one.
         text.after = self.last_id(&text.target);
         match text.send(client).await {
-            Ok(sent) => Attempt::Sent(Box::new(self.sent(&text.target, &sent))),
+            Ok(sent) => Attempt::Sent(Box::new(self.sent(&text.target, &sent).remove(0))),
             Err(crate::Error::Unreachable(_)) => Attempt::Unreached,
             Err(crate::Error::Http(_)) => {
                 text.unsure = true;
@@ -2003,6 +2007,7 @@ fn convert_message(
         chat_id: String::new(),
         sender: r.sender.clone(),
         text: r.text.clone(),
+        quoted: false,
     });
 
     let first = Message {
@@ -2046,8 +2051,11 @@ fn convert_message(
         link_preview: None,
         link_media: None,
         carriage: None,
+        extras: None,
         service: None,
         unshown: None,
+        views: None,
+        author: None,
     };
     let mut parts = Vec::with_capacity(msg.media.len().max(1));
     for (at, file) in msg.media.iter().enumerate().skip(1) {
@@ -2110,6 +2118,8 @@ fn convert_preview(
         folders: Vec::new(),
         marked_unread: inner.marked.contains(&chat.id),
         read_outbox: String::new(),
+        read_inbox: String::new(),
+        reactions: 0,
         auto_delete: 0,
         can_delete_for_all: false,
         forum: chat.kind == dmodel::ChatKind::Forum,
@@ -2123,6 +2133,8 @@ fn convert_preview(
         },
         carriage: None,
         closed: None,
+        badge: None,
+        sim: None,
     }
 }
 
@@ -2401,30 +2413,14 @@ async fn send_files(
         .map_err(|err| err.to_string())
 }
 
-/// Takes a message just sent into the chat list, and answers its page
+/// Takes in a message just sent, tells the page, and answers its page
 /// messages.
 fn sent_message(
     rt: &Arc<AccountRuntime>,
     target: &ResolvedTarget,
     sent: &dmodel::Message,
 ) -> Vec<Message> {
-    let parts = {
-        let mut inner = rt.inner.lock().expect("discord account lock");
-        let parts = convert_message(sent, target.thread_tag.clone(), &mut inner);
-        let key = target
-            .forum_topic
-            .as_ref()
-            .map(|(_, tid)| tid.clone())
-            .unwrap_or_else(|| target.raw_chat_id.clone());
-        inner.last_messages.insert(key, parts[0].clone());
-        if target.forum_topic.is_some() {
-            inner
-                .last_messages
-                .insert(target.raw_chat_id.clone(), parts[0].clone());
-        }
-        parts
-    };
-
+    let parts = rt.sent(target, sent);
     rt.schedule_sent_confirmation(target, parts.clone());
     parts
 }
@@ -2860,6 +2856,30 @@ impl Accounts {
     }
 
     /// How the account's connection stands.
+    /// Whether the account shows as online (`Network::stay_hidden`), now and
+    /// after a restart.
+    pub async fn stay_hidden(&self, id: &str, hidden: bool) -> Result<(), String> {
+        let rt = self.active(id).await?;
+        let changed = SessionStore::new(&rt.dir)
+            .hide(hidden)
+            .await
+            .map_err(|err| err.to_string())?;
+        if !changed {
+            return Ok(());
+        }
+        if let Some(client) = rt.client.get() {
+            client.presence_changed();
+            return Ok(());
+        }
+        // One that is connecting may have read it before it changed.
+        tokio::spawn(async move {
+            if let Ok(client) = rt.connected().await {
+                client.presence_changed();
+            }
+        });
+        Ok(())
+    }
+
     /// The person wants the account connected now, or did what Discord asked
     /// on its page: the app looks at once.
     pub async fn try_again(&self, id: &str) -> Result<(), String> {
@@ -3012,6 +3032,133 @@ impl Accounts {
         Ok(messages)
     }
 
+    /// Discord's messages (newest first) as the page shows them, oldest
+    /// first.
+    fn shown(
+        rt: &AccountRuntime,
+        target: &ResolvedTarget,
+        messages: &[dmodel::Message],
+    ) -> Vec<Message> {
+        let mut inner = rt.inner.lock().expect("discord account lock");
+        let mut shown: Vec<Message> = messages
+            .iter()
+            .flat_map(|message| convert_message(message, target.thread_tag.clone(), &mut inner))
+            .collect();
+        shown.sort_by_key(|message| snowflake::parse_id(base_id(&message.id)).unwrap_or(0));
+        shown
+    }
+
+    pub async fn messages_around(
+        &self,
+        id: &str,
+        chat_id: &str,
+        message: &str,
+    ) -> Result<Vec<Message>, String> {
+        let rt = self.active(id).await?;
+        let client = rt.connected().await?;
+        let target = rt.resolve_target(chat_id)?;
+        let found = client.around(&target.discord_target, message).await;
+        let shown = Self::shown(&rt, &target, &found.map_err(|err| err.to_string())?);
+        if shown.iter().any(|known| known.id == message) {
+            Ok(shown)
+        } else {
+            Err("This message is not in the chat any more.".to_owned())
+        }
+    }
+
+    pub async fn messages_after(
+        &self,
+        id: &str,
+        chat_id: &str,
+        after: &str,
+    ) -> Result<Vec<Message>, String> {
+        let rt = self.active(id).await?;
+        let client = rt.connected().await?;
+        let target = rt.resolve_target(chat_id)?;
+        let found = client.after(&target.discord_target, after).await;
+        Ok(Self::shown(
+            &rt,
+            &target,
+            &found.map_err(|err| err.to_string())?,
+        ))
+    }
+
+    /// The messages of every DM and group DM holding `query`. Discord
+    /// searches the servers one by one only, from inside each.
+    pub async fn search_messages(
+        &self,
+        id: &str,
+        query: &str,
+    ) -> Result<Vec<FoundMessage>, String> {
+        if query.trim().is_empty() {
+            return Ok(Vec::new());
+        }
+        let rt = self.active(id).await?;
+        let client = rt.connected().await?;
+        let found = client.search_everywhere(query).await;
+        let found = found.map_err(|err| err.to_string())?;
+        let mut inner = rt.inner.lock().expect("discord account lock");
+        Ok(found
+            .iter()
+            .map(|message| FoundMessage {
+                chat_id: format!("{id}:{}", message.chat_id),
+                message: convert_message(message, None, &mut inner).remove(0),
+            })
+            .collect())
+    }
+
+    /// A chat's messages holding `query`, newest first; from `sender` when
+    /// given.
+    pub async fn search_chat_from(
+        &self,
+        id: &str,
+        chat_id: &str,
+        query: &str,
+        sender: Option<&str>,
+    ) -> Result<Vec<Message>, String> {
+        if query.trim().is_empty() && sender.is_none() {
+            return Ok(Vec::new());
+        }
+        let rt = self.active(id).await?;
+        let client = rt.connected().await?;
+        let target = rt.resolve_target(chat_id)?;
+        let me = client.current_user_id().await;
+        let sender = sender.map(|sender| match sender {
+            "me" => me.as_str(),
+            sender => sender.strip_prefix("user:").unwrap_or(sender),
+        });
+        let chats = rt.chats().await.map_err(|err| err.to_string())?;
+        let server = target.forum_topic.is_none()
+            && chats
+                .iter()
+                .any(|chat| chat.id == target.raw_chat_id && chat.kind == dmodel::ChatKind::Forum);
+        let found = client
+            .search(&target.discord_target, server, query, sender)
+            .await
+            .map_err(|err| err.to_string())?;
+        let mut shown = Self::shown(&rt, &target, &found);
+        shown.reverse();
+        Ok(shown)
+    }
+
+    /// The members of a group DM whose name holds `query`.
+    pub async fn search_members(
+        &self,
+        id: &str,
+        chat_id: &str,
+        query: &str,
+    ) -> Result<Vec<Sender>, String> {
+        let members = self.group_members(id, chat_id).await?.members;
+        Ok(members
+            .into_iter()
+            .map(|member| Sender {
+                id: format!("user:{}", member.person.user),
+                name: member.person.name,
+            })
+            .filter(|member| crm_chat_network::holds(&member.name, query))
+            .collect())
+    }
+
     /// What happened since the last call (`first`: since the page opened):
     /// waits up to 25 s for something, then answers, maybe nothing.
     pub async fn updates(&self, id: &str, first: bool) -> Result<Vec<LiveEvent>, String> {
@@ -3085,7 +3232,7 @@ impl Accounts {
                     rt.ask_before_stranger(&client, &text.target).await?;
                     match text.send(&client).await {
                         Ok(sent) => {
-                            let sent = rt.sent(&text.target, &sent);
+                            let sent = rt.sent(&text.target, &sent).remove(0);
                             rt.clear_draft(&text.target).await;
                             rt.schedule_sent_confirmation(&text.target, vec![sent.clone()]);
                             return Ok(sent);
@@ -3249,6 +3396,8 @@ impl Accounts {
                 .into_iter()
                 .map(ToOwned::to_owned)
                 .collect(),
+                can_replace: false,
+                can_see_readers: false,
         })
     }
 
@@ -3613,6 +3762,37 @@ impl Accounts {
             Some(user) => self.person(id, &user).await.map(Some),
             None => Ok(None),
         }
+    }
+
+    /// Who is in a group DM, its owner first.
+    pub async fn group_members(&self, id: &str, chat_id: &str) -> Result<MemberPage, String> {
+        let rt = self.active(id).await?;
+        let channel = strip_account_prefix(id, chat_id)?;
+        let client = rt.client()?.clone();
+        let chats = client.chats().await.map_err(|err| err.to_string())?;
+        let group = chats
+            .into_iter()
+            .find(|chat| chat.id == channel && chat.kind == dmodel::ChatKind::Group)
+            .ok_or("Discord lists the members of group DMs only")?;
+        let me = client.current_user_id().await;
+        let mut members = Vec::new();
+        for user in group.recipient_ids.iter().chain([&me]) {
+            let known = client.known_user(user).await.unwrap_or(dmodel::Sender {
+                id: user.clone(),
+                name: "Someone on Discord".to_owned(),
+                username: String::new(),
+                avatar_url: None,
+            });
+            members.push(GroupMember {
+                person: self.person_of(&rt, id, &known, String::new()).await?,
+                role: if group.owner_id.as_ref() == Some(user) {
+                    MemberRole::Owner
+                } else {
+                    MemberRole::Member
+                },
+            });
+        }
+        Ok(MemberPage::whole(members))
     }
 
     /// Friend requests, blocks and the rest, each as Discord's own button
@@ -4282,6 +4462,7 @@ mod tests {
             muted: false,
             icon_url: None,
             recipient_ids: vec!["20".into()],
+            owner_id: None,
             topics: Vec::new(),
         }
     }
@@ -4364,6 +4545,7 @@ mod tests {
             muted: false,
             icon_url: Some("https://cdn.discordapp.com/avatars/20/abc.png?size=128".into()),
             recipient_ids: vec!["20".into()],
+            owner_id: None,
             topics: Vec::new(),
         };
         let p_dialog = convert_preview("dc-1", &dialog, &mut inner);
@@ -4386,6 +4568,7 @@ mod tests {
             muted: true,
             icon_url: None,
             recipient_ids: Vec::new(),
+            owner_id: None,
             topics: vec![dmodel::Topic {
                 id: "201".into(),
                 forum_id: "200".into(),

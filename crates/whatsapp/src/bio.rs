@@ -21,9 +21,11 @@
 
 use std::time::Duration;
 
-use crm_chat_core::{BioRule, BioText, SharedCount, SharedKind, SharedPage};
+use crm_chat_core::{
+    BioRule, BioText, GroupMember, MemberPage, MemberRole, SharedCount, SharedKind, SharedPage,
+};
 use crm_chat_network::Recent;
-use whatsapp_rust::prelude::Jid;
+use whatsapp_rust::prelude::{Client, Jid};
 use whatsapp_rust::serde_json::{json, Value};
 use whatsapp_rust::{
     GroupDescription, MexDoc, MexOperation, PreviousDescription, TextStatusExpiry,
@@ -31,6 +33,8 @@ use whatsapp_rust::{
 
 use crate::ids;
 use crate::page::{local, Accounts};
+use crate::people::person;
+use crate::session::Inner;
 use crate::{wa_error, ChatKind, Error, WhatsApp};
 
 /// An about: one line of 139 characters.
@@ -54,8 +58,24 @@ const TEXT_STATUSES: MexDoc = MexDoc {
 #[derive(Debug)]
 pub(crate) struct Asked {
     abouts: Recent<String>,
-    /// A group's description and how many are in it.
-    groups: Recent<(String, usize)>,
+    /// A group's description and who is in it.
+    groups: Recent<Group>,
+}
+
+/// What WhatsApp said of a group.
+#[derive(Debug, Clone, Default)]
+struct Group {
+    description: String,
+    members: Vec<Member>,
+}
+
+/// Someone in a group: by phone number where WhatsApp gives it, and by the
+/// address the group knows them by.
+#[derive(Debug, Clone)]
+struct Member {
+    jid: Jid,
+    in_group: Jid,
+    role: MemberRole,
 }
 
 impl Default for Asked {
@@ -206,24 +226,14 @@ impl WhatsApp {
         Ok(())
     }
 
-    /// A group's description, and how many are in it.
-    async fn description(&self, group: &Jid) -> Result<(String, usize), Error> {
+    /// A group's description, and who is in it.
+    async fn group(&self, group: &Jid) -> Result<Group, Error> {
         let key = ids::bare(group).to_string();
         if let Some(found) = self.inner.asked_for.groups.get(&key) {
             return Ok(found);
         }
         let client = self.ready_client().await?;
-        let found = client
-            .groups()
-            .fetch_metadata(group)
-            .await
-            .map_err(wa_error)?;
-        let found = (
-            found.description.unwrap_or_default(),
-            found.participants.len(),
-        );
-        self.inner.asked_for.groups.keep(&key, found.clone());
-        Ok(found)
+        self.inner.group(&client, group).await
     }
 
     async fn set_group_description(&self, group: &Jid, text: &str) -> Result<(), Error> {
@@ -239,6 +249,52 @@ impl WhatsApp {
             .map_err(wa_error)?;
         self.inner.asked_for.forget(group);
         Ok(())
+    }
+}
+
+impl Inner {
+    async fn group(&self, client: &Client, group: &Jid) -> Result<Group, Error> {
+        let key = ids::bare(group).to_string();
+        if let Some(found) = self.asked_for.groups.get(&key) {
+            return Ok(found);
+        }
+        let found = client
+            .groups()
+            .fetch_metadata(group)
+            .await
+            .map_err(wa_error)?;
+        let member = |one: whatsapp_rust::GroupParticipant| Member {
+            role: if one.is_super_admin() {
+                MemberRole::Owner
+            } else if one.is_admin() {
+                MemberRole::Admin
+            } else {
+                MemberRole::Member
+            },
+            jid: one.phone_number.unwrap_or_else(|| one.jid.clone()),
+            in_group: one.jid,
+        };
+        let found = Group {
+            description: found.description.unwrap_or_default(),
+            members: found.participants.into_iter().map(member).collect(),
+        };
+        self.asked_for.groups.keep(&key, found.clone());
+        Ok(found)
+    }
+
+    /// Who is in a group: each by phone number where WhatsApp gives it, and
+    /// as the group knows them.
+    pub(crate) async fn members(
+        &self,
+        client: &Client,
+        group: &Jid,
+    ) -> Result<Vec<(Jid, Jid)>, Error> {
+        let found = self.group(client, group).await?;
+        Ok(found
+            .members
+            .into_iter()
+            .map(|one| (one.jid, one.in_group))
+            .collect())
     }
 }
 
@@ -276,14 +332,34 @@ impl Accounts {
                 profile.bio = about.map_err(|error| error.to_string())?;
             }
             Some(ChatKind::Group) => {
-                let found = live.whatsapp.description(&jid).await;
-                let (text, members) = found.map_err(|error| error.to_string())?;
-                profile.bio = text;
-                profile.members = i32::try_from(members).unwrap_or(i32::MAX);
+                let found = live.whatsapp.group(&jid).await;
+                let found = found.map_err(|error| error.to_string())?;
+                profile.bio = found.description;
+                profile.members = i32::try_from(found.members.len()).unwrap_or(i32::MAX);
             }
             _ => {}
         }
         Ok(profile)
+    }
+
+    /// Who is in a group, its owner and admins first.
+    pub async fn group_members(&self, id: &str, chat_id: &str) -> Result<MemberPage, String> {
+        let group = ids::parse(local(id, chat_id)?)
+            .filter(|jid| jid.to_string().ends_with("@g.us"))
+            .ok_or("Only a group has members")?;
+        let live = self.live(id).await?;
+        let found = live.whatsapp.group(&group).await;
+        let found = found.map_err(|error| error.to_string())?;
+        let mut members = Vec::new();
+        for member in found.members {
+            let someone = live.whatsapp.member(&member.jid, &member.in_group);
+            let someone = someone.map_err(|error| error.to_string())?;
+            members.push(GroupMember {
+                person: person(id, &someone),
+                role: member.role,
+            });
+        }
+        Ok(MemberPage::whole(members))
     }
 
     /// Gives a group a description; WhatsApp says who may.

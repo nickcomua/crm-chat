@@ -107,8 +107,9 @@ const SERVICE: &str = "org.freedesktop.Notifications";
 const SERVICE_PATH: &str = "/org/freedesktop/Notifications";
 
 /// Shows a notification; a click opens the app on `opens` (a chat id, or
-/// `reminder:<id>`).
+/// `reminder:<id>`). One that opens the same takes the place of the last.
 pub(crate) async fn notify(title: &str, line: &str, opens: &str) -> zbus::Result<()> {
+    let (title, line) = crate::app_lock::words(opens, title, line);
     let bus = BUS
         .get()
         .ok_or_else(|| zbus::Error::Failure("no session bus".into()))?;
@@ -128,12 +129,16 @@ pub(crate) async fn notify(title: &str, line: &str, opens: &str) -> zbus::Result
         ("category", Value::from("im")),
         ("desktop-entry", Value::from("app.crmchat.desktop")),
     ]);
+    let before = up(|up| {
+        up.iter()
+            .find_map(|(id, known)| (known == opens).then_some(*id))
+    });
     let id: u32 = service
         .call(
             "Notify",
             &(
                 "CRM Chat",
-                0_u32,
+                before.unwrap_or(0),
                 "",
                 title,
                 plain(line).as_str(),
@@ -143,8 +148,94 @@ pub(crate) async fn notify(title: &str, line: &str, opens: &str) -> zbus::Result
             ),
         )
         .await?;
-    up(|up| up.insert(id, opens.to_owned()));
+    up(|up| {
+        // A server that does not replace answers another number.
+        up.retain(|_, known| known != opens);
+        up.insert(id, opens.to_owned())
+    });
     Ok(())
+}
+
+/// Takes down the notification that opens this, if it is up.
+pub(crate) async fn close(opens: &str) {
+    let ids: Vec<u32> = up(|up| {
+        let ids = up
+            .iter()
+            .filter(|(_, known)| *known == opens)
+            .map(|(id, _)| *id)
+            .collect();
+        up.retain(|_, known| known != opens);
+        ids
+    });
+    let Some(bus) = BUS.get() else { return };
+    for id in ids {
+        // One closed by hand meanwhile is an error, and gone all the same.
+        let _ = bus
+            .call_method(
+                Some(SERVICE),
+                SERVICE_PATH,
+                Some(SERVICE),
+                "CloseNotification",
+                &(id,),
+            )
+            .await;
+    }
+}
+
+/// The count on the app's icon, in panels and docks that show one.
+pub(crate) async fn count(waiting: u32) {
+    let Some(bus) = BUS.get() else { return };
+    let shown: HashMap<&str, Value> = HashMap::from([
+        ("count", Value::from(i64::from(waiting))),
+        ("count-visible", Value::from(waiting > 0)),
+    ]);
+    let _ = bus
+        .emit_signal(
+            None::<&str>,
+            "/app/crmchat/desktop",
+            "com.canonical.Unity.LauncherEntry",
+            "Update",
+            &("application://app.crmchat.desktop.desktop", shown),
+        )
+        .await;
+}
+
+/// Takes the words out of the notifications that are up: the app was locked.
+pub(crate) async fn hide_words() {
+    let Some(bus) = BUS.get() else { return };
+    for (id, opens) in up(|up| up.clone()) {
+        let (title, line) = crate::app_lock::bare(&opens);
+        let hints: HashMap<&str, Value> = HashMap::from([
+            ("category", Value::from("im")),
+            ("desktop-entry", Value::from("app.crmchat.desktop")),
+            ("suppress-sound", Value::from(true)),
+        ]);
+        let answer = bus
+            .call_method(
+                Some(SERVICE),
+                SERVICE_PATH,
+                Some(SERVICE),
+                "Notify",
+                &(
+                    "CRM Chat",
+                    id,
+                    "",
+                    title,
+                    line,
+                    ["default", "Open"].as_slice(),
+                    hints,
+                    -1_i32,
+                ),
+            )
+            .await;
+        // One that was closed meanwhile may come back under a new number.
+        if let Ok(new) = answer.and_then(|reply| reply.body().deserialize::<u32>()) {
+            up(|up| {
+                up.remove(&id);
+                up.insert(new, opens)
+            });
+        }
+    }
 }
 
 fn heard(signal: &zbus::Message) {

@@ -249,6 +249,7 @@ async fn route(network: &MockNetwork, path: &str, body: Value) -> Option<Result<
 #[serde(rename_all = "camelCase", default)]
 struct SettingsChange {
     poll_ms: Option<u64>,
+    piece_ms: Option<u64>,
     connect_ms: Option<u64>,
     qr_seconds: Option<i64>,
     page: Option<usize>,
@@ -260,7 +261,11 @@ async fn world(network: &MockNetwork, op: &str, body: Value) -> Result<Value> {
     if let Some(answer) = crate::carriage::world_op(network, op, &body)
         .or_else(|| crate::groups::world_op(network, op, &body))
         .or_else(|| crate::service::world_op(network, op, &body))
+        .or_else(|| crate::rooms::world_op(network, op, &body))
     {
+        return answer;
+    }
+    if let Some(answer) = crate::sims::world_op(network, op, &body) {
         return answer;
     }
     if let Some(answer) = crate::settings::world_op(network, op, &body) {
@@ -293,6 +298,9 @@ async fn world(network: &MockNetwork, op: &str, body: Value) -> Result<Value> {
                 let settings = &mut state.world.settings;
                 if let Some(v) = change.poll_ms {
                     settings.poll_ms = v;
+                }
+                if let Some(v) = change.piece_ms {
+                    settings.piece_ms = v;
                 }
                 if let Some(v) = change.connect_ms {
                     settings.connect_ms = v;
@@ -476,12 +484,24 @@ async fn world(network: &MockNetwork, op: &str, body: Value) -> Result<Value> {
             })?;
             json!({})
         }
+        // A's next `times` sends take `seconds` to reach the network.
+        "slow_send" => {
+            let times: usize = arg_or(&body, "times", 1)?;
+            let seconds: f64 = arg(&body, "seconds")?;
+            let slow = Duration::try_from_secs_f64(seconds)
+                .map_err(|error| Error::new(error.to_string()))?;
+            network.write(|state| {
+                state.rt.slow_sends = std::iter::repeat_n(slow, times).collect();
+                Ok(())
+            })?;
+            json!({})
+        }
         // The same for A's next edit, deletion, pin, reaction, own bio or setting.
         "refuse" => {
             let what: String = arg(&body, "what")?;
             if ![
-                "edit", "delete", "pin", "react", "bio", "device", "details", "privacy",
-                "password", "email", "proxy", "storage", "speech",
+                "edit", "delete", "pin", "react", "bio", "speech", "device", "details", "privacy",
+                "password", "email", "proxy", "storage", "button", "task", "media", "search",
             ]
             .contains(&what.as_str()) {
                 return Err(Error::new(format!("Cannot refuse {what:?}")));
@@ -583,6 +603,9 @@ async fn peer_op(
     if let Some(answer) = crate::bio::peer_op(peer, op, &body) {
         return Some(answer);
     }
+    if let Some(answer) = crate::extras::peer_op(peer, op, &body) {
+        return Some(answer);
+    }
     if let Some(answer) = crate::stories::peer_op(peer, op, &body) {
         return Some(answer);
     }
@@ -677,7 +700,8 @@ async fn peer_op_inner(peer: &MockPeer, op: &str, body: Value) -> Result<Value> 
         }
         "reply" => {
             let to: String = arg(&body, "to")?;
-            json!({ "id": peer.reply(&need_conversation(&chat)?, &to, &text()?).await? })
+            let quote: Option<String> = arg_or(&body, "quote", None)?;
+            json!({ "id": peer.reply_to_part(&chat, &to, quote, &text()?)? })
         }
         "edit" => {
             let new_text: String = arg(&body, "newText")?;

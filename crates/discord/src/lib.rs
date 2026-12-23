@@ -26,6 +26,7 @@ pub mod proto;
 pub mod qr;
 pub mod remote_auth;
 pub mod rest;
+mod search;
 pub mod session;
 pub mod snowflake;
 pub mod stickers;

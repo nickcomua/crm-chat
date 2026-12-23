@@ -145,6 +145,7 @@ mod tests {
             mentions: 0,
             carriage: None,
             closed: None,
+            sim: None,
             receipt: Receipt::None,
             draft: String::new(),
             photo: None,
@@ -163,6 +164,9 @@ mod tests {
             forum: false,
             thread: None,
             scheduled: false,
+            read_inbox: String::new(),
+            reactions: 0,
+            badge: None,
         }
     }
 

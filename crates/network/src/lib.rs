@@ -64,9 +64,13 @@ use crm_chat_core::{
 
 pub mod browser;
 pub mod capabilities;
+pub mod chat_view;
 pub mod commands;
 pub mod error;
+pub mod extras;
 mod groups;
+#[cfg(feature = "kept-texts")]
+pub mod kept_texts;
 pub mod login;
 pub mod markup;
 pub mod notices;
@@ -79,6 +83,7 @@ pub mod peer;
 pub mod people;
 mod recent;
 pub mod renewal;
+mod rooms;
 pub mod settings;
 pub mod speech;
 #[cfg(any(test, feature = "testing"))]
@@ -86,7 +91,9 @@ pub mod testing;
 pub mod vocabulary;
 
 pub use capabilities::*;
+pub use chat_view::*;
 pub use error::{Error, Result};
+pub use extras::*;
 pub use groups::*;
 pub use login::{
     BrowserIdentity, Keys, LoginInput, LoginKind, LoginMethod, LoginPage, WindowCookie, WindowLogin,
@@ -94,6 +101,7 @@ pub use login::{
 pub use markup::Markup;
 pub use people::*;
 pub use recent::Recent;
+pub use rooms::*;
 pub use settings::{
     AccountPassword, BlockedList, ChatKeys, ChatThemes, Devices, OwnProfile, Passkeys, Privacy,
     Proxies, SecretChats, Storage,
@@ -326,6 +334,8 @@ pub trait Network: MaybeSendSync {
             can_reply: true,
             can_translate: self.translation().is_some(),
             can_pin: self.message_pins().is_some(),
+            can_replace: false,
+            can_see_readers: false,
             reactions: usual_reactions(),
         })
     }
@@ -438,7 +448,24 @@ pub trait Network: MaybeSendSync {
         CATCH_UP_GRACE
     }
 
+    /// Waits up to `wait` for something to happen in any open account since
+    /// `seen`, an earlier answer (0 at first: answers at once), and says what
+    /// to pass next. It takes nothing from `updates`. A phone app
+    /// that stays connected notifies by it where no pushes come
+    /// ([`pushes`](Self::pushes)). By default `None`: it cannot be asked
+    /// ([`has_news`](Self::has_news)).
+    async fn news(&self, seen: u64, wait: Duration) -> Option<u64> {
+        let _ = (seen, wait);
+        None
+    }
+
     // Behaviours: what a network promises, with no methods of its own.
+
+    /// [`news`](Self::news) answers, so an app that stays connected while it
+    /// is closed can notify of messages by itself (`news`).
+    fn has_news(&self) -> bool {
+        false
+    }
 
     /// The network has a push service: a message to an account whose app is
     /// closed comes as a push to its address (`push`).
@@ -490,25 +517,60 @@ pub trait Network: MaybeSendSync {
         false
     }
 
+    /// A photo, video or GIF can be sent covered, `Upload::spoiler`
+    /// (`mediaCover`).
+    fn covers_media(&self) -> bool {
+        false
+    }
+
+    /// A photo or video can be sent to be seen once, `Upload::self_destruct`
+    /// 0, in a private chat (`viewOnce`).
+    fn view_once(&self) -> bool {
+        false
+    }
+
+    /// It can be sent to go some seconds after it is opened,
+    /// `Upload::self_destruct` 1 to 60, in a private chat (`mediaTimer`).
+    fn media_timer(&self) -> bool {
+        false
+    }
+
+    /// One of these emoji sent alone is thrown as a die
+    /// ([`Extras::dice`](crm_chat_core::Extras)) (`dice`).
+    fn dice(&self) -> &'static [&'static str] {
+        &[]
+    }
+
     /// What happens in a chat (who joined, what was pinned, a missed call)
     /// is among its messages, as [`Message::service`] (`serviceLines`).
     fn tells_service(&self) -> bool {
         false
     }
 
-    /// The network can read, play and type without telling the other side,
-    /// when [`set_ghost`](Self::set_ghost) turns it on (`ghost`).
+    /// The network can read, play and type without telling the other side
+    /// (`ghost`). Every network can: nothing is told that nobody asks for.
+    /// Which chats and people ghost mode is on for is the app's to know
+    /// (`web/src/ghost.ts`, `crates/share/src/ghost.rs`): there it asks for
+    /// no read marks, played marks and typing. What a client says by itself
+    /// is [`stay_hidden`](Self::stay_hidden).
     fn ghost(&self) -> bool {
-        false
+        true
     }
 
-    /// Turns ghost mode on or off for account `id`: while on, the network
-    /// sends no read receipts, played marks, typing or online status of its
-    /// own accord (the page, for its part, does not ask for them). A test
-    /// switches it here. By default unsupported.
+    /// Whether account `id` stays hidden: while it does, the client shows
+    /// it to nobody as online or active of its own accord (Discord's status,
+    /// LinkedIn's heartbeats). Kept by the client for its next start, which
+    /// has no page yet. By default there is nothing to stop.
+    async fn stay_hidden(&self, id: &str, hidden: bool) -> Result<()> {
+        let _ = (id, hidden);
+        Ok(())
+    }
+
+    /// Turns ghost mode on or off for the whole of account `id`, as a test
+    /// does: [`stay_hidden`](Self::stay_hidden), and a network that would
+    /// tell anything else by itself stops that too.
     async fn set_ghost(&self, id: &str, on: bool) -> Result<()> {
-        let _ = (id, on);
-        Err(Error::unsupported(vocabulary::GHOST))
+        self.stay_hidden(id, on).await
     }
 
     /// Read receipts both ways: `mark_read` shows the other side its
@@ -541,10 +603,35 @@ pub trait Network: MaybeSendSync {
         false
     }
 
-    /// Bold, spoilers and other formatting in text, both ways
+    /// Any emoji is a reaction (`anyReaction`), and
+    /// `MessageActions::reactions` only the ones offered first. Otherwise
+    /// that list is all of them.
+    fn any_reaction(&self) -> bool {
+        false
+    }
+
+    /// `SendOptions::quote` is honoured: a reply answers part of a message
+    /// (`quoteReplies`).
+    fn quotes_parts(&self) -> bool {
+        false
+    }
+
+    /// `SendOptions::reply_chat` is honoured: a message is answered in
+    /// another chat (`replyElsewhere`).
+    fn replies_elsewhere(&self) -> bool {
+        false
+    }
+
+    /// Bold and other formatting in text, both ways
     /// (`formatting`).
     fn formatting(&self) -> bool {
         false
+    }
+
+    /// Text hidden until it is tapped, both ways (`spoilers`): with
+    /// formatting, where the network has a mark for it.
+    fn spoilers(&self) -> bool {
+        self.formatting() && matches!(self.markup(), Markup::Telegram | Markup::Discord)
     }
 
     /// The marks for formatting in the texts it sends. A network whose
@@ -767,6 +854,45 @@ pub trait Network: MaybeSendSync {
         None
     }
 
+    /// [`Unseen`] (`unseenMentions`, `unseenReactions`).
+    fn unseen_marks(&self) -> Option<&dyn Unseen> {
+        None
+    }
+    /// [`NamePeople`] (`suggestMentions`).
+    fn name_people(&self) -> Option<&dyn NamePeople> {
+        None
+    }
+    /// [`Hashtags`] (`hashtags`).
+    fn known_hashtags(&self) -> Option<&dyn Hashtags> {
+        None
+    }
+    /// [`WhoReacted`] (`whoReacted`).
+    fn reactors(&self) -> Option<&dyn WhoReacted> {
+        None
+    }
+    /// [`QuickReaction`] (`quickReaction`).
+    fn quick_react(&self) -> Option<&dyn QuickReaction> {
+        None
+    }
+    /// [`Streaming`] (`streaming`).
+    fn streaming(&self) -> Option<&dyn Streaming> {
+        None
+    }
+    /// [`Gifs`] (`gifs`).
+    fn gifs(&self) -> Option<&dyn Gifs> {
+        None
+    }
+    /// [`GroupMembers`] (`groupMembers`); named apart from its
+    /// `group_members` method.
+    fn member_lists(&self) -> Option<&dyn GroupMembers> {
+        None
+    }
+
+    /// [`SimCards`] (`simCards`); named apart from its `sim_cards` method.
+    fn sims(&self) -> Option<&dyn SimCards> {
+        None
+    }
+
     /// [`SpeechToText`] (`speechToText`): the network's own recogniser.
     fn speech(&self) -> Option<&dyn SpeechToText> {
         None
@@ -775,8 +901,34 @@ pub trait Network: MaybeSendSync {
     fn write_rules(&self) -> Option<&dyn WriteRules> {
         None
     }
+
     /// [`Moderation`] (`moderation`).
     fn moderation(&self) -> Option<&dyn Moderation> {
+        None
+    }
+    /// [`Members`] (`members`); named apart from its `members` method.
+    fn members_of(&self) -> Option<&dyn Members> {
+        None
+    }
+    /// [`EditChat`] (`editChat`).
+    fn edit_chat(&self) -> Option<&dyn EditChat> {
+        None
+    }
+    /// [`InviteLinks`] (`inviteLinks`); named apart from its
+    /// `invite_links` method.
+    fn invites(&self) -> Option<&dyn InviteLinks> {
+        None
+    }
+    /// [`ClearHistory`] (`clearHistory`).
+    fn clears_history(&self) -> Option<&dyn ClearHistory> {
+        None
+    }
+    /// [`EditFolders`] (`editFolders`).
+    fn edit_folders(&self) -> Option<&dyn EditFolders> {
+        None
+    }
+    /// [`Related`] (`related`).
+    fn related(&self) -> Option<&dyn Related> {
         None
     }
 
@@ -837,6 +989,30 @@ pub trait Network: MaybeSendSync {
     }
     /// [`ChatThemes`] (`chatThemes`).
     fn chat_looks(&self) -> Option<&dyn ChatThemes> {
+        None
+    }
+    /// [`Bots`] (`bots`).
+    fn bots(&self) -> Option<&dyn Bots> {
+        None
+    }
+    /// [`Readers`] (`readBy`).
+    fn readers(&self) -> Option<&dyn Readers> {
+        None
+    }
+    /// [`LinkCards`] (`linkCard`).
+    fn link_cards(&self) -> Option<&dyn LinkCards> {
+        None
+    }
+    /// [`Checklists`] (`checklists`).
+    fn checklists(&self) -> Option<&dyn Checklists> {
+        None
+    }
+    /// [`Effects`] (`messageEffects`).
+    fn effects(&self) -> Option<&dyn Effects> {
+        None
+    }
+    /// [`Articles`] (`articles`).
+    fn articles(&self) -> Option<&dyn Articles> {
         None
     }
 }

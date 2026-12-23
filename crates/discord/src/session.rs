@@ -10,6 +10,8 @@ use crate::error::{Error, Result};
 use crate::properties::{HeartbeatSession, WebIdentity, FALLBACK_CLIENT_BUILD_NUMBER};
 
 pub(crate) const SESSION_FILE: &str = "session.json";
+/// There while the account stays hidden ([`SessionStore::hidden`]).
+const HIDDEN_FILE: &str = "hidden";
 /// Refresh cached `client_build_number` after 24 hours.
 pub const BUILD_NUMBER_TTL_SECS: u64 = 24 * 60 * 60;
 
@@ -186,6 +188,27 @@ impl SessionStore {
         self.dir.join(SESSION_FILE)
     }
 
+    /// Whether the account stays hidden: it is then on the Gateway as
+    /// invisible. Kept beside the session, for the next start.
+    pub fn hidden(&self) -> bool {
+        self.dir.join(HIDDEN_FILE).exists()
+    }
+
+    /// Keeps that; answers whether it changed.
+    pub async fn hide(&self, hidden: bool) -> Result<bool> {
+        if self.hidden() == hidden {
+            return Ok(false);
+        }
+        let path = self.dir.join(HIDDEN_FILE);
+        let kept = if hidden {
+            tokio::fs::write(&path, b"").await
+        } else {
+            tokio::fs::remove_file(&path).await
+        };
+        kept.map_err(|err| Error::Storage(format!("write {}: {err}", path.display())))?;
+        Ok(true)
+    }
+
     /// Loads an existing session from disk. Returns `Ok(None)` if not logged in yet.
     pub async fn load(&self) -> Result<Option<Session>> {
         let path = self.session_path();
@@ -216,8 +239,8 @@ impl SessionStore {
         #[cfg(unix)]
         {
             use std::os::unix::fs::PermissionsExt;
-            let _ = tokio::fs::set_permissions(&self.dir, std::fs::Permissions::from_mode(0o700))
-                .await;
+            let _ =
+                tokio::fs::set_permissions(&self.dir, std::fs::Permissions::from_mode(0o700)).await;
         }
 
         let bytes = serde_json::to_vec_pretty(session)
@@ -232,9 +255,7 @@ impl SessionStore {
             use std::os::unix::fs::PermissionsExt;
             tokio::fs::set_permissions(&tmp, std::fs::Permissions::from_mode(0o600))
                 .await
-                .map_err(|err| {
-                    Error::Storage(format!("chmod 0600 {}: {err}", tmp.display()))
-                })?;
+                .map_err(|err| Error::Storage(format!("chmod 0600 {}: {err}", tmp.display())))?;
         }
 
         let target = self.session_path();
@@ -255,10 +276,7 @@ impl SessionStore {
         match tokio::fs::remove_file(&path).await {
             Ok(()) => Ok(()),
             Err(err) if err.kind() == std::io::ErrorKind::NotFound => Ok(()),
-            Err(err) => Err(Error::Storage(format!(
-                "remove {}: {err}",
-                path.display()
-            ))),
+            Err(err) => Err(Error::Storage(format!("remove {}: {err}", path.display()))),
         }
     }
 }

@@ -47,17 +47,17 @@ Library: whatsapp-rust 0.8.0 (MIT). It can do much more than we use.
 
 | # | Feature | In the real app | Ours now | How | Trait | Size | Risk | Use |
 |---|---|---|---|---|---|---|---|---|
-| W1 | Chat pictures in the chat list | A picture on every row | `photo: None` in `preview()` (`page.rs`); pictures only on a person's page | library: `pictures()`, group pictures | existing chat preview | S | many requests at once: load slowly | A |
-| W2 | Bold, italic, code, lists | Shown formatted, sent by marks or menu | Marks shown raw (`*bold*`); `formatting()` is false | text only, our `markup` reads marks already | `formatting`, `markup`; menu from [T1] | S | none | A |
-| W3 | Mentions | "@" suggests members; a mark on a chat where you are named | None: `mentions: 0`, a number may show in place of the name | library: message context | existing `mentions`; suggestions from [T1] | M | none | A |
-| W4 | Search in messages, and jump to an old message | Both | Neither: no `Search`, no `Jump`, though the messages are in our own store | ours: local store | `Search`, `Jump` | M | none | A |
-| W5 | Link cards | A card with picture and title, on both sides | None shown (`link_preview: None`), none sent | protocol: fields of the text message | existing preview; before sending from [T2] | M | fetching a page shows our address to that site | A |
-| W6 | Lines such as "Ann joined", "missed call" | Small grey lines | Only a new group name is taken over; the rest is dropped | library: group updates, `MissedCall`, `CallLogSync` | new: service lines, [L] | M | none | A |
+| W1 (built: `pictures.rs`) | Chat pictures in the chat list | A picture on every row | `photo: None` in `preview()` (`page.rs`); pictures only on a person's page | library: `pictures()`, group pictures | existing chat preview | S | many requests at once: load slowly | A |
+| W2 | Bold, italic, code, lists | Shown formatted, sent by marks or menu | Built: shown formatted, marks taken off in the list, quotes and search; the composer's menu comes with [T1]. No bullet lists | text only, our `markup` reads marks already | `formatting`, `markup`; menu from [T1] | S | none | A |
+| W3 | Mentions | "@" suggests members; a mark on a chat where you are named | Built (`mentions.rs`): names in place of numbers, the count of unread ones, a member's name or number after "@" names them; the list of suggestions comes with [T1] | library: message context | existing `mentions`; suggestions from [T1] | M | none | A |
+| W4 | Search in messages, and jump to an old message | Both | Done [G2]: both, in our own store; the page says so | ours: local store | `Search`, `Jump` | M | none | A |
+| W5 | Link cards | A card with picture and title, on both sides | Built (`cards.rs`): shown, and made here for a text with a link, as WhatsApp's apps do; can be left out. Advertisement cards are not shown | protocol: fields of the text message | existing preview; before sending from [T2] | M | fetching a page shows our address to that site | A |
+| W6 | Lines such as "Ann joined", "missed call" | Small grey lines | **Built** (`crates/whatsapp/src/service.rs`): groups, calls, the timer, also from the history | library: group updates, `MissedCall`, `CallLogSync` | new: service lines, [L] | M | none | A |
 | W7 | Group people and admin tools | See members, add, remove, make admin, rename, picture, who may write | Make and leave only (`group_admin`) | library: `add_participants`, `promote_…`, `set_subject`, `set_announce` and more | [L] | M | adding strangers gets accounts limited | B |
 | W8 | Invite links and requests to join | Make, reset, join by link, approve | None; an invite shows as "not supported here yet" | library: `get_invite_link`, `join_with_invite_v4`, requests | `Joining`; the rest [L] | S | joining many groups quickly | B |
 | W9 | Who read it, in groups | Names with times | One state for the whole message | library gives a receipt per person; we must keep them | [T2] | M | none | B |
 | W10 | Disappearing messages, the setting | 24 hours, 7 or 90 days, per chat or for all new ones | Followed when received, no setting (the fault above comes first) | library: `set_ephemeral`, `set_default_disappearing_mode` | `AutoDelete` | S | none | B |
-| W11 | Pinned messages | Up to three on top of the chat | Neither shown nor set | library: `pin_message` | `MessagePins`; all of them from [T2] | S | none | B |
+| W11 | Pinned messages | Up to three on top of the chat | **Built** (`crates/whatsapp/src/pins.rs`), for 30 days | library: `pin_message` | `MessagePins`; all of them from [T2] | S | none | B |
 | W12 | Starred messages | Star, and a list | None | library: `star_message` | new, small | S | none | B |
 | W13 | Voice and video calls | One to one and groups | None, and nobody is told that a call came | library: behind its feature `voip`; we would supply camera, sound and picture | new: calls | L | untried; a wrong call flow is visible to the server | A |
 | W14 | Events, business buttons, group invites | Answer an event, press a button | "…: not supported here yet" | library: events; buttons are protocol | [T2] for buttons, new for events | M | none | B |
@@ -125,7 +125,7 @@ were not looked at.
 | I2 | "typing…" | Both ways | None | protocol: `indicate_activity`, and a subscription | `Typing` | M | one more steady connection | A |
 | I3 | Lines such as "Ann joined", "named the group" | Small grey lines | Shown as if the person had written them, as an ordinary message (`convert.rs`) | ours: the text is read already | new: service lines, [L] | S | none | A |
 | I4 | Changes arrive at once: name, picture, people of a group | Yes | Dropped until the chat is loaded again (`Mutation::Other`) | protocol | existing updates | S | none | B |
-| I5 | Search in messages, jump far back | Search, yes | Neither | ours, in what is loaded; the site's search is unknown | `Search`, `Jump` | M | the site's own search: more calls | B |
+| I5 | Search in messages, jump far back | Search, yes | Search done [G2], in what this device was given; the page says so. No jump: the page pages back to the message | ours, in what is loaded; the site's search is unknown | `Search`, `Jump` | M | the site's own search: more calls | B |
 | I6 | Mentions | "@" in groups | Neither sent nor marked (`mentions: vec![]`) | protocol: a field of the text call | `mentions`, [T1] | S | none | B |
 | I7 | Pinned messages | Up to three | None | protocol: pin and unpin calls | `MessagePins` | S | none | B |
 | I8 | Send stickers and GIFs | A panel | None | protocol: sticker call; GIF search unknown | `Stickers`, [T1] | M | none | B |
@@ -173,7 +173,7 @@ Our own client with a normal user's login. See the section on risk below.
 | D2 | Link cards and bots' cards | Shown | Not read; a card alone looks empty | in the message already | existing preview; cards from [T2] | M | none | A |
 | D3 | Lines such as "Ann joined", "pinned a message", "missed call" | Grey lines | Kind of message is not looked at | in the message already | new: service lines, [L] | S | none | A |
 | D4 | Who is online, own status | Dots, "playing…", custom text | None | the connection sends it | `OnlineStatus` | M | low if only for what is on screen | A |
-| D5 | Search | In a chat or server, by person, kind, date | None | site: `messages/search` | `Search`, [T2] | M | one search per press of Enter, not per letter | A |
+| D5 | Search | In a chat or server, by person, kind, date | Done [G2] by words and by person, on Enter: a chat, a server from inside it, every DM at once. Not checked live. By kind and date: no | site: `messages/search` | `Search`, [T2] | M | one search per press of Enter, not per letter | A |
 | D6 | Jump to an old message | Yes | None beyond what is loaded | documented: messages around an id | `Jump` | S | low | A |
 | D7 | Mute a server or a channel, for a time | Yes, and "only mentions" | A direct chat, for good | site | `Mute`, extended | M | low | A |
 | D8 | All server emoji, who reacted | Full picker, names | Seven fixed ones; no names | site: reactions list | `CustomEmojis`, [T1] | M | low | B |

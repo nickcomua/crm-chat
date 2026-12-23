@@ -47,6 +47,7 @@ page says what is to come of it, and who does what.
 | `profilePhotos` | `ProfilePhotos` | photos, large |
 | `ownPhotos` | `OwnPhotos` | set, add, change and delete the account's own photos and a group's or channel's |
 | `ownBio` | `OwnBio` | see and change the account's own bio; the network's length limit comes with it |
+| `groupMembers` | `GroupMembers` | who is in a group, a page at a time, with its owner and admins where the network says |
 | `stories` | `Stories` | stories, replies, reactions |
 | `posts` | `Posts` | posts on a profile |
 

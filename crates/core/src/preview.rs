@@ -2,7 +2,7 @@
 
 use serde::Serialize;
 
-use crate::{Carriage, ChatKind, Closed};
+use crate::{Carriage, ChatKind, Closed, SimCard};
 
 /// Whether the other side has read an outgoing message.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
@@ -59,6 +59,11 @@ pub struct ChatPreview {
     /// in Unix seconds up to which they have read. "" when unknown.
     #[serde(rename = "readOutbox")]
     pub read_outbox: String,
+    /// How far this account has read the chat, as [`ReadMark`]: it opens at
+    /// the first message past it. "" where the network does not say; the
+    /// page then counts `unread` messages back from the newest.
+    #[serde(rename = "readInbox", skip_serializing_if = "String::is_empty")]
+    pub read_inbox: String,
     /// Seconds after which new messages are deleted (TDLib's
     /// `message_auto_delete_time`); 0 when off.
     #[serde(rename = "autoDelete")]
@@ -81,6 +86,10 @@ pub struct ChatPreview {
     /// say.
     #[serde(skip_serializing_if = "none")]
     pub mentions: i32,
+    /// How many of this account's messages here have reactions it has not
+    /// seen (TDLib's `unread_reaction_count`): the row's heart.
+    #[serde(skip_serializing_if = "none")]
+    pub reactions: i32,
     /// The way what is written here goes, where the network has more than
     /// one (`carriage.rs`). It may change while the chat is open.
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -88,6 +97,13 @@ pub struct ChatPreview {
     /// Why nothing can be written here now.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub closed: Option<Closed>,
+    /// What stands after its name: checked, paying, a warning.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub badge: Option<crate::Badge>,
+    /// The SIM card what is written here goes by, where the phone has more
+    /// than one.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub sim: Option<SimCard>,
 }
 
 fn none(count: &i32) -> bool {

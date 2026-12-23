@@ -48,10 +48,31 @@ async fn preview_of(w: &World, chat: &ChatRef) -> Result<String> {
 pub async fn shows_unread(w: &mut World, a: Args) -> Result<()> {
     let chat = a.chat(0)?;
     let n = a.n(1)? as i32;
+    // The page shows it read; the network was not told.
+    if n == 0 && w.read_here.contains(&w.a_chat(&chat).await?) {
+        return Ok(());
+    }
     // "0 unread" is a negative: it must stay so.
     check!(n == 0, a.bound(), {
         let unread = unread_of(w, &chat).await?;
         ensure!(unread == n, "{chat} shows {unread} unread, not {n}");
+        Ok(())
+    })
+}
+
+/// The row names a photo, and its file comes: a network may find out only
+/// then that there is none (WhatsApp).
+pub async fn row_has_photo(w: &mut World, a: Args) -> Result<()> {
+    let chat = a.chat(0)?;
+    eventually!(a.bound(), {
+        let photo = w
+            .row(&chat)
+            .await?
+            .photo
+            .ok_or_else(|| anyhow!("{chat} has no photo in the chat list"))?;
+        let path = w.a.file_path(&w.aid, photo).await?;
+        let size = tokio::fs::metadata(&path).await?.len();
+        ensure!(size > 0, "the photo of {chat} is an empty file");
         Ok(())
     })
 }
@@ -640,28 +661,10 @@ pub async fn background_stops(w: &mut World, a: Args) -> Result<()> {
     Ok(())
 }
 
-/// Whether a message mentions A.
-fn mentions_a(w: &World, m: &Message) -> bool {
-    let mention = &w.run.config.mention;
-    m.entities
-        .iter()
-        .any(|e| matches!(e.kind, EntityKind::Mention | EntityKind::MentionName { .. }))
-        || (!mention.is_empty() && m.text.contains(mention.as_str()))
-}
-
 pub async fn unread_mention(w: &mut World, a: Args, present: bool) -> Result<()> {
-    // `ChatPreview` has no mention count: the unread messages are looked at.
     let chat = a.chat(0)?;
     check!(!present, a.bound(), {
-        let row = w.row(&chat).await?;
-        let history = w.history(&row.id).await?;
-        let unread = usize::try_from(row.unread).unwrap_or(0);
-        let found = history
-            .iter()
-            .rev()
-            .filter(|m| !m.outgoing)
-            .take(unread)
-            .any(|m| mentions_a(w, m));
+        let found = w.row(&chat).await?.mentions > 0;
         ensure!(
             found == present,
             "{chat} shows {}unread mention",

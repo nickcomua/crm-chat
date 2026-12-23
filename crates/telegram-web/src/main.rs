@@ -782,6 +782,7 @@ mod web {
                         &text(args, "chatId")?,
                         decoded(args, "sticker")?,
                         optional_text(args, "replyTo"),
+                        &decoded(args, "options").unwrap_or_default(),
                     )
                     .await?,
             ),
@@ -878,6 +879,15 @@ mod web {
                         &text(args, "id")?,
                         &text(args, "chatId")?,
                         &text(args, "photo")?,
+                    )
+                    .await?,
+            ),
+            "telegram_group_members" => json(
+                client
+                    .group_members(
+                        &text(args, "id")?,
+                        &text(args, "chatId")?,
+                        optional_text(args, "from"),
                     )
                     .await?,
             ),

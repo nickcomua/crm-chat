@@ -10,6 +10,7 @@ import { Locator, Story } from 'effect/ui/testing'
 import { expect, test, vi } from 'vitest'
 
 import { PlayAudio } from './audioPlayer'
+import { LoadBots } from './botCalls'
 import { type ChatLine, LiveEvent, type StoredFace } from './chatFace'
 import {
   CancelFirstMessage,
@@ -46,6 +47,7 @@ import {
   StoreRecentEmoji,
   StoreSettings,
 } from './commands'
+import { FindReactionEffect } from './effects'
 import { EmojiField } from './emojiField'
 import { ForwardAcross, WatchForward } from './forward'
 import { SwipeGestures } from './gestures'
@@ -72,6 +74,7 @@ import {
 import { NowPlaying } from './nowPlaying'
 import { LookAtOutgoing } from './outgoing'
 import { LoadPersonOfChat } from './people'
+import { LoadPins } from './pins'
 import { adjacentTrack } from './player'
 import { RecordButton } from './recordButton'
 import { PlayRoundVideo } from './roundVideo'
@@ -79,6 +82,7 @@ import { LoadShelf } from './stickerShelf'
 import { ForwardTarget } from './telegram'
 import { albumLayout, rowsOf } from './threadView'
 import { RecordVideo } from './videoRecorder'
+import { LoadVideoSizes, StreamFile } from './videoSizes'
 import { ViewerVideo } from './viewerVideo'
 import { ZoomPhoto } from './viewerZoom'
 
@@ -553,7 +557,7 @@ test('a refused reaction is taken back', () => {
         reactions: [],
         error: 'REACTION_INVALID',
       }),
-    )
+    ).resolve(FindReactionEffect, quiet)
     expect(reactions()).toEqual([])
   }).pipe(Effect.scoped, Effect.runSync)
 })
@@ -597,7 +601,9 @@ test('selected messages forward to the chat picked, which opens', () => {
         ],
         failed: [],
       }),
-    ).resolve(WatchForward, Message.GotForwardStage({ job: 'f1' }))
+    )
+      .resolve(WatchForward, Message.GotForwardStage({ job: 'f1' }))
+      .resolve(LoadBots, quiet)
     // It shows in the chat it opened: nothing more to say.
     expect(s.model.forwards).toEqual([])
     expect(s.model.notice).toBe('')
@@ -638,7 +644,9 @@ test('a found message opens its chat on the history around it', () => {
         oldestId: '6291456',
         newest: false,
       }),
-    ).resolve(MarkRead, quiet)
+    )
+      .resolve(LoadBots, quiet)
+      .resolve(MarkRead, quiet)
     const team = s.model.faces.find(item => item.id === 'a:2')
     expect(team?.newer).toBe('Idle')
     expect(Option.getOrUndefined(s.model.jump)?.messageId).toBe('7340032')
@@ -691,7 +699,9 @@ test('back at the newest messages, a page asked further up joins nothing', () =>
       s.model.faces
         .find(item => item.id === 'a:2')
         ?.lines.map(item => item.text)
-    s.resolve(LoadAround, around).resolve(MarkRead, quiet)
+    s.resolve(LoadAround, around)
+      .resolve(LoadBots, quiet)
+      .resolve(MarkRead, quiet)
     // Pages both ways are on their way when the thread leaves for the end.
     s.send(Message.ScrolledThreadEnd({ id: 'a:2' }))
       .keepPending(LoadNewer)
@@ -913,6 +923,7 @@ test('a Saved Messages copy\'s "Forwarded from" opens the sender\'s chat when th
     expect(Option.getOrUndefined(s.model.maybeOpenChatId)).toBe('a:12')
     expect(pendingArgs(s, 'LoadAround')).toEqual([])
     s.resolve(LoadPresence, quiet)
+      .resolve(LoadBots, quiet)
       .resolve(
         LoadHistory,
         Message.LoadedHistory({ id: 'a:12', lines: [line('9437184', 'hey')] }),
@@ -927,6 +938,16 @@ test('a Saved Messages copy\'s "Forwarded from" opens the sender\'s chat when th
       }),
     )
     expect(s.model.notice).toBe('')
+  }).pipe(Effect.scoped, Effect.runSync)
+})
+
+test('the Archive opens whole, whatever was searched for', () => {
+  Effect.gen(function* () {
+    const s = yield* Story.make(App, {})
+    s.given(UiStruct.evolve(initialModel, { query: 'nowhere' })).send(
+      Message.ClickedArchive(),
+    )
+    expect([s.model.archiveOpen, s.model.query]).toEqual([true, ''])
   }).pipe(Effect.scoped, Effect.runSync)
 })
 
@@ -976,6 +997,7 @@ test('ghost mode sends no read receipts and is kept', () => {
       )
     // Without ghost mode the newest messages would be marked read here.
     expect(pendingArgs(s, 'MarkRead')).toEqual([])
+    s.resolve(LoadBots, quiet)
   }).pipe(Effect.scoped, Effect.runSync)
 })
 
@@ -1000,16 +1022,19 @@ test('the end of the list and a search ask Instagram for its older chats', () =>
       { accountId: 'ig', all: true },
     ])
     s.resolve(MoreChats, quiet)
-    // Instagram's client does not search: only Telegram is asked.
-    s.resolve(
-      SearchTelegram,
-      Message.FoundChats({
-        accountId: 'a',
-        query: 'bob',
-        chats: [],
-        messages: [],
-      }),
-    )
+    // Its search looks through the messages this device has.
+    expect(pendingArgs(s, 'SearchTelegram').length).toBe(2)
+    for (const accountId of ['a', 'ig']) {
+      s.resolve(
+        SearchTelegram,
+        Message.FoundChats({
+          accountId,
+          query: 'bob',
+          chats: [],
+          messages: [],
+        }),
+      )
+    }
     expect(s.pending).toEqual([])
   }).pipe(Effect.scoped, Effect.runSync)
 })
@@ -1738,6 +1763,7 @@ test('custom emoji are asked for once and drawn from their stickers', () => {
     ])
     // Asked once: an edit with the same emoji asks nothing more.
     s.resolve(MarkRead, quiet)
+      .resolve(LoadBots, quiet)
       .resolve(LoadFile, Message.LoadedFile({ key: 'a:10', url: 'blob:still' }))
       .resolve(LoadFile, Message.LoadedFile({ key: 'a:9', url: 'blob:tgs' }))
       .send(
@@ -1860,7 +1886,11 @@ test('one thing plays at a time, and a voice message plays on into the next', ()
     // A video in the viewer pauses it.
     s.send(Message.ClickedViewMedia({ chatId: 'a:1', messageId: '13631488' }))
     expect(Option.getOrUndefined(s.model.audio)?.playing).toBe(false)
-    s.resolve(LoadFile, Message.LoadedFile({ key: 'a:13', url: 'blob:13' }))
+    s.resolve(StreamFile, Message.LoadedFile({ key: 'a:13', url: 'blob:13' }))
+      .resolve(
+        LoadVideoSizes,
+        Message.LoadedVideoSizes({ messageId: '13631488', sizes: [] }),
+      )
       .send(Message.ClosedViewer())
       // The bar steps back to the first; close stops it.
       .send(Message.ClickedPlayerStep({ step: -1 }))
@@ -1870,6 +1900,23 @@ test('one thing plays at a time, and a voice message plays on into the next', ()
     s.send(Message.ClickedPlayerClose())
     expect(Option.isNone(s.model.audio)).toBe(true)
   }).pipe(Effect.scoped, Effect.runSync)
+})
+
+test('Esc closes a menu over the profile first, then the profile', () => {
+  const beside = UiStruct.evolve(openAnn, {
+    profile: Option.some({
+      chatId: 'a:5',
+      tab: 'media' as const,
+      counts: {},
+      topics: [],
+      items: [],
+      status: 'Loaded' as const,
+    }),
+    reply: Option.some({ chatId: 'a:5', messageId: '1' }),
+  })
+  const menu = UiStruct.evolve(beside, { headerMenuOpen: true })
+  expect(backMessage(menu)).toEqual(Option.some(Message.ClickedHeaderMenu()))
+  expect(backMessage(beside)).toEqual(Option.some(Message.ClosedProfile()))
 })
 
 test("a voice message played from the profile has the profile's next and previous", () => {
@@ -2802,6 +2849,7 @@ test('a pinned message shows in its bar and can be unpinned', () => {
       }),
     )
     expect(s.model.pinnedBar['a:1']?.id).toBe('2097152')
+    s.resolve(LoadPins, Message.LoadedPins({ chatId: 'a:1', lines: [] }))
     // Unpinned elsewhere: the bar asks Telegram which is pinned now.
     s.send(
       Message.ReceivedLive({
@@ -2814,7 +2862,9 @@ test('a pinned message shows in its bar and can be unpinned', () => {
           }),
         ],
       }),
-    ).resolve(LoadPinned, Message.LoadedPinned({ chatId: 'a:1' }))
+    )
+      .resolve(LoadPinned, Message.LoadedPinned({ chatId: 'a:1' }))
+      .resolve(LoadPins, Message.LoadedPins({ chatId: 'a:1', lines: [] }))
     expect(s.model.pinnedBar['a:1']).toBeUndefined()
   }).pipe(Effect.scoped, Effect.runSync)
 })
@@ -2983,6 +3033,31 @@ test("auto-delete shows the chat's timer from Telegram and sets another", () => 
       { accountId: 'a', chatId: 'a:1', seconds: 0, before: 86_400 },
     ])
     s.resolve(SetAutoDelete, quiet)
+  }).pipe(Effect.scoped, Effect.runSync)
+})
+
+test('a chat renamed on another device has its new name', () => {
+  Effect.gen(function* () {
+    const s = yield* Story.make(App, {})
+    const renamed = (title: string) =>
+      Message.ReceivedLive({
+        accountId: 'a',
+        events: [
+          LiveEvent.Preview({
+            face: face('a:1', { order: '10', title, kind: 'Dialog' }),
+          }),
+        ],
+      })
+    const titles = () =>
+      s.model.accounts
+        .flatMap(item => item.chats)
+        .filter(chat => chat.id === 'a:1')
+        .map(chat => chat.title)
+    s.given(openAnn).send(renamed('Ann at work'))
+    expect(titles()).toEqual(['Ann at work'])
+    // A row that comes without a name takes none away.
+    s.send(renamed(''))
+    expect(titles()).toEqual(['Ann at work'])
   }).pipe(Effect.scoped, Effect.runSync)
 })
 

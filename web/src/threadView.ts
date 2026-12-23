@@ -12,8 +12,11 @@ import type { Html } from 'effect/ui/html'
 import { VirtualList } from 'effect/ui/kit'
 
 import { encryptedChat } from './accountTrouble'
+import { readHere } from './articleView'
 import { restoreOffer } from './backup'
+import { aboutBot, buttonsUnder } from './bots'
 import { bubbleClass, tailClass } from './bubble'
+import { extrasView } from './cardsView'
 import { turnOf } from './carriage'
 import type { Carriage } from './carriageSchema'
 import {
@@ -24,14 +27,18 @@ import {
   dayOf,
   faceFor,
   hasOlder,
+  shortCount,
 } from './chatFace'
 import { contactsView } from './contactsView'
+import { effectMark } from './effects'
 import { onlyEmoji } from './emoji'
+import { extrasAreIt } from './extrasSchema'
 import type { Chat } from './generated/core'
 import {
   checkIcon,
   checksIcon,
   downIcon,
+  eyeIcon,
   firstIcon,
   forwardIcon,
   pinIcon,
@@ -42,6 +49,7 @@ import { chatStyle } from './look'
 import { type Model, customEmojiShown, isServerId, loadedFile } from './main'
 import { albumCell, mediaBubble, mediaLayout } from './mediaView'
 import { Message } from './message'
+import { type MessageRow, rowOf } from './messageRows'
 import { canInChat, networkOfChat, selectedNetwork } from './networks'
 import { isOutgoing, withOutgoing } from './outgoing'
 import { locationView } from './placesView'
@@ -50,6 +58,7 @@ import { pollView } from './pollView'
 import { customEmojiView, emojiText, richText } from './richText'
 import { withLinks } from './textLinks'
 import { commentsBar } from './topicsView'
+import { unseenButtons, unseenIds } from './unseen'
 
 /** One row of the thread: a message, or an album sent together. */
 export type Row = {
@@ -61,9 +70,26 @@ const inAlbum = (line: ChatLine): boolean =>
   line.album !== undefined &&
   (line.media?.kind === 'photo' || line.media?.kind === 'video')
 
-/** Lines as rows: consecutive photos and videos of one album share one. */
-export const rowsOf = (lines: ReadonlyArray<ChatLine>): Array<Row> => {
+/**
+ * Lines as rows: consecutive photos and videos of one album share one. A
+ * message whose id changed keeps its row's key (messageRows.ts), unless
+ * another row has it: the send it was taken for shows again after all.
+ */
+export const rowsOf = (
+  lines: ReadonlyArray<ChatLine>,
+  moved: ReadonlyArray<MessageRow> = [],
+): Array<Row> => {
   const rows: Array<{ key: string; lines: Array<ChatLine> }> = []
+  const named = new Map(moved.map(({ id, row }) => [id, row]))
+  const taken = new Set(moved.length === 0 ? [] : lines.map(line => line.id))
+  const keyOf = (id: string): string => {
+    const row = named.get(id)
+    if (row === undefined || taken.has(row)) {
+      return id
+    }
+    taken.add(row)
+    return row
+  }
   lines.forEach((line, index) => {
     const last = rows.at(-1)
     const previous = last?.lines.at(-1)
@@ -78,7 +104,10 @@ export const rowsOf = (lines: ReadonlyArray<ChatLine>): Array<Row> => {
       last.lines.push(line)
       return
     }
-    rows.push({ key: line.id ?? `#${index}`, lines: [line] })
+    rows.push({
+      key: line.id === undefined ? `#${index}` : keyOf(line.id),
+      lines: [line],
+    })
   })
   return rows
 }
@@ -273,6 +302,21 @@ const timeOf = (
       line.edited === true
         ? h.span.class('tg-edited-mark mr-1').children('edited')
         : null,
+      // A channel's post: how many saw it, and who wrote it.
+      line.views === undefined || line.views === 0
+        ? null
+        : h.span
+            .class(
+              'tg-views mr-1 inline-flex items-center gap-0.5 align-[-2px] [&_svg]:size-3.5',
+            )
+            .attrs({
+              role: 'img',
+              'aria-label': `${line.views} view${line.views === 1 ? '' : 's'}`,
+            })
+            .children(eyeIcon(h), shortCount(line.views)),
+      line.author === undefined || line.author === ''
+        ? null
+        : h.span.class('tg-post-author mr-1').children(`${line.author},`),
       line.time,
       deliveryMark(model, chatId, line, h),
     )
@@ -354,7 +398,11 @@ const replyQuote = (chatId: string, line: ChatLine, h: Html.H<Message>) => {
         )
         .children(reply.sender || 'Message'),
       h.span
-        .class('truncate text-[13.5px] leading-[1.25] text-tg-bubble-text')
+        .class(
+          reply.quoted === true
+            ? 'line-clamp-3 text-[13.5px] leading-[1.25] italic text-tg-bubble-text'
+            : 'truncate text-[13.5px] leading-[1.25] text-tg-bubble-text',
+        )
         .children(...emojiText(reply.text || 'Message', h)),
     )
 }
@@ -447,6 +495,7 @@ const reactionsRow = (
     return null
   }
   const messageId = line.id
+  const who = canInChat(model, chatId, 'whoReacted')
   return h.div
     .class(
       'tg-reactions mt-1 flex flex-wrap gap-1 group-[.tg-bubble-visual]/bubble:w-0 group-[.tg-bubble-visual]/bubble:min-w-full group-[.tg-bubble-visual]/bubble:px-[0.5rem] group-[.tg-bubble-visual]/bubble:pb-[0.375rem] group-[.tg-bare]/bubble:mt-1',
@@ -465,6 +514,8 @@ const reactionsRow = (
           )
           .attrs({
             type: 'button',
+            // A right click or a long press: who (reactions.ts).
+            ...(who ? { 'data-reaction': reaction.emoji } : {}),
             'aria-pressed': reaction.chosen ? 'true' : 'false',
             'aria-label': `${reaction.custom === undefined ? reaction.emoji : 'Custom emoji'} ${reaction.count}`,
           })
@@ -543,7 +594,7 @@ const fixtureCaption = (caption: string, h: Html.H<Message>) =>
     )
 
 /** A reaction's emoji: Apple's image, or a custom emoji's sticker. */
-const reactionEmoji = (
+export const reactionEmoji = (
   model: Model,
   reaction: { readonly emoji: string; readonly custom?: string | undefined },
   h: Html.H<Message>,
@@ -696,6 +747,7 @@ const textBubble = (
   line.linkPreview?.aboveText === true
     ? null
     : linkPreviewCard(model, chat.id, line, h),
+  readHere(line, h),
   linkMediaBlock(model, chat.id, line, h),
   timeOf(model, chat.id, line, h),
   earlierTexts(model, chat.id, line, h),
@@ -727,7 +779,13 @@ const albumBubble = (
       .class('flex gap-[2px]')
       .children(
         ...cells.map(line => {
-          const cell = h.div.key(line.id ?? `${row}`).class('contents')
+          const cell = h.div
+            .key(
+              line.id === undefined
+                ? `${row}`
+                : rowOf(model.messageRows, line.id),
+            )
+            .class('contents')
           // Each photo has its own menu: Save and Reply act on it.
           return (
             line.id !== undefined &&
@@ -962,9 +1020,20 @@ const rowView = (
                 tail,
                 h,
               )
-            : bigEmoji(line)
-              ? bigEmojiBubble(model, chat, line, h)
-              : textBubble(model, chat, line, first, tail, h)
+            : extrasAreIt(line.extras)
+              ? cardBubble(
+                  model,
+                  chat,
+                  line,
+                  extrasView(model, chat.id, line, h),
+                  first,
+                  // A die has no bubble for a tail to be on.
+                  tail && line.extras?.dice === undefined,
+                  h,
+                )
+              : bigEmoji(line)
+                ? bigEmojiBubble(model, chat, line, h)
+                : textBubble(model, chat, line, first, tail, h)
   const bubble = h.div
     .class(
       bubbleClass(
@@ -976,13 +1045,18 @@ const rowView = (
             : 'visual'
           : line.media !== undefined
             ? mediaLayout(line)
-            : bigEmoji(line)
+            : bigEmoji(line) || line.extras?.dice !== undefined
               ? 'bare'
               : 'text',
       ),
     )
     // A channel post's comments bar, at the bubble's foot (topicsView.ts).
-    .children(...content, commentsBar(model, chat, row.lines, h))
+    .children(
+      ...content,
+      effectMark(model, chat.id, line, h),
+      buttonsUnder(model, chat.id, line, h),
+      commentsBar(model, chat, row.lines, h),
+    )
   // Sent messages have a menu and can be swiped to reply to.
   const actionable =
     messageId !== undefined &&
@@ -1097,6 +1171,23 @@ const loadingBubbles = (h: Html.H<Message>) =>
 const FLOAT_BUTTON =
   'flex size-12 cursor-pointer items-center justify-center rounded-full border-0 bg-tg-panel text-tg-muted shadow-tg-edge'
 
+/** Which of the unseen messages are among the rows on the screen. */
+const seenBetween = (
+  rows: ReadonlyArray<Row>,
+  first: number,
+  last: number,
+  unseen: ReadonlyArray<string>,
+): { readonly seen?: ReadonlyArray<string> } => {
+  if (unseen.length === 0) {
+    return {}
+  }
+  const seen = rows
+    .slice(first, last + 1)
+    .flatMap(row => row.lines)
+    .flatMap(({ id }) => (id !== undefined && unseen.includes(id) ? [id] : []))
+  return seen.length === 0 ? {} : { seen }
+}
+
 export const threadView = (
   model: Model,
   chat: Chat,
@@ -1124,7 +1215,7 @@ export const threadView = (
     if (face.history === 'Failed') {
       return h.div
         .class('flex min-h-0 flex-1 flex-col items-center justify-center gap-3')
-        .attr('role', 'alert')
+        .attrs({ role: 'alert', style: chatStyle(model, chat.id) })
         .children(
           h.p.class(statePill).children('Could not load messages'),
           h.button
@@ -1138,6 +1229,7 @@ export const threadView = (
     }
     return h.div
       .class('flex min-h-0 flex-1 flex-col items-center justify-center')
+      .attrs({ style: chatStyle(model, chat.id) })
       .children(
         h.p
           .class(`${statePill} max-w-80 text-center`)
@@ -1149,10 +1241,11 @@ export const threadView = (
                 ? 'No messages here yet'
                 : 'No messages yet',
           ),
+        aboutBot(model, chat.id, h),
         restoreOffer(model, chat.id, face, h),
       )
   }
-  const rows = rowsOf(lines)
+  const rows = rowsOf(lines, model.messageRows)
   const jump = Option.getOrUndefined(
     Option.filter(model.jump, current => current.chatId === chat.id),
   )
@@ -1169,6 +1262,7 @@ export const threadView = (
       ? undefined
       : rows.find(row => row.lines.some(line => line.id === mark.messageId))
   const detached = face.newer !== undefined
+  const unseen = unseenIds(model, chat.id)
   const thread = h.div
     .class('relative flex min-h-0 flex-1 flex-col')
     .attrs({ style: chatStyle(model, chat.id) })
@@ -1210,7 +1304,12 @@ export const threadView = (
         Scrolled: ({ first, last, atEnd }) =>
           detached && last >= rows.length - 3
             ? Message.ScrolledThreadEnd({ id: chat.id })
-            : Message.ScrolledThread({ id: chat.id, first, atEnd }),
+            : Message.ScrolledThread({
+                id: chat.id,
+                first,
+                atEnd,
+                ...seenBetween(rows, first, last, unseen),
+              }),
       },
       view: virtualList =>
         virtualList
@@ -1257,27 +1356,32 @@ export const threadView = (
     }),
     // Scrolled up (or after a jump): round buttons over the thread's
     // corner, to its first message and to its newest.
-    detached || !model.threadAtEnd
+    detached || !model.threadAtEnd || unseen.length > 0
       ? h.div
           .class('absolute right-4 bottom-3 z-10 flex flex-col gap-2')
           .children(
-            h.button
-              .class(FLOAT_BUTTON)
-              .attrs({
-                type: 'button',
-                'aria-label': 'Go to first message',
-                title: 'Go to first message',
-              })
-              .on('click', Message.ClickedFirstMessage())
-              .children(firstIcon(h)),
-            h.button
-              .class(FLOAT_BUTTON)
-              .attrs({
-                type: 'button',
-                'aria-label': 'Scroll to newest messages',
-              })
-              .on('click', Message.ClickedScrollDown())
-              .children(downIcon(h)),
+            ...unseenButtons(model, chat.id, FLOAT_BUTTON, h),
+            ...(detached || !model.threadAtEnd
+              ? [
+                  h.button
+                    .class(FLOAT_BUTTON)
+                    .attrs({
+                      type: 'button',
+                      'aria-label': 'Go to first message',
+                      title: 'Go to first message',
+                    })
+                    .on('click', Message.ClickedFirstMessage())
+                    .children(firstIcon(h)),
+                  h.button
+                    .class(FLOAT_BUTTON)
+                    .attrs({
+                      type: 'button',
+                      'aria-label': 'Scroll to newest messages',
+                    })
+                    .on('click', Message.ClickedScrollDown())
+                    .children(downIcon(h)),
+                ]
+              : []),
           )
       : null,
     face.newer === 'Loading'

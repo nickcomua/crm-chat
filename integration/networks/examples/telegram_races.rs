@@ -95,6 +95,7 @@ async fn main() -> Result<()> {
         schedule: Some(Schedule::At {
             date: i32::try_from(now)? + 6 * 60 * 60,
         }),
+        ..SendOptions::default()
     };
     let mut lost = 0;
     for turn in 0..times {

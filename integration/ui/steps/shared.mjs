@@ -21,7 +21,7 @@ import { places } from './places.mjs'
 // --- helpers ---------------------------------------------------------------
 
 const B_USER = w => w.b
-const nameOf = user => ({ a: 'A', b: 'B', c: 'C' })[user] ?? user
+export const nameOf = user => ({ a: 'A', b: 'B', c: 'C' })[user] ?? user
 
 /** The mock's record of a chat as A's network has it (A elsewhere's view). */
 const recordA = (w, chat) => w.view(chat, 'elsewhere')
@@ -140,7 +140,7 @@ const tick = async box => {
 }
 
 /** The bubble of a message in the open chat (opening its chat first), now. */
-const bubbleNow = async (w, msg, fallbackChat = undefined) => {
+export const bubbleNow = async (w, msg, fallbackChat = undefined) => {
   const chat = msg.chat ?? fallbackChat ?? w.openChat ?? w.lastChat ?? { kind: 'direct' }
   await w.open(chat)
   const thread = await w.thread()
@@ -294,7 +294,7 @@ const animatedGif = (side = 32, frames = 2) => {
  * is a GIF file, as a user picks one: the mock's GIF sample is Telegram's
  * MP4 copy, which the page rightly sends as a video.
  */
-const sampleFile = async (w, kind, megabytes) => {
+export const sampleFile = async (w, kind, megabytes) => {
   const sample = kind.media === 'animation' ? { name: 'animation.gif', data: animatedGif().toString('base64') } : await w.world('sample', { kind: kind.media })
   let bytes = Buffer.from(sample.data, 'base64')
   if (megabytes !== undefined) {
@@ -309,13 +309,13 @@ const sampleFile = async (w, kind, megabytes) => {
 }
 
 /** Opens Send's menu (a right click on Send) with `text` typed. */
-const sendMenu = async (w, chat, text) => {
+export const sendMenu = async (w, chat, text) => {
   await w.open(chat)
   await w.type(text)
   await w.page.getByRole('button', { name: 'Send', exact: true }).rightClick()
 }
 
-const openSettings = async w => {
+export const openSettings = async w => {
   const open = w.page.getByRole('dialog', { name: 'Settings', exact: true })
   if ((await open.count()) > 0) return open
   await w.back()
@@ -330,6 +330,23 @@ const switchIn = async (w, label, on) => {
   const checked = (await toggle.getAttribute('aria-checked')) === 'true' || (await toggle.evaluate(el => el.checked === true))
   if (checked !== on) await toggle.click()
   await w.page.getByRole('button', { name: 'Close settings' }).click()
+}
+
+/** The person's own switch, in the menu of the chat with them. */
+export const ghostWithB = async (w, choice) => {
+  await w.open({ kind: 'direct' })
+  await w.chatMenu()
+  await w.entry('Ghost mode with them').click()
+  await w.page.getByRole('menuitemradio', { name: choice, exact: true }).click()
+}
+
+/** A chat's own switch, in its menu. */
+const ghostHere = async (w, chat, on) => {
+  await w.open(chat)
+  await w.chatMenu()
+  const toggle = w.page.getByRole('menu', { name: 'Chat menu', exact: true }).getByRole('switch', { name: /^Ghost mode( here|: on here)$/ })
+  if (((await toggle.getAttribute('aria-checked')) === 'true') !== on) await toggle.click()
+  else await w.page.press('Escape')
 }
 
 const rowAction = async (w, chat, name) => {
@@ -380,6 +397,9 @@ const noticeFor = async (w, chat) => {
 
 const noPush = () => {
   throw new Skip('the shell has no push service (Android only)')
+}
+const noClosedApp = async () => {
+  throw new Skip('the closed app is checked in the network half')
 }
 
 const pending = what => () => {
@@ -646,6 +666,8 @@ export const shared = [
     'A starts typing in {chat}',
     async (w, a) => {
       await w.open(a.chat(0))
+      // What B gets from here on (`B sees no activity from A`).
+      w.reportsBefore = (await w.view({ kind: 'direct' }, 'b')).activityReports
       await w.type('typing here')
     },
   ],
@@ -706,6 +728,8 @@ export const shared = [
     async (w, a) => {
       await w.back()
       await w.page.getByRole('searchbox', { name: 'Search chats' }).fill(a.text(0))
+      // Some networks are asked on Enter only.
+      await w.page.press('Enter')
     },
   ],
   [
@@ -821,6 +845,10 @@ export const shared = [
   ['A removes the sticker pack {text}', async (w, a) => stickerPack(w, a.text(0), false)],
   ['A turns ghost mode on', async w => switchIn(w, 'Ghost mode', true)],
   ['A turns ghost mode off', async w => switchIn(w, 'Ghost mode', false)],
+  ['A always uses ghost mode with B', async w => ghostWithB(w, 'Always')],
+  ['A never uses ghost mode with B', async w => ghostWithB(w, 'Never')],
+  ['A turns ghost mode on in {chat}', async (w, a) => ghostHere(w, a.chat(0), true)],
+  ['A turns ghost mode off in {chat}', async (w, a) => ghostHere(w, a.chat(0), false)],
   ['A turns the background download on', async w => switchIn(w, 'Download all chats in the background', true)],
   ['A turns the background download off', async w => switchIn(w, 'Download all chats in the background', false)],
   ['A sets auto-delete in {chat} to 1 day', async (w, a) => autoDelete(w, a.chat(0), '1 day')],
@@ -1184,6 +1212,7 @@ export const shared = [
       await withRow(w, a.chat(0), a.bound(), row => row !== undefined && row.badge === n, `${showChat(a.chat(0))} shows ${n} unread`, n === 0)
     },
   ],
+  ['{chat} has a photo in the chat list', async (w, a) => withRow(w, a.chat(0), a.bound(), row => row?.photo === true, `${showChat(a.chat(0))} shows a photo`)],
   [
     '{chat} is {state}',
     async (w, a) => {
@@ -1753,7 +1782,8 @@ export const shared = [
   [
     'B sees no activity from A',
     async (w, a) => {
-      const start = (await w.view({ kind: 'direct' }, 'b')).activityReports
+      // From before A typed: a report made at once counts too.
+      const start = w.reportsBefore ?? (await w.view({ kind: 'direct' }, 'b')).activityReports
       await stays(a.bound(), async () => ((await w.view({ kind: 'direct' }, 'b')).activityReports === start ? true : { seen: 'a report' }), 'B sees no activity from A')
     },
   ],
@@ -1795,6 +1825,13 @@ export const shared = [
   ['A gets a push', noPush],
   ['A gets a push at the new address', noPush],
   ['A is woken by a push', noPush],
+  // The closed app that stays connected: only Android's, and only the network
+  // half asks what its service asks (run.mjs leaves `news` out).
+  ['A closes the app, which stays connected', noClosedApp],
+  ['A comes back to the app', noClosedApp],
+  ['the closed app sleeps for {n} seconds', noClosedApp],
+  ['the closed app shows {text} in {chat}', noClosedApp],
+  ['the closed app shows nothing of {chat}', noClosedApp],
   ['the push alone shows a notification for {chat}', async (w, a) => (await noticeFor(w, a.chat(0))) !== undefined || noPush()],
   ['A has a notification for {chat}', async (w, a) => eventually(a.bound(), async () => (await noticeFor(w, a.chat(0))) !== undefined, `the notifier has one for ${showChat(a.chat(0))}`)],
   ['A has no notification for {chat}', async (w, a) => stays(a.bound(), async () => (await noticeFor(w, a.chat(0))) === undefined, `the notifier has none for ${showChat(a.chat(0))}`)],
@@ -1972,14 +2009,26 @@ const votedBy = (mark, user, option, poll) => {
   return mine.some(v => v === option || String(v) === option || (index >= 0 && Number(v) === index))
 }
 
-export const sendKind = async (w, kind, chat, megabytes) => {
+export const sendKind = async (w, kind, chat, megabytes, { asFile = false, covered = false, timer = kind.viewOnce ? 0 : undefined } = {}) => {
   if (kind.media === 'voice' && megabytes === undefined) return recordVoice(w, chat, 3)
   if (kind.media === 'videoNote') return recordRound(w, chat, 3)
   if (kind.media === 'sticker') throw new Error('a sticker is sent from the Stickers tab, not as a file')
   await w.open(chat)
   const file = await sampleFile(w, kind, megabytes)
   w.notes.sent = file
-  await attachFiles(w.page, file.path)
+  await attachFiles(w.page, file.path, { send: false })
+  // The choices under the picked files (web/src/sendPreviewView.ts).
+  const preview = w.page.locator('.tg-send-preview')
+  if (asFile) await preview.getByRole('checkbox', { name: 'Send as a file, nothing made smaller' }).click()
+  if (covered) await preview.getByRole('checkbox', { name: 'Covered until a tap' }).click()
+  if (timer !== undefined) {
+    await preview.locator('select').evaluate((el, value) => {
+      el.value = value
+      el.dispatchEvent(new Event('input', { bubbles: true }))
+      el.dispatchEvent(new Event('change', { bubbles: true }))
+    }, String(timer))
+  }
+  await preview.getByRole('button', { name: 'Send', exact: true }).click()
   w.actionDone = Date.now()
 }
 
@@ -2075,7 +2124,7 @@ const pinMessage = async (w, msg, on) => {
   if ((await confirm.count()) > 0) await confirm.first().click()
 }
 
-const pollBubble = async (w, question) => {
+export const pollBubble = async (w, question) => {
   const chat = w.openChat ?? w.lastChat ?? { kind: 'direct' }
   await w.open(chat)
   return (
@@ -2124,7 +2173,7 @@ const pollShows = async (w, question, bound, test) => {
   )
 }
 
-const pollAtB = async (w, question, bound, test, what) => {
+export const pollAtB = async (w, question, bound, test, what) => {
   await eventually(
     bound,
     async () => {

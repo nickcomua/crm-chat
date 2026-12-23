@@ -27,25 +27,42 @@ import {
 import { chatKeyMessages } from './chatKeySchema'
 import { cloneMessages } from './cloneLoginSchema'
 import { exportMessages } from './exportSchema'
+import { extrasMessages } from './extrasSchema'
+import { finderMessages } from './finderSchema'
+import { formattingMessages } from './formattingSchema'
+import { gifMessages } from './gifsSchema'
 import { joinMessages } from './joinLink'
 import { Snooze, laterMessages } from './laterState'
 import { libraryMessages } from './library'
+import { linkCardMessages } from './linkCardSchema'
 import { linkMediaMessages } from './linkMedia'
 import { LoginMethod } from './login'
 import { lookMessages } from './lookSchema'
+import { mediaEditorMessages } from './mediaEditor'
 import { messageInfoMessages } from './messageInfo'
 import { Network, ReportedFeatures } from './networks'
 import { outgoingKey } from './outgoingSchema'
 import { ownBioMessages } from './ownBioSchema'
 import { ownPhotoMessages } from './ownPhotosSchema'
 import { peopleMessages } from './people'
+import { pinMessages } from './pinsSchema'
 import { contactMessages, placesMessages } from './places'
 import { pollMessages } from './poll'
 import { proxyMessages } from './proxySchema'
+import { reactionMessages } from './reactionsSchema'
+import { replaceMediaMessages } from './replaceMediaSchema'
+import { replyMessages } from './replySchema'
+import { roomMessages } from './roomsSchema'
+import { rosterMessages } from './rosterSchema'
 import { scheduleMessages } from './scheduled'
+import { SendOptions } from './sendOptions'
 import { sendPreviewMessages } from './sendPreview'
 import { shareInMessages } from './shareInSchema'
+import { shortcutMessages } from './shortcuts'
+import { simMessages } from './simsSchema'
+import { speechMessages } from './speech'
 import { storyMessages } from './storySchema'
+import { Caret, suggestMessages } from './suggestSchema'
 import {
   Account,
   AuthResult,
@@ -56,6 +73,9 @@ import {
   StickerPack,
 } from './telegram'
 import { topicMessages } from './topicSchema'
+import { unseenMessages } from './unseenSchema'
+import { UnsentText } from './unsentSchema'
+import { videoSizeMessages } from './videoSizesSchema'
 import { writingMessages } from './writingSchema'
 
 export const Secret = Schema.Redacted(Schema.String)
@@ -84,6 +104,8 @@ export const Message = UiSchema.TaggedEnum({
   // The camera (camera.ts), and the files about to be sent (sendPreview.ts).
   ...cameraMessages,
   ...sendPreviewMessages,
+  // The media editor (mediaEditor.ts).
+  ...mediaEditorMessages,
   // The music library (library.ts), and the system's media buttons
   // (nowPlaying.ts).
   ...libraryMessages,
@@ -107,6 +129,8 @@ export const Message = UiSchema.TaggedEnum({
   ...addressBookMessages,
   // Links' play and download buttons (linkMedia.ts).
   ...linkMediaMessages,
+  // Voice messages as text (speech.ts).
+  ...speechMessages,
   // Details, "Messages from" and Deleted messages (messageInfo.ts).
   ...messageInfoMessages,
   ...scheduleMessages,
@@ -131,6 +155,13 @@ export const Message = UiSchema.TaggedEnum({
   ...ownPhotoMessages,
   // The account's own bio (ownBioSchema.ts).
   ...ownBioMessages,
+  // Bots, checklists, effects and long posts (extrasSchema.ts).
+  ...extrasMessages,
+  ...linkCardMessages,
+  ...pinMessages,
+  ...rosterMessages,
+  ...finderMessages,
+  ...replaceMediaMessages,
   // An account's settings on its network (accountPanelSchema.ts).
   ...accountPanelMessages,
   // Shared in from another app, and home-screen icons (shareIn.ts).
@@ -149,8 +180,29 @@ export const Message = UiSchema.TaggedEnum({
   ...proxyMessages,
   // What goes through the phone's carrier (carriageSchema.ts).
   ...carriageMessages,
+  // Settings: the desktop's notifications of new messages (notices.ts).
+  ToggledNotices: {},
+  // The keyboard shortcuts and their settings (shortcuts.ts).
+  ...shortcutMessages,
+  // Mentions and reactions not seen yet (unseen.ts).
+  ...unseenMessages,
+  // Reactions in full, and the double tap's (reactions.ts).
+  ...reactionMessages,
+  // Suggestions while a message is written (suggest.ts).
+  ...suggestMessages,
+  ...replyMessages,
+  ...gifMessages,
+  ...videoSizeMessages,
+  // Formatting what is chosen in it (formatting.ts).
+  ...formattingMessages,
+  // A chat chosen with the keyboard: the list shows its row.
+  PressedChat: { id: Schema.String },
+  // The phone's SIM cards (simsSchema.ts).
+  ...simMessages,
   // What may be written in the open chat (writingSchema.ts).
   ...writingMessages,
+  // Looking after groups, channels, folders and people (roomsSchema.ts).
+  ...roomMessages,
   // A long bio in a chat's profile: all of it, or its first lines.
   ToggledProfileBio: {},
   UpdatedPhone: { value: Secret },
@@ -164,7 +216,7 @@ export const Message = UiSchema.TaggedEnum({
   ClickedFolder: { folder: Schema.String },
   UpdatedAnswer: { value: Secret },
   UpdatedQuery: { value: Schema.String },
-  UpdatedDraft: { value: Schema.String },
+  UpdatedDraft: { value: Schema.String, caret: Schema.optional(Caret) },
   // Enter in the composer, with its text as it is then.
   SubmittedDraft: { value: Schema.String },
   ClickedPhoneLogin: {},
@@ -385,13 +437,19 @@ export const Message = UiSchema.TaggedEnum({
     text: Schema.String,
     error: Schema.String,
     replyTo: Schema.optional(Schema.String),
+    options: Schema.optional(SendOptions),
     sending: outgoingKey,
   },
+  // Texts that were on their way when the app closed, and are not in their
+  // chats (unsentTexts.ts).
+  FoundUnsent: { unsent: Schema.Array(UnsentText) },
   // The thread scrolled: its first row shown, and whether its end is in view.
   ScrolledThread: {
     id: Schema.String,
     first: Schema.Number,
     atEnd: Schema.Boolean,
+    // The unseen ones (unseen.ts) on the screen, if any.
+    seen: Schema.optional(Schema.Array(Schema.String)),
   },
   FailedRefresh: {},
   CompletedDisconnect: {},
@@ -417,6 +475,8 @@ export const Message = UiSchema.TaggedEnum({
     newest: Schema.Boolean,
     // The message is the chat's first: nothing older to page to.
     start: Schema.optional(Schema.Boolean),
+    // Around the last message read: the unread ones follow it.
+    unread: Schema.optional(Schema.Boolean),
   },
   ClickedScrollDown: {},
   // "Go to the first message" (the chat's menu): the whole history loads to
@@ -514,7 +574,11 @@ export const Message = UiSchema.TaggedEnum({
   ClickedMuteChat: { chatId: Schema.String, muted: Schema.Boolean },
   ClickedMarkRead: { chatId: Schema.String, read: Schema.Boolean },
   // Telegram's search: chats and messages, and within the open chat.
-  SearchPaused: { query: Schema.String },
+  // `entered`: Enter was pressed, so the networks that wait for it are asked.
+  SearchPaused: {
+    query: Schema.String,
+    entered: Schema.optional(Schema.Boolean),
+  },
   FoundChats: {
     accountId: Schema.String,
     query: Schema.String,
@@ -533,7 +597,11 @@ export const Message = UiSchema.TaggedEnum({
   ClickedForwardedFrom: { forward: ForwardInfo },
   FoundForwardTarget: { accountId: Schema.String, target: ForwardTarget },
   UpdatedChatQuery: { value: Schema.String },
-  ChatSearchPaused: { chatId: Schema.String, query: Schema.String },
+  ChatSearchPaused: {
+    chatId: Schema.String,
+    query: Schema.String,
+    entered: Schema.optional(Schema.Boolean),
+  },
   FoundInChat: {
     chatId: Schema.String,
     query: Schema.String,
@@ -545,7 +613,7 @@ export const Message = UiSchema.TaggedEnum({
   },
   SteppedChatResult: { step: Schema.Number },
   // Stickers: the panel's packs, a pack opened, sending one.
-  ClickedComposerTab: { tab: Schema.Literals(['Emoji', 'Stickers']) },
+  ClickedComposerTab: { tab: Schema.Literals(['Emoji', 'Stickers', 'Gifs']) },
   ClickedEmojiChoice: { emoji: Schema.String },
   LoadedStickers: {
     accountId: Schema.String,
@@ -602,9 +670,27 @@ export const Message = UiSchema.TaggedEnum({
   ClosedSettings: {},
   ToggledGhost: {},
   ToggledGhostChat: { chatId: Schema.String },
+  // The switch of the person a chat is with (ghost.ts).
+  ClickedGhostWith: {},
+  ChoseGhostWith: {
+    chatId: Schema.String,
+    choice: Schema.Literals(['General', 'Always', 'Never']),
+  },
+  // Someone the online status is to be hidden from, or shown again to.
+  FoundOnlineChange: {
+    accountId: Schema.String,
+    chatId: Schema.String,
+    hidden: Schema.Boolean,
+  },
+  HidOnline: {
+    chatId: Schema.String,
+    hidden: Schema.Boolean,
+    changed: Schema.Boolean,
+  },
   ToggledStreamer: {},
   ToggledBackgroundDownload: {},
   ToggledNativePush: {},
+  ToggledStayConnected: {},
   // Notifications in the browser (Web Push, docs/plans/web-push.md).
   ToggledNotifications: {},
   EnabledNotifications: {},

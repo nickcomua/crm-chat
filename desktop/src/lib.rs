@@ -8,6 +8,8 @@ use std::pin::Pin;
 use crm_chat_core::{Contact, LivePoint, LiveShare, NewLocation};
 use tauri::Manager;
 
+#[cfg(desktop)]
+mod app_lock;
 #[cfg_attr(target_os = "android", allow(dead_code))]
 mod background;
 #[cfg(target_os = "linux")]
@@ -23,6 +25,8 @@ mod instagram_login;
 mod kit_networks;
 mod later;
 mod linkmedia;
+#[cfg(desktop)]
+mod notifying;
 // The Android service's calls; its rules are tested everywhere.
 #[cfg_attr(not(target_os = "android"), allow(dead_code))]
 mod live_share;
@@ -31,6 +35,8 @@ mod login_browser;
 mod login_window;
 #[cfg(target_os = "linux")]
 mod media_server;
+#[cfg(target_os = "linux")]
+mod media_stream;
 mod messenger;
 mod messenger_login;
 #[cfg(feature = "mock-network")]
@@ -42,6 +48,7 @@ mod paste_login;
 mod push;
 mod share;
 mod songs;
+mod speech;
 mod tiktok;
 mod tiktok_login;
 mod trait_login;
@@ -576,6 +583,61 @@ async fn media_server(
     }
 }
 
+/// The network an account is on, if it brings files a piece at a time.
+#[cfg(any(target_os = "linux", target_os = "android"))]
+async fn streaming_network(
+    app: &tauri::AppHandle,
+    account: &str,
+) -> Option<std::sync::Arc<dyn crm_chat_network::Network>> {
+    if let Some(registry) = dispatch::registry(app) {
+        for network in registry.all() {
+            if network.connection(account).await.is_ok() {
+                return network
+                    .streaming()
+                    .is_some()
+                    .then(|| std::sync::Arc::clone(network));
+            }
+        }
+        if registry.get("telegram").is_some() {
+            return None;
+        }
+    }
+    let client = client(app).ok()?;
+    let telegram = crm_chat_telegram::Telegram::new(client, 0, "");
+    crm_chat_network::Network::connection(&telegram, account)
+        .await
+        .ok()?;
+    Some(std::sync::Arc::new(telegram))
+}
+
+/// Where the page plays a video from while it downloads, the file's name to
+/// be added, on a network that brings files a piece at a time: the Linux
+/// app's own server (media_stream.rs), the Android app's `tdfile:` protocol
+/// (`files::coming`). The rest play once they are here.
+#[tauri::command]
+async fn media_stream(app: tauri::AppHandle, id: String) -> Option<String> {
+    #[cfg(target_os = "linux")]
+    {
+        let address = tauri::Manager::try_state::<media_server::Address>(&app)?;
+        streaming_network(&app, &id).await?;
+        Some(format!("{}/{}", address.0, files::STREAMED))
+    }
+    #[cfg(target_os = "android")]
+    {
+        streaming_network(&app, &id).await?;
+        Some(format!(
+            "http://{}.localhost/{}",
+            files::SCHEME,
+            files::STREAMED
+        ))
+    }
+    #[cfg(not(any(target_os = "linux", target_os = "android")))]
+    {
+        let _ = (app, id);
+        None
+    }
+}
+
 /// A `tdfile:` request (files.rs): TDLib's copy of a file too big for the
 /// page's byte limit, downloaded first if needed, served a range at a time
 /// so a video plays without the page holding it.
@@ -583,17 +645,38 @@ async fn file_response(
     app: tauri::AppHandle,
     request: tauri::http::Request<Vec<u8>>,
 ) -> tauri::http::Response<Vec<u8>> {
-    let Some(wanted) = files::wanted(request.uri().path()) else {
-        return files::status(tauri::http::StatusCode::BAD_REQUEST);
-    };
-    let Ok(path) = file_on_disk(&app, &wanted).await else {
-        return files::status(tauri::http::StatusCode::NOT_FOUND);
-    };
     let range = request
         .headers()
         .get(tauri::http::header::RANGE)
         .and_then(|value| value.to_str().ok())
         .map(str::to_owned);
+    let asked = request.uri().path();
+    let streamed = files::streamed(asked);
+    // Without a range the whole file is wanted (to save it, not to play it).
+    #[cfg(target_os = "android")]
+    if let (Some(wanted), Some(range)) = (&streamed, &range) {
+        let Some(network) = streaming_network(&app, &wanted.account).await else {
+            return files::status(tauri::http::StatusCode::NOT_FOUND);
+        };
+        return files::coming(range, &wanted.mime, |offset, length| {
+            let network = std::sync::Arc::clone(&network);
+            async move {
+                network
+                    .streaming()?
+                    .file_piece(&wanted.account, wanted.file_id, offset, length)
+                    .await
+                    .ok()
+                    .map(|piece| (piece.bytes, piece.total))
+            }
+        })
+        .await;
+    }
+    let Some(wanted) = streamed.or_else(|| files::wanted(asked)) else {
+        return files::status(tauri::http::StatusCode::BAD_REQUEST);
+    };
+    let Ok(path) = file_on_disk(&app, &wanted).await else {
+        return files::status(tauri::http::StatusCode::NOT_FOUND);
+    };
     tauri::async_runtime::spawn_blocking(move || {
         files::response(std::path::Path::new(&path), range.as_deref(), &wanted.mime)
     })
@@ -1296,10 +1379,17 @@ async fn telegram_send_sticker(
     chat_id: String,
     sticker: crm_chat_telegram::StickerItem,
     reply_to: Option<String>,
+    options: Option<crm_chat_core::SendOptions>,
 ) -> Result<crm_chat_telegram::Message, String> {
     on_heap(async move {
         client(&app)?
-            .send_sticker(&id, &chat_id, sticker, reply_to.as_deref())
+            .send_sticker(
+                &id,
+                &chat_id,
+                sticker,
+                reply_to.as_deref(),
+                &options.unwrap_or_default(),
+            )
             .await
     })
     .await
@@ -1471,6 +1561,7 @@ pub fn run() {
             #[cfg(desktop)]
             {
                 background::start(app.handle());
+                app_lock::start(app.handle());
                 tauri::async_runtime::spawn(later::watch(app.handle().clone()));
             }
             Ok(())
@@ -1524,6 +1615,15 @@ pub fn run() {
             later::take_notified_chat,
             background::desktop_settings,
             background::set_desktop_settings,
+            #[cfg(desktop)]
+            notifying::desktop_notify,
+            #[cfg(desktop)]
+            notifying::desktop_close_notice,
+            #[cfg(desktop)]
+            notifying::desktop_waiting,
+            background::desktop_window,
+            #[cfg(desktop)]
+            app_lock::desktop_lock_state,
             linkmedia::link_media_sites,
             linkmedia::telegram_link_media,
             songs::song_link_details,
@@ -1533,6 +1633,17 @@ pub fn run() {
             export::stop_export,
             songs::song_folder,
             songs::song_folder_file,
+            speech::speech_state,
+            speech::speech_news,
+            speech::speech_choose,
+            speech::speech_download,
+            speech::speech_stop_download,
+            speech::speech_delete,
+            speech::speech_transcribe,
+            speech::speech_cancel,
+            speech::speech_kept,
+            speech::speech_keep,
+            speech::speech_forget,
             telegram_open_secret,
             telegram_presence,
             telegram_saved_messages,
@@ -1544,6 +1655,7 @@ pub fn run() {
             telegram_file_path,
             telegram_save_file,
             media_server,
+            media_stream,
             telegram_send_album,
             telegram_edit_message,
             telegram_forward_messages,
@@ -1615,6 +1727,7 @@ pub fn run() {
             // The networks' clients write what they still hold before the app
             // ends, so their sessions stay whole.
             if let tauri::RunEvent::Exit = event {
+                tauri::async_runtime::block_on(dispatch::handed_over());
                 tauri::async_runtime::block_on(whatsapp::close());
                 tauri::async_runtime::block_on(messenger::close());
                 tauri::async_runtime::block_on(instagram::close());

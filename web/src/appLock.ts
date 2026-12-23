@@ -22,6 +22,7 @@ import { Command, type Component, Subscription } from 'effect/ui'
 import { type Html, HtmlSubscription } from 'effect/ui/html'
 
 import { type AppLock, StoredLock } from './appLockSchema'
+import { tellLockState } from './lockTold'
 import type { Model } from './main'
 import { Message } from './message'
 import {
@@ -295,6 +296,14 @@ export const appLockUpdates = {
         fingerprint: !stored.fingerprint,
       })),
     ),
+  ToggledLockWords: ($: Step): Step =>
+    store(
+      $,
+      Option.map($.model.appLock.stored, stored => ({
+        ...stored,
+        showWords: stored.showWords !== true,
+      })),
+    ),
   LockedApp: ($: Step): Step => {
     const { stored, locked, code } = $.model.appLock
     return Option.isNone(stored) || locked || Option.isSome(code) ? $ : shut($)
@@ -432,9 +441,33 @@ const idleSubscription = (idle: number) =>
     ),
   )
 
+/** What notifications may say now; a lock being made is none yet. */
+export const lockStateOf = ({ stored, locked, broken, code }: AppLock) => ({
+  hides:
+    broken ||
+    (Option.isNone(code) &&
+      Option.exists(stored, ({ showWords }) => showWords !== true)),
+  locked,
+  idle: Option.match(stored, { onNone: () => -1, onSome: ({ idle }) => idle }),
+})
+
 export const appLockSubscriptions = (model: Model) => {
   const { stored, locked, canFingerprint } = model.appLock
+  const state = lockStateOf(model.appLock)
   return [
+    ...(model.fixturePreview
+      ? []
+      : [
+          Subscription.make('app-lock-told', JSON.stringify(state), () =>
+            Stream.fromEffect(
+              Effect.promise(() =>
+                tellLockState(state).catch((error: unknown) => {
+                  console.error('notifications: lock not told', error)
+                }),
+              ).pipe(Effect.as(Message.CompletedQuietly())),
+            ),
+          ),
+        ]),
     ...(Option.isSome(stored) && !locked && stored.value.idle >= 0
       ? [idleSubscription(stored.value.idle)]
       : []),
@@ -628,7 +661,7 @@ export const appLockSettings = (model: Model, h: H) => {
                 .class('flex flex-col items-start gap-1')
                 .children(
                   panelHint(
-                    'A PIN keeps out someone who picks up this device. It does not encrypt the files on it, and notifications still show their text.',
+                    'A PIN keeps out someone who picks up this device. It does not encrypt the files on it, and while it is locked, notifications say only that there is a new message.',
                     h,
                   ),
                   panelButton(
@@ -664,6 +697,17 @@ export const appLockSettings = (model: Model, h: H) => {
                             .on('change', Message.ToggledFingerprint()),
                         )
                     : null,
+                  h.label
+                    .class(
+                      'flex cursor-pointer items-center justify-between gap-3 text-[15px]',
+                    )
+                    .children(
+                      'Show names and text in notifications while locked',
+                      h.input
+                        .attrs({ type: 'checkbox' })
+                        .prop('checked', stored.showWords === true)
+                        .on('change', Message.ToggledLockWords()),
+                    ),
                   h.div
                     .class('flex flex-wrap gap-1')
                     .children(

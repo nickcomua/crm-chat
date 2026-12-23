@@ -148,6 +148,11 @@ pub enum Row {
         thread_key: i64,
         contact_id: i64,
     },
+    /// Someone left a group, or was taken out of it.
+    ParticipantGone {
+        thread_key: i64,
+        contact_id: i64,
+    },
     Message(MessageRow),
     Attachment(Attachment),
     Reaction(ReactionRow),
@@ -256,6 +261,10 @@ fn row(call: &Call) -> Option<Row> {
             username: None,
         }),
         "addParticipantIdToGroupThread" => Row::Participant {
+            thread_key: a.i64(0)?,
+            contact_id: a.i64(1)?,
+        },
+        "removeParticipantFromThread" => Row::ParticipantGone {
             thread_key: a.i64(0)?,
             contact_id: a.i64(1)?,
         },

@@ -32,23 +32,29 @@ use std::collections::{BTreeSet, HashMap};
 use std::sync::{Arc, Mutex};
 
 use crm_chat_core::{
-    Account, Activity, AuthStep, BioText, Chat, ChatPreview, ChatProfile, CommentThread,
-    Connection, Contact, ContactMatch, CustomEmoji, ForumTopic, Forward, ForwardTarget, FoundChat,
-    FoundMessage, Joined, LinkTarget, LiveEvent, LivePoint, LiveShare, MediaKind, MemberRight,
-    Membership, Message, MessageActions, MessageDetails, NewLocation, NewPoll, NoticeGroup, Person,
-    PersonAction, PhotoPage, PostPage, Presence, PushAddress, Role, SavedTopic, Schedule,
-    SendOptions, Sender, SharedCount, SharedKind, SharedPage, SpeechAllowance, StickerItem,
-    StickerPack, Story, StoryAuthor, TopicInfo, TopicPage, Transcript, Translation, Upload,
+    Account, Activity, AdminLog, Article, AuthStep, BigEmoji, BioText, BotMenu, ButtonAnswer, Chat,
+    ChatKeyboard, ChatPreview, ChatProfile, ClearRule, CommentThread, Connection, Contact,
+    ContactMatch, CustomEmoji, EditRule, FolderRules, ForumTopic, Forward, ForwardHow,
+    ForwardTarget, FoundChat, FoundMessage, FoundPage, GifItem, GifPage, GroupRules, InviteLink,
+    JoinAsk, Joined, LinkCard, LinkPreview, LinkRules, LinkTarget, LiveEvent, LivePoint, LiveShare,
+    MediaKind, MemberFilter, MemberPage, MemberRight, Membership, Mentionable, Message,
+    MessageActions, MessageDetails, MessageEffect, NamedChats, NewLocation, NewPoll, NoticeGroup,
+    PeoplePage, Person, PersonAction, PhotoPage, PostPage, Presence, PushAddress, ReactorPage,
+    ReadBy, Role, Roster, SavedTopic, Schedule, SearchQuery, SendOptions, Sender, SharedCount,
+    SharedKind, SharedPage, SpeechAllowance, StickerItem, StickerPack, Story, StoryAuthor,
+    TopicIcon, TopicInfo, TopicPage, Transcript, Translation, UnseenKind, Upload, VideoQuality,
     WriteRule,
 };
 use crm_chat_network::{
-    Albums, ApproveLogin, Archive, AutoDelete, Backfill, CloneLogin, Comments, Contacts,
-    CustomEmojis, DeleteChats, DeletedMessages, Deletes, Details, Edits, Error, Forums, Forwards,
-    GroupAdmin, Joining, Jump, Listened, LiveLocations, Locations, LoginInput, LoginKind,
-    LoginMethod, MarkUnread, MatchContacts, MessagePins, Moderation, Mute, Network, OnlineStatus,
-    OwnBio, OwnPhotos, People, PinChats, Polls, Posts, ProfilePhotos, Profiles, Resend, Result,
+    Albums, ApproveLogin, Archive, Articles, AutoDelete, Backfill, Bots, Checklists, ClearHistory,
+    CloneLogin, Comments, Contacts, CustomEmojis, DeleteChats, DeletedMessages, Deletes, Details,
+    EditChat, EditFolders, Edits, Effects, Error, FilePiece, Forums, Forwards, Gifs, GroupAdmin,
+    GroupMembers, Hashtags, InviteLinks, Joining, Jump, LinkCards, Listened, LiveLocations,
+    Locations, LoginInput, LoginKind, LoginMethod, MarkUnread, MatchContacts, Members, MessagePins,
+    Moderation, Mute, NamePeople, Network, OnlineStatus, OwnBio, OwnPhotos, People, PinChats,
+    Polls, Posts, ProfilePhotos, Profiles, QuickReaction, Readers, Related, Resend, Result,
     SavedMessages, SavedTopics, Scheduling, Search, SecretMedia, SpeechToText, Stickers, Stories,
-    Translate, Typing, WriteRules,
+    Streaming, Translate, Typing, Unseen, WhoReacted, WriteRules,
 };
 
 use crate::Client;
@@ -435,6 +441,22 @@ impl Network for Telegram {
         true
     }
 
+    fn covers_media(&self) -> bool {
+        true
+    }
+
+    fn dice(&self) -> &'static [&'static str] {
+        &crate::extras::DICE
+    }
+
+    fn view_once(&self) -> bool {
+        true
+    }
+
+    fn media_timer(&self) -> bool {
+        true
+    }
+
     fn tells_service(&self) -> bool {
         true
     }
@@ -544,6 +566,24 @@ impl Network for Telegram {
     fn polls(&self) -> Option<&dyn Polls> {
         Some(self)
     }
+    fn bots(&self) -> Option<&dyn Bots> {
+        Some(self)
+    }
+    fn readers(&self) -> Option<&dyn Readers> {
+        Some(self)
+    }
+    fn link_cards(&self) -> Option<&dyn LinkCards> {
+        Some(self)
+    }
+    fn checklists(&self) -> Option<&dyn Checklists> {
+        Some(self)
+    }
+    fn effects(&self) -> Option<&dyn Effects> {
+        Some(self)
+    }
+    fn articles(&self) -> Option<&dyn Articles> {
+        Some(self)
+    }
     fn locations(&self) -> Option<&dyn Locations> {
         Some(self)
     }
@@ -627,6 +667,33 @@ impl Network for Telegram {
     fn own_photos(&self) -> Option<&dyn OwnPhotos> {
         Some(self)
     }
+    fn unseen_marks(&self) -> Option<&dyn Unseen> {
+        Some(self)
+    }
+    fn name_people(&self) -> Option<&dyn NamePeople> {
+        Some(self)
+    }
+    fn known_hashtags(&self) -> Option<&dyn Hashtags> {
+        Some(self)
+    }
+    fn reactors(&self) -> Option<&dyn WhoReacted> {
+        Some(self)
+    }
+    fn quick_react(&self) -> Option<&dyn QuickReaction> {
+        Some(self)
+    }
+    fn streaming(&self) -> Option<&dyn Streaming> {
+        Some(self)
+    }
+    fn gifs(&self) -> Option<&dyn Gifs> {
+        Some(self)
+    }
+    fn quotes_parts(&self) -> bool {
+        true
+    }
+    fn replies_elsewhere(&self) -> bool {
+        true
+    }
     fn speech(&self) -> Option<&dyn SpeechToText> {
         Some(self)
     }
@@ -636,7 +703,28 @@ impl Network for Telegram {
     fn moderation(&self) -> Option<&dyn Moderation> {
         Some(self)
     }
+    fn members_of(&self) -> Option<&dyn Members> {
+        Some(self)
+    }
+    fn edit_chat(&self) -> Option<&dyn EditChat> {
+        Some(self)
+    }
+    fn invites(&self) -> Option<&dyn InviteLinks> {
+        Some(self)
+    }
+    fn clears_history(&self) -> Option<&dyn ClearHistory> {
+        Some(self)
+    }
+    fn edit_folders(&self) -> Option<&dyn EditFolders> {
+        Some(self)
+    }
+    fn related(&self) -> Option<&dyn Related> {
+        Some(self)
+    }
     fn bio(&self) -> Option<&dyn OwnBio> {
+        Some(self)
+    }
+    fn member_lists(&self) -> Option<&dyn GroupMembers> {
         Some(self)
     }
     // The settings: network/settings.rs.
@@ -687,9 +775,13 @@ impl Network for Telegram {
 }
 
 /// One capability trait for [`Telegram`]: each method calls the client's
-/// method of the same name with the same arguments.
+/// method of the same name with the same arguments. `says`: what else of the
+/// trait it does.
 macro_rules! capability {
-    ($trait:ident { $(fn $name:ident(&self $(, $arg:ident: $ty:ty)*) -> $out:ty;)* }) => {
+    (
+        $trait:ident { $(fn $name:ident(&self $(, $arg:ident: $ty:ty)*) -> $out:ty;)* }
+        $(says { $($says:ident),* })?
+    ) => {
         #[cfg_attr(not(target_os = "emscripten"), crm_chat_network::async_trait)]
         #[cfg_attr(target_os = "emscripten", crm_chat_network::async_trait(?Send))]
         impl $trait for Telegram {
@@ -698,6 +790,11 @@ macro_rules! capability {
                     Ok(self.client.$name($($arg),*).await?)
                 }
             )*
+            $($(
+                fn $says(&self) -> bool {
+                    true
+                }
+            )*)?
         }
     };
 }
@@ -706,7 +803,8 @@ mod settings;
 
 capability!(Edits {
     fn edit_message(&self, id: &str, chat_id: &str, message: &str, text: &str) -> Message;
-});
+    fn replace_media(&self, id: &str, chat_id: &str, message: &str, upload: Upload) -> Message;
+} says { replaces_media });
 
 capability!(WriteRules {
     fn write_rule(&self, id: &str, chat_id: &str) -> WriteRule;
@@ -714,8 +812,49 @@ capability!(WriteRules {
 
 capability!(Moderation {
     fn set_role(&self, id: &str, chat_id: &str, user: &str, role: Role) -> ();
+    fn group_rules(&self, id: &str, chat_id: &str) -> GroupRules;
     fn set_refused(&self, id: &str, chat_id: &str, refused: &[MemberRight]) -> ();
     fn set_slow_mode(&self, id: &str, chat_id: &str, seconds: i32) -> ();
+    fn set_tag(&self, id: &str, chat_id: &str, user: &str, tag: &str) -> ();
+    fn admin_log(&self, id: &str, chat_id: &str, next: Option<&str>) -> AdminLog;
+});
+
+capability!(Members {
+    fn members(&self, id: &str, chat_id: &str, filter: MemberFilter, query: &str, next: Option<&str>) -> Roster;
+    fn own_role(&self, id: &str, chat_id: &str) -> Role;
+});
+
+capability!(EditChat {
+    fn edit_rule(&self, id: &str, chat_id: &str) -> EditRule;
+    fn set_title(&self, id: &str, chat_id: &str, title: &str) -> ();
+});
+
+capability!(InviteLinks {
+    fn invite_links(&self, id: &str, chat_id: &str) -> Vec<InviteLink>;
+    fn make_link(&self, id: &str, chat_id: &str, rules: &LinkRules) -> InviteLink;
+    fn change_link(&self, id: &str, chat_id: &str, link: &str, rules: &LinkRules) -> InviteLink;
+    fn end_link(&self, id: &str, chat_id: &str, link: &str) -> ();
+    fn join_asks(&self, id: &str, chat_id: &str) -> Vec<JoinAsk>;
+    fn answer_ask(&self, id: &str, chat_id: &str, user: &str, accept: bool) -> ();
+});
+
+capability!(ClearHistory {
+    fn clear_rule(&self, id: &str, chat_id: &str) -> ClearRule;
+    fn clear_history(&self, id: &str, chat_id: &str, from: i64, to: i64, everyone: bool) -> ();
+});
+
+capability!(EditFolders {
+    fn folder_rules(&self, id: &str, folder: i32) -> FolderRules;
+    fn save_folder(&self, id: &str, folder: Option<i32>, rules: &FolderRules) -> i32;
+    fn delete_folder(&self, id: &str, folder: i32) -> ();
+    fn order_folders(&self, id: &str, folders: &[i32]) -> ();
+    fn folder_link(&self, id: &str, folder: i32) -> String;
+});
+
+capability!(Related {
+    fn common_groups(&self, id: &str, chat_id: &str, next: Option<&str>) -> NamedChats;
+    fn similar_channels(&self, id: &str, chat_id: &str) -> NamedChats;
+    fn set_note(&self, id: &str, chat_id: &str, text: &str) -> ();
 });
 
 capability!(Deletes {
@@ -728,9 +867,10 @@ capability!(DeleteChats {
 
 capability!(Forwards {
     fn forward_messages(&self, id: &str, from_chat_id: &str, message_ids: &[String], to_chat_id: &str) -> Vec<Message>;
+    fn forward_how(&self, id: &str, from_chat_id: &str, message_ids: &[String], to_chat_id: &str, how: &ForwardHow) -> Vec<Message>;
     fn forwards_itself(&self, id: &str, chat_id: &str, message_id: &str) -> bool;
     fn forward_target(&self, id: &str, forward: &Forward) -> ForwardTarget;
-});
+} says { hides_sender, hides_caption });
 
 capability!(Resend {
     fn resend(&self, id: &str, chat_id: &str, message_ids: &[String]) -> ();
@@ -743,11 +883,15 @@ capability!(Albums {
 capability!(MessagePins {
     fn pinned_message(&self, id: &str, chat_id: &str) -> Option<Message>;
     fn set_message_pinned(&self, id: &str, chat_id: &str, message: &str, pinned: bool) -> ();
-});
+    fn pinned_messages(&self, id: &str, chat_id: &str, from: Option<&str>) -> SharedPage;
+    fn unpin_all(&self, id: &str, chat_id: &str) -> ();
+    fn pin_with_notice(&self, id: &str, chat_id: &str, message: &str) -> ();
+} says { many_pins, pin_notice });
 
 capability!(PinChats {
     fn set_pinned(&self, id: &str, chat_id: &str, pinned: bool, archived: bool) -> ();
-});
+    fn order_pinned(&self, id: &str, chat_ids: &[String], archived: bool) -> ();
+} says { orders });
 
 capability!(Archive {
     fn set_archived(&self, id: &str, chat_id: &str, archived: bool) -> ();
@@ -771,18 +915,53 @@ capability!(Search {
     fn search_chat_messages(&self, id: &str, chat_id: &str, query: &str) -> Vec<Message>;
     fn search_chat_from(&self, id: &str, chat_id: &str, query: &str, sender: Option<&str>) -> Vec<Message>;
     fn chat_members(&self, id: &str, chat_id: &str, query: &str) -> Vec<Sender>;
-});
+    fn find_messages(&self, id: &str, query: &SearchQuery) -> FoundPage;
+} says { search_filters, public_posts });
 
 capability!(Jump {
     fn messages_around(&self, id: &str, chat_id: &str, message: &str) -> Vec<Message>;
     fn messages_after(&self, id: &str, chat_id: &str, after: &str) -> Vec<Message>;
-});
+    fn message_at(&self, id: &str, chat_id: &str, date: i32) -> Option<String>;
+} says { by_date });
 
 capability!(Polls {
     fn send_poll(&self, id: &str, chat_id: &str, poll: &NewPoll, options: &SendOptions) -> Message;
     fn vote(&self, id: &str, chat_id: &str, message: &str, option_ids: &[i32]) -> ();
     fn poll_voters(&self, id: &str, chat_id: &str, message: &str, option_id: i32) -> Vec<String>;
     fn stop_poll(&self, id: &str, chat_id: &str, message: &str) -> ();
+    fn poll_voters_page(&self, id: &str, chat_id: &str, message: &str, option_id: i32, from: Option<&str>) -> PeoplePage;
+    fn add_poll_option(&self, id: &str, chat_id: &str, message: &str, text: &str) -> ();
+} says { open_polls, poll_photos });
+
+capability!(Bots {
+    fn press_button(&self, id: &str, chat_id: &str, message: &str, button: &str) -> ButtonAnswer;
+    fn bot_menu(&self, id: &str, chat_id: &str) -> BotMenu;
+    fn chat_keyboard(&self, id: &str, chat_id: &str) -> Option<ChatKeyboard>;
+    fn start_bot(&self, id: &str, chat_id: &str, start: &str) -> Message;
+});
+
+capability!(Readers {
+    fn read_by(&self, id: &str, chat_id: &str, message: &str) -> ReadBy;
+});
+
+capability!(LinkCards {
+    fn link_card(&self, id: &str, chat_id: &str, text: &str, choice: &LinkCard) -> Option<LinkPreview>;
+} says { layouts });
+
+capability!(Checklists {
+    fn mark_task(&self, id: &str, chat_id: &str, message: &str, task: i32, done: bool) -> ();
+    fn add_task(&self, id: &str, chat_id: &str, message: &str, text: &str) -> ();
+});
+
+capability!(Effects {
+    fn message_effects(&self, id: &str) -> Vec<MessageEffect>;
+    fn message_effect(&self, id: &str, effect: &str) -> MessageEffect;
+    fn reaction_animation(&self, id: &str, emoji: &str) -> Option<BigEmoji>;
+});
+
+capability!(Articles {
+    fn article(&self, id: &str, url: &str) -> Option<Article>;
+    fn whole_message(&self, id: &str, chat_id: &str, message: &str) -> Article;
 });
 
 capability!(Locations {
@@ -807,14 +986,101 @@ capability!(Scheduling {
     fn reschedule(&self, id: &str, chat_id: &str, message: &str, schedule: Option<Schedule>) -> ();
 });
 
-capability!(Stickers {
-    fn sticker_packs(&self, id: &str) -> Vec<StickerPack>;
-    fn sticker_pack(&self, id: &str, set: &str) -> StickerPack;
-    fn sticker_pack_named(&self, id: &str, name: &str) -> StickerPack;
-    fn recent_stickers(&self, id: &str) -> Vec<StickerItem>;
-    fn set_sticker_pack_installed(&self, id: &str, set: &str, installed: bool) -> ();
-    fn send_sticker(&self, id: &str, chat_id: &str, sticker: StickerItem, reply_to: Option<&str>) -> Message;
-    fn search_stickers(&self, id: &str, query: &str) -> Vec<StickerItem>;
+#[cfg_attr(not(target_os = "emscripten"), crm_chat_network::async_trait)]
+#[cfg_attr(target_os = "emscripten", crm_chat_network::async_trait(?Send))]
+impl Stickers for Telegram {
+    async fn sticker_packs(&self, id: &str) -> Result<Vec<StickerPack>> {
+        Ok(self.client.sticker_packs(id).await?)
+    }
+    async fn sticker_pack(&self, id: &str, set: &str) -> Result<StickerPack> {
+        Ok(self.client.sticker_pack(id, set).await?)
+    }
+    async fn sticker_pack_named(&self, id: &str, name: &str) -> Result<StickerPack> {
+        Ok(self.client.sticker_pack_named(id, name).await?)
+    }
+    async fn recent_stickers(&self, id: &str) -> Result<Vec<StickerItem>> {
+        Ok(self.client.recent_stickers(id).await?)
+    }
+    async fn set_sticker_pack_installed(&self, id: &str, set: &str, installed: bool) -> Result<()> {
+        Ok(self
+            .client
+            .set_sticker_pack_installed(id, set, installed)
+            .await?)
+    }
+    async fn search_stickers(&self, id: &str, query: &str) -> Result<Vec<StickerItem>> {
+        Ok(self.client.search_stickers(id, query).await?)
+    }
+    async fn send_sticker(
+        &self,
+        id: &str,
+        chat_id: &str,
+        sticker: StickerItem,
+        reply_to: Option<&str>,
+    ) -> Result<Message> {
+        let options = SendOptions::default();
+        self.send_sticker_as(id, chat_id, sticker, reply_to, &options)
+            .await
+    }
+    async fn send_sticker_as(
+        &self,
+        id: &str,
+        chat_id: &str,
+        sticker: StickerItem,
+        reply_to: Option<&str>,
+        options: &SendOptions,
+    ) -> Result<Message> {
+        Ok(self
+            .client
+            .send_sticker(id, chat_id, sticker, reply_to, options)
+            .await?)
+    }
+}
+
+// `chat_view.rs`.
+
+#[cfg_attr(not(target_os = "emscripten"), crm_chat_network::async_trait)]
+#[cfg_attr(target_os = "emscripten", crm_chat_network::async_trait(?Send))]
+impl Unseen for Telegram {
+    fn unseen_kinds(&self) -> &'static [UnseenKind] {
+        &UnseenKind::ALL
+    }
+    async fn unseen(&self, id: &str, chat_id: &str, kind: UnseenKind) -> Result<Vec<String>> {
+        Ok(self.client.unseen(id, chat_id, kind).await?)
+    }
+    async fn see_all(&self, id: &str, chat_id: &str, kind: UnseenKind) -> Result<()> {
+        Ok(self.client.see_all(id, chat_id, kind).await?)
+    }
+}
+
+capability!(NamePeople {
+    fn mentionable(&self, id: &str, chat_id: &str, query: &str) -> Vec<Mentionable>;
+});
+
+capability!(Hashtags {
+    fn hashtags(&self, id: &str, prefix: &str) -> Vec<String>;
+});
+
+capability!(WhoReacted {
+    fn who_reacted(&self, id: &str, chat_id: &str, message_id: &str, emoji: Option<&str>, from: Option<&str>) -> ReactorPage;
+});
+
+capability!(QuickReaction {
+    fn quick_reaction(&self, id: &str) -> String;
+    fn set_quick_reaction(&self, id: &str, emoji: &str) -> ();
+});
+
+capability!(Streaming {
+    fn file_piece(&self, id: &str, file_id: i32, offset: u64, length: u64) -> FilePiece;
+    fn stop_streaming(&self, id: &str, file_id: i32) -> ();
+    fn video_qualities(&self, id: &str, chat_id: &str, message_id: &str) -> Vec<VideoQuality>;
+});
+
+capability!(Gifs {
+    fn saved_gifs(&self, id: &str) -> Vec<GifItem>;
+    fn save_gif(&self, id: &str, chat_id: &str, message_id: &str) -> ();
+    fn unsave_gif(&self, id: &str, gif: &GifItem) -> ();
+    fn search_gifs(&self, id: &str, query: &str, from: Option<&str>) -> GifPage;
+    fn send_gif(&self, id: &str, chat_id: &str, gif: &GifItem, reply_to: Option<&str>, options: &SendOptions) -> Message;
 });
 
 capability!(CustomEmojis {
@@ -843,6 +1109,10 @@ capability!(OwnPhotos {
     fn delete_own_photo(&self, id: &str, photo: &str) -> PhotoPage;
     fn add_chat_photo(&self, id: &str, chat_id: &str, photo: Upload) -> PhotoPage;
     fn delete_chat_photo(&self, id: &str, chat_id: &str, photo: &str) -> PhotoPage;
+});
+
+capability!(GroupMembers {
+    fn group_members(&self, id: &str, chat_id: &str, from: Option<&str>) -> MemberPage;
 });
 
 capability!(OwnBio {
@@ -905,7 +1175,12 @@ capability!(Forums {
     fn create_forum(&self, id: &str, title: &str) -> String;
     fn make_forum(&self, id: &str, chat_id: &str) -> ();
     fn create_topic(&self, id: &str, chat_id: &str, name: &str) -> TopicInfo;
-});
+    fn topic_icons(&self, id: &str) -> Vec<TopicIcon>;
+    fn edit_topic(&self, id: &str, chat_id: &str, topic_id: i32, name: &str, icon: Option<&str>) -> ();
+    fn set_topic_closed(&self, id: &str, chat_id: &str, topic_id: i32, closed: bool) -> ();
+    fn set_topic_pinned(&self, id: &str, chat_id: &str, topic_id: i32, pinned: bool) -> ();
+    fn set_topic_muted(&self, id: &str, chat_id: &str, topic_id: i32, muted: bool) -> ();
+} says { manages });
 
 #[cfg_attr(not(target_os = "emscripten"), crm_chat_network::async_trait)]
 #[cfg_attr(target_os = "emscripten", crm_chat_network::async_trait(?Send))]
@@ -934,6 +1209,10 @@ impl Comments for Telegram {
 #[cfg_attr(not(target_os = "emscripten"), crm_chat_network::async_trait)]
 #[cfg_attr(target_os = "emscripten", crm_chat_network::async_trait(?Send))]
 impl Joining for Telegram {
+    fn makes_channels(&self) -> bool {
+        true
+    }
+
     async fn membership(&self, id: &str, chat_id: &str) -> Result<Membership> {
         Ok(self.client.membership(id, chat_id).await?)
     }
@@ -969,7 +1248,7 @@ impl Joining for Telegram {
 
     /// Telegram's user ids are numbers.
     async fn add_member(&self, id: &str, chat_id: &str, user_id: &str) -> Result<()> {
-        let user_id = user_id
+        let user_id = crm_chat_network::user_id(user_id)
             .parse::<i64>()
             .map_err(|_| Error::new("user id is not a Telegram id"))?;
         Ok(self.client.add_member(id, chat_id, user_id).await?)
@@ -1074,6 +1353,14 @@ impl OnlineStatus for Telegram {
     async fn set_online(&self, id: &str, online: bool) -> Result<()> {
         let online = online && !self.ghost_on(id);
         Ok(self.client.set_online(id, online).await?)
+    }
+
+    fn hides_online(&self) -> bool {
+        true
+    }
+
+    async fn hide_online(&self, id: &str, chat_id: &str, hidden: bool) -> Result<bool> {
+        Ok(self.client.hide_online(id, chat_id, hidden).await?)
     }
 }
 

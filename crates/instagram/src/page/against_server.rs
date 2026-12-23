@@ -898,3 +898,40 @@ async fn texts_written_without_a_network_go_out_once_it_is_back() {
     accounts.close().await;
     std::fs::remove_dir_all(root).unwrap();
 }
+
+/// Ghost mode asks for no read mark and no typing; what the client does by
+/// itself (it connects, hears, reads histories and sends) tells neither.
+#[tokio::test(flavor = "multi_thread")]
+async fn in_ghost_mode_nothing_is_told() {
+    let (root, server) = (root(), Instagram::with_chats(3).await);
+    logged_in(&root);
+    let accounts = accounts(&root, &server);
+    accounts.restore().await.unwrap();
+    ready(&accounts).await;
+    crm_chat_network::Network::set_ghost(&accounts, "acc", true)
+        .await
+        .unwrap();
+    server.say("1000", "seen?", false);
+    until("the message", async || {
+        let page = accounts.messages("acc", "acc:1000", None).await.unwrap();
+        page.iter().any(|message| message.text == "seen?")
+    })
+    .await;
+    accounts
+        .send_message("acc", "acc:1000", "a word", None)
+        .await
+        .unwrap();
+    until("the answer", async || {
+        server.texts("1000").contains(&"a word".to_owned())
+    })
+    .await;
+    tokio::time::sleep(std::time::Duration::from_millis(300)).await;
+    let told = server.calls();
+    assert!(
+        told.iter()
+            .all(|(name, _)| name != crate::api::MARK_READ.name),
+        "{told:?}"
+    );
+    accounts.close().await;
+    std::fs::remove_dir_all(root).unwrap();
+}

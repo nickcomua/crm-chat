@@ -139,15 +139,38 @@ Given, where it waits for that state.
 | `A sends a {kind} to {chat}` | `upload_part` then `send_media(A, chat, upload)` with the run's sample file of that kind | the paper clip's menu, File, with the sample file (a voice message: the recorded file) |
 | `A sends a {kind} of {n} MB to {chat}` | as above with a generated file of that size | as above |
 | `A sends a voice message of {n} seconds to {chat}` | as above with a voice sample of that length | as above |
+| `A sends a photo as a file to {chat}` | `send_media` with the sample photo as a document | the paper clip's menu, File, then "Send as a file, nothing made smaller" |
+| `A sends a covered photo to {chat}` | `send_media` with `spoiler` | then "Covered until a tap" |
+| `A sends a photo to {chat} that goes {n} seconds after opening` | `send_media` with `self_destruct` | then that timer under "Once it is opened" |
 | `A sends a sticker from the pack {text} to {chat}` | `Stickers`: the pack's first sticker | the composer's Stickers tab, the pack's first sticker |
 | `A replies to {msg} with {text}` | `send_message(A, chat, text, reply_to: msg)` | the message's Reply, then send |
 | `A edits {msg} to {text}` | `Edits` | the message's Edit, then send |
 | `A deletes {msg} for everyone` | `Deletes` (for everyone) | the message's Delete, "for everyone" |
 | `A forgets the deleted messages of {chat}` | `DeletedMessages` clear | the chat menu's Deleted messages, Clear, confirm |
 | `A reacts {emoji} to {msg}` | `react(A, chat, msg, emoji, add: true)` | the message's menu, React {emoji} |
+| `A's double tap reaction is {emoji}` | `QuickReaction::set_quick_reaction` | Settings, that emoji under Double tap reaction |
+| `A starts naming B in {chat}` | nothing: no draft is told | "@" and B's handle typed in the field |
+| `A writes {text} to {chat}, with {text} made bold` | sent with the network's marks around it (`markup::write`) | typed, the word chosen, Bold in the bar over the field, Send |
+| `A answers only {text} of {msg} with {text}` | sent with `SendOptions::quote`, that part and its place | the message's Quote and reply, the part chosen in the dialog, Quote, send |
+| `A answers {text} in {chat} with {text}` | sent to {chat} with `SendOptions::reply_chat`, B's chat | the message's Reply, Reply options, Reply in another chat, {chat}, send |
+| `A plays {msg} from its middle, with the bytes B sent` | `Streaming::file_piece` at half its size, the same as that part of the whole file | opened, plays from the app's streaming address (the desktop app), its position past the middle after a seek there |
+| `A saves the GIF from B` | `Gifs::save_gif` of B's newest GIF | the message's Save GIF, "GIF saved" |
+| `A sends the newest saved GIF to {chat}` | `saved_gifs`, the first to `send_gif` | the panel's GIFs tab, the first saved one |
+| `A searches GIFs for {text} and sends the first to {chat}` | `search_gifs`, the first to `send_gif` | the GIFs tab, the search box, the first found |
+| `A double taps {msg}` | `quick_reaction`, then `react` with it | a double click beside the bubble |
 | `A takes back the reaction {emoji} on {msg}` | `react(A, chat, msg, emoji, add: false)` | tap A's reaction on the message |
 | `A forwards {msg} to {chat}` | `Forwards` | the message's Forward, pick {chat} |
+| `A forwards {msg} to {chat} without its sender` / `without its caption` | `Forwards::forward_how` with `hide_sender` (and `hide_caption`) | the picker's "Hide the sender" / "Leave out captions" first |
+| `A forwards {msg} to {chat} with the comment {text}` | the comment as a message, then the forward | the picker's Comment first |
+| `A sends {text} to {chat} without a link card` | `send_text` with `link.off` | type it, then the card's "Send without link preview" |
+| `A sends {text} to {chat} with the link card above` | `send_text` with `link.above` | type it, then the card's "Above the text" |
+| `A sends {text} to {chat} with an effect` | `send_text` with the first effect of `Effects::message_effects` | the first effect of Send's menu |
+| `A throws a die in {chat}` | `send_text` of 🎲 alone | send 🎲 |
+| `A puts another picture in place of {msg}` | `Edits::replace_media` with other bytes | the message's "Replace the file" |
+| `A sees that B read {msg}` | B is in `Readers::read_by` of it | the message's "Who read it" lists B |
 | `A pins {msg}` / `A unpins {msg}` | `MessagePins` | the message's Pin / Unpin |
+| `A pins {msg} and tells everyone` | `MessagePins::pin_with_notice` | the message's Pin, "Notify" ticked |
+| `A unpins all messages in {chat}` | `MessagePins::unpin_all` | the pinned list's "Unpin all", confirmed |
 | `A pins {chat}` / `A unpins {chat}` | `PinChats` | the chat's menu, Pin / Unpin |
 | `A archives {chat}` / `A unarchives {chat}` | `Archive` | the chat's menu, Archive / Unarchive |
 | `A marks {chat} unread` | `MarkUnread` | the chat's menu, Mark as unread |
@@ -170,6 +193,10 @@ Given, where it waits for that state.
 | `A takes back its vote in the poll {text}` | `Polls` retract | the poll's menu, Retract vote |
 | `A creates a multiple-answer poll {text} with the options {text} in {chat}` | `Polls` create (multiple answers) (options are the comma-separated list) | the chat menu's Create poll |
 | `A closes the poll {text}` | `Polls` stop | the poll's menu, Stop poll |
+| `A adds the option {text} to the poll {text}` | `Polls::add_poll_option` | the poll's "+ Add an option" |
+| `A looks for {text} with {text} in {chat}` | `Search::find_messages` with that kind | the search's "More search options", the kind's tab |
+| `A looks for {text} of before today in {chat}` | `Search::find_messages` with `before` the start of today | the same, with yesterday as the last day |
+| `A goes to today in the calendar of {chat}` | `Jump::message_at` with the start of today | the chat search's calendar |
 | `A sends the location {text} to {chat}` / `A sends the place {text} at {text} to {chat}` | `Locations` ("latitude, longitude") | the attach menu's Location, My location (the test's position), the name, Send |
 | `A shares its live location {text} in {chat} for {n} minutes` | `LiveLocations` start | the attach menu's Location, Share live location, the time (not on Android: its service reads the phone's own position) |
 | `A's live location moves to {text}` / `A stops sharing its live location` | `LiveLocations` move / stop, for each of `live_shares` | the device's position changes / Stop in the bar over the chat |
@@ -182,6 +209,8 @@ Given, where it waits for that state.
 | `A deletes the scheduled {text}` | `Scheduling` delete | Scheduled messages, Delete |
 | `A adds the sticker pack {text}` / `A removes the sticker pack {text}` | `Stickers` add / remove | open the pack from a sticker, Add / Remove |
 | `A turns ghost mode on` / `off` | `set_ghost(A, true / false)`; on, up to 30 s until B no longer sees A online (A was online a moment before) | Settings, Ghost mode |
+| `A always uses ghost mode with B` / `A never uses ghost mode with B` | kept by the run as the app keeps it: the steps after ask for no read, played or typing mark (always) or for all of them (never); with ghost mode on, the network only stays hidden (`stay_hidden`). Where the network has `hideOnline`, B goes on its list or off it (`hide_online`), and off it again after the scenario | the menu of the chat with B, With them, Always / Never |
+| `A turns ghost mode on in {chat}` / `off in {chat}` | kept by the run in the same way, for that chat: it goes before B's switch and Settings | the chat's menu, Ghost mode here |
 | `A turns the background download on` / `off` | `Backfill` for every chat, on / off | Settings, "Download all chats in the background" |
 | `A sets auto-delete in {chat} to 1 day` / `A turns auto-delete off in {chat}` | `AutoDelete` 86400 / 0 | the chat menu's Auto-delete, 1 day / Off |
 | `A opens the link to the channel {text}` / `... to the newest post of the channel {text}` / `A opens the invite link to the channel {text}` / `A opens a broken invite link` | `Joining` resolve | open the link from a message |
@@ -260,6 +289,7 @@ and A's typing and online status.
 | `B sends an album of {n} photos` | `Peer::send_album` | the same |
 | `B sends a sticker from the pack {text}` | `Peer::send_sticker` | the same |
 | `B sends a poll {text} with the options {text} in {chat}` | `Peer::send_poll` (public, single answer) | the same |
+| `B sends a poll {text} with the options {text} that others may add to in {chat}` | `Peer::send_poll` with `open` | the same |
 | `B sends a quiz {text} with the options {text}, the right one {text}, explained {text}, in {chat}` | `Peer::send_quiz` | the same |
 | `B sends the location {text}` / `B sends the place {text} at {text}` | B's `Locations` | the mock delivers it |
 | `B shares its live location {text} for {n} minutes` / `B's live location moves to {text}` / `B stops sharing its live location` | B's `LiveLocations` | the same |
@@ -280,6 +310,7 @@ and A's typing and online status.
 | `B starts recording a voice message` | `Peer::typing(RecordingVoice)` | the same |
 | `B goes offline` / `B comes online` | `Peer::go_offline` / `Peer::go_online` (B's client stopped / started) | the mock's presence and delivery for B |
 | `B mentions A in the group {text} with {text}` | `Peer::send` with a mention of A | the same |
+| `A goes through the unseen mentions of {chat}, {text} the last` / `the unseen reactions of ...` | `Unseen::unseen` ends with that message; each one is named to `mark_read` | the chat opened, its "@" (or heart) button pressed until it goes; that message is on the screen |
 | `B asks A to be friends` / `B accepts A's request` | B's own `People::relate` with `Add` / `Accept` about A, found by `names.a` (among those asking B, else `find_people`) | the mock's `/peer/<b>/relate` |
 | `B sets the chat with A to delete new messages after 1 day` / `B sets the chat with A to keep new messages` | B's own test hands (`hands.rs`) set the chat's timer to 86400 / 0; done once A's row has it | the mock's `/peer/b/set_timer` |
 
@@ -291,6 +322,7 @@ and A's typing and online status.
 | `{chat} is {state}` | the row's `pinned`, `archived`, `marked_unread`, `muted`; `read` is `unread == 0 && !marked_unread` | the row's mark, its list (main or Archive), its badge |
 | `A elsewhere sees {chat} {state}` | the same on the second session's `chat_previews` | the mock's record of the network's state for A |
 | `{chat} is first in the chat list` | no chat of the main list in `chat_previews(A)` above it (pinned first, then by date; chats written within the same second tie, as times are seconds) | the first row |
+| `{chat} has a photo in the chat list` | the row's `photo` in `chat_previews(A)`, and its file downloads | the row's avatar shows a photo, not a letter |
 | `{chat} is in the chat list` / `is not in the chat list` | present / absent in `chat_previews(A)` (main list) | the row shows / does not |
 | `A's chat list lists {chat}` | present in `chat_previews(A)` | the row shows |
 | `A's chat list lists {chat} before A is connected` | in `chat_previews(A)` read the moment `restore()` returns, when the connection read then was not yet Ready | the row shows while the Connection status still shows |
@@ -309,6 +341,7 @@ and A's typing and online status.
 | `A sees the newest messages of {chat}` | `messages(A, chat)` answers with at least one message | the opened chat shows a bubble with text |
 | `the background download counts more downloaded chats` / `makes no progress for {s} seconds` | `Backfill` events: the count rises / no event and no change in the client's records | Settings' line moves / is gone |
 | `{chat} shows an unread mention` / `no unread mention` | the row's unread mention count | the row's @ mark |
+| `{chat} has no unseen mention` / `no unseen reaction` | `Unseen::unseen` is empty and the row counts none | no such button in the open chat |
 
 ## Checks: messages
 
@@ -317,12 +350,15 @@ and A's typing and online status.
 | `A sees {text} from B in {chat}` | the message is in `messages(A, chat)`, incoming, sender B; with `within`, it also came on A's `updates` in time | {chat} open: the bubble shows (no reload); otherwise the row's line reads it |
 | `A sees {text} from A in {chat}` | as above, `outgoing` | as above, on A's side |
 | `{msg} is from B` | `sender` is B, by name | the bubble's sender name |
+| `{msg} quotes only {text}` | `reply` is a part (`quoted`), of exactly that text | the quote above the text ends so, without what stands before it |
 | `{msg} quotes {text}` / `quotes a deleted message` | `reply` names that message / a deleted one | the quote above the text |
 | `{msg} now reads {text}, marked edited` | `text` and `edited` | the bubble's text and "edited" |
 | `{msg} keeps its earlier text {text}` | `earlier` contains it | "show the original" shows it |
 | `{msg} is gone from {chat}` | not in `messages(A, chat)` | no bubble |
 | `{msg} stays in {chat}, marked deleted` | in history with `deleted` (secret media: `media.destroyed`) | the bubble, marked deleted |
 | `{msg} shows the reaction {emoji} from A` / `from B` | `reactions` has it, chosen by that side | the reaction under the bubble (A's highlighted) |
+| `A is offered B's name in {chat}` | `NamePeople::mentionable` for the start of B's name has B | B is in the list over the field; Enter puts the name in |
+| `B is among those who reacted to {msg}, with {emoji}` | `WhoReacted::who_reacted` lists B with it | the message's menu, Reactions: B's row |
 | `{msg} shows no reactions` | `reactions` empty | none shown |
 | `{msg} shows it was forwarded from B` | `forward` names B; where the network does not say whose it was (WhatsApp, Discord), only that it was forwarded | the "Forwarded from" line |
 | `{msg} shows {text} as bold` / `as a spoiler` | an `Entity` of that kind over that text | bold / veiled text |
@@ -366,7 +402,16 @@ and A's typing and online status.
 | `B has no more than one document from A` | at most one document from this run | at most one upload reached the mock |
 | `B does not have {text}` | none at B for the quiet period; while B is offline and its side cannot be read, nothing reaches it (checked when it comes back) | the mock got none |
 | `B receives {text} as a reply to {text}` / `as a comment on {text}` | its reply target / comment thread | the mock's record of the send |
+| `B receives {text} not marked forwarded` / `B receives a photo without a caption` | no forward origin (and no caption) | the same |
 | `B receives {text} marked forwarded` / `sent without sound` | the forward origin / `Message::silent` (Telegram: from the notification, waited for up to 45 s) | the same |
+| `B receives A's photo as a file, with the bytes A sent` | the newest file from A is a document with that hash | the mock's upload |
+| `B sees A's photo covered` | `media.spoiler` | the same |
+| `B sees that A's photo can be seen once` / `goes {n} seconds after opening` | `media.secret`, `destruct.after` 0 (or none) / {n} | the same |
+| `B receives {text} with a link card` / `without a link card` / `with the link card above` | a `link_preview` with a title / none / its `above_text` | the same |
+| `B receives {text} with an effect` | `extras.effect` | the same |
+| `A and B see the same number on the die` | `extras.dice.value`, above 0 and the same for both | B's record and the die in the page |
+| `B sees another picture in place of A's photo` | the message's file has other bytes, and it is still one message | the mock's record |
+| `B sees the option {text} in the poll {text}` | the poll at B | the mock's record |
 | `B receives a {kind}` (`of {n} seconds`, `from the pack {text}`) / `with the bytes A sent` | the kind (length, pack) / the hash (a re-encoded photo: its size, as above) | the mock's upload |
 | `B receives the poll {text} with the options {text}` | the poll's question and options | the same |
 | `B sees A's location at {text}` / `place {text} at {text}` / `live location at {text}` / `B sees that A's live location ended` | the location in a message since the scenario began, to about 10 m | the mock's record |
@@ -412,6 +457,17 @@ and A's typing and online status.
 | `A replies {text} from the notification for {chat}` | `reply_from_notice(A, chat, text)` (the shell's Reply calls it) | the notification's Reply, type, send |
 | `A marks {chat} read from its notification` | `read_from_notice(A, chat)` (the shell's Mark read calls it) | the notification's Mark read |
 
+The closed app that stays connected (`news`, `closed-app.feature`) is
+Android's service; no other shell has one, and the UI half skips these:
+
+| Step | Network half |
+|---|---|
+| `A closes the app, which stays connected` | `set_online(A, false)`; the time and `news`' count are kept |
+| `A comes back to the app` | both are forgotten |
+| `the closed app shows {text} in {chat} within {s} seconds` | `news` answers, and 0.3 s later `notices::unread_since` has {text} in {chat}'s group; counted from the end of the action before it. Nothing is looked for without news |
+| `the closed app shows nothing of {chat}` | `notices::unread_since` has no group for {chat} |
+| `the closed app sleeps for {n} seconds` | the whole process is stopped (SIGSTOP) for that long, as in a phone's deep sleep; B's client sleeps with it |
+
 In the UI half every notification check reads the shell's notifier state:
 the notifications the shell has decided to show, per account and chat, with
 their title and lines, which the test reads on every shell (web, desktop,
@@ -434,6 +490,10 @@ muted scenarios use messages without mentions.
 | Step | Network half | UI half |
 |---|---|---|
 | `{chat} shows the pinned message {text}` / `{chat} has no pinned message` | the chat's pinned message (`Pinned` events, the message's `pinned`) | the bar under the header |
+| `the pinned messages of {chat} are {text}` | `MessagePins::pinned_messages`, newest first | the list behind "All pinned messages" |
+| `A finds {text} and not {text}` / `A finds nothing` | what `find_messages` answered | the rows of the search |
+| `A is at the first message of today` | what `message_at` answered is the first of today in `messages(A, chat)` | the message jumped to |
+| `A sees that B voted {text} in the poll {text}` | B is in `Polls::poll_voters_page` of that option | the option's "Who voted for" lists B |
 | `the search finds {n} message(s)` | the result count | "1 of N" / no result |
 | `the search finds {text} in {chat}` | a `FoundMessage` with that text in that chat | the result row / the highlighted bubble |
 | `the newest message the search finds is {text}` | the first result | the message the search jumps to |
@@ -514,6 +574,20 @@ to see A's bio.
 | `the profile of {chat} says {text}` | `Profiles::chat_profile`, else `People::person_of_chat` | the chat's profile shows it, once, its emoji as pictures |
 | `the description of {chat} is {text}` / `the old description of {chat} is put back` | `Profiles::set_description` by A, who needs the right to | the mock's `set_description` as B |
 
+## Voice messages read by the network
+
+`scenarios/speech.feature`. The network's own recogniser is the second
+choice (docs/plans/voice-to-text.md); each run asks for one text, which costs
+a live account one of its tries, and a refusal in words is an answer. The
+device's own is `scenarios/ui-only/speech.feature`, with a pretended
+recogniser (`crates/speech/src/posed.rs`).
+
+| Step | Network half | UI half |
+|---|---|---|
+| `the network says what it still reads for A` | `SpeechToText::speech_allowance` | the mock's `speech` sets 2; Settings → Transcription says "2 left" |
+| `A has the network read {msg}` | `SpeechToText::transcribe` | Settings → Transcription → the network's servers, then the message's button |
+| `A has the network's text, or its reason` | the text, not made on the device, or an error that says why | the mock's text under the message |
+
 ## Grey lines
 
 `scenarios/service-lines.feature` (`serviceLines`), and `ui-only/` for a kind
@@ -522,6 +596,7 @@ of message the client cannot show.
 | Step | Network half | UI half |
 |---|---|---|
 | `{chat} tells that A {text}` / `{chat} tells that B {text}` | a message with `Message::service` whose words are "You …" or B's name and the text | a grey line in the thread |
+| `B leaves the group {text}` | B's client leaves a group the scenario made | the mock tells that B left |
 
 ## The account's settings
 
@@ -560,6 +635,40 @@ too.
 | `A cannot send a {kind} to {chat}` | the rule refuses that kind and no other thing | a dropped photo: "Photos are not allowed here" |
 | `A has to wait before the next message in the group {text}` / `A may write again in the group {text}` | `WriteRule::next_at` | the countdown in the Send button's place, and it gone |
 
+## Looking after groups, channels and folders
+
+`scenarios/rooms.feature`, and `ui-only/rooms.feature` for what only the mock
+brings about (badges, more people online). A owns all of it: the network half
+makes `Own group`, `Own forum` and `Own channel` with A's account, titled for
+the run, and takes them down at its end; the mock has the first two made by
+`own_group`, and A makes the channel in the page. B removed by an earlier
+scenario is added again. On Telegram the group is a supergroup, as a small
+one has no tags, log or links that ask.
+
+| Step | Network half | UI half |
+|---|---|---|
+| `A has the group {text} of its own with B in it` / `A has the forum {text} of its own` | `Joining::create_chat` and `add_member` (else `GroupAdmin::create_group`) / `Forums::create_forum` | the mock's `own_group` with `owner: "a"` |
+| `A has the channel {text} of its own` | `Joining::create_chat` | Menu → New channel |
+| `the group {text} has {n} members` | `Members::members` | the Members panel, and the header's words |
+| `B is a member of the group {text}` / `B is an admin of the group {text} called {text}` / `B is not in the group {text}` | B's `Member::role` and `tag` there | B's row in the Members panel |
+| `A makes B an admin of the group {text} called {text}` / `A makes B a plain member of the group {text}` / `A removes B from the group {text}` | `Moderation::set_role`, `set_tag` | "Change B" in the Members panel |
+| `the recent actions in the group {text} name B` | `Moderation::admin_log` | the Recent actions panel |
+| `A puts {text} before the name of the group {text}` / `A takes {text} off the name of the group {text}` | `EditChat::set_title` | Edit group |
+| `B sees {text} before the name of the group {text}` / `B sees the group {text} by its old name` | the title in B's chat list | the open chat's title, and the mock's |
+| `A makes an invite link to the group {text} that asks` / `A ends that invite link of the group {text}` | `InviteLinks::make_link`, `end_link` | the Invite links panel |
+| `B asks to join the group {text} by that link` | B's `Joining::join_by_invite` answers `Requested` | the mock's `ask_to_join` |
+| `B is among those who ask to join the group {text}` / `A lets B into the group {text}` | `InviteLinks::join_asks`, `answer_ask` | the Requests to join panel |
+| `that invite link of the group {text} has ended` | `InviteLinks::invite_links` | the mock's `room` |
+| `A clears the history of the group {text} for everyone` / `neither A nor B has {text} in the group {text}` | `ClearHistory::clear_history`; both accounts' messages | Clear history; the page and B's view |
+| `A makes the topic {text} in the forum {text}` / `A renames the topic {text} in the forum {text} to {text}` / `the forum {text} has the topic {text}` | `Forums::create_topic`, `edit_topic`, `forum_topics` | New topic, "Change topic …" |
+| `A pins the topic {text} in the forum {text}` / `A closes the topic {text} in the forum {text}` / `the topic {text} in the forum {text} is pinned` / `… is closed` | `Forums::set_topic_pinned`, `set_topic_closed` | the topic's panel; the mock's `room` |
+| `A makes the folder {text} with {chat} in it` / `A deletes the folder {text}` | `EditFolders::save_folder`, `delete_folder` | Menu → Folders |
+| `{chat} is in the folder {text}` / `A has no folder {text}` | the row's `folders`, `EditFolders::folder_rules` | the folder's tab |
+| `the group {text} is among the groups A shares with B` | `Related::common_groups` | the Groups in common panel |
+| `A notes {text} about B` / `A deletes the note about B` / `the profile of B has the note {text}` / `the profile of B has no note` | `Related::set_note`, `ChatProfile::note` | the Note panel, B's profile |
+| `the post {text} in the channel {text} says how many saw it` | `Message::views` is above 0 | the mock's `views`, then the count under the post |
+| `A moves {chat} above {chat}` / `{chat} is above {chat}` | `PinChats::order_pinned`; the rows' `order` | "Move up" in the row's menu; the list |
+
 ## Capability tags
 
 The network half runs a scenario or feature tagged `@late` after the others,
@@ -593,6 +702,8 @@ From the vocabulary:
 | `markUnread` | mark a chat unread by hand | `MarkUnread` |
 | `autoDelete` | a chat timer that deletes new messages | `AutoDelete` |
 | `search` | search messages in a chat, across chats, by sender | `Search` |
+| `wholeSearch` | the search asks the network itself, not this device's messages alone | `Search::whole` |
+| `searchOnEnter` | the network is searched on Enter only, not while typing | `Search::on_enter` |
 | `polls` | polls: send, vote, retract | `Polls` |
 | `quizzes` | quizzes: send, answer | `Polls::quizzes` |
 | `closePolls` | the author closes a poll before its time | `Polls::closes` |
@@ -610,6 +721,7 @@ From the vocabulary:
 | `profile` | a chat's shared media, files, voice messages and links | `Profiles` |
 | `profilePhotos` | someone's profile photos (a group's too), large | `ProfilePhotos` |
 | `ownBio` | see and change A's own bio | `OwnBio` |
+| `groupMembers` | who is in a group | `GroupMembers` |
 | `devices` | see where A is logged in, and log a device out | `Devices` |
 | `ownDetails` | see and change A's own name, username, birthday and colour | `OwnProfile` |
 | `privacy` | who may see and reach A | `Privacy` |
@@ -622,6 +734,17 @@ From the vocabulary:
 | `passkeys` | list and remove A's passkeys | `Passkeys` |
 | `chatThemes` | a look both people of a chat see | `ChatThemes` |
 | `carrierTexts` | messages that go through the phone's carrier (SMS, MMS), only once A allows it | `CarrierTexts` |
+| `unseenMentions`, `unseenReactions` | say which messages mention A, or have reactions to A, that A has not seen | `Unseen` |
+| `suggestMentions` | whom "@" may name in a chat | `NamePeople` |
+| `hashtags` | the hashtags A used | `Hashtags` |
+| `whoReacted` | who reacted to a message, and with what | `WhoReacted` |
+| `quickReaction` | the double tap's reaction, kept with the account | `QuickReaction` |
+| `anyReaction` | any emoji as a reaction | `any_reaction` |
+| `streaming` | give a file in pieces, for playing while it comes | `Streaming` |
+| `gifs` | saved GIFs and searching for others | `Gifs` |
+| `quoteReplies` | answer a part of a message | `quotes_parts` |
+| `replyElsewhere` | answer in another chat | `replies_elsewhere` |
+| `simCards` | which of the phone's SIM cards a chat goes by | `SimCards` |
 | `speechToText` | turn a voice or round video message into text on the network's own servers | `SpeechToText` |
 | `stories` | the stories of the people the account sees, watched unseen; reply and react | `Stories` |
 | `posts` | the posts on someone's profile | `Posts` |
@@ -636,12 +759,22 @@ From the vocabulary:
 | `silent` | send without sound | `Network::sends_silently` |
 | `serviceLines` | tell what happened in a chat among its messages | `Network::tells_service` |
 | `ghost` | read, play and type without telling the other side | `Network::ghost` |
+| `hideOnline` | the online status hidden from one person only | `OnlineStatus::hides_online` |
 | `voice` | send voice messages (B sending one needs it too) | `sendable` has `Voice` |
 | `roundVideo` | send round video messages | `sendable` has `VideoNote` |
 | `push` | take a Web Push address and push to it | `Network::pushes` |
 | `deleteChat` | delete a chat (for the other side too where the row says it can), leave a group | `DeleteChats` |
 | `writeRules` | say what this account may write in a chat: nothing, not this kind, slow mode's wait | `WriteRules` |
 | `moderation` | change what others may do in a group or channel: make an admin, limit, remove, slow mode | `Moderation` |
+| `members` | list who is in a group or channel and what they are there | `Members` |
+| `editChat` | change a group's or channel's name | `EditChat` |
+| `inviteLinks` | make, change and end invite links, answer those who ask to join | `InviteLinks` |
+| `clearHistory` | empty a chat, for everyone where it may, or some of its days | `ClearHistory` |
+| `editFolders` | make, change, order, share and delete folders | `EditFolders` |
+| `related` | name the groups shared with someone and channels like this one; keep a note about someone | `Related` |
+| `newChannel` | make a channel | `Joining::makes_channels` |
+| `orderPins` | put pinned chats in another order | `PinChats::orders` |
+| `manageTopics` | rename, close, pin and mute a forum's topics, with an icon | `Forums::manages` |
 | `groupAdmin` | make a group with chosen people, leave it, delete one A owns | `GroupAdmin` |
 | `blocking` | block someone and unblock them (Instagram, Messenger and TikTok do it only in their own apps) | `People::blocks` |
 | `people` | find people, ask to be friends, follow, answer those who ask, a chat with anyone | `People` |
@@ -652,6 +785,7 @@ Also in the vocabulary, for behaviour and for the test environment:
 |---|---|
 | `secondSession` | hold a second session of A at the same time ("A elsewhere") |
 | `loginQr`, `loginCode`, `loginPassword`, `loginWindow`, `loginKeys` | log in that way (`LoginMethod::Qr`, `Phone` then a code, a password after it, `Window`, `Keys`: a pasted session or Slack's keys) |
+| `news` | say that something happened in an account, so an app that stays connected while closed can notify by itself (`Network::news`; WhatsApp, which sends no pushes) |
 | `nativePush` | take an FCM token minted for the network's own sender (`fcm_sender()`), so pushes come through Google's connection instead of a UnifiedPush distributor |
 | `pushContent` | push the message itself, so `pushed()` shows it without connecting |
 | `readPush` | push when a chat is read or a message deleted elsewhere, so notifications come down without a new message |
@@ -661,7 +795,8 @@ Also in the vocabulary, for behaviour and for the test environment:
 | `groups` | group chats with several members |
 | `mentions` | mark a message that mentions A |
 | `requests` | keep a stranger's first message among message requests |
-| `formatting` | bold, spoilers and other formatting in text |
+| `formatting` | bold, italic and other formatting in text |
+| `spoilers` | text hidden until it is tapped |
 | `draftSync` | keep a chat's draft with the network, so A's other devices have it |
 | `largeFiles` | files of 70 MB both ways |
 | `thirdAccount` | the test environment has a third account that has never written to A, to play B as a stranger (message requests) |

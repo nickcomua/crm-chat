@@ -38,6 +38,15 @@ pub struct Made {
     pub of_b: bool,
 }
 
+/// What `ensure_own` makes: all of A's own.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Own {
+    /// A group that can have links, a log and tags, with B in it.
+    Group,
+    Forum,
+    Channel,
+}
+
 /// The groups a network's runs made, by alias; shared by its runs (one per
 /// dialog kind).
 #[derive(Debug, Default)]
@@ -82,6 +91,13 @@ impl Groups {
         self.lock().insert(alias.to_owned(), made);
     }
 
+    /// A made group is called this now.
+    pub fn renamed(&self, alias: &str, title: &str) {
+        if let Some(made) = self.lock().get_mut(alias) {
+            made.title = title.to_owned();
+        }
+    }
+
     /// The scenario left the group it made, and B did too.
     pub fn left(&self, alias: &str) {
         if let Some(made) = self.lock().remove(alias) {
@@ -109,13 +125,7 @@ impl Groups {
             .network
             .group_admin()
             .ok_or_else(|| anyhow!("the network has no groupAdmin"))?;
-        let sweep = {
-            let mut swept = self.swept.lock().unwrap_or_else(|e| e.into_inner());
-            !std::mem::replace(&mut *swept, true)
-        };
-        if sweep {
-            sweep_leftovers(run).await;
-        }
+        self.sweep(run).await;
         let b_user = b_admin
             .own_user_id(&run.b.id)
             .await
@@ -165,6 +175,63 @@ impl Groups {
             listed(run.b.network.as_ref(), &run.b.id, &title).await
         })
         .with_context(|| format!("the made group {title:?} is not listed by both"))?;
+        Ok(made)
+    }
+
+    /// Looks for leftovers of earlier runs, once.
+    async fn sweep(&self, run: &Run) {
+        let sweep = {
+            let mut swept = self.swept.lock().unwrap_or_else(|e| e.into_inner());
+            !std::mem::replace(&mut *swept, true)
+        };
+        if sweep {
+            sweep_leftovers(run).await;
+        }
+    }
+
+    /// Makes a group, forum or channel of A's own, unless made already;
+    /// waits until A lists it. The caller sees to B being in it.
+    pub async fn ensure_own(&self, run: &Run, alias: &str, own: Own) -> Result<Made> {
+        if let Some(made) = self.lock().get(alias).cloned() {
+            return Ok(made);
+        }
+        self.sweep(run).await;
+        let title = title_for(alias, &run.nonce);
+        println!("  A makes {title:?} for {alias:?}");
+        let joining = run.a.joining().filter(|joining| joining.makes_channels());
+        let a_chat = match (own, joining) {
+            (Own::Forum, _) => {
+                run.a
+                    .forums()
+                    .ok_or_else(|| anyhow!("the network has no forums"))?
+                    .create_forum(&run.a_id, &title)
+                    .await?
+            }
+            (_, Some(joining)) => {
+                joining
+                    .create_chat(&run.a_id, &title, "", own == Own::Channel)
+                    .await?
+                    .id
+            }
+            (Own::Channel, None) => return Err(anyhow!("the network makes no channels")),
+            // A network with one kind of group.
+            (Own::Group, None) => return self.ensure(run, alias).await,
+        };
+        let made = Made {
+            title: title.clone(),
+            a_chat,
+            of_b: false,
+        };
+        self.lock().insert(alias.to_owned(), made.clone());
+        eventually!(LISTED, {
+            let rows = run.a.chat_previews(&run.a_id).await?;
+            anyhow::ensure!(
+                rows.iter().any(|row| row.title == title),
+                "A does not list it"
+            );
+            Ok(())
+        })
+        .with_context(|| format!("the made {title:?} is not listed"))?;
         Ok(made)
     }
 
@@ -323,7 +390,8 @@ async fn sweep_leftovers(run: &Run) {
         }
     };
     for row in rows {
-        if row.kind != ChatKind::Group || !is_made_title(&row.title) {
+        let made = matches!(row.kind, ChatKind::Group | ChatKind::Channel);
+        if !made || !is_made_title(&row.title) {
             continue;
         }
         println!("  taking down {:?}, left by an earlier run", row.title);

@@ -14,16 +14,40 @@ export const Schedule = UiSchema.TaggedEnum({
 })
 export type Schedule = typeof Schedule.Type
 
-/** "Send without sound" and "Schedule message". */
+/** A part of a message: its words, and where they start (UTF-16). */
+export const Quote = Schema.Struct({
+  text: Schema.String,
+  position: Schema.Number,
+})
+export type Quote = typeof Quote.Type
+
+/** What becomes of the link's card (crates/core `LinkCard`); what is not
+ *  here is as the network does it. */
+export const LinkChoice = Schema.Struct({
+  off: Schema.optional(Schema.Boolean),
+  large: Schema.optional(Schema.Boolean),
+  above: Schema.optional(Schema.Boolean),
+})
+export type LinkChoice = typeof LinkChoice.Type
+
+/** "Send without sound", "Schedule message", and what of a message, or a
+ *  message of which other chat, is answered (replying.ts). */
 export const SendOptions = Schema.Struct({
   silent: Schema.optional(Schema.Boolean),
   schedule: Schema.optional(Schedule),
+  quote: Schema.optional(Quote),
+  replyChat: Schema.optional(Schema.String),
+  link: Schema.optional(LinkChoice),
+  // An animation that plays when it arrives, by its id.
+  effect: Schema.optional(Schema.String),
 })
 export type SendOptions = typeof SendOptions.Type
 
 /** The options as crates/telegram's `SendOptions` reads them. */
 export const sendOptionsArg = (options: SendOptions) => ({
   silent: options.silent === true,
+  ...(options.link === undefined ? {} : { link: options.link }),
+  ...(options.effect === undefined ? {} : { effect: options.effect }),
   ...(options.schedule === undefined
     ? {}
     : {
@@ -32,6 +56,8 @@ export const sendOptionsArg = (options: SendOptions) => ({
             ? { _tag: 'At', date: options.schedule.date }
             : { _tag: 'WhenOnline' },
       }),
+  ...(options.quote === undefined ? {} : { quote: options.quote }),
+  ...(options.replyChat === undefined ? {} : { replyChat: options.replyChat }),
 })
 
 /** Telegram takes a scheduled time at most this far ahead. */

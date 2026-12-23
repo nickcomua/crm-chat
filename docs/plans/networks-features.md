@@ -67,6 +67,7 @@ only the next login shows. Every "yes" in its rows is *unverified* until then
 | Google Messages | groupAdmin | yes, *unverified*: a group of two or more people, RCS where the phone says all of them have it, else MMS. Only an RCS group can be left; an MMS group can be muted or deleted here. Adding and removing people and renaming: later (the contract has no calls for them) |
 | Google Messages | people | yes, *unverified*: the phone's contacts by name or number, any typed number, who a conversation is with, their chat (nothing is sent by opening it), block (action 7) and unblock (action 2), from an existing conversation only |
 | Google Messages | carrierTexts | yes, *unverified*: "Allow SMS and MMS", off at first; until then RCS only, and an SMS chat shows why it has no message field ([new-networks.md](new-networks.md)) |
+| Google Messages | simCards | yes, *unverified*: where the phone has two or more SIM cards, a chat names its own above the message field and another can be taken for it; an RCS group stays with its number ([new-networks.md](new-networks.md)) |
 | Google Messages | matchContacts | no: every number can be written to |
 | Google Messages | profilePhotos | yes, *unverified*: the picture the phone's contact has (one) |
 | Google Messages | stories, posts, presence, polls | no: SMS/RCS through the phone have none |
@@ -182,6 +183,27 @@ call whose shape itself comes from no client's own code here.
 A new bio is checked against the network's length before it is sent, and is
 refused, never cut. `Profiles::set_description` (Telegram, WhatsApp and the
 mock) is for the shared scenario; the page does not offer it.
+
+## Who is in a group (`groupMembers`, 2026-12-22)
+
+A group's profile opens on its Members tab (`web/src/membersView.ts`); a tap
+on someone opens the private chat with them. On the mock and against made-up
+answers only: no live run has asked for a group's members yet.
+
+| Network | Where they come from | Owner and admins |
+|---|---|---|
+| Telegram | `getBasicGroupFullInfo`, or `getSupergroupMembers` 100 at a time; a group that hides its members says so | yes |
+| WhatsApp | the group's metadata, as for its description, kept a minute. No photos: WhatsApp would have to be asked about each person | yes |
+| Signal | the group as this device keeps it | admins; Signal has no owner |
+| Discord | a group DM's people, kept up by `CHANNEL_RECIPIENT_ADD` and `_REMOVE`. A server's members are not given to a client that is no bot | its owner |
+| Slack | `conversations.members`, 100 at a time | no: Slack says it of the workspace, not of a channel |
+| Instagram | the inbox's own list of the group | not in the inbox |
+| Messenger | the mailbox's participants. Someone leaving (`removeParticipantFromThread`) is *unverified* | not read |
+| LinkedIn | the conversation's participants as last listed | no |
+| X | the conversation, asked for again; of an X Chat only chat, as last listed | not read |
+| TikTok | the inbox's first page of participants (offline only: no live runs) | not read: what its `role` numbers mean is not known |
+| Google Chat | not yet: the shape of the answer cannot be checked without a live account | |
+| Google Messages | not yet | |
 
 ## The same on every network (the app's own)
 
@@ -399,7 +421,7 @@ accounts A and B only, each check once:
 | Messenger | archive | yes: task 146 (`remove_type` 1) and task 242 to take it back, for both kinds of chat |
 | Messenger | mute | yes: task 144, muted for good or unmuted, for both kinds of chat |
 | Messenger | markUnread | yes: task 49 sets the read mark before the newest message; task 21 marks read |
-| Messenger | typing | yes for normal chats: fire-and-forget task 3. In encrypted chats it is a no-op: there typing goes over the encrypted protocol, which this client does not send yet |
+| Messenger | typing | yes for normal chats: fire-and-forget task 3. In encrypted chats it goes over the encrypted protocol, both ways (`<chatstate>` with `composing` or `paused`). Its server tells a device who is typing only after the device said it is in use (`<presence type="available"/>`), which the app says while it is on screen and not in ghost mode: so in ghost mode, or in the background, nobody's typing shows. Tried live between the test accounts (2026-12-23): nothing came before that, everything after |
 | Messenger | edit | yes: in normal chats task 742 (at most 5 edits within 15 minutes); in encrypted dialogs an encrypted edit message (`EditMessage` keyed to the account's own message, the stanza marked `edit="1"`), within 15 minutes. Checked live from the spare account: the other side's client got the new words. Encrypted groups: no, this client does not send to them yet |
 | Messenger | delete | yes: unsend for everyone, as the web client offers: task 33 in normal chats; in encrypted dialogs an encrypted revoke (application data, the stanza marked `edit="7"`), for the account's own messages kept on this device. Checked live from the spare account: the other side's client marked it unsent. Encrypted groups: no, as for edit |
 | Messenger | requests | yes: the pending and "other" folders; accepting is task 66, turning down is task 146 (`remove_type` 2) |

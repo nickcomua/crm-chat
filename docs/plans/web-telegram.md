@@ -36,6 +36,8 @@ Sending a file streams it to the client first, 2 MiB at a time, in every shell (
 
 A sent file shows in its chat at once, before any of this (`web/src/outgoing.ts`): the page's own message, on every network, which the network's takes the place of. One that fails stays, and can be sent again or removed; one the app closed on is marked failed at the next start, unless the chat has it after all (`web/src/outgoingKept.ts`).
 
+A text empties the message field at once, so it is kept on this device until the client has answered for it (`web/src/unsentTexts.ts`). A desktop app that closes first waits, for 3 s at most, until the networks have what was just said (`dispatch::handed_over`). What is still kept at the next start is looked for in its chat, or among its scheduled messages, and comes back to the message field if it is not there; the page says so.
+
 Sending media: the picked file shows in the thread at once (an object URL of the file), with an upload spinner until Telegram confirms it; videos, round videos and GIFs go up with a JPEG thumbnail the page draws from a frame, as Telegram clients do, so they do not show as empty boxes. The live test's helper closes TDLib and ends with `_exit`: TDLib's scheduler threads still flushing SQLite during normal exit handlers aborted it in about one run in three.
 
 Transfer progress: TDLib's `updateFile` steps are forwarded as `Progress` live events, coalesced to the newest per file. Uploading media shows a ring that fills with a percentage until Telegram confirms the message; a video loading in the viewer shows the same ring over its blurred preview at full size; documents show "1.2 MB / 5.4 MB".
@@ -63,3 +65,13 @@ Notifications while the tab is closed: Web Push, `web-push.md`.
 Only what has to differ does. The browser keeps the session in OPFS, the apps in their TDLib directory; the store check reads whichever the shell uses (on Android with `run-as`, which Waydroid refuses, so there the reload and restart checks alone show the session was stored). A reopen is a new browser process on the same profile, or the app started again on the same data. Downloads come from DevTools' download events in the browser and from the app's download directory on the desktop. Page errors come from DevTools' events in the browser, its workers' too; on the desktop the driver injects a script into the page that collects them, and it sees only what happens after it is injected. The paper-clip check confirms in the page that a click on it reaches the multiple-file input, without opening a file picker that neither automation could close.
 
 `CRM_CHAT_PROFILE` keeps the browser profile or the app's data between media runs, so a run skips the QR login. `CRM_CHAT_HEADED=1` shows the browser; `CRM_CHAT_WEBDRIVER_LOG=1` prints WebKitWebDriver's and the app's output.
+
+## A video plays while it downloads
+
+On a network with the `streaming` capability (`crates/network/src/chat_view.rs`, `file_piece`), a video opened in the viewer plays at once. The page asks for its address (`playableUrl` in `web/src/telegram.ts`), and each shell answers a player's ranges in its own way:
+
+- Linux app: the app's own server, `http://127.0.0.1:<port>/<secret>/play/…` (`desktop/src/media_stream.rs`). A player that is gone ends the wait for its next piece.
+- Android app: the `tdfile:` protocol, `http://tdfile.localhost/play/…` (`files::coming`), at most 512 KB an answer; the WebView asks on from there.
+- Website: a service worker (`web/src/mediaWorker.ts`, built as `media-sw.js`, scope the whole site) that answers only addresses under `stream/`. It has no Telegram client, so it asks the page that plays (`web/src/webStream.ts`), and the page asks for `file_piece`. It is registered when a video is first played. Without service workers the page waits for the whole file, as before.
+
+TDLib fetches at most 16 MB past the place played, so a video closed early is not downloaded whole. Saving one still fetches all of it.

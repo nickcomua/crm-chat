@@ -220,6 +220,7 @@ async fn pass(
         .after(|_, _, _, _, world| {
             Box::pin(async {
                 let Some(world) = world else { return };
+                steps::a::shows_b_again(world).await;
                 if world.network_lost {
                     let _ = world.a.lose_network(&world.aid, false).await;
                     let _ = world.a.network_changed(&world.aid).await;
@@ -359,6 +360,15 @@ pub async fn prepare(entry: &Entry, root: &Path) -> Result<Vec<Arc<Run>>> {
     } else {
         config
     };
+    // Where people are named by their number (WhatsApp), A's is A's handle.
+    let mut config = config;
+    if config.mention.is_empty() && a.mentions() {
+        let accounts = a.restore().await?;
+        let own = accounts.iter().find(|account| account.id == a_id);
+        if let Some(number) = own.and_then(|account| account.handle.strip_prefix('+')) {
+            config.mention = format!("@{number}");
+        }
+    }
     let elsewhere_id = match &elsewhere {
         Some(n) => Some(account_id(n.as_ref(), &config, "elsewhere").await?),
         None => None,

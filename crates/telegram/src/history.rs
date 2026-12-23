@@ -353,6 +353,26 @@ impl Seen {
         changes
     }
 
+    /// Forgets a chat's remembered messages of the dates `goes` takes: what
+    /// the person deletes on purpose is not kept.
+    pub fn forget(&mut self, client_id: i32, chat_id: i64, goes: impl Fn(i32) -> bool) {
+        let buffer = self.buffer(client_id);
+        let gone: Vec<At> = buffer
+            .messages
+            .iter()
+            .filter(|(at, message)| at.0 == chat_id && goes(message.date))
+            .map(|(at, _)| *at)
+            .collect();
+        for at in gone {
+            if let Some(message) = buffer.messages.remove(&at) {
+                buffer.unindex(at, &message);
+                buffer.order.retain(|known| *known != at);
+                buffer.forgotten.push(at);
+                buffer.dirty.insert(chat_id);
+            }
+        }
+    }
+
     /// Puts messages read from the saved buffer behind the ones remembered
     /// since; the oldest past the limit are forgotten.
     /// Returns the deletes reported early, now applied, and the earlier texts
@@ -1128,6 +1148,50 @@ mod tests {
         assert_eq!(seen.buffers[&1].forgotten, [(7, 21)]);
     }
 
+    /// TDLib gives a service message the chat's timer too, and drops it like
+    /// any other: the line goes, and nothing is kept or marked.
+    #[test]
+    fn a_grey_line_whose_timer_ran_out_goes_unmarked() {
+        let sent = |id: i64, content: serde_json::Value| {
+            let message = serde_json::from_value(serde_json::json!({
+                "@type": "message", "id": id, "chat_id": 7,
+                "sender_id": {"@type": "messageSenderUser", "user_id": 42},
+                "is_outgoing": false, "is_pinned": false, "is_from_offline": false,
+                "can_be_saved": true, "has_timestamped_media": false,
+                "is_channel_post": false, "is_paid_star_suggested_post": false,
+                "is_paid_gram_suggested_post": false, "contains_unread_mention": false,
+                "contains_unread_poll_votes": false, "date": 1_700_000_000, "edit_date": 0,
+                "unread_reactions": [], "self_destruct_in": 0.0, "auto_delete_in": 0.5,
+                "via_bot_user_id": 0, "sender_business_bot_user_id": 0,
+                "sender_boost_count": 0, "sender_tag": "", "paid_message_star_count": 0,
+                "author_signature": "", "media_album_id": "0", "effect_id": "0",
+                "summary_language_code": "", "content": content,
+                "ephemeral_message_id": 0, "chat_instance": "0"
+            }));
+            crate::message_from_td(message.expect("TDLib message"))
+        };
+        let line = sent(
+            10,
+            serde_json::json!({"@type": "messageChatSetMessageAutoDeleteTime",
+                "message_auto_delete_time": 86_400, "from_user_id": 0}),
+        );
+        let text = sent(
+            11,
+            serde_json::json!({"@type": "messageText",
+                "text": {"@type": "formattedText", "text": "hi", "entities": []}}),
+        );
+        assert!(line.service.is_some() && line.expires.is_some());
+        let mut seen = Seen::default();
+        seen.restore(1, Vec::new());
+        seen.remember(1, 7, &line);
+        seen.remember(1, 7, &text);
+        let kept = seen.deleted(1, 7, &[10, 11]);
+        let [Change::Deleted { message, .. }] = kept.as_slice() else {
+            panic!("only the text is kept: {kept:?}");
+        };
+        assert!(message.id == "11" && message.expired);
+    }
+
     #[test]
     fn a_file_with_a_timer_is_asked_to_download() {
         let fetched = |expires: Option<i32>, large: bool| {
@@ -1266,6 +1330,7 @@ mod tests {
                     text: "the question".into(),
                     chat_id: String::new(),
                     sender: "Ann".into(),
+                    quoted: false,
                 }),
                 ..message("10", "the answer", false)
             };
