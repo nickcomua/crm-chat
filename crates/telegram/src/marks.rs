@@ -134,7 +134,7 @@ mod tests {
     #[test]
     fn underline_and_quotes_are_read_from_their_marks() {
         // As TDLib leaves it once its own marks are read ("😀" is two units).
-        let parsed = text("😀 <u>under</u> bold", &[(15, 4, TextEntityType::Bold)]);
+        let parsed = text("😀 <u>under</u> bold", &[(16, 4, TextEntityType::Bold)]);
         assert_eq!(
             read(parsed),
             text(

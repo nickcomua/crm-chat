@@ -210,7 +210,7 @@ mod tests {
     fn full() -> Map<String, Value> {
         let args = serde_json::json!({
             "id": "a", "chatId": "a:1", "messageId": "1", "kind": "mention",
-            "query": "", "user": "u", "role": {"_tag": "Member"}, "refused": [], "seconds": 0, "prefix": "", "emoji": "👍", "fileId": 1,
+            "query": "", "user": "u", "role": {"_tag": "Member"}, "refused": [], "seconds": 0, "prefix": "", "emoji": "👍", "fileId": 1, "offset": 0, "length": 1,
             "gif": {"id": "1", "fileId": 1, "mime": "video/mp4", "width": 1, "height": 1},
         });
         args.as_object().expect("an object").clone()

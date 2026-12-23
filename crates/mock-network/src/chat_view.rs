@@ -379,9 +379,9 @@ impl Streaming for MockNetwork {
         offset: u64,
         length: u64,
     ) -> Result<FilePiece> {
-        let (path, wait) = self.read(|state| {
+        let (path, wait) = self.read(|state| -> Result<(std::path::PathBuf, u64)> {
             Self::signed_in(state, id)?;
-            Result::Ok((state.file_path(file_id)?, state.world.settings.piece_ms))
+            Ok((state.file_path(file_id)?, state.world.settings.piece_ms))
         })?;
         if wait > 0 {
             tokio::time::sleep(std::time::Duration::from_millis(wait)).await;

@@ -164,7 +164,7 @@ pub const PAST_THE_END: u64 = i64::MAX as u64;
 const COMING_CHUNK: u64 = 512 * 1024;
 
 /// What a `tdfile:` URL asks for.
-#[derive(Debug, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Wanted {
     pub account: String,
     pub file_id: i32,

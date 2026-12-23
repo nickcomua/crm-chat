@@ -612,7 +612,8 @@ mod tests {
                 "groupAdmin",
                 "people",
                 "profilePhotos",
-                "ownBio"
+                "ownBio",
+                "anyReaction"
             ]
         );
         for name in [
