@@ -23,6 +23,7 @@ const FEATURES: Features = Features {
     upload_limit: Some(1_000_000),
     markup: Markup::Signal,
     mentions: true,
+    album: 4,
     edit: true,
     delete: Some(DeleteScope::Everyone),
     typing: true,
@@ -446,6 +447,7 @@ impl Client for FakeClient {
             size: file.bytes.len() as i64,
             waveform: file.waveform.clone(),
         });
+        let more: Vec<_> = out.more.iter().map(|file| file.name.clone()).collect();
         let bytes = out.file.map(|file| file.bytes);
         if let Some(bytes) = &bytes {
             self.server.world().files.insert(id.clone(), bytes.clone());
@@ -462,13 +464,21 @@ impl Client for FakeClient {
                 sender: to.sender.clone(),
                 text: to.summary(),
             }),
+            album: (!more.is_empty()).then(|| id.clone()),
             ..Message::default()
         };
         self.server.publish(
             self.hub.me(),
             &self.theirs(&out.chat),
-            Wire::Message(Box::new(message), bytes),
+            Wire::Message(Box::new(message.clone()), bytes),
         );
+        // Only their names travel here.
+        for (index, name) in more.into_iter().enumerate() {
+            let media = message.media.clone().map(|media| Media { name, ..media });
+            let part = message.part(index + 1, media);
+            let wire = Wire::Message(Box::new(part), None);
+            self.server.publish(self.hub.me(), &self.theirs(&out.chat), wire);
+        }
         Ok(Sent {
             id,
             at,

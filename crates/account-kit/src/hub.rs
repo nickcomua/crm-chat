@@ -667,6 +667,7 @@ impl Hub {
             id: message.id.clone(),
             text: message.text.clone(),
             entities: message.entities.clone(),
+            album: message.album.clone(),
             outgoing: message.outgoing,
             date: i32::try_from(message.at / 1000).unwrap_or(0),
             media: message

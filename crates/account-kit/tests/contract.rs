@@ -8,7 +8,7 @@ use std::time::Duration;
 
 use crm_chat_account_kit::fake::{Server, ACTION_PAGE};
 use crm_chat_core::{
-    Activity, AuthStep, ChatPreview, Connection, LiveEvent, MediaKind, Message, Receipt,
+    Activity, AuthStep, ChatPreview, Connection, LiveEvent, MediaKind, Message, Receipt, Upload,
     EntityKind, SendOptions, Sending, SharedKind,
 };
 use crm_chat_network::peer::{AccountPeer, Conversation, Peer, PeerMedia};
@@ -206,6 +206,42 @@ async fn a_mention_is_counted_until_the_group_is_read() {
     let ids: Vec<_> = all.into_iter().map(|message| message.id).collect();
     pair.a.mark_read("a", "a:g", &ids).await.expect("read");
     row_until(&pair, "a:g", |row| (row.unread, row.mentions) == (0, 0)).await;
+}
+
+#[tokio::test]
+async fn an_album_is_one_message_of_several_rows() {
+    let pair = pair().await;
+    let upload = |name: &str, caption: &str| -> Upload {
+        let upload = serde_json::json!({ "kind": "photo", "name": name, "data": "AQID", "caption": caption });
+        serde_json::from_value(upload).expect("an upload")
+    };
+    let album = || vec![upload("1.jpg", ""), upload("2.jpg", "**both**"), upload("3.jpg", "")];
+    let albums = pair.a.albums().expect("albums");
+    let together = |rows: &[Message]| {
+        let id = Some(rows[0].id.clone());
+        assert!(rows.len() == 3 && rows.iter().all(|row| row.album == id), "{rows:?}");
+        let texts: Vec<_> = rows.iter().map(|row| row.text.clone()).collect();
+        assert_eq!(texts, ["both", "", ""]);
+    };
+    together(&albums.send_album("a", "a:b", album()).await.expect("sent"));
+    let seen = pair.b_until(|all| all.len() == 3).await;
+    together(&seen);
+    let rows = pair.b.network().chat_previews("b").await.expect("rows");
+    let row = rows.iter().find(|row| row.id == "b:a").expect("the chat");
+    assert_eq!(row.unread, 1);
+    // It fails whole, and goes again whole.
+    pair.server.refuse(true);
+    let failed = albums.send_album("a", "a:b", album()).await.expect("kept");
+    assert!(failed.iter().all(|row| matches!(row.sending, Some(Sending::Failed { .. }))));
+    pair.server.refuse(false);
+    let resend = pair.a.resending().expect("resends");
+    resend.resend("a", "a:b", &[failed[1].id.clone()]).await.expect("again");
+    pair.b_until(|all| all.len() == 6).await;
+    let all = pair.until(|all| all.len() == 6).await;
+    assert!(all.iter().all(|row| row.sending.is_none()));
+    together(&all[3..]);
+    let many = (0..5).map(|_| upload("1.jpg", "")).collect();
+    assert!(albums.send_album("a", "a:b", many).await.is_err());
 }
 
 #[tokio::test]

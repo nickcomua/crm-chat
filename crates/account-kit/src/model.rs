@@ -123,6 +123,11 @@ pub struct Message {
     pub entities: Vec<Entity>,
     #[serde(default)]
     pub media: Option<Media>,
+    /// The message of several files this row is one of: the id of the first,
+    /// which has the text; the others' are [`part_id`]s of it. Together they
+    /// count as one message.
+    #[serde(default)]
+    pub album: Option<String>,
     /// Its media was sent to be seen once. It is kept and shown as any other,
     /// with a mark: what was sent to the person is theirs.
     #[serde(default)]
@@ -215,7 +220,28 @@ pub fn media_label(kind: MediaKind) -> &'static str {
     }
 }
 
+/// The id of the row for a message's file `index`, the first being 0.
+pub fn part_id(id: &str, index: usize) -> String {
+    if index == 0 {
+        id.to_owned()
+    } else {
+        format!("{id}/{}", index + 1)
+    }
+}
+
 impl Message {
+    /// The row for another file of this message.
+    pub fn part(&self, index: usize, media: Option<Media>) -> Self {
+        Self {
+            id: part_id(&self.id, index),
+            text: String::new(),
+            entities: Vec::new(),
+            reply: None,
+            media,
+            ..self.clone()
+        }
+    }
+
     pub fn mentions(&self, person: &str) -> bool {
         self.entities.iter().any(|entity| {
             matches!(&entity.kind, EntityKind::MentionName { user_id } if user_id == person)

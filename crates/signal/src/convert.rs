@@ -516,20 +516,14 @@ pub fn with_files(hub: &Hub, message: Message, files: &[Attached]) -> Result<Vec
     let Some((first, rest)) = files.split_first() else {
         return Ok(vec![message]);
     };
-    let mut messages = Vec::with_capacity(files.len());
-    for (index, file) in rest.iter().enumerate() {
-        messages.push(Message {
-            id: format!("{}/{}", message.id, index + 2),
-            text: String::new(),
-            entities: Vec::new(),
-            reply: None,
-            media: Some(media(hub, &file.pointer, file.kind)?),
-            ..message.clone()
-        });
-    }
     let mut message = message;
     message.media = Some(media(hub, &first.pointer, first.kind)?);
-    messages.insert(0, message);
+    message.album = (!rest.is_empty()).then(|| message.id.clone());
+    let mut messages = vec![message];
+    for (index, file) in rest.iter().enumerate() {
+        let media = media(hub, &file.pointer, file.kind)?;
+        messages.push(messages[0].part(index + 1, Some(media)));
+    }
     Ok(messages)
 }
 

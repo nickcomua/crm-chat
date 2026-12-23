@@ -6,7 +6,7 @@ use crm_chat_core::{
     MediaKind, Message, MessageActions, PushAddress, SendOptions, Sender, Upload,
 };
 use crm_chat_network::{
-    async_trait, Archive, CarrierTexts, DeleteChats, Deletes, Edits, Error, GroupAdmin, Jump, LoginInput,
+    async_trait, Albums, Archive, CarrierTexts, DeleteChats, Deletes, Edits, Error, GroupAdmin, Jump, LoginInput,
     LoginKind, LoginMethod, LoginPage, MarkUnread, Markup, MatchContacts, Mute, Network, OwnBio, OwnPhotos,
     People, PinChats, Posts, ProfilePhotos, Profiles, Requests, Resend, Result, Search, SimCards, Stories,
     Typing, WindowLogin,
@@ -242,6 +242,10 @@ impl<P: Protocol> Network for Accounts<P> {
         self.protocol.features().edit.then_some(self as _)
     }
 
+    fn albums(&self) -> Option<&dyn Albums> {
+        (self.protocol.features().album > 0).then_some(self as _)
+    }
+
     fn deletes(&self) -> Option<&dyn Deletes> {
         self.protocol.features().delete.map(|_| self as _)
     }
@@ -341,6 +345,21 @@ impl<P: Protocol> Edits for Accounts<P> {
         text: &str,
     ) -> Result<Message> {
         Accounts::edit_message(self, id, chat_id, message, text).await
+    }
+}
+
+#[async_trait]
+impl<P: Protocol> Albums for Accounts<P> {
+    async fn send_album(
+        &self,
+        id: &str,
+        chat_id: &str,
+        uploads: Vec<Upload>,
+    ) -> Result<Vec<Message>> {
+        if uploads.iter().any(|one| one.options.schedule.is_some()) {
+            return Err(Error::unsupported(crm_chat_network::vocabulary::SCHEDULED));
+        }
+        Accounts::send_album(self, id, chat_id, uploads).await
     }
 }
 

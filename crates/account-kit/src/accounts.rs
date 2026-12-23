@@ -17,7 +17,7 @@ use tokio::task::JoinHandle;
 use crate::files::{self, failed, BASE64};
 use crate::guard::Guard;
 use crate::hub::Hub;
-use crate::model::{Chat, Media, Message, Reply};
+use crate::model::{part_id, Chat, Media, Message, Reply};
 use crate::protocol::{
     Client, DeleteScope, End, Identity, LoginDesk, OutFile, Outgoing, Protocol, Sent, Shown,
 };
@@ -788,42 +788,45 @@ impl<P: Protocol> Accounts<P> {
             .collect()
     }
 
-    /// Sends `outgoing`, whose row (`message`) is already kept as pending.
+    /// Sends `outgoing`, whose rows (`messages`: one, or an album's, in
+    /// order) are already kept as pending.
     async fn deliver(
         &self,
         live: &Live,
-        mut message: Message,
+        messages: Vec<Message>,
         outgoing: Outgoing,
-    ) -> Result<core::Message> {
-        let old = message.id.clone();
-        let chat = message.chat.clone();
-        match live.client.send(outgoing).await {
-            Ok(Sent {
-                id,
-                at,
-                pending,
-                extra,
-            }) => {
-                // The network's own copy may have come in first.
-                if let Some(arrived) = live.hub.find_message(&chat, &id)? {
-                    return live.hub.replaced(&chat, &old, &arrived);
+    ) -> Result<Vec<core::Message>> {
+        let hub = &live.hub;
+        let sent = live.client.send(outgoing).await;
+        let mut shown = Vec::with_capacity(messages.len());
+        for (index, mut message) in messages.into_iter().enumerate() {
+            let old = message.id.clone();
+            let chat = message.chat.clone();
+            match &sent {
+                Ok(sent) => {
+                    message.id = part_id(&sent.id, index);
+                    // The network's own copy may have come in first.
+                    if let Some(arrived) = hub.find_message(&chat, &message.id)? {
+                        shown.push(hub.replaced(&chat, &old, &arrived)?);
+                        continue;
+                    }
+                    message.at = sent.at;
+                    message.extra = sent.extra.clone();
+                    message.album = message.album.map(|_| sent.id.clone());
+                    message.sending = sent.pending.then_some(Sending::Pending);
+                    hub.message(message.clone(), Some(&old))?;
                 }
-                message.id = id;
-                message.at = at;
-                message.extra = extra;
-                message.sending = pending.then_some(Sending::Pending);
-                live.hub.message(message.clone(), Some(&old))?;
+                Err(error) => {
+                    message.sending = Some(Sending::Failed {
+                        error: error.to_string(),
+                        retry: true,
+                    });
+                    hub.failed(&chat, &old, error.text(), true)?;
+                }
             }
-            Err(error) => {
-                message.sending = Some(Sending::Failed {
-                    error: error.to_string(),
-                    retry: true,
-                });
-                live.hub.failed(&chat, &old, error.text(), true)?;
-            }
+            shown.push(hub.shown(&hub.state(), &message)?);
         }
-        let state = live.hub.state();
-        live.hub.shown(&state, &message)
+        Ok(shown)
     }
 
     /// The people of a chat this device has names for.
@@ -867,14 +870,17 @@ impl<P: Protocol> Accounts<P> {
         Ok((text, entities))
     }
 
+    /// Sends one message: a text, a file with its caption, or an album,
+    /// which has a row for each of its files. Answers the rows.
     async fn send(
         &self,
         live: &Live,
         chat: &str,
         text: &str,
         reply_to: Option<&str>,
-        file: Option<OutFile>,
-    ) -> Result<core::Message> {
+        files: Vec<OutFile>,
+    ) -> Result<Vec<core::Message>> {
+        let (text, entities) = self.typed(live, chat, text).await?;
         let mut row = live
             .hub
             .find_chat(chat)?
@@ -886,16 +892,11 @@ impl<P: Protocol> Accounts<P> {
         if reply.as_ref().is_some_and(|m| m.sending.is_some()) {
             return Err(Error::new("That message has not been sent yet"));
         }
-        let (text, entities) = self.typed(live, chat, text).await?;
         let now = std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
             .map_or(0, |d| i64::try_from(d.as_millis()).unwrap_or(0));
         let local = format!("local-{}", files::random_hex(16));
-        let media = file
-            .as_ref()
-            .map(|file| keep_sent(&live.hub, &local, file))
-            .transpose()?;
-        let message = Message {
+        let mut messages = vec![Message {
             id: local.clone(),
             chat: chat.to_owned(),
             // Never above a message already there, whatever the clocks say.
@@ -904,34 +905,46 @@ impl<P: Protocol> Accounts<P> {
             sender: live.hub.me().to_owned(),
             text: text.clone(),
             entities: entities.clone(),
-            media,
             reply: reply.as_ref().map(|to| Reply {
                 id: to.id.clone(),
                 sender: to.sender.clone(),
                 text: to.summary(),
             }),
+            album: (files.len() > 1).then(|| local.clone()),
             sending: Some(Sending::Pending),
             ..Message::default()
-        };
+        }];
+        for (index, file) in files.iter().enumerate() {
+            let media = Some(keep_sent(&live.hub, &part_id(&local, index), file)?);
+            if index == 0 {
+                messages[0].media = media;
+            } else {
+                messages.push(messages[0].part(index, media));
+            }
+        }
         {
             let mut state = live.hub.state();
             row.draft.clear();
             row.quiet = false;
-            row.read_in = row.read_in.max(message.at);
+            row.read_in = row.read_in.max(messages[0].at);
             row.unread = 0;
             state.store.put_chat(&row)?;
-            state.store.put_message(&message)?;
+            for message in &messages {
+                state.store.put_message(message)?;
+            }
             live.hub.refresh(&mut state, chat)?;
         }
+        let mut files = files.into_iter();
         let outgoing = Outgoing {
             chat: chat.to_owned(),
             local,
             text,
             entities,
             reply,
-            file,
+            file: files.next(),
+            more: files.collect(),
         };
-        self.deliver(live, message, outgoing).await
+        self.deliver(live, messages, outgoing).await
     }
 
     pub async fn send_message(
@@ -946,8 +959,9 @@ impl<P: Protocol> Accounts<P> {
         if text.is_empty() {
             return Err(Error::new("There is nothing to send"));
         }
-        self.send(&live, local(id, chat_id)?, text, reply_to, None)
+        self.send(&live, local(id, chat_id)?, text, reply_to, Vec::new())
             .await
+            .and_then(first)
     }
 
     pub async fn send_media(
@@ -965,7 +979,35 @@ impl<P: Protocol> Accounts<P> {
         let caption = upload.caption.clone();
         let reply_to = upload.reply_to.clone();
         let file = self.out_file(&live, upload)?;
-        self.send(&live, chat, caption.trim(), reply_to.as_deref(), Some(file))
+        self.send(&live, chat, caption.trim(), reply_to.as_deref(), vec![file])
+            .await
+            .and_then(first)
+    }
+
+    /// Several files as one message, under the first one's caption.
+    pub async fn send_album(
+        &self,
+        id: &str,
+        chat_id: &str,
+        uploads: Vec<Upload>,
+    ) -> Result<Vec<core::Message>> {
+        let live = self.live(id)?;
+        let chat = local(id, chat_id)?;
+        let features = self.protocol.features();
+        if uploads.is_empty() || uploads.len() > features.album {
+            return Err(Error::new("This many files cannot be sent together here"));
+        }
+        if uploads.iter().any(|one| !features.sendable.contains(&one.kind)) {
+            return Err(Error::new("This kind of file cannot be sent here"));
+        }
+        let captioned = uploads.iter().find(|one| !one.caption.trim().is_empty());
+        let caption = captioned.map_or_else(String::new, |one| one.caption.trim().to_owned());
+        let reply_to = uploads[0].reply_to.clone();
+        let mut files = Vec::with_capacity(uploads.len());
+        for upload in uploads {
+            files.push(self.out_file(&live, upload)?);
+        }
+        self.send(&live, chat, &caption, reply_to.as_deref(), files)
             .await
     }
 
@@ -1017,47 +1059,59 @@ impl<P: Protocol> Accounts<P> {
     pub async fn resend(&self, id: &str, chat_id: &str, message_ids: &[String]) -> Result<()> {
         let live = self.live(id)?;
         let chat = local(id, chat_id)?;
-        for mut message in Self::wanted(&live, chat, message_ids)? {
-            if !message.failed() {
+        let mut again: Vec<Vec<Message>> = Vec::new();
+        for message in Self::wanted(&live, chat, message_ids)? {
+            let taken = again.iter().flatten().any(|known| known.id == message.id);
+            if !message.failed() || taken {
                 continue;
             }
-            let file = match &message.media {
-                None => None,
-                Some(media) => {
-                    let path = self.path_of(&live, media.file).await?;
-                    Some(OutFile {
-                        kind: media.kind,
-                        name: media.name.clone(),
-                        mime: media.mime.clone(),
-                        bytes: std::fs::read(path)
-                            .map_err(|error| failed("The file could not be read", error))?,
-                        width: media.width,
-                        height: media.height,
-                        duration: media.duration,
-                        waveform: media.waveform.clone(),
-                        thumb: None,
-                    })
+            // An album goes whole.
+            again.push(match &message.album {
+                None => vec![message],
+                Some(album) => live.hub.state().store.album(chat, album)?,
+            });
+        }
+        for mut messages in again {
+            let mut files = Vec::new();
+            for media in messages.iter().filter_map(|message| message.media.as_ref()) {
+                let path = self.path_of(&live, media.file).await?;
+                files.push(OutFile {
+                    kind: media.kind,
+                    name: media.name.clone(),
+                    mime: media.mime.clone(),
+                    bytes: std::fs::read(path)
+                        .map_err(|error| failed("The file could not be read", error))?,
+                    width: media.width,
+                    height: media.height,
+                    duration: media.duration,
+                    waveform: media.waveform.clone(),
+                    thumb: None,
+                });
+            }
+            let mut files = files.into_iter();
+            {
+                let mut state = live.hub.state();
+                for message in &mut messages {
+                    message.sending = Some(Sending::Pending);
+                    state.store.put_message(message)?;
                 }
-            };
-            let reply = match &message.reply {
+                live.hub.refresh(&mut state, chat)?;
+            }
+            let first = &messages[0];
+            let reply = match &first.reply {
                 Some(reply) => live.hub.find_message(chat, &reply.id)?,
                 None => None,
             };
-            message.sending = Some(Sending::Pending);
-            {
-                let mut state = live.hub.state();
-                state.store.put_message(&message)?;
-                live.hub.refresh(&mut state, chat)?;
-            }
             let outgoing = Outgoing {
                 chat: chat.to_owned(),
-                local: message.id.clone(),
-                text: message.text.clone(),
-                entities: message.entities.clone(),
+                local: first.id.clone(),
+                text: first.text.clone(),
+                entities: first.entities.clone(),
                 reply,
-                file,
+                file: files.next(),
+                more: files.collect(),
             };
-            self.deliver(&live, message, outgoing).await?;
+            self.deliver(&live, messages, outgoing).await?;
         }
         Ok(())
     }
@@ -1278,6 +1332,12 @@ pub(crate) fn write_file(path: &Path, bytes: &[u8]) -> Result<()> {
 }
 
 /// Keeps a file being sent, so it shows at once and can be sent again.
+/// The only row of a message that is no album.
+fn first(rows: Vec<core::Message>) -> Result<core::Message> {
+    let row = rows.into_iter().next();
+    row.ok_or_else(|| Error::new("Nothing was sent"))
+}
+
 fn keep_sent(hub: &Hub, local: &str, file: &OutFile) -> Result<Media> {
     let number = hub.file(local, &file.name, &serde_json::Value::Null)?;
     write_file(

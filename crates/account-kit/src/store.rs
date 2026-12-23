@@ -252,12 +252,24 @@ impl Store {
         Ok(self.page(chat, None, 1)?.pop())
     }
 
-    /// How many received messages are newer than `read`.
+    /// The rows of one album, in order.
+    pub fn album(&self, chat: &str, album: &str) -> Result<Vec<Message>> {
+        let mut rows = self.list(
+            "SELECT body FROM messages
+             WHERE chat = ?1 AND gone = 0 AND json_extract(body, '$.album') = ?2",
+            params![chat, album],
+        )?;
+        rows.sort_by_key(|row| (row.id.len(), row.id.clone()));
+        Ok(rows)
+    }
+
+    /// How many received messages are newer than `read`, an album being one.
     pub fn unread(&self, chat: &str, read: i64) -> Result<i32> {
         self.db
             .prepare_cached(
                 "SELECT count(*) FROM messages
-                 WHERE chat = ?1 AND gone = 0 AND outgoing = 0 AND at > ?2",
+                 WHERE chat = ?1 AND gone = 0 AND outgoing = 0 AND at > ?2
+                   AND coalesce(json_extract(body, '$.album'), id) = id",
             )
             .and_then(|mut query| query.query_row(params![chat, read], |row| row.get(0)))
             .map_err(sql)

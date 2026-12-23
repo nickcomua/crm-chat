@@ -49,6 +49,8 @@ pub struct Features {
     /// People can be named in a group's message, and it is marked as
     /// mentioning them.
     pub mentions: bool,
+    /// How many files go as one message; 0 where each is its own.
+    pub album: usize,
     pub edit: bool,
     pub delete: Option<DeleteScope>,
     pub typing: bool,
@@ -93,6 +95,7 @@ impl Features {
         upload_limit: None,
         markup: Markup::Plain,
         mentions: false,
+        album: 0,
         edit: false,
         delete: None,
         typing: false,
@@ -261,6 +264,8 @@ pub struct Outgoing {
     pub entities: Vec<Entity>,
     pub reply: Option<Message>,
     pub file: Option<OutFile>,
+    /// An album's other files ([`Features::album`]).
+    pub more: Vec<OutFile>,
 }
 
 /// What the network said to a sent message.

@@ -24,7 +24,7 @@ use futures::StreamExt;
 use presage::libsignal_service::configuration::SignalServers;
 use presage::libsignal_service::content::{Content, ContentBody};
 use presage::libsignal_service::prelude::{
-    AttachmentPointer, GroupMasterKey, GroupSecretParams, MessageSenderError, ServiceError, Uuid,
+    AttachmentPointer, ProtobufMessage, GroupMasterKey, GroupSecretParams, MessageSenderError, ServiceError, Uuid,
 };
 use presage::libsignal_service::proto::{
     addressable_message, conversation_identifier, data_message, receipt_message, sync_message,
@@ -82,6 +82,7 @@ static FEATURES: Features = Features {
     upload_limit: Some(UPLOAD_LIMIT),
     markup: Markup::Signal,
     mentions: true,
+    album: timer::PARTS,
     edit: true,
     delete: Some(DeleteScope::Everyone),
     typing: true,
@@ -576,6 +577,11 @@ fn needs(ranges: &[BodyRange]) -> Option<u32> {
             )
         })
         .then_some(data_message::ProtocolVersion::Mentions as u32)
+}
+
+/// Where a message sent from here keeps what Signal calls its files.
+fn sent_files(id: &str) -> String {
+    format!("files/{id}")
 }
 
 fn group_id(key: &[u8; 32]) -> Vec<u8> {
@@ -1099,10 +1105,14 @@ impl Worker {
     }
 
     async fn send(&self, message: Outgoing) -> Result<Sent> {
-        let attachments = match message.file {
-            Some(file) => vec![self.upload(file).await?],
-            None => Vec::new(),
-        };
+        let mut attachments = Vec::new();
+        for file in message.file.into_iter().chain(message.more) {
+            attachments.push(self.upload(file).await?);
+        }
+        let pointers: Vec<String> = attachments
+            .iter()
+            .map(|pointer| encode(&pointer.encode_to_vec()))
+            .collect();
         let time = self.now();
         let (text, ranges) = ranges(&message.text, &message.entities);
         let data = DataMessage {
@@ -1122,6 +1132,9 @@ impl Worker {
             _ => None,
         };
         let id = message_id(time, self.me);
+        if !pointers.is_empty() {
+            self.hub.keep(&sent_files(&id), &json!(pointers).to_string())?;
+        }
         let at = i64::try_from(time).unwrap_or(i64::MAX);
         let extra = timer.map_or(serde_json::Value::Null, |timer| json!({ "timer": timer }));
         timer::start(
@@ -1167,12 +1180,8 @@ impl Worker {
             ..Default::default()
         };
         // The files stay as they were.
-        if let Some(media) = &message.media {
-            let source = self.source(media.file);
-            data.attachments.extend(source.as_ref().and_then(pointer));
-            if data.attachments.is_empty() {
-                return Err(Error::new("A sent file's caption cannot be edited here"));
-            }
+        if message.media.is_some() {
+            data.attachments = self.attachments(message)?;
         }
         let edit = EditMessage {
             target_sent_timestamp: Some(target),
@@ -1181,6 +1190,29 @@ impl Worker {
         self.post_at(&self.thread(&message.chat)?, edit, time)
             .await?;
         self.note_edit(message, time, self.me)
+    }
+
+    /// The files of one of this account's messages, as Signal has them.
+    fn attachments(&self, message: &Message) -> Result<Vec<AttachmentPointer>> {
+        let lost = || Error::new("A sent file's caption cannot be edited here");
+        let id = whole(&message.id);
+        // Sent from this device.
+        if let Some(kept) = self.hub.kept(&sent_files(id)) {
+            let kept: Vec<String> = serde_json::from_str(&kept).unwrap_or_default();
+            return kept
+                .iter()
+                .map(|kept| pointer(&json!({ "pointer": kept })).ok_or_else(lost))
+                .collect();
+        }
+        let mut files = Vec::new();
+        for part in timer::parts(&self.hub, &message.chat, id)? {
+            let row = self.hub.find_message(&message.chat, &part)?;
+            let source = row
+                .and_then(|row| row.media)
+                .and_then(|media| self.source(media.file));
+            files.push(source.as_ref().and_then(pointer).ok_or_else(lost)?);
+        }
+        Ok(files)
     }
 
     fn source(&self, file: i32) -> Option<serde_json::Value> {
