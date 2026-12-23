@@ -6,9 +6,11 @@ import { Story } from 'effect/ui/testing'
 import { expect, test } from 'vitest'
 
 import { CallAccount } from './accountPanel'
+import { EmojiField } from './emojiField'
 import { SwipeGestures } from './gestures'
 // main.ts first: the page's modules import each other.
 import { App, Message, type Model, initialModel } from './main'
+import { RecordButton } from './recordButton'
 import { ReportSpam } from './spam'
 import { decodeFace } from './telegram'
 
@@ -44,7 +46,7 @@ test('a chat is reported once A says so, and leaves the list then', () => {
     s.given(seeded).send(Message.ClickedReportSpam({ chatId: 'g:1' }))
     s.send(Message.ConfirmedReportSpam())
     // On its way: closing takes nothing back.
-    s.send(Message.ClosedReportSpam())
+    s.keepPending(ReportSpam).send(Message.ClosedReportSpam())
     expect(Option.isSome(s.model.reportingSpam)).toBe(true)
     s.resolve(ReportSpam, Message.ReportedSpam(reported))
     expect(Option.isNone(s.model.reportingSpam)).toBe(true)
@@ -104,7 +106,9 @@ test('the menu reports only where the network takes reports', () => {
     const s = yield* HtmlScene.make(App, {})
     const line = HtmlLocator.role('button', { name: 'Block and report' })
     s.given({ ...seeded, headerMenuOpen: true })
-      .expectMount(SwipeGestures({ back: true, reply: false }))
+      .expectMount(SwipeGestures({ back: true, reply: true }))
+      .expectMount(EmojiField({ text: '' }))
+      .expectMount(RecordButton({}))
       .expect(line)
       .toExist()
       .click(line)
