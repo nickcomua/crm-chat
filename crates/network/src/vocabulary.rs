@@ -35,6 +35,7 @@
 //! | `jump` | [`Jump`](crate::Jump) | |
 //! | `polls` | [`Polls`](crate::Polls) | yes |
 //! | `quizzes` | [`Polls::quizzes`](crate::Polls::quizzes) | |
+//! | `explainQuizzes` | [`Polls::explains`](crate::Polls::explains) | |
 //! | `closePolls` | [`Polls::closes`](crate::Polls::closes) | |
 //! | `locations` | [`Locations`](crate::Locations) | yes |
 //! | `liveLocations` | [`LiveLocations`](crate::LiveLocations) | yes |
@@ -51,9 +52,13 @@
 //! | `personNotes` | [`PersonNotes`](crate::PersonNotes) | yes |
 //! | `ownNames` | [`OwnNames`](crate::OwnNames) | yes |
 //! | `groupEvents` | [`GroupEvents`](crate::GroupEvents) | yes |
+//! | `makeEvents` | [`GroupEvents::makes_events`](crate::GroupEvents::makes_events) | yes |
+//! | `communities` | [`Communities`](crate::Communities) | yes |
+//! | `quickReplies` | [`QuickReplies`](crate::QuickReplies) | yes |
 //! | `comments` | [`Comments`](crate::Comments) | |
 //! | `join` | [`Joining::public_channels`](crate::Joining::public_channels) | |
 //! | `invites` | [`Joining`](crate::Joining) | yes |
+//! | `inviteMembers` | [`Joining::invites_members`](crate::Joining::invites_members) | yes |
 //! | `groupAdmin` | [`GroupAdmin`](crate::GroupAdmin) | yes |
 //! | `groupMembers` | [`GroupMembers`](crate::GroupMembers) | yes |
 //! | `profile` | [`Profiles`](crate::Profiles) | yes |
@@ -89,6 +94,9 @@
 //! | `adminLog` | [`Moderation::logs_admins`](crate::Moderation::logs_admins) | yes |
 //! | `manyLinks` | [`InviteLinks::many_links`](crate::InviteLinks::many_links) | yes |
 //! | `newChannel` | [`Joining::makes_channels`](crate::Joining::makes_channels) | yes |
+//! | `channelInvites` | [`Joining::channel_invites`](crate::Joining::channel_invites) | |
+//! | `channelAdmins` | [`Joining::channel_admins`](crate::Joining::channel_admins) | |
+//! | `channelMedia` | [`Joining::channel_media`](crate::Joining::channel_media) | |
 //! | `members` | [`Members`](crate::Members) | yes |
 //! | `editChat` | [`EditChat`](crate::EditChat) | yes |
 //! | `inviteLinks` | [`InviteLinks`](crate::InviteLinks) | yes |
@@ -96,10 +104,13 @@
 //! | `editCaption` | [`Edits::captions`](crate::Edits::captions) | no |
 //! | `clearForAll` | [`ClearHistory::for_everyone`](crate::ClearHistory::for_everyone) | no |
 //! | `editFolders` | [`EditFolders`](crate::EditFolders) | yes |
+//! | `folderKinds` | [`EditFolders::takes_kinds`](crate::EditFolders::takes_kinds) | yes |
+//! | `shareFolders` | [`EditFolders::shares`](crate::EditFolders::shares) | yes |
 //! | `related` | [`Related`](crate::Related) | yes |
 //! | `orderPins` | [`PinChats::orders`](crate::PinChats::orders) | yes |
 //! | `manageTopics` | [`Forums::manages`](crate::Forums::manages) | yes |
 //! | `stories` | [`Stories`](crate::Stories) | yes |
+//! | `postStories` | [`OwnStories`](crate::OwnStories) | yes |
 //! | `posts` | [`Posts`](crate::Posts) | yes |
 //! | `unseenMentions` | `UnseenKind::Mention` in [`Unseen`](crate::Unseen) | yes |
 //! | `unseenReactions` | `UnseenKind::Reaction` in [`Unseen`](crate::Unseen) | yes |
@@ -114,6 +125,7 @@
 //! | `replyElsewhere` | [`Network::replies_elsewhere`] | yes |
 //! | `devices` | [`Devices`](crate::Devices) | yes |
 //! | `ownDetails` | [`OwnProfile`](crate::OwnProfile) | yes |
+//! | `moreDetails` | [`OwnProfile::more_details`](crate::OwnProfile::more_details) | |
 //! | `privacy` | [`Privacy`](crate::Privacy) | yes |
 //! | `privacyNames` | [`Privacy::names_people`](crate::Privacy::names_people) | |
 //! | `blockedList` | [`BlockedList`](crate::BlockedList) | yes |
@@ -173,6 +185,7 @@
 //! | `largeFiles` | [`Network::upload_limit`] at least [`LARGE_FILE`] | |
 //! | `loginQr` | `LoginKind::Qr` in [`Network::login_kinds`] | |
 //! | `loginCode` | `LoginKind::Code` in [`Network::login_kinds`] | |
+//! | `loginPairCode` | `LoginKind::PairCode` in [`Network::login_kinds`] | |
 //! | `loginPassword` | `LoginKind::Password` in [`Network::login_kinds`] | |
 //! | `loginWindow` | `LoginKind::Window` in [`Network::login_kinds`] | |
 //! | `loginKeys` | `LoginKind::Keys` in [`Network::login_kinds`] | |
@@ -232,6 +245,7 @@ pub const SEARCH_ON_ENTER: &str = "searchOnEnter";
 pub const JUMP: &str = "jump";
 pub const POLLS: &str = "polls";
 pub const QUIZZES: &str = "quizzes";
+pub const EXPLAIN_QUIZZES: &str = "explainQuizzes";
 pub const CLOSE_POLLS: &str = "closePolls";
 pub const LOCATIONS: &str = "locations";
 pub const LIVE_LOCATIONS: &str = "liveLocations";
@@ -248,9 +262,13 @@ pub const KEEP_MESSAGES: &str = "keepMessages";
 pub const PERSON_NOTES: &str = "personNotes";
 pub const OWN_NAMES: &str = "ownNames";
 pub const GROUP_EVENTS: &str = "groupEvents";
+pub const MAKE_EVENTS: &str = "makeEvents";
+pub const COMMUNITIES: &str = "communities";
+pub const QUICK_REPLIES: &str = "quickReplies";
 pub const COMMENTS: &str = "comments";
 pub const JOIN: &str = "join";
 pub const INVITES: &str = "invites";
+pub const INVITE_MEMBERS: &str = "inviteMembers";
 pub const GROUP_ADMIN: &str = "groupAdmin";
 pub const PROFILE: &str = "profile";
 pub const SAVED_MESSAGES: &str = "savedMessages";
@@ -286,6 +304,9 @@ pub const MEMBER_TAGS: &str = "memberTags";
 pub const ADMIN_LOG: &str = "adminLog";
 pub const MANY_LINKS: &str = "manyLinks";
 pub const NEW_CHANNEL: &str = "newChannel";
+pub const CHANNEL_INVITES: &str = "channelInvites";
+pub const CHANNEL_ADMINS: &str = "channelAdmins";
+pub const CHANNEL_MEDIA: &str = "channelMedia";
 pub const MEMBERS: &str = "members";
 pub const EDIT_CHAT: &str = "editChat";
 pub const INVITE_LINKS: &str = "inviteLinks";
@@ -293,10 +314,13 @@ pub const CLEAR_HISTORY: &str = "clearHistory";
 pub const CLEAR_FOR_ALL: &str = "clearForAll";
 pub const EDIT_CAPTION: &str = "editCaption";
 pub const EDIT_FOLDERS: &str = "editFolders";
+pub const FOLDER_KINDS: &str = "folderKinds";
+pub const SHARE_FOLDERS: &str = "shareFolders";
 pub const RELATED: &str = "related";
 pub const ORDER_PINS: &str = "orderPins";
 pub const MANAGE_TOPICS: &str = "manageTopics";
 pub const STORIES: &str = "stories";
+pub const POST_STORIES: &str = "postStories";
 pub const POSTS: &str = "posts";
 pub const UNSEEN_MENTIONS: &str = "unseenMentions";
 pub const UNSEEN_REACTIONS: &str = "unseenReactions";
@@ -311,6 +335,7 @@ pub const QUOTE_REPLIES: &str = "quoteReplies";
 pub const REPLY_ELSEWHERE: &str = "replyElsewhere";
 pub const DEVICES: &str = "devices";
 pub const OWN_DETAILS: &str = "ownDetails";
+pub const MORE_DETAILS: &str = "moreDetails";
 pub const PRIVACY: &str = "privacy";
 pub const PRIVACY_NAMES: &str = "privacyNames";
 pub const BLOCKED_LIST: &str = "blockedList";
@@ -374,6 +399,7 @@ pub const DRAFT_SYNC: &str = "draftSync";
 pub const LARGE_FILES: &str = "largeFiles";
 pub const LOGIN_QR: &str = "loginQr";
 pub const LOGIN_CODE: &str = "loginCode";
+pub const LOGIN_PAIR_CODE: &str = "loginPairCode";
 pub const LOGIN_PASSWORD: &str = "loginPassword";
 pub const LOGIN_WINDOW: &str = "loginWindow";
 pub const LOGIN_KEYS: &str = "loginKeys";
@@ -453,6 +479,7 @@ pub const ALL: &[&str] = &[
     JUMP,
     POLLS,
     QUIZZES,
+    EXPLAIN_QUIZZES,
     CLOSE_POLLS,
     LOCATIONS,
     LIVE_LOCATIONS,
@@ -468,10 +495,14 @@ pub const ALL: &[&str] = &[
     KEEP_MESSAGES,
     PERSON_NOTES,
     GROUP_EVENTS,
+    MAKE_EVENTS,
+    COMMUNITIES,
+    QUICK_REPLIES,
     OWN_NAMES,
     COMMENTS,
     JOIN,
     INVITES,
+    INVITE_MEMBERS,
     GROUP_ADMIN,
     PROFILE,
     SAVED_MESSAGES,
@@ -500,15 +531,21 @@ pub const ALL: &[&str] = &[
     WRITE_RULES,
     MODERATION,
     NEW_CHANNEL,
+    CHANNEL_INVITES,
+    CHANNEL_ADMINS,
+    CHANNEL_MEDIA,
     MEMBERS,
     EDIT_CHAT,
     INVITE_LINKS,
     CLEAR_HISTORY,
     EDIT_FOLDERS,
+    FOLDER_KINDS,
+    SHARE_FOLDERS,
     RELATED,
     ORDER_PINS,
     MANAGE_TOPICS,
     STORIES,
+    POST_STORIES,
     POSTS,
     UNSEEN_MENTIONS,
     UNSEEN_REACTIONS,
@@ -523,6 +560,7 @@ pub const ALL: &[&str] = &[
     REPLY_ELSEWHERE,
     DEVICES,
     OWN_DETAILS,
+    MORE_DETAILS,
     PRIVACY,
     BLOCKED_LIST,
     NEW_CHAT_TIMER,
@@ -592,6 +630,7 @@ pub const ALL: &[&str] = &[
     LARGE_FILES,
     LOGIN_QR,
     LOGIN_CODE,
+    LOGIN_PAIR_CODE,
     LOGIN_PASSWORD,
     LOGIN_WINDOW,
     LOGIN_KEYS,
@@ -637,6 +676,7 @@ pub const PAGE_FEATURES: &[&str] = &[
     OWN_PHOTOS,
     OWN_BIO,
     INVITES,
+    INVITE_MEMBERS,
     GROUP_MEMBERS,
     CARRIER_TEXTS,
     SIM_CARDS,
@@ -650,10 +690,13 @@ pub const PAGE_FEATURES: &[&str] = &[
     INVITE_LINKS,
     CLEAR_HISTORY,
     EDIT_FOLDERS,
+    FOLDER_KINDS,
+    SHARE_FOLDERS,
     RELATED,
     ORDER_PINS,
     MANAGE_TOPICS,
     STORIES,
+    POST_STORIES,
     POSTS,
     RESEND,
     UNSEEN_MENTIONS,
@@ -676,6 +719,9 @@ pub const PAGE_FEATURES: &[&str] = &[
     KEEP_MESSAGES,
     PERSON_NOTES,
     GROUP_EVENTS,
+    MAKE_EVENTS,
+    COMMUNITIES,
+    QUICK_REPLIES,
     OWN_NAMES,
     APPROVE_LOGIN,
     DEVICES,
@@ -735,9 +781,7 @@ impl Capabilities {
                 .unseen_marks()
                 .is_some_and(|marks| marks.unseen_kinds().contains(&kind))
         };
-        let runs = |ask: &dyn Fn(&dyn Moderation) -> bool| {
-            network.moderation().is_some_and(ask)
-        };
+        let runs = |ask: &dyn Fn(&dyn Moderation) -> bool| network.moderation().is_some_and(ask);
         let pairs = [
             (EDIT, network.edits().is_some()),
             (DELETE, network.deletes().is_some()),
@@ -783,6 +827,10 @@ impl Capabilities {
             (JUMP, network.jump().is_some()),
             (POLLS, network.polls().is_some()),
             (QUIZZES, network.polls().is_some_and(|p| p.quizzes())),
+            (
+                EXPLAIN_QUIZZES,
+                network.polls().is_some_and(|p| p.explains()),
+            ),
             (CLOSE_POLLS, network.polls().is_some_and(|p| p.closes())),
             (LOCATIONS, network.locations().is_some()),
             (LIVE_LOCATIONS, network.live_locations().is_some()),
@@ -814,6 +862,12 @@ impl Capabilities {
             (PERSON_NOTES, network.person_notes().is_some()),
             (OWN_NAMES, network.own_names().is_some()),
             (GROUP_EVENTS, network.events().is_some()),
+            (
+                MAKE_EVENTS,
+                network.events().is_some_and(|events| events.makes_events()),
+            ),
+            (COMMUNITIES, network.communities().is_some()),
+            (QUICK_REPLIES, network.keeps_replies().is_some()),
             (COMMENTS, network.comments().is_some()),
             (
                 JOIN,
@@ -822,6 +876,12 @@ impl Capabilities {
                     .is_some_and(|joining| joining.public_channels()),
             ),
             (INVITES, network.joining().is_some()),
+            (
+                INVITE_MEMBERS,
+                network
+                    .joining()
+                    .is_some_and(|joining| joining.invites_members()),
+            ),
             (GROUP_ADMIN, network.group_admin().is_some()),
             (PROFILE, network.profiles().is_some()),
             (SAVED_MESSAGES, network.saved().is_some()),
@@ -858,11 +918,41 @@ impl Capabilities {
                     .joining()
                     .is_some_and(|joining| joining.makes_channels()),
             ),
+            (
+                CHANNEL_INVITES,
+                network
+                    .joining()
+                    .is_some_and(|joining| joining.channel_invites()),
+            ),
+            (
+                CHANNEL_ADMINS,
+                network
+                    .joining()
+                    .is_some_and(|joining| joining.channel_admins()),
+            ),
+            (
+                CHANNEL_MEDIA,
+                network
+                    .joining()
+                    .is_some_and(|joining| joining.channel_media()),
+            ),
             (MEMBERS, network.members_of().is_some()),
             (EDIT_CHAT, network.edit_chat().is_some()),
             (INVITE_LINKS, network.invites().is_some()),
             (CLEAR_HISTORY, network.clears_history().is_some()),
             (EDIT_FOLDERS, network.edit_folders().is_some()),
+            (
+                FOLDER_KINDS,
+                network
+                    .edit_folders()
+                    .is_some_and(|folders| folders.takes_kinds()),
+            ),
+            (
+                SHARE_FOLDERS,
+                network
+                    .edit_folders()
+                    .is_some_and(|folders| folders.shares()),
+            ),
             (RELATED, network.related().is_some()),
             (
                 ORDER_PINS,
@@ -873,6 +963,7 @@ impl Capabilities {
                 network.forums().is_some_and(|forums| forums.manages()),
             ),
             (STORIES, network.story_feed().is_some()),
+            (POST_STORIES, network.own_stories().is_some()),
             (POSTS, network.posts_of().is_some()),
             (UNSEEN_MENTIONS, unseen(UnseenKind::Mention)),
             (UNSEEN_REACTIONS, unseen(UnseenKind::Reaction)),
@@ -887,6 +978,10 @@ impl Capabilities {
             (REPLY_ELSEWHERE, network.replies_elsewhere()),
             (DEVICES, network.device_list().is_some()),
             (OWN_DETAILS, network.own_profile().is_some()),
+            (
+                MORE_DETAILS,
+                network.own_profile().is_some_and(|own| own.more_details()),
+            ),
             (PRIVACY, network.privacy_rules().is_some()),
             (
                 PRIVACY_NAMES,
@@ -1018,6 +1113,7 @@ impl Capabilities {
             ),
             (LOGIN_QR, logins.contains(&LoginKind::Qr)),
             (LOGIN_CODE, logins.contains(&LoginKind::Code)),
+            (LOGIN_PAIR_CODE, logins.contains(&LoginKind::PairCode)),
             (LOGIN_PASSWORD, logins.contains(&LoginKind::Password)),
             (LOGIN_WINDOW, logins.contains(&LoginKind::Window)),
             (LOGIN_KEYS, logins.contains(&LoginKind::Keys)),

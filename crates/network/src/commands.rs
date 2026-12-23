@@ -52,8 +52,24 @@ pub const COMMANDS: &[&str] = &[
     "set_person_note",
     "group_events",
     "join_event",
+    "make_event",
+    "community_of",
+    "make_community",
+    "put_in_community",
+    "take_out_of_community",
+    "make_community_group",
+    "join_community_group",
+    "end_community",
+    "quick_replies",
+    "save_quick_reply",
+    "delete_quick_reply",
     "start_thread",
     "hide_online",
+    // Stories of one's own (`people.rs`).
+    "story_audience",
+    "post_story",
+    "delete_story",
+    "story_viewers",
     // The account's settings (`settings.rs`).
     "devices",
     "end_device",
@@ -122,6 +138,7 @@ pub const COMMANDS: &[&str] = &[
     "speech_allowance",
     "create_chat",
     "add_member",
+    "invite_member",
     "create_topic",
     "group_rules",
     "members",
@@ -677,6 +694,66 @@ async fn call(n: &dyn Network, command: &str, a: &Args<'_>) -> Result<Value> {
                 .join_event(&a.id()?, &a.chat()?, &a.text("event")?, a.req("come")?)
                 .await?,
         ),
+        "make_event" => json(
+            has(n.events(), v::MAKE_EVENTS)?
+                .make_event(&a.id()?, &a.chat()?, &a.req("plan")?)
+                .await?,
+        ),
+        "community_of" => json(
+            has(n.communities(), v::COMMUNITIES)?
+                .community_of(&a.id()?, &a.chat()?)
+                .await?,
+        ),
+        "make_community" => json(
+            has(n.communities(), v::COMMUNITIES)?
+                .make_community(
+                    &a.id()?,
+                    &a.chat()?,
+                    &a.text("title")?,
+                    &a.opt::<String>("description")?.unwrap_or_default(),
+                )
+                .await?,
+        ),
+        "put_in_community" => json(
+            has(n.communities(), v::COMMUNITIES)?
+                .put_in_community(&a.id()?, &a.chat()?, &a.text("community")?)
+                .await?,
+        ),
+        "take_out_of_community" => json(
+            has(n.communities(), v::COMMUNITIES)?
+                .take_out_of_community(&a.id()?, &a.chat()?)
+                .await?,
+        ),
+        "make_community_group" => json(
+            has(n.communities(), v::COMMUNITIES)?
+                .make_community_group(&a.id()?, &a.chat()?, &a.text("title")?)
+                .await?,
+        ),
+        "join_community_group" => json(
+            has(n.communities(), v::COMMUNITIES)?
+                .join_community_group(&a.id()?, &a.chat()?, &a.text("group")?)
+                .await?,
+        ),
+        "end_community" => json(
+            has(n.communities(), v::COMMUNITIES)?
+                .end_community(&a.id()?, &a.chat()?)
+                .await?,
+        ),
+        "quick_replies" => json(
+            has(n.keeps_replies(), v::QUICK_REPLIES)?
+                .quick_replies(&a.id()?)
+                .await?,
+        ),
+        "save_quick_reply" => json(
+            has(n.keeps_replies(), v::QUICK_REPLIES)?
+                .save_quick_reply(&a.id()?, &a.req("quickReply")?)
+                .await?,
+        ),
+        "delete_quick_reply" => json(
+            has(n.keeps_replies(), v::QUICK_REPLIES)?
+                .delete_quick_reply(&a.id()?, &a.text("replyId")?)
+                .await?,
+        ),
         "start_thread" => json(
             has(n.forums(), v::START_THREADS)?
                 .start_thread(&a.id()?, &a.chat()?, &a.req("thread")?)
@@ -710,6 +787,11 @@ async fn call(n: &dyn Network, command: &str, a: &Args<'_>) -> Result<Value> {
         "add_member" => json(
             has(n.joining(), v::JOIN)?
                 .add_member(&a.id()?, &a.chat()?, &a.text("userId")?)
+                .await?,
+        ),
+        "invite_member" => json(
+            has(n.joining(), v::INVITE_MEMBERS)?
+                .invite_member(&a.id()?, &a.chat()?, &a.text("userId")?)
                 .await?,
         ),
         "create_topic" => json(
@@ -835,7 +917,7 @@ async fn call(n: &dyn Network, command: &str, a: &Args<'_>) -> Result<Value> {
                 .await?,
         ),
         "folder_link" => json(
-            has(n.edit_folders(), v::EDIT_FOLDERS)?
+            has(n.edit_folders(), v::SHARE_FOLDERS)?
                 .folder_link(&a.id()?, a.req("folder")?)
                 .await?,
         ),
@@ -879,6 +961,26 @@ async fn call(n: &dyn Network, command: &str, a: &Args<'_>) -> Result<Value> {
         "set_topic_muted" => json(
             has(n.forums(), v::FORUMS)?
                 .set_topic_muted(&a.id()?, &a.chat()?, a.req("topicId")?, a.req("muted")?)
+                .await?,
+        ),
+        "story_audience" => json(
+            has(n.own_stories(), v::POST_STORIES)?
+                .story_audience(&a.id()?)
+                .await?,
+        ),
+        "post_story" => json(
+            has(n.own_stories(), v::POST_STORIES)?
+                .post_story(&a.id()?, a.req("new")?)
+                .await?,
+        ),
+        "delete_story" => json(
+            has(n.own_stories(), v::POST_STORIES)?
+                .delete_story(&a.id()?, &a.text("story")?)
+                .await?,
+        ),
+        "story_viewers" => json(
+            has(n.own_stories(), v::POST_STORIES)?
+                .story_viewers(&a.id()?, &a.text("story")?)
                 .await?,
         ),
         _ => Err(Error::new(format!("no such network command: {command}"))),
@@ -961,6 +1063,13 @@ mod tests {
             "emoji": "🎲",
             "upload": {"kind": "photo", "name": "a.jpg", "data": ""},
             "kind": "mention",
+            "story": "1",
+            "plan": {"title": "Lunch", "start": 1900000000},
+            "community": "a:1",
+            "quickReply": {"id": "", "shortcut": "hours", "text": "9 to 5"},
+            "replyId": "1",
+            "group": "a:2",
+            "new": {"text": "Hello", "audience": "contacts"},
             "prefix": "",
             "fileId": 1,
             "offset": 0,

@@ -28,7 +28,8 @@ use crm_chat_network::Recent;
 use whatsapp_rust::prelude::{Client, Jid};
 use whatsapp_rust::serde_json::{json, Value};
 use whatsapp_rust::{
-    GroupDescription, MemberAddMode, MexDoc, MexOperation, PreviousDescription, TextStatusExpiry,
+    GroupDescription, GroupMetadata, MemberAddMode, MexDoc, MexOperation, PreviousDescription,
+    TextStatusExpiry,
 };
 
 use crate::ids;
@@ -65,6 +66,7 @@ pub(crate) struct Asked {
 /// What WhatsApp said of a group.
 #[derive(Debug, Clone, Default)]
 pub(crate) struct Group {
+    pub(crate) title: String,
     pub(crate) description: String,
     pub(crate) members: Vec<Member>,
     /// Only admins write.
@@ -75,6 +77,34 @@ pub(crate) struct Group {
     pub(crate) admins_add: bool,
     /// An admin lets in each one who comes by the link.
     pub(crate) asks: bool,
+    /// The community it is in.
+    pub(crate) community: Option<Jid>,
+}
+
+impl From<GroupMetadata> for Group {
+    fn from(found: GroupMetadata) -> Self {
+        let member = |one: whatsapp_rust::GroupParticipant| Member {
+            role: if one.is_super_admin() {
+                MemberRole::Owner
+            } else if one.is_admin() {
+                MemberRole::Admin
+            } else {
+                MemberRole::Member
+            },
+            jid: one.phone_number.unwrap_or_else(|| one.jid.clone()),
+            in_group: one.jid,
+        };
+        Self {
+            title: found.subject.unwrap_or_default(),
+            description: found.description.unwrap_or_default(),
+            members: found.participants.into_iter().map(member).collect(),
+            quiet: found.is_announcement,
+            locked: found.is_locked,
+            admins_add: found.member_add_mode != Some(MemberAddMode::AllMemberAdd),
+            asks: found.membership_approval,
+            community: found.parent_group_jid,
+        }
+    }
 }
 
 /// Someone in a group: by phone number where WhatsApp gives it, and by the
@@ -212,7 +242,7 @@ impl WhatsApp {
         Ok(text)
     }
 
-    fn own_jid(&self) -> Result<Jid, Error> {
+    pub(crate) fn own_jid(&self) -> Result<Jid, Error> {
         let own = self.inner.own();
         let jid = own.jids().first().map(|jid| ids::bare(jid));
         jid.ok_or(Error::NotLoggedIn)
@@ -275,25 +305,7 @@ impl Inner {
                 return Err(wa_error(error));
             }
         };
-        let member = |one: whatsapp_rust::GroupParticipant| Member {
-            role: if one.is_super_admin() {
-                MemberRole::Owner
-            } else if one.is_admin() {
-                MemberRole::Admin
-            } else {
-                MemberRole::Member
-            },
-            jid: one.phone_number.unwrap_or_else(|| one.jid.clone()),
-            in_group: one.jid,
-        };
-        let found = Group {
-            description: found.description.unwrap_or_default(),
-            members: found.participants.into_iter().map(member).collect(),
-            quiet: found.is_announcement,
-            locked: found.is_locked,
-            admins_add: found.member_add_mode != Some(MemberAddMode::AllMemberAdd),
-            asks: found.membership_approval,
-        };
+        let found = Group::from(found);
         self.know_room(group, &found)?;
         self.asked_for.groups.keep(&key, found.clone());
         Ok(found)
@@ -354,6 +366,12 @@ impl Accounts {
                 profile.bio = found.description;
                 profile.members = i32::try_from(found.members.len()).unwrap_or(i32::MAX);
             }
+            Some(ChatKind::Channel) => {
+                let found = live.whatsapp.channel_facts(&jid.to_string()).await;
+                let found = found.map_err(|error| error.to_string())?;
+                profile.bio = found.description.unwrap_or_default();
+                profile.members = i32::try_from(found.subscriber_count).unwrap_or(i32::MAX);
+            }
             _ => {}
         }
         Ok(profile)
@@ -379,8 +397,14 @@ impl Accounts {
         Ok(MemberPage::whole(members))
     }
 
-    /// Gives a group a description; WhatsApp says who may.
+    /// Gives a group or a channel a description; WhatsApp says who may.
     pub async fn set_description(&self, id: &str, chat_id: &str, text: &str) -> Result<(), String> {
+        let chat = local(id, chat_id)?;
+        if crate::channels::is(chat) {
+            let live = self.live(id).await?;
+            let set = live.whatsapp.change_channel(chat, None, Some(text)).await;
+            return set.map_err(|error| error.to_string());
+        }
         let group = ids::parse(local(id, chat_id)?)
             .filter(ids::is_group)
             .ok_or("Only a group's description can be changed here")?;

@@ -8,7 +8,10 @@
  * - as what the account is shown, with a few words (`ownStatus`);
  * - the account's own note on a person (`personNotes`);
  * - the account's own name in a group (`ownNames`);
- * - what a group plans (`groupEvents`);
+ * - what a group plans (`groupEvents`), and planning something
+ *   (`makeEvents`);
+ * - the community a group is in, its other groups, and making, changing
+ *   and ending one (`communities`);
  * - the posts of a forum's topic, and starting a thread (`startThreads`).
  *
  * The shapes are in `asideSchema.ts`, the views in `asideView.ts`.
@@ -20,15 +23,27 @@ import { Command, type Component } from 'effect/ui'
 
 import {
   type Aside,
+  CommunityPlace,
   FoundTab,
   NoticeLevel,
+  type PlanFields,
   PlannedEvent,
   StatusKind,
 } from './asideSchema'
+import type { StoredFace } from './chatFace'
+import { REQUEST_SENT } from './join'
+import { joinedFrom } from './joinLink'
 import type { Model } from './main'
 import { Message } from './message'
 import { accountIdOf, can, canInChat } from './networks'
-import { TdMessage, accountCall, desktopFailure, lineFrom } from './telegram'
+import { defaultSchedule, scheduledUnix } from './sendOptions'
+import {
+  TdMessage,
+  accountCall,
+  decodeFace,
+  desktopFailure,
+  lineFrom,
+} from './telegram'
 import {
   TdTopic,
   baseChatId,
@@ -44,6 +59,8 @@ type Panel<T extends Aside['_tag']> = Extract<Aside, { readonly _tag: T }>
 /** What these updates need of the app; this module does not load main.ts. */
 export type Steps = {
   readonly openMessage: ($: Step, chatId: string, messageId?: string) => Step
+  /** Opens a chat that may not be in the list yet. */
+  readonly openFace: ($: Step, face: StoredFace) => Step
 }
 
 const orFail =
@@ -298,6 +315,132 @@ export const Come = Command.make(
     ),
 )
 
+export const MakePlan = Command.make(
+  'MakePlan',
+  {
+    args: {
+      ...ofChat,
+      title: Schema.String,
+      description: Schema.String,
+      place: Schema.String,
+      start: Schema.Number,
+      end: Schema.optional(Schema.Number),
+    },
+  },
+  ({ accountId, chatId, ...plan }) =>
+    Effect.tryPromise(() =>
+      accountCall(accountId, 'make_event', { chatId, plan }),
+    ).pipe(
+      Effect.match({
+        onSuccess: () => Message.MadePlan({ chatId }),
+        onFailure: failed,
+      }),
+    ),
+)
+
+const communityPlace = orFail(CommunityPlace)
+
+export const LoadCommunity = Command.make(
+  'LoadCommunity',
+  { args: ofChat },
+  ({ accountId, chatId }) =>
+    Effect.tryPromise(async () =>
+      communityPlace(await accountCall(accountId, 'community_of', { chatId })),
+    ).pipe(
+      Effect.match({
+        onSuccess: place => Message.LoadedCommunity({ chatId, place }),
+        onFailure: failed,
+      }),
+    ),
+)
+
+/** A change after which the community is read again. */
+const changing = (chatId: string, call: () => Promise<unknown>) =>
+  Effect.tryPromise(call).pipe(
+    Effect.match({
+      onSuccess: () => Message.ChangedCommunity({ chatId }),
+      onFailure: failed,
+    }),
+  )
+
+export const MakeCommunity = Command.make(
+  'MakeCommunity',
+  { args: { ...ofChat, title: Schema.String, description: Schema.String } },
+  ({ accountId, chatId, title, description }) =>
+    changing(chatId, () =>
+      accountCall(accountId, 'make_community', { chatId, title, description }),
+    ),
+)
+
+export const PutInCommunity = Command.make(
+  'PutInCommunity',
+  { args: { ...ofChat, community: Schema.String } },
+  ({ accountId, chatId, community }) =>
+    changing(chatId, () =>
+      accountCall(accountId, 'put_in_community', { chatId, community }),
+    ),
+)
+
+export const TakeOutOfCommunity = Command.make(
+  'TakeOutOfCommunity',
+  { args: ofChat },
+  ({ accountId, chatId }) =>
+    changing(chatId, () =>
+      accountCall(accountId, 'take_out_of_community', { chatId }),
+    ),
+)
+
+export const EndCommunity = Command.make(
+  'EndCommunity',
+  // `close`: the chat it is seen from ends with it.
+  { args: { ...ofChat, close: Schema.Boolean } },
+  ({ accountId, chatId, close }) => {
+    const call = () => accountCall(accountId, 'end_community', { chatId })
+    return close ? finishing(call, true) : changing(chatId, call)
+  },
+)
+
+export const MakeCommunityGroup = Command.make(
+  'MakeCommunityGroup',
+  { args: { ...ofChat, title: Schema.String } },
+  ({ accountId, chatId, title }) =>
+    Effect.tryPromise(async () => {
+      const made = await accountCall(accountId, 'make_community_group', {
+        chatId,
+        title,
+      })
+      const face = decodeFace(made)[0]
+      if (face === undefined) {
+        throw new Error('The network answered something unexpected.')
+      }
+      return face
+    }).pipe(
+      Effect.match({
+        onSuccess: face => Message.EnteredGroup({ face }),
+        onFailure: failed,
+      }),
+    ),
+)
+
+export const JoinCommunityGroup = Command.make(
+  'JoinCommunityGroup',
+  { args: { ...ofChat, group: Schema.String } },
+  ({ accountId, chatId, group }) =>
+    Effect.tryPromise(async () =>
+      joinedFrom(
+        await accountCall(accountId, 'join_community_group', { chatId, group }),
+      ),
+    ).pipe(
+      Effect.match({
+        onSuccess: result =>
+          Message.EnteredGroup(
+            result._tag === 'Joined' ? { face: result.face } : {},
+          ),
+        onFailure: failed,
+      }),
+    ),
+)
+
 export const LoadPosts = Command.make(
   'LoadPosts',
   { args: { ...ofChat, next: Schema.optional(Schema.String) } },
@@ -426,11 +569,42 @@ export const foundTabs = (
   ]
 }
 
+/** When a new event is; undefined while a date or a time is missing. */
+const planTimes = (
+  fields: PlanFields,
+): { readonly start: number; readonly end?: number } | undefined => {
+  const start = scheduledUnix(fields.date, fields.time)
+  if (start === undefined) {
+    return undefined
+  }
+  if (fields.endDate === '' && fields.endTime === '') {
+    return { start }
+  }
+  // An end with no day of its own is on the first one.
+  const end = scheduledUnix(fields.endDate || fields.date, fields.endTime)
+  return end === undefined ? undefined : { start, end }
+}
+
 /** What may be sent now: nothing twice, and nothing without its name. */
-export const canSubmit = (panel: Aside): boolean =>
-  panel.status === 'Loaded' &&
-  (panel._tag !== 'Thread' ||
-    (panel.name.trim() !== '' && (!panel.post || panel.text.trim() !== '')))
+export const canSubmit = (panel: Aside): boolean => {
+  if (panel.status !== 'Loaded') {
+    return false
+  }
+  switch (panel._tag) {
+    case 'Thread':
+      return (
+        panel.name.trim() !== '' && (!panel.post || panel.text.trim() !== '')
+      )
+    case 'NewPlan':
+      return (
+        panel.fields.name.trim() !== '' && planTimes(panel.fields) !== undefined
+      )
+    case 'Community':
+      return panel.form === 'End' || panel.name.trim() !== ''
+    default:
+      return true
+  }
+}
 
 /**
  * The note on someone is another one than was read. The open panel shows
@@ -491,9 +665,85 @@ const submit = ($: Step, panel: Aside): Step => {
           text: panel.text.trim(),
         }),
       )
+    case 'NewPlan': {
+      const { name, about, place } = panel.fields
+      const times = planTimes(panel.fields)
+      return times === undefined
+        ? $
+        : $.run(
+            MakePlan.make({
+              accountId: panel.accountId,
+              chatId: panel.chatId,
+              title: name.trim(),
+              description: about.trim(),
+              place: place.trim(),
+              ...times,
+            }),
+          )
+    }
+    case 'Community':
+      return submitCommunity($, panel)
     default:
       return $
   }
+}
+
+const submitCommunity = ($: Step, panel: Panel<'Community'>): Step => {
+  const { accountId, chatId, form, place } = panel
+  const title = panel.name.trim()
+  switch (form) {
+    case 'Community':
+      return $.run(
+        MakeCommunity.make({
+          accountId,
+          chatId,
+          title,
+          description: panel.text.trim(),
+        }),
+      )
+    case 'Group':
+      return $.run(MakeCommunityGroup.make({ accountId, chatId, title }))
+    case 'End': {
+      const close =
+        place.community?.groups.some(
+          group => group.id === chatId && group.announcements,
+        ) === true
+      return $.run(EndCommunity.make({ accountId, chatId, close }))
+    }
+    case 'None':
+      return $
+  }
+}
+
+/** The group's community, read anew. */
+const openCommunity = ($: Step, chatId: string): Step => {
+  const accountId = accountIdOf($.model, chatId)
+  const next = open($, {
+    _tag: 'Community',
+    ...fresh(accountId),
+    chatId,
+    place: { own: [], mayMake: false },
+    form: 'None',
+    name: '',
+    text: '',
+  })
+  return $.model.fixturePreview
+    ? next
+    : next.run(LoadCommunity.make({ accountId, chatId }))
+}
+
+/** The group's plans, read anew. */
+const openPlans = ($: Step, chatId: string): Step => {
+  const accountId = accountIdOf($.model, chatId)
+  const next = open($, {
+    _tag: 'Plans',
+    ...fresh(accountId),
+    chatId,
+    events: [],
+  })
+  return $.model.fixturePreview
+    ? next
+    : next.run(LoadPlans.make({ accountId, chatId }))
 }
 
 /** A forum's thread, opened under its name. */
@@ -758,18 +1008,32 @@ export const asideUpdates = (steps: Steps) => ({
         ? { ...panel, ...loaded, text }
         : panel,
     ),
-  OpenedPlans: ($: Step, { chatId }: Of<'OpenedPlans'>): Step => {
-    const accountId = accountIdOf($.model, chatId)
-    const next = open($, {
-      _tag: 'Plans',
-      ...fresh(accountId),
+  OpenedPlans: ($: Step, { chatId }: Of<'OpenedPlans'>): Step =>
+    openPlans($, chatId),
+  OpenedNewPlan: ($: Step, { chatId }: Of<'OpenedNewPlan'>): Step =>
+    open($, {
+      _tag: 'NewPlan',
+      ...fresh(accountIdOf($.model, chatId)),
+      ...loaded,
       chatId,
-      events: [],
-    })
-    return $.model.fixturePreview
-      ? next
-      : next.run(LoadPlans.make({ accountId, chatId }))
-  },
+      fields: {
+        name: '',
+        place: '',
+        about: '',
+        ...defaultSchedule(new Date()),
+        endDate: '',
+        endTime: '',
+      },
+    }),
+  UpdatedPlanField: ($: Step, { field, value }: Of<'UpdatedPlanField'>): Step =>
+    change($, 'NewPlan', panel => ({
+      ...panel,
+      fields: { ...panel.fields, [field]: value },
+      error: '',
+    })),
+  MadePlan: ($: Step, { chatId }: Of<'MadePlan'>): Step =>
+    // Closed meanwhile, the page stays where it is.
+    panelOf($.model, 'NewPlan') === undefined ? $ : openPlans($, chatId),
   LoadedPlans: ($: Step, { chatId, events }: Of<'LoadedPlans'>): Step =>
     change($, 'Plans', panel =>
       panel.chatId === chatId ? { ...panel, ...loaded, events } : panel,
@@ -790,6 +1054,83 @@ export const asideUpdates = (steps: Steps) => ({
           : one,
       ),
     })).run(Come.make({ accountId, chatId, event, come }))
+  },
+  OpenedCommunity: ($: Step, { chatId }: Of<'OpenedCommunity'>): Step =>
+    openCommunity($, chatId),
+  LoadedCommunity: ($: Step, { chatId, place }: Of<'LoadedCommunity'>): Step =>
+    change($, 'Community', panel =>
+      panel.chatId === chatId ? { ...panel, ...loaded, place } : panel,
+    ),
+  ClickedCommunityGroup: (
+    $: Step,
+    { group }: Of<'ClickedCommunityGroup'>,
+  ): Step => {
+    const panel = panelOf($.model, 'Community')
+    const listed = panel?.place.community?.groups.find(one => one.id === group)
+    if (
+      panel === undefined ||
+      listed === undefined ||
+      panel.status !== 'Loaded'
+    ) {
+      return $
+    }
+    const { accountId, chatId } = panel
+    return listed.joined
+      ? steps.openMessage($.evolve({ aside: Option.none() }), group)
+      : change($, 'Community', open => ({
+          ...open,
+          status: 'Busy',
+          error: '',
+        })).run(JoinCommunityGroup.make({ accountId, chatId, group }))
+  },
+  ChoseCommunityForm: ($: Step, { form }: Of<'ChoseCommunityForm'>): Step =>
+    change($, 'Community', panel => ({
+      ...panel,
+      form,
+      name: '',
+      text: '',
+      error: '',
+    })),
+  ClickedPutInCommunity: (
+    $: Step,
+    { community }: Of<'ClickedPutInCommunity'>,
+  ): Step => {
+    const panel = panelOf($.model, 'Community')
+    if (panel === undefined || panel.status !== 'Loaded') {
+      return $
+    }
+    const { accountId, chatId } = panel
+    return change($, 'Community', open => ({
+      ...open,
+      status: 'Busy',
+      error: '',
+    })).run(PutInCommunity.make({ accountId, chatId, community }))
+  },
+  ClickedTakeOutOfCommunity: ($: Step): Step => {
+    const panel = panelOf($.model, 'Community')
+    if (panel === undefined || panel.status !== 'Loaded') {
+      return $
+    }
+    const { accountId, chatId } = panel
+    return change($, 'Community', open => ({
+      ...open,
+      status: 'Busy',
+      error: '',
+    })).run(TakeOutOfCommunity.make({ accountId, chatId }))
+  },
+  ChangedCommunity: ($: Step, { chatId }: Of<'ChangedCommunity'>): Step =>
+    // Closed meanwhile, the page stays where it is.
+    panelOf($.model, 'Community')?.chatId === chatId
+      ? openCommunity($, chatId)
+      : $,
+  EnteredGroup: ($: Step, { face }: Of<'EnteredGroup'>): Step => {
+    if (panelOf($.model, 'Community') === undefined) {
+      return $
+    }
+    const closed = $.evolve({ aside: Option.none() })
+    return face === undefined
+      ? closed.evolve({ notice: REQUEST_SENT })
+      : steps.openFace(closed, face)
   },
   OpenedPosts: ($: Step, { chatId, title }: Of<'OpenedPosts'>): Step => {
     const accountId = accountIdOf($.model, chatId)
@@ -863,13 +1204,20 @@ export const asideUpdates = (steps: Steps) => ({
       ? $
       : openThread($, steps, chatId, topic),
   UpdatedAsideName: ($: Step, { value }: Of<'UpdatedAsideName'>): Step =>
-    change($, 'Thread', panel => ({ ...panel, name: value, error: '' })),
+    $.evolve({
+      aside: Option.map((panel: Aside) =>
+        panel._tag === 'Thread' || panel._tag === 'Community'
+          ? { ...panel, name: value, error: '' }
+          : panel,
+      ),
+    }),
   UpdatedAsideText: ($: Step, { value }: Of<'UpdatedAsideText'>): Step =>
     $.evolve({
       aside: Option.map((panel: Aside) =>
         panel._tag === 'Status' ||
         panel._tag === 'Note' ||
         panel._tag === 'OwnName' ||
+        panel._tag === 'Community' ||
         panel._tag === 'Thread'
           ? { ...panel, text: value, error: '' }
           : panel,

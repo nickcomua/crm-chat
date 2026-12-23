@@ -13,7 +13,7 @@ are plain words any network can fill (`crates/core/src/rooms.rs`).
 | `editChat` | `EditChat` | the name; `edit_rule` says which of name, description, public address and photo this account may change |
 | `inviteLinks` | `InviteLinks` | make, change and end links; those who ask to come in |
 | `clearHistory` | `ClearHistory` | empty a chat; `clear_rule` says for whom, and whether a range of days works |
-| `editFolders` | `EditFolders` | what a folder holds, a new one, their order, deleting, a link to share |
+| `editFolders` | `EditFolders` | what a folder holds, a new one, their order, deleting, a link to share (`shareFolders`); whole kinds of chat in one (`folderKinds`) |
 | `related` | `Related` | groups shared with someone, channels like this one (a note about someone is `PersonNotes`, `personNotes`, on any network that keeps them) |
 | `newChannel` | `Joining::makes_channels` | make a channel |
 | `orderPins` | `PinChats::orders` | put pinned chats in another order |

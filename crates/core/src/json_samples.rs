@@ -419,6 +419,10 @@ pub(crate) fn samples() -> Vec<(&'static str, String)> {
                     id: "a1".to_owned(),
                     emoji: "🦊".to_owned(),
                 },
+                crate::AuthStep::PairCode {
+                    id: "a1".to_owned(),
+                    code: "ABCD2345".to_owned(),
+                },
             ]),
         ),
         (

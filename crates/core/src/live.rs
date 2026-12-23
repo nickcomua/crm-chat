@@ -203,12 +203,12 @@ pub enum Connection {
     ActionRequired,
 }
 
-/// One of the account's Telegram folders (Telegram's "chat folders").
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+/// One of the account's folders: Telegram's "chat folders", WhatsApp's lists.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Folder {
     pub id: i32,
     pub title: String,
-    /// Telegram's icon name for it ("Custom", "Unread", "Bots", …).
+    /// Telegram's icon name for it ("Custom", "Unread", "Bots", …), or empty.
     pub icon: String,
 }
 

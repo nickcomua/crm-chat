@@ -319,6 +319,8 @@ fn story_of(story: &types::Story, me: i64, username: &str) -> Option<Story> {
         until: 0,
         can_reply: story.can_be_replied && !own,
         can_react: !own,
+        reactions: Vec::new(),
+        can_delete: false,
         link: if username.is_empty() {
             String::new()
         } else {

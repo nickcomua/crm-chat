@@ -99,6 +99,8 @@ export const Card = Schema.Struct({
     'Bill',
     'PaidMedia',
     'Game',
+    'Event',
+    'Invite',
     'Other',
   ]),
   title: Schema.String,

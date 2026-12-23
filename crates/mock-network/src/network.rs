@@ -691,7 +691,7 @@ impl MockNetwork {
         }
     }
 
-    fn new_chat_key(state: &mut State, prefix: &str) -> String {
+    pub(crate) fn new_chat_key(state: &mut State, prefix: &str) -> String {
         state.world.next_chat += 1;
         format!("{prefix}{}", state.world.next_chat)
     }
@@ -760,6 +760,9 @@ impl Network for MockNetwork {
         self.write(|state| {
             Ok(match method {
                 LoginMethod::Qr => state.begin_login(id, "qr"),
+                LoginMethod::Phone { .. } if self.has(v::LOGIN_PAIR_CODE) => {
+                    state.begin_login(id, "pair")
+                }
                 LoginMethod::Phone { .. } if state.world.settings.email => {
                     state.begin_login(id, "email")
                 }
@@ -1501,6 +1504,12 @@ impl Network for MockNetwork {
     fn events(&self) -> Option<&dyn crm_chat_network::GroupEvents> {
         self.has(v::GROUP_EVENTS).then_some(self as _)
     }
+    fn communities(&self) -> Option<&dyn crm_chat_network::Communities> {
+        self.has(v::COMMUNITIES).then_some(self as _)
+    }
+    fn keeps_replies(&self) -> Option<&dyn crm_chat_network::QuickReplies> {
+        self.has(v::QUICK_REPLIES).then_some(self as _)
+    }
     fn gifs(&self) -> Option<&dyn crm_chat_network::Gifs> {
         self.has(v::GIFS).then_some(self as _)
     }
@@ -1691,6 +1700,9 @@ impl Network for MockNetwork {
     fn photos_of(&self) -> Option<&dyn crm_chat_network::ProfilePhotos> {
         self.has(v::PROFILE_PHOTOS).then_some(self as _)
     }
+    fn own_stories(&self) -> Option<&dyn crm_chat_network::OwnStories> {
+        self.has(v::POST_STORIES).then_some(self as _)
+    }
     fn story_feed(&self) -> Option<&dyn crm_chat_network::Stories> {
         self.has(v::STORIES).then_some(self as _)
     }
@@ -1824,7 +1836,7 @@ impl DeleteChats for MockNetwork {
 
 /// A left a chat: its row goes from the page's list (a preview with no
 /// place in any list).
-fn drop_member_event(state: &mut State, id: &str, key: &str) {
+pub(crate) fn drop_member_event(state: &mut State, id: &str, key: &str) {
     let mut preview = match state.chat(key) {
         Ok(chat) => state.preview(chat, Who::device(id)),
         Err(_) => return,
@@ -2449,6 +2461,10 @@ impl Jump for MockNetwork {
 impl Polls for MockNetwork {
     fn quizzes(&self) -> bool {
         self.has(v::QUIZZES)
+    }
+
+    fn explains(&self) -> bool {
+        self.has(v::EXPLAIN_QUIZZES)
     }
 
     fn closes(&self) -> bool {
@@ -3151,6 +3167,18 @@ impl Joining for MockNetwork {
         self.has(v::JOIN)
     }
 
+    fn channel_invites(&self) -> bool {
+        self.has(v::CHANNEL_INVITES)
+    }
+
+    fn channel_admins(&self) -> bool {
+        self.has(v::CHANNEL_ADMINS)
+    }
+
+    fn channel_media(&self) -> bool {
+        self.has(v::CHANNEL_MEDIA)
+    }
+
     fn makes_channels(&self) -> bool {
         true
     }
@@ -3283,7 +3311,20 @@ impl Joining for MockNetwork {
 
     async fn add_member(&self, id: &str, chat_id: &str, user_id: &str) -> Result<()> {
         let (key, _) = self.chat(id, chat_id)?;
-        self.write(|state| state.put_in(&key, Who::device(id), user_of(user_id)))
+        self.write(|state| {
+            state.lets_in(&key, user_of(user_id))?;
+            state.put_in(&key, Who::device(id), user_of(user_id))
+        })
+    }
+
+    fn invites_members(&self) -> bool {
+        self.has(v::INVITE_MEMBERS)
+    }
+
+    async fn invite_member(&self, id: &str, chat_id: &str, user_id: &str) -> Result<()> {
+        let (key, _) = self.chat(id, chat_id)?;
+        self.send(|state| state.invite(id, &key, user_of(user_id)))
+            .await
     }
 }
 
@@ -3366,7 +3407,7 @@ impl GroupAdmin for MockNetwork {
 }
 
 /// A joins a chat (or accepts its message request).
-fn join(state: &mut State, id: &str, key: &str) -> Result<Joined> {
+pub(crate) fn join(state: &mut State, id: &str, key: &str) -> Result<Joined> {
     {
         let chat = state.chat_mut(key)?;
         if chat.request_for.as_deref() == Some(A) {

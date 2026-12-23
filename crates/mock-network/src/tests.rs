@@ -892,11 +892,13 @@ async fn the_mock_has_every_capability() {
     for name in vocabulary::ALL.iter().copied() {
         // Pasted keys are Slack's alone, tested against its own fake server;
         // Telegram, which it poses as here, is searched as one types.
-        // Its stars are Saved Messages.
+        // Its stars are Saved Messages; its own stories are not built yet.
         if [
             vocabulary::LOGIN_KEYS,
+            vocabulary::LOGIN_PAIR_CODE,
             vocabulary::SEARCH_ON_ENTER,
             vocabulary::STAR_MESSAGES,
+            vocabulary::POST_STORIES,
         ]
         .contains(&name)
         {
@@ -1355,6 +1357,27 @@ async fn contacts_are_listed_sent_and_lead_to_their_chat() {
         .await
         .expect("asked")
         .is_none());
+}
+
+/// WhatsApp's other way in: a code of its own to type on the phone.
+#[tokio::test]
+async fn a_phone_number_gets_a_code_to_type_on_the_phone() {
+    let network = posed("pair-code", crm_chat_core::Network::WhatsApp).await;
+    let phone = LoginMethod::Phone {
+        phone: "+15550100".into(),
+    };
+    let step = network.begin_login("n", phone).await.expect("begins");
+    let AuthStep::PairCode { code, .. } = step else {
+        panic!("{step:?}");
+    };
+    assert_eq!(code.len(), 8);
+    let waits = network.poll("n").await.expect("waits");
+    assert!(matches!(waits, AuthStep::PairCode { code: same, .. } if same == code));
+    let elsewhere = network.elsewhere();
+    assert!(elsewhere.approve_qr(Some("ABCD0000")).is_err());
+    elsewhere.approve_qr(Some(&code)).expect("typed");
+    let through = network.poll("n").await.expect("in");
+    assert!(matches!(through, AuthStep::Authorized { .. }));
 }
 
 /// A page that names no way to log in gets the first: Google's window for

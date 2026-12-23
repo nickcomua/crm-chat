@@ -621,6 +621,8 @@ impl Client for FakeClient {
             until: 86_410,
             can_reply: true,
             can_react: false,
+            reactions: Vec::new(),
+            can_delete: false,
             link: String::new(),
         }])
     }

@@ -8,7 +8,7 @@ Feature: What may be written where
     Given A has a chat with B
     And A is online
 
-  @needs:join @needs:moderation
+  @needs:join @needs:moderation @needs:channelAdmins
   Scenario: An admin who may post writes in a channel
     Given A is in the channel "Test channel"
     When B makes A a plain member of the channel "Test channel"

@@ -9,15 +9,15 @@ import { DEFAULT, eventually } from '../world.mjs'
 const group = name => ({ kind: 'group', name })
 const panel = (w, name) => w.page.getByRole('dialog', { name, exact: true })
 const profile = w => w.page.getByRole('complementary', { name: 'Profile' })
-const press = async (within, name) => within.getByRole('button', { name, exact: true }).click()
-const fill = async (within, label, text) => within.getByRole('textbox', { name: label, exact: true }).fill(text)
+export const press = async (within, name) => within.getByRole('button', { name, exact: true }).click()
+export const fill = async (within, label, text) => within.getByRole('textbox', { name: label, exact: true }).fill(text)
 
 /** What the mock knows of a chat. */
 const room = (w, chat) => w.world('room', { chat })
 const groupRoom = (w, title) => room(w, { group: title })
 
 /** A dialog that is open and done asking. */
-const settled = async (w, name) => {
+export const settled = async (w, name) => {
   const dialog = panel(w, name)
   await dialog.waitFor({ timeout: DEFAULT })
   await eventually(DEFAULT, async () => (await dialog.getAttribute('aria-busy')) === 'false', `${name} is loaded`)
@@ -25,7 +25,7 @@ const settled = async (w, name) => {
 }
 
 /** Closes whichever panel is open, and the profile under it. */
-const leave = async w => {
+export const leave = async w => {
   const dialog = w.page.locator('.tg-room')
   if ((await dialog.count()) > 0) {
     await press(dialog, 'Close')
@@ -54,7 +54,7 @@ const tick = async box => {
   if (!(await box.evaluate(el => el.checked))) await box.click()
 }
 
-const menu = async (w, entry) => {
+export const menu = async (w, entry) => {
   await leave(w)
   await w.back()
   await w.page.getByRole('button', { name: 'Menu', exact: true }).click()
@@ -62,7 +62,7 @@ const menu = async (w, entry) => {
 }
 
 /** Saves the open form: it goes once the network took it. */
-const saved = async (w, name, button = 'Save') => {
+export const saved = async (w, name, button = 'Save') => {
   await press(panel(w, name), button)
   await panel(w, name).waitFor({ state: 'detached', timeout: DEFAULT })
 }
@@ -194,6 +194,36 @@ export const roomSteps = [
     async (w, a) => {
       await changeB(w, a.text(0))
       await saved(w, 'Member', 'Remove from group')
+    },
+  ],
+  ['B lets nobody add them to the group {text}', async (w, a) => w.world('shy', { chat: group(a.text(0)), user: 'b' })],
+  [
+    'A cannot add B to the group {text}',
+    async (w, a) => {
+      const members = await openPanel(w, group(a.text(0)), 'Manage members', 'Members')
+      await press(members, 'Add people')
+      const dialog = await settled(w, 'Add people')
+      await tick(dialog.getByRole('checkbox', { name: 'B', exact: true }))
+      await press(dialog, 'Add')
+      await dialog.getByRole('alert').getByText(/choose who may add them/).waitFor({ timeout: DEFAULT })
+      const { members: inside } = await groupRoom(w, a.text(0))
+      if (inside.includes('b')) throw new Error('B was added')
+    },
+  ],
+  [
+    'A sends B an invite to the group {text}',
+    async w => {
+      await press(await settled(w, 'Add people'), 'Send an invite')
+      await settled(w, 'Members')
+      await leave(w)
+    },
+  ],
+  [
+    'B takes the invite to the group {text}',
+    async (w, a) => {
+      const { messages } = await w.view({ kind: 'direct' })
+      if (!messages.some(m => m.text === `Group invite: ${a.text(0)}`)) throw new Error('B has no invite')
+      await w.world('take_invite', { chat: group(a.text(0)), user: 'b' })
     },
   ],
   [

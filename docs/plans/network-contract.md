@@ -323,7 +323,7 @@ Accessor, then trait, then name. The names in **bold** are the page's
 | `auto_delete` | `AutoDelete` | **`autoDelete`** |
 | `search` | `Search` (`find_messages` takes a `SearchQuery`: kind, sender, days, public posts; `whole` and `on_enter` say how it is asked: the names `wholeSearch`, `searchOnEnter`) | **`search`**; **`searchFilters`**, **`publicPosts`** |
 | `jump` | `Jump` (`messages_around`, `messages_after`, `message_at`) | `jump`; **`jumpToDate`** where `by_date` |
-| `polls` | `Polls` (`quizzes` and `closes` say what they can: the names `quizzes`, `closePolls`; `add_poll_option`, `poll_voters_page`) | **`polls`**; **`openPolls`**, **`pollPhotos`** |
+| `polls` | `Polls` (`quizzes`, `explains` and `closes` say what they can: the names `quizzes`, `explainQuizzes`, `closePolls`; `add_poll_option`, `poll_voters_page`) | **`polls`**; **`openPolls`**, **`pollPhotos`** |
 | `locations` | `Locations` (a point or a named place; without it the page's goes out as text with a map link) | **`locations`** |
 | `live_locations` | `LiveLocations` (`live_shares` lists what this device shares; whatever moves or stops them asks it each time) | **`liveLocations`** |
 | `contacts` | `Contacts` (the network's own list, `contact_chat`; without it a contact goes out as text) | **`contacts`** |
@@ -333,7 +333,7 @@ Accessor, then trait, then name. The names in **bold** are the page's
 | `custom_emojis` | `CustomEmojis` | `customEmoji` |
 | `forums` | `Forums` | `forums` |
 | `comments` | `Comments` | `comments` |
-| `joining` | `Joining` (`set_public_name` too: a public name, unsupported by default) | `invites`; `join` with `public_channels` |
+| `joining` | `Joining` (`set_public_name` too: a public name, unsupported by default) | `invites`; `join` with `public_channels`, and with it `channelInvites`, `channelAdmins`, `channelMedia` unless the network says no |
 | `group_admin` | `GroupAdmin` (`own_user_id`, `create_group`, `leave_group`, `delete_group`, `deletes_groups`) | `groupAdmin` |
 | `profiles` | `Profiles` (`set_username` too, unsupported by default) | `profile` |
 | `saved` | `SavedMessages` | **`savedMessages`** |
@@ -564,7 +564,8 @@ These decisions are settled. They bring `crates/network` in line with
    marks.
 3. **New vocabulary names.** Each comes from an accessor or a behaviour
    flag:
-   - `loginQr`, `loginCode`, `loginPassword`, `loginWindow` and `loginKeys`
+   - `loginQr`, `loginCode`, `loginPairCode` (a code to type on the phone:
+     WhatsApp), `loginPassword`, `loginWindow` and `loginKeys`
      (keys the network's site gave the person: Slack; or a session the person
      pasted, `paste-login.md`) come from
      `Network::login_kinds() -> &[LoginKind]`. It is required, so every

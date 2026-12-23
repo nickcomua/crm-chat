@@ -8,7 +8,9 @@ import { expect, test } from 'vitest'
 import {
   Come,
   DropMention,
+  JoinCommunityGroup,
   KeepMessage,
+  LoadCommunity,
   LoadFound,
   LoadNote,
   LoadNoticeLevel,
@@ -16,6 +18,8 @@ import {
   LoadOwnStatus,
   LoadPlans,
   LoadPosts,
+  MakeCommunity,
+  MakePlan,
   MuteFor,
   SetNote,
   SetNoticeLevel,
@@ -274,6 +278,100 @@ test('coming to an event is counted at once', () => {
     ])
     s.resolve(Come, done)
     expect(panel()).toMatchObject({ events: [{ mine: true, coming: 3 }] })
+  })
+})
+
+test('an event needs a name and a time, and an end only when it has one', () => {
+  story((s, panel) => {
+    s.send(Message.OpenedNewPlan({ chatId: 'a:g' }))
+    const write = (fields: Readonly<Record<string, string>>) => {
+      for (const [field, value] of Object.entries(fields)) {
+        s.send(
+          Message.UpdatedPlanField({
+            field: field as 'name',
+            value,
+          }),
+        )
+      }
+      s.send(Message.SubmittedAside())
+    }
+    write({ date: '2030-05-01', time: '18:00' })
+    write({ name: ' Supper ', time: '' })
+    expect(args(s, 'MakePlan')).toEqual([])
+    write({ time: '18:00', endTime: '20:00', place: 'The old mill' })
+    const start = new Date(2030, 4, 1, 18).getTime() / 1000
+    expect(args(s, 'MakePlan')).toEqual([
+      {
+        accountId: 'a',
+        chatId: 'a:g',
+        title: 'Supper',
+        description: '',
+        place: 'The old mill',
+        start,
+        end: start + 7200,
+      },
+    ])
+    s.resolve(MakePlan, Message.FailedAside({ error: 'Not now' }))
+    expect(panel()).toMatchObject({ error: 'Not now', status: 'Loaded' })
+    write({ endTime: '' })
+    s.resolve(MakePlan, Message.MadePlan({ chatId: 'a:g' }))
+    expect(panel()).toMatchObject({ _tag: 'Plans' })
+    s.resolve(LoadPlans, Message.LoadedPlans({ chatId: 'a:g', events: [] }))
+  })
+})
+
+test('a community is made of a group, and another group of it is joined', () => {
+  story((s, panel) => {
+    const alone = { own: [], mayMake: true }
+    s.send(Message.OpenedCommunity({ chatId: 'a:g' }))
+    s.resolve(
+      LoadCommunity,
+      Message.LoadedCommunity({ chatId: 'a:g', place: alone }),
+    )
+    s.send(Message.ChoseCommunityForm({ form: 'Community' }))
+    s.send(Message.SubmittedAside())
+    expect(args(s, 'MakeCommunity')).toEqual([])
+    s.send(Message.UpdatedAsideName({ value: ' Roof ' }))
+    s.send(Message.UpdatedAsideText({ value: 'Up there' }))
+    s.send(Message.SubmittedAside())
+    expect(args(s, 'MakeCommunity')).toEqual([
+      {
+        accountId: 'a',
+        chatId: 'a:g',
+        title: 'Roof',
+        description: 'Up there',
+      },
+    ])
+    s.resolve(MakeCommunity, Message.ChangedCommunity({ chatId: 'a:g' }))
+    expect(panel()).toMatchObject({ form: 'None', status: 'Loading' })
+    const group = { members: 2, announcements: false }
+    s.resolve(
+      LoadCommunity,
+      Message.LoadedCommunity({
+        chatId: 'a:g',
+        place: {
+          community: {
+            id: 'a:r',
+            title: 'Roof',
+            runs: true,
+            groups: [
+              { ...group, id: 'a:g', title: 'Den', joined: true },
+              { ...group, id: 'a:h', title: 'Attic', joined: false },
+            ],
+          },
+          own: [],
+          mayMake: false,
+        },
+      }),
+    )
+    s.send(Message.ClickedCommunityGroup({ group: 'a:h' }))
+    expect(args(s, 'JoinCommunityGroup')).toEqual([
+      { accountId: 'a', chatId: 'a:g', group: 'a:h' },
+    ])
+    // Its admins have to let the account in.
+    s.resolve(JoinCommunityGroup, Message.EnteredGroup({}))
+    expect(Option.isNone(s.model.aside)).toBe(true)
+    expect(s.model.notice).toBe('Request sent')
   })
 })
 

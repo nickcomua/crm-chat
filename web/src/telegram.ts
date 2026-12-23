@@ -276,6 +276,13 @@ const decodeAuth = async (value: unknown): Promise<AuthResult> => {
       emoji: stringField(value, 'emoji'),
     }
   }
+  if (value['_tag'] === 'PairCode') {
+    return {
+      _tag: 'PairCode',
+      id: stringField(value, 'id'),
+      code: stringField(value, 'code'),
+    }
+  }
   if (value['_tag'] === 'Authorized') {
     const account = decodeAccount(value['account'])
     return {
@@ -1363,6 +1370,16 @@ export const sendMedia = async (
   return messageOrFail(sent)
 }
 
+/** A picked photo or video as one call carries it, for a story. */
+export const storyUpload = async (id: string, file: File) =>
+  upload(
+    id,
+    file.type.startsWith('video/') ? 'video' : 'photo',
+    file,
+    '',
+    undefined,
+  )
+
 /** A picked picture as one call carries it, for a poll. */
 const pictureUpload = async (id: string, file: File) =>
   upload(id, 'photo', file, '', undefined)
@@ -2225,6 +2242,8 @@ export const AuthResult = UiSchema.TaggedEnum({
   // The emoji to pick on the phone (Google Messages), '' until the phone
   // has answered.
   Emoji: { id: Schema.String, emoji: Schema.String },
+  // The code to type in the network's app on the phone (WhatsApp).
+  PairCode: { id: Schema.String, code: Schema.String },
   Authorized: {
     account: Account,
     faces: Schema.optional(Schema.Array(StoredFace)),
@@ -2402,13 +2421,19 @@ export const beginNetworkLogin = async (
   method?: LoginMethod,
   keys?: ReadonlyArray<string>,
   again?: string,
+  phone?: string,
 ): Promise<AuthResult> => {
   accountNetworks.set(id, network)
   return decodeAuth(
     await accountCall(id, 'begin_login', {
       ...(keys !== undefined
         ? { method: { _tag: 'Keys', keys } }
-        : method !== undefined && { method: { _tag: method } }),
+        : method !== undefined && {
+            method: {
+              _tag: method,
+              ...(phone !== undefined && { phone }),
+            },
+          }),
       ...(again !== undefined && { again }),
     }),
   )

@@ -169,6 +169,8 @@ export const FEATURES = [
   'ownBio',
   // Joining by an invite link, which the app opens itself.
   'invites',
+  // An invite of one's own for someone who may not be added to a group.
+  'inviteMembers',
   // Who is in a group, for its profile.
   'groupMembers',
   // Messages through the phone's carrier (SMS, MMS), allowed by the person.
@@ -193,8 +195,11 @@ export const FEATURES = [
   'inviteLinks',
   // Emptying a chat: all of it, or a range of days.
   'clearHistory',
-  // Making folders and changing them.
+  // Making folders and changing them; whole kinds of chat in one, and a link
+  // that gives it to others.
   'editFolders',
+  'folderKinds',
+  'shareFolders',
   // Groups in common, and similar channels.
   'related',
   // The order of the pinned chats.
@@ -203,6 +208,8 @@ export const FEATURES = [
   'manageTopics',
   // Stories, always seen unseen.
   'stories',
+  // Putting up a story of one's own, and who saw it.
+  'postStories',
   // The posts on someone's profile.
   'posts',
   // Sending a refused message again.
@@ -242,6 +249,11 @@ export const FEATURES = [
   'keepMessages',
   'personNotes',
   'groupEvents',
+  'makeEvents',
+  // Groups kept together under one name.
+  'communities',
+  // Words kept to be sent again, put in after a "/".
+  'quickReplies',
   // Another name for oneself in one group.
   'ownNames',
   // Letting a new device in by the QR code it shows.
@@ -390,6 +402,10 @@ const ownFeatures: Readonly<Record<Network, ReadonlyArray<Feature>>> = {
         'ownNames',
         'groupEvents',
         'runCommands',
+        'makeEvents',
+        'communities',
+        'quickReplies',
+        'inviteMembers',
         // Its reactions are a list of its own.
         'anyReaction',
       ].includes(feature),
@@ -427,20 +443,31 @@ const ownFeatures: Readonly<Record<Network, ReadonlyArray<Feature>>> = {
     'ownPhotos',
     'ownBio',
     'invites',
+    'inviteMembers',
     'groupMembers',
     'writeRules',
     'moderation',
+    'newChannel',
     'members',
     'editChat',
     'inviteLinks',
     'clearHistory',
+    'editFolders',
     'stories',
+    'postStories',
     'suggestMentions',
     'anyReaction',
+    'muteFor',
+    'groupEvents',
+    'makeEvents',
+    'communities',
+    'quickReplies',
+    'ownDetails',
     'privacy',
     'blockedList',
     'newChatTimer',
     'manyPins',
+    'bots',
     'readBy',
     'starMessages',
     'linkCard',

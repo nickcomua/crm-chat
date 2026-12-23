@@ -53,6 +53,16 @@ Feature: Looking after groups, channels and folders
     When A ends that invite link of the group "Own group"
     Then that invite link of the group "Own group" has ended
 
+  @needs:groupAdmin @needs:members @needs:moderation @needs:inviteMembers
+  Scenario: Who lets nobody add them is sent an invite
+    Given A has the group "Own group" of its own with B in it
+    When A removes B from the group "Own group"
+    And B lets nobody add them to the group "Own group"
+    Then A cannot add B to the group "Own group"
+    When A sends B an invite to the group "Own group"
+    And B takes the invite to the group "Own group"
+    Then B is a member of the group "Own group"
+
   @needs:groupAdmin @needs:inviteLinks @needs:invites
   Scenario: A link into a group says where it leads
     Given A has the group "Own group" of its own with B in it

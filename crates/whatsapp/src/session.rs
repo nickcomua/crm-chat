@@ -138,6 +138,10 @@ pub struct Inner {
     pub(crate) pictures: crate::pictures::Pictures,
     pub(crate) cards: crate::cards::Cards,
     pub(crate) calls: crate::service::Calls,
+    /// For those a group could not take in: the invites to send them.
+    pub(crate) invites: crate::rooms::Invites,
+    /// The channel open on the page.
+    pub(crate) open_channel: crate::channels::Open,
     /// Group subjects and channel names were fetched since the last start.
     titles_fetched: AtomicBool,
 }
@@ -289,6 +293,8 @@ impl Inner {
             pictures: crate::pictures::Pictures::default(),
             cards: crate::cards::cards(),
             calls: crate::service::Calls::default(),
+            invites: crate::rooms::Invites::default(),
+            open_channel: crate::channels::Open::default(),
         })
     }
 
@@ -362,6 +368,26 @@ impl Inner {
         lock
     }
 
+    /// Tells the page what a message shows besides its text now, if the
+    /// message is here.
+    pub(crate) fn tell_extras(&self, chat: &str, message: &str) -> Result<(), Error> {
+        let shown = self
+            .store
+            .read(|db| {
+                let (Some(chat), Some(row)) = (db.chat(chat)?, db.message(chat, message)?) else {
+                    return Ok(None);
+                };
+                crate::view::message(db, &row, chat.kind).map(Some)
+            })
+            .map_err(store_error)?;
+        if let Some(message) = shown {
+            self.emit(Update::Extras {
+                message: Box::new(message),
+            });
+        }
+        Ok(())
+    }
+
     pub fn emit(&self, update: Update) {
         // A dropped receiver means the caller stopped listening; the store
         // still has everything.
@@ -380,6 +406,15 @@ impl Inner {
             .own
             .write()
             .unwrap_or_else(|poison| poison.into_inner()) = own;
+    }
+
+    /// Keeps the account's new name.
+    pub(crate) fn renamed(&self, name: &str) -> Result<(), Error> {
+        let mut own = self.own();
+        name.clone_into(&mut own.name);
+        self.keep_own(&own)?;
+        self.set_own(own);
+        Ok(())
     }
 
     /// Whether WhatsApp ended this account's login.
@@ -522,7 +557,10 @@ impl Inner {
             }
             Event::PairingCodeError(error) => {
                 self.emit(Update::Login(LoginStep::Failed {
-                    error: error.error.clone(),
+                    error: format!(
+                        "WhatsApp gave no code for this number. Check it, or use the QR code. ({})",
+                        error.error
+                    ),
                 }));
                 Ok(())
             }
@@ -553,10 +591,7 @@ impl Inner {
                 self.on_time_lock(&update.state, crate::view::now())
             }
             Event::SelfPushNameUpdated(name) => {
-                let mut own = self.own();
-                own.name = name.new_name.clone();
-                let kept = self.keep_own(&own);
-                self.set_own(own);
+                let kept = self.renamed(&name.new_name);
                 self.tell_presence_later(client);
                 kept
             }
@@ -756,6 +791,9 @@ impl Inner {
         tokio::spawn(async move {
             if let Err(error) = live::refresh_titles(&inner, &client).await {
                 log::warn!("whatsapp: chat titles: {error}");
+            }
+            if let Err(error) = inner.read_lists(&client).await {
+                log::warn!("whatsapp: lists: {error}");
             }
         });
         Ok(())

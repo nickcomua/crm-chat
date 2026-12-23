@@ -7,7 +7,7 @@ use whatsapp_rust::waproto::protobuf::MessageField;
 use whatsapp_rust::waproto::whatsapp as wa;
 
 use crate::model::{Media, MediaKind};
-use crate::{pins, places, polls};
+use crate::{buttons, packs, pins, places, polls};
 
 /// What one received message is.
 #[derive(Debug)]
@@ -29,6 +29,10 @@ pub enum Content<'a> {
     /// A vote in a poll.
     Vote {
         update: &'a wa::message::PollUpdateMessage,
+    },
+    /// An answer to an event.
+    Answer {
+        answer: &'a wa::message::EncEventResponseMessage,
     },
     /// The message `key` names was deleted for everyone.
     Revoke { key: &'a wa::MessageKey },
@@ -73,6 +77,9 @@ pub fn classify(message: &wa::Message) -> Content<'_> {
     if let Some(update) = base.poll_update_message.as_option() {
         return Content::Vote { update };
     }
+    if let Some(answer) = base.enc_event_response_message.as_option() {
+        return Content::Answer { answer };
+    }
     if let Some(pin) = pins::of(message) {
         return Content::Pin(pin);
     }
@@ -89,13 +96,20 @@ fn is_shown(base: &wa::Message) -> bool {
     !text_of(base).is_empty() || media_of(base).is_some() || unsupported(base).is_some()
 }
 
-/// The text of a message: its text, or its media's caption.
+/// The text of a message: its text, its media's caption, or the words of a
+/// business's message and of an answer to one.
 pub fn text_of(message: &wa::Message) -> String {
     let base = message.get_base_message();
     if let Some(text) = base.text_content() {
         return text.to_owned();
     }
-    base.get_caption().unwrap_or_default().to_owned()
+    if let Some(pack) = packs::words(base) {
+        return pack;
+    }
+    match base.get_caption() {
+        Some(caption) => caption.to_owned(),
+        None => buttons::words(base).unwrap_or_default(),
+    }
 }
 
 /// What an edit to `text` sends in place of a message: a text, or the same
@@ -133,8 +147,9 @@ pub fn formatted(text: &str) -> (String, Vec<crm_chat_core::Entity>) {
 
 /// A message's media, as the page model describes it.
 pub fn media_of(message: &wa::Message) -> Option<Media> {
-    let base = message.get_base_message();
     let view_once = message.is_view_once();
+    let message = buttons::pictured(message);
+    let base = message.get_base_message();
     if let Some(image) = base.image_message.as_option() {
         return Some(Media {
             kind: MediaKind::Photo,
@@ -150,6 +165,7 @@ pub fn media_of(message: &wa::Message) -> Option<Media> {
             thumbnail: image.jpeg_thumbnail.clone(),
             waveform: Vec::new(),
             view_once,
+            set: None,
         });
     }
     for (video, round) in [
@@ -175,6 +191,7 @@ pub fn media_of(message: &wa::Message) -> Option<Media> {
                 thumbnail: video.jpeg_thumbnail.clone(),
                 waveform: Vec::new(),
                 view_once,
+                set: None,
             });
         }
     }
@@ -198,6 +215,7 @@ pub fn media_of(message: &wa::Message) -> Option<Media> {
             thumbnail: None,
             waveform: audio.waveform.clone().unwrap_or_default(),
             view_once,
+            set: None,
         });
     }
     if let Some(document) = base.document_message.as_option() {
@@ -219,6 +237,7 @@ pub fn media_of(message: &wa::Message) -> Option<Media> {
             thumbnail: document.jpeg_thumbnail.clone(),
             waveform: Vec::new(),
             view_once: false,
+            set: None,
         });
     }
     if let Some(sticker) = base.sticker_message.as_option() {
@@ -236,12 +255,14 @@ pub fn media_of(message: &wa::Message) -> Option<Media> {
             thumbnail: None,
             waveform: Vec::new(),
             view_once: false,
+            set: None,
         });
     }
-    None
+    packs::media(base)
 }
 
-/// The line for a poll, a location or contacts, as lists show it.
+/// The line for a poll, a location, contacts, an event or an invite, as
+/// lists show it.
 pub fn line_of(message: &wa::Message) -> Option<String> {
     if let Some(question) = polls::question(message) {
         return Some(if question.is_empty() {
@@ -256,11 +277,12 @@ pub fn line_of(message: &wa::Message) -> Option<String> {
     places::contacts_of(message)
         .first()
         .map(|contact| contact.line())
+        .or_else(|| buttons::line_of(message))
 }
 
 /// A kind of message without text or media, by WhatsApp's name. Polls,
-/// locations and contacts are among them: this client draws those
-/// (`line_of`) unless they are malformed.
+/// locations, contacts, events and invites are among them: this client
+/// draws those (`line_of`) unless they are malformed.
 pub fn unsupported(message: &wa::Message) -> Option<&'static str> {
     let base = message.get_base_message();
     let kinds: [(bool, &'static str); 10] = [
@@ -281,7 +303,7 @@ pub fn unsupported(message: &wa::Message) -> Option<&'static str> {
         (base.call.is_set() || base.bcall_message.is_set(), "call"),
         // Seen once, and only on the phone (`albums::on_phone_only`).
         (base.view_once_message_v2.is_set(), "viewOnce"),
-        (base.interactive_message.is_set(), "interactive"),
+        (buttons::is_business(base), "interactive"),
     ];
     kinds
         .into_iter()
