@@ -1772,6 +1772,9 @@ impl Devices for Everything {
 
 #[async_trait]
 impl OwnProfile for Everything {
+    fn more_details(&self) -> bool {
+        true
+    }
     async fn own_details(&self, _: &str) -> Result<OwnDetails> {
         Err(no())
     }

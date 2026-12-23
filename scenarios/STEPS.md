@@ -614,7 +614,7 @@ account does them, and they are UI-only steps on the mock.
 | Step | Network half | UI half |
 |---|---|---|
 | `A's devices list this app, and it cannot be ended` | `Devices::devices`: the first is `current` and not `can_end` | Settings → Accounts → "Settings of …" → Devices: the first row says "This app" and has no Log out |
-| `A changes A's last name to {text}` / `A's old name is put back` | `OwnProfile::change_details` | "Name and username", the field, Save |
+| `A adds {text} to A's name` / `A's old name is put back` | `OwnProfile::change_details`: the last name, or after the one name where there is no last one | "Name and username", the field, Save |
 | `B sees A by a name with {text}` / `… without {text}` | B's `People::person_of_chat` of the chat with A | the mock's `person` as B |
 | `A changes A's birthday to 29 February` / `A's birthday is 29 February` / `A's old birthday is put back` | `OwnProfile::change_details`, without a year / `own_details` | the same page's fields |
 | `A lets nobody see A's bio` / `A always lets B see A's bio` / `A's old privacy is put back` | `Privacy::set_privacy` of the bio, B by A's `person_of_chat` | "Privacy" → Bio: the list, and "Name someone" |
@@ -760,7 +760,8 @@ From the vocabulary:
 | `ownBio` | see and change A's own bio | `OwnBio` |
 | `groupMembers` | who is in a group | `GroupMembers` |
 | `devices` | see where A is logged in, and log a device out | `Devices` |
-| `ownDetails` | see and change A's own name, username, birthday and colour | `OwnProfile` |
+| `ownDetails` | see and change A's own name, and what else the network lets | `OwnProfile` |
+| `moreDetails` | a last name, a username and a birthday among them | `OwnProfile::more_details` |
 | `privacy` | who may see and reach A | `Privacy` |
 | `blockedList` | list the people A blocked | `BlockedList` |
 | `storage` | what A's files take on the device, and clear them | `Storage` |

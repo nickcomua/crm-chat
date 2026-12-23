@@ -31,11 +31,11 @@ use std::time::Duration;
 
 use crm_chat_core::{
     Account, Activity, AuthStep, BioText, BlockedPage, BotMenu, ButtonAnswer, Chat, ChatKeyboard,
-    ChatPreview, ChatProfile, ClearRule, Connection, Contact, ContactMatch, EditRule, Forward,
-    ForwardTarget, FoundChat, FoundMessage, GroupRules, InviteLink, JoinAsk, Joined, LinkRules,
-    LinkTarget, LiveEvent, MediaKind, MemberFilter, MemberPage, MemberRight, Membership,
+    ChatPreview, ChatProfile, ClearRule, Connection, Contact, ContactMatch, DetailChange, EditRule,
+    Forward, ForwardTarget, FoundChat, FoundMessage, GroupRules, InviteLink, JoinAsk, Joined,
+    LinkRules, LinkTarget, LiveEvent, MediaKind, MemberFilter, MemberPage, MemberRight, Membership,
     Mentionable, Message, MessageActions, NewEvent, NewLocation, NewPoll, NewStory, NoticeGroup,
-    Person, PersonAction, PhotoPage, PlannedEvent, Presence, PrivacyKey, PrivacyRule,
+    OwnDetails, Person, PersonAction, PhotoPage, PlannedEvent, Presence, PrivacyKey, PrivacyRule,
     PrivacySetting, PushAddress, ReadBy, Role, Roster, SendOptions, Sender, SharedCount,
     SharedKind, SharedPage, StickerItem, StickerPack, StickerSpec, Story, StoryAudience,
     StoryAuthor, Upload, WriteRule,
@@ -45,9 +45,9 @@ use crm_chat_network::{
     DeletedMessages, Deletes, EditChat, Edits, Error, Forwards, GroupAdmin, GroupEvents,
     GroupMembers, InviteLinks, Joining, Jump, LinkCards, Listened, Locations, LoginInput,
     LoginKind, LoginMethod, MarkUnread, Markup, MatchContacts, Members, MessagePins, Moderation,
-    Mute, NamePeople, Network, OnlineStatus, OwnBio, OwnPhotos, OwnStories, People, PinChats,
-    Polls, Privacy, ProfilePhotos, Profiles, Readers, Result, SavedMessages, Search, Stars,
-    Stickers, Stories, Typing, WriteRules,
+    Mute, NamePeople, Network, OnlineStatus, OwnBio, OwnPhotos, OwnProfile, OwnStories, People,
+    PinChats, Polls, Privacy, ProfilePhotos, Profiles, Readers, Result, SavedMessages, Search,
+    Stars, Stickers, Stories, Typing, WriteRules,
 };
 
 use crate::page::{Accounts, MAX_UPLOAD_BYTES};
@@ -485,6 +485,10 @@ impl Network for Accounts {
         Some(self)
     }
 
+    fn own_profile(&self) -> Option<&dyn OwnProfile> {
+        Some(self)
+    }
+
     fn bio(&self) -> Option<&dyn OwnBio> {
         Some(self)
     }
@@ -620,6 +624,18 @@ impl MatchContacts for Accounts {
 }
 
 /// The account's own about (`bio.rs`).
+#[cfg_attr(not(target_os = "emscripten"), crm_chat_network::async_trait)]
+#[cfg_attr(target_os = "emscripten", crm_chat_network::async_trait(?Send))]
+impl OwnProfile for Accounts {
+    async fn own_details(&self, id: &str) -> Result<OwnDetails> {
+        Ok(Accounts::own_details(self, id).await?)
+    }
+
+    async fn change_details(&self, id: &str, change: DetailChange) -> Result<OwnDetails> {
+        Ok(Accounts::change_details(self, id, &change).await?)
+    }
+}
+
 #[cfg_attr(not(target_os = "emscripten"), crm_chat_network::async_trait)]
 #[cfg_attr(target_os = "emscripten", crm_chat_network::async_trait(?Send))]
 impl OwnBio for Accounts {
@@ -1587,6 +1603,7 @@ mod tests {
                 "muteFor",
                 "groupEvents",
                 "makeEvents",
+                "ownDetails",
                 "privacy",
                 "blockedList",
                 "newChatTimer",

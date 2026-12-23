@@ -405,6 +405,15 @@ impl Inner {
             .unwrap_or_else(|poison| poison.into_inner()) = own;
     }
 
+    /// Keeps the account's new name.
+    pub(crate) fn renamed(&self, name: &str) -> Result<(), Error> {
+        let mut own = self.own();
+        name.clone_into(&mut own.name);
+        self.keep_own(&own)?;
+        self.set_own(own);
+        Ok(())
+    }
+
     /// Whether WhatsApp ended this account's login.
     pub fn logged_out(&self) -> bool {
         self.logged_out.load(Ordering::Relaxed)
@@ -576,10 +585,7 @@ impl Inner {
                 self.on_time_lock(&update.state, crate::view::now())
             }
             Event::SelfPushNameUpdated(name) => {
-                let mut own = self.own();
-                own.name = name.new_name.clone();
-                let kept = self.keep_own(&own);
-                self.set_own(own);
+                let kept = self.renamed(&name.new_name);
                 self.tell_presence_later(client);
                 kept
             }

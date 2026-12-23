@@ -69,7 +69,7 @@ Library: whatsapp-rust 0.8.0 (MIT). It can do much more than we use.
 | W20 | "Played" mark on voice messages | Blue microphone | **Built** both ways | library: receipts | `Listened` | S | none | C |
 | W21 | Channels: find, follow, react, make | A whole tab | Followed ones are listed and read | library: newsletter calls | `Joining`, Telegram's channel parts | M | none | C |
 | W22 | Communities | Groups under one roof | Hidden | library | `Forums` might fit; to be decided | M | none | C |
-| W23 | Own name, find by username | Both | Photo and "about" only | library: `set_push_name`, `find_by_username` | [T3], `People` | S | many lookups in a row | C |
+| W23 | Own name, find by username | Both | **Built** (`crates/whatsapp/src/details.rs`, `people.rs`): the name is changed; "@name" in the search asks WhatsApp who has that username, with their key after it where WhatsApp wants one. Setting a username is left to the phone (the library does not offer it: it cannot be undone). Not seen live: no test account has a username | library: `set_push_name`, `find_by_username` | [T3], `People` | S | many lookups in a row | C |
 | W24 | Edit a caption | Yes | **Built** (`content::rewritten`), not tried live | protocol; to be tried | `Edits` | S | none | C |
 | W25 | Sticker packs | Packs and a shop | Favourites and received ones | library: `sticker_pack.rs` | `Stickers` | M | none | C |
 | W26 | Quiz | In channels and groups | None | library: `create_quiz` | `Polls` (has quizzes) | S | none | D |

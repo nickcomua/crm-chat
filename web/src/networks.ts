@@ -447,6 +447,7 @@ const ownFeatures: Readonly<Record<Network, ReadonlyArray<Feature>>> = {
     'muteFor',
     'groupEvents',
     'makeEvents',
+    'ownDetails',
     'privacy',
     'blockedList',
     'newChatTimer',

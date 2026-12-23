@@ -117,6 +117,7 @@
 //! | `replyElsewhere` | [`Network::replies_elsewhere`] | yes |
 //! | `devices` | [`Devices`](crate::Devices) | yes |
 //! | `ownDetails` | [`OwnProfile`](crate::OwnProfile) | yes |
+//! | `moreDetails` | [`OwnProfile::more_details`](crate::OwnProfile::more_details) | |
 //! | `privacy` | [`Privacy`](crate::Privacy) | yes |
 //! | `privacyNames` | [`Privacy::names_people`](crate::Privacy::names_people) | |
 //! | `blockedList` | [`BlockedList`](crate::BlockedList) | yes |
@@ -315,6 +316,7 @@ pub const QUOTE_REPLIES: &str = "quoteReplies";
 pub const REPLY_ELSEWHERE: &str = "replyElsewhere";
 pub const DEVICES: &str = "devices";
 pub const OWN_DETAILS: &str = "ownDetails";
+pub const MORE_DETAILS: &str = "moreDetails";
 pub const PRIVACY: &str = "privacy";
 pub const PRIVACY_NAMES: &str = "privacyNames";
 pub const BLOCKED_LIST: &str = "blockedList";
@@ -528,6 +530,7 @@ pub const ALL: &[&str] = &[
     REPLY_ELSEWHERE,
     DEVICES,
     OWN_DETAILS,
+    MORE_DETAILS,
     PRIVACY,
     BLOCKED_LIST,
     NEW_CHAT_TIMER,
@@ -901,6 +904,10 @@ impl Capabilities {
             (REPLY_ELSEWHERE, network.replies_elsewhere()),
             (DEVICES, network.device_list().is_some()),
             (OWN_DETAILS, network.own_profile().is_some()),
+            (
+                MORE_DETAILS,
+                network.own_profile().is_some_and(|own| own.more_details()),
+            ),
             (PRIVACY, network.privacy_rules().is_some()),
             (
                 PRIVACY_NAMES,

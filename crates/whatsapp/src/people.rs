@@ -8,6 +8,7 @@
 //! - A number: the usync "exists" query (`is_on_whatsapp`), many numbers in
 //!   one query, as WhatsApp Web checks a contact list. A name finds only the
 //!   account's own address book: WhatsApp has no directory of people.
+//! - A username, written with its `@`: the usync query by username.
 //! - A person's "about" (`bio.rs`) and the block list when their
 //!   profile opens; blocking and unblocking (`blocklist` IQ).
 //! - Profile pictures: `pictures.rs`.
@@ -29,7 +30,7 @@ use whatsapp_rust::prelude::Jid;
 use whatsapp_rust::proto_helpers::{build_quote_context, MessageBuilderExt};
 use whatsapp_rust::waproto::codec;
 use whatsapp_rust::waproto::whatsapp as wa;
-use whatsapp_rust::{ClearChatOptions, MediaDeletion, StarredMessages};
+use whatsapp_rust::{ClearChatOptions, MediaDeletion, StarredMessages, UsernameLookup};
 
 use crate::live::{self, Incoming};
 use crate::page::{local, namespaced, Accounts, FILES};
@@ -42,6 +43,8 @@ use crate::{ids, parse_chat, view, wa_error, ChatKind, Error, Message, Receipt, 
 pub(crate) const STATUS_CHAT: &str = "status@broadcast";
 /// How long a status update is up: WhatsApp's day.
 pub const STATUS_LIFETIME: i64 = 24 * 60 * 60;
+/// The shortest username WhatsApp takes a question about.
+const USERNAME_MIN: usize = 3;
 
 /// Someone as this device and WhatsApp know them.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -49,6 +52,8 @@ pub struct Someone {
     /// Their dialog's key: the phone-number JID when known, else the LID.
     pub key: String,
     pub name: String,
+    /// Without an `@`, when they were found by it.
+    pub username: String,
     /// `+<digits>` for a phone-number JID.
     pub phone: String,
     /// Their "about", when it was asked for and they share it.
@@ -75,6 +80,16 @@ fn number(text: &str) -> Option<String> {
         .chars()
         .all(|c| c.is_ascii_digit() || matches!(c, '+' | ' ' | '-' | '(' | ')' | '.'));
     (only_number && digits.len() >= 7).then_some(digits)
+}
+
+/// The username typed with its `@`, and the key some accounts want with it
+/// ("@ann 1234").
+fn username(text: &str) -> Option<(&str, Option<&str>)> {
+    let mut words = text.strip_prefix('@')?.split_whitespace();
+    let name = words.next()?;
+    let key = words.next();
+    let digits = |key: &str| key.chars().all(|c| c.is_ascii_digit());
+    (words.next().is_none() && key.is_none_or(digits)).then_some((name, key))
 }
 
 /// Keeps a status update a contact posted, or this account from another of
@@ -139,7 +154,7 @@ pub(crate) fn person(account: &str, someone: &Someone) -> core::Person {
     core::Person {
         user: someone.key.clone(),
         name: someone.name.clone(),
-        username: String::new(),
+        username: someone.username.clone(),
         phones: Some(someone.phone.clone())
             .filter(|phone| !phone.is_empty())
             .into_iter()
@@ -248,8 +263,30 @@ impl WhatsApp {
             .collect())
     }
 
-    /// People by a number (asking WhatsApp), or by a name in the account's
-    /// address book (asking nobody).
+    /// Who has a username. WhatsApp limits accounts that look up many.
+    async fn by_username(&self, name: &str, key: Option<&str>) -> Result<Vec<Someone>, Error> {
+        let client = self.ready_client().await?;
+        let found = client.contacts().find_by_username(name, key).await;
+        match found.map_err(wa_error)? {
+            UsernameLookup::Found(user) => {
+                let mut someone = self.someone(user.pn_jid.as_ref().unwrap_or(&user.jid))?;
+                someone.username = user
+                    .username
+                    .map_or_else(|| name.to_owned(), |name| name.to_string());
+                if someone.name.is_empty() || someone.name == ids::phone(&user.jid) {
+                    someone.name = format!("@{}", someone.username);
+                }
+                Ok(vec![someone])
+            }
+            UsernameLookup::KeyRequired { .. } => Err(Error::Unsupported(format!(
+                "They are found only with their key: write \"@{name} 1234\", with their numbers"
+            ))),
+            _ => Ok(Vec::new()),
+        }
+    }
+
+    /// People by a number or a username with its `@` (asking WhatsApp), or
+    /// by a name in the account's address book (asking nobody).
     pub async fn find_people(&self, query: &str) -> Result<Vec<Someone>, Error> {
         let query = query.trim();
         if query.is_empty() {
@@ -261,6 +298,13 @@ impl WhatsApp {
                 found.push(self.someone(&jid)?);
             }
             return Ok(found);
+        }
+        if query.starts_with('@') {
+            // One still being typed is nobody's yet.
+            return match username(query).filter(|(name, _)| name.len() >= USERNAME_MIN) {
+                Some((name, key)) => self.by_username(name, key).await,
+                None => Ok(Vec::new()),
+            };
         }
         let words = query.to_lowercase();
         let mut found = Vec::new();
@@ -863,6 +907,15 @@ mod tests {
         );
         assert_eq!(me.relation, core::Relation::Me);
         assert!(me.actions.is_empty());
+    }
+
+    #[test]
+    fn a_username_has_its_sign_and_maybe_a_key() {
+        assert_eq!(username("@ann"), Some(("ann", None)));
+        assert_eq!(username("@ann 1234"), Some(("ann", Some("1234"))));
+        assert_eq!(username("ann"), None);
+        assert_eq!(username("@ann lee"), None);
+        assert_eq!(username("@"), None);
     }
 
     fn status(id: &str, sender: &str, ts: i64) -> MessageRow {

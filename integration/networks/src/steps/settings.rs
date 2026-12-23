@@ -11,8 +11,8 @@ use std::time::Instant;
 
 use anyhow::{anyhow, bail, ensure, Context as _, Result};
 use crm_chat_core::{
-    Audience, Birthday, DetailChange, OwnDetails, PrivacyKey, PrivacyRule, PrivacySetting,
-    StorageClear,
+    Audience, Birthday, DetailChange, DetailKey, OwnDetails, PrivacyKey, PrivacyRule,
+    PrivacySetting, StorageClear,
 };
 use crm_chat_network::{AutoDelete, Network, OwnProfile, Privacy, Storage};
 
@@ -70,18 +70,27 @@ async fn note_details(w: &World) -> Result<OwnDetails> {
     Ok(now)
 }
 
-pub async fn last_name(w: &mut World, a: Args) -> Result<()> {
+/// As the last name, or after the only one.
+pub async fn adds_name(w: &mut World, a: Args) -> Result<()> {
     let now = note_details(w).await?;
-    let change = DetailChange::Name {
-        name: now.name,
-        last_name: a.text(0).into(),
+    let change = if now.can.contains(&DetailKey::LastName) {
+        DetailChange::Name {
+            name: now.name,
+            last_name: a.text(0).into(),
+        }
+    } else {
+        DetailChange::Name {
+            name: format!("{} {}", now.name, a.text(0)),
+            last_name: String::new(),
+        }
     };
     let after = details(w.a.as_ref())?
         .change_details(&w.aid, change)
         .await?;
     ensure!(
-        after.last_name == a.text(0),
-        "the last name reads {:?}",
+        after.last_name == a.text(0) || after.name.ends_with(a.text(0)),
+        "the name reads {:?} {:?}",
+        after.name,
         after.last_name
     );
     Ok(())

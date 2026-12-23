@@ -22,6 +22,7 @@ mod bio;
 mod buttons;
 mod cards;
 mod content;
+mod details;
 mod events;
 mod history;
 mod ids;

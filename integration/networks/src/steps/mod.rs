@@ -241,7 +241,7 @@ fn table() -> Vec<Binding> {
             own_photos::deletes_from_chat
         ),
         // The account's settings (settings.rs).
-        bind!("A changes A's last name to {text}", settings::last_name),
+        bind!("A adds {text} to A's name", settings::adds_name),
         bind!("A's old name is put back", settings::details_back),
         bind!("A changes A's birthday to 29 February", settings::birthday),
         bind!("A's old birthday is put back", settings::details_back),
