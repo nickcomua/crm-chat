@@ -38,6 +38,7 @@ import {
   sendAtLabel,
   timeValue,
 } from './sendOptions'
+import { SIDE_SCROLL } from './sideScroll'
 import {
   deleteMessages,
   desktopFailure,
@@ -637,7 +638,7 @@ export const sendMenu = (model: Model, h: Html.H<Message>) => {
           ? null
           : h.div
               .class(
-                'mx-[0.3rem] flex h-[2.75rem] items-center overflow-x-auto',
+                `mx-[0.3rem] flex h-[2.75rem] items-center overflow-x-auto ${SIDE_SCROLL}`,
               )
               .attrs({ role: 'group', 'aria-label': 'Send with an effect' })
               .children(
