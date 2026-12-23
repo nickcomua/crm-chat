@@ -28,6 +28,22 @@ pub struct Names {
     pub roles: HashMap<String, String>,
     /// The servers' emoji seen to move: their pictures are asked for so.
     pub moving: HashSet<String>,
+    /// Usernames, by user id, and the other way.
+    pub handles: HashMap<String, String>,
+    pub by_handle: HashMap<String, String>,
+    /// The servers' emoji by name, each as a text has it.
+    pub emoji: HashMap<String, String>,
+}
+
+impl Names {
+    pub fn know(&mut self, id: &str, name: &str, handle: &str) {
+        self.people.insert(id.to_owned(), name.to_owned());
+        if !handle.is_empty() {
+            let handle = handle.to_lowercase();
+            self.handles.insert(id.to_owned(), handle.clone());
+            self.by_handle.insert(handle, id.to_owned());
+        }
+    }
 }
 
 /// Stands for the tokens: one UTF-16 unit each, in the private use area.
@@ -36,7 +52,9 @@ const LAST: u32 = 0xF8FF;
 
 static TOKENS: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(concat!(
-        r"(?P<escaped>\\[!-/:-@\[-`{-~])",
+        // The shrug, which Discord does not read for marks.
+        r"(?P<shrug>¯\\_\(ツ\)_/¯)",
+        r"|(?P<escaped>\\[!-/:-@\[-`{-~])",
         r"|<@!?(?P<user>\d+)>",
         r"|<@&(?P<role>\d+)>",
         r"|<#(?P<channel>\d+)>",
@@ -112,7 +130,9 @@ fn tokens(text: &str, names: &Names) -> (String, Vec<Token>) {
         let mut shown = String::new();
         let mut kind = None;
         let mut hold = true;
-        if let Some(escaped) = part("escaped") {
+        if let Some(shrug) = part("shrug") {
+            shown = shrug.to_owned();
+        } else if let Some(escaped) = part("escaped") {
             shown = escaped[1..].to_owned();
         } else if let Some(user) = part("user") {
             let name = names.people.get(user).map_or("someone", String::as_str);
@@ -123,7 +143,10 @@ fn tokens(text: &str, names: &Names) -> (String, Vec<Token>) {
             shown = format!("@{}", name.trim_start_matches('@'));
             kind = named("");
         } else if let Some(channel) = part("channel") {
-            let name = names.channels.get(channel).map_or("channel", String::as_str);
+            let name = names
+                .channels
+                .get(channel)
+                .map_or("channel", String::as_str);
             shown = format!("#{name}");
             kind = named("");
         } else if let (Some(name), Some(id)) = (part("emoji"), part("emoji_id")) {
@@ -259,6 +282,7 @@ pub fn shown(text: &str, names: &Names) -> (String, Vec<Entity>) {
     let (held, tokens) = tokens(text, names);
     let (plain, mut entities) = read(&lines(&held), Markup::Discord);
     if tokens.is_empty() {
+        in_order(&mut entities);
         return (plain, entities);
     }
     let code: Vec<(i32, i32)> = entities
@@ -322,8 +346,13 @@ pub fn shown(text: &str, names: &Names) -> (String, Vec<Entity>) {
                 .any(|(from, to)| (*from..*to).contains(&entity.offset))
     });
     entities.extend(own);
-    entities.sort_by_key(|entity| (entity.offset, std::cmp::Reverse(entity.length)));
+    in_order(&mut entities);
     (written, entities)
+}
+
+/// By where they start, what holds another first.
+fn in_order(entities: &mut [Entity]) {
+    entities.sort_by_key(|entity| (entity.offset, std::cmp::Reverse(entity.length)));
 }
 
 /// A text with its stand-ins as they were typed.
@@ -360,6 +389,133 @@ pub fn emoji_source(id: &str, moves: bool) -> (String, &'static str) {
     )
 }
 
+/// What a person types that Discord takes by id; code, addresses and what is
+/// spelled already are passed over.
+static TYPED: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(concat!(
+        r"(?s)(?P<asis>```.*?```|`[^`\n]+`|<[^<>\s]+>|https?://\S+)",
+        r"|@(?P<handle>[A-Za-z0-9_.]+)",
+        r"|:(?P<emoji>\w{2,32}):",
+    ))
+    .expect("the pattern of what is typed")
+});
+
+/// A text as Discord takes it: "@ann" and ":party:" by their ids, when the
+/// person or a server's emoji is known.
+pub fn spelled(text: &str, names: &Names) -> String {
+    let mut out = String::with_capacity(text.len());
+    let mut at = 0;
+    while let Some(found) = TYPED.captures_at(text, at) {
+        let whole = found.get(0).expect("a match has its whole");
+        out.push_str(&text[at..whole.start()]);
+        let before = text[..whole.start()].chars().next_back();
+        let mut end = whole.end();
+        if let Some(handle) = found.name("handle") {
+            // A name may end in a dot, and a sentence too.
+            let mut handle = handle.as_str();
+            let inside = before.is_some_and(|before| before.is_alphanumeric());
+            while !inside && !names.by_handle.contains_key(&handle.to_lowercase()) {
+                match handle.strip_suffix('.') {
+                    Some(shorter) => handle = shorter,
+                    None => break,
+                }
+            }
+            match names.by_handle.get(&handle.to_lowercase()) {
+                Some(id) if !inside => {
+                    end = whole.start() + 1 + handle.len();
+                    out.push_str("<@");
+                    out.push_str(id);
+                    out.push('>');
+                }
+                _ => out.push_str(whole.as_str()),
+            }
+        } else if let Some(emoji) = found.name("emoji") {
+            match names.emoji.get(emoji.as_str()) {
+                Some(emoji) => out.push_str(emoji),
+                None => {
+                    // Its last colon may open the next.
+                    end -= 1;
+                    out.push_str(&text[whole.start()..end]);
+                }
+            }
+        } else {
+            out.push_str(whole.as_str());
+        }
+        at = end;
+    }
+    out.push_str(&text[at..]);
+    out
+}
+
+/// A text of this account's as it was typed; as Discord has it when typing
+/// that would not give the same.
+pub fn typed(text: &str, names: &Names) -> String {
+    let mut out = String::with_capacity(text.len());
+    let mut at = 0;
+    while let Some(token) = TOKENS.captures_at(text, at) {
+        let whole = token.get(0).expect("a match has its whole");
+        out.push_str(&text[at..whole.start()]);
+        at = whole.end();
+        let part = |name: &str| token.name(name).map(|part| part.as_str());
+        if let Some(handle) = part("user").and_then(|user| names.handles.get(user)) {
+            out.push('@');
+            out.push_str(handle);
+        } else if let Some(emoji) = part("emoji") {
+            out.push(':');
+            out.push_str(emoji);
+            out.push(':');
+        } else {
+            out.push_str(whole.as_str());
+        }
+    }
+    out.push_str(&text[at..]);
+    if spelled(&out, names) == text {
+        out
+    } else {
+        text.to_owned()
+    }
+}
+
+#[cfg(test)]
+mod spelling {
+    use super::{spelled, typed, Names};
+
+    fn names() -> Names {
+        let mut names = Names::default();
+        names.know("7", "Ann Lee", "ann.lee");
+        names.know("8", "Bob", "bob");
+        names.emoji.insert("party".into(), "<a:party:50>".into());
+        names
+    }
+
+    #[test]
+    fn names_and_emoji_go_out_by_id_and_come_back() {
+        for (typing, sent) in [
+            ("hi @ann.lee, @Bob!", "hi <@7>, <@8>!"),
+            ("see @bob.", "see <@8>."),
+            (":party: x:party:party:", "<a:party:50> x<a:party:50>party:"),
+            (
+                "a:b @nobody bob@bob.com 10:30:15",
+                "a:b @nobody bob@bob.com 10:30:15",
+            ),
+            (
+                "`@bob` ```\n:party:\n``` https://x.example/@bob",
+                "`@bob` ```\n:party:\n``` https://x.example/@bob",
+            ),
+            ("<@8> <:party:9>", "<@8> <:party:9>"),
+        ] {
+            assert_eq!(spelled(typing, &names()), sent);
+        }
+        assert_eq!(
+            typed("hi <@7>, <a:party:50>", &names()),
+            "hi @ann.lee, :party:"
+        );
+        // Another server's emoji of that name, and someone not known.
+        assert_eq!(typed("<:party:9>", &names()), "<:party:9>");
+        assert_eq!(typed("<@99> @", &names()), "<@99> @");
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::{emoji_source, moving, shown, Names};
@@ -372,6 +528,7 @@ mod tests {
             channels: named("2", "general"),
             roles: named("3", "Mods"),
             moving: std::collections::HashSet::new(),
+            ..Names::default()
         }
     }
 
@@ -421,13 +578,21 @@ mod tests {
                 entity(7, 9, emoji("55")),
             ]
         );
-        assert_eq!(moving("<:wave:44> <a:party_x:55> <a:b").collect::<Vec<_>>(), ["55"]);
-        assert!(emoji_source("55", true).0.ends_with("/55.webp?size=96&animated=true"));
+        assert_eq!(
+            moving("<:wave:44> <a:party_x:55> <a:b").collect::<Vec<_>>(),
+            ["55"]
+        );
+        assert!(emoji_source("55", true)
+            .0
+            .ends_with("/55.webp?size=96&animated=true"));
     }
 
     #[test]
     fn links_keep_their_underscores_and_lose_their_brackets() {
-        let (text, entities) = shown("(https://a.example/x_y_z). <https://b.example/_q_>", &names());
+        let (text, entities) = shown(
+            "(https://a.example/x_y_z). <https://b.example/_q_>",
+            &names(),
+        );
         assert_eq!(text, "(https://a.example/x_y_z). https://b.example/_q_");
         assert_eq!(
             entities,
@@ -436,7 +601,10 @@ mod tests {
                 entity(27, 21, EntityKind::Url),
             ]
         );
-        let (text, entities) = shown("[the *page*](https://a.example/x_y_z) and [b](<https://b.example>)", &names());
+        let (text, entities) = shown(
+            "[the *page*](https://a.example/x_y_z) and [b](<https://b.example>)",
+            &names(),
+        );
         assert_eq!(text, "the page and b");
         let link = |url: &str| EntityKind::TextUrl { url: url.into() };
         assert_eq!(
@@ -455,13 +623,19 @@ mod tests {
         assert_eq!(text, "<@1> \\* # <#2>\n- x");
         assert_eq!(
             entities,
-            [entity(0, 7, EntityKind::Code), entity(8, 11, EntityKind::Pre)]
+            [
+                entity(0, 7, EntityKind::Code),
+                entity(8, 10, EntityKind::Pre)
+            ]
         );
     }
 
     #[test]
     fn an_escaped_mark_is_a_character() {
-        assert_eq!(shown(r"\*not\* \_this\_ ¯\\_(ツ)_/¯", &names()), (r"*not* _this_ ¯\_(ツ)_/¯".into(), vec![]));
+        assert_eq!(
+            shown(r"\*not\* \_this\_ ¯\_(ツ)_/¯", &names()),
+            (r"*not* _this_ ¯\_(ツ)_/¯".into(), vec![])
+        );
         assert_eq!(plain(r"C:\dir"), r"C:\dir");
     }
 
@@ -471,24 +645,44 @@ mod tests {
         assert_eq!(text, "Rules\n• one\n  • two\nsmall\na\nb");
         assert_eq!(
             entities,
-            [entity(0, 5, EntityKind::Bold), entity(26, 3, EntityKind::Quote)]
+            [
+                entity(0, 5, EntityKind::Bold),
+                entity(26, 3, EntityKind::Quote)
+            ]
         );
         // No heading, no list, no block.
         assert_eq!(plain("#1 -x ```"), "#1 -x ```");
-        assert_eq!(plain("```\n# still a heading"), "```\n**still a heading**".replace("**", ""));
+        assert_eq!(
+            plain("```\n# still a heading"),
+            "```\n**still a heading**".replace("**", "")
+        );
     }
 
     #[test]
     fn moments_and_commands_are_written_out() {
         assert_eq!(plain("<t:0>"), "1 January 1970, 00:00 UTC");
-        assert_eq!(plain("<t:1766444400:D> <t:1766444400:R>"), "22 December 2025 22 December 2025, 23:00 UTC");
-        assert_eq!(plain("</play song:77> in <id:customize>"), "/play song in #Channels & Roles");
+        assert_eq!(
+            plain("<t:1766444400:D> <t:1766444400:R>"),
+            "22 December 2025 22 December 2025, 23:00 UTC"
+        );
+        assert_eq!(
+            plain("</play song:77> in <id:customize>"),
+            "/play song in #Channels & Roles"
+        );
         assert_eq!(plain("<t:999999999999>"), "<t:999999999999>");
     }
 
     #[test]
     fn odd_texts_come_through() {
-        for text in ["", "a\u{E000}b\u{F8FF}", "<@>", "<:x:>", "1 < 2 > 0", "@everyones", "\\"] {
+        for text in [
+            "",
+            "a\u{E000}b\u{F8FF}",
+            "<@>",
+            "<:x:>",
+            "1 < 2 > 0",
+            "@everyones",
+            "\\",
+        ] {
             assert_eq!(plain(text), text);
         }
         let many = "<@1> ".repeat(7_000);

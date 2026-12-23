@@ -116,8 +116,9 @@ pub async fn probe_remote_auth_handshake() -> Result<String> {
         let WsMessage::Text(text) = frame else {
             continue;
         };
-        let msg: RemoteAuthServerMessage = serde_json::from_str(&text)
-            .map_err(|err| Error::RemoteAuth(format!("parse remote auth frame: {err}; raw={text}")))?;
+        let msg: RemoteAuthServerMessage = serde_json::from_str(&text).map_err(|err| {
+            Error::RemoteAuth(format!("parse remote auth frame: {err}; raw={text}"))
+        })?;
 
         match msg {
             RemoteAuthServerMessage::Hello { .. } => {
@@ -177,7 +178,9 @@ where
 
     loop {
         if Instant::now() >= deadline {
-            return Err(Error::RemoteAuth("QR login timed out before confirmation".into()));
+            return Err(Error::RemoteAuth(
+                "QR login timed out before confirmation".into(),
+            ));
         }
 
         tokio::select! {
@@ -292,7 +295,14 @@ async fn finalize_session<F>(
 where
     F: FnMut(QrLoginEvent),
 {
-    let mut provisional = Session::new(token, String::new(), String::new(), None, None, build_number);
+    let mut provisional = Session::new(
+        token,
+        String::new(),
+        String::new(),
+        None,
+        None,
+        build_number,
+    );
     provisional.fingerprint = fingerprint_preauth;
     provisional.cookies = preauth_cookies;
     let authed_rest = RestClient::with_session(provisional)?;
@@ -348,16 +358,14 @@ impl PendingQrLogin {
         let seen = std::sync::Arc::clone(&scanned);
         let task = tokio::spawn(async move {
             let tx_events = tx.clone();
-            let outcome = run_qr_login(|event| {
-                match event {
-                    QrLoginEvent::Qr { url, .. } => {
-                        let _ = tx_events.send(InternalQrState::Pending { url });
-                    }
-                    QrLoginEvent::Scanned(_) => {
-                        seen.store(true, std::sync::atomic::Ordering::Relaxed);
-                    }
-                    _ => {}
+            let outcome = run_qr_login(|event| match event {
+                QrLoginEvent::Qr { url, .. } => {
+                    let _ = tx_events.send(InternalQrState::Pending { url });
                 }
+                QrLoginEvent::Scanned(_) => {
+                    seen.store(true, std::sync::atomic::Ordering::Relaxed);
+                }
+                _ => {}
             })
             .await;
             match outcome {
@@ -444,10 +452,7 @@ impl Drop for PendingQrLogin {
     }
 }
 
-async fn send_client_msg(
-    ws: &mut tls::WsStream,
-    msg: &RemoteAuthClientMessage,
-) -> Result<()> {
+async fn send_client_msg(ws: &mut tls::WsStream, msg: &RemoteAuthClientMessage) -> Result<()> {
     let text = serde_json::to_string(msg)
         .map_err(|err| Error::RemoteAuth(format!("encode client frame: {err}")))?;
     ws.send(WsMessage::Text(text.into()))

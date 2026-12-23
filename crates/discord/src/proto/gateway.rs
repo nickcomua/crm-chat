@@ -306,6 +306,8 @@ pub struct WirePrivateChannel {
     pub last_message_id: Option<String>,
     #[serde(default)]
     pub owner_id: Option<String>,
+    #[serde(default)]
+    pub is_message_request: bool,
     /// Present when `DEDUPE_USER_OBJECTS` is active in `READY`.
     #[serde(default)]
     pub recipient_ids: Vec<String>,
@@ -365,6 +367,9 @@ impl ReadyGuild {
 #[derive(Debug, Clone, Deserialize)]
 pub struct ReadyGuildProperties {
     pub id: String,
+    /// 0 all messages, 1 only mentions.
+    #[serde(default)]
+    pub default_message_notifications: Option<u8>,
     pub name: String,
     #[serde(default)]
     pub icon: Option<String>,
@@ -612,8 +617,34 @@ pub struct ChannelMuteOverride {
 /// Until when something is muted; no end: until it is unmuted.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize)]
 pub struct MuteConfig {
+    /// As it was written: the site writes "Z", others an offset.
     #[serde(default)]
-    pub end_time: Option<Timestamp>,
+    pub end_time: Option<String>,
+}
+
+impl MuteConfig {
+    /// When it ends, in seconds since 1970.
+    pub fn end(&self) -> Option<i64> {
+        let end = self.end_time.as_deref()?;
+        time::OffsetDateTime::parse(end, &time::format_description::well_known::Rfc3339)
+            .ok()
+            .map(time::OffsetDateTime::unix_timestamp)
+    }
+}
+
+/// The embeds that can be read: one odd card loses no message.
+fn de_readable_embeds<'de, D>(
+    deserializer: D,
+) -> Result<Option<Vec<twilight_model::channel::message::Embed>>, D::Error>
+where
+    D: Deserializer<'de>,
+{
+    let all = Option::<Vec<serde_json::Value>>::deserialize(deserializer)?;
+    Ok(all.map(|all| {
+        all.into_iter()
+            .filter_map(|embed| serde_json::from_value(embed).ok())
+            .collect()
+    }))
 }
 
 fn de_string_or_int<'de, D>(deserializer: D) -> Result<String, D::Error>
@@ -701,7 +732,7 @@ pub struct MessageUpdateEvent {
     pub poll: Option<Box<twilight_model::poll::Poll>>,
     #[serde(default)]
     pub pinned: Option<bool>,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "de_readable_embeds")]
     pub embeds: Option<Vec<twilight_model::channel::message::Embed>>,
 }
 

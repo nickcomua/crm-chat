@@ -14,6 +14,7 @@ use crate::model::{
     account_from_wire, guess_mime, message_from_wire, Account, ChatPreview, ClientStateCache,
     HistoryPage, LiveEvent, Media, Message, QrLoginEvent, Topic, UploadMedia,
 };
+use crate::proto::gateway::IdentifyPresence;
 use crate::qr;
 use crate::remote_auth;
 use crate::rest::RestClient;
@@ -183,6 +184,11 @@ impl Client {
         Ok(rest)
     }
 
+    /// What the ids in texts are called, kept up as Discord says more.
+    pub(crate) async fn names(&self) -> Arc<std::sync::RwLock<crate::text::Names>> {
+        Arc::clone(&self.state.read().await.names)
+    }
+
     /// Returns the logged-in account profile.
     pub async fn account(&self) -> Result<Account> {
         if let Some(account) = self.state.read().await.account.clone() {
@@ -200,12 +206,16 @@ impl Client {
             let channels = self.rest.private_channels().await?;
             self.state.write().await.merge_private_channels(&channels);
         }
-        Ok(self.state.read().await.all_chats())
+        let mut state = self.state.write().await;
+        state.quieten();
+        Ok(state.all_chats())
     }
 
     /// Returns all readable text/announcement/thread Topics inside a Forum (Discord server).
     pub async fn topics(&self, forum_id: &str) -> Vec<Topic> {
-        self.state.read().await.forum_topics(forum_id)
+        let mut state = self.state.write().await;
+        state.quieten();
+        state.forum_topics(forum_id)
     }
 
     /// Sends a lazy subscription (`op: 37` `GUILD_SUBSCRIPTIONS_BULK`) for a Forum and optional Topic.
@@ -221,6 +231,16 @@ impl Client {
                 forum_id: forum_id.to_owned(),
                 topic_id: topic_id.map(ToOwned::to_owned),
             })
+            .map_err(|_| Error::Gateway("gateway command channel closed".to_owned()))
+    }
+
+    /// Tells the Gateway how the account is shown.
+    pub(crate) fn tell_presence(&self, presence: IdentifyPresence) -> Result<()> {
+        let Some(gw) = &self.gateway else {
+            return Ok(());
+        };
+        gw.commands
+            .send(GatewayCommand::Presence(presence))
             .map_err(|_| Error::Gateway("gateway command channel closed".to_owned()))
     }
 
@@ -271,6 +291,7 @@ impl Client {
                 None,
                 forum_id.as_deref(),
                 &snowflake::generate_nonce(),
+                false,
             )
             .await?;
         let self_id = self.self_user_id().await;
@@ -285,11 +306,19 @@ impl Client {
         target_id: &str,
         text: &str,
         reply_to: Option<&str>,
+        silent: bool,
     ) -> Result<Message> {
         let forum_id = self.resolve_forum_id(target_id).await?;
         let wire = self
             .rest
-            .send_text(target_id, text, reply_to, forum_id.as_deref(), nonce)
+            .send_text(
+                target_id,
+                text,
+                reply_to,
+                forum_id.as_deref(),
+                nonce,
+                silent,
+            )
             .await?;
         let self_id = self.self_user_id().await;
         Ok(message_from_wire(&wire, &self_id, forum_id.as_deref()))
@@ -311,6 +340,7 @@ impl Client {
                 Some(reply_to_message_id),
                 forum_id.as_deref(),
                 &snowflake::generate_nonce(),
+                false,
             )
             .await?;
         let self_id = self.self_user_id().await;
@@ -397,6 +427,29 @@ impl Client {
         self.rest.add_reaction(target_id, message_id, emoji).await
     }
 
+    /// Who gave a message one reaction.
+    pub async fn reactors(
+        &self,
+        target_id: &str,
+        message_id: &str,
+        emoji: &str,
+        after: Option<&str>,
+        limit: usize,
+    ) -> Result<Vec<crate::model::Sender>> {
+        let users = self
+            .rest
+            .reactors(target_id, message_id, emoji, after, limit)
+            .await?;
+        let mut state = self.state.write().await;
+        Ok(users
+            .iter()
+            .filter_map(|user| {
+                state.learn_user(user);
+                state.users.get(user["id"].as_str()?).cloned()
+            })
+            .collect())
+    }
+
     /// Removes this account's emoji reaction.
     pub async fn unreact(&self, target_id: &str, message_id: &str, emoji: &str) -> Result<()> {
         self.rest
@@ -413,7 +466,7 @@ impl Client {
         reply_to_message_id: Option<&str>,
     ) -> Result<Message> {
         let uploads = std::slice::from_ref(upload);
-        self.send_files(target_id, uploads, caption, reply_to_message_id)
+        self.send_files(target_id, uploads, caption, reply_to_message_id, false)
             .await
     }
 
@@ -424,6 +477,7 @@ impl Client {
         uploads: &[UploadMedia],
         caption: Option<&str>,
         reply_to_message_id: Option<&str>,
+        silent: bool,
     ) -> Result<Message> {
         let forum_id = self.resolve_forum_id(target_id).await?;
         let wire = self
@@ -434,6 +488,7 @@ impl Client {
                 caption,
                 reply_to_message_id,
                 forum_id.as_deref(),
+                silent,
             )
             .await?;
         let self_id = self.self_user_id().await;
@@ -562,21 +617,6 @@ impl Client {
     }
 
     // Chats and people.
-
-    /// Mutes a DM or group DM for good, or unmutes it.
-    pub async fn set_muted(&self, channel_id: &str, muted: bool) -> Result<()> {
-        self.rest.set_channel_muted(channel_id, muted).await?;
-        let mut state = self.state.write().await;
-        if muted {
-            state.muted_targets.insert(channel_id.to_owned());
-        } else {
-            state.muted_targets.remove(channel_id);
-        }
-        if let Some(chat) = state.dialogs_and_groups.get_mut(channel_id) {
-            chat.muted = muted;
-        }
-        Ok(())
-    }
 
     /// "Close DM": it leaves the list, its history stays at Discord, and a
     /// new message brings it back. A group DM is left.

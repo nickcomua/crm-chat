@@ -247,7 +247,9 @@ fn a_required_action_pauses_the_account_until_discord_clears_it() {
             LiveEvent::Trouble { page: Some(page), .. } if page == ACTION_PAGE
         )));
         // Nothing goes out, from the page or behind it, and it says why.
-        let sent = accounts.send_message("dc-1", "dc-1:5", "hi", None).await;
+        let sent = accounts
+            .send_message("dc-1", "dc-1:5", "hi", None, false)
+            .await;
         assert_eq!(sent, Err(pace::paused_text("Discord")));
         let client = Arc::clone(rt.opened().expect("open"));
         assert!(matches!(
@@ -392,7 +394,9 @@ fn texts_written_without_a_network_go_out_once_it_is_back() {
         accounts.lose_network("dc-1", true).await.expect("lost");
         let mut ids = Vec::new();
         for text in ["one", "two", "one"] {
-            let shown = accounts.send_message("dc-1", "dc-1:5", text, None).await;
+            let shown = accounts
+                .send_message("dc-1", "dc-1:5", text, None, false)
+                .await;
             let shown = shown.expect("waits");
             assert_eq!(shown.sending, Some(crm_chat_core::Sending::Pending));
             ids.push(shown.id);
@@ -424,7 +428,9 @@ fn a_text_whose_answer_was_lost_is_not_sent_twice() {
         let rt = open(&accounts).await;
         until(&rt, Connection::Ready).await;
         gateway.lose_answers.store(1, Ordering::SeqCst);
-        let shown = accounts.send_message("dc-1", "dc-1:5", "once", None).await;
+        let shown = accounts
+            .send_message("dc-1", "dc-1:5", "once", None, false)
+            .await;
         let shown = shown.expect("waits");
         assert_eq!(shown.sending, Some(crm_chat_core::Sending::Pending));
         assert_eq!(sent(&accounts, 1).await, [shown.id]);

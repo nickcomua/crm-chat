@@ -51,12 +51,24 @@ fn file(
 fn picture(embed: &Embed) -> Option<Media> {
     let image = embed.image.as_ref().and_then(|image| {
         let url = image.proxy_url.as_ref().unwrap_or(&image.url);
-        file(MediaKind::Photo, url, "image/png", image.width, image.height)
+        file(
+            MediaKind::Photo,
+            url,
+            "image/png",
+            image.width,
+            image.height,
+        )
     });
     image.or_else(|| {
         let small = embed.thumbnail.as_ref()?;
         let url = small.proxy_url.as_ref().unwrap_or(&small.url);
-        file(MediaKind::Photo, url, "image/png", small.width, small.height)
+        file(
+            MediaKind::Photo,
+            url,
+            "image/png",
+            small.width,
+            small.height,
+        )
     })
 }
 
@@ -170,10 +182,15 @@ mod tests {
                     "width":1200,"height":630}}]"#,
         );
         let (card, media) = card(&embeds, &Names::default()).expect("a card");
-        assert_eq!((card.site.as_str(), card.title.as_str()), ("Example", "A page"));
+        assert_eq!(
+            (card.site.as_str(), card.title.as_str()),
+            ("Example", "A page")
+        );
         assert_eq!(card.display_url, "example.org");
         assert!(card.large);
-        assert!(media[0].url.starts_with("https://images-ext-1.discordapp.net/"));
+        assert!(media[0]
+            .url
+            .starts_with("https://images-ext-1.discordapp.net/"));
         assert_eq!(media[0].mime, "image/jpeg");
     }
 
@@ -187,7 +204,10 @@ mod tests {
         );
         let (card, media) = card(&embeds, &Names::default()).expect("a card");
         assert_eq!(media[0].kind, MediaKind::Photo);
-        assert_eq!((card.site.as_str(), card.author.as_str()), ("YouTube", "Ann"));
+        assert_eq!(
+            (card.site.as_str(), card.author.as_str()),
+            ("YouTube", "Ann")
+        );
     }
 
     #[test]
@@ -212,16 +232,27 @@ mod tests {
                 "proxy_url":"https://images-ext-1.discordapp.net/external/y/https/media.tenor.com/a/hi.mp4",
                 "width":498,"height":280}}]"#;
         let found = gif(" https://tenor.com/view/hi-1", &embeds(list)).expect("a GIF");
-        assert_eq!((found.kind, found.mime.as_str()), (MediaKind::Animation, "video/mp4"));
+        assert_eq!(
+            (found.kind, found.mime.as_str()),
+            (MediaKind::Animation, "video/mp4")
+        );
         assert_eq!(gif("look https://tenor.com/view/hi-1", &embeds(list)), None);
     }
 
     #[test]
     fn notices_and_offers_are_no_cards() {
-        for kind in ["poll_result", "auto_moderation_message", "gift", "sponsored"] {
+        for kind in [
+            "poll_result",
+            "auto_moderation_message",
+            "gift",
+            "sponsored",
+        ] {
             let list = format!(r#"[{{"type":"{kind}","title":"Buy","url":"https://a.example"}}]"#);
             assert_eq!(card(&embeds(&list), &Names::default()), None, "{kind}");
         }
-        assert_eq!(card(&embeds(r#"[{"type":"rich"}]"#), &Names::default()), None);
+        assert_eq!(
+            card(&embeds(r#"[{"type":"rich"}]"#), &Names::default()),
+            None
+        );
     }
 }

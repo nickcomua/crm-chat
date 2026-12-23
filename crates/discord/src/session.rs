@@ -216,8 +216,8 @@ impl SessionStore {
         #[cfg(unix)]
         {
             use std::os::unix::fs::PermissionsExt;
-            let _ = tokio::fs::set_permissions(&self.dir, std::fs::Permissions::from_mode(0o700))
-                .await;
+            let _ =
+                tokio::fs::set_permissions(&self.dir, std::fs::Permissions::from_mode(0o700)).await;
         }
 
         let bytes = serde_json::to_vec_pretty(session)
@@ -232,9 +232,7 @@ impl SessionStore {
             use std::os::unix::fs::PermissionsExt;
             tokio::fs::set_permissions(&tmp, std::fs::Permissions::from_mode(0o600))
                 .await
-                .map_err(|err| {
-                    Error::Storage(format!("chmod 0600 {}: {err}", tmp.display()))
-                })?;
+                .map_err(|err| Error::Storage(format!("chmod 0600 {}: {err}", tmp.display())))?;
         }
 
         let target = self.session_path();
@@ -255,10 +253,7 @@ impl SessionStore {
         match tokio::fs::remove_file(&path).await {
             Ok(()) => Ok(()),
             Err(err) if err.kind() == std::io::ErrorKind::NotFound => Ok(()),
-            Err(err) => Err(Error::Storage(format!(
-                "remove {}: {err}",
-                path.display()
-            ))),
+            Err(err) => Err(Error::Storage(format!("remove {}: {err}", path.display()))),
         }
     }
 }

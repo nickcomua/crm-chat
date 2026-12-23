@@ -142,7 +142,10 @@ impl Server {
         let mut server = Self {
             id: guild.id.clone(),
             title: guild.display_name(),
-            owner: owner.flatten().or(guild.owner_id.clone()).unwrap_or_default(),
+            owner: owner
+                .flatten()
+                .or(guild.owner_id.clone())
+                .unwrap_or_default(),
             roles: guild.roles.iter().filter_map(role).collect(),
             mine: HashSet::new(),
             emoji: emoji(&guild.emojis),
@@ -220,11 +223,52 @@ impl Server {
         } else {
             right::SEND_MESSAGES
         };
-        self.places.get(channel).is_none() || self.rights(me, channel) & needed != 0
+        !self.places.contains_key(channel) || self.rights(me, channel) & needed != 0
+    }
+}
+
+impl crate::model::ClientStateCache {
+    /// Takes in what the Gateway says changed of a server: a role, its emoji,
+    /// or this account's roles in it.
+    pub fn hear_server_change(&mut self, event: &str, data: &Value) {
+        let me = self.account.as_ref().map(|own| own.id.clone());
+        let Some(server) = self.servers.get_mut(&text(&data["guild_id"])) else {
+            return;
+        };
+        match event {
+            "GUILD_ROLE_CREATE" | "GUILD_ROLE_UPDATE" => {
+                if let Some((id, role)) = role(&data["role"]) {
+                    let mut names = self.names.write().expect("names lock");
+                    names.roles.insert(id.clone(), role.name.clone());
+                    server.roles.insert(id, role);
+                }
+            }
+            "GUILD_ROLE_DELETE" => {
+                server.roles.remove(&text(&data["role_id"]));
+            }
+            "GUILD_MEMBER_UPDATE" => server.hear_member(&me.unwrap_or_default(), data),
+            "GUILD_EMOJIS_UPDATE" => {
+                server.emoji = emoji(data["emojis"].as_array().map_or(&[], Vec::as_slice));
+                let mut names = self.names.write().expect("names lock");
+                names.hear_emoji(&server.emoji);
+            }
+            _ => {}
+        }
     }
 }
 
 impl Names {
+    fn hear_emoji(&mut self, list: &[ServerEmoji]) {
+        for one in list {
+            let moves = if one.animated { "a" } else { "" };
+            let text = format!("<{moves}:{}:{}>", one.name, one.id);
+            self.emoji.entry(one.name.clone()).or_insert(text);
+            if one.animated {
+                self.moving.insert(one.id.clone());
+            }
+        }
+    }
+
     /// Keeps what a server's channels, roles and emoji are called.
     pub fn hear_server(&mut self, guild: &ReadyGuild) {
         for channel in guild.channels.iter().chain(&guild.threads) {
@@ -234,8 +278,7 @@ impl Names {
         }
         let roles = guild.roles.iter().filter_map(role);
         self.roles.extend(roles.map(|(id, role)| (id, role.name)));
-        let moving = emoji(&guild.emojis).into_iter().filter(|one| one.animated);
-        self.moving.extend(moving.map(|one| one.id));
+        self.hear_emoji(&emoji(&guild.emojis));
     }
 }
 

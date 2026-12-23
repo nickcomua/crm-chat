@@ -12,7 +12,7 @@ use percent_encoding::{utf8_percent_encode, NON_ALPHANUMERIC};
 use serde::de::DeserializeOwned;
 use serde::Serialize;
 use tokio::sync::{watch, Mutex};
-use twilight_model::channel::Message as WireMessage;
+pub(crate) use twilight_model::channel::Message as WireMessage;
 use twilight_model::user::User as WireUser;
 use url::Url;
 
@@ -433,6 +433,7 @@ impl RestClient {
         reply_to_message_id: Option<&str>,
         forum_id: Option<&str>,
         nonce: &str,
+        silent: bool,
     ) -> Result<WireMessage> {
         let (parsed_forum, channel_id) = snowflake::parse_target_id(target_id)?;
         let guild_id = forum_id
@@ -463,7 +464,7 @@ impl RestClient {
             content: Some(content.to_owned()),
             nonce: nonce.to_owned(),
             tts: false,
-            flags: None,
+            flags: silent.then_some(SILENT),
             message_reference,
             attachments: Vec::new(),
             sticker_ids: Vec::new(),
@@ -540,6 +541,7 @@ impl RestClient {
         caption: Option<&str>,
         reply_to_message_id: Option<&str>,
         forum_id: Option<&str>,
+        silent: bool,
     ) -> Result<WireMessage> {
         let (parsed_forum, channel_id) = snowflake::parse_target_id(target_id)?;
         let mut attachments = Vec::with_capacity(uploads.len());
@@ -578,7 +580,7 @@ impl RestClient {
             content: caption.filter(|s| !s.is_empty()).map(ToOwned::to_owned),
             nonce: snowflake::generate_nonce(),
             tts: false,
-            flags: None,
+            flags: silent.then_some(SILENT),
             message_reference,
             attachments,
             sticker_ids: Vec::new(),
@@ -867,13 +869,52 @@ impl RestClient {
     }
 
     /// A channel's pinned messages, newest pinned first
-    /// (`GET /api/v9/channels/{id}/pins`).
+    /// (`GET /api/v9/channels/{id}/messages/pins`).
     pub async fn pins(&self, target_id: &str) -> Result<Vec<WireMessage>> {
         let (_, channel_id) = snowflake::parse_target_id(target_id)?;
+        #[derive(serde::Deserialize)]
+        struct Pins {
+            items: Vec<Pin>,
+        }
+        #[derive(serde::Deserialize)]
+        struct Pin {
+            message: WireMessage,
+        }
+        let pins: Pins = self
+            .request_json(
+                Method::GET,
+                &format!("GET /channels/{channel_id}/messages/pins"),
+                &format!("/channels/{channel_id}/messages/pins?limit=50"),
+                Option::<&()>::None,
+                true,
+            )
+            .await?;
+        Ok(pins.items.into_iter().map(|pin| pin.message).collect())
+    }
+
+    /// Who gave one reaction, at most `limit` after `after`
+    /// (`GET /api/v9/channels/{id}/messages/{mid}/reactions/{emoji}`).
+    pub async fn reactors(
+        &self,
+        target_id: &str,
+        message_id: &str,
+        emoji: &str,
+        after: Option<&str>,
+        limit: usize,
+    ) -> Result<Vec<serde_json::Value>> {
+        let (_, channel_id) = snowflake::parse_target_id(target_id)?;
+        let mid = snowflake::parse_id(message_id)?;
+        let emoji = encode_reaction_emoji(emoji);
+        let after = match after {
+            Some(user) => format!("&after={}", snowflake::parse_id(user)?),
+            None => String::new(),
+        };
         self.request_json(
             Method::GET,
-            &format!("GET /channels/{channel_id}/pins"),
-            &format!("/channels/{channel_id}/pins"),
+            &format!("GET /channels/{channel_id}/messages/:id/reactions"),
+            &format!(
+                "/channels/{channel_id}/messages/{mid}/reactions/{emoji}?limit={limit}&type=0{after}"
+            ),
             Option::<&()>::None,
             true,
         )
@@ -909,15 +950,15 @@ impl RestClient {
     }
 
     /// Pins (`PUT`) or unpins (`DELETE`) a message
-    /// (`/api/v9/channels/{id}/pins/{mid}`).
+    /// (`/api/v9/channels/{id}/messages/pins/{mid}`).
     pub async fn set_pinned(&self, target_id: &str, message_id: &str, pinned: bool) -> Result<()> {
         let (_, channel_id) = snowflake::parse_target_id(target_id)?;
         let mid = snowflake::parse_id(message_id)?;
         let method = if pinned { Method::PUT } else { Method::DELETE };
         self.request_empty(
             method.clone(),
-            &format!("{method} /channels/{channel_id}/pins/:id"),
-            &format!("/channels/{channel_id}/pins/{mid}"),
+            &format!("{method} /channels/{channel_id}/messages/pins/:id"),
+            &format!("/channels/{channel_id}/messages/pins/{mid}"),
             Option::<&()>::None,
             true,
         )
@@ -932,30 +973,6 @@ impl RestClient {
             &format!("POST /channels/{channel_id}/typing"),
             &format!("/channels/{channel_id}/typing"),
             Option::<&()>::None,
-            true,
-        )
-        .await
-    }
-
-    /// Mutes or unmutes a DM or group DM, for good, as the web client's
-    /// "Mute Conversation" does (`PATCH /api/v9/users/@me/guilds/@me/settings`:
-    /// the DMs' settings are a guild's named `@me`).
-    pub async fn set_channel_muted(&self, channel_id: &str, muted: bool) -> Result<()> {
-        let channel = snowflake::parse_id(channel_id)?;
-        let mute = if muted {
-            serde_json::json!({
-                "muted": true,
-                "mute_config": { "selected_time_window": -1, "end_time": null },
-            })
-        } else {
-            serde_json::json!({ "muted": false })
-        };
-        let body = serde_json::json!({ "channel_overrides": { channel.to_string(): mute } });
-        self.request_empty(
-            Method::PATCH,
-            "PATCH /users/@me/guilds/@me/settings",
-            "/users/@me/guilds/%40me/settings",
-            Some(&body),
             true,
         )
         .await
@@ -1427,6 +1444,14 @@ pub fn encode_reaction_emoji(emoji: &str) -> String {
     }
 }
 
+/// A text as a part of an address.
+pub(crate) fn utf8_encoded(text: &str) -> String {
+    utf8_percent_encode(text, NON_ALPHANUMERIC).to_string()
+}
+
+/// `SUPPRESS_NOTIFICATIONS`: "@silent".
+pub(crate) const SILENT: u64 = 1 << 12;
+
 /// Returns whether a Discord CDN attachment URL carries an expired (or nearly expired) `ex=` hex timestamp.
 pub fn is_cdn_url_expired(raw_url: &str) -> bool {
     let Ok(parsed) = Url::parse(raw_url) else {
@@ -1655,7 +1680,14 @@ mod people_tests {
                         context,
                         body: serde_json::from_slice(&body).unwrap_or(serde_json::Value::Null),
                     });
-                    let answer = if profile {
+                    let reactors = keep
+                        .lock()
+                        .unwrap()
+                        .last()
+                        .is_some_and(|last| last.line.contains("/reactions/"));
+                    let answer = if reactors {
+                        "HTTP/1.1 200 OK\r\ncontent-type: application/json\r\ncontent-length: 2\r\nconnection: close\r\n\r\n[]".to_owned()
+                    } else if profile {
                         let body = r#"{"user":{"id":"20","username":"ann","global_name":"Ann","avatar":null,"discriminator":"0"},"user_profile":{"bio":"Grows tomatoes"}}"#;
                         format!(
                             "HTTP/1.1 200 OK\r\ncontent-type: application/json\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{body}",
@@ -1693,8 +1725,9 @@ mod people_tests {
     async fn chats_and_people_go_out_as_the_web_client_sends_them() {
         let (base, heard) = stand_in().await;
         let rest = rest(&base);
-        rest.set_channel_muted("100", true).await.expect("muted");
-        rest.set_channel_muted("100", false).await.expect("unmuted");
+        rest.reactors("100", "7", "party:50", Some("20"), 50)
+            .await
+            .expect("reactors");
         rest.ack_by_hand("100", "4194304000").await.expect("marked");
         rest.put_relationship("20", None).await.expect("asked");
         rest.put_relationship("20", Some(2)).await.expect("blocked");
@@ -1709,8 +1742,7 @@ mod people_tests {
         assert_eq!(
             lines,
             [
-                "PATCH /api/v9/users/@me/guilds/%40me/settings HTTP/1.1",
-                "PATCH /api/v9/users/@me/guilds/%40me/settings HTTP/1.1",
+                "GET /api/v9/channels/100/messages/7/reactions/party:50?limit=50&type=0&after=20 HTTP/1.1",
                 "POST /api/v9/channels/100/messages/4194304000/ack HTTP/1.1",
                 "PUT /api/v9/users/@me/relationships/20 HTTP/1.1",
                 "PUT /api/v9/users/@me/relationships/20 HTTP/1.1",
@@ -1720,19 +1752,15 @@ mod people_tests {
                 "PATCH /api/v9/users/@me/profile HTTP/1.1",
             ]
         );
-        let muted = &heard[0].body["channel_overrides"]["100"];
-        assert_eq!(muted["muted"], true);
-        assert_eq!(muted["mute_config"]["selected_time_window"], -1);
-        assert_eq!(heard[1].body["channel_overrides"]["100"]["muted"], false);
-        assert_eq!(heard[2].body["manual"], true);
-        assert_eq!(heard[3].body, serde_json::json!({}));
-        assert_eq!(heard[4].body, serde_json::json!({ "type": 2 }));
-        for one in &heard[3..6] {
+        assert_eq!(heard[1].body["manual"], true);
+        assert_eq!(heard[2].body, serde_json::json!({}));
+        assert_eq!(heard[3].body, serde_json::json!({ "type": 2 }));
+        for one in &heard[2..5] {
             assert_eq!(location(one.context.as_deref()), "User Profile");
         }
         assert!(heard[0].context.is_none());
         assert_eq!(
-            heard[8].body,
+            heard[7].body,
             serde_json::json!({ "bio": "Grows\ntomatoes" })
         );
     }
