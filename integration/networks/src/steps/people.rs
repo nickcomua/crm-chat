@@ -396,7 +396,9 @@ pub async fn b_leaves_group(w: &mut World, a: Args) -> Result<()> {
         w.made_groups.contains(&alias),
         "B leaves only a group the scenario made, not {alias:?}"
     );
-    let id = w.b_chat(&ChatRef::Group(alias)).await?;
+    // B hears of the group a moment after A made it.
+    let chat = ChatRef::Group(alias);
+    let id = eventually!(crate::world::ARRIVAL, { w.b_chat(&chat).await })?;
     let admin = w
         .b_other
         .network
