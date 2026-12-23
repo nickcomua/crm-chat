@@ -278,6 +278,15 @@ impl SignalStore {
         std::mem::take(&mut *self.0.changed.lock().unwrap_or_else(|e| e.into_inner()))
     }
 
+    /// Whether a phone has scanned a code and this device is being linked: its
+    /// first keys are made before Signal is asked.
+    pub fn linking(&self) -> bool {
+        ["aci", "pni"].into_iter().any(|who| {
+            let made = self.keys(who).all(SIGNED);
+            made.is_ok_and(|made| !made.is_empty())
+        })
+    }
+
     fn keys(&self, who: &'static str) -> Keys {
         Keys {
             table: self.0.clone(),
@@ -1382,6 +1391,16 @@ mod tests {
         let ann_id = ServiceId::parse_from_service_id_string(ann.address.name()).unwrap();
         assert_eq!(keys.delete_all_sessions(&ann_id).await.unwrap(), 1);
         assert!(keys.load_session(&ann.address).await.unwrap().is_none());
+    }
+
+    #[tokio::test]
+    async fn a_device_being_linked_is_told_from_one_that_waits() {
+        let mut ann = Person::new(1).await;
+        assert!(!ann.store.linking());
+        ann.bundle(false).await;
+        assert!(ann.store.linking());
+        ann.store.clear_registration().await.expect("cleared");
+        assert!(!ann.store.linking());
     }
 
     #[tokio::test]

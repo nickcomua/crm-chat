@@ -710,7 +710,7 @@ fn keep(hub: &Hub, olds: Vec<Old>) -> Result<()> {
         Ok(())
     })?;
     for (message, started) in timed {
-        timer::want_file(hub, &message)?;
+        timer::want_file(hub, &message, false)?;
         if let Some(started) = started {
             timer::start(hub, &message, started)?;
         }

@@ -15,7 +15,7 @@ use presage::libsignal_service::groups_v2::{
 };
 use presage::libsignal_service::prelude::{GroupMasterKey, GroupSecretParams, ServiceError};
 use presage::libsignal_service::proto::group_change::Actions;
-use presage::libsignal_service::proto::{DataMessage, GroupChange};
+use presage::libsignal_service::proto::{self, DataMessage, GroupChange};
 use presage::libsignal_service::push_service::PushService;
 use presage::libsignal_service::utils::TryIntoE164;
 use presage::libsignal_service::websocket::{SignalWebSocket, Unidentified};
@@ -125,8 +125,36 @@ impl Worker {
     pub(crate) async fn read_group(&self, key: [u8; 32]) -> Result<Group> {
         let mut groups = self.kept_groups().await?;
         let group = Box::pin(groups.fetch_encrypted_group(&mut rand::rng(), &key)).await;
+        drop(groups);
+        self.opened(key, group).await
+    }
+
+    /// The group Signal's server gave. It gives none to who is not in the
+    /// group: one that is here is marked as left then, for the message that
+    /// told of it may be long past.
+    async fn opened(
+        &self,
+        key: [u8; 32],
+        group: std::result::Result<proto::Group, ServiceError>,
+    ) -> Result<Group> {
+        if matches!(group, Err(ServiceError::Unauthorized)) && self.still_linked().await {
+            let failed = |error: crate::store::Error| Error::new(error.to_string());
+            if self.store.group(key).await.map_err(failed)?.is_some() {
+                self.store.mark_group_left(key).await.map_err(failed)?;
+                self.people().await?;
+            }
+            return Err(Error::new("You are not in this group any more"));
+        }
         decrypt_group(&key, group.map_err(refused)?)
             .map_err(|error| Error::new(format!("The group cannot be read: {error}")))
+    }
+
+    /// A device that was unlinked is refused everything, in every group.
+    async fn still_linked(&self) -> bool {
+        match self.manager().await {
+            Ok(manager) => Box::pin(manager.whoami()).await.is_ok(),
+            Err(_) => false,
+        }
     }
 
     /// Changes a group on Signal's server as `make` says from how it is
@@ -142,8 +170,7 @@ impl Worker {
         loop {
             tries += 1;
             let group = Box::pin(groups.fetch_encrypted_group(&mut rand::rng(), &key)).await;
-            let group = decrypt_group(&key, group.map_err(refused)?)
-                .map_err(|error| Error::new(format!("The group cannot be read: {error}")))?;
+            let group = self.opened(key, group).await?;
             let mut actions = make(&group, &operations)?;
             actions.version = group.version + 1;
             let made = Box::pin(groups.modify_group(&mut rand::rng(), &key, actions)).await;

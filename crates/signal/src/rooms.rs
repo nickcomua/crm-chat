@@ -6,10 +6,13 @@
 //! (invited, or put out by it) gets the change itself.
 
 use std::cell::Cell;
+use std::time::Duration;
 
 use crm_chat_account_kit::model::Chat;
 use crm_chat_account_kit::rooms::Invite;
-use crm_chat_core::{ChatKind, GroupRules, InviteInfo, MemberRight, Role as PageRole, WriteRule};
+use crm_chat_core::{
+    ChatKind, Closed, GroupRules, InviteInfo, MemberRight, Role as PageRole, WriteRule,
+};
 use crm_chat_network::{Error, Result};
 use presage::libsignal_service::configuration::{ServiceConfiguration, SignalServers};
 use presage::libsignal_service::groups_v2::{
@@ -37,6 +40,8 @@ use crate::groups::{operations, refused};
 /// Signal's own limits, in characters.
 pub(crate) const TITLE: usize = 32;
 const DESCRIPTION: usize = 480;
+/// Between two groups read only to see who writes in them.
+const BREATH: Duration = Duration::from_millis(500);
 
 pub(crate) fn wrong(error: impl std::fmt::Display) -> Error {
     Error::new(format!("The group cannot be changed: {error}"))
@@ -401,6 +406,7 @@ impl Worker {
         saved.map_err(|error| Error::new(error.to_string()))?;
         let thread = Thread::Group(key);
         self.open_chat(&thread)?;
+        self.made(&chat_id(&thread)).await?;
         self.announce(&thread).await;
         for one in people.iter().filter(|one| one.credential.is_none()) {
             if let ServiceId::Aci(who) = one.service_id {
@@ -475,12 +481,10 @@ impl Worker {
         let group = self.store.group(key).await;
         let group = group.map_err(|error| Error::new(error.to_string()))?;
         let version = group.map_or(0, |group| group.revision);
-        let kept = format!("announces/{}", chat_id(&Thread::Group(key)));
-        for (told, only_admins) in [("yes", true), ("no", false)] {
-            if self.hub.kept(&kept) == Some(format!("{version} {told}")) {
-                return Ok(only_admins);
-            }
+        if let Some(known) = self.known_to_announce(key, version) {
+            return Ok(known);
         }
+        let kept = format!("announces/{}", chat_id(&Thread::Group(key)));
         let group = self.read_group(key).await?;
         let told = if group.announcements_only {
             "yes"
@@ -489,6 +493,68 @@ impl Worker {
         };
         self.hub.keep(&kept, &format!("{} {told}", group.version))?;
         Ok(group.announcements_only)
+    }
+
+    /// The same, where that version was read before.
+    fn known_to_announce(&self, key: [u8; 32], version: u32) -> Option<bool> {
+        let kept = format!("announces/{}", chat_id(&Thread::Group(key)));
+        let kept = self.hub.kept(&kept)?;
+        let told = kept.strip_prefix(&format!("{version} "))?;
+        Some(told == "yes")
+    }
+
+    /// Shows in the chat list where only admins write, for as long as the
+    /// account is connected. Each new version of a group is read once.
+    pub(crate) async fn keep_closed(&self) -> std::convert::Infallible {
+        loop {
+            self.regrouped.notified().await;
+            if let Err(error) = self.close_groups().await {
+                tracing::warn!("who writes in the groups was not looked at: {error}");
+            }
+        }
+    }
+
+    async fn close_groups(&self) -> Result<()> {
+        let groups = self.store.groups().await;
+        let groups = groups.map_err(|error| Error::new(error.to_string()))?;
+        let me = Aci::from(self.me);
+        let mut unread = Vec::new();
+        for (key, group) in groups.flatten() {
+            let Some(row) = self.hub.find_chat(&chat_id(&Thread::Group(key)))? else {
+                continue;
+            };
+            let Some(member) = group.members.iter().find(|member| member.aci == me) else {
+                continue;
+            };
+            if row.left {
+                continue;
+            }
+            if member.role == Role::Administrator {
+                self.close(&row, false)?;
+            } else if let Some(only_admins) = self.known_to_announce(key, group.revision) {
+                self.close(&row, only_admins)?;
+            } else {
+                unread.push((row.date, key, row));
+            }
+        }
+        // Those last spoken in first.
+        unread.sort_by_key(|(date, _, _)| std::cmp::Reverse(*date));
+        for (_, key, row) in unread {
+            match self.announces(key).await {
+                Ok(only_admins) => self.close(&row, only_admins)?,
+                Err(error) => tracing::info!("who writes in a group was not read: {error}"),
+            }
+            tokio::time::sleep(BREATH).await;
+        }
+        Ok(())
+    }
+
+    fn close(&self, row: &Chat, only_admins: bool) -> Result<()> {
+        let closed = only_admins.then_some(Closed::AdminsOnly);
+        if row.closed == closed {
+            return Ok(());
+        }
+        self.hub.chat(&row.id, |row| row.closed = closed)
     }
 
     pub(crate) async fn write_rule(&self, chat: &str) -> Result<WriteRule> {
@@ -775,5 +841,33 @@ pub(crate) mod tests {
         assert_eq!(fitting(" Team ", TITLE, "It"), Ok("Team".into()));
         assert!(fitting(&"é".repeat(33), TITLE, "It").is_err());
         assert!(fitting(&"é".repeat(32), TITLE, "It").is_ok());
+    }
+
+    #[tokio::test]
+    async fn the_list_shows_where_only_admins_write_to_who_is_none() {
+        let dir = std::env::temp_dir().join(format!("crm-signal-closed-{}", std::process::id()));
+        let thread = Thread::Group(KEY);
+        let row = chat_id(&thread);
+        // The admin of the group, and a plain member.
+        for (me, closed) in [(who(1), None), (who(2), Some(Closed::AdminsOnly))] {
+            let me = Uuid::from(me);
+            let dir = dir.join(me.to_string());
+            let hub = crm_chat_account_kit::Hub::for_test("signal", &dir, &me.to_string());
+            let store = crate::store::SignalStore::in_memory();
+            store.save_group(KEY, group()).await.expect("kept");
+            let worker = Worker::new(&dir, store, hub.expect("a hub"), me);
+            worker.open_chat(&thread).expect("a row");
+            let shown = || {
+                let row = worker.hub.find_chat(&row).expect("read");
+                row.expect("a row").closed
+            };
+            for (told, closed) in [("1 yes", closed), ("1 no", None)] {
+                let kept = worker.hub.keep(&format!("announces/{row}"), told);
+                kept.expect("kept");
+                worker.close_groups().await.expect("looked at");
+                assert_eq!(shown(), closed);
+            }
+        }
+        std::fs::remove_dir_all(&dir).expect("removed");
     }
 }

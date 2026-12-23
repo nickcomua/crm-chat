@@ -6,7 +6,7 @@
 //! something changed. A change made here is written to the one record it is
 //! about, and only its own field; then the other devices are told to look.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use base64::Engine;
 use crm_chat_account_kit::folders::Folder;
@@ -36,8 +36,9 @@ use crate::wire;
 
 const BASE64URL: base64::engine::GeneralPurpose = base64::engine::general_purpose::URL_SAFE_NO_PAD;
 
-/// With a number: what was read before folders and notes were is read anew.
-const KEPT: &str = "phone/2";
+/// With a number: what was read before folders, notes and phone
+/// book names were is read anew.
+const KEPT: &str = "phone/3";
 /// The chats whose mute ends: chat, and when (milliseconds).
 const MUTED: &str = "muted";
 /// The account's own record among the others.
@@ -78,8 +79,23 @@ pub struct Known {
     /// This account's notes on people and names for them, by chat.
     pub notes: BTreeMap<String, String>,
     nicknames: BTreeMap<String, String>,
+    /// The names the account's phone book has for people, by chat.
+    systems: BTreeMap<String, String>,
     /// With their places.
     pub folders: Vec<(u32, Folder)>,
+    /// The groups made on this device: they never ask to be let in, also
+    /// while the phone does not share them yet, or not as accepted.
+    made: BTreeSet<String>,
+}
+
+impl Known {
+    /// Lets in the groups made on this device, as `old` had them.
+    fn keep_made(&mut self, old: &Known) {
+        self.made.clone_from(&old.made);
+        for chat in &self.made {
+            self.chats.entry(chat.clone()).or_default().accepted = true;
+        }
+    }
 }
 
 /// A record as it is to be, from its place among those asked for and what
@@ -123,9 +139,13 @@ fn renoted<'a>(old: &'a Known, new: &'a Known) -> Vec<(&'a str, &'a str)> {
     changed.chain(gone).collect()
 }
 
-/// The names this account gave people, by chat.
-pub fn nicknames(hub: &Hub) -> BTreeMap<String, String> {
-    known(hub).nicknames
+/// The names this account gave people, by chat: the ones given in Signal, and
+/// under them those of the phone book.
+pub fn names(hub: &Hub) -> BTreeMap<String, String> {
+    let known = known(hub);
+    let mut names = known.systems;
+    names.extend(known.nicknames);
+    names
 }
 
 /// The account's username and the link to it, as the phone shared them.
@@ -325,6 +345,10 @@ fn understood(me: Uuid, records: &[(Vec<u8>, Vec<u8>)]) -> Known {
                 if !nickname.is_empty() {
                     known.nicknames.insert(chat.clone(), nickname);
                 }
+                let system = format!("{} {}", one.system_given_name, one.system_family_name);
+                if !system.trim().is_empty() {
+                    known.systems.insert(chat.clone(), system.trim().to_owned());
+                }
                 (chat, shared)
             }
             Record::ChatFolder(one) => {
@@ -462,7 +486,8 @@ impl Worker {
         let mut new = understood(self.me, &records);
         new.version = Some(manifest.read.version);
         let old = known(&self.hub);
-        let named = old.nicknames != new.nicknames;
+        new.keep_made(&old);
+        let named = old.nicknames != new.nicknames || old.systems != new.systems;
         keep(&self.hub, &new)?;
         // A person is known by their chat's id.
         for (user, text) in renoted(&old, &new) {
@@ -627,6 +652,23 @@ impl Worker {
         Ok(())
     }
 
+    /// Notes a group this device just made.
+    pub(crate) async fn made(&self, chat: &str) -> Result<()> {
+        let _one = self.sharing.lock().await;
+        let mut known = known(&self.hub);
+        let old = Known {
+            made: known
+                .made
+                .iter()
+                .cloned()
+                .chain([chat.to_owned()])
+                .collect(),
+            ..Known::default()
+        };
+        known.keep_made(&old);
+        keep(&self.hub, &known)
+    }
+
     /// Something new was said in a chat: it comes out of the archive, as on
     /// the phone, and a stranger's waits to be let in.
     pub(crate) fn said(&self, chat: &str, outgoing: bool) -> Result<()> {
@@ -695,6 +737,8 @@ mod tests {
                     whitelisted: true,
                     archived: true,
                     note: "from school".into(),
+                    system_given_name: "Ann".into(),
+                    system_family_name: "Lee".into(),
                     nickname: Some(contact_record::Name {
                         given: "Annie".into(),
                         family: String::new(),
@@ -728,6 +772,7 @@ mod tests {
         assert!(known.chats[&chat_id(&person(ME))].unread);
         assert_eq!(known.notes[&chat_id(&person(ANN))], "from school");
         assert_eq!(known.nicknames[&chat_id(&person(ANN))], "Annie");
+        assert_eq!(known.systems[&chat_id(&person(ANN))], "Ann Lee");
         let (ann, none) = (chat_id(&person(ANN)), Known::default());
         assert_eq!(renoted(&none, &known), [(&*ann, "from school")]);
         assert_eq!(renoted(&known, &none), [(&*ann, "")]);
@@ -766,6 +811,53 @@ mod tests {
         // Who is let in is blocked no more.
         records[0].1 = change(&records[0].1, &person(ANN), Change::Accepted);
         assert!(!understood(ME, &records).chats[&chat_id(&person(ANN))].blocked);
+    }
+
+    #[tokio::test]
+    async fn a_group_made_here_asks_nobody_when_another_writes_first() {
+        let dir = std::env::temp_dir().join(format!("crm-signal-made-{}", std::process::id()));
+        let hub = Hub::for_test("signal", &dir, &ME.to_string()).expect("a hub");
+        let store = crate::store::SignalStore::in_memory();
+        let worker = Worker::new(&dir, store, hub, ME);
+        let shares = Known {
+            version: Some(1),
+            ..Known::default()
+        };
+        keep(&worker.hub, &shares).expect("kept");
+        let (mine, other) = (Thread::Group([7; 32]), Thread::Group([8; 32]));
+        let asks = |thread: &Thread| {
+            let row = worker.hub.find_chat(&chat_id(thread));
+            row.expect("read").expect("a row").request
+        };
+        for thread in [&mine, &other] {
+            worker.open_chat(thread).expect("a row");
+        }
+        worker.made(&chat_id(&mine)).await.expect("noted");
+        for thread in [&mine, &other] {
+            let first = crm_chat_account_kit::model::Message {
+                id: format!("1-{}", chat_id(thread)),
+                chat: chat_id(thread),
+                at: 1,
+                sender: ANN.to_string(),
+                text: "hello".into(),
+                ..Default::default()
+            };
+            worker.hub.message(first, None).expect("kept");
+            worker.said(&chat_id(thread), false).expect("told");
+        }
+        assert!(!asks(&mine));
+        assert!(asks(&other), "a stranger's group");
+
+        // The phone shares it, and not as accepted.
+        let record = Record::GroupV2(GroupV2Record {
+            master_key: vec![7; 32],
+            ..Default::default()
+        });
+        let mut new = understood(ME, &[(vec![1; 16], bytes(record))]);
+        assert!(new.chats[&chat_id(&mine)].stranger());
+        new.keep_made(&known(&worker.hub));
+        assert!(!new.chats[&chat_id(&mine)].stranger());
+        std::fs::remove_dir_all(&dir).expect("removed");
     }
 
     #[test]
