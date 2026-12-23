@@ -17,6 +17,7 @@ import {
   newestOf,
   nextTime,
   readyTimes,
+  sendsLater,
 } from './later'
 import { type Reminder, type Snooze, initialLater } from './laterState'
 import {
@@ -457,4 +458,57 @@ test("the desktop's settings show in the desktop app alone", () => {
       .expect(HtmlLocator.role('switch', { name: 'Open at login' }))
       .toBeAbsent()
   }).pipe(Effect.scoped, Effect.runSync)
+})
+
+const waiting = {
+  id: 's1',
+  network: 'whatsapp',
+  account: 'a',
+  chatId: 'a:1',
+  title: 'Ann',
+  text: 'happy birthday',
+  at: now + 3600,
+  tried: false,
+}
+
+test('"Send later" is for the apps, where the network schedules nothing', () => {
+  const writing = (extra: Partial<Model>): Model => ({
+    ...base,
+    maybeOpenChatId: Option.some('a:1'),
+    inApp: true,
+    ...extra,
+  })
+  expect(sendsLater(writing({}), 'a:1')).toBe(true)
+  // A browser's page sends nothing once it is closed.
+  expect(sendsLater(writing({ inApp: false }), 'a:1')).toBe(false)
+  const telegram = writing({
+    accounts: base.accounts.map(account => ({
+      ...account,
+      network: 'telegram' as const,
+    })),
+  })
+  expect(sendsLater(telegram, 'a:1')).toBe(false)
+})
+
+test('a text to send later leaves the field and is kept by the shell', () => {
+  const story = Story.start(App, {})
+    .given({
+      ...withLater({}),
+      maybeOpenChatId: Option.some('a:1'),
+      inApp: true,
+      draft: 'happy birthday',
+    })
+    .send(Message.ClickedSendLater())
+    .send(Message.ChoseLater({ at: waiting.at }))
+    .resolve(
+      ChangeLater,
+      Message.LoadedLater({
+        later: { reminders: [], snoozes: [], sends: [waiting] },
+        now,
+      }),
+    )
+  const { model } = story
+  expect(model.draft).toBe('')
+  expect(model.later.sends).toEqual([waiting])
+  expect(model.notice).toBe('Goes today at 11:20, if the app is running then')
 })

@@ -896,7 +896,12 @@ async fn the_mock_has_every_capability() {
             continue;
         }
         // A phone's own texts have these, and Telegram does not.
-        if [vocabulary::CARRIER_TEXTS, vocabulary::SIM_CARDS].contains(&name) {
+        let phone = [
+            vocabulary::CARRIER_TEXTS,
+            vocabulary::SIM_CARDS,
+            vocabulary::PHONE_BOOK,
+        ];
+        if phone.contains(&name) {
             assert!(!names.has(name));
             assert!(crate::poses::has(
                 crm_chat_core::Network::GoogleMessages,

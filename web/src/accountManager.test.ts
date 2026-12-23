@@ -7,7 +7,7 @@ import { expect, test } from 'vitest'
 
 import type { StoredFace } from './chatFace'
 import { LogOut, OpenLink, SearchTelegram } from './commands'
-import { OpenTelegramLink } from './join'
+import { OpenNetworkLink } from './join'
 import { LinkTarget } from './joinLink'
 import {
   App,
@@ -230,10 +230,10 @@ test('a Telegram link in another network’s chat opens with a Telegram account'
       .send(Message.ClickedLink({ url }))
       .pending.map(item => [item.command.name, item.command.args])
   expect(asked(signedIn(work, ann, phone))).toEqual([
-    [OpenTelegramLink.name, { accountId: 't2', url }],
+    [OpenNetworkLink.name, { accountId: 't2', url }],
   ])
   expect(asked(signedIn(phone, ann))).toEqual([
-    [OpenTelegramLink.name, { accountId: 't1', url }],
+    [OpenNetworkLink.name, { accountId: 't1', url }],
   ])
   expect(asked(signedIn(phone))).toEqual([[OpenLink.name, { url }]])
   // Two could open it: the person says which.
@@ -241,7 +241,7 @@ test('a Telegram link in another network’s chat opens with a Telegram account'
     s.send(Message.ClickedLink({ url }))
     expect(s.pending).toEqual([])
     s.send(Message.ChoseAccount({ accountId: 't2' })).resolve(
-      OpenTelegramLink,
+      OpenNetworkLink,
       Message.FoundLinkTarget({
         accountId: 't2',
         url,

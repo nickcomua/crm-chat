@@ -274,6 +274,7 @@ export const LoadDeletable = Command.make(
       Effect.map(all => ({
         canForAll: all.every(actions => actions.canDeleteForAll),
         canForSelf: all.every(actions => actions.canDeleteForSelf),
+        goesWith: [...new Set(all.flatMap(actions => actions.goesWith ?? []))],
       })),
       Effect.option,
       Effect.map(allowed =>

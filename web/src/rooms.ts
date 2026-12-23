@@ -48,6 +48,7 @@ import {
   decodeFace,
   desktopFailure,
 } from './telegram'
+import { LoadTopic } from './topics'
 import { MemberRight } from './writingSchema'
 
 type Step = Component.Step<Model, Message, never>
@@ -290,6 +291,8 @@ export const LoadRoom = Command.make(
     ),
 )
 
+const isMade = Schema.is(Schema.Struct({ id: Schema.Number }))
+
 /** Makes the changes one after another, and says what follows. */
 export const ChangeRoom = Command.make(
   'ChangeRoom',
@@ -317,6 +320,9 @@ export const ChangeRoom = Command.make(
             then,
             ...(face === undefined ? {} : { face }),
             ...(typeof answer === 'string' ? { link: answer } : {}),
+            ...(calls.at(-1)?.command === 'create_topic' && isMade(answer)
+              ? { topicId: answer.id }
+              : {}),
           })
         },
         onFailure: error => Message.FailedRoom({ error: reason(error) }),
@@ -431,12 +437,24 @@ export const isRoom = (model: Model, chatId: string): boolean => {
   return kind === 'Group' || kind === 'Channel'
 }
 
-/** Asks what the account may do in the chat whose profile is open. */
-export const roomSubscriptions = (model: Model) => {
-  const chatId = Option.match(model.profile, {
+/** The chat looked after: the open panel's, else the open profile's. */
+export const lookedAfter = (model: Model): string => {
+  // A forum's topic is changed from the topic list, with no profile open.
+  const inPanel = Option.match(model.rooms.panel, {
     onNone: () => '',
-    onSome: profile => profile.chatId,
+    onSome: panel => panel.chatId,
   })
+  return inPanel !== ''
+    ? inPanel
+    : Option.match(model.profile, {
+        onNone: () => '',
+        onSome: profile => profile.chatId,
+      })
+}
+
+/** Asks what the account may do in the chat it looks after. */
+export const roomSubscriptions = (model: Model) => {
+  const chatId = lookedAfter(model)
   const accountId = accountOfChat(model.accounts, chatId)?.id
   return accountId === undefined ||
     model.fixturePreview ||
@@ -1121,7 +1139,7 @@ export const roomUpdates = (steps: RoomSteps) => ({
       : withPanel($, { status: 'Loaded', note: error }),
   ChangedRoom: (
     $: Step,
-    { chatId, then, face, link }: Of<'ChangedRoom'>,
+    { chatId, then, face, link, topicId }: Of<'ChangedRoom'>,
   ): Step => {
     if (!Option.exists($.model.rooms.panel, panel => panel.chatId === chatId)) {
       return $
@@ -1129,8 +1147,14 @@ export const roomUpdates = (steps: RoomSteps) => ({
     // What the account may do is asked anew with the profile's next look.
     const settled = withPanel($, { status: 'Loaded' })
     switch (then) {
-      case 'Close':
-        return refreshed(closed(settled), chatId)
+      case 'Close': {
+        const done = refreshed(closed(settled), chatId)
+        const accountId = accountOfChat($.model.accounts, chatId)?.id
+        // A long list of topics does not take in one it only hears of.
+        return topicId === undefined || accountId === undefined
+          ? done
+          : done.run(LoadTopic.make({ accountId, chatId, topicId }))
+      }
       case 'Back':
         return back(settled)
       case 'Again':

@@ -16,6 +16,7 @@ import { contactSteps } from './contacts.mjs'
 import { extrasSteps } from './extras.mjs'
 import { firstLogin } from './first-login.mjs'
 import { googleMessages } from './google-messages.mjs'
+import { foundSteps } from './found.mjs'
 import { heavySteps } from './heavy.mjs'
 import { laterSteps } from './later.mjs'
 import { editorSteps } from './media-editor.mjs'
@@ -90,7 +91,7 @@ const make = (sentence, run, origin) => ({
 
 /** Every binding, shared first. */
 export const bindings = [
-  ...[...shared, ...stories, ...ownPhotoSteps, ...bioSteps, ...settingsSteps, ...rightsSteps, ...chatViewSteps, ...roomSteps, ...sendingSteps, ...serviceLineSteps, ...speechSteps].map(([sentence, run]) => make(sentence, run, 'shared')),
+  ...[...shared, ...stories, ...ownPhotoSteps, ...bioSteps, ...settingsSteps, ...rightsSteps, ...chatViewSteps, ...foundSteps, ...roomSteps, ...sendingSteps, ...serviceLineSteps, ...speechSteps].map(([sentence, run]) => make(sentence, run, 'shared')),
   ...[...uiOnly, ...bioUiSteps, ...serviceLineUiSteps, ...roomUiSteps, ...settingsUiSteps, ...ownAppSteps, ...laterSteps, ...extrasSteps, ...offersSteps, ...contactSteps, ...sharing, ...googleMessages, ...carrier, ...sims, ...firstLogin, ...pasting, ...heavySteps, ...chatListSteps, ...shortcutSteps, ...noticeSteps, ...speechUi, ...editorSteps].map(([sentence, run]) => make(sentence, run, 'ui-only')),
 ]
 

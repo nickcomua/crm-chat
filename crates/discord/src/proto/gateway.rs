@@ -245,6 +245,10 @@ pub struct ReadyPayload {
     /// Servers (mapped to Forums in our domain model).
     #[serde(default)]
     pub guilds: Vec<ReadyGuild>,
+    /// The members Discord sends of each server, in the servers' order: this
+    /// account, with its roles.
+    #[serde(default)]
+    pub merged_members: Vec<Vec<serde_json::Value>>,
     /// Personal read state per channel/topic.
     #[serde(default)]
     pub read_state: Option<ReadStateField>,
@@ -312,6 +316,8 @@ pub struct WirePrivateChannel {
     pub last_message_id: Option<String>,
     #[serde(default)]
     pub owner_id: Option<String>,
+    #[serde(default)]
+    pub is_message_request: bool,
     /// Present when `DEDUPE_USER_OBJECTS` is active in `READY`.
     #[serde(default)]
     pub recipient_ids: Vec<String>,
@@ -338,6 +344,15 @@ pub struct ReadyGuild {
     /// Read one by one (`stickers::readable`).
     #[serde(default)]
     pub stickers: Vec<serde_json::Value>,
+    /// Read one by one, as the next three are (`server`).
+    #[serde(default)]
+    pub emojis: Vec<serde_json::Value>,
+    #[serde(default)]
+    pub roles: Vec<serde_json::Value>,
+    #[serde(default)]
+    pub members: Vec<serde_json::Value>,
+    #[serde(default)]
+    pub owner_id: Option<String>,
     #[serde(default)]
     pub unavailable: bool,
 }
@@ -362,9 +377,14 @@ impl ReadyGuild {
 #[derive(Debug, Clone, Deserialize)]
 pub struct ReadyGuildProperties {
     pub id: String,
+    /// 0 all messages, 1 only mentions.
+    #[serde(default)]
+    pub default_message_notifications: Option<u8>,
     pub name: String,
     #[serde(default)]
     pub icon: Option<String>,
+    #[serde(default)]
+    pub owner_id: Option<String>,
 }
 
 /// Guild channel or thread wire struct (mapped to Forum `Topic` or category).
@@ -385,6 +405,23 @@ pub struct WireGuildChannel {
     pub parent_id: Option<String>,
     #[serde(default, deserialize_with = "de_opt_string_or_int")]
     pub last_message_id: Option<String>,
+    /// Slow mode: seconds between two messages of one person.
+    #[serde(default, deserialize_with = "de_i32_or_default")]
+    pub rate_limit_per_user: i32,
+    /// Who may do more or less there (`server`).
+    #[serde(default)]
+    pub permission_overwrites: Vec<serde_json::Value>,
+}
+
+impl WireGuildChannel {
+    pub fn is_thread(&self) -> bool {
+        matches!(
+            self.kind,
+            ChannelType::PublicThread
+                | ChannelType::PrivateThread
+                | ChannelType::AnnouncementThread
+        )
+    }
 }
 
 /// Versioned (`VERSIONED_READ_STATES`) or flat read state container in `READY`.
@@ -570,6 +607,11 @@ pub struct UserGuildSettingsEntry {
     #[serde(default)]
     pub muted: bool,
     #[serde(default)]
+    pub mute_config: Option<MuteConfig>,
+    /// 0 all, 1 only mentions, 2 nothing, 3 as the server or its owner set.
+    #[serde(default)]
+    pub message_notifications: Option<u8>,
+    #[serde(default)]
     pub channel_overrides: Vec<ChannelMuteOverride>,
 }
 
@@ -579,6 +621,47 @@ pub struct ChannelMuteOverride {
     pub channel_id: String,
     #[serde(default)]
     pub muted: bool,
+    #[serde(default)]
+    pub mute_config: Option<MuteConfig>,
+    #[serde(default)]
+    pub message_notifications: Option<u8>,
+}
+
+/// Until when something is muted; no end: until it is unmuted.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize)]
+pub struct MuteConfig {
+    /// As it was written: the site writes "Z", others an offset.
+    #[serde(default)]
+    pub end_time: Option<String>,
+}
+
+impl MuteConfig {
+    /// When it ends, in seconds since 1970.
+    pub fn end(&self) -> Option<i64> {
+        self.end_time.as_deref().and_then(seconds_of)
+    }
+}
+
+/// A time as Discord writes it, in seconds since 1970.
+pub fn seconds_of(time: &str) -> Option<i64> {
+    time::OffsetDateTime::parse(time, &time::format_description::well_known::Rfc3339)
+        .ok()
+        .map(time::OffsetDateTime::unix_timestamp)
+}
+
+/// The embeds that can be read: one odd card loses no message.
+fn de_readable_embeds<'de, D>(
+    deserializer: D,
+) -> Result<Option<Vec<twilight_model::channel::message::Embed>>, D::Error>
+where
+    D: Deserializer<'de>,
+{
+    let all = Option::<Vec<serde_json::Value>>::deserialize(deserializer)?;
+    Ok(all.map(|all| {
+        all.into_iter()
+            .filter_map(|embed| serde_json::from_value(embed).ok())
+            .collect()
+    }))
 }
 
 fn de_string_or_int<'de, D>(deserializer: D) -> Result<String, D::Error>
@@ -666,6 +749,8 @@ pub struct MessageUpdateEvent {
     pub poll: Option<Box<twilight_model::poll::Poll>>,
     #[serde(default)]
     pub pinned: Option<bool>,
+    #[serde(default, deserialize_with = "de_readable_embeds")]
+    pub embeds: Option<Vec<twilight_model::channel::message::Embed>>,
 }
 
 /// `MESSAGE_DELETE` dispatch payload.

@@ -1600,6 +1600,7 @@ fn actions_on(row: &MessageRow, now: i64) -> crm_chat_core::MessageActions {
             can_delete_for_self: true,
             can_reply: false,
             can_translate: false,
+            goes_with: Vec::new(),
             can_pin: false,
             reactions: Vec::new(),
             can_replace: false,
@@ -1614,6 +1615,7 @@ fn actions_on(row: &MessageRow, now: i64) -> crm_chat_core::MessageActions {
         can_delete_for_self: true,
         can_reply: true,
         can_translate: false,
+        goes_with: Vec::new(),
         // Channels have no pins.
         can_pin: !row.chat.ends_with("@newsletter"),
         reactions: crm_chat_network::usual_reactions(),

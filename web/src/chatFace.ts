@@ -188,6 +188,8 @@ export const ChatLine = Schema.Struct({
   // Telegram message id; absent in fixtures. Keys the thread's virtual list.
   id: Schema.optional(Schema.String),
   text: Schema.String,
+  // One's own, as it was typed, where `text` does not give that back.
+  typed: Schema.optional(Schema.String),
   // Telegram's formatting and custom emoji in `text`.
   entities: Schema.optional(Schema.Array(Entity)),
   // Telegram's animation, when the message is one emoji.
@@ -410,6 +412,9 @@ export const StoredFace = Schema.Struct({
   id: Schema.String,
   time: Schema.String,
   preview: Schema.String,
+  // Who wrote what the preview says, in a group: "You" for this account.
+  // Absent where the row names nobody.
+  by: Schema.optional(Schema.String),
   unread: Schema.Number,
   receipt: Schema.Literals(['none', 'sent', 'delivered', 'read']),
   lines: Schema.Array(ChatLine),
@@ -478,6 +483,7 @@ export type StoredFace = typeof StoredFace.Type
 export type ChatFace = {
   readonly time: string
   readonly preview: string
+  readonly by?: string | undefined
   readonly unread: number
   readonly receipt: 'none' | 'sent' | 'delivered' | 'read'
   readonly lines: ReadonlyArray<ChatLine>
@@ -652,6 +658,8 @@ export const TopicInfo = Schema.Struct({
   general: Schema.optional(Schema.Boolean),
   closed: Schema.optional(Schema.Boolean),
   hidden: Schema.optional(Schema.Boolean),
+  // It holds posts and no messages of its own.
+  posts: Schema.optional(Schema.Boolean),
 })
 export type TopicInfo = typeof TopicInfo.Type
 
@@ -763,6 +771,8 @@ export const LiveEvent = UiSchema.TaggedEnum({
   // Why the account's chats could not be loaded; '' once they were. `page`:
   // the network's own page where the person has to do something first.
   Trouble: { text: Schema.String, page: Schema.optional(Schema.String) },
+  // The contacts of the phone the account is on changed.
+  Contacts: {},
   // "Go to the first message": `loaded` of the chat's messages are on this
   // device, of about `total` (0: Telegram did not say); `wait` seconds
   // Telegram asked to wait, 0 when not waiting.

@@ -280,7 +280,8 @@ impl State {
         Ok(())
     }
 
-    fn topic_changed(
+    /// A's topic list hears of the topic as `change` leaves it.
+    pub(crate) fn topic_changed(
         &mut self,
         key: &str,
         topic: i32,

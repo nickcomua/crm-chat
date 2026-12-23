@@ -26,6 +26,12 @@ pub enum Receipt {
 pub struct ChatPreview {
     pub id: String,
     pub text: String,
+    /// Who wrote that newest message, where the row names them: a group's
+    /// member, or [`ChatPreview::ME`] for this account. None in a chat of
+    /// two and a channel, for a grey line, and when the network does not
+    /// say.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub by: Option<String>,
     pub date: i32,
     pub unread: i32,
     pub receipt: Receipt,
@@ -106,6 +112,21 @@ pub struct ChatPreview {
     pub sim: Option<SimCard>,
 }
 
+impl ChatPreview {
+    /// [`ChatPreview::by`] of a message of this account.
+    pub const ME: &str = "You";
+
+    /// [`ChatPreview::by`] for a chat's newest message: who wrote it is
+    /// named in a group alone.
+    pub fn by(kind: &ChatKind, outgoing: bool, name: impl FnOnce() -> String) -> Option<String> {
+        match kind {
+            ChatKind::Group if outgoing => Some(Self::ME.to_owned()),
+            ChatKind::Group => Some(name()).filter(|name| !name.is_empty()),
+            _ => None,
+        }
+    }
+}
+
 fn none(count: &i32) -> bool {
     *count == 0
 }
@@ -172,7 +193,8 @@ impl ReadMark {
 
 #[cfg(test)]
 mod tests {
-    use super::ReadMark;
+    use super::{ChatPreview, ReadMark};
+    use crate::ChatKind;
 
     #[test]
     fn ids_in_order_compare_as_ids() {
@@ -191,6 +213,16 @@ mod tests {
         assert!(mark.covers("12", 1_700_000_000));
         assert!(!mark.covers("12", 1_700_000_001));
         assert!(!mark.covers("12", 0));
+    }
+
+    #[test]
+    fn a_row_names_who_wrote_in_a_group_alone() {
+        let by = |kind, outgoing, name: &str| ChatPreview::by(&kind, outgoing, || name.to_owned());
+        assert_eq!(by(ChatKind::Group, false, "Ann").as_deref(), Some("Ann"));
+        assert_eq!(by(ChatKind::Group, true, "Me").as_deref(), Some("You"));
+        assert_eq!(by(ChatKind::Group, false, ""), None);
+        assert_eq!(by(ChatKind::Dialog, true, "Me"), None);
+        assert_eq!(by(ChatKind::Channel, false, "Ann"), None);
     }
 
     #[test]

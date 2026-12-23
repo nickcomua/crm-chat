@@ -42,7 +42,6 @@ mod messenger_login;
 #[cfg(feature = "mock-network")]
 mod mock;
 mod networks;
-mod notices;
 mod notifier;
 mod paste_login;
 mod push;
@@ -1558,6 +1557,7 @@ pub fn run() {
                 bus::serve(app.handle());
                 media_server::start(app.handle());
             }
+            tauri::async_runtime::spawn(later::send_due(app.handle().clone()));
             #[cfg(desktop)]
             {
                 background::start(app.handle());

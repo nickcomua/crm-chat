@@ -27,6 +27,17 @@ pub struct User {
     pub picture: Option<String>,
 }
 
+impl User {
+    /// The profile's name, else the user name.
+    pub fn shown_name(&self) -> &str {
+        if self.name.is_empty() {
+            &self.username
+        } else {
+            &self.name
+        }
+    }
+}
+
 /// A chat-list row.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Chat {
@@ -59,6 +70,10 @@ pub struct Chat {
     /// others have read it.
     #[serde(default)]
     pub last_outgoing: bool,
+    /// Who wrote what `text` shows, as [`crm_chat_core::ChatPreview::by`]
+    /// says it ("" when unknown, or when it is a reaction's line).
+    #[serde(default)]
+    pub last_by: String,
     /// The thread's long legacy id (`thread_id`), which pushes name it by;
     /// "" when Instagram did not say.
     #[serde(default, skip_serializing_if = "String::is_empty")]

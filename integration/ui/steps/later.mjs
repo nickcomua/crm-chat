@@ -34,6 +34,30 @@ const reminded = async (w, text) => {
 const dueRow = w => w.page.locator('.tg-due')
 
 export const laterSteps = [
+  [
+    /^A writes "([^"]*)" to B, to be sent in 1 hour$/u,
+    async (w, a) => {
+      await w.open(B_ROW)
+      await w.type(a.text(0))
+      await w.page.getByRole('button', { name: 'Send', exact: true }).click({ button: 'right' })
+      await w.choose('Send later')
+      await pick(w, 'Send later', 'In 1 hour')
+    },
+  ],
+  [
+    /^the chat with B shows no message "([^"]*)" yet$/u,
+    async (w, a) => stays(2_000, async () => (await w.bubble(a.text(0))) === undefined, 'nothing was sent yet'),
+  ],
+  [/^the chat list says a message was not sent$/u, async w => (await w.back(), w.page.locator('.tg-unsent').waitFor({ timeout: DEFAULT }))],
+  [
+    /^A sends the text that was not sent now$/u,
+    async w => {
+      await w.page.locator('.tg-unsent').click()
+      const list = w.page.getByRole('dialog', { name: 'Reminders and snoozed chats' })
+      await list.getByRole('button', { name: 'Send now', exact: true }).click()
+      await list.getByRole('button', { name: 'Close', exact: true }).click()
+    },
+  ],
   [/^A snoozes the chat with B until a new message$/u, async w => fromRow(w, 'Snooze', 'Snooze chat', 'Until a new message')],
   [/^A snoozes the chat with B for 1 hour$/u, async w => fromRow(w, 'Snooze', 'Snooze chat', 'In 1 hour')],
   [/^the chat with B is in the chat list again$/u, async w => eventually(DEFAULT, () => listed(w), 'B is in the list')],

@@ -21,7 +21,7 @@ export const Card = Schema.Struct({
 })
 export type Card = typeof Card.Type
 
-export const Source = Schema.Literals(['phone', 'file'])
+export const Source = Schema.Literals(['phone', 'account', 'file'])
 export type Source = typeof Source.Type
 
 const Kept = Schema.Struct({
@@ -29,6 +29,8 @@ const Kept = Schema.Struct({
   phones: Schema.optional(Schema.Array(Schema.String)),
   emails: Schema.optional(Schema.Array(Schema.String)),
   source: Source,
+  // Of source 'account': whose phone it is from.
+  account: Schema.optional(Schema.String),
 })
 export type Kept = typeof Kept.Type
 
@@ -98,6 +100,8 @@ export type Suggestion = typeof Suggestion.Type
 export const Book = Schema.Struct({
   contacts: Schema.Array(Kept),
   matching: Schema.Array(Place),
+  // The accounts whose phone's contacts are kept here.
+  books: Schema.optional(Schema.Array(Place)),
   matches: Schema.Array(Matched),
   people: Schema.Array(Joined),
   suggestions: Schema.Array(Suggestion),
@@ -122,6 +126,12 @@ export const PeopleRequest = UiSchema.TaggedEnum({
   // One source's contacts, or all.
   Forget: { source: Schema.optional(Source) },
   Matching: {
+    network: Schema.String,
+    account: Schema.String,
+    on: Schema.Boolean,
+  },
+  // The contacts of an account's phone: as they are now, or none of them.
+  Account: {
     network: Schema.String,
     account: Schema.String,
     on: Schema.Boolean,
@@ -184,6 +194,7 @@ export const addressBookMessages = {
   },
   ClickedForgetContacts: { source: Schema.optional(Source) },
   ToggledMatching: { network: Schema.String, account: Schema.String },
+  ToggledAccountBook: { network: Schema.String, account: Schema.String },
   ClickedJoinPeople: { key: Schema.String },
   ClickedNotSame: { key: Schema.String },
   ClickedSplit: { person: Schema.String },
@@ -199,6 +210,10 @@ export const addressBookMessages = {
 /** Whether an account's network is asked which contacts it has. */
 export const isMatching = (book: Book, account: string): boolean =>
   book.matching.some(place => place.account === account)
+
+/** Whether the contacts of an account's phone are kept here. */
+export const hasBook = (book: Book, account: string): boolean =>
+  book.books?.some(place => place.account === account) === true
 
 /** What an account's network found, and why it could not be asked. */
 export const matchedOn = (book: Book, account: string): Matched | undefined =>

@@ -23,7 +23,7 @@ use async_trait::async_trait;
 use crm_chat_core::{
     ChatKind, ChatPreview, GroupMember, MemberPage, MemberRole, Person, PersonAction, Relation,
 };
-use crm_chat_network::{Error, GroupMembers, People, Result};
+use crm_chat_network::{vocabulary as v, Error, GroupMembers, People, Result};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
@@ -382,6 +382,10 @@ impl GroupMembers for MockNetwork {
 
 #[async_trait]
 impl People for MockNetwork {
+    fn blocks(&self) -> bool {
+        self.has(v::BLOCKING)
+    }
+
     async fn find_people(&self, id: &str, query: &str) -> Result<Vec<Person>> {
         self.read(|state| {
             Self::signed_in(state, id)?;

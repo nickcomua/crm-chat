@@ -5,7 +5,7 @@ use base64::Engine;
 use crm_chat_account_kit::files::{extension_of, kind_of, mime_of};
 use crm_chat_account_kit::model::{Chat, Media, Message, Reaction, Reply};
 use crm_chat_account_kit::Hub;
-use crm_chat_core::{Carriage, Closed, MediaKind, Sending};
+use crm_chat_core::{Carriage, Closed, LinkPreview, MediaKind, Sending};
 use crm_chat_network::Result;
 use serde_json::{json, Value};
 
@@ -26,7 +26,7 @@ pub enum State {
     Incoming,
     /// An attachment the phone has not fetched itself.
     NotFetched,
-    /// A line such as "Ann joined", which has no place here.
+    /// A line such as "Ann joined" ([`crate::service`]).
     Notice,
     Deleted,
 }
@@ -42,6 +42,48 @@ pub fn state(status: i32) -> State {
         101..=107 | 110..=115 | 118 => State::NotFetched,
         200..=299 => State::Notice,
         _ => State::Incoming,
+    }
+}
+
+/// Why a message was not sent, in words; and whether the same one can go
+/// again.
+pub fn failure(status: &wire::Status) -> (String, bool) {
+    let (words, again) = match status.status {
+        9 | 25 => (
+            "This is an emergency number. Write to it on the phone itself",
+            false,
+        ),
+        12 => ("Sending was cancelled on your phone", true),
+        13 => ("It is too large to be sent", false),
+        17 => ("They have no RCS any more", true),
+        18 => ("Your phone could not send it and does not try again", true),
+        19 | 22 => ("It arrived, but could not be decrypted there", true),
+        21 => ("They have no encryption any more, so it was not sent", true),
+        24 => ("It did not reach them", true),
+        26 => ("Your phone is not allowed to send this", false),
+        27 => ("Your phone could not encrypt it", true),
+        _ => ("Your phone could not send it", true),
+    };
+    let more = status.error.trim();
+    let words = if more.is_empty() {
+        words.to_owned()
+    } else {
+        format!("{words}: {more}")
+    };
+    (words, again)
+}
+
+/// What stands for a message the phone does not have whole.
+fn missing(status: i32) -> &'static str {
+    match status {
+        102..=105 => "Your phone is downloading this message",
+        106 => "Your phone could not download this message",
+        107 => "This message is no longer at your carrier",
+        111 => "This message is too large for your phone to download",
+        112 => "Your phone's SIM card has no data to download this message",
+        113 | 114 => "Your phone could not decrypt this message",
+        118 => "Your phone is not allowed to download this message",
+        _ => "A message your phone has not downloaded yet",
     }
 }
 
@@ -204,7 +246,7 @@ pub fn sim_of(chat: &Chat) -> Option<wire::Sim> {
     })
 }
 
-fn is_mine(chat: Option<&Chat>, person: &str) -> bool {
+pub fn is_mine(chat: Option<&Chat>, person: &str) -> bool {
     chat.and_then(|chat| chat.extra.get("mine")?.as_array())
         .is_some_and(|mine| mine.iter().any(|id| id == person))
 }
@@ -237,7 +279,7 @@ pub fn whole(id: &str) -> &str {
     id.split_once('/').map_or(id, |(id, _)| id)
 }
 
-fn text_of(message: &wire::Text) -> String {
+pub fn text_of(message: &wire::Text) -> String {
     let words = message.parts.iter().filter_map(|part| {
         let place = part.place.as_ref().and_then(|place| place.words.as_ref());
         part.words.as_ref().or(place)
@@ -252,13 +294,18 @@ fn text_of(message: &wire::Text) -> String {
         .join("\n")
 }
 
+/// A contact's format, whatever its type says.
+const CARD: i32 = 24;
+
 fn media(hub: &Hub, message: &str, part: &wire::Part, file: &wire::File) -> Result<Media> {
     let kind = match kind_of(&file.mime) {
         // GIFs come as pictures.
         MediaKind::Photo if file.mime == "image/gif" => MediaKind::Animation,
         kind => kind,
     };
-    let mime = if file.mime.is_empty() {
+    let mime = if file.format == CARD {
+        "text/vcard".to_owned()
+    } else if file.mime.is_empty() {
         mime_of(&file.name, kind).to_owned()
     } else {
         file.mime.clone()
@@ -316,6 +363,23 @@ pub fn complete(message: &mut wire::Text) {
     if message.conversation.is_empty() {
         message.conversation = message.other_conversation.take().unwrap_or_default().id;
     }
+    // A changed one stays where the first was; the phone acts on the newest.
+    if let Some(edited) = message.edited.as_mut().filter(|edited| edited.edited) {
+        if let Some(which) = edited.which.as_mut().filter(|which| !which.id.is_empty()) {
+            std::mem::swap(&mut which.id, &mut message.id);
+        }
+    }
+}
+
+/// The id the phone acts on a message by.
+pub fn phone_id(message: &Message) -> String {
+    let newest = message.extra.get("newest").and_then(Value::as_str);
+    newest.unwrap_or_else(|| whole(&message.id)).to_owned()
+}
+
+/// Whether a message is a contact, which is a file of its own.
+pub fn is_card(media: &Media) -> bool {
+    matches!(media.mime.as_str(), "text/vcard" | "text/x-vcard")
 }
 
 pub fn complete_conversation(conversation: &mut wire::Conversation) {
@@ -327,17 +391,47 @@ pub fn complete_conversation(conversation: &mut wire::Conversation) {
     }
 }
 
+/// Without its picture, which only Google's page may fetch.
+fn link(link: &wire::Link) -> Option<LinkPreview> {
+    let some = !link.title.is_empty() || !link.about.is_empty();
+    (some && link.address.starts_with("http")).then(|| LinkPreview {
+        url: link.address.clone(),
+        site: link.site.clone(),
+        title: link.title.clone(),
+        description: link.about.clone(),
+        ..LinkPreview::default()
+    })
+}
+
 /// A message as the kit keeps it: one row, and one more for each file after
 /// the first.
 pub fn message(hub: &Hub, chat: Option<&Chat>, text: &wire::Text) -> Result<Vec<Message>> {
-    let state = state(text.status.as_ref().map_or(0, |status| status.status));
+    let status = text.status.clone().unwrap_or_default();
+    let state = state(status.status);
+    if state == State::Notice {
+        return Ok(crate::service::line(chat, text).into_iter().collect());
+    }
     let outgoing = !matches!(state, State::Incoming | State::NotFetched);
     let mut words = text_of(text);
     if state == State::NotFetched && words.is_empty() && text.parts.iter().all(|p| p.file.is_none())
     {
-        words = "A message your phone has not downloaded yet".to_owned();
+        missing(status.status).clone_into(&mut words);
     }
-    let error = text.status.as_ref().map(|status| status.error.as_str());
+    let edited = text.edited.as_ref().filter(|edited| edited.edited);
+    let newest = edited.and_then(|edited| edited.which.as_ref());
+    let mut extra = json!({ "kind": text.kind });
+    if let Some(newest) = newest.filter(|newest| !newest.id.is_empty()) {
+        extra["newest"] = json!(newest.id);
+    }
+    if state == State::NotFetched {
+        extra["waits"] = json!(status.status);
+    }
+    if !status.words.is_empty() {
+        extra["status"] = json!(status.words);
+    }
+    if status.encrypted {
+        extra["encrypted"] = json!(true);
+    }
     let mut rows = vec![Message {
         id: text.id.clone(),
         chat: text.conversation.clone(),
@@ -373,17 +467,16 @@ pub fn message(hub: &Hub, chat: Option<&Chat>, text: &wire::Text) -> Result<Vec<
             .collect(),
         sending: match state {
             State::Sending => Some(Sending::Pending),
-            State::Failed => Some(Sending::Failed {
-                error: error
-                    .filter(|error| !error.is_empty())
-                    .unwrap_or("Your phone could not send it")
-                    .to_owned(),
-                retry: false,
-            }),
+            State::Failed => {
+                let (error, retry) = failure(&status);
+                Some(Sending::Failed { error, retry })
+            }
             _ => None,
         },
         carriage: went(text.kind),
-        extra: json!({ "kind": text.kind }),
+        edited: edited.is_some(),
+        link: text.link.as_ref().and_then(link),
+        extra,
         ..Message::default()
     }];
     let files = text.parts.iter().filter_map(|part| {

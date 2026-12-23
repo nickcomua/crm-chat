@@ -424,7 +424,21 @@ export const rowPreview = (
 ): ReadonlyArray<View.Input<Message>> => {
   const name =
     face.forum === true ? rowTopicName(model, chatId, face.thread) : undefined
-  const text = previewWithSpoilers(face, preview, h)
+  const said = previewWithSpoilers(face, preview, h)
+  // Some networks' own words name them already.
+  const text =
+    face.by === undefined ||
+    face.preview === '' ||
+    preview.startsWith(`${face.by}: `)
+      ? said
+      : [
+          h.span
+            .class(
+              'tg-row-by text-tg-text group-[.chat-row-selected]/row:text-tg-selected-text',
+            )
+            .children(...emojiText(`${face.by}: `, h)),
+          ...said,
+        ]
   return name === undefined
     ? text
     : [

@@ -8,8 +8,8 @@
 import * as Option from 'effect/Option'
 import * as Schema from 'effect/Schema'
 
-import type { StoredFace } from './chatFace'
 import { Book, Card, type Member, type PeopleRequest } from './addressBookState'
+import type { StoredFace } from './chatFace'
 import { accountCall, decodeFace, invoke } from './telegram'
 
 let last: Promise<unknown> = Promise.resolve()
@@ -41,6 +41,11 @@ const commandOf = (
     case 'Matching':
       return [
         'people_matching',
+        { network: request.network, account: request.account, on: request.on },
+      ]
+    case 'Account':
+      return [
+        'people_account',
         { network: request.network, account: request.account, on: request.on },
       ]
     case 'Join':

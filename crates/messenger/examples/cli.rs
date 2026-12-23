@@ -539,6 +539,7 @@ async fn command(
                         caption: "",
                     },
                     None,
+                    std::sync::Arc::new(|_, _| {}),
                 )
                 .await
                 .map_err(err)?;
@@ -549,7 +550,10 @@ async fn command(
             let (id, dir) = rest.split_once(' ').ok_or("download MSG DIR")?;
             let message = seen.get(id).ok_or("no such message in this dialog")?;
             for (i, media) in message.media.iter().enumerate() {
-                let bytes = client.download(media).await.map_err(err)?;
+                let bytes = client
+                    .download(media, &(std::sync::Arc::new(|_, _| {}) as _))
+                    .await
+                    .map_err(err)?;
                 let name = if media.name.is_empty() {
                     format!("{id}-{i}")
                 } else {
