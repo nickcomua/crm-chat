@@ -1191,7 +1191,7 @@ impl Live {
                 }
             };
             let bytes = bytes.map_err(|e| plain(&e))?;
-            std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+            crm_chat_network::whole::make_inside(&self.dir, &dir).map_err(|e| e.to_string())?;
             // Whole or not at all: what is at `path` is served as it is.
             write_private(&dir, &file.name(), &bytes).map_err(|e| e.to_string())?;
         }

@@ -137,7 +137,16 @@ impl Accounts {
         if let Some(live) = open.get(id) {
             return Ok(live.clone());
         }
-        let live = Live::open(id, self.root.join(id), self.site.clone()).map_err(|e| plain(&e))?;
+        let dir = self.root.join(id);
+        // What a save that was cut short left may hold a login; the fixed
+        // names are those of earlier versions.
+        for name in ["session.json.tmp", "session.back"] {
+            let _ = std::fs::remove_file(dir.join(name));
+        }
+        if let Err(error) = crm_chat_network::whole::clear_leftovers(&dir) {
+            tracing::warn!("tiktok: what a save left could not be removed: {error}");
+        }
+        let live = Live::open(id, dir, self.site.clone()).map_err(|e| plain(&e))?;
         open.insert(id.to_owned(), live.clone());
         Ok(live)
     }

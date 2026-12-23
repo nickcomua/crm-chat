@@ -30,7 +30,10 @@ pub struct Domains {
 
 impl Default for Domains {
     fn default() -> Self {
-        Domains { im_api: "https://im-api.tiktok.com".into(), im_frontier: "wss://im-ws.tiktok.com/ws/v2".into() }
+        Domains {
+            im_api: "https://im-api.tiktok.com".into(),
+            im_frontier: "wss://im-ws.tiktok.com/ws/v2".into(),
+        }
     }
 }
 
@@ -54,23 +57,10 @@ pub fn path(dir: &Path) -> PathBuf {
     dir.join(FILE)
 }
 
-/// Writes `name` in `dir` whole (to a temporary name, then renamed), readable
-/// only by this user.
+/// Writes `name` in `dir` whole or not at all, readable only by this user.
+/// Who writes a state that others change meanwhile holds its lock.
 pub(crate) fn write_private(dir: &Path, name: &str, bytes: &[u8]) -> Result<()> {
-    use std::io::Write;
-    let tmp = dir.join(format!("{name}.tmp"));
-    let mut options = std::fs::OpenOptions::new();
-    options.write(true).create(true).truncate(true);
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::OpenOptionsExt;
-        options.mode(0o600);
-    }
-    let mut file = options.open(&tmp)?;
-    file.write_all(bytes)?;
-    file.sync_all()?;
-    std::fs::rename(&tmp, dir.join(name))?;
-    Ok(())
+    Ok(crm_chat_network::whole::write(&dir.join(name), bytes)?)
 }
 
 impl Session {
@@ -105,13 +95,19 @@ mod tests {
 
     #[test]
     fn saves_and_loads() {
-        let dir = std::env::temp_dir().join(format!("crm-chat-tiktok-session-{}", std::process::id()));
+        let dir =
+            std::env::temp_dir().join(format!("crm-chat-tiktok-session-{}", std::process::id()));
         let mut jar = Jar::default();
         jar.set("tiktok.com", "sessionid", "abc");
         let session = Session {
             browser: Browser::new("UTC"),
             cookies: jar,
-            me: Me { user_id: "1".into(), unique_id: "me".into(), nickname: "Me".into(), sec_uid: String::new() },
+            me: Me {
+                user_id: "1".into(),
+                unique_id: "me".into(),
+                nickname: "Me".into(),
+                sec_uid: String::new(),
+            },
             domains: Domains::default(),
             cursors: [(0, 42)].into_iter().collect(),
             guard: None,
@@ -121,10 +117,43 @@ mod tests {
         #[cfg(unix)]
         {
             use std::os::unix::fs::PermissionsExt;
-            assert_eq!(std::fs::metadata(path(&dir)).unwrap().permissions().mode() & 0o777, 0o600);
+            assert_eq!(
+                std::fs::metadata(path(&dir)).unwrap().permissions().mode() & 0o777,
+                0o600
+            );
         }
         Session::remove(&dir).unwrap();
         assert!(matches!(Session::load(&dir), Err(Error::NoSession)));
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn saves_side_by_side_work_and_a_failed_one_leaves_the_old_file() {
+        let dir =
+            std::env::temp_dir().join(format!("crm-chat-tiktok-saves-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        // As `Live::save_session` and `Live::save` do: the state's lock is
+        // held over the write.
+        let state = std::sync::Mutex::new(0);
+        std::thread::scope(|scope| {
+            for _ in 0..8 {
+                scope.spawn(|| {
+                    for _ in 0..10 {
+                        let mut state = state.lock().unwrap();
+                        *state += 1;
+                        write_private(&dir, FILE, state.to_string().as_bytes()).unwrap();
+                    }
+                });
+            }
+        });
+        assert_eq!(std::fs::read_to_string(path(&dir)).unwrap(), "80");
+        let taken = dir.join(format!("{FILE}.{}.tmp", std::process::id()));
+        std::fs::create_dir(&taken).unwrap();
+        assert!(write_private(&dir, FILE, b"new").is_err());
+        assert_eq!(std::fs::read_to_string(path(&dir)).unwrap(), "80");
+        std::fs::remove_dir_all(&dir).unwrap();
+        assert!(write_private(&dir, FILE, b"new").is_err());
+        assert!(!dir.exists());
     }
 }
