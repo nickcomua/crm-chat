@@ -231,6 +231,8 @@ import { SimPick } from './simsSchema'
 import { LOGIN_KEYS, givesKeys, takesKeys } from './slackLogin'
 import { SpeechState, initialSpeech } from './speech'
 import * as Speech from './speechUpdates'
+import * as Stars from './stars'
+import { StarsState } from './starsSchema'
 import * as Shelf from './stickerShelf'
 import * as Stories from './stories'
 import * as StoriesView from './storiesView'
@@ -512,6 +514,8 @@ export const Model = Schema.Struct({
   // the search with filters (finder.ts), and messages getting another file,
   // by chat/message (replaceMedia.ts).
   pins: PinsState,
+  // The list of starred messages (stars.ts).
+  stars: Schema.Option(StarsState),
   roster: Schema.Option(Roster),
   finder: Schema.Option(Finder),
   replacing: Schema.Array(Schema.String),
@@ -4702,6 +4706,11 @@ export const update = AppDef.update({
   // (articleView.ts).
   ...linkCardUpdates,
   ...Pins.pinUpdates({ jumpTo, showPinned }),
+  ...Stars.starUpdates({
+    openAt: (step, chatId, messageId) =>
+      jumpTo(openChatStep(step, chatId, false), chatId, messageId),
+    closeMenus: step => step.evolve(closedMenus),
+  }),
   ...rosterUpdates,
   ...finderUpdates({
     jumpTo,
@@ -5038,9 +5047,14 @@ export const update = AppDef.update({
       return $
     }
     const closed = $.evolve({ accountChooser: Option.none() })
-    return chooser.what._tag === 'SavedMessages'
-      ? openSaved(closed, accountId)
-      : Join.openLink(closed, accountId, chooser.what.url)
+    switch (chooser.what._tag) {
+      case 'SavedMessages':
+        return openSaved(closed, accountId)
+      case 'Starred':
+        return Stars.openStarred(closed, accountId)
+      case 'Link':
+        return Join.openLink(closed, accountId, chooser.what.url)
+    }
   },
   ClickedAccountLogin: ($, { accountId }) => {
     const { model } = $
@@ -7792,6 +7806,7 @@ export const initialModel: Model = {
   extras: initialExtras,
   linkCard: initialLinkCard,
   pins: initialPins,
+  stars: Option.none(),
   roster: Option.none(),
   finder: Option.none(),
   replacing: [],
@@ -8009,6 +8024,7 @@ export const backMessage = (model: Model): Option.Option<Message> => {
     Bots.botsBack(model),
     Articles.articleBack(model),
     Pins.pinsBack(model),
+    Stars.starsBack(model),
     Option.map(model.roster, () => Message.ClosedRoster()),
     finderBack(model),
   ])
@@ -8262,6 +8278,7 @@ const appView = (h: Html.H<Message>, model: Model) =>
             AsideView.asideDialog(model, h),
             Articles.articleReader(model, h),
             Pins.pinDialogs(model, h),
+            Stars.starredDialog(model, h),
             rosterDialog(model, h),
             finderDialog(model, h),
             Bots.botDialogs(model, h),

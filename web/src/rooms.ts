@@ -93,6 +93,8 @@ const noParts = {
 const GroupRules = Schema.Struct({
   refused: Schema.Array(MemberRight),
   slow: Schema.Number,
+  // The ones there are to choose; absent: all.
+  choices: Schema.optional(Schema.Array(MemberRight)),
 })
 const MemberPage = Schema.Struct({
   members: Schema.Array(Member),
@@ -204,7 +206,10 @@ const load = async (
     case 'permissions': {
       const rules = await ask(GroupRules, accountId, 'group_rules', { chatId })
       return {
-        fields: { slow: String(rules.slow) },
+        fields: {
+          slow: String(rules.slow),
+          choices: (rules.choices ?? []).join(' '),
+        },
         picks: MemberRight.literals.filter(
           right => !rules.refused.includes(right),
         ),
@@ -437,12 +442,24 @@ export const isRoom = (model: Model, chatId: string): boolean => {
   return kind === 'Group' || kind === 'Channel'
 }
 
-/** Asks what the account may do in the chat whose profile is open. */
-export const roomSubscriptions = (model: Model) => {
-  const chatId = Option.match(model.profile, {
+/** The chat looked after: the open panel's, else the open profile's. */
+export const lookedAfter = (model: Model): string => {
+  // A forum's topic is changed from the topic list, with no profile open.
+  const inPanel = Option.match(model.rooms.panel, {
     onNone: () => '',
-    onSome: profile => profile.chatId,
+    onSome: panel => panel.chatId,
   })
+  return inPanel !== ''
+    ? inPanel
+    : Option.match(model.profile, {
+        onNone: () => '',
+        onSome: profile => profile.chatId,
+      })
+}
+
+/** Asks what the account may do in the chat it looks after. */
+export const roomSubscriptions = (model: Model) => {
+  const chatId = lookedAfter(model)
   const accountId = accountOfChat(model.accounts, chatId)?.id
   return accountId === undefined ||
     model.fixturePreview ||
@@ -615,6 +632,22 @@ export const MEMBER_RIGHTS: ReadonlyArray<readonly [MemberRight, string]> = [
   ['ChangeInfo', 'Change the name, photo and description'],
   ['Topics', 'Create topics'],
 ]
+
+/** Those the network lets a group's admins choose. Where writing is one
+ *  right as a whole, 'Text' is it. */
+export const rightsToChoose = (
+  panel: Pick<RoomPanel, 'fields'>,
+): ReadonlyArray<readonly [MemberRight, string]> => {
+  const choices = (panel.fields['choices'] ?? '').split(' ').filter(Boolean)
+  return choices.length === 0
+    ? MEMBER_RIGHTS
+    : MEMBER_RIGHTS.filter(([right]) => choices.includes(right)).map(
+        ([right, words]) =>
+          right === 'Text' && !choices.includes('Photos')
+            ? [right, 'Send messages']
+            : [right, words],
+      )
+}
 
 /** Slow mode's steps, in seconds. */
 export const SLOW = [

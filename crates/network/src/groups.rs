@@ -39,6 +39,43 @@ pub trait Moderation: MaybeSendSync {
     /// network may take only some numbers.
     async fn set_slow_mode(&self, id: &str, chat_id: &str, seconds: i32) -> Result<()>;
 
+    /// Whether there is a slow mode (`slowMode`). By default there is.
+    fn slows(&self) -> bool {
+        true
+    }
+
+    /// Whether plain members can be refused one kind of message and left
+    /// the others (`kindRights`); otherwise they write or they do not. By
+    /// default they can.
+    fn refuses_kinds(&self) -> bool {
+        true
+    }
+
+    /// Whether one member can be limited, or kept out for good
+    /// (`limitMembers`): `Role::Restricted` and `Role::Banned`. By default
+    /// they can.
+    fn limits_members(&self) -> bool {
+        true
+    }
+
+    /// Whether what an admin may do is chosen for each of them
+    /// (`adminRights`). By default it is.
+    fn chooses_rights(&self) -> bool {
+        true
+    }
+
+    /// Whether [`set_tag`](Self::set_tag) works (`memberTags`). By default
+    /// it does.
+    fn tags_members(&self) -> bool {
+        true
+    }
+
+    /// Whether [`admin_log`](Self::admin_log) works (`adminLog`). By
+    /// default it does.
+    fn logs_admins(&self) -> bool {
+        true
+    }
+
     /// The words beside a member's name; "" removes them. By default
     /// unsupported.
     async fn set_tag(&self, id: &str, chat_id: &str, user: &str, tag: &str) -> Result<()> {

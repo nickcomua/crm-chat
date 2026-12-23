@@ -23,10 +23,14 @@ import { type BotMenu, ButtonAnswer } from './extrasSchema'
 import type { Chat } from './generated/core'
 import { closeIcon } from './icons'
 import * as Join from './join'
-import { isTelegramLink } from './joinLink'
 import type { Model } from './main'
 import { Message } from './message'
-import { accountIdOf, accountOfChat, canInChat } from './networks'
+import {
+  accountIdOf,
+  accountOfChat,
+  canInChat,
+  networkOfLink,
+} from './networks'
 import { OpenPersonChat } from './people'
 import { sendContact } from './placesCalls'
 import { openLocationPicker } from './placesView'
@@ -268,7 +272,7 @@ const pressKey = (chatId: string, messageId: string, button: string): string =>
 /** Opens a page a bot names: a link to a chat in the app, any other after
  *  a yes. */
 const openPage = ($: Step, url: string, app: boolean): Step =>
-  isTelegramLink(url) && !app
+  networkOfLink(url, $.model.reportedFeatures) !== undefined && !app
     ? Join.clickedLink($, url)
     : /^https?:\/\//i.test(url)
       ? evolveExtras($, state => ({

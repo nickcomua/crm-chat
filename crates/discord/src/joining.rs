@@ -21,6 +21,20 @@ const ARRIVES: Duration = Duration::from_secs(15);
 /// An invite made here ends after a week, as the site's own.
 const INVITE_LASTS: u64 = 7 * 24 * 60 * 60;
 
+/// Where the links [`Link::read`] knows lead: the rest of the site is for
+/// the browser.
+pub const HOSTS: &[&str] = &[
+    "discord.gg",
+    "discord.com/invite",
+    "discord.com/channels",
+    "discordapp.com/invite",
+    "discordapp.com/channels",
+    "ptb.discord.com/invite",
+    "ptb.discord.com/channels",
+    "canary.discord.com/invite",
+    "canary.discord.com/channels",
+];
+
 /// What a link names.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Link {
@@ -350,6 +364,13 @@ mod tests {
                 message: None,
             })
         );
+        for host in HOSTS {
+            let link = match host.split_once('/') {
+                Some((_, "channels")) => format!("{host}/1/2"),
+                _ => format!("{host}/abc"),
+            };
+            assert!(Link::read(&link).is_some(), "{link}");
+        }
         for other in [
             "https://discord.com/download",
             "https://discord.gg/a/b",

@@ -288,7 +288,20 @@ fn apply_message(
     if let Some(pin) = pins::beside(id, info) {
         pins::keep(db, chat_id, &pin, ts)?;
     }
+    if info.starred == Some(true) {
+        db.set_star(chat_id, id, true)?;
+    }
     polls::apply_history(db, chat_id, id, &info.poll_updates)?;
+    if from_me {
+        for receipt in &info.user_receipt {
+            // The phone keeps 0 for what has not happened.
+            let read = receipt.read_timestamp.or(receipt.played_timestamp);
+            if let Some(at) = read.filter(|at| *at > 0) {
+                let who = view::person_key(db, &receipt.user_jid)?;
+                db.read_by(chat_id, &[id.to_owned()], &who, at)?;
+            }
+        }
+    }
     for reaction in &info.reactions {
         let Some(emoji) = reaction.text.as_deref() else {
             continue;

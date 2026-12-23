@@ -34,6 +34,7 @@ import { closeIcon } from './icons'
 import type { Model } from './main'
 import { Message } from './message'
 import { type Feature, can } from './networks'
+import { newChatsPage } from './newChatsPage'
 import { dangerButton, panelButton, panelNote } from './panelParts'
 import { passkeysPage, passwordPage } from './passwordPage'
 import { blockedPage, privacyPage } from './privacyPage'
@@ -57,6 +58,11 @@ const pages: Readonly<
     load: 'own_details',
   },
   Privacy: { name: 'Privacy', needs: 'privacy', load: 'privacy' },
+  NewChats: {
+    name: 'Disappearing messages in new chats',
+    needs: 'newChatTimer',
+    load: 'new_chat_timer',
+  },
   Blocked: { name: 'Blocked people', needs: 'blockedList', load: 'blocked' },
   Devices: { name: 'Devices', needs: 'devices', load: 'devices' },
   Password: {
@@ -71,6 +77,7 @@ const pages: Readonly<
 const pageNames: ReadonlyArray<Exclude<AccountPage, 'Menu'>> = [
   'Details',
   'Privacy',
+  'NewChats',
   'Blocked',
   'Devices',
   'Password',
@@ -140,6 +147,9 @@ const details = keep(OwnDetails, (_, value) => ({
   part: '',
   fields: {},
 }))
+const newChatTimer = keep(Schema.Number, (_, value) => ({
+  newChatTimer: Option.some(value),
+}))
 const storage = keep(StorageUse, (_, value) => ({
   storage: Option.some(value),
 }))
@@ -175,6 +185,8 @@ const answers: Readonly<
       all.map(known => (known.key === value.key ? value : known)),
     ),
   })),
+  new_chat_timer: newChatTimer,
+  set_new_chat_timer: newChatTimer,
   // The next page of the blocked is added to those shown.
   blocked: keep(BlockedPage, (panel, value) => ({
     blocked: Option.some({
@@ -229,6 +241,7 @@ const fresh = (accountId: string, title: string): AccountPanel => ({
   devices: Option.none(),
   details: Option.none(),
   privacy: Option.none(),
+  newChatTimer: Option.none(),
   blocked: Option.none(),
   storage: Option.none(),
   password: Option.none(),
@@ -452,6 +465,8 @@ const pageView = (
       return detailsPage(model, panel, h)
     case 'Privacy':
       return privacyPage(panel, h)
+    case 'NewChats':
+      return newChatsPage(model, panel, h)
     case 'Blocked':
       return blockedPage(panel, h)
     case 'Storage':

@@ -102,6 +102,11 @@ pub struct GroupRules {
     pub refused: Vec<MemberRight>,
     /// Seconds between two messages of one; 0: no slow mode.
     pub slow: i32,
+    /// The ones of them the network lets its admins choose; empty: each.
+    /// Where only writing as a whole is one, `Text` stands for all of
+    /// [`MemberRight::SENDING`].
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub choices: Vec<MemberRight>,
 }
 
 /// What this account may write in a chat now.

@@ -22,6 +22,7 @@ import {
   dayEdge,
   folderRules,
   headcount,
+  lookedAfter,
   noRooms,
   pinnedBeside,
   placed,
@@ -365,5 +366,17 @@ test('a topic made here is asked for, whatever the list has loaded', () => {
     ])
     expect(Option.isNone(s.model.rooms.panel)).toBe(true)
     s.resolve(LoadTopic, Message.CompletedQuietly())
+  }).pipe(Effect.scoped, Effect.runSync)
+})
+
+test("a topic's rights are asked for from the topic list, with no profile open", () => {
+  Effect.gen(function* () {
+    const s = yield* Story.make(App, {})
+    s.given(seeded)
+    expect(lookedAfter(s.model)).toBe('')
+    s.send(Message.OpenedRoom({ view: 'topic', chatId: 'a:g' }))
+    expect(Option.isNone(s.model.profile)).toBe(true)
+    expect(lookedAfter(s.model)).toBe('a:g')
+    s.resolve(LoadRoom, Message.FailedRoom({ error: '' }))
   }).pipe(Effect.scoped, Effect.runSync)
 })

@@ -170,6 +170,8 @@ export const Extras = Schema.Struct({
   // The effect it was sent with, by its id.
   effect: Schema.optional(Schema.String),
   article: Schema.optional(Article),
+  // This account starred it (stars.ts).
+  starred: Schema.optional(Schema.Boolean),
 })
 export type Extras = typeof Extras.Type
 

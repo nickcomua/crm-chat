@@ -81,11 +81,20 @@
 //! | `speechToText` | [`SpeechToText`](crate::SpeechToText) | yes |
 //! | `writeRules` | [`WriteRules`](crate::WriteRules) | yes |
 //! | `moderation` | [`Moderation`](crate::Moderation) | yes |
+//! | `slowMode` | [`Moderation::slows`](crate::Moderation::slows) | yes |
+//! | `kindRights` | [`Moderation::refuses_kinds`](crate::Moderation::refuses_kinds) | |
+//! | `limitMembers` | [`Moderation::limits_members`](crate::Moderation::limits_members) | yes |
+//! | `adminRights` | [`Moderation::chooses_rights`](crate::Moderation::chooses_rights) | yes |
+//! | `memberTags` | [`Moderation::tags_members`](crate::Moderation::tags_members) | yes |
+//! | `adminLog` | [`Moderation::logs_admins`](crate::Moderation::logs_admins) | yes |
+//! | `manyLinks` | [`InviteLinks::many_links`](crate::InviteLinks::many_links) | yes |
 //! | `newChannel` | [`Joining::makes_channels`](crate::Joining::makes_channels) | yes |
 //! | `members` | [`Members`](crate::Members) | yes |
 //! | `editChat` | [`EditChat`](crate::EditChat) | yes |
 //! | `inviteLinks` | [`InviteLinks`](crate::InviteLinks) | yes |
 //! | `clearHistory` | [`ClearHistory`](crate::ClearHistory) | yes |
+//! | `editCaption` | [`Edits::captions`](crate::Edits::captions) | no |
+//! | `clearForAll` | [`ClearHistory::for_everyone`](crate::ClearHistory::for_everyone) | no |
 //! | `editFolders` | [`EditFolders`](crate::EditFolders) | yes |
 //! | `related` | [`Related`](crate::Related) | yes |
 //! | `orderPins` | [`PinChats::orders`](crate::PinChats::orders) | yes |
@@ -106,7 +115,9 @@
 //! | `devices` | [`Devices`](crate::Devices) | yes |
 //! | `ownDetails` | [`OwnProfile`](crate::OwnProfile) | yes |
 //! | `privacy` | [`Privacy`](crate::Privacy) | yes |
+//! | `privacyNames` | [`Privacy::names_people`](crate::Privacy::names_people) | |
 //! | `blockedList` | [`BlockedList`](crate::BlockedList) | yes |
+//! | `newChatTimer` | [`AutoDelete::new_chats`](crate::AutoDelete::new_chats) | yes |
 //! | `storage` | [`Storage`](crate::Storage) | yes |
 //! | `secretChats` | [`SecretChats`](crate::SecretChats) | yes |
 //! | `chatKeys` | [`ChatKeys`](crate::ChatKeys) | yes |
@@ -128,6 +139,7 @@
 //! | `startBots` | [`Bots::starts`](crate::Bots::starts) | |
 //! | `runCommands` | [`Bots::runs_commands`](crate::Bots::runs_commands) | yes |
 //! | `readBy` | [`Readers`](crate::Readers) | yes |
+//! | `starMessages` | [`Stars`](crate::Stars) | yes |
 //! | `linkCard` | [`LinkCards`](crate::LinkCards) | yes |
 //! | `linkCardLayout` | [`LinkCards::layouts`](crate::LinkCards::layouts) | yes |
 //! | `checklists` | [`Checklists`](crate::Checklists) | yes |
@@ -194,7 +206,7 @@ use std::collections::BTreeSet;
 
 use crm_chat_core::{MediaKind, UnseenKind};
 
-use crate::{LoginKind, Network, LARGE_FILE};
+use crate::{LoginKind, Moderation, Network, LARGE_FILE};
 
 pub const EDIT: &str = "edit";
 pub const DELETE: &str = "delete";
@@ -266,11 +278,20 @@ pub const PHONE_BOOK: &str = "phoneBook";
 pub const SPEECH_TO_TEXT: &str = "speechToText";
 pub const WRITE_RULES: &str = "writeRules";
 pub const MODERATION: &str = "moderation";
+pub const SLOW_MODE: &str = "slowMode";
+pub const KIND_RIGHTS: &str = "kindRights";
+pub const LIMIT_MEMBERS: &str = "limitMembers";
+pub const ADMIN_RIGHTS: &str = "adminRights";
+pub const MEMBER_TAGS: &str = "memberTags";
+pub const ADMIN_LOG: &str = "adminLog";
+pub const MANY_LINKS: &str = "manyLinks";
 pub const NEW_CHANNEL: &str = "newChannel";
 pub const MEMBERS: &str = "members";
 pub const EDIT_CHAT: &str = "editChat";
 pub const INVITE_LINKS: &str = "inviteLinks";
 pub const CLEAR_HISTORY: &str = "clearHistory";
+pub const CLEAR_FOR_ALL: &str = "clearForAll";
+pub const EDIT_CAPTION: &str = "editCaption";
 pub const EDIT_FOLDERS: &str = "editFolders";
 pub const RELATED: &str = "related";
 pub const ORDER_PINS: &str = "orderPins";
@@ -291,7 +312,9 @@ pub const REPLY_ELSEWHERE: &str = "replyElsewhere";
 pub const DEVICES: &str = "devices";
 pub const OWN_DETAILS: &str = "ownDetails";
 pub const PRIVACY: &str = "privacy";
+pub const PRIVACY_NAMES: &str = "privacyNames";
 pub const BLOCKED_LIST: &str = "blockedList";
+pub const NEW_CHAT_TIMER: &str = "newChatTimer";
 pub const STORAGE: &str = "storage";
 pub const SECRET_CHATS: &str = "secretChats";
 pub const CHAT_KEYS: &str = "chatKeys";
@@ -313,6 +336,7 @@ pub const BOTS: &str = "bots";
 pub const START_BOTS: &str = "startBots";
 pub const RUN_COMMANDS: &str = "runCommands";
 pub const READ_BY: &str = "readBy";
+pub const STAR_MESSAGES: &str = "starMessages";
 pub const LINK_CARD: &str = "linkCard";
 pub const LINK_CARD_LAYOUT: &str = "linkCardLayout";
 pub const CHECKLISTS: &str = "checklists";
@@ -320,6 +344,9 @@ pub const MESSAGE_EFFECTS: &str = "messageEffects";
 pub const ARTICLES: &str = "articles";
 pub const MEDIA_COVER: &str = "mediaCover";
 pub const VIEW_ONCE: &str = "viewOnce";
+/// The text of a message to be seen once that the network gives to the
+/// phone alone (WhatsApp: no linked device gets one).
+pub const VIEW_ONCE_ON_PHONE: &str = "View once: open it on your phone";
 pub const MEDIA_TIMER: &str = "mediaTimer";
 pub const DICE: &str = "dice";
 pub const SILENT: &str = "silent";
@@ -498,6 +525,7 @@ pub const ALL: &[&str] = &[
     OWN_DETAILS,
     PRIVACY,
     BLOCKED_LIST,
+    NEW_CHAT_TIMER,
     STORAGE,
     SECRET_CHATS,
     CHAT_KEYS,
@@ -519,6 +547,7 @@ pub const ALL: &[&str] = &[
     START_BOTS,
     RUN_COMMANDS,
     READ_BY,
+    STAR_MESSAGES,
     LINK_CARD,
     LINK_CARD_LAYOUT,
     CHECKLISTS,
@@ -530,6 +559,16 @@ pub const ALL: &[&str] = &[
     DICE,
     SILENT,
     SERVICE_LINES,
+    CLEAR_FOR_ALL,
+    EDIT_CAPTION,
+    SLOW_MODE,
+    KIND_RIGHTS,
+    PRIVACY_NAMES,
+    LIMIT_MEMBERS,
+    ADMIN_RIGHTS,
+    MEMBER_TAGS,
+    ADMIN_LOG,
+    MANY_LINKS,
     GHOST,
     HIDE_ONLINE,
     PHOTOS,
@@ -643,6 +682,7 @@ pub const PAGE_FEATURES: &[&str] = &[
     OWN_DETAILS,
     PRIVACY,
     BLOCKED_LIST,
+    NEW_CHAT_TIMER,
     STORAGE,
     SECRET_CHATS,
     CHAT_KEYS,
@@ -663,6 +703,7 @@ pub const PAGE_FEATURES: &[&str] = &[
     BOTS,
     RUN_COMMANDS,
     READ_BY,
+    STAR_MESSAGES,
     LINK_CARD,
     LINK_CARD_LAYOUT,
     CHECKLISTS,
@@ -672,6 +713,12 @@ pub const PAGE_FEATURES: &[&str] = &[
     VIEW_ONCE,
     MEDIA_TIMER,
     DICE,
+    SLOW_MODE,
+    LIMIT_MEMBERS,
+    ADMIN_RIGHTS,
+    MEMBER_TAGS,
+    ADMIN_LOG,
+    MANY_LINKS,
 ];
 
 /// The capabilities a network has, by name.
@@ -687,6 +734,9 @@ impl Capabilities {
             network
                 .unseen_marks()
                 .is_some_and(|marks| marks.unseen_kinds().contains(&kind))
+        };
+        let runs = |ask: &dyn Fn(&dyn Moderation) -> bool| {
+            network.moderation().is_some_and(|running| ask(running))
         };
         let pairs = [
             (EDIT, network.edits().is_some()),
@@ -838,7 +888,17 @@ impl Capabilities {
             (DEVICES, network.device_list().is_some()),
             (OWN_DETAILS, network.own_profile().is_some()),
             (PRIVACY, network.privacy_rules().is_some()),
+            (
+                PRIVACY_NAMES,
+                network
+                    .privacy_rules()
+                    .is_some_and(|rules| rules.names_people()),
+            ),
             (BLOCKED_LIST, network.blocked_list().is_some()),
+            (
+                NEW_CHAT_TIMER,
+                network.auto_delete().is_some_and(|auto| auto.new_chats()),
+            ),
             (STORAGE, network.storage_use().is_some()),
             (SECRET_CHATS, network.secret_chats().is_some()),
             (CHAT_KEYS, network.chat_keys().is_some()),
@@ -887,6 +947,7 @@ impl Capabilities {
                 network.bots().is_some_and(|bots| bots.runs_commands()),
             ),
             (READ_BY, network.readers().is_some()),
+            (STAR_MESSAGES, network.stars().is_some()),
             (LINK_CARD, network.link_cards().is_some()),
             (
                 LINK_CARD_LAYOUT,
@@ -901,6 +962,26 @@ impl Capabilities {
             (DICE, !network.dice().is_empty()),
             (SILENT, network.sends_silently()),
             (SERVICE_LINES, network.tells_service()),
+            (
+                EDIT_CAPTION,
+                network.edits().is_some_and(|edits| edits.captions()),
+            ),
+            (
+                CLEAR_FOR_ALL,
+                network
+                    .clears_history()
+                    .is_some_and(|clears| clears.for_everyone()),
+            ),
+            (SLOW_MODE, runs(&|r| r.slows())),
+            (KIND_RIGHTS, runs(&|r| r.refuses_kinds())),
+            (LIMIT_MEMBERS, runs(&|r| r.limits_members())),
+            (ADMIN_RIGHTS, runs(&|r| r.chooses_rights())),
+            (MEMBER_TAGS, runs(&|r| r.tags_members())),
+            (ADMIN_LOG, runs(&|r| r.logs_admins())),
+            (
+                MANY_LINKS,
+                network.invites().is_some_and(|links| links.many_links()),
+            ),
             (GHOST, network.ghost()),
             (
                 HIDE_ONLINE,

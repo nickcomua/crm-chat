@@ -739,6 +739,9 @@ impl Network for Everything {
     fn readers(&self) -> Option<&dyn Readers> {
         Some(self)
     }
+    fn stars(&self) -> Option<&dyn Stars> {
+        Some(self)
+    }
     fn link_cards(&self) -> Option<&dyn LinkCards> {
         Some(self)
     }
@@ -767,6 +770,9 @@ impl Network for Everything {
 
 #[async_trait]
 impl Edits for Everything {
+    fn captions(&self) -> bool {
+        true
+    }
     async fn edit_message(&self, _: &str, _: &str, _: &str, _: &str) -> Result<Message> {
         Err(no())
     }
@@ -923,6 +929,10 @@ impl MarkUnread for Everything {
 
 #[async_trait]
 impl AutoDelete for Everything {
+    fn new_chats(&self) -> bool {
+        true
+    }
+
     async fn set_auto_delete(&self, _: &str, _: &str, _: i32) -> Result<()> {
         Err(no())
     }
@@ -1023,6 +1033,16 @@ impl Bots for Everything {
 #[async_trait]
 impl Readers for Everything {
     async fn read_by(&self, _: &str, _: &str, _: &str) -> Result<ReadBy> {
+        Err(no())
+    }
+}
+
+#[async_trait]
+impl Stars for Everything {
+    async fn set_starred(&self, _: &str, _: &str, _: &str, _: bool) -> Result<()> {
+        Err(no())
+    }
+    async fn starred(&self, _: &str) -> Result<Vec<FoundMessage>> {
         Err(no())
     }
 }
@@ -1260,6 +1280,9 @@ impl Comments for Everything {
 
 #[async_trait]
 impl Joining for Everything {
+    fn link_hosts(&self) -> &'static [&'static str] {
+        &["everything.example"]
+    }
     async fn membership(&self, _: &str, _: &str) -> Result<Membership> {
         Err(no())
     }

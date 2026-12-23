@@ -33,6 +33,10 @@ fn same_family(a: &Jid, b: &Jid) -> bool {
         || (a.server.is_lid_family() && b.server.is_lid_family())
 }
 
+pub(crate) fn is_group(jid: &Jid) -> bool {
+    jid.to_string().ends_with("@g.us")
+}
+
 /// The JID without its device: the form chats and people are keyed by.
 pub fn bare(jid: &Jid) -> Jid {
     jid.to_non_ad()

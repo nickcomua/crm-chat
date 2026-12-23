@@ -14,7 +14,7 @@ use crm_chat_core::{
     Audience, Birthday, DetailChange, OwnDetails, PrivacyKey, PrivacyRule, PrivacySetting,
     StorageClear,
 };
-use crm_chat_network::{Network, OwnProfile, Privacy, Storage};
+use crm_chat_network::{AutoDelete, Network, OwnProfile, Privacy, Storage};
 
 use super::Args;
 use crate::hands::Up;
@@ -242,10 +242,40 @@ pub async fn privacy_back(w: &mut World, _: Args) -> Result<()> {
     Ok(())
 }
 
+fn new_chats(network: &dyn Network) -> Result<&dyn AutoDelete> {
+    network
+        .auto_delete()
+        .filter(|auto| auto.new_chats())
+        .ok_or_else(|| anyhow!("the network has no newChatTimer"))
+}
+
+async fn set_new_chats(network: &dyn Network, id: &str, seconds: i32) -> Result<()> {
+    let set = new_chats(network)?.set_new_chat_timer(id, seconds).await?;
+    ensure!(set == seconds, "the timer is {set}, not {seconds}");
+    let now = new_chats(network)?.new_chat_timer(id).await?;
+    ensure!(now == seconds, "the timer reads {now}, not {seconds}");
+    Ok(())
+}
+
+pub async fn new_chats_delete(w: &mut World, _: Args) -> Result<()> {
+    let before = new_chats(w.a.as_ref())?.new_chat_timer(&w.aid).await?;
+    w.run.up.lock().await.a_new_chats.get_or_insert(before);
+    set_new_chats(w.a.as_ref(), &w.aid, 86_400).await
+}
+
+pub async fn new_chats_back(w: &mut World, _: Args) -> Result<()> {
+    let before = w.run.up.lock().await.a_new_chats;
+    let before = before.context("A's timer for new chats was not changed")?;
+    set_new_chats(w.a.as_ref(), &w.aid, before).await?;
+    w.run.up.lock().await.a_new_chats = None;
+    Ok(())
+}
+
 /// Puts back what a failed scenario left changed.
 pub async fn put_back(run: &Run, up: &mut Up, stayed: &mut Vec<(String, String)>) {
     let (details, privacy) = (up.a_details.take(), up.a_privacy.take());
-    if details.is_none() && privacy.is_none() {
+    let new_chats = up.a_new_chats.take();
+    if details.is_none() && privacy.is_none() && new_chats.is_none() {
         return;
     }
     let _ = run.a.restore().await;
@@ -260,6 +290,12 @@ pub async fn put_back(run: &Run, up: &mut Up, stayed: &mut Vec<(String, String)>
         println!("  putting back who sees A's bio");
         if let Err(error) = put_privacy_back(run.a.as_ref(), &run.a_id, &before).await {
             stayed.push(("who sees A's bio".into(), format!("{error:#}")));
+        }
+    }
+    if let Some(before) = new_chats {
+        println!("  putting back the timer of A's new chats");
+        if let Err(error) = set_new_chats(run.a.as_ref(), &run.a_id, before).await {
+            stayed.push(("the timer of A's new chats".into(), format!("{error:#}")));
         }
     }
 }

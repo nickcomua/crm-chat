@@ -42,7 +42,6 @@ mod messenger_login;
 #[cfg(feature = "mock-network")]
 mod mock;
 mod networks;
-mod notices;
 mod notifier;
 mod paste_login;
 mod push;

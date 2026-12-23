@@ -11,6 +11,7 @@ const NAMES = {
   Devices: 'Devices',
   Details: 'Name and username',
   Privacy: 'Privacy',
+  NewChats: 'Disappearing messages in new chats',
   Blocked: 'Blocked people',
   Storage: 'Storage',
   Password: 'Password and login e-mail',
@@ -256,6 +257,25 @@ export const settingsSteps = [
     async w => {
       await bioFor(w, w.notes.bioAudience)
       await nameNobody(w, 'Always allowed')
+      await closePanel(w)
+    },
+  ],
+  [
+    'A sets auto-delete in new chats to 1 day',
+    async w => {
+      await openPage(w, 'NewChats')
+      w.notes.newChats ??= await field(w, 'Delete messages after').inputValue()
+      await field(w, 'Delete messages after').selectOption({ label: '1 day' })
+      await fine(w)
+      await closePanel(w)
+    },
+  ],
+  [
+    "A's old timer for new chats is put back",
+    async w => {
+      await openPage(w, 'NewChats')
+      await field(w, 'Delete messages after').selectOption(w.notes.newChats)
+      await fine(w)
       await closePanel(w)
     },
   ],

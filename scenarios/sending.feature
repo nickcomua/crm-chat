@@ -53,6 +53,22 @@ Feature: How a picture is sent
     When B reads the chat with A
     Then A sees that B read "read by whom"
 
+  @needs:readBy @needs:groupAdmin
+  Scenario: A sees who read a message in a group
+    Given A makes a group "Read by all" with B
+    When A sends "who has seen it" to the group "Read by all"
+    Then B receives "who has seen it" in the group "Read by all"
+    When B reads the group "Read by all"
+    Then A sees that B read "who has seen it"
+
+  @needs:starMessages
+  Scenario: A starred message is in the list until its star is taken off
+    Given B sends "worth a star"
+    When A stars "worth a star"
+    Then A's starred messages have "worth a star"
+    When A takes the star off "worth a star"
+    Then A's starred messages do not have "worth a star"
+
   @needs:messageEffects
   Scenario: A message with an effect
     When A sends "with fireworks" to the chat with B with an effect

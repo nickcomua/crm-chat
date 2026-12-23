@@ -49,6 +49,7 @@ pub(crate) fn extras_of(message: &types::Message) -> Option<Box<Extras>> {
             }
             _ => None,
         },
+        starred: false,
     }
     .found()
 }
