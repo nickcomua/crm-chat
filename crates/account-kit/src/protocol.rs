@@ -166,6 +166,11 @@ pub trait Protocol: Send + Sync + 'static {
 
     fn features(&self) -> &'static Features;
 
+    /// Whether [`Client::relate`] can block someone and unblock them.
+    fn blocks(&self) -> bool {
+        true
+    }
+
     /// Logs in by QR code: shows it through `desk`, renews it while it runs
     /// out, and answers once the phone has approved and the session is in
     /// [`LoginDesk::dir`]. Dropped when the person gives up.

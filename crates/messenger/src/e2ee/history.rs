@@ -368,6 +368,8 @@ impl History {
             .filter_map(|(chat, messages)| {
                 messages
                     .values()
+                    // What this account unsent is gone.
+                    .filter(|m| !(m.outgoing && m.deleted))
                     .max_by_key(|m| m.timestamp_ms)
                     .map(|m| Recent {
                         chat: chat.clone(),

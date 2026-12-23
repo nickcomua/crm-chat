@@ -684,6 +684,23 @@ impl E2ee {
         self.inner.socket.send(receipt);
     }
 
+    /// Tells the server that this device is in use, or not.
+    pub fn set_available(&self, available: bool) {
+        self.inner.socket.send(Stanza::new("presence").attr(
+            "type",
+            if available {
+                "available"
+            } else {
+                "unavailable"
+            },
+        ));
+    }
+
+    /// Tells `peer` that this account types in their dialog, or stopped.
+    pub fn typing(&self, peer: &str, typing: bool) {
+        self.inner.socket.send(typing_stanza(peer, typing));
+    }
+
     fn remember(&self, message: &Message) {
         self.inner
             .history
@@ -1050,6 +1067,25 @@ impl E2ee {
     }
 }
 
+/// What says to `peer` that this account types, or stopped.
+fn typing_stanza(peer: &str, typing: bool) -> Stanza {
+    Stanza::new("chatstate")
+        .attr("to", Jid::user(peer))
+        .children([Stanza::new(if typing { "composing" } else { "paused" })])
+}
+
+/// Who a `chatstate` is from, and whether they type.
+fn types(node: &Node) -> Option<(String, bool)> {
+    // An encrypted group names the group, and who types as `participant`:
+    // this client has none.
+    if attr(node, "participant").is_some() {
+        return None;
+    }
+    let from = attr(node, "from").and_then(|from| Jid::parse(&from))?;
+    let typing = child(node, "composing").is_some();
+    (!from.user.is_empty()).then_some((from.user, typing))
+}
+
 /// A read receipt from another of the person's own devices: the messages it
 /// read, and the dialog when the receipt names it.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -1263,6 +1299,17 @@ async fn pump(client: E2ee, mut events: mpsc::UnboundedReceiver<SocketEvent>) {
             }
             "message" => client.on_message(node).await,
             "receipt" => client.on_receipt(&node),
+            "chatstate" => {
+                if let Some((from, typing)) =
+                    types(&node).filter(|(from, _)| *from != client.inner.me)
+                {
+                    client.emit(Event::Typing {
+                        chat_id: ChatId::encrypted_dialog(&from),
+                        sender_id: from,
+                        typing,
+                    });
+                }
+            }
             "notification" => {
                 client.ack(&node);
                 if attr(&node, "type").as_deref() == Some("encrypt")
@@ -1373,6 +1420,27 @@ mod tests {
         wacore_binary::marshal::unmarshal_ref(&bytes[1..])
             .expect("decodes")
             .to_owned()
+    }
+
+    #[test]
+    fn typing_names_its_person_both_ways() {
+        let told = decoded(&typing_stanza("61500000000002", true));
+        assert_eq!(attr(&told, "to").as_deref(), Some("61500000000002@msgr"));
+        assert!(child(&told, "composing").is_some());
+        let stopped = decoded(&typing_stanza("61500000000002", false));
+        assert!(child(&stopped, "paused").is_some());
+
+        let heard = |state: &'static str| {
+            decoded(
+                &Stanza::new("chatstate")
+                    .attr("from", Jid::device("61500000000002", 1))
+                    .children([Stanza::new(state)]),
+            )
+        };
+        let bob = || "61500000000002".to_owned();
+        assert_eq!(types(&heard("composing")), Some((bob(), true)));
+        assert_eq!(types(&heard("paused")), Some((bob(), false)));
+        assert_eq!(types(&told), None, "without a sender it is nobody's");
     }
 
     #[test]

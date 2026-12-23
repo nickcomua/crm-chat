@@ -1385,6 +1385,19 @@ impl Inner {
                         });
                     }
                 }
+                Row::Typing {
+                    thread_key,
+                    contact_id,
+                    typing,
+                } => {
+                    if live && contact_id != self.me {
+                        events.push(Event::Typing {
+                            chat_id: ChatId::mailbox(thread_key),
+                            sender_id: contact_id.to_string(),
+                            typing,
+                        });
+                    }
+                }
                 Row::ThreadRead {
                     thread_key,
                     watermark_ms,

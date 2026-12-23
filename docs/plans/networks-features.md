@@ -421,7 +421,7 @@ accounts A and B only, each check once:
 | Messenger | archive | yes: task 146 (`remove_type` 1) and task 242 to take it back, for both kinds of chat |
 | Messenger | mute | yes: task 144, muted for good or unmuted, for both kinds of chat |
 | Messenger | markUnread | yes: task 49 sets the read mark before the newest message; task 21 marks read |
-| Messenger | typing | yes for normal chats: fire-and-forget task 3. In encrypted chats it is a no-op: there typing goes over the encrypted protocol, which this client does not send yet |
+| Messenger | typing | yes for normal chats: fire-and-forget task 3. In encrypted chats it goes over the encrypted protocol, both ways (`<chatstate>` with `composing` or `paused`). Its server tells a device who is typing only after the device said it is in use (`<presence type="available"/>`), which the app says while it is on screen and not in ghost mode: so in ghost mode, or in the background, nobody's typing shows. Tried live between the test accounts (2026-12-23): nothing came before that, everything after |
 | Messenger | edit | yes: in normal chats task 742 (at most 5 edits within 15 minutes); in encrypted dialogs an encrypted edit message (`EditMessage` keyed to the account's own message, the stanza marked `edit="1"`), within 15 minutes. Checked live from the spare account: the other side's client got the new words. Encrypted groups: no, this client does not send to them yet |
 | Messenger | delete | yes: unsend for everyone, as the web client offers: task 33 in normal chats; in encrypted dialogs an encrypted revoke (application data, the stanza marked `edit="7"`), for the account's own messages kept on this device. Checked live from the spare account: the other side's client marked it unsent. Encrypted groups: no, as for edit |
 | Messenger | requests | yes: the pending and "other" folders; accepting is task 66, turning down is task 146 (`remove_type` 2) |
@@ -458,9 +458,8 @@ security check came.
 - Instagram makes files of its own: photos and videos are encoded anew, a
   voice message is packed anew with the same sound, and a GIF (an MP4) is a
   video. Other files keep their bytes.
-- Not settled: a chat read right after a restart (fixed, not
-  run again), a photo opened after a restart (compared byte for byte then; not
-  run again since), and a message sent while the network was lost (the
-  harness cannot cut Instagram's sending).
+- Settled on 2026-12-23, each passed live: a chat read right after a restart
+  is read on Instagram too, a photo opened after a restart is the same
+  picture, and a message sent while the network was lost goes out once.
 - Not checked: posts (B has none) and a bio with words in it (both accounts'
   are empty, and Instagram's cannot be set here).

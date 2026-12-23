@@ -59,6 +59,7 @@
 //! | `approveLogin` | [`ApproveLogin`](crate::ApproveLogin) | yes |
 //! | `cloneLogin` | [`CloneLogin`](crate::CloneLogin) | |
 //! | `people` | [`People`](crate::People) | yes |
+//! | `blocking` | [`People::blocks`](crate::People::blocks) | |
 //! | `matchContacts` | [`MatchContacts`](crate::MatchContacts) | yes |
 //! | `profilePhotos` | [`ProfilePhotos`](crate::ProfilePhotos) | yes |
 //! | `ownPhotos` | [`OwnPhotos`](crate::OwnPhotos) | yes |
@@ -228,6 +229,7 @@ pub const LISTENED: &str = "listened";
 pub const APPROVE_LOGIN: &str = "approveLogin";
 pub const CLONE_LOGIN: &str = "cloneLogin";
 pub const PEOPLE: &str = "people";
+pub const BLOCKING: &str = "blocking";
 pub const MATCH_CONTACTS: &str = "matchContacts";
 pub const PROFILE_PHOTOS: &str = "profilePhotos";
 pub const OWN_PHOTOS: &str = "ownPhotos";
@@ -419,6 +421,7 @@ pub const ALL: &[&str] = &[
     APPROVE_LOGIN,
     CLONE_LOGIN,
     PEOPLE,
+    BLOCKING,
     MATCH_CONTACTS,
     PROFILE_PHOTOS,
     OWN_PHOTOS,
@@ -692,6 +695,10 @@ impl Capabilities {
             (APPROVE_LOGIN, network.approve_login().is_some()),
             (CLONE_LOGIN, network.clone_logins().is_some()),
             (PEOPLE, network.people().is_some()),
+            (
+                BLOCKING,
+                network.people().is_some_and(|people| people.blocks()),
+            ),
             (MATCH_CONTACTS, network.match_contact().is_some()),
             (PROFILE_PHOTOS, network.photos_of().is_some()),
             (OWN_PHOTOS, network.own_photos().is_some()),

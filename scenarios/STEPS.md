@@ -776,7 +776,8 @@ From the vocabulary:
 | `orderPins` | put pinned chats in another order | `PinChats::orders` |
 | `manageTopics` | rename, close, pin and mute a forum's topics, with an icon | `Forums::manages` |
 | `groupAdmin` | make a group with chosen people, leave it, delete one A owns | `GroupAdmin` |
-| `people` | find people, ask to be friends, follow, block, answer those who ask, a chat with anyone | `People` |
+| `blocking` | block someone and unblock them (Instagram, Messenger and TikTok do it only in their own apps) | `People::blocks` |
+| `people` | find people, ask to be friends, follow, answer those who ask, a chat with anyone | `People` |
 
 Also in the vocabulary, for behaviour and for the test environment:
 

@@ -8,6 +8,7 @@
     "capabilities": [
       "albums",
       "anyReaction",
+      "blocking",
       "closePolls",
       "delete",
       "deleteChat",
@@ -73,6 +74,7 @@
     ],
     "capabilities": [
       "archive",
+      "blocking",
       "carrierTexts",
       "delete",
       "deleteChat",
@@ -280,6 +282,7 @@
     "capabilities": [
       "anyReaction",
       "archive",
+      "blocking",
       "contacts",
       "delete",
       "deleteChat",
@@ -332,6 +335,7 @@
       "Keys"
     ],
     "capabilities": [
+      "blocking",
       "delete",
       "deleteChat",
       "ghost",

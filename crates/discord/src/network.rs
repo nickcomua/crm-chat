@@ -421,6 +421,10 @@ impl DeleteChats for Accounts {
     async fn delete_chat(&self, id: &str, chat_id: &str, revoke: bool) -> Result<()> {
         Ok(Accounts::delete_chat(self, id, chat_id, revoke).await?)
     }
+
+    fn forgets_history(&self) -> bool {
+        false
+    }
 }
 
 /// "Mark Unread" on a chat's newest message.

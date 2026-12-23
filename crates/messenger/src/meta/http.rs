@@ -309,6 +309,20 @@ impl Http {
         extra: &[(&str, String)],
         body: Option<Body>,
     ) -> Result<Response, Error> {
+        self.send_reporting(method, url, fetch, extra, body, None)
+            .await
+    }
+
+    /// [`send`](Self::send), telling `report` how much of the answer came.
+    async fn send_reporting(
+        &self,
+        method: wreq::Method,
+        url: Url,
+        fetch: Fetch,
+        extra: &[(&str, String)],
+        body: Option<Body>,
+        report: Option<&Report>,
+    ) -> Result<Response, Error> {
         let mut url = url;
         let mut method = method;
         let mut body = body;
@@ -326,6 +340,14 @@ impl Http {
                 Some(Body::Bytes { content_type, data }) => {
                     request.header("content-type", content_type).body(data)
                 }
+                Some(Body::Counted {
+                    content_type,
+                    data,
+                    report,
+                }) => request
+                    .header("content-type", content_type)
+                    .header("content-length", data.len().to_string())
+                    .body(counted(data.into(), report)),
                 Some(Body::Multipart(form)) => request.multipart(form),
                 None => request,
             };
@@ -351,7 +373,10 @@ impl Http {
                 continue;
             }
             let headers = response.headers().clone();
-            let body = response.bytes().await.map_err(|e| cut_short(&url, &e))?;
+            let body = match report {
+                None => response.bytes().await.map_err(|e| cut_short(&url, &e))?,
+                Some(report) => read_reporting(&url, response, report).await?,
+            };
             return Ok(Response {
                 status: status.as_u16(),
                 url,
@@ -412,6 +437,55 @@ impl Http {
     pub async fn get(&self, url: Url, fetch: Fetch) -> Result<Response, Error> {
         self.send(wreq::Method::GET, url, fetch, &[], None).await
     }
+
+    /// [`get`](Self::get), telling `report` how much of the answer came.
+    pub async fn get_reporting(
+        &self,
+        url: Url,
+        fetch: Fetch,
+        report: &Report,
+    ) -> Result<Response, Error> {
+        self.send_reporting(wreq::Method::GET, url, fetch, &[], None, Some(report))
+            .await
+    }
+}
+
+/// Told how far a file is: the bytes done, of how many (0: not known).
+pub type Report = Arc<dyn Fn(u64, u64) + Send + Sync>;
+
+/// The bytes between two reports, and of one piece of an upload.
+const STEP: usize = 256 * 1024;
+
+/// A body that says how much of it was taken.
+fn counted(data: bytes::Bytes, report: Report) -> wreq::Body {
+    let total = data.len() as u64;
+    let pieces = (0..data.len()).step_by(STEP).map(move |at| {
+        report(at as u64, total);
+        let end = data.len().min(at + STEP);
+        Ok::<_, std::convert::Infallible>(data.slice(at..end))
+    });
+    wreq::Body::wrap_stream(futures_util::stream::iter(pieces))
+}
+
+async fn read_reporting(
+    url: &Url,
+    response: wreq::Response,
+    report: &Report,
+) -> Result<bytes::Bytes, Error> {
+    use futures_util::StreamExt;
+    let total = response.content_length().unwrap_or(0);
+    let mut got = bytes::BytesMut::new();
+    let mut told = 0;
+    report(0, total);
+    let mut pieces = std::pin::pin!(response.bytes_stream());
+    while let Some(piece) = pieces.next().await {
+        got.extend_from_slice(&piece.map_err(|e| cut_short(url, &e))?);
+        if got.len() >= told + STEP {
+            told = got.len();
+            report(told as u64, total.max(told as u64));
+        }
+    }
+    Ok(got.freeze())
 }
 
 /// How long one request sent with [`Http::post_once`] may take.
@@ -453,7 +527,17 @@ fn cut_short(url: &Url, e: &wreq::Error) -> Error {
 /// A request body.
 pub enum Body {
     Form(Vec<(String, String)>),
-    Bytes { content_type: String, data: Vec<u8> },
+    Bytes {
+        content_type: String,
+        data: Vec<u8>,
+    },
+    /// Bytes sent in pieces, each told to `report`: a stale connection
+    /// fails it, as pieces cannot be sent again.
+    Counted {
+        content_type: String,
+        data: Vec<u8>,
+        report: Report,
+    },
     Multipart(wreq::multipart::Form),
 }
 
@@ -523,8 +607,109 @@ mod identity_tests {
         ]);
         let on_site = identity.headers_for(true);
         let elsewhere = identity.headers_for(false);
-        assert!(on_site.iter().any(|(n, _)| n == "sec-ch-ua-full-version-list"));
-        assert!(!elsewhere.iter().any(|(n, _)| n == "sec-ch-ua-full-version-list" || n == "dpr"));
+        assert!(on_site
+            .iter()
+            .any(|(n, _)| n == "sec-ch-ua-full-version-list"));
+        assert!(!elsewhere
+            .iter()
+            .any(|(n, _)| n == "sec-ch-ua-full-version-list" || n == "dpr"));
         assert!(elsewhere.iter().any(|(n, _)| n == "sec-ch-ua"));
+    }
+}
+
+#[cfg(test)]
+mod progress_tests {
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
+    use super::*;
+
+    /// Answers one request with `answer`; gives its head and body's length.
+    async fn once(listener: tokio::net::TcpListener, answer: Vec<u8>) -> (String, usize) {
+        let (mut stream, _) = listener.accept().await.expect("a caller");
+        let (mut heard, mut buffer) = (Vec::new(), vec![0; 64 * 1024]);
+        let (head, length) = loop {
+            let read = stream.read(&mut buffer).await.expect("reads");
+            heard.extend_from_slice(&buffer[..read]);
+            if let Some(end) = heard.windows(4).position(|four| four == b"\r\n\r\n") {
+                let head = String::from_utf8_lossy(&heard[..end]).to_lowercase();
+                let length = head
+                    .lines()
+                    .find_map(|line| line.strip_prefix("content-length: "))
+                    .map_or(0, |length| length.trim().parse().expect("a number"));
+                heard.drain(..end + 4);
+                break (head, length);
+            }
+        };
+        while heard.len() < length {
+            let read = stream.read(&mut buffer).await.expect("reads");
+            assert_ne!(read, 0, "the whole body");
+            heard.extend_from_slice(&buffer[..read]);
+        }
+        let start = format!(
+            "HTTP/1.1 200 OK\r\ncontent-length: {}\r\n\r\n",
+            answer.len()
+        );
+        stream.write_all(start.as_bytes()).await.expect("writes");
+        stream.write_all(&answer).await.expect("writes");
+        (head, heard.len())
+    }
+
+    /// What was reported: done and whole, in bytes.
+    type Told = Arc<Mutex<Vec<(u64, u64)>>>;
+
+    fn told() -> (Told, Report) {
+        let told = Arc::new(Mutex::new(Vec::new()));
+        let into = told.clone();
+        let report: Report = Arc::new(move |done, total| {
+            into.lock().expect("told").push((done, total));
+        });
+        (told, report)
+    }
+
+    #[tokio::test]
+    async fn a_big_file_says_how_far_it_is_both_ways() {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
+            .await
+            .expect("a port");
+        let origin = format!("http://{}", listener.local_addr().expect("bound"));
+        let origin = Url::parse(&origin).expect("a URL");
+        let http = Http::new(
+            CookieJar::default(),
+            BrowserIdentity::default(),
+            origin.clone(),
+        )
+        .expect("a client");
+        let size = STEP * 3 + 10;
+        let server = tokio::spawn(once(listener, vec![1; size]));
+        let (sent, report) = told();
+        let body = Body::Counted {
+            content_type: "application/octet-stream".into(),
+            data: vec![2; size],
+            report,
+        };
+        let (came, report) = told();
+        let answer = http
+            .send_reporting(
+                wreq::Method::POST,
+                origin,
+                Fetch::Api,
+                &[],
+                Some(body),
+                Some(&report),
+            )
+            .await
+            .expect("answers");
+        assert_eq!(answer.body.len(), size);
+        let (head, length) = server.await.expect("served");
+        assert_eq!(length, size);
+        assert!(!head.contains("transfer-encoding"), "{head}");
+        let (step, size) = (STEP as u64, size as u64);
+        assert_eq!(
+            *sent.lock().expect("told"),
+            [(0, size), (step, size), (step * 2, size), (step * 3, size)]
+        );
+        let came = came.lock().expect("told");
+        assert_eq!(came.first(), Some(&(0, size)));
+        assert!(came.len() >= 3 && came.iter().all(|(done, total)| done <= total));
     }
 }

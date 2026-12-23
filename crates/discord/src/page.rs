@@ -182,6 +182,8 @@ struct AccountInner {
     marked: std::collections::HashSet<String>,
     /// The chat list as last seen (`CHATS_FILE`).
     kept_chats: Vec<dmodel::ChatPreview>,
+    /// What the rows said, as last written.
+    kept_lines: last_lines::LastLines,
     /// `unread` as last written to `UNREAD_FILE`.
     kept_unread: HashMap<String, UnreadCount>,
     closed: bool,
@@ -209,6 +211,7 @@ impl AccountInner {
             counts_left: MAX_COUNTS,
             marked: std::collections::HashSet::new(),
             kept_chats: Vec::new(),
+            kept_lines: HashMap::new(),
             kept_unread: HashMap::new(),
             closed: false,
         }
@@ -566,6 +569,7 @@ impl AccountRuntime {
         let drafts = load_drafts(&dir).await;
         let mut inner = AccountInner::new(drafts);
         inner.kept_chats = load_chats(&dir).await;
+        inner.kept_lines = last_lines::load(&dir).await;
         inner.unread = load_unread(&dir).await;
         inner.kept_unread.clone_from(&inner.unread);
         inner.connection = if logged_out {
@@ -1259,6 +1263,7 @@ impl AccountRuntime {
                     preview.thread = thread;
                     emitted.push(LiveEvent::Preview { preview });
                 }
+                self.keep_lines(&chats).await;
             }
         }
 
@@ -1272,6 +1277,19 @@ impl AccountRuntime {
             self.notify.notify_waiters();
         }
         self.start_counts();
+    }
+
+    /// Keeps what the rows say for the next start.
+    async fn keep_lines(&self, chats: &[dmodel::ChatPreview]) {
+        let lines = {
+            let mut inner = self.inner.lock().expect("discord account lock");
+            inner.changed_lines(chats)
+        };
+        if let Some(lines) = lines {
+            if let Err(err) = last_lines::save(&self.dir, &lines).await {
+                eprintln!("discord: could not keep the chats' last lines: {err}");
+            }
+        }
     }
 
     /// The chat list, once connected.
@@ -1333,6 +1351,7 @@ impl AccountRuntime {
             }
             (previews, changed)
         };
+        self.keep_lines(&chats).await;
         if changed {
             if let Err(err) = save_chats(&self.dir, &chats).await {
                 eprintln!("discord: could not keep the chat list: {err}");
@@ -1525,6 +1544,7 @@ impl AccountRuntime {
                 self.push_event(LiveEvent::Preview { preview });
                 self.start_counts();
             }
+            self.keep_lines(&chats).await;
         }
     }
 
@@ -1545,7 +1565,7 @@ impl AccountRuntime {
         let known = inner
             .last_messages
             .get(target.key())
-            .and_then(|message| snowflake::parse_id(&message.id).ok());
+            .and_then(|message| snowflake::parse_id(base_id(&message.id)).ok());
         known.unwrap_or_else(|| {
             let now = snowflake::parse_id(&snowflake::generate_nonce()).unwrap_or(0);
             now.saturating_sub(60_000 << 22)
@@ -2062,10 +2082,9 @@ fn convert_preview(
         .icon_url
         .as_deref()
         .map(|url| inner.register_file(url, &format!("avatar_{}.png", chat.id)));
-    let cached_last = inner.last_messages.get(&chat.id);
-    let (text, receipt) = match cached_last {
+    let (text, receipt) = match inner.last_line(chat) {
         Some(last) => (
-            last.text.clone(),
+            last.text,
             if last.outgoing {
                 Receipt::Sent
             } else {
@@ -3377,8 +3396,8 @@ impl Accounts {
                 .into_iter()
                 .map(ToOwned::to_owned)
                 .collect(),
-                can_replace: false,
-                can_see_readers: false,
+            can_replace: false,
+            can_see_readers: false,
         })
     }
 
@@ -4101,6 +4120,8 @@ impl Accounts {
     }
 }
 
+mod last_lines;
+
 #[cfg(test)]
 mod against_server;
 
@@ -4450,18 +4471,31 @@ mod tests {
     fn the_chat_list_kept_from_the_last_run_shows_before_discord_answers() {
         block_on(async {
             let root = saved_account("kept").await;
-            save_chats(&root.join("dc-1"), &[dm("100", "10", false)])
+            let mut newer = dm("200", "21", false);
+            newer.title = "Bob".into();
+            save_chats(&root.join("dc-1"), &[dm("100", "10", false), newer])
                 .await
                 .expect("kept");
+            // What the rows said then; Bob wrote since.
+            tokio::fs::write(
+                root.join("dc-1").join("last-lines.json"),
+                r#"{"100":{"id":"10","text":"See you","outgoing":true},
+                    "200":{"id":"20","text":"Old words","outgoing":false}}"#,
+            )
+            .await
+            .expect("kept");
             let connect: Connector = Arc::new(|_dir| Box::pin(std::future::pending()));
             let st = Accounts::with_connector(root.clone(), None, connect, SOON);
             let listed = st.restore().await.expect("listed");
-            assert_eq!(listed[0].chats.len(), 1);
+            assert_eq!(listed[0].chats.len(), 2);
             assert_eq!(listed[0].chats[0].id, "dc-1:100");
             let previews = st.chat_previews("dc-1").await.expect("previews");
-            assert_eq!(previews.len(), 1);
+            assert_eq!(previews.len(), 2);
             assert_eq!(previews[0].title, "Alice");
             assert_eq!(previews[0].unread, 0);
+            assert_eq!(previews[0].text, "See you");
+            assert_eq!(previews[0].receipt, Receipt::Sent);
+            assert_eq!(previews[1].text, "", "not what is no longer the newest");
             st.close().await;
             let _ = tokio::fs::remove_dir_all(&root).await;
         });

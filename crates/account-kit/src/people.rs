@@ -235,6 +235,10 @@ impl<P: Protocol> Profiles for Accounts<P> {
 
 #[async_trait]
 impl<P: Protocol> People for Accounts<P> {
+    fn blocks(&self) -> bool {
+        self.protocol.blocks()
+    }
+
     async fn find_people(&self, id: &str, query: &str) -> Result<Vec<Person>> {
         let query = query.trim();
         if query.is_empty() {

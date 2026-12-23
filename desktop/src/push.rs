@@ -254,6 +254,7 @@ mod android {
         shown: jboolean,
     ) {
         crate::whatsapp::set_hidden(shown == 0);
+        crate::messenger::set_hidden(shown == 0);
     }
 
     // The other networks: a push wakes the account, which catches up and is

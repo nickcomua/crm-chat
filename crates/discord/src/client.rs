@@ -687,6 +687,23 @@ impl Client {
         Ok(())
     }
 
+    /// Makes a JPEG or PNG this account's picture; `None` takes it away.
+    pub async fn set_avatar(&self, picture: Option<&[u8]>) -> Result<()> {
+        use base64::Engine as _;
+        let url = picture.map(|bytes| {
+            let mime = if bytes.starts_with(b"\x89PNG") {
+                "image/png"
+            } else {
+                "image/jpeg"
+            };
+            let data = base64::engine::general_purpose::STANDARD.encode(bytes);
+            format!("data:{mime};base64,{data}")
+        });
+        self.rest.set_avatar(url.as_deref()).await?;
+        self.profiles.forget(&self.current_user_id().await);
+        Ok(())
+    }
+
     /// Asks to be friends (or accepts their asking), as the profile's
     /// button does. Only on the person's tap.
     pub async fn add_friend(&self, user_id: &str) -> Result<()> {
