@@ -24,6 +24,7 @@ import {
   dayOf,
   faceFor,
   hasOlder,
+  shortCount,
 } from './chatFace'
 import { contactsView } from './contactsView'
 import { onlyEmoji } from './emoji'
@@ -32,6 +33,7 @@ import {
   checkIcon,
   checksIcon,
   downIcon,
+  eyeIcon,
   firstIcon,
   forwardIcon,
   pinIcon,
@@ -273,6 +275,21 @@ const timeOf = (
       line.edited === true
         ? h.span.class('tg-edited-mark mr-1').children('edited')
         : null,
+      // A channel's post: how many saw it, and who wrote it.
+      line.views === undefined || line.views === 0
+        ? null
+        : h.span
+            .class(
+              'tg-views mr-1 inline-flex items-center gap-0.5 align-[-2px] [&_svg]:size-3.5',
+            )
+            .attrs({
+              role: 'img',
+              'aria-label': `${line.views} view${line.views === 1 ? '' : 's'}`,
+            })
+            .children(eyeIcon(h), shortCount(line.views)),
+      line.author === undefined || line.author === ''
+        ? null
+        : h.span.class('tg-post-author mr-1').children(`${line.author},`),
       line.time,
       deliveryMark(model, chatId, line, h),
     )

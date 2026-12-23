@@ -1,0 +1,1269 @@
+/**
+ * What rooms.ts shows: the panel of a group's, channel's, folder's or
+ * topic's changes, the rows that lead there from a chat's profile, the bar
+ * of the chats chosen in the list, and the badge after a name.
+ */
+import * as Option from 'effect/Option'
+import type { View } from 'effect/ui'
+import type { Html } from 'effect/ui/html'
+
+import { accountName } from './accountManager'
+import { type Badge, clockTime, dayLabel, markFor, tintFor } from './chatFace'
+import type { Chat } from './generated/core'
+import { backIcon, closeIcon } from './icons'
+import type { Model } from './main'
+import { Message } from './message'
+import { type Feature, accountOfChat, canInChat } from './networks'
+import { emojiText } from './richText'
+import {
+  ADMIN_RIGHTS,
+  CHOSEN_NEEDS,
+  FOLDER_KINDS,
+  FOLDER_LESS,
+  MEMBER_RIGHTS,
+  SLOW,
+  SPANS,
+  birthdayLabel,
+  channelAccounts,
+  clearRule,
+  editRule,
+  folderAccounts,
+  isRoom,
+  may,
+  placed,
+  runs,
+  submission,
+  viewTitle,
+} from './rooms'
+import type {
+  ChosenChange,
+  Member,
+  MemberFilter,
+  Role,
+  RoomPanel,
+  RoomView,
+} from './roomsSchema'
+
+type H = Html.H<Message>
+type Child = View.Input<Message>
+
+const textButton =
+  'cursor-pointer rounded-lg border-0 bg-transparent px-2 py-1 text-[14px] font-semibold text-tg-primary hover:bg-tg-hover disabled:cursor-default disabled:opacity-50'
+const danger = `${textButton} text-tg-danger`
+const fieldClass =
+  'w-full min-w-0 rounded-lg border border-tg-border bg-transparent px-3 py-2 text-[15px] text-tg-text outline-none focus:border-tg-primary disabled:opacity-50'
+const muted = 'm-0 text-[14px] text-tg-muted'
+const rowClass =
+  'tg-room-row flex w-full items-center gap-3 rounded-xl border-0 bg-transparent px-2 py-2 text-left text-tg-text'
+const listClass = 'm-0 flex list-none flex-col p-0'
+
+const button = (
+  label: string,
+  message: Message,
+  h: H,
+  style = textButton,
+  disabled = false,
+) =>
+  h.button
+    .key(label)
+    .class(style)
+    .attrs({ type: 'button' })
+    .disabled(disabled)
+    .on('click', message)
+    .children(label)
+
+const field = (panel: RoomPanel, name: string) => panel.fields[name] ?? ''
+
+/** A form's text field, named by its label. */
+const text = (
+  panel: RoomPanel,
+  name: string,
+  label: string,
+  h: H,
+  { type = 'text', off = false }: { type?: string; off?: boolean } = {},
+) =>
+  h.label
+    .key(name)
+    .class('flex flex-col gap-1 text-[13px] text-tg-muted')
+    .children(
+      label,
+      h.input
+        .class(fieldClass)
+        .attrs({ type, 'aria-label': label })
+        .value(field(panel, name))
+        .disabled(off || panel.status !== 'Loaded')
+        .on('input', ({ value }) => Message.EditedRoomField({ name, value })),
+    )
+
+const longText = (panel: RoomPanel, name: string, label: string, h: H) =>
+  h.label
+    .key(name)
+    .class('flex flex-col gap-1 text-[13px] text-tg-muted')
+    .children(
+      label,
+      h.textarea
+        .class(`${fieldClass} min-h-20 resize-y`)
+        .attrs({ rows: '3', 'aria-label': label })
+        .value(field(panel, name))
+        .disabled(panel.status !== 'Loaded')
+        .on('input', ({ value }) => Message.EditedRoomField({ name, value })),
+    )
+
+const select = (
+  panel: RoomPanel,
+  name: string,
+  label: string,
+  choices: ReadonlyArray<readonly [string, string]>,
+  h: H,
+) =>
+  h.label
+    .key(name)
+    .class('flex flex-col gap-1 text-[13px] text-tg-muted')
+    .children(
+      label,
+      h.select
+        .class(`${fieldClass} bg-tg-panel`)
+        .attrs({ 'aria-label': label })
+        .disabled(panel.status !== 'Loaded')
+        .on('change', ({ value }) => Message.EditedRoomField({ name, value }))
+        .children(
+          ...choices.map(([value, words]) =>
+            h.option
+              .key(value)
+              .attrs({ value })
+              .prop('selected', field(panel, name) === value)
+              .children(words),
+          ),
+        ),
+    )
+
+const tick = (panel: RoomPanel, pick: string, label: Child, h: H) =>
+  h.li.key(pick).children(
+    h.label
+      .class(
+        'flex cursor-pointer items-center gap-3 rounded-lg px-2 py-1.5 text-[15px] hover:bg-tg-hover',
+      )
+      .children(
+        h.input
+          .class('size-[1.1rem] shrink-0 accent-[var(--tg-primary)]')
+          .attrs({ type: 'checkbox' })
+          .prop('checked', panel.picks.includes(pick))
+          .disabled(panel.status !== 'Loaded')
+          .on('change', Message.ToggledRoomPick({ pick })),
+        label,
+      ),
+  )
+
+const ticks = (
+  panel: RoomPanel,
+  label: string,
+  choices: ReadonlyArray<readonly [string, string]>,
+  h: H,
+) =>
+  h.ul
+    .key(label)
+    .class(listClass)
+    .attrs({ 'aria-label': label })
+    .children(...choices.map(([pick, words]) => tick(panel, pick, words, h)))
+
+/** The form's own button, asleep until there is something whole to send. */
+const submit = (panel: RoomPanel, label: string, h: H, style = textButton) =>
+  h.button
+    .key('submit')
+    .class(`${style} self-end`)
+    .attrs({ type: 'button' })
+    .disabled(
+      panel.status !== 'Loaded' ||
+        (panel.view === 'add'
+          ? panel.picks.length === 0
+          : submission(panel) === undefined),
+    )
+    .on('click', Message.SubmittedRoom())
+    .children(panel.status === 'Busy' ? 'Saving…' : label)
+
+const face = (
+  name: string,
+  mini: string | undefined,
+  kind: Chat['kind'],
+  h: H,
+) =>
+  h.span
+    .class(
+      `flex size-10 shrink-0 items-center justify-center overflow-hidden rounded-full text-[16px] font-medium text-white ${tintFor(kind)}`,
+    )
+    .attr('aria-hidden', 'true')
+    .children(
+      mini === undefined || mini === ''
+        ? markFor(name)
+        : h.img
+            .class('size-full object-cover')
+            .attrs({ src: `data:image/jpeg;base64,${mini}`, alt: '' }),
+    )
+
+const named = (title: string, under: string, h: H) =>
+  h.span
+    .class('flex min-w-0 flex-1 flex-col')
+    .children(
+      h.span
+        .class('truncate text-[15px] font-medium')
+        .children(...emojiText(title, h)),
+      under === ''
+        ? null
+        : h.span
+            .class('truncate text-[13px] text-tg-muted')
+            .children(...emojiText(under, h)),
+    )
+
+const more = (panel: RoomPanel, h: H) =>
+  panel.next === undefined
+    ? null
+    : button(
+        'Show more',
+        Message.ClickedMoreRoom(),
+        h,
+        `${textButton} self-center`,
+        panel.status !== 'Loaded',
+      )
+
+const day = (unix: number): string => `${dayLabel(unix)}, ${clockTime(unix)}`
+
+// Who is in it.
+
+const roleWords: Readonly<Record<Role['_tag'], string>> = {
+  Owner: 'owner',
+  Admin: 'admin',
+  Member: '',
+  Restricted: 'restricted',
+  Banned: 'banned',
+  Left: '',
+}
+
+const FILTERS: ReadonlyArray<readonly [MemberFilter, string]> = [
+  ['All', 'All'],
+  ['Admins', 'Admins'],
+  ['Restricted', 'Restricted'],
+  ['Banned', 'Banned'],
+]
+
+/** A member: a tap opens them; an admin's Edit changes what they are. */
+const memberRow = (model: Model, panel: RoomPanel, member: Member, h: H) => {
+  const { accountId, chatId } = panel
+  const words = [
+    member.online === true ? 'online' : '',
+    roleWords[member.role._tag],
+    member.tag ?? '',
+  ].filter(part => part !== '')
+  const own = member.own === true
+  const changes =
+    canInChat(model, chatId, 'moderation') &&
+    !own &&
+    member.role._tag !== 'Owner' &&
+    (may(model, chatId, 'Ban') || may(model, chatId, 'AddAdmins'))
+  return h.li
+    .key(member.user.id)
+    .class('flex items-center')
+    .attrs({ 'aria-label': member.user.name })
+    .children(
+      h.button
+        .class(
+          `${rowClass} min-w-0 flex-1 ${own ? 'cursor-default' : 'cursor-pointer hover:bg-tg-hover'}`,
+        )
+        .attrs({ type: 'button', 'aria-label': `Open ${member.user.name}` })
+        .disabled(own)
+        .on(
+          'click',
+          Message.ClickedPersonMessage({ accountId, user: member.user.id }),
+        )
+        .children(
+          face(member.user.name, member.mini, 'Dialog', h),
+          named(
+            own ? `${member.user.name} (you)` : member.user.name,
+            words.join(' · '),
+            h,
+          ),
+        ),
+      changes
+        ? h.button
+            .class(textButton)
+            .attrs({
+              type: 'button',
+              'aria-label': `Change ${member.user.name}`,
+            })
+            .on('click', Message.OpenedRoom({ view: 'member', chatId, member }))
+            .children('Change')
+        : null,
+    )
+}
+
+const membersView = (
+  model: Model,
+  panel: RoomPanel,
+  h: H,
+): ReadonlyArray<Child> => [
+  h.input
+    .key('search')
+    .class(fieldClass)
+    .attrs({
+      type: 'search',
+      placeholder: 'Search members',
+      'aria-label': 'Search members',
+    })
+    .value(panel.query)
+    .on('input', ({ value }) => Message.SearchedRoomMembers({ query: value })),
+  !runs(model, panel.chatId)
+    ? null
+    : h.div
+        .key('filters')
+        .class('flex gap-1')
+        .attrs({ role: 'tablist', 'aria-label': 'Which members' })
+        .children(
+          ...FILTERS.map(([filter, label]) =>
+            h.button
+              .key(filter)
+              .class(
+                `cursor-pointer rounded-full border-0 px-3 py-1 text-[13px] font-medium ${filter === panel.filter ? 'bg-tg-primary text-tg-primary-text' : 'bg-transparent text-tg-muted'}`,
+              )
+              .attrs({
+                type: 'button',
+                role: 'tab',
+                'aria-selected': filter === panel.filter ? 'true' : 'false',
+              })
+              .on('click', Message.FilteredRoomMembers({ filter }))
+              .children(label),
+          ),
+        ),
+  may(model, panel.chatId, 'Invite') && panel.filter === 'All'
+    ? button(
+        'Add people',
+        Message.OpenedRoom({ view: 'add', chatId: panel.chatId }),
+        h,
+        `${textButton} self-start`,
+      )
+    : null,
+  h.ul
+    .key('list')
+    .class(listClass)
+    .attrs({ 'aria-label': 'Members' })
+    .children(
+      ...panel.members.map(member => memberRow(model, panel, member, h)),
+    ),
+  panel.members.length === 0 && panel.status === 'Loaded'
+    ? h.p.key('none').class(muted).children('Nobody here')
+    : null,
+  more(panel, h),
+]
+
+const memberView = (
+  model: Model,
+  panel: RoomPanel,
+  h: H,
+): ReadonlyArray<Child> => {
+  const { member, chatId } = panel
+  if (member === undefined) {
+    return []
+  }
+  const channel = kindIn(model, chatId) === 'Channel'
+  const role = field(panel, 'role')
+  const roles: ReadonlyArray<readonly [string, string]> = [
+    ['Member', channel ? 'Subscriber' : 'Member'],
+    ...(may(model, chatId, 'AddAdmins') ? [['Admin', 'Admin'] as const] : []),
+    ...(may(model, chatId, 'Ban')
+      ? [
+          ...(channel ? [] : [['Restricted', 'Restricted'] as const]),
+          ['Banned', 'Banned'] as const,
+        ]
+      : []),
+  ]
+  const removed = {
+    calls: [
+      {
+        command: 'set_role',
+        args: { chatId, user: member.user.id, role: { _tag: 'Left' } },
+      },
+    ],
+    then: 'Back' as const,
+  }
+  return [
+    h.div
+      .key('who')
+      .class('flex items-center gap-3')
+      .children(
+        face(member.user.name, member.mini, 'Dialog', h),
+        named(member.user.name, roleWords[member.role._tag], h),
+      ),
+    select(panel, 'role', 'What they are here', roles, h),
+    role === 'Admin'
+      ? ticks(
+          panel,
+          'What this admin may do',
+          ADMIN_RIGHTS.filter(([right]) =>
+            channel
+              ? !['Pin', 'Topics', 'Tags', 'Anonymous'].includes(right)
+              : !['Post', 'EditPosts'].includes(right),
+          ),
+          h,
+        )
+      : null,
+    role === 'Restricted'
+      ? ticks(panel, 'What they may still do', MEMBER_RIGHTS, h)
+      : null,
+    role === 'Restricted' || role === 'Banned'
+      ? select(panel, 'span', 'For how long', SPANS, h)
+      : null,
+    channel ||
+    role === 'Banned' ||
+    !(may(model, chatId, 'Tags') || role === 'Admin')
+      ? null
+      : text(panel, 'tag', 'Tag beside the name', h),
+    h.div
+      .key('buttons')
+      .class('flex justify-between')
+      .children(
+        may(model, chatId, 'Ban') && member.role._tag !== 'Banned'
+          ? button(
+              channel ? 'Remove from channel' : 'Remove from group',
+              Message.PressedRoom(removed),
+              h,
+              danger,
+              panel.status !== 'Loaded',
+            )
+          : h.span,
+        submit(panel, 'Save', h),
+      ),
+  ]
+}
+
+const chatsOf = (model: Model, accountId: string) =>
+  model.accounts.find(account => account.id === accountId)?.chats ?? []
+
+const addView = (
+  model: Model,
+  panel: RoomPanel,
+  h: H,
+): ReadonlyArray<Child> => [
+  h.ul
+    .key('people')
+    .class(listClass)
+    .attrs({ 'aria-label': 'People to add' })
+    .children(
+      ...chatsOf(model, panel.accountId)
+        .filter(chat => chat.kind === 'Dialog')
+        .map(chat =>
+          tick(panel, chat.id, h.span.children(...emojiText(chat.title, h)), h),
+        ),
+    ),
+  submit(panel, 'Add', h),
+]
+
+const kindIn = (model: Model, chatId: string): Chat['kind'] | undefined =>
+  accountOfChat(model.accounts, chatId)?.chats.find(chat => chat.id === chatId)
+    ?.kind
+
+// What it is called, and what its members may do.
+
+const editView = (
+  model: Model,
+  panel: RoomPanel,
+  h: H,
+): ReadonlyArray<Child> => {
+  const rule = editRule(model, panel.chatId)
+  return [
+    text(panel, 'title', 'Name', h, { off: rule?.title !== true }),
+    rule?.description === true
+      ? longText(panel, 'description', 'Description', h)
+      : null,
+    rule?.publicName === true
+      ? text(panel, 'name', 'Public address (empty: private)', h)
+      : null,
+    submit(panel, 'Save', h),
+  ]
+}
+
+const permissionsView = (panel: RoomPanel, h: H): ReadonlyArray<Child> => [
+  ticks(panel, 'What members may do', MEMBER_RIGHTS, h),
+  select(panel, 'slow', 'Slow mode: between two messages of one', SLOW, h),
+  submit(panel, 'Save', h),
+]
+
+// Coming in.
+
+const linkFacts = (link: RoomPanel['links'][number]): string =>
+  [
+    link.main ? 'the lasting link' : link.name,
+    link.ended ? 'ended' : link.expires > 0 ? `ends ${day(link.expires)}` : '',
+    link.limit > 0 ? `${link.used} of ${link.limit} came` : `${link.used} came`,
+    link.asks ? 'an admin lets each in' : '',
+  ]
+    .filter(part => part !== '')
+    .join(' · ')
+
+const linksView = (panel: RoomPanel, h: H): ReadonlyArray<Child> => {
+  const { chatId } = panel
+  return [
+    button(
+      'New link',
+      Message.OpenedRoom({ view: 'link', chatId }),
+      h,
+      `${textButton} self-start`,
+    ),
+    h.ul
+      .key('list')
+      .class(listClass)
+      .attrs({ 'aria-label': 'Invite links' })
+      .children(
+        ...panel.links.map(link =>
+          h.li
+            .key(link.link)
+            .class('flex flex-col gap-0.5 rounded-xl px-2 py-2')
+            .attrs({ 'aria-label': link.name || link.link })
+            .children(
+              h.span
+                .class('truncate text-[15px] select-text')
+                .children(link.link),
+              h.span
+                .class('text-[13px] text-tg-muted')
+                .children(linkFacts(link)),
+              h.span.class('flex gap-1').children(
+                button('Copy', Message.CopiedRoomLink({ link: link.link }), h),
+                link.ended || link.main
+                  ? null
+                  : button(
+                      'Change',
+                      Message.OpenedRoom({
+                        view: 'link',
+                        chatId,
+                        link: link.link,
+                      }),
+                      h,
+                    ),
+                link.ended
+                  ? null
+                  : button(
+                      'End',
+                      Message.PressedRoom({
+                        calls: [
+                          {
+                            command: 'end_link',
+                            args: { chatId, link: link.link },
+                          },
+                        ],
+                        then: 'Again',
+                      }),
+                      h,
+                      danger,
+                      panel.status !== 'Loaded',
+                    ),
+              ),
+            ),
+        ),
+      ),
+  ]
+}
+
+const linkView = (panel: RoomPanel, h: H): ReadonlyArray<Child> => [
+  text(panel, 'name', 'Name (only admins see it)', h),
+  select(
+    panel,
+    'span',
+    'Ends after',
+    [
+      ...(Number(field(panel, 'expires')) > 0
+        ? [
+            [
+              'kept',
+              `As it is: ${day(Number(field(panel, 'expires')))}`,
+            ] as const,
+          ]
+        : []),
+      ...SPANS.map(([value, words]) =>
+        value === '0' ? ([value, 'Never'] as const) : ([value, words] as const),
+      ),
+    ],
+    h,
+  ),
+  ticks(panel, 'Coming in', [['asks', 'An admin lets each one in']], h),
+  panel.picks.includes('asks')
+    ? null
+    : text(panel, 'limit', 'How many may come (0: any number)', h, {
+        type: 'number',
+      }),
+  submit(panel, panel.link === undefined ? 'Make link' : 'Save', h),
+]
+
+const asksView = (panel: RoomPanel, h: H): ReadonlyArray<Child> => [
+  panel.asks.length === 0 && panel.status === 'Loaded'
+    ? h.p.key('none').class(muted).children('Nobody asks to join')
+    : null,
+  h.ul
+    .key('list')
+    .class(listClass)
+    .attrs({ 'aria-label': 'Requests to join' })
+    .children(
+      ...panel.asks.map(({ user, about, date }) => {
+        const answer = (accept: boolean) =>
+          Message.PressedRoom({
+            calls: [
+              {
+                command: 'answer_ask',
+                args: { chatId: panel.chatId, user: user.id, accept },
+              },
+            ],
+            then: 'Again',
+          })
+        const busy = panel.status !== 'Loaded'
+        return h.li
+          .key(user.id)
+          .class(`${rowClass} flex-wrap`)
+          .attrs({ 'aria-label': user.name })
+          .children(
+            face(user.name, undefined, 'Dialog', h),
+            named(
+              user.name,
+              (about ?? '') === '' ? day(date) : (about ?? ''),
+              h,
+            ),
+            button('Let in', answer(true), h, textButton, busy),
+            button('Turn down', answer(false), h, danger, busy),
+          )
+      }),
+    ),
+]
+
+const logView = (panel: RoomPanel, h: H): ReadonlyArray<Child> => [
+  panel.log.length === 0 && panel.status === 'Loaded'
+    ? h.p.key('none').class(muted).children('Nothing lately')
+    : null,
+  h.ul
+    .key('list')
+    .class(listClass)
+    .attrs({ 'aria-label': 'Recent actions' })
+    .children(
+      ...panel.log.map(action =>
+        h.li
+          .key(action.id)
+          .class('px-2 py-1.5 text-[15px] wrap-anywhere')
+          .children(
+            h.span
+              .class('font-medium')
+              .children(...emojiText(action.who.name, h)),
+            ' ',
+            ...emojiText(action.text, h),
+            h.span
+              .class('block text-[13px] text-tg-muted')
+              .children(day(action.date)),
+          ),
+      ),
+    ),
+  more(panel, h),
+]
+
+// Clearing.
+
+const clearView = (
+  model: Model,
+  panel: RoomPanel,
+  h: H,
+): ReadonlyArray<Child> => {
+  const rule = clearRule(model, panel.chatId)
+  const days = field(panel, 'what') === 'days'
+  return [
+    rule?.days === true
+      ? select(
+          panel,
+          'what',
+          'What to clear',
+          [
+            ['all', 'Everything'],
+            ['days', 'Some days'],
+          ],
+          h,
+        )
+      : null,
+    days ? text(panel, 'from', 'From', h, { type: 'date' }) : null,
+    days ? text(panel, 'to', 'Up to and with', h, { type: 'date' }) : null,
+    rule?.everyone === true && rule.own
+      ? ticks(panel, 'For whom', [['everyone', 'For everyone in it']], h)
+      : null,
+    h.p
+      .key('warning')
+      .class(muted)
+      .children(
+        rule?.own === false
+          ? 'It goes for everyone, and cannot be brought back. The chat stays.'
+          : 'It cannot be brought back. The chat stays in the list.',
+      ),
+    submit(panel, 'Clear', h, danger),
+  ]
+}
+
+// Chats that go with it.
+
+const chatsView = (panel: RoomPanel, h: H): ReadonlyArray<Child> => [
+  panel.chats.length === 0 && panel.status === 'Loaded'
+    ? h.p.key('none').class(muted).children('None')
+    : null,
+  h.ul
+    .key('list')
+    .class(listClass)
+    .attrs({ 'aria-label': viewTitle[panel.view] })
+    .children(
+      ...panel.chats.map(chat =>
+        h.li.key(chat.id).children(
+          h.button
+            .class(`${rowClass} cursor-pointer hover:bg-tg-hover`)
+            .attrs({ type: 'button', 'aria-label': `Open ${chat.title}` })
+            .on('click', Message.ClickedNamedChat({ chat }))
+            .children(
+              face(chat.title, chat.mini, chat.kind, h),
+              named(
+                chat.title,
+                (chat.members ?? 0) === 0
+                  ? ''
+                  : `${chat.members} ${chat.kind === 'Channel' ? 'subscribers' : 'members'}`,
+                h,
+              ),
+            ),
+        ),
+      ),
+    ),
+  more(panel, h),
+]
+
+const noteView = (panel: RoomPanel, h: H): ReadonlyArray<Child> => [
+  longText(panel, 'text', 'Only you see this note', h),
+  submit(panel, 'Save', h),
+]
+
+// Folders.
+
+const foldersView = (
+  model: Model,
+  panel: RoomPanel,
+  h: H,
+): ReadonlyArray<Child> => {
+  const folders = model.folders[panel.accountId] ?? []
+  const ids = folders.map(folder => folder.id)
+  const moved = (at: number, by: number) =>
+    Message.PressedRoom({
+      calls: [
+        {
+          command: 'order_folders',
+          args: {
+            folders: placed(ids, at, at + by),
+          },
+        },
+      ],
+      then: 'Again',
+    })
+  const busy = panel.status !== 'Loaded'
+  return [
+    accountPick(model, panel, folderAccounts(model), h),
+    folders.length === 0
+      ? h.p.key('none').class(muted).children('No folders yet')
+      : null,
+    h.ul
+      .key('list')
+      .class(listClass)
+      .attrs({ 'aria-label': 'Folders' })
+      .children(
+        ...folders.map((folder, at) =>
+          h.li
+            .key(String(folder.id))
+            .class('flex items-center gap-1')
+            .attrs({ 'aria-label': folder.title })
+            .children(
+              h.button
+                .class(`${rowClass} cursor-pointer hover:bg-tg-hover`)
+                .attrs({
+                  type: 'button',
+                  'aria-label': `Change ${folder.title}`,
+                })
+                .on(
+                  'click',
+                  Message.OpenedRoom({
+                    view: 'folder',
+                    chatId: '',
+                    folder: folder.id,
+                  }),
+                )
+                .children(...emojiText(folder.title, h)),
+              button('Up', moved(at, -1), h, textButton, busy || at === 0),
+              button(
+                'Down',
+                moved(at, 1),
+                h,
+                textButton,
+                busy || at === folders.length - 1,
+              ),
+            ),
+        ),
+      ),
+    button(
+      'New folder',
+      Message.OpenedRoom({ view: 'folder', chatId: '' }),
+      h,
+      `${textButton} self-start`,
+    ),
+  ]
+}
+
+const folderView = (
+  model: Model,
+  panel: RoomPanel,
+  h: H,
+): ReadonlyArray<Child> => {
+  const { folder } = panel
+  const shared = field(panel, 'shared')
+  const busy = panel.status !== 'Loaded'
+  const press = (command: string, then: 'Back' | 'Link') =>
+    Message.PressedRoom({ calls: [{ command, args: { folder } }], then })
+  return [
+    text(panel, 'title', 'Folder name', h),
+    ticks(panel, 'Kinds of chat', [...FOLDER_KINDS, ...FOLDER_LESS], h),
+    h.h3
+      .key('chats-title')
+      .class('m-0 text-[14px] font-semibold text-tg-muted')
+      .children('Always in it'),
+    h.ul
+      .key('chats')
+      .class(`${listClass} max-h-60 overflow-y-auto`)
+      .attrs({ 'aria-label': 'Chats in the folder' })
+      .children(
+        ...chatsOf(model, panel.accountId).map(chat =>
+          tick(panel, chat.id, h.span.children(...emojiText(chat.title, h)), h),
+        ),
+      ),
+    shared === ''
+      ? null
+      : h.div
+          .key('shared')
+          .class('flex items-center gap-2')
+          .children(
+            h.span
+              .class('tg-folder-link min-w-0 flex-1 truncate select-text')
+              .children(shared),
+            button('Copy', Message.CopiedRoomLink({ link: shared }), h),
+          ),
+    h.div
+      .key('buttons')
+      .class('flex flex-wrap justify-end gap-1')
+      .children(
+        folder === undefined
+          ? null
+          : button(
+              'Delete folder',
+              press('delete_folder', 'Back'),
+              h,
+              danger,
+              busy,
+            ),
+        folder === undefined
+          ? null
+          : button(
+              'Share folder',
+              press('folder_link', 'Link'),
+              h,
+              textButton,
+              busy,
+            ),
+        submit(panel, 'Save', h),
+      ),
+  ]
+}
+
+/** Which account it is for, where several could. */
+const accountPick = (
+  model: Model,
+  panel: RoomPanel,
+  accounts: Model['accounts'],
+  h: H,
+) =>
+  accounts.length < 2
+    ? null
+    : h.select
+        .key('account')
+        .class(`${fieldClass} bg-tg-panel`)
+        .attrs({ 'aria-label': 'Account' })
+        .on('change', ({ value }) =>
+          Message.PickedRoomAccount({ accountId: value }),
+        )
+        .children(
+          ...accounts.map(account =>
+            h.option
+              .key(account.id)
+              .attrs({ value: account.id })
+              .prop('selected', account.id === panel.accountId)
+              .children(accountName(model, account)),
+          ),
+        )
+
+const channelView = (
+  model: Model,
+  panel: RoomPanel,
+  h: H,
+): ReadonlyArray<Child> => [
+  accountPick(model, panel, channelAccounts(model), h),
+  text(panel, 'title', 'Channel name', h),
+  longText(panel, 'description', 'Description', h),
+  submit(panel, 'Create', h),
+]
+
+// A forum's topic.
+
+const topicView = (
+  model: Model,
+  panel: RoomPanel,
+  h: H,
+): ReadonlyArray<Child> => {
+  const { chatId, topic: topicId } = panel
+  const topic = model.topics[chatId]?.topics.find(known => known.id === topicId)
+  const busy = panel.status !== 'Loaded'
+  const manages = may(model, chatId, 'Topics')
+  const press = (
+    label: string,
+    command: string,
+    args: Record<string, unknown>,
+  ) =>
+    button(
+      label,
+      Message.PressedRoom({
+        calls: [{ command, args: { chatId, topicId, ...args } }],
+        then: 'Close',
+      }),
+      h,
+      textButton,
+      busy,
+    )
+  return [
+    text(panel, 'name', 'Topic name', h),
+    // The General topic has no picture, and a new one gets its colour.
+    topicId === undefined || topic?.general === true
+      ? null
+      : h.div
+          .key('icons')
+          .class('flex max-h-40 flex-wrap gap-1 overflow-y-auto')
+          .attrs({ role: 'radiogroup', 'aria-label': 'Icon' })
+          .children(
+            ...[{ id: '', emoji: '' }, ...panel.icons].map(icon =>
+              h.button
+                .key(icon.id)
+                .class(
+                  `flex size-10 cursor-pointer items-center justify-center rounded-lg border-0 text-[20px] ${field(panel, 'icon') === icon.id ? 'bg-tg-hover ring-2 ring-tg-primary' : 'bg-transparent'}`,
+                )
+                .attrs({
+                  type: 'button',
+                  role: 'radio',
+                  'aria-checked':
+                    field(panel, 'icon') === icon.id ? 'true' : 'false',
+                  'aria-label': icon.id === '' ? 'No icon' : icon.emoji,
+                })
+                .on(
+                  'click',
+                  Message.EditedRoomField({ name: 'icon', value: icon.id }),
+                )
+                .children(
+                  ...(icon.id === '' ? ['–'] : emojiText(icon.emoji, h)),
+                ),
+            ),
+          ),
+    topic === undefined
+      ? null
+      : h.div
+          .key('state')
+          .class('flex flex-wrap gap-1')
+          .children(
+            press(topic.muted ? 'Unmute' : 'Mute', 'set_topic_muted', {
+              muted: !topic.muted,
+            }),
+            manages
+              ? press(topic.pinned ? 'Unpin' : 'Pin', 'set_topic_pinned', {
+                  pinned: !topic.pinned,
+                })
+              : null,
+            manages
+              ? press(
+                  topic.closed === true ? 'Reopen' : 'Close topic',
+                  'set_topic_closed',
+                  { closed: topic.closed !== true },
+                )
+              : null,
+          ),
+    submit(panel, topicId === undefined ? 'Create' : 'Save', h),
+  ]
+}
+
+const body = (model: Model, panel: RoomPanel, h: H): ReadonlyArray<Child> => {
+  switch (panel.view) {
+    case 'members':
+      return membersView(model, panel, h)
+    case 'member':
+      return memberView(model, panel, h)
+    case 'add':
+      return addView(model, panel, h)
+    case 'edit':
+      return editView(model, panel, h)
+    case 'permissions':
+      return permissionsView(panel, h)
+    case 'links':
+      return linksView(panel, h)
+    case 'link':
+      return linkView(panel, h)
+    case 'asks':
+      return asksView(panel, h)
+    case 'log':
+      return logView(panel, h)
+    case 'clear':
+      return clearView(model, panel, h)
+    case 'common':
+    case 'similar':
+      return chatsView(panel, h)
+    case 'note':
+      return noteView(panel, h)
+    case 'folders':
+      return foldersView(model, panel, h)
+    case 'folder':
+      return folderView(model, panel, h)
+    case 'channel':
+      return channelView(model, panel, h)
+    case 'topic':
+      return topicView(model, panel, h)
+  }
+}
+
+/** The panel, over everything, while open. */
+export const roomDialog = (model: Model, h: H) => {
+  const panel = Option.getOrUndefined(model.rooms.panel)
+  if (panel === undefined) {
+    return null
+  }
+  const title = viewTitle[panel.view]
+  const iconButton =
+    'flex size-9 cursor-pointer items-center justify-center rounded-full border-0 bg-transparent text-tg-muted hover:bg-tg-hover'
+  return h.div
+    .class(
+      'fixed inset-0 z-100 flex items-center justify-center bg-black/45 p-4',
+    )
+    .children(
+      h.div
+        .class(
+          'tg-room animate-menu-in flex max-h-[calc(100dvh-2rem)] w-full max-w-[26rem] flex-col gap-3 overflow-y-auto rounded-2xl bg-tg-panel p-4 text-tg-text shadow-[0_0.25rem_1.5rem_rgba(0,0,0,0.4)]',
+        )
+        .attrs({
+          role: 'dialog',
+          'aria-modal': 'true',
+          'aria-label': title,
+          'aria-busy': panel.status === 'Loaded' ? 'false' : 'true',
+        })
+        .children(
+          h.div
+            .key('head')
+            .class('flex items-center gap-2')
+            .children(
+              panel.from.length === 0
+                ? null
+                : h.button
+                    .class(iconButton)
+                    .attrs({ type: 'button', 'aria-label': 'Back' })
+                    .on('click', Message.ClickedRoomBack())
+                    .children(backIcon(h)),
+              h.h2
+                .class('m-0 min-w-0 flex-1 truncate text-[18px] font-semibold')
+                .children(title),
+              h.button
+                .class(iconButton)
+                .attrs({ type: 'button', 'aria-label': 'Close' })
+                .on('click', Message.ClosedRoom())
+                .children(closeIcon(h)),
+            ),
+          panel.note === ''
+            ? null
+            : h.p
+                .key('note')
+                .class('m-0 text-[14px] text-tg-danger')
+                .attr('role', 'alert')
+                .children(panel.note),
+          panel.status === 'Loading'
+            ? h.p
+                .key('loading')
+                .class(muted)
+                .attr('role', 'status')
+                .children('Loading…')
+            : null,
+          h.div
+            .key(panel.view)
+            .class('flex flex-col gap-3')
+            .children(...body(model, panel, h)),
+        ),
+    )
+}
+
+// The ways there.
+
+/** A profile's rows: what the account may look at and change there. */
+export const profileRooms = (model: Model, chat: Chat, h: H) => {
+  const chatId = chat.id
+  const offers = (feature: Feature) => canInChat(model, chatId, feature)
+  const info = model.chatInfos[chatId]
+  const edit = editRule(model, chatId)
+  const clear = clearRule(model, chatId)
+  const group = isRoom(model, chatId)
+  const rows: ReadonlyArray<readonly [RoomView, string, boolean]> = [
+    [
+      'members',
+      chat.kind === 'Channel' ? 'Subscribers' : 'Members',
+      group &&
+        offers('members') &&
+        (chat.kind === 'Group' || runs(model, chatId)),
+    ],
+    [
+      'edit',
+      chat.kind === 'Channel' ? 'Edit channel' : 'Edit group',
+      edit?.title === true || edit?.description === true,
+    ],
+    [
+      'permissions',
+      viewTitle.permissions,
+      chat.kind === 'Group' &&
+        offers('moderation') &&
+        may(model, chatId, 'Ban'),
+    ],
+    [
+      'links',
+      viewTitle.links,
+      group && offers('inviteLinks') && may(model, chatId, 'Invite'),
+    ],
+    [
+      'asks',
+      viewTitle.asks,
+      group && offers('inviteLinks') && may(model, chatId, 'Invite'),
+    ],
+    [
+      'log',
+      viewTitle.log,
+      group && offers('moderation') && runs(model, chatId),
+    ],
+    [
+      'common',
+      `Groups in common${(info?.common ?? 0) > 0 ? `: ${info?.common}` : ''}`,
+      chat.kind === 'Dialog' && offers('related') && (info?.common ?? 0) > 0,
+    ],
+    [
+      'similar',
+      viewTitle.similar,
+      chat.kind === 'Channel' && offers('related'),
+    ],
+    [
+      'note',
+      (info?.note ?? '') === '' ? 'Add a note' : 'Change the note',
+      chat.kind === 'Dialog' && offers('related'),
+    ],
+    [
+      'clear',
+      viewTitle.clear,
+      offers('clearHistory') &&
+        (clear?.own === true || clear?.everyone === true),
+    ],
+  ]
+  const shown = rows.filter(([, , wanted]) => wanted)
+  return shown.length === 0
+    ? null
+    : h.div
+        .key('rooms')
+        .class('tg-profile-rooms flex flex-col border-t border-tg-border py-1')
+        .children(
+          ...shown.map(([view, label]) =>
+            h.button
+              .key(view)
+              .class(
+                `cursor-pointer border-0 bg-transparent px-4 py-2 text-left text-[15px] hover:bg-tg-hover ${view === 'clear' ? 'text-tg-danger' : 'text-tg-text'}`,
+              )
+              .attrs({ type: 'button' })
+              .on('click', Message.OpenedRoom({ view, chatId }))
+              .children(label),
+          ),
+        )
+}
+
+/** A person's birthday and this account's note, for the profile's facts. */
+export const personFacts = (
+  model: Model,
+  chatId: string,
+): ReadonlyArray<readonly [string, string]> => {
+  const info = model.chatInfos[chatId]
+  return [
+    ['Birthday', birthdayLabel(info?.birthday)],
+    ['Note, only you see it', info?.note ?? ''],
+  ]
+}
+
+const badgeLook: Readonly<Record<Badge, readonly [string, string, string]>> = {
+  Verified: ['✓', 'bg-tg-primary text-tg-primary-text', 'Verified'],
+  Premium: ['★', 'bg-[#8b6cf0] text-white', 'Premium'],
+  Scam: ['SCAM', 'bg-tg-danger text-white', 'Scam'],
+  Fake: ['FAKE', 'bg-tg-danger text-white', 'Fake'],
+}
+
+/** What stands after a name: checked, paying, or a warning. */
+export const nameBadge = (badge: Badge | undefined, h: H) => {
+  if (badge === undefined) {
+    return null
+  }
+  const [mark, look, label] = badgeLook[badge]
+  return h.span
+    .key('badge')
+    .class(
+      `tg-name-badge ml-1 inline-flex h-4 min-w-4 shrink-0 items-center justify-center rounded-full px-1 align-[1px] text-[10px] leading-none font-bold ${look}`,
+    )
+    .attrs({ role: 'img', 'aria-label': label, title: label })
+    .children(mark)
+}
+
+/** The bar over the list while several chats are chosen. */
+export const chosenBar = (model: Model, h: H) => {
+  const chosen = Option.getOrUndefined(model.rooms.chosen)
+  if (chosen === undefined) {
+    return null
+  }
+  const faces = model.faces.filter(face => chosen.includes(face.id))
+  const every = (is: (face: Model['faces'][number]) => boolean) =>
+    faces.length > 0 && faces.every(is)
+  const changes: ReadonlyArray<readonly [ChosenChange, string]> = [
+    ['Read', 'Mark as read'],
+    every(face => face.muted === true)
+      ? ['Unmute', 'Unmute']
+      : ['Mute', 'Mute'],
+    every(face => face.pinned === true) ? ['Unpin', 'Unpin'] : ['Pin', 'Pin'],
+    every(face => face.archived === true)
+      ? ['Unarchive', 'Unarchive']
+      : ['Archive', 'Archive'],
+  ]
+  return h.div
+    .key('chosen')
+    .class(
+      'tg-chosen-chats flex flex-wrap items-center gap-1 border-b border-tg-border px-3 py-2',
+    )
+    .attrs({ role: 'toolbar', 'aria-label': 'Chosen chats' })
+    .children(
+      h.button
+        .key('close')
+        .class(
+          'flex size-9 cursor-pointer items-center justify-center rounded-full border-0 bg-transparent text-tg-muted hover:bg-tg-hover',
+        )
+        .attrs({ type: 'button', 'aria-label': 'Stop choosing chats' })
+        .on('click', Message.ClosedChosenChats())
+        .children(closeIcon(h)),
+      h.span
+        .key('count')
+        .class('mr-auto text-[15px] font-medium')
+        .children(`${chosen.length} chosen`),
+      ...changes.map(([change, label]) =>
+        button(
+          label,
+          Message.ClickedChosenChange({ change }),
+          h,
+          textButton,
+          !chosen.some(id => canInChat(model, id, CHOSEN_NEEDS[change])),
+        ),
+      ),
+    )
+}

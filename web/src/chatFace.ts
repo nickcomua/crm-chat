@@ -233,6 +233,9 @@ export const ChatLine = Schema.Struct({
   // The name of a kind of message the client cannot show yet; `text` is
   // what it says besides, or the name again.
   unshown: Schema.optional(Schema.String),
+  // How many saw a channel's post, and who wrote it where the channel says.
+  views: Schema.optional(Schema.Number),
+  author: Schema.optional(Schema.String),
 })
 export type ChatLine = typeof ChatLine.Type
 
@@ -251,12 +254,31 @@ export const SharedTab = Schema.Literals([
 ])
 export type SharedTab = typeof SharedTab.Type
 
+/** What stands after a name: checked, paying, or a warning. */
+export const Badge = Schema.Literals(['Verified', 'Premium', 'Scam', 'Fake'])
+export type Badge = typeof Badge.Type
+
+export const Birthday = Schema.Struct({
+  day: Schema.Number,
+  month: Schema.Number,
+  year: Schema.optional(Schema.Number),
+})
+export type Birthday = typeof Birthday.Type
+
 /** Who or what a chat is (crates/telegram's `ChatProfile`). */
 export const ProfileInfo = Schema.Struct({
   username: Schema.String,
   phone: Schema.String,
   bio: Schema.String,
   members: Schema.Number,
+  // How many of them are online now, where the network says.
+  online: Schema.optional(Schema.Number),
+  badge: Schema.optional(Badge),
+  birthday: Schema.optional(Birthday),
+  // This account's own words on the person (rooms.ts).
+  note: Schema.optional(Schema.String),
+  // How many groups both are in.
+  common: Schema.optional(Schema.Number),
 })
 export type ProfileInfo = typeof ProfileInfo.Type
 
@@ -425,6 +447,8 @@ export const StoredFace = Schema.Struct({
   // (carriage.ts).
   carriage: Schema.optional(Carriage),
   closed: Schema.optional(Closed),
+  // What stands after its name.
+  badge: Schema.optional(Badge),
 })
 export type StoredFace = typeof StoredFace.Type
 
@@ -459,6 +483,7 @@ export type ChatFace = {
   readonly thread?: string | undefined
   readonly carriage?: Carriage | undefined
   readonly closed?: Closed | undefined
+  readonly badge?: Badge | undefined
 }
 
 /** Whether older messages may exist before the loaded ones. */
@@ -647,6 +672,18 @@ export const LiveEvent = UiSchema.TaggedEnum({
   WasEdited: { chatId: Schema.String, messageId: Schema.String },
   // What the account may write in the chat changed (writing.ts).
   Rules: { chatId: Schema.String },
+  // How many of a group are online now, and are in it (rooms.ts).
+  Headcount: {
+    chatId: Schema.String,
+    online: Schema.Number,
+    members: Schema.optional(Schema.Number),
+  },
+  // How many saw a channel's post.
+  Views: {
+    chatId: Schema.String,
+    messageId: Schema.String,
+    views: Schema.Number,
+  },
   Reactions: {
     chatId: Schema.String,
     messageId: Schema.String,
@@ -731,6 +768,17 @@ export const kindStatus: Record<ChatKind, string> = {
   Group: 'group',
   Channel: 'channel',
   Saved: '',
+}
+
+/** "950", "1.2K", "3M": a count where there is little room. */
+export const shortCount = (count: number): string => {
+  const short = (value: number, unit: string) =>
+    `${String(Math.floor(value * 10) / 10)}${unit}`
+  return count < 1000
+    ? String(count)
+    : count < 1_000_000
+      ? short(count / 1000, 'K')
+      : short(count / 1_000_000, 'M')
 }
 
 /** HH:MM in local time for a Unix timestamp, '' when there is none. */
