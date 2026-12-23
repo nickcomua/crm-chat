@@ -57,6 +57,10 @@ pub struct ChatPreview {
     pub kind: ChatKind,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub last_message_id: Option<String>,
+    /// How far this account has read a Dialog or Group. Not always a
+    /// message's id: "Mark Unread" puts it just before one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub last_read_message_id: Option<String>,
     /// Unix seconds of the newest known message (or 0 if none).
     pub date: i64,
     pub unread: bool,
@@ -994,6 +998,7 @@ impl ClientStateCache {
             title,
             kind,
             last_message_id: ch.last_message_id.clone(),
+            last_read_message_id: rs.and_then(|r| r.last_read_message_id.clone()),
             date,
             unread,
             mentions,
@@ -1081,6 +1086,8 @@ impl ClientStateCache {
             title: guild.display_name(),
             kind: ChatKind::Forum,
             last_message_id: newest_msg,
+            // Its topics have their own.
+            last_read_message_id: None,
             date,
             unread,
             mentions,
@@ -1107,6 +1114,9 @@ impl ClientStateCache {
             chat.last_message_id = Some(msg.id.clone());
             chat.date = msg.date;
             chat.unread = !msg.outgoing;
+            if msg.outgoing {
+                chat.last_read_message_id = Some(msg.id.clone());
+            }
         } else if let Some(forum) = self.forums.get_mut(&msg.chat_id) {
             if let Some(topic_id) = &msg.topic_id {
                 if let Some(topic) = forum.topics.iter_mut().find(|t| t.id == *topic_id) {
@@ -1144,6 +1154,8 @@ impl ClientStateCache {
                 entry.last_read_message_id.as_deref(),
             );
             chat.mentions = entry.mention_count;
+            chat.last_read_message_id
+                .clone_from(&entry.last_read_message_id);
             return (chat.id.clone(), None);
         }
 
