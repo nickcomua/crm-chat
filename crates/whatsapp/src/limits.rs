@@ -456,7 +456,7 @@ mod tests {
             edited_text: None,
             deleted: false,
             server_id: None,
-            body: Vec::new(),
+            body: vec![1],
         }
     }
 
