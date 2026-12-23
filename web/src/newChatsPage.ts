@@ -8,6 +8,7 @@ import type { Model } from './main'
 import { Message } from './message'
 import { autoDeleteTimes } from './networks'
 import { panelHint, panelLoading, panelSelect } from './panelParts'
+import { t } from './words'
 
 export const newChatsPage = (
   model: Model,
@@ -26,7 +27,7 @@ export const newChatsPage = (
     .children(
       panelSelect(
         {
-          label: 'Delete messages after',
+          label: t('Delete messages after'),
           value: String(timer),
           // One set elsewhere may be none of the usual ones.
           options: [...new Set([...times, timer])].map(seconds => [
@@ -45,7 +46,9 @@ export const newChatsPage = (
         h,
       ),
       panelHint(
-        'For chats that begin from now on, for everyone in them. This app keeps what it received.',
+        t(
+          'For chats that begin from now on, for everyone in them. This app keeps what it received.',
+        ),
         h,
       ),
     )

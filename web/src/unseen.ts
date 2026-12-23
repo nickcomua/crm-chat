@@ -20,15 +20,12 @@ import { type Model, jumpTo, markMessages, markOpenRead } from './main'
 import { Message } from './message'
 import { canInChat } from './networks'
 import { accountCall } from './telegram'
-import { type Unseen, UnseenKind } from './unseenSchema'
+import { type Shown, type Unseen, UnseenKind } from './unseenSchema'
 
 type Step = Component.Step<Model, Message, never>
 type Of<T extends Message['_tag']> = Extract<Message, { readonly _tag: T }>
 
 const KINDS = ['mention', 'reaction'] as const
-
-/** At least this many of the newest messages show at the thread's end. */
-const ON_SCREEN = 4
 
 const FEATURE = {
   mention: 'unseenMentions',
@@ -167,13 +164,65 @@ const without = (unseen: Unseen, seen: ReadonlyArray<string>): Unseen => ({
   reaction: unseen.reaction.filter(id => !seen.includes(id)),
 })
 
-/** Of the unseen ones, those on the screen now: they are seen. */
-export const seenUnseen = (
+/** Of the open chat's messages, the ones between those two. */
+const between = (
+  model: Model,
+  chatId: string,
+  { from, to }: Shown,
+): ReadonlyArray<string> => {
+  const lines = model.faces.find(face => face.id === chatId)?.lines ?? []
+  const first = lines.findIndex(line => line.id === from)
+  const last = lines.findIndex(line => line.id === to)
+  return first < 0
+    ? []
+    : lines
+        .slice(first, last < 0 ? undefined : last + 1)
+        .flatMap(({ id }) => (id === undefined ? [] : [id]))
+}
+
+/** The unseen ones that are on the screen now are seen. */
+const seenBetween = ($: Step, chatId: string, shown: Shown): Step => {
+  const unseen = unseenIds($.model, chatId)
+  return unseen.length === 0
+    ? $
+    : seenUnseen(
+        $,
+        chatId,
+        between($.model, chatId, shown).filter(id => unseen.includes(id)),
+      )
+}
+
+/**
+ * What the thread has on the screen. Kept once it rests there, for the
+ * unseen ones that come later: while it scrolls, each row would draw the
+ * page anew.
+ */
+export const showsMessages = (
   $: Step,
   chatId: string,
-  ids: ReadonlyArray<string>,
-) =>
-  ids.length === 0
+  shown: Shown | undefined,
+  resting = false,
+): Step => {
+  if (
+    shown === undefined ||
+    !Option.contains($.model.maybeOpenChatId, chatId)
+  ) {
+    return $
+  }
+  const next =
+    resting &&
+    !Option.exists(
+      $.model.onScreen,
+      known => known.from === shown.from && known.to === shown.to,
+    )
+      ? $.evolve({ onScreen: Option.some(shown) })
+      : $
+  return seenBetween(next, chatId, shown)
+}
+
+/** These of the unseen ones are seen; nobody sees one in a locked app. */
+const seenUnseen = ($: Step, chatId: string, ids: ReadonlyArray<string>) =>
+  ids.length === 0 || $.model.appLock.locked
     ? $
     : see(
         $.evolve({ unseen: Option.map(unseen => without(unseen, ids)) }),
@@ -218,14 +267,13 @@ export const unseenUpdates = {
     if (holdsReads(next.model, chatId)) {
       return next
     }
+    // Before the thread has said what it shows, it says so soon.
+    const seen = Option.match(model.onScreen, {
+      onNone: () => next,
+      onSome: shown => seenBetween(next, chatId, shown),
+    })
     const lines = model.faces.find(face => face.id === chatId)?.lines ?? []
-    const last = model.threadAtEnd ? lines.slice(-ON_SCREEN) : []
-    const shown = last.flatMap(({ id }) =>
-      id !== undefined && unseenIds(next.model, chatId).includes(id)
-        ? [id]
-        : [],
-    )
-    return markOpenRead(seenUnseen(next, chatId, shown), chatId, lines)
+    return markOpenRead(seen, chatId, lines)
   },
   ClickedUnseen: ($: Step, { kind }: Of<'ClickedUnseen'>): Step => {
     const unseen = Option.getOrUndefined($.model.unseen)

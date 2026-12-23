@@ -7,6 +7,7 @@ import * as Option from 'effect/Option'
 import type { Html } from 'effect/ui/html'
 
 import type { AccountPanel, OwnDetails } from './accountPanelSchema'
+import { monthName } from './dates'
 import type { Model } from './main'
 import { Message } from './message'
 import {
@@ -17,23 +18,9 @@ import {
   panelLoading,
   panelSelect,
 } from './panelParts'
+import { t } from './words'
 
 type H = Html.H<Message>
-
-const months = [
-  'January',
-  'February',
-  'March',
-  'April',
-  'May',
-  'June',
-  'July',
-  'August',
-  'September',
-  'October',
-  'November',
-  'December',
-]
 
 const change = (it: Readonly<Record<string, unknown>>): Message =>
   Message.AskedAccountCall({
@@ -75,7 +62,7 @@ const save = (
 ) =>
   h.div
     .class('flex justify-end')
-    .children(panelButton('Save', message, panel.busy || !changed, h, label))
+    .children(panelButton(t('Save'), message, panel.busy || !changed, h, label))
 
 const names = (details: OwnDetails, panel: AccountPanel, h: H) => {
   const name = written(panel, 'name', details.name)
@@ -88,14 +75,16 @@ const names = (details: OwnDetails, panel: AccountPanel, h: H) => {
     .key('names')
     .class('flex flex-col gap-2')
     .children(
-      field(panel, 'name', 'Name', details.name, h),
+      field(panel, 'name', t('Name'), details.name, h),
       details.can.includes('lastName')
-        ? field(panel, 'lastName', 'Last name', details.lastName ?? '', h)
+        ? field(panel, 'lastName', t('Last name'), details.lastName ?? '', h)
         : null,
-      long ? panelHint(`A name has at most ${limit} characters.`, h) : null,
+      long
+        ? panelHint(t('A name has at most {limit} characters.', { limit }), h)
+        : null,
       save(
         panel,
-        'Save the name',
+        t('Save the name'),
         name.trim() !== '' &&
           !long &&
           (name.trim() !== details.name ||
@@ -113,25 +102,32 @@ const username = (details: OwnDetails, panel: AccountPanel, h: H) => {
     .key('username')
     .class('flex flex-col gap-2')
     .children(
-      field(panel, 'username', 'Username', saved, h),
+      field(panel, 'username', t('Username'), saved, h),
       panelHint(
         details.link === undefined || details.link === ''
-          ? 'Whoever knows it finds this account without its number. Leave it empty to have none.'
-          : `Whoever knows it finds this account without its number, at ${details.link}. Leave it empty to have none.`,
+          ? t(
+              'Whoever knows it finds this account without its number. Leave it empty to have none.',
+            )
+          : t(
+              'Whoever knows it finds this account without its number, at {link}. Leave it empty to have none.',
+              { link: details.link },
+            ),
         h,
       ),
       save(
         panel,
-        'Save the username',
+        t('Save the username'),
         value !== saved,
         value === '' && saved !== ''
           ? Message.AskedAccountCall({
               command: 'change_details',
               args: { change: { _tag: 'Username', username: '' } },
               questions: [
-                `Give up the username ${saved}? Anyone may take it then.`,
+                t('Give up the username {username}? Anyone may take it then.', {
+                  username: saved,
+                }),
               ],
-              act: 'Give it up',
+              act: t('Give it up'),
             })
           : change({ _tag: 'Username', username: value }),
         h,
@@ -157,33 +153,36 @@ const birthday = (details: OwnDetails, panel: AccountPanel, h: H) => {
     .key('birthday')
     .class('flex flex-col gap-2')
     .children(
-      panelHeading('Birthday', h),
-      field(panel, 'day', 'Day', day, h, { type: 'number' }),
+      panelHeading(t('Birthday'), h),
+      field(panel, 'day', t('Day'), day, h, { type: 'number' }),
       panelSelect(
         {
-          label: 'Month',
+          label: t('Month'),
           value: month,
-          options: months.map((name, at) => [`${at + 1}`, name]),
+          options: Array.from({ length: 12 }, (_, at) => [
+            `${at + 1}`,
+            monthName(at + 1),
+          ]),
           disabled: panel.busy,
         },
         value => Message.UpdatedAccountField({ field: 'month', value }),
         h,
       ),
-      field(panel, 'year', 'Year (may be left out)', year, h, {
+      field(panel, 'year', t('Year (may be left out)'), year, h, {
         type: 'number',
       }),
       h.div.class('flex justify-end gap-1').children(
         saved === undefined
           ? null
           : panelButton(
-              'Remove',
+              t('Remove'),
               change({ _tag: 'Birthday', birthday: null }),
               panel.busy,
               h,
-              'Remove the birthday',
+              t('Remove the birthday'),
             ),
         panelButton(
-          'Save',
+          t('Save'),
           change({
             _tag: 'Birthday',
             birthday: {
@@ -194,7 +193,7 @@ const birthday = (details: OwnDetails, panel: AccountPanel, h: H) => {
           }),
           panel.busy || !whole || same,
           h,
-          'Save the birthday',
+          t('Save the birthday'),
         ),
       ),
     )
@@ -205,10 +204,10 @@ const colour = (details: OwnDetails, panel: AccountPanel, model: Model, h: H) =>
     .key('colour')
     .class('flex flex-col gap-2')
     .children(
-      panelHeading('Colour of the name', h),
+      panelHeading(t('Colour of the name'), h),
       h.div
         .class('flex flex-wrap gap-2')
-        .attrs({ role: 'radiogroup', 'aria-label': 'Colour of the name' })
+        .attrs({ role: 'radiogroup', 'aria-label': t('Colour of the name') })
         .children(
           (details.colours ?? []).map((known, at) => {
             const shades = model.theme === 'Night' ? known.night : known.day
@@ -222,7 +221,7 @@ const colour = (details: OwnDetails, panel: AccountPanel, model: Model, h: H) =>
                 type: 'button',
                 role: 'radio',
                 'aria-checked': on ? 'true' : 'false',
-                'aria-label': `Colour ${at + 1}`,
+                'aria-label': t('Colour {number}', { number: at + 1 }),
                 style: `background:${
                   shades.length > 1
                     ? `linear-gradient(135deg,${shades.join(',')})`
@@ -251,10 +250,12 @@ export const detailsPage = (model: Model, panel: AccountPanel, h: H) => {
         : h.div
             .key('number')
             .children(
-              panelHeading('Number', h),
+              panelHeading(t('Number'), h),
               h.p.class('m-0 text-[15px]').children(details.number),
               panelHint(
-                'It is changed in the network’s own app: a mistake there would lose the account.',
+                t(
+                  'It is changed in the network’s own app: a mistake there would lose the account.',
+                ),
                 h,
               ),
             ),

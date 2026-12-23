@@ -62,14 +62,55 @@ const quickReaction = async (w, a) => {
   const choice = w.page.getByRole('radio', { name: a.text(0), exact: true })
   await choice.waitFor({ timeout: DEFAULT })
   await choice.click()
+  await eventually(DEFAULT, async () => (await choice.getAttribute('aria-checked')) === 'true', `${a.text(0)} is chosen`)
   await w.page.press('Escape')
 }
 
 /** Beside the bubble: on its words a double click chooses one. */
 const doubleTaps = async (w, a) => {
   const bubble = await bubbleOf(w, parseMsg(a.text(0)))
-  const at = await w.bubbleLocator(bubble.id).locator('.tg-bubble, .tg-bare').first().boundingBox()
-  await w.page.dblclickAt(at.x + at.width + 16, at.y + at.height / 2)
+  const shown = w.bubbleLocator(bubble.id).locator('.tg-bubble, .tg-bare').first()
+  let at
+  await eventually(
+    DEFAULT,
+    async () => {
+      const spot = () =>
+        shown.evaluate(el => {
+          const box = el.getBoundingClientRect()
+          const [x, y] = [box.right + 16, box.top + box.height / 2]
+          const hit = document.elementFromPoint(x, y)?.closest('[data-message-id]')
+          return { x, y, inRow: hit != null && hit === el.closest('[data-message-id]') }
+        })
+      const before = await spot()
+      await w.calm(100)
+      at = await spot()
+      return at.inRow && at.x === before.x && at.y === before.y ? true : { seen: [before, at] }
+    },
+    'the message is still',
+  )
+  await w.page.dblclickAt(at.x, at.y)
+}
+
+/** Each place the first message of the thread is drawn at, from the start. */
+const comesInAtItsPlace = async (w, a) => {
+  await w.page.evaluate(() => {
+    const places = (window.__places = [])
+    const look = () => {
+      const row = document.querySelector('.tg-open-chat .tg-message')
+      if (row) places.push(Math.round(row.getBoundingClientRect().bottom))
+    }
+    new MutationObserver(look).observe(document.querySelector('.tg-open-chat'), { childList: true, subtree: true, attributes: true })
+    const frame = () => (look(), requestAnimationFrame(frame))
+    frame()
+  })
+  await w.peer('b', 'send', { chat: 'direct', text: a.text(0) })
+  await bubbleOf(w, { text: a.text(0) })
+  await w.calm(500)
+  const places = await w.page.evaluate(() => window.__places)
+  const last = places.at(-1)
+  // The scroll area's own edge (24 px) is not a jump.
+  const away = places.filter(place => Math.abs(place - last) > 24)
+  if (away.length > 0) throw new Error(`the message was drawn at ${[...new Set(away)].join(', ')} before its place at ${last}`)
 }
 
 const offered = w => w.page.locator('[role=listbox][aria-label="People to mention"] [role=option]')
@@ -174,6 +215,8 @@ const sendsFirst = async (w, list) => {
   await first.waitFor({ timeout: DEFAULT })
   await first.click()
 }
+
+export const chatViewUi = [['B sends {text}, and it comes in at its place', comesInAtItsPlace]]
 
 export const chatViewSteps = [
   ['A plays {msg} from its middle, with the bytes B sent', playsMiddle],

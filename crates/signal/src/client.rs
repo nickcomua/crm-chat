@@ -954,9 +954,14 @@ impl Client for SignalClient {
         .await
     }
 
+    /// Also of someone this device only knows by their id, as one is met in a
+    /// group: Signal needs no more to write to them.
     async fn person_chat(&self, user: &str) -> Result<String> {
         let user = user.to_owned();
         self.on(move |worker| async move {
+            if let Ok(who) = user.parse::<Uuid>() {
+                worker.open_chat(&Thread::Contact(Aci::from(who).into()))?;
+            }
             let row = worker.contact(&user)?;
             worker.hub.chat(&row.id, |chat| chat.quiet = false)?;
             Ok(row.id)

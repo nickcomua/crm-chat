@@ -269,6 +269,58 @@ pub fn whatsapp(dir: PathBuf, a: String) -> Result<(Arc<dyn Network>, Arc<dyn Ha
     Ok((network, Arc::new(hands)))
 }
 
+/// Signal's library posts no stories; the timer is the app's own to set.
+#[cfg(feature = "agpl-signal")]
+struct SignalHands {
+    network: Arc<crm_chat_signal::Accounts<crm_chat_signal::Signal>>,
+    a: String,
+}
+
+#[cfg(feature = "agpl-signal")]
+fn no_stories<'a, T: 'a>() -> BoxFuture<'a, Result<T>> {
+    Box::pin(async { Err(anyhow!("Signal's library posts no stories")) })
+}
+
+#[cfg(feature = "agpl-signal")]
+impl Hands for SignalHands {
+    fn leaves_up(&self) -> bool {
+        false
+    }
+
+    fn post_story<'a>(&'a self, _: &'a str) -> BoxFuture<'a, Result<String>> {
+        no_stories()
+    }
+
+    fn seen_by<'a>(&'a self, _: &'a str, _: &'a str) -> BoxFuture<'a, Result<usize>> {
+        no_stories()
+    }
+
+    fn take_down<'a>(&'a self, _: &'a str, _: &'a str) -> BoxFuture<'a, Result<()>> {
+        no_stories()
+    }
+
+    fn set_timer<'a>(&'a self, id: &'a str, seconds: u32) -> BoxFuture<'a, Result<()>> {
+        Box::pin(async move {
+            let timer = self.network.auto_delete();
+            let timer = timer.ok_or_else(|| anyhow!("Signal has no timers"))?;
+            let chat = format!("{id}:{}", self.a);
+            Ok(timer
+                .set_auto_delete(id, &chat, i32::try_from(seconds)?)
+                .await?)
+        })
+    }
+}
+
+#[cfg(feature = "agpl-signal")]
+pub fn signal(dir: PathBuf, a: String) -> Result<(Arc<dyn Network>, Arc<dyn Hands>)> {
+    let network = crate::registry::signal_network(&dir)?;
+    let hands = SignalHands {
+        network: network.clone(),
+        a,
+    };
+    Ok((network, Arc::new(hands)))
+}
+
 /// Takes down what the runs put up on B's account; answers what stayed.
 pub async fn take_down(run: &Run) -> Vec<(String, String)> {
     let mut up = std::mem::take(&mut *run.up.lock().await);

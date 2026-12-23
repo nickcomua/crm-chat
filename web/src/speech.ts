@@ -265,16 +265,30 @@ export const awaitsNews = (state: SpeechState): boolean =>
   ) ||
   (state.settings?.languages.some(each => each.downloading !== null) ?? false)
 
+// Languages Android's WebView knows no name for: it gives the code back.
+const UNNAMED: Readonly<Record<string, string>> = {
+  as: 'Assamese',
+  ba: 'Bashkir',
+  be: 'Belarusian',
+  bs: 'Bosnian',
+  ku: 'Kurdish',
+  or: 'Odia',
+  tg: 'Tajik',
+  tk: 'Turkmen',
+  tt: 'Tatar',
+  yue: 'Cantonese',
+}
+
 /** A language in the person's own words; its code when nobody knows it. */
 export const languageName = (code: string): string => {
   try {
-    return (
-      new Intl.DisplayNames(undefined, { type: 'language' }).of(
-        code.replaceAll('_', '-'),
-      ) ?? code
-    )
+    const tag = code.replaceAll('_', '-')
+    const name = new Intl.DisplayNames(undefined, { type: 'language' }).of(tag)
+    return name === undefined || name.toLowerCase() === tag.toLowerCase()
+      ? (UNNAMED[code] ?? code)
+      : name
   } catch {
-    return code
+    return UNNAMED[code] ?? code
   }
 }
 

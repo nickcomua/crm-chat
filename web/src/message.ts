@@ -78,7 +78,7 @@ import {
   StickerPack,
 } from './telegram'
 import { topicMessages } from './topicSchema'
-import { unseenMessages } from './unseenSchema'
+import { Shown, unseenMessages } from './unseenSchema'
 import { UnsentText } from './unsentSchema'
 import { videoSizeMessages } from './videoSizesSchema'
 import { writingMessages } from './writingSchema'
@@ -465,8 +465,10 @@ export const Message = UiSchema.TaggedEnum({
     id: Schema.String,
     first: Schema.Number,
     atEnd: Schema.Boolean,
-    // The unseen ones (unseen.ts) on the screen, if any.
-    seen: Schema.optional(Schema.Array(Schema.String)),
+    // What is on the screen (unseen.ts), and whether it stays there: not
+    // while it scrolls.
+    shown: Schema.optional(Shown),
+    resting: Schema.optional(Schema.Boolean),
   },
   FailedRefresh: {},
   CompletedDisconnect: {},
@@ -476,7 +478,11 @@ export const Message = UiSchema.TaggedEnum({
   FailedAround: { id: Schema.String, messageId: Schema.String },
   ClickedRetryHistory: { id: Schema.String },
   // Paging forward after a jump: near the end, a page newer than the last.
-  ScrolledThreadEnd: { id: Schema.String },
+  ScrolledThreadEnd: {
+    id: Schema.String,
+    shown: Schema.optional(Shown),
+    resting: Schema.optional(Schema.Boolean),
+  },
   LoadedNewer: {
     id: Schema.String,
     lines: Schema.Array(ChatLine),

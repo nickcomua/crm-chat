@@ -40,7 +40,6 @@ const loads: Readonly<
   Record<Exclude<Language, 'en'>, () => Promise<{ readonly words: Words }>>
 > = {
   uk: () => import('./languages/uk'),
-  ru: () => import('./languages/ru'),
 }
 
 const loaded = new Map<Language, Words>([['en', {}]])

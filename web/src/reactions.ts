@@ -286,12 +286,14 @@ export const reactionUpdates = {
     $: Step,
     { accountId, emoji, on }: Of<'LoadedQuickReaction'>,
   ): Step => {
+    // One chosen while the network was asked stays chosen.
+    const chosen = $.model.quickReactions[accountId] ?? emoji
     const next = $.evolve({
-      quickReactions: known => ({ ...known, [accountId]: emoji }),
+      quickReactions: known => ({ ...known, [accountId]: chosen }),
     })
     return on === undefined || accountId !== $.model.selectedAccountId
       ? next
-      : reactWith(next, on.chatId, on.messageId, emoji)
+      : reactWith(next, on.chatId, on.messageId, chosen)
   },
   ChoseQuickReaction: ($: Step, { emoji }: Of<'ChoseQuickReaction'>): Step => {
     const { model } = $
