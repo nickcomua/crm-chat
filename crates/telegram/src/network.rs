@@ -36,20 +36,21 @@ use crm_chat_core::{
     ChatKeyboard, ChatPreview, ChatProfile, CommentThread, Connection, Contact, ContactMatch,
     CustomEmoji, ForumTopic, Forward, ForwardHow, ForwardTarget, FoundChat, FoundMessage,
     FoundPage, Joined, LinkCard, LinkPreview, LinkTarget, LiveEvent, LivePoint, LiveShare,
-    MediaKind, Membership, Message, MessageActions, MessageDetails, MessageEffect, NewLocation,
-    NewPoll, NoticeGroup, PeoplePage, Person, PersonAction, PhotoPage, PostPage, Presence,
-    PushAddress, ReadBy, SavedTopic, Schedule, SearchQuery, SendOptions, Sender, SharedCount, SharedKind, SharedPage, StickerItem, StickerPack, Story, StoryAuthor,
-    TopicInfo, TopicPage, Translation, Upload,
+    MediaKind, MemberRight, Membership, Message, MessageActions, MessageDetails, MessageEffect,
+    NewLocation, NewPoll, NoticeGroup, PeoplePage, Person, PersonAction, PhotoPage, PostPage,
+    Presence, PushAddress, ReadBy, Role, SavedTopic, Schedule, SearchQuery, SendOptions, Sender,
+    SharedCount, SharedKind, SharedPage, SpeechAllowance, StickerItem, StickerPack, Story,
+    StoryAuthor, TopicInfo, TopicPage, Transcript, Translation, Upload, WriteRule,
 };
 use crm_chat_network::{
     Albums, ApproveLogin, Archive, Articles, AutoDelete, Backfill, Bots, Checklists, CloneLogin,
     Comments, Contacts, CustomEmojis, DeleteChats, DeletedMessages, Deletes, Details, Edits,
     Effects, Error, Forums, Forwards, GroupAdmin, Joining, Jump, LinkCards, Listened,
-    LiveLocations, Locations, LoginInput, LoginKind,
-    LoginMethod, MarkUnread, MatchContacts, MessagePins, Mute, Network, OnlineStatus, OwnBio,
-    OwnPhotos, People, PinChats, Polls, Posts, ProfilePhotos, Profiles, Readers, Resend, Result,
-    SavedMessages, SavedTopics, Scheduling, Search, SecretMedia, Stickers, Stories, Translate,
-    Typing,
+    LiveLocations, Locations, LoginInput, LoginKind, LoginMethod, MarkUnread, MatchContacts,
+    MessagePins, Moderation, Mute, Network, OnlineStatus, OwnBio, OwnPhotos, People, PinChats,
+    Polls, Posts, ProfilePhotos, Profiles, Readers, Resend, Result, SavedMessages, SavedTopics,
+    Scheduling, Search, SecretMedia, SpeechToText, Stickers, Stories, Translate, Typing,
+    WriteRules,
 };
 
 use crate::Client;
@@ -658,6 +659,15 @@ impl Network for Telegram {
     fn own_photos(&self) -> Option<&dyn OwnPhotos> {
         Some(self)
     }
+    fn speech(&self) -> Option<&dyn SpeechToText> {
+        Some(self)
+    }
+    fn write_rules(&self) -> Option<&dyn WriteRules> {
+        Some(self)
+    }
+    fn moderation(&self) -> Option<&dyn Moderation> {
+        Some(self)
+    }
     fn bio(&self) -> Option<&dyn OwnBio> {
         Some(self)
     }
@@ -698,6 +708,16 @@ capability!(Edits {
     fn edit_message(&self, id: &str, chat_id: &str, message: &str, text: &str) -> Message;
     fn replace_media(&self, id: &str, chat_id: &str, message: &str, upload: Upload) -> Message;
 } says { replaces_media });
+
+capability!(WriteRules {
+    fn write_rule(&self, id: &str, chat_id: &str) -> WriteRule;
+});
+
+capability!(Moderation {
+    fn set_role(&self, id: &str, chat_id: &str, user: &str, role: Role) -> ();
+    fn set_refused(&self, id: &str, chat_id: &str, refused: &[MemberRight]) -> ();
+    fn set_slow_mode(&self, id: &str, chat_id: &str, seconds: i32) -> ();
+});
 
 capability!(Deletes {
     fn delete_messages(&self, id: &str, chat_id: &str, message_ids: &[String], revoke: bool) -> ();
@@ -1025,6 +1045,11 @@ capability!(Backfill {
 
 capability!(Translate {
     fn translate(&self, id: &str, chat_id: &str, message: &str, language: &str) -> Translation;
+});
+
+capability!(SpeechToText {
+    fn transcribe(&self, id: &str, chat_id: &str, message_id: &str) -> Transcript;
+    fn speech_allowance(&self, id: &str) -> SpeechAllowance;
 });
 
 capability!(Details {

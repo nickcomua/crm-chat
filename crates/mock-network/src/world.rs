@@ -521,6 +521,9 @@ pub struct World {
     /// Devices, privacy, password, proxies and the like (`crate::settings`).
     #[serde(default)]
     pub account_settings: crate::settings::AccountSettings,
+    /// The network's own speech recogniser (`crate::speech`).
+    #[serde(default)]
+    pub speech: crate::speech::Speech,
     /// Made by `crate::heavy`: written to disk only when asked.
     #[serde(default)]
     pub heavy: bool,
@@ -1489,7 +1492,7 @@ impl State {
             },
             deleted: m.deleted,
             expired: self.expired(m),
-            expires: None,
+            expires: m.expires,
             pinned: m.pinned,
             thread: m.thread.clone(),
             comments,

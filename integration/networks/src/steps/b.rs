@@ -24,6 +24,26 @@ fn elsewhere_conversation(w: &World, chat: &ChatRef) -> Result<Conversation> {
     w.b_conversation(chat)
 }
 
+/// B sets how long new messages in the chat with A stay. Done once A heard.
+pub async fn sets_timer(w: &mut World, a: Args, seconds: u32) -> Result<()> {
+    let hands = w.run.hands.clone();
+    let hands = hands.ok_or_else(|| anyhow!("B's account has no test hooks"))?;
+    // Noted first: one that was set although it failed is turned off too.
+    w.run.up.lock().await.timer = true;
+    hands.set_timer(&w.b_other.id, seconds).await?;
+    w.run.up.lock().await.timer = seconds > 0;
+    let want = i32::try_from(seconds)?;
+    crate::eventually!(a.bound(), {
+        let row = w.row(&ChatRef::Direct).await?;
+        anyhow::ensure!(
+            row.auto_delete == want,
+            "A's chat with B deletes after {} s",
+            row.auto_delete
+        );
+        Ok(())
+    })
+}
+
 /// The text a peer finds a message by (its text at the peer, with this
 /// scenario's nonce).
 async fn peer_text(w: &World, message: &MsgRef) -> Result<String> {

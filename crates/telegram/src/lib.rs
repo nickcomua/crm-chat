@@ -58,9 +58,11 @@ mod readers;
 mod quit;
 mod renewal;
 mod rich;
+mod rights;
 mod rt;
 mod schedule;
 mod search;
+mod speech;
 mod stickers;
 mod threads;
 mod typing;
@@ -168,6 +170,9 @@ struct Slot {
     closed: bool,
 }
 
+/// Taken by one call at a time.
+type Turn = std::sync::Arc<tokio::sync::Mutex<()>>;
+
 struct Shared {
     slots: Mutex<std::collections::HashMap<i32, Slot>>,
     ids: Mutex<std::collections::HashMap<String, i32>>,
@@ -180,11 +185,17 @@ struct Shared {
     /// The live locations each client has to move, as TDLib last listed
     /// them (`places.rs`).
     live_shares: Mutex<std::collections::HashMap<i32, Vec<places::Share>>>,
+    /// What each account is in its groups and channels (`rights.rs`).
+    standings: Mutex<rights::Standings>,
     /// Saved Messages topics TDLib sent, per client (`profile.rs`).
     saved_topics: Mutex<std::collections::HashMap<i32, profile::Topics>>,
     /// Each client's active stories by the chat that posted them, as TDLib
     /// last sent them (`people.rs`).
     stories: Mutex<people::ActiveStories>,
+    /// The free tries of Telegram's speech recogniser each client has, as
+    /// TDLib last named them (`speech.rs`).
+    speech_trials:
+        Mutex<std::collections::HashMap<i32, tdlib_rs::types::UpdateSpeechRecognitionTrial>>,
     /// Who each phone number asked about is, per client (`people.rs`): a
     /// number is asked of Telegram once.
     phones: Mutex<people::Phones>,
@@ -215,6 +226,8 @@ struct Shared {
     /// The FCM token Telegram refused for good for each account's session
     /// in this process (`push::REFUSED`): it is not asked again.
     refused: Mutex<std::collections::HashMap<String, PushAddress>>,
+    /// Held while a chat is being muted or unmuted (`Client::set_muted`).
+    muting: Mutex<std::collections::HashMap<(i32, i64), Turn>>,
     /// Accounts logging in again from their own session (`clone.rs`).
     cloning: Mutex<std::collections::HashSet<String>>,
     /// Those whose old session is closed and whose new one is not open yet:
@@ -231,6 +244,7 @@ impl Shared {
     fn new() -> Self {
         Self {
             slots: Mutex::new(std::collections::HashMap::new()),
+            standings: Mutex::default(),
             ids: Mutex::new(std::collections::HashMap::new()),
             me: Mutex::new(std::collections::HashMap::new()),
             live_shares: Mutex::default(),
@@ -239,6 +253,7 @@ impl Shared {
             folders: Mutex::new(std::collections::HashMap::new()),
             saved_topics: Mutex::new(std::collections::HashMap::new()),
             stories: Mutex::default(),
+            speech_trials: Mutex::default(),
             phones: Mutex::default(),
             history: Mutex::new(history::Seen::default()),
             backfill: Mutex::new(backfill::Registry::default()),
@@ -249,6 +264,7 @@ impl Shared {
             notifications: Mutex::new(std::collections::HashMap::new()),
             registered: Mutex::new(std::collections::HashMap::new()),
             refused: Mutex::new(std::collections::HashMap::new()),
+            muting: Mutex::default(),
             cloning: Mutex::new(std::collections::HashSet::new()),
             switching: Mutex::new(std::collections::HashSet::new()),
             renewed: tokio::sync::Mutex::new(std::collections::HashMap::new()),
@@ -267,7 +283,17 @@ async fn handle_update(shared: &Shared, client_id: i32, update: Update) {
         Update::ChatActiveStories(update) => {
             people::record(shared, client_id, update.active_stories);
         }
+        Update::SpeechRecognitionTrial(trial) => {
+            shared
+                .speech_trials
+                .lock()
+                .expect("speech trials")
+                .insert(client_id, trial);
+        }
         update => {
+            if let Some(chat_id) = rights::record(shared, client_id, &update) {
+                live::rights_changed(shared, client_id, chat_id);
+            }
             if let Some(update) = push::record(shared, client_id, update) {
                 live::record(shared, client_id, update);
             }
@@ -1544,7 +1570,7 @@ impl Client {
                     functions::get_chat(td_chat_id, client_id).await
                 {
                     let chat = mute::with_default(chat, me, client_id).await;
-                    previews.extend(chat_preview(id, chat, me));
+                    previews.extend(chat_preview(&self.shared, client_id, id, chat, me));
                 }
             }
         }
@@ -2087,14 +2113,21 @@ fn list_position(chat: &types::Chat) -> Option<&types::ChatPosition> {
 }
 
 /// `me` is the account's own user id, which tells Saved Messages apart.
-fn chat_preview(account_id: &str, chat: types::Chat, me: i64) -> Option<ChatPreview> {
-    let row = chat_row(account_id, chat, me);
+fn chat_preview(
+    shared: &Shared,
+    client_id: i32,
+    account_id: &str,
+    chat: types::Chat,
+    me: i64,
+) -> Option<ChatPreview> {
+    let row = rights::row(shared, client_id, account_id, chat, me);
     // A chat with nothing to show and no place in a list (one left, or
     // never opened) is not a row.
     (!row.text.is_empty() || !row.draft.is_empty() || row.order != "0").then_some(row)
 }
 
-/// A chat as a list row, whatever it holds.
+/// A chat as a list row, whatever it holds, without what the account may
+/// write in it: [`rights::row`] says that too.
 fn chat_row(account_id: &str, chat: types::Chat, me: i64) -> ChatPreview {
     let kind = chat_kind(&chat.r#type, me);
     let title = chat_title(&chat, &kind);

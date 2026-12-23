@@ -220,6 +220,8 @@ import * as Topics from './topics'
 import { activityHandlers, activitySubscriptions } from './typing'
 import { UnreadMark, markOf, markPage } from './unreadMark'
 import { canRecordVideoNotes } from './videoRecorder'
+import * as WritingRules from './writing'
+import { Writing } from './writingSchema'
 
 export { Message }
 
@@ -384,6 +386,8 @@ export const Model = Schema.Struct({
   ownPhotos: Schema.Option(OwnPhotosPanel),
   // Whether each account may send SMS and MMS (carriage.ts).
   carrierTexts: CarrierStates,
+  // What may be written in the open chat (writing.ts).
+  writing: Writing,
   // The panel with the account's own bio (ownBio.ts).
   ownBio: Schema.Option(OwnBioPanel),
   // Bots' menus and keyboards, checklists, effects, the open article
@@ -721,6 +725,7 @@ const openChatStep = (
     // A recording, a reply, an edit, a selection and a search belong to
     // the chat they were started in.
     recording: Option.none(),
+    writing: WritingRules.noWriting,
     ...leftChat,
     ...closedMenus,
     unreadMark: known
@@ -1526,35 +1531,41 @@ export const sendDraft = (
           }),
         )
   }
+  // Slow mode: what is typed waits in the field.
+  if (WritingRules.mustWait(model, chatId)) {
+    return $
+  }
   const replyTo = replyFor(model, chatId)
   const how = withLinkChoice(model, options)
   // sendMessage clears the Telegram draft (clear_draft), so only this tab's
   // copy needs clearing.
-  return $.evolve({
-    draft: '',
-    draftTaken: taken => taken + 1,
-    composerTool: 'Closed',
-    reply: Option.none(),
-    linkCard: () => initialLinkCard,
-    // Back to the newest messages, where this one goes.
-    jump: Option.none(),
-    error: '',
-    faces: current =>
-      current.map(item =>
-        item.id === chatId && item.draft !== undefined
-          ? { ...item, draft: '' }
-          : item,
-      ),
-  }).run(
-    SendMessage.make({
-      accountId: model.selectedAccountId,
-      chatId,
-      text,
-      fixture: model.fixturePreview,
-      ...(replyTo === undefined ? {} : { replyTo }),
-      ...(how === undefined ? {} : { options: how }),
-    }),
-  )
+  return WritingRules.wrote($, chatId)
+    .evolve({
+      draft: '',
+      draftTaken: taken => taken + 1,
+      composerTool: 'Closed',
+      reply: Option.none(),
+      linkCard: () => initialLinkCard,
+      // Back to the newest messages, where this one goes.
+      jump: Option.none(),
+      error: '',
+      faces: current =>
+        current.map(item =>
+          item.id === chatId && item.draft !== undefined
+            ? { ...item, draft: '' }
+            : item,
+        ),
+    })
+    .run(
+      SendMessage.make({
+        accountId: model.selectedAccountId,
+        chatId,
+        text,
+        fixture: model.fixturePreview,
+        ...(replyTo === undefined ? {} : { replyTo }),
+        ...(how === undefined ? {} : { options: how }),
+      }),
+    )
 }
 
 /**
@@ -1627,11 +1638,18 @@ const startRecording = (
   $: Component.Step<Model, Message, never>,
   kind: 'Voice' | 'Video',
   held: boolean,
-): Component.Step<Model, Message, never> =>
-  $.model.fixturePreview ||
-  Option.isNone($.model.maybeOpenChatId) ||
-  Option.isSome($.model.recording)
-    ? $
+): Component.Step<Model, Message, never> => {
+  const { model } = $
+  if (
+    model.fixturePreview ||
+    Option.isNone(model.maybeOpenChatId) ||
+    Option.isSome(model.recording)
+  ) {
+    return $
+  }
+  const right = kind === 'Voice' ? 'Voice' : 'RoundVideo'
+  return !WritingRules.takes(model, model.maybeOpenChatId.value, right)
+    ? $.evolve({ notice: WritingRules.refusal(right) })
     : pauseAudio(pauseRoundVideo($)).evolve({
         recording: Option.some({
           kind,
@@ -1645,6 +1663,7 @@ const startRecording = (
         }),
         error: '',
       })
+}
 /** The composer text for a chat: its saved draft, or empty. */
 const draftFor = (model: Model, chatId: string): string =>
   model.faces.find(item => item.id === chatId)?.draft ?? ''
@@ -2150,8 +2169,16 @@ const previewFiles = (
     }),
   })
   // Nothing can be written there: the bar in the composer's place says why.
-  if (Carriage.closedChat(model, model.maybeOpenChatId.value) !== undefined) {
+  const chatId = model.maybeOpenChatId.value
+  if (WritingRules.closedChat(model, chatId) !== undefined) {
     return next
+  }
+  // Nor what the group does not take.
+  const refused = files
+    .map(WritingRules.rightOfFile)
+    .find(kind => !WritingRules.takes(model, chatId, kind))
+  if (refused !== undefined) {
+    return next.evolve({ notice: WritingRules.refusal(refused) })
   }
   // The chat's network may take photos and no other file, or neither.
   const taken = files.filter(file => canHere(model, featureOfFile(file)))
@@ -2159,13 +2186,13 @@ const previewFiles = (
     taken.length === files.length
       ? next
       : next.evolve({
-          notice: `${networkName[networkOfChat(model, model.maybeOpenChatId.value)]} does not take such a file from here`,
+          notice: `${networkName[networkOfChat(model, chatId)]} does not take such a file from here`,
         })
   return taken.length === 0
     ? said
     : said.run(
         SendPreview.OpenSendPreview.make({
-          chatId: model.maybeOpenChatId.value,
+          chatId,
           files: taken,
         }),
       )
@@ -2743,7 +2770,8 @@ const applyLive = (
       ) {
         return $
       }
-      const next = $.evolve({
+      // Slow mode counts from the account's own message, sent anywhere.
+      const next = (line.mine ? WritingRules.wrote($, chatId) : $).evolve({
         faces: faces =>
           faces.some(face => face.id === chatId)
             ? appendLine(faces, chatId, line)
@@ -2784,7 +2812,12 @@ const applyLive = (
     }
     case 'SendFailed': {
       const { chatId, oldId, line } = event
-      return tookNewId($, chatId, oldId, line).evolve({
+      return tookNewId(
+        WritingRules.notSent($, chatId),
+        chatId,
+        oldId,
+        line,
+      ).evolve({
         error: `Could not send a message: ${line.failed?.error ?? 'Telegram refused it'}.`,
         faces: faces => settled($.model, faces, chatId, oldId, line),
       })
@@ -3000,6 +3033,8 @@ const applyLive = (
           })),
       })
     }
+    case 'Rules':
+      return WritingRules.ruleChanged($, event.chatId)
     case 'Preview': {
       const { face } = event
       const next = $.evolve({
@@ -4008,6 +4043,8 @@ export const update = AppDef.update({
   ...Articles.articleUpdates({ viewGallery, loadAssets: loadLineAssets }),
   // What goes through the phone's carrier (carriage.ts).
   ...Carriage.carriageUpdates,
+  // What may be written in the open chat (writing.ts).
+  ...WritingRules.writingUpdates,
   // The composer's attach menu (attachMenu.ts).
   ...Attach.attachUpdates,
   // The camera, and the files about to be sent (cameraView.ts,
@@ -6520,6 +6557,12 @@ export const update = AppDef.update({
       return $
     }
     const chatId = model.maybeOpenChatId.value
+    if (!WritingRules.takes(model, chatId, 'Stickers')) {
+      return $.evolve({ notice: WritingRules.refusal('Stickers') })
+    }
+    if (WritingRules.mustWait(model, chatId)) {
+      return $
+    }
     const replyTo = replyFor(model, chatId)
     return $.evolve({
       composerTool: 'Closed',
@@ -6941,6 +6984,7 @@ export const initialModel: Model = {
   stories: initialStories(),
   ownPhotos: Option.none(),
   carrierTexts: {},
+  writing: WritingRules.noWriting,
   ownBio: Option.none(),
   extras: initialExtras,
   linkCard: initialLinkCard,
@@ -7712,6 +7756,7 @@ export const subscriptions = ({ model }: { readonly model: Model }) => {
     ...liveSubscriptions(model),
     ...Duplicates.extrasSubscription(model),
     ...tickSubscription(model),
+    ...WritingRules.writingSubscriptions(model),
     ...searchSubscriptions(model),
     ...linkCardSubscriptions(model),
     ...SenderSearch.memberSearchSubscriptions(model),

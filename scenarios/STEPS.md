@@ -298,6 +298,7 @@ and A's typing and online status.
 | `B goes offline` / `B comes online` | `Peer::go_offline` / `Peer::go_online` (B's client stopped / started) | the mock's presence and delivery for B |
 | `B mentions A in the group {text} with {text}` | `Peer::send` with a mention of A | the same |
 | `B asks A to be friends` / `B accepts A's request` | B's own `People::relate` with `Add` / `Accept` about A, found by `names.a` (among those asking B, else `find_people`) | the mock's `/peer/<b>/relate` |
+| `B sets the chat with A to delete new messages after 1 day` / `B sets the chat with A to keep new messages` | B's own test hands (`hands.rs`) set the chat's timer to 86400 / 0; done once A's row has it | the mock's `/peer/b/set_timer` |
 
 ## Checks: the chat list, unread, history
 
@@ -406,6 +407,7 @@ and A's typing and online status.
 | `B sees A typing` / `B sees A recording a voice message` / `B no longer sees A typing` | `Peer::activity_of(A)` | the mock's record of A's reports |
 | `B sees no activity from A` | no report at all, not even `Cancel`, for the quiet period | the mock got none |
 | `B sees A online` / `B sees A offline` / `B does not see A online` | `Peer::presence_of(A)` | the mock's record of A's presence |
+| `B's copy of {msg} goes after {n} seconds` / `B's copy of {msg} stays` | the message's `expires` at B: its date and {n} seconds / none | the same of the mock's record |
 | `B sees the chat with A delete new messages after {n} seconds` / `keep new messages` | the chat's auto-delete time at B | the mock's record |
 
 ## Checks: typing, presence, connection
@@ -484,7 +486,7 @@ muted scenarios use messages without mentions.
 | `A sees the newest post of the channel {text}` | the resolved link names that post | the post shows highlighted |
 | `A is shown the title {text} and its member count` | the invite's title and count | "Channel · N subscribers" |
 | `A is told the invite link is broken or has expired` | `resolve` answers "invalid" | "This invite link is broken or has expired." |
-| `A cannot write in the channel {text}` | the chat's permissions: no send | "Replies are off", no message field |
+| `A cannot write in the channel {text}` | the chat's permissions: no send | "Only admins can write here", no message field |
 | `the channel {text} is in the chat list` / `is not in the chat list` | the row in `chat_previews(A)` | the row |
 | `the topic {text} of the forum {text} shows {n} unread`, `the preview of the topic ...` | `Forums` topic row | the topic's row |
 | `B is among the people A found` | a person of B's name among `find_people`'s answer | B's card among the network's results |
@@ -542,6 +544,24 @@ to see A's bio.
 | `the profile of {chat} says {text}` | `Profiles::chat_profile`, else `People::person_of_chat` | the chat's profile shows it, once, its emoji as pictures |
 | `the description of {chat} is {text}` / `the old description of {chat} is put back` | `Profiles::set_description` by A, who needs the right to | the mock's `set_description` as B |
 
+## What may be written where
+
+`scenarios/rights.feature`. A's own rights are what is checked, so B owns the
+channel and the group: the network half makes `Quiet group` with B's account
+and B deletes it at the end; the mock has one made by `own_group`. Where the
+network has `writeRules`, `A cannot write in the channel {text}` reads them
+too.
+
+| Step | Network half | UI half |
+|---|---|---|
+| `B makes A an admin of the channel {text} who may post` / `B makes A a plain member of the channel {text}` | B's `Moderation::set_role`; then A's `WriteRules::write_rule` follows | the mock's `role` |
+| `A is a plain member of B's group {text}` | B's `GroupAdmin::create_group` with A | the mock's `own_group` |
+| `B lets only admins write in the group {text}` / `B lets everyone write …` / `B lets nobody send photos …` | B's `Moderation::set_refused` | the mock's `refused` |
+| `B sets slow mode of {n} seconds in the group {text}` | B's `Moderation::set_slow_mode`; on Telegram a small group becomes another chat | the mock's `slow_mode` |
+| `A cannot write in the group {text}` | the rule and the chat's row are closed, and a message is refused | "Only admins can write here" in the composer's place |
+| `A cannot send a {kind} to {chat}` | the rule refuses that kind and no other thing | a dropped photo: "Photos are not allowed here" |
+| `A has to wait before the next message in the group {text}` / `A may write again in the group {text}` | `WriteRule::next_at` | the countdown in the Send button's place, and it gone |
+
 ## Capability tags
 
 The network half runs a scenario or feature tagged `@late` after the others,
@@ -593,6 +613,7 @@ From the vocabulary:
 | `profilePhotos` | someone's profile photos (a group's too), large | `ProfilePhotos` |
 | `ownBio` | see and change A's own bio | `OwnBio` |
 | `carrierTexts` | messages that go through the phone's carrier (SMS, MMS), only once A allows it | `CarrierTexts` |
+| `speechToText` | turn a voice or round video message into text on the network's own servers | `SpeechToText` |
 | `stories` | the stories of the people the account sees, watched unseen; reply and react | `Stories` |
 | `posts` | the posts on someone's profile | `Posts` |
 | `savedMessages` | A's own notes (Saved Messages, "Message yourself") | `SavedMessages` |
@@ -609,6 +630,8 @@ From the vocabulary:
 | `roundVideo` | send round video messages | `sendable` has `VideoNote` |
 | `push` | take a Web Push address and push to it | `Network::pushes` |
 | `deleteChat` | delete a chat (for the other side too where the row says it can), leave a group | `DeleteChats` |
+| `writeRules` | say what this account may write in a chat: nothing, not this kind, slow mode's wait | `WriteRules` |
+| `moderation` | change what others may do in a group or channel: make an admin, limit, remove, slow mode | `Moderation` |
 | `groupAdmin` | make a group with chosen people, leave it, delete one A owns | `GroupAdmin` |
 | `people` | find people, ask to be friends, follow, block, answer those who ask, a chat with anyone | `People` |
 
@@ -637,6 +660,7 @@ Also in the vocabulary, for behaviour and for the test environment:
 | `spareLogin` | the run may lose a session of A: it makes a spare one (`approveLogin` from a second session), or the configuration says `allow_logout` |
 | `loginPhone` | the test configuration has a phone number to log in by (`login.phone`), whose code the run can read |
 | `loginEmail` | the test configuration has an account whose login asks for an e-mail address (`login.email`), and someone who reads its mailbox |
+| `chatTimer` | B's account in the test can set the chat's timer for new messages, and B's app shows when a message goes (WhatsApp, where the sender puts the timer on each message) |
 | `mediaCaptions` | words sent with a photo are its caption (Instagram sends them as a message of their own, after the photo) |
 
 The UI-only suite also uses `@shell:web`, `@shell:desktop` and

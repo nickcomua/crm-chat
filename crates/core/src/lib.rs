@@ -33,6 +33,7 @@ mod schedule;
 mod search;
 mod sending;
 mod settings;
+mod speech;
 mod stickers;
 mod threads;
 mod typing;
@@ -75,6 +76,7 @@ pub use settings::{
     PasswordState, PrivacyKey, PrivacyRule, PrivacySetting, Proxy, ProxyKind, ProxyList,
     StorageChat, StorageClear, StorageKind, StoragePart, StorageUse, ThemeColours,
 };
+pub use speech::{SpeechAllowance, SpokenWord, Transcript};
 pub use stickers::{StickerFit, StickerFormat, StickerItem, StickerPack, StickerSpec};
 pub use threads::{CommentThread, ForumTopic, TopicInfo, TopicPage, TopicState};
 pub use typing::{Activity, ChatActivity};

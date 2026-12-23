@@ -81,6 +81,7 @@ pub mod people;
 mod recent;
 pub mod renewal;
 pub mod settings;
+pub mod speech;
 #[cfg(any(test, feature = "testing"))]
 pub mod testing;
 pub mod vocabulary;
@@ -99,6 +100,7 @@ pub use settings::{
     AccountPassword, BlockedList, ChatKeys, ChatThemes, Devices, OwnProfile, Passkeys, Privacy,
     Proxies, SecretChats, Storage,
 };
+pub use speech::*;
 pub use vocabulary::Capabilities;
 
 /// `Send + Sync` on native targets, nothing on the Telegram browser build
@@ -472,7 +474,7 @@ pub trait Network: MaybeSendSync {
     }
 
     /// The kind a file sent as `kind` is once it is in the chat, on a network
-    /// without that kind of its own (Instagram: a GIF is a video).
+    /// without that kind of its own (Instagram, Discord: a GIF is a video).
     fn arrives_as(&self, kind: MediaKind) -> MediaKind {
         kind
     }
@@ -777,6 +779,10 @@ pub trait Network: MaybeSendSync {
         None
     }
 
+    /// [`SpeechToText`] (`speechToText`): the network's own recogniser.
+    fn speech(&self) -> Option<&dyn SpeechToText> {
+        None
+    }
     /// [`WriteRules`] (`writeRules`).
     fn write_rules(&self) -> Option<&dyn WriteRules> {
         None

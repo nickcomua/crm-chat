@@ -12,9 +12,9 @@ use crm_chat_core::{FoundPage, SearchQuery};
 pub use crm_chat_core::{FoundChat, FoundMessage};
 
 use super::{
-    chat_row, chat_tdlib_id, enrich, message_from_td, public_error, Client, Message, Sender,
-    OLDER_PAGE,
+    chat_tdlib_id, enrich, message_from_td, public_error, Client, Message, Sender, OLDER_PAGE,
 };
+use crate::rights::row;
 
 /// Results per search, as Telegram's apps show at first.
 const SEARCH_LIMIT: i32 = 50;
@@ -60,7 +60,7 @@ impl Client {
                 if let Ok(enums::Chat::Chat(chat)) =
                     functions::get_chat(td_chat_id, client_id).await
                 {
-                    let row = chat_row(id, chat, me);
+                    let row = row(&self.shared, client_id, id, chat, me);
                     let global = global && row.order == "0";
                     found.push(FoundChat { row, global });
                 }

@@ -76,6 +76,8 @@ pub const COMMANDS: &[&str] = &[
     "reaction_animation",
     "article",
     "whole_message",
+    "transcribe",
+    "speech_allowance",
 ];
 
 /// The page's arguments.
@@ -396,6 +398,16 @@ async fn call(n: &dyn Network, command: &str, a: &Args<'_>) -> Result<Value> {
         "whole_message" => json(
             has(n.articles(), v::ARTICLES)?
                 .whole_message(&a.id()?, &a.chat()?, &a.message()?)
+                .await?,
+        ),
+        "transcribe" => json(
+            has(n.speech(), v::SPEECH_TO_TEXT)?
+                .transcribe(&a.id()?, &a.chat()?, &a.message()?)
+                .await?,
+        ),
+        "speech_allowance" => json(
+            has(n.speech(), v::SPEECH_TO_TEXT)?
+                .speech_allowance(&a.id()?)
                 .await?,
         ),
         _ => Err(Error::new(format!("no such network command: {command}"))),

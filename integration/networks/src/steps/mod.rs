@@ -9,7 +9,7 @@ use std::sync::LazyLock;
 use std::time::Duration;
 
 use anyhow::{anyhow, bail, Context as _, Result};
-use crm_chat_core::{Activity, PersonAction, Relation};
+use crm_chat_core::{Activity, MemberRight, PersonAction, Relation};
 use futures::future::LocalBoxFuture;
 use regex::Regex;
 
@@ -28,6 +28,7 @@ pub mod own_photos;
 pub mod people;
 pub mod places;
 pub mod push;
+pub mod rights;
 pub mod sending;
 pub mod stories;
 
@@ -540,6 +541,16 @@ fn table() -> Vec<Binding> {
         bind!("A unblocks B", people::relates, PersonAction::Unblock),
         bind!("B asks A to be friends", people::b_relates, PersonAction::Add),
         bind!("B accepts A's request", people::b_relates, PersonAction::Accept),
+        bind!(
+            "B sets the chat with A to delete new messages after 1 day",
+            b::sets_timer,
+            86_400
+        ),
+        bind!(
+            "B sets the chat with A to keep new messages",
+            b::sets_timer,
+            0
+        ),
         bind!("A deletes {chat}", people::deletes_chat, false),
         bind!("A deletes {chat} for both sides", people::deletes_chat, true),
         bind!("A makes a group {text} with B", people::makes_group),
@@ -1326,6 +1337,12 @@ fn table() -> Vec<Binding> {
             features::b_sees_auto_delete,
             false
         ),
+        bind!(
+            "B's copy of {msg} goes after {n} seconds",
+            features::b_copy_goes,
+            true
+        ),
+        bind!("B's copy of {msg} stays", features::b_copy_goes, false),
         // Checks: typing, presence, connection.
         bind!(
             "A sees B typing in {chat}",
@@ -1484,6 +1501,55 @@ fn table() -> Vec<Binding> {
         bind!(
             "A cannot write in the channel {text}",
             features::cannot_write
+        ),
+        // What may be written where (steps/rights.rs).
+        bind!(
+            "B makes A an admin of the channel {text} who may post",
+            rights::role,
+            true
+        ),
+        bind!(
+            "B makes A a plain member of the channel {text}",
+            rights::role,
+            false
+        ),
+        bind!(
+            "A is a plain member of B's group {text}",
+            rights::in_bs_group
+        ),
+        bind!(
+            "B lets only admins write in the group {text}",
+            rights::refuses,
+            &MemberRight::SENDING
+        ),
+        bind!(
+            "B lets everyone write in the group {text}",
+            rights::refuses,
+            &[]
+        ),
+        bind!(
+            "B lets nobody send photos in the group {text}",
+            rights::refuses,
+            &[MemberRight::Photos]
+        ),
+        bind!(
+            "B sets slow mode of {n} seconds in the group {text}",
+            rights::slow
+        ),
+        bind!(
+            "A cannot write in the group {text}",
+            rights::cannot_write
+        ),
+        bind!("A cannot send a {kind} to {chat}", rights::cannot_send),
+        bind!(
+            "A has to wait before the next message in the group {text}",
+            rights::waits,
+            true
+        ),
+        bind!(
+            "A may write again in the group {text}",
+            rights::waits,
+            false
         ),
         // People and Delete chat (steps/people.rs).
         bind!("B is among the people A found", people::b_found),

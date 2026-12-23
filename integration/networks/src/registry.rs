@@ -13,7 +13,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use anyhow::Result;
-use crm_chat_network::vocabulary::{DELETE_FOR_BOTH, MEDIA_CAPTIONS};
+use crm_chat_network::vocabulary::{CHAT_TIMER, DELETE_FOR_BOTH, MEDIA_CAPTIONS};
 use crm_chat_network::Network;
 use futures::future::BoxFuture;
 
@@ -33,7 +33,8 @@ pub struct Entry {
     /// and receives (and marks delivered) for it.
     pub peer_offline: bool,
     /// What the network's scenarios may need that no capability tells
-    /// (`vocabulary::TEST_ONLY`): `deleteForBoth`, `mediaCaptions`.
+    /// (`vocabulary::TEST_ONLY`): `deleteForBoth`, `mediaCaptions`,
+    /// `chatTimer`.
     pub also: &'static [&'static str],
     /// B's account with what the trait has no call for ([`crate::hands`]).
     pub hands: Option<OpenHands>,
@@ -99,7 +100,7 @@ pub fn registry() -> Vec<Entry> {
             },
             self_test: false,
             peer_offline: false,
-            also: &[MEDIA_CAPTIONS],
+            also: &[MEDIA_CAPTIONS, CHAT_TIMER],
             hands: Some(crate::hands::whatsapp),
         },
         // `tiktok/test-a`, `tiktok/test-b`: single accounts as the crate's
@@ -134,6 +135,23 @@ pub fn registry() -> Vec<Entry> {
             peer_offline: true,
             also: &[DELETE_FOR_BOTH, MEDIA_CAPTIONS],
             hands: Some(crate::hands::telegram),
+        },
+        #[cfg(feature = "agpl-signal")]
+        Entry {
+            // `a/`, `b/`: one linked device each (`account.json` in it, as
+            // the app links them). A login may run in one place at a time.
+            name: "signal",
+            open: |dir| {
+                Box::pin(async move {
+                    let root = accounts_root("signal", &dir, "account.json")?;
+                    Ok(Arc::new(crm_chat_signal::accounts(root)) as Arc<dyn Network>)
+                })
+            },
+            self_test: false,
+            // B's phone stays online and receives for it.
+            peer_offline: false,
+            also: &[MEDIA_CAPTIONS],
+            hands: None,
         },
     ]
 }

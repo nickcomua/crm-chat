@@ -724,11 +724,10 @@ impl WhatsApp {
             true,
         )
         .map_err(wa_error)?;
+        let seconds = self.inner.timer_of(&client, chat_id, kind).await?;
+        let edited = timers::put(wa::Message::text(text), seconds)?;
         client
-            .edit_message(whatsapp_rust::EditRequest::new(
-                reference,
-                wa::Message::text(text),
-            ))
+            .edit_message(whatsapp_rust::EditRequest::new(reference, edited))
             .await
             .map_err(wa_error)?;
         let message = self
@@ -1315,6 +1314,16 @@ impl WhatsApp {
             // Not connected: kept, and sent once the session is back.
             return self.keep_for_later(chat_id, kind, &message, &id);
         }
+        // The chat's disappearing timer; not known and not to be found out,
+        // the message is not sent rather than sent to stay.
+        let seconds = match self.inner.timer_of(&client, chat_id, kind).await {
+            Ok(seconds) => seconds,
+            Err(_) if !client.is_logged_in() => {
+                return self.keep_for_later(chat_id, kind, &message, &id);
+            }
+            Err(error) => return Err(error),
+        };
+        let message = timers::put(message, seconds)?;
         let options = whatsapp_rust::SendOptions::default().with_message_id(id.clone());
         let sent = match client
             .send(whatsapp_rust::SendRequest::new(&jid, message.clone()).with_options(options))
