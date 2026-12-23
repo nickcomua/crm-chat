@@ -48,6 +48,8 @@ pub struct Up {
     pub story: Option<String>,
     /// B's own id of the profile photo it was given.
     pub photo: Option<String>,
+    /// A's own id of a profile photo a scenario gave it and did not delete.
+    pub a_photo: Option<String>,
     /// The bios A and B had before the run first changed them.
     pub a_bio: Option<String>,
     pub b_bio: Option<String>,
@@ -209,6 +211,14 @@ pub async fn take_down(run: &Run) -> Vec<(String, String)> {
     let mut stayed = Vec::new();
     put_back_bios(run, &mut up, &mut stayed).await;
     crate::steps::settings::put_back(run, &mut up, &mut stayed).await;
+    if let (Some(photo), Some(own)) = (up.a_photo.take(), run.a.own_photos()) {
+        println!("  deleting A's test photo");
+        let _ = run.a.restore().await;
+        crate::world::ready(run.a.as_ref(), &run.a_id, run.connect).await;
+        if let Err(error) = own.delete_own_photo(&run.a_id, &photo).await {
+            stayed.push(("A's profile photo".to_owned(), error.to_string()));
+        }
+    }
     if up.photo.is_none() && up.story.is_none() && !up.timer {
         return stayed;
     }
