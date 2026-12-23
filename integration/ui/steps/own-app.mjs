@@ -7,12 +7,23 @@ import { join } from 'node:path'
 import { DEFAULT, eventually } from '../world.mjs'
 import { accountsTab } from './ui-only.mjs'
 
+/** Settings beside the open chat, which `accountsTab` would close. */
+const settingsHere = async w => {
+  const menu = w.page.getByRole('button', { name: 'Menu', exact: true })
+  const settings = w.page.getByRole('dialog', { name: 'Settings', exact: true })
+  if ((await settings.count()) > 0 || !(await menu.isVisible())) return accountsTab(w)
+  await menu.click()
+  await w.entry('Accounts').click()
+  await settings.waitFor({ timeout: DEFAULT })
+  return settings
+}
+
 const dialog = (w, name) => w.page.getByRole('dialog', { name, exact: true })
 const press = (where, name) => where.getByRole('button', { name, exact: true }).click()
 
 /** Settings, on the page with the app's own. */
 const general = async w => {
-  const settings = await accountsTab(w)
+  const settings = await settingsHere(w)
   await settings.getByRole('tab', { name: 'General', exact: true }).click()
   await settings.getByRole('region', { name: 'Look', exact: true }).waitFor({ timeout: DEFAULT })
   return settings
@@ -107,6 +118,14 @@ const encryption = async w => {
 // The viewer's window (web/src/viewerWindow.ts).
 
 const videoControls = w => dialog(w, 'Media viewer').getByRole('group', { name: 'Video controls' })
+/** The controls fade while nobody moves the pointer. */
+const showControls = async (w, name) => {
+  const box = await videoControls(w).getByRole('button', { name, exact: true }).boundingBox()
+  const mouse = await w.page.pointer('mouse')
+  await mouse.move(box.x + box.width / 2, box.y - 60)
+  await mouse.move(box.x + box.width / 2, box.y + box.height / 2, 3)
+  await mouse.close()
+}
 const fillsScreen = async (w, full) => eventually(DEFAULT, async () => {
   const [seen] = await w.page.locator('body').evaluateAll(() => {
     const video = document.querySelector('[role=dialog][aria-label="Media viewer"] video')
@@ -129,7 +148,10 @@ export const ownAppSteps = [
     const seen = await videoControls(w).getByRole('slider', { name: 'Volume' }).inputValue()
     return Math.abs(Number(seen) - Number(a.text(0)) / 100) < 0.01 || { seen }
   }, "the viewer's volume")],
-  [/^A clicks the viewer's "([^"]*)"$/u, async (w, a) => press(videoControls(w), a.text(0))],
+  [/^A clicks the viewer's "([^"]*)"$/u, async (w, a) => {
+    await showControls(w, a.text(0))
+    await press(videoControls(w), a.text(0))
+  }],
   [/^the viewer's video fills the screen$/u, async w => fillsScreen(w, true)],
   [/^the viewer's video no longer fills the screen$/u, async w => fillsScreen(w, false)],
   [/^A locks the app with the PIN "([^"]*)"$/u, async (w, a) => {
