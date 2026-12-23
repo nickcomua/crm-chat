@@ -229,6 +229,10 @@ pub async fn b_is_shy(w: &mut World, _: Args) -> Result<()> {
     privacy
         .set_privacy(&b.id, PrivacyKey::Groups, nobody)
         .await?;
+    // Set a second before, WhatsApp still let A add B (2026-12-23).
+    if w.run.network == "whatsapp" {
+        tokio::time::sleep(Duration::from_secs(60)).await;
+    }
     Ok(())
 }
 
