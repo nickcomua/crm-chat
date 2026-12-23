@@ -232,7 +232,7 @@ pub(crate) fn preview(account: &str, chat: &model::Chat) -> core::ChatPreview {
         scheduled: false,
         mentions: 0,
         carriage: None,
-        closed: None,
+        closed: (chat.kind == model::ChatKind::Channel).then_some(core::Closed::AdminsOnly),
     }
 }
 

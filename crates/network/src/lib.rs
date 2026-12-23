@@ -64,10 +64,13 @@ use crm_chat_core::{
 
 pub mod browser;
 pub mod capabilities;
+pub mod commands;
 pub mod error;
+mod groups;
 pub mod login;
 pub mod markup;
 pub mod notices;
+pub mod outbox;
 pub mod pace;
 mod parts;
 pub mod paste;
@@ -82,6 +85,7 @@ pub mod vocabulary;
 
 pub use capabilities::*;
 pub use error::{Error, Result};
+pub use groups::*;
 pub use login::{
     BrowserIdentity, Keys, LoginInput, LoginKind, LoginMethod, LoginPage, WindowCookie, WindowLogin,
 };
@@ -580,6 +584,18 @@ pub trait Network: MaybeSendSync {
         Err(Error::new("dropping connections is not on this network"))
     }
 
+    /// Takes the network from account `id` (`lost`) until it is given back,
+    /// without telling the client either time: nothing it sends arrives
+    /// meanwhile. By default the connections drop once, and may come back
+    /// at once.
+    #[cfg(any(test, feature = "testing"))]
+    async fn lose_network(&self, id: &str, lost: bool) -> Result<()> {
+        if lost {
+            self.drop_connections(id).await?;
+        }
+        Ok(())
+    }
+
     // Capabilities (decision 2): `None` unless the network has the trait.
 
     /// What the network has, by name ([`vocabulary`]); made from the
@@ -735,6 +751,15 @@ pub trait Network: MaybeSendSync {
     /// [`CarrierTexts`] (`carrierTexts`); named apart from its
     /// `carrier_texts` method.
     fn carrier_text(&self) -> Option<&dyn CarrierTexts> {
+        None
+    }
+
+    /// [`WriteRules`] (`writeRules`).
+    fn write_rules(&self) -> Option<&dyn WriteRules> {
+        None
+    }
+    /// [`Moderation`] (`moderation`).
+    fn moderation(&self) -> Option<&dyn Moderation> {
         None
     }
 

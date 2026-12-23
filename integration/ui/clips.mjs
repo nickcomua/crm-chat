@@ -24,6 +24,7 @@ const SHAPES = {
   'a long video with its index last': { mb: 3 },
   'a long video without sound': { mb: 3, silent: true, flags: ['-movflags', '+faststart'] },
   'a portrait video': { mb: 3, size: '360x640' },
+  'a very small video': { mb: 0.5, size: '96x96', flags: ['-movflags', '+faststart'] },
   'a video of an unknown format': { mb: 3, unknown: true },
   'a short GIF': { mb: 0.2, seconds: 2, size: '480x270', silent: true, flags: ['-movflags', '+faststart'] },
 }
