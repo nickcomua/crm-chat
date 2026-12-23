@@ -33,7 +33,7 @@ impl Overview {
     }
 
     /// `user_id`'s overview in `dir`; an empty one when there is none.
-    fn load(dir: &Path, user_id: &str) -> Self {
+    pub fn load(dir: &Path, user_id: &str) -> Self {
         std::fs::read(dir.join(FILE))
             .ok()
             .and_then(|bytes| serde_json::from_slice::<Self>(&bytes).ok())

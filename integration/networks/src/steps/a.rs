@@ -310,11 +310,12 @@ pub async fn restarts_while_uploading(w: &mut World, a: Args) -> Result<()> {
                 _ => None,
             })
             .unwrap_or(false);
-        let pending = match w.find(&message).await {
-            Ok((_, found)) => found.sending == Some(Sending::Pending),
-            Err(_) => false,
+        let (listed, pending) = match w.find(&message).await {
+            Ok((_, found)) => (true, found.sending == Some(Sending::Pending)),
+            Err(_) => (false, false),
         };
         ensure!(uploading || pending, "nothing is uploading");
+        w.upload_unlisted = !listed;
         Ok(())
     })?;
     w.go_offline().await;

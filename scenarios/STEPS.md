@@ -380,7 +380,7 @@ and A's typing and online status.
 | `{msg} is marked sent` | `sending` absent, the network's id set | one check |
 | `{msg} is marked delivered` / `is not marked delivered` | `Receipt::Delivered` (or later) for it | two grey checks |
 | `{msg} is marked read` / `is not marked read` | the chat's `read_outbox` covers it (`ReadMark`: an id at or above its id, or `@` a time at or after its date) (or `Receipt::Read` for the newest) | two checks, the image named "Read" |
-| `{msg} is marked sent or marked failed` | `sending` absent or `Failed`, never `Pending` past the bound | one check or the retry mark |
+| `{msg} is marked sent or marked failed` | `sending` absent or `Failed`, never `Pending` past the bound; or, where the network has no message of a file before it is up (Messenger), none is there: the page keeps such a file | one check or the retry mark |
 | `{msg} is marked played` / `is not marked played` | `listened` | the dot by its length goes / stays |
 
 ## Checks: media

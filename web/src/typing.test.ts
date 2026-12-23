@@ -14,6 +14,7 @@ import {
   noActivity,
   received,
   wanted,
+  wrote,
 } from './activity'
 import { LiveEvent } from './chatFace'
 import { EmojiField } from './emojiField'
@@ -99,6 +100,19 @@ test("someone's activity shows until cancelled, or 6 s unrenewed", () => {
   expect(state.chats).toEqual({})
 })
 
+test("a message ends what its writer was doing, and nobody else's", () => {
+  let state = received(noActivity, activity('a:2', 'user:7', 'Ann', 'Typing'))
+  state = received(state, activity('a:2', 'user:8', 'Bob', 'Typing'))
+  expect(showing(wrote(state, 'a:2', 'user:7'), 'a:2')).toEqual([
+    ['user:8', 'Typing'],
+  ])
+  expect(wrote(state, 'a:2', 'user:9')).toBe(state)
+  expect(wrote(state, 'a:1', 'user:7')).toBe(state)
+  // A private chat has one other person, however the network names them.
+  state = received(noActivity, activity('a:1', 'user:1', '', 'Typing'))
+  expect(wrote(state, 'a:1', undefined).chats).toEqual({})
+})
+
 test('the words are Telegram\'s: "typing…" alone, named in groups', () => {
   const one = received(noActivity, activity('a:1', 'user:1', '', 'Typing'))
   expect(activityLabel(one, 'a:1', false)).toBe('typing…')
@@ -179,6 +193,15 @@ test("others' activity comes live, shows in the header and the row, and expires"
         events: [LiveEvent.Activity(activity('a:2', 'user:7', '', 'Cancel'))],
       }),
     )
+    expect(expiries()).toEqual([])
+    // A network that does not cancel it: the message does.
+    const live = (event: LiveEvent) =>
+      s.send(Message.ReceivedLive({ accountId: 'a', events: [event] }))
+    live(LiveEvent.Activity(activity('a:2', 'user:7', 'Ann', 'Typing')))
+    expect(expiries()).toHaveLength(1)
+    const sender = { id: 'user:7', name: 'Ann' }
+    const line = { mine: false, text: 'here it is', time: '10:00', sender }
+    live(LiveEvent.NewLine({ chatId: 'a:2', line }))
     expect(expiries()).toEqual([])
   }).pipe(Effect.scoped, Effect.runSync)
 })
