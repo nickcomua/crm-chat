@@ -3,7 +3,7 @@ import * as Option from 'effect/Option'
 import { UiStruct } from 'effect/ui'
 import { HtmlLocator, HtmlScene } from 'effect/ui/html/testing'
 import { Story } from 'effect/ui/testing'
-import { expect, test } from 'vitest'
+import { expect, test, vi } from 'vitest'
 
 import type { ChatLine, Media } from './chatFace'
 import { EmojiField } from './emojiField'
@@ -16,6 +16,7 @@ import {
   awaitsNews,
   initialSpeech,
   isSpoken,
+  languageName,
   listedLanguages,
   otherLanguages,
   recogniserFor,
@@ -151,6 +152,18 @@ test('the languages here come first, and a search finds by name', () => {
   expect(found.map(each => each.language)).toEqual(['de'])
   expect(variantName('uz-Cyrl')).toBe('Cyrillic')
   expect(variantName('sr_latn')).toBe('Latin')
+})
+
+test('a language the browser has no name for has the one here', () => {
+  // Android's WebView gives the code of Odia and nine others back.
+  const names = vi
+    .spyOn(Intl.DisplayNames.prototype, 'of')
+    .mockImplementation(code => code)
+  expect(languageName('or')).toBe('Odia')
+  expect(languageName('be')).toBe('Belarusian')
+  expect(languageName('xx')).toBe('xx')
+  names.mockRestore()
+  expect(languageName('uk')).toBe('Ukrainian')
 })
 
 test('a tap reads a message, a second hides the text, nothing is asked twice', () => {
