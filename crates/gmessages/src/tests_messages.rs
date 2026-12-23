@@ -50,6 +50,10 @@ async fn a_failed_message_says_why_and_goes_again_as_what_it_was() {
     one(&setup, "m2", |m| m.sending.is_some()).await;
     let refused = again.resend("a", "a:7", &["m2".to_owned()]).await;
     assert!(refused.unwrap_err().to_string().contains("Allow SMS"));
+    one(&setup, "m2", |m| {
+        matches!(m.sending, Some(Sending::Failed { retry: true, .. }))
+    })
+    .await;
     assert_eq!(setup.fake.asked::<wire::Resend>(Action::Resend).len(), 1);
     assert!(setup.fake.carried().is_empty());
 
