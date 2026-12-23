@@ -159,6 +159,13 @@ pub async fn has_status(w: &mut World, a: Args) -> Result<()> {
 
 pub async fn writes_note(w: &mut World, a: Args) -> Result<()> {
     let b = known_b(w).await?;
+    if !a.text(0).is_empty() {
+        let before = notes(w)?.person_note(&w.aid, &b.user).await?;
+        ensure!(
+            before.is_empty(),
+            "A has a note on B already; the scenario would lose it"
+        );
+    }
     notes(w)?
         .set_person_note(&w.aid, &b.user, a.text(0))
         .await?;

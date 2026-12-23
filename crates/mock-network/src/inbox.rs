@@ -9,7 +9,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use async_trait::async_trait;
-use crm_chat_core::{NotedMessage, NotedPage, PlannedEvent};
+use crm_chat_core::{LiveEvent, NotedMessage, NotedPage, PlannedEvent};
 use crm_chat_network::{
     Error, GroupEvents, KeptMessages, MentionsInbox, OwnNames, PersonNotes, Result,
 };
@@ -201,7 +201,18 @@ impl PersonNotes for MockNetwork {
     async fn set_person_note(&self, id: &str, user: &str, text: &str) -> Result<()> {
         self.write(|state| {
             Self::signed_in(state, id)?;
-            state.world.found.notes.insert(user.into(), text.into());
+            let notes = &mut state.world.found.notes;
+            match text.trim() {
+                "" => notes.remove(user),
+                text => notes.insert(user.into(), text.into()),
+            };
+            // The account's other devices hear of it.
+            state.tell_a(|_, account| {
+                (account == id).then(|| LiveEvent::PersonNote {
+                    user: user.into(),
+                    text: text.trim().into(),
+                })
+            });
             Ok(())
         })
     }

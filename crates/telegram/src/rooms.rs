@@ -33,6 +33,9 @@ struct Kept {
     online: HashMap<(i32, i64), i32>,
     /// Where "All chats" is among the folders.
     main_list: HashMap<i32, i32>,
+    /// The notes on people that were asked for, by the client and the user;
+    /// `None` while the answer is awaited.
+    notes: HashMap<(i32, i64), Option<String>>,
 }
 
 fn badge_of(status: Option<&types::VerificationStatus>, premium: bool) -> Option<Badge> {
@@ -62,6 +65,32 @@ impl Told {
     fn main_list(&self, client_id: i32) -> i32 {
         let kept = self.0.lock().expect("told");
         kept.main_list.get(&client_id).copied().unwrap_or(0)
+    }
+
+    /// A note is asked for: what TDLib tells of it from now on counts.
+    pub(crate) fn asks_note(&self, client_id: i32, user: i64) {
+        let mut kept = self.0.lock().expect("told");
+        kept.notes.insert((client_id, user), None);
+    }
+
+    /// The answer came. What TDLib told meanwhile is newer than it.
+    pub(crate) fn note_answered(&self, client_id: i32, user: i64, answer: String) -> String {
+        let mut kept = self.0.lock().expect("told");
+        let note = kept.notes.entry((client_id, user)).or_default();
+        note.get_or_insert(answer).clone()
+    }
+
+    /// TDLib told of a person's full info: whether the note in it is another
+    /// one than was read. Nobody waits for the notes nobody read.
+    pub(crate) fn note_told(&self, client_id: i32, user: i64, text: &str) -> bool {
+        let mut kept = self.0.lock().expect("told");
+        match kept.notes.get_mut(&(client_id, user)) {
+            Some(note) if note.as_deref() != Some(text) => {
+                *note = Some(text.to_owned());
+                true
+            }
+            _ => false,
+        }
     }
 
     fn mark(&self, id: i64, badge: Option<Badge>) {
@@ -933,17 +962,6 @@ impl Client {
         })
     }
 
-    pub async fn set_note(&self, id: &str, chat_id: &str, text: &str) -> Result<(), String> {
-        let (client_id, chat) = self.chat_of(id, chat_id).await?;
-        let note = types::FormattedText {
-            text: text.to_owned(),
-            entities: Vec::new(),
-        };
-        functions::set_user_note(other_in(&chat)?, note, client_id)
-            .await
-            .map_err(public_error)
-    }
-
     pub async fn order_pinned(
         &self,
         id: &str,
@@ -1067,6 +1085,25 @@ fn other_in(chat: &types::Chat) -> Result<i64, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// TDLib answers from what it kept and asks Telegram behind it.
+    #[test]
+    fn an_old_note_is_set_right() {
+        let told = Told::default();
+        // Nobody read it.
+        assert!(!told.note_told(1, 20, "new"));
+        told.asks_note(1, 20);
+        assert_eq!(told.note_answered(1, 20, "old".into()), "old");
+        assert!(!told.note_told(1, 20, "old"));
+        assert!(told.note_told(1, 20, ""));
+        assert!(!told.note_told(1, 20, ""));
+        // Another account's note on the same person is its own.
+        assert!(!told.note_told(2, 20, "theirs"));
+        // Told before the answer is looked at: the answer is the older one.
+        told.asks_note(1, 20);
+        assert!(told.note_told(1, 20, "newest"));
+        assert_eq!(told.note_answered(1, 20, "old".into()), "newest");
+    }
 
     #[test]
     fn a_warning_comes_before_any_other_badge() {

@@ -51,6 +51,8 @@ Feature: What A finds again, and sets for itself
     Then A's note on B reads "met at the fair"
     When A notes "" on B
     Then A's note on B reads ""
+    When A restarts the app
+    Then A's note on B reads ""
 
   @needs:forums @needs:startThreads
   Scenario: A starts a thread in a topic

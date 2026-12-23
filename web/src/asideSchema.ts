@@ -73,6 +73,8 @@ export const Aside = Schema.Union([
     user: Schema.String,
     title: Schema.String,
     text: Schema.String,
+    // As the network has it: what differs from it, the person wrote.
+    was: Schema.String,
   }),
   // The account's own name in a group.
   Schema.TaggedStruct('OwnName', {

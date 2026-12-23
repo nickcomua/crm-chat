@@ -768,11 +768,6 @@ const chatsView = (panel: RoomPanel, h: H): ReadonlyArray<Child> => [
   more(panel, h),
 ]
 
-const noteView = (panel: RoomPanel, h: H): ReadonlyArray<Child> => [
-  longText(panel, 'text', 'Only you see this note', h),
-  submit(panel, 'Save', h),
-]
-
 // Folders.
 
 const foldersView = (
@@ -1056,8 +1051,6 @@ const body = (model: Model, panel: RoomPanel, h: H): ReadonlyArray<Child> => {
     case 'common':
     case 'similar':
       return chatsView(panel, h)
-    case 'note':
-      return noteView(panel, h)
     case 'folders':
       return foldersView(model, panel, h)
     case 'folder':
@@ -1193,11 +1186,6 @@ export const profileRooms = (model: Model, chat: Chat, h: H) => {
       chat.kind === 'Channel' && offers('related'),
     ],
     [
-      'note',
-      (info?.note ?? '') === '' ? 'Add a note' : 'Change the note',
-      chat.kind === 'Dialog' && offers('related'),
-    ],
-    [
       'clear',
       viewTitle.clear,
       offers('clearHistory') &&
@@ -1224,16 +1212,13 @@ export const profileRooms = (model: Model, chat: Chat, h: H) => {
         )
 }
 
-/** A person's birthday and this account's note, for the profile's facts. */
+/** A person's birthday, for the profile's facts. */
 export const personFacts = (
   model: Model,
   chatId: string,
 ): ReadonlyArray<readonly [string, string]> => {
   const info = model.chatInfos[chatId]
-  return [
-    ['Birthday', birthdayLabel(info?.birthday)],
-    ['Note, only you see it', info?.note ?? ''],
-  ]
+  return [['Birthday', birthdayLabel(info?.birthday)]]
 }
 
 const badgeLook: Readonly<Record<Badge, readonly [string, string, string]>> = {
