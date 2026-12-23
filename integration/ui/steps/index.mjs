@@ -14,8 +14,10 @@ import { chatListSteps } from './chat-list.mjs'
 import { chatViewSteps } from './chat-view.mjs'
 import { contactSteps } from './contacts.mjs'
 import { extrasSteps } from './extras.mjs'
-import { firstLogin } from './first-login.mjs'
+import { firstLogin, pairCodeSteps } from './first-login.mjs'
 import { googleMessages } from './google-messages.mjs'
+import { communitySteps } from './communities.mjs'
+import { quickReplySteps } from './quick-replies.mjs'
 import { foundSteps } from './found.mjs'
 import { heavySteps } from './heavy.mjs'
 import { laterSteps } from './later.mjs'
@@ -32,6 +34,7 @@ import { sharing } from './sharing.mjs'
 import { noticeSteps } from './notices.mjs'
 import { shortcutSteps } from './shortcuts.mjs'
 import { speechSteps, speechUi } from './speech.mjs'
+import { ownStories, ownStoriesUi } from './own-stories.mjs'
 import { stories } from './stories.mjs'
 import { uiOnly } from './ui-only.mjs'
 
@@ -91,8 +94,8 @@ const make = (sentence, run, origin) => ({
 
 /** Every binding, shared first. */
 export const bindings = [
-  ...[...shared, ...stories, ...ownPhotoSteps, ...bioSteps, ...settingsSteps, ...rightsSteps, ...chatViewSteps, ...foundSteps, ...roomSteps, ...sendingSteps, ...serviceLineSteps, ...speechSteps].map(([sentence, run]) => make(sentence, run, 'shared')),
-  ...[...uiOnly, ...bioUiSteps, ...serviceLineUiSteps, ...roomUiSteps, ...settingsUiSteps, ...ownAppSteps, ...laterSteps, ...extrasSteps, ...offersSteps, ...contactSteps, ...sharing, ...googleMessages, ...carrier, ...sims, ...firstLogin, ...pasting, ...heavySteps, ...chatListSteps, ...shortcutSteps, ...noticeSteps, ...speechUi, ...editorSteps].map(([sentence, run]) => make(sentence, run, 'ui-only')),
+  ...[...shared, ...stories, ...ownStories, ...ownPhotoSteps, ...bioSteps, ...settingsSteps, ...rightsSteps, ...chatViewSteps, ...foundSteps, ...communitySteps, ...quickReplySteps, ...roomSteps, ...sendingSteps, ...serviceLineSteps, ...speechSteps, ...pairCodeSteps].map(([sentence, run]) => make(sentence, run, 'shared')),
+  ...[...uiOnly, ...ownStoriesUi, ...bioUiSteps, ...serviceLineUiSteps, ...roomUiSteps, ...settingsUiSteps, ...ownAppSteps, ...laterSteps, ...extrasSteps, ...offersSteps, ...contactSteps, ...sharing, ...googleMessages, ...carrier, ...sims, ...firstLogin, ...pasting, ...heavySteps, ...chatListSteps, ...shortcutSteps, ...noticeSteps, ...speechUi, ...editorSteps].map(([sentence, run]) => make(sentence, run, 'ui-only')),
 ]
 
 /** The bindings a step's text matches. */

@@ -82,10 +82,38 @@ pub(crate) struct Live {
 struct Login {
     /// The current QR code's text.
     link: Option<String>,
+    /// Linked by a code typed on the phone, not by the QR code, which
+    /// WhatsApp sends all the same.
+    by_code: bool,
+    /// That code, once WhatsApp gave it.
+    code: Option<String>,
     /// WhatsApp gave out its last QR code: new ones need a reconnect.
     expired: bool,
     linked: bool,
     failed: Option<String>,
+}
+
+impl Login {
+    /// The code the person needs now, the one to scan or the one to type.
+    fn shown(&self, id: &str) -> Option<core::AuthStep> {
+        let id = id.to_owned();
+        if self.by_code {
+            let code = self.code.clone()?;
+            return Some(core::AuthStep::PairCode { id, code });
+        }
+        let link = self.link.clone()?;
+        Some(core::AuthStep::Qr { id, link })
+    }
+}
+
+/// A phone number as WhatsApp links by it: its digits alone, the country's
+/// code first.
+fn whole_number(phone: &str) -> Result<String, String> {
+    let digits: String = phone.chars().filter(char::is_ascii_digit).collect();
+    if !(8..=15).contains(&digits.len()) || digits.starts_with('0') {
+        return Err("Enter the whole phone number, with the country's code".into());
+    }
+    Ok(digits)
 }
 
 fn lock<T>(mutex: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
@@ -156,9 +184,11 @@ fn voice_samples(packed: &str) -> Vec<u8> {
 }
 
 /// What a message has besides text and media.
-fn extras_of(starred: bool) -> Option<Box<core::Extras>> {
+fn extras_of(message: &model::Message) -> Option<Box<core::Extras>> {
     core::Extras {
-        starred,
+        starred: message.starred,
+        card: message.about.clone(),
+        buttons: message.buttons.clone(),
         ..core::Extras::default()
     }
     .found()
@@ -249,7 +279,7 @@ pub(crate) fn preview(account: &str, chat: &model::Chat) -> core::ChatPreview {
         archived: chat.archived,
         order,
         muted: chat.muted,
-        folders: Vec::new(),
+        folders: chat.folders.clone(),
         marked_unread: chat.marked_unread,
         read_outbox: chat.read_outbox.to_string(),
         auto_delete: i32::try_from(chat.auto_delete).unwrap_or(i32::MAX),
@@ -261,9 +291,7 @@ pub(crate) fn preview(account: &str, chat: &model::Chat) -> core::ChatPreview {
         carriage: None,
         read_inbox: String::new(),
         reactions: 0,
-        closed: chat
-            .closed
-            .or((chat.kind == model::ChatKind::Channel).then_some(core::Closed::AdminsOnly)),
+        closed: chat.closed,
         badge: None,
         sim: None,
     }
@@ -275,7 +303,7 @@ pub(crate) fn account_of(id: &str, whatsapp: &WhatsApp) -> Option<core::Account>
         .chats()
         .unwrap_or_default()
         .into_iter()
-        .filter(|chat| !chat.is_community)
+        .filter(model::Chat::listed)
         .map(|chat| core::Chat {
             id: namespaced(id, &chat.id),
             title: chat.title,
@@ -295,6 +323,34 @@ pub(crate) fn account_of(id: &str, whatsapp: &WhatsApp) -> Option<core::Account>
         network: core::Network::WhatsApp,
         chats,
     })
+}
+
+fn sticker_item(sticker: crate::stickers::Listed, set: &str) -> Option<core::StickerItem> {
+    Some(core::StickerItem {
+        file_id: i32::try_from(sticker.file_id).ok()?,
+        thumb_file_id: None,
+        emoji: sticker.emoji,
+        name: String::new(),
+        mime: sticker.mime,
+        width: i32::try_from(sticker.width).unwrap_or(512),
+        height: i32::try_from(sticker.height).unwrap_or(512),
+        set_id: set.to_owned(),
+    })
+}
+
+fn sticker_pack(pack: crate::packs::Pack) -> core::StickerPack {
+    let item = |sticker| sticker_item(sticker, &pack.id);
+    core::StickerPack {
+        count: i32::try_from(pack.count).unwrap_or(i32::MAX),
+        cover: pack.cover.and_then(item),
+        stickers: pack.stickers.into_iter().filter_map(item).collect(),
+        title: pack.title,
+        official: !pack.name.is_empty(),
+        name: pack.name,
+        installed: pack.added,
+        archived: false,
+        id: pack.id.clone(),
+    }
 }
 
 /// Whether an event may change what the notifications show (`news`): not
@@ -393,7 +449,7 @@ impl Live {
                         .map(|&sample| scaled(sample, 100, 31))
                         .collect(),
                     destroyed: false,
-                    set_id: None,
+                    set_id: media.set.clone(),
                     listened: message.receipt == model::Receipt::Played,
                 })
             }
@@ -433,7 +489,7 @@ impl Live {
             entities: message.entities.clone(),
             service: message.service.clone(),
             pinned: message.pinned,
-            extras: extras_of(message.starred),
+            extras: extras_of(message),
             outgoing: message.outgoing,
             date: clamp(message.date),
             media,
@@ -454,6 +510,9 @@ impl Live {
             edited: message.edited,
             earlier: message.earlier.clone(),
             reactions: reactions(&message.reactions),
+            views: message
+                .views
+                .map(|views| i32::try_from(views).unwrap_or(i32::MAX)),
             poll: message.poll.clone(),
             location: message.location.clone(),
             link_preview,
@@ -468,7 +527,7 @@ impl Live {
 
     fn preview_of(&self, chat_id: &str) -> Option<core::LiveEvent> {
         let chat = self.whatsapp.chat(chat_id).ok()?;
-        (!chat.is_community).then(|| core::LiveEvent::Preview {
+        chat.listed().then(|| core::LiveEvent::Preview {
             preview: preview(&self.id, &chat),
         })
     }
@@ -487,7 +546,7 @@ impl Live {
                     LoginStep::QrExpired => login.expired = true,
                     LoginStep::LoggedIn { .. } => login.linked = true,
                     LoginStep::Failed { error } => login.failed = Some(error),
-                    LoginStep::PairCode { .. } => {}
+                    LoginStep::PairCode { code, .. } => login.code = Some(code),
                 }
                 Vec::new()
             }
@@ -531,6 +590,21 @@ impl Live {
                     Vec::new()
                 }
             },
+            Update::Media { message } => match self.message(&message) {
+                Ok(page) => vec![core::LiveEvent::Edited {
+                    chat_id: namespaced(id, &message.chat_id),
+                    message_id: message.id,
+                    text: message.text,
+                    entities: message.entities,
+                    media: page.media,
+                    poll: None,
+                    link_preview: None,
+                }],
+                Err(error) => {
+                    log::warn!("whatsapp page: {error}");
+                    Vec::new()
+                }
+            },
             Update::Edited {
                 chat_id,
                 message_id,
@@ -557,14 +631,10 @@ impl Live {
                 message_id,
                 pinned,
             }],
-            Update::Starred {
-                chat_id,
-                message_id,
-                starred,
-            } => vec![core::LiveEvent::Extras {
-                chat_id: namespaced(id, &chat_id),
-                message_id,
-                extras: extras_of(starred),
+            Update::Extras { message } => vec![core::LiveEvent::Extras {
+                chat_id: namespaced(id, &message.chat_id),
+                extras: extras_of(&message),
+                message_id: message.id,
             }],
             Update::Poll {
                 chat_id,
@@ -636,6 +706,15 @@ impl Live {
                 reactions: reactions(&list),
                 comments: None,
             }],
+            Update::Views {
+                chat_id,
+                message_id,
+                views,
+            } => vec![core::LiveEvent::Views {
+                chat_id: namespaced(id, &chat_id),
+                message_id,
+                views: i32::try_from(views).unwrap_or(i32::MAX),
+            }],
             // Ticks follow the chat's `readOutbox`; the other side playing a
             // voice message shows on the message itself.
             Update::Receipt {
@@ -654,15 +733,16 @@ impl Live {
                 message_ids,
             } => opened(id, &chat_id, message_ids).collect(),
             Update::Chat { chat } => {
-                if chat.is_community {
-                    Vec::new()
-                } else {
+                if chat.listed() {
                     vec![core::LiveEvent::Preview {
                         preview: preview(id, &chat),
                     }]
+                } else {
+                    Vec::new()
                 }
             }
             Update::ChatRemoved { .. } => Vec::new(),
+            Update::Folders { folders } => vec![core::LiveEvent::Folders { folders }],
             // A history chunk may touch any chat: every row again.
             Update::Progress {
                 file_id,
@@ -684,7 +764,7 @@ impl Live {
                 .chats()
                 .unwrap_or_default()
                 .iter()
-                .filter(|chat| !chat.is_community)
+                .filter(|chat| chat.listed())
                 .map(|chat| core::LiveEvent::Preview {
                     preview: preview(id, chat),
                 })
@@ -808,12 +888,16 @@ impl Accounts {
     /// Opens an account's client (connecting it) and starts passing its
     /// updates on.
     pub(crate) async fn start(&self, id: &str) -> Result<Arc<Live>, String> {
+        self.start_with(id, Options::default()).await
+    }
+
+    async fn start_with(&self, id: &str, options: Options) -> Result<Arc<Live>, String> {
         valid_id(id)?;
         let mut open = self.open.lock().await;
         if let Some(live) = open.get(id) {
             return Ok(live.clone());
         }
-        let (whatsapp, updates) = WhatsApp::open(self.dir(id), Options::default())
+        let (whatsapp, updates) = WhatsApp::open(self.dir(id), options)
             .await
             .map_err(|error| error.to_string())?;
         whatsapp
@@ -877,13 +961,33 @@ impl Accounts {
     /// with the phone (Settings → Linked devices → Link a device).
     pub async fn begin_login(&self, id: &str) -> Result<core::AuthStep, String> {
         let live = self.start(id).await?;
+        self.first_step(&live).await
+    }
+
+    /// The same with a code the person types on the phone with the number
+    /// `phone` (Linked devices → Link with phone number instead): WhatsApp
+    /// tells that phone to ask for it.
+    pub async fn begin_login_by_code(
+        &self,
+        id: &str,
+        phone: &str,
+    ) -> Result<core::AuthStep, String> {
+        let options = Options {
+            pair_phone: Some(whole_number(phone)?),
+        };
+        let live = self.start_with(id, options).await?;
+        lock(&live.login).by_code = true;
+        self.first_step(&live).await
+    }
+
+    async fn first_step(&self, live: &Live) -> Result<core::AuthStep, String> {
         let deadline = tokio::time::Instant::now() + FIRST_QR_WAIT;
         loop {
-            if let Some(step) = self.login_step(&live)? {
+            if let Some(step) = self.login_step(live)? {
                 return Ok(step);
             }
             if tokio::time::Instant::now() >= deadline {
-                return Err("WhatsApp sent no QR code".into());
+                return Err("WhatsApp sent no code".into());
             }
             tokio::time::sleep(Duration::from_millis(100)).await;
         }
@@ -907,11 +1011,11 @@ impl Accounts {
                 renewed.insert(id.to_owned(), account);
                 return crate::renewal::authorized(&live);
             }
-            let link = lock(&live.login).link.clone().unwrap_or_default();
-            return Ok(core::AuthStep::Qr {
+            let login = lock(&live.login);
+            return Ok(login.shown(id).unwrap_or_else(|| core::AuthStep::Qr {
                 id: id.to_owned(),
-                link,
-            });
+                link: String::new(),
+            }));
         }
         drop(renewed);
         let expired = std::mem::take(&mut lock(&live.login).expired);
@@ -926,7 +1030,7 @@ impl Accounts {
             });
         }
         self.login_step(&live)?
-            .ok_or_else(|| "WhatsApp sent no QR code".to_owned())
+            .ok_or_else(|| "WhatsApp sent no code".to_owned())
     }
 
     fn login_step(&self, live: &Live) -> Result<Option<core::AuthStep>, String> {
@@ -939,10 +1043,7 @@ impl Accounts {
             return Ok(account_of(&live.id, &live.whatsapp)
                 .map(|account| core::AuthStep::Authorized { account }));
         }
-        Ok(login.link.as_ref().map(|link| core::AuthStep::Qr {
-            id: live.id.clone(),
-            link: link.clone(),
-        }))
+        Ok(login.shown(&live.id))
     }
 
     /// Unlinks the account from the phone (or gives up linking it) and
@@ -1073,7 +1174,7 @@ impl Accounts {
             .chats()
             .map_err(|error| error.to_string())?
             .iter()
-            .filter(|chat| !chat.is_community)
+            .filter(|chat| chat.listed())
             .map(|chat| preview(id, chat))
             .collect())
     }
@@ -1088,6 +1189,9 @@ impl Accounts {
     ) -> Result<Vec<core::Message>, String> {
         let live = self.live(id).await?;
         let chat = local(id, chat_id)?;
+        if before.is_none() && crate::channels::is(chat) {
+            live.whatsapp.open_channel(chat).await;
+        }
         let limit = if before.is_some() {
             OLDER_PAGE
         } else {
@@ -1157,6 +1261,11 @@ impl Accounts {
             let text = live.whatsapp.notice();
             if !text.is_empty() {
                 events.push(core::LiveEvent::Trouble { text, page: None });
+            }
+            let folders = live.whatsapp.folders();
+            let folders = folders.map_err(|error| error.to_string())?;
+            if !folders.is_empty() {
+                events.push(core::LiveEvent::Folders { folders });
             }
             events.append(&mut lock(&live.events));
             return Ok(events);
@@ -1592,18 +1701,7 @@ impl Accounts {
         };
         let stickers: Vec<core::StickerItem> = listed
             .into_iter()
-            .filter_map(|sticker| {
-                Some(core::StickerItem {
-                    file_id: i32::try_from(sticker.file_id).ok()?,
-                    thumb_file_id: None,
-                    emoji: String::new(),
-                    name: String::new(),
-                    mime: sticker.mime,
-                    width: i32::try_from(sticker.width).unwrap_or(512),
-                    height: i32::try_from(sticker.height).unwrap_or(512),
-                    set_id: set.to_owned(),
-                })
-            })
+            .filter_map(|sticker| sticker_item(sticker, set))
             .collect();
         Ok(core::StickerPack {
             id: set.to_owned(),
@@ -1616,6 +1714,39 @@ impl Accounts {
             cover: stickers.first().cloned(),
             stickers,
         })
+    }
+
+    /// The sticker packs added on this device.
+    pub async fn added_packs(&self, id: &str) -> Result<Vec<core::StickerPack>, String> {
+        let live = self.live(id).await?;
+        let packs = live.whatsapp.added_packs();
+        let packs = packs.map_err(|error| error.to_string())?;
+        Ok(packs.into_iter().map(sticker_pack).collect())
+    }
+
+    /// A pack by its id, or by its name.
+    pub async fn open_pack(
+        &self,
+        id: &str,
+        set: &str,
+        by_name: bool,
+    ) -> Result<core::StickerPack, String> {
+        let live = self.live(id).await?;
+        let pack = if by_name {
+            live.whatsapp.pack_named(set).await
+        } else {
+            live.whatsapp.pack(set).await
+        };
+        pack.map(sticker_pack).map_err(|error| error.to_string())
+    }
+
+    /// Adds a pack to this device's, or takes it off them.
+    pub async fn set_pack_added(&self, id: &str, set: &str, added: bool) -> Result<(), String> {
+        let live = self.live(id).await?;
+        live.whatsapp
+            .set_pack_added(set, added, &self.dir(id).join(FILES))
+            .await
+            .map_err(|error| error.to_string())
     }
 
     /// Deletes messages, for everyone with `revoke`.
@@ -1816,38 +1947,9 @@ impl Accounts {
         };
         let live = self.live(id).await?;
         let chat = local(id, chat_id)?;
-        let staged = self
-            .dir(id)
-            .join(PARTS)
-            .join(format!("send-{}", fresh_part_name()));
-        tokio::fs::create_dir_all(&staged)
-            .await
-            .map_err(|error| error.to_string())?;
-        // The file under its own name, so a document keeps it.
-        let name = {
-            let name = std::path::Path::new(&upload.name)
-                .file_name()
-                .map(|name| name.to_string_lossy().into_owned())
-                .unwrap_or_default();
-            if name.is_empty() || name.starts_with('.') {
-                "file".to_owned()
-            } else {
-                name
-            }
-        };
-        let path = staged.join(&name);
+        let staged = self.staging(id);
         let result = async {
-            match &upload.part {
-                Some(part) => tokio::fs::rename(part_path(&self.dir(id), part)?, &path)
-                    .await
-                    .map_err(|error| error.to_string())?,
-                None => {
-                    let bytes = base64_decode(&upload.data).ok_or("FILE_INVALID")?;
-                    tokio::fs::write(&path, bytes)
-                        .await
-                        .map_err(|error| error.to_string())?;
-                }
-            }
+            let path = self.stage(id, &upload, &staged).await?;
             let reply = upload.reply_to.as_deref();
             let known = |number: i32| u32::try_from(number).unwrap_or(0);
             let still = upload.thumbnail.as_ref();
@@ -1924,21 +2026,93 @@ impl Accounts {
             live.message(&sent)
         }
         .await;
-        let _ = tokio::fs::remove_dir_all(&staged).await;
-        if result.is_err() {
-            if let Some(part) = &upload.part {
-                if let Ok(path) = part_path(&self.dir(id), part) {
-                    let _ = tokio::fs::remove_file(path).await;
-                }
+        self.unstage(id, &upload, &staged, result.is_err()).await;
+        result
+    }
+
+    /// A folder of its own for one file on its way out.
+    pub(crate) fn staging(&self, id: &str) -> std::path::PathBuf {
+        self.dir(id)
+            .join(PARTS)
+            .join(format!("send-{}", fresh_part_name()))
+    }
+
+    /// Puts an upload's file in `staged`, under its own name, so a document
+    /// keeps it.
+    pub(crate) async fn stage(
+        &self,
+        id: &str,
+        upload: &core::Upload,
+        staged: &std::path::Path,
+    ) -> Result<std::path::PathBuf, String> {
+        tokio::fs::create_dir_all(staged)
+            .await
+            .map_err(|error| error.to_string())?;
+        let name = std::path::Path::new(&upload.name)
+            .file_name()
+            .map(|name| name.to_string_lossy().into_owned())
+            .filter(|name| !name.is_empty() && !name.starts_with('.'))
+            .unwrap_or_else(|| "file".to_owned());
+        let path = staged.join(name);
+        match &upload.part {
+            Some(part) => tokio::fs::rename(part_path(&self.dir(id), part)?, &path)
+                .await
+                .map_err(|error| error.to_string())?,
+            None => {
+                let bytes = base64_decode(&upload.data).ok_or("FILE_INVALID")?;
+                tokio::fs::write(&path, bytes)
+                    .await
+                    .map_err(|error| error.to_string())?;
             }
         }
-        result
+        Ok(path)
+    }
+
+    /// Removes what [`stage`](Self::stage) made; the page's part too when
+    /// the send failed before it was taken.
+    pub(crate) async fn unstage(
+        &self,
+        id: &str,
+        upload: &core::Upload,
+        staged: &std::path::Path,
+        failed: bool,
+    ) {
+        let _ = tokio::fs::remove_dir_all(staged).await;
+        if let Some(part) = upload.part.as_ref().filter(|_| failed) {
+            if let Ok(path) = part_path(&self.dir(id), part) {
+                let _ = tokio::fs::remove_file(path).await;
+            }
+        }
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_login_shows_the_code_it_was_begun_with() {
+        assert_eq!(whole_number("+1 (555) 000-1111"), Ok("15550001111".into()));
+        for wrong in ["", "+", "0555 000 1111", "5551", "+1234567890123456"] {
+            assert!(whole_number(wrong).is_err(), "{wrong}");
+        }
+        let mut login = Login {
+            link: Some("2@ref".into()),
+            ..Login::default()
+        };
+        assert!(matches!(
+            login.shown("n"),
+            Some(core::AuthStep::Qr { link, .. }) if link == "2@ref"
+        ));
+        // WhatsApp's QR codes come all the same, and are not shown.
+        login.by_code = true;
+        assert_eq!(login.shown("n"), None);
+        login.code = Some("ABCD2345".into());
+        assert!(matches!(
+            login.shown("n"),
+            Some(core::AuthStep::PairCode { code, .. }) if code == "ABCD2345"
+        ));
+    }
 
     #[test]
     fn ids_and_chat_names() {
@@ -1961,6 +2135,7 @@ mod tests {
         let chat = model::Chat {
             photo: Some(7),
             closed: None,
+            folders: Vec::new(),
             mentions: 0,
             auto_delete: 0,
             id: "15552223333@s.whatsapp.net".into(),
@@ -1976,7 +2151,7 @@ mod tests {
             archived: false,
             muted: false,
             community: None,
-            is_community: false,
+            hidden: false,
             draft: "soon".into(),
             read_outbox: 1_699_999_000,
             receipt: model::Receipt::Delivered,
@@ -2026,6 +2201,7 @@ mod tests {
             thumbnail: None,
             waveform: vec![0, 50, 100],
             view_once: false,
+            set: None,
         });
         let shown = live.message(&message).expect("shown");
         assert_eq!(shown.media.expect("media").waveform, [0, 16, 31]);

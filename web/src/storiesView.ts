@@ -16,12 +16,20 @@ import { Mount, type View } from 'effect/ui'
 import type { Html } from 'effect/ui/html'
 
 import { type ChatLine, durationLabel, fileKey, markFor } from './chatFace'
-import { closeIcon, nextIcon, pauseIcon, playIcon, previousIcon } from './icons'
+import {
+  closeIcon,
+  nextIcon,
+  pauseIcon,
+  playIcon,
+  plusIcon,
+  previousIcon,
+} from './icons'
 import type { Model } from './main'
 import { Message } from './message'
+import { storyAccounts } from './ownStories'
 import { emojiText } from './richText'
 import { SIDE_SCROLL } from './sideScroll'
-import { type StoryAuthor, type StoryItem, watched } from './storySchema'
+import { type StoryAuthor, type StoryItem, isOwn, watched } from './storySchema'
 
 /** A file of an account's, once it is here. */
 const fileUrl = (
@@ -69,9 +77,30 @@ const personFace = (
     )
 }
 
+/** The row's first circle: a story of one's own. */
+const addStory = (h: Html.H<Message>) =>
+  h.button
+    .key('add')
+    .class(
+      'tg-story-add flex w-[4.25rem] shrink-0 cursor-pointer flex-col items-center gap-1 border-0 bg-transparent p-0 text-tg-text',
+    )
+    .attrs({ type: 'button', 'aria-label': 'Add a story' })
+    .on('click', Message.ClickedAddStory())
+    .children(
+      h.span
+        .class(
+          'flex size-[3.6rem] items-center justify-center rounded-full border-[2.5px] border-dashed border-tg-border text-tg-primary',
+        )
+        .children(plusIcon(h)),
+      h.span
+        .class('w-full truncate text-center text-[12px]')
+        .children('Add a story'),
+    )
+
 /**
- * The row of people with stories, every account's together, the newest
- * first. A circle watched on this device is grey.
+ * The row of people with stories, every account's together, one's own first,
+ * then the newest. A circle watched on this device is grey. Without any the
+ * row is not there: "Add a story" is in the main menu too.
  */
 export const storyRow = (model: Model, h: Html.H<Message>) => {
   const authors = model.stories.authors
@@ -84,6 +113,7 @@ export const storyRow = (model: Model, h: Html.H<Message>) => {
     )
     .attrs({ role: 'group', 'aria-label': 'Stories' })
     .children(
+      storyAccounts(model).length > 0 ? addStory(h) : null,
       ...authors.map(author => {
         const seen = watched(model.stories, author)
         return h.button
@@ -93,7 +123,9 @@ export const storyRow = (model: Model, h: Html.H<Message>) => {
           )
           .attrs({
             type: 'button',
-            'aria-label': `Stories of ${author.person.name}`,
+            'aria-label': isOwn(author)
+              ? 'Your stories'
+              : `Stories of ${author.person.name}`,
             'data-seen': seen ? 'true' : 'false',
           })
           .on(
@@ -115,7 +147,12 @@ export const storyRow = (model: Model, h: Html.H<Message>) => {
               ),
             h.span
               .class('w-full truncate text-center text-[12px]')
-              .children(...emojiText(author.person.name, h)),
+              .children(
+                ...emojiText(
+                  isOwn(author) ? 'Your stories' : author.person.name,
+                  h,
+                ),
+              ),
           )
       }),
     )
@@ -272,6 +309,41 @@ const storyContent = (
           })
 }
 
+/** Under a story of one's own: who saw it, and taking it down. */
+const ownBar = (story: StoryItem, busy: boolean, h: Html.H<Message>) => {
+  const seen = story.viewers
+  const names = seen?.names ?? []
+  return h.div
+    .class('z-2 flex shrink-0 items-center gap-2 px-4 py-2 text-[14px]')
+    .children(
+      h.span
+        .class('tg-story-viewers min-w-0 flex-1 truncate')
+        .attr('title', names.join(', '))
+        .children(
+          ...emojiText(
+            seen === undefined
+              ? ''
+              : seen.refusal !== ''
+                ? seen.refusal
+                : names.length === 0
+                  ? 'Nobody saw it yet'
+                  : `Seen by ${names.length}: ${names.join(', ')}`,
+            h,
+          ),
+        ),
+      story.canDelete === true
+        ? h.button
+            .class(
+              'cursor-pointer rounded-full border-0 bg-white/15 px-4 py-2 text-[14px] font-medium text-white disabled:opacity-50',
+            )
+            .attrs({ type: 'button', 'aria-label': 'Delete story' })
+            .disabled(busy)
+            .on('click', Message.ClickedDeleteStory())
+            .children('Delete')
+        : null,
+    )
+}
+
 /** The full-screen story viewer, while it is open. */
 export const storyViewer = (model: Model, h: Html.H<Message>) => {
   const viewer = Option.getOrUndefined(model.stories.viewer)
@@ -284,7 +356,12 @@ export const storyViewer = (model: Model, h: Html.H<Message>) => {
       known.accountId === place?.accountId && known.person.user === place.user,
   )
   const story = viewer.stories[viewer.index]
-  const name = author?.person.name ?? ''
+  const name =
+    author === undefined
+      ? ''
+      : isOwn(author)
+        ? 'Your stories'
+        : author.person.name
   return h.div
     .class(
       'tg-story-viewer fixed inset-0 z-100 flex items-center justify-center bg-[rgba(0,0,0,0.94)] text-white',
@@ -437,6 +514,7 @@ export const storyViewer = (model: Model, h: Html.H<Message>) => {
                 )
                 .attr('role', 'status')
                 .children(viewer.note),
+          story?.line.mine === true ? ownBar(story, viewer.sending, h) : null,
           story === undefined || (!story.canReply && !story.canReact)
             ? null
             : h.form
@@ -472,7 +550,7 @@ export const storyViewer = (model: Model, h: Html.H<Message>) => {
                         .children('Send')
                     : null,
                   ...(story.canReact
-                    ? REACTIONS.map(emoji =>
+                    ? (story.reactions ?? REACTIONS).map(emoji =>
                         h.button
                           .key(emoji)
                           .class(

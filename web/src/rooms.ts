@@ -32,6 +32,7 @@ import {
   JoinAsk,
   Member,
   NamedChat,
+  QuickReply,
   Role,
   type RoomAccess,
   RoomCall,
@@ -48,7 +49,7 @@ import {
   decodeFace,
   desktopFailure,
 } from './telegram'
-import { LoadTopic } from './topics'
+import { LoadTopic, baseChatId, isTopicList, topicThreadId } from './topics'
 import { MemberRight } from './writingSchema'
 
 type Step = Component.Step<Model, Message, never>
@@ -84,6 +85,7 @@ const noParts = {
   log: [],
   chats: [],
   icons: [],
+  replies: [],
   fields: {},
   picks: [],
 }
@@ -178,6 +180,10 @@ export const folderRules = (
   }
 }
 
+/** Whose rules are looked at: a topic's own, or the chat's. */
+const ruled = ({ chatId, topic }: RoomPanel): string =>
+  topic === undefined ? chatId : topicThreadId(chatId, topic)
+
 /** What a view shows, from its network; `next` for the page after. */
 const load = async (
   panel: RoomPanel,
@@ -194,6 +200,11 @@ const load = async (
         ...page,
       })
     case 'edit': {
+      const rule = await ask(EditRule, accountId, 'edit_rule', { chatId })
+      if (!rule.description && !rule.publicName) {
+        // Only its name: the network may have no profile of it to ask for.
+        return { fields: { title: panel.title, description: '', name: '' } }
+      }
       const about = await chatProfile(accountId, chatId)
       return {
         fields: {
@@ -204,7 +215,9 @@ const load = async (
       }
     }
     case 'permissions': {
-      const rules = await ask(GroupRules, accountId, 'group_rules', { chatId })
+      const rules = await ask(GroupRules, accountId, 'group_rules', {
+        chatId: ruled(panel),
+      })
       return {
         fields: {
           slow: String(rules.slow),
@@ -241,10 +254,6 @@ const load = async (
       return ask(ChatPage, accountId, 'common_groups', { chatId, ...page })
     case 'similar':
       return ask(ChatPage, accountId, 'similar_channels', { chatId })
-    case 'note':
-      return {
-        fields: { text: (await chatProfile(accountId, chatId)).note ?? '' },
-      }
     case 'folder':
       return folderFields(
         await ask(FolderRules, accountId, 'folder_rules', {
@@ -255,19 +264,28 @@ const load = async (
       return {
         icons: await ask(Schema.Array(TopicIcon), accountId, 'topic_icons'),
       }
+    case 'replies':
+      return {
+        replies: await ask(
+          Schema.Array(QuickReply),
+          accountId,
+          'quick_replies',
+        ),
+      }
     case 'member':
     case 'add':
     case 'link':
     case 'clear':
     case 'folders':
     case 'channel':
+    case 'reply':
       return {}
   }
 }
 
 /** Whether a view has nothing to ask: its form stands at once. */
 const asksNothing = (panel: RoomPanel): boolean =>
-  ['member', 'add', 'link', 'clear', 'folders', 'channel'].includes(
+  ['member', 'add', 'link', 'clear', 'folders', 'channel', 'reply'].includes(
     panel.view,
   ) ||
   (panel.view === 'folder' && panel.folder === undefined)
@@ -347,19 +365,49 @@ export const AddToRoom = Command.make(
   },
   ({ accountId, chatId, people }) =>
     Effect.tryPromise(async () => {
-      for (const personChat of people) {
-        const person = await personOfChat(accountId, personChat)
+      for (const chat of people) {
+        const person = await personOfChat(accountId, chat)
         if (person === null) {
           throw new Error('Someone picked is no person to add.')
         }
-        await accountCall(accountId, 'add_member', {
-          chatId,
-          userId: person.user,
-        })
+        try {
+          await accountCall(accountId, 'add_member', {
+            chatId,
+            userId: person.user,
+          })
+        } catch (error) {
+          return Message.RefusedRoomPerson({
+            error: desktopFailure(error),
+            person: { chat, user: person.user },
+          })
+        }
       }
+      return Message.ChangedRoom({ chatId, then: 'Back' })
     }).pipe(
       Effect.match({
-        onSuccess: () => Message.ChangedRoom({ chatId, then: 'Back' }),
+        onSuccess: said => said,
+        onFailure: error => Message.FailedRoom({ error: reason(error) }),
+      }),
+    ),
+)
+
+/** Sends one who could not be added an invite of their own. */
+export const InviteToRoom = Command.make(
+  'InviteToRoom',
+  {
+    args: {
+      accountId: Schema.String,
+      chatId: Schema.String,
+      chat: Schema.String,
+      user: Schema.String,
+    },
+  },
+  ({ accountId, chatId, chat, user }) =>
+    Effect.tryPromise(() =>
+      accountCall(accountId, 'invite_member', { chatId, userId: user }),
+    ).pipe(
+      Effect.match({
+        onSuccess: () => Message.InvitedRefused({ chat }),
         onFailure: error => Message.FailedRoom({ error: reason(error) }),
       }),
     ),
@@ -449,12 +497,16 @@ export const lookedAfter = (model: Model): string => {
     onNone: () => '',
     onSome: panel => panel.chatId,
   })
-  return inPanel !== ''
-    ? inPanel
-    : Option.match(model.profile, {
-        onNone: () => '',
-        onSome: profile => profile.chatId,
-      })
+  if (inPanel !== '') {
+    return inPanel
+  }
+  if (Option.isSome(model.profile)) {
+    return model.profile.value.chatId
+  }
+  // The rules of a forum's topics are opened from its topic list.
+  const open = Option.getOrElse(model.maybeOpenChatId, () => '')
+  const forum = baseChatId(open)
+  return isTopicList(open) && canInChat(model, forum, 'topicRules') ? forum : ''
 }
 
 /** Asks what the account may do in the chat it looks after. */
@@ -719,6 +771,7 @@ export const submission = (panel: RoomPanel): Change | undefined => {
           ...(ticksChanged
             ? [
                 call('set_refused', {
+                  chatId: ruled(panel),
                   refused: MemberRight.literals.filter(
                     right => !picks.includes(right),
                   ),
@@ -727,7 +780,12 @@ export const submission = (panel: RoomPanel): Change | undefined => {
             : []),
           // Last: a small group becomes another chat with it.
           ...(changed('slow')
-            ? [call('set_slow_mode', { seconds: Number(field('slow')) })]
+            ? [
+                call('set_slow_mode', {
+                  chatId: ruled(panel),
+                  seconds: Number(field('slow')),
+                }),
+              ]
             : []),
         ],
         then: 'Close',
@@ -770,11 +828,6 @@ export const submission = (panel: RoomPanel): Change | undefined => {
             then: 'Close',
           }
     }
-    case 'note':
-      return {
-        calls: [call('set_note', { text: field('text') })],
-        then: 'Close',
-      }
     case 'folder': {
       const rules = folderRules(panel)
       const holds =
@@ -822,6 +875,21 @@ export const submission = (panel: RoomPanel): Change | undefined => {
               ],
               then: 'Close',
             }
+    case 'reply':
+      return !/^\/?[^\s/]+$/u.test(field('shortcut')) || field('text') === ''
+        ? undefined
+        : {
+            calls: [
+              call('save_quick_reply', {
+                quickReply: {
+                  id: panel.reply?.id ?? '',
+                  shortcut: field('shortcut').replace(/^\//u, ''),
+                  text: field('text'),
+                },
+              }),
+            ],
+            then: 'Back',
+          }
     case 'members':
     case 'add':
     case 'links':
@@ -830,6 +898,7 @@ export const submission = (panel: RoomPanel): Change | undefined => {
     case 'common':
     case 'similar':
     case 'folders':
+    case 'replies':
       return undefined
   }
 }
@@ -887,6 +956,14 @@ const opening = (
         picks: [],
       }
     }
+    case 'reply':
+      return {
+        fields: {
+          shortcut: panel.reply?.shortcut ?? '',
+          text: panel.reply?.text ?? '',
+        },
+        picks: [],
+      }
     default:
       return { fields: {}, picks: [] }
   }
@@ -917,6 +994,7 @@ const show = ($: Step, next: RoomPanel): Step => {
     ...form,
     was: asCame(form),
     note: '',
+    refused: undefined,
     status: still ? 'Loaded' : 'Loading',
   }
   const shown = evolveRooms($, () => ({ panel: Option.some(panel) }))
@@ -1091,6 +1169,7 @@ export const roomUpdates = (steps: RoomSteps) => ({
             ...(view === 'member' ? { member: opened.member } : {}),
             ...(view === 'link' ? { link: opened.link } : {}),
             ...(view === 'folder' ? { folder: opened.folder } : {}),
+            ...(view === 'reply' ? { reply: opened.reply } : {}),
           })
     }
     const accountId =
@@ -1099,9 +1178,14 @@ export const roomUpdates = (steps: RoomSteps) => ({
       return $
     }
     const title =
+      (view === 'permissions'
+        ? model.topics[chatId]?.topics.find(({ id }) => id === opened.topic)
+            ?.name
+        : undefined) ??
       model.accounts
         .flatMap(account => account.chats)
-        .find(chat => chat.id === chatId)?.title ?? ''
+        .find(chat => chat.id === chatId)?.title ??
+      ''
     return show($.evolve({ menuOpen: false, headerMenuOpen: false }), {
       ...noParts,
       accountId,
@@ -1118,6 +1202,7 @@ export const roomUpdates = (steps: RoomSteps) => ({
       link: opened.link,
       folder: opened.folder,
       topic: opened.topic,
+      reply: opened.reply,
     })
   },
   LoadedRoom: (
@@ -1147,6 +1232,7 @@ export const roomUpdates = (steps: RoomSteps) => ({
       links: part.links ?? panel.links,
       asks: part.asks ?? panel.asks,
       icons: part.icons ?? panel.icons,
+      replies: part.replies ?? panel.replies,
       total: part.total ?? panel.total,
       next: part.next,
       fields,
@@ -1158,6 +1244,49 @@ export const roomUpdates = (steps: RoomSteps) => ({
     Option.isNone($.model.rooms.panel)
       ? $.evolve({ notice: error })
       : withPanel($, { status: 'Loaded', note: error }),
+  RefusedRoomPerson: (
+    $: Step,
+    { error, person }: Of<'RefusedRoomPerson'>,
+  ): Step =>
+    Option.match($.model.rooms.panel, {
+      onNone: () => $.evolve({ notice: error }),
+      onSome: panel =>
+        withPanel($, {
+          status: 'Loaded',
+          note: error,
+          refused: person,
+          // Those before them are in.
+          picks: panel.picks.slice(
+            Math.max(0, panel.picks.indexOf(person.chat)),
+          ),
+        }),
+    }),
+  ClickedInviteRefused: ($: Step): Step => {
+    const panel = Option.getOrUndefined($.model.rooms.panel)
+    return panel?.refused === undefined || panel.status !== 'Loaded'
+      ? $
+      : withPanel($, { status: 'Busy', note: '' }).run(
+          InviteToRoom.make({
+            accountId: panel.accountId,
+            chatId: panel.chatId,
+            ...panel.refused,
+          }),
+        )
+  },
+  InvitedRefused: ($: Step, { chat }: Of<'InvitedRefused'>): Step => {
+    const panel = Option.getOrUndefined($.model.rooms.panel)
+    if (panel?.refused?.chat !== chat) {
+      return $
+    }
+    const picks = panel.picks.filter(pick => pick !== chat)
+    const invited = withPanel($, {
+      status: 'Loaded',
+      note: '',
+      refused: undefined,
+      picks,
+    })
+    return picks.length === 0 ? back(invited) : invited
+  },
   ChangedRoom: (
     $: Step,
     { chatId, then, face, link, topicId }: Of<'ChangedRoom'>,
@@ -1196,7 +1325,7 @@ export const roomUpdates = (steps: RoomSteps) => ({
     }
   },
   PickedRoomAccount: ($: Step, { accountId }: Of<'PickedRoomAccount'>): Step =>
-    withPanel($, { accountId }),
+    again(withPanel($, { accountId, replies: [] })),
   EditedRoomField: ($: Step, { name, value }: Of<'EditedRoomField'>): Step =>
     Option.match($.model.rooms.panel, {
       onNone: () => $,
@@ -1241,7 +1370,7 @@ export const roomUpdates = (steps: RoomSteps) => ({
     if (panel.view === 'add') {
       return panel.picks.length === 0
         ? $
-        : withPanel($, { status: 'Busy', note: '' }).run(
+        : withPanel($, { status: 'Busy', note: '', refused: undefined }).run(
             AddToRoom.make({
               accountId: panel.accountId,
               chatId: panel.chatId,
@@ -1386,6 +1515,17 @@ export const channelAccounts = (model: Model) =>
 export const folderAccounts = (model: Model) =>
   accountsWith(model, 'editFolders')
 
+export const replyAccounts = (model: Model) =>
+  accountsWith(model, 'quickReplies')
+
+/** Whether an account's folders can do more than hold the chats chosen. */
+export const foldersCan = (
+  model: Model,
+  accountId: string,
+  feature: 'folderKinds' | 'shareFolders',
+): boolean =>
+  accountsWith(model, feature).some(account => account.id === accountId)
+
 /** What Back does to the panel, or to choosing chats. */
 export const roomsBack = (model: Model): Option.Option<Message> =>
   Option.isSome(model.rooms.panel)
@@ -1408,9 +1548,10 @@ export const viewTitle: Readonly<Record<RoomView, string>> = {
   clear: 'Clear history',
   common: 'Groups in common',
   similar: 'Similar channels',
-  note: 'Note',
   folders: 'Folders',
   folder: 'Folder',
   channel: 'New channel',
   topic: 'Topic',
+  replies: 'Quick replies',
+  reply: 'Quick reply',
 }

@@ -413,7 +413,10 @@ pub async fn sends_sticker(w: &mut World, a: Args) -> Result<()> {
     Ok(())
 }
 
-pub async fn sends_poll(w: &mut World, a: Args, quiz: bool) -> Result<()> {
+/// B sends a poll, or a quiz once its right answer is named; `chat` is the
+/// chat's place among the step's words.
+pub async fn sends_poll(w: &mut World, a: Args, chat: usize) -> Result<()> {
+    let quiz = chat > 2;
     let options = super::a::options(a.text(1));
     let correct = if quiz {
         let right = a.text(2);
@@ -433,7 +436,7 @@ pub async fn sends_poll(w: &mut World, a: Args, quiz: bool) -> Result<()> {
         multiple: false,
         quiz,
         correct,
-        explanation: if quiz {
+        explanation: if chat > 3 {
             a.text(3).to_owned()
         } else {
             String::new()
@@ -444,7 +447,7 @@ pub async fn sends_poll(w: &mut World, a: Args, quiz: bool) -> Result<()> {
         photo: None,
         option_photos: Vec::new(),
     };
-    let chat = a.chat(if quiz { 4 } else { 2 })?;
+    let chat = a.chat(chat)?;
     w.b.send_poll(&w.b_conversation(&chat)?, &poll).await?;
     w.sent_in.insert(a.text(0).to_owned(), chat);
     Ok(())

@@ -128,7 +128,9 @@ async fn a_contact_that_comes_is_read_and_shown_as_one() {
     assert!(is_card(&shown));
     until("its line", || async {
         let rows = setup.network.chat_previews("a").await.ok()?;
-        rows.iter().any(|row| row.text == "Bob Baker").then_some(())
+        rows.iter()
+            .any(|row| row.text == "👤 Bob Baker")
+            .then_some(())
     })
     .await;
 }

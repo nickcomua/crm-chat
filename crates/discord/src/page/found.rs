@@ -2,7 +2,9 @@
 //! it, those it kept, its notes on people, its servers' events; and the
 //! posts of a forum.
 
-use crm_chat_core::{ForumTopic, NewThread, NotedMessage, NotedPage, PlannedEvent, TopicPage};
+use crm_chat_core::{
+    ForumTopic, NewEvent, NewThread, NotedMessage, NotedPage, PlannedEvent, TopicPage,
+};
 use crm_chat_network::{Error, GroupEvents, KeptMessages, MentionsInbox, PersonNotes, Result};
 
 use super::{base_id, convert_message, convert_topic, AccountRuntime, Accounts};
@@ -215,5 +217,16 @@ impl GroupEvents for Accounts {
         let rt = self.active(id).await?;
         let said_so = rt.client()?.come(&server, event, come).await;
         said_so.map_err(said)
+    }
+
+    fn makes_events(&self) -> bool {
+        true
+    }
+
+    async fn make_event(&self, id: &str, chat_id: &str, event: &NewEvent) -> Result<()> {
+        let server = self.server_of(id, chat_id).await?;
+        let server = server.ok_or_else(|| Error::new("A group DM plans no events"))?;
+        let rt = self.active(id).await?;
+        rt.client()?.plan(&server, event).await.map_err(said)
     }
 }

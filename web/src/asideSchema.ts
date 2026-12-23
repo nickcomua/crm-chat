@@ -7,7 +7,7 @@
  */
 import * as Schema from 'effect/Schema'
 
-import { ChatLine } from './chatFace'
+import { ChatLine, StoredFace } from './chatFace'
 import { ForumTopic } from './topicSchema'
 
 /** Which messages a chat tells of (crates/core's `NoticeLevel`). */
@@ -43,6 +43,57 @@ export const PlannedEvent = Schema.Struct({
 })
 export type PlannedEvent = typeof PlannedEvent.Type
 
+/** A group of a community (crates/core's `CommunityGroup`). */
+export const CommunityGroup = Schema.Struct({
+  id: Schema.String,
+  title: Schema.String,
+  members: Schema.optional(Schema.Number),
+  joined: Schema.Boolean,
+  announcements: Schema.Boolean,
+})
+export type CommunityGroup = typeof CommunityGroup.Type
+
+/** Where a group stands (crates/core's `CommunityPlace`). */
+export const CommunityPlace = Schema.Struct({
+  community: Schema.optional(
+    Schema.Struct({
+      id: Schema.String,
+      title: Schema.String,
+      description: Schema.optional(Schema.String),
+      runs: Schema.Boolean,
+      groups: Schema.Array(CommunityGroup),
+    }),
+  ),
+  own: Schema.Array(Schema.Struct({ id: Schema.String, title: Schema.String })),
+  mayMake: Schema.Boolean,
+})
+export type CommunityPlace = typeof CommunityPlace.Type
+
+/** What the community's panel asks for before it does it. */
+const CommunityForm = Schema.Literals(['None', 'Community', 'Group', 'End'])
+
+/** A new event's fields as they are written; `end`: none is needed. */
+export const PlanFields = Schema.Struct({
+  name: Schema.String,
+  place: Schema.String,
+  about: Schema.String,
+  date: Schema.String,
+  time: Schema.String,
+  endDate: Schema.String,
+  endTime: Schema.String,
+})
+export type PlanFields = typeof PlanFields.Type
+
+export const PlanField = Schema.Literals([
+  'name',
+  'place',
+  'about',
+  'date',
+  'time',
+  'endDate',
+  'endTime',
+])
+
 // `Busy`: what was chosen or written is on its way to the network.
 const shared = {
   accountId: Schema.String,
@@ -73,6 +124,8 @@ export const Aside = Schema.Union([
     user: Schema.String,
     title: Schema.String,
     text: Schema.String,
+    // As the network has it: what differs from it, the person wrote.
+    was: Schema.String,
   }),
   // The account's own name in a group.
   Schema.TaggedStruct('OwnName', {
@@ -85,6 +138,21 @@ export const Aside = Schema.Union([
     ...shared,
     chatId: Schema.String,
     events: Schema.Array(PlannedEvent),
+  }),
+  // An event to make, from the group's plans.
+  Schema.TaggedStruct('NewPlan', {
+    ...shared,
+    chatId: Schema.String,
+    fields: PlanFields,
+  }),
+  // The community of the group `chatId`: `name` and `text` are the form's.
+  Schema.TaggedStruct('Community', {
+    ...shared,
+    chatId: Schema.String,
+    place: CommunityPlace,
+    form: CommunityForm,
+    name: Schema.String,
+    text: Schema.String,
   }),
   // A forum topic that holds posts: `topicId` is its number.
   Schema.TaggedStruct('Posts', {
@@ -143,6 +211,20 @@ export const asideMessages = {
     events: Schema.Array(PlannedEvent),
   },
   ClickedCome: { event: Schema.String, come: Schema.Boolean },
+  OpenedNewPlan: { chatId: Schema.String },
+  UpdatedPlanField: { field: PlanField, value: Schema.String },
+  MadePlan: { chatId: Schema.String },
+  OpenedCommunity: { chatId: Schema.String },
+  LoadedCommunity: { chatId: Schema.String, place: CommunityPlace },
+  // Opens a group of the community, or joins it.
+  ClickedCommunityGroup: { group: Schema.String },
+  ChoseCommunityForm: { form: CommunityForm },
+  ClickedPutInCommunity: { community: Schema.String },
+  ClickedTakeOutOfCommunity: {},
+  // The community is another now: it is read again.
+  ChangedCommunity: { chatId: Schema.String },
+  // The account is in a group made or joined here; no face: it asked to be.
+  EnteredGroup: { face: Schema.optional(StoredFace) },
   OpenedPosts: { chatId: Schema.String, title: Schema.String },
   LoadedForumPosts: {
     chatId: Schema.String,

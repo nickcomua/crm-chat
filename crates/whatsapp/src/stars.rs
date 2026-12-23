@@ -6,7 +6,6 @@ use whatsapp_rust::prelude::{Jid, MessageId, MessageRef};
 
 use crm_chat_core::FoundMessage;
 
-use crate::model::Update;
 use crate::page::{local, namespaced, Accounts};
 use crate::session::Inner;
 use crate::{ids, parse_chat, store_error, view, wa_error, ChatKind, Error, Message, WhatsApp};
@@ -16,23 +15,15 @@ const MOST: usize = 500;
 
 /// A star put on or taken off on another device, or here.
 pub(crate) fn keep(inner: &Inner, chat: &Jid, message: &str, starred: bool) -> Result<(), Error> {
-    let update = inner
+    let chat_id = inner
         .store
         .write(|db| {
             let chat_id = view::chat_key(db, chat)?;
             db.set_star(&chat_id, message, starred)?;
-            // Of a message that is not here nobody needs to hear.
-            Ok(db.message(&chat_id, message)?.map(|row| Update::Starred {
-                chat_id: row.chat,
-                message_id: row.id,
-                starred,
-            }))
+            Ok(chat_id)
         })
         .map_err(store_error)?;
-    if let Some(update) = update {
-        inner.emit(update);
-    }
-    Ok(())
+    inner.tell_extras(&chat_id, message)
 }
 
 impl WhatsApp {

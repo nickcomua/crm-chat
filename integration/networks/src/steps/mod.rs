@@ -24,14 +24,17 @@ pub mod bio;
 pub mod chat_view;
 pub mod checks;
 pub mod closed;
+pub mod communities;
 pub mod contacts;
 pub mod features;
 pub mod found;
 pub mod login;
 pub mod own_photos;
+pub mod own_stories;
 pub mod people;
 pub mod places;
 pub mod push;
+pub mod quick;
 pub mod rights;
 pub mod rooms;
 pub mod sending;
@@ -224,6 +227,13 @@ fn table() -> Vec<Binding> {
         ),
         bind!("A opens B's posts", stories::opens_posts),
         bind!("A sends B's newest post to {chat}", stories::sends_post),
+        // A's own stories (own_stories.rs).
+        bind!("A puts up the story {text} for B", own_stories::puts_up),
+        bind!(
+            "A puts up a photo with {text} as a story for B",
+            own_stories::puts_up_photo
+        ),
+        bind!("A takes A's story {text} down", own_stories::takes_down),
         // A's own photos and a group's (own_photos.rs).
         bind!("A adds a profile photo", own_photos::adds_own),
         bind!("A deletes A's new profile photo", own_photos::deletes_own),
@@ -233,7 +243,7 @@ fn table() -> Vec<Binding> {
             own_photos::deletes_from_chat
         ),
         // The account's settings (settings.rs).
-        bind!("A changes A's last name to {text}", settings::last_name),
+        bind!("A adds {text} to A's name", settings::adds_name),
         bind!("A's old name is put back", settings::details_back),
         bind!("A changes A's birthday to 29 February", settings::birthday),
         bind!("A's old birthday is put back", settings::details_back),
@@ -338,6 +348,10 @@ fn table() -> Vec<Binding> {
             "A sends a sticker from the pack {text} to {chat}",
             a::sends_sticker
         ),
+        bind!(
+            "A sends the first sticker of A's own packs to {chat}",
+            a::sends_own_sticker
+        ),
         bind!("A replies to {msg} with {text}", a::replies),
         bind!("A edits {msg} to {text}", a::edits),
         bind!("A deletes {msg} for everyone", a::deletes),
@@ -376,6 +390,24 @@ fn table() -> Vec<Binding> {
             "A sends {text} to {chat} with the link card above",
             sending::sends_with,
             sending::With::CardAbove
+        ),
+        bind!(
+            "A sends {text} to {chat} with a big link card",
+            sending::sends_with,
+            sending::With::BigCard
+        ),
+        bind!(
+            "A sends {text} to {chat} with a small link card",
+            sending::sends_with,
+            sending::With::SmallCard
+        ),
+        bind!(
+            "A looks for public posts with {text}",
+            sending::looks_for_public
+        ),
+        bind!(
+            "A creates a poll {text} with a picture, and one for each of the options {text}, in {chat}",
+            sending::creates_poll_with_pictures
         ),
         bind!(
             "A sends {text} to {chat} with an effect",
@@ -457,7 +489,13 @@ fn table() -> Vec<Binding> {
         bind!("A takes back its vote in the poll {text}", a::votes, 0),
         bind!(
             "A creates a multiple-answer poll {text} with the options {text} in {chat}",
-            a::creates_poll
+            a::creates_poll,
+            false
+        ),
+        bind!(
+            "A creates a quiz {text} with the options {text}, the right one {text}, in {chat}",
+            a::creates_poll,
+            true
         ),
         bind!("A closes the poll {text}", a::closes_poll),
         bind!("A sends the location {text} to {chat}", places::a_sends, false),
@@ -602,6 +640,15 @@ fn table() -> Vec<Binding> {
             "A begins logging in through the network's web page",
             login::begin,
             login::How::Window
+        ),
+        bind!(
+            "A begins logging in with a code for its phone",
+            login::begin,
+            login::How::PairCode
+        ),
+        bind!(
+            "A is shown a code to type on its phone",
+            login::shown_pair_code
         ),
         bind!("A is shown a QR code", login::shown_qr, false),
         bind!("A is shown a different QR code", login::shown_qr, true),
@@ -828,12 +875,17 @@ fn table() -> Vec<Binding> {
         bind!(
             "B sends a poll {text} with the options {text} in {chat}",
             b::sends_poll,
-            false
+            2
+        ),
+        bind!(
+            "B sends a quiz {text} with the options {text}, the right one {text}, in {chat}",
+            b::sends_poll,
+            3
         ),
         bind!(
             "B sends a quiz {text} with the options {text}, the right one {text}, explained {text}, in {chat}",
             b::sends_poll,
-            true
+            4
         ),
         bind!("B sends the location {text}", places::b_sends, false),
         bind!("B sends the place {text} at {text}", places::b_sends, true),
@@ -1164,6 +1216,11 @@ fn table() -> Vec<Binding> {
             "B is not told that A saw B's stories",
             stories::b_not_told
         ),
+        bind!("B sees A's story {text}", own_stories::b_sees),
+        bind!(
+            "B does not see A's story {text}",
+            own_stories::b_does_not_see
+        ),
         bind!("A sees B's profile photos", stories::sees_photos),
         bind!("A sees B's posts", stories::sees_posts),
         bind!(
@@ -1248,6 +1305,26 @@ fn table() -> Vec<Binding> {
             "B receives {text} with the link card above",
             sending::b_receives_with,
             sending::With::CardAbove
+        ),
+        bind!(
+            "B receives {text} with a big link card",
+            sending::b_receives_with,
+            sending::With::BigCard
+        ),
+        bind!(
+            "B receives {text} with a small link card",
+            sending::b_receives_with,
+            sending::With::SmallCard
+        ),
+        bind!("A reads the page of {msg} in the app", sending::reads_page),
+        bind!(
+            "the animation of the reaction {emoji} plays for A",
+            sending::reaction_plays
+        ),
+        bind!("A finds a public post with {text}", sending::finds_public),
+        bind!(
+            "B sees a picture for the poll {text} and for each of its options",
+            sending::b_sees_poll_pictures
         ),
         bind!(
             "B receives {text} with an effect",
@@ -1687,6 +1764,80 @@ fn table() -> Vec<Binding> {
         ),
         bind!("A mutes {chat} for an hour", found::mutes_an_hour),
         bind!(
+            "A plans the event {text} at {text} in the group {text}",
+            found::plans
+        ),
+        bind!("the group {text} plans {text} at {text}", found::is_planned),
+        bind!(
+            "B finds {text} among the plans of the group {text}",
+            found::b_finds_plan
+        ),
+        bind!("A keeps the quick reply {text} with {text}", quick::keeps),
+        bind!("A has the quick reply {text} with {text}", quick::has_it),
+        bind!("A has no quick reply {text}", quick::has_none),
+        bind!("A sends the quick reply {text} to {chat}", quick::sends),
+        bind!("A deletes the quick reply {text}", quick::deletes),
+        bind!(
+            "A makes the community {text} of the group {text}",
+            communities::makes
+        ),
+        bind!(
+            "the group {text} is in the community {text}",
+            communities::is_in
+        ),
+        bind!(
+            "the group {text} is in no community",
+            communities::is_alone
+        ),
+        bind!(
+            "A makes the group {text} in the community of the group {text}",
+            communities::makes_group
+        ),
+        bind!(
+            "the community of the group {text} has the group {text}",
+            communities::has_group
+        ),
+        bind!(
+            "A takes the group {text} out of its community",
+            communities::takes_out
+        ),
+        bind!(
+            "A puts the group {text} into the community {text}",
+            communities::puts_in
+        ),
+        bind!(
+            "A ends the community of the group {text}",
+            communities::ends
+        ),
+        bind!(
+            "B has the community {text} with A in the group {text} and not in the group {text}",
+            communities::b_has
+        ),
+        bind!(
+            "A joins the group {text} from the community of the group {text}",
+            communities::joins
+        ),
+        bind!(
+            "B ends the community of the group {text}",
+            communities::b_ends
+        ),
+        bind!("A comes to {text} in the group {text}", found::comes, true),
+        bind!(
+            "A does not come to {text} in the group {text}",
+            found::comes,
+            false
+        ),
+        bind!(
+            "A is among those who come to {text} in the group {text}",
+            found::is_coming,
+            true
+        ),
+        bind!(
+            "A is not among those who come to {text} in the group {text}",
+            found::is_coming,
+            false
+        ),
+        bind!(
             "A is to be shown as {text} with the words {text}",
             found::sets_status
         ),
@@ -1694,6 +1845,8 @@ fn table() -> Vec<Binding> {
             "A's own status is {text} with the words {text}",
             found::has_status
         ),
+        bind!("A gives itself the note {text}", found::sets_own_note),
+        bind!("A's own note is {text}", found::has_own_note),
         bind!("A notes {text} on B", found::writes_note),
         bind!("A's note on B reads {text}", found::note_reads),
         bind!(
@@ -1786,6 +1939,10 @@ fn table() -> Vec<Binding> {
         bind!("A opens the invite link to the group {text}", rooms::opens_link),
         bind!("A makes B a plain member of the group {text}", rooms::makes_plain),
         bind!("A removes B from the group {text}", rooms::removes),
+        bind!("B lets nobody add them to the group {text}", rooms::b_is_shy),
+        bind!("A cannot add B to the group {text}", rooms::cannot_add),
+        bind!("A sends B an invite to the group {text}", rooms::invites_b),
+        bind!("B takes the invite to the group {text}", rooms::b_takes_invite),
         bind!("the recent actions in the group {text} name B", rooms::log_names_b),
         bind!("A puts {text} before the name of the group {text}", rooms::renames, true),
         bind!("A takes {text} off the name of the group {text}", rooms::renames, false),
@@ -1812,10 +1969,6 @@ fn table() -> Vec<Binding> {
         bind!("A deletes the folder {text}", rooms::deletes_folder),
         bind!("A has no folder {text}", rooms::no_folder),
         bind!("the group {text} is among the groups A shares with B", rooms::shares),
-        bind!("A notes {text} about B", rooms::notes),
-        bind!("A deletes the note about B", rooms::notes),
-        bind!("the profile of B has the note {text}", rooms::has_note),
-        bind!("the profile of B has no note", rooms::has_note),
         bind!("the post {text} in the channel {text} says how many saw it", rooms::says_views),
         bind!("A moves {chat} above {chat}", rooms::moves_above),
         bind!("{chat} is above {chat}", rooms::is_above),

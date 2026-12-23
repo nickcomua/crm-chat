@@ -493,12 +493,16 @@ pub struct SessionData {
     pub folder_rules: BTreeMap<i32, crm_chat_core::FolderRules>,
     #[serde(default)]
     pub folder_order: Vec<i32>,
+    /// Words kept for its answers (`crate::quick`).
+    #[serde(default)]
+    pub quick_replies: Vec<crm_chat_core::QuickReply>,
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct LoginData {
     /// `qr`, `code`, `email`, `emailCode`, `password`, `window`, `emoji` (to pick on the phone,
-    /// after the window), `failed`.
+    /// after the window), `pair` (`link` is the code to type on the phone),
+    /// `failed`.
     pub step: String,
     pub link: String,
     pub link_at: i64,
@@ -570,6 +574,9 @@ pub struct World {
     /// Mentions, kept messages, notes and plans (`crate::inbox`).
     #[serde(default)]
     pub found: crate::inbox::Found,
+    /// Groups kept together (`crate::communities`).
+    #[serde(default)]
+    pub communities: Vec<crate::communities::Roof>,
     /// The phone has no RCS now (`crate::carriage`).
     #[serde(default)]
     pub rcs_off: bool,
@@ -1880,10 +1887,14 @@ impl State {
         who: Who,
         key: &str,
         thread: Option<String>,
-        content: Content,
+        mut content: Content,
     ) -> Result<u64> {
         let user = who.user.to_owned();
         let told = content.service.is_some();
+        // The others' links have their cards too; A's are dressed as A chose.
+        if who.account.is_none() && content.link_preview.is_none() {
+            content.link_preview = self.card(&content.text, None);
+        }
         if self.world.chats.contains_key(key) && !told {
             self.open_for(key, who)?;
         }
@@ -2926,6 +2937,14 @@ impl State {
         login.link.clone()
     }
 
+    /// The code of a login by phone number, eight characters of WhatsApp's.
+    fn pair_code(&mut self, id: &str) -> String {
+        let nth = self.world.logins.len();
+        let login = self.world.logins.entry(id.to_owned()).or_default();
+        login.link = format!("MCKA{nth:04}");
+        login.link.clone()
+    }
+
     pub fn begin_login(&mut self, id: &str, step: &str) -> AuthStep {
         self.world.logins.insert(
             id.to_owned(),
@@ -2938,6 +2957,10 @@ impl State {
             "qr" => AuthStep::Qr {
                 id: id.into(),
                 link: self.qr_link(id),
+            },
+            "pair" => AuthStep::PairCode {
+                id: id.into(),
+                code: self.pair_code(id),
             },
             "code" => AuthStep::Code { id: id.into() },
             "email" => AuthStep::Email { id: id.into() },
@@ -3012,6 +3035,10 @@ impl State {
                     link,
                 }
             }
+            "pair" => AuthStep::PairCode {
+                id: id.into(),
+                code: login.link,
+            },
             "code" => AuthStep::Code { id: id.into() },
             "email" => AuthStep::Email { id: id.into() },
             "emailCode" => AuthStep::EmailCode {
@@ -3066,14 +3093,17 @@ impl State {
             .ok_or_else(|| bad(format!("No login is at {}", at.join(" or "))))
     }
 
-    /// Approves a QR login: the one showing `link`, or any.
+    /// Approves a login by a code scanned or typed on the phone: the one
+    /// showing `link`, or any.
     pub fn approve_qr(&mut self, link: Option<&str>) -> Result<()> {
         let login = self
             .world
             .logins
             .values_mut()
-            .find(|l| l.step == "qr" && link.is_none_or(|link| l.link == link))
-            .ok_or_else(|| bad("No QR login shows that code"))?;
+            .find(|l| {
+                ["qr", "pair"].contains(&l.step.as_str()) && link.is_none_or(|link| l.link == link)
+            })
+            .ok_or_else(|| bad("No login shows that code"))?;
         // An account with a password asks for it next, as Telegram does
         // (authorizationStateWaitPassword after the code is accepted).
         if self.world.settings.password.is_some() {

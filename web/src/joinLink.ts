@@ -227,7 +227,7 @@ export const chatMembership = async (
 ): Promise<Membership> =>
   required(decodeMembership(await accountCall(id, 'membership', { chatId })))
 
-const joinedFrom = (value: unknown): JoinResult => {
+export const joinedFrom = (value: unknown): JoinResult => {
   const joined = required(decodeJoined(value))
   return joined._tag === 'Joined'
     ? JoinResult.Joined({ face: faceOf(joined.chat) })

@@ -2,6 +2,7 @@
 //! it, those it kept ("Bookmarks"), its notes on people, and the events of
 //! its servers. Each is asked for as Discord's page asks when it is opened.
 
+use crm_chat_core::NewEvent;
 use http::Method;
 use serde::Deserialize;
 use serde_json::{json, Value};
@@ -10,6 +11,7 @@ use crate::client::Client;
 use crate::error::Error;
 use crate::model::{message_from_wire, Message};
 use crate::rest::WireMessage;
+use crate::server::right;
 
 /// A page of the mentions: this many or more, and there is another.
 const MENTIONS: usize = 25;
@@ -271,6 +273,36 @@ impl Client {
         Ok((events, coming(&mine)))
     }
 
+    /// Plans something at a place outside Discord, for the whole server to
+    /// see.
+    pub async fn plan(&self, server: &str, event: &NewEvent) -> crate::Result<()> {
+        let may = {
+            let state = self.state().read().await;
+            let me = state.account.as_ref().map_or("", |own| own.id.as_str());
+            let known = state.servers.get(server);
+            known.is_some_and(|known| {
+                known.rights(me, "") & (right::CREATE_EVENTS | right::MANAGE_EVENTS) != 0
+            })
+        };
+        if !may {
+            return Err(crate::Error::Told(
+                "This account may not plan events here".into(),
+            ));
+        }
+        let guild = crate::snowflake::parse_id(server)?;
+        let body = plan_of(event)?;
+        let path = format!("/guilds/{guild}/scheduled-events");
+        self.rest()
+            .request_empty(
+                Method::POST,
+                &format!("POST {path}"),
+                &path,
+                Some(&body),
+                true,
+            )
+            .await
+    }
+
     pub async fn come(&self, server: &str, event: &str, come: bool) -> crate::Result<()> {
         let server = crate::snowflake::parse_id(server)?;
         let event = crate::snowflake::parse_id(event)?;
@@ -288,10 +320,61 @@ impl Client {
     }
 }
 
+/// An event as Discord takes one that is in none of its channels: it has to
+/// say where, and when it ends (an hour later, where the person did not).
+fn plan_of(event: &NewEvent) -> crate::Result<Value> {
+    let place = event.place.trim();
+    if place.is_empty() {
+        return Err(crate::Error::Told(
+            "Discord wants to know where the event is".into(),
+        ));
+    }
+    let time = |at: i64| {
+        time::OffsetDateTime::from_unix_timestamp(at)
+            .ok()
+            .and_then(|at| {
+                at.format(&time::format_description::well_known::Rfc3339)
+                    .ok()
+            })
+            .ok_or_else(|| crate::Error::Protocol("a time out of range".into()))
+    };
+    let start = i64::from(event.start);
+    let end = event.end.map_or(start + 3600, i64::from);
+    Ok(json!({
+        "name": event.title.trim(),
+        "description": event.description.trim(),
+        // Outside Discord, for the server's members only.
+        "entity_type": 3,
+        "privacy_level": 2,
+        "entity_metadata": { "location": place },
+        "scheduled_start_time": time(start)?,
+        "scheduled_end_time": time(end)?,
+    }))
+}
+
 #[cfg(test)]
 mod tests {
-    use super::{coming, planned};
+    use super::{coming, plan_of, planned, NewEvent};
     use serde_json::json;
+
+    #[test]
+    fn an_event_says_where_and_until_when() {
+        let mut event = NewEvent {
+            title: " Lunch ".into(),
+            start: 0,
+            ..NewEvent::default()
+        };
+        assert!(plan_of(&event).is_err());
+        event.place = "The park".into();
+        let plan = plan_of(&event).expect("a plan");
+        assert_eq!(plan["name"], "Lunch");
+        assert_eq!(plan["entity_metadata"]["location"], "The park");
+        assert_eq!(plan["scheduled_start_time"], "1970-01-01T00:00:00Z");
+        assert_eq!(plan["scheduled_end_time"], "1970-01-01T01:00:00Z");
+        event.end = Some(60);
+        let plan = plan_of(&event).expect("a plan");
+        assert_eq!(plan["scheduled_end_time"], "1970-01-01T00:01:00Z");
+    }
 
     #[test]
     fn events_over_or_called_off_are_not_listed() {

@@ -32,11 +32,19 @@ pub mod page;
 pub mod people;
 pub mod session;
 
+mod chats;
 mod client;
 mod convert;
+mod groups;
+mod notes;
+mod presence;
 mod push;
 pub mod resume;
 mod store;
+mod stream;
+mod themes;
+mod thrift;
+mod typing;
 
 #[cfg(test)]
 mod fake;

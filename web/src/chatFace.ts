@@ -284,7 +284,18 @@ export const Birthday = Schema.Struct({
 })
 export type Birthday = typeof Birthday.Type
 
-/** Who or what a chat is (crates/telegram's `ChatProfile`). */
+/** What a business says of itself (crates/core's `Shop`). */
+export const Shop = Schema.Struct({
+  about: Schema.String,
+  address: Schema.String,
+  hours: Schema.Array(Schema.String),
+  email: Schema.String,
+  websites: Schema.Array(Schema.String),
+  catalogue: Schema.String,
+})
+export type Shop = typeof Shop.Type
+
+/** Who or what a chat is (crates/core's `ChatProfile`). */
 export const ProfileInfo = Schema.Struct({
   username: Schema.String,
   phone: Schema.String,
@@ -294,10 +305,9 @@ export const ProfileInfo = Schema.Struct({
   online: Schema.optional(Schema.Number),
   badge: Schema.optional(Badge),
   birthday: Schema.optional(Birthday),
-  // This account's own words on the person (rooms.ts).
-  note: Schema.optional(Schema.String),
   // How many groups both are in.
   common: Schema.optional(Schema.Number),
+  shop: Schema.optional(Shop),
 })
 export type ProfileInfo = typeof ProfileInfo.Type
 
@@ -749,6 +759,8 @@ export const LiveEvent = UiSchema.TaggedEnum({
   },
   Connection: { state: Connection },
   Folders: { folders: Schema.Array(Folder) },
+  // The account's note on someone is another one than was read (aside.ts).
+  PersonNote: { user: Schema.String, text: Schema.String },
   Pinned: {
     chatId: Schema.String,
     messageId: Schema.String,

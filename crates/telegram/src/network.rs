@@ -51,10 +51,10 @@ use crm_chat_network::{
     EditChat, EditFolders, Edits, Effects, Error, FilePiece, Forums, Forwards, Gifs, GroupAdmin,
     GroupMembers, Hashtags, InviteLinks, Joining, Jump, LinkCards, Listened, LiveLocations,
     Locations, LoginInput, LoginKind, LoginMethod, MarkUnread, MatchContacts, Members, MessagePins,
-    Moderation, Mute, NamePeople, Network, OnlineStatus, OwnBio, OwnPhotos, People, PinChats,
-    Polls, Posts, ProfilePhotos, Profiles, QuickReaction, Readers, Related, Resend, Result,
-    SavedMessages, SavedTopics, Scheduling, Search, SecretMedia, SpeechToText, Stickers, Stories,
-    Streaming, Translate, Typing, Unseen, WhoReacted, WriteRules,
+    Moderation, Mute, NamePeople, Network, OnlineStatus, OwnBio, OwnPhotos, People, PersonNotes,
+    PinChats, Polls, Posts, ProfilePhotos, Profiles, QuickReaction, Readers, Related, Resend,
+    Result, SavedMessages, SavedTopics, Scheduling, Search, SecretMedia, SpeechToText, Stickers,
+    Stories, Streaming, Translate, Typing, Unseen, WhoReacted, WriteRules,
 };
 
 use crate::Client;
@@ -721,6 +721,9 @@ impl Network for Telegram {
     fn related(&self) -> Option<&dyn Related> {
         Some(self)
     }
+    fn person_notes(&self) -> Option<&dyn PersonNotes> {
+        Some(self)
+    }
     fn bio(&self) -> Option<&dyn OwnBio> {
         Some(self)
     }
@@ -854,7 +857,11 @@ capability!(EditFolders {
 capability!(Related {
     fn common_groups(&self, id: &str, chat_id: &str, next: Option<&str>) -> NamedChats;
     fn similar_channels(&self, id: &str, chat_id: &str) -> NamedChats;
-    fn set_note(&self, id: &str, chat_id: &str, text: &str) -> ();
+});
+
+capability!(PersonNotes {
+    fn person_note(&self, id: &str, user: &str) -> String;
+    fn set_person_note(&self, id: &str, user: &str, text: &str) -> ();
 });
 
 capability!(Deletes {

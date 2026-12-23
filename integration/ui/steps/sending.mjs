@@ -7,7 +7,7 @@ import { appendFile } from 'node:fs/promises'
 
 import { mockChat, parseMsg } from '../sentence.mjs'
 import { DEFAULT, eventually } from '../world.mjs'
-import { bubbleOf, messageAction, nameOf, pollAtB, pollBubble, sampleFile, sendKind, sendMenu } from './shared.mjs'
+import { bubbleOf, chatMenuAction, messageAction, nameOf, pollAtB, pollBubble, sampleFile, sendKind, sendMenu } from './shared.mjs'
 
 const photo = { name: 'photo', media: 'photo', viewOnce: false }
 
@@ -150,6 +150,85 @@ export const sendingSteps = [
       await send(w)
     },
   ],
+  [
+    'A sends {text} to {chat} with a big link card',
+    async (w, a) => {
+      const card = await typed(w, a.chat(1), a.text(0))
+      await card.getByRole('button', { name: 'Larger' }).click()
+      await card.getByRole('button', { name: 'Smaller' }).waitFor({ timeout: DEFAULT })
+      await send(w)
+    },
+  ],
+  [
+    'A sends {text} to {chat} with a small link card',
+    async (w, a) => {
+      const card = await typed(w, a.chat(1), a.text(0))
+      // Small is the mock's usual: chosen all the same.
+      await card.getByRole('button', { name: 'Larger' }).click()
+      await card.getByRole('button', { name: 'Smaller' }).click()
+      await card.getByRole('button', { name: 'Larger' }).waitFor({ timeout: DEFAULT })
+      await send(w)
+    },
+  ],
+  ['B receives {text} with a big link card', async (w, a) => bHas(w, a.text(0), a.bound(), m => m.linkPreview?.large === true, 'its card is big')],
+  ['B receives {text} with a small link card', async (w, a) => bHas(w, a.text(0), a.bound(), m => m.linkPreview !== undefined && m.linkPreview.large !== true, 'its card is small')],
+  [
+    'A reads the page of {msg} in the app',
+    async (w, a) => {
+      const bubble = await bubbleOf(w, parseMsg(a.text(0)))
+      await w.bubbleLocator(bubble.id).getByRole('button', { name: /Read here/ }).click()
+      const article = dialog(w, 'Article')
+      await eventually(a.bound(), async () => (await article.textContent()).includes('The first paragraph of the article') || { seen: await article.textContent() }, 'the article has text')
+      await article.getByRole('button', { name: 'Close article' }).click()
+    },
+  ],
+  ['the animation of the reaction {emoji} plays for A', async (w, a) => w.page.locator('.tg-effect-overlay').waitFor({ state: 'attached', timeout: a.bound() })],
+  [
+    'A looks for public posts with {text}',
+    async (w, a) => {
+      const open = await finder(w, { kind: 'direct' }, a.text(0))
+      await open.getByRole('tab', { name: 'Public posts', exact: true }).click()
+      await open.getByRole('button', { name: 'Find', exact: true }).click()
+    },
+  ],
+  [
+    'A finds a public post with {text}',
+    async (w, a) =>
+      eventually(
+        a.bound(),
+        async () => {
+          const found = await results(w)
+          return found.some(row => row.toLowerCase().includes(a.text(0).toLowerCase())) ? true : { seen: found }
+        },
+        'a public post is found',
+      ),
+  ],
+  [
+    'A creates a poll {text} with a picture, and one for each of the options {text}, in {chat}',
+    async (w, a) => {
+      await chatMenuAction(w, a.chat(2), 'Create poll')
+      w.pollChats = { ...w.pollChats, [a.text(0)]: a.chat(2) }
+      const open = w.page.getByRole('dialog', { name: /poll/i })
+      const file = await sampleFile(w, { media: 'photo' })
+      const pick = async name => open.locator(`input[type=file][aria-label="${name}"]`).setInputFiles(file.path)
+      await open.getByRole('textbox', { name: 'Question' }).fill(a.text(0))
+      await pick('Picture for the poll')
+      for (const [i, option] of a
+        .text(1)
+        .split(',')
+        .map(o => o.trim())
+        .entries()) {
+        await open.getByRole('textbox', { name: `Option ${i + 1}` }).fill(option)
+        await pick(`Picture for option ${i + 1}`)
+      }
+      await open.getByRole('button', { name: 'Create', exact: true }).click()
+    },
+  ],
+  [
+    'B sees a picture for the poll {text} and for each of its options',
+    async (w, a) =>
+      pollAtB(w, a.text(0), a.bound(), poll => poll.media?.kind === 'photo' && poll.options.length > 1 && poll.options.every(o => o.media?.kind === 'photo'), 'the poll has its pictures'),
+  ],
   ['B receives {text} with a link card', async (w, a) => bHas(w, a.text(0), a.bound(), m => (m.linkPreview?.title ?? '') !== '', 'it has a card')],
   ['B receives {text} without a link card', async (w, a) => bHas(w, a.text(0), a.bound(), m => m.linkPreview === undefined, 'it has no card')],
   ['B receives {text} with the link card above', async (w, a) => bHas(w, a.text(0), a.bound(), m => m.linkPreview?.aboveText === true, 'its card is above')],
@@ -220,7 +299,7 @@ export const sendingSteps = [
     async (w, a) => {
       await messageAction(w, parseMsg(a.text(0)), 'Pin')
       const ask = dialog(w, 'Pin this message?')
-      await ask.getByRole('checkbox').check()
+      await ask.getByRole('checkbox').click()
       await ask.getByRole('button', { name: 'Pin', exact: true }).click()
     },
   ],
@@ -266,7 +345,6 @@ export const sendingSteps = [
     async (w, a) => {
       const open = await finder(w, a.chat(1), a.text(0))
       await open.getByLabel('To date').fill(day(-1))
-      await open.getByLabel('To date').dispatchEvent('change')
     },
   ],
   [
@@ -294,9 +372,7 @@ export const sendingSteps = [
     async (w, a) => {
       await w.open(a.chat(0))
       await w.page.getByRole('button', { name: 'Search', exact: true }).click()
-      const input = w.page.getByLabel('Go to a day')
-      await input.fill(day(0))
-      await input.dispatchEvent('change')
+      await w.page.getByLabel('Go to a day').fill(day(0))
     },
   ],
   [
@@ -331,7 +407,7 @@ export const sendingSteps = [
       await at.getByRole('button', { name: '+ Add an option' }).click()
       const field = at.getByRole('textbox', { name: 'New option' })
       await field.fill(a.text(0))
-      await field.press('Enter')
+      await w.page.press('Enter')
     },
   ],
   ['B sees the option {text} in the poll {text}', async (w, a) => pollAtB(w, a.text(1), a.bound(), poll => poll.options.some(o => o.text === a.text(0)), 'B sees the option')],

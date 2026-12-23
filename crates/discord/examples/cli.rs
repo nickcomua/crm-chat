@@ -535,7 +535,9 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
 /// The chat an event belongs to; `None` for the connection's own events.
 fn event_chat(event: &LiveEvent) -> Option<&str> {
     match event {
-        LiveEvent::Connection { .. } => None,
+        LiveEvent::Connection { .. } | LiveEvent::Interaction { .. } | LiveEvent::Note { .. } => {
+            None
+        }
         LiveEvent::Message { chat_id, .. }
         | LiveEvent::Edited { chat_id, .. }
         | LiveEvent::PollVote { chat_id, .. }
@@ -553,6 +555,9 @@ fn event_chat(event: &LiveEvent) -> Option<&str> {
 fn print_live_event(event: &LiveEvent) {
     match event {
         LiveEvent::Connection { state } => println!("[connection] {state:?}"),
+        LiveEvent::Interaction { nonce, outcome } => {
+            println!("[interaction] {nonce}: {outcome:?}");
+        }
         LiveEvent::Message {
             chat_id,
             topic_id,
@@ -575,6 +580,8 @@ fn print_live_event(event: &LiveEvent) {
         ),
         LiveEvent::Row { chat_id } => println!("[row] chat={chat_id}"),
         LiveEvent::Rules { chat_id } => println!("[rules] chat={chat_id}"),
+        // Not its words: they are private.
+        LiveEvent::Note { user_id, .. } => println!("[note] on={user_id}"),
         LiveEvent::There { chat_id } => println!("[there] chat={chat_id}"),
         LiveEvent::Deleted {
             chat_id,

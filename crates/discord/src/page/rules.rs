@@ -1,6 +1,6 @@
 //! Who may do what in a server, and this account's own name in it.
 
-use crm_chat_core::{GroupRules, MemberRight, Role, WriteRule};
+use crm_chat_core::{AdminAction, AdminLog, GroupRules, MemberRight, Role, Sender, WriteRule};
 use crm_chat_network::{Error, Moderation, OwnNames, Result, WriteRules};
 
 use super::{AccountRuntime, Accounts, Arc};
@@ -80,11 +80,16 @@ impl Moderation for Accounts {
                     .iter()
                     .all(|kind| refused.contains(kind))
                 {
-                    return Err(Error::new("Discord silences someone whole, or not at all"));
+                    return Err(Error::new(
+                        "Discord silences someone whole: leave no kind of message ticked",
+                    ));
                 }
                 Verdict::Silenced { until }
             }
-            Role::Banned { .. } => Verdict::Banned,
+            Role::Banned { until: 0 } => Verdict::Banned,
+            Role::Banned { .. } => {
+                return Err(Error::new("A ban does not end by itself on Discord"));
+            }
             Role::Left => Verdict::Out,
         };
         let rt = self.active(id).await?;
@@ -126,8 +131,33 @@ impl Moderation for Accounts {
         false
     }
 
-    fn logs_admins(&self) -> bool {
+    async fn admin_log(&self, id: &str, chat_id: &str, next: Option<&str>) -> Result<AdminLog> {
+        let rt = self.active(id).await?;
+        let (server, _) = rt.server_of(chat_id)?;
+        let (deeds, next) = rt.client()?.deeds(&server, next).await.map_err(said)?;
+        let actions = deeds.into_iter().map(|deed| AdminAction {
+            id: deed.id,
+            date: deed.date,
+            who: Sender {
+                id: deed.who,
+                name: deed.name,
+            },
+            text: deed.text,
+        });
+        Ok(AdminLog {
+            actions: actions.collect(),
+            next,
+        })
+    }
+
+    /// A group DM has an owner and nothing to moderate; servers have.
+    fn moderates_groups(&self) -> bool {
         false
+    }
+
+    /// They are a channel's: the server's own are its roles'.
+    fn rules_of_topics(&self) -> bool {
+        true
     }
 }
 

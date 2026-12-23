@@ -26,7 +26,7 @@ fn named(id: &str, mut person: Person) -> Person {
     person
 }
 
-fn row(live: &Live, chat: &str) -> Result<ChatPreview> {
+pub(crate) fn row(live: &Live, chat: &str) -> Result<ChatPreview> {
     let state = live.hub.state();
     let chat = state
         .store
@@ -98,7 +98,7 @@ impl<P: Protocol> Requests for Accounts<P> {
         let state = live.hub.state();
         let mut rows = Vec::new();
         for chat in state.store.chats()? {
-            if chat.request && !chat.left {
+            if chat.request && !chat.left && !chat.quiet {
                 rows.push(live.hub.preview(&state, &chat)?);
             }
         }
@@ -180,6 +180,12 @@ impl<P: Protocol> GroupMembers for Accounts<P> {
 impl<P: Protocol> Profiles for Accounts<P> {
     async fn chat_profile(&self, id: &str, chat_id: &str) -> Result<ChatProfile> {
         self.live(id)?.client.profile(local(id, chat_id)?).await
+    }
+
+    async fn set_description(&self, id: &str, chat_id: &str, text: &str) -> Result<()> {
+        let live = self.live(id)?;
+        let chat = local(id, chat_id)?;
+        live.client.describe_group(chat, text.trim()).await
     }
 
     async fn shared_media(

@@ -238,7 +238,9 @@ async fn qr_login(
             return Err("Telegram asked for a phone code during a QR login".into());
         }
         AuthStep::Email { .. } | AuthStep::EmailCode { .. } => return Err(LOGIN_EMAIL.into()),
-        AuthStep::Window { .. } | AuthStep::Emoji { .. } => return Err(LOGIN_WINDOW.into()),
+        AuthStep::Window { .. } | AuthStep::Emoji { .. } | AuthStep::PairCode { .. } => {
+            return Err(LOGIN_WINDOW.into())
+        }
     };
     let confirmed = client.confirm_qr(approver, &link).await;
     drop(link);
@@ -256,7 +258,9 @@ async fn qr_login(
             Ok(AuthStep::Email { .. } | AuthStep::EmailCode { .. }) => {
                 return Err(LOGIN_EMAIL.into())
             }
-            Ok(AuthStep::Window { .. } | AuthStep::Emoji { .. }) => return Err(LOGIN_WINDOW.into()),
+            Ok(AuthStep::Window { .. } | AuthStep::Emoji { .. } | AuthStep::PairCode { .. }) => {
+                return Err(LOGIN_WINDOW.into())
+            }
             Ok(AuthStep::Qr { .. }) => {}
             Err(error)
                 if error == "Telegram is still starting"
@@ -410,7 +414,7 @@ async fn finish_login(client: &Client, slot: &str, mut step: AuthStep) -> Result
                 step = client.submit_password(slot, &password).await?;
             }
             AuthStep::Qr { .. } => return Err("QR login is not used by this command".into()),
-            AuthStep::Window { .. } | AuthStep::Emoji { .. } => {
+            AuthStep::Window { .. } | AuthStep::Emoji { .. } | AuthStep::PairCode { .. } => {
                 return Err(LOGIN_WINDOW.into());
             }
             AuthStep::Authorized { .. } => {

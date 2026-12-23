@@ -190,6 +190,7 @@ import * as OwnBio from './ownBio'
 import { OwnBioPanel } from './ownBioSchema'
 import * as OwnPhotos from './ownPhotos'
 import { OwnPhotosPanel } from './ownPhotosSchema'
+import * as OwnStories from './ownStories'
 import { hasPaste, isPasting } from './pasteLogin'
 import * as People from './people'
 import { PeopleState, noPeople } from './people'
@@ -1118,9 +1119,10 @@ export const BeginNetworkLogin = Command.make(
       method: Schema.optional(LoginMethod),
       keys: Schema.optional(LoginKeys),
       again: Schema.optional(Schema.String),
+      phone: Schema.optional(Secret),
     },
   },
-  ({ network, method, keys, again }) =>
+  ({ network, method, keys, again, phone }) =>
     Effect.gen(function* () {
       const random = yield* SecureRandom.SecureRandom
       const id = yield* random.uuidV4()
@@ -1139,6 +1141,7 @@ export const BeginNetworkLogin = Command.make(
                   ]
                 : keys?.map(Redacted.value),
               again,
+              phone === undefined ? undefined : Redacted.value(phone),
             ),
       )
     }).pipe(
@@ -1768,6 +1771,12 @@ export const sendDraft = (
   // Slow mode: what is typed waits in the field.
   if (WritingRules.mustWait(model, chatId)) {
     return $
+  }
+  // A bot's command is run, not sent.
+  const ran =
+    options?.schedule === undefined ? Bots.runDraft($, chatId, text) : undefined
+  if (ran !== undefined) {
+    return ran
   }
   const answered = Replying.replyArgs(model, chatId)
   const how = { ...withLinkChoice(model, options), ...answered.options }
@@ -3417,6 +3426,8 @@ const applyLive = (
     }
     case 'Contacts':
       return AddressBook.readAccountBook($, accountId)
+    case 'PersonNote':
+      return AsidePanels.noteChanged($, accountId, event)
     case 'Trouble':
       return $.evolve({
         trouble: trouble => ({ ...trouble, [accountId]: event.text }),
@@ -3670,10 +3681,12 @@ const startLogin = (
   qr: boolean,
 ): Component.Step<Model, Message, never> => {
   const { model } = $
+  const { login } = model
+  const byNumber = !qr && login._tag === 'Network' && login.method === 'Phone'
   if (
     model.fixturePreview ||
     model.status === 'Busy' ||
-    model.login._tag !== 'Editing'
+    (login._tag !== 'Editing' && !byNumber)
   ) {
     return $
   }
@@ -3681,9 +3694,17 @@ const startLogin = (
   if (!qr && !/\d/.test(Redacted.value(model.phone))) {
     return $.evolve({ error: 'Enter your phone number' })
   }
-  return $.evolve({ status: 'Busy', error: '' }).run(
-    BeginLogin.make({ phone: phoneForLogin(model), qr }),
-  )
+  const begun = $.evolve({ status: 'Busy', error: '' })
+  const phone = phoneForLogin(model)
+  return byNumber
+    ? begun.run(
+        BeginNetworkLogin.make({
+          network: login.network,
+          ...wayIn(login),
+          phone,
+        }),
+      )
+    : begun.run(BeginLogin.make({ phone, qr }))
 }
 const isNumberId = (id: string): boolean => /^\d+$/.test(id)
 
@@ -4097,14 +4118,16 @@ const chooseNetwork = (
       login: Login.Network({ network, ...way }),
       error: '',
     })
-    // Slack's login begins once the person has given its keys, and a pasted
-    // session's once it is pasted; the window left for it closes.
+    // Slack's login begins once the person has given its keys, a pasted
+    // session's once it is pasted, and one by a phone number once that is
+    // typed; the window or code left for it goes.
     const begun = networkLoginId(model.login)
     if (
       model.fixturePreview ||
       !canLogIn(model, network) ||
       takesKeys(network) ||
-      method === 'Keys'
+      method === 'Keys' ||
+      method === 'Phone'
     ) {
       return begun === undefined || model.fixturePreview
         ? next
@@ -4643,7 +4666,10 @@ const toNewest = (
 
 // A forum topic or a post's comments opens and closes as a chat does
 // (topics.ts).
-const asideUpdates = AsidePanels.asideUpdates({ openMessage })
+const asideUpdates = AsidePanels.asideUpdates({
+  openMessage,
+  openFace: ($, face) => openForwardTarget($, face, undefined),
+})
 const threadSteps: Topics.Steps = {
   openChat: openChatStep,
   jumpTo,
@@ -4674,6 +4700,8 @@ export const update = AppDef.update({
     viewGallery,
     loadFiles,
   }),
+  // Putting up a story of one's own (ownStories.ts).
+  ...OwnStories.ownStoryUpdates,
   // The account's own photos and a group's (ownPhotos.ts).
   ...OwnPhotos.ownPhotoUpdates({ loadFiles }),
   // The account's own bio (ownBio.ts).
@@ -4876,8 +4904,10 @@ export const update = AppDef.update({
         : {}),
     }),
   UpdatedDraft: ($, { value, caret }) =>
-    Suggest.suggest(
-      $.evolve({ draft: value, caret: Option.fromUndefinedOr(caret) }),
+    Bots.typedCommand(
+      Suggest.suggest(
+        $.evolve({ draft: value, caret: Option.fromUndefinedOr(caret) }),
+      ),
     ),
   ClickedPhoneLogin: $ => startLogin($, false),
   ClickedQrLogin: $ =>
@@ -6192,9 +6222,13 @@ export const update = AppDef.update({
         .run(Refresh.make({ id: account.id }))
         .pipe(step => registerPush(step, [account]))
     }
-    if (result._tag === 'Window' || result._tag === 'Emoji') {
-      // Only a network's login view has a window, or an emoji to pick on
-      // the phone; given up meanwhile, the account it began goes.
+    if (
+      result._tag === 'Window' ||
+      result._tag === 'Emoji' ||
+      result._tag === 'PairCode'
+    ) {
+      // Only a network's login view has a window, or an emoji to pick or a
+      // code to type on the phone; given up meanwhile, the account it began goes.
       if (model.login._tag !== 'Network') {
         return sourceId === '' ? $.run(Disconnect.make({ id: result.id })) : $
       }
@@ -6204,6 +6238,7 @@ export const update = AppDef.update({
           ...wayIn(model.login),
           id: result.id,
           ...(result._tag === 'Emoji' ? { emoji: result.emoji } : {}),
+          ...(result._tag === 'PairCode' ? { code: result.code } : {}),
         }),
         status: 'Ready',
         error: '',
@@ -6893,7 +6928,11 @@ export const update = AppDef.update({
   Translated: ($, { key, text }) =>
     $.evolve({ translations: t => ({ ...t, [key]: text }) }),
   // A reply's quote: to the quoted message, loading around it if needed.
-  ClickedQuote: ($, { chatId, messageId }) => jumpTo($, chatId, messageId),
+  // One without an id is deleted, or in a chat others do not see.
+  ClickedQuote: ($, { chatId, messageId }) =>
+    messageId === ''
+      ? $.evolve({ notice: 'This message cannot be opened from here' })
+      : jumpTo($, chatId, messageId),
   ClickedShowEarlier: ($, { key }) =>
     $.evolve({
       shownEarlier: shown =>
@@ -8014,6 +8053,9 @@ export const backMessage = (model: Model): Option.Option<Message> => {
   if (Option.isSome(model.stories.viewer)) {
     return Option.some(Message.ClosedStories())
   }
+  if (Option.isSome(model.stories.draft)) {
+    return Option.some(Message.ClosedStoryDraft())
+  }
   const overAll = Library.libraryBack(model)
   if (Option.isSome(overAll)) {
     return overAll
@@ -8276,6 +8318,7 @@ const appView = (h: Html.H<Message>, model: Model) =>
             accountChooser(model, h),
             RoomsView.roomDialog(model, h),
             OwnPhotos.ownPhotosDialog(model, h),
+            OwnStories.storyDraftDialog(model, h),
             OwnBio.ownBioDialog(model, h),
             AsideView.asideDialog(model, h),
             Articles.articleReader(model, h),

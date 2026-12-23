@@ -13,8 +13,8 @@ are plain words any network can fill (`crates/core/src/rooms.rs`).
 | `editChat` | `EditChat` | the name; `edit_rule` says which of name, description, public address and photo this account may change |
 | `inviteLinks` | `InviteLinks` | make, change and end links; those who ask to come in |
 | `clearHistory` | `ClearHistory` | empty a chat; `clear_rule` says for whom, and whether a range of days works |
-| `editFolders` | `EditFolders` | what a folder holds, a new one, their order, deleting, a link to share |
-| `related` | `Related` | groups shared with someone, channels like this one, a note about someone |
+| `editFolders` | `EditFolders` | what a folder holds, a new one, their order, deleting, a link to share (`shareFolders`); whole kinds of chat in one (`folderKinds`) |
+| `related` | `Related` | groups shared with someone, channels like this one (a note about someone is `PersonNotes`, `personNotes`, on any network that keeps them) |
 | `newChannel` | `Joining::makes_channels` | make a channel |
 | `orderPins` | `PinChats::orders` | put pinned chats in another order |
 | `manageTopics` | `Forums::manages` | rename, close, pin and mute topics, and their icons |
@@ -22,7 +22,12 @@ are plain words any network can fill (`crates/core/src/rooms.rs`).
 Told without being asked: `LiveEvent::Headcount` (how many are online),
 `LiveEvent::Views` (how many saw a post); a row and a profile carry a `Badge`
 (verified, premium, scam, fake); a message its `views` and `author`; a profile
-the birthday, the note and how many groups are shared.
+the birthday and how many groups are shared.
+
+TDLib answers `getUserFullInfo` with what it kept and asks Telegram behind it,
+so a note read just after a start may be an old one, even one since deleted.
+`LiveEvent::PersonNote` then says what it is, and the open panel follows, but
+for what is being written there. Discord's own update can feed it too.
 
 ## In the page
 
@@ -31,7 +36,7 @@ the birthday, the note and how many groups are shared.
 the one before. The ways there:
 
 - a chat's profile: Manage members (Search members for others, Subscribers in a channel), Edit, What members may do, Invite links, Requests
-  to join, Recent actions, Groups in common, Similar channels, a note, Clear
+  to join, Recent actions, Groups in common, Similar channels, Note (`aside.ts`), Clear
   history; each only where the chat offers it and the account may;
 - the menu: New channel, Folders, Choose chats, Mark all as read;
 - a pinned row is dragged to its place, or moved by "Move up" and "Move down"
@@ -48,10 +53,10 @@ the one before. The ways there:
 ## Checked
 
 State on 2026-12-23. "Live": its scenario passed on Telegram between the test
-accounts A and B, at c8c85b3d: `rooms.feature` 11 of 11, `rights.feature` 3 of
-4. That is the network half, which goes through the capability; the page was
-checked on the mock only, where the scenarios of a forum's topic and of a
-post's views are still to pass. "Mock only": not tried on Telegram.
+accounts A and B, at c8c85b3d (`rooms.feature` 11 of 11, `rights.feature` 3 of
+4) or at 1a60d25b (slow mode, the note). That is the network half, which goes
+through the capability; the page was checked on the mock only, where all of
+these scenarios pass at 742b6b7d. "Mock only": not tried on Telegram.
 
 | Item | What | Scenario | State |
 |---|---|---|---|
@@ -64,12 +69,12 @@ post's views are still to pass. "Mock only": not tried on Telegram.
 | 19 | make a channel, change a name | A group gets another name; the channel of item 16's scenario | live |
 | 19 | change a description or public address | none | mock only, not live |
 | 20 | make an admin, tag, remove, recent actions | B becomes an admin, a member again, and is removed | live |
-| 20 | restrict, ban, what members may do, slow mode | none here (`rights.feature` has the writing side of the last two) | what members may do: live (`rights.feature`); slow mode failed live, fixed, not run again; restrict and ban mock only |
+| 20 | restrict, ban, what members may do, slow mode | none here (`rights.feature` has the writing side of the last two) | what members may do: live (`rights.feature`); slow mode live, at 1a60d25b; restrict and ban mock only |
 | 21 | invite links, requests to join | An admin lets in who came by an invite link | live |
 | 22 | clear history | A group's history is cleared for everyone | live |
 | 22 | a range of days | none | mock only, not live |
 | 23 | choose many chats, mark all read, order pinned | Several chats are muted at once; All chats are marked read; Pinned chats are put in another order | order of pinned chats: live; the rest mock only |
 | 24 | make, rename, pin and close a topic | A forum's topic is made, renamed, pinned and closed | live |
 | 24 | mute a topic, its icon | none | mock only, not live |
-| 25 | groups in common, a note | A person's profile names the groups A shares with them; A keeps a note about B | live |
+| 25 | groups in common, a note | A person's profile names the groups A shares with them; A note on B stays with B (`found.feature`) | groups in common: live; the note: live, after a restart too (742b6b7d); that an old one is corrected while the panel is open: unit and page tests only |
 | 25 | birthday, similar channels | none | mock only, not live |

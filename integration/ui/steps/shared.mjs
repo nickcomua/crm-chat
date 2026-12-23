@@ -362,7 +362,7 @@ export const messageAction = async (w, msg, name) => {
   return bubble
 }
 
-const chatMenuAction = async (w, chat, name) => {
+export const chatMenuAction = async (w, chat, name) => {
   await w.open(chat)
   await w.chatMenu()
   await w.entry(name, w.page.getByRole('menu', { name: 'Chat menu', exact: true })).click()
@@ -578,6 +578,18 @@ export const shared = [
       await w.page.getByRole('tab', { name: 'Stickers', exact: true }).first().click()
       // The panel's pack bar: a tab per pack, its stickers below.
       await w.page.getByRole('tablist', { name: 'Sticker packs' }).getByRole('tab', { name: a.text(0), exact: true }).click()
+      await w.page.locator('[role=tablist][aria-label="Sticker packs"] + div button[aria-label^="Sticker "]').first().click()
+    },
+  ],
+  [
+    "A sends the first sticker of A's own packs to {chat}",
+    async (w, a) => {
+      await w.open(a.chat(0))
+      await w.page.getByRole('button', { name: 'Emoji', exact: true }).click()
+      await w.page.getByRole('tab', { name: 'Stickers', exact: true }).first().click()
+      // The first tabs are the app's own (recent, saved): a network's pack is
+      // the last one's.
+      await w.page.getByRole('tablist', { name: 'Sticker packs' }).getByRole('tab').last().click()
       await w.page.locator('[role=tablist][aria-label="Sticker packs"] + div button[aria-label^="Sticker "]').first().click()
     },
   ],
@@ -807,6 +819,26 @@ export const shared = [
       }
       const multiple = dialog.getByRole('checkbox', { name: /Multiple answers/ }).or(dialog.getByRole('switch', { name: /Multiple answers/ }))
       await multiple.click()
+      // As the network half's: who voted can be seen.
+      const secret = dialog.getByRole('checkbox', { name: 'Anonymous voting' }).or(dialog.getByRole('switch', { name: 'Anonymous voting' }))
+      await secret.click()
+      await dialog.getByRole('button', { name: 'Create', exact: true }).click()
+    },
+  ],
+  [
+    'A creates a quiz {text} with the options {text}, the right one {text}, in {chat}',
+    async (w, a) => {
+      await chatMenuAction(w, a.chat(3), 'Create poll')
+      w.pollChats = { ...w.pollChats, [a.text(0)]: a.chat(3) }
+      const dialog = w.page.getByRole('dialog', { name: /poll|quiz/i })
+      await dialog.getByRole('textbox', { name: 'Question' }).fill(a.text(0))
+      const options = list(a.text(1))
+      for (const [i, option] of options.entries()) {
+        await dialog.getByRole('textbox', { name: `Option ${i + 1}` }).fill(option)
+      }
+      await dialog.getByRole('switch', { name: 'Quiz mode' }).click()
+      const place = options.indexOf(a.text(2)) + 1
+      await dialog.getByRole('radio', { name: `Correct answer: option ${place}` }).click()
       await dialog.getByRole('button', { name: 'Create', exact: true }).click()
     },
   ],
@@ -1121,6 +1153,17 @@ export const shared = [
       // B's side votes and reads the poll in the chat B sent it in.
       w.pollChats = { ...w.pollChats, [a.text(0)]: a.chat(2) }
       await w.peer('b', 'send_poll', { chat: mockChat(a.chat(2)), poll: { question: a.text(0), options: list(a.text(1)) } })
+    },
+  ],
+  [
+    'B sends a quiz {text} with the options {text}, the right one {text}, in {chat}',
+    async (w, a) => {
+      const options = list(a.text(1))
+      w.pollChats = { ...w.pollChats, [a.text(0)]: a.chat(3) }
+      await w.peer('b', 'send_poll', {
+        chat: mockChat(a.chat(3)),
+        poll: { question: a.text(0), options, quiz: true, correct: options.indexOf(a.text(2)) },
+      })
     },
   ],
   [
@@ -2147,10 +2190,12 @@ export const pollBubble = async (w, question) => {
 const vote = async (w, question, options) => {
   const bubble = await pollBubble(w, question)
   const at = w.bubbleLocator(bubble.id)
+  // Several answers are ticked and sent together, one answer votes at once.
+  const several = (await at.getByRole('button', { name: 'Vote', exact: true }).count()) > 0
   for (const option of options) {
-    await at.getByRole(options.length > 1 ? 'checkbox' : 'radio', { name: new RegExp(`^${escapeRe(option)}`) }).or(at.getByRole('button', { name: new RegExp(`^${escapeRe(option)}`) })).first().click()
+    await at.getByRole(several ? 'checkbox' : 'radio', { name: new RegExp(`^${escapeRe(option)}`) }).or(at.getByRole('button', { name: new RegExp(`^${escapeRe(option)}`) })).first().click()
   }
-  if (options.length > 1) await at.getByRole('button', { name: 'Vote', exact: true }).click()
+  if (several) await at.getByRole('button', { name: 'Vote', exact: true }).click()
 }
 
 const pollAction = async (w, question, name, confirm = false) => {
@@ -2170,7 +2215,9 @@ const pollShows = async (w, question, bound, test) => {
     async () => {
       const bubble = await pollBubble(w, question)
       const labels = await w.bubbleLocator(bubble.id).locator('[role=listitem]').evaluateAll(els => els.map(el => el.getAttribute('aria-label') ?? el.textContent))
-      return test(bubble.all, labels ?? []) ? true : { seen: { text: bubble.all, labels } }
+      // Its lines apart: an option's count and the total stand side by side.
+      const [lines] = await w.bubbleLocator(bubble.id).evaluateAll(els => els.map(el => el.innerText))
+      return test(lines ?? bubble.all, labels ?? []) ? true : { seen: { text: bubble.all, labels } }
     },
     `the poll ${question}`,
   )

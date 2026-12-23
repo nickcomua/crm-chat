@@ -164,6 +164,7 @@ Given, where it waits for that state.
 | `A forwards {msg} to {chat} with the comment {text}` | the comment as a message, then the forward | the picker's Comment first |
 | `A sends {text} to {chat} without a link card` | `send_text` with `link.off` | type it, then the card's "Send without link preview" |
 | `A sends {text} to {chat} with the link card above` | `send_text` with `link.above` | type it, then the card's "Above the text" |
+| `A sends {text} to {chat} with a big link card` / `with a small link card` | `send_text` with `link.large` true / false | type it, then the card's "Larger" (and "Smaller") |
 | `A sends {text} to {chat} with an effect` | `send_text` with the first effect of `Effects::message_effects` | the first effect of Send's menu |
 | `A throws a die in {chat}` | `send_text` of 🎲 alone | send 🎲 |
 | `A puts another picture in place of {msg}` | `Edits::replace_media` with other bytes | the message's "Replace the file" |
@@ -193,11 +194,14 @@ Given, where it waits for that state.
 | `A votes {text} in the poll {text}` | `Polls` vote | tap the option |
 | `A votes {text} and {text} in the poll {text}` | `Polls` vote with both options | tick both, Vote |
 | `A takes back its vote in the poll {text}` | `Polls` retract | the poll's menu, Retract vote |
+| `A creates a quiz {text} with the options {text}, the right one {text}, in {chat}` | `Polls` create (a quiz) | the chat menu's Create poll, with Quiz mode |
 | `A creates a multiple-answer poll {text} with the options {text} in {chat}` | `Polls` create (multiple answers) (options are the comma-separated list) | the chat menu's Create poll |
+| `A creates a poll {text} with a picture, and one for each of the options {text}, in {chat}` | `Polls` create with `photo` and `option_photos` | the chat menu's Create poll, a picture picked for the poll and for each option |
 | `A closes the poll {text}` | `Polls` stop | the poll's menu, Stop poll |
 | `A adds the option {text} to the poll {text}` | `Polls::add_poll_option` | the poll's "+ Add an option" |
 | `A looks for {text} with {text} in {chat}` | `Search::find_messages` with that kind | the search's "More search options", the kind's tab |
 | `A looks for {text} of before today in {chat}` | `Search::find_messages` with `before` the start of today | the same, with yesterday as the last day |
+| `A looks for public posts with {text}` | `Search::find_messages` with `public`, one page only: a network counts these searches, and one it refuses fails the step | the search's "More search options", Public posts |
 | `A goes to today in the calendar of {chat}` | `Jump::message_at` with the start of today | the chat search's calendar |
 | `A sends the location {text} to {chat}` / `A sends the place {text} at {text} to {chat}` | `Locations` ("latitude, longitude") | the attach menu's Location, My location (the test's position), the name, Send |
 | `A shares its live location {text} in {chat} for {n} minutes` | `LiveLocations` start | the attach menu's Location, Share live location, the time (not on Android: its service reads the phone's own position) |
@@ -234,6 +238,8 @@ Given, where it waits for that state.
 |---|---|---|
 | `A begins logging in by QR code` | `begin_login(id, Qr)` | the login page, the network the mock poses as in the list, QR |
 | `A begins logging in with its phone number` | `begin_login(id, Phone(number))` | the login page, Telegram in the networks' list, phone, the number |
+| `A begins logging in with a code for its phone` | `begin_login(id, Phone(number))` | the network's login page, "Link with a phone number instead", the number |
+| `A is shown a code to type on its phone within {s} seconds` | the answer is `AuthStep::PairCode(code)`; the code is not logged | the code on the login page |
 | `A begins logging in through the network's web page` | `begin_login(id, Web)` | the network's Log in |
 | `A is shown a QR code within {s} seconds` | the answer is `AuthStep::Qr(link)` | a QR that decodes to a login link |
 | `A is shown a different QR code within {s} seconds` | a later `AuthStep::Qr` with another link | the QR changes |
@@ -291,6 +297,7 @@ and A's typing and online status.
 | `B sends an album of {n} photos` | `Peer::send_album` | the same |
 | `B sends a sticker from the pack {text}` | `Peer::send_sticker` | the same |
 | `B sends a poll {text} with the options {text} in {chat}` | `Peer::send_poll` (public, single answer) | the same |
+| `B sends a quiz {text} with the options {text}, the right one {text}, in {chat}` | `Peer::send_poll` as a quiz | the same |
 | `B sends a poll {text} with the options {text} that others may add to in {chat}` | `Peer::send_poll` with `open` | the same |
 | `B sends a quiz {text} with the options {text}, the right one {text}, explained {text}, in {chat}` | `Peer::send_quiz` | the same |
 | `B sends the location {text}` / `B sends the place {text} at {text}` | B's `Locations` | the mock delivers it |
@@ -411,10 +418,14 @@ and A's typing and online status.
 | `B sees A's photo covered` | `media.spoiler` | the same |
 | `B sees that A's photo can be seen once` / `goes {n} seconds after opening` | `media.secret`, `destruct.after` 0 (or none) / {n} | the same |
 | `B receives {text} with a link card` / `without a link card` / `with the link card above` | a `link_preview` with a title / none / its `above_text` | the same |
+| `B receives {text} with a big link card` / `with a small link card` | a `link_preview` that is `large` / is not | the same |
+| `A reads the page of {msg} in the app` | its card says `article`, and `Articles::article` of it has text | "Read here" under the card; the article has text; closed again |
+| `the animation of the reaction {emoji} plays for A` | `Effects::reaction_animation` has one, and its file loads | the animation over the chat |
 | `B receives {text} with an effect` | `extras.effect` | the same |
 | `A and B see the same number on the die` | `extras.dice.value`, above 0 and the same for both | B's record and the die in the page |
 | `B sees another picture in place of A's photo` | the message's file has other bytes, and it is still one message | the mock's record |
 | `B sees the option {text} in the poll {text}` | the poll at B | the mock's record |
+| `B sees a picture for the poll {text} and for each of its options` | the poll's `media` and each option's | the same |
 | `B receives a {kind}` (`of {n} seconds`, `from the pack {text}`) / `with the bytes A sent` | the kind (length, pack) / the hash (a re-encoded photo: its size, as above) | the mock's upload |
 | `B receives the poll {text} with the options {text}` | the poll's question and options | the same |
 | `B sees A's location at {text}` / `place {text} at {text}` / `live location at {text}` / `B sees that A's live location ended` | the location in a message since the scenario began, to about 10 m | the mock's record |
@@ -495,6 +506,7 @@ muted scenarios use messages without mentions.
 | `{chat} shows the pinned message {text}` / `{chat} has no pinned message` | the chat's pinned message (`Pinned` events, the message's `pinned`) | the bar under the header |
 | `the pinned messages of {chat} are {text}` | `MessagePins::pinned_messages`, newest first | the list behind "All pinned messages" |
 | `A finds {text} and not {text}` / `A finds nothing` | what `find_messages` answered | the rows of the search |
+| `A finds a public post with {text}` | a post `find_messages` answered has it, in any case of letters | a row of the search |
 | `A is at the first message of today` | what `message_at` answered is the first of today in `messages(A, chat)` | the message jumped to |
 | `A sees that B voted {text} in the poll {text}` | B is in `Polls::poll_voters_page` of that option | the option's "Who voted for" lists B |
 | `the search finds {n} message(s)` | the result count | "1 of N" / no result |
@@ -550,6 +562,9 @@ put up by hand; the mock seeds them (crates/mock-network's `stories.rs`).
 | `A sends B's newest post to {chat}` | sends the newest post's link as a text there; a B with no public name, whose posts have no link, is given one first | the first post's "Send to chat" in the viewer, then the forward picker's row |
 | `B is among the people with stories` | among `story_authors`, by name or by the chat with B | the row's "Stories of B" button |
 | `B is not told that A saw B's stories` | negative: 15 s later B's account counts no more viewers of the story than before (through the hooks above), and nothing from A reached B's chat with A | negative: the mock's `story_views` names no viewer of B's stories |
+| `A puts up the story {text} for B` / `A puts up a photo with {text} as a story for B` | `OwnStories::post_story` with the choice that takes picked people, B alone | Menu → Add a story: the words, the sample photo, "Only the people I pick", B, Put up |
+| `A takes A's story {text} down` | `OwnStories::delete_story` of the one with those words; it is gone from A's own | the row's "Your stories", Delete |
+| `B sees A's story {text}` / `B does not see A's story {text}` | B's `Stories::stories` of A | the mock's `stories_of` for B |
 | `A sees B's profile photos` | at least one, each a photo with a file | the viewer shows "1 of N" and the photo large |
 | `A sees B's posts` | at least one, each with media or words | the grid has the photo, the album of 3, the video and the text; the album opens "1 of 3" in the viewer |
 | `B receives the link of B's newest post in {chat}` | B has a message from A with the link there | the mock's record: A's message there with B's post's link |
@@ -611,7 +626,7 @@ account does them, and they are UI-only steps on the mock.
 | Step | Network half | UI half |
 |---|---|---|
 | `A's devices list this app, and it cannot be ended` | `Devices::devices`: the first is `current` and not `can_end` | Settings → Accounts → "Settings of …" → Devices: the first row says "This app" and has no Log out |
-| `A changes A's last name to {text}` / `A's old name is put back` | `OwnProfile::change_details` | "Name and username", the field, Save |
+| `A adds {text} to A's name` / `A's old name is put back` | `OwnProfile::change_details`: the last name, or after the one name where there is no last one | "Name and username", the field, Save |
 | `B sees A by a name with {text}` / `… without {text}` | B's `People::person_of_chat` of the chat with A | the mock's `person` as B |
 | `A changes A's birthday to 29 February` / `A's birthday is 29 February` / `A's old birthday is put back` | `OwnProfile::change_details`, without a year / `own_details` | the same page's fields |
 | `A lets nobody see A's bio` / `A always lets B see A's bio` / `A's old privacy is put back` | `Privacy::set_privacy` of the bio, B by A's `person_of_chat` | "Privacy" → Bio: the list, and "Name someone" |
@@ -653,11 +668,45 @@ too.
 | `A wants to hear of {chat} only when mentioned` / `A wants to hear of everything in {chat}` | `Mute::set_notice_level` | the row menu's "Notifications…" |
 | `{chat} tells A only of mentions` / `{chat} tells A of everything` | `Mute::notice_level` | the same panel's choice |
 | `A mutes {chat} for an hour` | `Mute::mute_for`, 3600 seconds | the same panel's "For 1 hour" |
+| `A plans the event {text} at {text} in the group {text}` | `GroupEvents::make_event`, an hour from now, for an hour | the group's profile → Events → New event, tomorrow from 18:00 to 20:00 |
+| `the group {text} plans {text} at {text}` / `B finds {text} among the plans of the group {text}` | `GroupEvents::group_events` of A / of B | the profile's Events / the mock's plans |
+| `A comes to {text} in the group {text}` / `A does not come to {text} in the group {text}` | `GroupEvents::join_event` | the event's Interested |
+| `A is among those who come to {text} in the group {text}` / `A is not among those who come to {text} in the group {text}` | `mine` of the event, and that someone is counted | the same button's state, and the count |
 | `A is to be shown as {text} with the words {text}` / `A's own status is {text} with the words {text}` | `OnlineStatus::set_own_status` / `own_status`; the words are online, away, busy, hidden | Settings → Accounts → Status |
-| `A notes {text} on B` / `A's note on B reads {text}` | `PersonNotes` | B's profile → Note |
+| `A gives itself the note {text}` / `A's own note is {text}` | the same two, by their words only; "" takes it away | Settings → Accounts → Status |
+| `A notes {text} on B` / `A's note on B reads {text}` | `PersonNotes`; a note already there is never written over: the step fails | B's profile → Note |
 | `A goes by {text} in the group {text}` / `A's name in the group {text} is {text}` | `OwnNames`, in a server | the group's profile → Your name here |
 | `A starts the thread {text} in {chat} with {text}` / `the forum {text} has the thread {text}` | `Forums::start_thread`, its name marked for the run / `forum_topics` | the topic's menu → New thread / the topic's row opens |
 | `A opens B's invite to the forum {text}` / `the invite leads to the forum {text}` | B's `Joining::invite_link`, A's `open_link`: nobody joins | the link pressed in a message / the dialog names the forum |
+
+## Communities
+
+`scenarios/communities.feature`. The page's half works in the panel
+"Community", opened from the group's profile. A second run finds nothing left:
+each scenario ends its community, and the run takes down the groups.
+
+| Step | Network half | Page half |
+|---|---|---|
+| `A makes the community {text} of the group {text}` | `Communities::make_community` | New community with this group |
+| `the group {text} is in the community {text}` / `the group {text} is in no community` | `Communities::community_of`, with a group for announcements / with none | the panel's title and its announcements / "This group is in no community" |
+| `A makes the group {text} in the community of the group {text}` | `Communities::make_community_group` | New group; the new chat opens |
+| `the community of the group {text} has the group {text}` | the group is listed, and A is in it | the row opens it |
+| `A takes the group {text} out of its community` / `A puts the group {text} into the community {text}` | `take_out_of_community` / `put_in_community`, one of `own` | Take this group out / Put into … |
+| `A ends the community of the group {text}` / `B ends the community of the group {text}` | `Communities::end_community` of A / of B | End the community, asked once more / the mock's `end_community` |
+| `B has the community {text} with A in the group {text} and not in the group {text}` | B makes both groups and the community | the mock's `community` |
+| `A joins the group {text} from the community of the group {text}` | `Communities::join_community_group` | the row's Join; the chat opens |
+
+## Quick replies
+
+`scenarios/quick-replies.feature`. One is changed by keeping it again.
+
+| Step | Network half | Page half |
+|---|---|---|
+| `A keeps the quick reply {text} with {text}` | `QuickReplies::save_quick_reply`, with the id of one that has the shortcut | Quick replies in the menu: New quick reply, or Change |
+| `A has the quick reply {text} with {text}` / `A has no quick reply {text}` | `QuickReplies::quick_replies` | the list, and the mock's `quick_replies` |
+| `A sends the quick reply {text} to {chat}` | its text is sent | "/" and the shortcut, Enter puts the text in, Send sends it |
+| `A deletes the quick reply {text}` | `QuickReplies::delete_quick_reply` | Delete quick reply |
+
 ## Looking after groups, channels and folders
 
 `scenarios/rooms.feature`, and `ui-only/rooms.feature` for what only the mock
@@ -674,6 +723,10 @@ one has no tags, log or links that ask.
 | `A has the channel {text} of its own` | `Joining::create_chat` | Menu → New channel |
 | `the group {text} has {n} members` | `Members::members` | the Members panel, and the header's words |
 | `B is a member of the group {text}` / `B is an admin of the group {text}` / `B is an admin of the group {text} called {text}` / `B is not in the group {text}` | B's `Member::role` and `tag` there | B's row in the Members panel |
+| `B lets nobody add them to the group {text}` | B's `Privacy::set_privacy` of `Groups`, nobody; it is put back once B came by the invite, or at the run's end | the mock's `shy` |
+| `A cannot add B to the group {text}` | `Joining::add_member` is refused, and B stays out | Add people, B ticked: the panel says why |
+| `A sends B an invite to the group {text}` | `Joining::invite_member` | the same panel's "Send an invite" |
+| `B takes the invite to the group {text}` | the button under the invite in B's chat with A (`Bots::press_button`) | B has the invite; the mock's `take_invite` |
 | `A makes B an admin of the group {text}` / `A makes B an admin of the group {text} called {text}` / `A makes B a plain member of the group {text}` / `A removes B from the group {text}` | `Moderation::set_role`, `set_tag` | "Change B" in the Members panel |
 | `the recent actions in the group {text} name B` | `Moderation::admin_log` | the Recent actions panel |
 | `A puts {text} before the name of the group {text}` / `A takes {text} off the name of the group {text}` | `EditChat::set_title` | Edit group |
@@ -690,7 +743,6 @@ one has no tags, log or links that ask.
 | `A makes the folder {text} with {chat} in it` / `A deletes the folder {text}` | `EditFolders::save_folder`, `delete_folder` | Menu → Folders |
 | `{chat} is in the folder {text}` / `A has no folder {text}` | the row's `folders`, `EditFolders::folder_rules` | the folder's tab |
 | `the group {text} is among the groups A shares with B` | `Related::common_groups` | the Groups in common panel |
-| `A notes {text} about B` / `A deletes the note about B` / `the profile of B has the note {text}` / `the profile of B has no note` | `Related::set_note`, `ChatProfile::note` | the Note panel, B's profile |
 | `the post {text} in the channel {text} says how many saw it` | `Message::views` is above 0 | the mock's `views`, then the count under the post |
 | `A moves {chat} above {chat}` / `{chat} is above {chat}` | `PinChats::order_pinned`; the rows' `order` | "Move up" in the row's menu; the list |
 
@@ -731,6 +783,7 @@ From the vocabulary:
 | `searchOnEnter` | the network is searched on Enter only, not while typing | `Search::on_enter` |
 | `polls` | polls: send, vote, retract | `Polls` |
 | `quizzes` | quizzes: send, answer | `Polls::quizzes` |
+| `explainQuizzes` | a quiz carries a word on its answer | `Polls::explains` |
 | `closePolls` | the author closes a poll before its time | `Polls::closes` |
 | `locations` | send a location or a named place | `Locations` |
 | `liveLocations` | share a location that moves, and stop it | `LiveLocations` |
@@ -738,7 +791,7 @@ From the vocabulary:
 | `matchContacts` | say which of A's address book contacts are on it, by their numbers | `MatchContacts` |
 | `scheduled` | schedule, reschedule, send now, delete, send when online | `Scheduling` |
 | `stickers` | sticker packs: send, add, remove | `Stickers` |
-| `stickerPacks` | packs anyone can find by name, add and remove (Telegram's; not a server's or an account's own stickers) | `Stickers::public_packs` |
+| `stickerPacks` | packs anyone can find by name, add and remove (Telegram's, WhatsApp's; not a server's or an account's own stickers) | `Stickers::public_packs` |
 | `customEmoji` | custom emoji from sticker packs in text | `CustomEmojis` |
 | `forums` | forums with topics as their own threads | `Forums` |
 | `comments` | comments under channel posts | `Comments` |
@@ -749,7 +802,8 @@ From the vocabulary:
 | `ownBio` | see and change A's own bio | `OwnBio` |
 | `groupMembers` | who is in a group | `GroupMembers` |
 | `devices` | see where A is logged in, and log a device out | `Devices` |
-| `ownDetails` | see and change A's own name, username, birthday and colour | `OwnProfile` |
+| `ownDetails` | see and change A's own name, and what else the network lets | `OwnProfile` |
+| `moreDetails` | a last name, a username and a birthday among them | `OwnProfile::more_details` |
 | `privacy` | who may see and reach A | `Privacy` |
 | `blockedList` | list the people A blocked | `BlockedList` |
 | `storage` | what A's files take on the device, and clear them | `Storage` |
@@ -767,12 +821,17 @@ From the vocabulary:
 | `quickReaction` | the double tap's reaction, kept with the account | `QuickReaction` |
 | `anyReaction` | any emoji as a reaction | `any_reaction` |
 | `streaming` | give a file in pieces, for playing while it comes | `Streaming` |
-| `gifs` | saved GIFs and searching for others | `Gifs` |
+| `gifs` | searching for GIFs | `Gifs` |
+| `saveGifs` | GIFs kept with the account | `Gifs::saves` |
+| `bots` | buttons and menus under a bot's messages | `Bots` |
+| `startBots` | a bot started with Start, with its commands in a menu | `Bots::starts` |
+| `runCommands` | a bot's command filled in and run, as one call | `Bots::runs_commands` |
 | `quoteReplies` | answer a part of a message | `quotes_parts` |
 | `replyElsewhere` | answer in another chat | `replies_elsewhere` |
 | `muteFor` | mute a chat for a time | `Mute::for_a_time` |
 | `noticeLevels` | choose which messages a chat tells of | `Mute::levels` |
 | `ownStatus` | be shown as away, busy or not there, with a few words | `OnlineStatus::statuses` |
+| `ownNote` | say a line of one's own for a while, and nothing else | `OnlineStatus::notes` |
 | `emojiPacks` | custom emoji to write with, by where they are from | `CustomEmojis::has_packs` |
 | `startThreads` | start a thread in a forum's topic, from a message or on its own | `Forums::starts_threads` |
 | `mentionsInbox` | the messages that mention A, from all its chats | `MentionsInbox` |
@@ -780,10 +839,15 @@ From the vocabulary:
 | `personNotes` | A's own notes on people | `PersonNotes` |
 | `ownNames` | another name for A in one group | `OwnNames` |
 | `groupEvents` | what a group plans, and saying one comes | `GroupEvents` |
+| `makeEvents` | planning something with a group | `GroupEvents::makes_events` |
+| `communities` | groups kept together under one name | `Communities` |
+| `quickReplies` | words kept to be sent again | `QuickReplies` |
+| `inviteMembers` | an invite for someone who may not be added to a group | `Joining::invites_members` |
 | `simCards` | which of the phone's SIM cards a chat goes by | `SimCards` |
 | `phoneBook` | hand over the contacts of the phone the account is on | `PhoneBook` |
 | `speechToText` | turn a voice or round video message into text on the network's own servers | `SpeechToText` |
 | `stories` | the stories of the people the account sees, watched unseen; reply and react | `Stories` |
+| `postStories` | A's own stories: put one up for chosen people, who saw it, take it down | `OwnStories` |
 | `posts` | the posts on someone's profile | `Posts` |
 | `savedMessages` | A's own notes (Saved Messages, "Message yourself") | `SavedMessages` |
 | `savedTopics` | A's own notes grouped by the chat they came from | `SavedTopics` |
@@ -808,6 +872,8 @@ From the vocabulary:
 | `limitMembers` | limit one member, or keep them out for good | `Moderation::limits_members` |
 | `adminRights` | choose what each admin may do | `Moderation::chooses_rights` |
 | `memberTags` | put words beside a member's name | `Moderation::tags_members` |
+| `groupModeration` | a group the app makes has what the network's bigger ones have: roles, rules, plans (Discord has them in servers only) | `Moderation::moderates_groups` |
+| `topicRules` | what members may write, and slow mode, are each topic's of a forum | `Moderation::rules_of_topics` |
 | `adminLog` | tell what the chat's admins did lately | `Moderation::logs_admins` |
 | `manyLinks` | several invite links to a chat, each with a name, an end and a limit | `InviteLinks::many_links` |
 | `members` | list who is in a group or channel and what they are there | `Members` |
@@ -816,9 +882,14 @@ From the vocabulary:
 | `editCaption` | change the words under a sent photo, video or file | `Edits::captions` |
 | `clearHistory` | empty a chat, for everyone where it may, or some of its days | `ClearHistory` |
 | `clearForAll` | empty a chat for everyone in it | `ClearHistory::for_everyone` |
-| `editFolders` | make, change, order, share and delete folders | `EditFolders` |
+| `editFolders` | make, change, order and delete folders | `EditFolders` |
+| `folderKinds` | a folder of whole kinds of chat, not only of chosen ones | `EditFolders::takes_kinds` |
+| `shareFolders` | a link that gives others a folder | `EditFolders::shares` |
 | `related` | name the groups shared with someone and channels like this one; keep a note about someone | `Related` |
 | `newChannel` | make a channel | `Joining::makes_channels` |
+| `channelInvites` | give a channel an invite link that says what it leads to before one joins (a WhatsApp channel has one link, which opens it) | `Joining::channel_invites` |
+| `channelAdmins` | make a channel's follower an admin at once (on WhatsApp they have to accept it first) | `Joining::channel_admins` |
+| `channelMedia` | post photos, videos and files in a channel | `Joining::channel_media` |
 | `orderPins` | put pinned chats in another order | `PinChats::orders` |
 | `manageTopics` | rename, close, pin and mute a forum's topics, with an icon | `Forums::manages` |
 | `groupAdmin` | make a group with chosen people, leave it, delete one A owns | `GroupAdmin` |
@@ -830,7 +901,7 @@ Also in the vocabulary, for behaviour and for the test environment:
 | Tag | The network can |
 |---|---|
 | `secondSession` | hold a second session of A at the same time ("A elsewhere") |
-| `loginQr`, `loginCode`, `loginPassword`, `loginWindow`, `loginKeys` | log in that way (`LoginMethod::Qr`, `Phone` then a code, a password after it, `Window`, `Keys`: a pasted session or Slack's keys) |
+| `loginQr`, `loginCode`, `loginPairCode`, `loginPassword`, `loginWindow`, `loginKeys` | log in that way (`LoginMethod::Qr`, `Phone` then a code, `Phone` and a code of the network's to type on the phone, a password after it, `Window`, `Keys`: a pasted session or Slack's keys) |
 | `news` | say that something happened in an account, so an app that stays connected while closed can notify by itself (`Network::news`; WhatsApp, which sends no pushes) |
 | `nativePush` | take an FCM token minted for the network's own sender (`fcm_sender()`), so pushes come through Google's connection instead of a UnifiedPush distributor |
 | `pushContent` | push the message itself, so `pushed()` shows it without connecting |

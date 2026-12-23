@@ -227,6 +227,12 @@ pub struct Message {
     /// The name of a kind of message not shown yet.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub unshown: Option<String>,
+    /// A bot's buttons under it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub extras: Option<Box<crm_chat_core::Extras>>,
+    /// Whose the buttons are.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub app: Option<crate::bots::App>,
 }
 
 /// A page of messages returned by [`crate::Client::history`], newest first.
@@ -334,6 +340,17 @@ pub enum LiveEvent {
     /// Something about a chat's row is other than it was.
     Row {
         chat_id: String,
+    },
+    /// A button or command this account used came to an end.
+    Interaction {
+        nonce: String,
+        outcome: crate::bots::Outcome,
+    },
+    /// This account's note on someone is another, on whichever device it
+    /// was written.
+    Note {
+        user_id: String,
+        text: String,
     },
     /// What this account may write in a server changed.
     Rules {
@@ -545,6 +562,22 @@ pub fn message_from_wire(
     } else {
         (wire.content.clone(), wire.embeds.clone())
     };
+    // A bot may build its message of parts, and leave the text empty.
+    let built = crate::bots::Built::of(&wire.components);
+    if service.is_none() {
+        if text.is_empty() {
+            text.clone_from(&built.text);
+        }
+        let shown = |file: &&Media| !crate::bots::is_among(file, &media);
+        let more: Vec<Media> = built.media.iter().filter(shown).cloned().collect();
+        media.extend(more);
+        let waits = wire
+            .flags
+            .is_some_and(|flags| flags.contains(MessageFlags::LOADING));
+        if waits && text.is_empty() {
+            text = "Thinking…".to_owned();
+        }
+    }
     let mut named: Vec<(String, String)> = wire.mentions.iter().map(name_of).collect();
     if let Some(shot) = wire.message_snapshots.first().map(|shot| &shot.message) {
         let is_voice = shot
@@ -611,7 +644,9 @@ pub fn message_from_wire(
         embeds,
         named,
         service,
-        unshown: crate::service::unshown(wire),
+        unshown: crate::service::unshown(wire).filter(|_| built.is_empty()),
+        extras: built.extras(),
+        app: crate::bots::app_of(wire),
     }
 }
 
@@ -1467,6 +1502,8 @@ mod tests {
             named: Vec::new(),
             service: None,
             unshown: None,
+            extras: None,
+            app: None,
         });
         assert!(cache.forum_topics("200")[0].unread);
         assert!(cache.forums.get("200").unwrap().unread);

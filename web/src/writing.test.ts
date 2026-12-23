@@ -89,6 +89,13 @@ test('a channel whose row has not come yet takes no posts', () => {
   )
 })
 
+test('a reader of a channel writes in the comments under its posts', () => {
+  const model = opened('a:1', { closed: 'AdminsOnly' })
+  expect(closedChat(model, 'a:1')).toBe('AdminsOnly')
+  expect(closedChat(model, 'a:1~c5')).toBeUndefined()
+  expect(closedChat(opened('a:3'), 'a:3~c5')).toBeUndefined()
+})
+
 test('only the open chat takes a rule; a refused kind is said, not recorded', () => {
   Effect.gen(function* () {
     const s = yield* Story.make(App, {})

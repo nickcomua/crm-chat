@@ -65,6 +65,25 @@ export const extrasSteps = [
     'B is a bot that says it does {text}',
     async (w, a) => w.peer('b', 'be_bot', { menu: { start: true, about: a.text(0), commands: [{ command: '/help', about: 'What I do' }] } }),
   ],
+  [
+    'B is a bot that bans the {text} it is given',
+    async (w, a) =>
+      w.peer('b', 'be_bot', { menu: { commands: [{ command: '/ban', about: 'Sends someone away', options: [{ name: a.text(0), about: 'Who', required: true }] }] } }),
+  ],
+  [
+    'A begins the command {text} and picks it',
+    async (w, a) => {
+      await w.type('/')
+      await w.page.getByRole('listbox', { name: 'Commands' }).getByRole('option', { name: a.text(0) }).click()
+    },
+  ],
+  [
+    'A ends the command with {text}',
+    async (w, a) => {
+      for (const key of a.text(0)) await w.page.press(key)
+      await w.page.press('Enter')
+    },
+  ],
   ['A taps Start', async w => w.page.locator('.tg-start-bot').click()],
   [
     "A opens the bot's commands and picks {text}",
@@ -82,6 +101,24 @@ export const extrasSteps = [
       await sendExtras(w, { extras: { card: { kind: 'Bill', title: a.text(1), facts: [{ label: 'Price', value: '20 EUR' }] } } })
       await sendExtras(w, { extras: { card: { kind: 'PaidMedia', title: a.text(2), locked: '50 Stars to unlock' } } })
     },
+  ],
+  [
+    'B sends A the story of {text} and a giveaway of {text}',
+    async (w, a) => {
+      await sendExtras(w, { extras: { card: { kind: 'Story', title: a.text(0) } } })
+      await sendExtras(w, { extras: { card: { kind: 'Giveaway', title: 'Giveaway', facts: [{ label: 'Prize', value: a.text(1) }] } } })
+    },
+  ],
+  [
+    'B sends the event {text} at {text} with the answers {text}',
+    async (w, a) =>
+      sendExtras(w, {
+        text: a.text(0),
+        extras: {
+          card: { kind: 'Event', title: a.text(0), facts: [{ label: 'Where', value: a.text(1) }] },
+          buttons: [a.text(2).split(', ').map(text => ({ id: text, text, does: { _tag: 'Answer' } }))],
+        },
+      }),
   ],
   ['A sees the card {text}', async (w, a) => w.page.getByRole('group', { name: a.text(0), exact: true }).waitFor({ timeout: a.bound() })],
   ['A sees the card {text} that says {text}', async (w, a) => says(w, w.page.getByRole('group', { name: a.text(0), exact: true }), a.text(1), a.bound())],
@@ -134,18 +171,6 @@ export const extrasSteps = [
   ['the article has {text}', async (w, a) => says(w, dialog(w, 'Article'), a.text(0), a.bound())],
   ['A closes the article', async w => dialog(w, 'Article').getByRole('button', { name: 'Close article' }).click()],
   ['no article is open', async (w, a) => dialog(w, 'Article').waitFor({ state: 'detached', timeout: a.bound() })],
-  [
-    'A looks for public posts with {text}',
-    async (w, a) => {
-      await w.open({ kind: 'direct' })
-      await w.page.getByRole('button', { name: 'Search', exact: true }).click()
-      await w.page.getByRole('button', { name: 'More search options' }).click()
-      const open = dialog(w, 'Find messages')
-      await open.getByRole('tab', { name: 'Public posts', exact: true }).click()
-      await open.getByRole('searchbox', { name: 'Find' }).fill(a.text(0))
-      await open.getByRole('button', { name: 'Find', exact: true }).click()
-    },
-  ],
   [
     'A finds {text} alone',
     async (w, a) => {

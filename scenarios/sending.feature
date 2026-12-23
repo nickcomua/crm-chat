@@ -41,6 +41,18 @@ Feature: How a picture is sent
     When A sends "card on top https://telegram.org/faq" to the chat with B with the link card above
     Then B receives "card on top https://telegram.org/faq" with the link card above
 
+  @needs:linkCardLayout
+  Scenario: A link's card is big or small
+    When A sends "big card https://telegram.org/blog/folders" to the chat with B with a big link card
+    Then B receives "big card https://telegram.org/blog/folders" with a big link card
+    When A sends "small card https://telegram.org/blog/folders" to the chat with B with a small link card
+    Then B receives "small card https://telegram.org/blog/folders" with a small link card
+
+  @needs:articles
+  Scenario: A page behind a link is read in the app
+    When A sends "worth reading https://telegram.org/blog/folders" to the chat with B
+    Then A reads the page of "worth reading https://telegram.org/blog/folders" in the app
+
   @needs:replaceMedia
   Scenario: Another picture takes a sent one's place
     Given A sends a photo to the chat with B
@@ -73,6 +85,12 @@ Feature: How a picture is sent
   Scenario: A message with an effect
     When A sends "with fireworks" to the chat with B with an effect
     Then B receives "with fireworks" with an effect
+
+  @needs:messageEffects
+  Scenario: A reaction plays its animation
+    Given B sends "we won"
+    When A reacts "🎉" to "we won"
+    Then the animation of the reaction "🎉" plays for A
 
   @needs:dice
   Scenario: A die falls the same for both

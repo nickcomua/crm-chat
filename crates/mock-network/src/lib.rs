@@ -191,6 +191,8 @@
 //! | `post_story` | `{kind?: "photo"\|"video"\|"text", text?}` | `{id}`: a story for a day |
 //! | `add_post` | `{kind?: "photo"\|"album"\|"video"\|"text", text?, count?}` | `{id}` |
 //! | `add_photo` | | `{id}`: a new profile photo |
+//! | `stories_of` | `{user}` | `[{id, text, kind}]`: the stories of `user` up for this peer |
+//! | `see_story` | `{id}` | the author is told this peer saw the story |
 //! | `story_views` | | `[{id, text, viewers, reactions}]`: who was told they saw each story (A never is) |
 //!
 //! Profile photos, stories and posts are seeded: see `stories.rs`.
@@ -214,6 +216,7 @@
 mod bio;
 mod carriage;
 mod chat_view;
+mod communities;
 mod contacts;
 mod control;
 mod extras;
@@ -229,6 +232,7 @@ pub mod people;
 mod phone_book;
 mod places;
 pub mod poses;
+mod quick;
 mod quiet;
 mod rooms;
 pub mod samples;
@@ -253,7 +257,7 @@ crm-chat mock network: control port (test only)
 POST /world/<op> or /peer/<b|elsewhere|c>/<op> with a JSON body; answers {\"ok\": ...} or {\"error\": ...}.
 chat: \"direct\" | {\"group\": t} | {\"channel\": t} | \"notes\" | {\"topic\": {\"forum\": f, \"topic\": t}} | {\"comments\": {\"channel\": c, \"post\": p}}
 world: reset settings state seed_history seed_heavy traffic protect clock offline lose_network network_back require_action action_done push pushes file sample link membership refuse_send refuse carriage carrier_texts role refused slow_mode rights account_settings add_device proxy_dead login approve_qr login_page_done tap_emoji end_session notices capabilities save speech slow_send rcs sims sim phone_book shutdown
-peer: send send_mentioning_a send_media send_album send_sticker send_poll send_location send_contact start_live move_live stop_live vote retract_vote close_poll forward reply edit delete react pin open_content read typing go_offline go_online push_to_a view chats change_chat approve_qr end_session relate person people_asking set_bio set_description post_story add_post add_photo set_timer send_extras set_extras keyboard be_bot mark_task extras story_views
+peer: send send_mentioning_a send_media send_album send_sticker send_poll send_location send_contact start_live move_live stop_live vote retract_vote close_poll forward reply edit delete react pin open_content read typing go_offline go_online push_to_a view chats change_chat approve_qr end_session relate person people_asking set_bio set_description post_story add_post add_photo set_timer send_extras set_extras keyboard be_bot mark_task extras stories_of see_story story_views
 login window: GET /login, GET /logged-in
 Full description: crates/mock-network/src/lib.rs and docs/plans/network-contract.md, \"The mock network\".
 ";

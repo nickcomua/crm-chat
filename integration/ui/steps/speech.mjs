@@ -42,6 +42,28 @@ const press = async (w, msg) => {
   await at.getByRole('button', { name: /^(Show as|Hide) text$/u }).click()
 }
 
+/**
+ * Presses the button `name` as soon as `start` has made it appear. The
+ * pretended recogniser is done in two seconds, sooner than a busy machine
+ * gets from one step to the next.
+ */
+const pressAtOnce = async (w, name, start) => {
+  await w.page.evaluate(label => {
+    window.pressedAtOnce = false
+    const look = () => {
+      const button = [...document.querySelectorAll('button')].find(each => each.getAttribute('aria-label') === label)
+      if (button === undefined) return
+      watch.disconnect()
+      window.pressedAtOnce = true
+      button.click()
+    }
+    const watch = new MutationObserver(look)
+    watch.observe(document.body, { childList: true, subtree: true, attributes: true, attributeFilter: ['aria-label'] })
+  }, name)
+  await start()
+  await eventually(DEFAULT, async () => (await w.page.evaluate(() => window.pressedAtOnce)) || { seen: 'no such button' }, `"${name}" is pressed`)
+}
+
 const says = async (w, msg, text, bound) => {
   await closeTab(w)
   await eventually(
@@ -109,6 +131,7 @@ export const speechSteps = [
 /** The app's own. */
 export const speechUi = [
   ['A asks for the text of {msg}', async (w, a) => press(w, a.msg(0))],
+  ['A asks for the text of {msg} and stops the reading', async (w, a) => pressAtOnce(w, 'Stop reading', () => press(w, a.msg(0)))],
   ['the text of {msg} says {text}', async (w, a) => says(w, a.msg(0), a.text(1), a.bound(DEFAULT * 2))],
   [
     '{msg} shows no text',
@@ -160,8 +183,7 @@ export const speechUi = [
   [
     'A starts downloading {text} and stops it',
     async (w, a) => {
-      await download(w, a.text(0))
-      await row(w, a.text(0)).getByRole('button', { name: `Stop ${a.text(0)}`, exact: true }).click()
+      await pressAtOnce(w, `Stop ${a.text(0)}`, () => download(w, a.text(0)))
     },
   ],
   [
@@ -172,7 +194,6 @@ export const speechUi = [
       await settings(w).getByRole('button', { name: /^Delete \d/u }).click()
     },
   ],
-  ['A stops the reading', async w => w.page.getByRole('button', { name: 'Stop reading', exact: true }).click()],
   ['A lets the network read voice messages', async w => byNetwork(w)],
   ['the network read nothing for A', async w => asked(w, 0)],
   ['the network read {n} message for A', async (w, a) => asked(w, a.n(0))],

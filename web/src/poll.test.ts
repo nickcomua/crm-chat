@@ -278,6 +278,10 @@ test('a poll keeps to what its network allows', () => {
     'An option is longer than 55 characters',
   )
   expect(pollRules('whatsapp').options).toBe(12)
+  // A quiz on WhatsApp has no explanation; Discord has no quizzes.
+  expect(pollRules('whatsapp').settings).toContain('quiz')
+  expect(pollRules('whatsapp').explains).toBe(false)
+  expect(pollRules('discord').settings).not.toContain('quiz')
   expect([0, 3600, 14_400, 86_400].map(durationLabel)).toEqual([
     'No end',
     '1 hour',

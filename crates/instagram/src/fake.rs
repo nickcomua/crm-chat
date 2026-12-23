@@ -3,6 +3,11 @@
 //! HTTP and a plain WebSocket. It counts what it is asked, so the tests say
 //! how many requests a connect costs.
 
+pub mod chats;
+mod notes;
+mod themes;
+mod typing;
+
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -66,11 +71,16 @@ struct Line {
     text: String,
     at_ms: i64,
     mine: bool,
+    /// Other fields of the message, or in place of the usual ones.
+    more: Value,
 }
 
 #[derive(Clone)]
 struct Thread {
     id: String,
+    group: Option<chats::Group>,
+    /// The pinned messages, the last one pinned first.
+    pinned: Vec<String>,
     /// Up to when this account has read, in milliseconds.
     read_ms: i64,
     lines: Vec<Line>,
@@ -91,14 +101,18 @@ impl Thread {
                 self.name(),
             )
         };
-        json!({
+        let mut message = json!({
             "message_id": line.id, "id": line.id, "thread_fbid": self.id,
             "sender_fbid": sender, "text_body": line.text,
             "timestamp_ms": line.at_ms.to_string(), "content_type": "TEXT",
             "sender": {"id": sender, "igid": igid, "user_dict": {
                 "id": igid, "username": name,
                 "interop_messaging_user_fbid": sender}},
-        })
+        });
+        for (name, value) in line.more.as_object().into_iter().flatten() {
+            message[name] = value.clone();
+        }
+        message
     }
 
     fn name(&self) -> String {
@@ -119,7 +133,7 @@ impl Thread {
             .take(lines)
             .map(|line| json!({"node": self.message(line)}))
             .collect();
-        json!({"as_ig_direct_thread": {
+        let mut node = json!({"as_ig_direct_thread": {
             "thread_fbid": self.id, "thread_id": format!("legacy-{}", self.id),
             "last_activity_timestamp_ms": self.at_ms().to_string(),
             "system_folder": folder,
@@ -130,7 +144,9 @@ impl Thread {
             "slide_messages": {"edges": edges, "page_info": null},
             "slide_read_receipts": [{"participant_fbid": MY_INTEROP,
                 "watermark_timestamp_ms": self.read_ms.to_string()}],
-        }})
+        }});
+        self.enrich(&mut node);
+        node
     }
 }
 
@@ -161,10 +177,23 @@ struct World {
     asked: Vec<String>,
     /// Whom this account follows, of the made-up people.
     follows: std::collections::BTreeSet<String>,
+    /// Whom it blocked.
+    blocked: std::collections::BTreeSet<String>,
     /// Message requests: threads of the `PENDING` folder.
     requests: Vec<Thread>,
     /// Every other query and mutation, with its variables.
     calls: Vec<(String, Value)>,
+    /// What this account told of its typing.
+    typed: Vec<Value>,
+    /// The account's activity status is off.
+    activity_off: bool,
+    /// The notes of today, by user id.
+    notes: std::collections::BTreeMap<String, String>,
+    /// The chats' themes, by chat; the usual one for any other.
+    themes: std::collections::HashMap<String, String>,
+    /// What the stream of who is active was asked for: its first request,
+    /// then each change.
+    activity: Vec<Value>,
 }
 
 /// The stand-in. Dropping it leaves its tasks to the test's runtime.
@@ -172,6 +201,10 @@ struct World {
 pub struct Instagram {
     world: Arc<Mutex<World>>,
     wake: broadcast::Sender<Option<(i64, Value)>>,
+    /// Others' typing, for those who listen: chat, user id and whether.
+    typing: broadcast::Sender<(String, String, bool)>,
+    /// What those who listen are told of who is active.
+    active: broadcast::Sender<Value>,
     /// While true, every answer over HTTP stays on its way.
     pub slow: watch::Sender<bool>,
     port: u16,
@@ -240,12 +273,15 @@ impl Instagram {
                 let at_ms = 1_700_000_000_000 + at as i64 * 60_000;
                 Thread {
                     id: (1000 + at).to_string(),
+                    group: None,
+                    pinned: Vec::new(),
                     read_ms: at_ms,
                     lines: vec![Line {
                         id: format!("mid.{at}"),
                         text: "hello".into(),
                         at_ms,
                         mine: false,
+                        more: Value::Null,
                     }],
                 }
             })
@@ -264,9 +300,17 @@ impl Instagram {
                 asked: Vec::new(),
                 requests: Vec::new(),
                 calls: Vec::new(),
+                typed: Vec::new(),
+                activity_off: false,
+                notes: std::collections::BTreeMap::new(),
+                themes: std::collections::HashMap::new(),
+                activity: Vec::new(),
                 follows: std::collections::BTreeSet::new(),
+                blocked: std::collections::BTreeSet::new(),
             })),
             wake: broadcast::channel(256).0,
+            typing: broadcast::channel(256).0,
+            active: broadcast::channel(256).0,
             slow: watch::Sender::new(false),
             port,
         };
@@ -336,10 +380,13 @@ impl Instagram {
                 text: text.to_owned(),
                 at_ms,
                 mine,
+                more: Value::Null,
             };
             if !world.threads.iter().any(|thread| thread.id == chat) {
                 world.threads.push(Thread {
                     id: chat.to_owned(),
+                    group: None,
+                    pinned: Vec::new(),
                     read_ms: 1,
                     lines: Vec::new(),
                 });
@@ -429,12 +476,15 @@ impl Instagram {
         let at_ms = world.clock_ms;
         world.requests.push(Thread {
             id: chat.to_owned(),
+            group: None,
+            pinned: Vec::new(),
             read_ms: 0,
             lines: vec![Line {
                 id: format!("mid.request.{chat}"),
                 text: text.to_owned(),
                 at_ms,
                 mine: false,
+                more: Value::Null,
             }],
         });
     }
@@ -482,13 +532,15 @@ impl Instagram {
     }
 
     async fn serve(&self, mut stream: TcpStream) {
-        let mut start = [0u8; 8];
+        let mut start = [0u8; 16];
         while stream.peek(&mut start).await.unwrap_or(0) < start.len() {
             tokio::time::sleep(Duration::from_millis(1)).await;
         }
-        if &start == b"GET /ws/" {
-            self.gateway(stream).await;
-            return;
+        match &start[..] {
+            b"GET /ws/streamco" => return self.typing_out(stream).await,
+            b"GET /ws/mqttbypa" => return self.typing_in(stream).await,
+            start if start.starts_with(b"GET /ws/") => return self.gateway(stream).await,
+            _ => {}
         }
         let (head, body) = request(&mut stream).await;
         let (status, extra, body) = self.answer(&head, &body);
@@ -566,6 +618,10 @@ impl Instagram {
             json!({"fetch__SlideMailbox": {"threads_by_folder": list(after)}})
         } else if name != crate::api::THREAD.name {
             world.calls.push((name.clone(), variables.clone()));
+            let answer = world.theme_call(&name, &variables);
+            if let Some(data) = answer.or_else(|| world.note_call(&name, &variables)) {
+                return (200, String::new(), json!({ "data": data }).to_string());
+            }
             let thread = |key: &str| variables[key].as_str().unwrap_or_default().to_owned();
             match name.as_str() {
                 n if n == crate::api::SEND_TEXT.name => {
@@ -579,6 +635,7 @@ impl Instagram {
                         text: text.as_str().unwrap_or_default().to_owned(),
                         at_ms: world.clock_ms,
                         mine: true,
+                        more: chats::sent_with(&variables),
                     };
                     if let Some(kept) = world.threads.iter_mut().find(|t| t.id == chat) {
                         if !kept.lines.iter().any(|kept| kept.id == id) {
@@ -589,6 +646,39 @@ impl Instagram {
                         {"message_id": id, "timestamp_ms": world.clock_ms.to_string()}});
                     return (200, String::new(), json!({ "data": data }).to_string());
                 }
+                n if n == crate::api::SEND_MEDIA.name => {
+                    let data = json!({"xig_direct_media_send_with_slide_messaging_response":
+                        world.send_file(&variables)});
+                    return (200, String::new(), json!({ "data": data }).to_string());
+                }
+                n if n == crate::presence::DISABLED.name => {
+                    let data = json!({"xdt_api__v1__get__presence__disabled":
+                        {"disabled": world.activity_off}});
+                    return (200, String::new(), json!({ "data": data }).to_string());
+                }
+                n if n == crate::api::chats::TRANSLATE.name => {
+                    let data = json!({"igd_detect_and_translate_text_content_query":
+                        [chats::translated(&variables)]});
+                    return (200, String::new(), json!({ "data": data }).to_string());
+                }
+                n if n == crate::api::stickers::TRAY.name => {
+                    let data = json!({ "xig_igd_stickers_query": chats::tray() });
+                    return (200, String::new(), json!({ "data": data }).to_string());
+                }
+                n if n == crate::api::stickers::GIFS.name => {
+                    let data = json!({ "xig_igd_stickers_query": chats::gifs(&variables) });
+                    return (200, String::new(), json!({ "data": data }).to_string());
+                }
+                n if n == crate::api::stickers::SEND_GIF.name => {
+                    let data = json!({"direct_animated_media_send": world.send_gif(&variables)});
+                    return (200, String::new(), json!({ "data": data }).to_string());
+                }
+                n if n == crate::api::stickers::SEND.name => {
+                    let data = json!({"direct_store_sticker_send_with_slide_response":
+                        world.send_sticker(&variables)});
+                    return (200, String::new(), json!({ "data": data }).to_string());
+                }
+                _ if world.chat_call(&name, &variables) => {}
                 n if n == crate::api::HIDE_THREAD.name => {
                     let gone = thread("thread_fbid");
                     world.threads.retain(|kept| kept.id != gone);
@@ -793,8 +883,19 @@ fn people_data(world: &mut World, name: &str, variables: &Value) -> Value {
         }
         n if n == api::HOVER_CARD.name => {
             let pk = variables["userID"].as_str().unwrap_or_default();
-            json!({"xig_user_by_igid_v2": {"id": pk,
-                "user_dict": made_up_user(pk, &world.follows)}})
+            let mut user = made_up_user(pk, &world.follows);
+            user["friendship_status"]["blocking"] = json!(world.blocked.contains(pk));
+            json!({"xig_user_by_igid_v2": {"id": pk, "user_dict": user}})
+        }
+        n if n == api::BLOCK.name => {
+            // Who is blocked is not followed any more.
+            world.follows.remove(target);
+            world.blocked.insert(target.to_owned());
+            json!({"xdt_block_v2": {"friendship_status": {"blocking": true}}})
+        }
+        n if n == api::UNBLOCK.name => {
+            world.blocked.remove(target);
+            json!({"xdt_unblock": {"friendship_status": {"blocking": false}}})
         }
         n if n == api::PROFILE_PAGE.name => {
             let bio = match variables["id"] == "5000" {

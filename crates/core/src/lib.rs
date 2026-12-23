@@ -13,6 +13,7 @@ mod article;
 mod bio;
 mod carriage;
 mod chat_view;
+mod communities;
 mod details;
 mod extras;
 mod groups;
@@ -32,6 +33,7 @@ mod polls;
 mod preview;
 mod profile;
 mod push;
+mod quick;
 mod rich;
 mod rooms;
 mod schedule;
@@ -51,14 +53,15 @@ pub use carriage::{Carriage, Closed, SimCard};
 pub use chat_view::{
     GifItem, GifPage, Mentionable, Reactor, ReactorPage, UnseenKind, VideoQuality,
 };
+pub use communities::{Community, CommunityGroup, CommunityPlace, NamedCommunity};
 pub use details::{DetailsFile, DetailsForward, DetailsPeer, MessageDetails};
 pub use extras::{
     BotCommand, BotMenu, ButtonAnswer, ButtonDoes, Card, CardFact, CardKind, CardOpens,
-    ChatKeyboard, Checklist, ChecklistTask, Dice, Extras, KeyDoes, KeyboardKey, MessageButton,
-    MessageEffect,
+    ChatKeyboard, Checklist, ChecklistTask, CommandOption, Dice, Extras, KeyDoes, KeyboardKey,
+    MessageButton, MessageEffect,
 };
 pub use groups::{AdminRight, GroupRules, MemberRight, Role, WriteRule};
-pub use inbox::{NewThread, NotedMessage, NotedPage, PlannedEvent};
+pub use inbox::{NewEvent, NewThread, NotedMessage, NotedPage, PlannedEvent};
 pub use join::{InviteInfo, Joined, LinkTarget, Membership};
 pub use later::{Later, LaterChange, LaterFile, LaterSend, Reminder, Snooze, LATER_FILE};
 pub use link_preview::{LinkMedia, LinkPreview};
@@ -69,16 +72,17 @@ pub use notice_level::NoticeLevel;
 pub use origin::{ForwardOrigin, ForwardTarget};
 pub use own_status::{OwnStatus, StatusKind};
 pub use people::{
-    ContactMatch, GroupMember, MemberPage, MemberRole, Person, PersonAction, PhotoPage, Post,
-    PostPage, Relation, Story, StoryAuthor,
+    AudienceChoice, ContactMatch, GroupMember, MemberPage, MemberRole, NewStory, Person,
+    PersonAction, PhotoPage, Post, PostPage, Relation, Story, StoryAudience, StoryAuthor,
 };
 pub use places::{
     map_link, Contact, Degrees, LiveLocation, LivePoint, LiveShare, Location, NewLocation,
 };
 pub use polls::{NewPoll, Poll, PollOption};
 pub use preview::{ChatPreview, ReadMark, Receipt};
-pub use profile::{ChatProfile, SavedTopic, SharedCount, SharedKind, SharedPage};
+pub use profile::{ChatProfile, SavedTopic, SharedCount, SharedKind, SharedPage, Shop};
 pub use push::{FcmToken, Notice, NoticeGroup, PushAddress, WebPushAddress};
+pub use quick::QuickReply;
 pub use rich::{BigEmoji, CustomEmoji, EmojiPack, Entity, EntityKind, PackEmoji};
 pub use rooms::{
     AdminAction, AdminLog, Badge, ClearRule, EditRule, FolderRules, InviteLink, JoinAsk, LinkRules,
@@ -256,6 +260,12 @@ pub enum AuthStep {
     Emoji {
         id: String,
         emoji: String,
+    },
+    /// A code to type in the network's app on the person's phone, in place
+    /// of scanning one (WhatsApp).
+    PairCode {
+        id: String,
+        code: String,
     },
     Authorized {
         account: Account,

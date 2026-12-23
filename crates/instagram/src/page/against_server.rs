@@ -17,11 +17,11 @@ use crate::Session;
 
 const HASTE: u32 = 400;
 
-fn root() -> PathBuf {
+pub(super) fn root() -> PathBuf {
     std::env::temp_dir().join(format!("crm-chat-ig-server-{}", uuid::Uuid::new_v4()))
 }
 
-fn accounts(root: &Path, server: &Instagram) -> Accounts {
+pub(super) fn accounts(root: &Path, server: &Instagram) -> Accounts {
     let server = server.clone();
     Accounts {
         root: root.to_owned(),
@@ -44,14 +44,14 @@ fn clock() -> Clock {
 }
 
 /// The account as a login leaves it, not connected yet.
-fn logged_in(root: &Path) {
+pub(super) fn logged_in(root: &Path) {
     Session::from_cookies(Instagram::cookies(), BrowserIdentity::default())
         .and_then(|session| session.save(&root.join("acc")))
         .expect("a session");
 }
 
 /// Waits until `check` holds.
-async fn until(what: &str, mut check: impl AsyncFnMut() -> bool) {
+pub(super) async fn until(what: &str, mut check: impl AsyncFnMut() -> bool) {
     for _ in 0..1_000 {
         if check().await {
             return;
@@ -65,7 +65,7 @@ async fn is(accounts: &Accounts, state: core::Connection) -> bool {
     accounts.connection("acc").await.unwrap() == state
 }
 
-async fn ready(accounts: &Accounts) {
+pub(super) async fn ready(accounts: &Accounts) {
     until("ready", async || {
         is(accounts, core::Connection::Ready).await
     })
@@ -470,7 +470,7 @@ async fn who_is_done_during_a_look_is_not_left_waiting() {
 
 /// The calls past the chat list and threads, by name, with their
 /// variables but the client-made ids.
-fn calls(server: &Instagram) -> Vec<(String, serde_json::Value)> {
+pub(super) fn calls(server: &Instagram) -> Vec<(String, serde_json::Value)> {
     server
         .calls()
         .into_iter()
@@ -483,14 +483,14 @@ fn calls(server: &Instagram) -> Vec<(String, serde_json::Value)> {
         .collect()
 }
 
-fn call(
+pub(super) fn call(
     operation: crate::meta::graphql::Operation,
     variables: serde_json::Value,
 ) -> (String, serde_json::Value) {
     (operation.name.to_owned(), variables)
 }
 
-async fn row(accounts: &Accounts, chat: &str) -> Option<core::ChatPreview> {
+pub(super) async fn row(accounts: &Accounts, chat: &str) -> Option<core::ChatPreview> {
     accounts
         .chat_previews("acc")
         .await
@@ -678,12 +678,12 @@ async fn people_stories_and_posts_are_the_web_clients_queries() {
     assert_eq!(carol.link, "https://www.instagram.com/carol_test/");
     assert_eq!(
         (carol.relation, carol.actions.as_slice()),
-        (Relation::None, &[Do::Follow][..])
+        (Relation::None, &[Do::Follow, Do::Block][..])
     );
     assert!(carol.photo.is_some() && carol.chat_id.is_none());
     let followed = accounts.relate("acc", "5000", Do::Follow).await.unwrap();
     assert_eq!(followed.relation, Relation::Following);
-    assert_eq!(followed.actions, [Do::Unfollow]);
+    assert_eq!(followed.actions, [Do::Unfollow, Do::Block]);
     let unfollowed = accounts.relate("acc", "5000", Do::Unfollow).await.unwrap();
     assert_eq!(unfollowed.relation, Relation::None);
     let made = calls(&server);
@@ -714,7 +714,10 @@ async fn people_stories_and_posts_are_the_web_clients_queries() {
     let asking = accounts.people_asking("acc").await.unwrap();
     assert_eq!(asking.len(), 1);
     assert_eq!(asking[0].relation, Relation::Asks);
-    assert_eq!(asking[0].actions, [Do::Accept, Do::Decline, Do::Follow]);
+    assert_eq!(
+        asking[0].actions,
+        [Do::Accept, Do::Decline, Do::Follow, Do::Block]
+    );
     accounts.relate("acc", "5001", Do::Accept).await.unwrap();
     let made = calls(&server);
     assert_eq!(made[0].0, FOLLOW_REQUESTS.name);
@@ -932,6 +935,7 @@ async fn in_ghost_mode_nothing_is_told() {
             .all(|(name, _)| name != crate::api::MARK_READ.name),
         "{told:?}"
     );
+    assert!(server.typed().is_empty());
     accounts.close().await;
     std::fs::remove_dir_all(root).unwrap();
 }

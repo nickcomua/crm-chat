@@ -287,6 +287,10 @@ impl Network for Accounts {
         Some(self)
     }
 
+    fn members_of(&self) -> Option<&dyn crm_chat_network::Members> {
+        Some(self)
+    }
+
     fn own_names(&self) -> Option<&dyn crm_chat_network::OwnNames> {
         Some(self)
     }
@@ -378,6 +382,10 @@ impl Network for Accounts {
     }
 
     fn reactors(&self) -> Option<&dyn crm_chat_network::WhoReacted> {
+        Some(self)
+    }
+
+    fn bots(&self) -> Option<&dyn crm_chat_network::Bots> {
         Some(self)
     }
 
@@ -641,6 +649,11 @@ impl GroupAdmin for Accounts {
 #[cfg_attr(not(target_os = "emscripten"), crm_chat_network::async_trait)]
 #[cfg_attr(target_os = "emscripten", crm_chat_network::async_trait(?Send))]
 impl Edits for Accounts {
+    /// The words of a message with files are its text.
+    fn captions(&self) -> bool {
+        true
+    }
+
     async fn edit_message(
         &self,
         id: &str,
@@ -843,10 +856,13 @@ mod tests {
                 "groupMembers",
                 "writeRules",
                 "moderation",
+                "groupRules",
+                "members",
                 "suggestMentions",
                 "whoReacted",
                 "anyReaction",
                 "gifs",
+                "saveGifs",
                 "muteFor",
                 "noticeLevels",
                 "emojiPacks",
@@ -856,12 +872,17 @@ mod tests {
                 "keepMessages",
                 "personNotes",
                 "groupEvents",
+                "makeEvents",
                 "ownNames",
                 "devices",
                 "ownDetails",
                 "blockedList",
+                "bots",
+                "runCommands",
                 "slowMode",
                 "limitMembers",
+                "adminLog",
+                "topicRules",
             ]
         );
         for name in [

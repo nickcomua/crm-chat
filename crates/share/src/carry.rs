@@ -122,7 +122,10 @@ pub fn pack(message: &Message, source: &dyn Network, target: &dyn Network) -> Re
         return Ok(match target.polls() {
             Some(polls) => {
                 let anonymous = target.network() == crm_chat_core::Network::Telegram;
-                let new = new_poll(poll, polls.quizzes(), anonymous);
+                let mut new = new_poll(poll, polls.quizzes(), anonymous);
+                if !polls.explains() {
+                    new.explanation.clear();
+                }
                 Parcel::Poll(Box::new(new), poll_text(poll))
             }
             None => Parcel::Text(poll_text(poll)),

@@ -255,7 +255,7 @@ impl Relations {
 }
 
 /// The private chat of two users, if there is one.
-fn dialog_key(state: &State, x: &str, y: &str) -> Option<String> {
+pub(crate) fn dialog_key(state: &State, x: &str, y: &str) -> Option<String> {
     let all: Vec<&ChatData> = state
         .world
         .chats
