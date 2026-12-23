@@ -21,6 +21,8 @@ use presage::store::Thread;
 use serde_json::json;
 use sha2::Digest;
 
+use crate::pins::{self, Pinning};
+
 pub const BASE64: base64::engine::GeneralPurpose = base64::engine::general_purpose::STANDARD;
 
 pub fn hex(bytes: &[u8]) -> String {
@@ -89,6 +91,7 @@ pub enum Fact {
         target: u64,
         emoji: Option<String>,
     },
+    Pinned(Pinning),
     /// This account's messages of these times reached someone, or were read.
     Received {
         times: Vec<u64>,
@@ -269,6 +272,10 @@ fn data_facts(
             target: millis(reaction.target_sent_timestamp),
             emoji: (!reaction.remove()).then(|| reaction.emoji().to_owned()),
         }];
+    }
+    if data.pin_message.is_some() || data.unpin_message.is_some() {
+        let pinning = pins::read(&thread, author, time, data);
+        return pinning.map(Fact::Pinned).into_iter().collect();
     }
     let (mut text, entities) = styled(data.body(), &data.body_ranges, name);
     let mut files: Vec<Attached> = Vec::new();

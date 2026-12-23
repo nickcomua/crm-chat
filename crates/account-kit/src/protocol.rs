@@ -58,6 +58,10 @@ pub struct Features {
     pub archive: bool,
     pub read_receipts: bool,
     pub delivery_receipts: bool,
+    /// Messages can be pinned in their chat ([`Client::pin_message`]).
+    pub pin_messages: bool,
+    /// What happened in a chat comes as [`Message::service`].
+    pub service_lines: bool,
     /// Chats can be pinned to the top of the list.
     pub pin: bool,
     /// A chat can be marked unread.
@@ -103,6 +107,8 @@ impl Features {
         archive: false,
         read_receipts: false,
         delivery_receipts: false,
+        pin_messages: false,
+        service_lines: false,
         pin: false,
         mark_unread: false,
         delete_chat: false,
@@ -355,6 +361,20 @@ pub trait Client: Send + Sync {
     async fn delete_chat(&self, chat: &str, everyone: bool) -> Result<()> {
         let _ = (chat, everyone);
         Err(Error::unsupported(v::DELETE_CHAT))
+    }
+
+    /// Pins a message in its chat for everyone, or takes the pin off; the
+    /// hub is told ([`Hub::set_pinned`]).
+    async fn pin_message(&self, message: &Message, pinned: bool) -> Result<()> {
+        let _ = (message, pinned);
+        Err(Error::unsupported(v::PIN_MESSAGES))
+    }
+
+    /// Whether this account may pin messages in the chat, where the network
+    /// has pins.
+    async fn may_pin(&self, chat: &str) -> Result<bool> {
+        let _ = chat;
+        Ok(true)
     }
 
     /// Lets a stranger's chat in, or turns it down.

@@ -59,6 +59,9 @@ pub struct Chat {
     /// The SIM card it goes by, where the phone has more than one.
     #[serde(default)]
     pub sim: Option<SimCard>,
+    /// Its pinned messages, the last pinned at the end.
+    #[serde(default)]
+    pub pins: Vec<String>,
     /// What the protocol keeps with the chat (its participants, …).
     #[serde(default)]
     pub extra: serde_json::Value,
@@ -88,6 +91,7 @@ impl Chat {
             carriage: None,
             closed: None,
             sim: None,
+            pins: Vec::new(),
             extra: serde_json::Value::Null,
         }
     }
@@ -141,6 +145,9 @@ pub struct Message {
     pub expired: bool,
     #[serde(default)]
     pub reply: Option<Reply>,
+    /// Pinned in its chat; [`Chat::pins`] has it too.
+    #[serde(default)]
+    pub pinned: bool,
     #[serde(default)]
     pub edited: bool,
     #[serde(default)]

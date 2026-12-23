@@ -31,6 +31,8 @@ const FEATURES: Features = Features {
     archive: true,
     read_receipts: true,
     delivery_receipts: true,
+    pin_messages: true,
+    service_lines: true,
     pin: true,
     mark_unread: true,
     delete_chat: true,
@@ -50,6 +52,7 @@ enum Wire {
     Message(Box<Message>, Option<Vec<u8>>),
     Edited(String, String, Vec<Entity>),
     Deleted(Vec<String>),
+    Pinned(String, bool),
     /// The messages' timers ran out.
     Expired(Vec<String>),
     Reacted(String, Option<String>),
@@ -347,6 +350,7 @@ impl FakeClient {
                 Ok(())
             }
             Wire::Edited(id, text, entities) => hub.edited(&chat, &id, &text, entities),
+            Wire::Pinned(id, pinned) => hub.set_pinned(&chat, &id, pinned),
             Wire::Deleted(ids) => hub.deleted(&chat, &ids),
             Wire::Expired(ids) => hub.expired(&chat, &ids),
             Wire::Reacted(id, emoji) => hub.reaction(&chat, &id, who, emoji.as_deref()),
@@ -501,6 +505,15 @@ impl Client for FakeClient {
             Wire::Reacted(message.id.clone(), add.then(|| emoji.to_owned())),
         );
         Ok(())
+    }
+
+    async fn pin_message(&self, message: &Message, pinned: bool) -> Result<()> {
+        self.server.publish(
+            self.hub.me(),
+            &self.theirs(&message.chat),
+            Wire::Pinned(message.id.clone(), pinned),
+        );
+        self.hub.set_pinned(&message.chat, &message.id, pinned)
     }
 
     async fn members(&self, chat: &str) -> Result<Option<Vec<Sender>>> {

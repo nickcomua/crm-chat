@@ -245,6 +245,34 @@ async fn an_album_is_one_message_of_several_rows() {
 }
 
 #[tokio::test]
+async fn the_last_pin_that_is_still_there_is_shown() {
+    let pair = pair().await;
+    let first = pair.send("first").await;
+    let second = pair.send("second").await;
+    pair.b_until(|all| all.len() == 2).await;
+    let pins = pair.a.message_pins().expect("pins");
+    let shown = || async {
+        let pin = pins.pinned_message("a", "a:b").await.expect("asked");
+        pin.map(|message| (message.text, message.pinned))
+    };
+    assert_eq!(shown().await, None);
+    for message in [&first, &second] {
+        let done = pins.set_message_pinned("a", "a:b", &message.id, true).await;
+        done.expect("pinned");
+    }
+    assert_eq!(shown().await, Some(("second".into(), true)));
+    pair.b_until(|all| all.iter().all(|message| message.pinned)).await;
+    let deletes = pair.a.deletes().expect("deletes");
+    let gone = deletes.delete_messages("a", "a:b", &[second.id], true).await;
+    gone.expect("deleted");
+    assert_eq!(shown().await, Some(("first".into(), true)));
+    let off = pins.set_message_pinned("a", "a:b", &first.id, false).await;
+    off.expect("taken off");
+    assert_eq!(shown().await, None);
+    pair.b_until(|all| all.iter().all(|message| !message.pinned)).await;
+}
+
+#[tokio::test]
 async fn files_arrive_whole_inline_and_in_parts() {
     let pair = pair().await;
     for size in [10, 500_000] {

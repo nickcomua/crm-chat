@@ -7,7 +7,7 @@ use crm_chat_core::{
 };
 use crm_chat_network::{
     async_trait, Albums, Archive, CarrierTexts, DeleteChats, Deletes, Edits, Error, GroupAdmin, Jump, LoginInput,
-    LoginKind, LoginMethod, LoginPage, MarkUnread, Markup, MatchContacts, Mute, Network, OwnBio, OwnPhotos,
+    LoginKind, LoginMethod, LoginPage, MarkUnread, Markup, MatchContacts, MessagePins, Mute, Network, OwnBio, OwnPhotos,
     People, PinChats, Posts, ProfilePhotos, Profiles, Requests, Resend, Result, Search, SimCards, Stories,
     Typing, WindowLogin,
 };
@@ -147,8 +147,10 @@ impl<P: Protocol> Network for Accounts<P> {
             .find_message(local(id, chat_id)?, message_id)?
             .ok_or_else(|| Error::new("The message is not there any more"))?;
         let features = self.protocol.features();
-        // An expired one is with nobody else any more.
-        let sent = message.sending.is_none() && !message.expired;
+        // An expired one is with nobody else any more, and a grey line is no
+        // message.
+        let sent = message.sending.is_none() && !message.expired && message.service.is_none();
+        let can_pin = features.pin_messages && sent && live.client.may_pin(&message.chat).await?;
         let own_only = features.delete == Some(DeleteScope::Own);
         Ok(MessageActions {
             can_edit: features.edit && sent && message.outgoing,
@@ -158,7 +160,7 @@ impl<P: Protocol> Network for Accounts<P> {
             can_delete_for_self: features.delete.is_some() && !(own_only && sent),
             can_reply: sent,
             can_translate: false,
-            can_pin: false,
+            can_pin,
             reactions: if sent {
                 REACTIONS.map(str::to_owned).to_vec()
             } else {
@@ -268,6 +270,14 @@ impl<P: Protocol> Network for Accounts<P> {
 
     fn profiles(&self) -> Option<&dyn Profiles> {
         Some(self)
+    }
+
+    fn message_pins(&self) -> Option<&dyn MessagePins> {
+        self.protocol.features().pin_messages.then_some(self as _)
+    }
+
+    fn tells_service(&self) -> bool {
+        self.protocol.features().service_lines
     }
 
     fn pin_chats(&self) -> Option<&dyn PinChats> {
@@ -388,6 +398,35 @@ impl<P: Protocol> Typing for Accounts<P> {
     async fn chat_action(&self, id: &str, chat_id: &str, action: Activity) -> Result<()> {
         let live = self.live(id)?;
         live.client.typing(local(id, chat_id)?, action).await
+    }
+}
+
+#[async_trait]
+impl<P: Protocol> MessagePins for Accounts<P> {
+    async fn pinned_message(&self, id: &str, chat_id: &str) -> Result<Option<Message>> {
+        let live = self.live(id)?;
+        let Some(row) = live.hub.find_chat(local(id, chat_id)?)? else {
+            return Ok(None);
+        };
+        // One that was deleted since is no longer there.
+        for pin in row.pins.iter().rev() {
+            if let Some(message) = live.hub.find_message(&row.id, pin)? {
+                return live.hub.showing(&message).map(Some);
+            }
+        }
+        Ok(None)
+    }
+
+    async fn set_message_pinned(
+        &self,
+        id: &str,
+        chat_id: &str,
+        message: &str,
+        pinned: bool,
+    ) -> Result<()> {
+        let live = self.live(id)?;
+        let message = Self::sent(&live, local(id, chat_id)?, message)?;
+        live.client.pin_message(&message, pinned).await
     }
 }
 

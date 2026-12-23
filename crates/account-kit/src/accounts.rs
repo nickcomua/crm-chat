@@ -1160,7 +1160,7 @@ impl<P: Protocol> Accounts<P> {
     }
 
     /// A message the network has.
-    fn sent(live: &Live, chat: &str, message_id: &str) -> Result<Message> {
+    pub(crate) fn sent(live: &Live, chat: &str, message_id: &str) -> Result<Message> {
         let message = Self::wanted(live, chat, &[message_id.to_owned()])?
             .pop()
             .ok_or_else(|| Error::new("The message is not there any more"))?;

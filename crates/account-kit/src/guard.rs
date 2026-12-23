@@ -81,6 +81,14 @@ impl Client for Guard {
         self.client()?.delete_chat(chat, everyone).await
     }
 
+    async fn pin_message(&self, message: &Message, pinned: bool) -> Result<()> {
+        self.client()?.pin_message(message, pinned).await
+    }
+
+    async fn may_pin(&self, chat: &str) -> Result<bool> {
+        self.client()?.may_pin(chat).await
+    }
+
     async fn answer_request(&self, chat: &str, accept: bool) -> Result<()> {
         self.client()?.answer_request(chat, accept).await
     }

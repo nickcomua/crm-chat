@@ -47,6 +47,7 @@ use crate::convert::{
     Fact, Place, BASE64,
 };
 use crate::people;
+use crate::pins;
 use crate::store::{Error as StoreError, SignalStore};
 use crate::timer;
 
@@ -83,6 +84,8 @@ static FEATURES: Features = Features {
     upload_limit: Some(UPLOAD_LIMIT),
     markup: Markup::Signal,
     mentions: true,
+    pin_messages: true,
+    service_lines: true,
     album: timer::PARTS,
     edit: true,
     delete: Some(DeleteScope::Everyone),
@@ -405,6 +408,18 @@ impl Client for SignalClient {
             .await
     }
 
+    async fn pin_message(&self, message: &Message, pinned: bool) -> Result<()> {
+        let message = message.clone();
+        self.on(move |worker| async move { worker.pin(&message, pinned).await })
+            .await
+    }
+
+    async fn may_pin(&self, chat: &str) -> Result<bool> {
+        let chat = chat.to_owned();
+        self.on(move |worker| async move { worker.may_pin(&worker.thread(&chat)?).await })
+            .await
+    }
+
     async fn typing(&self, chat: &str, activity: Activity) -> Result<()> {
         let chat = chat.to_owned();
         self.on(move |worker| async move { worker.typing(&chat, activity).await })
@@ -561,7 +576,7 @@ impl Client for SignalClient {
 }
 
 /// When and by whom `message` was sent.
-fn named(message: &Message) -> Result<(u64, Uuid)> {
+pub(crate) fn named(message: &Message) -> Result<(u64, Uuid)> {
     parse_id(whole(&message.id)).ok_or_else(|| Error::new("Signal does not know this message"))
 }
 
@@ -592,10 +607,10 @@ fn group_id(key: &[u8; 32]) -> Vec<u8> {
 }
 
 /// An account's side of the thread.
-struct Worker {
-    store: SignalStore,
-    hub: Hub,
-    me: Uuid,
+pub(crate) struct Worker {
+    pub(crate) store: SignalStore,
+    pub(crate) hub: Hub,
+    pub(crate) me: Uuid,
     manager: RefCell<Option<SignalManager>>,
     /// The last time given to a message: they are named by it, so no two
     /// may share one.
@@ -613,14 +628,14 @@ impl Worker {
         Ok(self.manager.borrow_mut().get_or_insert(manager).clone())
     }
 
-    fn now(&self) -> u64 {
+    pub(crate) fn now(&self) -> u64 {
         let now = u64::try_from(chrono::Utc::now().timestamp_millis()).unwrap_or(0);
         let time = now.max(self.clock.get() + 1);
         self.clock.set(time);
         time
     }
 
-    fn thread(&self, chat: &str) -> Result<Thread> {
+    pub(crate) fn thread(&self, chat: &str) -> Result<Thread> {
         self.hub
             .find_chat(chat)?
             .and_then(|row| thread_of(&row.id, &row.extra))
@@ -746,7 +761,7 @@ impl Worker {
     }
 
     /// The kept message Signal means: by its time, or by a later edit's.
-    fn target(&self, time: u64, author: Uuid) -> Result<Option<Message>> {
+    pub(crate) fn target(&self, time: u64, author: Uuid) -> Result<Option<Message>> {
         let id = message_id(time, author);
         if let Some(message) = self.hub.message_anywhere(&id)? {
             return Ok(Some(message));
@@ -817,6 +832,10 @@ impl Worker {
                 ),
                 None => Ok(()),
             },
+            Fact::Pinned(pinning) => {
+                self.open_chat(&pinning.thread)?;
+                self.pinned(&pinning)
+            }
             Fact::Received { times, read } => {
                 let mut newest: BTreeMap<String, i64> = BTreeMap::new();
                 for time in times {
@@ -1065,12 +1084,14 @@ impl Worker {
                 "Your safety number with {name} changed: they may have a new phone"
             ));
         }
-        timer::sweep(&self.hub, chrono::Utc::now().timestamp_millis())
+        let now = chrono::Utc::now().timestamp_millis();
+        pins::sweep(&self.hub, now)?;
+        timer::sweep(&self.hub, now)
     }
 
     // Sending.
 
-    async fn post_at(
+    pub(crate) async fn post_at(
         &self,
         thread: &Thread,
         body: impl Into<ContentBody>,
@@ -1299,7 +1320,8 @@ impl Worker {
     async fn mark_read(&self, read: &[Message]) -> Result<()> {
         let now = chrono::Utc::now().timestamp_millis();
         let mut senders: BTreeMap<Uuid, Vec<u64>> = BTreeMap::new();
-        for message in read {
+        // A grey line is no message: nobody waits for its receipt.
+        for message in read.iter().filter(|message| message.service.is_none()) {
             timer::start(&self.hub, message, now)?;
             let (time, author) = named(message)?;
             let times = senders.entry(author).or_default();

@@ -456,6 +456,35 @@ impl Hub {
         })
     }
 
+    /// Pins a message in its chat, or takes the pin off.
+    pub fn set_pinned(&self, chat: &str, id: &str, pinned: bool) -> Result<()> {
+        let mut state = self.state();
+        let (Some(mut row), Some(mut message)) =
+            (state.store.chat(chat)?, state.store.message(chat, id)?)
+        else {
+            return Ok(());
+        };
+        row.pins.retain(|known| known != id);
+        if pinned {
+            row.pins.push(id.to_owned());
+        }
+        state.store.put_chat(&row)?;
+        if message.pinned == pinned {
+            return Ok(());
+        }
+        message.pinned = pinned;
+        state.store.put_message(&message)?;
+        self.emit(
+            &mut state,
+            LiveEvent::Pinned {
+                chat_id: self.page_id(chat),
+                message_id: id.to_owned(),
+                pinned,
+            },
+        );
+        Ok(())
+    }
+
     /// Changes a message's reactions.
     pub fn reactions(
         &self,
@@ -704,6 +733,7 @@ impl Hub {
             sender,
             reply,
             edited: message.edited,
+            pinned: message.pinned,
             deleted: message.expired,
             expired: message.expired,
             reactions: shown_reactions(&message.reactions),
@@ -846,6 +876,7 @@ impl Batch<'_> {
             *media = sent.clone();
         }
         message.expired |= known.as_ref().is_some_and(|known| known.expired);
+        message.pinned |= known.as_ref().is_some_and(|known| known.pinned);
         if temporary.is_none() && known.as_ref() == Some(&message) {
             return Ok(());
         }

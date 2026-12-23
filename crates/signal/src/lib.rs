@@ -10,6 +10,9 @@
 //! - `client`: a thread per account on which presage runs (its futures stay
 //!   on one thread).
 //! - `convert`: Signal's messages to and from the kit's.
+//! - `lines`: what happened in a chat, as grey lines.
+//! - `pins`: pinned messages.
+//! - `rights`: what this account may do in a group.
 //! - `store`: what presage keeps (keys, sessions, contacts, groups), in
 //!   `signal.db` in the account's directory.
 //! - `timer`: disappearing messages, which stay here marked expired.
@@ -19,7 +22,13 @@ mod client;
 #[cfg(feature = "agpl-signal")]
 mod convert;
 #[cfg(feature = "agpl-signal")]
+mod lines;
+#[cfg(feature = "agpl-signal")]
 mod people;
+#[cfg(feature = "agpl-signal")]
+mod pins;
+#[cfg(feature = "agpl-signal")]
+mod rights;
 #[cfg(feature = "agpl-signal")]
 mod store;
 #[cfg(feature = "agpl-signal")]
