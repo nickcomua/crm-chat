@@ -244,7 +244,6 @@ export const sendingSteps = [
     async (w, a) => {
       const open = await finder(w, a.chat(1), a.text(0))
       await open.getByLabel('To date').fill(day(-1))
-      await open.getByLabel('To date').dispatchEvent('change')
     },
   ],
   [
@@ -272,9 +271,7 @@ export const sendingSteps = [
     async (w, a) => {
       await w.open(a.chat(0))
       await w.page.getByRole('button', { name: 'Search', exact: true }).click()
-      const input = w.page.getByLabel('Go to a day')
-      await input.fill(day(0))
-      await input.dispatchEvent('change')
+      await w.page.getByLabel('Go to a day').fill(day(0))
     },
   ],
   [
@@ -309,7 +306,7 @@ export const sendingSteps = [
       await at.getByRole('button', { name: '+ Add an option' }).click()
       const field = at.getByRole('textbox', { name: 'New option' })
       await field.fill(a.text(0))
-      await field.press('Enter')
+      await w.page.press('Enter')
     },
   ],
   ['B sees the option {text} in the poll {text}', async (w, a) => pollAtB(w, a.text(1), a.bound(), poll => poll.options.some(o => o.text === a.text(0)), 'B sees the option')],

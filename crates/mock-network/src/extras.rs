@@ -982,6 +982,10 @@ mod tests {
         let sent = world.say_with(text, with(big)).await.link_preview;
         let sent = sent.expect("a card");
         assert!(sent.large && sent.above_text);
+        // B's link has its card too.
+        world.b("send", json!({"chat": "direct", "text": text}));
+        let theirs = world.last().await.link_preview;
+        assert_eq!(theirs.expect("a card").title, "Card one");
     }
 
     #[tokio::test]
