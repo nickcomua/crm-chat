@@ -24,6 +24,7 @@ const FEATURES: Features = Features {
     markup: Markup::Signal,
     mentions: true,
     album: 4,
+    forward: true,
     edit: true,
     delete: Some(DeleteScope::Everyone),
     typing: true,
@@ -462,6 +463,7 @@ impl Client for FakeClient {
             sender: self.hub.me().to_owned(),
             text: out.text,
             entities: out.entities,
+            forwarded: out.forwarded,
             media,
             reply: out.reply.map(|to| Reply {
                 id: to.id.clone(),

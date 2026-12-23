@@ -734,6 +734,7 @@ impl Hub {
             reply,
             edited: message.edited,
             pinned: message.pinned,
+            forward: message.forwarded.then(core::Forward::default),
             deleted: message.expired,
             expired: message.expired,
             reactions: shown_reactions(&message.reactions),

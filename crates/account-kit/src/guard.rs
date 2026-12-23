@@ -89,6 +89,10 @@ impl Client for Guard {
         self.client()?.may_pin(chat).await
     }
 
+    async fn saved_chat(&self) -> Result<String> {
+        self.client.saved_chat().await
+    }
+
     async fn answer_request(&self, chat: &str, accept: bool) -> Result<()> {
         self.client()?.answer_request(chat, accept).await
     }

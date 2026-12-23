@@ -852,7 +852,7 @@ impl<P: Protocol> Accounts<P> {
 
     /// A typed text as [`Outgoing`] has it: the marks out of it where the
     /// network takes them so, and the people it names in a group found.
-    async fn typed(
+    pub(crate) async fn typed(
         &self,
         live: &Live,
         chat: &str,
@@ -873,21 +873,25 @@ impl<P: Protocol> Accounts<P> {
 
     /// Sends one message: a text, a file with its caption, or an album,
     /// which has a row for each of its files. Answers the rows.
-    async fn send(
+    pub(crate) async fn send(
         &self,
         live: &Live,
         chat: &str,
-        text: &str,
-        reply_to: Option<&str>,
-        files: Vec<OutFile>,
+        draft: Draft,
     ) -> Result<Vec<core::Message>> {
-        let (text, entities) = self.typed(live, chat, text).await?;
+        let Draft {
+            text,
+            entities,
+            reply_to,
+            files,
+            forwarded,
+        } = draft;
         let mut row = live
             .hub
             .find_chat(chat)?
             .ok_or_else(|| Error::new("Not a chat of this account"))?;
         let reply = match reply_to {
-            Some(id) => Self::wanted(live, chat, &[id.to_owned()])?.pop(),
+            Some(id) => Self::wanted(live, chat, &[id])?.pop(),
             None => None,
         };
         if reply.as_ref().is_some_and(|m| m.sending.is_some()) {
@@ -912,6 +916,7 @@ impl<P: Protocol> Accounts<P> {
                 text: to.summary(),
             }),
             album: (files.len() > 1).then(|| local.clone()),
+            forwarded,
             sending: Some(Sending::Pending),
             ..Message::default()
         }];
@@ -941,6 +946,7 @@ impl<P: Protocol> Accounts<P> {
             local,
             text,
             entities,
+            forwarded,
             reply,
             file: files.next(),
             more: files.collect(),
@@ -960,9 +966,15 @@ impl<P: Protocol> Accounts<P> {
         if text.is_empty() {
             return Err(Error::new("There is nothing to send"));
         }
-        self.send(&live, local(id, chat_id)?, text, reply_to, Vec::new())
-            .await
-            .and_then(first)
+        let chat = local(id, chat_id)?;
+        let (text, entities) = self.typed(&live, chat, text).await?;
+        let draft = Draft {
+            text,
+            entities,
+            reply_to: reply_to.map(str::to_owned),
+            ..Draft::default()
+        };
+        self.send(&live, chat, draft).await.and_then(first)
     }
 
     pub async fn send_media(
@@ -979,10 +991,16 @@ impl<P: Protocol> Accounts<P> {
         }
         let caption = upload.caption.clone();
         let reply_to = upload.reply_to.clone();
-        let file = self.out_file(&live, upload)?;
-        self.send(&live, chat, caption.trim(), reply_to.as_deref(), vec![file])
-            .await
-            .and_then(first)
+        let files = vec![self.out_file(&live, upload)?];
+        let (text, entities) = self.typed(&live, chat, caption.trim()).await?;
+        let draft = Draft {
+            text,
+            entities,
+            reply_to,
+            files,
+            ..Draft::default()
+        };
+        self.send(&live, chat, draft).await.and_then(first)
     }
 
     /// Several files as one message, under the first one's caption.
@@ -1008,8 +1026,15 @@ impl<P: Protocol> Accounts<P> {
         for upload in uploads {
             files.push(self.out_file(&live, upload)?);
         }
-        self.send(&live, chat, &caption, reply_to.as_deref(), files)
-            .await
+        let (text, entities) = self.typed(&live, chat, &caption).await?;
+        let draft = Draft {
+            text,
+            entities,
+            reply_to,
+            files,
+            ..Draft::default()
+        };
+        self.send(&live, chat, draft).await
     }
 
     /// An upload's file as a network takes it: its bytes from the part the
@@ -1056,6 +1081,28 @@ impl<P: Protocol> Accounts<P> {
         Ok(file)
     }
 
+    /// The files of `messages`, to send again: fetched where they are not
+    /// here yet.
+    pub(crate) async fn out_files(&self, live: &Live, messages: &[Message]) -> Result<Vec<OutFile>> {
+        let mut files = Vec::new();
+        for media in messages.iter().filter_map(|message| message.media.as_ref()) {
+            let path = self.path_of(live, media.file).await?;
+            files.push(OutFile {
+                kind: media.kind,
+                name: media.name.clone(),
+                mime: media.mime.clone(),
+                bytes: std::fs::read(path)
+                    .map_err(|error| failed("The file could not be read", error))?,
+                width: media.width,
+                height: media.height,
+                duration: media.duration,
+                waveform: media.waveform.clone(),
+                thumb: None,
+            });
+        }
+        Ok(files)
+    }
+
     /// Sends failed messages again, from what was kept of them.
     pub async fn resend(&self, id: &str, chat_id: &str, message_ids: &[String]) -> Result<()> {
         let live = self.live(id)?;
@@ -1073,22 +1120,7 @@ impl<P: Protocol> Accounts<P> {
             });
         }
         for mut messages in again {
-            let mut files = Vec::new();
-            for media in messages.iter().filter_map(|message| message.media.as_ref()) {
-                let path = self.path_of(&live, media.file).await?;
-                files.push(OutFile {
-                    kind: media.kind,
-                    name: media.name.clone(),
-                    mime: media.mime.clone(),
-                    bytes: std::fs::read(path)
-                        .map_err(|error| failed("The file could not be read", error))?,
-                    width: media.width,
-                    height: media.height,
-                    duration: media.duration,
-                    waveform: media.waveform.clone(),
-                    thumb: None,
-                });
-            }
+            let files = self.out_files(&live, &messages).await?;
             let mut files = files.into_iter();
             {
                 let mut state = live.hub.state();
@@ -1108,6 +1140,7 @@ impl<P: Protocol> Accounts<P> {
                 local: first.id.clone(),
                 text: first.text.clone(),
                 entities: first.entities.clone(),
+                forwarded: first.forwarded,
                 reply,
                 file: files.next(),
                 more: files.collect(),
@@ -1333,6 +1366,16 @@ pub(crate) fn write_file(path: &Path, bytes: &[u8]) -> Result<()> {
 }
 
 /// Keeps a file being sent, so it shows at once and can be sent again.
+/// What goes out: a text, a file with its caption, or an album.
+#[derive(Default)]
+pub(crate) struct Draft {
+    pub text: String,
+    pub entities: Vec<core::Entity>,
+    pub reply_to: Option<String>,
+    pub files: Vec<OutFile>,
+    pub forwarded: bool,
+}
+
 /// The only row of a message that is no album.
 fn first(rows: Vec<core::Message>) -> Result<core::Message> {
     let row = rows.into_iter().next();

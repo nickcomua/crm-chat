@@ -148,6 +148,9 @@ pub struct Message {
     /// Pinned in its chat; [`Chat::pins`] has it too.
     #[serde(default)]
     pub pinned: bool,
+    /// It says that it was forwarded; not from where.
+    #[serde(default)]
+    pub forwarded: bool,
     #[serde(default)]
     pub edited: bool,
     #[serde(default)]

@@ -51,6 +51,10 @@ pub struct Features {
     pub mentions: bool,
     /// How many files go as one message; 0 where each is its own.
     pub album: usize,
+    /// Messages can be sent on to other chats.
+    pub forward: bool,
+    /// The account has a chat with itself ([`Client::saved_chat`]).
+    pub saved: bool,
     pub edit: bool,
     pub delete: Option<DeleteScope>,
     pub typing: bool,
@@ -100,6 +104,8 @@ impl Features {
         markup: Markup::Plain,
         mentions: false,
         album: 0,
+        forward: false,
+        saved: false,
         edit: false,
         delete: None,
         typing: false,
@@ -268,6 +274,8 @@ pub struct Outgoing {
     /// The text's formatting and mentions, where [`Features::markup`] takes
     /// them out of it.
     pub entities: Vec<Entity>,
+    /// It was somebody's message before.
+    pub forwarded: bool,
     pub reply: Option<Message>,
     pub file: Option<OutFile>,
     /// An album's other files ([`Features::album`]).
@@ -375,6 +383,11 @@ pub trait Client: Send + Sync {
     async fn may_pin(&self, chat: &str) -> Result<bool> {
         let _ = chat;
         Ok(true)
+    }
+
+    /// The chat with oneself, which the hub has when this answers.
+    async fn saved_chat(&self) -> Result<String> {
+        Err(Error::unsupported(v::SAVED_MESSAGES))
     }
 
     /// Lets a stranger's chat in, or turns it down.

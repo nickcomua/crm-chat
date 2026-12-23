@@ -273,6 +273,29 @@ async fn the_last_pin_that_is_still_there_is_shown() {
 }
 
 #[tokio::test]
+async fn a_forwarded_message_keeps_its_text_and_says_so() {
+    let pair = pair().await;
+    pair.b.send(&DIRECT, "**keep** `**this**`").await.expect("sent");
+    let all = pair.until(|all| all.len() == 1).await;
+    let forwards = pair.a.forwards().expect("forwards");
+    assert!(forwards.forwards_itself("a", "a:b", &all[0].id).await.expect("asked"));
+    let ids = [all[0].id.clone()];
+    let sent = forwards.forward_messages("a", "a:b", &ids, "a:g").await.expect("sent");
+    assert_eq!((&sent[0].text, &sent[0].entities), (&all[0].text, &all[0].entities));
+    assert!(sent[0].outgoing && sent[0].forward.is_some());
+    let g = Conversation::Group("Test group".into());
+    for _ in 0..400 {
+        let seen = pair.b.received(&g).await.expect("history");
+        if let [message] = &seen[..] {
+            assert_eq!((message.text.as_str(), message.forward.is_some()), ("keep **this**", true));
+            return;
+        }
+        tokio::time::sleep(Duration::from_millis(5)).await;
+    }
+    panic!("it did not reach B");
+}
+
+#[tokio::test]
 async fn files_arrive_whole_inline_and_in_parts() {
     let pair = pair().await;
     for size in [10, 500_000] {

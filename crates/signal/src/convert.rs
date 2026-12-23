@@ -330,6 +330,7 @@ fn data_facts(
             entities,
             reply,
             once: data.is_view_once(),
+            forwarded: data.flags() & data_message::Flags::Forward as u32 != 0,
             extra: timer.map_or(serde_json::Value::Null, |timer| json!({ "timer": timer })),
             ..Message::default()
         }),

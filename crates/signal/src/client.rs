@@ -87,6 +87,8 @@ static FEATURES: Features = Features {
     pin_messages: true,
     service_lines: true,
     album: timer::PARTS,
+    forward: true,
+    saved: true,
     edit: true,
     delete: Some(DeleteScope::Everyone),
     typing: true,
@@ -406,6 +408,19 @@ impl Client for SignalClient {
         let messages = messages.to_vec();
         self.on(move |worker| async move { worker.delete(&messages, everyone).await })
             .await
+    }
+
+    async fn saved_chat(&self) -> Result<String> {
+        self.on(|worker| async move {
+            let thread = Thread::Contact(Aci::from(worker.me).into());
+            let id = chat_id(&thread);
+            worker.hub.chat(&id, |chat| {
+                chat.quiet = false;
+                "Note to Self".clone_into(&mut chat.title);
+            })?;
+            Ok(id)
+        })
+        .await
     }
 
     async fn pin_message(&self, message: &Message, pinned: bool) -> Result<()> {
@@ -1151,6 +1166,9 @@ impl Worker {
             body: (!text.is_empty()).then_some(text),
             required_protocol_version: needs(&ranges),
             body_ranges: ranges,
+            flags: message
+                .forwarded
+                .then_some(data_message::Flags::Forward as u32),
             attachments,
             quote: message.reply.as_ref().and_then(quote),
             timestamp: Some(time),
