@@ -801,9 +801,16 @@ pub async fn invite_broken(w: &mut World, _: Args) -> Result<()> {
 }
 
 pub async fn cannot_write(w: &mut World, a: Args) -> Result<()> {
-    // The trait has no send permission: a channel A does not own is
-    // read-only, and A is not its owner in the test setup.
     let chat = super::a::channel_id(w, a.text(0)).await?;
+    if let Some(rules) = w.a.write_rules() {
+        return eventually!(a.bound(), {
+            let rule = rules.write_rule(&w.aid, &chat).await?;
+            ensure!(rule.closed.is_some(), "A may write: {rule:?}");
+            Ok(())
+        });
+    }
+    // A network that does not tell: a channel A does not own is read-only,
+    // and A is not its owner in the test setup.
     let joining =
         w.a.joining()
             .ok_or_else(|| anyhow!("the network has no join"))?;

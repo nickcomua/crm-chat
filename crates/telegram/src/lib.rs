@@ -54,6 +54,7 @@ mod push;
 mod quit;
 mod renewal;
 mod rich;
+mod rights;
 mod rt;
 mod schedule;
 mod search;
@@ -176,6 +177,8 @@ struct Shared {
     /// The live locations each client has to move, as TDLib last listed
     /// them (`places.rs`).
     live_shares: Mutex<std::collections::HashMap<i32, Vec<places::Share>>>,
+    /// What each account is in its groups and channels (`rights.rs`).
+    standings: Mutex<rights::Standings>,
     /// Saved Messages topics TDLib sent, per client (`profile.rs`).
     saved_topics: Mutex<std::collections::HashMap<i32, profile::Topics>>,
     /// Each client's active stories by the chat that posted them, as TDLib
@@ -224,6 +227,7 @@ impl Shared {
     fn new() -> Self {
         Self {
             slots: Mutex::new(std::collections::HashMap::new()),
+            standings: Mutex::default(),
             ids: Mutex::new(std::collections::HashMap::new()),
             me: Mutex::new(std::collections::HashMap::new()),
             live_shares: Mutex::default(),
@@ -260,6 +264,9 @@ async fn handle_update(shared: &Shared, client_id: i32, update: Update) {
             people::record(shared, client_id, update.active_stories);
         }
         update => {
+            if let Some(chat_id) = rights::record(shared, client_id, &update) {
+                live::rights_changed(shared, client_id, chat_id);
+            }
             if let Some(update) = push::record(shared, client_id, update) {
                 live::record(shared, client_id, update);
             }
@@ -1530,7 +1537,7 @@ impl Client {
                     functions::get_chat(td_chat_id, client_id).await
                 {
                     let chat = mute::with_default(chat, me, client_id).await;
-                    previews.extend(chat_preview(id, chat, me));
+                    previews.extend(chat_preview(&self.shared, client_id, id, chat, me));
                 }
             }
         }
@@ -2073,14 +2080,21 @@ fn list_position(chat: &types::Chat) -> Option<&types::ChatPosition> {
 }
 
 /// `me` is the account's own user id, which tells Saved Messages apart.
-fn chat_preview(account_id: &str, chat: types::Chat, me: i64) -> Option<ChatPreview> {
-    let row = chat_row(account_id, chat, me);
+fn chat_preview(
+    shared: &Shared,
+    client_id: i32,
+    account_id: &str,
+    chat: types::Chat,
+    me: i64,
+) -> Option<ChatPreview> {
+    let row = rights::row(shared, client_id, account_id, chat, me);
     // A chat with nothing to show and no place in a list (one left, or
     // never opened) is not a row.
     (!row.text.is_empty() || !row.draft.is_empty() || row.order != "0").then_some(row)
 }
 
-/// A chat as a list row, whatever it holds.
+/// A chat as a list row, whatever it holds, without what the account may
+/// write in it: [`rights::row`] says that too.
 fn chat_row(account_id: &str, chat: types::Chat, me: i64) -> ChatPreview {
     let kind = chat_kind(&chat.r#type, me);
     let title = chat_title(&chat, &kind);

@@ -1135,7 +1135,7 @@ export const uiOnly = [
   }],
 
   // Channels and comments.
-  [/^the page says "Replies are off"$/u, async w => w.page.getByText('Replies are off', { exact: true }).waitFor({ timeout: DEFAULT })],
+  [/^the page says "Only admins can write here"$/u, async w => w.page.getByText('Only admins can write here', { exact: true }).waitFor({ timeout: DEFAULT })],
   [/^the page shows Join channel and no message field$/u, async w => {
     await w.page.getByRole('button', { name: 'Join channel', exact: true }).waitFor({ timeout: DEFAULT })
     if ((await w.thread()).field) throw new Error('a message field shows')
