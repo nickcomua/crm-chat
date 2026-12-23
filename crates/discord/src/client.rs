@@ -667,7 +667,10 @@ impl Client {
         self.rest.ack_by_hand(channel_id, &before).await?;
         let mut state = self.state.write().await;
         let read = state.read_states.entry(channel_id.to_owned()).or_default();
-        read.last_read_message_id = Some(before);
+        read.last_read_message_id = Some(before.clone());
+        if let Some(chat) = state.dialogs_and_groups.get_mut(channel_id) {
+            chat.last_read_message_id = Some(before);
+        }
         Ok(())
     }
 
