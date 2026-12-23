@@ -246,6 +246,9 @@ pub struct World {
     pub uploads: Vec<JoinHandle<()>>,
     /// When A began sending its last big file.
     pub upload_at: Instant,
+    /// The app was started again while A's file went up, and the network had
+    /// no message of it yet: the page keeps such a file, not the network.
+    pub upload_unlisted: bool,
     /// When the last action started.
     pub action_at: Instant,
     /// When the last action returned (a push is counted from it).
@@ -424,6 +427,7 @@ impl World {
             sent_bytes: HashMap::new(),
             uploads: Vec::new(),
             upload_at: Instant::now(),
+            upload_unlisted: false,
             action_at: Instant::now(),
             action_done: Instant::now(),
             woken: false,

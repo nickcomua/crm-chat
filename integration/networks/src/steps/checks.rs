@@ -1051,6 +1051,18 @@ pub(crate) fn read_up_to(message: &crm_chat_core::Message, mark: &str) -> bool {
 pub async fn mark(w: &mut World, a: Args, mark: Mark, positive: bool) -> Result<()> {
     let message = a.msg(0)?;
     check!(!positive, a.bound(), {
+        // Messenger's client has no message of a file before it is up. What
+        // the page does then (`web/src/outgoingKept.ts`: the file shows as
+        // not sent) is the UI half's; here nothing may be left.
+        if w.upload_unlisted && mark == Mark::SentOrFailed && positive {
+            let chat = w.a_chat(&w.chat_of(&message)).await?;
+            let there = w.pick(&chat, &w.history(&chat).await?, &message);
+            ensure!(
+                !there.is_ok_and(|found| found.sending == Some(Sending::Pending)),
+                "{message:?} is stuck"
+            );
+            return Ok(());
+        }
         let (chat, found) = w.find(&message).await?;
         let holds = match mark {
             Mark::Sending => found.sending == Some(Sending::Pending),

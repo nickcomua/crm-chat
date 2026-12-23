@@ -393,6 +393,8 @@ impl Client {
         if state.gateway_device_id.is_empty() {
             state.gateway_device_id = uuid::Uuid::new_v4().to_string();
         }
+        base.shelf
+            .remember_names(Overview::load(dir, &page.user_id).names);
         let (events, events_rx) = mpsc::unbounded_channel();
         let mailbox = Mailbox::start(
             http,
@@ -462,6 +464,24 @@ impl Client {
             return Some(self.name().to_owned());
         }
         self.mailbox.contact_name(user_id)
+    }
+
+    /// The people of the encrypted dialogs whose names nobody told yet, the
+    /// newest dialog's first: the server need not list such a chat.
+    pub(crate) fn nameless(&self) -> Vec<String> {
+        let mut recent = self.e2ee.recent();
+        recent.sort_by_key(|recent| std::cmp::Reverse(recent.last.timestamp_ms));
+        recent
+            .iter()
+            .filter_map(|recent| recent.chat.encrypted_user())
+            .filter(|user| self.person_name(user).is_none())
+            .map(str::to_owned)
+            .collect()
+    }
+
+    /// Asks Messenger for someone's name.
+    pub(crate) async fn ask_name(&self, user_id: &str) -> Result<(), Error> {
+        self.mailbox.ask_contact(user_id).await
     }
 
     /// Tells Facebook where this account's pushes go (`push`).
