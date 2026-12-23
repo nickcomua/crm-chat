@@ -43,8 +43,8 @@ Feature: How a picture is sent
 
   @needs:linkCardLayout
   Scenario: A link's card is big or small
-    When A sends "big card https://telegram.org/blog/folders" to the chat with B with a big link card
-    Then B receives "big card https://telegram.org/blog/folders" with a big link card
+    When A sends "big card https://en.wikipedia.org/wiki/Apple" to the chat with B with a big link card
+    Then B receives "big card https://en.wikipedia.org/wiki/Apple" with a big link card
     When A sends "small card https://telegram.org/blog/folders" to the chat with B with a small link card
     Then B receives "small card https://telegram.org/blog/folders" with a small link card
 
@@ -89,8 +89,8 @@ Feature: How a picture is sent
   @needs:messageEffects
   Scenario: A reaction plays its animation
     Given B sends "we won"
-    When A reacts "🎉" to "we won"
-    Then the animation of the reaction "🎉" plays for A
+    When A reacts "👍" to "we won"
+    Then the animation of the reaction "👍" plays for A
 
   @needs:dice
   Scenario: A die falls the same for both

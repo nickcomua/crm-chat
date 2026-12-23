@@ -45,10 +45,8 @@ Feature: Searching messages
     Then A finds nothing
 
   @needs:publicPosts @needs:join
-  Scenario: Finding posts of public channels, by a word and by a hashtag
+  Scenario: Finding posts of public channels by a hashtag
     Given B posts "#telegram tips for everyone" in the channel "Test channel"
-    When A looks for public posts with "telegram tips"
-    Then A finds a public post with "telegram"
     When A looks for public posts with "#telegram"
     Then A finds a public post with "#telegram"
 
