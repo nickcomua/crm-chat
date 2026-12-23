@@ -16,12 +16,14 @@ use crm_chat_core::{
     ForumTopic, Forward, ForwardTarget, FoundChat, FoundMessage, Joined, LinkTarget, LiveEvent,
     LivePoint, LiveShare, MediaKind, Membership, Message, MessageDetails, NewLocation, NewPoll,
     Person, PersonAction, PhotoPage, PostPage, Presence, PushAddress, Receipt, Reply, SavedTopic,
-    Schedule, SendOptions, Sender, SharedCount, SharedKind, SharedPage, StickerItem, StickerPack,
-    Story, StoryAuthor, TopicInfo, TopicPage, Translation, Upload,
+    Schedule, SendOptions, Sender, SharedCount, SharedKind, SharedPage, SpeechAllowance,
+    StickerItem, StickerPack, Story, StoryAuthor, TopicInfo, TopicPage, Transcript, Translation,
+    Upload,
 };
 
 use crate::capabilities::*;
 use crate::people::*;
+use crate::speech::SpeechToText;
 use crate::{Error, LoginInput, LoginKind, LoginMethod, Network, Result};
 
 /// A chat row with a title, a line and an unread count.
@@ -366,6 +368,9 @@ impl Network for Everything {
         Some(self)
     }
     fn carrier_text(&self) -> Option<&dyn CarrierTexts> {
+        Some(self)
+    }
+    fn speech(&self) -> Option<&dyn SpeechToText> {
         Some(self)
     }
     fn bio(&self) -> Option<&dyn OwnBio> {
@@ -1106,6 +1111,16 @@ impl CarrierTexts for Everything {
         Err(no())
     }
     async fn set_carrier_texts(&self, _: &str, _: bool) -> Result<()> {
+        Err(no())
+    }
+}
+
+#[async_trait]
+impl SpeechToText for Everything {
+    async fn transcribe(&self, _: &str, _: &str, _: &str) -> Result<Transcript> {
+        Err(no())
+    }
+    async fn speech_allowance(&self, _: &str) -> Result<SpeechAllowance> {
         Err(no())
     }
 }

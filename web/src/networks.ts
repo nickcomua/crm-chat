@@ -159,6 +159,8 @@ export const FEATURES = [
   'ownBio',
   // Messages through the phone's carrier (SMS, MMS), allowed by the person.
   'carrierTexts',
+  // The network's own speech recogniser; the app's own works everywhere.
+  'speechToText',
   // Stories, always seen unseen.
   'stories',
   // The posts on someone's profile.

@@ -876,6 +876,16 @@ mod web {
                     )
                     .await?,
             ),
+            "telegram_transcribe" => json(
+                client
+                    .transcribe(
+                        &text(args, "id")?,
+                        &text(args, "chatId")?,
+                        &text(args, "messageId")?,
+                    )
+                    .await?,
+            ),
+            "telegram_speech_allowance" => json(client.speech_allowance(&text(args, "id")?).await?),
             "telegram_own_bio" => json(client.own_bio(&text(args, "id")?).await?),
             "telegram_own_bio_now" => json(client.own_bio_now(&text(args, "id")?).await?),
             "telegram_set_own_bio" => json(
