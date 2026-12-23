@@ -940,20 +940,22 @@ fn unread_counts_say_when_there_may_be_more() {
         let ack = json!({ "op": 0, "s": 5, "t": "MESSAGE_ACK",
             "d": { "channel_id": "31", "message_id": "601", "version": 2 } });
         gateway.say.send(Some(ack)).expect("connected");
-        let state = loop {
+        // What was said of the other room may still come before it.
+        let mut told = Vec::new();
+        for _ in 0..1_000 {
             let events = accounts.updates("dc-1", true).await.expect("updates");
-            let state = events.into_iter().find_map(|event| match event {
-                LiveEvent::Topic { state, .. } => state,
+            told.extend(events.into_iter().filter_map(|event| match event {
+                LiveEvent::Topic { state, .. } => {
+                    state.map(|state| (state.read_inbox, state.unread, state.mentions))
+                }
                 _ => None,
-            });
-            if let Some(state) = state {
-                break state;
+            }));
+            if told.iter().any(|(read, ..)| read == "601") {
+                break;
             }
-        };
-        assert_eq!(
-            (state.read_inbox.as_str(), state.unread, state.mentions),
-            ("601", Some(0), 0)
-        );
+            tokio::time::sleep(SOON).await;
+        }
+        assert_eq!(told.last(), Some(&("601".to_owned(), Some(0), 0)));
         accounts.close().await;
         let _ = tokio::fs::remove_dir_all(&root).await;
     });

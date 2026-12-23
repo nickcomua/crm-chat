@@ -336,6 +336,7 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
         let store = SessionStore::new(&dir);
         let session = Session::new("t0".into(), "1".into(), "ann".into(), None, None, 1);
+        store.save(&session).await.unwrap();
         let rest = crate::rest::RestClient::with_session(session).unwrap();
         for round in 1..=20 {
             let token = format!("t{round}");
