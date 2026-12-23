@@ -8,8 +8,8 @@ use crm_chat_core::{
 use crm_chat_network::{
     async_trait, Archive, CarrierTexts, DeleteChats, Deletes, Edits, Error, GroupAdmin,
     GroupMembers, Jump, LoginInput, LoginKind, LoginMethod, LoginPage, MarkUnread, MatchContacts,
-    Mute, Network, OwnBio, OwnPhotos, People, PinChats, Posts, ProfilePhotos, Profiles, Requests,
-    Resend, Result, Search, SimCards, Stories, Typing, WindowLogin,
+    Mute, Network, OwnBio, OwnPhotos, People, PhoneBook, PinChats, Posts, ProfilePhotos, Profiles,
+    Requests, Resend, Result, Search, SimCards, Stories, Typing, WindowLogin,
 };
 
 use crate::accounts::{local, valid_id, Accounts};
@@ -310,6 +310,10 @@ impl<P: Protocol> Network for Accounts<P> {
 
     fn carrier_text(&self) -> Option<&dyn CarrierTexts> {
         self.protocol.features().carrier_texts.then_some(self as _)
+    }
+
+    fn address_book(&self) -> Option<&dyn PhoneBook> {
+        self.protocol.features().phone_book.then_some(self as _)
     }
 
     fn sims(&self) -> Option<&dyn SimCards> {

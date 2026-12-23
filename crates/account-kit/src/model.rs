@@ -3,7 +3,8 @@
 //! page's model.
 
 use crm_chat_core::{
-    Carriage, ChatKind, Closed, Entity, MediaKind, Sending, ServiceEvent, SimCard,
+    Carriage, ChatKind, Closed, Contact, Entity, LinkPreview, Location, MediaKind, Sending,
+    ServiceEvent, SimCard,
 };
 use serde::{Deserialize, Serialize};
 
@@ -144,6 +145,14 @@ pub struct Message {
     /// The way it went, on a network with more than one.
     #[serde(default)]
     pub carriage: Option<Carriage>,
+    /// The card of a link in the text.
+    #[serde(default)]
+    pub link: Option<LinkPreview>,
+    #[serde(default)]
+    pub location: Option<Location>,
+    /// The contacts it shares.
+    #[serde(default)]
+    pub contacts: Vec<Contact>,
     /// What happened in the chat, for a grey line: `sender` did it. The
     /// people in it need only their id, as `sender` has it; the hub adds
     /// names and words.
@@ -222,6 +231,12 @@ impl Message {
     pub fn summary(&self) -> String {
         if !self.text.is_empty() {
             return self.text.clone();
+        }
+        if let Some(contact) = self.contacts.first() {
+            return contact.shown().to_owned();
+        }
+        if self.location.is_some() {
+            return "Location".to_owned();
         }
         match &self.media {
             Some(media) if media.kind == MediaKind::Document && !media.name.is_empty() => {

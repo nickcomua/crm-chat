@@ -767,6 +767,8 @@ export const LiveEvent = UiSchema.TaggedEnum({
   // Why the account's chats could not be loaded; '' once they were. `page`:
   // the network's own page where the person has to do something first.
   Trouble: { text: Schema.String, page: Schema.optional(Schema.String) },
+  // The contacts of the phone the account is on changed.
+  Contacts: {},
   // "Go to the first message": `loaded` of the chat's messages are on this
   // device, of about `total` (0: Telegram did not say); `wait` seconds
   // Telegram asked to wait, 0 when not waiting.

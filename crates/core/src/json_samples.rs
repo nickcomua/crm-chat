@@ -805,6 +805,7 @@ pub(crate) fn samples() -> Vec<(&'static str, String)> {
                     text: "Discord wants a phone number.".to_owned(),
                     page: Some("https://discord.com/channels/@me".to_owned()),
                 },
+                crate::LiveEvent::Contacts,
             ]),
         ),
         (

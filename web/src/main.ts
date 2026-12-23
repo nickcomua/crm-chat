@@ -3382,8 +3382,12 @@ const applyLive = (
       const next = $.evolve({
         connection: connection => ({ ...connection, [accountId]: event.state }),
       })
-      return event.state === 'Ready' ? retryReads(next, accountId) : next
+      return event.state === 'Ready'
+        ? AddressBook.readAccountBook(retryReads(next, accountId), accountId)
+        : next
     }
+    case 'Contacts':
+      return AddressBook.readAccountBook($, accountId)
     case 'Trouble':
       return $.evolve({
         trouble: trouble => ({ ...trouble, [accountId]: event.text }),
@@ -4313,7 +4317,10 @@ const loggedOut = (
       ? $
       : storeSettings($, settings)
   const next = Outgoing.forgetAccount(
-    Places.forgetShares(quiet, accountId),
+    Places.forgetShares(
+      AddressBook.forgetAccountBook(quiet, accountId),
+      accountId,
+    ),
     accountId,
   ).evolve({
     accounts: remaining,

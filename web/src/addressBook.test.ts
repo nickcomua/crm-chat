@@ -15,6 +15,7 @@ import {
   PeopleRequest,
   emptyBook,
   foundFor,
+  hasBook,
   oneRowEach,
   rowFace,
   rowGhostReads,
@@ -27,7 +28,7 @@ import {
   ReadVcfFiles,
 } from './addressBookView'
 import { LoadBots } from './botCalls'
-import type { StoredFace } from './chatFace'
+import { LiveEvent, type StoredFace } from './chatFace'
 import { StoreSettings } from './commands'
 import { EmojiField } from './emojiField'
 import { SwipeGestures } from './gestures'
@@ -547,5 +548,50 @@ test("a joined person's profile lists their other accounts; one not listed opens
       LoadHistory,
       Message.FailedHistory({ id: 'gone' }),
     )
+  }).pipe(Effect.scoped, Effect.runSync)
+})
+
+test("an account's phone hands over its contacts, anew when they change", () => {
+  Effect.gen(function* () {
+    const place = { network: 'googlemessages', account: 'g' }
+    const s = yield* Story.make(App, {})
+    s.given(base).send(Message.ToggledAccountBook(place))
+    expect(pendingArgs(s, 'CallPeople')).toMatchObject([
+      { request: PeopleRequest.Account({ ...place, on: true }) },
+    ])
+    s.resolve(
+      CallPeople,
+      Message.GotBook({
+        book: book({ books: [place] }),
+        request: PeopleRequest.Account({ ...place, on: true }),
+      }),
+    )
+    expect(hasBook(s.model.addressBook.book, 'g')).toBe(true)
+    // Its phone says that they changed; of another account nothing is asked.
+    s.send(
+      Message.ReceivedLive({
+        accountId: 'g',
+        events: [LiveEvent.Contacts()],
+      }),
+    )
+    expect(pendingArgs(s, 'CallPeople')).toMatchObject([
+      { request: PeopleRequest.Account({ ...place, on: true }) },
+    ])
+    s.resolve(
+      CallPeople,
+      Message.GotBook({
+        book: book({ books: [] }),
+        request: PeopleRequest.Account({ ...place, on: true }),
+      }),
+    )
+    expect(hasBook(s.model.addressBook.book, 'g')).toBe(false)
+    // With the book gone, a later change is no reason to ask.
+    s.send(
+      Message.ReceivedLive({
+        accountId: 'g',
+        events: [LiveEvent.Contacts()],
+      }),
+    )
+    expect(pendingArgs(s, 'CallPeople')).toEqual([])
   }).pipe(Effect.scoped, Effect.runSync)
 })

@@ -9,8 +9,8 @@ use crm_chat_core::{
 };
 use crm_chat_network::{
     async_trait, CarrierTexts, DeleteChats, Error, GroupAdmin, GroupMembers, MarkUnread,
-    MatchContacts, OwnBio, OwnPhotos, People, PinChats, Posts, ProfilePhotos, Profiles, Requests,
-    Result, SimCards, Stories,
+    MatchContacts, OwnBio, OwnPhotos, People, PhoneBook, PinChats, Posts, ProfilePhotos, Profiles,
+    Requests, Result, SimCards, Stories,
 };
 
 use crate::accounts::{local, Accounts, Live};
@@ -421,5 +421,16 @@ impl<P: Protocol> SimCards for Accounts<P> {
         let chat = local(id, chat_id)?;
         live.client.set_sim_card(chat, sim).await?;
         row(&live, chat)
+    }
+}
+
+#[async_trait]
+impl<P: Protocol> PhoneBook for Accounts<P> {
+    async fn phone_book(&self, id: &str) -> Result<Vec<ContactMatch>> {
+        let mut found = self.live(id)?.client.phone_book().await?;
+        for one in &mut found {
+            one.person = named(id, std::mem::take(&mut one.person));
+        }
+        Ok(found)
     }
 }

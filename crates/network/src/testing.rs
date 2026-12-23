@@ -396,6 +396,9 @@ impl Network for Everything {
     fn sims(&self) -> Option<&dyn SimCards> {
         Some(self)
     }
+    fn address_book(&self) -> Option<&dyn PhoneBook> {
+        Some(self)
+    }
     fn speech(&self) -> Option<&dyn SpeechToText> {
         Some(self)
     }
@@ -1365,6 +1368,13 @@ impl OwnPhotos for Everything {
         Err(no())
     }
     async fn delete_chat_photo(&self, _: &str, _: &str, _: &str) -> Result<PhotoPage> {
+        Err(no())
+    }
+}
+
+#[async_trait]
+impl PhoneBook for Everything {
+    async fn phone_book(&self, _: &str) -> Result<Vec<ContactMatch>> {
         Err(no())
     }
 }

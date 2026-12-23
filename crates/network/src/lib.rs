@@ -893,6 +893,10 @@ pub trait Network: MaybeSendSync {
         None
     }
 
+    /// [`PhoneBook`] (`phoneBook`).
+    fn address_book(&self) -> Option<&dyn PhoneBook> {
+        None
+    }
     /// [`SpeechToText`] (`speechToText`): the network's own recogniser.
     fn speech(&self) -> Option<&dyn SpeechToText> {
         None

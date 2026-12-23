@@ -67,6 +67,19 @@ pub trait MatchContacts: MaybeSendSync {
     async fn match_contacts(&self, id: &str, contacts: &[Contact]) -> Result<Vec<ContactMatch>>;
 }
 
+/// The contacts of the phone an account is on (`phoneBook`), which the
+/// person may take into the app's own. They come from the phone to this
+/// device; nothing is asked of anyone else. `LiveEvent::Contacts` says that
+/// they changed.
+#[cfg_attr(not(target_os = "emscripten"), async_trait)]
+#[cfg_attr(target_os = "emscripten", async_trait(?Send))]
+pub trait PhoneBook: MaybeSendSync {
+    /// One for each number; `person.phones` has all of the contact's, and
+    /// `relation` is `Friend`. Those without it are no contacts but people
+    /// the account has a chat with, by their number.
+    async fn phone_book(&self, id: &str) -> Result<Vec<ContactMatch>>;
+}
+
 /// Someone's profile photos, large (`profilePhotos`).
 #[cfg_attr(not(target_os = "emscripten"), async_trait)]
 #[cfg_attr(target_os = "emscripten", async_trait(?Send))]

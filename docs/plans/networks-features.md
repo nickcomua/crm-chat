@@ -60,7 +60,7 @@ only the next login shows. Every "yes" in its rows is *unverified* until then
 | TikTok | typing, edit, presence, forward, polls | no (off before this work): not in what TikTok's web DMs were seen to do |
 | TikTok | delete | yes (was there): for this account only |
 | Google Messages | deleteChat | yes, *unverified*: the phone's own "Delete" (action 1, with the conversation and, for one person, their number), for this account only. An RCS group is left first, or its next message would bring it back |
-| Google Messages | archive, mute | yes, *unverified*. Archiving goes by the conversation's folder: no other client is known to do it, so the shape is our own reading |
+| Google Messages | archive, mute | yes, *unverified*. Archiving is sub-action 4 of action 15 and taking back 3, as in the code of Google's own web page |
 | Google Messages | markUnread | yes, *unverified*: action 14; read again by the read mark on the last message. A mark set on the phone shows here |
 | Google Messages | pinChats | later: a conversation pinned on the phone shows as pinned here, but no action to pin one is known |
 | Google Messages | requests | no: SMS has none (spam goes to the phone's spam folder) |
@@ -68,11 +68,12 @@ only the next login shows. Every "yes" in its rows is *unverified* until then
 | Google Messages | people | yes, *unverified*: the phone's contacts by name or number, any typed number, who a conversation is with, their chat (nothing is sent by opening it), block (action 7) and unblock (action 2), from an existing conversation only |
 | Google Messages | carrierTexts | yes, *unverified*: "Allow SMS and MMS", off at first; until then RCS only, and an SMS chat shows why it has no message field ([new-networks.md](new-networks.md)) |
 | Google Messages | simCards | yes, *unverified*: where the phone has two or more SIM cards, a chat names its own above the message field and another can be taken for it; an RCS group stays with its number ([new-networks.md](new-networks.md)) |
+| Google Messages | phoneBook | yes, *unverified*: the phone's contacts (names, all numbers; their pictures come with their chats) are kept on this device once "Contacts of …" in Settings → Contacts is on; changes and deletes on the phone follow at once, and are also looked for at every start. Chats and groups use the names whether it is on or not. Nothing about them is sent to anyone unless "Find contacts on …" is on for a network |
 | Google Messages | matchContacts | no: every number can be written to |
 | Google Messages | profilePhotos | yes, *unverified*: the picture the phone's contact has (one) |
 | Google Messages | stories, posts, presence, polls | no: SMS/RCS through the phone have none |
 | Google Messages | typing, delete | yes, *unverified* |
-| Google Messages | edit | no: the actions mautrix-gmessages lists have no edit, and none to delete for everyone |
+| Google Messages | edit | no: the code of Google's own web page (read 2026-12-22, without a login) sends the phone no action that edits, deletes for everyone or schedules. Edits and deletions made on a phone are shown |
 | Google Messages | forward | later: the kit has no forward yet |
 | Google Chat | markUnread | yes, *unverified*: the read mark moved to just before the newest message |
 | Google Chat | deleteChat, archive, pinChats, mute | later: their requests are not known here |

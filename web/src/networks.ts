@@ -173,6 +173,8 @@ export const FEATURES = [
   'carrierTexts',
   // Which of the phone's SIM cards a chat goes by.
   'simCards',
+  // The contacts of the phone the account is on, for the app's own.
+  'phoneBook',
   // The network's own speech recogniser; the app's own works everywhere.
   'speechToText',
   // What may be written in a chat: only admins, no photos, slow mode.
@@ -330,9 +332,13 @@ const ownFeatures: Readonly<Record<Network, ReadonlyArray<Feature>>> = {
     feature =>
       // Its reactions are a list of its own.
       feature !== 'anyReaction' &&
-      !['requests', 'carrierTexts', 'simCards', 'searchOnEnter'].includes(
-        feature,
-      ),
+      ![
+        'requests',
+        'carrierTexts',
+        'simCards',
+        'phoneBook',
+        'searchOnEnter',
+      ].includes(feature),
   ),
   // WhatsApp: voice messages (Opus in Ogg, as the page records them),
   // "Message yourself" as Saved Messages, muting, pinning, archiving and
@@ -464,6 +470,7 @@ const ownFeatures: Readonly<Record<Network, ReadonlyArray<Feature>>> = {
     'profilePhotos',
     'carrierTexts',
     'simCards',
+    'phoneBook',
     'resend',
   ],
   // Google Chat: text, files, reactions, edits and deletes.
