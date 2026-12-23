@@ -689,7 +689,7 @@ mod tests {
         let json = serde_json::to_string(&with(vec![change])).expect("encodes");
         assert_eq!(
             json,
-            r#"{"reminders":[{"id":"r1","account":"a","chatId":"a:1","messageId":"7","title":"Ann","text":"hi","at":1800000060,"fired":false}],"snoozes":[],"nextId":1}"#
+            r#"{"reminders":[{"id":"r1","account":"a","chatId":"a:1","messageId":"7","title":"Ann","text":"hi","at":1800000060,"fired":false}],"snoozes":[],"sends":[],"nextId":1}"#
         );
     }
 }

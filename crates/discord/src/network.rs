@@ -824,6 +824,7 @@ mod tests {
                 "files",
                 "voice",
                 "ghost",
+                "presence",
                 "search",
                 "wholeSearch",
                 "searchOnEnter",

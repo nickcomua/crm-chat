@@ -493,6 +493,7 @@ mod tests {
             "id": "a", "chatId": "a:1", "messageId": "1", "kind": "mention",
             "query": "", "user": "u", "role": {"_tag": "Member"}, "refused": [],
             "prefix": "", "emoji": "👍", "fileId": 1, "name": "",
+            "offset": 0, "length": 1,
             "seconds": 0, "level": "mentions", "hidden": true,
             "keep": true, "text": "", "event": "1", "come": true,
             "thread": {"name": "Lunch"},

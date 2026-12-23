@@ -394,6 +394,7 @@ const ownFeatures: Readonly<Record<Network, ReadonlyArray<Feature>>> = {
     'markUnread',
     'voice',
     'ghost',
+    'presence',
     'search',
     'wholeSearch',
     'searchOnEnter',

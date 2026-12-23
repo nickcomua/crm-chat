@@ -173,7 +173,8 @@ mod tests {
     use twilight_model::channel::Message as WireMessage;
 
     fn user(id: &str, name: &str) -> Value {
-        json!({"id": id, "username": name, "discriminator": "0", "avatar": null})
+        json!({"id": id, "username": name, "discriminator": "0", "avatar": null,
+            "public_flags": 0})
     }
 
     fn message(kind: u8, more: Value) -> WireMessage {

@@ -340,7 +340,8 @@ mod tests {
 
     #[test]
     fn a_channels_exception_keeps_what_is_not_asked() {
-        let other = right::MANAGE_MESSAGES;
+        // CONNECT, and SPEAK after it: nothing the app asks about.
+        let other = 1 << 20;
         let changed = exception(other | right::ATTACH_FILES, other << 1, &[MemberRight::Photos]);
         assert_eq!(changed, Some((other, other << 1 | right::ATTACH_FILES)));
         // Text goes for threads too, and comes back with nothing refused.
