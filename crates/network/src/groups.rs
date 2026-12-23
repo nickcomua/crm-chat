@@ -52,3 +52,15 @@ pub trait Moderation: MaybeSendSync {
         Err(Error::unsupported("adminLog"))
     }
 }
+
+/// This account's own name in one group, where it can have another there
+/// than everywhere else (`ownNames`).
+#[cfg_attr(not(target_os = "emscripten"), async_trait)]
+#[cfg_attr(target_os = "emscripten", async_trait(?Send))]
+pub trait OwnNames: MaybeSendSync {
+    /// Empty: it goes by its usual name there.
+    async fn own_name_in(&self, id: &str, chat_id: &str) -> Result<String>;
+
+    /// Changes it for all to see; "" takes it off.
+    async fn set_own_name_in(&self, id: &str, chat_id: &str, name: &str) -> Result<()>;
+}

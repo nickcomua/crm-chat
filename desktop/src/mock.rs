@@ -262,6 +262,7 @@ pub(crate) static CLOCK_AHEAD: std::sync::atomic::AtomicI64 = std::sync::atomic:
 pub(crate) async fn test_advance_clock(seconds: i64) {
     CLOCK_AHEAD.fetch_add(seconds, std::sync::atomic::Ordering::SeqCst);
     crate::later::CHANGED.notify_one();
+    crate::later::SENDS_CHANGED.notify_one();
 }
 
 /// The test-only commands' handler.

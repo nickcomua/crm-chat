@@ -9,7 +9,7 @@ use std::sync::LazyLock;
 use std::time::Duration;
 
 use anyhow::{anyhow, bail, Context as _, Result};
-use crm_chat_core::{Activity, MemberRight, PersonAction, Relation, UnseenKind};
+use crm_chat_core::{Activity, MemberRight, NoticeLevel, PersonAction, Relation, UnseenKind};
 use futures::future::LocalBoxFuture;
 use regex::Regex;
 
@@ -26,6 +26,7 @@ pub mod checks;
 pub mod closed;
 pub mod contacts;
 pub mod features;
+pub mod found;
 pub mod login;
 pub mod own_photos;
 pub mod people;
@@ -896,6 +897,8 @@ fn table() -> Vec<Binding> {
             checks::preview_is_newest
         ),
         bind!("the preview of {chat} is marked read", checks::preview_read),
+        bind!("the preview of {chat} names A", checks::preview_by_a),
+        bind!("the preview of {chat} names B", checks::preview_by_b),
         bind!(
             "{chat} has the draft {text}",
             checks::draft,
@@ -1620,6 +1623,89 @@ fn table() -> Vec<Binding> {
         bind!(
             "A cannot write in the channel {text}",
             features::cannot_write
+        ),
+        // What A finds again and sets for itself (steps/found.rs).
+        bind!(
+            "{msg} is among the mentions of A",
+            found::is_listed,
+            found::List::Mentions
+        ),
+        bind!(
+            "{msg} is not among the mentions of A",
+            found::is_not_listed,
+            found::List::Mentions
+        ),
+        bind!(
+            "A takes {msg} off the mentions",
+            found::drops,
+            found::List::Mentions
+        ),
+        bind!("A keeps the message {msg}", found::keeps),
+        bind!(
+            "{msg} is among what A kept",
+            found::is_listed,
+            found::List::Kept
+        ),
+        bind!(
+            "{msg} is not among what A kept",
+            found::is_not_listed,
+            found::List::Kept
+        ),
+        bind!("A keeps {msg} no longer", found::drops, found::List::Kept),
+        bind!(
+            "A wants to hear of {chat} only when mentioned",
+            found::sets_level,
+            NoticeLevel::Mentions
+        ),
+        bind!(
+            "A wants to hear of everything in {chat}",
+            found::sets_level,
+            NoticeLevel::All
+        ),
+        bind!(
+            "{chat} tells A only of mentions",
+            found::has_level,
+            NoticeLevel::Mentions
+        ),
+        bind!(
+            "{chat} tells A of everything",
+            found::has_level,
+            NoticeLevel::All
+        ),
+        bind!("A mutes {chat} for an hour", found::mutes_an_hour),
+        bind!(
+            "A is to be shown as {text} with the words {text}",
+            found::sets_status
+        ),
+        bind!(
+            "A's own status is {text} with the words {text}",
+            found::has_status
+        ),
+        bind!("A notes {text} on B", found::writes_note),
+        bind!("A's note on B reads {text}", found::note_reads),
+        bind!(
+            "A goes by {text} in the group {text}",
+            found::takes_name
+        ),
+        bind!(
+            "A's name in the group {text} is {text}",
+            found::has_name
+        ),
+        bind!(
+            "A starts the thread {text} in {chat} with {text}",
+            found::starts_thread
+        ),
+        bind!(
+            "the forum {text} has the thread {text}",
+            found::has_thread
+        ),
+        bind!(
+            "A opens B's invite to the forum {text}",
+            found::opens_invite
+        ),
+        bind!(
+            "the invite leads to the forum {text}",
+            found::invite_leads
         ),
         // Grey lines (steps/features.rs).
         bind!("{chat} tells that A {text}", features::tells, true),

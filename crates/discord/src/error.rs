@@ -65,6 +65,10 @@ pub enum Error {
     #[error("Session storage error: {0}")]
     Storage(String),
 
+    /// In words for the person.
+    #[error("{0}")]
+    Told(String),
+
     #[error("Protocol error: {0}")]
     Protocol(String),
 

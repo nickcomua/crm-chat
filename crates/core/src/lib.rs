@@ -16,13 +16,16 @@ mod chat_view;
 mod details;
 mod extras;
 mod groups;
+mod inbox;
 mod join;
 mod later;
 mod link_preview;
 mod live;
 mod media;
 mod message;
+mod notice_level;
 mod origin;
+mod own_status;
 mod people;
 mod places;
 mod polls;
@@ -55,13 +58,16 @@ pub use extras::{
     MessageEffect,
 };
 pub use groups::{AdminRight, GroupRules, MemberRight, Role, WriteRule};
+pub use inbox::{NewThread, NotedMessage, NotedPage, PlannedEvent};
 pub use join::{InviteInfo, Joined, LinkTarget, Membership};
-pub use later::{Later, LaterChange, LaterFile, Reminder, Snooze, LATER_FILE};
+pub use later::{Later, LaterChange, LaterFile, LaterSend, Reminder, Snooze, LATER_FILE};
 pub use link_preview::{LinkMedia, LinkPreview};
 pub use live::{Connection, Folder, LiveEvent, Presence};
 pub use media::{waveform_samples, Destruct, Media, MediaKind, Upload, UploadThumbnail};
 pub use message::{Forward, Message, Reaction, Reply, Sender, Sending};
+pub use notice_level::NoticeLevel;
 pub use origin::{ForwardOrigin, ForwardTarget};
+pub use own_status::{OwnStatus, StatusKind};
 pub use people::{
     ContactMatch, GroupMember, MemberPage, MemberRole, Person, PersonAction, PhotoPage, Post,
     PostPage, Relation, Story, StoryAuthor,
@@ -73,7 +79,7 @@ pub use polls::{NewPoll, Poll, PollOption};
 pub use preview::{ChatPreview, ReadMark, Receipt};
 pub use profile::{ChatProfile, SavedTopic, SharedCount, SharedKind, SharedPage};
 pub use push::{FcmToken, Notice, NoticeGroup, PushAddress, WebPushAddress};
-pub use rich::{BigEmoji, CustomEmoji, Entity, EntityKind};
+pub use rich::{BigEmoji, CustomEmoji, EmojiPack, Entity, EntityKind, PackEmoji};
 pub use rooms::{
     AdminAction, AdminLog, Badge, ClearRule, EditRule, FolderRules, InviteLink, JoinAsk, LinkRules,
     Member, MemberFilter, NamedChat, NamedChats, Roster, TopicIcon,

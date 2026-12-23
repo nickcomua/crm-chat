@@ -22,6 +22,16 @@ Feature: The chat list
     Then the group "Test group" is first in the chat list
     And the preview of the group "Test group" reads "list 4"
 
+  @needs:groups
+  Scenario: A group's row says who wrote its newest message
+    Given A and B are in the group "Test group"
+    When B sends "list 6" in the group "Test group"
+    Then the preview of the group "Test group" reads "list 6"
+    And the preview of the group "Test group" names B
+    When A sends "list 7" to the group "Test group"
+    Then the preview of the group "Test group" reads "list 7"
+    And the preview of the group "Test group" names A
+
   @needs:search
   Scenario: Searching the chat list by name
     When A searches the chat list for B's name

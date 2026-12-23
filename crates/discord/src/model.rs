@@ -7,10 +7,11 @@
 //!   are its [`Topic`]s. A Discord channel is never called a `Channel`.
 
 use std::collections::{BTreeMap, HashMap, HashSet};
+use std::sync::Arc;
 
 use serde::{Deserialize, Serialize};
 use twilight_model::channel::message::{
-    EmojiReactionType, MessageFlags, MessageReferenceType, Reaction as WireReaction,
+    Embed, EmojiReactionType, Mention, MessageFlags, MessageReferenceType, Reaction as WireReaction,
 };
 use twilight_model::channel::{Attachment, AttachmentFlags, ChannelType, Message as WireMessage};
 use twilight_model::user::User as WireUser;
@@ -19,9 +20,12 @@ use crate::proto::gateway::{
     MessageAckEvent, ReadyGuild, ReadyPayload, WireGuildChannel, WirePrivateChannel,
 };
 use crate::proto::remote_auth::ScannedUser;
+use crate::quiet::Quiet;
+use crate::server::Server;
 use crate::session::now_unix_secs;
 use crate::snowflake;
 use crate::stickers::ServerStickers;
+use crate::text::Names;
 use crate::{polls, voice};
 
 /// The logged-in Discord account.
@@ -78,6 +82,8 @@ pub enum TopicKind {
     Announcement,
     Thread,
     VoiceText,
+    /// A forum or media channel: it holds posts, which are threads.
+    Posts,
 }
 
 /// One text topic (channel or thread) inside a Discord Forum (server).
@@ -99,6 +105,13 @@ pub struct Topic {
     pub unread: bool,
     pub mentions: u32,
     pub muted: bool,
+    /// In its server's list: not a post that was only looked up.
+    #[serde(default = "yes")]
+    pub listed: bool,
+}
+
+fn yes() -> bool {
+    true
 }
 
 /// A message author.
@@ -202,6 +215,18 @@ pub struct Message {
     pub forwarded: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub poll: Option<crm_chat_core::Poll>,
+    /// Its cards: what is behind its links, and what a bot wrote in one.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub embeds: Vec<Embed>,
+    /// Whom the text names, by user id, as far as Discord says.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub named: Vec<(String, String)>,
+    /// What happened, where it is not something somebody wrote.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub service: Option<crm_chat_core::ServiceEvent>,
+    /// The name of a kind of message not shown yet.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub unshown: Option<String>,
 }
 
 /// A page of messages returned by [`crate::Client::history`], newest first.
@@ -254,6 +279,9 @@ pub enum LiveEvent {
         /// The whole message as it is now, when Discord sent all of it.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         message: Option<Box<Message>>,
+        /// Its cards, when Discord sent those.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        embeds: Option<Vec<Embed>>,
     },
     /// Someone voted for a poll's answer (`added`), or took it back.
     PollVote {
@@ -298,6 +326,18 @@ pub enum LiveEvent {
         #[serde(skip_serializing_if = "Option::is_none")]
         last_read_message_id: Option<String>,
         mention_count: u32,
+    },
+    /// The other side of a DM came or went.
+    There {
+        chat_id: String,
+    },
+    /// Something about a chat's row is other than it was.
+    Row {
+        chat_id: String,
+    },
+    /// What this account may write in a server changed.
+    Rules {
+        chat_id: String,
     },
     Typing {
         chat_id: String,
@@ -498,7 +538,14 @@ pub fn message_from_wire(
         .reference
         .as_ref()
         .is_some_and(|reference| reference.kind == MessageReferenceType::Forward);
-    let mut text = wire.content.clone();
+    let service = crate::service::event_of(wire, self_user_id);
+    // What a grey line has besides is in its words.
+    let (mut text, mut embeds) = if service.is_some() {
+        Default::default()
+    } else {
+        (wire.content.clone(), wire.embeds.clone())
+    };
+    let mut named: Vec<(String, String)> = wire.mentions.iter().map(name_of).collect();
     if let Some(shot) = wire.message_snapshots.first().map(|shot| &shot.message) {
         let is_voice = shot
             .flags
@@ -512,12 +559,14 @@ pub fn message_from_wire(
         if text.is_empty() {
             text.clone_from(&shot.content);
         }
+        embeds.extend(shot.embeds.iter().cloned());
+        named.extend(shot.mentions.iter().map(name_of));
     }
 
     let reply = wire
         .reference
         .as_ref()
-        .filter(|_| !forwarded)
+        .filter(|_| !forwarded && service.is_none())
         .and_then(|reference| {
             let ref_msg_id = reference.message_id?.get().to_string();
             let ref_target_id = reference.channel_id.map(|c| c.get().to_string());
@@ -559,7 +608,19 @@ pub fn message_from_wire(
             let id = wire.id.get().to_string();
             polls::poll_of(&id, poll, now_unix_secs() as i64)
         }),
+        embeds,
+        named,
+        service,
+        unshown: crate::service::unshown(wire),
     }
+}
+
+/// Someone a text names: as their server calls them, or by username, all
+/// that comes with a message.
+fn name_of(mention: &Mention) -> (String, String) {
+    let nick = mention.member.as_ref().and_then(|own| own.nick.clone());
+    let name = nick.unwrap_or_else(|| mention.name.clone());
+    (mention.id.get().to_string(), name)
 }
 
 /// Guesses a reasonable MIME type from a filename extension.
@@ -605,8 +666,14 @@ pub struct ClientStateCache {
     /// Maps a Topic's snowflake ID to its owning Forum's snowflake ID.
     pub topic_to_forum: HashMap<String, String>,
     pub read_states: HashMap<String, CachedReadState>,
-    pub muted_forums: HashSet<String>,
-    pub muted_targets: HashSet<String>,
+    /// The DMs that wait to be accepted.
+    pub requests: HashSet<String>,
+    /// Who is there, by user id.
+    pub there: HashMap<String, crate::presence::There>,
+    /// The account pays for Nitro.
+    pub nitro: bool,
+    /// What is muted, and what the account is told of.
+    pub quiet: Quiet,
     /// The user ids of the account's friends.
     pub friends: HashSet<String>,
     /// What the account is to others, by their user id: Discord's
@@ -614,17 +681,28 @@ pub struct ClientStateCache {
     pub relationships: HashMap<String, u8>,
     /// The servers' own stickers, of those that have any.
     pub stickers: Vec<ServerStickers>,
+    /// The servers' roles, emoji and rights, by server id.
+    pub servers: HashMap<String, Server>,
+    /// What the ids in texts are called; shared with who shows the texts.
+    pub names: Arc<std::sync::RwLock<Names>>,
 }
 
 impl ClientStateCache {
+    /// Keeps who someone is.
+    pub fn know(&mut self, person: Sender) {
+        let mut names = self.names.write().expect("names lock");
+        names.know(&person.id, &person.name, &person.username);
+        drop(names);
+        self.users.insert(person.id.clone(), person);
+    }
+
     /// Keeps the name and picture of a user Discord sent along.
     pub fn learn_user(&mut self, user: &serde_json::Value) {
         if user.is_null() {
             return;
         }
         if let Ok(user) = serde_json::from_value::<WireUser>(user.clone()) {
-            self.users
-                .insert(user.id.get().to_string(), sender_from_wire(&user));
+            self.know(sender_from_wire(&user));
         }
     }
 
@@ -632,13 +710,11 @@ impl ClientStateCache {
     pub fn apply_ready(&mut self, ready: &ReadyPayload) {
         let account = account_from_wire(&ready.user);
         let self_id = account.id.clone();
-        self.users
-            .insert(self_id.clone(), sender_from_wire(&ready.user));
+        self.know(sender_from_wire(&ready.user));
         self.account = Some(account);
 
         for user in &ready.users {
-            self.users
-                .insert(user.id.get().to_string(), sender_from_wire(user));
+            self.know(sender_from_wire(user));
         }
 
         self.relationships = ready
@@ -677,25 +753,26 @@ impl ClientStateCache {
             }
         }
 
-        self.muted_forums.clear();
-        self.muted_targets.clear();
+        self.nitro = ready
+            .user
+            .premium_type
+            .is_some_and(|kind| kind != twilight_model::user::PremiumType::None);
+        self.quiet = Quiet::default();
         if let Some(settings) = &ready.user_guild_settings {
             for entry in settings.entries() {
-                if let Some(guild_id) = &entry.guild_id {
-                    if entry.muted {
-                        self.muted_forums.insert(guild_id.clone());
-                    }
-                }
-                for ov in &entry.channel_overrides {
-                    if ov.muted {
-                        self.muted_targets.insert(ov.channel_id.clone());
-                    }
-                }
+                self.quiet.hear(entry);
             }
+        }
+        for guild in &ready.guilds {
+            let usual = guild.properties.as_ref();
+            let usual = usual.and_then(|own| own.default_message_notifications);
+            self.quiet.hear_usual(&guild.id, usual);
         }
 
         self.dialogs_and_groups.clear();
+        self.requests.clear();
         for ch in &ready.private_channels {
+            self.hear_request(ch);
             if let Some(chat) = self.build_private_chat(ch, &self_id) {
                 self.dialogs_and_groups.insert(chat.id.clone(), chat);
             }
@@ -704,25 +781,41 @@ impl ClientStateCache {
         self.forums.clear();
         self.topic_to_forum.clear();
         self.stickers.clear();
-        for guild in &ready.guilds {
+        self.servers.clear();
+        for (at, guild) in ready.guilds.iter().enumerate() {
             if guild.unavailable {
                 continue;
             }
-            let forum = self.build_forum(guild);
-            for topic in &forum.topics {
-                self.topic_to_forum
-                    .insert(topic.id.clone(), forum.id.clone());
-            }
-            let stickers = crate::stickers::readable(&guild.stickers);
-            if !stickers.is_empty() {
-                self.stickers.push(ServerStickers {
-                    server: guild.id.clone(),
-                    title: guild.display_name(),
-                    stickers,
-                });
-            }
-            self.forums.insert(forum.id.clone(), forum);
+            let members = ready.merged_members.get(at).map_or(&[][..], Vec::as_slice);
+            self.add_server(guild, &self_id, members);
         }
+    }
+
+    /// A server with its channels, emoji and stickers.
+    pub(crate) fn add_server(
+        &mut self,
+        guild: &ReadyGuild,
+        self_id: &str,
+        members: &[serde_json::Value],
+    ) {
+        let forum = self.build_forum(guild);
+        self.names.write().expect("names lock").hear_server(guild);
+        let server = Server::of(guild, self_id, members);
+        self.servers.insert(guild.id.clone(), server);
+        for topic in &forum.topics {
+            self.topic_to_forum
+                .insert(topic.id.clone(), forum.id.clone());
+        }
+        self.stickers.retain(|known| known.server != guild.id);
+        let stickers = crate::stickers::readable(&guild.stickers);
+        if !stickers.is_empty() {
+            self.stickers.push(ServerStickers {
+                server: guild.id.clone(),
+                title: guild.display_name(),
+                stickers,
+            });
+        }
+        self.forums.insert(forum.id.clone(), forum);
     }
 
     /// Merges REST-fetched private channels (`GET /users/@me/channels`) into the cache.
@@ -734,9 +827,9 @@ impl ClientStateCache {
             .unwrap_or_default();
         for ch in channels {
             for user in &ch.recipients {
-                self.users
-                    .insert(user.id.get().to_string(), sender_from_wire(user));
+                self.know(sender_from_wire(user));
             }
+            self.hear_request(ch);
             if let Some(chat) = self.build_private_chat(ch, &self_id) {
                 self.dialogs_and_groups.insert(chat.id.clone(), chat);
             }
@@ -836,7 +929,7 @@ impl ClientStateCache {
             date,
             unread,
             mentions,
-            muted: self.muted_targets.contains(&ch.id),
+            muted: self.quiet.channel_muted(&ch.id),
             icon_url,
             recipient_ids,
             owner_id: ch.owner_id.clone(),
@@ -858,7 +951,7 @@ impl ClientStateCache {
             }
         }
 
-        let forum_muted = self.muted_forums.contains(&guild.id);
+        let forum_muted = self.quiet.server_muted(&guild.id);
         let mut topics = Vec::new();
         for ch in guild.channels.iter().chain(guild.threads.iter()) {
             if is_hidden_channel(ch.name.as_deref()) {
@@ -873,7 +966,9 @@ impl ClientStateCache {
                 .and_then(|pid| categories.get(pid).map(|(_, name)| name.clone()));
             let rs = self.read_states.get(&ch.id);
             let last_read = rs.and_then(|r| r.last_read_message_id.clone());
-            let unread = is_unread(ch.last_message_id.as_deref(), last_read.as_deref());
+            // A forum's newest is its newest post, read in the post itself.
+            let unread = kind != TopicKind::Posts
+                && is_unread(ch.last_message_id.as_deref(), last_read.as_deref());
             let mentions = rs.map_or(0, |r| r.mention_count);
 
             topics.push(Topic {
@@ -888,7 +983,8 @@ impl ClientStateCache {
                 last_read_message_id: last_read,
                 unread,
                 mentions,
-                muted: forum_muted || self.muted_targets.contains(&ch.id),
+                muted: forum_muted || self.quiet.channel_muted(&ch.id),
+                listed: true,
             });
         }
 
@@ -930,7 +1026,7 @@ impl ClientStateCache {
 
     /// Updates cached unread/last-message state when a new message arrives.
     pub fn on_message(&mut self, msg: &Message) {
-        self.users.insert(msg.sender.id.clone(), msg.sender.clone());
+        self.know(msg.sender.clone());
 
         let target_id = msg.topic_id.as_deref().unwrap_or(&msg.chat_id);
         if msg.outgoing {
@@ -1031,8 +1127,15 @@ impl ClientStateCache {
         let Some(forum) = self.forums.get_mut(forum_id) else {
             return;
         };
+        if let Some(server) = self.servers.get_mut(forum_id) {
+            server.hear_channel(ch);
+        }
         self.topic_to_forum
             .insert(ch.id.clone(), forum_id.to_owned());
+        if let Some(name) = &ch.name {
+            let mut names = self.names.write().expect("names lock");
+            names.channels.insert(ch.id.clone(), name.clone());
+        }
         if let Some(existing) = forum.topics.iter_mut().find(|t| t.id == ch.id) {
             if let Some(name) = &ch.name {
                 existing.name = name.clone();
@@ -1044,20 +1147,27 @@ impl ClientStateCache {
             if ch.last_message_id.is_some() {
                 existing.last_message_id = ch.last_message_id.clone();
             }
+            existing.listed = true;
         } else {
+            let above = ch.parent_id.as_ref().filter(|_| ch.is_thread());
+            let category = above.and_then(|above| {
+                let names = self.names.read().expect("names lock");
+                names.channels.get(above).cloned()
+            });
             forum.topics.push(Topic {
                 id: ch.id.clone(),
                 forum_id: forum_id.to_owned(),
                 name: ch.name.clone().unwrap_or_else(|| ch.id.clone()),
                 description: ch.topic.clone().unwrap_or_default(),
-                category: None,
+                category,
                 position: ch.position,
                 kind,
                 last_message_id: ch.last_message_id.clone(),
                 last_read_message_id: None,
                 unread: false,
                 mentions: 0,
-                muted: forum.muted || self.muted_targets.contains(&ch.id),
+                muted: forum.muted || self.quiet.channel_muted(&ch.id),
+                listed: true,
             });
         }
     }
@@ -1067,6 +1177,7 @@ impl ClientStateCache {
         let mut chats: Vec<ChatPreview> = self
             .dialogs_and_groups
             .values()
+            .filter(|chat| !self.requests.contains(&chat.id))
             .chain(self.forums.values())
             .cloned()
             .collect();
@@ -1074,11 +1185,11 @@ impl ClientStateCache {
         chats
     }
 
-    /// Returns all Topics belonging to a Forum.
+    /// The Topics of a Forum that are in its list.
     pub fn forum_topics(&self, forum_id: &str) -> Vec<Topic> {
         self.forums
             .get(forum_id)
-            .map(|f| f.topics.clone())
+            .map(|f| f.topics.iter().filter(|t| t.listed).cloned().collect())
             .unwrap_or_default()
     }
 }
@@ -1097,6 +1208,7 @@ fn topic_kind_of(kind: ChannelType) -> Option<TopicKind> {
         | ChannelType::PrivateThread
         | ChannelType::AnnouncementThread => Some(TopicKind::Thread),
         ChannelType::GuildVoice | ChannelType::GuildStageVoice => Some(TopicKind::VoiceText),
+        ChannelType::GuildForum | ChannelType::GuildMedia => Some(TopicKind::Posts),
         _ => None,
     }
 }
@@ -1351,6 +1463,10 @@ mod tests {
             reactions: Vec::new(),
             forwarded: false,
             poll: None,
+            embeds: Vec::new(),
+            named: Vec::new(),
+            service: None,
+            unshown: None,
         });
         assert!(cache.forum_topics("200")[0].unread);
         assert!(cache.forums.get("200").unwrap().unread);
@@ -1375,6 +1491,8 @@ mod tests {
             position: 1,
             parent_id: None,
             last_message_id: None,
+            rate_limit_per_user: 0,
+            permission_overwrites: Vec::new(),
         });
         assert_eq!(cache.forum_topics("200").len(), 2);
         assert_eq!(
@@ -1424,6 +1542,8 @@ mod tests {
             position: 3,
             parent_id: None,
             last_message_id: None,
+            rate_limit_per_user: 0,
+            permission_overwrites: Vec::new(),
         });
         assert_eq!(cache.forum_topics("300").len(), 1);
     }

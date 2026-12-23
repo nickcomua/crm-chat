@@ -334,7 +334,7 @@ Accessor, then trait, then name. The names in **bold** are the page's
 | `custom_emojis` | `CustomEmojis` | `customEmoji` |
 | `forums` | `Forums` | `forums` |
 | `comments` | `Comments` | `comments` |
-| `joining` | `Joining` (`set_public_name` too: a public name, unsupported by default) | `join` |
+| `joining` | `Joining` (`set_public_name` too: a public name, unsupported by default) | `invites`; `join` with `public_channels` |
 | `group_admin` | `GroupAdmin` (`own_user_id`, `create_group`, `leave_group`, `delete_group`, `deletes_groups`) | `groupAdmin` |
 | `profiles` | `Profiles` (`set_username` too, unsupported by default) | `profile` |
 | `saved` | `SavedMessages` | **`savedMessages`** |
@@ -362,8 +362,9 @@ Accessor, then trait, then name. The names in **bold** are the page's
 | `quick_react` | `QuickReaction` (the double tap's, kept with the account; the page keeps one where a network has none) | **`quickReaction`** |
 | `streaming` | `Streaming` (`file_piece`, `stop_streaming`, `video_qualities`) | **`streaming`** |
 | `gifs` | `Gifs` (saved ones, searching, sending) | **`gifs`** |
+| `own_names` | `OwnNames` (one's own name in one group) | **`ownNames`** |
 
-The last seven are in `crates/network/src/chat_view.rs`. Every shell calls
+`name_people` to `gifs` are in `crates/network/src/chat_view.rs`. Every shell calls
 them, and `quick_reaction` and the like, through
 `crates/network/src/calls.rs`: one table from a command's name to the
 trait's method, so a new one needs no arm in each shell.
@@ -371,6 +372,8 @@ trait's method, so a new one needs no arm in each shell.
 Some names come from behaviours rather than traits:
 
 - **`silent`** from `sends_silently`.
+- `serviceLines` from `tells_service`: what happened in a chat is among its
+  messages, as grey lines.
 - **`ghost`** from `ghost`.
 - **`voice`** when `MediaKind::Voice` is in `sendable`.
 - **`roundVideo`** when `MediaKind::VideoNote` is in `sendable`.
@@ -392,6 +395,11 @@ the network. A card says why it is locked and never pays.
 
 A capability's commands are answered in `crates/network/src/commands.rs` for
 every shell; `desktop/src/contract.rs` lists them too.
+
+Where a network has no `scheduled`, the page offers **Send later** instead:
+the app itself keeps the text and sends it at its time
+(`crates/core/src/later.rs`, `desktop/src/later.rs`), and says that it must be
+running then. One more than ten minutes late is not sent, and said so.
 
 `Capabilities::page_features()` gives the network's row of `featuresOf`,
 in the page's order. A test reads `web/src/networks.ts` and checks that
@@ -723,6 +731,7 @@ A chat is `"direct"` (default), `{"group": title}`, `{"channel": title}`,
   go, RCS or the carrier), `rcs` (`on`: whether the phone has it at all),
   `carrier_texts`,
   `sims` (`cards`), `sim` (`chat`, `sim`: the phone's SIM cards, and the one a chat goes by),
+  `phone_book` (`cards`: the contacts on the account's phone, all of them),
   `speech` (`text`, `left`,
   `longest`: what the network's own recogniser hears and how often),
   `require_action` (`text`, `page`), `action_done`, `push`, `pushes`

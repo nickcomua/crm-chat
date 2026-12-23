@@ -167,12 +167,16 @@ export const FEATURES = [
   'ownPhotos',
   // Seeing and changing this account's own bio.
   'ownBio',
+  // Joining by an invite link, which the app opens itself.
+  'invites',
   // Who is in a group, for its profile.
   'groupMembers',
   // Messages through the phone's carrier (SMS, MMS), allowed by the person.
   'carrierTexts',
   // Which of the phone's SIM cards a chat goes by.
   'simCards',
+  // The contacts of the phone the account is on, for the app's own.
+  'phoneBook',
   // The network's own speech recogniser; the app's own works everywhere.
   'speechToText',
   // What may be written in a chat: only admins, no photos, slow mode.
@@ -223,6 +227,23 @@ export const FEATURES = [
   // Answering a part of a message, and answering in another chat.
   'quoteReplies',
   'replyElsewhere',
+  // A mute that ends by itself, and which messages a chat tells of.
+  'muteFor',
+  'noticeLevels',
+  // Custom emoji to write with, by the server they are from.
+  'emojiPacks',
+  // Being shown as away, busy or not there, with a few words.
+  'ownStatus',
+  // Threads anyone may start in a forum's topic.
+  'startThreads',
+  // What the account finds again: mentions of it, messages it kept, its
+  // notes on people, and what a group plans.
+  'mentionsInbox',
+  'keepMessages',
+  'personNotes',
+  'groupEvents',
+  // Another name for oneself in one group.
+  'ownNames',
   // Letting a new device in by the QR code it shows.
   'approveLogin',
   // Where the account is logged in, and ending those logins.
@@ -328,11 +349,26 @@ const ownFeatures: Readonly<Record<Network, ReadonlyArray<Feature>>> = {
   // stories kept on a profile) go through its trait (crates/telegram/src/people.rs).
   telegram: every.filter(
     feature =>
-      // Its reactions are a list of its own.
-      feature !== 'anyReaction' &&
-      !['requests', 'carrierTexts', 'simCards', 'searchOnEnter'].includes(
-        feature,
-      ),
+      ![
+        'requests',
+        'carrierTexts',
+        'simCards',
+        'phoneBook',
+        'searchOnEnter',
+        // What only Discord has here so far.
+        'muteFor',
+        'noticeLevels',
+        'emojiPacks',
+        'ownStatus',
+        'startThreads',
+        'mentionsInbox',
+        'keepMessages',
+        'personNotes',
+        'ownNames',
+        'groupEvents',
+        // Its reactions are a list of its own.
+        'anyReaction',
+      ].includes(feature),
   ),
   // WhatsApp: voice messages (Opus in Ogg, as the page records them),
   // "Message yourself" as Saved Messages, muting, pinning, archiving and
@@ -411,7 +447,9 @@ const ownFeatures: Readonly<Record<Network, ReadonlyArray<Feature>>> = {
   ],
   // Discord: voice messages (the page's Opus in Ogg, sent as Discord's
   // voice message), its servers' stickers, muting, closing a DM, marking
-  // unread, friends and profile photos. Next: pinChats.
+  // unread, friends and profile photos; GIFs, its servers' emoji, names while
+  // "@" is typed, a quiet server, threads, mentions, kept messages, notes
+  // on people and its servers' events. Next: pinChats.
   discord: [
     'photos',
     'files',
@@ -422,6 +460,7 @@ const ownFeatures: Readonly<Record<Network, ReadonlyArray<Feature>>> = {
     'markUnread',
     'voice',
     'ghost',
+    'presence',
     'search',
     'wholeSearch',
     'searchOnEnter',
@@ -429,9 +468,31 @@ const ownFeatures: Readonly<Record<Network, ReadonlyArray<Feature>>> = {
     'groupAdmin',
     'people',
     'profilePhotos',
+    'ownPhotos',
     'ownBio',
+    'invites',
     'groupMembers',
+    'writeRules',
+    'moderation',
+    'silent',
+    'requests',
+    'suggestMentions',
+    'whoReacted',
     'anyReaction',
+    'gifs',
+    'muteFor',
+    'noticeLevels',
+    'emojiPacks',
+    'ownStatus',
+    'startThreads',
+    'mentionsInbox',
+    'keepMessages',
+    'personNotes',
+    'groupEvents',
+    'ownNames',
+    'devices',
+    'ownDetails',
+    'blockedList',
   ],
   // Signal: voice messages, and this account's own bio (its "about").
   // Muting, pinning and archiving stay on the phone.
@@ -464,6 +525,7 @@ const ownFeatures: Readonly<Record<Network, ReadonlyArray<Feature>>> = {
     'profilePhotos',
     'carrierTexts',
     'simCards',
+    'phoneBook',
     'resend',
   ],
   // Google Chat: text, files, reactions, edits and deletes.

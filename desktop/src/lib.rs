@@ -1558,6 +1558,7 @@ pub fn run() {
                 bus::serve(app.handle());
                 media_server::start(app.handle());
             }
+            tauri::async_runtime::spawn(later::send_due(app.handle().clone()));
             #[cfg(desktop)]
             {
                 background::start(app.handle());

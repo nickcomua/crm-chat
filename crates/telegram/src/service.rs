@@ -6,7 +6,7 @@ use std::collections::HashMap;
 use std::sync::Mutex;
 
 use crm_chat_core::{Sender, ServiceEvent};
-use tdlib_rs::enums::{CallDiscardReason, MessageContent, Update};
+use tdlib_rs::enums::{CallDiscardReason, MessageContent, MessageSender, Update};
 use tdlib_rs::types;
 
 use super::{chat_kind, message_from_td, Message, Shared};
@@ -270,6 +270,19 @@ pub(crate) fn row_words(shared: &Shared, chat: &types::Chat, me: i64) -> Option<
     }
     message.tell(&format!("user:{me}"));
     Some(message.text)
+}
+
+/// The name of who wrote a group's message, as far as it is known: a
+/// member's, or the group's for an anonymous admin.
+pub(crate) fn name_in(shared: &Shared, chat: &types::Chat, sender: &MessageSender) -> String {
+    match sender {
+        MessageSender::User(user) => {
+            let names = shared.people.0.lock().expect("people");
+            names.get(&user.user_id).cloned().unwrap_or_default()
+        }
+        MessageSender::Chat(from) if from.chat_id == chat.id => chat.title.clone(),
+        MessageSender::Chat(_) => String::new(),
+    }
 }
 
 #[cfg(test)]

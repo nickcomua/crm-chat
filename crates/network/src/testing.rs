@@ -14,23 +14,24 @@ use crm_chat_core::{
     Account, Activity, Article, AuthStep, BackupCheck, BackupMethod, BackupState, BioText,
     BlockedPage, BotMenu, ButtonAnswer, Chat, ChatKey, ChatKeyboard, ChatKind, ChatPreview,
     ChatProfile, ChatTheme, ClearRule, CommentThread, Connection, Contact, ContactMatch,
-    CustomEmoji, DetailChange, DeviceList, EditRule, FolderRules, ForumTopic, Forward,
+    CustomEmoji, DetailChange, DeviceList, EditRule, EmojiPack, FolderRules, ForumTopic, Forward,
     ForwardTarget, FoundChat, FoundMessage, GifItem, GifPage, GroupRules, InviteLink, JoinAsk,
     Joined, LinkCard, LinkPreview, LinkRules, LinkTarget, LiveEvent, LivePoint, LiveShare,
     MediaKind, MemberFilter, MemberPage, MemberRight, Membership, Mentionable, Message,
-    MessageDetails, MessageEffect, NamedChats, NewLocation, NewPoll, OwnDetails, Passkey,
-    PasswordChange, PasswordState, Person, PersonAction, PhotoPage, PostPage, Presence, PrivacyKey,
-    PrivacyRule, PrivacySetting, Proxy, ProxyKind, ProxyList, PushAddress, ReactorPage, ReadBy,
-    Receipt, Reply, Role, Roster, SavedTopic, Schedule, SendOptions, Sender, SharedCount,
-    SharedKind, SharedPage, SpeechAllowance, StickerItem, StickerPack, StorageClear, StorageUse,
-    Story, StoryAuthor, TopicInfo, TopicPage, Transcript, Translation, UnseenKind, Upload,
-    WriteRule,
+    MessageDetails, MessageEffect, NamedChats, NewLocation, NewPoll, NewThread, NotedPage,
+    NoticeLevel, OwnDetails, OwnStatus, Passkey, PasswordChange, PasswordState, Person,
+    PersonAction, PhotoPage, PlannedEvent, PostPage, Presence, PrivacyKey, PrivacyRule,
+    PrivacySetting, Proxy, ProxyKind, ProxyList, PushAddress, ReactorPage, ReadBy, Receipt, Reply,
+    Role, Roster, SavedTopic, Schedule, SendOptions, Sender, SharedCount, SharedKind, SharedPage,
+    SpeechAllowance, StatusKind, StickerItem, StickerPack, StorageClear, StorageUse, Story,
+    StoryAuthor, TopicInfo, TopicPage, Transcript, Translation, UnseenKind, Upload, WriteRule,
 };
 
 use crate::capabilities::*;
 use crate::chat_view::*;
 use crate::extras::*;
 use crate::groups::*;
+use crate::inbox::*;
 use crate::people::*;
 use crate::rooms::*;
 use crate::settings::{
@@ -45,6 +46,7 @@ pub fn preview(id: &str, unread: i32, muted: bool) -> ChatPreview {
     ChatPreview {
         id: id.into(),
         text: "last line".into(),
+        by: None,
         date: 100,
         unread,
         receipt: Receipt::None,
@@ -395,7 +397,13 @@ impl Network for Everything {
     fn sims(&self) -> Option<&dyn SimCards> {
         Some(self)
     }
+    fn address_book(&self) -> Option<&dyn PhoneBook> {
+        Some(self)
+    }
     fn speech(&self) -> Option<&dyn SpeechToText> {
+        Some(self)
+    }
+    fn own_names(&self) -> Option<&dyn OwnNames> {
         Some(self)
     }
     fn write_rules(&self) -> Option<&dyn WriteRules> {
@@ -438,6 +446,18 @@ impl Network for Everything {
         Some(self)
     }
     fn streaming(&self) -> Option<&dyn Streaming> {
+        Some(self)
+    }
+    fn mentions_inbox(&self) -> Option<&dyn MentionsInbox> {
+        Some(self)
+    }
+    fn kept(&self) -> Option<&dyn KeptMessages> {
+        Some(self)
+    }
+    fn person_notes(&self) -> Option<&dyn PersonNotes> {
+        Some(self)
+    }
+    fn events(&self) -> Option<&dyn GroupEvents> {
         Some(self)
     }
     fn gifs(&self) -> Option<&dyn Gifs> {
@@ -820,6 +840,15 @@ impl OnlineStatus for Everything {
     async fn set_online(&self, _: &str, _: bool) -> Result<()> {
         Err(no())
     }
+    fn statuses(&self) -> &'static [StatusKind] {
+        &StatusKind::ALL
+    }
+    async fn own_status(&self, _: &str) -> Result<OwnStatus> {
+        Err(no())
+    }
+    async fn set_own_status(&self, _: &str, _: &OwnStatus) -> Result<()> {
+        Err(no())
+    }
     fn hides_online(&self) -> bool {
         true
     }
@@ -861,6 +890,26 @@ impl Archive for Everything {
 #[async_trait]
 impl Mute for Everything {
     async fn set_muted(&self, _: &str, _: &str, _: bool) -> Result<()> {
+        Err(no())
+    }
+
+    fn for_a_time(&self) -> bool {
+        true
+    }
+
+    async fn mute_for(&self, _: &str, _: &str, _: u32) -> Result<()> {
+        Err(no())
+    }
+
+    fn levels(&self) -> &'static [NoticeLevel] {
+        &NoticeLevel::ALL
+    }
+
+    async fn notice_level(&self, _: &str, _: &str) -> Result<NoticeLevel> {
+        Err(no())
+    }
+
+    async fn set_notice_level(&self, _: &str, _: &str, _: NoticeLevel) -> Result<()> {
         Err(no())
     }
 }
@@ -1112,6 +1161,14 @@ impl CustomEmojis for Everything {
     async fn custom_emoji(&self, _: &str, _: &[String]) -> Result<Vec<CustomEmoji>> {
         Err(no())
     }
+
+    fn has_packs(&self) -> bool {
+        true
+    }
+
+    async fn emoji_packs(&self, _: &str, _: &str) -> Result<Vec<EmojiPack>> {
+        Err(no())
+    }
 }
 
 #[async_trait]
@@ -1133,6 +1190,52 @@ impl Forums for Everything {
     }
     fn manages(&self) -> bool {
         true
+    }
+    fn starts_threads(&self) -> bool {
+        true
+    }
+    async fn start_thread(&self, _: &str, _: &str, _: &NewThread) -> Result<ForumTopic> {
+        Err(no())
+    }
+}
+
+#[async_trait]
+impl MentionsInbox for Everything {
+    async fn mentions_of_me(&self, _: &str, _: Option<&str>) -> Result<NotedPage> {
+        Err(no())
+    }
+    async fn drop_mention(&self, _: &str, _: &str) -> Result<()> {
+        Err(no())
+    }
+}
+
+#[async_trait]
+impl KeptMessages for Everything {
+    async fn kept_messages(&self, _: &str, _: Option<&str>) -> Result<NotedPage> {
+        Err(no())
+    }
+    async fn keep_message(&self, _: &str, _: &str, _: &str, _: bool) -> Result<()> {
+        Err(no())
+    }
+}
+
+#[async_trait]
+impl PersonNotes for Everything {
+    async fn person_note(&self, _: &str, _: &str) -> Result<String> {
+        Err(no())
+    }
+    async fn set_person_note(&self, _: &str, _: &str, _: &str) -> Result<()> {
+        Err(no())
+    }
+}
+
+#[async_trait]
+impl GroupEvents for Everything {
+    async fn group_events(&self, _: &str, _: &str) -> Result<Vec<PlannedEvent>> {
+        Err(no())
+    }
+    async fn join_event(&self, _: &str, _: &str, _: &str, _: bool) -> Result<()> {
+        Err(no())
     }
 }
 
@@ -1369,6 +1472,13 @@ impl OwnPhotos for Everything {
 }
 
 #[async_trait]
+impl PhoneBook for Everything {
+    async fn phone_book(&self, _: &str) -> Result<Vec<ContactMatch>> {
+        Err(no())
+    }
+}
+
+#[async_trait]
 impl SimCards for Everything {
     async fn sim_cards(&self, _: &str, _: &str) -> Result<Vec<crm_chat_core::SimCard>> {
         Err(no())
@@ -1401,6 +1511,16 @@ impl SpeechToText for Everything {
         Err(no())
     }
     async fn speech_allowance(&self, _: &str) -> Result<SpeechAllowance> {
+        Err(no())
+    }
+}
+
+#[async_trait]
+impl OwnNames for Everything {
+    async fn own_name_in(&self, _: &str, _: &str) -> Result<String> {
+        Err(no())
+    }
+    async fn set_own_name_in(&self, _: &str, _: &str, _: &str) -> Result<()> {
         Err(no())
     }
 }

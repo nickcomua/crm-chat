@@ -1064,7 +1064,9 @@ mod tests {
                 "ownBio",
                 "groupMembers",
                 "stories",
-                "anyReaction"
+                "anyReaction",
+                "manyPins",
+                "linkCard"
             ]
         );
         for name in [

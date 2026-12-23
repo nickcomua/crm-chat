@@ -27,21 +27,24 @@ use base64::engine::general_purpose::STANDARD;
 use base64::Engine as _;
 use crm_chat_core::{
     Account, Activity, AuthStep, BioRule, BioText, Chat, ChatActivity, ChatKind, ChatPreview,
-    Connection, ForumTopic, Forward, ForwardOrigin, FoundMessage, GroupMember, LiveEvent, Media,
-    MediaKind, MemberPage, MemberRole, Message, MessageActions, Network, NewPoll, Person,
-    PersonAction, PhotoPage, Poll, Reaction, Receipt, Relation, Reply, Sender, TopicInfo,
-    TopicPage, Upload,
+    Connection, Entity, ForumTopic, Forward, ForwardOrigin, FoundMessage, GroupMember, LinkPreview,
+    LiveEvent, Media, MediaKind, MemberPage, MemberRole, Message, MessageActions, Network, NewPoll,
+    Person, PersonAction, PhotoPage, Poll, Reaction, Receipt, Relation, Reply, Sender,
+    ServiceEvent, TopicInfo, TopicPage, Upload,
 };
 use crm_chat_network::outbox::{Attempt, Outbox};
 use crm_chat_network::pace::{self, wall_clock, Clock, Pacer};
 use crm_chat_network::renewal;
 use sha2::{Digest, Sha256};
 use tokio::sync::{Notify, RwLock};
+use twilight_model::channel::message::Embed;
 
 use crate::model::{self as dmodel, guess_mime};
+use crate::server::right;
 use crate::session::SESSION_FILE;
 use crate::stickers::{self, ServerStickers};
-use crate::{polls, snowflake};
+use crate::text::{self, Names};
+use crate::{embeds, polls, snowflake};
 use crate::{Client, PendingQrLogin, QrPollState, SessionStore, UploadMedia};
 
 /// "About Me": the web client's own form stops at 190 characters.
@@ -107,6 +110,15 @@ struct CachedMessageMeta {
     poll: Option<Poll>,
     /// Discord's ids of its files, in their order.
     files: Vec<String>,
+    /// Its text as Discord has it.
+    text: String,
+    /// The GIF it is, for keeping it.
+    gif: Option<crate::gifs::Gif>,
+    /// It tells what happened: there is nothing to edit.
+    told: bool,
+    /// Its files go only all together: it is someone else's or a forward,
+    /// or has a sticker.
+    whole: bool,
 }
 
 /// The most files a Discord message holds.
@@ -127,6 +139,25 @@ fn part_id(message_id: &str, at: usize) -> String {
     } else {
         format!("{message_id}#{at}")
     }
+}
+
+/// Which of a message's files a page message has.
+fn part_of(message_id: &str) -> usize {
+    let at = message_id.split_once('#').map(|(_, at)| at.parse());
+    at.and_then(Result::ok).unwrap_or(0)
+}
+
+/// Where the files a message has `now` were `before`, when some were only
+/// taken off and one or more are left.
+fn stayed(before: &[String], now: &[&str]) -> Option<Vec<usize>> {
+    if now.is_empty() || now.len() >= before.len() {
+        return None;
+    }
+    let at: Option<Vec<usize>> = now
+        .iter()
+        .map(|file| before.iter().position(|was| was == file))
+        .collect();
+    at.filter(|at| at.windows(2).all(|two| two[0] < two[1]))
 }
 
 /// The Discord messages page messages belong to, each once.
@@ -155,6 +186,8 @@ struct UnreadCount {
 }
 
 struct AccountInner {
+    /// This account's user id.
+    me: String,
     connection: Connection,
     /// What the person has to know (`LiveEvent::Trouble`), and Discord's
     /// page for it; empty when there is nothing.
@@ -182,14 +215,23 @@ struct AccountInner {
     marked: std::collections::HashSet<String>,
     /// The chat list as last seen (`CHATS_FILE`).
     kept_chats: Vec<dmodel::ChatPreview>,
+    /// What the rows said, as last written.
+    kept_lines: last_lines::LastLines,
     /// `unread` as last written to `UNREAD_FILE`.
     kept_unread: HashMap<String, UnreadCount>,
+    /// What the ids in texts are called (`text`).
+    names: Arc<std::sync::RwLock<Names>>,
+    /// Who wrote in a chat or server, last first, by user id.
+    spoke: HashMap<String, VecDeque<String>>,
+    /// When this account wrote last in a server's channel (slow mode).
+    wrote: HashMap<String, i64>,
     closed: bool,
 }
 
 impl AccountInner {
     fn new(drafts: BTreeMap<String, String>) -> Self {
         Self {
+            me: String::new(),
             connection: Connection::Ready,
             trouble: Default::default(),
             events: VecDeque::new(),
@@ -209,7 +251,11 @@ impl AccountInner {
             counts_left: MAX_COUNTS,
             marked: std::collections::HashSet::new(),
             kept_chats: Vec::new(),
+            kept_lines: HashMap::new(),
             kept_unread: HashMap::new(),
+            names: Arc::default(),
+            spoke: HashMap::new(),
+            wrote: HashMap::new(),
             closed: false,
         }
     }
@@ -338,8 +384,36 @@ impl AccountInner {
                 reactions,
                 poll: None,
                 files,
+                text: String::new(),
+                gif: None,
+                told: false,
+                whole: true,
             },
         );
+    }
+
+    /// The files an own message is left with when the page messages of the
+    /// `picked` ones are deleted; none when all of it goes.
+    fn left_without(&self, message_id: &str, picked: &[usize]) -> Vec<String> {
+        let Some(meta) = self.message_meta.get(message_id).filter(|meta| !meta.whole) else {
+            return Vec::new();
+        };
+        let files = meta.files.iter().enumerate();
+        files
+            .filter(|(at, _)| !picked.contains(at))
+            .map(|(_, file)| file.clone())
+            .collect()
+    }
+
+    /// The other page messages that go with one that is deleted.
+    fn goes_with(&self, message_id: &str) -> Vec<String> {
+        let base = base_id(message_id);
+        if !self.message_meta.get(base).is_some_and(|meta| meta.whole) {
+            return Vec::new();
+        }
+        let mut parts = self.part_ids(base);
+        parts.retain(|part| part != message_id);
+        parts
     }
 
     /// The page messages a Discord message became; all it could be when this
@@ -371,7 +445,8 @@ impl AccountInner {
             meta.reactions.clone_from(&known.reactions);
             parts[0].reactions.clone_from(&known.reactions);
         }
-        let now: Vec<&str> = message.media.iter().map(|file| file.id.as_str()).collect();
+        let files = files_of(message);
+        let now: Vec<&str> = files.iter().map(|file| file.id.as_str()).collect();
         let before = known.map(|known| known.files);
         let chat_id = chat_id.to_owned();
         let mut rest = parts.split_off(1);
@@ -382,8 +457,33 @@ impl AccountInner {
         let regrouped = before.as_ref().is_some_and(|before| {
             before.is_empty() != now.is_empty() || (before.len() > 1) != (now.len() > 1)
         });
-        let mut events = vec![if regrouped {
-            // The page's edit cannot take a file away, nor join a group.
+        // Files taken off: what stays keeps its place on the page, whichever
+        // line the page took away already.
+        let stayed = before.as_ref().and_then(|before| stayed(before, &now));
+        if let Some(stayed) = stayed {
+            let had = before.map_or(0, |before| before.len());
+            let gone = (0..had).filter(|at| !stayed.contains(at));
+            let mut events = vec![LiveEvent::Deleted {
+                chat_id: chat_id.clone(),
+                message_ids: gone.map(|at| part_id(&message.id, at)).collect(),
+                kept: Vec::new(),
+                expired: Vec::new(),
+            }];
+            let parts = std::iter::once(first).chain(rest);
+            for ((at, was), part) in stayed.into_iter().enumerate().zip(parts) {
+                if at == 0 || at != was {
+                    events.push(LiveEvent::Sent {
+                        chat_id: chat_id.clone(),
+                        old_id: part_id(&message.id, was),
+                        message: part,
+                    });
+                }
+            }
+            return events;
+        }
+        let mut events = vec![if regrouped || first.typed.is_some() {
+            // The page's edit cannot take a file away, nor join a group, nor
+            // say what was typed.
             LiveEvent::Sent {
                 chat_id: chat_id.clone(),
                 old_id: message.id.clone(),
@@ -397,10 +497,10 @@ impl AccountInner {
                     (_, Some(media)) => media.caption.clone(),
                     _ => first.text,
                 },
-                entities: Vec::new(),
+                entities: first.entities,
                 media: first.media,
                 poll: first.poll,
-                link_preview: None,
+                link_preview: first.link_preview,
             }
         }];
         for (at, part) in (1..).zip(rest.drain(..)) {
@@ -438,6 +538,29 @@ impl AccountInner {
             });
         }
         events
+    }
+
+    /// A card found behind a link of a message, which comes after it.
+    fn carded(&mut self, chat_id: &str, message_id: &str, embeds: &[Embed]) -> Option<LiveEvent> {
+        let raw = self.message_meta.get(message_id)?.text.clone();
+        let link_preview = card_of(embeds, self)?;
+        let (text, entities) = self.words(&raw);
+        Some(LiveEvent::Edited {
+            chat_id: chat_id.to_owned(),
+            message_id: message_id.to_owned(),
+            text,
+            entities,
+            media: None,
+            poll: None,
+            link_preview: Some(link_preview),
+        })
+    }
+
+    /// A text of Discord's as the page shows it.
+    fn words(&mut self, text: &str) -> (String, Vec<Entity>) {
+        let mut names = self.names.write().expect("names lock");
+        names.moving.extend(text::moving(text).map(str::to_owned));
+        text::shown(text, &names)
     }
 
     /// Keeps a recorded message's poll, for the votes that follow.
@@ -565,7 +688,9 @@ impl AccountRuntime {
         let logged_out = tokio::fs::metadata(dir.join(LOGGED_OUT_FILE)).await.is_ok();
         let drafts = load_drafts(&dir).await;
         let mut inner = AccountInner::new(drafts);
+        inner.me.clone_from(&session.user_id);
         inner.kept_chats = load_chats(&dir).await;
+        inner.kept_lines = last_lines::load(&dir).await;
         inner.unread = load_unread(&dir).await;
         inner.kept_unread.clone_from(&inner.unread);
         inner.connection = if logged_out {
@@ -792,6 +917,8 @@ impl AccountRuntime {
         let Ok(client) = self.opened() else {
             return;
         };
+        let names = client.names().await;
+        self.inner.lock().expect("discord account lock").names = names;
         if let Ok(chats) = client.chats().await {
             let mut inner = self.inner.lock().expect("discord account lock");
             for chat in &chats {
@@ -1012,8 +1139,12 @@ impl AccountRuntime {
                     .map(|tid| format!("t{}", inner.topic_num(tid)));
                 let parts = convert_message(&message, thread, &mut inner);
                 let target_key = topic_id.as_deref().unwrap_or(&chat_id).to_owned();
-                if topic_id.is_none() {
-                    inner.count_message(&chat_id, &message.id, message.outgoing);
+                match &topic_id {
+                    None => inner.count_message(&chat_id, &message.id, message.outgoing),
+                    Some(channel) if message.outgoing => {
+                        inner.wrote.insert(channel.clone(), message.date);
+                    }
+                    Some(_) => {}
                 }
                 inner.last_messages.insert(target_key, parts[0].clone());
                 if topic_id.is_some() {
@@ -1035,11 +1166,16 @@ impl AccountRuntime {
                 poll,
                 message,
                 topic_id,
+                embeds,
                 ..
             } => {
-                // Without its text or a poll there is nothing to say: what
-                // came is a link's preview.
-                if text.is_some() || poll.is_some() {
+                // Without its text or a poll, what came is a link's card.
+                if text.is_none() && poll.is_none() {
+                    let mut inner = self.inner.lock().expect("discord account lock");
+                    let page_chat = format!("{}:{chat_id}", self.id);
+                    let embeds = embeds.unwrap_or_default();
+                    emitted.extend(inner.carded(&page_chat, &message_id, &embeds));
+                } else {
                     let mut inner = self.inner.lock().expect("discord account lock");
                     let known = inner
                         .message_meta
@@ -1059,19 +1195,20 @@ impl AccountRuntime {
                         if let Some(poll) = &poll {
                             inner.remember_poll(&message_id, poll);
                         }
-                        let core_media = media
-                            .as_ref()
-                            .and_then(|list| list.first())
-                            .map(|m| convert_media(m, text.as_deref().unwrap_or(""), &mut inner));
-                        let new_text = match (&poll, text.unwrap_or_default()) {
-                            (Some(poll), text) if text.is_empty() => poll.question.clone(),
-                            (_, text) => text,
+                        let core_media = media.as_ref().and_then(|list| list.first()).map(|m| {
+                            let (caption, _) = inner.words(text.as_deref().unwrap_or(""));
+                            convert_media(m, &caption, &mut inner)
+                        });
+                        let (words, entities) = inner.words(&text.unwrap_or_default());
+                        let new_text = match &poll {
+                            Some(poll) if words.is_empty() => poll.question.clone(),
+                            _ => words,
                         };
                         emitted.push(LiveEvent::Edited {
                             chat_id: page_chat,
                             message_id,
                             text: new_text,
-                            entities: Vec::new(),
+                            entities,
                             media: core_media,
                             poll,
                             link_preview: None,
@@ -1079,6 +1216,19 @@ impl AccountRuntime {
                     }
                 }
             }
+            dmodel::LiveEvent::There { chat_id } => {
+                if let Ok(client) = self.client() {
+                    let status = client.state().read().await.presence_in(&chat_id);
+                    emitted.push(LiveEvent::Status {
+                        chat_id: format!("{}:{chat_id}", self.id),
+                        status,
+                    });
+                }
+            }
+            dmodel::LiveEvent::Rules { chat_id } => emitted.push(LiveEvent::Rules {
+                chat_id: format!("{}:{chat_id}", self.id),
+            }),
+            dmodel::LiveEvent::Row { chat_id } => needs_preview_chat = Some((chat_id, None)),
             dmodel::LiveEvent::Deleted {
                 chat_id,
                 topic_id,
@@ -1258,7 +1408,18 @@ impl AccountRuntime {
                     let mut preview = convert_preview(&self.id, chat, &mut inner);
                     preview.thread = thread;
                     emitted.push(LiveEvent::Preview { preview });
+                } else {
+                    // Left or closed, perhaps on another device: off the list.
+                    let mut inner = self.inner.lock().expect("discord account lock");
+                    let kept = inner.kept_chats.iter().position(|c| c.id == raw_chat_id);
+                    if let Some(at) = kept {
+                        let gone = inner.kept_chats.remove(at);
+                        let mut preview = convert_preview(&self.id, &gone, &mut inner);
+                        preview.order = "0".into();
+                        emitted.push(LiveEvent::Preview { preview });
+                    }
                 }
+                self.keep_lines(&chats).await;
             }
         }
 
@@ -1272,6 +1433,19 @@ impl AccountRuntime {
             self.notify.notify_waiters();
         }
         self.start_counts();
+    }
+
+    /// Keeps what the rows say for the next start.
+    async fn keep_lines(&self, chats: &[dmodel::ChatPreview]) {
+        let lines = {
+            let mut inner = self.inner.lock().expect("discord account lock");
+            inner.changed_lines(chats)
+        };
+        if let Some(lines) = lines {
+            if let Err(err) = last_lines::save(&self.dir, &lines).await {
+                eprintln!("discord: could not keep the chats' last lines: {err}");
+            }
+        }
     }
 
     /// The chat list, once connected.
@@ -1333,6 +1507,7 @@ impl AccountRuntime {
             }
             (previews, changed)
         };
+        self.keep_lines(&chats).await;
         if changed {
             if let Err(err) = save_chats(&self.dir, &chats).await {
                 eprintln!("discord: could not keep the chat list: {err}");
@@ -1525,7 +1700,32 @@ impl AccountRuntime {
                 self.push_event(LiveEvent::Preview { preview });
                 self.start_counts();
             }
+            self.keep_lines(&chats).await;
         }
+    }
+
+    /// Asks for a message this run has not seen: the page keeps those of
+    /// earlier runs.
+    async fn know_message(&self, target: &ResolvedTarget, message_id: &str) -> Result<(), String> {
+        let known = |rt: &Self| {
+            let inner = rt.inner.lock().expect("discord account lock");
+            inner.message_meta.contains_key(message_id)
+        };
+        if known(self) {
+            return Ok(());
+        }
+        let before = snowflake::parse_id(message_id).map_err(|err| err.to_string())?;
+        let before = before.saturating_add(1).to_string();
+        let page = self
+            .client()?
+            .history(&target.discord_target, Some(&before), 1)
+            .await
+            .map_err(|err| err.to_string())?;
+        if let Some(message) = page.messages.iter().find(|one| one.id == message_id) {
+            let mut inner = self.inner.lock().expect("discord account lock");
+            convert_message(message, target.thread_tag.clone(), &mut inner);
+        }
+        Ok(())
     }
 
     fn connection(&self) -> Connection {
@@ -1545,7 +1745,7 @@ impl AccountRuntime {
         let known = inner
             .last_messages
             .get(target.key())
-            .and_then(|message| snowflake::parse_id(&message.id).ok());
+            .and_then(|message| snowflake::parse_id(base_id(&message.id)).ok());
         known.unwrap_or_else(|| {
             let now = snowflake::parse_id(&snowflake::generate_nonce()).unwrap_or(0);
             now.saturating_sub(60_000 << 22)
@@ -1582,10 +1782,14 @@ impl AccountRuntime {
     /// Keeps a text until Discord can be reached, and sends it then.
     fn queue(self: &Arc<Self>, text: Outgoing) -> Message {
         let chat_id = text.target.base_chat_id.clone();
+        let words = {
+            let mut inner = self.inner.lock().expect("discord account lock");
+            inner.words(&text.text).0
+        };
         let shown = self.outbox.put(
             &chat_id,
             text.target.thread_tag.as_deref(),
-            &text.text,
+            &words,
             text.reply_to.as_deref(),
         );
         let (outbox, weak, id) = (
@@ -1675,6 +1879,7 @@ struct Outgoing {
     after: u64,
     /// It went out, and no answer came: it may have arrived.
     unsure: bool,
+    silent: bool,
 }
 
 impl Outgoing {
@@ -1685,6 +1890,7 @@ impl Outgoing {
                 &self.target.discord_target,
                 &self.text,
                 self.reply_to.as_deref(),
+                self.silent,
             )
             .await
     }
@@ -1938,6 +2144,28 @@ fn convert_media(media: &dmodel::Media, caption: &str, inner: &mut AccountInner)
     }
 }
 
+/// A message's files: its own, or the GIF its text is the address of.
+fn files_of(msg: &dmodel::Message) -> Vec<dmodel::Media> {
+    let mut files = msg.media.clone();
+    if files.is_empty() {
+        files.extend(embeds::gif(&msg.text, &msg.embeds));
+    }
+    files
+}
+
+/// The card of a message's embeds, with its picture.
+fn card_of(found: &[Embed], inner: &mut AccountInner) -> Option<LinkPreview> {
+    let (mut card, media) = {
+        let names = inner.names.read().expect("names lock");
+        embeds::card(found, &names)?
+    };
+    card.media = media
+        .iter()
+        .map(|media| convert_media(media, "", inner))
+        .collect();
+    Some(card)
+}
+
 /// A message as the page draws it: a page message for each of its files,
 /// sharing `album`, or one without a file. At least one, the first with
 /// everything that is the message's own ([`base_id`]).
@@ -1946,10 +2174,37 @@ fn convert_message(
     thread: Option<String>,
     inner: &mut AccountInner,
 ) -> Vec<Message> {
-    let first_media = msg.media.first();
-    let media = first_media.map(|m| convert_media(m, &msg.text, inner));
-    let text = if !msg.text.is_empty() {
-        msg.text.clone()
+    {
+        let mut names = inner.names.write().expect("names lock");
+        for (user, name) in &msg.named {
+            names
+                .people
+                .entry(user.clone())
+                .or_insert_with(|| name.clone());
+        }
+        let sender = &msg.sender;
+        names.know(&sender.id, &sender.name, &sender.username);
+    }
+    inner.heard_from(&msg.chat_id, &msg.sender.id);
+    let files = files_of(msg);
+    let gif = files.len() > msg.media.len();
+    let (words, entities) = if gif {
+        // Its text is only where the GIF is.
+        Default::default()
+    } else {
+        inner.words(&msg.text)
+    };
+    let typed = (msg.outgoing && words != msg.text)
+        .then(|| text::typed(&msg.text, &inner.names.read().expect("names lock")));
+    let first_media = files.first();
+    let media = first_media.map(|m| convert_media(m, &words, inner));
+    let link_preview = if gif {
+        None
+    } else {
+        card_of(&msg.embeds, inner)
+    };
+    let text = if !words.is_empty() {
+        words
     } else if let Some(m) = first_media {
         media_preview_label(m)
     } else {
@@ -1976,8 +2231,21 @@ fn convert_message(
         })
         .collect();
 
-    let files = msg.media.iter().map(|file| file.id.clone()).collect();
-    inner.record_message_meta(&msg.id, msg.outgoing, reactions.clone(), files);
+    let ids = files.iter().map(|file| file.id.clone()).collect();
+    inner.record_message_meta(&msg.id, msg.outgoing, reactions.clone(), ids);
+    if let Some(meta) = inner.message_meta.get_mut(&msg.id) {
+        meta.text.clone_from(&msg.text);
+        meta.told = msg.service.is_some();
+        let sticker = |file: &dmodel::Media| file.kind == dmodel::MediaKind::Sticker;
+        meta.whole = !msg.outgoing || msg.forwarded || gif || msg.media.iter().any(sticker);
+        meta.gif = files.first().filter(|_| gif).map(|file| crate::gifs::Gif {
+            id: String::new(),
+            url: msg.text.trim().to_owned(),
+            src: file.url.clone(),
+            width: file.width.unwrap_or(0),
+            height: file.height.unwrap_or(0),
+        });
+    }
     if let Some(poll) = &msg.poll {
         inner.remember_poll(&msg.id, poll);
     }
@@ -1986,14 +2254,30 @@ fn convert_message(
         message_id: r.message_id.clone(),
         chat_id: String::new(),
         sender: r.sender.clone(),
-        text: r.text.clone(),
+        text: inner.words(&r.text).0,
         quoted: false,
     });
 
-    let first = Message {
+    let mut service = msg.service.clone();
+    if let Some(ServiceEvent::Added { who } | ServiceEvent::Removed { who }) = &mut service {
+        let names = inner.names.read().expect("names lock");
+        for person in who {
+            let id = person.id.trim_start_matches("user:");
+            if let Some(name) = names.people.get(id) {
+                person.name.clone_from(name);
+            }
+        }
+    }
+    let text = match &msg.unshown {
+        Some(kind) if text.is_empty() => kind.clone(),
+        _ => text,
+    };
+
+    let mut first = Message {
         id: msg.id.clone(),
         text,
-        entities: Vec::new(),
+        entities,
+        typed,
         big_emoji: None,
         outgoing: msg.outgoing,
         date: i32::try_from(msg.date).unwrap_or(0),
@@ -2013,7 +2297,7 @@ fn convert_message(
             saved_chat_id: String::new(),
             saved_message_id: String::new(),
         }),
-        album: (msg.media.len() > 1).then(|| msg.id.clone()),
+        album: (files.len() > 1).then(|| msg.id.clone()),
         silent: false,
         edited: msg.edited,
         reactions,
@@ -2028,22 +2312,26 @@ fn convert_message(
         location: None,
         contacts: Vec::new(),
         scheduled: None,
-        link_preview: None,
+        link_preview,
         link_media: None,
         carriage: None,
         extras: None,
-        service: None,
-        unshown: None,
+        service,
+        unshown: msg.unshown.clone(),
         views: None,
         author: None,
     };
-    let mut parts = Vec::with_capacity(msg.media.len().max(1));
-    for (at, file) in msg.media.iter().enumerate().skip(1) {
+    first.tell(&format!("user:{}", inner.me));
+    let mut parts = Vec::with_capacity(files.len().max(1));
+    for (at, file) in files.iter().enumerate().skip(1) {
         parts.push(Message {
             id: part_id(&msg.id, at),
             text: media_preview_label(file),
             media: Some(convert_media(file, "", inner)),
             reply: None,
+            entities: Vec::new(),
+            typed: None,
+            link_preview: None,
             reactions: Vec::new(),
             poll: None,
             ..first.clone()
@@ -2062,10 +2350,15 @@ fn convert_preview(
         .icon_url
         .as_deref()
         .map(|url| inner.register_file(url, &format!("avatar_{}.png", chat.id)));
-    let cached_last = inner.last_messages.get(&chat.id);
-    let (text, receipt) = match cached_last {
+    let last = inner.last_line(chat);
+    let kind = map_chat_kind(chat.kind);
+    let by = last
+        .as_ref()
+        .and_then(|last| Some((last.outgoing, last.sender.clone()?)))
+        .and_then(|(outgoing, name)| ChatPreview::by(&kind, outgoing, || name));
+    let (text, receipt) = match last {
         Some(last) => (
-            last.text.clone(),
+            last.text,
             if last.outgoing {
                 Receipt::Sent
             } else {
@@ -2084,6 +2377,7 @@ fn convert_preview(
     ChatPreview {
         id: format!("{account_id}:{}", chat.id),
         text,
+        by,
         date: i32::try_from(chat.date).unwrap_or(0),
         unread,
         receipt,
@@ -2091,7 +2385,7 @@ fn convert_preview(
         photo,
         mini: None,
         title: chat.title.clone(),
-        kind: map_chat_kind(chat.kind),
+        kind,
         pinned: false,
         archived: false,
         order,
@@ -2155,6 +2449,7 @@ fn convert_topic(topic: &dmodel::Topic, inner: &mut AccountInner) -> ForumTopic 
             general: topic.name.eq_ignore_ascii_case("general"),
             closed: false,
             hidden: false,
+            posts: topic.kind == dmodel::TopicKind::Posts,
         },
         pinned: false,
         unread,
@@ -2334,7 +2629,8 @@ async fn send_uploads(
         .map(|upload| upload.caption.as_str())
         .filter(|caption| !caption.trim().is_empty())
         .collect();
-    let caption = captions.join("\n");
+    let caption = rt.spelled(&captions.join("\n"));
+    let silent = uploads.iter().any(|upload| upload.options.silent);
     let caption = (!caption.is_empty()).then_some(caption.as_str());
     let reply_to = uploads
         .iter()
@@ -2342,7 +2638,7 @@ async fn send_uploads(
         .map(base_id);
     let sent = if let [upload] = &uploads[..] {
         if upload.kind != MediaKind::Voice {
-            send_files(rt, target, &uploads, caption, reply_to).await?
+            send_files(rt, target, &uploads, caption, reply_to, silent).await?
         } else {
             let bytes = read_upload_bytes(&rt.dir, upload).await?;
             let duration = (upload.duration > 0).then_some(f64::from(upload.duration));
@@ -2359,7 +2655,7 @@ async fn send_uploads(
                 .map_err(|err| err.to_string())?
         }
     } else {
-        send_files(rt, target, &uploads, caption, reply_to).await?
+        send_files(rt, target, &uploads, caption, reply_to, silent).await?
     };
 
     Ok(sent_message(rt, target, &sent))
@@ -2371,6 +2667,7 @@ async fn send_files(
     uploads: &[Upload],
     caption: Option<&str>,
     reply_to: Option<&str>,
+    silent: bool,
 ) -> Result<dmodel::Message, String> {
     let mut files = Vec::with_capacity(uploads.len());
     for upload in uploads {
@@ -2389,7 +2686,7 @@ async fn send_files(
         });
     }
     rt.client()?
-        .send_files(&target.discord_target, &files, caption, reply_to)
+        .send_files(&target.discord_target, &files, caption, reply_to, silent)
         .await
         .map_err(|err| err.to_string())
 }
@@ -2836,7 +3133,6 @@ impl Accounts {
             .map_err(|err| err.to_string())
     }
 
-    /// How the account's connection stands.
     /// Whether the account shows as online (`Network::stay_hidden`), now and
     /// after a restart.
     pub async fn stay_hidden(&self, id: &str, hidden: bool) -> Result<(), String> {
@@ -2870,6 +3166,7 @@ impl Accounts {
         Ok(())
     }
 
+    /// How the account's connection stands.
     pub async fn connection(&self, id: &str) -> Result<Connection, String> {
         let rt = self.active(id).await?;
         let state = rt.inner.lock().expect("discord account lock").connection;
@@ -2890,7 +3187,10 @@ impl Accounts {
     ) -> Result<TopicPage, String> {
         let rt = self.active(id).await?;
         let stripped = strip_account_prefix(id, chat_id)?;
-        let forum_id = stripped.split('~').next().unwrap_or(stripped);
+        if stripped.contains('~') {
+            return rt.posts(chat_id, next).await;
+        }
+        let forum_id = stripped;
         let all_topics = rt.client()?.topics(forum_id).await;
         let total = i32::try_from(all_topics.len()).unwrap_or(i32::MAX);
         let start = next.and_then(|s| s.parse::<usize>().ok()).unwrap_or(0);
@@ -2928,13 +3228,13 @@ impl Accounts {
             inner.topic_snowflake(topic_id)
         }
         .ok_or_else(|| "unknown Discord topic".to_owned())?;
-        let all_topics = rt.client()?.topics(forum_id).await;
-        let topic = all_topics
-            .iter()
-            .find(|t| t.id == topic_snowflake)
-            .ok_or_else(|| "Discord topic not found".to_owned())?;
+        let topic = {
+            let state = rt.client()?.state().read().await;
+            state.topic(forum_id, &topic_snowflake).cloned()
+        };
+        let topic = topic.ok_or_else(|| "Discord topic not found".to_owned())?;
         let mut inner = rt.inner.lock().expect("discord account lock");
-        Ok(convert_topic(topic, &mut inner))
+        Ok(convert_topic(&topic, &mut inner))
     }
 
     /// A page of a chat's history, oldest first: the newest, or the one
@@ -2949,6 +3249,9 @@ impl Accounts {
         let client = rt.connected().await?;
         let target = rt.resolve_target(chat_id)?;
         if let Some((ref forum_id, ref topic_snowflake)) = target.forum_topic {
+            if client.holds_posts(forum_id, topic_snowflake).await {
+                return Ok(Vec::new());
+            }
             let _ = client.subscribe_topic(forum_id, Some(topic_snowflake));
         }
 
@@ -3188,6 +3491,7 @@ impl Accounts {
         chat_id: &str,
         text: &str,
         reply_to: Option<&str>,
+        silent: bool,
     ) -> Result<Message, String> {
         let rt = self.active(id).await?;
         let target = rt.resolve_target(chat_id)?;
@@ -3196,13 +3500,14 @@ impl Accounts {
             return Err("message is empty".to_owned());
         }
         let mut text = Outgoing {
-            text: trimmed.to_owned(),
+            text: rt.spelled(trimmed),
             reply_to: reply_to
                 .filter(|reply| !reply.is_empty())
                 .map(|reply| base_id(reply).to_owned()),
             nonce: snowflake::generate_nonce(),
             after: rt.last_id(&target),
             unsure: false,
+            silent,
             target,
         };
         let waits = rt.outbox.waits(&text.target.base_chat_id)
@@ -3245,7 +3550,11 @@ impl Accounts {
         let target = rt.resolve_target(chat_id)?;
         let edited = rt
             .client()?
-            .edit_message(&target.discord_target, base_id(message_id), text)
+            .edit_message(
+                &target.discord_target,
+                base_id(message_id),
+                &rt.spelled(text),
+            )
             .await
             .map_err(|err| err.to_string())?;
         let mut inner = rt.inner.lock().expect("discord account lock");
@@ -3340,16 +3649,39 @@ impl Accounts {
             if idx > 0 {
                 tokio::time::sleep(Duration::from_millis(400)).await;
             }
-            rt.client()?
-                .delete_message(&target.discord_target, mid)
+            rt.know_message(&target, mid).await?;
+            let picked = message_ids.iter().filter(|id| base_id(id) == mid);
+            let picked: Vec<usize> = picked.map(|id| part_of(id)).collect();
+            let left = {
+                let inner = rt.inner.lock().expect("discord account lock");
+                inner.left_without(mid, &picked)
+            };
+            let client = rt.client()?;
+            if left.is_empty() {
+                client
+                    .delete_message(&target.discord_target, mid)
+                    .await
+                    .map_err(|err| err.to_string())?;
+                continue;
+            }
+            let now = client
+                .keep_files(&target.discord_target, mid, &left)
                 .await
                 .map_err(|err| err.to_string())?;
+            let page_chat = format!("{}:{}", rt.id, target.raw_chat_id);
+            let events = {
+                let mut inner = rt.inner.lock().expect("discord account lock");
+                inner.edited(&page_chat, &now, target.thread_tag.clone(), None)
+            };
+            for event in events {
+                rt.push_event(event);
+            }
         }
         Ok(())
     }
 
     /// What the person can do with a message: edit and delete their own, pin
-    /// in a DM or group DM (a server's pins need its permission).
+    /// in a DM or group DM; in a server pin, and delete others', by right.
     pub async fn message_actions(
         &self,
         id: &str,
@@ -3358,27 +3690,35 @@ impl Accounts {
     ) -> Result<MessageActions, String> {
         let rt = self.active(id).await?;
         let target = rt.resolve_target(chat_id)?;
-        let outgoing = {
+        // Without an answer it is as one of someone else's.
+        let _ = rt.know_message(&target, base_id(message_id)).await;
+        let (outgoing, told, goes_with) = {
             let inner = rt.inner.lock().expect("discord account lock");
-            inner
-                .message_meta
-                .get(base_id(message_id))
-                .is_some_and(|m| m.outgoing)
+            let meta = inner.message_meta.get(base_id(message_id));
+            let (outgoing, told) = meta
+                .map(|meta| (meta.outgoing, meta.told))
+                .unwrap_or_default();
+            (outgoing, told, inner.goes_with(message_id))
         };
         Ok(MessageActions {
             // The text is with the first file.
-            can_edit: outgoing && base_id(message_id) == message_id,
-            can_delete_for_all: outgoing,
+            can_edit: outgoing && !told && base_id(message_id) == message_id,
+            can_delete_for_all: outgoing
+                || (target.forum_topic.is_some() && rt.may(chat_id, right::MANAGE_MESSAGES).await),
             can_delete_for_self: false,
             can_reply: true,
             can_translate: false,
-            can_pin: target.forum_topic.is_none(),
+            goes_with,
+            // The right to pin was part of the moderators' before.
+            can_pin: rt
+                .may(chat_id, right::PIN_MESSAGES | right::MANAGE_MESSAGES)
+                .await,
             reactions: ["👍", "❤️", "😂", "😮", "😢", "🔥", "🎉"]
                 .into_iter()
                 .map(ToOwned::to_owned)
                 .collect(),
-                can_replace: false,
-                can_see_readers: false,
+            can_replace: false,
+            can_see_readers: false,
         })
     }
 
@@ -3586,17 +3926,8 @@ impl Accounts {
             .find(|chat| chat.id == channel)
             .map(|chat| chat.kind)
             .filter(|kind| *kind != dmodel::ChatKind::Forum)
-            .ok_or_else(|| "Only DMs and group DMs are muted, closed or marked here".to_owned())?;
+            .ok_or_else(|| "Only DMs and group DMs are closed or marked here".to_owned())?;
         Ok((channel, kind))
-    }
-
-    pub async fn set_muted(&self, id: &str, chat_id: &str, muted: bool) -> Result<(), String> {
-        let rt = self.active(id).await?;
-        let (channel, _) = self.private_channel(&rt, id, chat_id).await?;
-        rt.client()?
-            .set_muted(&channel, muted)
-            .await
-            .map_err(|err| err.to_string())
     }
 
     /// Closes a DM (Discord keeps its history, and a new message brings it
@@ -3606,6 +3937,15 @@ impl Accounts {
             return Err("Discord deletes no chat for the other side".to_owned());
         }
         let rt = self.active(id).await?;
+        let chat = strip_account_prefix(id, chat_id)?.to_owned();
+        let server = {
+            let state = rt.client()?.state().read().await;
+            state.forums.contains_key(&chat)
+        };
+        if server {
+            let left = rt.client()?.leave_server(&chat).await;
+            return left.map_err(|err| err.to_string());
+        }
         let (channel, _) = self.private_channel(&rt, id, chat_id).await?;
         rt.client()?
             .close_chat(&channel)
@@ -4101,6 +4441,13 @@ impl Accounts {
     }
 }
 
+mod account;
+mod found;
+mod joining;
+mod last_lines;
+mod rules;
+mod servers;
+
 #[cfg(test)]
 mod against_server;
 
@@ -4450,18 +4797,31 @@ mod tests {
     fn the_chat_list_kept_from_the_last_run_shows_before_discord_answers() {
         block_on(async {
             let root = saved_account("kept").await;
-            save_chats(&root.join("dc-1"), &[dm("100", "10", false)])
+            let mut newer = dm("200", "21", false);
+            newer.title = "Bob".into();
+            save_chats(&root.join("dc-1"), &[dm("100", "10", false), newer])
                 .await
                 .expect("kept");
+            // What the rows said then; Bob wrote since.
+            tokio::fs::write(
+                root.join("dc-1").join("last-lines.json"),
+                r#"{"100":{"id":"10","text":"See you","outgoing":true},
+                    "200":{"id":"20","text":"Old words","outgoing":false}}"#,
+            )
+            .await
+            .expect("kept");
             let connect: Connector = Arc::new(|_dir| Box::pin(std::future::pending()));
             let st = Accounts::with_connector(root.clone(), None, connect, SOON);
             let listed = st.restore().await.expect("listed");
-            assert_eq!(listed[0].chats.len(), 1);
+            assert_eq!(listed[0].chats.len(), 2);
             assert_eq!(listed[0].chats[0].id, "dc-1:100");
             let previews = st.chat_previews("dc-1").await.expect("previews");
-            assert_eq!(previews.len(), 1);
+            assert_eq!(previews.len(), 2);
             assert_eq!(previews[0].title, "Alice");
             assert_eq!(previews[0].unread, 0);
+            assert_eq!(previews[0].text, "See you");
+            assert_eq!(previews[0].receipt, Receipt::Sent);
+            assert_eq!(previews[1].text, "", "not what is no longer the newest");
             st.close().await;
             let _ = tokio::fs::remove_dir_all(&root).await;
         });
@@ -4542,6 +4902,7 @@ mod tests {
                 description: String::new(),
                 category: None,
                 position: 0,
+                listed: true,
                 kind: dmodel::TopicKind::Text,
                 last_message_id: Some("1500000000000000005".into()),
                 last_read_message_id: Some("1500000000000000005".into()),
@@ -4610,6 +4971,10 @@ mod tests {
             }],
             forwarded: false,
             poll: None,
+            embeds: Vec::new(),
+            named: Vec::new(),
+            service: None,
+            unshown: None,
         };
 
         let core = convert_message(&msg, None, &mut inner).remove(0);
@@ -4689,6 +5054,10 @@ mod tests {
             }],
             forwarded: false,
             poll: None,
+            embeds: Vec::new(),
+            named: Vec::new(),
+            service: None,
+            unshown: None,
         }
     }
 
@@ -4764,20 +5133,35 @@ mod tests {
         ));
         assert_eq!(inner.message_meta["9001"].reactions.len(), 1);
 
-        // The second file goes: the third takes its place.
+        // The second file goes: the third's line stays, and takes its id.
         let mut two = three_files();
         two.remove(1);
         let events = edit(&mut inner, "new", two);
         assert_eq!(events.len(), 3);
         assert!(matches!(
-            &events[1],
-            LiveEvent::Edited { message_id, media: Some(media), .. }
-                if message_id == "9001#1" && media.name == "c.png"
+            &events[0],
+            LiveEvent::Deleted { message_ids, .. } if message_ids[..] == ["9001#1"]
         ));
         assert!(matches!(
             &events[2],
-            LiveEvent::Deleted { message_ids, .. } if message_ids[..] == ["9001#2"]
+            LiveEvent::Sent { old_id, message, .. }
+                if old_id == "9001#2"
+                    && message.id == "9001#1"
+                    && message.media.as_ref().is_some_and(|media| media.name == "c.png")
         ));
+
+        // The first goes: the text is with the one after it.
+        let events = edit(&mut inner, "new", vec![three_files().remove(2)]);
+        assert_eq!(events.len(), 2);
+        assert!(matches!(
+            &events[1],
+            LiveEvent::Sent { old_id, message, .. }
+                if old_id == "9001#1"
+                    && message.id == "9001"
+                    && message.text == "new"
+                    && message.album.is_none()
+        ));
+        edit(&mut inner, "new", three_files()[..2].to_vec());
 
         // One comes again.
         let events = edit(&mut inner, "new", three_files());

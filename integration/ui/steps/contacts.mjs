@@ -80,6 +80,16 @@ const setMatching = async (w, on) => {
   await closeSettings(w)
 }
 
+/** The switch of the Google Messages account whose phone has the contacts. */
+const setPhoneBook = async (w, on) => {
+  const settings = await contactsTab(w)
+  const toggle = settings.getByRole('switch', { name: /^Contacts of / })
+  await toggle.waitFor({ timeout: DEFAULT })
+  if (((await toggle.getAttribute('aria-checked')) === 'true') !== on) await toggle.click()
+  await eventually(DEFAULT, async () => (await toggle.getAttribute('aria-checked')) === String(on), `the switch is ${on ? 'on' : 'off'}`)
+  await closeSettings(w)
+}
+
 /** Whether the panel shows the contact as found on the network as B. */
 const foundAsB = async (w, name) => {
   const card = panelOf(w).getByRole('listitem', { name: `Contact: ${name}`, exact: true })
@@ -147,6 +157,23 @@ export const contactSteps = [
     async (w, a) => {
       const panel = await openPanel(w)
       await stays(a.bound(), async () => (await panel.getByRole('listitem', { name: /^Contact: / }).count()) === 0, 'no contacts are listed')
+    },
+  ],
+  [
+    /^A's phone has the contacts "([^"]*)" and "([^"]*)"$/u,
+    async (w, a) =>
+      w.second.world('phone_book', {
+        cards: [0, 1].map(i => ({ name: a.text(i), phones: [`+1 555 017${i}`] })),
+      }),
+  ],
+  [/^A takes in the contacts of the phone$/u, async w => setPhoneBook(w, true)],
+  [/^A takes the contacts of the phone out again$/u, async w => setPhoneBook(w, false)],
+  [
+    /^the open Contacts panel lists "([^"]*)" and not "([^"]*)"$/u,
+    async (w, a) => {
+      const card = name => panelOf(w).getByRole('listitem', { name: `Contact: ${name}`, exact: true })
+      await card(a.text(0)).waitFor({ timeout: a.bound() })
+      await card(a.text(1)).waitFor({ state: 'detached', timeout: a.bound() })
     },
   ],
   [/^A forgets the imported contacts$/u, async w => {

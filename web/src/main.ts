@@ -59,6 +59,9 @@ import * as Lock from './appLock'
 import { AppLock } from './appLockSchema'
 import { mediaOf } from './articleSchema'
 import * as Articles from './articleView'
+import * as AsidePanels from './aside'
+import { Aside } from './asideSchema'
+import * as AsideView from './asideView'
 import { AttachMenuState } from './attach'
 import * as Attach from './attachMenu'
 import { PlayAudio } from './audioPlayer'
@@ -90,6 +93,8 @@ import * as Details from './details'
 import { diag } from './diag'
 import * as Duplicates from './duplicates'
 import * as Effects from './effects'
+import * as Packs from './emojiPacks'
+import { EmojiPacks, NO_PACKS } from './emojiPacksSchema'
 import * as Export from './export'
 import { ExportPanel } from './exportSchema'
 import { type Extras, ExtrasState, initialExtras } from './extrasSchema'
@@ -492,6 +497,12 @@ export const Model = Schema.Struct({
   rooms: RoomsState,
   // The panel with the account's own bio (ownBio.ts).
   ownBio: Schema.Option(OwnBioPanel),
+  // The custom emoji the open chat takes (emojiPacks.ts).
+  emojiPacks: EmojiPacks,
+  // The panel opened from a chat, a person or an account (aside.ts), and
+  // what people say about now, by chat.
+  aside: Schema.Option(Aside),
+  statusTexts: Schema.Record(Schema.String, Schema.String),
   // Bots' menus and keyboards, checklists, effects, the open article
   // (extrasSchema.ts).
   extras: ExtrasState,
@@ -665,6 +676,8 @@ export const Model = Schema.Struct({
       forAll: Schema.Boolean,
       canForAll: Schema.Boolean,
       canForSelf: Schema.Boolean,
+      // What goes besides, as the network has it all as one message.
+      goesWith: Schema.Array(Schema.String),
       asking: Schema.Boolean,
     }),
   ),
@@ -1298,7 +1311,9 @@ export const SendMessage = Command.make(
           accountId,
           chatId,
           text,
-          replyTo,
+          // A message of another chat cannot be named here: the text comes
+          // back as no answer rather than as one to a wrong message.
+          replyTo: options?.replyChat === undefined ? replyTo : undefined,
           schedule: options?.schedule,
           answers: Replying.answersOf(options),
           before,
@@ -3382,8 +3397,12 @@ const applyLive = (
       const next = $.evolve({
         connection: connection => ({ ...connection, [accountId]: event.state }),
       })
-      return event.state === 'Ready' ? retryReads(next, accountId) : next
+      return event.state === 'Ready'
+        ? AddressBook.readAccountBook(retryReads(next, accountId), accountId)
+        : next
     }
+    case 'Contacts':
+      return AddressBook.readAccountBook($, accountId)
     case 'Trouble':
       return $.evolve({
         trouble: trouble => ({ ...trouble, [accountId]: event.text }),
@@ -4188,6 +4207,7 @@ const changeChat = (
   const next = $.evolve({
     chatMenu: Option.none(),
     headerMenuOpen: false,
+    aside: Option.none(),
     faces: faces =>
       faces.some(face => face.id === chatId)
         ? faces.map(face => (face.id === chatId ? f(face) : face))
@@ -4313,7 +4333,10 @@ const loggedOut = (
       ? $
       : storeSettings($, settings)
   const next = Outgoing.forgetAccount(
-    Places.forgetShares(quiet, accountId),
+    Places.forgetShares(
+      AddressBook.forgetAccountBook(quiet, accountId),
+      accountId,
+    ),
     accountId,
   ).evolve({
     accounts: remaining,
@@ -4439,11 +4462,13 @@ const startEdit = (
         editing: Option.some({ chatId, messageId }),
         composerFocus: asked => asked + 1,
         // Its formatting as markdown, so the edit keeps it.
-        draft: markdownOf(
-          line.text,
-          line.entities,
-          markupOf(networkOfChat($.model, chatId), $.model.reportedFeatures),
-        ),
+        draft:
+          line.typed ??
+          markdownOf(
+            line.text,
+            line.entities,
+            markupOf(networkOfChat($.model, chatId), $.model.reportedFeatures),
+          ),
       })
 }
 
@@ -4507,6 +4532,9 @@ const addSentLine = (
     )
       ? {}
       : { [fileKey($.model.selectedAccountId, line.media.fileId)]: localUrl }
+  const inGroup = $.model.accounts.some(account =>
+    account.chats.some(chat => chat.id === id && chat.kind === 'Group'),
+  )
   const next = $.evolve({
     files: files => ({ ...files, ...local }),
     faces: current => {
@@ -4516,6 +4544,7 @@ const addSentLine = (
         preview: line.text === '' ? mediaLabel(line) : line.text,
         unread: 0,
         receipt: 'sent' as const,
+        by: inGroup ? 'You' : undefined,
       }
       const index = current.findIndex(face => face.id === id)
       if (index < 0) {
@@ -4600,10 +4629,17 @@ const toNewest = (
 
 // A forum topic or a post's comments opens and closes as a chat does
 // (topics.ts).
+const asideUpdates = AsidePanels.asideUpdates({ openMessage })
 const threadSteps: Topics.Steps = {
   openChat: openChatStep,
   jumpTo,
   backToList,
+  openPosts: ($, chatId, title) =>
+    asideUpdates.OpenedPosts($, {
+      _tag: 'OpenedPosts',
+      chatId,
+      title,
+    }),
   askEmoji: askEmojiIds,
 }
 
@@ -4628,6 +4664,8 @@ export const update = AppDef.update({
   ...OwnPhotos.ownPhotoUpdates({ loadFiles }),
   // The account's own bio (ownBio.ts).
   ...OwnBio.ownBioUpdates,
+  // The panels of aside.ts.
+  ...asideUpdates,
   // The keyboard shortcuts (shortcutActions.ts).
   ...Shortcuts.shortcutUpdates,
   ...Unseen.unseenUpdates,
@@ -5045,9 +5083,11 @@ export const update = AppDef.update({
         )
   },
   ClickedEmoji: $ =>
-    $.evolve({
-      composerTool: tool => (tool === 'Closed' ? 'Emoji' : 'Closed'),
-    }),
+    Packs.askEmojiPacks(
+      $.evolve({
+        composerTool: tool => (tool === 'Closed' ? 'Emoji' : 'Closed'),
+      }),
+    ),
   // The microphone starts recording; the recorder lives on the recording bar.
   ClickedRecordVoice: $ => startRecording($, 'Voice', false),
   // Removing the bar discards the recording.
@@ -5568,7 +5608,13 @@ export const update = AppDef.update({
       : viewMedia($, chatId, next.id, profile === true, gallery === true)
   },
   ClickedChatInfo: ($, { chatId }) =>
-    People.loadPersonOfChat(openProfile($.evolve(closedMenus), chatId), chatId),
+    AsidePanels.askStatusText(
+      People.loadPersonOfChat(
+        openProfile($.evolve(closedMenus), chatId),
+        chatId,
+      ),
+      chatId,
+    ),
   ClosedProfile: $ => $.evolve({ profile: Option.none() }),
   ClickedProfileTab: ($, { tab }) =>
     Option.match($.model.profile, {
@@ -6704,6 +6750,9 @@ export const update = AppDef.update({
         forAll: canForAll,
         canForAll,
         canForSelf: menuActions?.canDeleteForSelf ?? true,
+        goesWith: (menuActions?.goesWith ?? []).filter(
+          id => !messageIds.includes(id),
+        ),
         asking,
       }),
     })
@@ -6731,9 +6780,10 @@ export const update = AppDef.update({
                 asking: false,
                 ...Option.match(allowed, {
                   onNone: () => ({}),
-                  onSome: ({ canForAll, canForSelf }) => ({
+                  onSome: ({ canForAll, canForSelf, goesWith }) => ({
                     canForAll,
                     canForSelf,
+                    goesWith: goesWith.filter(id => !messageIds.includes(id)),
                     forAll: canForAll,
                   }),
                 }),
@@ -6753,7 +6803,8 @@ export const update = AppDef.update({
     if (Option.isNone(model.deleting)) {
       return $
     }
-    const { chatId, messageIds, forAll } = model.deleting.value
+    const { chatId, forAll, goesWith } = model.deleting.value
+    const messageIds = [...model.deleting.value.messageIds, ...goesWith]
     const next = $.evolve({
       deleting: Option.none(),
       selection: Option.none(),
@@ -7216,7 +7267,7 @@ export const update = AppDef.update({
       ? loadStickerPanel(Shelf.openShelf(next))
       : tab === 'Gifs'
         ? Gifs.openGifs(next)
-        : next
+        : Packs.askEmojiPacks(next)
   },
   ClickedEmojiChoice: ($, { emoji }) => {
     const recentEmoji = [
@@ -7230,7 +7281,9 @@ export const update = AppDef.update({
       Commands.StoreRecentEmoji.make({ json: JSON.stringify(recentEmoji) }),
     )
   },
-  ClickedEmojiTab: ($, { tab }) => $.evolve({ emojiTab: tab }),
+  ClickedEmojiTab: ($, { tab }) =>
+    Packs.showEmojiPack($.evolve({ emojiTab: tab }), { loadFiles }),
+  ...Packs.emojiPackUpdates({ loadFiles }),
   LoadedStickers: ($, { accountId, packs, recent }) => {
     if (accountId !== $.model.selectedAccountId) {
       return $
@@ -7723,6 +7776,9 @@ export const initialModel: Model = {
   writing: WritingRules.noWriting,
   rooms: Rooms.noRooms,
   ownBio: Option.none(),
+  emojiPacks: NO_PACKS,
+  aside: Option.none(),
+  statusTexts: {},
   shortcutCapture: Option.none(),
   listScroll: { id: '', nonce: 0 },
   extras: initialExtras,
@@ -7936,6 +7992,10 @@ export const backMessage = (model: Model): Option.Option<Message> => {
   const overAll = Library.libraryBack(model)
   if (Option.isSome(overAll)) {
     return overAll
+  }
+  const asideBack = AsidePanels.asideBack(model)
+  if (Option.isSome(asideBack)) {
+    return asideBack
   }
   const botsBack = Option.firstSomeOf([
     Bots.botsBack(model),
@@ -8191,6 +8251,7 @@ const appView = (h: Html.H<Message>, model: Model) =>
             RoomsView.roomDialog(model, h),
             OwnPhotos.ownPhotosDialog(model, h),
             OwnBio.ownBioDialog(model, h),
+            AsideView.asideDialog(model, h),
             Articles.articleReader(model, h),
             Pins.pinDialogs(model, h),
             rosterDialog(model, h),

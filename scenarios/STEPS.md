@@ -328,6 +328,7 @@ and A's typing and online status.
 | `A's chat list lists {chat} before A is connected` | in `chat_previews(A)` read the moment `restore()` returns, when the connection read then was not yet Ready | the row shows while the Connection status still shows |
 | `the preview of {chat} reads {text}` | the row's `text` | the row's last-message line |
 | `the preview of {chat} is its newest message` | the row's text equals the newest message of `messages(A, chat)` | the row's line equals the newest bubble once opened |
+| `the preview of {chat} names A` / `names B` | the row's `by` is `ChatPreview::ME` / a name that is not | the row's line starts with "You: " / "B: " |
 | `the preview of {chat} is marked read` | the row's `receipt == Read` | the row's double check |
 | `{chat} has the draft {text}` / `{chat} has no draft` | the row's `draft` | the row's "Draft:" line, and the field when opened |
 | `A elsewhere sees the draft {text} in {chat}` | the second session's row `draft` | the mock's record |
@@ -635,6 +636,25 @@ too.
 | `A cannot send a {kind} to {chat}` | the rule refuses that kind and no other thing | a dropped photo: "Photos are not allowed here" |
 | `A has to wait before the next message in the group {text}` / `A may write again in the group {text}` | `WriteRule::next_at` | the countdown in the Send button's place, and it gone |
 
+## What A finds again, and sets for itself
+
+`scenarios/found.feature`. The page's half works in the panels a person opens
+(`web/src/asideView.ts`). Each scenario puts back what it set.
+
+| Step | Network half | UI half |
+|---|---|---|
+| `{msg} is among the mentions of A` / `is not among the mentions of A` | `MentionsInbox::mentions_of_me`, four pages at most | the panel "Mentions and kept messages", its tab Mentions |
+| `A takes {msg} off the mentions` | `MentionsInbox::drop_mention` | the row's "Take off this list" |
+| `A keeps the message {msg}` / `A keeps {msg} no longer` | `KeptMessages::keep_message` | the message menu's Keep / the row's "Take off this list" |
+| `{msg} is among what A kept` / `is not among what A kept` | `KeptMessages::kept_messages` | the panel's tab Kept |
+| `A wants to hear of {chat} only when mentioned` / `A wants to hear of everything in {chat}` | `Mute::set_notice_level` | the row menu's "Notifications…" |
+| `{chat} tells A only of mentions` / `{chat} tells A of everything` | `Mute::notice_level` | the same panel's choice |
+| `A mutes {chat} for an hour` | `Mute::mute_for`, 3600 seconds | the same panel's "For 1 hour" |
+| `A is to be shown as {text} with the words {text}` / `A's own status is {text} with the words {text}` | `OnlineStatus::set_own_status` / `own_status`; the words are online, away, busy, hidden | Settings → Accounts → Status |
+| `A notes {text} on B` / `A's note on B reads {text}` | `PersonNotes` | B's profile → Note |
+| `A goes by {text} in the group {text}` / `A's name in the group {text} is {text}` | `OwnNames`, in a server | the group's profile → Your name here |
+| `A starts the thread {text} in {chat} with {text}` / `the forum {text} has the thread {text}` | `Forums::start_thread`, its name marked for the run / `forum_topics` | the topic's menu → New thread / the topic's row opens |
+| `A opens B's invite to the forum {text}` / `the invite leads to the forum {text}` | B's `Joining::invite_link`, A's `open_link`: nobody joins | the link pressed in a message / the dialog names the forum |
 ## Looking after groups, channels and folders
 
 `scenarios/rooms.feature`, and `ui-only/rooms.feature` for what only the mock
@@ -717,7 +737,8 @@ From the vocabulary:
 | `customEmoji` | custom emoji from sticker packs in text | `CustomEmojis` |
 | `forums` | forums with topics as their own threads | `Forums` |
 | `comments` | comments under channel posts | `Comments` |
-| `join` | resolve public and invite links; join and leave channels | `Joining` |
+| `join` | resolve public and invite links; join and leave channels | `Joining::public_channels` |
+| `invites` | say what an invite link leads to, and join by it | `Joining` |
 | `profile` | a chat's shared media, files, voice messages and links | `Profiles` |
 | `profilePhotos` | someone's profile photos (a group's too), large | `ProfilePhotos` |
 | `ownBio` | see and change A's own bio | `OwnBio` |
@@ -744,7 +765,18 @@ From the vocabulary:
 | `gifs` | saved GIFs and searching for others | `Gifs` |
 | `quoteReplies` | answer a part of a message | `quotes_parts` |
 | `replyElsewhere` | answer in another chat | `replies_elsewhere` |
+| `muteFor` | mute a chat for a time | `Mute::for_a_time` |
+| `noticeLevels` | choose which messages a chat tells of | `Mute::levels` |
+| `ownStatus` | be shown as away, busy or not there, with a few words | `OnlineStatus::statuses` |
+| `emojiPacks` | custom emoji to write with, by where they are from | `CustomEmojis::has_packs` |
+| `startThreads` | start a thread in a forum's topic, from a message or on its own | `Forums::starts_threads` |
+| `mentionsInbox` | the messages that mention A, from all its chats | `MentionsInbox` |
+| `keepMessages` | messages kept for later, with the account | `KeptMessages` |
+| `personNotes` | A's own notes on people | `PersonNotes` |
+| `ownNames` | another name for A in one group | `OwnNames` |
+| `groupEvents` | what a group plans, and saying one comes | `GroupEvents` |
 | `simCards` | which of the phone's SIM cards a chat goes by | `SimCards` |
+| `phoneBook` | hand over the contacts of the phone the account is on | `PhoneBook` |
 | `speechToText` | turn a voice or round video message into text on the network's own servers | `SpeechToText` |
 | `stories` | the stories of the people the account sees, watched unseen; reply and react | `Stories` |
 | `posts` | the posts on someone's profile | `Posts` |
@@ -776,7 +808,8 @@ From the vocabulary:
 | `orderPins` | put pinned chats in another order | `PinChats::orders` |
 | `manageTopics` | rename, close, pin and mute a forum's topics, with an icon | `Forums::manages` |
 | `groupAdmin` | make a group with chosen people, leave it, delete one A owns | `GroupAdmin` |
-| `people` | find people, ask to be friends, follow, block, answer those who ask, a chat with anyone | `People` |
+| `blocking` | block someone and unblock them (Instagram, Messenger and TikTok do it only in their own apps) | `People::blocks` |
+| `people` | find people, ask to be friends, follow, answer those who ask, a chat with anyone | `People` |
 
 Also in the vocabulary, for behaviour and for the test environment:
 
@@ -814,7 +847,8 @@ The UI-only suite also uses `@shell:web`, `@shell:desktop` and
 `@shell:android`: the scenario runs only on those shells. The website on a
 phone (`web-phone`, `chrome-android`) counts as `web`. What a phone has
 not is a need: `@needs:wideScreen` (the chat list beside an open chat) and
-`@needs:keyboard` (a field has the focus without a tap).
+`@needs:keyboard` (a field has the focus without a tap). `@needs:noSchedule`
+is for "Send later": an app, on a network that schedules nothing itself.
 
 ## UI-only steps
 

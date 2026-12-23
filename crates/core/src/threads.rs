@@ -23,6 +23,10 @@ pub struct TopicInfo {
     /// The General topic, hidden from the list.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub hidden: bool,
+    /// It has no messages of its own but holds posts, which `forum_topics`
+    /// of its chat id lists.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub posts: bool,
 }
 
 /// What `updateForumTopic` says of a topic: pinned, read up to which

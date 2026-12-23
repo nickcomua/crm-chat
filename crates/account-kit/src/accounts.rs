@@ -976,6 +976,22 @@ impl<P: Protocol> Accounts<P> {
             if !message.failed() {
                 continue;
             }
+            // Before it is asked for: the network may say that it went out
+            // before the asking has come back.
+            let before = message.clone();
+            message.sending = Some(Sending::Pending);
+            live.hub.message(message.clone(), None)?;
+            match live.client.resend(&message).await {
+                Ok(true) => continue,
+                Ok(false) => {}
+                Err(error) => {
+                    let now = live.hub.find_message(chat, &before.id)?;
+                    if now.is_some_and(|now| now.sending == Some(Sending::Pending)) {
+                        live.hub.message(before, None)?;
+                    }
+                    return Err(error);
+                }
+            }
             let file = match &message.media {
                 None => None,
                 Some(media) => {

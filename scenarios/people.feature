@@ -48,6 +48,7 @@ Feature: People
     When A removes B from friends
     Then B is not A's friend
 
+  @needs:blocking
   Scenario: Blocking and unblocking
     Given A looks for B on the network
     When A blocks B
