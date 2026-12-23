@@ -286,6 +286,7 @@
       "ghost",
       "groupAdmin",
       "groupMembers",
+      "groupModeration",
       "groupRules",
       "groups",
       "inviteLinks",
