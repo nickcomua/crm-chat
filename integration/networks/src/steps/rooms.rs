@@ -501,7 +501,8 @@ pub async fn topic_is(w: &mut World, a: Args, pinned: bool) -> Result<()> {
 pub async fn makes_folder(w: &mut World, a: Args) -> Result<()> {
     let chat = w.a_chat(&a.chat(1)?).await?;
     if w.room.folders_before.is_none() {
-        w.room.folders_before = super::live_rooms::folders(w).ok();
+        // An account with no folder may be told of none.
+        w.room.folders_before = Some(super::live_rooms::folders(w).unwrap_or_default());
     }
     let rules = FolderRules {
         title: a.text(0).into(),

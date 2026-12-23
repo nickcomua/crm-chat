@@ -227,7 +227,7 @@ Given, where it waits for that state.
 | `A accepts the request from B` / `A declines the request from B` | `Requests::answer_request(chat, true / false)` | the requests list, Accept / Delete |
 | `A deletes {chat}` / `A deletes {chat} for both sides` | `DeleteChats::delete_chat(chat, revoke false / true)`; for both sides only where the row's `can_delete_for_all` says so | the chat menu's Delete chat, its dialog's "Also delete for …" box left / ticked, Delete chat |
 | `A makes a group {text} with B` | `GroupAdmin::create_group` with B's `own_user_id`, titled `<text> (crm-chat <nonce>)`, taken down at the run's end unless left | New group in the menu, B ticked, the title, Create |
-| `A leaves the group {text}` | `GroupAdmin::leave_group`; a group the scenario made B leaves too | the chat menu's Leave group, confirmed |
+| `A leaves the group {text}` | `GroupAdmin::leave_group`; a group the scenario made B leaves too; on Signal A makes B an admin first, as its only admin may not leave | the chat menu's Leave group, confirmed |
 | `A looks for B on the network` | `People::find_people` with B's name (`names.third` for the stranger) | the search: B's name typed, then "Search on networks" |
 | `A looks for B's number on the network` | `People::find_people` with B's number (the configuration's `phones.b`, else what B's own account says; never printed) | the same search with B's number |
 | `A writes {text} to B from the people found` | `person_chat` with B from the people found, then `send_message`; B's chat with A is the one B then has the text in | the found person's Message, then the text sent in the chat that opens |
