@@ -11,7 +11,7 @@ use crate::model::{ChatKind, Receipt};
 use crate::session::{store_error, Own};
 use crate::store::{Db, Store};
 use crate::view::{self, ME};
-use crate::{polls, Error};
+use crate::{polls, timers, Error};
 
 /// What one chunk brought.
 #[derive(Debug, Default, PartialEq, Eq)]
@@ -141,6 +141,12 @@ fn apply_conversation(
         chat.history_complete = true;
     }
     db.put_chat(&chat)?;
+    if let (Some(seconds), ChatKind::Dialog | ChatKind::Saved | ChatKind::Group) =
+        (conversation.ephemeral_expiration.filter(|_| !on_demand), kind)
+    {
+        let at = conversation.ephemeral_setting_timestamp.unwrap_or(0);
+        db.learn_chat_timer(&chat_id, seconds, timers::seconds(at))?;
+    }
     let mut stored = 0;
     for item in &conversation.messages {
         if let Some(info) = item.message.as_option() {
@@ -317,6 +323,8 @@ mod tests {
             conversation.id = "777@lid".into();
             conversation.unread_count = Some(1);
             conversation.pinned = Some(1_700_000_000);
+            conversation.ephemeral_expiration = Some(604_800);
+            conversation.ephemeral_setting_timestamp = Some(5);
             conversation
                 .messages
                 .push(web_message("M2", true, None, 20, "fine, you?"));
@@ -362,6 +370,12 @@ mod tests {
                     (dialog.unread, dialog.pinned, dialog.last_ts),
                     (1, 1_700_000_000, 20)
                 );
+                assert_eq!(
+                    db.chat_timer(&dialog.id)?,
+                    Some((604_800, 5)),
+                    "the phone says the chat's timer"
+                );
+                assert_eq!(db.chat_timer("120363000000000001@g.us")?, None);
                 let page = db.page("15552223333@s.whatsapp.net", None, 10)?;
                 assert_eq!(
                     page.iter().map(|m| m.id.as_str()).collect::<Vec<_>>(),

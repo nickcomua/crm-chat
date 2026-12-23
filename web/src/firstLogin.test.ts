@@ -62,6 +62,11 @@ const telegramScreens: ReadonlyArray<readonly [string, Partial<Model>]> = [
   ['the phone number', { login: Login.Editing(), authEntry: 'Phone' }],
   ['the QR code', { login: Login.Qr({ id: 'tg', image: 'data:,' }) }],
   ['the code', { login: Login.Code({ id: 'tg' }) }],
+  ['the e-mail address', { login: Login.Email({ id: 'tg' }) }],
+  [
+    'the code from an e-mail',
+    { login: Login.EmailCode({ id: 'tg', address: 'a***@b.c' }) },
+  ],
   ['the password', { login: Login.Password({ id: 'tg' }) }],
 ]
 
@@ -224,6 +229,45 @@ describe('the first login in the browser', () => {
         .expect(cancel)
         .toBeAbsent()
     }).pipe(Effect.scoped, Effect.runSync)
+  })
+
+  test.each([
+    ['code', Login.Code({ id: 'tg' })],
+    ['password', Login.Password({ id: 'tg' })],
+  ])('a wrong number is put right from the %s', (_, login) => {
+    const typed: Model = {
+      ...initialModel,
+      login,
+      authEntry: 'Phone',
+      countryIso: 'US',
+      phone: Redacted.make('5550100'),
+      answer: Redacted.make('123'),
+    }
+    Effect.gen(function* () {
+      const s = yield* HtmlScene.make(App, {})
+      s.given(typed)
+        .expect(HtmlLocator.role('region', { name: 'Telegram login' }))
+        .toHaveText(/\+1 5550100/)
+        .click(HtmlLocator.role('button', { name: 'Change number' }))
+        .resolve(Disconnect, gone)
+        .expect(HtmlLocator.label('Phone number'))
+        .toHaveValue('5550100')
+    }).pipe(Effect.scoped, Effect.runSync)
+    story(typed, s => {
+      s.send(Message.ClickedPhoneForm())
+      expect(s.pending.map(({ command }) => command.name)).toEqual([
+        'Disconnect',
+      ])
+      s.resolve(Disconnect, gone)
+      expect(s.model.login).toEqual(Login.Editing())
+      expect(Redacted.value(s.model.answer)).toBe('')
+      // The put-right number begins a login of its own.
+      s.send(Message.ClickedPhoneLogin())
+      expect(s.pending.map(({ command }) => command.name)).toEqual([
+        'BeginLogin',
+      ])
+      s.resolve(BeginLogin, failed)
+    })
   })
 
   test('Cancel with no account goes back to Telegram’s first screen', () => {

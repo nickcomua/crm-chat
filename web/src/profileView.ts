@@ -23,7 +23,7 @@ import {
 import type { Chat } from './generated/core'
 import { closeIcon, showInChatIcon } from './icons'
 import { type Model, loadedFile } from './main'
-import { avatar, file, listen, stillOf } from './mediaView'
+import { avatar, file, gridPicture, listen, stillOf } from './mediaView'
 import { Message } from './message'
 import { accountOfChat, canInChat } from './networks'
 import { previewText } from './overlays'
@@ -128,7 +128,6 @@ const gridCell = (model: Model, line: ChatLine, h: Html.H<Message>) => {
   if (media === undefined || line.id === undefined) {
     return null
   }
-  const { image } = stillOf(model, media)
   return h.button
     .key(line.id)
     .class(
@@ -145,14 +144,7 @@ const gridCell = (model: Model, line: ChatLine, h: Html.H<Message>) => {
     })
     .on('click', Message.ClickedProfileMedia({ messageId: line.id }))
     .children(
-      image === undefined
-        ? null
-        : h.img.class('size-full object-cover').attrs({
-            src: image,
-            alt: '',
-            draggable: 'false',
-            loading: 'lazy',
-          }),
+      gridPicture(model, media, h),
       media.kind === 'video'
         ? h.span
             .class(

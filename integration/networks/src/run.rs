@@ -380,6 +380,9 @@ pub async fn prepare(entry: &Entry, root: &Path) -> Result<Vec<Arc<Run>>> {
     if config.login.phone.is_some() {
         also.push(vocabulary::LOGIN_PHONE);
     }
+    if config.login.email.is_some() {
+        also.push(vocabulary::LOGIN_EMAIL);
+    }
     for kind in config.kinds(a.dialog_kinds())? {
         let direct = config.direct(kind).cloned().expect("checked by kinds");
         let capabilities = NetworkRun {
@@ -471,7 +474,8 @@ async fn self_test(entry: &Entry, root: &Path, nonce: String) -> Result<Vec<Arc<
                 peer_offline: false,
                 // The mock reads `:test-custom-emoji:` as a custom emoji.
                 custom_emoji_text: true,
-                also: vocabulary::TEST_ONLY[4..].to_vec(),
+                // Not `chatTimer`: B's hands set it.
+                also: vocabulary::TEST_ONLY[5..].to_vec(),
             }
             .capabilities(a.as_ref());
             Arc::new(Run {

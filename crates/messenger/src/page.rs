@@ -427,7 +427,7 @@ fn preview(account: &str, chat: &Chat, read_outbox: i64) -> core::ChatPreview {
         scheduled: false,
         mentions: 0,
         carriage: None,
-        closed: None,
+        closed: (chat.kind == ChatKind::Channel).then_some(core::Closed::AdminsOnly),
     }
 }
 

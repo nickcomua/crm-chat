@@ -13,7 +13,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use anyhow::Result;
-use crm_chat_network::vocabulary::{DELETE_FOR_BOTH, MEDIA_CAPTIONS};
+use crm_chat_network::vocabulary::{CHAT_TIMER, DELETE_FOR_BOTH, MEDIA_CAPTIONS};
 use crm_chat_network::Network;
 use futures::future::BoxFuture;
 
@@ -33,7 +33,8 @@ pub struct Entry {
     /// and receives (and marks delivered) for it.
     pub peer_offline: bool,
     /// What the network's scenarios may need that no capability tells
-    /// (`vocabulary::TEST_ONLY`): `deleteForBoth`, `mediaCaptions`.
+    /// (`vocabulary::TEST_ONLY`): `deleteForBoth`, `mediaCaptions`,
+    /// `chatTimer`.
     pub also: &'static [&'static str],
     /// B's account with what the trait has no call for ([`crate::hands`]).
     pub hands: Option<OpenHands>,
@@ -99,7 +100,7 @@ pub fn registry() -> Vec<Entry> {
             },
             self_test: false,
             peer_offline: false,
-            also: &[MEDIA_CAPTIONS],
+            also: &[MEDIA_CAPTIONS, CHAT_TIMER],
             hands: Some(crate::hands::whatsapp),
         },
         // `tiktok/test-a`, `tiktok/test-b`: single accounts as the crate's

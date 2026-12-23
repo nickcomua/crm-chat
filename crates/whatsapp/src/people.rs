@@ -803,6 +803,27 @@ impl Accounts {
         Ok(())
     }
 
+    /// Sets the disappearing-messages timer of the chat with `to`
+    /// (`<number>@s.whatsapp.net`), as its phone does; 0 turns it off.
+    pub async fn set_test_timer(&self, id: &str, to: &str, seconds: u32) -> Result<(), String> {
+        let client = self.connected_client(id).await.ok_or("not connected")?;
+        let chat: Jid = to
+            .parse()
+            .map_err(|_| "not a WhatsApp address".to_owned())?;
+        client
+            .set_chat_disappearing_timer(chat, seconds)
+            .await
+            .map_err(|error| error.to_string())?;
+        // WhatsApp does not send one's own change back.
+        let live = self.live(id).await?;
+        live.whatsapp
+            .inner
+            .store
+            .write(|db| db.learn_chat_timer(to, seconds, view::now()))
+            .map_err(|error| error.to_string())?;
+        Ok(())
+    }
+
     /// The status messages someone in this process was told were read
     /// (or played).
     pub fn test_status_reads(&self) -> Vec<String> {
