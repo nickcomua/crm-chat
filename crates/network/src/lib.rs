@@ -89,6 +89,7 @@ mod recent;
 pub mod renewal;
 mod rooms;
 pub mod settings;
+pub mod sound;
 pub mod speech;
 #[cfg(any(test, feature = "testing"))]
 pub mod testing;

@@ -126,6 +126,12 @@ pub enum Fact {
         who: Uuid,
         time: u64,
     },
+    /// `who` says the group has a new version, not what is new in it.
+    Regrouped {
+        thread: Thread,
+        who: Uuid,
+        time: u64,
+    },
     Call(Call),
     /// Someone is in the group's call `era`.
     GroupCall {
@@ -334,7 +340,13 @@ pub fn data_facts(
                 time,
             }];
         }
-        Some(_) => return vec![Fact::People],
+        Some(_) => {
+            return vec![Fact::Regrouped {
+                thread,
+                who: author,
+                time,
+            }]
+        }
         None => {}
     }
     if let Some(era) = data
