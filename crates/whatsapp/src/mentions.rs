@@ -72,10 +72,7 @@ fn person(
             return Ok(Some(jid));
         }
     }
-    Ok(match db.pn_for_lid(number)? {
-        Some(_) => Some(format!("{number}@lid")),
-        None => None,
-    })
+    Ok(db.pn_for_lid(number)?.map(|_| format!("{number}@lid")))
 }
 
 /// This account's JIDs.

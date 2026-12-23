@@ -1896,6 +1896,7 @@ mod tests {
             text: "hi".into(),
             date: 1_700_000_000,
             unread: 2,
+            mentions: 0,
             marked_unread: false,
             pinned: true,
             archived: false,
@@ -2048,7 +2049,7 @@ mod tests {
         let chat = format!("a:{SAM}");
         let messages = accounts.messages("a", &chat, None).await.expect("messages");
         assert_eq!(messages[0].id, "m1");
-        let sent = accounts.send_message("a", &chat, "hi", None).await;
+        let sent = accounts.send_message("a", &chat, "hi", None, None).await;
         assert!(sent
             .expect_err("not sent")
             .contains("logged this account out"));
