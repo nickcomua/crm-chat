@@ -13,20 +13,15 @@ import { foundFrom } from './aside'
 import { attachButton } from './attachMenu'
 import { buildLabel } from './build'
 import { carriageMark, carriageStatus, composerHint } from './carriage'
-import {
-  Presence,
-  durationLabel,
-  faceFor,
-  facesById,
-  kindStatus,
-  presenceLabel,
-} from './chatFace'
+import { durationLabel, faceFor, facesById, kindStatus } from './chatFace'
 import { deletedMenuItem } from './deletedView'
 import { shownAccounts } from './duplicates'
 import { EmojiField } from './emojiField'
 import { formattingBar } from './formatting'
 import type { Chat } from './generated/core'
 import { type SwipeEvent, SwipeGestures } from './gestures'
+import { ghostWhy, ghostWith } from './ghost'
+import { ghostChoiceLabel, ghostMenuEntries, hasGhostPerson } from './ghostView'
 import {
   archiveIcon,
   backIcon,
@@ -65,6 +60,7 @@ import type { Model } from './main'
 import { avatar } from './mediaView'
 import { Message } from './message'
 import {
+  type Feature,
   type Network,
   accountOfChat,
   can,
@@ -72,6 +68,7 @@ import {
   canInChat,
   folderTab,
   networkName,
+  networkOfChat,
   networkTab,
   networksOf,
   showsBadges,
@@ -94,6 +91,7 @@ import { networkSearch } from './peopleView'
 import { sharingBar, sharingList } from './placesView'
 import { playerSlot } from './player'
 import { canCreatePoll, pollIcon } from './pollView'
+import { personStatus } from './presence'
 import { profilePanel } from './profileView'
 import { swiped } from './reactions'
 import { RecordButton, type RecordGesture, recordHint } from './recordButton'
@@ -928,12 +926,26 @@ const chatRowContent = (model: Model, chat: Chat, h: Html.H<Message>) => {
 
 /**
  * What the list's search left out: the networks whose clients do not search
- * their messages, and the accounts that could not be asked. Without it a
- * word that is in a chat there reads as in none.
+ * their messages, those asked only on Enter, those of which only this
+ * device's messages are searched, and the accounts that could not be asked.
+ * Without it a word that is in a chat there reads as in none.
  */
 const searchNote = (model: Model): string => {
+  const has = (feature: Feature) => (network: Network) =>
+    can(network, feature, model.reportedFeatures)
   const unsearched = networksOf(model.accounts).filter(
-    network => !can(network, 'search', model.reportedFeatures),
+    network => !has('search')(network),
+  )
+  const searched = networksOf(model.accounts).filter(has('search'))
+  const partly = searched.filter(network => !has('wholeSearch')(network))
+  const onEnter = searched.filter(has('searchOnEnter'))
+  const entered =
+    model.search.entered === true && model.search.query === model.query.trim()
+  // Its forums are searched from inside only.
+  const outside = onEnter.filter(network =>
+    model.faces.some(
+      face => face.forum === true && networkOfChat(model, face.id) === network,
+    ),
   )
   const failed = networksOf(
     model.accounts.filter(account => model.search.failed.includes(account.id)),
@@ -943,7 +955,16 @@ const searchNote = (model: Model): string => {
       networks.map(network => networkName[network]),
     )
   return [
+    onEnter.length === 0 || entered
+      ? ''
+      : `Press Enter to search ${names(onEnter)}.`,
     failed.length === 0 ? '' : `Could not search ${names(failed)}.`,
+    partly.length === 0
+      ? ''
+      : `On ${names(partly)}, only the messages on this device are searched.`,
+    outside.length === 0 || !entered
+      ? ''
+      : `To search a server on ${names(outside)}, open it.`,
     unsearched.length === 0
       ? ''
       : `Messages on ${names(unsearched)} cannot be searched here yet.`,
@@ -1292,8 +1313,14 @@ export const chatShell = (model: Model, h: Html.H<Message>) => {
                     })
                     .ref(ListSearchField)
                     .value(model.query)
-                    .on('input', ({ value }) =>
-                      Message.UpdatedQuery({ value }),
+                    .on('input', ({ value }) => Message.UpdatedQuery({ value }))
+                    .on('keydown', ({ key }) =>
+                      key === 'Enter'
+                        ? Message.SearchPaused({
+                            query: model.query,
+                            entered: true,
+                          })
+                        : undefined,
                     ),
                 ),
             ),
@@ -1566,10 +1593,7 @@ export const chatShell = (model: Model, h: Html.H<Message>) => {
                                                   ) !== ''
                                                 ? carriageStatus(face.carriage)
                                                 : chat.kind === 'Dialog'
-                                                  ? presenceLabel(
-                                                      model.presence[chat.id] ??
-                                                        Presence.Recently(),
-                                                    )
+                                                  ? personStatus(model, chat.id)
                                                   : // A topic's forum, or how many comments.
                                                     (threadStatus(
                                                       model,
@@ -1799,7 +1823,10 @@ export const chatShell = (model: Model, h: Html.H<Message>) => {
                                                 ? 'true'
                                                 : 'false',
                                           })
-                                          .disabled(model.settings.ghost)
+                                          .disabled(
+                                            ghostWhy(model, chat.id) ===
+                                              'everywhere',
+                                          )
                                           .on(
                                             'click',
                                             Message.ToggledGhostChat({
@@ -1809,7 +1836,8 @@ export const chatShell = (model: Model, h: Html.H<Message>) => {
                                           .children(
                                             ...menuLabel(
                                               ghostIcon(h),
-                                              model.settings.ghost
+                                              ghostWhy(model, chat.id) ===
+                                                'everywhere'
                                                 ? 'Ghost mode is on everywhere'
                                                 : model.settings.ghostChats.includes(
                                                       chat.id,
@@ -1819,6 +1847,63 @@ export const chatShell = (model: Model, h: Html.H<Message>) => {
                                               h,
                                             ),
                                           ),
+                                    !canHere(model, 'ghost') ||
+                                      !hasGhostPerson(chat)
+                                      ? null
+                                      : h.div.class('relative').children(
+                                          h.button
+                                            .class(
+                                              `${menuItemClass} justify-between`,
+                                            )
+                                            .attrs({
+                                              'aria-label':
+                                                'Ghost mode with them',
+                                              'aria-haspopup': 'menu',
+                                              'aria-expanded':
+                                                model.ghostMenuOpen
+                                                  ? 'true'
+                                                  : 'false',
+                                            })
+                                            .on(
+                                              'click',
+                                              Message.ClickedGhostWith(),
+                                            )
+                                            .children(
+                                              ...menuLabel(
+                                                ghostIcon(h),
+                                                'With them',
+                                                h,
+                                              ),
+                                              h.span
+                                                .class(
+                                                  'ml-auto text-[13px] text-[#9a9aa8]',
+                                                )
+                                                .children(
+                                                  ghostChoiceLabel(
+                                                    ghostWith(model, chat.id),
+                                                  ),
+                                                ),
+                                            ),
+                                          model.ghostMenuOpen
+                                            ? h.div
+                                                .class(
+                                                  `${menuClass} absolute right-full -top-1.5 z-40 mr-1 w-40 py-1.5 ${subMenuBelow}`,
+                                                )
+                                                .attrs({
+                                                  role: 'menu',
+                                                  'aria-label':
+                                                    'Ghost mode with them',
+                                                })
+                                                .children(
+                                                  ghostMenuEntries(
+                                                    model,
+                                                    chat,
+                                                    menuItemClass,
+                                                    h,
+                                                  ),
+                                                )
+                                            : null,
+                                        ),
                                     !canDeleteChat(model, chat)
                                       ? null
                                       : h.button

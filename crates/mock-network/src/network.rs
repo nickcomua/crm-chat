@@ -14,7 +14,12 @@ use base64::Engine;
 use crm_chat_core::{
     Account, Activity, AuthStep, BackupCheck, BackupMethod, BackupState, Chat, ChatKind,
     ChatPreview, ChatProfile, CommentThread, Connection, CustomEmoji, Destruct, DetailsFile,
-    DetailsPeer, EmojiPack, ForumTopic, Forward, ForwardTarget, FoundChat, FoundMessage, InviteInfo, Joined, LinkTarget, LiveEvent, Location, MediaKind, Membership, Message, MessageActions, MessageDetails, NewPoll, NoticeGroup, NoticeLevel, OwnStatus, PackEmoji, Presence, PushAddress, SavedTopic, Schedule, SendOptions, Sender, ServiceEvent, SharedCount, SharedKind, SharedPage, StatusKind, StickerItem, StickerPack, StickerSpec, TopicInfo, TopicPage, Translation, Upload,
+    DetailsPeer, EmojiPack, ForumTopic, Forward, ForwardTarget, FoundChat, FoundMessage,
+    InviteInfo, Joined, LinkTarget, LiveEvent, Location, MediaKind, Membership, Message,
+    MessageActions, MessageDetails, NewPoll, NoticeGroup, NoticeLevel, OwnStatus, PackEmoji,
+    Presence, PushAddress, SavedTopic, Schedule, SendOptions, Sender, ServiceEvent, SharedCount,
+    SharedKind, SharedPage, StatusKind, StickerItem, StickerPack, StickerSpec, TopicInfo,
+    TopicPage, Translation, Upload,
 };
 use crm_chat_network::capabilities::*;
 use crm_chat_network::paste::{self, Wanted};
@@ -253,6 +258,10 @@ impl MockNetwork {
     /// A send from A's device: where the page hears of it before the answer
     /// (`Sends::tells_first`), the answer waits a moment, so it does.
     pub(crate) async fn send<T>(&self, change: impl FnOnce(&mut State) -> Result<T>) -> Result<T> {
+        let slow = self.write(|state| Ok(state.rt.slow_sends.pop_front()))?;
+        if let Some(slow) = slow {
+            tokio::time::sleep(slow).await;
+        }
         let answer = self.write(change);
         if crate::manners::Sends::of(self.inner.pose).tells_first() {
             tokio::time::sleep(ANSWERS_AFTER).await;
@@ -1306,6 +1315,18 @@ impl Network for MockNetwork {
         self.has(v::GHOST)
     }
 
+    async fn stay_hidden(&self, id: &str, hidden: bool) -> Result<()> {
+        self.write(|state| {
+            let session = state
+                .world
+                .sessions
+                .get_mut(id)
+                .ok_or_else(|| bad(format!("No account {id}")))?;
+            session.hidden = hidden;
+            Ok(())
+        })
+    }
+
     async fn set_ghost(&self, id: &str, on: bool) -> Result<()> {
         self.write(|state| {
             let session = state
@@ -1314,6 +1335,7 @@ impl Network for MockNetwork {
                 .get_mut(id)
                 .ok_or_else(|| bad(format!("No account {id}")))?;
             session.ghost = on;
+            session.hidden = on;
             Ok(())
         })
     }
@@ -1481,6 +1503,10 @@ impl Network for MockNetwork {
     }
     fn replies_elsewhere(&self) -> bool {
         self.has(v::REPLY_ELSEWHERE)
+    }
+    /// `people.rs`.
+    fn member_lists(&self) -> Option<&dyn crm_chat_network::GroupMembers> {
+        self.has(v::GROUP_MEMBERS).then_some(self as _)
     }
     /// `bio.rs`.
     fn bio(&self) -> Option<&dyn crm_chat_network::OwnBio> {
@@ -1891,6 +1917,8 @@ impl OnlineStatus for MockNetwork {
                     .members
                     .iter()
                     .find(|m| m.as_str() != A)
+                    // Who is hidden from is hidden too, as on Telegram.
+                    .filter(|other| !state.world.a_hidden_from.contains(*other))
                     .map_or(Presence::Hidden, |other| state.presence(other)),
                 _ => Presence::Hidden,
             })
@@ -1928,6 +1956,28 @@ impl OnlineStatus for MockNetwork {
             Self::signed_in(state, id)?;
             state.world.own_status = status.clone();
             Ok(())
+        })
+    }
+
+    fn hides_online(&self) -> bool {
+        self.has(v::HIDE_ONLINE)
+    }
+
+    async fn hide_online(&self, id: &str, chat_id: &str, hidden: bool) -> Result<bool> {
+        let (key, _) = self.chat(id, chat_id)?;
+        self.write(|state| {
+            let chat = state.chat(&key)?;
+            let other = match chat.kind {
+                ChatKind::Dialog => chat.members.iter().find(|m| m.as_str() != A).cloned(),
+                _ => None,
+            }
+            .ok_or_else(|| bad("This is no chat with one person"))?;
+            let from = &mut state.world.a_hidden_from;
+            Ok(if hidden {
+                from.insert(other)
+            } else {
+                from.remove(&other)
+            })
         })
     }
 }
@@ -2046,6 +2096,14 @@ impl AutoDelete for MockNetwork {
 
 #[async_trait]
 impl Search for MockNetwork {
+    fn whole(&self) -> bool {
+        self.has(v::WHOLE_SEARCH)
+    }
+
+    fn on_enter(&self) -> bool {
+        self.has(v::SEARCH_ON_ENTER)
+    }
+
     async fn search_chats(&self, id: &str, query: &str) -> Result<Vec<FoundChat>> {
         let query = query.to_lowercase();
         self.read(|state| {
@@ -2787,10 +2845,8 @@ impl Joining for MockNetwork {
             Self::signed_in(state, id)?;
             let who = Who::device(id);
             let Some((key, post, invite)) = Self::resolve_link(state, url) else {
-                if url.contains("t.me/+")
-                    || url.contains("joinchat")
-                    || url.contains("discord.gg/")
-                 {
+                if url.contains("t.me/+") || url.contains("joinchat") || url.contains("discord.gg/")
+                {
                     return Ok(LinkTarget::Notice {
                         reason: "This invite link is broken or has expired.".into(),
                     });

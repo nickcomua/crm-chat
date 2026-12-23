@@ -67,6 +67,7 @@ import { isLottie } from './lottie'
 import { type Model, isServerId, lineIn, loadedFile } from './main'
 import { animatedSticker } from './mediaView'
 import { Message } from './message'
+import { chatSearchKey } from './messageInfo'
 import {
   accountOfChat,
   canHere,
@@ -1634,18 +1635,28 @@ export const chatSearchBar = (model: Model, chat: Chat, h: Html.H<Message>) => {
   // picker counts nothing.
   const picking = search.picking === true
   const firstMember = pickerMembers(model)[0]
+  const words = search.query.trim()
+  // What is typed has been searched for, here.
+  const current =
+    search.chatId === chat.id &&
+    search.searched === chatSearchKey(words, search.sender)
+  const whole = canInChat(model, chat.id, 'wholeSearch')
   const count =
-    picking || (search.query.trim() === '' && search.sender === undefined)
+    picking || (words === '' && search.sender === undefined)
       ? ''
-      : search.status === 'Loading'
-        ? 'Searching…'
-        : search.status === 'Failed'
-          ? 'Could not search'
-          : results.length === 0 && search.status === 'Done'
-            ? 'No results'
-            : results.length === 0
-              ? ''
-              : `${search.index + 1} of ${results.length}`
+      : !current && words !== '' && canInChat(model, chat.id, 'searchOnEnter')
+        ? 'Press Enter'
+        : search.status === 'Loading'
+          ? 'Searching…'
+          : search.status === 'Failed'
+            ? 'Could not search'
+            : results.length === 0 && search.status === 'Done'
+              ? whole
+                ? 'No results'
+                : 'No results on this device'
+              : results.length === 0
+                ? ''
+                : `${search.index + 1} of ${results.length}`
   // Keyed: the "from:" chip and the member picker come and go before and
   // after the field, which must keep its focus.
   return h.div
@@ -1668,7 +1679,11 @@ export const chatSearchBar = (model: Model, chat: Chat, h: Html.H<Message>) => {
         )
         .attrs({
           type: 'search',
-          placeholder: picking ? 'Search members' : 'Search this chat',
+          placeholder: picking
+            ? 'Search members'
+            : whole
+              ? 'Search this chat'
+              : 'Search on this device',
           'aria-label': picking ? 'Search members' : 'Search messages',
         })
         .value(search.query)
@@ -1680,7 +1695,13 @@ export const chatSearchBar = (model: Model, chat: Chat, h: Html.H<Message>) => {
               ? firstMember === undefined
                 ? undefined
                 : Message.ChoseSearchSender({ sender: firstMember })
-              : Message.SteppedChatResult({ step: shift ? -1 : 1 }),
+              : current && search.status !== 'Failed'
+                ? Message.SteppedChatResult({ step: shift ? -1 : 1 })
+                : Message.ChatSearchPaused({
+                    chatId: chat.id,
+                    query: search.query,
+                    entered: true,
+                  }),
         ),
       h.span
         .key('count')

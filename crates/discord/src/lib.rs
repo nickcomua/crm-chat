@@ -35,6 +35,7 @@ pub mod remote_auth;
 pub mod requests;
 pub mod rest;
 pub mod rules;
+mod search;
 pub mod server;
 pub mod service;
 pub mod session;

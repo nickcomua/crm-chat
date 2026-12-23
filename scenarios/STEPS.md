@@ -192,6 +192,8 @@ Given, where it waits for that state.
 | `A deletes the scheduled {text}` | `Scheduling` delete | Scheduled messages, Delete |
 | `A adds the sticker pack {text}` / `A removes the sticker pack {text}` | `Stickers` add / remove | open the pack from a sticker, Add / Remove |
 | `A turns ghost mode on` / `off` | `set_ghost(A, true / false)`; on, up to 30 s until B no longer sees A online (A was online a moment before) | Settings, Ghost mode |
+| `A always uses ghost mode with B` / `A never uses ghost mode with B` | kept by the run as the app keeps it: the steps after ask for no read, played or typing mark (always) or for all of them (never); with ghost mode on, the network only stays hidden (`stay_hidden`). Where the network has `hideOnline`, B goes on its list or off it (`hide_online`), and off it again after the scenario | the menu of the chat with B, With them, Always / Never |
+| `A turns ghost mode on in {chat}` / `off in {chat}` | kept by the run in the same way, for that chat: it goes before B's switch and Settings | the chat's menu, Ghost mode here |
 | `A turns the background download on` / `off` | `Backfill` for every chat, on / off | Settings, "Download all chats in the background" |
 | `A sets auto-delete in {chat} to 1 day` / `A turns auto-delete off in {chat}` | `AutoDelete` 86400 / 0 | the chat menu's Auto-delete, 1 day / Off |
 | `A opens the link to the channel {text}` / `... to the newest post of the channel {text}` / `A opens the invite link to the channel {text}` / `A opens a broken invite link` | `Joining` resolve | open the link from a message |
@@ -639,6 +641,8 @@ From the vocabulary:
 | `markUnread` | mark a chat unread by hand | `MarkUnread` |
 | `autoDelete` | a chat timer that deletes new messages | `AutoDelete` |
 | `search` | search messages in a chat, across chats, by sender | `Search` |
+| `wholeSearch` | the search asks the network itself, not this device's messages alone | `Search::whole` |
+| `searchOnEnter` | the network is searched on Enter only, not while typing | `Search::on_enter` |
 | `polls` | polls: send, vote, retract | `Polls` |
 | `quizzes` | quizzes: send, answer | `Polls::quizzes` |
 | `closePolls` | the author closes a poll before its time | `Polls::closes` |
@@ -657,6 +661,7 @@ From the vocabulary:
 | `profile` | a chat's shared media, files, voice messages and links | `Profiles` |
 | `profilePhotos` | someone's profile photos (a group's too), large | `ProfilePhotos` |
 | `ownBio` | see and change A's own bio | `OwnBio` |
+| `groupMembers` | who is in a group | `GroupMembers` |
 | `devices` | see where A is logged in, and log a device out | `Devices` |
 | `ownDetails` | see and change A's own name, username, birthday and colour | `OwnProfile` |
 | `privacy` | who may see and reach A | `Privacy` |
@@ -704,6 +709,7 @@ From the vocabulary:
 | `silent` | send without sound | `Network::sends_silently` |
 | `serviceLines` | tell what happened in a chat among its messages | `Network::tells_service` |
 | `ghost` | read, play and type without telling the other side | `Network::ghost` |
+| `hideOnline` | the online status hidden from one person only | `OnlineStatus::hides_online` |
 | `voice` | send voice messages (B sending one needs it too) | `sendable` has `Voice` |
 | `roundVideo` | send round video messages | `sendable` has `VideoNote` |
 | `push` | take a Web Push address and push to it | `Network::pushes` |

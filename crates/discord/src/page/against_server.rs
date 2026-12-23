@@ -11,6 +11,8 @@ use tokio::net::{TcpListener, TcpStream};
 use tokio::sync::{broadcast, watch};
 use tokio_tungstenite::tungstenite::Message as WsMessage;
 
+use crate::proto::gateway::IdentifyPresence;
+
 use super::tests::{block_on, saved_account, until, SOON};
 use super::*;
 
@@ -21,6 +23,10 @@ struct Gateway {
     /// What a `READY` says is required, and what the client sent.
     required: Arc<Mutex<Option<&'static str>>>,
     asked: Arc<Mutex<Vec<&'static str>>>,
+    /// The statuses the client gave itself, and the REST calls that tell
+    /// something of the person: read marks and typing.
+    statuses: Arc<Mutex<Vec<String>>>,
+    told: Arc<Mutex<Vec<String>>>,
     /// A dispatch for the open connection, or none to hang up.
     say: broadcast::Sender<Option<Value>>,
     /// While true, a `READY` stays on its way.
@@ -32,6 +38,8 @@ struct Gateway {
     /// was asked to change it.
     filed: Arc<Mutex<(&'static str, Vec<String>)>>,
     changed: Arc<Mutex<Vec<String>>>,
+    /// The searches asked for: their request lines and bodies.
+    searched: Arc<Mutex<Vec<String>>>,
     port: u16,
 }
 
@@ -41,12 +49,15 @@ impl Gateway {
         let gateway = Self {
             required: Arc::default(),
             asked: Arc::default(),
+            statuses: Arc::default(),
+            told: Arc::default(),
             say: broadcast::channel(16).0,
             slow: watch::Sender::new(false),
             posted: Arc::default(),
             lose_answers: Arc::default(),
             filed: Arc::default(),
             changed: Arc::default(),
+            searched: Arc::default(),
             port: listener.local_addr().expect("an address").port(),
         };
         let serving = gateway.clone();
@@ -81,6 +92,10 @@ impl Gateway {
                 return;
             }
         };
+        let line = head.lines().next().unwrap_or_default();
+        if line.contains("/ack") || line.contains("/typing") {
+            self.told.lock().unwrap().push(line.to_owned());
+        }
         let message = |at: usize, text: &String| {
             let id = snowflake::parse_id(&snowflake::generate_nonce()).unwrap() + at as u64;
             json!({ "id": id.to_string(), "channel_id": "5", "content": text, "type": 0,
@@ -127,6 +142,23 @@ impl Gateway {
                 return;
             }
             ("200 OK", message(0, &text))
+        } else if head.starts_with("GET /api/v9/channels/5/messages/search?")
+            || head.starts_with("POST /api/v9/users/@me/messages/search/tabs ")
+        {
+            // Not ready the first time, as for a chat not searched lately.
+            let line = head.lines().next().unwrap_or_default().to_owned();
+            let first = self.searched.lock().unwrap().is_empty();
+            self.searched.lock().unwrap().push(format!("{line} {body}"));
+            if first {
+                let wait = json!({ "message": "Index not yet available. Try again later",
+                    "code": 110_000, "documents_indexed": 0, "retry_after": 0.1 });
+                ("202 Accepted", wait)
+            } else {
+                let page = json!({ "total_results": 1,
+                    "messages": [[message(0, &"a needle".to_owned())]] });
+                let tabs = json!({ "tabs": { "messages": page } });
+                ("200 OK", if head.starts_with("POST") { tabs } else { page })
+            }
         } else if head.starts_with("GET /api/v9/channels/5/messages") {
             let posted = self.posted.lock().unwrap();
             let page: Vec<Value> = posted
@@ -175,6 +207,12 @@ impl Gateway {
                     let Ok(frame) = serde_json::from_slice::<Value>(&frame.into_data()) else {
                         continue;
                     };
+                    let status = match frame["op"].as_u64() {
+                        Some(2) => frame["d"]["presence"]["status"].as_str(),
+                        Some(3) => frame["d"]["status"].as_str(),
+                        _ => None,
+                    };
+                    self.statuses.lock().unwrap().extend(status.map(str::to_owned));
                     let answer = match frame["op"].as_u64() {
                         Some(2) => {
                             // Read first: who hears the question may change it.
@@ -531,6 +569,89 @@ fn a_file_deleted_leaves_the_others_of_its_message() {
         assert_eq!(theirs.expect("actions").goes_with, ["900", "900#2"]);
         delete(&["900#1"]).await.expect("whole");
         assert_eq!(changed(), ["all"]);
+        accounts.close().await;
+        let _ = tokio::fs::remove_dir_all(&root).await;
+    });
+}
+
+/// Discord is asked for the messages, and waited for while it gets a chat
+/// ready.
+#[test]
+fn a_message_is_found_by_discords_own_search() {
+    block_on(async {
+        let root = saved_account("search").await;
+        let (gateway, now) = (Gateway::new().await, Arc::new(AtomicI64::new(1_000)));
+        let accounts = gateway.accounts(&root, &now);
+        let rt = open(&accounts).await;
+        until(&rt, Connection::Ready).await;
+        let in_chat = accounts
+            .search_chat_from("dc-1", "dc-1:5", "a needle", Some("me"))
+            .await
+            .expect("searches");
+        assert_eq!(in_chat.len(), 1);
+        assert_eq!(in_chat[0].text, "a needle");
+        let everywhere = accounts.search_messages("dc-1", "needle").await;
+        assert_eq!(everywhere.expect("searches")[0].chat_id, "dc-1:5");
+        let nothing = accounts.search_messages("dc-1", " ").await;
+        assert_eq!(nothing, Ok(Vec::new()));
+        let asked = gateway.searched.lock().unwrap().clone();
+        assert_eq!(asked.len(), 3);
+        assert_eq!(asked[0], asked[1]);
+        assert!(asked[0].contains("&content=a%20needle&author_id=1 "));
+        assert!(asked[2].contains(r#""content":"needle""#));
+        accounts.close().await;
+        let _ = tokio::fs::remove_dir_all(&root).await;
+    });
+}
+
+#[test]
+fn in_ghost_mode_nothing_is_told() {
+    block_on(async {
+        let root = saved_account("ghost").await;
+        let (gateway, now) = (Gateway::new().await, Arc::new(AtomicI64::new(1_000)));
+        let accounts = gateway.accounts(&root, &now);
+        let rt = open(&accounts).await;
+        until(&rt, Connection::Ready).await;
+        let shows = async |wanted: &[&str]| {
+            for _ in 0..1_000 {
+                if gateway.statuses.lock().unwrap().len() >= wanted.len() {
+                    break;
+                }
+                tokio::time::sleep(SOON).await;
+            }
+            assert_eq!(*gateway.statuses.lock().unwrap(), wanted);
+        };
+        shows(&["unknown"]).await;
+        accounts.stay_hidden("dc-1", true).await.expect("hidden");
+        shows(&["unknown", "invisible"]).await;
+
+        // It hears, reads the history and sends: no read mark, no typing.
+        accounts
+            .send_message("dc-1", "dc-1:5", "a word", None, false)
+            .await
+            .expect("sent");
+        accounts
+            .messages("dc-1", "dc-1:5", None)
+            .await
+            .expect("the history");
+        // A status chosen meanwhile waits too.
+        let mut online = IdentifyPresence::invisible();
+        online.status = "online".to_owned();
+        let client = rt.client().expect("connected");
+        client.tell_presence(online).expect("heard");
+        tokio::time::sleep(A_MOMENT).await;
+        assert_eq!(*gateway.told.lock().unwrap(), Vec::<String>::new());
+        shows(&["unknown", "invisible"]).await;
+        accounts.close().await;
+
+        // The next start is invisible from its first moment, and going back
+        // is a new connection with the person's own status.
+        let accounts = gateway.accounts(&root, &now);
+        let rt = open(&accounts).await;
+        until(&rt, Connection::Ready).await;
+        shows(&["unknown", "invisible", "invisible"]).await;
+        accounts.stay_hidden("dc-1", false).await.expect("shown");
+        shows(&["unknown", "invisible", "invisible", "unknown"]).await;
         accounts.close().await;
         let _ = tokio::fs::remove_dir_all(&root).await;
     });

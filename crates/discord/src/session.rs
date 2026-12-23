@@ -10,6 +10,8 @@ use crate::error::{Error, Result};
 use crate::properties::{HeartbeatSession, WebIdentity, FALLBACK_CLIENT_BUILD_NUMBER};
 
 pub(crate) const SESSION_FILE: &str = "session.json";
+/// There while the account stays hidden ([`SessionStore::hidden`]).
+const HIDDEN_FILE: &str = "hidden";
 /// Refresh cached `client_build_number` after 24 hours.
 pub const BUILD_NUMBER_TTL_SECS: u64 = 24 * 60 * 60;
 
@@ -184,6 +186,27 @@ impl SessionStore {
 
     pub fn session_path(&self) -> PathBuf {
         self.dir.join(SESSION_FILE)
+    }
+
+    /// Whether the account stays hidden: it is then on the Gateway as
+    /// invisible. Kept beside the session, for the next start.
+    pub fn hidden(&self) -> bool {
+        self.dir.join(HIDDEN_FILE).exists()
+    }
+
+    /// Keeps that; answers whether it changed.
+    pub async fn hide(&self, hidden: bool) -> Result<bool> {
+        if self.hidden() == hidden {
+            return Ok(false);
+        }
+        let path = self.dir.join(HIDDEN_FILE);
+        let kept = if hidden {
+            tokio::fs::write(&path, b"").await
+        } else {
+            tokio::fs::remove_file(&path).await
+        };
+        kept.map_err(|err| Error::Storage(format!("write {}: {err}", path.display())))?;
+        Ok(true)
     }
 
     /// Loads an existing session from disk. Returns `Ok(None)` if not logged in yet.

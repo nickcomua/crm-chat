@@ -1715,6 +1715,7 @@ pub fn run() {
             // The networks' clients write what they still hold before the app
             // ends, so their sessions stay whole.
             if let tauri::RunEvent::Exit = event {
+                tauri::async_runtime::block_on(dispatch::handed_over());
                 tauri::async_runtime::block_on(whatsapp::close());
                 tauri::async_runtime::block_on(messenger::close());
                 tauri::async_runtime::block_on(instagram::close());

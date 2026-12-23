@@ -421,6 +421,10 @@ fn table() -> Vec<Binding> {
         bind!("A removes the sticker pack {text}", a::sticker_pack, false),
         bind!("A turns ghost mode on", a::ghost, true),
         bind!("A turns ghost mode off", a::ghost, false),
+        bind!("A always uses ghost mode with B", a::ghost_with_b, true),
+        bind!("A never uses ghost mode with B", a::ghost_with_b, false),
+        bind!("A turns ghost mode on in {chat}", a::ghost_here, true),
+        bind!("A turns ghost mode off in {chat}", a::ghost_here, false),
         bind!("A turns the background download on", a::background, true),
         bind!("A turns the background download off", a::background, false),
         bind!(

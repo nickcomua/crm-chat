@@ -1,14 +1,3 @@
-import * as Effect from 'effect/Effect'
-import * as Schema from 'effect/Schema'
-import { Command, type Component } from 'effect/ui'
-
-import { ChatLine, type Media, MediaKind, clockTime, fileKey } from './chatFace'
-import { SendAlbum, isVisual } from './commands'
-import { type Model, SendMedia, lineIn } from './main'
-import { factsOf, urlOf } from './mediaFacts'
-import { Message } from './message'
-import * as Kept from './outgoingKept'
-import { Outgoing } from './outgoingSchema'
 /*
  * Files on their way out: a message with a file shows in its chat at once,
  * on every network, before its network has it.
@@ -29,6 +18,18 @@ import { Outgoing } from './outgoingSchema'
  * client's to show after a restart; what none had yet is then marked failed
  * (outgoingKept.ts), and goes once the message turns up after all.
  */
+import * as Effect from 'effect/Effect'
+import * as Schema from 'effect/Schema'
+import { Command, type Component } from 'effect/ui'
+
+import { ChatLine, type Media, MediaKind, clockTime, fileKey } from './chatFace'
+import { SendAlbum, isVisual } from './commands'
+import { type Model, SendMedia, lineIn } from './main'
+import { factsOf, urlOf } from './mediaFacts'
+import { Message } from './message'
+import { movedRow } from './messageRows'
+import * as Kept from './outgoingKept'
+import { Outgoing } from './outgoingSchema'
 import type { SendOptions } from './sendOptions'
 import { kindForFile } from './telegram'
 import { withinAfter } from './upload'
@@ -42,6 +43,10 @@ let made = 0
 
 /** Whether a file is one the page is still handing over: no client has it. */
 export const isPicked = (fileId: number): boolean => fileId <= FIRST_FILE
+
+/** A message's name among those of all chats: some networks number each chat anew. */
+export const inChat = (chatId: string, messageId: string): string =>
+  `${chatId} ${messageId}`
 
 export const isOutgoing = (messageId: string): boolean =>
   messageId.startsWith('sending-')
@@ -407,7 +412,7 @@ export const cameIn = (
   }
   const ids = [id, ...(oldId === undefined ? [] : [oldId])]
   const known =
-    ids.some(item => model.replacedIds.includes(item)) ||
+    ids.some(item => model.replacedIds.includes(inChat(chatId, item))) ||
     model.faces.some(
       face =>
         face.id === chatId &&
@@ -427,6 +432,7 @@ export const cameIn = (
   return ownId === undefined
     ? $
     : withPictures($, accountId, own?.media, media).evolve({
+        messageRows: rows => movedRow(rows, ownId, id),
         outgoing: outgoing =>
           outgoing.map(item =>
             item.lines.some(known => known.id === ownId)

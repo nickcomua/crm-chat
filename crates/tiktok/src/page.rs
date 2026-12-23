@@ -296,6 +296,24 @@ impl Accounts {
         live.messages(local(id, chat_id)?, before).await
     }
 
+    /// The messages this device has that hold `query`, newest first; in one
+    /// chat, from one person, when given. TikTok is not asked.
+    pub async fn search_messages(
+        &self,
+        id: &str,
+        chat_id: Option<&str>,
+        query: &str,
+        sender: Option<&str>,
+    ) -> Result<Vec<core::FoundMessage>, String> {
+        let chat = chat_id.map(|chat_id| local(id, chat_id)).transpose()?;
+        Ok(self.live(id).await?.search(chat, query, sender))
+    }
+
+    /// Those who wrote in a chat and have `query` in their name.
+    pub async fn search_members(&self, id: &str, chat_id: &str, query: &str) -> Result<Vec<core::Sender>, String> {
+        Ok(self.live(id).await?.writers(local(id, chat_id)?, query))
+    }
+
     /// The account's live events: waits up to 25 s for one, then returns
     /// everything queued. The page's first poll gets the connection state at
     /// once.
@@ -450,6 +468,12 @@ impl Accounts {
     pub async fn person_of_chat(&self, id: &str, chat_id: &str) -> Result<Option<core::Person>, String> {
         let live = self.live(id).await?;
         Ok(live.person_of_chat(local(id, chat_id)?))
+    }
+
+    /// Who is in a group.
+    pub async fn group_members(&self, id: &str, chat_id: &str) -> Result<core::MemberPage, String> {
+        let live = self.live(id).await?;
+        live.members(local(id, chat_id)?).ok_or_else(|| "This is not a group".into())
     }
 
     /// The chat with someone this account has written with; a new one is

@@ -149,6 +149,16 @@ pub struct IdentifyPresence {
     pub afk: bool,
 }
 
+impl IdentifyPresence {
+    /// On the Gateway without showing online, as Discord's "Invisible".
+    pub fn invisible() -> Self {
+        Self {
+            status: "invisible".to_owned(),
+            ..Self::default()
+        }
+    }
+}
+
 impl Default for IdentifyPresence {
     fn default() -> Self {
         Self {

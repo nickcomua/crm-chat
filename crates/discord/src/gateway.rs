@@ -54,6 +54,8 @@ pub enum GatewayCommand {
     /// Asks Discord anew whether it still wants the person to do something:
     /// a fresh connection, whose `READY` says.
     Look,
+    /// Whether the account stays hidden changed ([`SessionStore::hidden`]).
+    HiddenChanged,
     /// Cleanly closes the Gateway connection and stops the task.
     Shutdown,
 }
@@ -383,6 +385,8 @@ async fn run_single_connection(
     let mut heartbeat_interval = Duration::from_millis(41_250);
     let mut next_heartbeat: Option<Instant> = None;
     let mut waiting_ack = false;
+    // Discord takes a presence only after IDENTIFY or RESUME.
+    let mut greeted = false;
 
     loop {
         let hb_sleep = async {
@@ -415,6 +419,21 @@ async fn run_single_connection(
                         let _ = ws.close(None).await;
                         return ConnectionOutcome::Look;
                     }
+                    Some(GatewayCommand::HiddenChanged) => {
+                        // Hidden at once. Shown again as the person's own
+                        // settings say, which only a new connection does.
+                        if greeted && store.hidden() {
+                            let frame = OutgoingGatewayFrame {
+                                op: opcode::PRESENCE_UPDATE,
+                                d: IdentifyPresence::invisible(),
+                            };
+                            if send_ws_json(&mut ws, &frame).await.is_ok() {
+                                continue;
+                            }
+                        }
+                        let _ = ws.close(None).await;
+                        return ConnectionOutcome::Look;
+                    }
                     Some(GatewayCommand::DropConnection) => {
                         drop(ws);
                         let _ = event_tx.send(LiveEvent::Connection {
@@ -423,6 +442,11 @@ async fn run_single_connection(
                         return ConnectionOutcome::Reconnect { can_resume: true };
                     }
                     Some(GatewayCommand::Presence(presence)) => {
+                        // A hidden account stays so; the next connection
+                        // after it shows itself has the new status.
+                        if store.hidden() {
+                            continue;
+                        }
                         let frame = OutgoingGatewayFrame {
                             op: opcode::PRESENCE_UPDATE,
                             d: presence,
@@ -554,7 +578,7 @@ async fn run_single_connection(
                             };
                             send_ws_json(&mut ws, &resume).await
                         } else {
-                            match identify_payload(rest).await {
+                            match identify_payload(rest, store.hidden()).await {
                                 Some(d) => {
                                     let identify = OutgoingGatewayFrame {
                                         op: opcode::IDENTIFY,
@@ -567,6 +591,7 @@ async fn run_single_connection(
                                 )),
                             }
                         };
+                        greeted = true;
                         if let Err(err) = auth_result {
                             if initial_ready.is_some() {
                                 return ConnectionOutcome::Fatal(err);
@@ -888,6 +913,16 @@ async fn handle_dispatch(
                 });
             }
         }
+        "CHANNEL_RECIPIENT_ADD" | "CHANNEL_RECIPIENT_REMOVE" => {
+            let user = data.get("user").cloned().unwrap_or_default();
+            if let (Some(channel), Ok(user)) = (
+                data.get("channel_id").and_then(|id| id.as_str()),
+                serde_json::from_value::<twilight_model::user::User>(user),
+            ) {
+                let here = event_name == "CHANNEL_RECIPIENT_ADD";
+                state.write().await.recipient(channel, &user, here);
+            }
+        }
         // Left, removed from, or ended: the DM or group DM goes.
         "CHANNEL_DELETE" => {
             if let Ok(ch) = serde_json::from_value::<WirePrivateChannel>(data) {
@@ -1002,8 +1037,9 @@ pub(crate) fn apply_ready(session: &mut crate::Session, ready: &ReadyPayload) {
 
 /// IDENTIFY as the web client sends it without a cache: its properties
 /// with `is_fast_connect` and the installation id, the presence it starts
-/// with, `compress: false`, and `client_state: {"guild_versions":{}}`.
-async fn identify_payload(rest: &RestClient) -> Option<IdentifyPayload> {
+/// with, `compress: false`, and `client_state: {"guild_versions":{}}`. An
+/// account that stays `hidden` starts invisible instead.
+async fn identify_payload(rest: &RestClient, hidden: bool) -> Option<IdentifyPayload> {
     rest.update_session(|_| ()).await?;
     let client = rest.client_properties().await;
     let session = rest.session_snapshot().await?;
@@ -1015,7 +1051,11 @@ async fn identify_payload(rest: &RestClient) -> Option<IdentifyPayload> {
             is_fast_connect: false,
             installation_id: session.installation_id,
         },
-        presence: IdentifyPresence::default(),
+        presence: if hidden {
+            IdentifyPresence::invisible()
+        } else {
+            IdentifyPresence::default()
+        },
         compress: false,
         client_state: ClientState::default(),
     })
@@ -1169,7 +1209,7 @@ mod identity_tests {
     #[tokio::test]
     async fn identify_is_the_web_clients() {
         let rest = RestClient::with_session(session("t")).expect("rest");
-        let identify = identify_payload(&rest).await.expect("identify");
+        let identify = identify_payload(&rest, false).await.expect("identify");
         let json = serde_json::to_value(&identify).expect("json");
         assert_eq!(
             json["client_state"],

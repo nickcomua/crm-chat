@@ -53,6 +53,7 @@ pub const COMMANDS: &[&str] = &[
     "group_events",
     "join_event",
     "start_thread",
+    "hide_online",
     // The account's settings (`settings.rs`).
     "devices",
     "end_device",
@@ -458,6 +459,11 @@ async fn call(n: &dyn Network, command: &str, a: &Args<'_>) -> Result<Value> {
                 .start_thread(id, &chat()?, &a.req("thread")?)
                 .await?,
         ),
+        "hide_online" => json(
+            has(n.online_status(), v::HIDE_ONLINE)?
+                .hide_online(&a.id()?, &a.chat()?, a.req("hidden")?)
+                .await?,
+        ),
         "transcribe" => json(
             has(n.speech(), v::SPEECH_TO_TEXT)?
                 .transcribe(&a.id()?, &a.chat()?, &a.text("messageId")?)
@@ -487,7 +493,7 @@ mod tests {
             "id": "a", "chatId": "a:1", "messageId": "1", "kind": "mention",
             "query": "", "user": "u", "role": {"_tag": "Member"}, "refused": [],
             "prefix": "", "emoji": "👍", "fileId": 1, "name": "",
-            "seconds": 0, "level": "mentions",
+            "seconds": 0, "level": "mentions", "hidden": true,
             "keep": true, "text": "", "event": "1", "come": true,
             "thread": {"name": "Lunch"},
             "status": {"kind": "away", "text": ""},

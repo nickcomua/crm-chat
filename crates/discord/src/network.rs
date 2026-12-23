@@ -15,7 +15,8 @@
 //!   the servers' channels and threads as forum topics ([`Forums`]: listed
 //!   and opened; servers and channels are made in Discord's own app), and
 //!   several files at once ([`Albums`], one message each), and group DMs
-//!   made, left and ended ([`GroupAdmin`]), and polls ([`Polls`]). Voice messages
+//!   made, left and ended ([`GroupAdmin`]), Discord's search ([`Search`],
+//!   [`Jump`]), and polls ([`Polls`]). Voice messages
 //!   are sendable.
 //! - The servers' own stickers ([`Stickers`](crm_chat_network::Stickers)),
 //!   and Discord's forward ([`Forwards`](crm_chat_network::Forwards)):
@@ -26,14 +27,15 @@
 //! - Not here: played marks (Discord has none).
 
 use crm_chat_core::{
-    Account, Activity, AuthStep, BioText, Chat, ChatPreview, Connection, ForumTopic, LiveEvent,
-    MediaKind, Message, MessageActions, NewPoll, NoticeGroup, Person, PersonAction, PhotoPage,
-    PushAddress, SendOptions, TopicInfo, TopicPage, Upload,
+    Account, Activity, AuthStep, BioText, Chat, ChatPreview, Connection, ForumTopic, FoundChat,
+    FoundMessage, LiveEvent, MediaKind, MemberPage, Message, MessageActions, NewPoll, NoticeGroup,
+    Person, PersonAction, PhotoPage, PushAddress, SendOptions, Sender, TopicInfo, TopicPage,
+    Upload,
 };
 use crm_chat_network::{
-    Albums, DeleteChats, Deletes, Edits, Error, Forums, GroupAdmin, Joining, LoginInput, LoginKind,
-    LoginMethod, LoginPage, MarkUnread, MessagePins, Mute, Network, OwnBio, People, Polls,
-    ProfilePhotos, Result, Typing, WindowLogin,
+    chats_named, Albums, DeleteChats, Deletes, Edits, Error, Forums, GroupAdmin, GroupMembers,
+    Joining, Jump, LoginInput, LoginKind, LoginMethod, LoginPage, MarkUnread, MessagePins, Mute,
+    Network, OwnBio, People, Polls, ProfilePhotos, Result, Search, Typing, WindowLogin,
 };
 
 use crate::page::{valid_id, Accounts};
@@ -119,6 +121,10 @@ impl Network for Accounts {
 
     async fn try_again(&self, id: &str) -> Result<()> {
         Ok(Accounts::try_again(self, id).await?)
+    }
+
+    async fn stay_hidden(&self, id: &str, hidden: bool) -> Result<()> {
+        Ok(Accounts::stay_hidden(self, id, hidden).await?)
     }
 
     async fn chat_previews(&self, id: &str) -> Result<Vec<ChatPreview>> {
@@ -422,12 +428,82 @@ impl Network for Accounts {
         Some(self)
     }
 
+    fn search(&self) -> Option<&dyn Search> {
+        Some(self)
+    }
+
+    fn jump(&self) -> Option<&dyn Jump> {
+        Some(self)
+    }
+
+    fn member_lists(&self) -> Option<&dyn GroupMembers> {
+        Some(self)
+    }
+
     fn photos_of(&self) -> Option<&dyn ProfilePhotos> {
         Some(self)
     }
 
     fn bio(&self) -> Option<&dyn OwnBio> {
         Some(self)
+    }
+}
+
+/// Discord's own search (`search.rs`): every DM and group DM at once, or
+/// one chat, server or channel of a server.
+#[cfg_attr(not(target_os = "emscripten"), crm_chat_network::async_trait)]
+#[cfg_attr(target_os = "emscripten", crm_chat_network::async_trait(?Send))]
+impl Search for Accounts {
+    fn on_enter(&self) -> bool {
+        true
+    }
+
+    async fn search_chats(&self, id: &str, query: &str) -> Result<Vec<FoundChat>> {
+        Ok(chats_named(Accounts::chat_previews(self, id).await?, query))
+    }
+
+    async fn search_messages(&self, id: &str, query: &str) -> Result<Vec<FoundMessage>> {
+        Ok(Accounts::search_messages(self, id, query).await?)
+    }
+
+    async fn search_chat_messages(
+        &self,
+        id: &str,
+        chat_id: &str,
+        query: &str,
+    ) -> Result<Vec<Message>> {
+        Ok(Accounts::search_chat_from(self, id, chat_id, query, None).await?)
+    }
+
+    async fn search_chat_from(
+        &self,
+        id: &str,
+        chat_id: &str,
+        query: &str,
+        sender: Option<&str>,
+    ) -> Result<Vec<Message>> {
+        Ok(Accounts::search_chat_from(self, id, chat_id, query, sender).await?)
+    }
+
+    async fn chat_members(&self, id: &str, chat_id: &str, query: &str) -> Result<Vec<Sender>> {
+        Ok(Accounts::search_members(self, id, chat_id, query).await?)
+    }
+}
+
+#[cfg_attr(not(target_os = "emscripten"), crm_chat_network::async_trait)]
+#[cfg_attr(target_os = "emscripten", crm_chat_network::async_trait(?Send))]
+impl Jump for Accounts {
+    async fn messages_around(
+        &self,
+        id: &str,
+        chat_id: &str,
+        message: &str,
+    ) -> Result<Vec<Message>> {
+        Ok(Accounts::messages_around(self, id, chat_id, message).await?)
+    }
+
+    async fn messages_after(&self, id: &str, chat_id: &str, after: &str) -> Result<Vec<Message>> {
+        Ok(Accounts::messages_after(self, id, chat_id, after).await?)
     }
 }
 
@@ -495,6 +571,21 @@ impl OwnBio for Accounts {
 
     async fn set_own_bio(&self, id: &str, text: &str) -> Result<BioText> {
         Ok(Accounts::set_own_bio(self, id, text).await?)
+    }
+}
+
+/// A group DM's people. A server's members are not given to a client
+/// that is no bot.
+#[cfg_attr(not(target_os = "emscripten"), crm_chat_network::async_trait)]
+#[cfg_attr(target_os = "emscripten", crm_chat_network::async_trait(?Send))]
+impl GroupMembers for Accounts {
+    async fn group_members(
+        &self,
+        id: &str,
+        chat_id: &str,
+        _from: Option<&str>,
+    ) -> Result<MemberPage> {
+        Ok(Accounts::group_members(self, id, chat_id).await?)
     }
 }
 
@@ -732,6 +823,10 @@ mod tests {
                 "photos",
                 "files",
                 "voice",
+                "ghost",
+                "search",
+                "wholeSearch",
+                "searchOnEnter",
                 "requests",
                 "deleteChat",
                 "groupAdmin",
@@ -740,6 +835,7 @@ mod tests {
                 "ownPhotos",
                 "ownBio",
                 "invites",
+                "groupMembers",
                 "writeRules",
                 "moderation",
                 "suggestMentions",
@@ -775,10 +871,11 @@ mod tests {
             "presence",
             "customEmoji",
             "serviceLines",
+            "jump",
         ] {
             assert!(capabilities.has(name), "{name}");
         }
-        for name in ["push", "readReceipts", "listened", "ghost", "largeFiles"] {
+        for name in ["push", "readReceipts", "listened", "largeFiles"] {
             assert!(!capabilities.has(name), "{name}");
         }
     }

@@ -4,6 +4,7 @@ import { UiStruct } from 'effect/ui'
 import { Story } from 'effect/ui/testing'
 import { expect, test } from 'vitest'
 
+import { LoadChatProfile, LoadSharedCounts } from './commands'
 // main.ts first: the page's modules import each other.
 import { App, Message, type Model, backMessage, initialModel } from './main'
 import { FEATURES } from './networks'
@@ -11,6 +12,8 @@ import {
   CreateGroup,
   DeleteRequest,
   FindPeople,
+  LoadGroupMembers,
+  OpenPersonChat,
   Relate,
   asksFirst,
 } from './people'
@@ -158,5 +161,71 @@ test('New group sends the title and the people picked', () => {
       Message.CreatedGroup({ accountId: 'a', error: 'not allowed' }),
     )
     expect(Option.isSome(s.model.people.newGroup)).toBe(true)
+  }).pipe(Effect.scoped, Effect.runSync)
+})
+
+test("a group's profile opens on its members, page by page, and a tap writes to one", () => {
+  Effect.gen(function* () {
+    const s = yield* Story.make(App, {})
+    const ann = {
+      user: 'user:n',
+      name: 'Ann',
+      relation: 'none',
+      role: 'owner',
+    } as const
+    const me = { user: 'user:me', name: 'Me', relation: 'me' } as const
+    s.given(signedIn).send(Message.ClickedChatInfo({ chatId: 'a:g' }))
+    expect(Option.getOrThrow(s.model.profile).tab).toBe('members')
+    s.resolve(LoadSharedCounts, Message.CompletedQuietly())
+    s.resolve(LoadChatProfile, Message.CompletedQuietly())
+    expect(pendingArgs(s, 'LoadGroupMembers')).toEqual([
+      { accountId: 'a', chatId: 'a:g' },
+    ])
+    s.resolve(
+      LoadGroupMembers,
+      Message.LoadedGroupMembers({
+        chatId: 'a:g',
+        members: [ann],
+        next: '1',
+        more: false,
+      }),
+    ).send(Message.ClickedMoreMembers())
+    expect(pendingArgs(s, 'LoadGroupMembers')).toEqual([
+      { accountId: 'a', chatId: 'a:g', from: '1' },
+    ])
+    // The next page does not come: what is here stays, to try again.
+    s.resolve(
+      LoadGroupMembers,
+      Message.FailedGroupMembers({ chatId: 'a:g', error: 'offline' }),
+    )
+    expect(Option.getOrThrow(s.model.people.members)).toEqual({
+      chatId: 'a:g',
+      list: [ann],
+      status: 'Failed',
+      error: 'offline',
+      next: '1',
+    })
+    s.send(Message.ClickedMoreMembers()).resolve(
+      LoadGroupMembers,
+      // One who moved between the pages comes twice.
+      Message.LoadedGroupMembers({
+        chatId: 'a:g',
+        members: [ann, me],
+        more: true,
+      }),
+    )
+    expect(Option.getOrThrow(s.model.people.members)).toEqual({
+      chatId: 'a:g',
+      list: [ann, me],
+      status: 'Loaded',
+    })
+    s.send(Message.ClickedPersonMessage({ accountId: 'a', user: 'user:n' }))
+    expect(pendingArgs(s, 'OpenPersonChat')).toEqual([
+      { accountId: 'a', user: 'user:n' },
+    ])
+    s.resolve(
+      OpenPersonChat,
+      Message.OpenedPersonChat({ accountId: 'a', user: 'user:n', error: 'no' }),
+    )
   }).pipe(Effect.scoped, Effect.runSync)
 })

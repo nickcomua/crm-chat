@@ -68,6 +68,7 @@ import {
 import { topicMessages } from './topicSchema'
 import { unseenMessages } from './unseenSchema'
 import { videoSizeMessages } from './videoSizesSchema'
+import { UnsentText } from './unsentSchema'
 import { writingMessages } from './writingSchema'
 
 export const Secret = Schema.Redacted(Schema.String)
@@ -422,6 +423,9 @@ export const Message = UiSchema.TaggedEnum({
     options: Schema.optional(SendOptions),
     sending: outgoingKey,
   },
+  // Texts that were on their way when the app closed, and are not in their
+  // chats (unsentTexts.ts).
+  FoundUnsent: { unsent: Schema.Array(UnsentText) },
   // The thread scrolled: its first row shown, and whether its end is in view.
   ScrolledThread: {
     id: Schema.String,
@@ -554,7 +558,11 @@ export const Message = UiSchema.TaggedEnum({
   ClickedMuteChat: { chatId: Schema.String, muted: Schema.Boolean },
   ClickedMarkRead: { chatId: Schema.String, read: Schema.Boolean },
   // Telegram's search: chats and messages, and within the open chat.
-  SearchPaused: { query: Schema.String },
+  // `entered`: Enter was pressed, so the networks that wait for it are asked.
+  SearchPaused: {
+    query: Schema.String,
+    entered: Schema.optional(Schema.Boolean),
+  },
   FoundChats: {
     accountId: Schema.String,
     query: Schema.String,
@@ -573,7 +581,11 @@ export const Message = UiSchema.TaggedEnum({
   ClickedForwardedFrom: { forward: ForwardInfo },
   FoundForwardTarget: { accountId: Schema.String, target: ForwardTarget },
   UpdatedChatQuery: { value: Schema.String },
-  ChatSearchPaused: { chatId: Schema.String, query: Schema.String },
+  ChatSearchPaused: {
+    chatId: Schema.String,
+    query: Schema.String,
+    entered: Schema.optional(Schema.Boolean),
+  },
   FoundInChat: {
     chatId: Schema.String,
     query: Schema.String,
@@ -642,6 +654,23 @@ export const Message = UiSchema.TaggedEnum({
   ClosedSettings: {},
   ToggledGhost: {},
   ToggledGhostChat: { chatId: Schema.String },
+  // The switch of the person a chat is with (ghost.ts).
+  ClickedGhostWith: {},
+  ChoseGhostWith: {
+    chatId: Schema.String,
+    choice: Schema.Literals(['General', 'Always', 'Never']),
+  },
+  // Someone the online status is to be hidden from, or shown again to.
+  FoundOnlineChange: {
+    accountId: Schema.String,
+    chatId: Schema.String,
+    hidden: Schema.Boolean,
+  },
+  HidOnline: {
+    chatId: Schema.String,
+    hidden: Schema.Boolean,
+    changed: Schema.Boolean,
+  },
   ToggledStreamer: {},
   ToggledBackgroundDownload: {},
   ToggledNativePush: {},

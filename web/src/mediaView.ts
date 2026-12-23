@@ -31,6 +31,7 @@ import { withLinkItems } from './linkMedia'
 import { PlayLottie, isLottie } from './lottie'
 import { type Model, customEmojiShown } from './main'
 import { Message } from './message'
+import { rowOf } from './messageRows'
 import { accountOfChat } from './networks'
 import { isPicked, withOutgoing } from './outgoing'
 import { trackOf } from './player'
@@ -606,7 +607,7 @@ const roundCircle = (
   return (
     h.div
       .key(
-        `${place === 'viewer' ? 'viewer-round' : 'round'}:${chatId}/${track.messageId}`,
+        `${place === 'viewer' ? 'viewer-round' : 'round'}:${chatId}/${rowOf(model.messageRows, track.messageId)}`,
       )
       // A clip path, not a rounded corner with overflow: the latter leaves
       // a sliver of the video's square edge showing in Chrome. A drag on

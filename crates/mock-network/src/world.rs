@@ -402,6 +402,10 @@ pub struct PackData {
 pub struct SessionData {
     pub account: String,
     pub ghost: bool,
+    /// The app has the account stay hidden (`Network::stay_hidden`): it
+    /// does not show online. What the app asks for is told all the same.
+    #[serde(default)]
+    pub hidden: bool,
     pub push: Option<PushAddress>,
     /// Reads this device made without telling the network (ghost mode).
     pub local_read: BTreeMap<String, u64>,
@@ -462,6 +466,9 @@ pub struct World {
     /// Whether B and C are online (A's is its sessions').
     pub online: BTreeMap<String, bool>,
     /// When A was last online.
+    /// Who never sees A online (`OnlineStatus::hide_online`).
+    #[serde(default)]
+    pub a_hidden_from: BTreeSet<String>,
     pub a_seen: i32,
     #[serde(default)]
     pub own_status: crm_chat_core::OwnStatus,
@@ -674,6 +681,9 @@ pub struct Runtime {
     pub refusals: VecDeque<String>,
     /// It says so at once, whichever network it is: an error of the send.
     pub refuses_at_once: bool,
+    /// How long the next sends from A's device take to reach the network: an
+    /// app that closes meanwhile never sent them.
+    pub slow_sends: VecDeque<std::time::Duration>,
     /// What else of A's device the network refuses next (`edit`, `delete`,
     /// `pin`, `react`, `bio`), and why.
     pub refused: VecDeque<(String, String)>,
@@ -1046,7 +1056,7 @@ impl State {
                     .world
                     .sessions
                     .get(account)
-                    .is_some_and(|s| !s.ghost && !s.logged_out)
+                    .is_some_and(|s| !s.ghost && !s.hidden && !s.logged_out)
         })
     }
 

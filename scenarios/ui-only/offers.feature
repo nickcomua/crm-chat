@@ -11,3 +11,6 @@ Feature: The page offers what the network can
     Given A sends "mine to look at" to the chat with B
     And A has the chat with B open
     Then the page offers what the network can, and nothing it cannot
+
+  Scenario: So are stories, groups, stickers, albums and Send's menu
+    Then stories, groups, stickers, albums and Send's menu are there where the network has them, and only there

@@ -332,6 +332,23 @@ const switchIn = async (w, label, on) => {
   await w.page.getByRole('button', { name: 'Close settings' }).click()
 }
 
+/** The person's own switch, in the menu of the chat with them. */
+export const ghostWithB = async (w, choice) => {
+  await w.open({ kind: 'direct' })
+  await w.chatMenu()
+  await w.entry('Ghost mode with them').click()
+  await w.page.getByRole('menuitemradio', { name: choice, exact: true }).click()
+}
+
+/** A chat's own switch, in its menu. */
+const ghostHere = async (w, chat, on) => {
+  await w.open(chat)
+  await w.chatMenu()
+  const toggle = w.page.getByRole('menu', { name: 'Chat menu', exact: true }).getByRole('switch', { name: /^Ghost mode( here|: on here)$/ })
+  if (((await toggle.getAttribute('aria-checked')) === 'true') !== on) await toggle.click()
+  else await w.page.press('Escape')
+}
+
 const rowAction = async (w, chat, name) => {
   await w.rowMenu(chat)
   await w.entry(name, w.page.getByRole('menu', { name: 'Chat actions' })).click()
@@ -380,6 +397,9 @@ const noticeFor = async (w, chat) => {
 
 const noPush = () => {
   throw new Skip('the shell has no push service (Android only)')
+}
+const noClosedApp = async () => {
+  throw new Skip('the closed app is checked in the network half')
 }
 
 const pending = what => () => {
@@ -646,6 +666,8 @@ export const shared = [
     'A starts typing in {chat}',
     async (w, a) => {
       await w.open(a.chat(0))
+      // What B gets from here on (`B sees no activity from A`).
+      w.reportsBefore = (await w.view({ kind: 'direct' }, 'b')).activityReports
       await w.type('typing here')
     },
   ],
@@ -706,6 +728,8 @@ export const shared = [
     async (w, a) => {
       await w.back()
       await w.page.getByRole('searchbox', { name: 'Search chats' }).fill(a.text(0))
+      // Some networks are asked on Enter only.
+      await w.page.press('Enter')
     },
   ],
   [
@@ -821,6 +845,10 @@ export const shared = [
   ['A removes the sticker pack {text}', async (w, a) => stickerPack(w, a.text(0), false)],
   ['A turns ghost mode on', async w => switchIn(w, 'Ghost mode', true)],
   ['A turns ghost mode off', async w => switchIn(w, 'Ghost mode', false)],
+  ['A always uses ghost mode with B', async w => ghostWithB(w, 'Always')],
+  ['A never uses ghost mode with B', async w => ghostWithB(w, 'Never')],
+  ['A turns ghost mode on in {chat}', async (w, a) => ghostHere(w, a.chat(0), true)],
+  ['A turns ghost mode off in {chat}', async (w, a) => ghostHere(w, a.chat(0), false)],
   ['A turns the background download on', async w => switchIn(w, 'Download all chats in the background', true)],
   ['A turns the background download off', async w => switchIn(w, 'Download all chats in the background', false)],
   ['A sets auto-delete in {chat} to 1 day', async (w, a) => autoDelete(w, a.chat(0), '1 day')],
@@ -1753,7 +1781,8 @@ export const shared = [
   [
     'B sees no activity from A',
     async (w, a) => {
-      const start = (await w.view({ kind: 'direct' }, 'b')).activityReports
+      // From before A typed: a report made at once counts too.
+      const start = w.reportsBefore ?? (await w.view({ kind: 'direct' }, 'b')).activityReports
       await stays(a.bound(), async () => ((await w.view({ kind: 'direct' }, 'b')).activityReports === start ? true : { seen: 'a report' }), 'B sees no activity from A')
     },
   ],
@@ -1795,6 +1824,13 @@ export const shared = [
   ['A gets a push', noPush],
   ['A gets a push at the new address', noPush],
   ['A is woken by a push', noPush],
+  // The closed app that stays connected: only Android's, and only the network
+  // half asks what its service asks (run.mjs leaves `news` out).
+  ['A closes the app, which stays connected', noClosedApp],
+  ['A comes back to the app', noClosedApp],
+  ['the closed app sleeps for {n} seconds', noClosedApp],
+  ['the closed app shows {text} in {chat}', noClosedApp],
+  ['the closed app shows nothing of {chat}', noClosedApp],
   ['the push alone shows a notification for {chat}', async (w, a) => (await noticeFor(w, a.chat(0))) !== undefined || noPush()],
   ['A has a notification for {chat}', async (w, a) => eventually(a.bound(), async () => (await noticeFor(w, a.chat(0))) !== undefined, `the notifier has one for ${showChat(a.chat(0))}`)],
   ['A has no notification for {chat}', async (w, a) => stays(a.bound(), async () => (await noticeFor(w, a.chat(0))) === undefined, `the notifier has none for ${showChat(a.chat(0))}`)],

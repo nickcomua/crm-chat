@@ -3,13 +3,10 @@
 //! names chats by its own ids; the account's id is put before them here.
 
 use crm_chat_core::{
-    BioText, Chat as PageChat, ChatPreview, ChatProfile, Contact, ContactMatch, Message, Person,
-    PersonAction, PhotoPage, PostPage, SharedCount, SharedKind, SharedPage, SimCard, Story,
-    StoryAuthor, Upload,
+    BioText, Chat as PageChat, ChatPreview, ChatProfile, Contact, ContactMatch, MemberPage, Message, Person, PersonAction, PhotoPage, PostPage, SharedCount, SharedKind, SharedPage, SimCard, Story, StoryAuthor, Upload,
 };
 use crm_chat_network::{
-    async_trait, CarrierTexts, DeleteChats, Error, GroupAdmin, MarkUnread, MatchContacts, OwnBio, OwnPhotos,
-    People, PinChats, Posts, ProfilePhotos, Profiles, Requests, Result, SimCards, Stories,
+    CarrierTexts, DeleteChats, Error, GroupAdmin, GroupMembers, MarkUnread, MatchContacts, OwnBio, OwnPhotos, People, PinChats, Posts, ProfilePhotos, Profiles, Requests, Result, SimCards, Stories, async_trait,
 };
 
 use crate::accounts::{local, Accounts, Live};
@@ -154,6 +151,23 @@ impl<P: Protocol> GroupAdmin for Accounts<P> {
 
     fn deletes_groups(&self) -> bool {
         false
+    }
+}
+
+#[async_trait]
+impl<P: Protocol> GroupMembers for Accounts<P> {
+    async fn group_members(
+        &self,
+        id: &str,
+        chat_id: &str,
+        from: Option<&str>,
+    ) -> Result<MemberPage> {
+        let live = self.live(id)?;
+        let mut page = live.client.group_members(local(id, chat_id)?, from).await?;
+        for member in &mut page.members {
+            member.person = named(id, std::mem::take(&mut member.person));
+        }
+        Ok(page)
     }
 }
 

@@ -50,6 +50,8 @@ CREATE TABLE IF NOT EXISTS message (
 CREATE INDEX IF NOT EXISTS message_by_time ON message (chat, ts, id);
 -- Same-second messages in the order they came (an index ends in the row id).
 CREATE INDEX IF NOT EXISTS message_by_arrival ON message (chat, ts);
+-- Every chat's messages, the newest first (`search.rs`).
+CREATE INDEX IF NOT EXISTS message_everywhere ON message (ts);
 CREATE TABLE IF NOT EXISTS reaction (
     chat TEXT NOT NULL,
     message TEXT NOT NULL,
@@ -522,6 +524,48 @@ impl Db<'_> {
             }
         };
         Ok(rows)
+    }
+
+    /// Up to `limit` messages of `chat` (of every chat when `None`) that are
+    /// not deleted, older than `before`, newest first, each with its place
+    /// in that order.
+    pub fn older(
+        &self,
+        chat: Option<&str>,
+        before: Option<(i64, i64)>,
+        limit: usize,
+    ) -> rusqlite::Result<Vec<((i64, i64), MessageRow)>> {
+        let (ts, rowid) = before.unwrap_or((i64::MAX, i64::MAX));
+        let limit = i64::try_from(limit).unwrap_or(i64::MAX);
+        let of = chat.map_or("?1 IS NULL", |_| "chat = ?1");
+        let mut statement = self.0.prepare(&format!(
+            "SELECT {MESSAGE_COLUMNS}, rowid FROM message \
+             WHERE {of} AND deleted = 0 AND (ts, rowid) < (?2, ?3) \
+             ORDER BY ts DESC, rowid DESC LIMIT ?4"
+        ))?;
+        let rows = statement.query_map(params![chat, ts, rowid, limit], |row| {
+            let message = message_row(row)?;
+            Ok(((message.ts, row.get(10)?), message))
+        })?;
+        rows.collect()
+    }
+
+    /// Up to `limit` messages after `after`, oldest first; none when it is
+    /// not here.
+    pub fn page_after(
+        &self,
+        chat: &str,
+        after: &str,
+        limit: usize,
+    ) -> rusqlite::Result<Vec<MessageRow>> {
+        let mut statement = self.0.prepare(&format!(
+            "SELECT {MESSAGE_COLUMNS} FROM message WHERE chat = ?1 AND (ts, rowid) > \
+             (SELECT ts, rowid FROM message WHERE chat = ?1 AND id = ?2) \
+             ORDER BY ts, rowid LIMIT ?3"
+        ))?;
+        let limit = i64::try_from(limit).unwrap_or(i64::MAX);
+        let rows = statement.query_map(params![chat, after, limit], message_row)?;
+        rows.collect()
     }
 
     pub fn last_message(&self, chat: &str) -> rusqlite::Result<Option<MessageRow>> {
@@ -1217,6 +1261,22 @@ mod tests {
                     ids(db.page("a@s.whatsapp.net", Some("m1"), 10)?),
                     Vec::<String>::new()
                 );
+                assert_eq!(ids(db.page_after("a@s.whatsapp.net", "m2", 1)?), ["m3"]);
+                assert_eq!(ids(db.page_after("a@s.whatsapp.net", "m4", 9)?).len(), 0);
+                assert_eq!(ids(db.page_after("a@s.whatsapp.net", "gone", 9)?).len(), 0);
+                for chat in [None, Some("a@s.whatsapp.net")] {
+                    let first = db.older(chat, None, 2)?;
+                    let next = db.older(chat, first.last().map(|(at, _)| *at), 9)?;
+                    let of =
+                        |rows: Vec<(_, MessageRow)>| ids(rows.into_iter().map(|r| r.1).collect());
+                    assert_eq!(
+                        (of(first), of(next)),
+                        (
+                            vec!["m4".into(), "m3".into()],
+                            vec!["m2".into(), "m1".into()]
+                        )
+                    );
+                }
                 assert_eq!(db.chat("a@s.whatsapp.net")?.unwrap().last_ts, 30);
                 assert_eq!(db.oldest_message("a@s.whatsapp.net")?.unwrap().id, "m1");
                 Ok(())

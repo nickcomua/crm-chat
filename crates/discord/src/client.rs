@@ -820,6 +820,14 @@ impl Client {
         }
     }
 
+    /// Whether the account stays hidden ([`SessionStore::hidden`]) changed:
+    /// Discord is told.
+    pub fn presence_changed(&self) {
+        if let Some(gw) = &self.gateway {
+            let _ = gw.commands.send(GatewayCommand::HiddenChanged);
+        }
+    }
+
     /// Returns the directory where this account's session is persisted.
     pub fn session_dir(&self) -> &Path {
         self.store.dir()

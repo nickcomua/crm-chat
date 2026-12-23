@@ -15,14 +15,14 @@ use crm_chat_core::{
     Chat, ChatKey, ChatKind, ChatPreview, ChatProfile, ChatTheme, CommentThread, Connection,
     Contact, ContactMatch, CustomEmoji, DetailChange, DeviceList, EmojiPack, ForumTopic, Forward,
     ForwardTarget, FoundChat, FoundMessage, GifItem, GifPage, Joined, LinkTarget, LiveEvent,
-    LivePoint, LiveShare, MediaKind, MemberRight, Membership, Mentionable, Message, MessageDetails,
-    NewLocation, NewPoll, NewThread, NotedPage, NoticeLevel, OwnDetails, OwnStatus, Passkey,
-    PasswordChange, PasswordState, Person, PersonAction, PhotoPage, PlannedEvent, PostPage,
-    Presence, PrivacyKey, PrivacyRule, PrivacySetting, Proxy, ProxyKind, ProxyList, PushAddress,
-    ReactorPage, Receipt, Reply, Role, SavedTopic, Schedule, SendOptions, Sender, SharedCount,
-    SharedKind, SharedPage, SpeechAllowance, StatusKind, StickerItem, StickerPack, StorageClear,
-    StorageUse, Story, StoryAuthor, TopicInfo, TopicPage, Transcript, Translation, UnseenKind,
-    Upload, WriteRule,
+    LivePoint, LiveShare, MediaKind, MemberPage, MemberRight, Membership, Mentionable, Message,
+    MessageDetails, NewLocation, NewPoll, NewThread, NotedPage, NoticeLevel, OwnDetails, OwnStatus,
+    Passkey, PasswordChange, PasswordState, Person, PersonAction, PhotoPage, PlannedEvent,
+    PostPage, Presence, PrivacyKey, PrivacyRule, PrivacySetting, Proxy, ProxyKind, ProxyList,
+    PushAddress, ReactorPage, Receipt, Reply, Role, SavedTopic, Schedule, SendOptions, Sender,
+    SharedCount, SharedKind, SharedPage, SpeechAllowance, StatusKind, StickerItem, StickerPack,
+    StorageClear, StorageUse, Story, StoryAuthor, TopicInfo, TopicPage, Transcript, Translation,
+    UnseenKind, Upload, WriteRule,
 };
 
 use crate::capabilities::*;
@@ -445,6 +445,9 @@ impl Network for Everything {
     fn bio(&self) -> Option<&dyn OwnBio> {
         Some(self)
     }
+    fn member_lists(&self) -> Option<&dyn GroupMembers> {
+        Some(self)
+    }
     fn device_list(&self) -> Option<&dyn Devices> {
         Some(self)
     }
@@ -777,6 +780,9 @@ impl OnlineStatus for Everything {
     async fn set_own_status(&self, _: &str, _: &OwnStatus) -> Result<()> {
         Err(no())
     }
+    fn hides_online(&self) -> bool {
+        true
+    }
 }
 
 #[async_trait]
@@ -846,6 +852,10 @@ impl AutoDelete for Everything {
 
 #[async_trait]
 impl Search for Everything {
+    fn on_enter(&self) -> bool {
+        true
+    }
+
     async fn search_chats(&self, _: &str, _: &str) -> Result<Vec<FoundChat>> {
         Err(no())
     }
@@ -1317,6 +1327,13 @@ impl CarrierTexts for Everything {
 }
 
 #[async_trait]
+impl GroupMembers for Everything {
+    async fn group_members(&self, _: &str, _: &str, _: Option<&str>) -> Result<MemberPage> {
+        Err(no())
+    }
+}
+
+#[async_trait]
 impl SpeechToText for Everything {
     async fn transcribe(&self, _: &str, _: &str, _: &str) -> Result<Transcript> {
         Err(no())
@@ -1706,11 +1723,10 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn ghost_and_dropping_connections_are_unsupported_by_default() {
+    async fn every_network_has_ghost_mode_and_drops_no_connection_by_itself() {
         let network = Bare::default();
-        assert!(!network.ghost());
-        let error = network.set_ghost("b", true).await.expect_err("no ghost");
-        assert!(error.text().contains("ghost"), "{error}");
+        assert!(network.ghost());
+        network.set_ghost("b", true).await.expect("ghost");
         assert!(network.drop_connections("b").await.is_err());
         assert!(network.network_changed("b").await.is_ok());
     }

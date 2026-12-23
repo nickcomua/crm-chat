@@ -172,6 +172,7 @@ pub const COMMANDS: &[&str] = &[
     "speech_allowance",
     "carrier_texts",
     "set_carrier_texts",
+    "group_members",
     "sim_cards",
     "set_sim_card",
     // Groups and channels (`crm_chat_network::commands`).
@@ -179,6 +180,8 @@ pub const COMMANDS: &[&str] = &[
     "set_role",
     "set_refused",
     "set_slow_mode",
+    // Ghost mode with one person.
+    "hide_online",
     "own_bio",
     "own_bio_now",
     "set_own_bio",

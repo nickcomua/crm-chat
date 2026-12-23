@@ -11,6 +11,8 @@
 mod android {
     use std::path::PathBuf;
 
+    use crm_chat_share::ghost::Rules;
+
     use jni::objects::{JClass, JString};
     use jni::sys::{jboolean, jint, jlong, jstring};
     use jni::JNIEnv;
@@ -28,6 +30,11 @@ mod android {
 
     fn root(data_dir: &str) -> PathBuf {
         PathBuf::from(data_dir).join("tdlib")
+    }
+
+    /// Where ghost mode is on, as the page last said.
+    fn ghost(data_dir: &str) -> Rules {
+        Rules::read(&PathBuf::from(data_dir).join(crm_chat_share::ghost::FILE))
     }
 
     /// `{"error": …}` or `{"groups": [NoticeGroup…]}`, as JSON.
@@ -191,7 +198,13 @@ mod android {
         let account = text(&mut env, &account);
         let message = text(&mut env, &message);
         let outcome = crate::telegram_at(root(&data_dir)).and_then(|client| {
-            tauri::async_runtime::block_on(client.reply_from_notice(&account, group, &message))
+            let ghost = ghost(&data_dir);
+            tauri::async_runtime::block_on(client.reply_from_notice(
+                &account,
+                group,
+                &message,
+                &|chat| ghost.hold(chat),
+            ))
         });
         let out = done(outcome);
         answer(&mut env, out)
@@ -208,8 +221,12 @@ mod android {
     ) -> jstring {
         let data_dir = text(&mut env, &data_dir);
         let account = text(&mut env, &account);
-        let outcome = crate::telegram_at(root(&data_dir))
-            .and_then(|client| tauri::async_runtime::block_on(client.read_notice(&account, group)));
+        let outcome = crate::telegram_at(root(&data_dir)).and_then(|client| {
+            let ghost = ghost(&data_dir);
+            tauri::async_runtime::block_on(
+                client.read_notice(&account, group, &|chat| ghost.hold(chat)),
+            )
+        });
         let out = done(outcome);
         answer(&mut env, out)
     }
@@ -504,12 +521,14 @@ mod android {
         let account = text(&mut env, &account);
         let chat_id = text(&mut env, &chat_id);
         let message = text(&mut env, &message);
+        let ghost = ghost(&data_dir);
         if let Some(on) = on_trait(&data_dir, &network) {
             let outcome = tauri::async_runtime::block_on(crate::notifier::replied(
                 on.as_ref(),
                 &account,
                 &chat_id,
                 &message,
+                &ghost,
             ));
             let out = done(text_of(outcome));
             return answer(&mut env, out);
@@ -517,6 +536,9 @@ mod android {
         let outcome = with_accounts!(network.as_str(), &data_dir, accounts => {
             accounts.restore().await?;
             accounts.send_message(&account, &chat_id, &message, None).await?;
+            if ghost.hold(&chat_id) {
+                return Ok(());
+            }
             let messages = accounts.messages(&account, &chat_id, None).await?;
             let ids = incoming(&messages);
             accounts.mark_read(&account, &chat_id, &ids).await
@@ -539,16 +561,21 @@ mod android {
         let network = text(&mut env, &network);
         let account = text(&mut env, &account);
         let chat_id = text(&mut env, &chat_id);
+        let ghost = ghost(&data_dir);
         if let Some(on) = on_trait(&data_dir, &network) {
             let outcome = tauri::async_runtime::block_on(crate::notifier::read(
                 on.as_ref(),
                 &account,
                 &chat_id,
+                &ghost,
             ));
             let out = done(text_of(outcome));
             return answer(&mut env, out);
         }
         let outcome = with_accounts!(network.as_str(), &data_dir, accounts => {
+            if ghost.hold(&chat_id) {
+                return Ok(());
+            }
             accounts.restore().await?;
             let messages = accounts.messages(&account, &chat_id, None).await?;
             let ids = incoming(&messages);
