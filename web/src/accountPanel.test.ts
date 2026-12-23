@@ -6,6 +6,8 @@ import { Story } from 'effect/ui/testing'
 import { expect, test } from 'vitest'
 
 import { CallAccount } from './accountPanel'
+import { EmojiField } from './emojiField'
+import { SwipeGestures } from './gestures'
 // main.ts first: the page's modules import each other.
 import { App, BACK_EVENT, Message, type Model, initialModel } from './main'
 
@@ -214,10 +216,12 @@ test('the header’s words lead to the switch, which a refusal leaves off', () =
       reportedFeatures: [
         { network: 'instagram', features: ['presence', 'privacy'] },
       ],
-      selectedChatId: 'a:b',
+      maybeOpenChatId: Option.some('a:b'),
       presence: { 'a:b': { _tag: 'Off' } },
       settings: { ...seeded.settings, ghost: true },
-    } as Model)
+    })
+      .expectMount(SwipeGestures({ back: true, reply: true }))
+      .expectMount(EmojiField({ text: '' }))
       .click(words)
       .resolve(CallAccount, answer('privacy', [setting('nobody')]))
       .expect(HtmlLocator.role('dialog', { name: 'Privacy' }))
